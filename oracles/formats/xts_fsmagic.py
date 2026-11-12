@@ -228,6 +228,25 @@ def make_sample(data_area, spec="aes-xts-plain64", sector_size=512, iv_offset=0,
     return blob
 
 
+def sample_from_file(raw, params=None):
+    """A sample from a raw container file, cut at the geometry's ``data_offset``.
+
+    ``make_sample(raw)`` treats byte 0 as the data area, which for a VeraCrypt volume (or a
+    LUKS image) is the header, so the right key would decrypt garbage. The oracle ``params``
+    (``iv_mode``, ``data_offset``, ``spec``, ``sector_size``, ``iv_offset``, ``fs``, ...) say
+    where the data area starts and how it is encrypted, exactly as ``build_oracle`` reads them.
+    """
+    params = dict(params or {})
+    given = dict((k, params[k]) for k in _GEOMETRY_KEYS if params.get(k) is not None)
+    geometry = resolve_geometry(iv_mode=params.get("iv_mode"),
+                                first_unit=params.get("first_unit"), **given)
+    raw = bytes(raw)
+    start = geometry["data_offset"]
+    if start >= len(raw):
+        raise ValueError("data_offset %d is past the end of a %d-byte file" % (start, len(raw)))
+    return make_sample(raw[start:], fs=params.get("fs", "unknown"), **geometry)
+
+
 def parse_sample(sample):
     """``(header dict, [(rel_offset, ciphertext), ...])`` of a make_sample() blob."""
     if not isinstance(sample, (bytes, bytearray, memoryview)):

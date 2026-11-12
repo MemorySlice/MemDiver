@@ -56,16 +56,33 @@ def target_of(guest_path: str) -> tuple:
     return "_".join(parts[:-1]), parts[-1]
 
 
+EMPTY_SHA256 = hashlib.sha256(b"").hexdigest()
+
+
 def parse_samples(text: str) -> dict:
-    """``samples.sha256`` -> ``{target: {file name: sha256}}``."""
+    """``samples.sha256`` -> ``{target: {file name: sha256}}``.
+
+    Refuses the empty-file digest (a wrong key that decrypts to nothing, or a file the hash
+    step could not read, would "match" it) and any digest or path listed twice (content
+    matching compares digest SETS, so two samples with one digest prove only one file).
+    """
     targets: dict = {}
+    seen_digests: dict = {}
     for line in text.splitlines():
         if not line.strip():
             continue
         digest, path = line.split(None, 1)
         if not re.fullmatch(r"[0-9a-f]{64}", digest):
             raise ValueError("bad sha256 line: %r" % line)
+        if digest == EMPTY_SHA256:
+            raise ValueError("sample %s has the empty-file sha256: proves nothing" % path.strip())
+        if digest in seen_digests:
+            raise ValueError("samples %s and %s share sha256 %s: each sample must be distinct"
+                             % (seen_digests[digest], path.strip(), digest))
+        seen_digests[digest] = path.strip()
         target, name = target_of(path.strip())
+        if name in targets.get(target, {}):
+            raise ValueError("sample %s listed twice" % path.strip())
         targets.setdefault(target, {})[name] = digest
     return targets
 
@@ -183,7 +200,10 @@ def parse_dmsetup_line(text: str) -> DmTable:
 
 
 def parse_dmsetup_export(text: str) -> dict:
-    tables = [parse_dmsetup_line(line) for line in text.splitlines() if line.strip()]
+    """``{name: DmTable}`` of a ``--export dmsetup`` file; blank lines and ``#`` comments (the
+    ``# status: <name> <status> (<oracle>)`` lines ``--export-unverified`` adds) are skipped."""
+    tables = [parse_dmsetup_line(line) for line in text.splitlines()
+              if line.strip() and not line.lstrip().startswith("#")]
     return {table.name: table for table in tables}
 
 

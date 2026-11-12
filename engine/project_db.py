@@ -1118,6 +1118,10 @@ def _row_identity(*parts: str) -> str:
     ``("a", "b|c", "t")`` and ``("a|b", "c", "t")`` hashed to the same id, so
     two genuinely different cells became one row. ``len:value`` cannot be
     re-parsed ambiguously whatever the values contain.
+
+    Raises :class:`memdiver.msl.hashing.HashAlgoUnavailable` without the
+    ``blake3`` package: a substitute digest would give the same cell a
+    different id on another machine and break the ``ON CONFLICT`` dedup.
     """
     joined = "".join(str(len(p)) + ":" + p for p in parts)
     return hash_bytes(joined.encode("utf-8")).hex()[:32]

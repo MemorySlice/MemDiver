@@ -17,6 +17,7 @@ import os
 import struct
 import time
 from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import (Callable, Dict, Iterator, List, Optional, Sequence,
@@ -35,7 +36,8 @@ from .enums import (ARGON2ID_MIN_LANES, ARGON2ID_MIN_MEMORY_KIB,
                     BlockType, CompAlgo, ConnRowType, EncAlgo, Endianness,
                     HashAlgo, HeaderFlag, KdfType, KeyEncap, OSType, PageState,
                     ThreadState)
-from .hashing import _new_hasher, hash_bytes, hash_file, hash_stream
+from .hashing import (default_integrity_algo, hash_bytes, hash_file, hash_stream,
+                      integrity_hasher_factory)
 from .types import (ConnectivityRow, PhysicalRange, MslConnArpEntry, MslConnIfaceStats,
                     MslConnIPv4Route, MslConnIPv6Route, MslConnMibCounter,
                     MslConnPacketSocket, MslConnSocketFamilyAgg,
@@ -43,6 +45,40 @@ from .types import (ConnectivityRow, PhysicalRange, MslConnArpEntry, MslConnIfac
                     MslVasEntry)
 
 logger = logging.getLogger("memdiver.msl.writer")
+
+# HashAlgo for writers constructed without an explicit ``hash_algo`` (see
+# :func:`default_hash_algo`); None = BLAKE3 when computable, else SHA-256.
+_DEFAULT_HASH_ALGO: ContextVar[Optional[int]] = ContextVar(
+    "memdiver_msl_default_hash_algo", default=None)
+
+
+@contextmanager
+def default_hash_algo(hash_algo: int):
+    """Make every :class:`MslWriter` built inside the block (with no explicit
+    ``hash_algo``) use *hash_algo*, e.g. to have an importer or materializer
+    that builds its own writer emit a SHA-256 chain."""
+    integrity_hasher_factory(hash_algo)  # refuse an unusable algo up front
+    token = _DEFAULT_HASH_ALGO.set(HashAlgo(hash_algo))
+    try:
+        yield
+    finally:
+        _DEFAULT_HASH_ALGO.reset(token)
+
+
+def resolve_hash_algo(hash_algo: Optional[int] = None) -> HashAlgo:
+    """The HashAlgo a writer declares AND hashes with.
+
+    Explicit *hash_algo* wins, then :func:`default_hash_algo`, then BLAKE3
+    (spec default) when the ``blake3`` package is importable, else SHA-256.
+    The declared algorithm is never silently substituted: an explicit BLAKE3
+    without ``blake3`` raises :class:`~.hashing.HashAlgoUnavailable`.
+    """
+    if hash_algo is None:
+        hash_algo = _DEFAULT_HASH_ALGO.get()
+    if hash_algo is None:
+        hash_algo = default_integrity_algo()
+    integrity_hasher_factory(hash_algo)
+    return HashAlgo(hash_algo)
 
 _ZERO_HASH = b"\x00" * 32
 _ZERO_UUID = b"\x00" * 16
@@ -132,6 +168,9 @@ def _padded_str_len(s: str) -> int:
 def _file_digest_or_zero(path: Optional[Path]) -> bytes:
     """Return BLAKE3 digest of *path* via streamed reads, or zeros if missing.
 
+    Raises :class:`~.hashing.HashAlgoUnavailable` without the ``blake3``
+    package: the field is fixed BLAKE3, so there is no substitute digest.
+
     Handles the TOCTOU-safe path: we attempt the read directly and swallow
     FileNotFoundError rather than pre-checking with .exists().
     """
@@ -157,7 +196,7 @@ class ModuleEntrySpec:
     module_size: int
     path: str
     version: str = ""
-    disk_hash: bytes = b""  # 32 bytes BLAKE3, or empty/short -> zero-padded
+    disk_hash: bytes = b""  # 32 bytes H(HashAlgo of the file), or empty/short -> zero-padded
     # Filled in by writer at emit time; users do not set this.
     module_uuid: Optional[UUID] = None
 
@@ -305,10 +344,16 @@ class MslWriter:
                  region_block_cap: int = REGION_BLOCK_CAP,
                  dump_uuid: Optional[UUID] = None,
                  timestamp_ns: Optional[int] = None,
-                 clock_source: int = 0):
+                 clock_source: int = 0,
+                 hash_algo: Optional[int] = None):
         """*dump_uuid* / *timestamp_ns* / *clock_source* override the file
         header fields (default: fresh uuid4, write time, 0). Used when a file
         is rewritten from an existing ``.msl`` and must keep its identity.
+
+        *hash_algo* (spec Table 12) is the integrity hash the header declares
+        and PrevHash / FileHash / SegmentHash are computed with; see
+        :func:`resolve_hash_algo` for the default. Module Entry DiskHash is
+        caller-supplied and must use the same algorithm.
         """
         self._path = Path(path)
         self._pid = pid
@@ -320,6 +365,8 @@ class MslWriter:
         self._dump_uuid = dump_uuid if dump_uuid is not None else uuid4()
         self._timestamp_ns = timestamp_ns
         self._clock_source = clock_source
+        self._hash_algo = resolve_hash_algo(hash_algo)
+        self._new_hasher = integrity_hasher_factory(self._hash_algo)
         # Generic blocks (memory regions, key hints, related dumps, ...)
         # in user call order. Each entry is (block_type, payload, block_uuid,
         # parent_uuid_bytes, flags). `flags` carries BlockFlag bits — bit 0
@@ -388,7 +435,7 @@ class MslWriter:
         When *compression* is anything other than CompAlgo.NONE, the
         block payload is run through the chosen codec and the block
         header's flag bits are set so the reader transparently
-        decompresses on read. The BLAKE3 integrity chain hashes the
+        decompresses on read. The HashAlgo integrity chain hashes the
         on-disk (compressed) bytes, so chain validation works unchanged.
 
         Regions larger than the writer's region block cap are split into
@@ -990,7 +1037,7 @@ class MslWriter:
         """Write the file block-by-block with O(chunk) peak memory.
 
         Produces the same layout as the plaintext write() path: header with
-        the exact pre-computed BlockCount and CapBitmap, BLAKE3-chained
+        the exact pre-computed BlockCount and CapBitmap, HashAlgo-chained
         blocks, EoC FileHash over header + every prior block, then the
         registered extension segments. The prev_hash chain and EoC hasher
         are updated incrementally while bytes are written, and streamed
@@ -1007,9 +1054,9 @@ class MslWriter:
             self._write_streaming_encrypted(ordered)
             return
         file_header = self._encode_base_header(encrypted=False, block_count=len(ordered))
-        file_hasher = _new_hasher()
+        file_hasher = self._new_hasher()
         file_hasher.update(file_header)
-        prev_hash = hash_bytes(file_header)  # §4.4: Block 0 chains from the header
+        prev_hash = self._hash_bytes(file_header)  # §4.4: Block 0 chains from the header
         self._require_eoc_for_extensions(ordered)
         with self._atomic_output() as f:
             f.write(file_header)
@@ -1019,12 +1066,24 @@ class MslWriter:
                                                      len(ordered))
                 header = self._encode_block_header(block_type, len(payload), block_uuid,
                                                    parent_uuid, prev_hash, flags)
-                prev_hash = _stream_block(f, file_hasher, header, payload)
+                prev_hash = _stream_block(f, file_hasher, self._new_hasher(), header,
+                                          payload)
             # prev_hash is now H(EoC block): extension segments chain from it.
             self._emit_extension_segments(f.write, prev_hash, chained=True,
-                                          hasher=hash_bytes)
+                                          hasher=self._hash_bytes)
         logger.info("Wrote MSL file (streaming): %s (%d blocks%s)",
                     self._path, len(ordered), self._extension_note())
+
+    @property
+    def hash_algo(self) -> HashAlgo:
+        """The integrity HashAlgo this writer declares and hashes with."""
+        return self._hash_algo
+
+    def _hash_bytes(self, data: bytes) -> bytes:
+        return hash_bytes(data, factory=self._new_hasher)
+
+    def _hash_stream(self, chunks) -> bytes:
+        return hash_stream(chunks, factory=self._new_hasher)
 
     def _prepare_ordered_blocks(self) -> List[Tuple[int, bytes, UUID, bytes, int]]:
         """Finalize late-bound payloads, ensure the output dir, return blocks."""
@@ -1063,12 +1122,12 @@ class MslWriter:
             raise
 
     def _write_plaintext(self, ordered: List[Tuple[int, bytes, UUID, bytes, int]]) -> None:
-        """Write an unencrypted file: 64-byte header, BLAKE3-chained blocks,
+        """Write an unencrypted file: 64-byte header, HashAlgo-chained blocks,
         then the registered extension segments chained from the EoC block."""
         self._require_eoc_for_extensions(ordered)
         file_header = self._encode_base_header(encrypted=False, block_count=len(ordered))
         encoded_blocks: List[Optional[bytes]] = []
-        prev_hash = hash_bytes(file_header)  # §4.4: Block 0 chains from the header
+        prev_hash = self._hash_bytes(file_header)  # §4.4: Block 0 chains from the header
         eoc_index: Optional[int] = None
 
         for idx, (block_type, payload, block_uuid, parent_uuid, flags) in enumerate(ordered):
@@ -1080,13 +1139,13 @@ class MslWriter:
                                              block_uuid, parent_uuid,
                                              prev_hash, flags)
             encoded_blocks.append(block_data)
-            prev_hash = hash_bytes(block_data)
+            prev_hash = self._hash_bytes(block_data)
 
         if eoc_index is not None:
             self._finalize_end_of_capture(
                 encoded_blocks, file_header, eoc_index, prev_hash, ordered,
             )
-            prev_hash = hash_bytes(encoded_blocks[eoc_index])
+            prev_hash = self._hash_bytes(encoded_blocks[eoc_index])
 
         with self._atomic_output() as f:
             f.write(file_header)
@@ -1096,7 +1155,7 @@ class MslWriter:
             # Extension segments (spec 4.6): chained from H(EoC). Readers
             # without segment support stop at EoC and ignore them.
             self._emit_extension_segments(f.write, prev_hash, chained=True,
-                                          hasher=hash_bytes)
+                                          hasher=self._hash_bytes)
         logger.info("Wrote MSL file: %s (%d blocks%s)",
                     self._path, len(ordered), self._extension_note())
 
@@ -1133,7 +1192,7 @@ class MslWriter:
         stream_parts: List[bytes] = list(pre_eoc)
         if eoc_entry is not None:
             eoc_payload_stub, eoc_uuid = eoc_entry
-            file_hash = hash_stream((file_header, kem_ct, *pre_eoc))
+            file_hash = self._hash_stream((file_header, kem_ct, *pre_eoc))
             new_eoc_payload = _eoc_payload_with_hash(eoc_payload_stub, file_hash,
                                                      len(ordered))
             stream_parts.append(self._encode_block(
@@ -1142,7 +1201,7 @@ class MslWriter:
             ))
         # Extension segments inside the encrypted region, after EoC.
         self._emit_extension_segments(stream_parts.append, _ZERO_HASH,
-                                      chained=False, hasher=hash_bytes)
+                                      chained=False, hasher=self._hash_bytes)
         block_stream = b"".join(stream_parts)
 
         ciphertext_and_tag = aead_encrypt(cfg.enc_algo, cek, nonce, aad, block_stream)
@@ -1223,7 +1282,7 @@ class MslWriter:
         hasher to avoid materializing a concatenated digest input — MSL
         files can easily reach multi-GB when memory regions are included.
         """
-        file_hash = hash_stream(
+        file_hash = self._hash_stream(
             (file_header, *(b for b in encoded_blocks if b is not None))
         )
         _, eoc_payload_stub, eoc_uuid, _, _ = ordered[eoc_index]
@@ -1271,7 +1330,7 @@ class MslWriter:
         whose BlockCount counts the terminator too.
         """
         for spec in self._extension_segments:
-            segment_hasher = _new_hasher()
+            segment_hasher = self._new_hasher()
             for (block_type, payload, block_uuid, parent_uuid, flags) in spec.blocks:
                 block = self._encode_block(block_type, payload, block_uuid, parent_uuid,
                                            prev_hash if chained else _ZERO_HASH, flags)
@@ -1289,8 +1348,7 @@ class MslWriter:
             prev_hash = hasher(terminator)
         return prev_hash
 
-    def _encode_base_header(self, *, encrypted: bool, block_count: int,
-                            hash_algo: int = HashAlgo.BLAKE3) -> bytes:
+    def _encode_base_header(self, *, encrypted: bool, block_count: int) -> bytes:
         # binary format 1.1 per MSL Specification v1.0.0 (spec Table 3).
         # Layout: magic(8) endian(1) hdrsize(1) version(2) flags(4)
         # capbitmap(8) dumpuuid(16) timestamp(8) ostype(2) archtype(2)
@@ -1309,7 +1367,8 @@ class MslWriter:
             FILE_MAGIC, Endianness.LITTLE, header_size, version,
             flags, self._cap_bitmap, self._dump_uuid.bytes,
             self._header_timestamp_ns(), self._os_type, self._arch_type,
-            self._pid, self._clock_source, block_count, hash_algo,
+            self._pid, self._clock_source, block_count,
+            self._hash_algo,
         )
 
     def _header_timestamp_ns(self) -> int:
@@ -1375,7 +1434,7 @@ class MslWriter:
         file_header, kem_ct, cek, nonce = self._encryption_envelope()
         sealer = aead_stream_encryptor(cfg.enc_algo, cek, nonce,
                                        encryption_aad(file_header, kem_ct))
-        file_hasher = _new_hasher()
+        file_hasher = self._new_hasher()
         file_hasher.update(file_header)
         file_hasher.update(kem_ct)
         eoc_entry: Optional[Tuple[bytes, UUID]] = None
@@ -1397,7 +1456,7 @@ class MslWriter:
                     _ZERO_UUID, _ZERO_HASH, 0)))
             self._emit_extension_segments(
                 lambda data: f.write(sealer.update(data)), _ZERO_HASH,
-                chained=False, hasher=hash_bytes)
+                chained=False, hasher=self._hash_bytes)
             cipher_len = f.tell() - len(file_header) - len(kem_ct)
             f.write(sealer.finalize())
             _patch_cipher_len(f, cipher_len)
@@ -1573,9 +1632,9 @@ class _StreamedRegionPayload:
             done += want
 
 
-def _stream_block(f, file_hasher, header: bytes, payload) -> bytes:
-    """Write one block, feeding the file hasher; return the block's hash."""
-    block_hasher = _new_hasher()
+def _stream_block(f, file_hasher, block_hasher, header: bytes, payload) -> bytes:
+    """Write one block, feeding the file hasher and the fresh *block_hasher*;
+    return the block's hash."""
     pieces = (payload.iter_pieces() if isinstance(payload, _StreamedRegionPayload)
               else (payload,))
     for piece in itertools.chain((header,), pieces):

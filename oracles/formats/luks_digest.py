@@ -10,7 +10,8 @@ ciphertext is involved.
   segments bound to that digest, ready for a ``dmsetup`` table).
 * ``rejected`` -- the PBKDF2 digest differs, or the key has the wrong length.
 * ``error``    -- no verdict: the iteration count exceeds ``max_iterations`` or the
-  per-call budget (``refused``), or the header is malformed / names an unknown hash.
+  per-call budget (``refused``), or the verdict is about the sample (``undecided``: the
+  header is malformed, names an unknown hash, or holds more digests than are tried).
 
 Sample (``make_sample``, at most 8 KiB)::
 
@@ -63,8 +64,6 @@ MAX_ZERO_RUN = 8
 # 400,000 os-random keys per length (observed minimum): 16 -> 3.33, 24 -> 3.86, 32 -> 4.35,
 # 48 -> 4.91, 64 -> 5.32. The thresholds sit below every observed value.
 MIN_KEY_ENTROPY = {16: 3.2, 24: 3.7, 32: 4.3, 48: 4.6, 64: 5.0}
-_ERROR_MARKERS = ("malformed", "unsupported hash", "not a LUKS header", "JSON area unavailable",
-                  "no pbkdf2 digest", "not bytes-like", "empty key")
 
 
 # --------------------------------------------------------------------------
@@ -301,7 +300,7 @@ class LuksDigestOracle:
                                  self._evidence(verdict))
         if getattr(verdict, "refused", False):
             return self._verdict("error", "refused: " + verdict.detail)
-        if any(marker in verdict.detail for marker in _ERROR_MARKERS):
+        if getattr(verdict, "undecided", False):  # about the SAMPLE, not the key
             return self._verdict("error", verdict.detail)
         return self._verdict("rejected", verdict.detail)
 

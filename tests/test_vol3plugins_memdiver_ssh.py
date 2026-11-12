@@ -256,7 +256,8 @@ def _libssh_heap(k_raw, h, derived, own_keys=True):
     # derived bytes after them, 32-byte hmac-sha2-256 keys
     keys = [derived[c][:32] if own_keys else rand(64) for c in ("A", "B", "D", "C", "E", "F")]
     key_vas = [heap.put(0xB00 + 0x80 * i, k) for i, k in enumerate(keys)]
-    heap.put(0x1000, struct.pack("<Q", bn_va))                 # shared_secret (struct start)
+    # shared_secret (struct start), at the libssh 0.10 layout offset before session_id_len
+    heap.put(0x1100 - E.LIBSSH_SHARED_SECRET_BACK[0], struct.pack("<Q", bn_va))
     heap.put(0x1100, struct.pack("<QQQQ6Q", 32, sid_va, 32, h_va, *key_vas))
     return heap
 
@@ -275,6 +276,72 @@ def test_libssh_crypto_struct_is_tier_a_and_a_wrong_k_is_rejected():
     bad = E.analyze(_libssh_heap(k_raw, h, d, own_keys=False).memory(), "client")
     assert not _rows(bad, proven=E.PROVEN)
     assert [r.proven for r in _rows(bad, tier="A")] == [E.REJECTED]
+
+
+def _unrelated_bignum(heap, at):
+    """An unrelated OpenSSL BIGNUM (another struct's), its pointer stored at ``at``."""
+    d_va = heap.put(0x6000, high_bit(32))
+    heap.put(at, struct.pack("<Q", heap.put(0x6100, struct.pack("<QiiiI", d_va, 4, 4, 0, 0))))
+
+
+def test_libssh_unrelated_bignum_never_rejects_when_shared_secret_is_gone():
+    """R2-3: shared_secret NULL (freed/wiped); another BIGNUM pointer in the lookback is no K
+    of this struct, so its keys must not be ``rejected`` -- no verdict at all."""
+    k_raw, h = low_bit(32), rand(32)
+    d = ssh_kdf.derive_all(ssh_kdf.encode_mpint(k_raw), h, h, 64, "sha256")
+    heap = _libssh_heap(k_raw, h, d)
+    heap.put(0x1100 - E.LIBSSH_SHARED_SECRET_BACK[0], bytes(8))   # shared_secret = NULL
+    _unrelated_bignum(heap, 0x1100 - 0x200)
+    analysis = E.analyze(heap.memory(), "client", "libssh")
+    assert not _rows(analysis, proven=E.REJECTED) and not _rows(analysis, proven=E.PROVEN)
+    assert analysis.stats["libssh"] == 1 and analysis.stats["libssh-anchored-K"] == 0
+
+
+def test_libssh_unlisted_layout_still_proves_but_never_rejects():
+    """K at an offset no known build uses: the lookback still proves (self-certifying), but a
+    struct whose K is not layout-anchored is never rejected."""
+    k_raw, h = low_bit(32), rand(32)
+    d = ssh_kdf.derive_all(ssh_kdf.encode_mpint(k_raw), h, h, 64, "sha256")
+    for own_keys, letters in ((True, 6), (False, 0)):
+        heap = _libssh_heap(k_raw, h, d, own_keys)
+        heap.put(0x1100 - E.LIBSSH_SHARED_SECRET_BACK[0], bytes(8))
+        heap.put(0x1000, struct.pack("<Q", heap.base + 0x900))     # the BIGNUM, unlisted slot
+        analysis = E.analyze(heap.memory(), "client", "libssh")
+        assert len({r.letter for r in _rows(analysis, proven=E.PROVEN)}) == letters
+        assert not _rows(analysis, proven=E.REJECTED)
+
+
+def test_libssh_anchored_k_needs_one_valid_bignum_at_a_listed_slot():
+    k_raw, h = low_bit(32), rand(32)
+    d = ssh_kdf.derive_all(ssh_kdf.encode_mpint(k_raw), h, h, 64, "sha256")
+    heap = _libssh_heap(k_raw, h, d)
+    va = heap.base + 0x1100
+    assert E._libssh_anchored_k(heap.memory(), va) == ssh_kdf.encode_mpint(k_raw)
+    heap.put(0x1100 - E.LIBSSH_SHARED_SECRET_BACK[0], struct.pack("<Q", heap.base + 0x7FF8))
+    assert E._libssh_anchored_k(heap.memory(), va) is None        # not a BIGNUM there
+
+
+def test_ssh_key_ending_a_segment_is_still_matched():
+    """R2-x: a derived key in the last 16 bytes of a segment (a full 32/64-byte read fails as a
+    unit) is still found and proven."""
+    k_raw, h = low_bit(32), rand(32)
+    d = ssh_kdf.derive_all(ssh_kdf.encode_mpint(k_raw), h, h, 64, "sha256")
+    heap = _libssh_heap(k_raw, h, d)
+    tail_va = heap.base + 0x20000 - 16
+    heap.put(0xB00, struct.pack("<Q", tail_va) + rand(8))         # encryptIV -> segment end
+    heap.put(0x1100 + 32, struct.pack("<Q", tail_va))
+    memory = heap.memory([(tail_va, d["A"][:16])])
+    proven = {r.letter: r for r in _rows(E.analyze(memory, "client"), proven=E.PROVEN)}
+    assert set(proven) == set("ABCDEF") and tail_va in proven["A"].addresses
+    assert proven["A"].key == d["A"][:16]
+
+
+def test_memory_read_upto_clamps_to_the_segment_end():
+    memory = E.Memory([(0x1000, b"a" * 16), (0x3000, b"c" * 8)])
+    assert memory.read(0x1008, 32) is None and memory.read_upto(0x1008, 32) == b"a" * 8
+    assert memory.read_upto(0x3000, 4) == b"cccc"
+    assert memory.read_upto(0x1010, 4) is None and memory.read_upto(0x0FFF, 4) is None
+    assert memory.read_upto(0x1000, 0) is None
 
 
 def test_resident_aes_schedule_fixes_the_key_length():

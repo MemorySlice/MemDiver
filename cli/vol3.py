@@ -294,7 +294,9 @@ def _add_synth_exec(actions) -> None:
                     "passed to the plugin, e.g. `vol3 exec --image x.msl msl.info` "
                     "or `vol3 exec --image img.lime -p <case>/vol3/plugins "
                     "mymod.MyPlugin --pid 42`. vol GLOBAL options after the name "
-                    "(-p, --log, any single-dash flag) are refused; path arguments "
+                    "(-p -s -l -u -v --cache-path --clear-cache --offline --parallelism, "
+                    "their abbreviations and short clusters, a bare --) are refused; "
+                    "plugin flags such as --output/--filter/--save are fine; path arguments "
                     "the plugin itself takes are passed through unchecked.")
     exe.add_argument("--image", required=True, dest="image_path",
                      help="Memory image / .msl for vol -f")

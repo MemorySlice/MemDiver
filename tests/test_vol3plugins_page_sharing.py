@@ -15,6 +15,7 @@ pytest.importorskip("volatility3")
 from memdiver.vol3plugins.memdiver import frames as F  # noqa: E402
 from memdiver.vol3plugins.memdiver import page_sharing as PS  # noqa: E402
 from memdiver.vol3plugins.memdiver import process_scope  # noqa: E402
+from memdiver.vol3plugins.memdiver import sibling_shape as SS  # noqa: E402
 from tests._synthetic_pagetables import (  # noqa: E402
     ACCESSED, DIRTY, P, RW, USER, PageTables, PhysMemory, layers,
 )
@@ -61,44 +62,104 @@ def test_build_id_absent_or_unreadable_or_not_elf():
     assert PS.note_build_id(b"\xff" * 12) is None  # oversized namesz: stop, never overrun
 
 
-# --- grouping and shape --------------------------------------------------------------------
+# --- grouping and shape: the plugin adapter over sibling_shape.py --------------------------
 
-def _member(pid, ppid, layout, identity="build-id:aa"):
-    return PS.Member(pid, ppid, "x", "proc%d" % pid, [], identity, "aa", "/x", layout)
-
-
-def test_forked_siblings_share_layout_and_parent():
-    listener, a, b = _member(10, 1, (1,)), _member(11, 10, (1,)), _member(12, 10, (1,))
-    parent_of = {10: 1, 11: 10, 12: 10}
-    assert PS.group_shape([listener, a, b], parent_of) == PS.FORKED
-    assert PS.layout_labels([listener, a, b]) == {10: "L1", 11: "L1", 12: "L1"}
+def _ev(exec_id):
+    return SS.Evidence(exe_file=0xF000 + exec_id, anon_vma_roots=frozenset({0xA000 + exec_id}))
 
 
-def test_independent_instances_have_their_own_aslr_layout():
-    members = [_member(20, 1, (1,)), _member(21, 1, (2,)), _member(22, 1, (3,))]
-    assert PS.group_shape(members, {20: 1, 21: 1, 22: 1}) == PS.INDEPENDENT
+def _member(pid, ppid, layout, identity="build-id:aa", exec_id=1, build_id="aa", exe="/x"):
+    return PS.Member(pid, ppid, "x", "proc%d" % pid, [], identity, build_id, exe, layout,
+                     _ev(exec_id))
 
 
-def test_same_layout_without_lineage_is_not_forked():
-    assert PS.pair_shape(_member(30, 2, (1,)), _member(31, 3, (1,)), {30: 2, 31: 3}) == \
-        PS.INDEPENDENT
+def _shapes(groups):
+    return [(g.number, g.rule.shape, [m.pid for m in g.members]) for g in groups]
+
+
+def test_forked_siblings_listener_listed_but_not_in_the_shape():
+    members = [_member(10, 1, (1,)), _member(11, 10, (1,)), _member(12, 10, (1,))]
+    (group,) = PS.sibling_groups(members, split=True)
+    assert _shapes([group]) == [(1, PS.FORKED, [10, 11, 12])]
+    assert group.layouts == {10: "L1", 11: "L1", 12: "L1"}
+    assert [(m.record.pid, m.role, m.analysed) for m in group.rule.members] == [
+        (10, "listener", False), (11, "child", True), (12, "child", True)]
+
+
+def test_independent_instances_and_same_layout_without_fork_evidence():
+    members = [_member(20, 1, (1,), exec_id=20), _member(21, 1, (1,), exec_id=21),
+               _member(22, 1, (3,), exec_id=22)]
+    (group,) = PS.sibling_groups(members, split=True)
+    assert group.rule.shape == PS.INDEPENDENT and group.rule.family_root is None
+    assert group.layouts == {20: "L1", 21: "L1", 22: "L2"}  # diagnostic only
 
 
 def test_reexec_monitor_with_forked_child_is_mixed():
-    """OpenSSH 9.6: each monitor is re-exec'd (own layout), its session is forked from it."""
-    members = [_member(40, 1, (1,)), _member(41, 40, (2,)), _member(42, 41, (2,)),
-               _member(43, 40, (3,)), _member(44, 43, (3,))]
-    parent_of = {40: 1, 41: 40, 42: 41, 43: 40, 44: 43}
-    assert PS.group_shape(members, parent_of) == PS.MIXED
-    assert PS.layout_labels(members) == {40: "L1", 41: "L2", 42: "L2", 43: "L3", 44: "L3"}
-    assert PS.is_ancestor(40, 44, parent_of) and not PS.is_ancestor(41, 44, parent_of)
-    assert PS.group_shape(members[:1], parent_of) == PS.SINGLE
+    """OpenSSH 9.6: each monitor is re-exec'd (own exec), its session is forked from it."""
+    members = [_member(40, 1, (1,), exec_id=1), _member(41, 40, (2,), exec_id=2),
+               _member(42, 41, (2,), exec_id=2), _member(43, 40, (3,), exec_id=3),
+               _member(44, 43, (3,), exec_id=3)]
+    (group,) = PS.sibling_groups(members, split=True)
+    assert group.rule.shape == PS.MIXED and group.rule.family_root == 40
+    assert group.layouts == {40: "L1", 41: "L2", 42: "L2", 43: "L3", 44: "L3"}
 
 
-def test_group_by_identity_keeps_first_seen_order():
-    members = [_member(1, 0, (1,), "build-id:b"), _member(2, 0, (1,), "exe:/a"),
-               _member(3, 0, (1,), "build-id:b")]
-    assert [[m.pid for m in g] for g in PS.group_by_identity(members)] == [[1, 3], [2]]
+def test_group_splits_identities_and_families_singles_kept():
+    members = [_member(1, 0, (1,), "build-id:b", build_id="b"),
+               _member(2, 0, (1,), "exe:/a", build_id=None, exe="/a"),
+               _member(3, 0, (1,), "build-id:b", build_id="b")]
+    groups = PS.sibling_groups(members, split=True)
+    assert [(g.rule.shape, [m.pid for m in g.members]) for g in groups] == [
+        (PS.FORKED, [1, 3]), (PS.SINGLE, [2])]
+    (whole,) = PS.sibling_groups(members, split=False)
+    assert whole.rule.identity_kind == "selection" and [m.pid for m in whole.members] == [1, 2, 3]
+    assert PS.sibling_groups([], split=False) == []
+
+
+def test_member_record_and_pair_rows():
+    members = [_member(10, 1, (1, 2, 3, 4)), _member(11, 10, (1, 2, 3, 4)),
+               _member(12, 10, (1, 2, 3, 4), exec_id=9)]
+    record = PS.member_record(members[0])
+    assert (record.layout, record.build_id_source, record.evidence) == (
+        (1, 2, 3, 4), "elf_note", _ev(1))
+    (group,) = PS.sibling_groups(members, split=True)
+    rows = [row for _depth, row in PS.pair_rows([group])]
+    # the listener's pairs are listed for audit; only 11-12 decides the shape
+    assert [r[:7] for r in rows] == [
+        (1, PS.INDEPENDENT, 10, 11, False, "same_exec", "E5+E2"),
+        (1, PS.INDEPENDENT, 10, 12, False, "different_exec", "E5+E2"),
+        (1, PS.INDEPENDENT, 11, 12, True, "different_exec", "E5+E2")]
+    assert rows[0][7:] == ("-", "same", "-", "-", "same")
+    assert [c for c, _t in PS.PAIR_COLUMNS][:7] == [
+        "Group", "Shape", "PID", "PeerPID", "InShape", "Relation", "DecidedBy"]
+
+
+def test_vma_records_keeps_the_vmas_read_before_an_unreadable_node():
+    """R2-8: one unreadable maple node no longer kills the run."""
+    from volatility3.framework import exceptions
+
+    class Vma(SimpleNamespace):
+        def get_protection(self):
+            return "rw-"
+
+        def get_name(self, context, task):
+            return "anon"
+
+    def vma_iter():
+        yield Vma(vm_start=0x1000, vm_end=0x2000, vm_flags=VM_RW, vm_file=0)
+        raise exceptions.InvalidAddressException("layer", 0xdead, "maple node unreadable")
+
+    task = SimpleNamespace(pid=7, mm=SimpleNamespace(start_brk=0, brk=0, get_vma_iter=vma_iter))
+    (record,) = PS.vma_records(None, task)
+    assert (record.start, record.end, record.perms) == (0x1000, 0x2000, "rw-")
+
+
+def test_comm_option_documents_one_flag_with_several_names():
+    """S-2: stock vol keeps only the last of a repeated --comm; the help says so."""
+    (comm,) = [r for r in PS.PageSharing.get_requirements() if r.name == "comm"]
+    assert "--comm dropbear sshd" in comm.description and "last" in comm.description
+    assert "--comm dropbear sshd --group" in PS.__doc__
+    assert "--comm dropbear --comm" not in PS.__doc__
 
 
 # --- selection helpers (process_scope additions) -----------------------------------------
@@ -190,5 +251,48 @@ def test_is_code_needs_file_backed_exec_without_write():
 
 def test_plugin_declares_the_documented_options():
     names = {r.name for r in PS.PageSharing.get_requirements()}
-    assert {"kernel", "pid", "comm", "group", "per_vma", "global", "dump"} <= names
+    assert {"kernel", "pid", "comm", "group", "pairs", "per_vma", "global", "dump"} <= names
     assert [c for c, _t in PS.COUNTER_COLUMNS][-1] == "PatchedCode"
+
+
+def test_member_identity_is_the_rule_identity():
+    """One identity concept: ``Member.identity`` is :func:`sibling_shape.identity` labelled."""
+    assert PS.identity_label(SS.Record(1, 0, "x", "/a", "bb")) == "build-id:bb"
+    assert PS.identity_label(SS.Record(1, 0, "x", "/a", None)) == "exe:/a"
+    assert PS.identity_label(SS.Record(1, 0, "x", None, None)) == "comm:x"
+    member = _member(2, 0, (1,), "exe:/a", build_id=None, exe="/a")
+    assert PS.identity_label(PS.member_record(member)) == member.identity
+
+
+def test_with_evidence_reads_each_member_with_its_own_layer_and_vmas(monkeypatch):
+    seen = []
+
+    class Reader:
+        def collect(self, task, layer, vmas):
+            seen.append((task, layer, vmas))
+            return _ev(task)
+
+    monkeypatch.setattr(PS.sibling_evidence.EvidenceReader, "for_kernel",
+                        classmethod(lambda cls, context, name: Reader()))
+    context = SimpleNamespace(layers={"proc1": "L1", "proc2": "L2"})
+    members = [_member(1, 0, (1,))._replace(evidence=None, raw_vmas=["v1"]),
+               _member(2, 0, (1,))._replace(evidence=None, raw_vmas=["v2"])]
+    out = PS.with_evidence(context, "kernel", members, {1: 1, 2: 2}, [2])
+    assert seen == [(2, "L2", ["v2"])]
+    assert (out[0].evidence, out[1].evidence) == (None, _ev(2))
+
+
+def test_e3_frame_map_comes_from_the_page_walk():
+    """``walked_anon_map`` keeps resident private-anon frames (file/VM_SHARED/zero out)."""
+    anon = PS.VmaRecord(0x1000, 0x3000, 0x3, False, "rw-", "")
+    lib = PS.VmaRecord(0x8000, 0x9000, 0x5, True, "r-x", "/lib")
+    shm = PS.VmaRecord(0x9000, 0xA000, 0x3 | PS.sibling_evidence.VM_SHARED, False, "rw-", "")
+
+    def frame(va, pfn, state=F.RESIDENT):
+        return F.PageFrame(va=va, length=F.PAGE_SIZE, pfn=pfn, entry=0, page_size=F.PAGE_SIZE,
+                           state=state)
+
+    walked = [(anon, frame(0x1000, 7)), (anon, frame(0x2000, 9)),
+              (anon, frame(0x2000 + F.PAGE_SIZE, None, F.NOT_RESIDENT)),
+              (lib, frame(0x8000, 11)), (shm, frame(0x9000, 12))]
+    assert PS.sibling_evidence.walked_anon_map(walked, zero={9}) == {0x1000: 7}

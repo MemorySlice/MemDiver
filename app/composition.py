@@ -89,6 +89,32 @@ def raise_if_locked(source: object) -> None:
         raise EncryptedDumpLockedError(key.hint)
 
 
+# ── The compressed-capture guard (vol3 exec + vol3 synth) ─────────────
+
+_GZIP_MAGIC = b"\x1f\x8b"
+
+
+def refuse_compressed_capture(path: "Path", code: str) -> None:
+    """Raise a coded INVALID_INPUT :class:`CapabilityError` when *path* is gzip-compressed.
+
+    vol and the layer readers do not decompress: a ``.msl.gz`` reads as "not an
+    MSL capture layer" (``msl.info`` -> ok with 0 rows; a synth run -> proven
+    false), a silent wrong answer. *code* is the caller's error code.
+    Unreadable files are left to the caller.
+    """
+    from memdiver.core.service_errors import CapabilityError, ErrorCategory
+
+    try:
+        with open(path, "rb") as handle:
+            magic = handle.read(2)
+    except OSError:
+        return
+    if magic == _GZIP_MAGIC:
+        raise CapabilityError(
+            f"compressed capture: decompress first, e.g. gunzip -k {path}",
+            category=ErrorCategory.INVALID_INPUT, code=code)
+
+
 # ── Builders (function-local imports; downward-only) ──────────────────
 
 def build_tool_session() -> "ToolSession":
@@ -169,6 +195,8 @@ __all__ = [
     "key_material_from_hex",
     # the shared locked-container guard
     "raise_if_locked",
+    # the shared compressed-capture guard
+    "refuse_compressed_capture",
     # app-layer cached openers
     "cached_dump_source",
     "cached_msl_reader",

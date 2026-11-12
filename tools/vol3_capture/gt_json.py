@@ -34,6 +34,13 @@ Subcommands
         Fold sibling_frames.py's collected members + the plan's per-connection
         ground truth into ``siblings[]`` (one record per member), plus
         ``keys[]`` entries per connection.
+  lineage FRAGS COLLECTED_JSON
+        Fold lineage/lineage_gt.py's collected cases (capture v2c,
+        ``--lineage-cases``) into ``lineage_cases[]`` (one record per case: members
+        with pid/ppid/pgid/sid, exe inode, AT_RANDOM bytes, layout, expected
+        relation to every other member, consistency self-checks). A case whose
+        members are not all alive, or whose procfs truth contradicts its claim,
+        also becomes a ``gaps[]`` entry.
   ecryptfs-fekek PASSPHRASE
         Print ``<fekek_hex> <signature>`` for an eCryptfs passphrase
         (ecryptfs-utils default salt, 65536 SHA-512 rounds).
@@ -394,6 +401,25 @@ def cmd_siblings(frags: str, plan_path: str, collected_path: str) -> None:
                         f"siblings:{group['group']}:{conn['conn_id']}")
 
 
+def lineage_gaps(collected: dict) -> list[dict]:
+    """``gaps[]`` entries for cases that are not fully alive or not self-consistent."""
+    gaps = []
+    for case in collected["cases"]:
+        checks = case["consistency"]
+        if not checks.get("ok"):
+            gaps.append({"item": f"lineage:{case['case']}",
+                         "reason": f"consistency failed: {checks.get('failed')}"})
+    return gaps
+
+
+def cmd_lineage(frags: str, collected_path: str) -> None:
+    collected = _read_json(collected_path)
+    for case in collected["cases"]:
+        _append(frags, "lineage_cases", case)
+    for gap in lineage_gaps(collected):
+        _append(frags, "gaps", gap)
+
+
 def ecryptfs_fekek(passphrase: str) -> tuple[str, str]:
     digest = hashlib.sha512(ECRYPTFS_DEFAULT_SALT + passphrase.encode()).digest()
     for _ in range(ECRYPTFS_HASH_ROUNDS - 1):
@@ -457,7 +483,7 @@ COMMANDS = {
     "add": cmd_add, "key": cmd_key, "kernel": cmd_kernel, "wg": cmd_wg,
     "gap": cmd_gap, "btf": cmd_btf, "ssh-tier-a": cmd_ssh_tier_a,
     "ecryptfs-fekek": cmd_ecryptfs_fekek, "finalize": cmd_finalize,
-    "sibling-plan": cmd_sibling_plan, "siblings": cmd_siblings,
+    "sibling-plan": cmd_sibling_plan, "siblings": cmd_siblings, "lineage": cmd_lineage,
 }
 
 if __name__ == "__main__":

@@ -307,6 +307,9 @@ def _synth_guard_dumps(paths: Sequence[Path], km: Dict[str, Any],
     missing = [str(p) for p in paths if not p.exists()]
     if missing:
         raise FileNotFoundServiceError(f"File not found: {', '.join(missing)}")
+    from .composition import refuse_compressed_capture
+    for path in paths:
+        refuse_compressed_capture(path, "synth.vol3_plugin.compressed_capture")
     if probe:
         _synth_probe_dumps(paths, km, steps or _SynthSteps())
         return []

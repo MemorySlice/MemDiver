@@ -81,6 +81,25 @@ describe("validateDraft / buildSynthRequest", () => {
     expect(buildSynthRequest(d).oracle_sample_path).toBeUndefined();
   });
 
+  it("broadcasts the first dump's oracle sample like its key (not [path, null])", () => {
+    const d = draft({ dumps: [
+      { path: RUN1, secretHex: KEY1, samplePath: "/data/run_0001/cipher" },
+      { path: RUN2, secretHex: "", samplePath: "" },
+      { path: RUN2 + "x", secretHex: "", samplePath: "  " },
+    ] });
+    expect(validateDraft(d)).toEqual([]);
+    const req = buildSynthRequest(d);
+    expect(req.secret_hex).toBe(KEY1);
+    expect(req.oracle_sample_path).toBe("/data/run_0001/cipher");
+  });
+
+  it("keeps a sample given only for a later dump per dump", () => {
+    const d = draft({ dumps: [
+      { path: RUN1, secretHex: KEY1, samplePath: "" }, { path: RUN2, secretHex: KEY2, samplePath: CIPHER2 },
+    ] });
+    expect(buildSynthRequest(d).oracle_sample_path).toEqual([null, CIPHER2]);
+  });
+
   it("refuses a key given only for a later dump, bad hex, a bad name and no dumps", () => {
     expect(validateDraft(draft({ dumps: [
       { path: RUN1, secretHex: "", samplePath: "" }, { path: RUN2, secretHex: KEY2, samplePath: "" },

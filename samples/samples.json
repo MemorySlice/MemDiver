@@ -4,7 +4,7 @@
     "aes": {
       "file": "gocryptfs_aes.msl.gz",
       "msl": "gocryptfs_aes.msl",
-      "msl_sha256": "f0adcddf4f7acac3dd1441d326af18115e71e602d361b1209ebff157bc17ae39",
+      "msl_sha256": "231eb438927ae4c0ff9894ac308acf13e734a9da8792c0f075941d5bdea06fea",
       "oracle_sample": "gocryptfs_aes.oracle",
       "cipher": "aes",
       "pid": 65219,
@@ -33,7 +33,7 @@
     "xchacha": {
       "file": "gocryptfs_xchacha.msl.gz",
       "msl": "gocryptfs_xchacha.msl",
-      "msl_sha256": "1775474088861a57148c49f11762fab3788c00e877711139db248416ea77eef4",
+      "msl_sha256": "4edc707b6504e0172632feb5a40d99fe9c2c68fd095e285f9d6fe80c82cdd026",
       "oracle_sample": "gocryptfs_xchacha.oracle",
       "cipher": "xchacha",
       "pid": 65361,
@@ -63,7 +63,7 @@
   "tampered": {
     "file": "gocryptfs_aes_tampered.msl.gz",
     "msl": "gocryptfs_aes_tampered.msl",
-    "msl_sha256": "ae118a3d4bb9efb6de8da89812841b8f7f794dd89a6e6960c8cde8f83fee5410",
+    "msl_sha256": "6dab111e5432a637de4970d38121e04d5f80f53595b99d17dfa235373ceae156",
     "derived_from": "gocryptfs_aes.msl",
     "flipped_file_offset": 778208,
     "xor": "0x01",
@@ -91,7 +91,7 @@
     "libssh": {
       "file": "ssh_libssh_client.msl.gz",
       "msl": "ssh_libssh_client.msl",
-      "msl_sha256": "56aa2eca3b044780858162055b9b190df573e28f5d8b1adc086c35253142440c",
+      "msl_sha256": "db9692c1677ed67452e7f4477845e628d82b8a11fed58b8b8978787dc86e7b86",
       "implementation": "libssh",
       "version": "0.10.6/openssl/zlib (Debian bookworm libssh-dev)",
       "role": "client",
@@ -115,7 +115,7 @@
     "wolfssh": {
       "file": "ssh_wolfssh_client.msl.gz",
       "msl": "ssh_wolfssh_client.msl",
-      "msl_sha256": "9d37dd79a08ff3cd18f477cefb7871f14130a795815395ec40e5be3e35b290a3",
+      "msl_sha256": "21c7678b8d2790677e7ca728b7cc83140f3c6b37b956852d7ea7c058f69e727e",
       "implementation": "wolfssh",
       "version": "1.4.20 (wolfSSL 5.7.6-stable, built from source)",
       "role": "client",
@@ -145,7 +145,7 @@
   "wireguard_go": {
     "file": "wireguard_go_initiator.msl.gz",
     "msl": "wireguard_go_initiator.msl",
-    "msl_sha256": "8ff2d5518ebc8096f6c15d48bac10ead930354e74c98737a0a91108665760e9c",
+    "msl_sha256": "d4fe6e611a97140dfcd0f2c84590e5595b49127a724eac6e2e45082d9e3f9c0b",
     "pid": 42,
     "implementation": "wireguard-go 0.0.20250522 (f333402), Go 1.25, linux/arm64",
     "role": "initiator",
@@ -219,7 +219,7 @@
   "wireguard_go_psk": {
     "file": "wireguard_go_psk.msl.gz",
     "msl": "wireguard_go_psk.msl",
-    "msl_sha256": "7ffd9637d4893ea094884009e4eb094c46bf7a8ed377b4cd0c1345fa34fe874d",
+    "msl_sha256": "be0561b3b5965df1a9481cd6ab919159cf18b70bd14ce59180663c824d1ac4f8",
     "pid": 42,
     "implementation": "wireguard-go 0.0.20250522 (f333402), Go 1.25, linux/arm64",
     "role": "responder",

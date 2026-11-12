@@ -103,8 +103,13 @@ Every command prints a JSON payload, or writes it with `-o FILE`.
    ```
 
    Members are grouped by ELF build-id (fallback: executable path, then
-   `comm`), one group per process family. Each group has a shape: `forked`,
-   `independent` (separate ASLR) or `mixed`. The listener is listed but
+   `comm`), one group per process family. Within a group, a pair is the
+   same exec (`forked`) when `mm->exe_file` is shared or an `anon_vma` root
+   is shared; `AT_RANDOM` only confirms (Go zeroes it). Evidence that
+   disagrees gives `conflict`; `independent` needs the absence of any
+   evidence. `ppid` and the address-space layout are diagnostics, not the
+   rule. Single-member groups are listed too, as `single` (`--min-members`
+   defaults to 1). The listener is listed but
    not analysed unless you pass `--include-parent`. Each analysed member
    gets frame accounting within its group: `rss`, `private_dirty`,
    `shared_lineage` and so on, in bytes. `--open-views --case demo` also

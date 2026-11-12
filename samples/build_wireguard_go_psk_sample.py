@@ -12,7 +12,8 @@ right after it created the handshake response, so the peer handshake is in ``res
 and the PSK is an input of its chaining key), converts it with ``msl.importer`` and keeps only the
 Go heap arena that holds every key (a region selection; nothing inside the region changes).
 Writes ``wireguard_go_psk.msl.gz``, adds the ``wireguard_go_psk`` entry of ``samples.json`` (the
-other entries are kept) and rewrites ``SHA256SUMS``.  The PSK ground truth is the
+other entries are kept) and rewrites ``SHA256SUMS``. The slice has a SHA-256 integrity chain
+(``build_samples.SAMPLE_HASH_ALGO``), verifiable by a bare vol.  The PSK ground truth is the
 ``WG_PRESHARED_KEY`` line of the in-process keylog (also ``psk_ground_truth.json`` of the run).
 """
 
@@ -27,9 +28,10 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE))
 
-from build_samples import (ALL_CATEGORIES, KeyRegionSelection, gzip_to, region_summary,  # noqa: E402
-                           sha256_file, write_sums)
+from build_samples import (ALL_CATEGORIES, SAMPLE_HASH_ALGO, KeyRegionSelection, gzip_to,  # noqa: E402
+                           region_summary, sha256_file, write_sums)
 from build_wireguard_go_sample import _proven_rows  # noqa: E402
+from memdiver.msl.writer import default_hash_algo  # noqa: E402
 from memdiver.vol3plugins.memdiver import wireguard_go_engine as engine  # noqa: E402
 from tests import _wg_go_corpus as corpus  # noqa: E402
 
@@ -94,7 +96,8 @@ def main() -> int:
         print("set %s to the WireGuard rig's archive directory (with %s)" % (corpus.CORPUS_ENV, RUN),
               file=sys.stderr)
         return 2
-    with tempfile.TemporaryDirectory(prefix="memdiver-wg-psk-sample-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="memdiver-wg-psk-sample-") as tmp, \
+            default_hash_algo(SAMPLE_HASH_ALGO):
         entry = build(root, Path(tmp))
     manifest_path = HERE / "samples.json"
     manifest = json.loads(manifest_path.read_text())

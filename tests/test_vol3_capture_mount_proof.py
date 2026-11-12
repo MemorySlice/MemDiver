@@ -114,6 +114,13 @@ def test_parse_dmsetup_lines_of_all_three_volume_kinds():
     assert (vera.iv_offset, vera.device, vera.offset, vera.length) == (256, "7:2", 256, 130560)
 
 
+def test_parse_dmsetup_export_skips_the_status_comments_of_export_unverified():
+    """``--export dmsetup --export-unverified`` precedes each table with ``# status: ...``."""
+    text = "\n".join(["# status: gt_luks1 proven (O1+O2:luks-digest)", LUKS1, "",
+                      "  # status: gt_veracrypt unverified (O1)", VERA]) + "\n"
+    assert sorted(mp.parse_dmsetup_export(text)) == ["gt_luks1", "gt_veracrypt"]
+
+
 def test_table_line_replaces_only_the_device():
     for text in (LUKS1, LUKS2, VERA):
         table = mp.parse_dmsetup_line(text)
@@ -321,3 +328,59 @@ def test_cli_dm_line_proven_key_and_daemon_pid(tmp_path, capsys):
 @pytest.mark.parametrize("script", ["mount_proof.sh", "mount_proof/kernel_proof.sh"])
 def test_shell_scripts_parse(script):
     subprocess.run(["bash", "-n", str(CAPTURE_DIR / script)], check=True)
+
+
+# --------------------------------------------------------------------------- R3-8: no vacuous proofs
+
+
+def test_parse_samples_refuses_the_empty_file_digest():
+    empty = hashlib.sha256(b"").hexdigest()
+    with pytest.raises(ValueError, match="empty-file"):
+        mp.parse_samples(SAMPLES + "%s  /mnt/gt_gocryptfs/gt_gocryptfs_1.txt\n" % empty)
+
+
+def test_parse_samples_refuses_a_duplicate_digest_within_and_across_targets():
+    digest = hashlib.sha256(b"same").hexdigest()
+    within = "%s  /mnt/gt_ecryptfs/a.txt\n%s  /mnt/gt_ecryptfs/b.txt\n" % (digest, digest)
+    across = "%s  /mnt/gt_luks1/a.txt\n%s  /mnt/gt_luks2/a.txt\n" % (digest, digest)
+    for text in (within, across):
+        with pytest.raises(ValueError, match="share sha256"):
+            mp.parse_samples(text)
+
+
+def test_parse_samples_refuses_a_path_listed_twice():
+    one, two = hashlib.sha256(b"1").hexdigest(), hashlib.sha256(b"2").hexdigest()
+    with pytest.raises(ValueError, match="listed twice"):
+        mp.parse_samples("%s  /mnt/gt_luks1/a.txt\n%s  /mnt/gt_luks1/a.txt\n" % (one, two))
+
+
+def test_duplicate_digests_could_not_reach_match_by_content():
+    # the hazard parse_samples now closes: one decrypted blob "proves" two samples
+    digest = hashlib.sha256(b"x").hexdigest()
+    assert mp.match_by_content([b"x"], {"a": digest, "b": digest}) == (2, [])
+
+
+def _kernel_proof_tail() -> str:
+    """note_fail + the final gocryptfs dispatch line of kernel_proof.sh, runnable standalone."""
+    text = (CAPTURE_DIR / "mount_proof" / "kernel_proof.sh").read_text()
+    note_fail = next(line for line in text.splitlines() if line.startswith("note_fail()"))
+    dispatch = next(line for line in text.splitlines() if line.startswith('if [ -f "$P/gocryptfs/stdout.json" ]'))
+    return note_fail, dispatch
+
+
+def test_kernel_proof_never_skips_gocryptfs():
+    note_fail, dispatch = _kernel_proof_tail()
+    assert "skipped" not in dispatch and "note_fail" in dispatch
+
+
+@pytest.mark.skipif(shutil.which("bash") is None, reason="bash not on PATH")
+def test_kernel_proof_missing_gocryptfs_output_is_a_failure(tmp_path):
+    note_fail, dispatch = _kernel_proof_tail()
+    script = "\n".join(["FAILED=0", "P=%s" % tmp_path, note_fail,
+                        "gocryptfs_fuse() { echo RAN; }", "release() { :; }", dispatch, "exit $FAILED"])
+    proc = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
+    assert proc.returncode == 1 and proc.stdout.startswith("FAIL: gocryptfs"), proc.stdout
+    (tmp_path / "gocryptfs").mkdir()
+    (tmp_path / "gocryptfs" / "stdout.json").write_text("[]")
+    proc = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
+    assert proc.returncode == 0 and proc.stdout.strip() == "RAN"

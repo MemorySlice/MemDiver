@@ -63,6 +63,12 @@ test-corpus:
 #   make validate CORPUS_FETCH=1 CORPUS_RECORD=<zenodo id|URL|DOI> [CORPUS_DIR=/path]
 #   make validate CORPUS_FETCH=1 CORPUS_MIRROR=/local/copy/of/record [CORPUS_DIR=/path]
 #
+# The fetch refuses a record that lacks any published capture, and the fetch path runs the gate
+# with MEMDIVER_CORPUS_REQUIRED=1: a capture file missing from CORPUS_DIR then FAILS its claim
+# instead of skipping it (set it yourself to get the same strictness on your own corpus dir).
+# The claim table lists EVERY claim test (passed / FAILED / ERROR / skipped + reason) and ends
+# with "NOT A FULL VALIDATION" whenever a row did not pass.
+#
 # VALIDATE_ARGS is passed to pytest (e.g. VALIDATE_ARGS='-k "C_DM1 or C_LA57"').
 CORPUS_DIR ?= $(HOME)/.cache/memdiver/contest_corpus
 VALIDATE_ARGS ?=
@@ -70,7 +76,7 @@ validate:
 ifeq ($(CORPUS_FETCH),1)
 	python scripts/fetch_contest_corpus.py --target "$(CORPUS_DIR)" \
 		$(if $(CORPUS_MIRROR),--mirror "$(CORPUS_MIRROR)",--record "$(CORPUS_RECORD)")
-	MEMDIVER_SECRETS_CORPUS="$(CORPUS_DIR)" \
+	MEMDIVER_SECRETS_CORPUS="$(CORPUS_DIR)" MEMDIVER_CORPUS_REQUIRED=1 \
 		python -m pytest -q -p no:cacheprovider -rs tests/test_vol3plugins_corpus_gate.py $(VALIDATE_ARGS)
 else
 	python -m pytest -q -p no:cacheprovider -rs tests/test_vol3plugins_corpus_gate.py $(VALIDATE_ARGS)

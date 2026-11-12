@@ -9,6 +9,7 @@ tests/test_image_siblings_real.py.
 
 import json
 import struct
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -91,15 +92,23 @@ def test_parse_build_id_unreadable_page_raises():
         S.parse_build_id(reader(b"", BASE), BASE, 0x1000)
 
 
-# --- pure grouping -----------------------------------------------------------------------------
+# --- grouping (delegated to the shared vol3plugins/memdiver/sibling_shape.py) ---------------
 
 LAYOUT_A = (0x5000, 0x7F00, 0x7FFE)
 DROPBEAR = "d0de"
 
 
-def facts(pid, ppid, aslr=LAYOUT_A, build_id=DROPBEAR, exe="/usr/sbin/dropbear", comm="dropbear"):
+def ev(exec_id, sid=None):
+    """Kernel evidence of one exec instance (fork copies all three, exec draws new ones)."""
+    return S.rule.Evidence(exe_file=0xF000 + exec_id, anon_vma_roots=frozenset({0xA000 + exec_id}),
+                           at_random="%032x" % (exec_id + 1), sid=sid)
+
+
+def facts(pid, ppid, aslr=LAYOUT_A, build_id=DROPBEAR, exe="/usr/sbin/dropbear", comm="dropbear",
+          exec_id=0):
     return S.TaskFacts(pid, ppid, comm, mm=pid * 0x100, aslr=aslr, exe_path=exe,
-                       build_id=build_id, build_id_source="elf_note" if build_id else None)
+                       build_id=build_id, build_id_source="elf_note" if build_id else None,
+                       evidence=ev(exec_id))
 
 
 def _parents(items):
@@ -116,10 +125,13 @@ def test_forked_group_with_listener_excluded_by_default():
     roles = {m.facts.pid: (m.role, m.analysed) for m in group.members}
     assert roles == {100: ("listener", False), 101: ("child", True),
                      102: ("child", True), 103: ("child", True)}
-    assert (group.shape, group.pair_shapes, group.family_root) == ("forked", {"forked": 3}, 100)
+    assert (group.shape, group.pair_shapes, group.family_root) == (
+        "forked", {"same_exec": 3}, 100)
     assert group.analysis_pids == [101, 102, 103]
     assert group.layout_clusters == [[101, 102, 103]]
-    (with_parent,) = S.group_siblings(items, _parents(items), include_parent=True)
+    assert {(p.a, p.b, p.decided_by) for p in group.pairs if p.a == 100} == {
+        (100, 101, "E5+E2"), (100, 102, "E5+E2"), (100, 103, "E5+E2")}
+    (with_parent,) = S.group_siblings(items, include_parent=True)
     assert with_parent.analysis_pids == [100, 101, 102, 103] and with_parent.shape == "forked"
 
 
@@ -127,43 +139,46 @@ def test_reexec_monitor_session_pairs_are_mixed_with_intermediate_roles():
     sshd = dict(build_id="5181", exe="/usr/sbin/sshd", comm="sshd")
     items = [facts(200, 1, _layout(0), **sshd)]
     for i, (mon, ses) in enumerate(((210, 211), (220, 221)), start=1):
-        items += [facts(mon, 200, _layout(i), **sshd), facts(ses, mon, _layout(i), **sshd)]
-    (group,) = S.group_siblings(items, _parents(items))
+        items += [facts(mon, 200, _layout(i), exec_id=i, **sshd),
+                  facts(ses, mon, _layout(i), exec_id=i, **sshd)]
+    (group,) = S.group_siblings(items)
     assert {m.facts.pid: m.role for m in group.members} == {
         200: "listener", 210: "intermediate", 211: "child", 220: "intermediate", 221: "child"}
     assert group.shape == "mixed"
-    assert group.pair_shapes == {"forked": 2, "independent": 4}
+    assert group.pair_shapes == {"same_exec": 2, "different_exec": 4}
     assert sorted(group.layout_clusters) == [[210, 211], [220, 221]]
 
 
 def test_standalone_daemons_pool_into_one_independent_group():
     items = [facts(p, 1, _layout(p), build_id="7bf1", exe="/usr/bin/gocryptfs",
-                   comm="gocryptfs") for p in (300, 301, 302)]
-    (group,) = S.group_siblings(items, _parents(items))
+                   comm="gocryptfs", exec_id=p) for p in (300, 301, 302)]
+    (group,) = S.group_siblings(items)
     assert (group.family_root, group.shape) == (None, "independent")
     assert {m.role for m in group.members} == {"standalone"}
 
 
 def test_two_families_of_one_binary_split_unless_asked():
     items = [facts(100, 1), facts(101, 100), facts(102, 100),
-             facts(400, 1, _layout(4)), facts(401, 400, _layout(4)), facts(402, 400, _layout(4))]
-    groups = S.group_siblings(items, _parents(items))
+             facts(400, 1, _layout(4), exec_id=4), facts(401, 400, _layout(4), exec_id=4),
+             facts(402, 400, _layout(4), exec_id=4)]
+    groups = S.group_siblings(items)
     assert [(g.family_root, g.shape) for g in groups] == [(100, "forked"), (400, "forked")]
-    (merged,) = S.group_siblings(items, _parents(items), split_families=False)
+    (merged,) = S.group_siblings(items, split_families=False)
     assert merged.family_root is None and merged.shape == "mixed"
     assert merged.analysis_pids == [101, 102, 401, 402]
 
 
-def test_min_members_counts_analysed_members():
+def test_single_analysed_member_is_kept_by_default_and_min_members_filters():
     items = [facts(100, 1), facts(101, 100)]
-    assert S.group_siblings(items, _parents(items)) == []
-    assert len(S.group_siblings(items, _parents(items), min_members=1)) == 1
-    assert len(S.group_siblings(items, _parents(items), include_parent=True)) == 1
+    (group,) = S.group_siblings(items)
+    assert (group.shape, group.analysis_pids) == ("single", [101])
+    assert S.group_siblings(items, min_members=2) == []
+    assert len(S.group_siblings(items, include_parent=True, min_members=2)) == 1
 
 
 def test_unreadable_build_id_is_inferred_from_the_exe_path_once_unambiguous():
     items = [facts(100, 1), facts(101, 100, build_id=None), facts(102, 100, build_id=None)]
-    (group,) = S.group_siblings(items, _parents(items))
+    (group,) = S.group_siblings(items)
     assert group.identity == DROPBEAR
     assert [m.facts.build_id_source for m in group.members] == [
         "elf_note", "inferred_from_exe", "inferred_from_exe"]
@@ -177,14 +192,17 @@ def test_identity_falls_back_to_exe_then_comm():
     assert facts(1, 0, build_id=None, exe=None).identity == ("comm", "dropbear")
 
 
-def test_pair_shapes():
-    parents = {1: 0, 2: 1, 3: 2, 4: 0}
-    assert S.pair_shape(facts(1, 0), facts(3, 2), parents) == "forked"   # grand-ancestor
-    assert S.pair_shape(facts(2, 1), facts(4, 0), parents) == "same_layout_unrelated"
-    assert S.pair_shape(facts(2, 1), facts(4, 0, _layout(9)), parents) == "independent"
-    assert S.group_shape([facts(1, 0)], parents) == ("single", {})
-    shape, _ = S.group_shape([facts(2, 1), facts(4, 0)], parents)
-    assert shape == "mixed"
+def test_same_layout_is_not_evidence_of_fork():
+    """ASLR off: two separate execs draw one layout; the kernel evidence says different_exec."""
+    items = [facts(2, 1, exec_id=1), facts(4, 1, exec_id=2)]
+    (group,) = S.group_siblings(items)
+    assert group.shape == "independent" and group.layout_clusters == [[2, 4]]
+
+
+def test_task_facts_record_carries_the_layout_in_the_shared_order():
+    item = replace(facts(7, 1, aslr=(1, 2, 3)), start_brk=9)
+    assert item.layout == (1, 9, 3, 2) and item.record.layout == (1, 9, 3, 2)
+    assert item.record.evidence == ev(0)
 
 
 # --- the vol3 walk over fake tasks -------------------------------------------------------------
@@ -217,8 +235,8 @@ class FakeLayer:
 
 
 class FakeTask:
-    def __init__(self, ctx, pid, ppid, comm, mm, header=None, aslr=LAYOUT_A):
-        self.tgid, self._ppid, self.mm = pid, ppid, mm
+    def __init__(self, ctx, pid, ppid, comm, mm, header=None, aslr=LAYOUT_A, exec_id=0):
+        self.tgid, self._ppid, self.mm, self.exec_id = pid, ppid, mm, exec_id
         self.comm = SimpleNamespace(cast=lambda *a, **k: comm)
         self._ctx, self._header = ctx, header
 
@@ -253,6 +271,17 @@ def fake_image(monkeypatch):
     tasks = []
     monkeypatch.setattr(pslist.PsList, "list_tasks",
                         classmethod(lambda cls, context, name, *a, **k: iter(tasks)))
+    collected = []
+
+    def collect(task, layer, vmas):
+        # the walk's own process layer and VMA list reach the evidence reader
+        assert layer is not None and vmas == task.mm.vmas
+        collected.append(task.tgid)
+        return ev(task.exec_id)
+    from memdiver.vol3plugins.memdiver import sibling_evidence as E
+    monkeypatch.setattr(E.EvidenceReader, "for_kernel", classmethod(
+        lambda cls, context, name: SimpleNamespace(collect=collect)))
+    ctx.collected = collected
     return ctx, tasks
 
 
@@ -265,7 +294,8 @@ def test_collect_dedups_mm_skips_kernel_threads_and_reads_build_ids(fake_image):
               FakeTask(ctx, 105, 1, "dropbear", listener_mm, header),     # same mm (vfork)
               FakeTask(ctx, 101, 100, "dropbear", fake_mm(0xB000)),      # header not resident
               FakeTask(ctx, 102, 100, "dropbear", fake_mm(0xC000)),
-              FakeTask(ctx, 300, 1, "bash", fake_mm(0xD000, name="/usr/bin/bash"), header)]
+              FakeTask(ctx, 300, 1, "bash", fake_mm(0xD000, name="/usr/bin/bash"),
+                       elf64(_note(desc=b"\x01" * 20)))]
     items, parents, duplicates = S.collect_task_facts(ctx)
     assert [f.pid for f in items] == [100, 101, 102, 300]
     assert duplicates == {105: 100} and parents[101] == 100 and parents[2] == 0
@@ -273,12 +303,34 @@ def test_collect_dedups_mm_skips_kernel_threads_and_reads_build_ids(fake_image):
     assert (first.build_id, first.build_id_source, first.exe_path) == (
         BUILD_ID.hex(), "elf_note", "/usr/sbin/dropbear")
     assert items[1].build_id is None and "unreadable" in items[1].build_id_error
+    # evidence only for members whose identity has another member (bash is alone)
+    assert ctx.collected == [100, 101, 102]
+    assert items[0].evidence == ev(0) and items[3].evidence is None
     assert [f.pid for f in S.collect_task_facts(ctx, comm="dropbear")[0]] == [100, 101, 102]
     found = S.discover_siblings(ctx)
     assert found.tasks_examined == 5 and found.same_address_space == {105: 100}
-    (group,) = found.groups
+    group, bash = found.groups
     assert (group.identity, group.shape, group.analysis_pids) == (
         BUILD_ID.hex(), "forked", [101, 102])
+    assert (bash.shape, bash.analysis_pids) == ("single", [300])
+    assert len(S.discover_siblings(ctx, min_members=2).groups) == 1
+
+
+def test_collect_without_kernel_evidence_reads_every_pair_as_no_evidence(fake_image,
+                                                                       monkeypatch):
+    ctx, tasks = fake_image
+    from memdiver.vol3plugins.memdiver import sibling_evidence as E
+
+    def no_kernel_types(cls, context, name):
+        raise ValueError("no ISF types")
+    monkeypatch.setattr(E.EvidenceReader, "for_kernel", classmethod(no_kernel_types))
+    tasks += [FakeTask(ctx, 100, 1, "dropbear", fake_mm(0xA000), elf64(_note())),
+              FakeTask(ctx, 101, 100, "dropbear", fake_mm(0xB000)),
+              FakeTask(ctx, 102, 100, "dropbear", fake_mm(0xC000))]
+    monkeypatch.setattr(S, "_locked_shared_anon", lambda image_ctx, tasks: lambda a, b: None)
+    (group,) = S.discover_siblings(ctx).groups
+    assert group.shape == "independent"
+    assert {p.decided_by for p in group.pairs} == {"none"}
 
 
 # --- the producer -----------------------------------------------------------------------------
@@ -318,9 +370,9 @@ def producer_fakes(monkeypatch, tmp_path):
     items = [facts(100, 1), facts(101, 100), facts(102, 100),
              facts(300, 1, _layout(3), build_id="7bf1", exe="/usr/bin/gocryptfs")]
     calls = {"classify": [], "open": []}
-    monkeypatch.setattr(S, "collect_task_facts",
+    monkeypatch.setattr(S, "_walk_tasks",
                         lambda ctx, comm=None: ([f for f in items if not comm or f.comm == comm],
-                                                _parents(items), {}))
+                                                _parents(items), {}, {}))
 
     def classify(ctx, pids):
         calls["classify"].append(list(pids))
@@ -337,11 +389,17 @@ def producer_fakes(monkeypatch, tmp_path):
 def test_producer_groups_accounting_and_views(producer_fakes):
     image, calls = producer_fakes
     out = ti.image_siblings_result(str(image), open_views=True, case_dir="demo").payload
-    assert out["count"] == 1 and out["profile_origin"] == "explicit"
-    (group,) = out["groups"]
+    assert out["count"] == 2 and out["profile_origin"] == "explicit" and out["min_members"] == 1
+    group, single = out["groups"]
     assert (group["shape"], group["family_root"], group["analysis_pids"]) == (
         "forked", 100, [101, 102])
-    assert calls["classify"] == [[101, 102]]
+    assert (single["shape"], single["analysis_pids"]) == ("single", [300])
+    assert calls["classify"] == [[101, 102], [300]]
+    assert {(p["a"], p["b"]): (p["relation"], p["decided_by"]) for p in group["pairs"]} == {
+        (100, 101): ("same_exec", "E5+E2"), (100, 102): ("same_exec", "E5+E2"),
+        (101, 102): ("same_exec", "E5+E2")}
+    assert group["pairs"][0]["evidence"] == {"E1": "same", "E2": "same", "E3": None,
+                                             "E4": None, "E5": "same"}
     rows = {m["pid"]: m for m in group["members"]}
     assert rows[100]["accounting"] is None and rows[100]["view_path"] is None
     acc = rows[101]["accounting"]
@@ -349,8 +407,12 @@ def test_producer_groups_accounting_and_views(producer_fakes):
         8192, 4096, 4096, 50.0)
     assert acc["shared_file"] == acc["shmem"] == acc["smear"] == 0
     assert rows[101]["view_path"] == "/views/pid101.mdview"
-    assert calls["open"] == [("process", 101, "demo"), ("process", 102, "demo")]
+    assert calls["open"] == [("process", 101, "demo"), ("process", 102, "demo"),
+                             ("process", 300, "demo")]
     assert rows[101]["aslr"]["start_code"] == LAYOUT_A[0]
+    assert rows[101]["evidence"] == {
+        "exe_file": hex(0xF000), "anon_vma_roots": 1, "at_random": "present", "open_files": 0,
+        "sid": None, "self_exec_id": None, "parent_exec_id": None}
     json.dumps(out)  # plain JSON
 
 
@@ -380,7 +442,8 @@ def test_cli_siblings(producer_fakes, capsys):
     rc = _cmd_image(_build_parser().parse_args(
         ["image", "siblings", str(image), "--comm", "dropbear", "--no-accounting"]))
     out = json.loads(capsys.readouterr().out)
-    assert rc == 0 and out["comm"] == "dropbear" and out["count"] == 1
+    assert rc == 0 and out["comm"] == "dropbear" and out["count"] == 2 \
+        and out["min_members"] == 1
     assert calls["classify"] == []
 
 
@@ -403,6 +466,10 @@ def test_rest_get_is_inline_and_post_submits_a_contained_job(client, producer_fa
     r = client.get("/api/image/siblings", params={"image_path": str(image),
                                                   "accounting": "false"})
     assert r.status_code == 200 and r.json()["groups"][0]["family_root"] == 100
+    assert r.json()["min_members"] == 1
+    r = client.get("/api/image/siblings", params={"image_path": str(image),
+                                                  "accounting": "false", "min_members": 2})
+    assert r.status_code == 200 and r.json()["min_members"] == 2
     submitted = []
     monkeypatch.setattr("memdiver.api.routers.image._submit",
                         lambda job, args: submitted.append((job, args)) or {"task_id": "t"})

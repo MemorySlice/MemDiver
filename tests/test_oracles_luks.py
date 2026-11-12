@@ -247,3 +247,93 @@ def test_pbkdf2_cost_estimate_uses_the_hash_table():
     assert L.pbkdf2_cost_us("sha256", 100000) == pytest.approx(100000 * L.PBKDF2_US_PER_ITERATION["sha256"])
     assert L.pbkdf2_cost_us("SHA512", 10) == pytest.approx(10 * L.PBKDF2_US_PER_ITERATION["sha512"])
     assert L.pbkdf2_cost_us("unknown", 10) == pytest.approx(10 * max(L.PBKDF2_US_PER_ITERATION.values()))
+
+
+# ------------------------------------------------------------------ malformed sample (E2-FSYNTH R2-9)
+
+
+@pytest.mark.parametrize("digest_bytes", [4, 15, 65, 128])
+def test_digest_length_outside_the_bounds_is_an_error_not_a_rejection(digest_bytes):
+    """A LUKS2 digest PBKDF2 is never run against says nothing about the key."""
+    doc = json.loads(luks.parse_luks2(_raw("luks2-default")).json_text)
+    for digest in doc["digests"].values():
+        digest["digest"] = base64.b64encode(bytes(range(digest_bytes))).decode()
+    oracle = L.build_oracle({}, L.make_sample(doc))
+    verdict = oracle.verify(_key("luks2-default"), {})
+    assert verdict["status"] == "error", verdict
+    assert "digest length" in verdict["detail"]
+
+
+def test_a_well_formed_wrong_key_is_still_rejected():
+    oracle = L.build_oracle({}, L.make_sample(_raw("luks2-default")))
+    assert oracle.verify(_flip(_key("luks2-default")), {})["status"] == "rejected"
+
+
+# ------------------------------------------------------------------ undecided -> error (P11)
+
+
+def _many_digests_doc(real_last=True):
+    """LUKS2 with MAX_PBKDF2_DIGESTS + 1 digests, the real one last (never tried)."""
+    doc = json.loads(luks.parse_luks2(_raw("luks2-default")).json_text)
+    good = doc["digests"]["0"]
+    wrong = dict(good, salt=base64.b64encode(b"\0" * 32).decode())
+    count = luks.MAX_PBKDF2_DIGESTS + 1
+    doc["digests"] = {str(i): dict(wrong) for i in range(count)}
+    if real_last:
+        doc["digests"][str(count - 1)] = good
+    return doc
+
+
+def test_correct_key_behind_more_than_max_digests_is_an_error_never_rejected():
+    oracle = L.build_oracle({}, json.dumps(_many_digests_doc()).encode())
+    verdict = oracle.verify(_key("luks2-default"), {})
+    assert verdict["status"] == "error", verdict
+    assert "not tried" in verdict["detail"]
+
+
+def test_undecided_verdict_is_an_error_whatever_its_detail_says(monkeypatch):
+    oracle = L.build_oracle({}, L.make_sample(_raw("luks2-default")))
+    reworded = luks.VolumeKeyVerdict(False, None, [], "some reworded text", undecided=True)
+    monkeypatch.setattr(L.luks, "verify_volume_key", lambda *a, **k: reworded)
+    assert oracle.verify(_key("luks2-default"), {})["status"] == "error"
+
+
+def test_a_clean_mismatch_is_rejected_even_if_its_detail_reads_like_an_error(monkeypatch):
+    oracle = L.build_oracle({}, L.make_sample(_raw("luks2-default")))
+    plain = luks.VolumeKeyVerdict(False, None, [], "malformed unsupported hash digest length")
+    monkeypatch.setattr(L.luks, "verify_volume_key", lambda *a, **k: plain)
+    assert oracle.verify(_key("luks2-default"), {})["status"] == "rejected"
+
+
+def test_refused_wins_over_undecided_and_keeps_its_prefix(monkeypatch):
+    oracle = L.build_oracle({}, L.make_sample(_raw("luks2-default")))
+    both = luks.VolumeKeyVerdict(False, None, [], "x", refused=True, undecided=True)
+    monkeypatch.setattr(L.luks, "verify_volume_key", lambda *a, **k: both)
+    assert oracle.verify(_key("luks2-default"), {})["detail"] == "refused: x"
+
+
+def test_oracle_module_no_longer_text_matches_details():
+    import memdiver.oracles.formats.luks_digest as module
+    assert not hasattr(module, "_ERROR_MARKERS")
+
+
+def test_volume_key_verdict_undecided_defaults_false():
+    assert luks.VolumeKeyVerdict(False, None, [], "x").undecided is False
+
+
+@pytest.mark.parametrize("flags, expected", [
+    ({"undecided": True}, "n/a"),  # key never fully tested: not a wrong key
+    ({"refused": True}, "n/a"),
+    ({"refused": True, "undecided": True}, "n/a"),
+    ({}, "fail"),  # only a clean mismatch fails O2
+])
+def test_dmcrypt_prove_o2_fails_only_on_a_clean_mismatch(monkeypatch, flags, expected):
+    pytest.importorskip("volatility3")
+    from memdiver.vol3plugins.linux import dmcrypt
+    header = luks.parse_luks(_raw("luks1-essiv"))
+    index = dmcrypt.LuksIndex()
+    index.add(0, header)
+    verdict = luks.VolumeKeyVerdict(False, None, [], "d", **flags)
+    monkeypatch.setattr(index, "verify", lambda *_a: verdict)
+    dm_uuid = "CRYPT-LUKS1-%s-v" % header.uuid.replace("-", "").lower()
+    assert dmcrypt.prove_o2(index, dm_uuid, b"\0" * 32)[0] == expected

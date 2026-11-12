@@ -13,20 +13,18 @@ classifies their frames (T1 within the group).
   path (name of the ``start_code`` VMA), then ``comm``. A member whose build-id page is not
   resident inherits the build-id another member with the same executable path proved. The
   inode is never used (overlayfs gives every container its own inode for one binary).
-* **ASLR signature:** ``(start_code, mmap_base, start_stack)`` of the ``mm``. ``fork()``
-  copies all three; a fresh ``execve()`` re-randomises them.
-* **Shape** per member pair: ``forked`` (same ASLR signature AND ppid lineage: one is the
-  other's ancestor, or they share a parent), ``independent`` (signatures differ = separate
-  ASLR), ``same_layout_unrelated`` (same signature, no lineage: suspicious). Group shape is
-  ``forked``/``independent`` when every analysed pair agrees, else ``mixed``.
-* **Families:** one identity can run as several unrelated process trees (two dropbear
-  listeners, each with sessions). With ``split_families`` (default) each lineage tree
-  (members connected by ppid) is its own group, and the instances with no relative in the
-  identity (independent daemons) are pooled into one group (``family_root = None``).
-* **Role hints** from the lineage inside the group: ``listener`` (has member children, its
-  parent is not a member), ``intermediate`` (has member children and a member parent, e.g. an
-  OpenSSH privsep monitor), ``child``, ``standalone``. The listener is listed but excluded
-  from the analysis set unless ``include_parent``.
+* **Grouping and shape:** :mod:`memdiver.vol3plugins.memdiver.sibling_shape`, the SAME
+  pure rule set the stock-vol plugin ``memdiver.page_sharing`` runs in group mode: build-id
+  borrowed from the exe path, pair relation ``same_exec``/``different_exec``/``conflict``
+  from kernel evidence of fork lineage (``mm->exe_file``, shared ``anon_vma`` roots,
+  ``AT_RANDOM``; :mod:`memdiver.vol3plugins.memdiver.sibling_evidence` reads it), family
+  trees (ppid, shared ``struct file``, session, ``same_exec``; members without relatives
+  pooled under ``family_root = None``), role hints (``listener`` listed but not analysed
+  unless ``include_parent``), group shape ``forked``/``independent``/``mixed``/``conflict``
+  /``single`` (singles are kept). Every pair's verdict and the evidence that decided it is
+  reported (``SiblingGroup.pairs``).
+* **Layout signature** ``(start_code, start_brk, start_stack, mmap_base)``: a diagnostic only
+  (``layout_clusters``): with ASLR off every exec draws the same layout.
 
 Pure grouping (:func:`group_siblings`) is separated from the vol3 walk
 (:func:`collect_task_facts`) so it can be tested without an image.
@@ -36,10 +34,11 @@ from __future__ import annotations
 
 import struct
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 from memdiver.core.image.context import ImageContext
+from memdiver.vol3plugins.memdiver import sibling_shape as rule
 
 PAGE_SIZE = 4096
 #: Bytes of a PT_NOTE segment read at most (build-id notes are tiny).
@@ -47,16 +46,16 @@ NOTE_READ_LIMIT = 4096
 PT_NOTE = 4
 NT_GNU_BUILD_ID = 3
 
-ROLE_LISTENER = "listener"
-ROLE_INTERMEDIATE = "intermediate"
-ROLE_CHILD = "child"
-ROLE_STANDALONE = "standalone"
+ROLE_LISTENER = rule.ROLE_LISTENER
+ROLE_INTERMEDIATE = rule.ROLE_INTERMEDIATE
+ROLE_CHILD = rule.ROLE_CHILD
+ROLE_STANDALONE = rule.ROLE_STANDALONE
 
-SHAPE_FORKED = "forked"
-SHAPE_INDEPENDENT = "independent"
-SHAPE_MIXED = "mixed"
-SHAPE_SINGLE = "single"
-PAIR_SAME_LAYOUT_UNRELATED = "same_layout_unrelated"
+SHAPE_FORKED = rule.FORKED
+SHAPE_INDEPENDENT = rule.INDEPENDENT
+SHAPE_MIXED = rule.MIXED
+SHAPE_SINGLE = rule.SINGLE
+SHAPE_CONFLICT = rule.CONFLICT
 
 #: ELF class -> (phdr field formats, offsets) for e_phoff/e_phentsize/e_phnum and p_* fields.
 _ELF_LAYOUT = {
@@ -83,14 +82,24 @@ class TaskFacts:
     build_id: Optional[str] = None
     build_id_source: Optional[str] = None  # "elf_note" | "inferred_from_exe" | None
     build_id_error: Optional[str] = None
+    start_brk: int = 0
+    #: Kernel evidence of fork lineage (``None``: not read, e.g. a one-member identity).
+    evidence: Optional[rule.Evidence] = None
 
     @property
     def identity(self) -> Tuple[str, str]:
-        if self.build_id:
-            return "build_id", self.build_id
-        if self.exe_path:
-            return "exe_path", self.exe_path
-        return "comm", self.comm
+        return rule.identity(self.record)
+
+    @property
+    def layout(self) -> Tuple[int, int, int, int]:
+        """(start_code, start_brk, start_stack, mmap_base): the shared rule's layout order."""
+        start_code, mmap_base, start_stack = self.aslr
+        return start_code, self.start_brk, start_stack, mmap_base
+
+    @property
+    def record(self) -> "rule.Record":
+        return rule.Record(self.pid, self.ppid, self.comm, self.exe_path, self.build_id,
+                           self.build_id_source, self.layout, self.evidence)
 
 
 @dataclass(frozen=True)
@@ -108,9 +117,12 @@ class SiblingGroup:
     family_root: Optional[int]
     members: List[SiblingMember]
     shape: str
+    #: relation -> count over the analysed pairs (``same_exec``/``different_exec``/``conflict``).
     pair_shapes: Dict[str, int]
-    #: pids per distinct ASLR signature (one cluster per independently exec'd image).
+    #: analysed pids per distinct layout signature (a diagnostic).
     layout_clusters: List[List[int]]
+    #: every member pair's verdict and the evidence that decided it.
+    pairs: List[rule.PairVerdict] = field(default_factory=list)
 
     @property
     def analysis_pids(self) -> List[int]:
@@ -183,151 +195,46 @@ def _align4(value: int) -> int:
     return (value + 3) & ~3
 
 
-# --- pure grouping -------------------------------------------------------------------------
+# --- grouping: the shared rule set ---------------------------------------------------------
 
 def fill_build_ids_from_exe(facts: Sequence[TaskFacts]) -> List[TaskFacts]:
-    """A member without a readable build-id inherits the one its executable path proved.
-
-    Only when exactly one build-id is known for that path (an upgraded binary on disk
-    would otherwise merge two builds).
-    """
-    by_path: Dict[str, set] = {}
-    for item in facts:
-        if item.build_id and item.exe_path:
-            by_path.setdefault(item.exe_path, set()).add(item.build_id)
-    out = []
-    for item in facts:
-        known = by_path.get(item.exe_path or "", set())
-        if not item.build_id and len(known) == 1:
-            item = TaskFacts(item.pid, item.ppid, item.comm, item.mm, item.aslr, item.exe_path,
-                             next(iter(known)), "inferred_from_exe", item.build_id_error)
-        out.append(item)
-    return out
+    """:func:`sibling_shape.fill_build_ids` on :class:`TaskFacts`."""
+    filled = rule.fill_build_ids(f.record for f in facts)
+    return [replace(f, build_id=r.build_id, build_id_source=r.build_id_source)
+            for f, r in zip(facts, filled)]
 
 
-def _is_ancestor(ancestor: int, pid: int, parents: Mapping[int, int]) -> bool:
-    seen = set()
-    current = parents.get(pid)
-    while current is not None and current not in seen and current > 0:
-        if current == ancestor:
-            return True
-        seen.add(current)
-        current = parents.get(current)
-    return False
-
-
-def pair_shape(a: TaskFacts, b: TaskFacts, parents: Mapping[int, int]) -> str:
-    """``forked`` | ``independent`` | ``same_layout_unrelated`` for one member pair."""
-    if a.aslr != b.aslr:
-        return SHAPE_INDEPENDENT
-    related = (a.ppid == b.ppid or _is_ancestor(a.pid, b.pid, parents)
-               or _is_ancestor(b.pid, a.pid, parents))
-    return SHAPE_FORKED if related else PAIR_SAME_LAYOUT_UNRELATED
-
-
-def member_roles(facts: Sequence[TaskFacts]) -> Dict[int, str]:
-    """Role hint of every member from the ppid lineage INSIDE the group."""
-    pids = {f.pid for f in facts}
-    with_children = {f.ppid for f in facts if f.ppid in pids}
-    roles = {}
-    for item in facts:
-        has_children, has_parent = item.pid in with_children, item.ppid in pids
-        if has_children:
-            roles[item.pid] = ROLE_INTERMEDIATE if has_parent else ROLE_LISTENER
-        else:
-            roles[item.pid] = ROLE_CHILD if has_parent else ROLE_STANDALONE
-    return roles
-
-
-def group_shape(facts: Sequence[TaskFacts],
-                parents: Mapping[int, int]) -> Tuple[str, Dict[str, int]]:
-    """(group shape, count per pair shape) over every pair of ``facts``."""
-    counts: Dict[str, int] = {}
-    for i, a in enumerate(facts):
-        for b in facts[i + 1:]:
-            kind = pair_shape(a, b, parents)
-            counts[kind] = counts.get(kind, 0) + 1
-    if not counts:
-        return SHAPE_SINGLE, counts
-    if set(counts) == {SHAPE_FORKED}:
-        return SHAPE_FORKED, counts
-    if set(counts) == {SHAPE_INDEPENDENT}:
-        return SHAPE_INDEPENDENT, counts
-    return SHAPE_MIXED, counts
-
-
-def _layout_clusters(facts: Sequence[TaskFacts]) -> List[List[int]]:
-    clusters: Dict[Tuple[int, int, int], List[int]] = {}
-    for item in facts:
-        clusters.setdefault(item.aslr, []).append(item.pid)
-    return list(clusters.values())
-
-
-def lineage_families(facts: Sequence[TaskFacts]) -> List[Tuple[Optional[int], List[TaskFacts]]]:
-    """Split one identity's members into lineage trees (root pid, members); members without
-    any relative are pooled under root ``None``."""
+def group_siblings(facts: Iterable[TaskFacts], parents: Optional[Mapping[int, int]] = None,
+                   *, min_members: int = 1, include_parent: bool = False,
+                   split_families: bool = True,
+                   shared_anon: Optional[rule.SharedAnon] = None) -> List[SiblingGroup]:
+    """:func:`sibling_shape.group_siblings` over :class:`TaskFacts` (same groups, shapes and
+    order as the plugin). ``parents`` is accepted for compatibility and unused: ppid lineage
+    inside the group is all the rule uses, and it never decides a relation."""
+    del parents
+    facts = fill_build_ids_from_exe(list(facts))
     by_pid = {f.pid: f for f in facts}
-
-    def root_of(item: TaskFacts) -> int:
-        seen = {item.pid}
-        while item.ppid in by_pid and item.ppid not in seen:
-            item = by_pid[item.ppid]
-            seen.add(item.pid)
-        return item.pid
-
-    trees: Dict[int, List[TaskFacts]] = {}
-    for item in facts:
-        trees.setdefault(root_of(item), []).append(item)
-    pooled = [t[0] for t in trees.values() if len(t) == 1]
-    families: List[Tuple[Optional[int], List[TaskFacts]]] = [
-        (root, members) for root, members in trees.items() if len(members) > 1]
-    if pooled:
-        families.append((None, pooled))
-    return families
-
-
-def _build_group(kind: str, identity: str, root: Optional[int], facts: List[TaskFacts],
-                 parents: Mapping[int, int], include_parent: bool) -> SiblingGroup:
-    roles = member_roles(facts)
-    members = [SiblingMember(f, roles[f.pid], include_parent or roles[f.pid] != ROLE_LISTENER)
-               for f in facts]
-    analysed = [m.facts for m in members if m.analysed]
-    shape, pairs = group_shape(analysed, parents)
-    return SiblingGroup(kind, identity, root, members, shape, pairs, _layout_clusters(analysed))
-
-
-def group_siblings(facts: Iterable[TaskFacts], parents: Mapping[int, int], *,
-                   min_members: int = 2, include_parent: bool = False,
-                   split_families: bool = True) -> List[SiblingGroup]:
-    """Group address spaces by identity (and lineage family); keep groups with
-    >= ``min_members`` ANALYSED members.
-
-    ``parents`` is the pid -> ppid map of the whole task list (lineage may run through
-    tasks outside the group). Groups come largest first, then by identity and root.
-    """
-    by_identity: Dict[Tuple[str, str], List[TaskFacts]] = {}
-    for item in fill_build_ids_from_exe(list(facts)):
-        by_identity.setdefault(item.identity, []).append(item)
-    groups: List[SiblingGroup] = []
-    for (kind, ident), items in by_identity.items():
-        items = sorted(items, key=lambda f: f.pid)
-        families = lineage_families(items) if split_families else [(None, items)]
-        groups.extend(_build_group(kind, ident, root, members, parents, include_parent)
-                      for root, members in families)
-    kept = [g for g in groups if len(g.analysis_pids) >= max(1, min_members)]
-    return sorted(kept, key=lambda g: (-len(g.members), g.identity, g.family_root or 0))
+    groups = rule.group_siblings([f.record for f in facts], include_parent=include_parent,
+                                 split_families=split_families, min_members=min_members,
+                                 shared_anon=shared_anon)
+    return [SiblingGroup(g.identity_kind, g.identity, g.family_root,
+                         [SiblingMember(by_pid[m.record.pid], m.role, m.analysed)
+                          for m in g.members],
+                         g.shape, dict(g.pair_counts), g.layout_clusters, list(g.pairs))
+            for g in groups]
 
 
 # --- the vol3 walk -------------------------------------------------------------------------
 
 def discover_siblings(image_ctx: ImageContext, *, comm: Optional[str] = None,
-                      min_members: int = 2, include_parent: bool = False,
+                      min_members: int = 1, include_parent: bool = False,
                       split_families: bool = True) -> SiblingDiscovery:
     """Find the sibling groups of one image (see the module docstring)."""
     started = time.perf_counter()
-    facts, parents, duplicates = collect_task_facts(image_ctx, comm=comm)
-    groups = group_siblings(facts, parents, min_members=min_members,
-                            include_parent=include_parent, split_families=split_families)
+    facts, _parents, duplicates, subjects = _walk_tasks(image_ctx, comm)
+    groups = group_siblings(facts, min_members=min_members, include_parent=include_parent,
+                            split_families=split_families,
+                            shared_anon=_locked_shared_anon(image_ctx, subjects))
     return SiblingDiscovery(groups, len(facts) + len(duplicates), duplicates,
                             time.perf_counter() - started)
 
@@ -336,13 +243,30 @@ def collect_task_facts(image_ctx: ImageContext, *, comm: Optional[str] = None
                        ) -> Tuple[List[TaskFacts], Dict[int, int], Dict[int, int]]:
     """(facts per address space, pid -> ppid of every task, duplicate pid -> kept pid).
 
-    Kernel threads (no ``mm``) are skipped; ``comm`` keeps only tasks with that name.
+    Kernel threads (no ``mm``) are skipped; ``comm`` keeps only tasks with that name. The
+    fork-lineage evidence is read for every member whose identity has another member.
     """
+    facts, parents, duplicates, _subjects = _walk_tasks(image_ctx, comm)
+    return facts, parents, duplicates
+
+
+#: pid -> :class:`sibling_evidence.Subject` (task, process layer, VMAs) of every member.
+Subjects = Dict[int, Any]
+
+
+def _walk_tasks(image_ctx: ImageContext, comm: Optional[str]
+                ) -> Tuple[List[TaskFacts], Dict[int, int], Dict[int, int], Subjects]:
+    """One pass over the task list: each kept task's VMAs are walked and its process layer
+    built ONCE (:class:`sibling_evidence.Subject`), then reused by the identity, the evidence
+    and E3."""
     from volatility3.plugins.linux import pslist
+
+    from memdiver.vol3plugins.memdiver.sibling_evidence import Subject, read_vmas
     facts: List[TaskFacts] = []
     parents: Dict[int, int] = {}
     seen_mm: Dict[int, int] = {}
     duplicates: Dict[int, int] = {}
+    subjects: Subjects = {}
     with image_ctx.lock:  # vol3 contexts are not thread-safe
         for task in pslist.PsList.list_tasks(image_ctx.context, image_ctx.kernel.name):
             pid, ppid = int(task.tgid), int(task.get_parent_pid())
@@ -354,28 +278,70 @@ def collect_task_facts(image_ctx: ImageContext, *, comm: Optional[str] = None
                 duplicates[pid] = seen_mm[mm]
                 continue
             seen_mm[mm] = pid
-            facts.append(_task_facts(image_ctx, task, pid, ppid, mm))
-    return facts, parents, duplicates
+            subject = Subject(task, _process_layer(image_ctx, task), read_vmas(task))
+            subjects[pid] = subject
+            facts.append(_task_facts(image_ctx, task, pid, ppid, mm, subject.vmas,
+                                     subject.layer))
+        facts = _with_evidence(image_ctx, facts, subjects)
+    return facts, parents, duplicates, subjects
+
+
+def _with_evidence(image_ctx: ImageContext, facts: List[TaskFacts],
+                   subjects: Subjects) -> List[TaskFacts]:
+    """``facts`` with :mod:`sibling_evidence` read for the members that take part in a pair."""
+    from memdiver.vol3plugins.memdiver import sibling_evidence
+    found = sibling_evidence.collect_for(
+        image_ctx.context, image_ctx.kernel.name, subjects,
+        rule.pids_needing_evidence(f.record for f in facts), "image.siblings")
+    return [replace(f, evidence=found[f.pid]) if f.pid in found else f for f in facts]
+
+
+def _process_layer(image_ctx: ImageContext, task: Any) -> Optional[Any]:
+    try:
+        return image_ctx.context.layers[task.add_process_layer()]
+    except Exception:  # noqa: BLE001 - no process layer: no build-id, AT_RANDOM or E3
+        return None
+
+
+def _locked_shared_anon(image_ctx: ImageContext, subjects: Subjects) -> rule.SharedAnon:
+    """E3 (shared anonymous frames), built and read under the image lock on first use; it
+    reuses the walk's process layers and VMAs."""
+    from memdiver.vol3plugins.memdiver import frames, sibling_evidence
+    probe: List[Any] = []
+
+    def shared_anon(pid_a: int, pid_b: int) -> Optional[int]:
+        with image_ctx.lock:
+            if not probe:
+                kernel = image_ctx.kernel
+                probe.append(sibling_evidence.shared_anon_for_tasks(
+                    image_ctx.context, kernel.name, subjects,
+                    frames.zero_page_pfns(image_ctx.context, kernel)))
+            return probe[0](pid_a, pid_b)
+    return shared_anon
 
 
 def _comm(task: Any) -> str:
     return str(task.comm.cast("string", max_length=16, errors="replace"))
 
 
-def _task_facts(image_ctx: ImageContext, task: Any, pid: int, ppid: int, mm: int) -> TaskFacts:
+def _task_facts(image_ctx: ImageContext, task: Any, pid: int, ppid: int, mm: int,
+                vmas: Optional[List[Any]] = None, layer: Optional[Any] = None) -> TaskFacts:
+    """``vmas``/``layer``: the task's VMAs and process layer when already read."""
     mm_obj = task.mm
     aslr = (int(mm_obj.start_code), int(mm_obj.mmap_base), int(mm_obj.start_stack))
-    text_vma, header_vma = _exe_vmas(mm_obj)
+    text_vma, header_vma = _exe_vmas(mm_obj, vmas)
     exe_path = _exe_path(image_ctx, text_vma, task)
-    build_id, error = _read_build_id(image_ctx, task, header_vma)
+    build_id, error = _read_build_id(image_ctx, task, header_vma, layer)
     return TaskFacts(pid, ppid, _comm(task), mm, aslr, exe_path, build_id,
-                     "elf_note" if build_id else None, error)
+                     "elf_note" if build_id else None, error, _int_field(mm_obj, "start_brk"))
 
 
-def _exe_vmas(mm_obj: Any) -> Tuple[Optional[Any], Optional[Any]]:
-    """(VMA holding ``start_code``, the same file's VMA at file offset 0)."""
+def _exe_vmas(mm_obj: Any, vmas: Optional[List[Any]] = None
+              ) -> Tuple[Optional[Any], Optional[Any]]:
+    """(VMA holding ``start_code``, the same file's VMA at file offset 0) among ``vmas``
+    (default: the ``mm``'s VMA list)."""
     start_code = int(mm_obj.start_code)
-    vmas = list(mm_obj.get_vma_iter())
+    vmas = list(mm_obj.get_vma_iter()) if vmas is None else vmas
     text = next((v for v in vmas if int(v.vm_start) <= start_code < int(v.vm_end)), None)
     file_ptr = _int_field(text, "vm_file")
     if not file_ptr:
@@ -403,13 +369,14 @@ def _exe_path(image_ctx: ImageContext, vma: Optional[Any], task: Any) -> Optiona
     return name if name and name != UNRESOLVED_NAME else None
 
 
-def _read_build_id(image_ctx: ImageContext, task: Any,
-                   header_vma: Optional[Any]) -> Tuple[Optional[str], Optional[str]]:
-    """(build-id, why it is missing)."""
+def _read_build_id(image_ctx: ImageContext, task: Any, header_vma: Optional[Any],
+                   layer: Optional[Any] = None) -> Tuple[Optional[str], Optional[str]]:
+    """(build-id, why it is missing) read through the process ``layer`` (default: built)."""
     if header_vma is None:
         return None, "no file-backed VMA at offset 0 for the executable"
     try:
-        layer = image_ctx.context.layers[task.add_process_layer()]
+        if layer is None:
+            layer = image_ctx.context.layers[task.add_process_layer()]
         start, end = int(header_vma.vm_start), int(header_vma.vm_end)
         found = parse_build_id(lambda va, n: layer.read(va, n, pad=False), start, end - start)
     except Exception as exc:  # noqa: BLE001 - a non-resident header page is normal
@@ -419,4 +386,4 @@ def _read_build_id(image_ctx: ImageContext, task: Any,
 
 __all__ = ["SiblingDiscovery", "SiblingGroup", "SiblingMember", "TaskFacts",
            "collect_task_facts", "discover_siblings", "fill_build_ids_from_exe",
-           "group_shape", "group_siblings", "lineage_families", "member_roles", "pair_shape", "parse_build_id"]
+           "group_siblings", "parse_build_id"]

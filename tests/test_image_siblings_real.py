@@ -9,7 +9,8 @@ Measured 2026-11-12: every sidecar member is found with the sidecar's build-id; 
 one ``forked`` family (listener 11623 + 4 sessions); gocryptfs is the pooled ``independent``
 group (the 3 planted mounts + an older mount, pid 9945, that the sidecar does not list);
 OpenSSH 9.6 is ``mixed`` (each monitor->session pair is forked, pairs are independent
-re-execs). Private_Dirty equals smaps_rollup exactly for all 17 members; Rss is 4 kB above
+re-execs). Since E2-SIBSHAPE the relations come from kernel evidence of fork lineage
+(``mm->exe_file`` + shared ``anon_vma`` roots, ``AT_RANDOM`` confirming), not the layout. Private_Dirty equals smaps_rollup exactly for all 17 members; Rss is 4 kB above
 it (the PFNMAP ``[vvar]`` page, which smaps skips).
 """
 
@@ -99,7 +100,11 @@ def test_openssh_reexec_is_mixed_with_forked_monitor_session_pairs(default_run, 
     pairs = sorted(sorted([p, r["ppid"]]) for p, r in truth.items()
                    if r["group"] == "openssh" and r["role"] == "session")
     assert sorted(sorted(c) for c in group["layout_clusters"]) == pairs
-    assert group["pair_shapes"] == {"forked": 4, "independent": 24}
+    assert group["pair_shapes"] == {"same_exec": 4, "different_exec": 24}
+    decided = {(p["a"], p["b"]): p for p in group["pairs"]}
+    for a, b in pairs:  # each monitor -> session pair: fork evidence, E1 confirming
+        assert decided[(a, b)]["decided_by"] == "E5+E2"
+        assert decided[(a, b)]["evidence"]["E1"] == "same"
 
 
 def test_private_dirty_equals_smaps_rollup(accounted_run, truth):
@@ -126,7 +131,10 @@ def test_cli_and_rest_once_on_the_real_image(capsys, monkeypatch, tmp_path):
         ["image", "siblings", str(IMAGE), "--isf", str(ISF), "--comm", "dropbear"]))
     cli = json.loads(capsys.readouterr().out)
     assert rc == 0
-    assert [(g["family_root"], g["shape"]) for g in cli["groups"]] == [(11623, "forked")]
+    # Single-member groups are kept by default (min_members=1): the older dropbear tree
+    # 10041 (listener + one session) has one analysed member and is listed as `single`.
+    assert sorted((g["family_root"], g["shape"]) for g in cli["groups"]) == [
+        (10041, "single"), (11623, "forked")]
 
     monkeypatch.delenv("MEMDIVER_ALLOWED_ROOTS", raising=False)
     monkeypatch.setenv("MEMDIVER_UPLOAD_DIR", str(tmp_path / "uploads"))

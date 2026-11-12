@@ -97,6 +97,7 @@ import threading
 import time
 import uuid
 from concurrent.futures import Future, ProcessPoolExecutor, ThreadPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
 from dataclasses import asdict, dataclass, field
 from enum import Enum
 from pathlib import Path
@@ -144,6 +145,12 @@ SHUTDOWN_GRACE_S = 5.0
 # Escalation window applied to ALL workers at once: SIGTERM, wait, SIGKILL,
 # wait. Bounded because of fact 2 above.
 WORKER_TERM_TIMEOUT_S = 2.0
+
+# A job admitted by the gate while every pool slot is held wakes as soon as a
+# busy worker finishes (``TaskManager._await_free_worker``); this bounds how long
+# its OWN cancel (or a shutdown) can go unnoticed meanwhile -- a cancel does not
+# finish a busy worker, and a stuck one may never finish.
+WORKER_SLOT_RECHECK_S = 0.1
 
 #: Param keys whose VALUES are secrets, redacted at any depth in a task RECORD
 #: (never in the params the worker receives). The wire key material of an
@@ -530,22 +537,71 @@ class TaskManager:
             initializer=guard_child_process,
         )
 
-    def _usable_pool(self) -> ProcessPoolExecutor:
-        """The pool, replaced first if a worker death broke it.
+    def _submit_to_pool(self, *args: Any) -> Future:
+        """``pool.submit(*args)``, on a fresh pool if a worker death broke the current one.
 
         A worker that dies abruptly (SIGKILL, OOM / jetsam) marks the WHOLE
         ``ProcessPoolExecutor`` broken: every later ``submit`` raises
         ``BrokenProcessPool``, so one killed job left every following job stuck
-        RUNNING. CPython has already terminated the broken pool's workers; the
-        old pool is shut down without waiting and a fresh one takes its place.
+        RUNNING. That public exception -- not the private ``_broken`` flag --
+        is the signal: CPython has already terminated the broken pool's
+        workers, so the old pool is shut down without waiting and the submit is
+        retried ONCE on a fresh pool. A second refusal propagates (the caller
+        fails the task).
         """
         pool = self._pool
         assert pool is not None
-        if getattr(pool, "_broken", False):
+        try:
+            return pool.submit(*args)
+        except BrokenProcessPool:
             logger.warning("process pool broken by a dead worker; starting a fresh pool")
             pool.shutdown(wait=False, cancel_futures=True)
-            pool = self._pool = self._new_pool()
-        return pool
+            self._pool = self._new_pool()
+            return self._pool.submit(*args)
+
+    def _busy_futures(self) -> List[Future]:
+        """Futures of submitted work that has not come back yet (one per held slot).
+
+        Includes a CANCELLED job's worker that is still running (its future is
+        not done), which is what can fill every slot after an early gate
+        release (:data:`CANCEL_GATE_GRACE_S`).
+        """
+        with self._lock:
+            return [f for f in self._futures.values() if not f.done()]
+
+    def _is_cancelled(self, task_id: str) -> bool:
+        with self._lock:
+            record = self._records.get(task_id)
+            return record is None or record.status == TaskStatus.CANCELLED
+
+    async def _await_free_worker(self, task_id: str) -> None:
+        """Wait, PENDING, until a pool worker is free to start *task_id*.
+
+        Returns at once in the normal case (the gate admits one job, so a slot
+        is free). After an early gate release the slots may all be held by
+        stuck cancelled workers; marking the job RUNNING then would claim a
+        start that has not happened -- it would only sit in the pool's queue.
+        Wakes when any busy worker finishes, re-checking cancel / closing at
+        least every :data:`WORKER_SLOT_RECHECK_S`. Also returns when the task is
+        cancelled or the manager is closing; the caller re-checks both.
+        """
+        # One wrapper per busy future for the whole wait: re-wrapping on every
+        # recheck would pile a callback per pass onto a stuck worker's future.
+        # Pending wrappers are never cancelled -- that would cancel the pool
+        # future itself.
+        wrapped: Dict[Future, "asyncio.Future[Any]"] = {}
+        while not self._closing and not self._is_cancelled(task_id):
+            busy = self._busy_futures()
+            if len(busy) < self._max_workers:
+                return
+            if not wrapped:
+                logger.info("task %s queued: all %d pool workers busy", task_id,
+                            self._max_workers)
+            for future in busy:
+                if future not in wrapped:
+                    wrapped[future] = asyncio.wrap_future(future)
+            await asyncio.wait([wrapped[f] for f in busy], timeout=WORKER_SLOT_RECHECK_S,
+                               return_when=asyncio.FIRST_COMPLETED)
 
     def shutdown(self, *, grace_s: float = SHUTDOWN_GRACE_S) -> None:
         """Bounded, ordered teardown of cancel events, drain, pool, manager.
@@ -729,6 +785,7 @@ class TaskManager:
         assert self._run_lock is not None and self._pool is not None
         gate = _ReleasableGate(self._run_lock)
         async with gate:
+            await self._await_free_worker(task_id)
             # Re-read the pool INSIDE the lock. The assert above runs before we
             # queue on the gate, so a submit that waited there across a shutdown
             # would otherwise reach ``None.submit`` on a tearing-down loop. A
@@ -753,15 +810,20 @@ class TaskManager:
             # otherwise a very fast task could flush before we are listening.
             self._flush_barriers[task_id] = asyncio.Event()
 
-            pool = self._usable_pool()
-            future = pool.submit(
-                _worker_entry,
-                runner_dotted,
-                params,
-                self._drain_queue,
-                cancel_event,
-                task_id,
-            )
+            try:
+                future = self._submit_to_pool(
+                    _worker_entry,
+                    runner_dotted,
+                    params,
+                    self._drain_queue,
+                    cancel_event,
+                    task_id,
+                )
+            except Exception as exc:  # noqa: BLE001 - a refused submit must not strand RUNNING
+                self._flush_barriers.pop(task_id, None)
+                message, info = _task_failure(exc)
+                self._on_error(task_id, message, info=info)
+                return
             with self._lock:
                 self._futures[task_id] = future
                 self._gates[task_id] = gate

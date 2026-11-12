@@ -52,7 +52,7 @@
      770592,
      771232
     ],
-    "sha256": "f0adcddf4f7acac3dd1441d326af18115e71e602d361b1209ebff157bc17ae39"
+    "sha256": "231eb438927ae4c0ff9894ac308acf13e734a9da8792c0f075941d5bdea06fea"
    },
    {
     "name": "gocryptfs_xchacha.msl",
@@ -60,15 +60,15 @@
      115360,
      116000
     ],
-    "sha256": "1775474088861a57148c49f11762fab3788c00e877711139db248416ea77eef4"
+    "sha256": "4edc707b6504e0172632feb5a40d99fe9c2c68fd095e285f9d6fe80c82cdd026"
    }
   ],
   "generator": "memdiver.architect.vol3_recipe.recipe_from_located_key",
-  "key_length": 32,
-  "key_sha256": [
-   "200dc781c6e9912bd83f5cb7abb854d08ec714460391b3c72f0297de27667c5a",
-   "6ae1df4aecfe749feac0fc53be456f0f52ef8bf3e1189fe2fa7e9c1f61a7022f"
+  "key_id_sha256": [
+   "454dee543bdfacfba19882d9adf4bbd8a84fc02c185db90600c0d92ddce0cf20",
+   "c0d59079da13dca10d1816dabaec4d7363513837d68f77dd5f02aa8421af2f0e"
   ],
+  "key_length": 32,
   "mask_windows": 4,
   "pad_left": 64,
   "view": "default"

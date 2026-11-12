@@ -34,6 +34,8 @@ The layer's metadata carries `msl`, `msl_os`, `msl_arch`, `architecture` and `pi
 
 Volatility's scanners do not carry their overlap across a segment whose stream offsets are not contiguous with the previous one. A captured run and the NotResident pages that follow it are adjacent in virtual address but not in the stream, so a scan misses a match that starts in captured bytes and ends in NotResident zeros. Reads across that edge are correct. Abutting CAPTURED runs that are contiguous in the stream are joined and scan as one range. This limit is documented and pinned by a test.
 
+NotResident pages are mapped only up to a cap, so a damaged or hostile file cannot make a scanner walk terabytes of zeros: pages larger than 1 GiB are not mapped, and NotResident bytes stop at 64 GiB per capture (in address order, with a warning).
+
 ## Encrypted captures
 
 An encrypted container opens only with key material, taken from the layer options `key_file` and `kem_key_file`, or the environment: `MEMDIVER_MSL_KEY_FILE`, `MEMDIVER_MSL_KEM_KEY_FILE` and `MEMDIVER_MSL_PASSPHRASE`. Nothing is read unless the capture is actually encrypted. A key file path from the environment is written into the layer configuration only after it opened the capture, and the passphrase is read from the environment only, so `--save-config` never records a secret. A locked container fails with one log line that names the remedy.
@@ -70,7 +72,7 @@ Evidence of equivalence: 95 captures and 10,512 regions with identical structure
 | `msl.modules` | module list with base, size, path and disk hash |
 | `msl.keyhints` | key hints recorded by the capturing tool, optionally dumped |
 | `msl.threads` | thread state, program counter, stack pointer, frame pointer, registers |
-| `msl.verify` | per-block hash-chain check and a verdict (`valid`, `tampered`, `not verified`) |
+| `msl.verify` | per-block hash-chain check and a verdict: `valid`, `tampered`, `invalid structure`, `incomplete` (the chain is intact but the End-of-Capture block is missing: the file was cut on a block boundary or is still being written) or `not verified` (the hash algorithm is unavailable, e.g. BLAKE3 without the `blake3` package) |
 
 Columns and options are in [Usage](USAGE.md#the-msl-plugins).
 
@@ -78,4 +80,4 @@ Columns and options are in [Usage](USAGE.md#the-msl-plugins).
 
 **Tamper demo.** One byte of the first in-memory copy of the gocryptfs key is flipped (offset 778,208, xor 0x01). `msl.info` then reports `Integrity BROKEN`; `msl.verify` ends in `tampered` and names the link that broke: the VAS_MAP block that follows MEMORY_REGION block 13, plus the end-of-capture file hash. The synthesized plugin prints that copy as `rejected` while the intact copy stays `oracle:gocryptfs-gcm`.
 
-Limits: the in-repo samples use the default BLAKE3 chain, so the tamper demo's `msl.verify` verdict needs MemDiver or the `blake3` package; on a bare Volatility it says `not verified`. No real `KEY_HINT` data exists in the corpus, so `msl.keyhints` is tested on constructed captures only. On a bare Volatility an encrypted file logs a misleading "primary layer is not an MSL capture layer" line next to the install hint.
+The in-repo samples use a SHA-256 chain (HashAlgo `0x01`), so the tamper demo works on a bare Volatility too: `msl.verify` says `valid` on every intact sample and `tampered` on `gocryptfs_aes_tampered.msl`. A BLAKE3 chain (the spec default) still needs MemDiver or the `blake3` package; without it the verdict is `not verified`. Limits: No real `KEY_HINT` data exists in the corpus, so `msl.keyhints` is tested on constructed captures only. On a bare Volatility an encrypted file logs a misleading "primary layer is not an MSL capture layer" line next to the install hint.

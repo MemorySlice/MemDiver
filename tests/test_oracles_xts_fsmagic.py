@@ -317,3 +317,37 @@ def test_inlined_bundle_proves_with_no_memdiver_and_no_crypto_library(tmp_path):
 def test_inline_source_carries_both_primitives():
     inlined = inline_source("xts-fsmagic")
     assert [p.name for p in inlined.primitives] == ["aes", "fsmagic"]
+
+
+# ------------------------------------------------------------------ sample_from_file (E2-FSYNTH R2-5)
+
+
+def _veracrypt_like(key, head, data_offset=131072):
+    """A raw .hc-like file: a random 'header' area, then the data area at ``data_offset``."""
+    return os.urandom(data_offset) + _encrypt(key, head, iv_offset=data_offset // 512)
+
+
+def test_sample_from_file_cuts_the_data_area_at_the_veracrypt_offset():
+    raw = _veracrypt_like(KEY64, _head("vfat16"))
+    params = {"iv_mode": "veracrypt", "fs": "vfat"}
+    # what the plugin template did before: byte 0 (the header) taken as the data area
+    assert _oracle(X.make_sample(raw), **params).verify(KEY64, {})["status"] == "rejected"
+    sample = X.sample_from_file(raw, params)
+    assert X.parse_sample(sample)[0]["data_offset"] == 131072
+    assert _oracle(sample, **params).verify(KEY64, {})["status"] == "proven"
+    assert _oracle(sample, **params).verify(KEY32 * 2, {})["status"] == "rejected"
+
+
+def test_sample_from_file_honours_an_explicit_data_offset_and_spec():
+    head = _head("vfat16")
+    raw = os.urandom(4096) + _encrypt(KEY32, head, spec="aes-cbc-essiv:sha256")
+    params = {"data_offset": 4096, "spec": "aes-cbc-essiv:sha256", "fs": "vfat"}
+    assert _oracle(X.sample_from_file(raw, params), **params).verify(KEY32, {})["status"] == "proven"
+    # plain dm-crypt (no params): byte 0 IS the data area
+    plain = _encrypt(KEY64, head)
+    assert _oracle(X.sample_from_file(plain, {"fs": "vfat"})).verify(KEY64, {})["status"] == "proven"
+
+
+def test_sample_from_file_refuses_an_offset_past_the_end():
+    with pytest.raises(ValueError):
+        X.sample_from_file(bytes(4096), {"data_offset": 8192})

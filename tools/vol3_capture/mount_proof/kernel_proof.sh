@@ -122,5 +122,6 @@ gocryptfs_fuse() {   # gocryptfs -masterkey with the plugin-proven key, read-onl
 for name in gt_luks1 gt_luks2 gt_veracrypt; do dm_via_dmsetup "$name"; release; done
 for name in gt_luks1 gt_luks2 gt_veracrypt; do dm_via_cryptsetup_script "$name"; release; done
 fscrypt_v1; release
-if [ -f "$P/gocryptfs/stdout.json" ]; then gocryptfs_fuse; release; else echo "gocryptfs: no plugin output, skipped"; fi
+# gocryptfs is a claimed target: a missing plugin output is a failed proof, never a skip.
+if [ -f "$P/gocryptfs/stdout.json" ]; then gocryptfs_fuse; release; else note_fail "gocryptfs: no plugin output ($P/gocryptfs/stdout.json)"; fi
 exit $FAILED

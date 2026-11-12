@@ -31,6 +31,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from memdiver.core.service_errors import CapabilityError, ErrorCategory
 from memdiver.core.service_result import ServiceResult
 
+from .composition import refuse_compressed_capture
 from .tools_vol3_sources import SYNTHESIZED_HISTORY_DIR
 
 #: Layer-class module prefix that stock ``vol`` cannot import on its own.
@@ -654,8 +655,10 @@ def vol3_exec_result(plugin: str, image_path: str, *, plugin_dirs: Any = (),
     import every archived version), as is ``;`` in any ``-p`` / ``-s`` path.
     *out_dir* receives files a plugin writes; without it they go to a
     temporary directory that is discarded. *args* follow the plugin name;
-    vol GLOBAL options there (any single-dash option, any ``--name`` that
-    abbreviates a global such as ``--plugin-dirs`` / ``--log``) are refused,
+    vol GLOBAL options there (the ones vol acts on in its first parse: ``-p -s -l -u -v
+    --cache-path --clear-cache --offline --parallelism``, help prefixes, a bare ``--``,
+    including abbreviations and short clusters, also inside values) are refused;
+    plugin flags such as ``--output`` / ``--filter`` / ``--save`` are allowed,
     because vol reads globals from the whole command line. Path arguments a
     PLUGIN itself takes (``--oracle-sample <dir>``, ``--dump-dir``...) are NOT
     checked against the server's read sandbox: they are opaque plugin values. The launcher and its interpreter
@@ -676,6 +679,7 @@ def vol3_exec_result(plugin: str, image_path: str, *, plugin_dirs: Any = (),
     image = Path(image_path).expanduser().resolve()
     if not image.is_file():
         raise _not_found("image", image)
+    refuse_compressed_capture(image, "vol3.exec.compressed_capture")
     dirs = _exec_dirs(plugin_dirs, "plugin directory", plugin_dirs=True)
     if include_memdiver_plugins:
         from memdiver.app.tools_pipeline import vol3_plugin_dir

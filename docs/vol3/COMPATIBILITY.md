@@ -19,7 +19,7 @@ A cold 2.28.2 run on a kernel image takes about 74 s because of ISF schema valid
 | Target | Status |
 |---|---|
 | Ubuntu 24.04, kernel 6.8.0-136-generic, x86_64, 4-level paging | tested on a real capture; all kernel plugins and the mount proof |
-| Ubuntu 24.04, kernel 6.8.0-136-generic, x86_64, 5-level paging (LA57) | tested on a real capture (`C-LA57`); all kernel plugins give the verdicts of the 4-level twin |
+| Ubuntu 24.04, kernel 6.8.0-136-generic, x86_64, 5-level paging (LA57) | tested on a real capture (`C-LA57`, Volatility 2.27.0 and 2.28.2, through this suite's `LinuxLA57IntelStacker`): all nine kernel plugins give the verdicts of the 4-level twin and the capture's own ground-truth keys, in about the same time. The mount proof was not run on it, nor on capture v2c (v2b's content on LA57), on which only the lineage claim `C-SIB2` runs |
 | Ubuntu 24.04, kernel 6.8.0-136-generic, AArch64 | development corpus only, through a third-party Volatility fork (see below) |
 | Other kernels | WireGuard: exact built-in layouts for 60 x86_64 kernels (below); dm-crypt: exact entry for 6.8.0-136 only; every other kernel needs trusted in-memory BTF or `--offsets` |
 

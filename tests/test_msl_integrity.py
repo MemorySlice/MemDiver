@@ -1,5 +1,6 @@
 """Tests for MSL block chain integrity verification."""
 
+import hashlib
 import struct
 import pytest
 from uuid import UUID
@@ -330,7 +331,11 @@ def test_chain_hasher_lookup():
     from memdiver.msl.enums import HashAlgo
     from memdiver.msl.hashing import hash_bytes
     from memdiver.msl.integrity import chain_hasher
-    assert chain_hasher(HashAlgo.BLAKE3) is hash_bytes
+    import blake3
+    assert chain_hasher(HashAlgo.BLAKE3)(b"x") == blake3.blake3(b"x").digest()
+    assert chain_hasher(HashAlgo.BLAKE3)(b"x") == hash_bytes(b"x")
+    assert chain_hasher(HashAlgo.SHA256)(b"x") == hashlib.sha256(b"x").digest()
+    assert chain_hasher(HashAlgo.OTHER) is None
     assert len(chain_hasher(HashAlgo.SHA512_256)(b"x")) == 32
     assert chain_hasher(0x7F) is None
 

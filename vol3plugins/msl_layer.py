@@ -13,7 +13,8 @@ in region base-address order. A hit at vas offset X in either tool is the same b
 zero region after the stream backs NotResident pages and is never part of MemDiver's view.
 
 ``MslLayer`` maps every CAPTURED run at its virtual address onto that stream and every
-NotResident page onto the zero region. Failed and Unmapped pages are left out, so reading
+NotResident page onto the zero region (up to ``MAX_NOT_RESIDENT_BYTES``, pages of at most
+``MAX_NOT_RESIDENT_PAGE_SIZE``). Failed and Unmapped pages are left out, so reading
 them raises ``InvalidAddressException``: a scan can never report a hit in bytes the capture
 did not hold. Its metadata carries ``msl``, ``msl_os``, ``msl_arch``, ``architecture`` and
 ``pid``, and deliberately NO ``os`` key, not even the inherited ``"Unknown"``. A process slice
@@ -125,6 +126,16 @@ MAX_OPEN_SLICES = 8
 #: MSL page state ``0b11`` (spec section 7): mapped, never touched, content zero.
 PAGE_STATE_NOT_RESIDENT = 0b11
 
+#: Largest page whose NotResident pages are mapped as zeros: 1 GiB, the largest hardware
+#: page of the architectures the layer maps (x86-64 / AArch64 1 GiB). The spec allows
+#: PageSizeLog2 up to 40, but a 1 TiB "page" is no real page, and a few such pages in a
+#: 4 KiB file would hand scanners terabytes of zeros.
+MAX_NOT_RESIDENT_PAGE_SIZE = 1 << 30
+
+#: NotResident bytes mapped per capture, in VA order; pages past it stay unmapped (reads
+#: raise like a Failed page) and a warning says how many bytes were left out.
+MAX_NOT_RESIDENT_BYTES = 64 << 30
+
 #: MSL ``ArchType`` code (X86, X86_64, ARM64, ARM32) -> Volatility's ``architecture`` name.
 _VOL_ARCHITECTURE = {0x0000: "Intel32", 0x0001: "Intel64", 0x0002: "AArch64", 0x0003: "ARM"}
 
@@ -166,23 +177,16 @@ class MslSlice:
         self.source = source
         self.reader = source.get_reader()
         index = self.reader.captured_run_index()
-        span_of = self.reader.run_span
-        self.runs = index.runs
-        self.vas_starts = index.vas_starts
-        self.spans = tuple(span_of(run) for run in index.runs)
-        self.vas_size = sum(run.length for run in index.runs)
-        self.holes = tuple(
-            (run.vas_offset + span, run.vas_offset + run.length)
-            for run, span in zip(index.runs, self.spans)
-            if span < run.length
-        )
-        not_resident = list(
-            _page_spans(self.reader.collect_regions(), PAGE_STATE_NOT_RESIDENT)
-        )
+        self.spans = tuple(self.reader.run_span(run) for run in index.runs)
+        self.runs = dense_runs(index.runs, self.spans)
+        self.vas_starts = tuple(run.vas_offset for run in self.runs)
+        self.vas_size = sum(self.spans)
+        not_resident = mappable_not_resident(self.reader.collect_regions())
         self.zero_size = max((length for _va, length in not_resident), default=0)
+        by_va = sorted(zip(self.runs, self.spans), key=lambda pair: pair[0].va_start)
         self.va_segments = _coalesce(_flatten(
             [(va, self.vas_size, length) for va, length in not_resident]
-            + [(run.va_start, run.vas_offset, span_of(run)) for run in index.by_va]
+            + [(run.va_start, run.vas_offset, span) for run, span in by_va]
         ))
         self._blocks: "collections.OrderedDict[int, bytes]" = collections.OrderedDict()
         self._block_bytes = 0
@@ -212,9 +216,9 @@ class MslSlice:
         return None, end - position
 
     def is_readable(self, offset: int, end: int) -> bool:
-        if offset < 0 or end > self.stream_size:
-            return False
-        return not any(lo < end and offset < hi for lo, hi in self.holes)
+        # The stream is dense (a run takes the bytes its block holds): every byte
+        # inside it is backed.
+        return 0 <= offset and end <= self.stream_size
 
     def _run_bytes(self, run: Any, begin: int, size: int) -> bytes:
         if run.block is None:
@@ -310,6 +314,48 @@ def _page_spans(regions: Iterable[Any], state: Any) -> Iterable[Tuple[int, int]]
             if interval.state == state and interval.count:
                 yield (region.base_addr + interval.start_page * page_size,
                        interval.count * page_size)
+
+
+def dense_runs(runs: Iterable[Any], spans: Iterable[int]) -> Tuple[Any, ...]:
+    """``runs`` re-numbered so each takes only the bytes its block holds in the stream.
+
+    The readers number ``vas_offset`` by a run's NOMINAL page length; MemDiver's
+    ``view="vas"`` (``MslDumpSource._dense_index``) counts the HELD bytes instead, so a
+    region whose block carries less than its pages (a sub-page region, a truncated file)
+    shifts every later offset. Re-numbering the same way keeps ``MslVasLayer`` offsets
+    equal to MemDiver's byte for byte.
+    """
+    dense, offset = [], 0
+    for run, span in zip(runs, spans):
+        dense.append(run._replace(vas_offset=offset))
+        offset += span
+    return tuple(dense)
+
+
+def mappable_not_resident(regions: Iterable[Any]) -> List[Tuple[int, int]]:
+    """``(va, length)`` of the NotResident pages the layer maps as zeros.
+
+    Pages larger than :data:`MAX_NOT_RESIDENT_PAGE_SIZE` are left out, and the rest stop at
+    :data:`MAX_NOT_RESIDENT_BYTES` (VA order, the last span cut short); a warning names
+    what was left out, so an absurd page map cannot make scanners walk terabytes of zeros.
+    """
+    regions = list(regions)
+    oversized = [r for r in regions if r.page_size > MAX_NOT_RESIDENT_PAGE_SIZE]
+    spans = sorted(_page_spans([r for r in regions if r.page_size <= MAX_NOT_RESIDENT_PAGE_SIZE],
+                               PAGE_STATE_NOT_RESIDENT))
+    mapped: List[Tuple[int, int]] = []
+    budget = MAX_NOT_RESIDENT_BYTES
+    for va, length in spans:
+        if budget > 0:
+            mapped.append((va, min(length, budget)))
+        budget -= length
+    skipped = sum(length for _va, length in _page_spans(oversized, PAGE_STATE_NOT_RESIDENT))
+    skipped += max(0, -budget)
+    if skipped:
+        vollog.warning("Not mapping %d NotResident bytes (pages over %d bytes, or past the "
+                       "%d-byte NotResident cap); reads there fail like Failed pages",
+                       skipped, MAX_NOT_RESIDENT_PAGE_SIZE, MAX_NOT_RESIDENT_BYTES)
+    return mapped
 
 
 def _flatten(spans: List[Span]) -> List[Span]:

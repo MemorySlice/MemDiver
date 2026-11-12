@@ -35,10 +35,10 @@ real-world data that uses a future layout we haven't seen yet.
 import logging
 import struct
 from dataclasses import dataclass
-from typing import List
+from typing import List, Optional
 
 from .enums import BlockType, POINTER_GRAPH_INTEGRITY_FLAG
-from .hashing import hash_bytes
+from .hashing import HashAlgoUnavailable, hash_bytes
 from .types import (MslBlockHeader, MslGenericBlock, MslParseError,
                     MslPointerGraph, MslPointerGraphEdge, MslPointerGraphNode,
                     MslThreadContext, MslThreadRegister)
@@ -406,14 +406,16 @@ def decode_pointer_graph(
 
 
 def verify_pointer_graph_integrity(graph: "MslPointerGraph",
-                                   raw_payload: bytes) -> bool:
+                                   raw_payload: bytes) -> Optional[bool]:
     """Verify a POINTER_GRAPH block's self-integrity trailer.
 
     Returns True when:
       - the block did not carry a trailer (no claim to verify), OR
       - the stored BLAKE3 matches a fresh hash of (header + nodes + edges).
     Returns False only when a trailer was present and the hash doesn't
-    match. Caller supplies the raw on-disk payload (not the decoded
+    match. Returns None (unverifiable, not a mismatch) when the trailer
+    cannot be recomputed because the ``blake3`` package is missing.
+    Caller supplies the raw on-disk payload (not the decoded
     dataclass) so the verifier can recompute over the exact same bytes
     the producer hashed.
     """
@@ -421,7 +423,11 @@ def verify_pointer_graph_integrity(graph: "MslPointerGraph",
         return True
     if len(raw_payload) < 32:
         return False
-    return hash_bytes(raw_payload[:-32]) == graph.appendix_hash
+    try:
+        return hash_bytes(raw_payload[:-32]) == graph.appendix_hash
+    except HashAlgoUnavailable as exc:
+        logger.warning("POINTER_GRAPH trailer unverifiable: %s", exc)
+        return None
 
 
 # -- Collection helper --

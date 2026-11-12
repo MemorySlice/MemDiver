@@ -1259,7 +1259,11 @@ class MslReader:
             block = hdr if hdr.compressed else None
             if block is None:
                 base = int(hdr.payload_offset) + 0x20 + map_bytes
-                held = buf_len - base
+                # Held bytes end at this region's OWN block end, not end of
+                # file: a region declaring more CAPTURED pages than its block
+                # carries must not be served the next block's bytes.
+                block_end = min(buf_len, int(hdr.payload_offset) + hdr.payload_length)
+                held = block_end - base
             else:
                 base = 0x20 + map_bytes
                 held = self._decompressed_length(hdr) - base

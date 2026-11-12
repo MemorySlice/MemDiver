@@ -1,0 +1,189 @@
+"""Find AES encryption key schedules in raw memory and pair them the way dm-crypt keeps them.
+
+Used by ``linux.dmcrypt --nosymbols``: when the device-mapper structures cannot be walked, the
+volume keys are still in physical memory as the ``key_enc`` schedules of the cipher transforms
+(``struct crypto_aes_ctx``).  This module does the symbol-free part:
+
+* ``candidate_offsets`` -- a stdlib-only, chunk-at-a-time prefilter for schedule starts.  The
+  first derived schedule word obeys ``w[Nk] = w[0] ^ SubWord(RotWord(w[Nk-1])) ^ Rcon[1]``;
+  bytes 0..2 of that relation are evaluated for EVERY offset at once as one big-integer XOR of
+  three shifted copies of the buffer (one through ``bytes.translate(SBOX)``) and the offsets
+  whose result reads ``01 00 00`` are found with ``re``; byte 3 is checked per hit.  All work
+  is done by C loops inside CPython, so a 16 MiB chunk costs a few tens of milliseconds per key
+  size.  The caller confirms every hit with the full schedule (a 2**-24 prefilter is not a
+  proof).
+* ``pair_xts`` -- XTS keeps two schedules (data + tweak) a FIXED distance apart inside one
+  driver context (x86 AES-NI ``aesni_xts_ctx``: tweak @0, data @496; arm64 CE
+  ``crypto_aes_xts_ctx``: data @0, tweak @488); the distances come from the caller.
+* ``pair_essiv`` -- ESSIV keeps the data key and an IV key that is ``hash(data key)``.
+* ``build_candidates`` -- de-duplicated candidate keys (copies of one key in several places
+  count once), and the schedules no pair used.
+
+Self-contained like every module in this directory: stdlib only at module level, no sibling
+or relative import, no ``__file__``; ``backend()`` is always ``"pure-python"`` (the numpy
+accelerator lives in the plugin, which imports MemDiver lazily).
+"""
+
+import hashlib
+import re
+from dataclasses import dataclass, field
+from typing import Dict, Iterable, List, NamedTuple, Sequence, Tuple
+
+AES_KEY_LENGTHS = (32, 24, 16)  # longest first: the caller's confirmation prefers it
+ESSIV_HASHES = ("sha256",)  # the IV key is the digest, so it must be a valid AES key length
+_AESSCAN_PATTERN = re.compile(b"\x01\x00\x00")
+
+
+def backend() -> str:
+    """Always ``"pure-python"``: the prefilter needs nothing beyond the standard library."""
+    return "pure-python"
+
+
+# --------------------------------------------------------------------------- prefilter
+
+
+def candidate_offsets(image: bytes, sbox: bytes, key_lengths: Sequence[int] = AES_KEY_LENGTHS,
+                      stride: int = 4) -> List[Tuple[int, int]]:
+    """``(offset, key_length)`` of every place in ``image`` whose first derived schedule word
+    is consistent with the key words before it, offsets a multiple of ``stride``.
+
+    ``image`` is the little-endian byte image of the schedule words (on a big-endian kernel
+    the caller swaps each word first); ``sbox`` is the 256-byte AES S-box.
+    """
+    data = bytes(image)
+    subbed = data.translate(sbox)
+    found = []
+    for key_len in key_lengths:
+        width = len(data) - key_len - 3  # T[o] needs data[o + key_len + 2]; byte 3 one more
+        if width <= 0:
+            continue
+        shift = key_len - 3
+        mixed = (int.from_bytes(data[:width], "big")
+                 ^ int.from_bytes(subbed[shift:shift + width], "big")
+                 ^ int.from_bytes(data[key_len:key_len + width], "big")).to_bytes(width, "big")
+        for match in _AESSCAN_PATTERN.finditer(mixed):
+            offset = match.start()
+            if offset % stride == 0 and _aesscan_byte3_ok(data, sbox, offset, key_len):
+                found.append((offset, key_len))
+    return sorted(found)
+
+
+def _aesscan_byte3_ok(data: bytes, sbox: bytes, offset: int, key_len: int) -> bool:
+    """Byte 3 of the first derived word: ``w0[3] ^ S[w(Nk-1)[0]] == w(Nk)[3]``."""
+    return data[offset + 3] ^ sbox[data[offset + key_len - 4]] == data[offset + key_len + 3]
+
+
+# --------------------------------------------------------------------------- pairing
+
+
+class ScheduleHit(NamedTuple):
+    """One confirmed schedule: where it is, its key, and whether the whole kernel
+    ``crypto_aes_ctx`` (``key_enc || key_dec || key_length``) matched (O1)."""
+
+    address: int
+    key: bytes
+    full_ctx: bool
+
+
+class XtsLayout(NamedTuple):
+    """Two schedules ``distance`` bytes apart in one driver context.
+
+    ``first_role`` is the role of the LOWER address (``data`` or ``tweak``); ``order_known``
+    is False for a layout that only says "adjacent" (the half order is then a guess).
+    """
+
+    distance: int
+    first_role: str
+    name: str
+    order_known: bool = True
+
+
+@dataclass
+class Candidate:
+    """A candidate volume key built from schedules found in memory.
+
+    ``kind`` is ``xts`` (data || tweak), ``essiv`` (the data key; the IV key is its hash) or
+    ``single``.  ``addresses`` are the schedule addresses of the first copy (data first);
+    ``copies`` counts every place the same key was found the same way.
+    """
+
+    kind: str
+    key: bytes
+    layout: str
+    addresses: Tuple[int, ...]
+    order_known: bool = True
+    o1_full: bool = False
+    copies: int = 1
+    extra: Dict[str, str] = field(default_factory=dict)
+
+
+def pair_xts(hits: Sequence[ScheduleHit], layouts: Iterable[XtsLayout]) -> List[Candidate]:
+    """XTS candidates: two same-length schedules exactly ``layout.distance`` apart."""
+    by_address = {hit.address: hit for hit in hits}
+    found = []
+    layouts = list(layouts)
+    for low in sorted(hits):
+        for layout in layouts:
+            high = by_address.get(low.address + layout.distance)
+            if high is None or len(high.key) != len(low.key):
+                continue
+            data, tweak = (low, high) if layout.first_role == "data" else (high, low)
+            found.append(Candidate("xts", data.key + tweak.key, layout.name, (data.address, tweak.address),
+                                   layout.order_known, data.full_ctx and tweak.full_ctx))
+    return found
+
+
+def pair_essiv(hits: Sequence[ScheduleHit], hash_names: Sequence[str] = ESSIV_HASHES) -> List[Candidate]:
+    """ESSIV candidates: a schedule whose key hashes to the key of another schedule."""
+    by_key: Dict[bytes, List[ScheduleHit]] = {}
+    for hit in hits:
+        by_key.setdefault(hit.key, []).append(hit)
+    found = []
+    for data in sorted(hits):
+        for name in hash_names:
+            ivs = by_key.get(hashlib.new(name, data.key).digest(), [])
+            if ivs:
+                found.append(Candidate("essiv", data.key, "essiv:" + name, (data.address, ivs[0].address),
+                                       True, data.full_ctx and ivs[0].full_ctx, extra={"hash": name}))
+    return found
+
+
+def _aesscan_dedup(candidates: Iterable[Candidate]) -> List[Candidate]:
+    """One candidate per ``(kind, key)``: the first found, counting its copies."""
+    unique: Dict[Tuple[str, bytes], Candidate] = {}
+    for candidate in candidates:
+        known = unique.get((candidate.kind, candidate.key))
+        if known is None:
+            unique[(candidate.kind, candidate.key)] = candidate
+        else:
+            known.copies += 1
+            known.o1_full = known.o1_full or candidate.o1_full
+            known.order_known = known.order_known or candidate.order_known
+    return list(unique.values())
+
+
+def build_candidates(hits: Sequence[ScheduleHit], layouts: Iterable[XtsLayout],
+                     hash_names: Sequence[str] = ESSIV_HASHES) -> Tuple[List[Candidate], List[Candidate]]:
+    """``(paired, singles)``: de-duplicated XTS + ESSIV candidates (known half order first),
+    and one ``single`` candidate per distinct key of every schedule no pair used."""
+    paired = pair_xts(hits, layouts) + pair_essiv(hits, hash_names)
+    used = {address for candidate in paired for address in candidate.addresses}
+    singles = [Candidate("single", hit.key, "single", (hit.address,), True, hit.full_ctx)
+               for hit in sorted(hits) if hit.address not in used]
+    paired = _aesscan_dedup(paired)
+    paired.sort(key=lambda c: (not c.order_known, c.addresses))
+    return paired, _aesscan_dedup(singles)
+
+
+def swap_halves(key: bytes) -> bytes:
+    half = len(key) // 2
+    return key[half:] + key[:half]
+
+
+def key_variants(candidate: Candidate) -> List[bytes]:
+    """The keys a candidate may stand for: itself, and its swapped halves when the XTS half
+    order is unknown."""
+    if candidate.kind == "xts" and not candidate.order_known:
+        return [candidate.key, swap_halves(candidate.key)]
+    return [candidate.key]
+

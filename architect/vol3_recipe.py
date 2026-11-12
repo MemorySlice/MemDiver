@@ -30,6 +30,15 @@ captures holding at least two DIFFERENT keys: a run that stays byte-identical
 across independent sessions is a program constant (e.g. the 32-byte constant
 gocryptfs keeps in front of its master key), not a per-session secret.
 
+Key-derived rule (unconditional, no flag lifts it): any static run of >= 8
+bytes equal to material derived from a located key -- its AES-128/192/256
+schedules (both word orders), its XTS halves and their schedules,
+``sha256(key)`` (the dm-crypt ESSIV salt) and its schedules -- is wildcarded
+(:func:`key_derived_material`): those bytes ARE the key in another form, and
+with a single training window they would otherwise be copied into the plugin.
+The provenance never records ``sha256(key)`` either (it is the ESSIV key of
+``cbc-essiv:sha256``); it records a domain-separated :func:`key_id`.
+
 Layering: ``architect`` imports ``engine``/``core``/``oracles`` only inside
 functions (``engine.vol3_emit`` imports ``architect`` at module level).
 """
@@ -71,6 +80,8 @@ MIN_ANCHOR_DISTINCT_BYTES = 3
 MIN_ANCHOR_SHANNON_BITS = 0.0
 
 DEFAULT_CONTEXT = 64
+#: The entropy locator's threshold for a 32-byte key; other key lengths get
+#: :func:`entropy_threshold_for` (a 16-byte window can never reach 4.5 bits/byte).
 DEFAULT_ENTROPY_THRESHOLD = 4.5
 DEFAULT_MAX_ANCHOR_HITS = 4096
 DEFAULT_MAX_ENTROPY_CANDIDATES = 500_000
@@ -80,6 +91,12 @@ MAX_INFERRED_STEP = 8
 #: window of that size at or above HIGH_ENTROPY_BITS bits/byte is "high entropy".
 HIGH_ENTROPY_RUN = 16
 HIGH_ENTROPY_BITS = 3.5
+#: Key-derived guard: a run this long equal to material derived from the
+#: located key (AES schedule, sha256) is wildcarded, whatever the flags.
+KEY_DERIVED_RUN = 8
+#: Domain separation for the provenance key fingerprint: a bare sha256(key)
+#: IS a secret for dm-crypt aes-cbc-essiv:sha256 (the ESSIV cipher key).
+KEY_ID_PREFIX = b"memdiver-vol3-recipe/key-id\x00"
 SAMPLE_DIR_MAX_DEPTH = 3
 SAMPLE_DIR_MAX_FILES = 10000
 _TOKEN = re.compile(r"^(?:[0-9a-fA-F]{2}|\?\?)$")
@@ -660,6 +677,92 @@ def _static_mask(windows: Sequence[bytes], key_offset: int, key_length: int) -> 
     return mask
 
 
+def key_derived_material(key: bytes) -> List[Tuple[str, bytes]]:
+    """What a kernel or crypto library derives from ``key`` and keeps beside it.
+
+    The AES encryption/decryption schedules (AES-128/192/256) of the key, of
+    its XTS halves (any 32 consecutive AES-256 schedule bytes invert to the
+    key) and of ``sha256(key)`` -- the dm-crypt ESSIV salt -- each in both u32
+    word orders (the kernel's ``crypto_aes_ctx`` and OpenSSL's ``AES_KEY`` on a
+    little-endian CPU), plus the key, its halves and ``sha256(key)`` themselves.
+    """
+    from memdiver.vol3plugins.linux.secrets import aes
+
+    parts = [("key", key)]
+    if len(key) in (32, 48, 64):
+        half = len(key) // 2
+        parts += [("key[:%d]" % half, key[:half]), ("key[%d:]" % half, key[half:])]
+    parts.append(("sha256(key)", hashlib.sha256(key).digest()))
+    material = []
+    for label, part in parts:
+        material.append((label, part))
+        if len(part) in (16, 24, 32):
+            for what, schedule in (("key_enc", aes.expand_key(part)),
+                                   ("key_dec", aes.kernel_key_dec(part))):
+                material.append((f"{label} aes {what}", schedule))
+                material.append((f"{label} aes {what} (u32 swapped)", aes.swap_words(schedule)))
+    return material
+
+
+def _wildcard_key_derived(windows: Sequence[bytes], mask: List[bool],
+                          keys: Sequence[bytes]) -> List[Dict[str, Any]]:
+    """Wildcard every static run of >= KEY_DERIVED_RUN bytes derived from a located key.
+
+    Unconditional (``allow_high_entropy_context`` does not lift it): such bytes
+    are the secret itself in another form, never an anchor.
+    """
+    grams: Dict[bytes, str] = {}
+    for key in set(keys):
+        for label, blob in key_derived_material(key):
+            for i in range(len(blob) - KEY_DERIVED_RUN + 1):
+                grams.setdefault(blob[i:i + KEY_DERIVED_RUN], label)
+    found: Dict[str, int] = {}
+    for window in windows:
+        for i in range(len(window) - KEY_DERIVED_RUN + 1):
+            what = grams.get(window[i:i + KEY_DERIVED_RUN])
+            if what is None:
+                continue
+            for j in range(i, i + KEY_DERIVED_RUN):
+                if mask[j]:
+                    mask[j] = False
+                    found[what] = found.get(what, 0) + 1
+    if not found:
+        return []
+    return [{"code": "vol3_recipe.key_derived_context", "severity": "warning",
+             "message": f"{sum(found.values())} static byte(s) beside the key are derived "
+                        f"from it ({', '.join(sorted(found))}) and were wildcarded",
+             "details": {"bytes": found}}]
+
+
+def entropy_threshold_for(key_length: int) -> float:
+    """The entropy locator's default threshold for a ``key_length``-byte window.
+
+    ``core.entropy.default_entropy_threshold`` (4.5 at 32 bytes, 3.63 at 16):
+    the same fraction of a random window's expected entropy at every length,
+    so a random key passes at the same rate. The template clamps a threshold
+    no window of that size can reach (older recipes) the same way.
+    """
+    from memdiver.core.entropy import default_entropy_threshold
+
+    return round(float(default_entropy_threshold(int(key_length))), 4)
+
+
+def key_id(key: bytes) -> str:
+    """The provenance fingerprint of ``key``: sha256 under :data:`KEY_ID_PREFIX`, never sha256(key)."""
+    return hashlib.sha256(KEY_ID_PREFIX + bytes(key)).hexdigest()
+
+
+def provenance_matches_key(provenance: Mapping[str, Any], key: bytes) -> bool:
+    """Whether a recipe's provenance records ``key``.
+
+    Reads ``key_id_sha256`` and, for recipes written before the domain
+    separation (e.g. the committed gocryptfs sample), the legacy ``key_sha256``.
+    """
+    if key_id(key) in (provenance.get("key_id_sha256") or ()):
+        return True
+    return hashlib.sha256(bytes(key)).hexdigest() in (provenance.get("key_sha256") or ())
+
+
 def _inferred_step(occurrences: Sequence[_Occurrence]) -> int:
     """Largest power of two <= MAX_INFERRED_STEP dividing every observed key offset."""
     step = MAX_INFERRED_STEP
@@ -737,7 +840,7 @@ def recipe_from_located_key(
     view: Optional[str] = None,
     key_material: Optional[Dict[str, Any]] = None,
     min_static_ratio: float = 0.3,
-    entropy_threshold: float = DEFAULT_ENTROPY_THRESHOLD,
+    entropy_threshold: Optional[float] = None,
     entropy_mode: str = "fallback",
     max_anchor_hits: int = DEFAULT_MAX_ANCHOR_HITS,
     max_entropy_candidates: int = DEFAULT_MAX_ENTROPY_CANDIDATES,
@@ -781,12 +884,13 @@ def recipe_from_located_key(
     windows, pad_left = _read_windows(occurrences, key_length, context, view=view,
                                       key_material=key_material, opener=opener)
     mask = _static_mask(windows, pad_left, key_length)
+    derived = _wildcard_key_derived(windows, mask, keys)
     pattern = PatternGenerator.generate(windows[0], mask, name=name,
                                         min_static_ratio=min_static_ratio)
     if pattern is None:
         raise RecipeError(f"too few static bytes around the key for an anchor "
                           f"({sum(mask)}/{len(mask)}); widen the context")
-    diagnostics = _builder_diagnostics(occurrences, windows)
+    diagnostics = _builder_diagnostics(occurrences, windows) + derived
     diagnostics.extend(_high_entropy_context_diagnostics(
         windows[0], mask, distinct_keys=len(set(keys)),
         allow=allow_high_entropy_context))
@@ -794,7 +898,10 @@ def recipe_from_located_key(
         Locator("anchor_regex", {"pattern": pattern["wildcard_pattern"],
                                  "static_ratio": pattern["static_ratio"],
                                  "max_hits": int(max_anchor_hits), "alignment": 1}),
-        Locator("entropy", {"threshold": float(entropy_threshold), "mode": entropy_mode,
+        Locator("entropy", {"threshold": (entropy_threshold_for(key_length)
+                                          if entropy_threshold is None
+                                          else float(entropy_threshold)),
+                            "mode": entropy_mode,
                             "step": _inferred_step(occurrences),
                             "max_candidates": int(max_entropy_candidates)}),
     )
@@ -900,8 +1007,9 @@ def _provenance(paths: Sequence[str], keys: Sequence[bytes],
         "pad_left": int(pad_left),
         "mask_windows": len(windows),
         "key_length": len(keys[0]),
-        # The keys themselves are never written out; their digests correlate.
-        "key_sha256": sorted({hashlib.sha256(k).hexdigest() for k in keys}),
+        # The keys themselves are never written out; their (domain-separated)
+        # digests correlate.
+        "key_id_sha256": sorted({key_id(k) for k in keys}),
         "dumps": [{"name": Path(p).name, "sha256": digest, "offsets": per_dump.get(p, [])}
                   for p, digest in zip(paths, _dump_digests(paths))],
     }

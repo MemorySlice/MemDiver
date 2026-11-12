@@ -403,10 +403,16 @@ def _kill_group(proc: "subprocess.Popen[Any]") -> None:
 
 
 def _wait_or_stop(proc: "subprocess.Popen[Any]", timeout: float,
-                  cancel: Callable[[], bool], argv: List[str]) -> Tuple[Any, Any]:
-    """``communicate()`` in ``CANCEL_POLL_S`` slices until exit, cancel or deadline."""
+                  cancel: Callable[[], bool], argv: List[str],
+                  kill: Optional[Callable[["subprocess.Popen[Any]"], None]] = None,
+                  ) -> Tuple[Any, Any]:
+    """``communicate()`` in ``CANCEL_POLL_S`` slices until exit, cancel or deadline.
+
+    *kill* stops the run on cancel / deadline (default :func:`_kill_group`).
+    """
     from memdiver.engine.progress import Cancelled
 
+    stop = kill or _kill_group
     deadline = time.monotonic() + timeout
     while True:
         try:
@@ -415,11 +421,66 @@ def _wait_or_stop(proc: "subprocess.Popen[Any]", timeout: float,
         except subprocess.TimeoutExpired:
             pass  # documented as safe to retry: no output is lost
         if cancel():
-            _kill_group(proc)
+            stop(proc)
             raise Cancelled()
         if time.monotonic() >= deadline:
-            _kill_group(proc)
+            stop(proc)
             raise subprocess.TimeoutExpired(argv, timeout)
+
+
+def _has_process_groups() -> bool:
+    """Whether this host can run the POSIX process-group + lifeline machinery.
+
+    ``False`` on Windows: ``Popen(pass_fds=...)`` is refused there, and
+    ``os.killpg`` / ``signal.SIGKILL`` / ``select`` on a pipe do not exist. The
+    one seam the tests use to force the plain path on a POSIX host.
+    """
+    return os.name == "posix" and hasattr(os, "killpg")
+
+
+#: Seconds a plain (non-POSIX) run gets between ``terminate()`` and ``kill()``.
+_TERMINATE_GRACE_S = 2.0
+
+
+def _kill_plain(proc: "subprocess.Popen[Any]") -> None:
+    """Stop *proc* alone (no process group): ``terminate()``, then ``kill()``, then reap.
+
+    On Windows both map to ``TerminateProcess``; a grandchild vol itself
+    spawned is not reached (there is no group to signal).
+    """
+    for stop in (proc.terminate, proc.kill):
+        try:
+            stop()
+        except OSError:  # already gone
+            pass
+        try:
+            proc.wait(timeout=_TERMINATE_GRACE_S)
+            return
+        except subprocess.TimeoutExpired:
+            continue
+    logger.warning("vol process %s not reaped after kill()", proc.pid)
+
+
+def _run_plain(argv: Sequence[str], cwd: Path, *, timeout: float,
+               cancel: Callable[[], bool], **popen: Any) -> subprocess.CompletedProcess:
+    """:func:`run_cancellable` without process groups or lifeline (non-POSIX hosts).
+
+    Same contract -- ``CompletedProcess`` on a normal exit, ``Cancelled`` /
+    ``TimeoutExpired`` with the child already stopped -- but only the direct
+    child is stopped, and a parent that dies without unwinding leaves it to
+    run on (Windows has no lifeline here).
+    """
+    # Fixed argv, no shell (as everywhere in this module).
+    proc = subprocess.Popen(list(argv), cwd=str(cwd), **popen)  # nosec B603
+    try:
+        out, err = _wait_or_stop(proc, timeout, cancel, list(argv), kill=_kill_plain)
+        return subprocess.CompletedProcess(list(argv), proc.returncode, out, err)
+    finally:
+        if proc.returncode is None:  # any exception mid-wait: never leave vol behind
+            _kill_plain(proc)
+        for pipe in (proc.stdout, proc.stderr):
+            if pipe is not None:
+                pipe.close()
 
 
 def run_cancellable(
@@ -437,7 +498,13 @@ def run_cancellable(
         engine.progress.Cancelled: ``cancel()`` turned true (checked every
             :data:`CANCEL_POLL_S`); the process group is already dead.
         subprocess.TimeoutExpired: *timeout* seconds elapsed; group already dead.
+
+    On a host without POSIX process groups (Windows) the run goes through
+    :func:`_run_plain` instead: same contract, direct child only, no lifeline.
     """
+    if not _has_process_groups():
+        return _run_plain(argv, cwd, timeout=timeout, cancel=cancel or _never,
+                          stdout=stdout, stderr=stderr, env=env, text=text)
     proc, lifeline = _start_group(argv, cwd, timeout, stdout=stdout, stderr=stderr,
                                   env=env, text=text)
     try:
@@ -616,10 +683,10 @@ _PLUGIN_NAME = re.compile(r"^[A-Za-z_]\w*(\.[A-Za-z_]\w*)*$")
 
 #: vol's GLOBAL long options (``volatility3/cli/__init__.py``), identical in
 #: 2.27.0 and 2.28.2 (``tests/test_vol3_exec.py`` re-reads them from every
-#: available launcher's ``-h`` and fails when one is missing here). vol parses
-#: its globals with ``parse_known_args`` over the WHOLE argv, so a global
-#: option after the plugin name still takes effect -- ``-p``/``--plugin-dirs``
-#: would import code from anywhere, ``-l``/``--log`` write a file anywhere.
+#: available launcher's ``-h`` and fails when one is missing here). Which of
+#: them still take effect AFTER the plugin name is :data:`_EARLY_EFFECTIVE`
+#: (``-p``/``--plugin-dirs`` would import code from anywhere, ``-l``/``--log``
+#: write a file anywhere); see :func:`refuse_global_options`.
 VOL_GLOBAL_LONG_OPTIONS = (
     "cache-path", "clear-cache", "config", "extend", "file", "filters", "help",
     "hide-columns", "log", "offline", "output-dir", "parallelism", "plugin-dirs",
@@ -628,28 +695,124 @@ VOL_GLOBAL_LONG_OPTIONS = (
 )
 _NEGATIVE_NUMBER = re.compile(r"^-\d+(\.\d+)?$")
 
+#: How vol actually routes a token that follows the plugin name. ``vol`` parses
+#: its argv TWICE (``volatility3/cli/__init__.py``, identical in 2.27.0 and
+#: 2.28.2; argparse ``allow_abbrev`` left at its default ``True``):
+#:
+#: 1. ``parse_known_args`` over the WHOLE argv, BEFORE any plugin subparser
+#:    exists, with only the options below defined. Every token -- including a
+#:    "value" of a plugin flag, which this parser does not know -- is classified
+#:    on its own: an exact name, ``name=value``, a unique long prefix, or a
+#:    short option with its value / a cluster attached (``-qp<dir>``). vol then
+#:    ACTS on a handful of the results right away (:data:`_EARLY_EFFECTIVE`):
+#:    measured on both releases, ``msl.info -p <dir>`` imports ``<dir>``'s code
+#:    and ``Probe --log <f>`` creates ``<f>`` although they follow the plugin,
+#:    and so does ``Probe --hide -p<dir>`` (the "value" is parsed as ``-p``).
+#: 2. ``parse_args`` with the plugin subparsers added: everything after the
+#:    plugin name goes to the PLUGIN's parser. The remaining globals are only
+#:    read from this parse, so after the plugin they are plugin options:
+#:    ``Probe --output O --filter F --save S --hide H`` reach the plugin, and
+#:    ``msl.info --output-dir X`` / ``--config X`` / ``-o X`` end in vol's own
+#:    "unrecognized arguments" (exit 2), never in a global.
+#:
+#: Option string -> dest, for the options defined before parse 1 (``-r`` /
+#: ``--renderer`` and the automagic options are added after it, so parse 1
+#: does not know them).
+_FIRST_PARSE_OPTIONS = {
+    "-h": "help", "--help": "help", "-c": "config", "--config": "config",
+    "--parallelism": "parallelism", "-e": "extend", "--extend": "extend",
+    "-p": "plugin_dirs", "--plugin-dirs": "plugin_dirs",
+    "-s": "symbol_dirs", "--symbol-dirs": "symbol_dirs",
+    "-v": "verbosity", "--verbosity": "verbosity", "-l": "log", "--log": "log",
+    "-o": "output_dir", "--output-dir": "output_dir", "-q": "quiet", "--quiet": "quiet",
+    "-f": "file", "--file": "file",
+    "--write-config": "write_config", "--save-config": "save_config",
+    "--clear-cache": "clear_cache", "--cache-path": "cache_path", "--offline": "offline",
+    "-u": "remote_isf_url", "--remote-isf-url": "remote_isf_url",
+    "--filters": "filters", "--hide-columns": "hide_columns",
+}
+
+#: Short options that take no value, so argparse continues a cluster after them.
+_ZERO_ARG_SHORTS = frozenset({"-h", "-v", "-q"})
+
+#: Dests vol acts on straight out of parse 1 (``partial_args.<dest>``), plus
+#: ``help``, whose action prints vol's own help and exits during that parse.
+#: (The shipped ``msl.threads --verbose`` is unaffected: ``verbose`` is not a
+#: prefix of ``verbosity``.)
+_EARLY_EFFECTIVE = frozenset({
+    "help", "plugin_dirs", "symbol_dirs", "log", "cache_path", "clear_cache",
+    "parallelism", "offline", "remote_isf_url", "verbosity",
+})
+
+#: Tokens vol removes before parse 1 (they reach the plugin's own ``--help``).
+_HELP_TOKENS = frozenset({"-h", "--help"})
+
+
+def _short_dests(arg_text: str) -> set:
+    """Dests of a single-dash *arg_text* the way argparse reads it, clusters included.
+
+    Iterative, so an arbitrarily long cluster (``-qqq...qp<dir>``) cannot exhaust
+    the recursion limit.
+    """
+    dests: set = set()
+    while True:
+        head, eq, rest = arg_text.partition("=")
+        if head in _FIRST_PARSE_OPTIONS:
+            option, attached = head, rest if eq else ""
+        elif arg_text[:2] in _FIRST_PARSE_OPTIONS:
+            option, attached = arg_text[:2], arg_text[2:]
+        else:
+            return dests  # unknown to vol's parse 1: left for the plugin parser
+        dests.add(_FIRST_PARSE_OPTIONS[option])
+        if option not in _ZERO_ARG_SHORTS or not attached:
+            return dests
+        arg_text = "-" + attached  # ``-qp<dir>`` == ``-q -p<dir>``
+
+
+def first_parse_dests(arg_text: str) -> set:
+    """The vol GLOBAL dests *arg_text* resolves to in vol's first parse (see above).
+
+    Several dests mean an ambiguous abbreviation (vol aborts on it); an empty
+    set means vol's first parse leaves the argument alone.
+    """
+    if not arg_text.startswith("-") or arg_text == "-" or arg_text in _HELP_TOKENS:
+        return set()
+    if not arg_text.startswith("--"):
+        return _short_dests(arg_text)
+    name = arg_text.partition("=")[0]
+    if name in _FIRST_PARSE_OPTIONS:
+        return {_FIRST_PARSE_OPTIONS[name]}
+    return {dest for option, dest in _FIRST_PARSE_OPTIONS.items()
+            if option.startswith("--") and option.startswith(name)}
+
 
 def refuse_global_options(plugin_args: Sequence[str]) -> None:
-    """Raise ``ValueError`` for a plugin argument vol would read as a GLOBAL option.
+    """Raise ``ValueError`` for a plugin argument vol would act on as a GLOBAL option.
 
-    Refused: every single-dash option (``-p``, ``-p<dir>``, clusters such as
-    ``-qp<dir>``; a negative number is allowed), and every ``--name[=value]``
-    whose name equals or ABBREVIATES a global long option (argparse accepts
-    unique prefixes: ``--plugin=`` is ``--plugin-dirs``), including a bare
-    ``--``. Plugin options are long-form (``--pid``, ``--oracle-sample``), so
-    they pass.
+    EVERY token is checked, values included, because vol's first parse does
+    not know which tokens are values of a plugin flag. Refused: a token that
+    resolves (exactly, as ``name=value``, as a unique or ambiguous long
+    abbreviation, or inside a short cluster such as ``-qp<dir>``) to a global
+    vol acts on in that parse (:data:`_EARLY_EFFECTIVE`: ``-p``, ``-s``,
+    ``-l``/``--log``, ``-u``, ``-v``, ``--cache-path``, ``--clear-cache``,
+    ``--offline``, ``--parallelism``, help), and a bare ``--`` (no plugin takes
+    positionals, and its meaning varies across argparse versions). Accepted:
+    plugin flags that merely share a prefix with a global vol only reads from
+    its second parse (``--output``, ``--filter``, ``--save``, ``--hide``,
+    ``--verbose``), unknown single-dash tokens, ``-``, negative numbers, and
+    ``-h`` / ``--help`` (vol hands those to the plugin).
     """
     for arg in plugin_args:
         text = str(arg)
-        if text.startswith("-") and not text.startswith("--"):
-            if text != "-" and not _NEGATIVE_NUMBER.match(text):
-                raise ValueError(f"plugin argument {text!r}: single-dash options are "
-                                 "vol GLOBAL options and are not accepted after the plugin")
-        elif text.startswith("--"):
-            name = text[2:].split("=", 1)[0]
-            if any(option.startswith(name) for option in VOL_GLOBAL_LONG_OPTIONS):
-                raise ValueError(f"plugin argument {text!r} is (an abbreviation of) a vol "
-                                 "GLOBAL option and is not accepted after the plugin")
+        if text == "--":
+            raise ValueError("plugin argument '--' is not accepted after the plugin "
+                             "(vol GLOBAL option parsing differs across argparse versions)")
+        if _NEGATIVE_NUMBER.match(text):
+            continue
+        effective = first_parse_dests(text) & _EARLY_EFFECTIVE
+        if effective:
+            raise ValueError(f"plugin argument {text!r} is read by vol as the GLOBAL option "
+                             f"{'/'.join(sorted(effective))} and is not accepted after the plugin")
 
 
 def read_spooled(handle, cap: int, *, tail: bool) -> str:

@@ -45,7 +45,9 @@ The web face of :mod:`memdiver.app.tools_vol3` and :mod:`memdiver.app.tools_vol3
   the ``vol3_synth_result`` artifact (``GET /api/tasks/{id}/result``).
 * ``POST /api/vol3/exec``         — run a plugin by NAME under stock ``vol`` (a
   subprocess; ``vol3_exec_result``). Synchronous within ``timeout_s`` (<= 900).
-  vol GLOBAL options in ``args`` are refused; plugin-specific path arguments are
+  vol GLOBAL options in ``args`` (-p -s -l -u -v --cache-path --clear-cache
+  --offline --parallelism, abbreviations, bare ``--``) are refused; plugin flags
+  such as ``--output`` are allowed; plugin-specific path arguments are
   NOT checked against the read sandbox.
 
 ``source_name`` + ``case_dir`` stand in for raw ``source`` on describe/run/check.

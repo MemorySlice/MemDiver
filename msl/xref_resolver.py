@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Dict, List, Optional
 from uuid import UUID
 
-from .hashing import hash_file
+from .hashing import HashAlgoUnavailable, hash_file
 from .reader import MslReader
 
 _ZERO_HASH = b"\x00" * 32
@@ -90,7 +90,8 @@ class XrefResolver:
         streamed reads and compare against the pinned `target_hash`,
         setting `hash_verified` to True on match or False on mismatch.
         Entries whose target_path is None or whose pinned hash is
-        all-zero are left with `hash_verified=None`. A per-call cache
+        all-zero, or whose target cannot be hashed (unreadable, or no
+        ``blake3`` package), are left with `hash_verified=None`. A per-call cache
         keyed on target_path ensures hub-and-spoke graphs hash each
         unique target only once.
         """
@@ -108,6 +109,10 @@ class XrefResolver:
                 except OSError as exc:
                     logger.debug("verify: cannot read %s: %s",
                                  entry.target_path, exc)
+                    continue
+                except HashAlgoUnavailable as exc:
+                    # TargetHash is fixed BLAKE3: unverifiable, not a mismatch.
+                    logger.warning("verify: %s", exc)
                     continue
                 digest_cache[entry.target_path] = actual
             entry.hash_verified = (actual == entry.target_hash)

@@ -96,7 +96,7 @@ def _structure(opened: msl_layer.MslSlice) -> dict:
     return {
         "regions": _region_rows(opened.reader),
         "runs": [tuple(run[:5]) for run in opened.runs],
-        "spans": opened.spans, "vas_starts": opened.vas_starts, "holes": opened.holes,
+        "spans": opened.spans, "vas_starts": opened.vas_starts,
         "vas_size": opened.vas_size, "zero_size": opened.zero_size,
         "va_segments": opened.va_segments, "describe": meta,
         "region_map": opened.region_map(),

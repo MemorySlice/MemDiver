@@ -50,16 +50,31 @@ Handles LUKS1, LUKS2 and VeraCrypt volumes opened through dm-crypt.
 | Option | Description |
 |---|---|
 | `--offsets FILE` | JSON with `crypt_config` (and optional dm core) member offsets; a capture sidecar works |
-| `--export {masterkey,dmsetup,json,cryptsetup}` | write raw key files (proven keys only), `dmsetup` lines, a JSON report, or open scripts |
-| `--export-unverified` | with `--export masterkey`, also write keys that are not proven |
+| `--export {masterkey,dmsetup,json,cryptsetup}` | write raw key files or `dmsetup` lines (both proven keys only), a JSON report, or open scripts |
+| `--export-unverified` | with `--export masterkey` or `dmsetup`, also write keys that are not proven (each `dmsetup` line then follows a `# status: <name> <status> (<oracle>)` comment) |
 | `--verbose` | add `Status`, `Driver`, `Detail`, `O2` and `O3` columns |
 | `--btf-method {auto,symbols,both,off}` | module struct offsets from in-memory BTF: `auto`/`symbols` = walk only, `both` = walk plus a physical header scan that must agree, `off` = table or `--offsets` only |
+| `--nosymbols` | do not walk device-mapper: scan physical memory for AES key schedules, pair them, and prove them against LUKS headers found in memory (see below). Runs with or without a matching ISF |
+| `--nosymbols-max-bytes N` | with `--nosymbols`, scan at most `N` bytes of physical memory (default 0 = all) |
+
+### Without symbols: `--nosymbols`
+
+When the device-mapper structures cannot be walked (no ISF for the kernel, an ISF without the `dm_mod`/`dm_crypt` types, wrong offsets), `--nosymbols` recovers keys from the physical layer alone. The plugin warns with this suggestion whenever the walk is impossible or no symbol table matched.
+
+1. Every 4-byte-aligned AES-128/192/256 encryption schedule in physical memory is found (MemDiver's numpy finder when it is importable, a standard-library prefilter otherwise; both give the same hits). `O1` is checked on each: the whole kernel `crypto_aes_ctx` (`O1:schedule`) or only `key_enc` (`O1:key_enc`).
+2. Schedules are paired: XTS halves by the fixed distance inside the driver context (x86 AES-NI: tweak at 0, data at 496; arm64 CE: data at 0, tweak at 488; two packed contexts 484 bytes apart with the half order unknown), ESSIV as a data key plus a schedule whose key is the SHA-256 of it.
+3. LUKS1/LUKS2 headers in physical memory (page-cached by `cryptsetup open`) are parsed, and the candidates that fit each header's cipher and key size are tested against its digest (`O2`, at most 64 PBKDF2 runs per UUID). A match is `proven` and the row carries the header UUID.
+
+Output has the same columns. The first row is `mode: nosymbols` with the scan summary in `Source`; then one row per resident LUKS header (named `luks<N>-<uuid prefix>`: `proven`, or `none` with the reason), then every XTS/ESSIV pair no header accepted (`nosym-xts-<n>`, `nosym-essiv-<n>`) as `unverified:nosymbols`. VeraCrypt and plain dm-crypt have no header digest, and the page-cache proof (`O3`) needs the kernel structures, so their keys are never `proven` in this mode; they appear among the unverified rows next to other XTS users (fscrypt per-file keys, for example). `Offset(V)` is the physical address of the first schedule (or of the header). Only `--export masterkey` (proven keys; `--export-unverified` adds the rest) and `--export json` work: `dmsetup`/`cryptsetup` need the dm table.
 
 ### Examples
 
 ```bash
 # Every device, its key and proof
 vol -p "$P" -s symbols --offline -f ubuntu.lime linux.dmcrypt
+
+# No usable symbols: keys from the physical layer, LUKS keys proven by their header digest
+vol -p "$P" -f ubuntu.lime linux.dmcrypt --nosymbols --verbose
 
 # Lines byte-compatible with `dmsetup table --showkeys`
 vol -p "$P" -s symbols --offline -f ubuntu.lime -o out linux.dmcrypt --export dmsetup
@@ -81,14 +96,14 @@ vol -p "$P" -s symbols --offline -f ubuntu.lime -o out linux.dmcrypt --export cr
 | `Oracle` | the proof label, for example `O1+O2+O3:luks-digest+xfs` |
 | `Offset(V)` | virtual address of the `crypt_config` |
 
-The proof labels combine up to three oracles. `O1`: the key equals round key 0 of the AES schedule inside the transform. `O2`: PBKDF2 of the key equals the digest in the LUKS header found in memory. `O3`: ciphertext pages of the backing device decrypt to the resident plaintext page, or to a recognised filesystem head. VeraCrypt has no header digest that memory can check, so it is proven by `O1+O3`. The `Status` column (verbose) is one of `proven`, `unverified` (optionally `:xts-order` or `:defaulted-offsets`), `conflict`, `rejected:luks-digest` or `none`.
+The proof labels combine up to three oracles. `O1`: the key equals round key 0 of the AES schedule inside the transform. `O2`: PBKDF2 of the key equals the digest in the LUKS header found in memory. `O3`: ciphertext pages of the backing device decrypt to the resident plaintext page, or to a recognised filesystem head. VeraCrypt has no header digest that memory can check, so it is proven by `O1+O3`. The `Status` column (verbose) is one of `proven`, `unverified` (optionally `:xts-order`, `:defaulted-offsets` or `:partial-key`), `conflict` (optionally `:pagecache`), `rejected:luks-digest`, `rejected:pagecache` or `none`. `unverified:partial-key` means the AES schedules hold only part of the volume key (tcw, lmk, elephant and `authenc` keep IV-seed, whitening, Elephant or MAC bytes outside every cipher transform); the verbose `Detail` column names what is missing, and only an `O2` or `O3` pass on a full-length key can prove it. `conflict:pagecache` means `O1` passed but the page-cache pair decrypted to noise, which a dirty plaintext page over a stale backing page can cause; such a key is neither proven nor rejected.
 
 ### Exports
 
 | Mode | File | Content |
 |---|---|---|
 | `masterkey` | `dmcrypt.<name>.masterkey` | raw key, proven keys only |
-| `dmsetup` | `dmcrypt.dmsetup.txt` | one `dmsetup table --showkeys` line per device |
+| `dmsetup` | `dmcrypt.dmsetup.txt` | one `dmsetup table --showkeys` line per proven device (`--export-unverified`: every device, unproven ones after a `# status:` comment) |
 | `json` | `dmcrypt.json` | full report including the `o3` field |
 | `cryptsetup` | `<stem>.volume-key`, `<stem>.open.sh` | LUKS: `cryptsetup open --type luksN --volume-key-file`; plain: `--type plain`; VeraCrypt: a `dmsetup create` replay, because tcrypt needs the header password |
 
@@ -356,6 +371,52 @@ vol -p "$P" -f samples/wireguard_go_psk.msl -o out memdiver.wireguard_go.WireGua
 ### Output Columns (Table Format)
 
 `PID`, `Process`, `Kind`, `Key`, `Peer`, `Slot`, `LocalIndex`, `RemoteIndex`, `Address`, `Copies`, `Proven`, `Locator`, `Scope`, `Detail`.
+
+---
+
+## Plugin: memdiver.page_sharing
+
+### Description
+
+Labels every resident page of the selected processes by physical frame: `private_dirty`, `private_clean`, `private_file_cow` (no other compared process maps the frame: where a per-instance secret can live), `shared_lineage` (fork copy-on-write or KSM), `shared_file`, `shmem`, `zero`, `swapped`, `not_resident`. Shared frames are labelled, never dropped: they can hold a group secret loaded before `fork()`.
+
+With `--group` the selection is split into sibling groups, so several instances of one program inside ONE image can stand in for the N captures of the differential:
+
+- **Identity:** the ELF build-id (read through the process layer, or from the executable's page cache for a forked child that never touched its ELF header), else the executable path, else `comm`. A member without a readable build-id borrows the one its executable path proved.
+- **Pair relation** from kernel evidence of fork lineage: `mm->exe_file` (fork copies the pointer, every `execve()` opens the file anew) and shared `vma->anon_vma->root` decide; the 16 `AT_RANDOM` bytes confirm (all zero, as the Go runtime leaves them, is no evidence); anonymous frames both map at the same VA (`PageAnon`, not KSM, not the zero page) are consulted only when nothing else is readable. `same_exec`, `different_exec`, or `conflict` when the evidence disagrees. ppid never decides (a reparented child has ppid 1). A shared `struct file` (inherited even across an exec) only links the family tree.
+- **Families:** members linked by ppid, a shared `struct file`, a shared session or a `same_exec` relation form one group; members without any relative are pooled into one group.
+- **Shape** over the members except the `listener`: `forked` (every pair `same_exec`), `independent` (none), `mixed` (both, e.g. OpenSSH re-exec'd monitors with forked sessions), `conflict`, or `single` (fewer than two analysed members; kept).
+- The layout signature (`start_code`, `start_brk`, `start_stack`, `mmap_base`) is a diagnostic only (`Layout` column): with ASLR off every exec draws the same layout.
+
+The grouping rules are `vol3plugins/memdiver/sibling_shape.py`, the same code MemDiver's `image.siblings` capability runs, so both give identical groups and shapes.
+
+### Requirements
+
+A Linux image with its ISF. Standard library and Volatility 3 only.
+
+### Options
+
+| Option | Description |
+|---|---|
+| `--pid PID [PID ...]` | process IDs to compare (default: every process with an address space) |
+| `--comm NAME [NAME ...]` | process names (exact `comm`); several names follow ONE `--comm`. A repeated `--comm` keeps only its last value (stock argparse) |
+| `--group` | split the selection into sibling groups and decide sharing inside each group |
+| `--pairs` | one row per member pair: relation and the evidence that decided it (no page walk unless `--dump`) |
+| `--per-vma` | one row per VMA instead of one per process |
+| `--global` | decide "shared" against every `linux.pslist` process |
+| `--dump` | write each member's private pages (`pagesharing.<pid>.private.dmp`) and `pagesharing.json` (page-class runs, `va -> file offset`, role, family and the member's pair verdicts) |
+
+### Examples
+
+```bash
+vol -p "$P" -s symbols --offline -f ubuntu.lime memdiver.page_sharing --comm dropbear sshd gocryptfs --group
+vol -p "$P" -s symbols --offline -f ubuntu.lime memdiver.page_sharing --comm sshd --group --pairs
+vol -p "$P" -s symbols --offline -f ubuntu.lime -o out memdiver.page_sharing --pid 11642 11653 --group --dump
+```
+
+### Output Columns (Table Format)
+
+`Group`, `Shape`, `Layout`, `PID`, `PPID`, `COMM`, `Role`, `BuildId` (16 hex digits), then kB counters `RssKB`, `PrivateDirtyKB`, `PrivateCleanKB`, `SharedLineageKB`, `SharedFileKB`, `ShmemKB`, `ZeroKB`, `SwappedKB`, `PrivatePct`, and page counts `Smear`, `PossiblyShared`, `PatchedCode`. With `--pairs`: `Group`, `Shape`, `PID`, `PeerPID`, `InShape`, `Relation`, `DecidedBy` (`E5+E2`, `E1`, `E3`, `none`, or the disagreement of a conflict), `E1`, `E2`, `E3`, `E4`, `E5` (`same`/`diff`, a count for E3/E4, `-` = not available or not consulted).
 
 ---
 

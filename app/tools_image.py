@@ -539,6 +539,20 @@ def _member_accounting(result: Any, pid: int) -> Dict[str, Any]:
             "walk_seconds": round(result.walk_seconds.get(pid, 0.0), 3)}
 
 
+def _evidence_row(evidence: Any) -> Optional[Dict[str, Any]]:
+    """What the fork-lineage evidence of one member looked like (no raw AT_RANDOM bytes:
+    they seed the stack canary and pointer guard; the pair rows say same/diff)."""
+    if evidence is None:
+        return None
+    from memdiver.vol3plugins.memdiver.sibling_shape import at_random_is_evidence
+    at_random = None if evidence.at_random is None else \
+        "present" if at_random_is_evidence(evidence.at_random) else "zero"
+    return {"exe_file": hex(evidence.exe_file) if evidence.exe_file else None,
+            "anon_vma_roots": len(evidence.anon_vma_roots or ()), "at_random": at_random,
+            "open_files": len(evidence.files or ()), "sid": evidence.sid,
+            "self_exec_id": evidence.self_exec_id, "parent_exec_id": evidence.parent_exec_id}
+
+
 def _member_row(member: Any) -> Dict[str, Any]:
     facts = member.facts
     start_code, mmap_base, start_stack = facts.aslr
@@ -547,14 +561,17 @@ def _member_row(member: Any) -> Dict[str, Any]:
             "build_id_source": facts.build_id_source, "build_id_error": facts.build_id_error,
             "role": member.role, "analysed": member.analysed,
             "aslr": {"start_code": start_code, "mmap_base": mmap_base,
-                     "start_stack": start_stack},
+                     "start_stack": start_stack, "start_brk": facts.start_brk},
+            "evidence": _evidence_row(facts.evidence),
             "accounting": None, "view_path": None}
 
 
 def _group_row(group: Any) -> Dict[str, Any]:
+    from memdiver.vol3plugins.memdiver.sibling_shape import verdict_row
     return {"identity_kind": group.identity_kind, "identity": group.identity,
             "family_root": group.family_root, "shape": group.shape,
             "pair_shapes": dict(group.pair_shapes), "layout_clusters": group.layout_clusters,
+            "pairs": [verdict_row(v) for v in group.pairs],
             "analysis_pids": group.analysis_pids,
             "members": [_member_row(m) for m in group.members]}
 
@@ -579,15 +596,19 @@ def _open_member_views(image: Path, isf: Optional[str], case_dir: Optional[str],
 
 
 def image_siblings_result(image_path: str, isf: Optional[str] = None,
-                          comm: Optional[str] = None, min_members: int = 2,
+                          comm: Optional[str] = None, min_members: int = 1,
                           include_parent: bool = False, accounting: bool = True,
                           open_views: bool = False, case_dir: Optional[str] = None,
                           split_families: bool = True) -> "ServiceResult":
     """Sibling groups of one image: instances of one binary that can stand in for N captures.
 
     Identity = ELF build-id (fallback exe path, then comm); one group per lineage family
-    (``split_families``); shape ``forked``/``independent``/``mixed``; role hints. The
-    listener is listed but not analysed unless ``include_parent``. ``accounting`` walks and
+    (``split_families``); shape ``forked``/``independent``/``mixed``/``conflict``/``single``
+    from kernel evidence of fork lineage (the rule set the stock-vol plugin
+    ``memdiver.page_sharing --group`` runs too; ``pairs`` says which evidence decided each
+    member pair); role hints. The listener is listed but not analysed unless
+    ``include_parent``. ``min_members`` (default 1) drops groups with fewer analysed
+    members. ``accounting`` walks and
     classifies every analysed member's frames within its group (post-mortem smaps, bytes).
     ``open_views`` writes a process ``.mdview`` per analysed member (into ``case_dir``,
     default a case named after the image) and returns the paths.

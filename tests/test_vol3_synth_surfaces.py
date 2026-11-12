@@ -225,10 +225,12 @@ def test_cli_exec_passes_plugin_args_after_the_name(fake_vol, image, capsys):
     payload = json.loads(out)
     assert rc == 0 and payload["ok"] is True
     assert payload["rows"][0]["argv"][-3:] == ["linux.pslist.PsList", "--pid", "1"]
-    # A vol global option after the plugin name (here the trap `-o` placed late) is refused.
+    # A vol global option vol still acts on after the plugin name (here `-p`) is refused.
+    # (E2-FINFRA B2: `-o` used to be the example, but real vol 2.27.0/2.28.2 answer
+    # `msl.info -o x` with "unrecognized arguments" -- it is not read as a global there.)
     with pytest.raises(CapabilityError) as exc:
         _cli(["exec", "--image", image, "--vol-bin", fake_vol, "--vol-python", sys.executable,
-              "msl.info", "-o", "x"], capsys)
+              "msl.info", "-p", "x"], capsys)
     assert exc.value.code == "vol3.exec.global_option"
 
 

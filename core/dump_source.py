@@ -1409,6 +1409,42 @@ def _apply_region_filter(source: Any, region_filter: Any) -> Any:
     return source
 
 
+_GZIP_MAGIC = b"\x1f\x8b"
+
+
+def _is_gzipped_msl(path: Path, header: bytes) -> bool:
+    """True when *path* is a gzip stream whose payload starts with the MSL magic.
+
+    Any failure to decompress (truncated / corrupt gzip) answers ``False`` so
+    the file keeps today's opaque-raw behaviour.
+    """
+    if header[:2] != _GZIP_MAGIC:
+        return False
+    import gzip
+
+    from memdiver.msl.enums import FILE_MAGIC
+    try:
+        with gzip.open(path, "rb") as handle:
+            return handle.read(len(FILE_MAGIC)) == FILE_MAGIC
+    except (OSError, EOFError, ValueError):
+        return False
+
+
+def _refuse_compressed_msl(path: Path, header: bytes) -> None:
+    """Raise a coded INVALID_INPUT error for a gzip-compressed MSL capture.
+
+    Without this the gzip bytes fall through to :class:`RawDumpSource`, so a
+    byte search or hex view silently answers about the compressed stream (a
+    wrong answer, not an error). A gzip that does not wrap an MSL is left alone.
+    """
+    if not _is_gzipped_msl(path, header):
+        return
+    from .service_errors import CapabilityError, ErrorCategory
+    raise CapabilityError(
+        f"compressed MSL capture: decompress first, e.g. gunzip -k {path}",
+        category=ErrorCategory.INVALID_INPUT, code="dump.compressed_capture")
+
+
 def open_dump(path: Path, *,
               key: "bytes | None" = None,
               passphrase: "bytes | None" = None,
@@ -1457,6 +1493,7 @@ def open_dump(path: Path, *,
             header = f.read(_HEADER_PROBE_LEN)
     except OSError:
         header = b""
+    _refuse_compressed_msl(path, header)
 
     for entry in _DUMP_SOURCE_REGISTRY:
         # Isolate a faulty (e.g. third-party) detector: log and skip it rather

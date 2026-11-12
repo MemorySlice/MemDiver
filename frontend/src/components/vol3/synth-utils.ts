@@ -90,10 +90,16 @@ function secretForm(secrets: string[]): string | string[] | null {
   return null;
 }
 
-/** `oracle_sample_path`: one for all, one per dump (blank = none), or omitted. */
+/**
+ * `oracle_sample_path`, shaped like {@link secretForm}: the first dump's sample
+ * for all of them when the other rows are blank (one string), else one per dump
+ * (blank = none), or omitted. Sending `[path, null, …]` instead left every later
+ * dump without a sample, so a broadcast key could never be proven there.
+ */
 function sampleForm(samples: string[]): string | (string | null)[] | undefined {
-  if (samples.every((s) => s === "")) return undefined;
-  if (samples.length === 1) return samples[0];
+  const filled = samples.filter((s) => s !== "");
+  if (filled.length === 0) return undefined;
+  if (filled.length === 1 && samples[0] !== "") return samples[0];
   return samples.map((s) => (s === "" ? null : s));
 }
 

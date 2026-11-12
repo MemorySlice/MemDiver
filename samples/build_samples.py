@@ -7,6 +7,16 @@ corpus (``MEMDIVER_GOCRYPTFS_CORPUS`` = the ``dataset_gocryptfs`` directory hold
 
     MEMDIVER_GOCRYPTFS_CORPUS=/abs/dataset_gocryptfs python samples/build_samples.py
 
+Every ``.msl`` is written with a SHA-256 integrity chain (HashAlgo 0x01, spec Table 12), which
+a bare Volatility 3 verifies with the standard library alone (``msl.verify`` says ``valid``,
+or ``tampered`` on the tamper demo); the spec default BLAKE3 would need the ``blake3`` package.
+
+``--derived`` rebuilds only what is derived from the committed slices (the tamper demo, the
+encrypted demo, the synthesized plugin, every ``msl_sha256`` in ``samples.json`` and
+``SHA256SUMS``) and needs no corpus::
+
+    python samples/build_samples.py --derived
+
 Outputs (written next to this script):
 
 * ``gocryptfs_aes.msl.gz`` / ``gocryptfs_xchacha.msl.gz`` -- ``run_0001`` (aes-gcm) and
@@ -39,12 +49,12 @@ import sys
 import tempfile
 from pathlib import Path
 
-from memdiver.msl.enums import CompAlgo
+from memdiver.msl.enums import CompAlgo, HashAlgo
 from memdiver.msl.importer import import_msl_passthrough
 from memdiver.msl.materialize import RegionByteSource, RegionMaterializer
 from memdiver.msl.reader import MslReader
 from memdiver.msl.region_select import ALL_CATEGORIES, RegionSelection
-from memdiver.msl.writer import MslEncryptionConfig
+from memdiver.msl.writer import MslEncryptionConfig, default_hash_algo
 from memdiver.oracles.formats import gocryptfs_gcm
 
 HERE = Path(__file__).resolve().parent
@@ -54,6 +64,8 @@ PLUGIN_NAME = "memdiver_gocryptfs"
 #: Public demo key of the encrypted sample. Deterministic so a rebuild uses the same key file.
 DEMO_KEY = hashlib.sha256(b"memdiver vol3 contest 2026: public demo key for the encrypted sample").digest()
 GZIP_MTIME = 0  # reproducible gzip headers
+#: Integrity chain of every sample: SHA-256 is verifiable by a bare vol (stdlib only).
+SAMPLE_HASH_ALGO = HashAlgo.SHA256
 
 
 @dataclasses.dataclass(frozen=True)
@@ -201,8 +213,8 @@ def build_plugin(work: Path, slices: dict) -> dict:
             "trained_on": [s["msl"] for s in order], "oracle_kind": ORACLE_KIND}
 
 
-#: Not sample data: the docs and this script change without changing any sample.
-NOT_SUMMED = {"SHA256SUMS", "README.md", Path(__file__).name, "build_wireguard_go_sample.py"}
+#: Not summed: the checksum file itself and the prose. Every build script IS summed.
+NOT_SUMMED = {"SHA256SUMS", "README.md"}
 
 
 def write_sums() -> None:
@@ -212,18 +224,59 @@ def write_sums() -> None:
     (HERE / "SHA256SUMS").write_text("".join(lines))
 
 
-def main() -> int:
+def gunzip_to(src: Path, dst: Path) -> None:
+    with gzip.open(src, "rb") as packed, open(dst, "wb") as out:
+        shutil.copyfileobj(packed, out, 1 << 20)
+
+
+def _slice_entries(manifest: dict) -> list:
+    """Every manifest entry describing one gzipped slice (``file`` + ``msl`` + ``msl_sha256``)."""
+    found = []
+    for value in manifest.values():
+        if isinstance(value, dict) and {"file", "msl", "msl_sha256"} <= value.keys():
+            found.append(value)
+        elif isinstance(value, dict):
+            found += _slice_entries(value)
+    return found
+
+
+def build_derived(manifest: dict, work: Path) -> dict:
+    """Refresh every slice digest and rebuild the tamper demo, encrypted demo and plugin from
+    the committed slices (no corpus)."""
+    for entry in _slice_entries(manifest):
+        gunzip_to(HERE / entry["file"], work / entry["msl"])
+        entry["msl_sha256"] = sha256_file(work / entry["msl"])
+    slices = manifest["slices"]
+    manifest["tampered"] = build_tampered(work, slices["aes"])
+    manifest["encrypted"] = build_encrypted(work, slices["aes"])
+    manifest["plugin"] = build_plugin(work, slices)
+    return manifest
+
+
+def build_from_corpus(corpus: Path, work: Path) -> dict:
+    slices = {c: build_slice(corpus / run, c, work) for c, run in RUNS.items()}
+    manifest = json.loads((HERE / "samples.json").read_text()) if (HERE / "samples.json").is_file() else {}
+    manifest.update({"schema": "memdiver-samples/1", "slices": slices,
+                     "tampered": build_tampered(work, slices["aes"]),
+                     "encrypted": build_encrypted(work, slices["aes"]),
+                     "plugin": build_plugin(work, slices)})
+    return manifest
+
+
+def main(argv=None) -> int:
+    derived = "--derived" in (sys.argv[1:] if argv is None else argv)
     corpus = Path(os.environ.get("MEMDIVER_GOCRYPTFS_CORPUS", ""))
-    if not (corpus / RUNS["aes"] / "memslicer.msl").is_file():
-        print("set MEMDIVER_GOCRYPTFS_CORPUS to the dataset_gocryptfs directory", file=sys.stderr)
+    if not derived and not (corpus / RUNS["aes"] / "memslicer.msl").is_file():
+        print("set MEMDIVER_GOCRYPTFS_CORPUS to the dataset_gocryptfs directory "
+              "(or pass --derived)", file=sys.stderr)
         return 2
-    with tempfile.TemporaryDirectory(prefix="memdiver-samples-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="memdiver-samples-") as tmp, \
+            default_hash_algo(SAMPLE_HASH_ALGO):
         work = Path(tmp)
-        slices = {c: build_slice(corpus / run, c, work) for c, run in RUNS.items()}
-        manifest = {"schema": "memdiver-samples/1", "slices": slices,
-                    "tampered": build_tampered(work, slices["aes"]),
-                    "encrypted": build_encrypted(work, slices["aes"]),
-                    "plugin": build_plugin(work, slices)}
+        if derived:
+            manifest = build_derived(json.loads((HERE / "samples.json").read_text()), work)
+        else:
+            manifest = build_from_corpus(corpus, work)
     (HERE / "samples.json").write_text(json.dumps(manifest, indent=2) + "\n")
     write_sums()
     return 0

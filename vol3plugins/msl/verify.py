@@ -2,7 +2,9 @@
 
 One row per capture-segment block (does its PrevHash match the hash of the block before it,
 block 0 the file header), one row per extension segment, summary rows and a final
-``verdict`` row that says ``valid`` or ``tampered``.
+``verdict`` row: ``valid``, ``tampered``, ``invalid structure``, ``incomplete`` (an intact
+chain with no End-of-Capture block: cut on a block boundary or still streaming) or
+``not verified``.
 
 A PrevHash chain breaks at the block AFTER the modified bytes, so a ``link broken`` row
 names that block and the Detail names the one before it, whose content (or whose own
@@ -23,7 +25,7 @@ from volatility3.framework.configuration import requirements
 from volatility3.framework.renderers import format_hints
 
 from .. import msl_slim
-from .info import blake3_module, msl_reader_or_report
+from .info import blake3_module, chain_verdict, hash_unavailable_hint, msl_reader_or_report
 
 vollog = logging.getLogger(__name__)
 
@@ -112,6 +114,8 @@ def _verdict(report: Any) -> Row:
         return _summary("verdict", "tampered", detail)
     if report.errors:
         return _summary("verdict", "invalid structure", detail)
+    if not report.end_of_capture:
+        return _summary("verdict", "incomplete", detail)
     return _summary("verdict", "valid", detail)
 
 
@@ -139,12 +143,7 @@ def slim_rows(path: str, blake3: Any) -> Iterator[Row]:
 
 
 def _hash_hint(excp: msl_slim.MslSlimHashUnavailable) -> str:
-    try:
-        import memdiver  # noqa: F401
-    except ImportError:
-        return str(excp)
-    return ("the container's chain is BLAKE3 and the blake3 package (a MemDiver dependency) "
-            "is not importable in vol's Python: pip install blake3")
+    return hash_unavailable_hint(excp)
 
 
 def memdiver_rows(reader: Any) -> Iterator[Row]:
@@ -159,7 +158,7 @@ def memdiver_rows(reader: Any) -> Iterator[Row]:
         yield _row("segment", seg.index, seg.start, "extension segment", seg.end - seg.start,
                    "verified" if seg.verified else "FAILED", "; ".join(seg.errors))
     errors: List[str] = list(report.errors[:3])
-    yield _summary("verdict", "valid" if report.valid else "tampered", "; ".join(errors))
+    yield _summary("verdict", chain_verdict(report, reader), "; ".join(errors))
 
 
 class Verify(interfaces.plugins.PluginInterface):

@@ -37,7 +37,9 @@ cipher state in memory; the row detail says which (``lengths: negotiated(libssh)
 ``lengths: inferred``).
 
 ``rejected`` is only ever produced by a trusted Tier A structure (K, H and the derived-key
-buffers read from the SAME implementation struct) whose re-derived keys do not match.
+buffers read from the SAME implementation struct) whose re-derived keys do not match; K must
+come from the struct's own slot at a known layout offset (libssh
+:data:`LIBSSH_SHARED_SECRET_BACK`), never from a nearby look-alike.
 """
 import re
 import struct
@@ -107,6 +109,19 @@ class Memory(object):
             return None
         return data[offset:offset + length]
 
+    def read_upto(self, va, length):
+        """Up to ``length`` bytes at ``va``, clamped to the end of its segment; ``None`` when
+        ``va`` itself is not readable. For a struct or key that may end a segment, where
+        :meth:`read` of the full span fails as a unit."""
+        index = bisect_right(self._starts, va) - 1
+        if index < 0 or length <= 0:
+            return None
+        start, data = self.segments[index]
+        offset = va - start
+        if offset >= len(data):
+            return None
+        return data[offset:offset + length]
+
     def qword(self, va):
         raw = self.read(va, 8)
         return None if raw is None else struct.unpack("<Q", raw)[0]
@@ -166,7 +181,7 @@ class KexTuple(object):
     """One (K, H, session_id) candidate and where it was read."""
 
     def __init__(self, implementation, k_options, exchange_hash, session_id, hash_name=None,
-                 where=None, trusted_found=None, locator="", negotiated=None):
+                 where=None, trusted_found=None, locator="", negotiated=None, trusted_k=None):
         self.implementation = implementation
         self.negotiated = negotiated            # Negotiated algorithms the struct stores, or None
         self.k_options = tuple(k_options)       # encoded K bytes (with the length prefix)
@@ -175,6 +190,9 @@ class KexTuple(object):
         self.hash_name = hash_name
         self.where = dict(where or {})
         self.trusted_found = list(trusted_found or [])  # [(label, va, bytes)]
+        # encoded K read from the struct's OWN shared-secret slot (layout-anchored), or None;
+        # the only K a ``rejected`` verdict may rest on (k_options may hold look-alikes)
+        self.trusted_k = trusted_k
         self.locator = locator
 
     def key(self):
@@ -359,6 +377,12 @@ def _openssl_bignum(memory, ptr):
     return value if value.bit_length() > 64 * (top - 1) else None
 
 
+# Bytes from ``ssh_crypto_struct.shared_secret`` (the struct's first member) to its
+# ``session_id_len``, per known build. 0xa8: libssh 0.10.x (GEX, ECDH, inline curve25519
+# keys), measured on the S_libssh corpus capture and the in-repo libssh sample. A build whose
+# layout is not listed still gets Tier A proofs (they are self-certifying) but never a
+# ``rejected`` row.
+LIBSSH_SHARED_SECRET_BACK = (0xa8,)
 LIBSSH_KEX_METHODS = 10          # SSH_KEX_METHODS: kex, hostkey, cipher c2s/s2c, mac c2s/s2c, ...
 LIBSSH_METHODS_WINDOW = 0x400    # kex_methods[] follows server_kex/client_kex in the struct
 
@@ -405,10 +429,27 @@ def find_libssh_negotiated(memory, va, window=LIBSSH_METHODS_WINDOW):
     return Negotiated("libssh", {"c2s": (c2s, mac_c2s), "s2c": (s2c, mac_s2c)})
 
 
+def _libssh_anchored_k(memory, va):
+    """Encoded K from ``shared_secret`` at a known layout offset before ``session_id_len`` at
+    ``va``, or None when no listed slot holds a valid BIGNUM (NULL, freed, not resident)."""
+    found = set()
+    for back in LIBSSH_SHARED_SECRET_BACK:
+        value = _openssl_bignum(memory, memory.qword(va - back) or 0)
+        if value is not None:
+            found.add(ssh_kdf.encode_mpint(value))
+    return found.pop() if len(found) == 1 else None
+
+
 def find_libssh_kex(memory, lookback=0x400):
     """libssh ``ssh_crypto_struct``: ``session_id_len, session_id, digest_len, secret_hash``
     followed by six key pointers; K is the ``shared_secret`` BIGNUM pointed to from the
-    start of the struct (searched up to ``lookback`` bytes before ``session_id_len``)."""
+    start of the struct.
+
+    K candidates for a PROOF are every BIGNUM pointer up to ``lookback`` bytes before
+    ``session_id_len`` (a proof is self-certifying, so a look-alike can only fail to prove).
+    Only the layout-anchored ``shared_secret`` slot (:data:`LIBSSH_SHARED_SECRET_BACK`) is
+    ``trusted_k``, the K a ``rejected`` verdict may rest on; without it the struct's own keys
+    are never rejected."""
     out = []
     for va, m in memory.finditer(_LIBSSH_CRYPTO, align=8):
         sid_len, sid_ptr, h_len, h_ptr = struct.unpack("<QQQQ", b"".join(m.groups()[:4]))
@@ -420,8 +461,8 @@ def find_libssh_kex(memory, lookback=0x400):
             continue
         trusted = []
         for label, ptr in zip(_LIBSSH_LABELS, key_ptrs):
-            blob = memory.read(ptr, 64) or memory.read(ptr, 32) or memory.read(ptr, 16)
-            if blob:
+            blob = memory.read_upto(ptr, 64)
+            if blob and len(blob) >= 16:
                 trusted.append((label, ptr, blob))
         k_options = []
         for back in range(8, lookback + 8, 8):
@@ -432,7 +473,8 @@ def find_libssh_kex(memory, lookback=0x400):
             out.append(KexTuple("libssh", k_options, h, sid, None,
                                 {"crypto": va, "H": h_ptr, "session_id": sid_ptr},
                                 trusted, locator="libssh:ssh_crypto_struct",
-                                negotiated=find_libssh_negotiated(memory, va)))
+                                negotiated=find_libssh_negotiated(memory, va),
+                                trusted_k=_libssh_anchored_k(memory, va)))
     return out
 
 
@@ -633,7 +675,7 @@ def prove(memory, tuples, max_combinations=MAX_COMBINATIONS):
 def _extend(memory, evidence, letter, offset, swapped, va):
     """Record the match at ``va`` if at least ``MIN_MATCH`` bytes agree."""
     material = evidence.derived[letter][offset:]
-    window = memory.read(va, len(material)) or memory.read(va, 32) or b""
+    window = memory.read_upto(va, len(material)) or b""
     view = ssh_kdf.swap_words(window) if swapped else window
     length = ssh_kdf.match_length(material, view)
     if swapped:
@@ -1094,6 +1136,8 @@ def _locate(memory, implementation):
 
     run("go", find_go_kex_results)
     run("libssh", find_libssh_kex)
+    if "libssh" in stats:
+        stats["libssh-anchored-K"] = sum(1 for t in tuples if t.trusted_k is not None)
     run("wolfssh", find_wolfssh_kex)
     run("paramiko", find_python_kex)
     if want in ("auto", "openssh", "resident"):
@@ -1140,11 +1184,13 @@ def _tier_a_rows(memory, evidences, encs=()):
 
 
 def _trusted_rejections(memory, tuples, evidences):
-    """Tier A ``rejected`` rows: trusted structs whose own keys match NO derived key."""
+    """Tier A ``rejected`` rows: trusted structs whose own keys match NO key derived from the
+    struct's own, layout-anchored K (``trusted_k``). A struct whose K slot does not resolve
+    is never rejected: an unrelated BIGNUM near it says nothing about its keys."""
     matched = {e.kex.key() for e in evidences}
     rows = []
     for kex in tuples:
-        if not kex.trusted_found or kex.key() in matched:
+        if not kex.trusted_found or kex.trusted_k is None or kex.key() in matched:
             continue
         blobs = [blob for _, _, blob in kex.trusted_found]
         any_letters = False

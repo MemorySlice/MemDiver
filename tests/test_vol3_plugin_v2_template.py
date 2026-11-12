@@ -358,3 +358,100 @@ def test_entropy_block_flags_match_the_per_block_rule(source, tmp_path):
             want = [len(set(data[i:i + scanner.block])) >= minimum
                     for i in range(0, len(data) - scanner.block + 1, scanner.block)]
             assert scanner._block_flags(data) == want, (block, minimum, size_extra)
+
+
+# -- E2-FSYNTH: raw --oracle-sample fallback (R2-5) and reachable entropy (R2-6) ------
+
+def _xts_recipe(params):
+    """Anchor + entropy recipe for a 64-byte XTS key behind fx.PREFIX, oracle sample-less."""
+    tokens = " ".join([f"{b:02x}" for b in fx.PREFIX] + ["??"] * 64 + ["00"] * 32)
+    return vr.PluginRecipe(
+        name="memdiver_xts_raw", class_name="MemDiverSynthXtsRaw", description="raw-file fallback",
+        locators=(vr.Locator("anchor_regex", {"pattern": tokens, "static_ratio": 0.6,
+                                              "max_hits": 64, "alignment": 1}),),
+        decoder=vr.Decoder(len(fx.PREFIX), 64),
+        oracle=vr.OracleSpec("xts-fsmagic", dict(params), None))
+
+
+def _xts_buffer(key):
+    data = bytearray(fx.filler(fx.BUFFER_SIZE))
+    site = fx.KEY_SITES[0]
+    data[site - len(fx.PREFIX):site] = fx.PREFIX
+    data[site:site + 64] = key
+    data[site + 64:site + 96] = bytes(32)
+    return bytes(data)
+
+
+def _veracrypt_hc(tmp_path, key):
+    from memdiver.vol3plugins.linux.secrets import aes
+
+    head = (REPO / "tests" / "fixtures" / "fsmagic" / "vfat16.head4k.bin").read_bytes()
+    data_offset = 131072
+    ct = b"".join(aes.xts_encrypt(key, data_offset // 512 + i, head[i * 512:(i + 1) * 512])
+                  for i in range(len(head) // 512))
+    path = tmp_path / "volume.hc"
+    path.write_bytes(os.urandom(data_offset) + ct + os.urandom(4096))
+    return path
+
+
+def test_raw_veracrypt_file_as_oracle_sample_proves_the_real_key(tmp_path):
+    """HEAD built make_sample(raw) with offset 0 = the encrypted header: the real key was
+    ``rejected``. The params (iv_mode=veracrypt) now cut the data area at 128 KiB."""
+    key = os.urandom(64)
+    source = vr.render(_xts_recipe({"iv_mode": "veracrypt", "fs": "vfat"}))
+    rows = _rows(source, _xts_buffer(key), oracle_sample=str(_veracrypt_hc(tmp_path, key)),
+                 show_unverified=True)
+    assert [r["Proven"] for r in rows if r["KeyHex"] == key.hex()] == ["oracle:xts-fsmagic"], rows
+
+
+def test_a_guessed_raw_sample_never_rejects_the_real_key(tmp_path):
+    """Without data_offset the raw-file guess is wrong; the real key stays unverified."""
+    key = os.urandom(64)
+    source = vr.render(_xts_recipe({"fs": "vfat"}))
+    rows = _rows(source, _xts_buffer(key), oracle_sample=str(_veracrypt_hc(tmp_path, key)),
+                 show_unverified=True)
+    mine = [r for r in rows if r["KeyHex"] == key.hex()]
+    assert mine and mine[0]["Proven"] == "unverified", rows
+    assert "guessed sample:" in mine[0]["Detail"], rows
+
+
+def test_raw_xchacha_content_file_without_conf_is_not_a_rejection(tmp_path):
+    """No gocryptfs.conf beside a raw content file: a cipher param from another vault
+    (aes-gcm) fails the tag of an xchacha file -- not evidence against the key."""
+    source = vr.render(fx.synthetic_recipe(oracle_sample=fx.sample("aes-gcm", fx.OTHER_MASTER)))
+    content, _conf = fx.vault("xchacha")
+    raw = tmp_path / "AAAAAAAAAAAAAAAAAAAAAA"
+    raw.write_bytes(content)
+    rows = _rows(source, fx.process_buffer(), oracle_sample=str(raw),
+                 oracle_param=["cipher=aes-gcm"], show_unverified=True)
+    mine = [r for r in rows if r["KeyHex"] == fx.MASTER.hex()]
+    assert mine and {r["Proven"] for r in mine} == {"unverified"}, rows
+    assert all("guessed sample:" in r["Detail"] for r in mine), rows
+    # the right cipher still proves from the same raw file
+    proven = _run(source, fx.process_buffer(), oracle_sample=str(raw),
+                  oracle_param=["cipher=xchacha"])
+    assert proven.proven_count == 2
+
+
+@pytest.mark.parametrize("key_length", [16, 24])
+@pytest.mark.parametrize("threshold", [4.5, None])
+def test_entropy_fallback_finds_short_keys(key_length, threshold):
+    """HEAD: a 16-byte window never reaches 4.5 bits/byte and 8-byte blocks never hold the
+    12 distinct values the block stage asked for, so the entropy locator found 0/200."""
+    pytest.importorskip("volatility3")
+    from memdiver.engine.vol3_verify import run_over_buffer
+
+    threshold = vr.entropy_threshold_for(key_length) if threshold is None else threshold
+    recipe = vr.PluginRecipe(
+        name="memdiver_short", class_name="MemDiverSynthShort", description="short key",
+        locators=(vr.Locator("entropy", {"threshold": threshold, "mode": "always", "step": 8,
+                                         "max_candidates": 1000}),),
+        decoder=vr.Decoder(0, key_length))
+    source = vr.render(recipe)
+    found = 0
+    for seed in range(20):
+        key = hashlib.sha256(b"short key %d" % seed).digest()[:key_length]
+        data = bytes(4096) + key + bytes(4096)
+        report = run_over_buffer(source, data, extra_config={"show_unverified": True})
+        found += any(h.key_hex == key.hex() for h in report.hits)
+    assert found >= 18, found

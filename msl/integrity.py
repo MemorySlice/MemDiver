@@ -8,14 +8,14 @@ own; :meth:`MslReader.iter_extension_blocks` uses it to hide unverified
 segments.
 """
 
-import hashlib
+import functools
 import logging
 from dataclasses import dataclass, field
 from typing import Callable, List, Optional, Tuple
 
 from .crypto import header_without_cipher_len
 from .enums import BLOCK_HEADER_SIZE, BLOCK_MAGIC, BlockType, HashAlgo
-from .hashing import _new_hasher, hash_bytes
+from . import hashing
 from .types import MslParseError
 
 logger = logging.getLogger("memdiver.msl.integrity")
@@ -61,6 +61,10 @@ class IntegrityReport:
     # header: block 0 carries a zero PrevHash, so the header is unprotected
     # but every block-to-block link is still checked.
     legacy_unchained_header: bool = False
+    # True when the chain could not be checked at all (unknown HashAlgo, or
+    # BLAKE3 without the ``blake3`` package): ``valid`` is False but nothing
+    # was found broken, so callers must say "not verified", not "tampered".
+    unverifiable: bool = False
     # EoC FileHash: True / False when checked, None when absent or all-zero
     # (not recorded -> warning only).
     file_hash_ok: Optional[bool] = None
@@ -88,46 +92,46 @@ class IntegrityReport:
 _ZERO_HASH = b'\x00' * 32
 
 
-def _sha512_256(data: bytes) -> bytes:
-    return hashlib.new("sha512_256", data).digest()
-
-
-def _sha256(data: bytes) -> bytes:
-    return hashlib.sha256(data).digest()
-
-
-# HashAlgo (header 0x3D) selects the PrevHash function (spec Table 3 / §4.4).
-_CHAIN_HASHERS = {
-    HashAlgo.BLAKE3: hash_bytes,
-    HashAlgo.SHA256: _sha256,
-    HashAlgo.SHA512_256: _sha512_256,
-}
-
-# Incremental twins of _CHAIN_HASHERS (hashlib-style ``update`` / ``digest``)
-# for FileHash / SegmentHash over multi-GB spans.
-_STREAM_HASHERS = {
-    HashAlgo.BLAKE3: _new_hasher,
-    HashAlgo.SHA256: hashlib.sha256,
-    HashAlgo.SHA512_256: lambda: hashlib.new("sha512_256"),
-}
-
 _HASH_CHUNK = 16 << 20
 
 
-def chain_hasher(hash_algo: int) -> Optional[Callable[[bytes], bytes]]:
-    """Return the PrevHash function for *hash_algo*, or None if unknown."""
+def _supported_algo(hash_algo: int) -> Optional[HashAlgo]:
+    """*hash_algo* as a HashAlgo when it can be computed here, else None.
+
+    None for unknown / reserved codes, ``HashAlgo.OTHER`` and BLAKE3 without
+    the ``blake3`` package: :func:`.hashing.integrity_hasher_factory` never
+    substitutes another digest, so an intact capture is reported
+    unverifiable rather than tampered.
+    """
     try:
-        return _CHAIN_HASHERS.get(HashAlgo(hash_algo))
-    except ValueError:
+        hashing.integrity_hasher_factory(hash_algo)
+    except (ValueError, hashing.HashAlgoUnavailable):
         return None
+    return HashAlgo(hash_algo)
+
+
+def unverifiable_reason(hash_algo: int) -> Optional[str]:
+    """Why a chain using *hash_algo* cannot be checked here, or None if it can."""
+    if _supported_algo(hash_algo) is not None:
+        return None
+    if hash_algo == HashAlgo.BLAKE3:
+        return ("HashAlgo BLAKE3 cannot be verified: the blake3 package is "
+                "not importable (pip install blake3)")
+    return f"Unsupported HashAlgo 0x{hash_algo:02X}"
+
+
+def chain_hasher(hash_algo: int) -> Optional[Callable[[bytes], bytes]]:
+    """Return the PrevHash function for *hash_algo*, or None if unavailable."""
+    factory = stream_hasher_factory(hash_algo)
+    return None if factory is None else functools.partial(hashing.hash_bytes,
+                                                          factory=factory)
 
 
 def stream_hasher_factory(hash_algo: int) -> Optional[Callable[[], object]]:
     """Return a constructor of incremental hashers for *hash_algo*, or None."""
-    try:
-        return _STREAM_HASHERS.get(HashAlgo(hash_algo))
-    except ValueError:
+    if _supported_algo(hash_algo) is None:
         return None
+    return hashing.integrity_hasher_factory(hash_algo)
 
 
 def _hash_span(buf, start: int, end: int, factory) -> bytes:
@@ -174,8 +178,8 @@ def verify_chain(reader) -> IntegrityReport:
     hasher = chain_hasher(reader.file_header.hash_algo)
     if hasher is None:
         report.valid = False
-        report.errors.append(
-            f"Unsupported HashAlgo 0x{reader.file_header.hash_algo:02X}")
+        report.unverifiable = True
+        report.errors.append(unverifiable_reason(reader.file_header.hash_algo) or "")
         return report
     prev_hash = expected_block0_prev_hash(reader, hasher)
     offset = reader._buf_base

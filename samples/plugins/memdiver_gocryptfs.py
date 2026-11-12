@@ -12,8 +12,16 @@ Proven column
 -------------
 ``oracle:<kind>``  the inlined oracle verified the key against the sample
                    (a vault file, a header, ...): this IS the key.
-``rejected``       the oracle (or the cheap entropy prefilter) says it is not.
-``unverified``     no oracle sample was available.
+``rejected``       the oracle (or a cheap prefilter: entropy, or the oracle's
+                   own ``prefilter``) says it is not.
+``unverified``     not decided: no oracle sample was available, the
+                   ``--oracle-budget`` ran out (Detail ``budget: ...``), or the
+                   oracle admits one key and it is already proven (Detail
+                   ``skipped: key already proven``). A budget never rejects.
+                   An ``--oracle-sample`` that is a raw file (not a packed
+                   sample or a vault directory) is a guess at the format's
+                   layout, so the oracle's rejections from it stay
+                   ``unverified`` (Detail ``guessed sample: ...``).
 ``error:<short>``  the oracle could not decide (missing backend, bad sample).
 
 A weak anchor can only add candidates, never a false ``oracle:`` row: every
@@ -53,6 +61,17 @@ framework's file handler (name: ``--export-path`` or ``<stem>.json``).
 ``cipher=aes-gcm`` when ``--oracle-sample`` is a raw content file without
 its gocryptfs.conf. The entropy locator warns, with the covered fraction of
 the layer, whenever its candidate cap stops it early.
+
+Oracle budget
+-------------
+``--oracle-budget SECONDS`` (default 120, 0 = unlimited) bounds the time spent
+in the oracle per run, NOT the scan. Candidates are verified anchor-first, then
+in locator order, then by entropy (highest first); one log line estimates the
+cost (candidates x the oracle's ``cost_us``, x20 on pure Python). Candidates
+left when the budget runs out stay ``unverified`` with the estimate in Detail.
+The oracle receives a ctx: the recipe's static ``oracle.ctx``, plus ``found``
+(every candidate key of the pass), ``layer``, ``read(offset, length)`` (padded
+read of the scanned layer), and per candidate ``offset`` and ``locators``.
 
 Crypto backend
 --------------
@@ -156,7 +175,7 @@ RECIPE_JSON = r'''
      770592,
      771232
     ],
-    "sha256": "f0adcddf4f7acac3dd1441d326af18115e71e602d361b1209ebff157bc17ae39"
+    "sha256": "231eb438927ae4c0ff9894ac308acf13e734a9da8792c0f075941d5bdea06fea"
    },
    {
     "name": "gocryptfs_xchacha.msl",
@@ -164,15 +183,15 @@ RECIPE_JSON = r'''
      115360,
      116000
     ],
-    "sha256": "1775474088861a57148c49f11762fab3788c00e877711139db248416ea77eef4"
+    "sha256": "4edc707b6504e0172632feb5a40d99fe9c2c68fd095e285f9d6fe80c82cdd026"
    }
   ],
   "generator": "memdiver.architect.vol3_recipe.recipe_from_located_key",
-  "key_length": 32,
-  "key_sha256": [
-   "200dc781c6e9912bd83f5cb7abb854d08ec714460391b3c72f0297de27667c5a",
-   "6ae1df4aecfe749feac0fc53be456f0f52ef8bf3e1189fe2fa7e9c1f61a7022f"
+  "key_id_sha256": [
+   "454dee543bdfacfba19882d9adf4bbd8a84fc02c185db90600c0d92ddce0cf20",
+   "c0d59079da13dca10d1816dabaec4d7363513837d68f77dd5f02aa8421af2f0e"
   ],
+  "key_length": 32,
   "mask_windows": 4,
   "pad_left": 64,
   "view": "default"
@@ -216,9 +235,22 @@ SAMPLE_DIR_MAX_FILES = 10000
 #: and never above ENTROPY_MAX_SCALED_CAP.
 ENTROPY_BYTES_PER_CANDIDATE = 4096
 ENTROPY_MAX_SCALED_CAP = 4000000
+#: A ``window``-byte window holds at most log2(window) bits/byte, and a random key
+#: of that length scores a little less; an entropy threshold above
+#: log2(window) - ENTROPY_REACH_MARGIN (recipes before the window-aware default
+#: pinned 4.5 for every key length: no 16-byte window reaches it) is lowered to it.
+#: The architect's window-aware defaults (3.63 at 16 bytes) sit below and are kept.
+ENTROPY_REACH_MARGIN = 0.25
+#: The cheap block stage asks at most this fraction of a block to be distinct
+#: (12 of 16 bytes; a 16-byte window uses 8-byte blocks, which never hold 12).
+BLOCK_DISTINCT_FRACTION = 0.75
 ERROR_CODE_MAX = 32
 #: ``oracle.backend`` of the slow, always-available tier (see "Crypto backend").
 PURE_PYTHON_BACKEND = "pure-python"
+#: Seconds of oracle verification per run when --oracle-budget is not given.
+DEFAULT_ORACLE_BUDGET_S = 120.0
+#: COST_US is measured on an accelerated backend; pure Python is about this much slower.
+PURE_PYTHON_COST_FACTOR = 20
 
 
 def error_code(detail):
@@ -252,6 +284,16 @@ def parse_oracle_params(items):
     return params
 
 
+def parse_oracle_budget(value):
+    """Seconds from ``--oracle-budget`` (``None`` = unlimited); raises ValueError if not a number."""
+    if value is None or str(value).strip() == "":
+        return DEFAULT_ORACLE_BUDGET_S
+    budget = float(value)
+    if math.isnan(budget):
+        raise ValueError("--oracle-budget %r is not a number of seconds" % (value,))
+    return None if budget <= 0 or math.isinf(budget) else budget
+
+
 def check_sample_dir(path):
     """Refuse a directory too deep or too big to be one artefact (bounded walk)."""
     base = os.path.abspath(path)
@@ -276,6 +318,11 @@ def shannon_entropy(data):
         counts[value] = counts.get(value, 0) + 1
     total = float(len(data))
     return -sum((c / total) * math.log2(c / total) for c in counts.values())
+
+
+def reachable_entropy_threshold(threshold, window):
+    """``threshold``, lowered to what a random ``window``-byte key can reach."""
+    return min(float(threshold), math.log2(max(2, int(window))) - ENTROPY_REACH_MARGIN)
 
 
 def wildcard_to_regex(tokens):
@@ -316,17 +363,40 @@ class EntropyScanner(interfaces.layers.ScannerInterface):
                  max_candidates=500000):
         super().__init__()
         self.window = int(window)
-        self.threshold = float(threshold)
+        self.requested_threshold = float(threshold)
+        self.threshold = reachable_entropy_threshold(threshold, self.window)
         self.step = max(1, int(step))
         # A block must fit inside a window at any alignment, or no window passes.
         self.block = max(4, min(int(block), self.window // 2))
-        self.block_min_distinct = int(block_min_distinct)
+        self.block_min_distinct = min(int(block_min_distinct),
+                                      max(1, int(self.block * BLOCK_DISTINCT_FRACTION)))
         self.min_distinct = int(math.ceil(2 ** self.threshold - 1e-9))
         self.max_candidates = int(max_candidates)
         self.examined = 0
         self.found = 0
         self.truncated = False
         self.stopped_at = None   # first address NOT covered once truncated
+
+    def _block_flags(self, data):
+        """One flag per ``block`` (from offset 0): does it hold ``block_min_distinct`` values?
+
+        A constant page (all one byte -- images are mostly zero pages) is
+        counted at C speed: none of its blocks can pass when more than one
+        distinct value is required.
+        """
+        size, block = len(data), self.block
+        page = block * max(1, 4096 // block)
+        end = size - block + 1   # one past the last block start
+        flags = []
+        for start in range(0, end, page):
+            chunk = data[start:start + page]
+            if (self.block_min_distinct > 1 and len(chunk) == page
+                    and chunk.count(chunk[:1]) == page):
+                flags.extend([False] * (page // block))
+                continue
+            flags.extend(len(set(data[i:i + block])) >= self.block_min_distinct
+                         for i in range(start, min(start + page, end), block))
+        return flags
 
     def __call__(self, data, data_offset):
         if self.found >= self.max_candidates:
@@ -337,8 +407,7 @@ class EntropyScanner(interfaces.layers.ScannerInterface):
             # sequential for a non-thread-safe scanner); reading on is waste.
             raise EntropyCapReached()
         size, block, width = len(data), self.block, self.window
-        flags = [len(set(data[i:i + block])) >= self.block_min_distinct
-                 for i in range(0, size - block + 1, block)]
+        flags = self._block_flags(data)
         last_start = min(size - width, self.chunk_size - 1)
         index = 0
         while index < len(flags):
@@ -404,6 +473,13 @@ class Candidate(object):
         self.proven = "unverified"
         self.site_scopes = {}    # key_offset -> Scope of the layer it was read from
         self.detail = ""
+        self._entropy = None
+
+    @property
+    def entropy(self):
+        if self._entropy is None:
+            self._entropy = shannon_entropy(self.key)
+        return self._entropy
 
     def add_site(self, key_offset, pattern_offset, static_ratio, locator):
         if locator not in self.locators:
@@ -447,6 +523,11 @@ class MemDiverSynthGocryptfs(interfaces.plugins.PluginInterface):
             requirements.ListRequirement(
                 name="oracle_param", element_type=str,
                 description="Oracle parameter override key=value (repeatable)",
+                optional=True),
+            requirements.StringRequirement(
+                name="oracle_budget",
+                description=("Seconds the oracle may spend verifying candidates "
+                             "(default %g; 0 = unlimited)" % DEFAULT_ORACLE_BUDGET_S),
                 optional=True),
             requirements.BooleanRequirement(
                 name="exhaustive", description="Run every locator even after a proof",
@@ -627,6 +708,9 @@ class MemDiverSynthGocryptfs(interfaces.plugins.PluginInterface):
             block=int(params.get("block", 16)),
             block_min_distinct=int(params.get("block_min_distinct", 12)),
             max_candidates=self._entropy_cap(layer_name, sections, params))
+        if scanner.threshold < scanner.requested_threshold:
+            vollog.info("entropy threshold %.2f is unreachable for %d-byte keys; using %.2f",
+                        scanner.requested_threshold, scanner.window, scanner.threshold)
         hits = 0
         try:
             for offset, window in self._scan(layer_name, scanner, sections):
@@ -697,7 +781,7 @@ class MemDiverSynthGocryptfs(interfaces.plugins.PluginInterface):
                 module.build_oracle(self._oracle_params(), raw)
                 return raw, "sample:" + path
             except ValueError:
-                return module.make_sample(raw), "file:" + path
+                return self._sample_from_raw(module, raw), "file:" + path
         sample = spec.get("sample") or {}
         if sample.get("inline_b64"):
             blob = base64.b64decode(sample["inline_b64"])
@@ -705,6 +789,13 @@ class MemDiverSynthGocryptfs(interfaces.plugins.PluginInterface):
                 raise ValueError("embedded oracle sample fails its sha256 check")
             return blob, "embedded"
         raise ValueError("no oracle sample (pass --oracle-sample)")
+
+    def _sample_from_raw(self, module, raw):
+        """A sample built from a raw file, with the oracle params the format needs to do it."""
+        builder = getattr(module, "sample_from_file", None)
+        if builder is not None:
+            return builder(raw, self._oracle_params())
+        return module.make_sample(raw)
 
     def _oracle_params(self):
         params = dict((RECIPE.get("oracle") or {}).get("params") or {})
@@ -721,10 +812,12 @@ class MemDiverSynthGocryptfs(interfaces.plugins.PluginInterface):
             module = load_inlined(kind, MEMDIVER_INLINED_SOURCES)
             blob, source = self._sample_bytes(module)
             oracle = module.build_oracle(self._oracle_params(), blob)
+            self._module_cost_us = getattr(module, "COST_US", None)
         except Exception as exc:  # any failure is reported per row, never fatal
             vollog.warning("oracle %s unavailable: %s", kind, exc)
             return None, kind, "%s" % (exc,)
         vollog.info("oracle %s armed from %s", kind, source)
+        self._guessed_sample = source.startswith("file:")
         self._log_crypto_backend(kind, oracle)
         return oracle, kind, None
 
@@ -740,16 +833,29 @@ class MemDiverSynthGocryptfs(interfaces.plugins.PluginInterface):
         elif getattr(oracle, "backend_error", None):
             vollog.warning("oracle %s has no crypto backend: %s", kind, oracle.backend_error)
 
-    def _judge(self, candidates, oracle, kind, error):
+    def _judge(self, candidates, oracle, kind, error, layer_name=None):
+        """Filter, order, then verify the undecided candidates within the oracle budget."""
+        proven_before = any(c.is_proven for c in candidates.values())
+        pending = self._filter_candidates(candidates, oracle, kind, error)
+        if not pending:
+            return
+        pending.sort(key=self._verify_order_key())
+        self._log_estimate(kind, oracle, len(pending))
+        ctx = self._oracle_ctx(pending, layer_name)
+        self._verify_in_order(pending, oracle, kind, ctx, proven_before)
+
+    def _filter_candidates(self, candidates, oracle, kind, error):
+        """Decide the cheap cases in place; return the candidates the oracle must verify."""
         lengths = getattr(oracle, "candidate_lengths", None)
+        prefilter = getattr(oracle, "prefilter", None)
+        pending = []
         for candidate in candidates.values():
             if candidate.proven != "unverified":
                 continue
-            entropy = shannon_entropy(candidate.key)
-            if entropy < PREFILTER_MIN_ENTROPY:
+            if candidate.entropy < PREFILTER_MIN_ENTROPY:
                 candidate.proven = "rejected"
                 candidate.detail = "prefilter: entropy %.2f < %.1f" % (
-                    entropy, PREFILTER_MIN_ENTROPY)
+                    candidate.entropy, PREFILTER_MIN_ENTROPY)
                 continue
             if oracle is None:
                 if error:
@@ -760,15 +866,134 @@ class MemDiverSynthGocryptfs(interfaces.plugins.PluginInterface):
                 candidate.proven = "error:length"
                 candidate.detail = "oracle %s takes %s-byte keys" % (kind, list(lengths))
                 continue
-            verdict = oracle.verify(candidate.key, {})
-            status = verdict.get("status") if isinstance(verdict, dict) else None
-            candidate.detail = str(verdict.get("detail", "")) if isinstance(verdict, dict) else ""
-            if status == "proven":
-                candidate.proven = "oracle:%s" % kind
-            elif status == "rejected":
-                candidate.proven = "rejected"
-            else:
-                candidate.proven = error_code(candidate.detail)
+            reason = self._prefilter_reason(prefilter, candidate.key)
+            if reason:
+                self._reject(candidate, ("prefilter: %s" % (reason,))[:160])
+                continue
+            pending.append(candidate)
+        return pending
+
+    @staticmethod
+    def _prefilter_reason(prefilter, key):
+        """The oracle's cheap rejection reason, or None (a failing prefilter rejects nothing)."""
+        if prefilter is None:
+            return None
+        try:
+            return prefilter(key)
+        except Exception as exc:  # never let a broken prefilter turn into "rejected"
+            vollog.debug("oracle prefilter failed: %s", exc)
+            return None
+
+    @staticmethod
+    def _verify_order_key():
+        """Anchor candidates first, then by the recipe position of the first locator,
+        then by entropy (highest first), then by offset (deterministic)."""
+        positions = {}
+        for position, locator in enumerate(RECIPE["locators"]):
+            positions.setdefault(locator_name(locator), position)
+        unknown = len(RECIPE["locators"])
+        return lambda c: ("anchor" not in c.locators,
+                          min([positions.get(n, unknown) for n in c.locators] or [unknown]),
+                          -c.entropy, c.sites[0][0] if c.sites else 0)
+
+    def _cost_us(self, oracle):
+        """Estimated microseconds per verify (None if unknown), x20 on pure Python."""
+        cost = getattr(oracle, "cost_us", None)
+        if cost is None:
+            cost = getattr(self, "_module_cost_us", None)
+        try:
+            cost = float(cost)
+        except (TypeError, ValueError):
+            return None
+        if getattr(oracle, "backend", None) == PURE_PYTHON_BACKEND:
+            cost *= PURE_PYTHON_COST_FACTOR
+        return cost
+
+    def _estimate_s(self, oracle, count):
+        cost = self._cost_us(oracle)
+        return None if cost is None else count * cost / 1e6
+
+    def _log_estimate(self, kind, oracle, count):
+        """ONE line per pass: what verifying ``count`` candidates should cost."""
+        cost, estimate = self._cost_us(oracle), self._estimate_s(oracle, count)
+        left = getattr(self, "_budget_left", None)
+        over = estimate is not None and left is not None and estimate > left
+        (vollog.warning if over else vollog.info)(
+            "oracle %s: %d candidate(s) to verify, est %s (%d x %s us); budget left %s",
+            kind, count, "?" if estimate is None else "%.2f s" % estimate, count,
+            "?" if cost is None else "%g" % cost,
+            "unlimited" if left is None else "%.2f s" % left)
+
+    def _oracle_ctx(self, pending, layer_name):
+        """The pass ctx: the recipe's static ctx under found / layer / read."""
+        ctx = dict((RECIPE.get("oracle") or {}).get("ctx") or {})
+        ctx["found"] = tuple(c.key for c in pending)
+        ctx["layer"] = layer_name
+        ctx["read"] = self._layer_reader(layer_name)
+        return ctx
+
+    def _layer_reader(self, layer_name):
+        if layer_name is None:
+            return None
+        layer = self.context.layers[layer_name]
+
+        def read(offset, length):
+            """Bytes of the scanned layer; unreadable bytes read as zeros (pad)."""
+            try:
+                return bytes(layer.read(offset, length, pad=True))
+            except exceptions.InvalidAddressException:
+                return bytes(length)
+        return read
+
+    def _verify_in_order(self, pending, oracle, kind, ctx, proven_before):
+        unique = bool(getattr(oracle, "unique", False))
+        left = getattr(self, "_budget_left", None)
+        started = time.monotonic()
+        deadline = None if left is None else started + left
+        for index, candidate in enumerate(pending):
+            if unique and proven_before:
+                candidate.detail = "skipped: key already proven"
+                continue
+            if deadline is not None and time.monotonic() >= deadline:
+                self._mark_over_budget(pending[index:], oracle)
+                break
+            self._verify_one(candidate, oracle, kind, ctx)
+            proven_before = proven_before or candidate.is_proven
+        if left is not None:
+            self._budget_left = max(0.0, left - (time.monotonic() - started))
+
+    def _mark_over_budget(self, leftovers, oracle):
+        """Budget exhausted: the rest stay ``unverified`` (never ``rejected``)."""
+        estimate = self._estimate_s(oracle, len(leftovers))
+        detail = "budget: %d not verified (est %s s; raise --oracle-budget)" % (
+            len(leftovers), "?" if estimate is None else "%.2f" % estimate)
+        for candidate in leftovers:
+            candidate.detail = detail
+        self._budget_skipped = getattr(self, "_budget_skipped", 0) + len(leftovers)
+        vollog.warning("oracle budget exhausted: %s", detail)
+
+    def _reject(self, candidate, detail):
+        """``rejected`` -- or ``unverified`` when the sample was guessed from a raw file:
+        a wrong guess at its layout rejects the right key too, so that is no evidence."""
+        if getattr(self, "_guessed_sample", False):
+            candidate.proven = "unverified"
+            candidate.detail = ("guessed sample: %s" % (detail,))[:160]
+        else:
+            candidate.proven = "rejected"
+            candidate.detail = detail
+
+    def _verify_one(self, candidate, oracle, kind, ctx):
+        offset = candidate.sites[0][0] if candidate.sites else None
+        verdict = oracle.verify(candidate.key, dict(ctx, offset=offset,
+                                                    locators=tuple(candidate.locators)))
+        status = verdict.get("status") if isinstance(verdict, dict) else None
+        candidate.detail = str(verdict.get("detail", "")) if isinstance(verdict, dict) else ""
+        if status == "proven":
+            candidate.proven = "oracle:%s" % kind
+        elif status == "rejected":
+            self._reject(candidate, candidate.detail)
+        else:
+            candidate.proven = error_code(candidate.detail)
 
     # ---------------------------------------------------------------- pipeline
 
@@ -777,6 +1002,7 @@ class MemDiverSynthGocryptfs(interfaces.plugins.PluginInterface):
         candidates, stats = {}, {"layers": [], "locators": {}}
         oracle, kind, error = self._load_oracle()
         exhaustive = bool(self.config.get("exhaustive", False))
+        self._start_budget()
         started = time.time()
         for layer_name, is_slice, sections in self._scan_targets():
             stats["layers"].append(layer_name)
@@ -800,7 +1026,7 @@ class MemDiverSynthGocryptfs(interfaces.plugins.PluginInterface):
                     continue
                 lstats["unique_candidates"] = sum(
                     1 for c in candidates.values() if locator_name(locator) in c.locators)
-                self._judge(candidates, oracle, kind, error)
+                self._judge(candidates, oracle, kind, error, layer_name)
                 if locator["kind"] == "anchor_regex" and self._anchor_all_rejected(candidates):
                     lstats["all_rejected"] = True
                     vollog.warning(
@@ -813,8 +1039,19 @@ class MemDiverSynthGocryptfs(interfaces.plugins.PluginInterface):
         stats["elapsed_s"] = round(time.time() - started, 3)
         stats["unique_candidates"] = len(candidates)
         stats["proven"] = sum(1 for c in candidates.values() if c.is_proven)
-        stats["oracle"] = {"kind": kind, "armed": oracle is not None, "error": error}
+        stats["oracle"] = {"kind": kind, "armed": oracle is not None, "error": error,
+                           "budget_s": self._budget_s, "not_verified": self._budget_skipped}
         return candidates, stats
+
+    def _start_budget(self):
+        """Arm the per-run oracle budget (seconds of verification, not of scanning)."""
+        try:
+            self._budget_s = parse_oracle_budget(self.config.get("oracle_budget", None))
+        except ValueError as exc:
+            vollog.warning("%s; using the default %g s", exc, DEFAULT_ORACLE_BUDGET_S)
+            self._budget_s = DEFAULT_ORACLE_BUDGET_S
+        self._budget_left = self._budget_s
+        self._budget_skipped = 0
 
     @staticmethod
     def _anchor_all_rejected(candidates):
@@ -1070,7 +1307,7 @@ def load_inlined(kind, source):
 # --- memdiver runtime:inline-loader sha256=b6322545895fcd2872dde60e5c3ca8c8b76f65deea7b1ac6fd18085dfa8ad9e2 end ---
 
 MEMDIVER_INLINED_SOURCES = r'''
-# --- memdiver primitive:aes sha256=afef64a72e44154ffef1744321f5424ebbdf1350bee64341a4372dfffce2f732 begin ---
+# --- memdiver primitive:aes sha256=536f6008980ad7869d5ec6c05d2d25e4a0ca3fc3004aa06cb77f065217466b56 begin ---
 """AES primitives for proving dm-crypt, fscrypt and gocryptfs keys recovered from memory.
 
 ECB, CBC, XTS (dm-crypt), GCM (any nonce length) and SIV (RFC 5297, as gocryptfs uses it).
@@ -1135,6 +1372,7 @@ _AES_SBOX = bytes.fromhex(
     "ba78252e1ca6b4c6e8dd741f4bbd8b8a703eb5664803f60e613557b986c11d9e"
     "e1f8981169d98e949b1e87e9ce5528df8ca1890dbfe6426841992d0fb054bb16"
 )
+SBOX = _AES_SBOX  # public: linux.dmcrypt's key-schedule prefilter reads it
 
 
 # --------------------------------------------------------------------------- backend
@@ -1835,7 +2073,136 @@ def siv_decrypt(key, sealed, associated_data: Sequence[bytes] = (),
     siv, ciphertext = sealed[:16], sealed[16:]
     plaintext = _aes_siv_ctr(k2, siv, ciphertext, pure)
     return plaintext if hmac.compare_digest(_aes_s2v(k1, strings + [plaintext], pure), siv) else None
-# --- memdiver primitive:aes sha256=afef64a72e44154ffef1744321f5424ebbdf1350bee64341a4372dfffce2f732 end ---
+
+
+# --------------------------------------------------------------------------- dm-crypt data units
+#
+# drivers/md/dm-crypt.c (v5.4 .. v6.12) numbers IVs like this.  ``crypt_map()`` hands the
+# conversion ``dm_target_offset(ti, bio->bi_iter.bi_sector)``, the bio's sector RELATIVE TO
+# THE TARGET in 512-byte units (``ti->begin`` removed; the table's ``<offset>`` = ``cc->start``
+# is where the ciphertext starts on the backing device and never enters the IV).
+# ``crypt_convert_init()`` sets ``ctx->cc_sector = sector + cc->iv_offset``; every
+# encryption unit of ``cc->sector_size`` bytes (table option ``sector_size:<bytes>``, a power
+# of two in 512..4096, default 512) advances ``cc_sector`` by ``sector_size >> 9``, and
+# ``crypt_convert_block_skcipher()`` sets ``dmreq->iv_sector = ctx->cc_sector`` and shifts it
+# right by ``cc->sector_shift = __ffs(sector_size) - 9`` only when ``CRYPT_IV_LARGE_SECTORS``
+# is set (table option ``iv_large_sectors``; cryptsetup sets it for LUKS2 / sector_size >
+# 512).  Without it a 4096-byte unit at target sector 8 has IV sector 8, with it 1.
+
+_AES_DM_SECTOR_SHIFT = 9
+_AES_DM_MAX_SECTOR_SIZE = 4096
+_AES_DM_MASK64 = (1 << 64) - 1
+_AES_DM_MASK32 = _AES_MASK32
+
+
+def dm_iv_sector(dm_sector: int, iv_offset: int = 0, sector_size: int = 512,
+                 iv_large: bool = False) -> int:
+    """The IV sector dm-crypt uses for the unit starting at target sector ``dm_sector``.
+
+    ``dm_sector`` is in 512-byte units relative to the start of the dm target (aligned to
+    ``sector_size // 512``, as dm-crypt rejects unaligned bios); ``iv_offset`` is the table's
+    ``<iv_offset>``.  Returns ``(dm_sector + iv_offset) >> log2(sector_size / 512)`` when
+    ``iv_large`` (``iv_large_sectors``) is set, else ``dm_sector + iv_offset``.
+    """
+    if sector_size < 512 or sector_size > _AES_DM_MAX_SECTOR_SIZE or sector_size & (sector_size - 1):
+        raise ValueError("dm-crypt sector_size must be a power of two in 512..4096, got %r"
+                         % (sector_size,))
+    if dm_sector < 0 or iv_offset < 0:
+        raise ValueError("dm-crypt sectors and iv_offset are unsigned")
+    per_unit = sector_size >> _AES_DM_SECTOR_SHIFT
+    if dm_sector & (per_unit - 1):
+        raise ValueError("dm_sector %d is not aligned to a %d-byte unit" % (dm_sector, sector_size))
+    cc_sector = dm_sector + iv_offset
+    return cc_sector >> (per_unit.bit_length() - 1) if iv_large else cc_sector
+
+
+def _aes_dm_parse(spec: str) -> Tuple[str, str, str]:
+    """``"aes-xts-plain64"`` -> ``("xts", "plain64", "")``; ``essiv:<hash>`` -> hash in [2]."""
+    parts = str(spec).strip().lower().split("-", 2)
+    if len(parts) != 3 or parts[0] != "aes":
+        raise ValueError("unsupported dm-crypt cipher spec %r" % (spec,))
+    chain, ivmode = parts[1], parts[2]
+    ivname, _, ivopts = ivmode.partition(":")
+    supported = {"xts": ("plain64", "plain"), "cbc": ("plain64", "plain", "essiv")}
+    if ivname not in supported.get(chain, ()) or (ivname == "essiv") != bool(ivopts):
+        raise ValueError("unsupported dm-crypt cipher spec %r" % (spec,))
+    return chain, ivname, ivopts
+
+
+def _aes_dm_iv(key: bytes, ivname: str, ivopts: str, iv_sector: int) -> bytes:
+    """The 16-byte IV of dm-crypt's ``plain`` / ``plain64`` / ``essiv:<hash>`` generators."""
+    if iv_sector < 0:
+        raise ValueError("IV sector must be non-negative")
+    if ivname == "plain":
+        return struct.pack("<I", iv_sector & _AES_DM_MASK32) + bytes(12)
+    if ivname == "plain64":
+        return struct.pack("<Q", iv_sector & _AES_DM_MASK64) + bytes(8)
+    return essiv_iv(key, iv_sector & _AES_DM_MASK64, ivopts)
+
+
+def dm_decrypt_unit(key, spec: str, iv_sector: int, unit) -> bytes:
+    """Decrypt one dm-crypt encryption unit (``sector_size`` bytes) with IV sector ``iv_sector``.
+
+    ``spec`` is the dm table cipher: ``aes-xts-plain64``, ``aes-xts-plain``,
+    ``aes-cbc-essiv:sha256``, ``aes-cbc-plain64`` or ``aes-cbc-plain``.  ``key`` is the whole
+    volume key: key1||key2 for XTS (key2 encrypts the tweak); for ESSIV the salt is
+    ``H(key)`` of the whole key (dm-crypt ``crypt_iv_essiv_ctr()`` / crypto/essiv.c).  Use
+    ``dm_iv_sector`` for ``iv_sector``.  ``plain`` keeps only the low 32 bits of the sector.
+    """
+    chain, ivname, ivopts = _aes_dm_parse(spec)
+    unit = _aes_whole_blocks(unit, "dm-crypt unit")
+    if not unit:
+        raise ValueError("dm-crypt unit must not be empty")
+    if chain == "xts":
+        mask = _AES_DM_MASK32 if ivname == "plain" else _AES_DM_MASK64
+        return xts_decrypt(key, iv_sector & mask, unit, sector_size=len(unit))
+    key = _aes_checked_key(key)
+    return cbc_decrypt(key, _aes_dm_iv(key, ivname, ivopts, iv_sector), unit)
+
+
+def _aes_xts_alpha_power(t: int, power: int) -> int:
+    """``t * alpha^power`` in GF(2^128) (IEEE 1619 little-endian convention)."""
+    for _ in range(power):
+        t = ((t << 1) & _AES_MASK128) ^ _AES_XTS_ALPHA_REDUCTION if t >> 127 else t << 1
+    return t
+
+
+def dm_decrypt_block(key, spec: str, iv_sector: int, unit, block_index: int) -> bytes:
+    """Decrypt only block ``block_index`` (16 bytes) of a dm-crypt unit: the cheap prefilter.
+
+    Equal to ``dm_decrypt_unit(...)[16 * block_index: 16 * block_index + 16]``.  XTS uses the
+    tweak ``E_key2(IV) * alpha^block_index``; CBC XORs the previous ciphertext block (the IV
+    for block 0).  Costs two AES block operations whatever the unit size.
+    """
+    chain, ivname, ivopts = _aes_dm_parse(spec)
+    unit = _aes_whole_blocks(unit, "dm-crypt unit")
+    if not 0 <= block_index < len(unit) // _AES_BLOCK_SIZE:
+        raise ValueError("block_index %r outside a %d-byte unit" % (block_index, len(unit)))
+    start = block_index * _AES_BLOCK_SIZE
+    block = unit[start: start + _AES_BLOCK_SIZE]
+    if chain == "xts":
+        key = bytes(key)
+        if len(key) not in _AES_XTS_KEY_SIZES:
+            raise ValueError("AES-XTS key must be 32 or 64 bytes (key1||key2), got %d" % len(key))
+        half = len(key) // 2
+        tweak = encrypt_block(key[half:], _aes_dm_iv(key, ivname, ivopts, iv_sector))
+        pad = _aes_xts_alpha_power(int.from_bytes(tweak, "little"), block_index).to_bytes(16, "little")
+        return _aes_xor(decrypt_block(key[:half], _aes_xor(block, pad)), pad)
+    key = _aes_checked_key(key)
+    previous = unit[start - _AES_BLOCK_SIZE: start] if block_index else _aes_dm_iv(key, ivname, ivopts, iv_sector)
+    return _aes_xor(decrypt_block(key, block), previous)
+
+
+def swap_words(blob) -> bytes:
+    """Reverse the bytes of every 4-byte word (keys loaded as big-endian u32 words).
+
+    A trailing partial word is kept as is.  ``ssh_kdf.swap_words`` is the same function: that
+    module is inlined into plugins on its own and cannot import this one.
+    """
+    blob = bytes(blob)
+    whole = len(blob) - len(blob) % 4
+    return b"".join(blob[i:i + 4][::-1] for i in range(0, whole, 4)) + blob[whole:]
+# --- memdiver primitive:aes sha256=536f6008980ad7869d5ec6c05d2d25e4a0ca3fc3004aa06cb77f065217466b56 end ---
 # --- memdiver primitive:chacha sha256=13b38e0325ca161e3968fabed053fe2deae48b89ebc875331ff3d4ee17d4c245 begin ---
 """ChaCha20, HChaCha20, Poly1305 and (X)ChaCha20-Poly1305 in pure Python.
 
@@ -2058,7 +2425,7 @@ def xchacha20_poly1305_decrypt(key, nonce, ciphertext, tag, aad=b"") -> Optional
     subkey, inner_nonce = _chacha_xsplit(key, nonce)
     return chacha20_poly1305_decrypt(subkey, inner_nonce, ciphertext, tag, aad)
 # --- memdiver primitive:chacha sha256=13b38e0325ca161e3968fabed053fe2deae48b89ebc875331ff3d4ee17d4c245 end ---
-# --- memdiver oracle:gocryptfs-gcm sha256=cbd56f0def34aea995ef18a575c60da6bc6e035fc3d9cdc04167aca5f83b7bc4 begin ---
+# --- memdiver oracle:gocryptfs-gcm sha256=6f6aa93431d2f7927c15f06221196f55308435b870ba7b533e2d68128b43d985 begin ---
 """gocryptfs content-file oracle (AES-GCM, XChaCha20-Poly1305, AES-SIV).
 
 Proves a candidate gocryptfs key by AEAD-opening block 0 of one encrypted
@@ -2524,7 +2891,7 @@ def _xchacha_opener(aead, cipher_cls, algorithms):
 def _load_pycryptodome(cipher):
     """pycryptodome openers; RuntimeError when ``Crypto.Cipher`` is missing or too old."""
     try:
-        from Crypto.Cipher import AES, ChaCha20_Poly1305
+        from Crypto.Cipher import AES, ChaCha20_Poly1305  # nosec B413 -- pycryptodome (maintained), guarded by the self-test
     except Exception:  # ImportError, or the unrelated legacy pycrypto without these ciphers
         raise RuntimeError("backend 'pycryptodome' is not installed") from None
     if cipher == "xchacha":
@@ -2669,6 +3036,10 @@ def _split_block0(body, span):
 class GocryptfsOracle:
     """Verifies candidates against block 0 of one gocryptfs content file."""
 
+    # One vault sample admits exactly one key (a 128-bit tag over the file's own block 0),
+    # so a generated plugin may stop verifying once a candidate is proven.
+    unique = True
+
     def __init__(self, params, sample):
         parsed = parse_sample(sample)
         flags = parsed["meta"].get("feature_flags")
@@ -2734,6 +3105,6 @@ class GocryptfsOracle:
 
     def _verdict(self, status, detail, derived=None):
         return {"status": status, "kind": KIND, "detail": detail, "derived": derived or {}}
-# --- memdiver oracle:gocryptfs-gcm sha256=cbd56f0def34aea995ef18a575c60da6bc6e035fc3d9cdc04167aca5f83b7bc4 end ---
+# --- memdiver oracle:gocryptfs-gcm sha256=6f6aa93431d2f7927c15f06221196f55308435b870ba7b533e2d68128b43d985 end ---
 '''
 

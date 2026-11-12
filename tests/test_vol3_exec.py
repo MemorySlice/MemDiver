@@ -325,8 +325,24 @@ SMUGGLED = [
     ["--plugin-dirs", "/x"], ["--plugin-dirs=/x"], ["--plugin=/x"], ["--plug", "/x"],
     ["--log=/x"], ["--lo", "/x"], ["--cache-path", "/x"], ["--clear-cache"],
     ["--parallelism", "off"], ["--symbol-dirs=/x"], ["--remote-isf-url", "http://x"],
-    ["--offline"], ["--output-dir", "/x"], ["--config", "/x"], ["--"], ["--pid", "1", "-p", "/x"],
+    ["--offline"], ["--"], ["--pid", "1", "-p", "/x"],
+    # E2-FINFRA B2: a VALUE is parsed by vol's first parse too, clusters / ``=`` included.
+    ["--hide", "-p/x"], ["-q=p/x"], ["-vp/x"], ["--he"], ["-qh"], ["--c"], ["--s", "x"],
 ]
+
+
+#: Globals vol reads only from its SECOND parse, where tokens after the plugin
+#: belong to the plugin's parser: measured, ``msl.info --output-dir X`` /
+#: ``--config X`` / ``-o X`` exit 2 "unrecognized arguments" -- never a global.
+#: (They were in SMUGGLED until E2-FINFRA B2; vol itself rejects them.)
+LATE_GLOBALS = [["--output-dir", "/x"], ["--config", "/x"], ["-o", "/x"], ["-f", "/x"]]
+
+
+@pytest.mark.parametrize("args", LATE_GLOBALS, ids=lambda a: " ".join(a))
+def test_globals_vol_only_reads_before_the_plugin_are_left_to_vol(args, tmp_path, image):
+    launcher = Vol3Launcher(argv=("vol",), cwd=tmp_path, python=None, source="t")
+    argv = named_plugin_argv(launcher, "msl.info", image, plugin_args=args)
+    assert list(argv[-len(args):]) == args
 
 
 @pytest.mark.parametrize("args", SMUGGLED, ids=lambda a: " ".join(a))
@@ -339,7 +355,12 @@ def test_global_vol_options_after_the_plugin_are_refused(args, fake_vol, image, 
 
 
 @pytest.mark.parametrize("args", [["--pid", "1"], ["--oracle-sample", "/v"], ["--pid", "-1"],
-                                  ["--dump"], ["--export", "dmsetup"], ["-"], ["--btf-method=auto"]])
+                                  ["--dump"], ["--export", "dmsetup"], ["-"], ["--btf-method=auto"],
+                                  # E2-FINFRA B2: plugin flags that share a prefix with a
+                                  # global vol only reads from its second parse
+                                  ["--output", "o"], ["--filter", "f"], ["--hide"],
+                                  ["--save", "s"], ["--verbose"], ["--help"], ["-h"],
+                                  ["--pid", "-5"], ["-x"]])
 def test_plugin_long_options_still_pass(args, fake_vol, image):
     payload = vol3_exec_result("msl.info", str(image), args=args, **fake_vol).payload
     assert payload["ok"] and payload["rows"][0]["argv"][-len(args):] == args
@@ -365,6 +386,47 @@ def test_pinned_global_options_cover_the_launchers_help(launcher):
     printed = set(re.findall(r"--([a-z][a-z-]+)", usage))
     assert printed and "plugin-dirs" in printed
     assert printed <= set(vol3_subproc.VOL_GLOBAL_LONG_OPTIONS), printed - set(
+        vol3_subproc.VOL_GLOBAL_LONG_OPTIONS)
+
+
+def _cli_source_for(launcher):
+    """Path of the volatility3/cli/__init__.py the launcher runs (None when not locatable)."""
+    if launcher.endswith(".py"):
+        path = Path(launcher).parent / "volatility3" / "cli" / "__init__.py"
+        return path if path.is_file() else None
+    python = Path(launcher).parent / "python"
+    probe = subprocess.run(
+        [str(python if python.exists() else sys.executable), "-c",
+         "import volatility3.cli as c; print(c.__file__)"],
+        capture_output=True, text=True, timeout=120)
+    path = Path(probe.stdout.strip())
+    return path if probe.returncode == 0 and path.is_file() else None
+
+
+def _first_parse_option_strings(source_path):
+    """Option strings of every add_argument before the first parse_known_args call."""
+    import ast
+    tree = ast.parse(source_path.read_text())
+    calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call)
+             and isinstance(n.func, ast.Attribute)]
+    first_parse = min(n.lineno for n in calls if n.func.attr == "parse_known_args")
+    return {a.value for n in calls if n.func.attr == "add_argument" and n.lineno < first_parse
+            for a in n.args if isinstance(a, ast.Constant) and isinstance(a.value, str)
+            and a.value.startswith("-")}
+
+
+@pytest.mark.parametrize("launcher", _launchers_for_help())
+def test_first_parse_table_matches_the_launchers_source(launcher):
+    """A vol release adding a global option acted on in its first parse pass fails here."""
+    source = _cli_source_for(launcher)
+    if source is None:
+        pytest.skip(f"volatility3/cli/__init__.py not locatable for {launcher}")
+    table = set(vol3_subproc._FIRST_PARSE_OPTIONS)
+    found = _first_parse_option_strings(source)
+    assert found, source
+    assert found == table, (sorted(found - table), sorted(table - found))
+    long_names = {o[2:] for o in table if o.startswith("--")}
+    assert long_names <= set(vol3_subproc.VOL_GLOBAL_LONG_OPTIONS), long_names - set(
         vol3_subproc.VOL_GLOBAL_LONG_OPTIONS)
 
 

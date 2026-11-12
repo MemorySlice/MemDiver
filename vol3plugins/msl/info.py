@@ -104,20 +104,61 @@ def page_state_pages(regions: List[Any]) -> Dict[str, int]:
 def integrity_status(reader: Any) -> str:
     """One word-or-sentence verdict on the hash chain, for the ``Integrity`` row.
 
-    MemDiver's ``verify_chain`` when MemDiver imports (it also covers encrypted captures);
-    else ``msl_slim.verify_container`` on the file, which needs the ``blake3`` package for
-    the default BLAKE3 chain and says so when it is absent.
+    MemDiver's ``verify_chain`` when ``reader`` is MemDiver's reader (it also covers
+    encrypted captures); else ``msl_slim.verify_container`` on the file, which needs the
+    ``blake3`` package for the default BLAKE3 chain and says so when it is absent. A
+    chain that cannot be checked (unknown HashAlgo, BLAKE3 without ``blake3``) is
+    ``not verified``, never ``BROKEN``; an intact chain without an End-of-Capture block
+    is ``incomplete``.
     """
     try:
-        try:
-            from memdiver.msl.integrity import verify_chain
-        except ImportError:
-            report = _slim_report(reader)
-        else:
-            report = verify_chain(reader)
-        return "valid" if report.valid else "BROKEN: " + "; ".join(report.errors[:2])
+        report = _integrity_report(reader)
+        verdict = chain_verdict(report, reader)
+        if verdict == "not verified":
+            return f"not verified ({'; '.join(report.errors[:1])})"
+        if verdict == "tampered":
+            return "BROKEN: " + "; ".join(report.errors[:2])
+        if verdict == "incomplete":
+            return "incomplete (no End-of-Capture block: truncated or still streaming)"
+        return verdict
+    except msl_slim.MslSlimHashUnavailable as excp:
+        return f"not verified ({hash_unavailable_hint(excp)})"
     except Exception as excp:  # an unverifiable file must not hide the other rows
         return f"not verified ({excp})"
+
+
+def chain_verdict(report: Any, reader: Any) -> str:
+    """The verdict word for a ``verify_chain``-shaped ``report`` on ``reader``.
+
+    ``not verified`` (the chain could not be checked), ``tampered``, ``incomplete`` (an
+    intact chain without an End-of-Capture block) or ``valid``.
+    """
+    if getattr(report, "unverifiable", False):
+        return "not verified"
+    if not report.valid:
+        return "tampered"
+    return "valid" if reader.collect_end_of_capture() else "incomplete"
+
+
+def hash_unavailable_hint(excp: Exception) -> str:
+    """What to install for a BLAKE3 chain: MemDiver if it is missing, else ``blake3``."""
+    try:
+        import memdiver  # noqa: F401
+    except ImportError:
+        return str(excp)
+    return ("the container's chain is BLAKE3 and the blake3 package (a MemDiver dependency) "
+            "is not importable in vol's Python: pip install blake3")
+
+
+def _integrity_report(reader: Any) -> Any:
+    """MemDiver's report for MemDiver's reader, else the slim one (``_buf`` tells them apart)."""
+    if not hasattr(reader, "_buf"):
+        return _slim_report(reader)
+    try:
+        from memdiver.msl.integrity import verify_chain
+    except ImportError:
+        return _slim_report(reader)
+    return verify_chain(reader)
 
 
 def _slim_report(reader: Any) -> Any:

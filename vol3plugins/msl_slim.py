@@ -934,7 +934,12 @@ class MslSlimReader:
         page_size = region.page_size
         base = (region.block_header.payload_offset + REGION_HEADER_SIZE
                 + _pad8((region.num_pages + 3) // 4))
-        region_avail = max(0, min(region.captured_pages * page_size, self.buffer_length - base))
+        # Page data ends where the region's OWN block ends, never at end of file: a
+        # region that declares more CAPTURED pages than its block carries must not
+        # be served the next block's bytes as captured memory.
+        block_end = min(self.buffer_length, region.block_header.payload_offset
+                        + region.block_header.payload_length)
+        region_avail = max(0, min(region.captured_pages * page_size, block_end - base))
         runs, data_offset = [], 0
         for interval in region.page_intervals:
             if interval.state != CAPTURED or interval.count <= 0:
@@ -1099,6 +1104,9 @@ class VerifyReport:
     trailing_bytes: int = 0
     capture_ok: bool = True
     legacy_unchained_header: bool = False
+    #: False when the capture segment ends without an End-of-Capture block (cut on a
+    #: block boundary, or still streaming): nothing is broken, but it is not complete.
+    end_of_capture: bool = True
 
     @property
     def valid(self) -> bool:
@@ -1200,6 +1208,7 @@ def _note_truncation(reader: "MslSlimReader", report: VerifyReport) -> None:
         reader.file_header.header_size
     if reader.read_bytes(end, 4) == BLOCK_MAGIC:
         report.errors.append(f"Truncated block at 0x{end:X}")
+    report.end_of_capture = False
     report.warnings.append("no End-of-Capture block (truncated or still streaming)")
 
 

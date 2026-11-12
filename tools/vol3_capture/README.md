@@ -220,7 +220,9 @@ tools/vol3_capture/mount_proof.sh \
 5. Prints the claim table and exits 0 only if every row matched. The EXIT traps release
    every mount, map, key and loop device (the Docker VM's, shared).
 
-Result on capture v2 (stock vol 2.27.0, 2026-11-12; ~160 s, plugins included):
+Result on capture v2b (2026-11-12), the same on stock vol 2.27.0 (~2 min 40 s, plugins
+included) and on vol 2.28.2 (2 min 23 s); the `--export dmsetup` and `--export cryptsetup`
+files of the two versions are byte-identical:
 
 | target | method | files |
 | --- | --- | --- |
@@ -232,8 +234,12 @@ Result on capture v2 (stock vol 2.27.0, 2026-11-12; ~160 s, plugins included):
 | eCryptfs | userspace FEK | 4/4 |
 | gocryptfs | `-masterkey` FUSE | 4/4 |
 
-Claim C-MOUNT1 in `tests/test_vol3plugins_corpus_gate.py` runs it (skips without the v2
-stem or `docker info`); `tests/test_vol3_capture_mount_proof.py` unit-tests the logic.
+Claim C-MOUNT1 in `tests/test_vol3plugins_corpus_gate.py` runs it once per vol tree (a
+`python vol.py` tree through a `/bin/sh` wrapper, since `--vol` takes one executable) and
+requires exactly these 12 rows, each 4/4. It skips without the v2b stem
+(`ubuntu-24.04-secrets-x86-4level-v2b_6.8.0-136-generic`, with `.containers.tar` and
+`.ps_at_dump.txt`) or `docker info`, and fails instead of skipping on a missing file when
+`MEMDIVER_CORPUS_REQUIRED=1`; `tests/test_vol3_capture_mount_proof.py` unit-tests the logic.
 
 ## Sibling groups (capture v2b, `--siblings`)
 
@@ -278,6 +284,31 @@ Listeners hold no session secret, so their `frames[]` is empty. An empty
 `frames[]` on an OpenSSH monitor is a finding, not a bug: the post-auth keys
 live in the session child.
 
+## Lineage edge cases (capture v2c, `--lineage-cases`)
+
+Opt-in item (`secrets_stage.sh --lineage-cases`; through the rig:
+`--secrets-stage-args "--siblings --lineage-cases"`). It plants processes of one tiny C
+binary (`lineage/lineage_idle.c`, compiled in the guest) whose parent PID and ASLR layout
+point the wrong way on purpose, so only fork-lineage evidence (`mm->exe_file`, the
+`anon_vma` root, AT_RANDOM) can tell forked from independent:
+
+| case | how it is started | parent PID / layout | expected |
+| --- | --- | --- | --- |
+| L1 ASLR-off unrelated | two `setarch <arch> -R lineage_idle idle` execs under one holder shell | same parent, identical layout | independent |
+| L2 ASLR-off forked | one `setarch -R` exec that forks 2 children without exec | parent link, identical layout | forked |
+| L3 reparented forked | `lineage_idle orphan 2`: the parent exits | both children reparented to PID 1 | forked |
+| L4 reparented unrelated | two `lineage_idle daemon` launches | both reparented to PID 1 | independent |
+
+`lineage/lineage_gt.py collect` runs last, right before the dump, and writes one
+`lineage_cases[]` record per case to the sidecar: `case`, `title`, `expected`, `aslr`,
+`reparented`, `started_how`, `holder` / `exited` facts, and `members[]` with per-member
+`facts` (ppid, pgid, sid, starttime, exe path + inode, personality, AT_RANDOM address and
+bytes read through `/proc/<pid>/mem`, layout) and an `expected_relation` to every other
+lineage member (members of different cases are always independent). `consistency` holds
+the in-guest self-checks; a case whose checks fail becomes a `gaps[]` entry. Go processes
+cannot fork without exec, so there is no Go case: the independent gocryptfs daemons of
+v2b cover that side (Go zeroes its AT_RANDOM bytes).
+
 ## Building the ISF (symbol table) for the dump
 
 `dwarf2json linux --elf <debug vmlinux>` needs about 5 GB RSS for an Ubuntu
@@ -321,6 +352,7 @@ the dbgsym vmlinux, because in-guest dwarf2json runs out of memory at 4 GiB.
 | `ubuntu-24.04-secrets-x86-4level_6.8.0-136-generic` | x86_64, TCG, `-cpu max,la57=off` | 4 levels (`cpuinfo_la57` false, no VA above 2^47) | 4,294,409,312 B | 64.5 MB | 53 min |
 | `ubuntu-24.04-secrets-x86-4level-v2_6.8.0-136-generic` (2026-11-12, capture v2) | x86_64, TCG, `-cpu max,la57=off` | 4 levels | 4,294,409,312 B | 64.5 MB (v1 ISF reused: identical banner, 6 verbatim hits) | 30 min to dump + export |
 | `ubuntu-24.04-secrets-x86-la57_6.8.0-136-generic` | x86_64, TCG, `-cpu max` | 5 levels (`cpuinfo_la57` true, mmap above 2^47 honoured) | 4,294,409,312 B | 64.5 MB | 3 h 23 min |
+| `ubuntu-24.04-secrets-x86-la57-v2c_6.8.0-136-generic` (2026-11-12, capture v2c; published on Zenodo with the v1 and v2b captures) | x86_64, TCG, `-cpu max,la57=on` | 5 levels | 4,294,409,312 B | v2 ISF reused (banner check) | 37 min |
 
 What each capture showed under Volatility 3:
 

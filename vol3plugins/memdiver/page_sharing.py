@@ -2,7 +2,8 @@
 
 Usage::
 
-    vol -p <vol3plugins> -f image.lime memdiver.page_sharing --comm dropbear --comm sshd --group
+    vol -p <vol3plugins> -f image.lime memdiver.page_sharing --comm dropbear sshd --group
+    vol -p <vol3plugins> -f image.lime memdiver.page_sharing --comm dropbear sshd --group --pairs
     vol -p <vol3plugins> -f image.lime memdiver.page_sharing --pid 11642 11653 --per-vma
     vol -p <vol3plugins> -f image.lime memdiver.page_sharing --comm gocryptfs --dump
 
@@ -18,20 +19,26 @@ dropped: they can hold a *group* secret (a key loaded before ``fork()``).
 
 **Selection matters.** "Shared" is decided over the compared set (tier T1): without
 ``--global`` a page is private when no OTHER SELECTED process maps its frame. ``--comm sshd``
-compares every sshd with every other one; ``--group`` splits the selection into sibling
+compares every sshd with every other one (several names follow ONE ``--comm``:
+``--comm dropbear sshd``; a repeated ``--comm`` keeps only its last value); ``--group`` splits the selection into sibling
 groups (same main executable) and compares inside each group only; ``--global`` compares
 against every process of ``linux.pslist`` (tier T2; ``psscan`` is excluded on purpose: an
 exited task's page tables are stale). A process compared with nothing has no T1 evidence:
 its pages are private unless T0 (``W=0`` = ``possibly_shared``) says otherwise.
 
 Sibling groups (``--group``): tasks are deduplicated by ``mm`` (threads, vfork) and grouped
-by the main executable's identity: the ELF ``NT_GNU_BUILD_ID`` note read through the process
-layer from the executable's first mapped page, else the executable path (``vm_file`` of the
-VMA holding ``mm.start_code``), else the comm. A pair of members is ``forked`` when their
-layout anchors (``start_code``, ``start_brk``, ``start_stack``, ``mmap_base``) are identical
-AND they are related by ppid lineage (ancestor or same parent); otherwise ``independent``
-(separate ASLR). A group is ``forked``/``independent`` when all its pairs are, else ``mixed``
-(``single`` for one member). ``Layout`` names the layout cluster inside the group (``L1`` ...).
+by the main executable's identity (the ELF ``NT_GNU_BUILD_ID`` note read through the process
+layer or, for pages a forked child never faulted in, the exe's page cache; else the
+executable path of the VMA holding ``mm.start_code``; else the comm) and split into family
+trees. The grouping and shape rules are :mod:`.sibling_shape` -- the SAME code MemDiver's
+``image.siblings`` runs -- fed with the kernel evidence of :mod:`.sibling_evidence`
+(``mm->exe_file``, shared ``anon_vma`` roots, ``AT_RANDOM``, ...). Shapes: ``forked``,
+``independent``, ``mixed``, ``conflict`` (the evidence disagrees), ``single`` (fewer than two
+analysed members; kept). ``Role`` is the lineage hint; a ``listener`` is listed and its
+pages are compared, but it is not part of the shape. ``Layout`` names the layout cluster
+inside the group (``L1`` ...; a diagnostic: ASLR off gives every exec one layout).
+``--pairs`` prints one row per member pair instead (relation, the evidence that decided it,
+E1..E5) and skips the page walk.
 
 Columns are kB except the page counts ``Smear`` (frame seen by >= 2 members while one maps it
 writable: acquisition smear, trust neither label), ``PossiblyShared`` (private but W=0) and
@@ -58,6 +65,8 @@ from volatility3.framework.renderers import format_hints
 
 from . import frames
 from . import process_scope
+from . import sibling_evidence
+from . import sibling_shape
 
 vollog = logging.getLogger(__name__)
 
@@ -67,14 +76,19 @@ PT_LOAD, PT_NOTE = 1, 4
 BUILD_ID_PREFIX = 16  # hex digits shown in the table
 LAYOUT_FIELDS = ("start_code", "start_brk", "start_stack", "mmap_base")
 
-FORKED, INDEPENDENT, MIXED, SINGLE = "forked", "independent", "mixed", "single"
+FORKED, INDEPENDENT, MIXED, SINGLE = (sibling_shape.FORKED, sibling_shape.INDEPENDENT,
+                                      sibling_shape.MIXED, sibling_shape.SINGLE)
 
 #: One VMA with the facts the classifier (``vm_flags``, ``file_backed``) and the table need.
 VmaRecord = collections.namedtuple("VmaRecord", "start end vm_flags file_backed perms name")
 
-#: One process (one address space) of the comparison.
+#: One process (one address space) of the comparison. ``vmas`` are :data:`VmaRecord` rows;
+#: ``raw_vmas`` the vol3 VMAs they were read from (kept for the evidence reader).
 Member = collections.namedtuple(
-    "Member", "pid ppid comm layer_name vmas identity build_id exe layout")
+    "Member", "pid ppid comm layer_name vmas identity build_id exe layout evidence raw_vmas")
+Member.__new__.__defaults__ = (None, None)
+#: :func:`sibling_shape.identity` kind -> the prefix of ``Member.identity``.
+IDENTITY_PREFIX = {"build_id": "build-id:", "exe_path": "exe:", "comm": "comm:"}
 
 COUNTER_COLUMNS = [("RssKB", int), ("PrivateDirtyKB", int), ("PrivateCleanKB", int),
                    ("SharedLineageKB", int), ("SharedFileKB", int), ("ShmemKB", int),
@@ -128,47 +142,40 @@ def note_build_id(notes: bytes) -> Optional[str]:
     return None
 
 
-def is_ancestor(pid: int, other: int, parent_of: Dict[int, int]) -> bool:
-    """``pid`` is on ``other``'s ppid chain."""
-    seen = set()
-    cursor = parent_of.get(other)
-    while cursor and cursor not in seen:
-        if cursor == pid:
-            return True
-        seen.add(cursor)
-        cursor = parent_of.get(cursor)
-    return False
+def member_record(member: Member) -> "sibling_shape.Record":
+    """The :mod:`.sibling_shape` record of one member."""
+    return sibling_shape.Record(member.pid, member.ppid, member.comm, member.exe,
+                                member.build_id, "elf_note" if member.build_id else None,
+                                tuple(member.layout), member.evidence)
 
 
-def pair_shape(a: Member, b: Member, parent_of: Dict[int, int]) -> str:
-    lineage = (a.ppid == b.ppid or is_ancestor(a.pid, b.pid, parent_of)
-               or is_ancestor(b.pid, a.pid, parent_of))
-    return FORKED if a.layout == b.layout and lineage else INDEPENDENT
+def identity_label(record: "sibling_shape.Record") -> str:
+    """``Member.identity``: :func:`sibling_shape.identity` as ``build-id:``/``exe:``/``comm:``
+    + value (one identity concept for the table, the JSON dump and the rule)."""
+    kind, value = sibling_shape.identity(record)
+    return IDENTITY_PREFIX[kind] + value
 
 
-def group_shape(members: Sequence[Member], parent_of: Dict[int, int]) -> str:
-    if len(members) < 2:
-        return SINGLE
-    shapes = set(pair_shape(a, b, parent_of)
-                 for i, a in enumerate(members) for b in members[i + 1:])
-    return shapes.pop() if len(shapes) == 1 else MIXED
+#: One group of the output: number, members (pslist rows), layout labels, the rule's group
+#: (``rule.shape`` is the group's shape).
+OutputGroup = collections.namedtuple("OutputGroup", "number members layouts rule")
 
 
-def layout_labels(members: Sequence[Member]) -> Dict[int, str]:
-    """``pid -> "L<n>"``: members with identical layout anchors share a label (first seen = L1)."""
-    order = {}  # type: Dict[Any, str]
-    labels = {}
-    for member in members:
-        labels[member.pid] = order.setdefault(member.layout, "L%d" % (len(order) + 1))
-    return labels
-
-
-def group_by_identity(members: Sequence[Member]) -> List[List[Member]]:
-    """Sibling groups in first-seen order (members keep pslist order)."""
-    groups = collections.OrderedDict()  # type: Dict[str, List[Member]]
-    for member in members:
-        groups.setdefault(member.identity, []).append(member)
-    return list(groups.values())
+def sibling_groups(members: Sequence[Member], split: bool,
+                   shared_anon: Optional[sibling_shape.SharedAnon] = None) -> List[OutputGroup]:
+    """``--group``: :func:`sibling_shape.group_siblings` (MemDiver's defaults: families split,
+    listener out of the shape, singles kept); else the whole selection as one group."""
+    by_pid = dict((m.pid, m) for m in members)
+    records = [member_record(m) for m in members]
+    rules = sibling_shape.group_siblings(records, shared_anon=shared_anon) if split \
+        else [sibling_shape.describe_selection(records, shared_anon=shared_anon)] if records \
+        else []
+    out = []
+    for number, rule in enumerate(rules, start=1):
+        group = [by_pid[m.record.pid] for m in rule.members]
+        layouts = sibling_shape.layout_labels(m.record for m in rule.members)
+        out.append(OutputGroup(number, group, layouts, rule))
+    return out
 
 
 def is_code(vma: Any) -> bool:
@@ -258,11 +265,14 @@ def task_ppid(task: Any) -> int:
     return 0
 
 
-def vma_records(context: Any, task: Any) -> List[VmaRecord]:
+def vma_records(context: Any, task: Any, vmas: Optional[List[Any]] = None) -> List[VmaRecord]:
+    """The task's VMAs as records; an unreadable maple node ends the list (R2-8: the VMAs
+    read so far are kept, as :func:`process_scope.vma_sections` does)."""
     mm = task.mm
     brk = (_int_field(mm, "start_brk"), _int_field(mm, "brk"))
     records = []
-    for vma in mm.get_vma_iter():
+    for vma in (sibling_evidence.read_vmas(task, "memdiver.page_sharing") if vmas is None
+                else vmas):
         try:
             start, end, flags = int(vma.vm_start), int(vma.vm_end), int(vma.vm_flags)
         except exceptions.InvalidAddressException:
@@ -343,14 +353,14 @@ def _f_mapping(vma: Any) -> int:
 
 
 def exe_identity(context: Any, task: Any, layer: Any,
-                 page_cache: Optional[PageCacheReader] = None
-                 ) -> Tuple[Optional[str], Optional[str]]:
+                 page_cache: Optional[PageCacheReader] = None,
+                 vmas: Optional[List[Any]] = None) -> Tuple[Optional[str], Optional[str]]:
     """``(build_id, exe path)`` of the task's main executable (either may be ``None``).
 
     The ELF header and notes are read through the process layer, falling back to the
     executable's page cache (``page_cache``) for pages the process never faulted in."""
     start_code = _int_field(task.mm, "start_code")
-    vmas = list(task.mm.get_vma_iter())
+    vmas = sibling_evidence.read_vmas(task, "memdiver.page_sharing") if vmas is None else vmas
     holder = next((v for v in vmas if int(v.vm_start) <= start_code < int(v.vm_end)), None)
     file_ptr = _vm_file(holder) if holder is not None else 0
     if not file_ptr:
@@ -392,15 +402,28 @@ def make_member(context: Any, task: Any,
     if not layer_name:
         return None
     pid, name = int(task.pid), process_scope.comm(task)
+    vmas = sibling_evidence.read_vmas(task, "memdiver.page_sharing")
     try:
-        build_id, exe = exe_identity(context, task, context.layers[layer_name], page_cache)
+        build_id, exe = exe_identity(context, task, context.layers[layer_name], page_cache,
+                                     vmas)
     except exceptions.InvalidAddressException:
         build_id, exe = None, None
-    identity = ("build-id:" + build_id) if build_id else ("exe:" + exe) if exe else \
-        ("comm:" + name)
+    identity = identity_label(sibling_shape.Record(pid, 0, name, exe, build_id))
     layout = tuple(_int_field(task.mm, f) for f in LAYOUT_FIELDS)
-    return Member(pid, task_ppid(task), name, layer_name, vma_records(context, task), identity,
-                  build_id, exe, layout)
+    return Member(pid, task_ppid(task), name, layer_name, vma_records(context, task, vmas),
+                  identity, build_id, exe, layout, raw_vmas=vmas)
+
+
+def with_evidence(context: Any, kernel_name: str, members: List[Member],
+                  tasks: Dict[int, Any], pids: Iterable[int]) -> List[Member]:
+    """``members`` with the :mod:`.sibling_evidence` of ``pids`` filled in (the member's own
+    process layer and VMAs: nothing is read twice)."""
+    subjects = dict((m.pid, sibling_evidence.Subject(tasks[m.pid], context.layers[m.layer_name],
+                                                     m.raw_vmas))
+                    for m in members if m.pid in tasks)
+    found = sibling_evidence.collect_for(context, kernel_name, subjects, pids,
+                                         "memdiver.page_sharing")
+    return [m._replace(evidence=found[m.pid]) if m.pid in found else m for m in members]
 
 
 def walk(context: Any, member: Member) -> List[Tuple[Any, frames.PageFrame]]:
@@ -417,7 +440,7 @@ class PageSharing(interfaces.plugins.PluginInterface):
     """Labels every page of the selected processes private / shared by physical frame."""
 
     _required_framework_version = (2, 0, 0)
-    _version = (1, 0, 0)
+    _version = (1, 1, 0)
 
     @classmethod
     def get_requirements(cls) -> List[interfaces.configuration.RequirementInterface]:
@@ -427,11 +450,17 @@ class PageSharing(interfaces.plugins.PluginInterface):
             requirements.ListRequirement(
                 name="pid", element_type=int, optional=True,
                 description="Process IDs to compare (default: every process with an mm)"),
-            process_scope.comm_requirement(),
+            process_scope.comm_requirement(
+                "Process names (task comm, exact match); several follow ONE --comm "
+                "(--comm dropbear sshd): a repeated --comm keeps only the last"),
             requirements.BooleanRequirement(
                 name="group", optional=True, default=False,
                 description="Split the selection into sibling groups (same main executable) "
                             "and decide sharing inside each group"),
+            requirements.BooleanRequirement(
+                name="pairs", optional=True, default=False,
+                description="One row per member pair: relation and the kernel evidence that "
+                            "decided it (no page walk unless --dump)"),
             requirements.BooleanRequirement(
                 name="per_vma", optional=True, default=False,
                 description="One row per VMA instead of one per process"),
@@ -463,24 +492,24 @@ class PageSharing(interfaces.plugins.PluginInterface):
     def _analyse(self):
         kernel_name = self.config["kernel"]
         kernel = self.context.modules[kernel_name]
-        everyone = process_scope.selected_tasks(self.context, kernel_name)
-        parent_of = {int(t.pid): task_ppid(t) for t in everyone}
         wanted = process_scope.selected_tasks(self.context, kernel_name,
                                               self.config.get("pid", None),
                                               self.config.get("comm", None))
         wanted, dropped = process_scope.dedup_by_mm(wanted)
         for pid, kept in sorted(dropped.items()):
             vollog.info("memdiver.page_sharing: pid %d shares the mm of pid %d; skipped", pid, kept)
-        members = self._members(wanted)
-        groups = group_by_identity(members) if self.config.get("group") else [members]
+        tasks = collections.OrderedDict((int(t.pid), t) for t in wanted)
         zero = frames.zero_page_pfns(self.context, kernel)
-        walked = collections.OrderedDict((m.pid, walk(self.context, m)) for m in members)
+        groups = self._groups(kernel, self._members(wanted), tasks, zero)
+        members = [m for group in groups for m in group.members]
+        if self.config.get("pairs") and not self.config.get("dump"):
+            return groups, {}
+        walked = collections.OrderedDict((m.pid, self._walk(m)) for m in members)
         if self.config.get("global"):
+            everyone = process_scope.selected_tasks(self.context, kernel_name)
             others, _ = process_scope.dedup_by_mm(
                 [t for t in everyone if int(t.pid) not in walked])
-            mms = set()
-            for task in wanted:
-                mms.add(int(task.mm))
+            mms = set(int(task.mm) for task in wanted)
             compare = collections.OrderedDict(walked)
             for member in self._members(t for t in others if int(t.mm) not in mms):
                 compare[member.pid] = walk(self.context, member)
@@ -488,22 +517,51 @@ class PageSharing(interfaces.plugins.PluginInterface):
         else:
             labelled = {}
             for group in groups:
-                part = collections.OrderedDict((m.pid, walked[m.pid]) for m in group)
+                part = collections.OrderedDict((m.pid, walked[m.pid]) for m in group.members)
                 labelled.update(split_by_member(frames.classify_frames(part, zero), part))
-        return [(index + 1, group, group_shape(group, parent_of), layout_labels(group))
-                for index, group in enumerate(groups) if group], labelled
+        return groups, labelled
+
+    def _walk(self, member: Member) -> List[Tuple[Any, frames.PageFrame]]:
+        """:func:`walk`, once per member (E3 and the classification share it)."""
+        cache = self.__dict__.setdefault("_walks", {})
+        if member.pid not in cache:
+            cache[member.pid] = walk(self.context, member)
+        return cache[member.pid]
+
+    def _groups(self, kernel, members: List[Member], tasks, zero) -> List[OutputGroup]:
+        """Sibling groups (or the whole selection) with the fork-lineage evidence read for
+        every member that takes part in a pair. E3 (consulted only when E5/E2/E1 say
+        nothing) reuses the member's page walk."""
+        split = bool(self.config.get("group"))
+        records = [member_record(m) for m in members]
+        needed = sibling_shape.pids_needing_evidence(records) if split else list(tasks)
+        began = time.time()
+        members = with_evidence(self.context, kernel.name, members, tasks, needed)
+        by_pid = dict((m.pid, m) for m in members)
+
+        def frame_map(pid: int) -> Optional[Dict[int, int]]:
+            member = by_pid.get(pid)
+            return None if member is None else \
+                sibling_evidence.walked_anon_map(self._walk(member), zero)
+
+        shared_anon = sibling_evidence.shared_anon_frames(self.context, kernel.name, frame_map)
+        groups = sibling_groups(members, split, shared_anon)
+        vollog.info("memdiver.page_sharing: evidence of %d members + grouping in %.2f s",
+                    len(needed), time.time() - began)
+        return groups
 
     # ------------------------------------------------------------------ output
 
-    def _dump(self, groups, labelled) -> None:
+    def _dump(self, groups: List[OutputGroup], labelled) -> None:
         document = []
-        for number, group, shape, layouts in groups:
-            for member in group:
-                document.append(self._dump_member(number, shape, member, labelled[member.pid]))
+        for group in groups:
+            for member, rule in zip(group.members, group.rule.members):
+                document.append(self._dump_member(group, member, rule, labelled[member.pid]))
         process_scope.write_text(self, "pagesharing.json",
                                  json.dumps(document, indent=1, sort_keys=True))
 
-    def _dump_member(self, number, shape, member, pairs) -> Dict[str, Any]:
+    def _dump_member(self, group: OutputGroup, member: Member, rule: "sibling_shape.Member",
+                     pairs) -> Dict[str, Any]:
         layer = self.context.layers[member.layer_name]
         name = "pagesharing.%d.private.dmp" % member.pid
         offsets = []  # type: List[List[Any]]
@@ -519,45 +577,72 @@ class PageSharing(interfaces.plugins.PluginInterface):
                 else:
                     offsets.append([page.va, page.length, offset, page.va + page.length])
                 offset += page.length
-        return {"group": number, "shape": shape, "pid": member.pid, "ppid": member.ppid,
-                "comm": member.comm, "identity": member.identity, "build_id": member.build_id,
-                "exe": member.exe, "private_file": name,
+        return {"group": group.number, "shape": group.rule.shape, "pid": member.pid,
+                "ppid": member.ppid, "comm": member.comm,
+                "identity": identity_label(rule.record),
+                "build_id": rule.record.build_id, "exe": member.exe, "role": rule.role,
+                "analysed": rule.analysed, "family_root": group.rule.family_root,
+                "pairs": [sibling_shape.verdict_row(v) for v in group.rule.pairs
+                          if member.pid in (v.a, v.b)],
+                "private_file": name,
                 "private_runs": [[hex(va), size, at] for va, size, at, _end in offsets],
                 "classes": class_runs(page for _vma, page in pairs),
                 "counts": tally(pairs)}
 
-    def _process_rows(self, groups, labelled):
-        for number, group, shape, layouts in groups:
-            for member in group:
-                yield 0, (number, shape, layouts[member.pid], member.pid, member.ppid,
-                          member.comm or "-", _short_identity(member)) + \
+    def _process_rows(self, groups: List[OutputGroup], labelled):
+        for group in groups:
+            for member, rule in zip(group.members, group.rule.members):
+                yield 0, (group.number, group.rule.shape, group.layouts[member.pid], member.pid,
+                          member.ppid, member.comm or "-", rule.role,
+                          _short_identity(member, rule.record.build_id)) + \
                     counter_values(tally(labelled[member.pid]))
 
-    def _vma_rows(self, groups, labelled):
-        for number, _group, _shape, _layouts in groups:
-            for member in _group:
+    def _vma_rows(self, groups: List[OutputGroup], labelled):
+        for group in groups:
+            for member in group.members:
                 by_vma = collections.OrderedDict()  # type: Dict[Any, List[Any]]
                 for vma, page in labelled[member.pid]:
                     by_vma.setdefault((vma.start, vma.end), []).append((vma, page))
                 for vma in member.vmas:
-                    yield 0, (number, member.pid, member.comm or "-", format_hints.Hex(vma.start),
-                              format_hints.Hex(vma.end), vma.perms, vma.name or "-") + \
+                    yield 0, (group.number, member.pid, member.comm or "-",
+                              format_hints.Hex(vma.start), format_hints.Hex(vma.end), vma.perms,
+                              vma.name or "-") + \
                         counter_values(tally(by_vma.get((vma.start, vma.end), [])))
 
     def run(self):
         groups, labelled = self._analyse()
         if self.config.get("dump"):
             self._dump(groups, labelled)
+        if self.config.get("pairs"):
+            return renderers.TreeGrid(PAIR_COLUMNS, pair_rows(groups))
         if self.config.get("per_vma"):
             columns = [("Group", int), ("PID", int), ("COMM", str), ("Start", format_hints.Hex),
                        ("End", format_hints.Hex), ("Perms", str), ("Name", str)]
             return renderers.TreeGrid(columns + COUNTER_COLUMNS, self._vma_rows(groups, labelled))
         columns = [("Group", int), ("Shape", str), ("Layout", str), ("PID", int), ("PPID", int),
-                   ("COMM", str), ("BuildId", str)]
+                   ("COMM", str), ("Role", str), ("BuildId", str)]
         return renderers.TreeGrid(columns + COUNTER_COLUMNS, self._process_rows(groups, labelled))
 
 
-def _short_identity(member: Member) -> str:
-    if member.build_id:
-        return member.build_id[:BUILD_ID_PREFIX]
+#: ``--pairs``: one row per member pair of a group.
+PAIR_COLUMNS = [("Group", int), ("Shape", str), ("PID", int), ("PeerPID", int),
+                ("InShape", bool), ("Relation", str), ("DecidedBy", str), ("E1", str),
+                ("E2", str), ("E3", str), ("E4", str), ("E5", str)]
+
+
+def pair_rows(groups: List[OutputGroup]):
+    """Rows of :data:`PAIR_COLUMNS` (``-`` = evidence not available / not consulted)."""
+    for group in groups:
+        analysed = set(m.record.pid for m in group.rule.members if m.analysed)
+        for verdict in group.rule.pairs:
+            evidence = [verdict.e1, verdict.e2, verdict.e3, verdict.e4, verdict.e5]
+            yield 0, (group.number, group.rule.shape, verdict.a, verdict.b,
+                      verdict.a in analysed and verdict.b in analysed, verdict.relation,
+                      verdict.decided_by) + tuple("-" if v is None else str(v) for v in evidence)
+
+
+def _short_identity(member: Member, build_id: Optional[str] = None) -> str:
+    build_id = build_id or member.build_id
+    if build_id:
+        return build_id[:BUILD_ID_PREFIX]
     return member.identity

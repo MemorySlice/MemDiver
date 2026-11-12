@@ -274,6 +274,43 @@ def test_device_with_a_forged_public_key_is_rejected():
     assert peer.proven == E.PROVEN_DH and peer.locator == "adjacency"
 
 
+def test_untrusted_adjacency_hit_never_reads_a_device_conflict():
+    """R2-4: a bare adjacency hit (no Peer shape, no mac1 key) whose qword at ``hs_device``
+    lands on an unrelated struct holding the private key must not yield ``rejected``."""
+    static = private()
+    public = x25519.public_key(static)
+    while True:
+        remote = bytearray(rand(32))
+        remote[31] &= 0x3F
+        remote = bytes(remote)
+        if E.high_entropy(remote):
+            break
+    mem = bytearray(0x4000)
+    mem[0x100:0x140] = static + public                         # stack copy of the identity
+    mem[0x1000:0x1020] = remote                                # adjacency: remote ...
+    mem[0x1040:0x1060] = x25519.scalarmult(static, remote)     # ... and DH(static, remote) @+64
+    mem[0x2000 + 136:0x2000 + 200] = static + b"\x11" * 32     # unrelated struct, not a Device
+    mem[0x1000 + 160:0x1000 + 168] = struct.pack("<Q", ARENA + 0x2000)
+    analysis = E.analyze(E.Memory([(ARENA, bytes(mem))]))
+    assert [h.trusted for h in analysis.handshakes] == [False]
+    assert not rows(analysis, proven=E.REJECTED)
+    assert rows(analysis, "peer-public")[0].proven == E.PROVEN_DH
+
+
+def test_peer_ending_a_segment_keeps_its_trusted_status():
+    """R2-x: the O_mac1 window of a real Peer runs past its segment end; the readable part
+    still holds the mac1 key, so the back-pointer handshake stays trusted."""
+    proc = Process(psk=rand(32))
+    cut = PEER + 576 + 32 - ARENA                    # segment ends right after the mac1 key
+    rest = 0x3000
+    memory = E.Memory([(ARENA, bytes(proc.mem[:cut])), (ARENA + rest, bytes(proc.mem[rest:]))])
+    analysis = E.analyze(memory)
+    (peer,) = rows(analysis, "peer-public")
+    assert peer.proven == E.PROVEN_DH and peer.locator == "device_backpointer"
+    assert rows(analysis, "preshared")[0].proven == E.BOUND_PSK
+    assert {r.kind for r in rows(analysis, proven=E.UNVERIFIED)} == {"send", "receive"}
+
+
 def test_initiation_created_proves_the_local_ephemeral():
     proc = Process()
     ephemeral = proc.initiation_created()

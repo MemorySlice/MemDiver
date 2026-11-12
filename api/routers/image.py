@@ -66,7 +66,7 @@ class SiblingsRequest(StrictModel):
     image_path: str
     isf: Optional[str] = None
     comm: Optional[str] = None
-    min_members: int = 2
+    min_members: int = 1
     include_parent: bool = False
     accounting: bool = True
     open_views: bool = False
@@ -132,7 +132,7 @@ def extract_process(req: ExtractRequest):
 
 @router.get("/siblings")
 def list_siblings(image_path: str, isf: Optional[str] = None, comm: Optional[str] = None,
-                  min_members: int = 2, include_parent: bool = False,
+                  min_members: int = 1, include_parent: bool = False,
                   accounting: bool = True, split_families: bool = True):
     """Sibling groups of an image (cached context; walks the members' page tables)."""
     return tools_image.image_siblings_result(

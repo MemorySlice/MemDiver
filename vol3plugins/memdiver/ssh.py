@@ -14,7 +14,8 @@ Each row is one key, IV or MAC key with its ``Tier`` and ``Proven`` verdict
   Paramiko, libssh, wolfSSH, or any implementation whose encoded K is still resident).
 * Tier ``B`` -- ``unverified``: OpenSSH ``newkeys``/``sshenc`` structure validated.
 * Tier ``C`` -- ``unverified``: a ChaCha20 state pair or an AES schedule (Dropbear, libssh2).
-* ``rejected`` -- only from a trusted Tier A struct whose K does not derive its own keys.
+* ``rejected`` -- only from a trusted Tier A struct whose own, layout-anchored K does not
+  derive its own keys (no anchored K: no verdict).
 
 The plugin reads only the process's writable mappings unless ``--all-regions`` is given
 (keys never live in read-only file mappings), at most ``--max-mb`` MiB per process.

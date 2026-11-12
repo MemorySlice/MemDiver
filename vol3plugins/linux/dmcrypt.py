@@ -68,6 +68,7 @@ LUKS2_JSON_START = b'{"keyslots":{'
 LUKS_SCAN_NEEDLES = (luks.LUKS_MAGIC, luks.LUKS2_SECONDARY_MAGIC, LUKS2_JSON_START)
 MAX_LUKS_CANDIDATES = 256
 MAX_LUKS_PAIRINGS = 4096  # LUKS2 header x JSON-page checksum attempts per scan
+MAX_LUKS_CONTENTS_PER_UUID = 16  # distinct header contents (one PBKDF2 run each) per UUID
 PAGE = 4096
 
 # dm-crypt ``crypt_status()`` feature words, in emission order, keyed by their flag bit name.
@@ -568,6 +569,10 @@ class Recovery:
     order_known: bool = True
     conflict: bool = False  # crypt_config.key holds a different key than the schedules
     alternates: List[Tuple[bytes, str, str]] = field(default_factory=list)  # (key, source, o1)
+    # Non-empty when the schedules do not cover the whole volume key (IV seed / whitening /
+    # MAC key / elephant key): what is missing.  O1 alone never proves such a key.
+    partial: str = ""
+    key_size: int = 0  # crypt_config.key_size: the length a complete volume key has
 
 
 def _swap_halves(key: bytes) -> bytes:
@@ -588,6 +593,36 @@ def recover_key(reader: SafeReader, kl: KernelLayout, cfg: CryptConfig,
     return _merge_parts(parts, cfg)
 
 
+def missing_key_material(key_length: int, cfg: CryptConfig) -> str:
+    """What of ``cfg``'s volume key the transform schedules cannot hold ('' = nothing).
+
+    tcw (IV seed + whitening), lmk (IV seed), elephant (Elephant key) and ``authenc`` (MAC key)
+    keep key bytes outside every cipher transform: ``key_parts > tfms_count`` or a joined key
+    shorter than ``key_size``.
+    """
+    gaps = []
+    if key_length != cfg.key_size:
+        gaps.append("schedules hold %d of %d key bytes" % (key_length, cfg.key_size))
+    if cfg.key_parts > cfg.tfms_count:
+        gaps.append("%d key part(s) beyond the %d cipher transform(s) (IV seed / whitening / "
+                    "MAC key) are in no schedule" % (cfg.key_parts - cfg.tfms_count, cfg.tfms_count))
+    return "; ".join(gaps)
+
+
+def _partial_recovery(key: bytes, o1: str, detail: str, order_known: bool,
+                      tail: Optional[bytes], cfg: CryptConfig, missing: str) -> Recovery:
+    """A key the schedules cover only in part: completed by ``crypt_config.key`` when that
+    starts with the schedule bytes, else reported short (and a different tail as a conflict)."""
+    detail = (detail + "; " if detail else "") + "PARTIAL KEY: " + missing
+    if tail is not None and len(tail) == cfg.key_size and tail.startswith(key) and len(tail) > len(key):
+        return Recovery(tail, "crypt_config.key", o1, detail + "; the rest comes from crypt_config.key",
+                        order_known, partial=missing, key_size=cfg.key_size)
+    if tail is not None and tail != key:
+        return Recovery(key, "tfm-schedule", o1, detail + "; CONFLICT: crypt_config.key differs",
+                        order_known, True, [(tail, "crypt_config.key", "")], missing, cfg.key_size)
+    return Recovery(key, "tfm-schedule", o1, detail, order_known, partial=missing, key_size=cfg.key_size)
+
+
 def _merge_parts(parts: List[KeyPart], cfg: CryptConfig) -> Recovery:
     tail = cfg.key_tail if nonzero(cfg.key_tail) else None
     detail = "; ".join(p.detail for p in parts if p.detail)
@@ -598,6 +633,9 @@ def _merge_parts(parts: List[KeyPart], cfg: CryptConfig) -> Recovery:
     key = b"".join(p.key for p in parts)
     o1 = "O1:schedule" if all(p.o1_full for p in parts) else "O1:key_enc"
     order_known = all(p.order_known for p in parts)
+    missing = missing_key_material(len(key), cfg)
+    if missing:
+        return _partial_recovery(key, o1, detail, order_known, tail, cfg, missing)
     xts_single = cfg.spec.chainmode == "xts" and len(parts) == 1
     swapped = [(_swap_halves(key), "tfm-schedule", o1)] if xts_single else []
     if tail is not None and tail == key:
@@ -665,7 +703,10 @@ def _decide_o3(recovery: Recovery, o3: Any, o2: Tuple[str, str, Optional[int]]
     """O3 when O2 is n/a: ``(verdict or None, O3 result of the primary key)``.
 
     A pass for any candidate proves it (this settles the XTS half order); a primary-key
-    ``fail`` that no candidate overturns rejects; ``n/a`` decides nothing.
+    ``fail`` that no candidate overturns rejects a key without O1, and is a ``conflict`` for
+    an O1-proven key: a dirty dm page over a stale backing page (jbd2 metadata not yet
+    checkpointed) decrypts a correct key to noise, so it may neither prove nor reject it.
+    ``n/a`` decides nothing.
     """
     primary = None
     for key, source, o1 in _o3_candidates(recovery):
@@ -674,7 +715,8 @@ def _decide_o3(recovery: Recovery, o3: Any, o2: Tuple[str, str, Optional[int]]
         if result[0] == "pass":
             return Verdict(PROVEN, proof_label(o1, [("O3", result[2])]), key, source, o2, result), primary
     if primary[0] == "fail":
-        return Verdict(REJECTED, "rejected:pagecache", recovery.key, recovery.source, o2, primary), primary
+        status, label = (CONFLICT, "conflict:pagecache") if recovery.o1 else (REJECTED, "rejected:pagecache")
+        return Verdict(status, label, recovery.key, recovery.source, o2, primary), primary
     return None, primary
 
 
@@ -691,6 +733,8 @@ def decide(recovery: Optional[Recovery], o2: Optional[Any] = None,
     """
     if recovery is None or not recovery.key:
         return Verdict(NONE, "none", None, "")
+    if recovery.partial:
+        return decide_partial(recovery, o2, defaulted_key_path, o3)
     first = o2(recovery.key) if o2 else ("n/a", "", None)
     if first[0] == "pass":
         return _guard(_with_o3(Verdict(PROVEN, _o2_label(recovery.o1), recovery.key, recovery.source, first),
@@ -715,6 +759,28 @@ def decide(recovery: Optional[Recovery], o2: Optional[Any] = None,
         return Verdict(UNVERIFIED, "unverified:xts-order", recovery.key, recovery.source, first, o3_result)
     return _guard(Verdict(PROVEN, recovery.o1, recovery.key, recovery.source, first, o3_result),
                   defaulted_key_path)
+
+
+def decide_partial(recovery: Recovery, o2: Optional[Any] = None,
+                   defaulted_key_path: Sequence[str] = (), o3: Optional[Any] = None) -> Verdict:
+    """A key the schedules cover only in part (``recovery.partial``): O1 says nothing about the
+    missing bytes, so only an O2 / O3 pass on a full-length candidate proves one; an O2 digest
+    mismatch on a full-length key rejects it; everything else is ``unverified:partial-key``."""
+    full = [c for c in [(recovery.key or b"", recovery.source, recovery.o1)] + list(recovery.alternates)
+            if len(c[0]) == recovery.key_size]
+    o2_result, o3_result = ("n/a", "partial key: " + recovery.partial, None), O3_NA
+    for key, source, o1 in full:
+        o2_result = o2(key) if o2 else ("n/a", "", None)
+        if o2_result[0] == "pass":
+            return _guard(_with_o3(Verdict(PROVEN, _o2_label(o1), key, source, o2_result), o1, o3),
+                          defaulted_key_path)
+        o3_result = o3(key) if o3 else O3_NA
+        if o3_result[0] == "pass":
+            return _guard(Verdict(PROVEN, proof_label(o1, [("O3", o3_result[2])]), key, source,
+                                  o2_result, o3_result), defaulted_key_path)
+    if full and o2_result[0] == "fail":
+        return Verdict(REJECTED, "rejected:luks-digest", full[0][0], full[0][1], o2_result, o3_result)
+    return Verdict(UNVERIFIED, "unverified:partial-key", recovery.key, recovery.source, o2_result, o3_result)
 
 
 def _guard(verdict: Verdict, defaulted_key_path: Sequence[str]) -> Verdict:
@@ -758,6 +824,15 @@ class LuksIndex:
 
     def for_uuid(self, uuid_hex: str) -> List[Tuple[int, Any]]:
         return self.headers.get(uuid_hex, [])
+
+    def admit(self, address: int, header: Any, cap: int = MAX_LUKS_CONTENTS_PER_UUID) -> bool:
+        """``add`` unless ``header`` would be the (cap+1)-th distinct content of its UUID: copies
+        of a known content are free (``verify`` memoises), each new content costs a PBKDF2."""
+        known = {repr(h) for _a, h in self.for_uuid(_uuid_key(header.uuid))}
+        if repr(header) not in known and len(known) >= cap:
+            return False
+        self.add(address, header)
+        return True
 
 
 def _luks2_hdr_size(head: bytes) -> int:
@@ -834,8 +909,9 @@ def build_luks_index(read: Any, hits: Sequence[Tuple[int, bytes]],
     """Turn scanner hits (address, needle) into a ``LuksIndex``.
 
     With ``wanted`` (de-dashed UUIDs of the devices to prove) only headers of those UUIDs are
-    parsed fully -- and none of them is ever dropped by a cap; without it the first
-    ``MAX_LUKS_CANDIDATES`` headers are.
+    parsed fully; without it the first ``MAX_LUKS_CANDIDATES`` headers are.  Either way at most
+    ``MAX_LUKS_CONTENTS_PER_UUID`` distinct header contents are kept per UUID (a hostile image
+    could otherwise plant many copies, each a 20M-iteration PBKDF2), with a warning when hit.
     """
     json_pages = JsonPages(read, [a for a, n in hits if n == LUKS2_JSON_START and a % PAGE == 0])
     headers = [a for a, n in hits if n != LUKS2_JSON_START]
@@ -844,18 +920,25 @@ def build_luks_index(read: Any, hits: Sequence[Tuple[int, bytes]],
     else:
         wanted_set = set(wanted)
         headers = [a for a in headers if _header_uuid(read(a, PAGE) or b"") in wanted_set]
-    index = LuksIndex()
+    index, capped = LuksIndex(), set()
     for address in headers:
         header = parse_resident_header(read, address, json_pages)
-        if header is not None and header.uuid:
-            index.add(address, header)
+        if header is not None and header.uuid and not index.admit(address, header):
+            capped.add(_uuid_key(header.uuid))
+    for uuid_hex in sorted(capped):
+        vollog.warning("O2: LUKS UUID %s has more than %d distinct resident header contents; "
+                       "the rest are ignored", uuid_hex, MAX_LUKS_CONTENTS_PER_UUID)
     return index
 
 
 def prove_o2(index: LuksIndex, dm_uuid: Optional[str], key: bytes) -> Tuple[str, str, Optional[int]]:
     """``(verdict, detail, header address)``: verdict ``pass`` | ``fail`` | ``n/a``.
 
-    ``fail`` needs a header of the device's own UUID that parsed (LUKS2: checksum-valid).
+    ``fail`` needs a header of the device's own UUID that parsed (LUKS2: checksum-valid) and
+    actually ran its PBKDF2 to a clean mismatch: when every candidate refused (iteration count
+    over the cap, total budget spent) or could not decide (malformed digest entry, more digests
+    than are tried, unsupported hash) the key was never fully tested, which is ``n/a``, not a
+    wrong key.
     """
     uuid_hex = luks_uuid_from_dm(dm_uuid)
     if uuid_hex is None:
@@ -863,12 +946,15 @@ def prove_o2(index: LuksIndex, dm_uuid: Optional[str], key: bytes) -> Tuple[str,
     candidates = index.for_uuid(uuid_hex)
     if not candidates:
         return "n/a", "no resident LUKS header for this UUID", None
-    reasons = []
+    reasons, untested = [], 0
     for address, header in candidates:
         verdict = index.verify(header, key)
         if verdict.matched:
             return "pass", "digest %s matched (header @%#x)" % (verdict.digest_id, address), address
         reasons.append(verdict.detail)
+        untested += verdict.refused or verdict.undecided
+    if untested == len(candidates):
+        return "n/a", "PBKDF2 refused or undecided, key not tested: " + "; ".join(reasons), None
     return "fail", "; ".join(reasons), candidates[0][0]
 
 
@@ -1271,6 +1357,12 @@ def iter_crypt_targets(reader: SafeReader, kl: KernelLayout,
                reader.u32(target + kl["dm_target.num_discard_bios"]) or 0)
 
 
+# --------------------------------------------------------------------------- --nosymbols
+# (the mode itself lives in dmcrypt_nosym.py; the walk only points at it)
+
+NOSYM_HINT = "--nosymbols recovers the keys from the physical layer alone (AES schedule scan + LUKS digest)"
+
+
 # --------------------------------------------------------------------------- the plugin
 
 
@@ -1286,21 +1378,54 @@ class DmCrypt(interfaces.plugins.PluginInterface):
             requirements.ModuleRequirement(
                 name="kernel", description="Linux kernel",
                 architectures=["Intel32", "Intel64", "AArch64"]),
+            # --nosymbols on an image no symbol table matches: the LayerStacker puts the
+            # physical layer here (it cannot go into kernel.layer_name, which wants a CPU
+            # architecture); ``unsatisfied`` then waives ``kernel`` for that mode only
+            requirements.TranslationLayerRequirement(
+                name="primary", optional=True,
+                description="Memory layer --nosymbols scans when no kernel symbol table matches"),
+            requirements.BooleanRequirement(
+                name="nosymbols", optional=True, default=False,
+                description="Do not walk device-mapper: scan physical memory for AES key schedules, "
+                            "pair XTS/ESSIV halves and prove them against resident LUKS headers"),
+            requirements.IntRequirement(
+                name="nosymbols_max_bytes", optional=True, default=0,
+                description="With --nosymbols: scan at most this many bytes of physical memory (0 = all)"),
             requirements.StringRequirement(
                 name="offsets", optional=True,
                 description="JSON with crypt_config (and optional dm_core) member offsets"),
             requirements.ChoiceRequirement(
                 name="export", choices=["masterkey", "dmsetup", "json", "cryptsetup"], optional=True,
-                description="Write raw key files (proven keys only), dmsetup lines, a JSON report or "
+                description="Write raw key files, dmsetup lines (both proven keys only), a JSON report or "
                             "cryptsetup/dmsetup open scripts with key files (proven keys only)"),
             requirements.BooleanRequirement(
                 name="export_unverified", optional=True, default=False,
-                description="With --export masterkey also write keys that are not proven"),
+                description="With --export masterkey or dmsetup also write keys that are not proven"),
             requirements.BooleanRequirement(
                 name="verbose", optional=True, default=False,
                 description="Add status, driver and proof-detail columns"),
             btf_layouts.btf_method_requirement(),
         ]
+
+    @classmethod
+    def unsatisfied(cls, context: interfaces.context.ContextInterface,
+                    config_path: str) -> Dict[str, interfaces.configuration.RequirementInterface]:
+        """``kernel`` stays required (the automagic stacks layers because of it); only
+        ``--nosymbols`` waives it, once some memory layer -- the kernel's or ``primary`` -- is
+        set.  The symbol mode is unchanged apart from a hint when no symbol table matched."""
+        result = super().unsatisfied(context, config_path)
+        kernel_path = interfaces.configuration.path_join(config_path, "kernel")
+        kernel_missing = {path: req for path, req in result.items() if path.startswith(kernel_path)}
+        if not kernel_missing:
+            return result
+        nosymbols = context.config.get(interfaces.configuration.path_join(config_path, "nosymbols"))
+        layer = (context.config.get(interfaces.configuration.path_join(kernel_path, "layer_name"))
+                 or context.config.get(interfaces.configuration.path_join(config_path, "primary")))
+        if nosymbols and layer:
+            return {path: req for path, req in result.items() if path not in kernel_missing}
+        if not nosymbols:
+            vollog.warning("no kernel symbol table for this image: %s", NOSYM_HINT)
+        return result
 
     # ------------------------------------------------------------------ setup
 
@@ -1406,14 +1531,14 @@ class DmCrypt(interfaces.plugins.PluginInterface):
         rb_root, idr, origin = self._walk_roots()
         if not rb_root and not idr:
             vollog.warning("device-mapper walk impossible: %s (dm-crypt needs dm_mod; if it is "
-                           "loaded, its kallsyms were unreadable)", origin)
+                           "loaded, its kallsyms were unreadable); %s", origin, NOSYM_HINT)
             return []
         if self.kl.missing_walk():
             vollog.warning(
                 "dm core roots found in %s, but the vmlinux ISF lacks the dm structs (%s) -- dm_mod "
                 "is a loadable module on this kernel. Pass --offsets with a \"dm_core\" section "
-                "(pahole/BTF of dm_mod, keys \"type.member\") to walk it.",
-                origin, ", ".join(self.kl.missing_walk()))
+                "(pahole/BTF of dm_mod, keys \"type.member\") to walk it, or %s.",
+                origin, ", ".join(self.kl.missing_walk()), NOSYM_HINT)
             return []
         vollog.info("dm walk roots from %s", origin)
         devices = list(iter_devices_rb(self.reader, self.kl, rb_root)) if rb_root else []
@@ -1464,7 +1589,7 @@ class DmCrypt(interfaces.plugins.PluginInterface):
         cfg, why = relocate_crypt_config(self.reader, self.kl, private, self.offsets)
         record["why"] = why
         if cfg is None:
-            vollog.warning("%s: crypt_config @%#x rejected: %s", device.name, private, why)
+            vollog.warning("%s: crypt_config @%#x rejected: %s (%s)", device.name, private, why, NOSYM_HINT)
             record["probe"] = probe_crypt_basics(self.reader, self.kl, private)
             return record
         record["cfg"] = cfg
@@ -1480,6 +1605,12 @@ class DmCrypt(interfaces.plugins.PluginInterface):
         name = self.layer.config.get("memory_layer")
         return self.context.layers[name] if name in self.context.layers else self.layer
 
+    def _luks_hits(self, physical: Any) -> List[Tuple[int, bytes]]:
+        """``(address, needle)`` of every LUKS magic / LUKS2 JSON start in ``physical``."""
+        scanner = scanners.MultiStringScanner(list(LUKS_SCAN_NEEDLES))
+        return [(int(a), bytes(n)) for a, n in physical.scan(
+            self.context, scanner, progress_callback=self._progress_callback)]
+
     def _luks_index(self, records: List[Dict[str, Any]]) -> Optional[LuksIndex]:
         wanted = sorted({luks_uuid_from_dm(r["device"].uuid) for r in records
                          if r["recovery"] and r["recovery"].key and luks_uuid_from_dm(r["device"].uuid)})
@@ -1487,10 +1618,7 @@ class DmCrypt(interfaces.plugins.PluginInterface):
             return None
         physical = self._physical_layer()
         reader = SafeReader(physical, self.reader.pointer_size, self.byteorder)
-        scanner = scanners.MultiStringScanner(list(LUKS_SCAN_NEEDLES))
-        hits = [(int(a), bytes(n)) for a, n in physical.scan(
-            self.context, scanner, progress_callback=self._progress_callback)]
-        index = build_luks_index(reader.read, hits, wanted)
+        index = build_luks_index(reader.read, self._luks_hits(physical), wanted)
         vollog.info("O2: %d LUKS headers resident for %d/%d wanted UUIDs",
                     sum(map(len, index.headers.values())), len(index.headers), len(wanted))
         return index
@@ -1565,6 +1693,54 @@ class DmCrypt(interfaces.plugins.PluginInterface):
         return O3Prover(pages, cfg, record["begin"], record["length"], iv_large, cipher,
                         plaintext_source(self.reader, layout, record["device"]), why)
 
+    # ------------------------------------------------------------------ --nosymbols
+
+    def _nosym_physical(self) -> Any:
+        """The physical layer: below the kernel's virtual layer when a symbol table matched,
+        else the bottom of the ``primary`` stack.  Sets ``byteorder`` / ``arch`` / ``kver``."""
+        if self.config.get("kernel"):
+            try:
+                self._setup()
+                return self._physical_layer()
+            except (exceptions.VolatilityException, AttributeError, KeyError, ValueError) as error:
+                vollog.info("--nosymbols: kernel module unusable (%s); scanning the primary layer", error)
+        self.byteorder, self.arch, self.kver = "little", "?", "?"
+        name = self.config.get("kernel.layer_name") or self.config["primary"]
+        layer = self.context.layers[name]
+        while layer.config.get("memory_layer") in self.context.layers:
+            layer = self.context.layers[layer.config["memory_layer"]]
+        return layer
+
+    def _run_nosymbols(self) -> renderers.TreeGrid:
+        from . import dmcrypt_nosym as nosym  # imports this module: not at module level
+
+        rows, summary = nosym.collect(self.context, self._nosym_physical(), self.byteorder,
+                                      self.config.get("nosymbols_max_bytes") or 0, self._progress_callback)
+        statuses = [row.verdict.status for row in rows]
+        vollog.info("linux.dmcrypt --nosymbols: %d rows, %d proven, %d unverified candidates",
+                    len(rows), statuses.count(PROVEN), statuses.count(UNVERIFIED))
+        if self.config.get("export"):
+            self._nosym_export(rows)
+        verbose = bool(self.config.get("verbose"))
+        table = [nosym.mode_values(summary, verbose)] + [nosym.row_values(row, verbose) for row in rows]
+        return renderers.TreeGrid(self._columns(), ((0, values) for values in table))
+
+    def _nosym_export(self, rows: List[Any]) -> None:
+        """``masterkey`` and ``json`` exports of the nosymbols rows; the dm-table formats need
+        the walk."""
+        from . import dmcrypt_nosym as nosym
+
+        mode = self.config.get("export")
+        if mode in ("dmsetup", "cryptsetup"):
+            vollog.warning("--export %s needs the dm table, which --nosymbols does not read; "
+                           "use --export masterkey or json", mode)
+        elif mode == "masterkey":  # the two fields _export_masterkeys reads
+            self._export_masterkeys([{"device": DmDevice(row.name, row.uuid, "", 0), "verdict": row.verdict}
+                                     for row in rows])
+        elif mode == "json":
+            with self.open("dmcrypt.json") as handle:
+                handle.write(json.dumps([nosym.json_entry(row) for row in rows], indent=1).encode("utf-8"))
+
     # ------------------------------------------------------------------ output
 
     @staticmethod
@@ -1615,15 +1791,31 @@ class DmCrypt(interfaces.plugins.PluginInterface):
         if mode == "masterkey":
             self._export_masterkeys(records)
         elif mode == "dmsetup":
-            lines = ["%s: %s" % (r["device"].name, r["line"](
-                r["verdict"].key.hex() if r["verdict"].key else None)) for r in records if r["cfg"]]
-            with self.open("dmcrypt.dmsetup.txt") as handle:
-                handle.write(("\n".join(lines) + "\n").encode("ascii"))
+            self._export_dmsetup(records)
         elif mode == "json":
             with self.open("dmcrypt.json") as handle:
                 handle.write(json.dumps(self._json_report(records), indent=1).encode("utf-8"))
         elif mode == "cryptsetup":
             self._export_cryptsetup(records)
+
+    def _export_dmsetup(self, records: List[Dict[str, Any]]) -> None:
+        """``dmcrypt.dmsetup.txt``: one ``name: table`` line per proven target; with
+        ``--export-unverified`` the others too, each after a ``# status: ...`` comment."""
+        unverified, lines = self.config.get("export_unverified"), []
+        for record in records:
+            verdict, name = record["verdict"], record["device"].name
+            if record["cfg"] is None:
+                continue
+            if verdict.status != PROVEN and not unverified:
+                vollog.warning("%s: key is %s (%s), no dmsetup line written; --export-unverified "
+                               "writes it", name, verdict.status, verdict.oracle)
+                continue
+            if verdict.status != PROVEN:
+                lines.append("# status: %s %s (%s)" % (_comment_text(name), verdict.status,
+                                                        _comment_text(verdict.oracle)))
+            lines.append("%s: %s" % (name, record["line"](verdict.key.hex() if verdict.key else None)))
+        with self.open("dmcrypt.dmsetup.txt") as handle:
+            handle.write(("\n".join(lines) + "\n").encode("ascii"))
 
     def _export_cryptsetup(self, records: List[Dict[str, Any]]) -> None:
         """Per proven target: ``dmcrypt.<name>.volume-key`` (raw) + ``dmcrypt.<name>.open.sh``."""
@@ -1686,7 +1878,7 @@ class DmCrypt(interfaces.plugins.PluginInterface):
             return []
         if self.offsets is None:
             vollog.warning("no crypt_config offsets for %s %s: targets are listed without keys; "
-                           "pass --offsets (pahole/BTF of dm_crypt)", self.arch, self.kver)
+                           "pass --offsets (pahole/BTF of dm_crypt), or %s", self.arch, self.kver, NOSYM_HINT)
         else:
             vollog.info("crypt_config offsets: %s", self.offsets.source)
         self._setup_layout()
@@ -1695,6 +1887,8 @@ class DmCrypt(interfaces.plugins.PluginInterface):
         return records
 
     def run(self) -> renderers.TreeGrid:
+        if self.config.get("nosymbols"):
+            return self._run_nosymbols()
         self._setup()
         self.kl = KernelLayout()
         records = self._collect()

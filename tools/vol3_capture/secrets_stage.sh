@@ -14,6 +14,8 @@
 #  11 (opt-in, --siblings) sibling groups: 4 dropbear sessions (forked),
 #     4 OpenSSH sessions (re-exec, monitor + session each), 3 gocryptfs
 #     mounts (independent), with per-member PFN frames of every secret
+#  12 (opt-in, --lineage-cases) fork-lineage edge cases L1-L4 (capture v2c):
+#     ASLR-off unrelated/forked, reparented forked/unrelated, see lineage/
 # and writes the ground truth to OUT/secrets.json (schema memdiver-secrets-gt/1,
 # see README.md) plus OUT/secrets.tar.gz with the raw artefacts, and
 # OUT/samples.sha256 (path + sha256 of every plaintext sample file planted).
@@ -22,6 +24,7 @@
 #
 # Usage: secrets_stage.sh [--out DIR] [--state DIR] [--wg-rekey-wait SECS]
 #                         [--no-install] [--skip ITEM[,ITEM...]] [--siblings]
+#                         [--lineage-cases]
 #   --out DIR            sidecar dir (default /var/tmp/memdiver-secrets)
 #   --state DIR          disk-backed dir for loop images + key files
 #                        (default /var/lib/memdiver-gt)
@@ -30,8 +33,10 @@
 #   --no-install         do not apt-get install the toolchain
 #   --skip LIST          comma list of: luks2,luks1,veracrypt,wireguard,
 #                        fscrypt,ecryptfs,gocryptfs,ssh,ssh_tier_a,btf,
-#                        siblings,siblings_frames
+#                        siblings,siblings_frames,lineage,lineage_collect
 #   --siblings           also plant item 11 (sibling groups, capture v2b);
+#                        off by default, so older captures are reproducible
+#   --lineage-cases      also plant item 12 (lineage edge cases, capture v2c);
 #                        off by default, so older captures are reproducible
 #
 # Idempotent: key material and images persist in --state and are reused; an
@@ -49,6 +54,7 @@ WG_REKEY_WAIT=135
 INSTALL=1
 SKIP=","
 SIBLINGS=0
+LINEAGE=0
 VERACRYPT_VERSION="${VERACRYPT_VERSION:-1.26.24}"
 ORIG_ARGS=("$@")
 
@@ -60,7 +66,8 @@ while (( $# > 0 )); do
         --no-install) INSTALL=0; shift ;;
         --skip) SKIP=",$2,"; shift 2 ;;
         --siblings) SIBLINGS=1; shift ;;
-        -h|--help) sed -n '2,36p' "$0"; exit 0 ;;
+        --lineage-cases) LINEAGE=1; shift ;;
+        -h|--help) sed -n '2,41p' "$0"; exit 0 ;;
         *) echo "unknown flag: $1" >&2; exit 2 ;;
     esac
 done
@@ -716,6 +723,32 @@ item_siblings_frames() {
 }
 
 # --------------------------------------------------------------------------
+# Item 12 (opt-in, --lineage-cases): fork-lineage edge cases (capture v2c).
+# ppid and ASLR layout point the wrong way on purpose; only exe_file /
+# anon_vma root / AT_RANDOM tell forked from independent. See lineage/lineage_gt.py.
+# --------------------------------------------------------------------------
+
+LINEAGE_DIR="${STATE}/lineage"
+
+item_lineage() {
+    local bin="${LINEAGE_DIR}/lineage_idle" src="${HERE}/lineage/lineage_idle.c"
+    mkdir -p "${LINEAGE_DIR}"
+    if ! command -v gcc >/dev/null && (( INSTALL )); then
+        DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+            gcc libc6-dev >/dev/null
+    fi
+    [[ -x "${bin}" && "${bin}" -nt "${src}" ]] || gcc -O0 -g -o "${bin}" "${src}"
+    python3 "${HERE}/lineage/lineage_gt.py" start "${bin}" "${LINEAGE_DIR}"
+}
+
+# Run last, right before the dump, like siblings_frames.
+item_lineage_collect() {
+    python3 "${HERE}/lineage/lineage_gt.py" collect "${LINEAGE_DIR}" "${LINEAGE_DIR}/collected.json"
+    cp "${LINEAGE_DIR}/collected.json" "${ART}/lineage_collected.json"
+    gt lineage "${FRAGS}" "${LINEAGE_DIR}/collected.json"
+}
+
+# --------------------------------------------------------------------------
 # Item 9: struct layouts + kernel identity
 # --------------------------------------------------------------------------
 
@@ -797,10 +830,12 @@ main() {
     run_item ssh item_ssh
     run_item ssh_tier_a item_ssh_tier_a
     if (( SIBLINGS )); then run_item siblings item_siblings; fi
+    if (( LINEAGE )); then run_item lineage item_lineage; fi
     run_item btf item_btf
     run_item wireguard item_wireguard_finish
     global_ground_truth
     if (( SIBLINGS )); then run_item siblings_frames item_siblings_frames; fi
+    if (( LINEAGE )); then run_item lineage_collect item_lineage_collect; fi
     finalize
 }
 

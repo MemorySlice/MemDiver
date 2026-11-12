@@ -65,7 +65,8 @@ Proof (memory only, no traffic)
   (``device/keypair.go``), so stale epochs may also be in the heap; they are not chased.
 * ``rejected`` comes only from a trusted structure: a back-pointer handshake whose precomputed
   value does not match its proven identity, or a ``Device`` whose private key is a proven one
-  while its public key slot holds something else.
+  while its public key slot holds something else, reached from a ``Peer`` that passes the
+  shape + O_mac1 test (never from the ``hs_device`` guess of a bare adjacency hit).
 """
 import base64
 import re
@@ -311,7 +312,7 @@ def plausible_peer(memory, address, layout=LAYOUT):
         slot = memory.qword(peer + offset)
         if slot is None or (slot and not _pointer(slot)):
             return False
-    window = memory.read(address, MAC1_WINDOW) or b""
+    window = memory.read_upto(address, MAC1_WINDOW) or b""   # a Peer may end its segment
     return window.find(mac1_key(remote), KEY_LEN) > 0
 
 
@@ -469,9 +470,18 @@ def read_device_fields(memory, identity, layout=LAYOUT):
 
 
 def device_conflicts(memory, handshakes, identities, layout=LAYOUT):
-    """Trusted ``Device`` structs whose private key is a proven one but whose public is not."""
+    """Trusted ``Device`` structs whose private key is a proven one but whose public is not.
+
+    ``Peer.device`` is read only where the ``Peer`` itself is established: a trusted
+    (``device_backpointer``) handshake, or an adjacency handshake that passes the same shape +
+    O_mac1 test (:func:`plausible_peer`) -- e.g. a Peer whose ``Device`` copy is the forged
+    one, so no back-pointer reaches it. Anywhere else the qword at ``hs_device`` is a layout
+    guess over arbitrary bytes and never yields a ``rejected`` row.
+    """
     conflicts = {}
     for handshake in handshakes:
+        if not (handshake.trusted or plausible_peer(memory, handshake.address, layout)):
+            continue
         device = memory.qword(handshake.address + layout.hs_device)
         if not _pointer(device):
             continue

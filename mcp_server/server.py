@@ -1047,7 +1047,7 @@ def create_server():
 
     @mcp.tool()
     def image_siblings(image_path: str, isf: Optional[str] = None, comm: Optional[str] = None,
-                       min_members: int = 2, include_parent: bool = False,
+                       min_members: int = 1, include_parent: bool = False,
                        accounting: bool = True, open_views: bool = False,
                        case_dir: Optional[str] = None, split_families: bool = True) -> str:
         """Sibling groups of one image: several processes of one binary (ELF build-id,
@@ -1365,8 +1365,9 @@ def create_server():
         ``;`` in any path are refused. A failing plugin is ``ok: false`` with
         ``returncode`` and ``stderr_tail``; ``rows`` holds at most ``max_rows``
         (``row_count`` is the total). ``out_dir`` keeps files a plugin writes.
-        ``timeout_s`` is 1..900. vol GLOBAL options in ``args`` (``-p``, ``--log``,
-        any single-dash flag) are refused; path arguments a plugin itself takes
+        ``timeout_s`` is 1..900. vol GLOBAL options in ``args`` (``-p -s -l -u -v
+        --cache-path --clear-cache --offline --parallelism``, abbreviations, a bare
+        ``--``) are refused; plugin flags like ``--output`` are allowed; path arguments a plugin itself takes
         are NOT checked against the read sandbox.
         """
         from memdiver.app.vol3_surface_limits import check_exec_timeout

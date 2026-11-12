@@ -207,6 +207,10 @@ class VolumeKeyVerdict:
     # True when a PBKDF2 was NOT run because the iteration count exceeds max_iterations or the
     # total budget: "not tested", which a caller must not read as "wrong key".
     refused: bool = False
+    # True when the verdict is about the SAMPLE, not the key: the header (or one of its digests)
+    # is malformed, names an unsupported hash, or holds more digests than are tried, so a
+    # caller must not read the non-match as "wrong key" either.
+    undecided: bool = False
 
 
 @dataclass(frozen=True)
@@ -607,7 +611,8 @@ def _verify_luks1(header: Luks1Header, key: bytes, max_iterations: int,
     if not 0 < header.mk_digest_iter <= max_iterations:
         return VolumeKeyVerdict(False, None, [], "mk_digest_iter %d outside (0, %d]"
                                 % (header.mk_digest_iter, max_iterations),
-                                refused=header.mk_digest_iter > max_iterations)
+                                refused=header.mk_digest_iter > max_iterations,
+                                undecided=header.mk_digest_iter <= 0)
     budget[0] -= header.mk_digest_iter
     if budget[0] < 0:
         return VolumeKeyVerdict(False, None, [], "total iteration budget exceeded", refused=True)
@@ -615,7 +620,8 @@ def _verify_luks1(header: Luks1Header, key: bytes, max_iterations: int,
         candidate = _pbkdf2(header.hash_spec, key, header.mk_digest_salt, header.mk_digest_iter,
                             LUKS1_DIGEST_BYTES)
     except (ValueError, TypeError, OverflowError) as error:
-        return VolumeKeyVerdict(False, None, [], "unsupported hash %r: %s" % (header.hash_spec, error))
+        return VolumeKeyVerdict(False, None, [], "unsupported hash %r: %s" % (header.hash_spec, error),
+                                undecided=True)
     if not hmac.compare_digest(candidate, header.mk_digest):
         return VolumeKeyVerdict(False, None, [], "PBKDF2(%s) of key does not equal mk_digest"
                                 % header.hash_spec)
@@ -639,31 +645,41 @@ def _expected_key_lengths(header: Luks2Header, digest: Dict[str, Any]) -> Set[in
     return lengths
 
 
+# Why a LUKS2 digest did not match: the key differs (``mismatch``), PBKDF2 was not run because
+# of the iteration limits (``refused``), or the digest entry itself is unusable (``sample``).
+_KIND_MISMATCH, _KIND_REFUSED, _KIND_SAMPLE = "mismatch", "refused", "sample"
+
+
 def _check_luks2_digest(header: Luks2Header, digest: Dict[str, Any], key: bytes,
-                        max_iterations: int, budget: List[int]) -> Optional[str]:
-    """None when ``key`` matches ``digest``, else the reason it does not."""
+                        max_iterations: int, budget: List[int]) -> Optional[Tuple[str, str]]:
+    """None when ``key`` matches ``digest``, else ``(reason, kind)`` saying why it does not."""
     lengths = _expected_key_lengths(header, digest)
     if lengths and len(key) not in lengths:
-        return "key length %d not in keyslot key_size %s" % (len(key), sorted(lengths))
+        return ("key length %d not in keyslot key_size %s" % (len(key), sorted(lengths)),
+                _KIND_MISMATCH)
     try:
         salt = base64.b64decode(digest["salt"], validate=True)
         expected = base64.b64decode(digest["digest"], validate=True)
         iterations = _to_int(digest["iterations"], 0)
         hash_name = str(digest["hash"])
     except (KeyError, TypeError, ValueError, binascii.Error) as error:
-        return "malformed digest entry (%s)" % error
+        return "malformed digest entry (%s)" % error, _KIND_SAMPLE
     if not 0 < iterations <= max_iterations:
-        return "iterations %r outside (0, %d]" % (digest.get("iterations"), max_iterations)
+        kind = _KIND_REFUSED if iterations > max_iterations else _KIND_SAMPLE
+        return "iterations %r outside (0, %d]" % (digest.get("iterations"), max_iterations), kind
     if not MIN_DIGEST_BYTES <= len(expected) <= MAX_DIGEST_BYTES:
-        return "digest length %d outside [%d, %d]" % (len(expected), MIN_DIGEST_BYTES, MAX_DIGEST_BYTES)
+        return ("digest length %d outside [%d, %d]" % (len(expected), MIN_DIGEST_BYTES, MAX_DIGEST_BYTES),
+                _KIND_SAMPLE)
     budget[0] -= iterations
     if budget[0] < 0:
-        return "total iteration budget exceeded"
+        return "total iteration budget exceeded", _KIND_REFUSED
     try:
         candidate = _pbkdf2(hash_name, key, salt, iterations, len(expected))
     except (ValueError, TypeError, OverflowError) as error:
-        return "unsupported hash %r: %s" % (hash_name, error)
-    return None if hmac.compare_digest(candidate, expected) else "PBKDF2(%s) mismatch" % hash_name
+        return "unsupported hash %r: %s" % (hash_name, error), _KIND_SAMPLE
+    if hmac.compare_digest(candidate, expected):
+        return None
+    return "PBKDF2(%s) mismatch" % hash_name, _KIND_MISMATCH
 
 
 def _verify_luks2(header: Luks2Header, key: bytes, max_iterations: int,
@@ -671,26 +687,21 @@ def _verify_luks2(header: Luks2Header, key: bytes, max_iterations: int,
     digest_ids = _pbkdf2_digest_ids(header)
     if not digest_ids:
         why = "JSON area unavailable" if not header.complete else "no pbkdf2 digest in header"
-        return VolumeKeyVerdict(False, None, [], why)
-    reasons = []
+        return VolumeKeyVerdict(False, None, [], why, undecided=True)
+    reasons, kinds = [], set()
     for digest_id in digest_ids[:MAX_PBKDF2_DIGESTS]:
-        reason = _check_luks2_digest(header, header.digests[digest_id], key, max_iterations, budget)
-        if reason is None:
+        outcome = _check_luks2_digest(header, header.digests[digest_id], key, max_iterations, budget)
+        if outcome is None:
             bound = [seg for seg in segment_crypto(header) if seg["digest_id"] == digest_id]
             return VolumeKeyVerdict(True, digest_id, bound, "PBKDF2 digest %s matches" % digest_id)
+        reason, kind = outcome
         reasons.append("digest %s: %s" % (digest_id, reason))
-    if len(digest_ids) > MAX_PBKDF2_DIGESTS:
+        kinds.add(kind)
+    untried = len(digest_ids) > MAX_PBKDF2_DIGESTS
+    if untried:
         reasons.append("%d more pbkdf2 digests not tried" % (len(digest_ids) - MAX_PBKDF2_DIGESTS))
-    refused = any(_is_refusal(reason, max_iterations) for reason in reasons)
-    return VolumeKeyVerdict(False, None, [], "; ".join(reasons), refused=refused)
-
-
-def _is_refusal(reason: str, max_iterations: int) -> bool:
-    """A digest reason meaning "PBKDF2 not run because of the iteration limits"."""
-    if reason.endswith("total iteration budget exceeded"):
-        return True
-    match = re.search(r"iterations '?(\d+)'? outside \(0, %d\]" % max_iterations, reason)
-    return match is not None and int(match.group(1)) > max_iterations
+    return VolumeKeyVerdict(False, None, [], "; ".join(reasons), refused=_KIND_REFUSED in kinds,
+                            undecided=untried or _KIND_SAMPLE in kinds)
 
 
 def verify_volume_key(header: Any, key: Any, *,
@@ -711,9 +722,9 @@ def verify_volume_key(header: Any, key: Any, *,
     try:
         key = bytes(memoryview(key))
     except TypeError:
-        return VolumeKeyVerdict(False, None, [], "key is not bytes-like")
+        return VolumeKeyVerdict(False, None, [], "key is not bytes-like", undecided=True)
     if not key:
-        return VolumeKeyVerdict(False, None, [], "empty key")
+        return VolumeKeyVerdict(False, None, [], "empty key", undecided=True)
     budget = [max_total_iterations]
     try:
         if isinstance(header, Luks1Header):
@@ -721,8 +732,10 @@ def verify_volume_key(header: Any, key: Any, *,
         if isinstance(header, Luks2Header):
             return _verify_luks2(header, key, max_iterations, budget)
     except (ValueError, TypeError, KeyError, AttributeError, OverflowError, RecursionError) as error:
-        return VolumeKeyVerdict(False, None, [], "malformed header (%s: %s)" % (type(error).__name__, error))
-    return VolumeKeyVerdict(False, None, [], "not a LUKS header (%s)" % type(header).__name__)
+        return VolumeKeyVerdict(False, None, [], "malformed header (%s: %s)" % (type(error).__name__, error),
+                                undecided=True)
+    return VolumeKeyVerdict(False, None, [], "not a LUKS header (%s)" % type(header).__name__,
+                            undecided=True)
 
 
 # --------------------------------------------------------------------------- cipher spec

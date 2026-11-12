@@ -683,3 +683,106 @@ def test_module_pasted_alone_runs_without_memdiver(tmp_path):
         capture_output=True, text=True, timeout=60, cwd=tmp_path)
     assert result.returncode == 0, result.stderr
     assert result.stdout.split() == ["True", "0", "aes-xts-plain64"]
+
+
+# ----------------------------------------------- undecided: the verdict is about the sample (P11)
+
+
+def _digest(**changes):
+    base = luks.parse_luks2(_header_bytes("luks2-default"))
+    return dict(base.digests["0"], **changes)
+
+
+def _verdict_for(digests):
+    return luks.verify_volume_key(_hostile_header(digests=digests), _volume_key("luks2-default"))
+
+
+@pytest.mark.parametrize("changes", [
+    {"salt": "!!not base64!!"},
+    {"iterations": 0},
+    {"iterations": -5},
+    {"digest": "AAAA"},  # 3-byte digest: outside 16..64
+    {"hash": "no-such-hash"},
+], ids=["malformed", "zero-iter", "negative-iter", "digest-length", "unsupported-hash"])
+def test_each_sample_side_digest_reason_is_undecided_not_refused(changes):
+    verdict = _verdict_for({"0": _digest(**changes)})
+    assert not verdict.matched and verdict.undecided and not verdict.refused
+
+
+def test_a_malformed_digest_entry_missing_a_field_is_undecided():
+    digest = _digest()
+    del digest["salt"]
+    assert _verdict_for({"0": digest}).undecided
+
+
+def test_plain_digest_mismatch_is_a_clean_rejection():
+    verdict = luks.verify_volume_key(luks.parse_luks2(_header_bytes("luks2-default")),
+                                     _flip_bit(_volume_key("luks2-default"), 0))
+    assert not verdict.matched and not verdict.undecided and not verdict.refused
+    wrong_length = luks.verify_volume_key(luks.parse_luks2(_header_bytes("luks2-default")), b"k" * 16)
+    assert not wrong_length.undecided and not wrong_length.refused
+
+
+def test_one_sample_side_digest_among_mismatches_keeps_the_key_undecided():
+    verdict = _verdict_for({"0": _digest(digest=luks.base64.b64encode(b"\1" * 32).decode()),
+                            "1": _digest(hash="no-such-hash")})
+    assert verdict.undecided and "mismatch" in verdict.detail
+
+
+def test_more_digests_than_tried_is_undecided_even_when_the_right_one_is_last():
+    wrong = _digest(salt=luks.base64.b64encode(b"\0" * 32).decode())
+    digests = {str(i): dict(wrong) for i in range(luks.MAX_PBKDF2_DIGESTS)}
+    digests[str(luks.MAX_PBKDF2_DIGESTS)] = _digest()  # the real digest, never reached
+    verdict = _verdict_for(digests)
+    assert not verdict.matched and verdict.undecided and not verdict.refused
+    assert "not tried" in verdict.detail
+
+
+def test_exactly_max_digests_all_wrong_is_a_clean_rejection():
+    wrong = _digest(salt=luks.base64.b64encode(b"\0" * 32).decode())
+    verdict = _verdict_for({str(i): dict(wrong) for i in range(luks.MAX_PBKDF2_DIGESTS)})
+    assert not verdict.matched and not verdict.undecided
+
+
+def test_refusal_kinds_stay_refused():
+    over_cap = _verdict_for({"0": _digest(iterations=luks.DEFAULT_MAX_PBKDF2_ITERATIONS + 1)})
+    assert over_cap.refused and not over_cap.undecided
+    budget = luks.verify_volume_key(_hostile_header(), _volume_key("luks2-default"), max_total_iterations=10)
+    assert budget.refused and not budget.undecided
+
+
+def test_header_level_problems_are_undecided(parsed):
+    base = parsed["luks2-default"]
+    no_pbkdf2 = dataclasses.replace(base, digests={"0": dict(base.digests["0"], type="hmac")})
+    incomplete = dataclasses.replace(base, digests={}, complete=False)
+    key = _volume_key("luks2-default")
+    for verdict in (luks.verify_volume_key(no_pbkdf2, key), luks.verify_volume_key(incomplete, key),
+                    luks.verify_volume_key(object(), key), luks.verify_volume_key(base, 12345),
+                    luks.verify_volume_key(base, b"")):
+        assert not verdict.matched and verdict.undecided and not verdict.refused, verdict.detail
+
+
+def test_malformed_header_exception_is_undecided(parsed):
+    broken = dataclasses.replace(parsed["luks2-default"], digests={"0": {"type": "pbkdf2"}}, keyslots=None)
+    verdict = luks.verify_volume_key(broken, _volume_key("luks2-default"))
+    assert not verdict.matched and verdict.undecided
+
+
+def test_luks1_sample_side_problems_are_undecided_and_mismatch_is_not(parsed):
+    key = _volume_key("luks1-xts")
+    bad_hash = dataclasses.replace(parsed["luks1-xts"], hash_spec="no-such-hash")
+    zero_iter = dataclasses.replace(parsed["luks1-xts"], mk_digest_iter=0)
+    over_cap = dataclasses.replace(parsed["luks1-xts"], mk_digest_iter=4_000_000_000)
+    assert luks.verify_volume_key(bad_hash, key).undecided
+    zero = luks.verify_volume_key(zero_iter, key)
+    assert zero.undecided and not zero.refused
+    capped = luks.verify_volume_key(over_cap, key)
+    assert capped.refused and not capped.undecided
+    wrong = luks.verify_volume_key(parsed["luks1-xts"], _flip_bit(key, 0))
+    assert not wrong.matched and not wrong.undecided and not wrong.refused
+    short = luks.verify_volume_key(parsed["luks1-xts"], key[:16])
+    assert not short.undecided
+
+
+def test_module_no_longer_carries_text_matched_refusal():
+    assert not hasattr(luks, "_is_refusal")

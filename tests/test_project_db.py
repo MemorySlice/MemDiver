@@ -2396,36 +2396,23 @@ def test_two_unit_keys_resolving_to_one_dump_stay_one_row(tmp_path):
         assert rows[0]["hit_count"] == 2
 
 
-def test_msl_hashing_falls_back_to_sha256_without_blake3():
-    """``_row_identity`` is built on ``msl.hashing.hash_bytes``, which prefers
-    blake3 and falls back to sha256. The fallback is what every ledger id
-    depends on in an environment without blake3, so it must be exercised: an
-    untested fallback that quietly hashed something else would make the SAME
-    cell resolve to DIFFERENT ids on two machines, and the ``ON CONFLICT``
-    dedup would stop working across them.
+def test_row_identity_refuses_without_blake3(monkeypatch):
+    """``_row_identity`` is fixed BLAKE3 (via ``msl.hashing.hash_bytes``).
+
+    It used to fall back to sha256 without blake3, which made the SAME cell
+    resolve to DIFFERENT ids on two machines and broke the ``ON CONFLICT``
+    dedup across them. blake3 is a hard dependency, so a broken install now
+    refuses instead of writing a second id scheme into the ledger.
     """
-    import builtins
-    import hashlib
-    import importlib
+    import blake3
 
     import memdiver.msl.hashing as hashing
+    from memdiver.engine.project_db import _row_identity
 
-    real_import = builtins.__import__
-
-    def no_blake3(name, *args, **kwargs):
-        if name == "blake3":
-            raise ImportError("blake3 disabled for this test")
-        return real_import(name, *args, **kwargs)
-
-    try:
-        with patch.object(builtins, "__import__", no_blake3):
-            fallback = importlib.reload(hashing)
-            assert fallback.hash_bytes(b"abc") == hashlib.sha256(b"abc").digest()
-            assert fallback.hash_stream([b"a", b"", b"bc"]) == \
-                hashlib.sha256(b"abc").digest()
-    finally:
-        importlib.reload(hashing)   # restore the real (blake3) module
-
-    # And the id derived from it is a 32-hex prefix either way, so the column
-    # width is not environment-dependent even though the digest is.
-    assert len(hashing.hash_bytes(b"abc").hex()[:32]) == 32
+    expected = blake3.blake3(b"1:a1:b").digest().hex()[:32]
+    assert _row_identity("a", "b") == expected
+    monkeypatch.setattr(hashing, "_blake3", None)  # what a failed `import blake3` leaves
+    with pytest.raises(hashing.HashAlgoUnavailable, match="pip install blake3"):
+        _row_identity("a", "b")
+    with pytest.raises(hashing.HashAlgoUnavailable):
+        hashing.hash_stream([b"a", b"", b"bc"])

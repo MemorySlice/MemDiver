@@ -6,8 +6,13 @@ that use these samples need no environment variable.
 
 All files here are demo data. The two gocryptfs master keys, the SSH session keys and the WireGuard keys (incl. the preshared key) of the two wireguard-go slices are public on purpose: they are
 listed in `samples.json` as the ground truth that the plugin output is compared with.
-`SHA256SUMS` covers every sample file (`sha256sum -c SHA256SUMS`, or
+`SHA256SUMS` covers every sample file and every build script (`sha256sum -c SHA256SUMS`, or
 `shasum -a 256 -c SHA256SUMS` on macOS).
+
+Every `.msl` here has a **SHA-256** integrity chain (HashAlgo `0x01`, spec Table 12), not the
+spec default BLAKE3: the standard library checks it, so a bare `pip install volatility3` with no
+MemDiver and no `blake3` package gets `msl.verify` = `valid` on the intact slices and
+`tampered` on the tamper demo.
 
 ## Files
 
@@ -19,7 +24,7 @@ listed in `samples.json` as the ground truth that the plugin output is compared 
 | `gocryptfs_aes_tampered.msl.gz` | 0.6 MB | The aes slice with ONE byte flipped (xor 0x01): the first byte of the first of the two in-memory copies of the key (VA `0xc0000bc220`). |
 | `gocryptfs_aes_encrypted.msl` | 0.5 MB | The aes slice rewritten with zstd-compressed regions and AES-256-GCM container encryption (MSL spec section 10, raw key). |
 | `gocryptfs_aes_encrypted.msl.key` | 32 B | The raw content-encryption key of that file (a public demo key). |
-| `plugins/memdiver_gocryptfs.py` | 120 KB | The plugin MemDiver synthesized from the two slices: an anchor locator, an entropy fallback and the gocryptfs oracle inlined (hash-checked) with pure-Python AES/ChaCha fallbacks. It runs under stock Volatility 3 with no MemDiver and no crypto library. It holds no key; the recipe keeps only a sha256. |
+| `plugins/memdiver_gocryptfs.py` | 140 KB | The plugin MemDiver synthesized from the two slices: an anchor locator, an entropy fallback and the gocryptfs oracle inlined (hash-checked) with pure-Python AES/ChaCha fallbacks. It runs under stock Volatility 3 with no MemDiver and no crypto library. It holds no key and no hash of a key; the recipe keeps only a domain-separated key id (`key_id_sha256`) and the sha256 of each training slice. |
 | `plugins/memdiver_gocryptfs.recipe.json` | 2.5 KB | The recipe the plugin was rendered from. |
 | `ssh_libssh_client.msl.gz` | 67 KB (0.66 MB unpacked) | Heap and stack of a libssh 0.10.6 client (Debian bookworm, PID 15 in its container) with an open session: curve25519-sha256, aes256-ctr, hmac-sha2-256. `memdiver.ssh.SSHKeys` proves all six keys A-F (Tier A). |
 | `ssh_wolfssh_client.msl.gz` | 11 KB (0.48 MB unpacked) | The same for a wolfSSH 1.4.20 client (wolfSSL 5.7.6, built from source), same algorithms. |
@@ -28,7 +33,8 @@ listed in `samples.json` as the ground truth that the plugin output is compared 
 | `wireguard_go_psk.msl.gz` | 0.12 MB (32 MB unpacked) | The Go heap arena of a `wireguard-go` 0.0.20250522 responder configured with a `PresharedKey` (linux/arm64, PID 42 in its container) caught right after it created the handshake response: the peer's handshake is in `responseCreated`, so the PSK is an input of its chaining key. `memdiver.wireguard_go.WireGuardGo` proves the static key (`oracle:x25519-pubkey`), the peer key (`oracle:x25519-dh-consistency`), the ephemeral AND the preshared key (`oracle:noise-chaining-key`). |
 | `build_wireguard_go_psk_sample.py` | | How the wireguard-go PSK slice was made (needs MemDiver and the private corpus). |
 | `samples.json` | 8 KB | Provenance and ground truth for each sample: source sha256, kept regions, PID, key VAs, the flipped offset. |
-| `build_samples.py` | | How the files above were made (needs MemDiver and the private corpus). |
+| `build_samples.py` | | How the files above were made (needs MemDiver and the private corpus; `--derived` rebuilds the tamper demo, the encrypted demo and the plugin from the committed slices without it). |
+| `rechain_msl.py` | | Re-chains a plaintext `.msl` under another HashAlgo, changing only the integrity fields; it moved the samples from BLAKE3 to SHA-256. |
 
 ## Provenance
 
@@ -42,8 +48,14 @@ listed in `samples.json` as the ground truth that the plugin output is compared 
   region selection that keeps exactly the regions containing the key, which is the Go heap
   arena. Nothing inside a region is changed: the arena's 17,408 pages are kept byte for byte.
   The process identity, module list and end-of-capture blocks are copied, a VAS map of all
-  original regions is added, and the import provenance block records the selection. The BLAKE3
+  original regions is added, and the import provenance block records the selection. The
   integrity chain of the result is valid (`msl.info` prints `Integrity valid`).
+* **Integrity chain:** the slices were first written with a BLAKE3 chain. `rechain_msl.py`
+  re-chained the six intact slices to SHA-256 (refusing any input whose BLAKE3 chain did not
+  verify): only the header's HashAlgo byte, the PrevHash of each block and the End-of-Capture
+  FileHash changed, so every captured page is byte-identical to before. The tamper demo, the
+  encrypted demo and the plugin were then rebuilt from them (`build_samples.py --derived`); the
+  build scripts now write SHA-256 directly.
 * **gzip** is only a wrapper for the repository: `gunzip -k` gives back the `.msl` byte for
   byte (its sha256 is `msl_sha256` in `samples.json`).
 * **Tamper demo:** a copy of the aes slice with the byte at file offset 778208 xor 0x01.
@@ -121,6 +133,10 @@ memdiver vol3 synthesize --name memdiver_gocryptfs --oracle-kind gocryptfs-gcm -
 python3 -m venv /tmp/vol-bare && /tmp/vol-bare/bin/pip install volatility3   # 2.27.0 or 2.28.2
 /tmp/vol-bare/bin/vol -p "vol3plugins;samples/plugins" -f samples/gocryptfs_aes.msl \
     memdiver_gocryptfs.MemDiverSynthGocryptfs --oracle-sample samples/gocryptfs_aes.oracle
+
+# Tamper evidence without MemDiver (SHA-256 chain): verdict valid, then tampered
+/tmp/vol-bare/bin/vol -p vol3plugins -f samples/gocryptfs_aes.msl msl.verify
+/tmp/vol-bare/bin/vol -p vol3plugins -f samples/gocryptfs_aes_tampered.msl msl.verify
 ```
 
 The `.msl` is stacked by the slim pure-Python reader in `vol3plugins/`, so Scope is still
@@ -147,9 +163,11 @@ vol -p "$P" -f samples/gocryptfs_aes_tampered.msl msl.verify  # verdict row: tam
 `msl.verify` prints one row per block (`ok` or `link broken`) and a final `verdict` row. A
 PrevHash chain breaks at the block *after* the modified one: on the tampered sample the
 single `link broken` row is the VAS_MAP, and its Detail names the MEMORY_REGION before it.
-The default chain is BLAKE3, which needs the `blake3` package (installed with MemDiver):
-a bare vol gives `not verified` with "needs memdiver (BLAKE3...)"; SHA-256 and SHA-512/256
-chains verify with the standard library alone. `msl.pagemap --region <index|uuid>` selects one
+The samples' chain is SHA-256, so this works on a bare vol too: `valid` on every intact slice,
+`tampered` on `gocryptfs_aes_tampered.msl`. SHA-256 and SHA-512/256 chains verify with the
+standard library alone; a BLAKE3 chain (the spec default, MemDiver's default for new captures)
+needs the `blake3` package (installed with MemDiver), and a bare vol gives `not verified` with
+"needs memdiver (BLAKE3...)". `msl.pagemap --region <index|uuid>` selects one
 region.
 
 ### SSH session keys (no MemDiver needed)

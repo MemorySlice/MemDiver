@@ -348,7 +348,7 @@ def _emit_v2_plugin_for_hit(
                 "static_ratio": pattern["static_ratio"],
                 "max_hits": vol3_recipe.DEFAULT_MAX_ANCHOR_HITS, "alignment": 1}),
             vol3_recipe.Locator("entropy", {
-                "threshold": vol3_recipe.DEFAULT_ENTROPY_THRESHOLD, "mode": "fallback",
+                "threshold": vol3_recipe.entropy_threshold_for(key_length), "mode": "fallback",
                 "max_candidates": vol3_recipe.DEFAULT_MAX_ENTROPY_CANDIDATES}),
         ),
         decoder=vol3_recipe.Decoder(key_offset, key_length),

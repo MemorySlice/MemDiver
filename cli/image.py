@@ -67,7 +67,7 @@ def _add_siblings_parser(actions) -> None:
     sib.add_argument("image", metavar="IMAGE", help="Memory image file")
     sib.add_argument("--isf", help="Use this ISF file instead of the cached profile")
     sib.add_argument("--comm", help="Only tasks with this comm")
-    sib.add_argument("--min-members", type=int, default=2,
+    sib.add_argument("--min-members", type=int, default=1,
                      help="Keep groups with at least this many analysed members")
     sib.add_argument("--include-parent", action="store_true",
                      help="Also analyse the listener (parent) of a forked group")

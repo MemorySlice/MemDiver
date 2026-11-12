@@ -395,7 +395,12 @@ def test_o3_settles_the_xts_half_order():
 
 
 def test_o3_fail_rejects_only_without_an_o2_pass():
-    rejected = dmcrypt.decide(GOOD, None, (), o3_for(b"other"))
+    # An O1-proven key is never rejected by O3 alone (a dirty dm page over a stale backing
+    # page decrypts a correct key to noise): it is a conflict.  Without O1 O3 rejects.
+    conflicted = dmcrypt.decide(GOOD, None, (), o3_for(b"other"))
+    assert (conflicted.status, conflicted.oracle, conflicted.o3[0]) == ("conflict", "conflict:pagecache", "fail")
+    tail_only = dmcrypt.Recovery(KEY64, "crypt_config.key", "", "")
+    rejected = dmcrypt.decide(tail_only, None, (), o3_for(b"other"))
     assert (rejected.status, rejected.oracle, rejected.o3[0]) == ("rejected", "rejected:pagecache", "fail")
     kept = dmcrypt.decide(GOOD, o2_for(KEY64), (), o3_for(b"other"))
     assert (kept.status, kept.oracle, kept.o3[0]) == ("proven", "O1+O2:luks-digest", "fail")
@@ -408,7 +413,7 @@ def test_o2_and_o3_both_pass():
     assert (both.status, both.oracle) == ("proven", "O1+O2+O3:luks-digest+ext4")
     assert dmcrypt.DmCrypt.oracle_label(GOOD, ("pass", "", 1), ("pass", "", "xfs")) == "O1+O2+O3:luks-digest+xfs"
     assert dmcrypt.DmCrypt.oracle_label(GOOD, ("n/a", "", None), ("pass", "", "vfat")) == "O1+O3:vfat"
-    assert dmcrypt.DmCrypt.oracle_label(GOOD, ("n/a", "", None), ("fail", "", "")) == "rejected:pagecache"
+    assert dmcrypt.DmCrypt.oracle_label(GOOD, ("n/a", "", None), ("fail", "", "")) == "conflict:pagecache"
 
 
 def test_o3_settles_a_conflict_and_guessed_offsets_still_demote():

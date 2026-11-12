@@ -19,7 +19,7 @@ Everything described here is checked by `make validate`. Each claim has an ID, g
 2. **Every row carries a proof status.** The `Proven` / `Oracle` / `Verified` column says `oracle:<kind>` (proven), `rejected` (the oracle contradicts the candidate) or `unverified` (no oracle applies). The oracle is memory-only or disk-only. Network traffic is never used.
 3. **Module structures without module symbols.** `crypt_config` (dm-crypt) and `wg_device` (WireGuard) live in kernel modules, so no kernel ISF contains them. The plugins find them with self-validating locators (AES round key 0 equals the raw key; `X25519(private)·G` equals the stored public key; HKDF identifier re-derivation) and read struct layouts from the kernel's own in-memory BTF.
 4. **Synthesis with an embedded oracle.** A recipe locates the key, an oracle inlined into the plugin source and hash-checked on load decides `Proven`, and the plugin is self-tested at emit time.
-5. **Reproducible validation.** Two x86_64 reference captures with ground-truth sidecars, small in-repo `.msl` samples with a `SHA256SUMS` file, and a one-command gate.
+5. **Reproducible validation.** Four x86_64 reference captures (4- and 5-level paging) with ground-truth sidecars, small in-repo `.msl` samples with a `SHA256SUMS` file, and a one-command gate.
 
 ## Plugin overview
 
@@ -104,6 +104,9 @@ cd samples && sha256sum -c SHA256SUMS      # macOS: shasum -a 256 -c SHA256SUMS
 | `oracle:<kind>` or a plugin-specific label such as `O1+O2+O3:luks-digest+xfs` | An independent check passed: a MAC, a digest stored in the artefact, a filesystem structure, or a derivation that must hold inside the same memory. |
 | `unverified` | No oracle applies, or an offset was guessed. The value is shown but not claimed. Transport keys of WireGuard are always `unverified`. |
 | `rejected` | The oracle contradicts the candidate. A budget or a guessed offset never produces `rejected`, only `unverified`. |
+
+| `conflict:pagecache` | dm-crypt: the O1 check passed, but the page-cache check decrypted to noise (for example dirty plaintext over a stale backing page). Neither proven nor rejected. |
+| `unverified:partial-key` | dm-crypt: the kernel key schedules hold only part of the volume key (tcw, lmk, elephant, authenc and similar). Never exported as proven. |
 
 A guessed or user-supplied structure offset on the key path can never yield `proven`. The page [Technical details](TECHNICAL_DETAILS.md) lists what each oracle can and cannot establish.
 

@@ -18,6 +18,10 @@ Proven column
                    ``--oracle-budget`` ran out (Detail ``budget: ...``), or the
                    oracle admits one key and it is already proven (Detail
                    ``skipped: key already proven``). A budget never rejects.
+                   An ``--oracle-sample`` that is a raw file (not a packed
+                   sample or a vault directory) is a guess at the format's
+                   layout, so the oracle's rejections from it stay
+                   ``unverified`` (Detail ``guessed sample: ...``).
 ``error:<short>``  the oracle could not decide (missing backend, bad sample).
 
 A weak anchor can only add candidates, never a false ``oracle:`` row: every
@@ -204,6 +208,15 @@ SAMPLE_DIR_MAX_FILES = 10000
 #: and never above ENTROPY_MAX_SCALED_CAP.
 ENTROPY_BYTES_PER_CANDIDATE = 4096
 ENTROPY_MAX_SCALED_CAP = 4000000
+#: A ``window``-byte window holds at most log2(window) bits/byte, and a random key
+#: of that length scores a little less; an entropy threshold above
+#: log2(window) - ENTROPY_REACH_MARGIN (recipes before the window-aware default
+#: pinned 4.5 for every key length: no 16-byte window reaches it) is lowered to it.
+#: The architect's window-aware defaults (3.63 at 16 bytes) sit below and are kept.
+ENTROPY_REACH_MARGIN = 0.25
+#: The cheap block stage asks at most this fraction of a block to be distinct
+#: (12 of 16 bytes; a 16-byte window uses 8-byte blocks, which never hold 12).
+BLOCK_DISTINCT_FRACTION = 0.75
 ERROR_CODE_MAX = 32
 #: ``oracle.backend`` of the slow, always-available tier (see "Crypto backend").
 PURE_PYTHON_BACKEND = "pure-python"
@@ -280,6 +293,11 @@ def shannon_entropy(data):
     return -sum((c / total) * math.log2(c / total) for c in counts.values())
 
 
+def reachable_entropy_threshold(threshold, window):
+    """``threshold``, lowered to what a random ``window``-byte key can reach."""
+    return min(float(threshold), math.log2(max(2, int(window))) - ENTROPY_REACH_MARGIN)
+
+
 def wildcard_to_regex(tokens):
     """``"aa ?? bb"`` -> a bytes regex; runs of ``??`` become ``.{n}``."""
     parts, wild = [], 0
@@ -318,11 +336,13 @@ class EntropyScanner(interfaces.layers.ScannerInterface):
                  max_candidates=500000):
         super().__init__()
         self.window = int(window)
-        self.threshold = float(threshold)
+        self.requested_threshold = float(threshold)
+        self.threshold = reachable_entropy_threshold(threshold, self.window)
         self.step = max(1, int(step))
         # A block must fit inside a window at any alignment, or no window passes.
         self.block = max(4, min(int(block), self.window // 2))
-        self.block_min_distinct = int(block_min_distinct)
+        self.block_min_distinct = min(int(block_min_distinct),
+                                      max(1, int(self.block * BLOCK_DISTINCT_FRACTION)))
         self.min_distinct = int(math.ceil(2 ** self.threshold - 1e-9))
         self.max_candidates = int(max_candidates)
         self.examined = 0
@@ -661,6 +681,9 @@ class MemDiverSynthGocryptfs(interfaces.plugins.PluginInterface):
             block=int(params.get("block", 16)),
             block_min_distinct=int(params.get("block_min_distinct", 12)),
             max_candidates=self._entropy_cap(layer_name, sections, params))
+        if scanner.threshold < scanner.requested_threshold:
+            vollog.info("entropy threshold %.2f is unreachable for %d-byte keys; using %.2f",
+                        scanner.requested_threshold, scanner.window, scanner.threshold)
         hits = 0
         try:
             for offset, window in self._scan(layer_name, scanner, sections):
@@ -731,7 +754,7 @@ class MemDiverSynthGocryptfs(interfaces.plugins.PluginInterface):
                 module.build_oracle(self._oracle_params(), raw)
                 return raw, "sample:" + path
             except ValueError:
-                return module.make_sample(raw), "file:" + path
+                return self._sample_from_raw(module, raw), "file:" + path
         sample = spec.get("sample") or {}
         if sample.get("inline_b64"):
             blob = base64.b64decode(sample["inline_b64"])
@@ -739,6 +762,13 @@ class MemDiverSynthGocryptfs(interfaces.plugins.PluginInterface):
                 raise ValueError("embedded oracle sample fails its sha256 check")
             return blob, "embedded"
         raise ValueError("no oracle sample (pass --oracle-sample)")
+
+    def _sample_from_raw(self, module, raw):
+        """A sample built from a raw file, with the oracle params the format needs to do it."""
+        builder = getattr(module, "sample_from_file", None)
+        if builder is not None:
+            return builder(raw, self._oracle_params())
+        return module.make_sample(raw)
 
     def _oracle_params(self):
         params = dict((RECIPE.get("oracle") or {}).get("params") or {})
@@ -760,6 +790,7 @@ class MemDiverSynthGocryptfs(interfaces.plugins.PluginInterface):
             vollog.warning("oracle %s unavailable: %s", kind, exc)
             return None, kind, "%s" % (exc,)
         vollog.info("oracle %s armed from %s", kind, source)
+        self._guessed_sample = source.startswith("file:")
         self._log_crypto_backend(kind, oracle)
         return oracle, kind, None
 
@@ -810,8 +841,7 @@ class MemDiverSynthGocryptfs(interfaces.plugins.PluginInterface):
                 continue
             reason = self._prefilter_reason(prefilter, candidate.key)
             if reason:
-                candidate.proven = "rejected"
-                candidate.detail = ("prefilter: %s" % (reason,))[:160]
+                self._reject(candidate, ("prefilter: %s" % (reason,))[:160])
                 continue
             pending.append(candidate)
         return pending
@@ -915,8 +945,17 @@ class MemDiverSynthGocryptfs(interfaces.plugins.PluginInterface):
         self._budget_skipped = getattr(self, "_budget_skipped", 0) + len(leftovers)
         vollog.warning("oracle budget exhausted: %s", detail)
 
-    @staticmethod
-    def _verify_one(candidate, oracle, kind, ctx):
+    def _reject(self, candidate, detail):
+        """``rejected`` -- or ``unverified`` when the sample was guessed from a raw file:
+        a wrong guess at its layout rejects the right key too, so that is no evidence."""
+        if getattr(self, "_guessed_sample", False):
+            candidate.proven = "unverified"
+            candidate.detail = ("guessed sample: %s" % (detail,))[:160]
+        else:
+            candidate.proven = "rejected"
+            candidate.detail = detail
+
+    def _verify_one(self, candidate, oracle, kind, ctx):
         offset = candidate.sites[0][0] if candidate.sites else None
         verdict = oracle.verify(candidate.key, dict(ctx, offset=offset,
                                                     locators=tuple(candidate.locators)))
@@ -925,7 +964,7 @@ class MemDiverSynthGocryptfs(interfaces.plugins.PluginInterface):
         if status == "proven":
             candidate.proven = "oracle:%s" % kind
         elif status == "rejected":
-            candidate.proven = "rejected"
+            self._reject(candidate, candidate.detail)
         else:
             candidate.proven = error_code(candidate.detail)
 

@@ -23,23 +23,20 @@ import json
 import logging
 import re
 import tempfile
-import threading
 import time
 from collections import Counter
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack
 from pathlib import Path
 from typing import (
     Any,
     Callable,
     Dict,
-    Iterator,
     List,
     Mapping,
     NamedTuple,
     Optional,
     Sequence,
     Tuple,
-    cast,
 )
 
 import numpy as np
@@ -85,13 +82,10 @@ from memdiver.engine.yara_scan import (
 # producer, as everywhere else in this file.
 from memdiver.engine.vol3_subproc import (
     DEFAULT_TIMEOUT_SECONDS as _VOL3_DEFAULT_TIMEOUT_SECONDS,
-    NAMED_STDOUT_CAP as _VOL3_NAMED_STDOUT_CAP,
 )
 from memdiver.engine.vol3_verify import (
     DEFAULT_MAX_HITS as _VOL3_DEFAULT_MAX_HITS,
-    PROVEN_PREFIX as _VOL3_PROVEN_PREFIX,
 )
-from memdiver.engine.progress import Cancelled as _SynthCancelled
 
 from .composition import open_dump_source, raise_if_locked
 
@@ -112,10 +106,8 @@ from ._progress import (
 )
 from .artifact_cache import cache_reference_bytes, mmapped_variance
 from .key_material import (
-    KeyedSources,
     has_key_material,
     key_material_kwargs,
-    probe_dump_key,
 )
 
 logger = logging.getLogger("memdiver.app.tools_pipeline")
