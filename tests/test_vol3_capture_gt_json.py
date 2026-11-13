@@ -111,3 +111,32 @@ def test_finalize_folds_fragments_into_schema(tmp_path):
         "offset": 888, "size": 0, "decl": "u8                         key[]"}
     for section in ("dmcrypt", "wireguard", "fscrypt", "ecryptfs", "gocryptfs", "ssh"):
         assert doc[section] == []
+
+
+# --- patched_code (capture v2d, --patched-code) --------------------------------------------
+
+
+def _patched_record(role: str, ok: bool, failed: list | None = None) -> dict:
+    return {"role": role, "pid": 1, "patch_symbol": "patch_me",
+            "consistency": {"ok": ok, "failed": failed or []}}
+
+
+def test_finalize_folds_patched_code_section_and_gaps(tmp_path):
+    collected = {"records": [_patched_record("hook", True), _patched_record("int3", True),
+                             _patched_record("control", False, ["site_on_file_page"])]}
+    cpath, frags, out = tmp_path / "c.json", tmp_path / "f.jsonl", tmp_path / "secrets.json"
+    cpath.write_text(json.dumps(collected))
+    gt.COMMANDS["patched-code"](str(frags), str(cpath))
+    gt.cmd_finalize(str(frags), str(out), "x86_64")
+    doc = json.loads(out.read_text())
+    assert [r["role"] for r in doc["patched_code"]] == ["hook", "int3", "control"]
+    assert doc["patched_code"][0] == collected["records"][0]
+    assert doc["gaps"] == [{"item": "patched_code:control",
+                            "reason": "consistency failed: ['site_on_file_page']"}]
+
+
+def test_finalize_without_patched_code_has_no_section(tmp_path):
+    out = tmp_path / "secrets.json"
+    gt.cmd_finalize(str(tmp_path / "none.jsonl"), str(out), "x86_64")
+    assert "patched_code" not in json.loads(out.read_text())   # older captures unchanged
+    assert "patched_code" not in gt.LIST_SECTIONS

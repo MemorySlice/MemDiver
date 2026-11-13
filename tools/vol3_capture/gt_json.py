@@ -41,6 +41,13 @@ Subcommands
         relation to every other member, consistency self-checks). A case whose
         members are not all alive, or whose procfs truth contradicts its claim,
         also becomes a ``gaps[]`` entry.
+  patched-code FRAGS COLLECTED_JSON
+        Fold patched_code/patched_code_gt.py's collected records (capture v2d,
+        ``--patched-code``) into ``patched_code[]`` (one record per process: hook,
+        int3, control -- identity, binary inode, the VMA / file offset / original vs
+        in-memory bytes / pagemap+kpage facts of each code site, page-cache
+        residency and PFN, smaps_rollup, consistency self-checks). A record whose
+        self-checks fail also becomes a ``gaps[]`` entry.
   ecryptfs-fekek PASSPHRASE
         Print ``<fekek_hex> <signature>`` for an eCryptfs passphrase
         (ecryptfs-utils default salt, 65536 SHA-512 rounds).
@@ -420,6 +427,21 @@ def cmd_lineage(frags: str, collected_path: str) -> None:
         _append(frags, "gaps", gap)
 
 
+def patched_code_gaps(collected: dict) -> list[dict]:
+    """``gaps[]`` entries for code-patch records whose in-guest self-checks failed."""
+    return [{"item": f"patched_code:{r['role']}",
+             "reason": f"consistency failed: {r['consistency'].get('failed')}"}
+            for r in collected["records"] if not r["consistency"].get("ok")]
+
+
+def cmd_patched_code(frags: str, collected_path: str) -> None:
+    collected = _read_json(collected_path)
+    for record in collected["records"]:
+        _append(frags, "patched_code", record)
+    for gap in patched_code_gaps(collected):
+        _append(frags, "gaps", gap)
+
+
 def ecryptfs_fekek(passphrase: str) -> tuple[str, str]:
     digest = hashlib.sha512(ECRYPTFS_DEFAULT_SALT + passphrase.encode()).digest()
     for _ in range(ECRYPTFS_HASH_ROUNDS - 1):
@@ -484,6 +506,7 @@ COMMANDS = {
     "gap": cmd_gap, "btf": cmd_btf, "ssh-tier-a": cmd_ssh_tier_a,
     "ecryptfs-fekek": cmd_ecryptfs_fekek, "finalize": cmd_finalize,
     "sibling-plan": cmd_sibling_plan, "siblings": cmd_siblings, "lineage": cmd_lineage,
+    "patched-code": cmd_patched_code,
 }
 
 if __name__ == "__main__":

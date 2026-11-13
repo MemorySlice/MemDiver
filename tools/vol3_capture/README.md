@@ -309,6 +309,66 @@ the in-guest self-checks; a case whose checks fail becomes a `gaps[]` entry. Go 
 cannot fork without exec, so there is no Go case: the independent gocryptfs daemons of
 v2b cover that side (Go zeroes its AT_RANDOM bytes).
 
+## Code-patch cases (capture v2d, `--patched-code`)
+
+Opt-in item 13 (`secrets_stage.sh --patched-code`), ground truth for a code-patch
+detector. One small C binary (`patched_code/patch_target.c`, compiled in the guest with
+`gcc`) runs three times, so all three processes map the same file pages:
+
+| role | how | what changes |
+| --- | --- | --- |
+| `hook` | `patch_target hook`: `mprotect` the page of `patch_me()` RW, overwrite its first bytes with a branch to `hook_impl()` (x86_64: 5-byte `jmp rel32`; aarch64: 4-byte `b`), restore `PROT_READ\|PROT_EXEC` | `patch_me` page becomes a private anonymous COW copy |
+| `int3` | `patch_target idle` + `patched_code/patch_tracer.c`: `PTRACE_SEIZE` + `INTERRUPT`, `PEEKTEXT`/`POKETEXT` 0xCC over the first byte of `bp_target()`, `PTRACE_CONT`; the tracer stays attached (blocked in `waitpid`) | `bp_target` page becomes an anonymous COW copy, one byte differs |
+| `control` | `patch_target idle` | nothing: maps the clean page-cache pages |
+
+`patch_me()`, `bp_target()` and `hook_impl()` are page-aligned, so each patch site owns
+its page; no process ever calls them. Every process (and the tracer) is started detached
+and idles in `pause()`, so all are alive at dump time. `patched_code/patched_code_gt.py
+start` launches them (idempotent: live processes are reused) and writes
+`<state>/patched_code/plan.json`; `collect` runs after `global_ground_truth`, right before
+`finalize`, and `gt_json.py patched-code` folds one `patched_code[]` record per process
+into the sidecar (the section is absent when the flag is off):
+
+- identity: `role`, `pid`, `mode`, `alive`, `state`, `comm`, `exe`, `st_dev`, `st_ino`
+  (of `/proc/<pid>/exe`), `binary`, `binary_st_dev`, `binary_st_ino`, `report` (the
+  helper's own report: addresses, original/patch bytes)
+- the role's primary site (`patch_symbol`: `patch_me` for hook/control, `bp_target` for
+  int3), flat: `patch_va`, `page_va`, `vma` (the `/proc/<pid>/maps` line), `vma_perms`,
+  `vma_start`, `vma_file_offset`, `file_offset` (= VMA offset + VA - VMA start),
+  `file_page_offset`, `original_bytes_hex` (16 bytes from the binary file at
+  `file_offset`), `memory_bytes_hex` (16 bytes via `/proc/<pid>/mem`), `differing_offsets`,
+  `pfn`, `pagemap_flags` {`raw`, `present`, `swapped`, `file_or_shared_anon`, `exclusive`,
+  `soft_dirty`, `pfn`} (read before `/proc/<pid>/mem`), `kpagecount`, `kpageflags`,
+  `kpageflags_names`, `page_cache_resident` (`mincore` on a fresh, untouched read-only
+  mapping of the binary, so the check faults nothing in), `page_cache_pfn` +
+  `page_cache_pfn_source` (the control's PFN of that page: it maps the clean file page)
+- `sites` {`patch_me`, `bp_target`}: the same per-site fields for both sites
+- the patch: `patched_va`, `patch_length`, `patch_bytes_hex`, `patch_kind`
+  (`inline-hook-branch` / `ptrace-int3`; control: `null`, `0`, `null`, `null`)
+- int3 only: `tracer_pid`, `tracer_pid_from_status` (`TracerPid:` of the target),
+  `tracer_alive`, `breakpoint_va`, `breakpoint_original_word`, `breakpoint_patched_word`
+- `smaps_rollup` (parsed) + `smaps_rollup_text`
+- `consistency`: in-guest self-checks (`alive`, `same_binary_inode`, `both_sites_found`,
+  `site_in_exec_file_vma`, `other_sites_clean`; hook/int3 `site_patched` +
+  `site_on_anon_cow_page`; control `site_clean` + `site_on_file_page`; int3
+  `tracer_attached`) with `failed[]` / `ok`. A record that fails them becomes a `gaps[]`
+  entry.
+
+## AES-192-XTS dm-crypt (capture v2d, `--dm-aes192`)
+
+Opt-in item 14 (`secrets_stage.sh --dm-aes192`) adds two dm-crypt volumes with a 384-bit
+`aes-xts-plain64` key (two 24-byte XTS halves), set up like items 1-2 (loop file, ext4,
+mount, `write_sample_files`, a `dmcrypt[]` record via `record_dmcrypt` with
+`key_bytes` 48 and `key_halves_hex` 24/24, plus a `keys[]` entry):
+
+| mapping | mount | setup |
+| --- | --- | --- |
+| `gt_luks2_x192` | `/mnt/gt_luks2_x192` | LUKS2 `--cipher aes-xts-plain64 --key-size 384`, 48-byte `--volume-key-file`; keyslot area `--keyslot-cipher aes-xts-plain64 --keyslot-key-size 512` (cryptsetup 2.7 refuses 384 for the keyslot cipher). Volume key in the kernel keyring as cryptsetup does by default (no `@u` user-key link, unlike item 1) |
+| `gt_plain_x192` | `/mnt/gt_plain_x192` | plain dm-crypt `--cipher aes-xts-plain64 --key-size 384 --sector-size 4096 --iv-large-sectors --key-file <48 random bytes>`; the recorded key is read back from the live table and must equal the key file |
+
+`export_containers.sh` and `mount_proof/kernel_proof.sh` are NOT extended for these two
+volumes: they are planted and recorded only, there is no mount proof for them yet.
+
 ## Building the ISF (symbol table) for the dump
 
 `dwarf2json linux --elf <debug vmlinux>` needs about 5 GB RSS for an Ubuntu
@@ -352,7 +412,8 @@ the dbgsym vmlinux, because in-guest dwarf2json runs out of memory at 4 GiB.
 | `ubuntu-24.04-secrets-x86-4level_6.8.0-136-generic` | x86_64, TCG, `-cpu max,la57=off` | 4 levels (`cpuinfo_la57` false, no VA above 2^47) | 4,294,409,312 B | 64.5 MB | 53 min |
 | `ubuntu-24.04-secrets-x86-4level-v2_6.8.0-136-generic` (2026-11-12, capture v2) | x86_64, TCG, `-cpu max,la57=off` | 4 levels | 4,294,409,312 B | 64.5 MB (v1 ISF reused: identical banner, 6 verbatim hits) | 30 min to dump + export |
 | `ubuntu-24.04-secrets-x86-la57_6.8.0-136-generic` | x86_64, TCG, `-cpu max` | 5 levels (`cpuinfo_la57` true, mmap above 2^47 honoured) | 4,294,409,312 B | 64.5 MB | 3 h 23 min |
-| `ubuntu-24.04-secrets-x86-la57-v2c_6.8.0-136-generic` (2026-11-12, capture v2c; published on Zenodo with the v1 and v2b captures) | x86_64, TCG, `-cpu max,la57=on` | 5 levels | 4,294,409,312 B | v2 ISF reused (banner check) | 37 min |
+| `ubuntu-24.04-secrets-x86-la57-v2c_6.8.0-136-generic` (2026-11-12, capture v2c; published on Zenodo with the v1, v2b and v2d captures) | x86_64, TCG, `-cpu max,la57=on` | 5 levels | 4,294,409,312 B | v2 ISF reused (banner check) | 37 min |
+| `ubuntu-24.04-secrets-x86-4level-v2d_6.8.0-136-generic` (2026-11-13, capture v2d: `--patched-code --dm-aes192`; stage gaps `[]`, strict pslist 168/168) | x86_64, TCG, `-cpu max,la57=off` | 4 levels | 4,294,409,312 B | v2 ISF reused (banner check) | 30 min |
 
 What each capture showed under Volatility 3:
 

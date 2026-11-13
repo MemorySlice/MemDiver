@@ -5,6 +5,93 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+- AES-192-XTS (48-byte dm-crypt keys): `linux.dmcrypt` (O3 page-cache proof) and the
+  `xts-fsmagic` oracle now decrypt it. OpenSSL has no AES-192-XTS mode, so XTS is built from
+  AES-192 ECB; Linux and cryptsetup accept such volumes (LUKS2 needs `--keyslot-key-size 512`).
+  New claim C-DM5 proves a LUKS2 and a plain AES-192-XTS volume on the new capture v2d.
+- dm-crypt IV modes `plain64be` (XTS and CBC) and ESSIV for XTS (`aes-xts-essiv:sha256`).
+- 48 dm-crypt test vectors written by a real Linux kernel
+  (`tests/fixtures/dmcrypt_kernel_vectors/`, regenerated in Docker by `make_vectors.py`).
+- Capture rig: `--patched-code` (inline hook, ptrace breakpoint and an untouched control, with
+  page-level ground truth) and `--dm-aes192`; capture v2d joins the published data package.
+
+### Changed
+- XTS keys with equal halves (refused by OpenSSL) no longer fall back to pure Python:
+  about 60x faster.
+
+## [1.2.5] — 2026-11-13
+
+### Added
+- `linux.dmcrypt --nosymbols`: finds dm-crypt volume keys without kernel symbols by one
+  physical pass for AES key schedules, bound to the LUKS header found in the image (claim
+  C-DM4). Its limits are documented in `docs/vol3/README.md`.
+- `memdiver vol3 plugin-dir --json`: the JSON payload is still available with `--json` or
+  `-o FILE` (the default output changed, see below).
+- A new `.msl` verification verdict `incomplete` (`msl.verify`, `msl.info`) for captures whose
+  chain cannot be checked to the end, instead of reporting them as broken.
+- `make validate`: a strict corpus mode, claim C-SIB2, and C-LA57 now covers every kernel
+  plugin and checks that the image really uses 5-level paging. The mount proof (C-MOUNT1)
+  runs on both Volatility trees, and completeness is counted against the planted ground truth.
+- A real-image test for the `xts-fsmagic` oracle.
+- A drift test that pins MemDiver's table of refused Volatility global options to
+  Volatility's own source.
+- CI: a Python 3.8 `compileall` step for `vol3plugins/` and `oracles/`, plus an import-rules
+  check that flags syntax newer than 3.8, so the plugins keep loading on older vol hosts.
+- Capture tooling: lineage edge-case captures (`tools/vol3_capture/lineage/`) and
+  `package_zenodo --append`.
+
+### Changed
+- `memdiver vol3 plugin-dir` prints the bare plugin directory path, so the documented
+  `vol -p "$(memdiver vol3 plugin-dir)" ...` loads MemDiver's plugins (it printed JSON
+  before, and vol loaded none of them).
+- Install docs: the Volatility integration needs `pip install "memdiver[vol]"` (plain
+  `pip install memdiver` does not bring volatility3); `make validate` needs
+  `memdiver[vol,dev]` in an active virtual environment.
+- `make validate` semantics: the run fails only on failed, errored or not-run claim rows and
+  on a missing stock vol. Optional trees (alternate, bare, Docker) skip with a "NOT A FULL
+  VALIDATION" notice and exit 0. A corpus variable that is set but empty counts as a gap.
+  Claim rows are collected even when a fixture errors.
+- `scripts/fetch_contest_corpus.py` refuses a partial mirror before it downloads anything.
+- In-image siblings are grouped by one shared rule built on kernel fork-lineage evidence
+  (`mm->exe_file`, the `anon_vma` root, AT_RANDOM) instead of separate heuristics.
+- `samples/` are re-chained to SHA-256, so a bare Volatility without `blake3` can verify
+  them; the memory content is byte-identical and the gocryptfs sample plugin was
+  regenerated.
+- MemDiver-extension digests in `.msl` files are always BLAKE3 and refuse when `blake3` is
+  missing, instead of silently switching to SHA-256.
+- `memdiver vol3 exec` refuses exactly the global options vol itself acts on (`-p -s -l -u
+  -v --cache-path --clear-cache --offline --parallelism`, abbreviations, short clusters and a
+  bare `--`); plugin flags such as `--output`, `--filter` and `--save` are accepted.
+- Inspect errors on REST and MCP carry a machine-readable `code` in the error body.
+- The CI vol3 matrix is pinned to `ubuntu-24.04` and no longer runs the claim gate twice.
+
+### Fixed
+- dm-crypt verdicts: a partial key was labelled proven (now `unverified:partial-key`); an O3
+  page-cache failure after an O1 pass is `conflict:pagecache` instead of rejected; a PBKDF2
+  check that was refused or left undecided is `n/a`; the `dmsetup` export lists proven keys
+  only; LUKS header copies are capped per UUID.
+- A LUKS2 header with more than 8 digests, or a malformed digest entry, made the correct key
+  `rejected`; such headers are now an error, never a rejection.
+- `.msl` reader: blocks were over-read into the next block (seen on real gocryptfs captures);
+  NotResident mappings are capped and the VAS layer is dense.
+- A missing `blake3` package produced a false "BROKEN" `.msl` verdict.
+- The `.msl` writer labels the hash algorithm it actually used, and `materialize` keeps the
+  source capture's hash algorithm.
+- A gzipped `.msl` given to `inspect byte-search` or `hex` was searched as gzip bytes (a wrong
+  answer); it is now refused with code `dump.compressed_capture`.
+- Synthesized plugins embedded key-derived bytes (the key's AES schedule); they now carry only
+  a domain-separated fingerprint (`key_id_sha256`). Raw oracle samples no longer reject the
+  right key, and the entropy threshold depends on the key length.
+- SSH and wireguard-go finders reject a candidate only on anchored evidence, and reads near
+  the end of a memory segment are fixed.
+- Background jobs: worker-slot handling and recovery from a broken process pool are fixed;
+  the vol subprocess runner has a fallback for non-POSIX hosts.
+
+### Removed
+- Nine unused imports in `app/tools_pipeline.py`.
+- The stray, unused test artefact `plain.msl` at the repository root.
+
 ## [1.1.5] — 2026-11-12
 
 ### Added

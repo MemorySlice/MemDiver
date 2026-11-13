@@ -157,6 +157,74 @@ def test_packager_redacts_outside_secret_frames(tmp_path):
     assert res["redactions"]["s"] == [{"offset": 32 + 100, "length": len(WORD)}]
 
 
+#: A ``patched_code[]`` sidecar shaped like capture v2d's (record + per-site pfn / page_cache_pfn).
+PATCHED_CODE_SIDECAR = {"patched_code": [
+    {"role": "hook", "pfn": 0x11, "page_cache_pfn": 0x12,
+     "sites": {"patch_me": {"pfn": 0x11, "page_cache_pfn": 0x12},
+               "bp_target": {"pfn": 0x13, "page_cache_pfn": 0x13}}},
+    {"role": "int3", "pfn": 0x14, "page_cache_pfn": None,
+     "sites": {"patch_me": {"pfn": 0x12}, "bp_target": {"page_cache_pfn": 0x15}}},
+    {"role": "no pages", "sites": {}},
+]}
+
+
+def test_patched_code_pages_cover_records_and_sites_deduplicated_skipping_none():
+    assert pkg.patched_code_pages(PATCHED_CODE_SIDECAR) == [0x11, 0x12, 0x13, 0x14, 0x15]
+    assert pkg.patched_code_pages({"siblings": []}) == []
+    assert pkg.patched_code_pages({"patched_code": None}) == []
+
+
+def test_protected_pfns_union_sibling_frames_and_patched_code():
+    sidecar = dict(PATCHED_CODE_SIDECAR, siblings=[{"frames": [{"pfn": 0x2}, {"pfn": 0x13}]}])
+    assert pkg.protected_pfns(sidecar) == [0x2, 0x11, 0x12, 0x13, 0x14, 0x15]
+    assert pkg.sidecar_frames(sidecar) == [0x2, 0x13]          # the sibling-only view is unchanged
+
+
+def test_protected_ranges_map_patched_code_pages_to_file_pages(tmp_path):
+    image = tmp_path / "x.lime"
+    image.write_bytes(_lime([(0x11000, b"\x00" * 0x3000), (0x15000, b"\x11" * 0x1000)]))
+    first, second = 32, 32 + 0x3000 + 32
+    assert pkg.protected_ranges(PATCHED_CODE_SIDECAR, image) == [  # 0x14 is not captured
+        (first, 4096), (first + 0x1000, 4096), (first + 0x2000, 4096), (second, 4096)]
+
+
+@needs_xz
+@pytest.mark.parametrize("record", [
+    {"pfn": 1, "sites": {}},
+    {"pfn": 9, "page_cache_pfn": 1, "sites": {}},
+    {"pfn": 9, "sites": {"patch_me": {"pfn": 1}}},
+    {"pfn": 9, "sites": {"bp_target": {"pfn": 9, "page_cache_pfn": 1}}},
+], ids=["record-pfn", "record-page-cache-pfn", "site-pfn", "site-page-cache-pfn"])
+def test_packager_refuses_to_redact_inside_a_patched_code_page(tmp_path, record):
+    page = bytearray(b"\x00" * 4096)
+    page[100:100 + len(WORD)] = WORD.encode()
+    image = _lime([(0x1000, bytes(page)), (0x2000, b"\x22" * 4096)])
+    _capture(tmp_path / "c", "s", image, {"patched_code": [record]})
+    with pytest.raises(pkg.LeakError, match="protected"):
+        _build(tmp_path / "c", tmp_path / "out", "s")
+    assert not list((tmp_path / "out").glob("*.lime.xz"))
+
+
+@needs_xz
+def test_packager_redacts_outside_patched_code_pages(tmp_path):
+    page = bytearray(b"\x00" * 4096)
+    page[100:100 + len(WORD)] = WORD.encode()
+    image = _lime([(0x1000, bytes(page)), (0x2000, b"\x22" * 4096)])
+    _capture(tmp_path / "c", "s", image, {"patched_code": [
+        {"pfn": 2, "page_cache_pfn": None, "sites": {"patch_me": {"pfn": 2, "page_cache_pfn": 2}}}]})
+    res = _build(tmp_path / "c", tmp_path / "out", "s")
+    assert res["redactions"]["s"] == [{"offset": 32 + 100, "length": len(WORD)}]
+
+
+def test_published_stems_include_capture_v2d_with_its_note():
+    v2d = "ubuntu-24.04-secrets-x86-4level-v2d_6.8.0-136-generic"
+    assert pkg.PUBLISHED_STEMS[-1] == v2d and len(pkg.PUBLISHED_STEMS) == 5
+    assert len(set(pkg.PUBLISHED_STEMS)) == len(pkg.PUBLISHED_STEMS)
+    assert "patched_code" in pkg.STEM_NOTES[v2d] and "AES-192-XTS" in pkg.STEM_NOTES[v2d]
+    assert set(pkg.STEM_NOTES) == set(pkg.PUBLISHED_STEMS)
+    assert pkg.record_metadata([("F", "G", None)], "1.0")["description"].startswith("<p>Five ")
+
+
 @needs_xz
 def test_packager_leak_checks_inside_the_gzip(tmp_path):
     _capture(tmp_path / "c", "s", _lime([(0x1000, b"\x00" * 4096)]), {})

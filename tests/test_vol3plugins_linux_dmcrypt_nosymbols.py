@@ -14,6 +14,7 @@ import io
 import json
 import os
 import random
+import struct
 
 import pytest
 
@@ -256,10 +257,14 @@ def test_copies_of_one_key_count_once():
 
 def _luks_memory(*headers):
     """Physical memory with LUKS headers at 0x10000, 0x20000, ...; returns (read, hits, index)."""
-    memory = bytearray(_rand((len(headers) + 2) * 0x10000))
+    return _luks_blob_memory(*((LUKS_FIXTURES / ("%s.hdr.bin" % name)).read_bytes() for name in headers))
+
+
+def _luks_blob_memory(*blobs):
+    """``_luks_memory`` for header images given as bytes."""
+    memory = bytearray(_rand((len(blobs) + 2) * 0x10000))
     hits = []
-    for number, name in enumerate(headers, 1):
-        blob = (LUKS_FIXTURES / ("%s.hdr.bin" % name)).read_bytes()
+    for number, blob in enumerate(blobs, 1):
         memory[number * 0x10000:number * 0x10000 + len(blob)] = blob
         hits.append((number * 0x10000, luks.LUKS_MAGIC))
 
@@ -301,6 +306,33 @@ def test_o2_settles_an_unknown_half_order():
     binding = nosym.bind_luks(index, nosym.luks_targets(index)[0], [_xts_candidate(swapped, False)], [])
     assert binding.key == truth and binding.tries == 2
     assert "swapped" in nosym.binding_row(binding).detail
+
+
+def _luks1_aes192_xts_header(key48: bytes, iterations: int = 1000) -> bytes:
+    """The luks1-xts header re-keyed for AES-192-XTS: key_bytes 48, mk_digest of ``key48``."""
+    blob = bytearray((LUKS_FIXTURES / "luks1-xts.hdr.bin").read_bytes())
+    salt = bytes(blob[132:164])
+    struct.pack_into(">I", blob, 108, len(key48))
+    blob[112:132] = hashlib.pbkdf2_hmac("sha256", key48, salt, iterations, 20)
+    struct.pack_into(">I", blob, 164, iterations)
+    return bytes(blob)
+
+
+def test_o2_binds_an_aes192_xts_pair_of_24_byte_schedules():
+    """Two AES-192 schedules at the AES-NI 496-byte distance pair into a 48-byte XTS key."""
+    data, tweak = _rand(24), _rand(24)
+    paired, singles = aes_scan.build_candidates(
+        _schedule_hits((0x1000, tweak), (0x1000 + 496, data)), nosym.nosym_xts_layouts())
+    assert [(c.kind, c.key, c.layout, c.order_known) for c in paired] == [
+        ("xts", data + tweak, "__xts-aes-aesni", True)] and singles == []
+    index = _luks_blob_memory(_luks1_aes192_xts_header(data + tweak))
+    target = nosym.luks_targets(index)[0]
+    assert (target.kind, target.key_bytes, target.cipher) == ("xts", 48, "aes-xts-plain64")
+    decoys = [_xts_candidate(_rand(48))]
+    binding = nosym.bind_luks(index, target, decoys + paired, [])
+    assert binding.key == data + tweak and binding.o2[0] == "pass" and binding.tries == 2
+    record = nosym.binding_row(binding)
+    assert (record.verdict.status, record.verdict.oracle) == (dmcrypt.PROVEN, "O1+O2:luks-digest")
 
 
 def test_o2_binds_an_essiv_key_and_falls_back_to_unpaired_schedules():

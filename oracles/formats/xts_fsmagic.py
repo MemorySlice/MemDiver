@@ -25,16 +25,18 @@ All-zero ciphertext units never count either way.
 
 Geometry (as in the dm table ``<start> <len> crypt <spec> <key> <iv_offset> <dev>
 <offset> [sector_size:N] [iv_large_sectors]``): ``spec`` is one of ``aes-xts-plain64``,
-``aes-xts-plain``, ``aes-cbc-plain64``, ``aes-cbc-plain``, ``aes-cbc-essiv:sha256``;
+``aes-xts-plain``, ``aes-xts-plain64be``, ``aes-xts-essiv:sha256``, ``aes-cbc-plain64``,
+``aes-cbc-plain``, ``aes-cbc-plain64be``, ``aes-cbc-essiv:sha256``;
 ``sector_size`` the encryption unit (512..4096); ``iv_offset`` the table's IV offset in
 512-byte sectors; ``iv_large`` the ``iv_large_sectors`` option; ``data_offset`` the byte
 offset of the data area in the container (informational, and the base of ``veracrypt``).
-Aliases: ``iv_mode`` = ``plain64`` | ``plain`` | ``essiv-sha256`` | ``veracrypt`` sets the
-IV part of ``spec`` (``veracrypt`` = ``aes-xts-plain64`` with ``iv_offset = data_offset /
-512``, ``data_offset`` defaulting to 131072, i.e. ``iv_offset`` 256, as cryptsetup's tcrypt
-mapping does); ``first_unit`` is the IV sector of the data area's first unit (it sets
-``iv_offset``: equal to it, or shifted left by ``log2(sector_size / 512)`` with
-``iv_large``).
+Aliases: ``iv_mode`` = ``plain64`` | ``plain`` | ``plain64be`` | ``essiv-sha256`` |
+``veracrypt`` sets the IV part of ``spec`` (``essiv-sha256`` always means
+``aes-cbc-essiv:sha256``: name ``aes-xts-essiv:sha256`` in ``spec`` for XTS; ``veracrypt`` =
+``aes-xts-plain64`` with ``iv_offset = data_offset / 512``, ``data_offset`` defaulting to
+131072, i.e. ``iv_offset`` 256, as cryptsetup's tcrypt mapping does); ``first_unit`` is the
+IV sector of the data area's first unit (it sets ``iv_offset``: equal to it, or shifted left
+by ``log2(sector_size / 512)`` with ``iv_large``).
 
 Sample (``make_sample``, at most 8 KiB)::
 
@@ -55,9 +57,10 @@ The crypto lives in the stdlib-only primitives ``aes`` (``dm_decrypt_unit``,
 ``cryptography`` when importable and pure Python otherwise. Without them ``verify`` returns
 an ``error`` verdict.
 
-AES-192-XTS (48-byte keys) is a valid dm-crypt configuration listed in
-``CANDIDATE_LENGTHS``, but the ``aes`` primitive only does XTS with 32/64-byte keys, so a
-built oracle never accepts 48 bytes.
+XTS takes 32, 48 and 64-byte keys (AES-128/192/256-XTS), including equal-half keys: a real
+Linux 6.12 dm-crypt accepted all of them, and its ciphertext for every spec above, key size
+and sector geometry is pinned in tests/fixtures/dmcrypt_kernel_vectors (``aes`` routes the
+shapes OpenSSL's own XTS refuses through a composed two-ECB path).
 """
 import collections
 import json
@@ -71,6 +74,10 @@ CANDIDATE_LENGTHS = (16, 24, 32, 48, 64)
 # cryptography 46.0.3, Apple M1 Max, ext4 sample with 4096-byte units: 19.5 us when the sample
 # names its filesystem (the probe rejects after one short decryption), 172 us with
 # fs="unknown" (every candidate is fully decrypted and its entropy measured).
+# A WRONG 48-byte (AES-192-XTS) candidate on the same ext4 sample (same method/machine,
+# ext4_csum head, one run measuring both): 26.8 us named / 167 us fs="unknown", against
+# 11.6 / 118 us for a 64-byte one in that run; 48 goes through the composed two-ECB path,
+# not OpenSSL's XTS. 48-byte volumes are rare, so COST_US keeps the 32/64-byte figure.
 # oracle.cost_us reports the one that applies.
 COST_US = 20
 UNKNOWN_FS_COST_US = 180
@@ -93,18 +100,18 @@ RANDOM_ENTROPY_BITS = 7.0
 MIN_ENTROPY_SAMPLE = 256  # fewer plaintext bytes say nothing reliable about entropy
 RANDOM_PROBE_DISTINCT = 14  # 16 random bytes have >= 14 distinct values ~99% of the time
 
-SPECS = ("aes-xts-plain64", "aes-xts-plain", "aes-cbc-plain64", "aes-cbc-plain",
-         "aes-cbc-essiv:sha256")
-IV_MODES = ("plain64", "plain", "essiv-sha256", "veracrypt")
+SPECS = ("aes-xts-plain64", "aes-xts-plain", "aes-xts-plain64be", "aes-xts-essiv:sha256",
+         "aes-cbc-plain64", "aes-cbc-plain", "aes-cbc-plain64be", "aes-cbc-essiv:sha256")
+IV_MODES = ("plain64", "plain", "plain64be", "essiv-sha256", "veracrypt")
 FS_NAMES = ("ext4", "xfs", "vfat", "ntfs", "lvm2", "swap", "gpt", "btrfs", "unknown")
 FS_ALIASES = {"ext2": "ext4", "ext3": "ext4", "fat": "vfat", "fat12": "vfat", "fat16": "vfat",
               "fat32": "vfat", "msdos": "vfat", "exfat": "unknown", "": "unknown",
               "auto": "unknown", "none": "unknown"}
-KEY_LENGTHS = {"xts": (32, 64), "cbc": (16, 24, 32)}
+KEY_LENGTHS = {"xts": (32, 48, 64), "cbc": (16, 24, 32)}
 # LVM2 may put its label in any of sectors 0..3; fsmagic.PROBES lists sector 1 only.
 _EXTRA_PROBES = (("lvm2", 0x000, b"LABELONE"), ("lvm2", 0x400, b"LABELONE"),
                  ("lvm2", 0x600, b"LABELONE"))
-_SPEC_RE = re.compile(r"^aes-(xts|cbc)-(plain64|plain|essiv:sha256)$")
+_SPEC_RE = re.compile(r"^aes-(xts|cbc)-(plain64be|plain64|plain|essiv:sha256)$")
 
 
 # --------------------------------------------------------------------------
@@ -130,7 +137,7 @@ def canonical_spec(spec, iv_mode=None):
     """The dm cipher spec, with ``iv_mode`` (an alias) replacing its IV part."""
     spec = str(spec or "aes-xts-plain64").strip().lower()
     match = _SPEC_RE.match(spec)
-    if match is None or spec not in SPECS:  # aes-xts-essiv is not a dm-crypt mode we decrypt
+    if match is None or spec not in SPECS:
         raise ValueError("unsupported dm-crypt spec %r; supported: %s" % (spec, ", ".join(SPECS)))
     chain = match.group(1)
     if iv_mode is None:

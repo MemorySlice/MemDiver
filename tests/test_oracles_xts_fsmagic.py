@@ -23,6 +23,7 @@ FIXTURES = Path(__file__).resolve().parent / "fixtures" / "fsmagic"
 X = get_format("xts-fsmagic")
 KEY64 = bytes(range(1, 65))
 KEY32 = bytes(range(100, 132))
+KEY48 = bytes(range(140, 188))
 POISON_ALL = (
     "import sys\n"
     'for _blocked in ("memdiver", "cryptography", "Crypto"):\n'
@@ -34,6 +35,20 @@ def _head(name):
     return (FIXTURES / ("%s.head4k.bin" % name)).read_bytes()
 
 
+def _explicit_iv(key, spec, iv_sector):
+    """The IV of ``plain64be`` / ``essiv:sha256`` (``None`` for the sector-tweak modes)."""
+    if spec.endswith("-plain64be"):
+        return bytes(8) + struct.pack(">Q", iv_sector)
+    return aes.essiv_iv(key, iv_sector) if spec.endswith("-essiv:sha256") else None
+
+
+def _xts_encrypt_tweak(key, tweak_input, unit):
+    """XTS with an explicit tweak input (pure-Python reference, any key shape)."""
+    half = len(key) // 2
+    return aes._aes_xts_unit_pure(aes._AesPureCipher(key[:half]), aes._AesPureCipher(key[half:]),
+                                  tweak_input, unit, True)
+
+
 def _encrypt(key, plaintext, spec="aes-xts-plain64", sector_size=512, iv_offset=0,
              iv_large=False, base=0):
     """dm-crypt encryption of ``plaintext`` placed at data-area offset ``base``."""
@@ -41,7 +56,12 @@ def _encrypt(key, plaintext, spec="aes-xts-plain64", sector_size=512, iv_offset=
     for at in range(0, len(plaintext), sector_size):
         unit = plaintext[at:at + sector_size]
         iv = aes.dm_iv_sector((base + at) // 512, iv_offset, sector_size, iv_large)
-        if spec.startswith("aes-xts"):
+        explicit = _explicit_iv(key, spec, iv)
+        if explicit is not None and spec.startswith("aes-xts"):
+            out.append(_xts_encrypt_tweak(key, explicit, unit))
+        elif explicit is not None:
+            out.append(aes.cbc_encrypt(key, explicit, unit))
+        elif spec.startswith("aes-xts"):
             out.append(aes.xts_encrypt(key, iv & ((1 << 32) - 1) if spec.endswith("-plain") else iv,
                                        unit, sector_size=len(unit)))
         elif spec == "aes-cbc-essiv:sha256":
@@ -75,7 +95,7 @@ def test_source_is_python38_syntax():
 def test_built_oracle_attributes():
     o = _oracle(X.make_sample(_encrypt(KEY64, _head("ext4_csum")), fs="ext4"))
     assert o.unique is True
-    assert o.candidate_lengths == (32, 64)
+    assert o.candidate_lengths == (32, 48, 64)
     assert o.cost_us == X.COST_US
     assert _oracle(X.make_sample(_encrypt(KEY64, _head("ext4_csum")))).cost_us == X.UNKNOWN_FS_COST_US
     cbc = _oracle(X.make_sample(_encrypt(KEY32, _head("xfs_v5"), "aes-cbc-essiv:sha256"),
@@ -95,6 +115,13 @@ def test_built_oracle_attributes():
     ("lvm2", "lvm2", "aes-cbc-plain64", 512, False, 3, KEY32[:16]),
     ("swap", "swap", "aes-cbc-plain", 1024, False, 0, KEY32[:24]),
     ("gpt", "gpt", "aes-xts-plain64", 2048, True, 0, KEY32),
+    ("ext4_csum", "ext4", "aes-xts-plain64", 4096, False, 0, KEY48),
+    ("ext4_csum", "ext4", "aes-xts-plain64", 512, False, 7, KEY48[:24] * 2),
+    ("ext4_csum", "ext4", "aes-xts-plain64be", 4096, True, 8, KEY64),
+    ("vfat16", "vfat", "aes-xts-plain64be", 512, False, 7, KEY48),
+    ("ext4_csum", "ext4", "aes-xts-essiv:sha256", 4096, False, 8, KEY32),
+    ("xfs_v5", "xfs", "aes-xts-essiv:sha256", 512, False, 0, KEY48),
+    ("ntfs", "ntfs", "aes-cbc-plain64be", 512, False, 3, KEY32[:24]),
 ])
 def test_right_key_proven_wrong_key_rejected(name, fs, spec, sector_size, iv_large, iv_offset, key):
     ct = _encrypt(key, _head(name), spec, sector_size, iv_offset, iv_large)
@@ -157,8 +184,8 @@ def test_zero_units_never_count():
 
 def test_wrong_length_and_bad_candidates():
     o = _oracle(X.make_sample(_encrypt(KEY64, _head("ext4_csum")), fs="ext4"))
-    assert o.verify(KEY64[:48], {})["status"] == "rejected"
-    assert "takes [32, 64]" in o.prefilter(KEY64[:16])
+    assert o.verify(KEY64[:40], {})["status"] == "rejected"
+    assert "takes [32, 48, 64]" in o.prefilter(KEY64[:40])
     assert o.verify("not bytes", {})["status"] == "error"
     assert o.prefilter(None) is None  # a prefilter never raises
 
@@ -207,6 +234,9 @@ def test_veracrypt_alias():
 
 def test_iv_mode_and_first_unit_aliases():
     assert X.canonical_spec("aes-xts-plain64", "plain") == "aes-xts-plain"
+    assert X.canonical_spec("aes-xts-plain64", "plain64be") == "aes-xts-plain64be"
+    assert X.canonical_spec("aes-cbc-plain", "plain64be") == "aes-cbc-plain64be"
+    assert X.canonical_spec("AES-XTS-ESSIV:SHA256") == "aes-xts-essiv:sha256"
     assert X.canonical_spec("aes-xts-plain64", "essiv-sha256") == "aes-cbc-essiv:sha256"
     assert X.resolve_geometry(first_unit=7)["iv_offset"] == 7
     assert X.resolve_geometry(sector_size=4096, iv_large=True, first_unit=3)["iv_offset"] == 24
@@ -220,11 +250,24 @@ def test_iv_mode_and_first_unit_aliases():
 
 @pytest.mark.parametrize("bad", [
     {"sector_size": 1000}, {"sector_size": 8192}, {"iv_offset": -1}, {"iv_large": "yes"},
-    {"key_bytes": 16}, {"spec": "aes-xts-essiv:sha256"},
+    {"key_bytes": 16}, {"spec": "aes-xts-benbi"}, {"spec": "aes-xts-essiv:md5"},
+    {"spec": "aes-xts-plain64be:sha256"}, {"spec": "aes-xts-plain64", "key_bytes": 40},
 ])
 def test_bad_geometry_raises(bad):
     with pytest.raises(ValueError):
         X.resolve_geometry(**bad)
+
+
+def test_aes192_xts_48_byte_key_builds_and_proves():
+    """A 48-byte (AES-192-XTS) key: accepted length, proven, and the halves matter."""
+    sample = X.make_sample(_encrypt(KEY48, _head("ext4_csum"), sector_size=4096),
+                           sector_size=4096, key_bytes=48, fs="ext4")
+    o = _oracle(sample)
+    assert o.candidate_lengths == (48,)
+    v = o.verify(KEY48, {})
+    assert (v["status"], v["derived"]["fs"]) == ("proven", "ext4") and o.prefilter(KEY48) is None
+    assert o.verify(KEY48[24:] + KEY48[:24], {})["status"] == "rejected"
+    assert o.verify(KEY48[:32], {})["status"] == "rejected"
 
 
 def test_key_bytes_narrows_lengths():

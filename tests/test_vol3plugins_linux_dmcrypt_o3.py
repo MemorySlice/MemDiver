@@ -394,6 +394,18 @@ def test_o3_settles_the_xts_half_order():
     assert (first_try.status, first_try.key) == ("proven", swapped)
 
 
+def test_o3_settles_the_aes192_xts_half_order():
+    """AES-192-XTS: a 48-byte key, so the halves are two 24-byte schedules."""
+    key48 = bytes(range(0x20, 0x50))
+    swapped = key48[24:] + key48[:24]
+    unordered = dmcrypt.Recovery(swapped, "tfm-schedule", "O1:schedule", "", False)
+    assert dmcrypt.decide(unordered).oracle == "unverified:xts-order"
+    settled = dmcrypt.decide(unordered, None, (), o3_for(key48))
+    assert (settled.status, settled.key, settled.oracle) == ("proven", key48, "O1+O3:vfat")
+    first_try = dmcrypt.decide(unordered, None, (), o3_for(swapped))
+    assert (first_try.status, first_try.key) == ("proven", swapped)
+
+
 def test_o3_fail_rejects_only_without_an_o2_pass():
     # An O1-proven key is never rejected by O3 alone (a dirty dm page over a stale backing
     # page decrypts a correct key to noise): it is a conflict.  Without O1 O3 rejects.

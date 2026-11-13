@@ -19,7 +19,7 @@ Everything described here is checked by `make validate`. Each claim has an ID, g
 2. **Every row carries a proof status.** The `Proven` / `Oracle` / `Verified` column says `oracle:<kind>` (proven), `rejected` (the oracle contradicts the candidate) or `unverified` (no oracle applies). The oracle is memory-only or disk-only. Network traffic is never used.
 3. **Module structures without module symbols.** `crypt_config` (dm-crypt) and `wg_device` (WireGuard) live in kernel modules, so no kernel ISF contains them. The plugins find them with self-validating locators (AES round key 0 equals the raw key; `X25519(private)·G` equals the stored public key; HKDF identifier re-derivation) and read struct layouts from the kernel's own in-memory BTF.
 4. **Synthesis with an embedded oracle.** A recipe locates the key, an oracle inlined into the plugin source and hash-checked on load decides `Proven`, and the plugin is self-tested at emit time.
-5. **Reproducible validation.** Four x86_64 reference captures (4- and 5-level paging) with ground-truth sidecars, small in-repo `.msl` samples with a `SHA256SUMS` file, and a one-command gate.
+5. **Reproducible validation.** Five x86_64 reference captures (4- and 5-level paging) with ground-truth sidecars, small in-repo `.msl` samples with a `SHA256SUMS` file, and a one-command gate.
 
 ## Plugin overview
 

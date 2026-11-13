@@ -299,7 +299,7 @@ def test_required_files_name_every_published_stem_and_the_v2b_containers():
         for ext in (".lime", ".isf.json", ".secrets.json", ".secrets.tar.gz", ".ps_at_dump.txt"):
             assert stem + ext in fetch.REQUIRED_FILES
     assert "ubuntu-24.04-secrets-x86-4level-v2b_6.8.0-136-generic.containers.tar" in fetch.REQUIRED_FILES
-    assert len(fetch.REQUIRED_FILES) == 4 * 5 + 1
+    assert len(fetch.REQUIRED_FILES) == 5 * 5 + 1
 
 
 V2C = "ubuntu-24.04-secrets-x86-la57-v2c_6.8.0-136-generic"
@@ -309,6 +309,28 @@ def test_the_v2c_capture_is_required_but_its_containers_are_not():
     assert V2C in fetch.PUBLISHED_STEMS
     assert {V2C + ext for ext in fetch.PER_STEM_REQUIRED} <= fetch.REQUIRED_FILES
     assert V2C + ".containers.tar" not in fetch.REQUIRED_FILES
+
+
+V2D = "ubuntu-24.04-secrets-x86-4level-v2d_6.8.0-136-generic"
+
+
+def test_the_v2d_capture_is_required_without_containers():
+    assert fetch.PUBLISHED_STEMS[-1] == V2D and len(fetch.PUBLISHED_STEMS) == 5
+    assert {V2D + ext for ext in fetch.PER_STEM_REQUIRED} <= fetch.REQUIRED_FILES
+    assert V2D + ".containers.tar" not in fetch.REQUIRED_FILES
+
+
+def test_a_four_capture_record_without_v2d_is_refused_naming_the_v2d_files(tmp_path, capsys):
+    rec = _mirror(tmp_path / "rec", _published_record(drop={n for n in fetch.REQUIRED_FILES
+                                                           if n.startswith(V2D + ".")}))
+    assert fetch.main(["--mirror", str(rec), "--target", str(tmp_path / "t")]) == 2
+    err = capsys.readouterr().err
+    assert all(V2D + ext in err for ext in fetch.PER_STEM_REQUIRED)
+    assert not (tmp_path / "t").exists() or not list((tmp_path / "t").iterdir())
+
+
+def test_the_fetch_and_the_packager_publish_the_same_stems():
+    assert pkg.PUBLISHED_STEMS == fetch.PUBLISHED_STEMS
 
 
 def test_a_three_capture_record_without_v2c_is_refused_naming_the_v2c_files(tmp_path, capsys):

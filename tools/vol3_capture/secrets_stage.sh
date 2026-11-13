@@ -16,6 +16,11 @@
 #     mounts (independent), with per-member PFN frames of every secret
 #  12 (opt-in, --lineage-cases) fork-lineage edge cases L1-L4 (capture v2c):
 #     ASLR-off unrelated/forked, reparented forked/unrelated, see lineage/
+#  13 (opt-in, --patched-code) code-patch cases (capture v2d): one binary run
+#     3x -- inline hook (mprotect + branch over patch_me), ptrace int3 on
+#     bp_target (tracer stays attached), untouched control; see patched_code/
+#  14 (opt-in, --dm-aes192) dm-crypt AES-192-XTS (384-bit key, 2x24 bytes):
+#     LUKS2 + ext4 and plain dm-crypt (4096-byte sectors) + ext4
 # and writes the ground truth to OUT/secrets.json (schema memdiver-secrets-gt/1,
 # see README.md) plus OUT/secrets.tar.gz with the raw artefacts, and
 # OUT/samples.sha256 (path + sha256 of every plaintext sample file planted).
@@ -24,7 +29,7 @@
 #
 # Usage: secrets_stage.sh [--out DIR] [--state DIR] [--wg-rekey-wait SECS]
 #                         [--no-install] [--skip ITEM[,ITEM...]] [--siblings]
-#                         [--lineage-cases]
+#                         [--lineage-cases] [--patched-code] [--dm-aes192]
 #   --out DIR            sidecar dir (default /var/tmp/memdiver-secrets)
 #   --state DIR          disk-backed dir for loop images + key files
 #                        (default /var/lib/memdiver-gt)
@@ -33,10 +38,15 @@
 #   --no-install         do not apt-get install the toolchain
 #   --skip LIST          comma list of: luks2,luks1,veracrypt,wireguard,
 #                        fscrypt,ecryptfs,gocryptfs,ssh,ssh_tier_a,btf,
-#                        siblings,siblings_frames,lineage,lineage_collect
+#                        siblings,siblings_frames,lineage,lineage_collect,
+#                        patched_code,patched_code_collect,luks2_x192,plain_x192
 #   --siblings           also plant item 11 (sibling groups, capture v2b);
 #                        off by default, so older captures are reproducible
 #   --lineage-cases      also plant item 12 (lineage edge cases, capture v2c);
+#                        off by default, so older captures are reproducible
+#   --patched-code       also plant item 13 (code-patch cases, capture v2d);
+#                        off by default, so older captures are reproducible
+#   --dm-aes192          also plant item 14 (AES-192-XTS dm-crypt, capture v2d);
 #                        off by default, so older captures are reproducible
 #
 # Idempotent: key material and images persist in --state and are reused; an
@@ -55,6 +65,8 @@ INSTALL=1
 SKIP=","
 SIBLINGS=0
 LINEAGE=0
+PATCHED_CODE=0
+DM_AES192=0
 VERACRYPT_VERSION="${VERACRYPT_VERSION:-1.26.24}"
 ORIG_ARGS=("$@")
 
@@ -67,7 +79,9 @@ while (( $# > 0 )); do
         --skip) SKIP=",$2,"; shift 2 ;;
         --siblings) SIBLINGS=1; shift ;;
         --lineage-cases) LINEAGE=1; shift ;;
-        -h|--help) sed -n '2,41p' "$0"; exit 0 ;;
+        --patched-code) PATCHED_CODE=1; shift ;;
+        --dm-aes192) DM_AES192=1; shift ;;
+        -h|--help) sed -n '2,51p' "$0"; exit 0 ;;
         *) echo "unknown flag: $1" >&2; exit 2 ;;
     esac
 done
@@ -267,6 +281,55 @@ item_luks1() {
     write_sample_files /mnt/gt_luks1 luks1
     cryptsetup luksDump "${loop}" > "${ART}/luksDump_gt_luks1.txt"
     record_dmcrypt gt_luks1 luks1 "${loop}" "${img}" /mnt/gt_luks1 xfs "${vkf}" "${pass}"
+}
+
+# Item 14 (opt-in, --dm-aes192): AES-192-XTS = aes-xts-plain64 with a 384-bit
+# key (two 24-byte halves). cryptsetup 2.7 refuses a 384-bit keyslot cipher, so
+# the LUKS2 keyslot area uses aes-xts-plain64/512 while the data segment is 384.
+item_luks2_x192() {
+    local img="${STATE}/luks2_x192.img" vkf="${STATE}/luks2_x192.vk" loop
+    local pass="memdiver-luks2-x192-pass"
+    ensure_random_key "${vkf}" 48
+    if [[ ! -s "${img}" ]]; then
+        truncate -s 64M "${img}"
+        printf '%s' "${pass}" | cryptsetup luksFormat --batch-mode --type luks2 \
+            --cipher aes-xts-plain64 --key-size 384 --volume-key-file "${vkf}" \
+            --keyslot-cipher aes-xts-plain64 --keyslot-key-size 512 \
+            --pbkdf argon2id --pbkdf-memory 65536 --iter-time 200 --key-file=- "${img}"
+    fi
+    loop="$(attach_loop "${img}")"
+    [[ -e /dev/mapper/gt_luks2_x192 ]] || printf '%s' "${pass}" | \
+        cryptsetup open --type luks2 --key-file=- "${loop}" gt_luks2_x192
+    blkid /dev/mapper/gt_luks2_x192 >/dev/null || mkfs.ext4 -q /dev/mapper/gt_luks2_x192
+    mkdir -p /mnt/gt_luks2_x192
+    mountpoint -q /mnt/gt_luks2_x192 || mount /dev/mapper/gt_luks2_x192 /mnt/gt_luks2_x192
+    write_sample_files /mnt/gt_luks2_x192 luks2_x192
+    cryptsetup luksDump "${loop}" > "${ART}/luksDump_gt_luks2_x192.txt"
+    record_dmcrypt gt_luks2_x192 luks2 "${loop}" "${img}" /mnt/gt_luks2_x192 ext4 "${vkf}" "${pass}"
+}
+
+# Plain dm-crypt has no header: the 48-byte key file IS the volume key (no
+# hashing with --key-file). The recorded key is read back from the live table.
+item_plain_x192() {
+    local img="${STATE}/plain_x192.img" kf="${STATE}/plain_x192.key" vkf="${STATE}/plain_x192.vk"
+    local loop table
+    ensure_random_key "${kf}" 48
+    [[ -s "${img}" ]] || truncate -s 64M "${img}"
+    loop="$(attach_loop "${img}")"
+    [[ -e /dev/mapper/gt_plain_x192 ]] || cryptsetup open --type plain \
+        --cipher aes-xts-plain64 --key-size 384 --sector-size 4096 --iv-large-sectors \
+        --key-file "${kf}" "${loop}" gt_plain_x192
+    blkid /dev/mapper/gt_plain_x192 >/dev/null || mkfs.ext4 -q /dev/mapper/gt_plain_x192
+    mkdir -p /mnt/gt_plain_x192
+    mountpoint -q /mnt/gt_plain_x192 || mount /dev/mapper/gt_plain_x192 /mnt/gt_plain_x192
+    write_sample_files /mnt/gt_plain_x192 plain_x192
+    table="$(dmsetup table --showkeys gt_plain_x192)"
+    python3 -c 'import sys; sys.stdout.buffer.write(bytes.fromhex(sys.argv[1]))' \
+        "$(awk '{print $5}' <<<"${table}")" > "${vkf}"
+    chmod 600 "${vkf}"
+    cp "${vkf}" "${ART}/keys/"
+    cmp -s "${kf}" "${vkf}" || { echo "plain_x192: table key differs from the key file"; return 1; }
+    record_dmcrypt gt_plain_x192 plain "${loop}" "${img}" /mnt/gt_plain_x192 ext4 "${vkf}" ""
 }
 
 ensure_veracrypt() {
@@ -749,6 +812,37 @@ item_lineage_collect() {
 }
 
 # --------------------------------------------------------------------------
+# Item 13 (opt-in, --patched-code): code-patch cases (capture v2d). One binary,
+# three processes: inline hook, ptrace int3 (tracer attached), control. See
+# patched_code/patched_code_gt.py.
+# --------------------------------------------------------------------------
+
+PATCHED_DIR="${STATE}/patched_code"
+
+item_patched_code() {
+    local src="${HERE}/patched_code" bin="${PATCHED_DIR}/patch_target"
+    local tracer="${PATCHED_DIR}/patch_tracer"
+    mkdir -p "${PATCHED_DIR}"
+    if ! command -v gcc >/dev/null && (( INSTALL )); then
+        DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+            gcc libc6-dev >/dev/null
+    fi
+    [[ -x "${bin}" && "${bin}" -nt "${src}/patch_target.c" ]] || \
+        gcc -O0 -g -o "${bin}" "${src}/patch_target.c"
+    [[ -x "${tracer}" && "${tracer}" -nt "${src}/patch_tracer.c" ]] || \
+        gcc -O0 -g -o "${tracer}" "${src}/patch_tracer.c"
+    python3 "${src}/patched_code_gt.py" start "${bin}" "${tracer}" "${PATCHED_DIR}"
+}
+
+# Run last, right before the dump, like lineage_collect.
+item_patched_code_collect() {
+    python3 "${HERE}/patched_code/patched_code_gt.py" collect "${PATCHED_DIR}" \
+        "${PATCHED_DIR}/collected.json"
+    cp "${PATCHED_DIR}/collected.json" "${ART}/patched_code_collected.json"
+    gt patched-code "${FRAGS}" "${PATCHED_DIR}/collected.json"
+}
+
+# --------------------------------------------------------------------------
 # Item 9: struct layouts + kernel identity
 # --------------------------------------------------------------------------
 
@@ -824,6 +918,8 @@ main() {
     run_item luks2 item_luks2
     run_item luks1 item_luks1
     run_item veracrypt item_veracrypt
+    if (( DM_AES192 )); then run_item luks2_x192 item_luks2_x192; fi
+    if (( DM_AES192 )); then run_item plain_x192 item_plain_x192; fi
     run_item fscrypt item_fscrypt
     run_item ecryptfs item_ecryptfs
     run_item gocryptfs item_gocryptfs
@@ -831,11 +927,13 @@ main() {
     run_item ssh_tier_a item_ssh_tier_a
     if (( SIBLINGS )); then run_item siblings item_siblings; fi
     if (( LINEAGE )); then run_item lineage item_lineage; fi
+    if (( PATCHED_CODE )); then run_item patched_code item_patched_code; fi
     run_item btf item_btf
     run_item wireguard item_wireguard_finish
     global_ground_truth
     if (( SIBLINGS )); then run_item siblings_frames item_siblings_frames; fi
     if (( LINEAGE )); then run_item lineage_collect item_lineage_collect; fi
+    if (( PATCHED_CODE )); then run_item patched_code_collect item_patched_code_collect; fi
     finalize
 }
 

@@ -212,7 +212,7 @@ def test_xts_multi_sector_uses_consecutive_tweaks(crypto_backend):
 
 def test_xts_rejects_bad_shapes():
     with pytest.raises(ValueError):
-        aes.xts_decrypt(bytes(48), 0, bytes(512))  # AES-192-XTS is not a dm-crypt key size
+        aes.xts_decrypt(bytes(40), 0, bytes(512))  # not key1||key2 of an AES key size (32/48/64)
     with pytest.raises(ValueError):
         aes.xts_decrypt(_rand(32), 0, bytes(500))  # not whole sectors (no ciphertext stealing)
     with pytest.raises(ValueError):
@@ -612,7 +612,8 @@ def test_random_inputs_give_identical_results_on_both_backends(monkeypatch, key_
         _on_both_backends(monkeypatch, aes.essiv_iv, key, RNG.getrandbits(64))
 
 
-@pytest.mark.parametrize("xts_key_size,sector_size", [(32, 512), (64, 512), (64, 4096)])
+@pytest.mark.parametrize("xts_key_size,sector_size", [
+    (32, 512), (48, 512), (48, 4096), (64, 512), (64, 4096)])
 def test_random_xts_identical_on_both_backends(monkeypatch, xts_key_size, sector_size):
     for _ in range(3):
         key, sector = _rand(xts_key_size), RNG.getrandbits(64)
@@ -620,8 +621,57 @@ def test_random_xts_identical_on_both_backends(monkeypatch, xts_key_size, sector
         ct = _on_both_backends(monkeypatch, aes.xts_encrypt, key, sector, data, sector_size)
         pt = _on_both_backends(monkeypatch, aes.xts_decrypt, key, sector, ct, sector_size)
         assert pt == data
-    same_halves = _rand(xts_key_size // 2) * 2  # key1 == key2: OpenSSL refuses, pure runs
-    _on_both_backends(monkeypatch, aes.xts_decrypt, same_halves, 3, _rand(sector_size), sector_size)
+    same_halves = _rand(xts_key_size // 2) * 2  # key1 == key2: OpenSSL XTS refuses, composed runs
+    data = _rand(2 * sector_size)
+    ct = _on_both_backends(monkeypatch, aes.xts_encrypt, same_halves, 3, data, sector_size)
+    assert _on_both_backends(monkeypatch, aes.xts_decrypt, same_halves, 3, ct, sector_size) == data
+
+
+@pytest.mark.parametrize("xts_key_size", [32, 64])
+@pytest.mark.parametrize("sector_size", [512, 4096])
+@pytest.mark.parametrize("encrypt", [False, True])
+def test_xts_composed_equals_openssl_native_xts(monkeypatch, xts_key_size, sector_size, encrypt):
+    """Where OpenSSL's own XTS accepts the key, the composed two-ECB path must agree with it."""
+    _use_backend(monkeypatch, "cryptography")
+    ops = aes._aes_cryptography()
+    key, sector, data = _rand(xts_key_size), RNG.getrandbits(64), _rand(3 * sector_size)
+    half = xts_key_size // 2
+    native = aes._aes_xts_native(ops, key, sector, data, sector_size, encrypt)
+    assert aes._aes_xts_composed(ops, key[:half], key[half:], sector, data, sector_size, encrypt) == native
+
+
+def _xts_route_spy(monkeypatch):
+    """Record which XTS fast path (``composed`` / ``native``) each call takes."""
+    routes = []
+    for name in ("composed", "native"):
+        real = getattr(aes, "_aes_xts_" + name)
+
+        def spy(*args, _real=real, _name=name):
+            routes.append(_name)
+            return _real(*args)
+        monkeypatch.setattr(aes, "_aes_xts_" + name, spy)
+    return routes
+
+
+@pytest.mark.parametrize("key_shape,route", [
+    ("48", "composed"), ("32-equal", "composed"), ("48-equal", "composed"),
+    ("64-equal", "composed"), ("32", "native"), ("64", "native")])
+@pytest.mark.parametrize("sector_size", [512, 4096])
+def test_xts_fast_path_routing_matches_pure_and_round_trips(monkeypatch, key_shape, route, sector_size):
+    size, _, equal = key_shape.partition("-")
+    key = _rand(int(size) // 2) * 2 if equal else _rand(int(size))
+    data, sector = _rand(3 * sector_size), RNG.getrandbits(64)
+    _use_backend(monkeypatch, "cryptography")
+    routes = _xts_route_spy(monkeypatch)
+    ct = aes.xts_encrypt(key, sector, data, sector_size)
+    assert aes.xts_decrypt(key, sector, ct, sector_size) == data
+    assert routes == [route, route]
+    _use_backend(monkeypatch, "pure-python")
+    assert aes.xts_encrypt(key, sector, data, sector_size) == ct
+    assert routes == [route, route]  # the pure backend takes neither fast path
+    per_sector = b"".join(aes.xts_decrypt(key, sector + i, ct[i * sector_size: (i + 1) * sector_size],
+                                          sector_size) for i in range(3))
+    assert per_sector == data
 
 
 @pytest.mark.parametrize("nonce_size", [8, 12, 16, 60])
@@ -715,10 +765,12 @@ STANDALONE_CHECKS = {  # module -> (driver lines printing results, expected stdo
         'print(module.encrypt_block(bytes(range(16)), bytes.fromhex("00112233445566778899aabbccddeeff")).hex())\n'
         'print(module.xts_decrypt(bytes(32), 0, bytes.fromhex('
         '"917cf69ebd68b2ec9b9fe9a3eadda692cd43d2f59598ed858c02c2652fbf922e"), 32).hex())\n'
+        'print(module.xts_encrypt(bytes(range(48)), 5, bytes(32), 32).hex())\n'
         'print(module.siv_encrypt(bytes.fromhex("fffefdfcfbfaf9f8f7f6f5f4f3f2f1f0f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff"), '
         'bytes.fromhex("112233445566778899aabbccddee"), '
         '[bytes.fromhex("101112131415161718191a1b1c1d1e1f2021222324252627")]).hex())\n',
         ["69c4e0d86a7b0430d8cdb78070b4c55a", "00" * 32,
+         "ae16423fcba31f20d4b4b4150d4fbf4f187c7c40f5d088b471a85d7235531694",
          "85632d07c6e8f37f950acd320a2ecc9340c02b9690c4dc04daef7f6afe5c"],
     ),
     "chacha.py": (

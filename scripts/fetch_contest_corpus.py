@@ -15,7 +15,7 @@ laid-out file is checked against ``SHA256SUMS.decompressed`` when the record has
 already laid out with the right sha256 are kept (a re-run is cheap). The last line printed is
 ``export MEMDIVER_SECRETS_CORPUS=<target>``.
 
-Every file of ``REQUIRED_FILES`` (the four published captures, each with what its claims need,
+Every file of ``REQUIRED_FILES`` (the five published captures, each with what its claims need,
 plus the v2b containers for the mount proof) must have been laid out AND sha256-verified by this
 run, otherwise exit 2 with the missing names; a stale file left in ``<target>`` by an earlier run
 never counts. A record whose file list already lacks a required file is refused before anything
@@ -44,6 +44,7 @@ PUBLISHED_STEMS = (
     "ubuntu-24.04-secrets-x86-la57_6.8.0-136-generic",
     "ubuntu-24.04-secrets-x86-4level-v2b_6.8.0-136-generic",
     "ubuntu-24.04-secrets-x86-la57-v2c_6.8.0-136-generic",
+    "ubuntu-24.04-secrets-x86-4level-v2d_6.8.0-136-generic",
 )
 # per capture: the gate files + the guest artefacts (C-KR1) + ps at dump time
 PER_STEM_REQUIRED = GATE_REQUIRED + (".secrets.tar.gz", ".ps_at_dump.txt")
@@ -51,6 +52,8 @@ PER_STEM_REQUIRED = GATE_REQUIRED + (".secrets.tar.gz", ".ps_at_dump.txt")
 V2B_REQUIRED = (".containers.tar",)
 # v2c (LA57, + lineage_cases[] for C-SIB2) is required like the others; its containers are
 # published too but no claim reads them, so they stay optional for a fetch.
+# v2d (4-level, + patched_code[] and the AES-192-XTS dm-crypt volumes) is required like the
+# others; it has no containers.
 REQUIRED_FILES = frozenset(
     [stem + ext for stem in PUBLISHED_STEMS for ext in PER_STEM_REQUIRED]
     + [PUBLISHED_STEMS[2] + ext for ext in V2B_REQUIRED])

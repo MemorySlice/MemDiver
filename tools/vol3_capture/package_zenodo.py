@@ -26,8 +26,9 @@ Sanitisation, applied to the published COPY only (the originals are never writte
   sha256 of the image as acquired, and ``dump_sha256`` becomes the published image's sha256.
 
 * a redaction may never touch a byte the gate reads: when the sidecar records the physical
-  frames of planted secrets (``siblings[].frames[].pfn``), those pages are mapped to LiME file
-  offsets and a redaction inside one aborts the build.
+  frames of planted secrets (``siblings[].frames[].pfn``) or of patched code (``patched_code[]``:
+  ``pfn`` / ``page_cache_pfn`` of each record and of each of its ``sites``), those pages are
+  mapped to LiME file offsets and a redaction inside one aborts the build.
 
 Example (the contest submission folder lives outside the repository)::
 
@@ -64,6 +65,7 @@ PUBLISHED_STEMS = (
     "ubuntu-24.04-secrets-x86-la57_6.8.0-136-generic",
     "ubuntu-24.04-secrets-x86-4level-v2b_6.8.0-136-generic",
     "ubuntu-24.04-secrets-x86-la57-v2c_6.8.0-136-generic",
+    "ubuntu-24.04-secrets-x86-4level-v2d_6.8.0-136-generic",
 )
 STEM_NOTES = {
     PUBLISHED_STEMS[0]: "capture v1, 4-level paging. Needed for the eCryptfs tag-3 claim (C-EC2): "
@@ -78,6 +80,10 @@ STEM_NOTES = {
                         "(`lineage_cases[]` L1-L4: ASLR-off unrelated, ASLR-off forked, reparented forked, "
                         "reparented unrelated; nine processes of one binary, where ppid and address-space "
                         "layout point the wrong way) for the sibling-lineage claim (C-SIB2).",
+    PUBLISHED_STEMS[4]: "capture v2d, 4-level paging (same kernel and symbol table as v2): code-patch "
+                        "ground truth (`patched_code[]`) and AES-192-XTS dm-crypt volumes "
+                        "(`gt_luks2_x192`: LUKS2; `gt_plain_x192`: plain dm-crypt), next to the LUKS1, "
+                        "LUKS2 and VeraCrypt volumes.",
 }
 COMPRESSED = (".lime", ".isf.json", ".containers.tar")
 OPTIONAL = (".containers.tar", ".vol3_pslist.txt")
@@ -330,13 +336,35 @@ def sidecar_frames(sidecar: dict) -> list:
     return sorted(pfns)
 
 
+def _int_pfns(record: dict) -> set:
+    """The integer ``pfn`` / ``page_cache_pfn`` of one sidecar record (absent or None skipped)."""
+    return {record[k] for k in ("pfn", "page_cache_pfn") if isinstance(record.get(k), int)}
+
+
+def patched_code_pages(sidecar: dict) -> list:
+    """Physical page numbers of the code-patch ground truth (``patched_code[]``): each record's
+    ``pfn`` / ``page_cache_pfn`` and those of every one of its ``sites`` (deduplicated)."""
+    pfns = set()
+    for record in sidecar.get("patched_code") or []:
+        pfns |= _int_pfns(record)
+        for site in (record.get("sites") or {}).values():
+            if isinstance(site, dict):
+                pfns |= _int_pfns(site)
+    return sorted(pfns)
+
+
+def protected_pfns(sidecar: dict) -> list:
+    """Every physical page the gate reads: secret frames plus code-patch pages (deduplicated)."""
+    return sorted(set(sidecar_frames(sidecar)) | set(patched_code_pages(sidecar)))
+
+
 def protected_ranges(sidecar: dict, image: Path) -> list:
-    """LiME file ranges ``(offset, PAGE)`` of every secret frame the sidecar names (whole pages).
+    """LiME file ranges ``(offset, PAGE)`` of every protected page the sidecar names (whole pages).
 
     Only physical frames can be mapped to file offsets; the sidecar's VAs (kernel keys, process
     secrets without a frame) cannot, so they are not protected here.
     """
-    pfns = sidecar_frames(sidecar)
+    pfns = protected_pfns(sidecar)
     if not pfns:
         return []
     ranges = lime_ranges(image)
@@ -395,7 +423,7 @@ def package_stem(corpus: Path, out: Path, stem: str, preset: str, tokens, patter
     protected = protected_ranges(json.loads(small[".secrets.json"]), files[".lime"]) \
         if tokens else []
     if protected:
-        log("  %d secret frame(s) of %s protected from redaction" % (len(protected), stem))
+        log("  %d secret / patched-code page(s) of %s protected from redaction" % (len(protected), stem))
     published, stats, image = {}, {}, None
     for ext in COMPRESSED:
         if ext not in files:
@@ -470,8 +498,9 @@ def record_metadata(authors: list, version: str, captures: int = len(PUBLISHED_S
         "description": (
             "<p>%s full-memory LiME captures of an Ubuntu 24.04 x86_64 guest (kernel 6.8.0-136-generic, "
             "4- and 5-level paging) in which known TEST secrets were planted before the dump: dm-crypt (LUKS1, "
-            "LUKS2, VeraCrypt), fscrypt v1/v2, eCryptfs, gocryptfs, kernel WireGuard and SSH sessions, plus "
-            "sibling process groups and process-lineage edge cases with their procfs ground truth. Each capture ships its "
+            "LUKS2, VeraCrypt, AES-192-XTS LUKS2 and plain), fscrypt v1/v2, eCryptfs, gocryptfs, kernel WireGuard and SSH sessions, plus "
+            "sibling process groups, process-lineage edge cases and patched-code processes (an inline hook and a ptrace "
+            "breakpoint next to an untouched control) with their procfs ground truth. Each capture ships its "
             "Volatility 3 symbol table (ISF), a machine-readable ground-truth sidecar and the guest-side "
             "artefacts it was taken from. The corpus is the real-data gate (<code>make validate</code>) of the "
             "MemDiver Volatility 3 plugins.</p><p>All secrets are planted test values generated for this "
@@ -480,7 +509,7 @@ def record_metadata(authors: list, version: str, captures: int = len(PUBLISHED_S
         "license": "cc-by-4.0",
         "keywords": ["memory forensics", "Volatility 3", "Linux", "LiME", "ground truth", "dm-crypt",
                      "LUKS", "fscrypt", "eCryptfs", "gocryptfs", "WireGuard", "SSH", "key recovery",
-                     "5-level paging", "process lineage"],
+                     "5-level paging", "process lineage", "code patching"],
         "related_identifiers": [
             {"relation": "isSupplementTo", "identifier": REPO_URL, "resource_type": "software",
              "scheme": "url"},
@@ -534,7 +563,8 @@ def readme(stems: list, sizes: dict, redactions: dict, authors: list) -> str:
         "| `.vol3_pslist.txt` | stock Volatility 3 `linux.pslist` on the image |",
         "| `.meta.json` | acquisition metadata (sizes, sha256, timestamps) |",
         "| `.containers.tar.xz` | v2b and v2c only: the encrypted containers (LUKS1/LUKS2/VeraCrypt/fscrypt images, "
-        "eCryptfs lower dir, gocryptfs cipher dir) and the sha256 of every planted file, for the mount proof |",
+        "eCryptfs lower dir, gocryptfs cipher dir) and the sha256 of every planted file. The mount proof "
+        "(`C-MOUNT1`) uses the v2b containers; the v2c ones are included for completeness |",
         "",
         "`SHA256SUMS` covers every published file; `SHA256SUMS.decompressed` gives the sha256 of each "
         "file after decompression.",

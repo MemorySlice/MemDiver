@@ -48,6 +48,8 @@ env/
 # memslicer's tests/data/region_name_vectors.json: untracked, five test modules
 # pass locally and are a FileNotFoundError at collection in CI.
 !/tests/fixtures/region_name_vectors.json
+# Kernel dm-crypt test vectors (make_vectors.py next to it regenerates them in Docker).
+!/tests/fixtures/dmcrypt_kernel_vectors/vectors.json
 # Generated-once, committed test fixtures (each dir has a generate.py whose
 # docstring says the output is committed). Tests open these directly, so an
 # ignored copy passes locally and is a FileNotFoundError in CI.

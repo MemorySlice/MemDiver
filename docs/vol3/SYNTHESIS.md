@@ -36,11 +36,13 @@ A recipe (`memdiver-vol3-recipe/2`) is a frozen description with five parts.
 
 | Part | Content |
 |---|---|
-| `locators` | an ordered list. Implemented kinds: `anchor_regex` (a byte pattern with wildcards, alignment, `static_ratio`, hit cap 4,096) and `entropy` (a fallback scan: window threshold 4.5 bits/byte, step 8 or inferred from the observed key alignment up to 8, cap 500,000 candidates) |
+| `locators` | an ordered list. Implemented kinds: `anchor_regex` (a byte pattern with wildcards, alignment, `static_ratio`, hit cap 4,096), `entropy` (a fallback scan: window threshold 4.5 bits/byte, step 8 or inferred from the observed key alignment up to 8, cap 500,000 candidates) and `pointer_path` (learned pointer chains from a module global to the key, see below) |
 | `decoder` | `key_offset`, `key_length`, `candidate_layout` (`single`), optional cipher and fields |
 | `oracle` | the format-oracle kind, its parameters, and the evidence sample (inline up to 8 KiB, or a path, with its SHA-256) plus an optional static context |
 | `exporter` | `json` |
 | `provenance` | generator, per-dump basename and SHA-256, key offsets, key SHA-256, context size, mask windows |
+
+**`pointer_path`.** `{"paths": [{label, module, build_id, root_offset, hops, final_offset, path}]}`. The plugin finds the module's lowest mapping by file basename (and by GNU build-id when the recipe has one and the header is readable), then follows `p = *(base + root_offset)`, `p = *(p + hop)` per hop, `key = p + final_offset`; every pointer must land in a mapped anonymous / heap mapping, else that path stops. It needs the target's mappings (`--pid` on a kernel image, or a `.msl` slice). A row it found says `path <label>` in Detail. `recipe_from_pointer_paths` learns the paths from process views with a known key per view (`engine.pointer_paths`: a reverse search from the key, allocator-checked hops) and keeps those identical in every view. `synthesize_vol3_plugin(locator=...)`: `anchor_regex`, `pointer_path` (falls back to the anchor with a diagnostic when no common path exists) or `auto` (default: the anchor, else the pointer path for >= 2 sibling process views); `key_label` names the role. Measured (v2b OpenSSH, learned from 11794/11892/11848, both heap-layout families): `sshd+0xe1f90 -> +0x0 -> +0x158|+0x160 -> +0x20|+0x40 -> key`, so `enc_c2s` / `enc_s2c` / `mac_c2s` / `mac_s2c` are told apart by structure while `derived-state` proves the key.
 
 Reserved locator kinds (`yara`, `artifact_window`, `aes_schedule`, `pubkey_adjacency`, `kernel_struct`) are rejected as not implemented rather than silently ignored.
 
@@ -117,7 +119,7 @@ Notes:
 
 - The costs are the `COST_US` budget values the plugin uses to estimate runtime, measured for wrong candidates on the pure-Python path where one exists.
 - `xts-fsmagic` is the proof for VeraCrypt (data area, not header). It was validated by decrypting real backing-file pages with the ground-truth keys: LUKS2 reaches ext4 with 108 bits, LUKS1 XFS with 105, VeraCrypt FAT16 with 99.
-- AES-192-XTS (48-byte keys) is accepted as a candidate length but cannot be decrypted by the stdlib `aes` primitive.
+- `xts-fsmagic` takes 32, 48 and 64-byte XTS keys (AES-128/192/256-XTS) and 16, 24 and 32-byte CBC keys, with the IV modes `plain64`, `plain`, `plain64be` and `essiv:sha256` (ESSIV also for XTS). The decryption is checked against 48 vectors written by a real Linux dm-crypt (`tests/fixtures/dmcrypt_kernel_vectors/`). A wrong 48-byte candidate costs about 27 µs when the sample names its filesystem, against about 12 µs for 32 or 64 bytes, because OpenSSL has no AES-192-XTS mode and the tweak masks are computed in Python.
 - Only `gocryptfs-gcm` has a corpus-gated full-image synthesis test. `luks` was run end to end on the 4 GB image (about 2 min 45 s, `oracle:luks` with key equal to the ground truth) and needed a 1,024-byte context for LUKS2. LUKS1 no longer needs `--allow-high-entropy-context`: the AES schedule next to the key is wildcarded by the key-derived rule. The LUKS1 plugin built from one window of the 4-level image proves the key on that image (about 2 min under stock `vol` 2.27), and no 8-byte run of key-derived material is in its `.py`, `.yar` or `.recipe.json`.
 - `xts-fsmagic` and `aead-generic` have unit tests and real-data checks by hand; there is no corpus-gated pytest claim for `xts-fsmagic` yet.
 

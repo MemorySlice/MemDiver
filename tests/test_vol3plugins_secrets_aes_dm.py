@@ -16,7 +16,8 @@ from tests.test_vol3plugins_secrets_aes import XTS_VECTORS
 
 PUREPY_ENV = "MEMDIVER_PUREPY_CRYPTO"
 RNG = random.Random(0xD3C2)
-SPECS = ("aes-xts-plain64", "aes-xts-plain", "aes-cbc-essiv:sha256", "aes-cbc-plain64", "aes-cbc-plain")
+SPECS = ("aes-xts-plain64", "aes-xts-plain", "aes-xts-plain64be", "aes-xts-essiv:sha256",
+         "aes-cbc-essiv:sha256", "aes-cbc-plain64", "aes-cbc-plain", "aes-cbc-plain64be")
 
 
 @pytest.fixture(params=("cryptography", "pure-python"))
@@ -40,6 +41,8 @@ def _reference_iv(key, spec, iv_sector):
     ivmode = spec.split("-", 2)[2]
     if ivmode == "plain":
         return struct.pack("<I", iv_sector & 0xFFFFFFFF) + bytes(12)
+    if ivmode == "plain64be":
+        return bytes(8) + struct.pack(">Q", iv_sector & (2 ** 64 - 1))
     plain64 = struct.pack("<Q", iv_sector & (2 ** 64 - 1)) + bytes(8)
     if ivmode == "plain64":
         return plain64
@@ -124,6 +127,18 @@ def test_essiv_uses_the_existing_essiv_iv(crypto_backend):
     assert aes.dm_decrypt_unit(key, "aes-cbc-essiv:sha256", sector, unit) == aes.cbc_decrypt(key, iv, unit)
 
 
+def test_xts_essiv_and_plain64be_tweak_the_iv_not_the_sector(crypto_backend):
+    """XTS + essiv / plain64be: the tweak INPUT is the IV (key2 still encrypts it)."""
+    pytest.importorskip("cryptography")
+    key, sector, plaintext = _rand(64), 77, _rand(512)
+    for spec, iv in (("aes-xts-essiv:sha256", aes.essiv_iv(key, sector)),
+                     ("aes-xts-plain64be", bytes(8) + struct.pack(">Q", sector))):
+        unit = _reference_encrypt(key, spec, sector, plaintext)
+        assert _reference_iv(key, spec, sector) == iv
+        assert aes.dm_decrypt_unit(key, spec, sector, unit) == plaintext
+        assert aes.dm_decrypt_unit(key, "aes-xts-plain64", sector, unit) != plaintext
+
+
 def test_a_4k_device_with_iv_large_sectors_decrypts_unit_by_unit(crypto_backend):
     """A target of three 4 KiB units starting at target sector 8, iv_offset 0, iv_large."""
     pytest.importorskip("cryptography")
@@ -152,18 +167,21 @@ def test_both_backends_agree_on_random_units(monkeypatch, spec):
 
 
 @pytest.mark.parametrize("call", [
-    lambda: aes.dm_decrypt_unit(bytes(64), "aes-xts-essiv:sha256", 0, bytes(512)),
+    lambda: aes.dm_decrypt_unit(bytes(64), "aes-xts-benbi", 0, bytes(512)),
+    lambda: aes.dm_decrypt_unit(bytes(64), "aes-lrw-plain64", 0, bytes(512)),
+    lambda: aes.dm_decrypt_unit(bytes(64), "aes-xts-plain64be:sha256", 0, bytes(512)),
     lambda: aes.dm_decrypt_unit(bytes(64), "twofish-xts-plain64", 0, bytes(512)),
     lambda: aes.dm_decrypt_unit(bytes(32), "aes-cbc-essiv", 0, bytes(512)),
     lambda: aes.dm_decrypt_unit(bytes(32), "aes-ecb", 0, bytes(512)),
     lambda: aes.dm_decrypt_unit(bytes(64), "aes-xts-plain64", 0, bytes(500)),
     lambda: aes.dm_decrypt_unit(bytes(64), "aes-xts-plain64", 0, b""),
-    lambda: aes.dm_decrypt_unit(bytes(48), "aes-xts-plain64", 0, bytes(512)),
+    lambda: aes.dm_decrypt_unit(bytes(40), "aes-xts-plain64", 0, bytes(512)),
+    lambda: aes.dm_decrypt_unit(bytes(40), "aes-xts-essiv:sha256", 0, bytes(512)),
     lambda: aes.dm_decrypt_unit(bytes(20), "aes-cbc-plain64", 0, bytes(512)),
     lambda: aes.dm_decrypt_unit(bytes(32), "aes-cbc-plain64", -1, bytes(512)),
     lambda: aes.dm_decrypt_block(bytes(64), "aes-xts-plain64", 0, bytes(512), 32),
     lambda: aes.dm_decrypt_block(bytes(64), "aes-xts-plain64", 0, bytes(512), -1),
-    lambda: aes.dm_decrypt_block(bytes(48), "aes-xts-plain64", 0, bytes(512), 0),
+    lambda: aes.dm_decrypt_block(bytes(40), "aes-xts-plain64", 0, bytes(512), 0),
 ])
 def test_dm_helpers_reject_bad_input(call):
     with pytest.raises(ValueError):

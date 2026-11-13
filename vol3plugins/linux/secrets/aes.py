@@ -41,7 +41,7 @@ from typing import List, Optional, Sequence, Tuple
 _AES_PUREPY_ENV = "MEMDIVER_PUREPY_CRYPTO"
 _AES_BLOCK_SIZE = 16
 _AES_KEY_SIZES = (16, 24, 32)
-_AES_XTS_KEY_SIZES = (32, 64)
+_AES_XTS_KEY_SIZES = (32, 48, 64)  # AES-128/192/256-XTS: key1||key2, dm-crypt takes all three
 _AES_MAX_KEYLENGTH = 240  # include/crypto/aes.h: AES_MAX_KEYLENGTH (15 * 16)
 _AES_MASK32 = 0xFFFFFFFF
 _AES_MASK128 = (1 << 128) - 1
@@ -436,10 +436,16 @@ def _aes_xts_unit_pure(data_cipher, tweak_cipher, tweak: bytes, unit: bytes, enc
     return b"".join(out)
 
 
-def _aes_xts_checked(key, sector: int, data, sector_size: int) -> Tuple[bytes, bytes]:
+def _aes_xts_checked_key(key) -> bytes:
+    """``key`` as bytes when it is an AES-XTS key1||key2 (32, 48 or 64 bytes)."""
     key = bytes(key)
     if len(key) not in _AES_XTS_KEY_SIZES:
-        raise ValueError("AES-XTS key must be 32 or 64 bytes (key1||key2), got %d" % len(key))
+        raise ValueError("AES-XTS key must be 32, 48 or 64 bytes (key1||key2), got %d" % len(key))
+    return key
+
+
+def _aes_xts_checked(key, sector: int, data, sector_size: int) -> Tuple[bytes, bytes]:
+    key = _aes_xts_checked_key(key)
     if sector_size <= 0 or sector_size % _AES_BLOCK_SIZE:
         raise ValueError("sector_size must be a positive multiple of 16, got %r" % (sector_size,))
     data = bytes(data)
@@ -451,30 +457,76 @@ def _aes_xts_checked(key, sector: int, data, sector_size: int) -> Tuple[bytes, b
     return key, data
 
 
+def _aes_xts_masks(first_tweaks: bytes, sector_size: int) -> bytes:
+    """The XTS mask stream ``T_j = E_key2(tweak_i) * alpha^j`` for every block of every unit.
+
+    ``first_tweaks`` holds the encrypted tweak of each unit, 16 bytes per unit.
+    """
+    blocks_per_unit = sector_size // _AES_BLOCK_SIZE
+    masks = []
+    for offset in range(0, len(first_tweaks), _AES_BLOCK_SIZE):
+        t = int.from_bytes(first_tweaks[offset: offset + _AES_BLOCK_SIZE], "little")
+        for _ in range(blocks_per_unit):
+            masks.append(t.to_bytes(16, "little"))
+            t = ((t << 1) & _AES_MASK128) ^ _AES_XTS_ALPHA_REDUCTION if t >> 127 else t << 1
+    return b"".join(masks)
+
+
+def _aes_xts_composed(ops, key1: bytes, key2: bytes, sector: int, data: bytes,
+                      sector_size: int, encrypt: bool) -> bytes:
+    """IEEE 1619 XTS built from two OpenSSL ECB passes (no ciphertext stealing).
+
+    For the key shapes OpenSSL's own XTS refuses (AES-192-XTS, key1 == key2): one ECB
+    encryption of every unit tweak under key2, the alpha-doubled mask stream, then one ECB
+    pass under key1 over ``data XOR masks``, XORed with the masks again.
+    """
+    units = len(data) // sector_size
+    tweaks = b"".join((sector + i).to_bytes(16, "little") for i in range(units))
+    first_tweaks = _aes_fast(ops, key2, ops[2].ECB(), tweaks, True)
+    masks = int.from_bytes(_aes_xts_masks(first_tweaks, sector_size), "little")
+    mixed = (int.from_bytes(data, "little") ^ masks).to_bytes(len(data), "little")
+    crypted = _aes_fast(ops, key1, ops[2].ECB(), mixed, encrypt)
+    return (int.from_bytes(crypted, "little") ^ masks).to_bytes(len(data), "little")
+
+
+def _aes_xts_native(ops, key: bytes, sector: int, data: bytes, sector_size: int, encrypt: bool) -> bytes:
+    """OpenSSL's own XTS, one call per data unit (32/64-byte keys with distinct halves)."""
+    out = []
+    for index, offset in enumerate(range(0, len(data), sector_size)):
+        tweak = (sector + index).to_bytes(16, "little")
+        out.append(_aes_fast(ops, key, ops[2].XTS(tweak), data[offset: offset + sector_size], encrypt))
+    return b"".join(out)
+
+
+def _aes_xts_pure(key1: bytes, key2: bytes, sector: int, data: bytes, sector_size: int, encrypt: bool) -> bytes:
+    data_cipher, tweak_cipher = _AesPureCipher(key1), _AesPureCipher(key2)
+    out = []
+    for index, offset in enumerate(range(0, len(data), sector_size)):
+        tweak = (sector + index).to_bytes(16, "little")
+        unit = data[offset: offset + sector_size]
+        out.append(_aes_xts_unit_pure(data_cipher, tweak_cipher, tweak, unit, encrypt))
+    return b"".join(out)
+
+
 def _aes_xts(key, sector: int, data, sector_size: int, encrypt: bool) -> bytes:
     key, data = _aes_xts_checked(key, sector, data, sector_size)
     half = len(key) // 2
     key1, key2 = key[:half], key[half:]
     ops = _aes_cryptography()
-    # OpenSSL refuses key1 == key2 (a weak-key policy, not part of IEEE 1619): go pure then.
-    use_fast = ops is not None and key1 != key2
-    if not use_fast:
-        data_cipher, tweak_cipher = _AesPureCipher(key1), _AesPureCipher(key2)
-    out = []
-    for index, offset in enumerate(range(0, len(data), sector_size)):
-        tweak = (sector + index).to_bytes(16, "little")
-        unit = data[offset: offset + sector_size]
-        if use_fast:
-            out.append(_aes_fast(ops, key, ops[2].XTS(tweak), unit, encrypt))
-        else:
-            out.append(_aes_xts_unit_pure(data_cipher, tweak_cipher, tweak, unit, encrypt))
-    return b"".join(out)
+    if ops is None:
+        return _aes_xts_pure(key1, key2, sector, data, sector_size, encrypt)
+    # OpenSSL's XTS refuses 48-byte keys and key1 == key2 (OpenSSL policy, not IEEE 1619 or
+    # dm-crypt): those shapes go through the composed two-ECB path instead.
+    if half == 24 or key1 == key2:
+        return _aes_xts_composed(ops, key1, key2, sector, data, sector_size, encrypt)
+    return _aes_xts_native(ops, key, sector, data, sector_size, encrypt)
 
 
 def xts_decrypt(key, sector: int, data, sector_size: int = 512) -> bytes:
     """AES-XTS decryption the way dm-crypt ``aes-xts-plain64`` lays out a device.
 
-    ``key`` is key1||key2 (32 bytes for AES-128-XTS, 64 for AES-256-XTS).  ``data`` is a
+    ``key`` is key1||key2 (32 bytes for AES-128-XTS, 48 for AES-192-XTS, 64 for
+    AES-256-XTS).  ``data`` is a
     whole number of ``sector_size`` data units; unit ``i`` uses the tweak
     ``LE128(sector + i)``.  Data units are whole AES blocks, so no ciphertext stealing is
     needed.  dm-crypt counts IV sectors in 512-byte units unless the table sets
@@ -806,46 +858,91 @@ def dm_iv_sector(dm_sector: int, iv_offset: int = 0, sector_size: int = 512,
     return cc_sector >> (per_unit.bit_length() - 1) if iv_large else cc_sector
 
 
+_AES_DM_IV_MODES = ("plain64", "plain", "plain64be", "essiv")
+_AES_DM_SECTOR_TWEAK_IVS = ("plain64", "plain")  # XTS tweak = LE128(sector): the bulk xts_* path
+
+
 def _aes_dm_parse(spec: str) -> Tuple[str, str, str]:
-    """``"aes-xts-plain64"`` -> ``("xts", "plain64", "")``; ``essiv:<hash>`` -> hash in [2]."""
+    """``"aes-xts-plain64"`` -> ``("xts", "plain64", "")``; ``essiv:<hash>`` -> hash in [2].
+
+    Both chains (``xts``, ``cbc``) take every IV generator in ``_AES_DM_IV_MODES``.
+    """
     parts = str(spec).strip().lower().split("-", 2)
     if len(parts) != 3 or parts[0] != "aes":
         raise ValueError("unsupported dm-crypt cipher spec %r" % (spec,))
     chain, ivmode = parts[1], parts[2]
     ivname, _, ivopts = ivmode.partition(":")
-    supported = {"xts": ("plain64", "plain"), "cbc": ("plain64", "plain", "essiv")}
-    if ivname not in supported.get(chain, ()) or (ivname == "essiv") != bool(ivopts):
+    if chain not in ("xts", "cbc") or ivname not in _AES_DM_IV_MODES or (ivname == "essiv") != bool(ivopts):
         raise ValueError("unsupported dm-crypt cipher spec %r" % (spec,))
     return chain, ivname, ivopts
 
 
 def _aes_dm_iv(key: bytes, ivname: str, ivopts: str, iv_sector: int) -> bytes:
-    """The 16-byte IV of dm-crypt's ``plain`` / ``plain64`` / ``essiv:<hash>`` generators."""
+    """The 16-byte IV of dm-crypt's ``plain`` / ``plain64`` / ``plain64be`` / ``essiv`` generators.
+
+    ``plain64be`` puts the big-endian sector in the LAST 8 bytes (``crypt_iv_plain64be_gen()``).
+    For XTS the IV is the tweak input that key2 then encrypts; for CBC it is the CBC IV.
+    """
     if iv_sector < 0:
         raise ValueError("IV sector must be non-negative")
     if ivname == "plain":
         return struct.pack("<I", iv_sector & _AES_DM_MASK32) + bytes(12)
     if ivname == "plain64":
         return struct.pack("<Q", iv_sector & _AES_DM_MASK64) + bytes(8)
+    if ivname == "plain64be":
+        return bytes(8) + struct.pack(">Q", iv_sector & _AES_DM_MASK64)
     return essiv_iv(key, iv_sector & _AES_DM_MASK64, ivopts)
+
+
+def _aes_dm_xts_composed(ops, key1: bytes, key2: bytes, tweak_input: bytes, unit: bytes) -> bytes:
+    """XTS decryption of one unit from two ECB passes, for key shapes OpenSSL's XTS refuses."""
+    first_tweak = _aes_fast(ops, key2, ops[2].ECB(), tweak_input, True)
+    masks = int.from_bytes(_aes_xts_masks(first_tweak, len(unit)), "little")
+    mixed = (int.from_bytes(unit, "little") ^ masks).to_bytes(len(unit), "little")
+    plain = _aes_fast(ops, key1, ops[2].ECB(), mixed, False)
+    return (int.from_bytes(plain, "little") ^ masks).to_bytes(len(unit), "little")
+
+
+def _aes_dm_xts_unit(key, tweak_input: bytes, unit: bytes) -> bytes:
+    """XTS-decrypt one whole unit whose tweak input is the explicit 16-byte IV ``tweak_input``.
+
+    For IV generators whose tweak is not ``LE128(sector)`` (``plain64be``, ``essiv``); same
+    backend choice as ``_aes_xts``: OpenSSL XTS for distinct 32/64-byte keys, the composed
+    two-ECB path for 48-byte and equal-half keys, pure Python when ``cryptography`` is off.
+    """
+    key = _aes_xts_checked_key(key)
+    half = len(key) // 2
+    key1, key2 = key[:half], key[half:]
+    ops = _aes_cryptography()
+    if ops is None:
+        return _aes_xts_unit_pure(_AesPureCipher(key1), _AesPureCipher(key2), tweak_input, unit, False)
+    if half == 24 or key1 == key2:
+        return _aes_dm_xts_composed(ops, key1, key2, tweak_input, unit)
+    return _aes_fast(ops, key, ops[2].XTS(tweak_input), unit, False)
 
 
 def dm_decrypt_unit(key, spec: str, iv_sector: int, unit) -> bytes:
     """Decrypt one dm-crypt encryption unit (``sector_size`` bytes) with IV sector ``iv_sector``.
 
-    ``spec`` is the dm table cipher: ``aes-xts-plain64``, ``aes-xts-plain``,
-    ``aes-cbc-essiv:sha256``, ``aes-cbc-plain64`` or ``aes-cbc-plain``.  ``key`` is the whole
-    volume key: key1||key2 for XTS (key2 encrypts the tweak); for ESSIV the salt is
-    ``H(key)`` of the whole key (dm-crypt ``crypt_iv_essiv_ctr()`` / crypto/essiv.c).  Use
-    ``dm_iv_sector`` for ``iv_sector``.  ``plain`` keeps only the low 32 bits of the sector.
+    ``spec`` is the dm table cipher ``aes-<chain>-<iv>`` with chain ``xts`` or ``cbc`` and
+    IV generator ``plain64``, ``plain``, ``plain64be`` or ``essiv:<hash>`` (e.g.
+    ``aes-xts-plain64``, ``aes-xts-essiv:sha256``, ``aes-cbc-plain64be``); all of them are
+    pinned to a real Linux 6.12 dm-crypt by tests/fixtures/dmcrypt_kernel_vectors.  ``key`` is
+    the whole volume key: key1||key2 for XTS (32, 48 or 64 bytes; key2 encrypts the tweak,
+    whose input is the IV), 16/24/32 bytes for CBC; for ESSIV the salt is ``H(key)`` of the
+    whole key (dm-crypt ``crypt_iv_essiv_ctr()`` / crypto/essiv.c).  Use ``dm_iv_sector`` for
+    ``iv_sector``.  ``plain`` keeps only the low 32 bits of the sector.
     """
     chain, ivname, ivopts = _aes_dm_parse(spec)
     unit = _aes_whole_blocks(unit, "dm-crypt unit")
     if not unit:
         raise ValueError("dm-crypt unit must not be empty")
-    if chain == "xts":
+    if chain == "xts" and ivname in _AES_DM_SECTOR_TWEAK_IVS:
         mask = _AES_DM_MASK32 if ivname == "plain" else _AES_DM_MASK64
         return xts_decrypt(key, iv_sector & mask, unit, sector_size=len(unit))
+    if chain == "xts":
+        key = _aes_xts_checked_key(key)
+        return _aes_dm_xts_unit(key, _aes_dm_iv(key, ivname, ivopts, iv_sector), unit)
     key = _aes_checked_key(key)
     return cbc_decrypt(key, _aes_dm_iv(key, ivname, ivopts, iv_sector), unit)
 
@@ -861,8 +958,9 @@ def dm_decrypt_block(key, spec: str, iv_sector: int, unit, block_index: int) -> 
     """Decrypt only block ``block_index`` (16 bytes) of a dm-crypt unit: the cheap prefilter.
 
     Equal to ``dm_decrypt_unit(...)[16 * block_index: 16 * block_index + 16]``.  XTS uses the
-    tweak ``E_key2(IV) * alpha^block_index``; CBC XORs the previous ciphertext block (the IV
-    for block 0).  Costs two AES block operations whatever the unit size.
+    tweak ``E_key2(IV) * alpha^block_index`` (IV from any supported generator, so
+    ``plain64be`` and ``essiv`` too); CBC XORs the previous ciphertext block (the IV for
+    block 0).  Costs two AES block operations whatever the unit size (ESSIV adds one more).
     """
     chain, ivname, ivopts = _aes_dm_parse(spec)
     unit = _aes_whole_blocks(unit, "dm-crypt unit")
@@ -871,9 +969,7 @@ def dm_decrypt_block(key, spec: str, iv_sector: int, unit, block_index: int) -> 
     start = block_index * _AES_BLOCK_SIZE
     block = unit[start: start + _AES_BLOCK_SIZE]
     if chain == "xts":
-        key = bytes(key)
-        if len(key) not in _AES_XTS_KEY_SIZES:
-            raise ValueError("AES-XTS key must be 32 or 64 bytes (key1||key2), got %d" % len(key))
+        key = _aes_xts_checked_key(key)
         half = len(key) // 2
         tweak = encrypt_block(key[half:], _aes_dm_iv(key, ivname, ivopts, iv_sector))
         pad = _aes_xts_alpha_power(int.from_bytes(tweak, "little"), block_index).to_bytes(16, "little")

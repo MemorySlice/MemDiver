@@ -4,9 +4,9 @@
     residency_check.py DUMP SECRETS_JSON [--json]
 
 For each entry of ``keys[]`` in a ``memdiver-secrets-gt/1`` sidecar, counts
-exact byte matches of the full key in DUMP; 64-byte dm-crypt XTS volume keys
-are additionally split into their two AES-256 halves (data key, tweak key),
-since an expanded or split copy may hold only one half. Plain byte search over
+exact byte matches of the full key in DUMP; 32/48/64-byte dm-crypt XTS volume
+keys are additionally split into their two AES-128/192/256 halves (data key,
+tweak key), since an expanded or split copy may hold only one half. Plain byte search over
 the whole file -- no profile, no address translation -- so it says whether a
 secret is resident, not which structure holds it.
 """
@@ -16,6 +16,8 @@ from __future__ import annotations
 import json
 import mmap
 import sys
+
+XTS_KEY_SIZES = (32, 48, 64)  # AES-128/192/256-XTS key1||key2
 
 
 def count_hits(buf: mmap.mmap, needle: bytes) -> tuple[int, list[int]]:
@@ -35,10 +37,17 @@ def needles(doc: dict) -> list[tuple[str, bytes]]:
         raw = bytes.fromhex(key["hex"])
         out.append((key["id"], raw))
         name = key["id"].rsplit(".", 1)[0]
-        if name in xts and len(raw) == 64:
-            out.append((key["id"] + "[aes256-half0]", raw[:32]))
-            out.append((key["id"] + "[aes256-half1]", raw[32:]))
+        if name in xts and len(raw) in XTS_KEY_SIZES:
+            out.extend(xts_halves(key["id"], raw))
     return out
+
+
+def xts_halves(key_id: str, raw: bytes) -> list[tuple[str, bytes]]:
+    """``[id[aesN-half0], id[aesN-half1]]``: the data and tweak halves of an XTS key."""
+    half = len(raw) // 2
+    bits = half * 8
+    return [(f"{key_id}[aes{bits}-half0]", raw[:half]),
+            (f"{key_id}[aes{bits}-half1]", raw[half:])]
 
 
 def main(argv: list[str]) -> int:
