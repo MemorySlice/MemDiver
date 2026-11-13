@@ -67,7 +67,14 @@ test-corpus:
 # with MEMDIVER_CORPUS_REQUIRED=1: a capture file missing from CORPUS_DIR then FAILS its claim
 # instead of skipping it (set it yourself to get the same strictness on your own corpus dir).
 # The claim table lists EVERY claim test (passed / FAILED / ERROR / skipped + reason) and ends
-# with "NOT A FULL VALIDATION" whenever a row did not pass.
+# with "NOT A FULL VALIDATION" whenever a row did not pass. With MEMDIVER_CORPUS_REQUIRED=1 a row
+# that FAILED or ERRORed (a corpus gap included) also fails the run ("STRICT VALIDATION FAILED",
+# exit 1); a row skipped for an optional input that is not configured (alt / bare vol tree,
+# SSH / wireguard-go corpus, Docker) stays skipped and leaves the exit status 0.
+#
+# Prerequisites: from a clone, `pip install "memdiver[vol,dev]"` (dev = pytest, hypothesis, ...;
+# minimum: `pip install "memdiver[vol]" pytest hypothesis`, tests/conftest.py imports hypothesis),
+# with the venv activated: this Makefile calls `python`, and stock Ubuntu has only `python3`.
 #
 # VALIDATE_ARGS is passed to pytest (e.g. VALIDATE_ARGS='-k "C_DM1 or C_LA57"').
 CORPUS_DIR ?= $(HOME)/.cache/memdiver/contest_corpus

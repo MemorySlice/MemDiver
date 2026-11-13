@@ -98,8 +98,10 @@ def _cli(argv, capsys):
 
 def test_cli_plugin_dir(capsys):
     from memdiver.app.tools_pipeline import vol3_plugin_dir
-    rc, out, _ = _cli(["plugin-dir"], capsys)
+    rc, out, _ = _cli(["plugin-dir", "--json"], capsys)
     assert rc == 0 and json.loads(out) == vol3_plugin_dir()
+    rc, out, _ = _cli(["plugin-dir"], capsys)
+    assert rc == 0 and out == vol3_plugin_dir()["path"] + "\n"
 
 
 def _synth_argv(runs, *extra):

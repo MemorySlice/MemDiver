@@ -119,7 +119,7 @@ def present_inspect_mcp_call(produce) -> dict:
     try:
         return present_inspect_mcp(produce())
     except CapabilityError as e:
-        return e.to_error_body()
+        return e.to_coded_error_body()
 
 
 def _render_tool_result(result: Any) -> str:
@@ -141,7 +141,7 @@ def present_mcp_tool(fn: Callable, *, legacy_error_body: bool = False) -> Callab
     member (``legacy_error_body=True``), as the pinned legacy
     ``to_error_body()``.
     """
-    error_body = CapabilityError.to_error_body if legacy_error_body else mcp_error_payload
+    error_body = CapabilityError.to_coded_error_body if legacy_error_body else mcp_error_payload
 
     if inspect.iscoroutinefunction(fn):
         @functools.wraps(fn)

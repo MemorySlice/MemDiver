@@ -35,7 +35,7 @@ This is `python -m pytest -q -p no:cacheprovider -rs tests/test_vol3plugins_corp
 
 ### Without any corpus
 
-The claims that use only `samples/` and the repository run with no environment variable: `C-MSL1` to `C-MSL4`, `C-SYN1`, `C-IMP1`, `C-SSH1` (in-repo slices) and `C-WGGO1` and `C-WGGO2` (in-repo slices). Every capture-backed claim skips cleanly, with the reason printed in its claim-table row. Nothing fails for want of a corpus, unless `MEMDIVER_CORPUS_REQUIRED=1` is set: then a missing capture file fails its claim. `make validate CORPUS_FETCH=1` sets it, so a fetched corpus that lacks a capture can never pass as a green run. `C-SYN2` needs a bare Volatility (below).
+The claims that use only `samples/` and the repository run with no environment variable: `C-MSL1` to `C-MSL4`, `C-SYN1`, `C-IMP1`, `C-SSH1` (in-repo slices) and `C-WGGO1` and `C-WGGO2` (in-repo slices). Every capture-backed claim skips cleanly, with the reason printed in its claim-table row. Nothing fails for want of a corpus, unless `MEMDIVER_CORPUS_REQUIRED=1` is set: then a missing capture file fails its claim, and any FAILED or ERROR claim row fails the run (`STRICT VALIDATION FAILED`, exit 1). `make validate CORPUS_FETCH=1` sets it, so a fetched corpus that lacks a capture can never pass as a green run. Rows skipped because an optional input is not configured (the alt or bare vol tree, the SSH or wireguard-go corpus, Docker for `C-MOUNT1`) stay `skipped` with their reason and keep the exit status 0; the table still ends with `NOT A FULL VALIDATION`. `C-SYN2` needs a bare Volatility (below).
 
 ### With the corpora
 
@@ -54,7 +54,7 @@ make validate
 | `MEMDIVER_VOL3_ALT_VOL_PY` | a second Volatility 3 tree; every claim runs once per tree present |
 | `MEMDIVER_VOL3_BARE_VOL` | a `vol` whose Python has neither MemDiver nor a crypto library |
 | `MEMDIVER_SECRETS_CORPUS` | directory with `<stem>.{lime,isf.json,secrets.json,secrets.tar.gz}` of the captures (v2b and v2c also `.ps_at_dump.txt` and `.containers.tar`) |
-| `MEMDIVER_CORPUS_REQUIRED` | `1`: a capture file missing from `MEMDIVER_SECRETS_CORPUS` fails its claim instead of skipping (set by `make validate CORPUS_FETCH=1`) |
+| `MEMDIVER_CORPUS_REQUIRED` | `1`: a capture file missing from `MEMDIVER_SECRETS_CORPUS` fails its claim instead of skipping, and a FAILED or ERROR claim row fails the run; optional-input skips do not (set by `make validate CORPUS_FETCH=1`) |
 | `MEMDIVER_SSH_CORPUS`, `MEMDIVER_WG_GO_CORPUS` | the SSH and wireguard-go corpora |
 | `MEMDIVER_GOCRYPTFS_CORPUS` | the gocryptfs `.msl` dataset (directory holding `run_0001/`); unit tests only |
 | `MEMDIVER_VOL3_ARM64_FORK` | a Volatility 3 tree with an AArch64 layer, for the optional aarch64 capture tests; unit tests only |
@@ -69,7 +69,7 @@ C-DM1                        2.27.0           passed        ...
 C-DM1                        2.28.2           passed        ...
 C-LA57/dmcrypt               2.27.0           passed        ...
 ...
-claim rows: 94; passed 94
+claim rows: 124; passed 124
 ```
 
 A claim with several cases shows the case after a slash: the plugin for `C-LA57`, the capture (`4level`, `la57`) for `C-EC2` and `C-SSH1`, the implementation or corpus run for the slice claims.
@@ -143,7 +143,7 @@ Notes and limits:
 
 ## How a judge reproduces
 
-1. **Samples only (minutes, no downloads).** `pip install memdiver`, then the commands in [Quick start](README.md#quick-start-on-the-in-repo-samples) or `make validate` from a clone.
+1. **Samples only (minutes, no downloads).** `pip install "memdiver[vol]"`, then the commands in [Quick start](README.md#quick-start-on-the-in-repo-samples). To run `make validate` from a clone, install `pip install "memdiver[vol,dev]"` (dev brings pytest, hypothesis, ...; at minimum `pip install "memdiver[vol]" pytest hypothesis`, because `tests/conftest.py` imports hypothesis) and activate the venv first, since the Makefile calls `python` (stock Ubuntu has only `python3`).
 2. **Bare Volatility.** Create a venv with only `volatility3`, run the committed plugin against `samples/gocryptfs_aes.msl`: the key is proven with the pure-Python oracle, scope `msl:65219`, and the oracle logs one warning that it uses pure Python. Run the same plugin on the tampered sample: only one proven row.
 3. **Kernel plugins.** Fetch the reference captures and run the gate in one step: `make validate CORPUS_FETCH=1 CORPUS_RECORD=<Zenodo record id, URL or DOI> CORPUS_DIR=/path/with/20GB/free` (or `CORPUS_MIRROR=/local/copy/of/the/record` instead of `CORPUS_RECORD`). [`scripts/fetch_contest_corpus.py`](https://github.com/MemorySlice/MemDiver/blob/main/scripts/fetch_contest_corpus.py) downloads the record, refuses it unless all four published captures are complete (including v2b's `containers.tar`) and every file matches `SHA256SUMS` (a corrupt download is fetched once more), decompresses the `.xz` files, lays the captures out under the names the gate expects and prints the `export MEMDIVER_SECRETS_CORPUS=...` line; the gate then runs with `MEMDIVER_CORPUS_REQUIRED=1`, so a missing capture file fails instead of skipping; `VALIDATE_ARGS='-k C_DM1'` runs a subset. Or run one plugin by hand, for example:
 
@@ -165,4 +165,4 @@ vol -p "$(memdiver vol3 plugin-dir)" -s symbols --offline \
 | wireguard on the 4-level capture, stock 2.27 | 6.8 to 7.3 s warm | log |
 | stock 2.28.2 cold run | about 74 s (ISF schema validation); 90.7 s for `linux.dmcrypt` on the first cold run | log |
 | gocryptfs full-image proof | 74 s cold, 7 s warm | log |
-| whole gate with every corpus variable set | 72 tests passed on 2026-11-11, before the later claims `C-KR2`, `C-FS4`, `C-EC2`, `C-SSH2`, `C-WGGO2`, `C-MOUNT1` were added; 8 m 47 s for the earlier 36-test version | log |
+| whole gate with every corpus variable set | full strict run of 2026-11-13 on 2.27.0, 2.28.2 and bare vol, Docker available: 124 claim rows, 124 passed, 0 failed, 0 skipped, wall time 30 min 47 s | log |

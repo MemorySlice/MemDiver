@@ -59,6 +59,7 @@ from .enums import (BlockFlag, BlockType, HeaderFlag, SourceFormat, TagStatus,
                     VasNameSource)
 from .import_preview import (_module_for, _msl_modules,
                              msl_classification_context, msl_region_infos)
+from .hashing import integrity_hasher_factory
 from .integrity import verify_extension_segments
 from .page_map import count_captured_pages
 from .source_format import (effective_source_format, origin_note_field,
@@ -69,7 +70,7 @@ from .region_select import (DROPPED_KEY_HINTS_KEY, MATERIALIZED_KEY,
 from .types import (MslBlockHeader, MslEndOfCapture, MslImportProvenance,
                     MslMemoryRegion, MslParseError, MslVasEntry)
 from .writer import (CapBit, ExtensionBlock, MslEncryptionConfig, MslWriter,
-                     build_import_provenance_payload)
+                     build_import_provenance_payload, pinned_default_hash_algo)
 
 logger = logging.getLogger("memdiver.msl.materialize")
 
@@ -218,6 +219,7 @@ class _Materializer:
             investigation=bool(fh.flags & HeaderFlag.INVESTIGATION),
             dump_uuid=fh.dump_uuid, timestamp_ns=fh.timestamp_ns,
             clock_source=fh.clock_source, encryption=encryption,
+            hash_algo=inherited_hash_algo(fh),
         )
         self._writer.add_capabilities(fh.cap_bitmap & ~_RECOMPUTED_CAPS)
         self._hint_headers: List[MslBlockHeader] = []
@@ -530,6 +532,23 @@ def _synthesized_name_source(info: RegionInfo) -> int:
     if info.module_path:
         return VasNameSource.SYNTHESIZED  # derived from module coverage
     return VasNameSource.UNSPECIFIED
+
+
+def inherited_hash_algo(file_header) -> Optional[int]:
+    """The source header's integrity HashAlgo for the copy, or None (writer default).
+
+    A caller-pinned :func:`~.writer.default_hash_algo` block wins (the sample
+    builders pin SHA-256 over BLAKE3 corpus sources), and an algorithm that
+    cannot be computed here (BLAKE3 without ``blake3``, reserved codes) falls
+    back to the writer default rather than failing the materialize.
+    """
+    if pinned_default_hash_algo() is not None:
+        return None
+    try:
+        integrity_hasher_factory(file_header.hash_algo)
+    except ValueError:  # includes HashAlgoUnavailable
+        return None
+    return int(file_header.hash_algo)
 
 
 def require_decrypted(reader, name: str) -> None:

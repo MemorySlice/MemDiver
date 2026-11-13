@@ -93,6 +93,18 @@ class CapabilityError(Exception):
             body.update(self.details)
         return body
 
+    def to_coded_error_body(self) -> Dict[str, Any]:
+        """:meth:`to_error_body` plus the machine-readable ``code`` when one is set.
+
+        Additive over the legacy flat shape (same keys, plus ``code``) so the
+        REST/MCP inspect surfaces can expose e.g. ``dump.compressed_capture``
+        like the CLI does. A ``code`` detail key, if any, is never overwritten.
+        """
+        body = self.to_error_body()
+        if self.code is not None:
+            body.setdefault("code", self.code)
+        return body
+
 
 # ---------------------------------------------------------------------------
 # Concrete subclasses with sensible default categories/codes.

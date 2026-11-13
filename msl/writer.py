@@ -65,6 +65,11 @@ def default_hash_algo(hash_algo: int):
         _DEFAULT_HASH_ALGO.reset(token)
 
 
+def pinned_default_hash_algo() -> Optional[HashAlgo]:
+    """The HashAlgo an enclosing :func:`default_hash_algo` block pinned, else None."""
+    return _DEFAULT_HASH_ALGO.get()
+
+
 def resolve_hash_algo(hash_algo: Optional[int] = None) -> HashAlgo:
     """The HashAlgo a writer declares AND hashes with.
 

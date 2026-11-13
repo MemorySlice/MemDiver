@@ -284,8 +284,14 @@ def _cmd_vol3_fixture(args: argparse.Namespace) -> int:
 
 
 def _add_synth_exec(actions) -> None:
-    actions.add_parser("plugin-dir", parents=[output_parent_parser()],
-                       help="The installed memdiver/vol3plugins directory (for vol -p)")
+    pdir = actions.add_parser(
+        "plugin-dir", parents=[output_parent_parser()],
+        help="Print the installed memdiver/vol3plugins directory (for vol -p)",
+        description="Prints the bare absolute path, so "
+                    "`vol -p \"$(memdiver vol3 plugin-dir)\" ...` works; "
+                    "--json (or -o FILE) gives the JSON payload instead.")
+    pdir.add_argument("--json", action="store_true",
+                      help="Print the JSON payload instead of the bare path")
     _add_synthesize(actions)
     exe = actions.add_parser(
         "exec", parents=[output_parent_parser()],
@@ -434,7 +440,11 @@ def _synth_kwargs(args: argparse.Namespace) -> Dict[str, Any]:
 
 def _cmd_vol3_plugin_dir(args: argparse.Namespace) -> int:
     from memdiver.app.tools_pipeline import vol3_plugin_dir
-    return emit(args, vol3_plugin_dir())
+    payload = vol3_plugin_dir()
+    if args.json or args.output:
+        return emit(args, payload)
+    print(payload["path"])  # the bare path is the documented `vol -p "$(...)"` contract
+    return 0
 
 
 def _cmd_vol3_synthesize(args: argparse.Namespace) -> int:

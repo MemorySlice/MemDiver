@@ -91,7 +91,8 @@ gunzip -k samples/*.msl.gz
 
 ### Preferred: with MemDiver installed
 
-`pip install memdiver` also installs Volatility 3. `memdiver vol3 plugin-dir` prints the
+`pip install "memdiver[vol]"` installs MemDiver and Volatility 3 (2.27+, <3); plain
+`pip install memdiver` next to an existing Volatility 3 install works too. `memdiver vol3 plugin-dir` prints the
 installed `vol3plugins` directory (from a clone, `vol3plugins` works too). `-p` takes several
 directories separated by `;` on every OS.
 

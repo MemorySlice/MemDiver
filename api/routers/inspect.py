@@ -40,7 +40,7 @@ def _http_inspect(produce):
     try:
         return present_inspect_http(produce())
     except CapabilityError as e:
-        return e.to_error_body()
+        return e.to_coded_error_body()
 
 
 @router.get("/hex")

@@ -12,9 +12,13 @@ The in-repo sample claims need no environment variable; the capture claims skip 
 without ``MEMDIVER_SECRETS_CORPUS`` (and FAIL with ``MEMDIVER_CORPUS_REQUIRED=1``, which
 ``make validate CORPUS_FETCH=1`` sets). A claim table (claim[/case], vol version, result,
 seconds, reason) with a row for EVERY collected claim test, including ones whose fixtures
-errored or skipped, is printed at the end of the run. With ``MEMDIVER_CORPUS_REQUIRED=1`` the
-table also fails the SESSION (exit 1, ``STRICT VALIDATION FAILED`` line) when any claim row did
-not pass, whatever the reason: a missing vol tree, SSH / WireGuard corpus, Docker, or capture.
+errored or skipped, is printed at the end of the run; it ends with ``NOT A FULL VALIDATION``
+whenever a row did not pass. With ``MEMDIVER_CORPUS_REQUIRED=1`` the table also fails the SESSION
+(exit 1, ``STRICT VALIDATION FAILED`` line) when a claim row FAILED or ERRORed, which includes
+every corpus gap (``_corpus_missing``: a missing capture, or an SSH / wireguard-go corpus dir
+that is set but empty) and an absent stock vol. A row SKIPPED because an optional input is not
+configured (alt / bare vol tree, SSH / wireguard-go corpus env var, Docker) stays ``skipped`` with
+its reason and does not change the exit status.
 
 Claims
 ------
@@ -296,6 +300,8 @@ CLAIM_CASE = {"test_C_LA57_five_level_paging": "pslist"}
 CLAIM_CASE_PARAMS = ("plugin", "stem", "impl", "session")
 #: Set by ``make validate CORPUS_FETCH=1``: a missing capture file FAILS its claim instead of skipping.
 CORPUS_REQUIRED_ENV = "MEMDIVER_CORPUS_REQUIRED"
+#: Claim-table results that fail a strict session (``skipped``, ``passed`` and ``xfail`` do not).
+STRICT_FAILING_RESULTS = ("FAILED", "ERROR", "not run")
 
 
 def claim_of(item):
@@ -372,24 +378,32 @@ class ClaimTable:
             counts[row["result"]] = counts.get(row["result"], 0) + 1
         out.append("claim rows: %d; " % len(rows) + ", ".join("%s %d" % kv for kv in sorted(counts.items())))
         if len(rows) != counts.get("passed", 0):
-            out.append("NOT A FULL VALIDATION: %d claim row(s) did not pass (see result and reason)"
-                       % (len(rows) - counts.get("passed", 0)))
-            if self.strict():
-                out.append("STRICT VALIDATION FAILED: %s=1 and %d claim row(s) did not pass; exit status 1"
-                           % (CORPUS_REQUIRED_ENV, len(rows) - counts.get("passed", 0)))
+            skipped = counts.get("skipped", 0)
+            out.append("NOT A FULL VALIDATION: %d claim row(s) did not pass (see result and reason%s)"
+                       % (len(rows) - counts.get("passed", 0), "; %d skipped: optional vol tree, corpus or "
+                          "Docker not configured" % skipped if skipped else ""))
+        if self.strict() and self.failed():
+            out.append("STRICT VALIDATION FAILED: %s=1 and %d claim row(s) failed or errored; exit status 1"
+                       % (CORPUS_REQUIRED_ENV, self.failed()))
         return out
 
     @staticmethod
     def strict() -> bool:
-        """``MEMDIVER_CORPUS_REQUIRED=1``: every claim row must pass or the session fails."""
+        """``MEMDIVER_CORPUS_REQUIRED=1``: a FAILED / ERROR / never-reported claim row fails the session."""
         return os.environ.get(CORPUS_REQUIRED_ENV) == "1"
 
     def not_passed(self) -> int:
         return sum(1 for row in self.rows.values() if row["result"] != "passed")
 
+    def failed(self) -> int:
+        """Rows that FAILED, ERRORed or never got a report. A ``skipped`` row is not counted: in strict
+        mode every corpus gap fails through ``_corpus_missing``, so a remaining skip is an optional
+        vol tree, corpus or tool (Docker) that is not configured."""
+        return sum(1 for row in self.rows.values() if row["result"] in STRICT_FAILING_RESULTS)
+
     def pytest_sessionfinish(self, session) -> None:
-        """Strict mode: a claim row that did not pass (skipped, not run, ERROR, ...) fails the run."""
-        if self.strict() and self.not_passed() and session.exitstatus == pytest.ExitCode.OK:
+        """Strict mode: a claim row that FAILED, ERRORed or was never run fails the run; skips do not."""
+        if self.strict() and self.failed() and session.exitstatus == pytest.ExitCode.OK:
             session.exitstatus = pytest.ExitCode.TESTS_FAILED
 
     def pytest_terminal_summary(self, terminalreporter) -> None:
@@ -413,6 +427,14 @@ def _corpus_missing(what: str) -> None:
         pytest.fail("%s=1 (the fetched corpus must hold every published capture): %s"
                     % (CORPUS_REQUIRED_ENV, what), pytrace=False)
     pytest.skip(what)
+
+
+def _optional_corpus_missing(env: str, what: str) -> None:
+    """An optional local corpus (SSH, wireguard-go): unset, the claim skips like an absent vol tree;
+    set but holding nothing usable, it is a corpus gap (``_corpus_missing``)."""
+    if os.environ.get(env, ""):
+        _corpus_missing("%s=%s holds no %s" % (env, os.environ[env], what))
+    pytest.skip("%s not set" % env)
 
 
 @pytest.fixture
@@ -494,6 +516,8 @@ def vols(tmp_path_factory):
 
 def _tree(vols, name: str, claim) -> Vol:
     if name not in vols:
+        if name == "stock" and ClaimTable.strict():  # the one tree that is not optional
+            pytest.fail("%s=1 needs the stock vol tree (%s)" % (CORPUS_REQUIRED_ENV, TREE_ENV[name]), pytrace=False)
         pytest.skip("vol tree %r not present (%s)" % (name, TREE_ENV[name]))
     return vols[name]
 
@@ -1553,7 +1577,7 @@ def test_C_SSH1_tier_a_on_msl_slices(tree, session, vols, claim):
     claim("C-SSH1", tree)
     vol = _tree(vols, tree, claim)
     if session is None:
-        pytest.skip("MEMDIVER_SSH_CORPUS not set or holds no <session>/gt.json")
+        _optional_corpus_missing("MEMDIVER_SSH_CORPUS", "<session>/gt.json")
     truth = json.loads((session / "gt.json").read_text())
     for proc in truth if isinstance(truth, list) else [truth]:
         rows, _out, _res = vol.run(session / proc.get("msl_small", proc["msl"]), [SSH_PLUGIN])
@@ -1696,7 +1720,7 @@ def test_C_WGGO1_static_key_proven_on_every_archive_run(tree, session, vols, wg_
     claim("C-WGGO1", tree)
     vol = _tree(vols, tree, claim)
     if session is None:
-        pytest.skip("MEMDIVER_WG_GO_CORPUS not set or holds no wireguard-go run")
+        _optional_corpus_missing("MEMDIVER_WG_GO_CORPUS", "wireguard-go run")
     from tests import _wg_go_corpus
 
     run, role = session
@@ -2063,16 +2087,70 @@ def test_C_ZZ5_vol_tree_absent(tree, claim):
 '''
 
 
-def test_strict_mode_fails_the_session_for_any_claim_row_that_did_not_pass(tmp_path):
-    """A plain skip (here: an absent vol tree, not ``_corpus_missing``) fails the session only
-    with MEMDIVER_CORPUS_REQUIRED=1; the table says why."""
+def test_strict_mode_keeps_exit_0_when_only_optional_tree_skips_remain(tmp_path):
+    """A plain skip (here: an absent vol tree, not ``_corpus_missing``) never fails the session, not
+    even with MEMDIVER_CORPUS_REQUIRED=1: the row stays ``skipped`` with its reason and the table
+    still says it is not a full validation."""
     relaxed = _run_probe(tmp_path, _STRICT_PROBE)
     assert relaxed.returncode == 0, relaxed.stdout
     assert "NOT A FULL VALIDATION: 1 claim row(s)" in relaxed.stdout and "STRICT" not in relaxed.stdout
     strict = _run_probe(tmp_path, _STRICT_PROBE, **{CORPUS_REQUIRED_ENV: "1"})
-    assert strict.returncode == 1, strict.stdout
-    assert "STRICT VALIDATION FAILED: %s=1 and 1 claim row(s) did not pass" % CORPUS_REQUIRED_ENV in strict.stdout
+    assert strict.returncode == 0, strict.stdout
+    assert "NOT A FULL VALIDATION: 1 claim row(s)" in strict.stdout and "1 skipped" in strict.stdout
+    assert "STRICT" not in strict.stdout
     assert "skipped" in _table_row(strict.stdout[strict.stdout.index("MemDiver vol3 claim table"):], "C-ZZ5", "alt")
+
+
+_STRICT_CORPUS_GAP_PROBE = _STRICT_PROBE.replace("_claim_table, claim", "_claim_table, claim, _capture, STEM_V2B") + \
+    '''
+
+def test_C_ZZ6_corpus_capture(claim):
+    claim("C-ZZ6", "stock")
+    _capture(STEM_V2B)
+'''
+
+
+def test_strict_mode_fails_the_session_on_a_corpus_gap(tmp_path):
+    """MEMDIVER_CORPUS_REQUIRED=1 and a capture missing from the corpus: ``_corpus_missing`` FAILS the
+    row, the session exits 1 and says how many rows failed (the tree skip is not counted)."""
+    (tmp_path / "partial").mkdir()
+    proc = _run_probe(tmp_path, _STRICT_CORPUS_GAP_PROBE, **{CORPUS_REQUIRED_ENV: "1",
+                                                            "MEMDIVER_SECRETS_CORPUS": str(tmp_path / "partial")})
+    assert proc.returncode == 1, proc.stdout
+    table = proc.stdout[proc.stdout.index("MemDiver vol3 claim table"):]
+    assert "FAILED" in _table_row(table, "C-ZZ6", "stock") and "skipped" in _table_row(table, "C-ZZ5", "alt")
+    assert "STRICT VALIDATION FAILED: %s=1 and 1 claim row(s) failed or errored" % CORPUS_REQUIRED_ENV in table
+    relaxed = _run_probe(tmp_path, _STRICT_CORPUS_GAP_PROBE, MEMDIVER_SECRETS_CORPUS=str(tmp_path / "partial"))
+    assert relaxed.returncode == 0 and "STRICT" not in relaxed.stdout, relaxed.stdout
+
+
+def test_optional_corpus_skips_when_unset_and_is_a_gap_when_set_but_empty(monkeypatch, tmp_path):
+    """SSH / wireguard-go corpora are optional: unset is a skip; set but empty is ``_corpus_missing``."""
+    monkeypatch.delenv("MEMDIVER_SSH_CORPUS", raising=False)
+    monkeypatch.delenv(CORPUS_REQUIRED_ENV, raising=False)
+    with pytest.raises(pytest.skip.Exception, match="MEMDIVER_SSH_CORPUS not set"):
+        _optional_corpus_missing("MEMDIVER_SSH_CORPUS", "<session>/gt.json")
+    monkeypatch.setenv(CORPUS_REQUIRED_ENV, "1")
+    with pytest.raises(pytest.skip.Exception):  # unset stays a skip in strict mode
+        _optional_corpus_missing("MEMDIVER_SSH_CORPUS", "<session>/gt.json")
+    monkeypatch.setenv("MEMDIVER_SSH_CORPUS", str(tmp_path))
+    with pytest.raises(pytest.fail.Exception, match="holds no <session>/gt.json"):
+        _optional_corpus_missing("MEMDIVER_SSH_CORPUS", "<session>/gt.json")
+    monkeypatch.delenv(CORPUS_REQUIRED_ENV)
+    with pytest.raises(pytest.skip.Exception, match="holds no"):
+        _optional_corpus_missing("MEMDIVER_SSH_CORPUS", "<session>/gt.json")
+
+
+def test_strict_mode_fails_an_absent_stock_tree_but_skips_an_absent_optional_tree(monkeypatch):
+    """The stock vol is the one tree strict mode cannot do without (else every claim would skip)."""
+    monkeypatch.setenv(CORPUS_REQUIRED_ENV, "1")
+    with pytest.raises(pytest.fail.Exception, match="stock vol tree"):
+        _tree({}, "stock", None)
+    with pytest.raises(pytest.skip.Exception, match="'alt' not present"):
+        _tree({}, "alt", None)
+    monkeypatch.delenv(CORPUS_REQUIRED_ENV)
+    with pytest.raises(pytest.skip.Exception, match="'stock' not present"):
+        _tree({}, "stock", None)
 
 
 def test_strict_mode_passes_a_session_whose_claim_rows_all_passed(tmp_path):

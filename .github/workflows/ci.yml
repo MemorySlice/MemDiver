@@ -336,7 +336,8 @@ jobs:
   # claims (C-SYN2, C-MSL4 bare) via MEMDIVER_VOL3_BARE_VOL.
   vol3-matrix:
     name: vol3-matrix (${{ matrix.name }})
-    runs-on: ubuntu-latest
+    # Pinned: the Python 3.8 compile step needs a runner image setup-python still ships 3.8 for.
+    runs-on: ubuntu-24.04
     continue-on-error: ${{ matrix.experimental }}
     strategy:
       fail-fast: false
@@ -348,6 +349,15 @@ jobs:
           - {name: develop, spec: 'git+https://github.com/volatilityfoundation/volatility3@develop', experimental: true}
     steps:
       - uses: actions/checkout@v4
+      # vol3plugins/ and oracles/ must stay Python 3.8-compatible (older
+      # Volatility hosts). Compile with a real 3.8 first; the 3.11 setup below
+      # stays the interpreter for every later step.
+      - uses: actions/setup-python@v5
+        id: py38
+        with:
+          python-version: '3.8'
+      - name: Python 3.8 compile check (vol3plugins, oracles)
+        run: ${{ steps.py38.outputs.python-path }} -m compileall -q vol3plugins oracles
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
@@ -369,7 +379,7 @@ jobs:
       - name: vol3 plugin and oracle tests
         run: |
           export MEMDIVER_VOL3_VOL="$(dirname "$(command -v python)")/vol"
-          python -m pytest -q -n auto -rs -p no:cacheprovider tests/test_vol3plugins_*.py tests/test_oracles_*.py
+          python -m pytest -q -n auto -rs -p no:cacheprovider tests/test_vol3plugins_*.py tests/test_oracles_*.py --ignore=tests/test_vol3plugins_corpus_gate.py
       - name: make validate (in-repo samples; bare claims via the bare venv)
         run: |
           export MEMDIVER_VOL3_VOL="$(dirname "$(command -v python)")/vol"

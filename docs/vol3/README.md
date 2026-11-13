@@ -45,14 +45,14 @@ The suite also ships two stackers: one that stacks `.msl` captures as Volatility
 - Volatility 3, version 2.27 or later. Versions 2.27.0 and 2.28.2 are the ones tested (see [Compatibility](COMPATIBILITY.md)).
 - A Linux memory image (LiME) and an ISF symbol file for the target kernel, for the kernel plugins. The process plugins and `msl.*` need only a `.msl` capture or a process dump.
 
-### Recommended: `pip install memdiver`
+### Recommended: `pip install "memdiver[vol]"`
 
 ```bash
-pip install memdiver            # also installs volatility3
+pip install "memdiver[vol]"     # MemDiver plus volatility3 2.27+ (<3)
 vol -p "$(memdiver vol3 plugin-dir)" -h
 ```
 
-`memdiver vol3 plugin-dir` prints the installed `vol3plugins` directory. The plugin directory imports only the standard library and `volatility3` at module level, so `vol -h` stays fast (0.39 to 0.43 s measured with the msl plugins present). MemDiver is imported lazily and only when an encrypted or compressed `.msl` needs it.
+Volatility 3 is an optional extra (`vol`); plain `pip install memdiver` does not install it. If you already have Volatility 3, install plain `pip install memdiver` next to it and the same commands work. `memdiver vol3 plugin-dir` prints the installed `vol3plugins` directory. The plugin directory imports only the standard library and `volatility3` at module level, so `vol -h` stays fast (0.39 to 0.43 s measured with the msl plugins present). MemDiver is imported lazily and only when an encrypted or compressed `.msl` needs it.
 
 ### From a clone, without MemDiver
 
@@ -118,7 +118,7 @@ The detailed list is in [Technical details](TECHNICAL_DETAILS.md#known-limits). 
 - Paramiko drops the shared secret `K` after key exchange, so it has no proof. libssh2 and AES-SIV (gocryptfs) are synthetic-only. OpenSSH and Dropbear on the x86 images are `unverified` because `K` is wiped.
 - The fscrypt 6.16+ and hardware-wrapped paths, eCryptfs tag-1 and AES-128/192, and the WireGuard PSK paths of wireguard-go are tested with synthetic data only.
 - The kernel WireGuard preshared key is `bound-to-proven-peer`, not oracle-proven. WireGuard transport keys have no memory-only oracle.
-- The no-symbols fallbacks for dm-crypt and WireGuard (scan the physical layer without any layout) are not implemented. The plugins use ISF offsets, an exact built-in table or the kernel's own BTF, and say which.
+- `linux.dmcrypt --nosymbols` scans the physical layer for AES key schedules, pairs them (XTS and ESSIV) and binds them to LUKS headers that are resident in memory; VeraCrypt keys stay unverified. It pairs only the layouts it knows (x86 AES-NI 6.8, arm64 CE and packed neighbours): the 6.10+ `aes_xts_key` layout and the generic `xts(ecb(aes))` template are not paired. WireGuard has no no-symbols fallback. Without `--nosymbols`, the plugins use ISF offsets, an exact built-in table or the kernel's own BTF, and say which.
 - The oracle step `O3` (page-cache proof for dm-crypt) is not available on AArch64.
 - Plugin path arguments (for example `--offsets`, `--oracle-sample`) are read as given. They are not sandboxed by Volatility.
 

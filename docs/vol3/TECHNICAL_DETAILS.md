@@ -186,7 +186,7 @@ Collected from the "open" lines of the execution log. None of these changes a `p
 
 **WireGuard**
 
-- The no-symbols fallback is **not implemented** for `linux.wireguard` either.
+- The no-symbols fallback exists only for `linux.dmcrypt` (`--nosymbols`); `linux.wireguard` has none.
 - The kernel preshared key is `bound-to-proven-peer`, not oracle-proven (no in-flight handshake exists on the captures). Transport keys have no memory-only oracle. No kernel WireGuard keylog exists on the capture (it would need kprobe or eBPF), so the transport keys have no ground truth.
 - wireguard-go: the PSK paths other than the real `responseCreated` case, the rejected paths, the `--pid` image mode and x86_64 or Tailscale layouts were tested with synthetic data only.
 

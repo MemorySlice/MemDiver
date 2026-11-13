@@ -5,7 +5,7 @@
 ### Installation
 
 ```bash
-pip install memdiver                         # installs volatility3 too
+pip install "memdiver[vol]"                  # MemDiver + volatility3 2.27+ (<3); an existing vol also works
 P="$(memdiver vol3 plugin-dir)"              # the vol3plugins directory
 
 vol -p "$P" -h                               # lists the plugins below
