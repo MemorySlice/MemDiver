@@ -24,6 +24,9 @@
 #  15 (opt-in, --dm-ciphers) non-AES dm-crypt (capture v2e): LUKS2
 #     serpent-xts + twofish-xts (ext4), plain serpent-cbc-essiv (ext4) and a
 #     VeraCrypt AES-Twofish-Serpent cascade (3 stacked dm devices, FAT)
+#  4b (automatic, no flag) WireGuard lone host: gtwgL in the root netns, its
+#     peer OUTSIDE the VM; only when the host put wg_lone_host.peer into
+#     --state first (acquire_dump.sh --wg-lone-host, wg_lone_host_peer.sh)
 # and writes the ground truth to OUT/secrets.json (schema memdiver-secrets-gt/1,
 # see README.md) plus OUT/secrets.tar.gz with the raw artefacts, and
 # OUT/samples.sha256 (path + sha256 of every plaintext sample file planted).
@@ -44,7 +47,8 @@
 #                        fscrypt,ecryptfs,gocryptfs,ssh,ssh_tier_a,btf,
 #                        siblings,siblings_frames,lineage,lineage_collect,
 #                        patched_code,patched_code_collect,luks2_x192,plain_x192,
-#                        luks2_serpent,luks2_twofish,plain_serpent_cbc,vc_cascade
+#                        luks2_serpent,luks2_twofish,plain_serpent_cbc,vc_cascade,
+#                        wg_lone_host
 #   --siblings           also plant item 11 (sibling groups, capture v2b);
 #                        off by default, so older captures are reproducible
 #   --lineage-cases      also plant item 12 (lineage edge cases, capture v2c);
@@ -91,7 +95,7 @@ while (( $# > 0 )); do
         --patched-code) PATCHED_CODE=1; shift ;;
         --dm-aes192) DM_AES192=1; shift ;;
         --dm-ciphers) DM_CIPHERS=1; shift ;;
-        -h|--help) sed -n '2,59p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,63p' "$0"; exit 0 ;;
         *) echo "unknown flag: $1" >&2; exit 2 ;;
     esac
 done
@@ -106,6 +110,10 @@ SIB="${STATE}/siblings"
 mkdir -p "${OUT}" "${ART}/keys" "${STATE}"
 chmod 700 "${STATE}"
 rm -f "${FRAGS}"
+# Item 4b (WireGuard lone host) is triggered by the host's peer file, not a flag.
+WG_LONE_PEER_FILE="${STATE}/wg_lone_host.peer"
+WG_LONE=0
+if [[ -s "${WG_LONE_PEER_FILE}" ]]; then WG_LONE=1; fi
 SAMPLES="${OUT}/samples.sha256"
 : > "${SAMPLES}"
 exec > >(tee -a "${OUT}/stage.log") 2>&1
@@ -599,6 +607,112 @@ item_wireguard_finish() {
 }
 
 # --------------------------------------------------------------------------
+# Item 4b: WireGuard lone host -- the peer is OUTSIDE the VM
+# --------------------------------------------------------------------------
+# Runs only when the host dropped ${STATE}/wg_lone_host.peer before this script
+# (acquire_dump.sh --wg-lone-host; host side: wg_lone_host_peer.sh). No flag:
+# without that file nothing below runs. The interface lives in the ROOT netns
+# so its UDP leaves through the guest's real NIC (QEMU slirp NATs it to the
+# host) without a veth/NAT/ip_forward detour; gtwgA/gtwgB stay untouched.
+# Key exchange: the guest creates wgL.key here and publishes wgL.pub in
+# ${STATE}; the host reads it over SSH while this script runs and registers it
+# with the remote peer, so the first handshakes may fail until then.
+
+WG_LONE_IF=gtwgL
+WG_PUBKEY_RE='^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw480]=$'
+IPV4_RE='[0-9]{1,3}(\.[0-9]{1,3}){3}'
+
+# Parse the host-written KEY=VALUE peer file (data, never sourced) into WGL_*.
+# Split on the first '=' by hand: `IFS='=' read` drops a key's trailing '='.
+wg_lone_read_peer() {   # FILE
+    local line value
+    WGL_PEER_PUB=""; WGL_ENDPOINT=""; WGL_GUEST_ADDRESS=10.201.0.1/24
+    WGL_PEER_ADDRESS=10.201.0.2; WGL_LISTEN_PORT=51821; WGL_RUNNER=unknown
+    while IFS= read -r line || [[ -n "${line}" ]]; do
+        [[ "${line}" == *=* ]] || continue
+        value="${line#*=}"
+        case "${line%%=*}" in
+            PEER_PUBLIC_KEY) WGL_PEER_PUB="${value}" ;;
+            PEER_ENDPOINT) WGL_ENDPOINT="${value}" ;;
+            GUEST_ADDRESS) WGL_GUEST_ADDRESS="${value}" ;;
+            PEER_ADDRESS) WGL_PEER_ADDRESS="${value}" ;;
+            GUEST_LISTEN_PORT) WGL_LISTEN_PORT="${value}" ;;
+            RUNNER) WGL_RUNNER="${value}" ;;
+        esac
+    done < "$1"
+    [[ "${WGL_PEER_PUB}" =~ ${WG_PUBKEY_RE} ]] || { log "lone host: bad PEER_PUBLIC_KEY"; return 1; }
+    [[ "${WGL_ENDPOINT}" =~ ^${IPV4_RE}:[0-9]{1,5}$ ]] || { log "lone host: bad PEER_ENDPOINT"; return 1; }
+    [[ "${WGL_GUEST_ADDRESS}" =~ ^${IPV4_RE}/[0-9]{1,2}$ ]] || { log "lone host: bad GUEST_ADDRESS"; return 1; }
+    [[ "${WGL_PEER_ADDRESS}" =~ ^${IPV4_RE}$ ]] || { log "lone host: bad PEER_ADDRESS"; return 1; }
+    [[ "${WGL_LISTEN_PORT}" =~ ^[0-9]{1,5}$ ]] || { log "lone host: bad GUEST_LISTEN_PORT"; return 1; }
+    [[ "${WGL_RUNNER}" =~ ^[a-z-]{1,32}$ ]] || WGL_RUNNER=unknown
+}
+
+wg_lone_latest_handshake() {
+    wg show "${WG_LONE_IF}" latest-handshakes | awk -v p="${WGL_PEER_PUB}" '$1==p{print $2}'
+}
+
+item_wg_lone_host_start() {
+    wg_lone_read_peer "${WG_LONE_PEER_FILE}"
+    cp "${WG_LONE_PEER_FILE}" "${ART}/wg_lone_host.peer"
+    [[ -s "${STATE}/wgL.key" ]] || { (umask 077; wg genkey > "${STATE}/wgL.key"); }
+    wg pubkey < "${STATE}/wgL.key" > "${STATE}/wgL.pub"
+    ip link show "${WG_LONE_IF}" >/dev/null 2>&1 || ip link add "${WG_LONE_IF}" type wireguard
+    local p   # a re-run with a new host peer key must not keep the stale peer
+    for p in $(wg show "${WG_LONE_IF}" peers); do
+        [[ "${p}" == "${WGL_PEER_PUB}" ]] || wg set "${WG_LONE_IF}" peer "${p}" remove
+    done
+    wg set "${WG_LONE_IF}" private-key "${STATE}/wgL.key" listen-port "${WGL_LISTEN_PORT}" \
+        peer "${WGL_PEER_PUB}" endpoint "${WGL_ENDPOINT}" \
+            allowed-ips "${WGL_PEER_ADDRESS}/32" persistent-keepalive 5
+    ip addr replace "${WGL_GUEST_ADDRESS}" dev "${WG_LONE_IF}"
+    ip link set "${WG_LONE_IF}" up
+    start_detached "${STATE}/wg_ping_L.pid" ping -i 1 "${WGL_PEER_ADDRESS}"
+    log "wireguard lone host: ${WG_LONE_IF} -> ${WGL_ENDPOINT} (runner ${WGL_RUNNER}); guest pubkey in ${STATE}/wgL.pub"
+}
+
+# Right before item_wireguard_finish: note the first handshake, so the rekey
+# wait below overlaps the A<->B one instead of adding to it.
+item_wg_lone_host_mark() {
+    wg_lone_read_peer "${WG_LONE_PEER_FILE}"
+    local i h=0
+    for i in $(seq 1 60); do
+        h="$(wg_lone_latest_handshake)"
+        [[ -n "${h}" && "${h}" != 0 ]] && break
+        sleep 1
+    done
+    echo "${h:-0}" > "${STATE}/wgL_first_handshake.txt"
+    date +%s > "${STATE}/wgL_mark.txt"
+    log "wireguard lone host: handshake ${h:-0} after ${i}s"
+}
+
+item_wg_lone_host_finish() {
+    wg_lone_read_peer "${WG_LONE_PEER_FILE}"
+    local first mark now rekeyed=false netns_inum
+    first="$(cat "${STATE}/wgL_first_handshake.txt" 2>/dev/null || echo 0)"
+    mark="$(cat "${STATE}/wgL_mark.txt" 2>/dev/null || date +%s)"
+    while [[ "${first}" != 0 ]]; do
+        now="$(wg_lone_latest_handshake)"
+        if [[ -n "${now}" && "${now}" -gt "${first}" ]]; then rekeyed=true; break; fi
+        (( $(date +%s) - mark < WG_REKEY_WAIT )) || break
+        sleep 5
+    done
+    [[ "${first}" != 0 ]] || first="$(wg_lone_latest_handshake)"
+    log "wireguard lone host: first handshake ${first:-0}, rekey observed=${rekeyed}"
+    netns_inum="$(stat -L -c %i /proc/self/ns/net)"
+    # The root netns holds only this WireGuard interface (A/B live in their netns).
+    wg show all dump > "${ART}/wg_dump_${WG_LONE_IF}.txt"
+    gt wg "${FRAGS}" root "${ART}/wg_dump_${WG_LONE_IF}.txt" \
+        "{\"role\": \"lone host; peer outside the VM (${WGL_RUNNER} on the capture host)\", \"rekey_observed\": ${rekeyed}, \"first_handshake_unix\": ${first:-0}, \"netns_inum\": ${netns_inum}, \"peer_runner\": \"${WGL_RUNNER}\"}"
+    gt key "${FRAGS}" wireguard.L.private wireguard-x25519-private \
+        "$(base64 -d < "${STATE}/wgL.key" | od -An -v -tx1 | tr -d ' \n')" "wireguard:wgL" \
+        "root netns ${WG_LONE_IF}; lone host, peer outside the VM"
+    if [[ -z "${first}" || "${first}" == 0 ]]; then
+        gt gap "${FRAGS}" wg_lone_host "no handshake with the peer outside the VM (${WGL_ENDPOINT}); host key registration or slirp UDP failed"
+    fi
+}
+
+# --------------------------------------------------------------------------
 # Item 5: fscrypt v1 + v2
 # --------------------------------------------------------------------------
 
@@ -1051,6 +1165,7 @@ main() {
     # and fscrypt legacy key lookups below fail even as root.
     keyctl link @u @s >/dev/null 2>&1 || log "keyctl link @u @s failed"
     run_item wireguard item_wireguard_start
+    if (( WG_LONE )); then run_item wg_lone_host item_wg_lone_host_start; fi
     run_item luks2 item_luks2
     run_item luks1 item_luks1
     run_item veracrypt item_veracrypt
@@ -1069,7 +1184,9 @@ main() {
     if (( LINEAGE )); then run_item lineage item_lineage; fi
     if (( PATCHED_CODE )); then run_item patched_code item_patched_code; fi
     run_item btf item_btf
+    if (( WG_LONE )); then run_item wg_lone_host item_wg_lone_host_mark; fi
     run_item wireguard item_wireguard_finish
+    if (( WG_LONE )); then run_item wg_lone_host item_wg_lone_host_finish; fi
     global_ground_truth
     if (( SIBLINGS )); then run_item siblings_frames item_siblings_frames; fi
     if (( LINEAGE )); then run_item lineage_collect item_lineage_collect; fi

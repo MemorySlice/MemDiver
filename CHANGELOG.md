@@ -43,7 +43,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `04 00 00 00 || receiver_index` from the keypair's own indices, index-free fallback; verdict
   `oracle:packet-residue`; same `--no-packet-residue` and `wg-transport.json` fields; about 0.2 s
   per slice). Absence of residue is never
-  evidence against a key. Not measured: AArch64, and TX-ciphertext residue on a lone kernel host.
+  evidence against a key. Also observed outside the gate: on one AArch64 capture (AArch64-capable
+  vol fork) the current keypair is proven, and on one lone-host capture (peer outside the VM) the
+  current `send` key is proven by outgoing packets left encrypted in place.
+- Capture rig: `acquire_dump.sh --wg-lone-host` adds a kernel WireGuard interface (`gtwgL`) whose
+  peer is a Docker container on the capture host (auto-detected, free UDP port, no extra
+  arguments; host `wg-quick` fallback). `secrets_stage.sh` sets it up only when the peer file is
+  present, so other captures are unchanged; helper `tools/vol3_capture/wg_lone_host_peer.sh`.
 
 ### Changed
 - XTS keys with equal halves (refused by OpenSSL) no longer fall back to pure Python:

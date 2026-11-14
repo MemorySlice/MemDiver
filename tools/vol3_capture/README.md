@@ -35,6 +35,7 @@ python3 tools/vol3_capture/residency_check.py dump.lime dump.secrets.json
 | `ssh_tier_a/libssh_client.c` | guest (built there with `libssh-dev`) | item 8b: libssh client that completes one key exchange, then stays connected and idle |
 | `ssh_tier_a/gt_server.py` | guest | item 8b: paramiko server peer that logs K, H, session_id, keys A–F and the negotiated algorithms |
 | `export_containers.sh` | guest (root), **after** the dump | packs the encrypted images/dirs + `samples.sha256` into a sparse `containers.tar` for a later mount proof |
+| `wg_lone_host_peer.sh` | host | item 4b: WireGuard peer **outside** the VM (Docker, else host `wg-quick`); writes the peer file the stage looks for (see "WireGuard lone host") |
 | `paging_probe.py` | guest | page-table depth (4 vs 5 levels) for `kernel.paging` |
 | `mount_proof.sh` | host (Docker) | mount proof: plugin-recovered keys open the exported containers (see "Mount proof") |
 | `mount_proof/Dockerfile`, `mount_proof/kernel_proof.sh` | Docker (privileged) | runner image; kernel dm-crypt/fscrypt/FUSE half of the proof |
@@ -54,6 +55,7 @@ secrets_stage.sh [--out DIR] [--state DIR] [--wg-rekey-wait SECS] [--no-install]
   --state DIR         disk-backed dir for loop images + key files (default /var/lib/memdiver-gt)
   --wg-rekey-wait N   wait up to N s for one WireGuard rekey (default 135; 0 = no wait)
   --skip LIST         comma list of luks2,luks1,veracrypt,wireguard,fscrypt,ecryptfs,gocryptfs,ssh,ssh_tier_a,btf
+                      (also wg_lone_host, item 4b, which has no flag: see "WireGuard lone host")
 ```
 
 The script is idempotent: key material and images persist in `--state`; an
@@ -69,6 +71,7 @@ It never drops caches.
 | 2 | LUKS1 | 320 MiB loop (`--direct-io=off`), `aes-cbc-essiv:sha256`, 256-bit key, XFS at `/mnt/gt_luks1` | volume key; hex key in the dm table |
 | 3 | VeraCrypt | 64 MiB container (AES, SHA-512, FAT) created with the official `veracrypt` console .deb from launchpad (URL + sha256 recorded in `artefacts/veracrypt_source.txt`), opened with `cryptsetup open --type tcrypt --veracrypt`, mounted at `/mnt/gt_veracrypt` | volume key from the dm table. If no VeraCrypt build exists for the distro/arch, the item is recorded in `gaps[]` and **not** faked |
 | 4 | WireGuard | netns `gtwgA` ↔ `gtwgB` over veth, PSK on that pair, persistent ping traffic; `gtwgA` has a third peer C whose endpoint (192.0.2.1, TEST-NET-1) never answers → a handshake permanently in flight; waits for one rekey (REKEY_AFTER_TIME 120 s) | static private keys A/B (C's private key is generated but never configured), PSK, `wg show all dump` of both namespaces, `rekey_observed` |
+| 4b | WireGuard lone host (automatic) | only when the host dropped `wg_lone_host.peer` into `--state` before the run (no flag): `gtwgL` in the **root** netns, peer outside the VM at the host's endpoint (`10.0.2.2:<port>` under QEMU user networking), `persistent-keepalive 5`, pings both ways, waits for one rekey overlapping item 4's wait | guest private key `wireguard.L.private`, `wg show all dump` of the root netns (netns `root`, `netns_inum`, `role`, `rekey_observed`, `peer_runner`); no handshake → `wg_lone_host` gap. The outside peer's own dump is written by the host |
 | 5 | fscrypt | 128 MiB ext4 `-O encrypt` loop at `/mnt/gt_fscrypt`, `v1/` (descriptor) and `v2/` (identifier) directories, AES-256-XTS / AES-256-CTS, both keys in the **filesystem** keyring (survives the SSH session). The v1 descriptor is **derived**: SHA-512(SHA-512(master key))[:8], as e4crypt/fscryptctl/fscrypt do. The v1 key is also added the legacy way, as `logon fscrypt:<descriptor>` (payload `struct fscrypt_key {u32 mode=1; u8 raw[64]; u32 size=64}`) in root's user keyring | 64-byte master keys, v1 descriptor (`descriptor_derived`, `descriptor_derivation`), `legacy_logon_key {description, type, key_id, keyring, payload}`, kernel-computed v2 identifier |
 | 6 | eCryptfs | `mount -t ecryptfs` with explicit options, passphrase key, AES-256 | passphrase, FEKEK (salt `0011223344556677`, 65536×SHA-512) and its signature, cross-checked against the live `ecryptfs_sig` mount option |
 | 7 | gocryptfs | `-init` + mount at `/mnt/gt_gocryptfs` with a known password | 32-byte master key (via `gocryptfs-xray -dumpmasterkey`; `-init` hides it off a tty), cipher dir, daemon PIDs |
@@ -385,6 +388,47 @@ mounted with `write_sample_files` and recorded via `record_dmcrypt`:
 A cipher or tool the guest cannot use becomes a `gaps[]` entry naming it.
 `residency_check.py` labels XTS halves by the record's block cipher
 (`serpent256-half0`, `twofish256-half1`; AES unchanged).
+
+## WireGuard lone host (item 4b, `--wg-lone-host`)
+
+Item 4 keeps both tunnel ends inside the image. Item 4b gives one capture a kernel
+WireGuard interface whose peer is **outside** the VM, so the guest's outgoing (TX)
+traffic has no in-image receiver; this measures whether TX ciphertext/plaintext residue
+survives in guest memory. With the capture rig it is one flag and nothing else:
+
+```
+acquire_dump.sh ... --secrets-stage <repo>/tools/vol3_capture/secrets_stage.sh --wg-lone-host
+```
+
+- **Runner, auto-detected on the host** by `wg_lone_host_peer.sh`: Docker when
+  `docker info` works (preferred, no root; an `alpine:3.20` + `wireguard-tools` image
+  `memdiver-wg-lone-host:1` is built once; kernel WireGuard in Docker's VM, else a
+  `wireguard-go` image built from source), else a host `wg-quick` (each root command is
+  printed before it runs under `sudo`), else a clear error before the VM boots.
+- **Addressing**: tunnel `10.201.0.0/24` (guest `.1`, outside peer `.2`). The peer
+  listens on a free UDP port published on `127.0.0.1` only, which QEMU slirp exposes to
+  the guest as `10.0.2.2`. The guest initiates (keepalive 5 s), so slirp NATs the replies
+  without a `hostfwd`; the peer learns the guest's endpoint from the handshake.
+- **Root netns, not a new netns**: UDP leaves through the guest's real NIC without a
+  veth + NAT + `ip_forward` detour, and `gtwgA`/`gtwgB` stay untouched (the root netns
+  holds only `gtwgL`, so its `wg show all dump` is this interface alone).
+- **Keys**: the host's peer key is created inside the container (`wg genkey`); the guest
+  creates `wgL.key` itself and publishes `wgL.pub` in `--state`. While the stage runs,
+  `acquire_dump.sh` polls for it over SSH and registers it with the outside peer
+  (`wg_lone_host_peer.sh add-guest`), which then pings the guest. Handshakes fail until
+  that registration (seconds after item 4b starts).
+- **Trigger**: `acquire_dump.sh` copies `wg_lone_host.peer` (KEY=VALUE: `RUNNER`,
+  `PEER_PUBLIC_KEY`, `PEER_ENDPOINT`, `GUEST_ADDRESS`, `PEER_ADDRESS`,
+  `GUEST_LISTEN_PORT`; parsed as data, validated, never sourced) into the stage's
+  `--state` dir before running it. No file, no item 4b: other captures are unchanged.
+- **Host-side ground truth** next to the capture: `<artifact>.wg_lone_host_peer.dump`
+  (`wg show all dump` of the outside peer, incl. its private key; parseable by
+  `gt_json.parse_wg_dump`) and `<artifact>.wg_lone_host_peer.env` (runner, port,
+  container, mode, both public keys); `.meta.json` gets `wg_lone_host_peer_dump_path`.
+  The container is removed at teardown, or kept under `--keep-running` (the log prints
+  the `wg_lone_host_peer.sh down` command).
+- Standalone: `wg_lone_host_peer.sh up DIR` / `add-guest DIR PUBKEY` / `status DIR` /
+  `dump DIR OUT` / `down DIR`; `WG_LONE_HOST_ENDPOINT_IP` overrides `10.0.2.2`.
 
 ## Building the ISF (symbol table) for the dump
 

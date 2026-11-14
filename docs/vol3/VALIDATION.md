@@ -71,7 +71,7 @@ C-DM1                        2.27.0           passed        ...
 C-DM1                        2.28.2           passed        ...
 C-LA57/dmcrypt               2.27.0           passed        ...
 ...
-claim rows: 124; passed 124
+claim rows: 179; passed 179
 ```
 
 A claim with several cases shows the case after a slash: the plugin for `C-LA57`, the capture (`4level`, `la57`, `v2b`, ...) for `C-EC2`, `C-SSH1` and `C-WG4`, the implementation or corpus run for the slice claims.
@@ -200,4 +200,4 @@ vol -p "$(memdiver vol3 plugin-dir)" -s symbols --offline \
 | wireguard on the 4-level capture, stock 2.27 | 6.8 to 7.3 s warm | log |
 | stock 2.28.2 cold run | about 74 s (ISF schema validation); 90.7 s for `linux.dmcrypt` on the first cold run | log |
 | gocryptfs full-image proof | 74 s cold, 7 s warm | log |
-| whole gate with every corpus variable set | full strict run of 2026-11-13 on 2.27.0, 2.28.2 and bare vol, Docker available: 124 claim rows, 124 passed, 0 failed, 0 skipped, wall time 30 min 47 s | log |
+| whole gate with every corpus variable set | full strict run of 2026-11-14 on 2.27.0, 2.28.2 and bare vol, Docker available: 179 claim rows (39 claim IDs), 179 passed, 0 failed, 0 skipped, 205 tests, wall time 1 h 55 min (the machine was also running a VM capture; the 124-row run of 2026-11-13 took 30 min 47 s) | log |
