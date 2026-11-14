@@ -343,6 +343,15 @@ class AnalysisCandidatesRequest(KeyMaterialFields, RegionFilterFields, MemoryOve
     #: "annotate" (default, non-destructive: each region gains ``heap``),
     #: "mask" (allocator metadata removed, ``stages.heap_masked``) or "off".
     heap_policy: str = "annotate"
+    #: Consensus regime (NOT ``alignment``, the integer byte alignment): auto |
+    #: virtual_address | module_relative | module_offset | file_offset.
+    align_by: str = "auto"
+    #: "all" (default) or "private" (process views of one image only).
+    frames: str = "all"
+    #: Append pointer-propagated heap objects (VA / module_relative builds).
+    propagate: bool = False
+    #: "first" (default) or "all": entropy over every member's bytes.
+    entropy_from: str = "first"
 
 
 class KeySecretFields(KeyMaterialFields):

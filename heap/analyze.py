@@ -91,6 +91,20 @@ def analyze_heap(source: Any, allocator: Any = AUTO_HINT, *,
     return _cached(key, lambda: _analyze_source(source, hint, base_va, options))
 
 
+def analyze_heap_in_context(source: Any) -> Tuple[HeapLayout, DetectContext]:
+    """``analyze_heap(source)`` of an opened source, plus the context it used.
+
+    The context keeps the per-allocator parses (e.g. the Go ``GoHeap``), so a
+    caller that needs more than the layout reuses them instead of parsing the
+    heap again. On a layout cache hit the context is fresh and parses lazily.
+    """
+    options = ParseOptions(max_chunks=DEFAULT_MAX_CHUNKS, regions=None)
+    ctx = DetectContext(source)
+    key = _source_cache_key(source, None, None, options)
+    layout = _cached(key, lambda: _analyze_source(source, None, None, options, ctx))
+    return layout, ctx
+
+
 def clear_heap_cache() -> None:
     """Forget every cached :class:`HeapLayout`."""
     with _cache_lock:
@@ -181,8 +195,10 @@ def _analyze_path(path: Path, hint: Optional[AllocatorKind],
 
 
 def _analyze_source(source: Any, hint: Optional[AllocatorKind],
-                    base_va: Optional[int], options: ParseOptions) -> HeapLayout:
-    ctx = DetectContext(source, base_va=base_va)
+                    base_va: Optional[int], options: ParseOptions,
+                    ctx: Optional[DetectContext] = None) -> HeapLayout:
+    if ctx is None:
+        ctx = DetectContext(source, base_va=base_va)
     detection, notes = _detect(ctx, hint)
     attempts = _attempt_order(detection, hint)
     layout, records = _parse_first_usable(ctx, attempts, options)
@@ -291,5 +307,5 @@ def _chosen_evidence(detection: DetectionResult,
     return tuple(match.evidence) if match is not None else ()
 
 
-__all__ = ["analyze_heap", "clear_heap_cache", "heap_cache_size",
+__all__ = ["analyze_heap", "analyze_heap_in_context", "clear_heap_cache", "heap_cache_size",
            "parse_allocator_hint", "CACHE_SIZE", "DEFAULT_MAX_CHUNKS"]

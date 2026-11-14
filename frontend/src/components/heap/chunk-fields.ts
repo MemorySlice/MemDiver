@@ -12,6 +12,9 @@ const PREFERRED_FIELDS: Readonly<Partial<Record<HeapAllocatorKind, readonly stri
   scudo: ["class_id", "state", "origin", "size_or_unused", "offset", "checksum"],
   mallocng: ["slot_idx", "sizeclass", "meta_va", "group_va", "header_ok"],
   jemalloc: ["stride_score"],
+  golang: [
+    "span_start", "spanclass", "noscan", "index", "alloc_state", "span_kind", "span_source", "mspan_va",
+  ],
 };
 
 /** ptmalloc/dlmalloc low size-word bits. */

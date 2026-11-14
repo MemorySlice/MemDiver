@@ -12,6 +12,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -37,9 +38,16 @@ from memdiver.engine.resources.format_oracle import (
 REPO = Path(__file__).resolve().parent.parent
 LUKS = REPO / "tests" / "fixtures" / "luks"
 EXPECTED_KINDS = {
-    "aead-generic", "gocryptfs-gcm", "luks", "ssh-kdf-consistency",
-    "x25519-dh-consistency", "x25519-pubkey", "xts-fsmagic",
+    "aead-generic", "derived-state", "gocryptfs-gcm", "luks", "packet-residue",
+    "ssh-kdf-consistency", "x25519-dh-consistency", "x25519-pubkey", "xts-fsmagic",
 }
+
+
+def test_frontend_offline_kind_list_mirrors_the_formats():
+    """``KNOWN_ORACLE_KINDS`` (frontend/src/api/vol3.ts) is the offline copy of the kinds."""
+    source = (REPO / "frontend" / "src" / "api" / "vol3.ts").read_text(encoding="utf-8")
+    block = source.split("export const KNOWN_ORACLE_KINDS = [", 1)[1].split("]", 1)[0]
+    assert set(re.findall(r'"([a-z0-9-]+)"', block)) == EXPECTED_KINDS
 
 
 def _gt_key(name: str) -> bytes:
@@ -246,9 +254,9 @@ def test_load_oracle_on_the_builtin_path_builds_the_adapter():
 # -- producers ---------------------------------------------------------------
 
 
-def test_list_format_oracles_result_lists_all_seven():
+def test_list_format_oracles_result_lists_every_kind():
     payload = tools_format_oracle.list_format_oracles_result().payload
-    assert payload["count"] == 7
+    assert payload["count"] == len(EXPECTED_KINDS)
     assert {f["kind"] for f in payload["formats"]} == EXPECTED_KINDS
     for row in payload["formats"]:
         assert {"candidate_lengths", "cost_us", "sample_kind", "unique"} <= set(row)
@@ -429,7 +437,7 @@ def _luks_run(tmp_path: Path, name: str = "luks2-default") -> Path:
 
 def test_rest_list_formats(client):
     body = client.get("/api/oracles/formats").json()
-    assert body["count"] == 7 and {f["kind"] for f in body["formats"]} == EXPECTED_KINDS
+    assert body["count"] == len(EXPECTED_KINDS) and {f["kind"] for f in body["formats"]} == EXPECTED_KINDS
 
 
 def test_rest_add_arm_dry_run_smoke_test_delete(client, tmp_path):

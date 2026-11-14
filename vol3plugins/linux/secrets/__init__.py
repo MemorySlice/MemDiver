@@ -9,6 +9,12 @@ What lives here
 ---------------
 * ``aes``           -- AES block/ECB/CBC/XTS/GCM/SIV, dm-crypt ESSIV, and the exact key-schedule
   layouts the kernel keeps in ``struct crypto_aes_ctx`` (``key_enc`` / ``key_dec``).
+* ``serpent``       -- Serpent in the Linux (NESSIE) byte order, bitsliced ECB, and
+  ``kernel_ctx`` / ``key_from_ctx`` for ``struct serpent_ctx`` (post-S-box subkeys). Pure Python.
+* ``twofish``       -- Twofish with the kernel's fused-MDS tables (``struct twofish_ctx``), and
+  ``key_from_ctx`` (meet-in-the-middle on the h() byte chains). Pure Python.
+* ``blockmodes``    -- dm-crypt XTS/CBC and the kernel IV generators for any 16-byte block
+  cipher, which the caller passes in.
 * ``chacha``        -- ChaCha20, HChaCha20, Poly1305 and (X)ChaCha20-Poly1305, pure Python only:
   the no-library tier of the gocryptfs format oracle (XChaCha vaults).
 * ``x25519``        -- RFC 7748 X25519 (WireGuard static and ephemeral keys), clamping.

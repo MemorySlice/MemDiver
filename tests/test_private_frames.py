@@ -263,8 +263,9 @@ def test_default_classifier_maps_classified_pages_to_spans(monkeypatch):
                              same_address_space={})
     seen = {}
 
-    def fake_classify(ctx, pids):
+    def fake_classify(ctx, pids, adapters=None):
         seen["pids"] = pids
+        seen["adapters"] = adapters
         return result
 
     import memdiver.core.image.context as ctx_mod
@@ -280,3 +281,87 @@ def test_default_classifier_maps_classified_pages_to_spans(monkeypatch):
     with pytest.raises(CapabilityError) as err:
         pf.classify_view_sources(srcs)
     assert err.value.code == FRAMES_UNAVAILABLE
+
+
+def test_default_classifier_reuses_the_views_process_adapters(monkeypatch):
+    """The open ProcessAdapter of a view (cached VMAs + page_frames) goes to the classifier."""
+    from memdiver.core.image.adapters import ProcessAdapter
+    adapter = ProcessAdapter.__new__(ProcessAdapter)  # no image: only the identity matters
+    result = SimpleNamespace(classification=SimpleNamespace(pages=[]), same_address_space={})
+    seen = {}
+
+    def fake_classify(ctx, pids, adapters=None):
+        seen["adapters"] = adapters
+        return result
+
+    import memdiver.core.image.context as ctx_mod
+    import memdiver.core.image.page_sharing as ps
+    monkeypatch.setattr(ctx_mod, "image_context_for", lambda d, p: "ctx")
+    monkeypatch.setattr(ps, "classify_processes", fake_classify)
+    srcs = [SimpleNamespace(descriptor=SimpleNamespace(pid=7), path="/x.mdview",
+                            open_adapter=adapter),
+            SimpleNamespace(descriptor=SimpleNamespace(pid=8), path="/y.mdview",
+                            open_adapter=object())]
+    pf.classify_view_sources(srcs)
+    assert seen["adapters"] == {7: adapter}  # a non-process adapter is never passed
+
+
+def test_last_classification_is_remembered_per_image_and_member_set(tmp_path):
+    from memdiver.core.image import private_frames as P
+    P.clear_last_classification()
+    key = P._classification_key(tmp_path / "i.lime", [3, 1])
+    P._last_classification[key] = "result"
+    assert P.last_classification(tmp_path / "i.lime", [1, 3]) == "result"  # order-free
+    assert P.last_classification(tmp_path / "i.lime", [1]) is None
+    assert P.last_classification(tmp_path / "o.lime", [1, 3]) is None
+    P.clear_last_classification()
+    assert P.last_classification(tmp_path / "i.lime", [1, 3]) is None
+
+
+# -- the classification travels on the report / consensus, not a global ----------------
+
+def _fake_group_classifier(monkeypatch):
+    """Fake ``classify_processes``: one distinct result object per member set."""
+    import memdiver.core.image.context as ctx_mod
+    import memdiver.core.image.page_sharing as ps
+    results = {}
+
+    def fake_classify(ctx, pids, adapters=None):
+        pages = [SimpleNamespace(member=pid, va=0x555500000000, length=P,
+                                 share_class="private_dirty") for pid in pids]
+        return results.setdefault(tuple(pids), SimpleNamespace(
+            classification=SimpleNamespace(pages=pages), same_address_space={}))
+
+    monkeypatch.setattr(ctx_mod, "image_context_for",
+                        lambda d, p: SimpleNamespace(image_path=p.parent / "img.lime"))
+    monkeypatch.setattr(ps, "classify_processes", fake_classify)
+    return results
+
+
+def test_default_classifier_puts_its_classification_on_the_report(tmp_path, monkeypatch):
+    results = _fake_group_classifier(monkeypatch)
+    srcs = [_view(tmp_path, m, 0x555500000000) for m in (1, 2)]
+    _, report = restrict_to_private_frames(srcs)
+    assert report.classification is results[(101, 102)]
+    assert "classification" not in report.diagnostic().details
+    _, custom = restrict_to_private_frames(srcs, classifier=_heap_private_classifier)
+    assert custom.classification is None
+
+
+def test_interleaved_classifications_do_not_interfere(tmp_path, monkeypatch):
+    """Two member sets of one image classified back to back keep their own classification."""
+    results = _fake_group_classifier(monkeypatch)
+    group_a = [_view(tmp_path, m, 0x555500000000) for m in (1, 2)]
+    group_b = [_view(tmp_path, m, 0x555500000000) for m in (3, 4)]
+    cm_a = _build(group_a, frames="private")
+    cm_b = _build(group_b, frames="private")   # evicts A from the one-entry global cache
+    assert cm_a.frame_classification is results[(101, 102)]
+    assert cm_b.frame_classification is results[(103, 104)]
+    assert pf.last_classification(tmp_path / "img.lime", [101, 102]) is None
+    assert _build(group_a).frame_classification is None   # frames="all": nothing classified
+
+
+def test_custom_classifier_seam_leaves_no_classification_on_the_consensus(tmp_path,
+                                                                          classifier):
+    srcs = [_view(tmp_path, m, 0x555500000000) for m in (1, 2)]
+    assert _build(srcs, frames="private").frame_classification is None

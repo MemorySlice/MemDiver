@@ -79,6 +79,15 @@ HEAP_POLICY_ANNOTATE = "annotate"
 HEAP_POLICY_MASK = "mask"
 HEAP_POLICIES = (HEAP_POLICY_OFF, HEAP_POLICY_ANNOTATE, HEAP_POLICY_MASK)
 
+#: ``entropy_from`` values: whose bytes the entropy gate and score read.
+#: ``"first"`` (default) = ``reference_data`` alone, the historical behaviour;
+#: ``"all"`` = every member's bytes (``member_data``): the gate keeps a window
+#: when ANY member's copy is high-entropy (max), the score uses the members'
+#: mean region entropy, so a rank no longer depends on which dump is first.
+ENTROPY_FROM_FIRST = "first"
+ENTROPY_FROM_ALL = "all"
+ENTROPY_FROM_CHOICES = (ENTROPY_FROM_FIRST, ENTROPY_FROM_ALL)
+
 #: Key-likeness weight of each ByteClass, indexed by its integer code. Evenly
 #: spaced over [0, 1] so a region's composition mean is a plain average: an
 #: INVARIANT byte contributes nothing, a KEY_CANDIDATE byte contributes fully.
@@ -180,6 +189,11 @@ class CandidateRegion:
     # :func:`memdiver.engine.candidate_heap.region_heap_annotation`. ``None``
     # otherwise, and then absent from :meth:`to_dict`.
     heap: Optional[Dict[str, Any]] = None
+    # Pointer-propagated object rows the region overlaps (``object_rows``
+    # given): ``[{path, depth, state, extent_source, object_offset, overlap}]``,
+    # see :class:`memdiver.engine.consensus_propagation.ObjectRowIndex`.
+    # ``None`` otherwise, and then absent from :meth:`to_dict`.
+    propagation: Optional[List[Dict[str, Any]]] = None
 
     def to_dict(self) -> dict:
         out = {
@@ -195,6 +209,8 @@ class CandidateRegion:
         }
         if self.heap is not None:
             out["heap"] = self.heap
+        if self.propagation is not None:
+            out["propagation"] = self.propagation
         return out
 
 
@@ -329,6 +345,55 @@ def _entropy_coverage_mask(
 def _runs_from_mask(mask: np.ndarray) -> List[tuple[int, int]]:
     """Contiguous (start, end) runs of True values in a bool mask."""
     return find_contiguous_runs(mask.astype(np.uint8), 1)
+
+
+def _entropy_inputs(
+    reference_data: bytes,
+    member_data: Optional[Sequence[bytes]],
+    entropy_from: str,
+    total_size: int,
+) -> List[bytes]:
+    """The byte streams the entropy gate and score read (see ``entropy_from``)."""
+    if entropy_from not in ENTROPY_FROM_CHOICES:
+        raise ValueError(
+            f"entropy_from={entropy_from!r} is not one of {ENTROPY_FROM_CHOICES}")
+    if entropy_from == ENTROPY_FROM_FIRST:
+        return [reference_data]
+    if not member_data:
+        raise ValueError('entropy_from="all" needs member_data (one slab per member)')
+    short = [len(d) for d in member_data if len(d) < total_size]
+    if short:
+        raise ValueError(
+            f"member_data shorter than the variance array ({short[0]} < {total_size})")
+    return list(member_data)
+
+
+def _max_entropy_profile(
+    datas: Sequence[bytes], total_size: int, window: int, step: int,
+) -> np.ndarray:
+    """Per-sample max of every stream's sliding-window entropy profile."""
+    profiles = [_entropy_profile_array(d[:total_size], window, step) for d in datas]
+    return profiles[0] if len(profiles) == 1 else np.maximum.reduce(profiles)
+
+
+def _region_entropy(datas: Sequence[bytes], start: int, end: int) -> float:
+    """Mean Shannon entropy of ``[start, end)`` over *datas* (order-independent).
+
+    The mean, not the max: on v2b dropbear (VA, 4 sessions) the max let
+    regions whose entropy differs by a sampling wobble in one member overtake
+    the MAC key (rank 16 -> 18); the mean ranks it 12. ``math.fsum`` keeps the
+    value exact whatever the member order. One stream returns its own value.
+    """
+    values = [float(shannon_entropy(d[start:end])) for d in datas]
+    return values[0] if len(values) == 1 else math.fsum(values) / len(values)
+
+
+def _object_row_index(object_rows: Optional[Sequence[Any]]):
+    """An ``ObjectRowIndex`` over *object_rows*, or ``None`` when there are none."""
+    if not object_rows:
+        return None
+    from memdiver.engine.consensus_propagation import ObjectRowIndex
+    return ObjectRowIndex(object_rows)
 
 
 def _region_mean_entropy(
@@ -544,6 +609,9 @@ def reduce_search_space(
     heap_runs: Optional["HeapRoleRuns"] = None,
     heap_chunks: Optional["HeapChunkIndex"] = None,
     heap_policy: str = HEAP_POLICY_ANNOTATE,
+    entropy_from: str = ENTROPY_FROM_FIRST,
+    member_data: Optional[Sequence[bytes]] = None,
+    object_rows: Optional[Sequence[Any]] = None,
 ) -> ReductionResult:
     """Run the consensus → alignment → entropy reduction chain.
 
@@ -614,6 +682,20 @@ def reduce_search_space(
     ``stages.heap_masked``) and adds ``score_components.heap`` to each score;
     ``"off"`` ignores them. With ``heap_runs=None`` every policy is ``"off"``:
     the result is byte-identical to a call without these arguments.
+
+    ``entropy_from`` says whose bytes the entropy gate, ``mean_entropy`` and
+    ``region_entropy`` read: ``"first"`` (default, byte-identical) reads
+    ``reference_data`` -- the first member only, so ranks depend on member
+    order; ``"all"`` reads ``member_data`` (one slab-ordered byte stream per
+    member, each read at its own address, see
+    :func:`memdiver.engine.member_slab.member_slab_bytes`): the window gate and
+    ``mean_entropy`` take the per-window MAX over members, ``region_entropy``
+    (the scored value) the members' mean. Echoed as
+    ``thresholds["entropy_from"]``.
+
+    ``object_rows`` (``cm.object_rows`` of a ``propagate=True`` build) stamps
+    each region overlapping a pointer-propagated row with a ``propagation``
+    list (path, depth, state); without it no region carries one.
     """
     _validate_heap_policy(heap_policy)
     heap_active = heap_runs is not None and heap_policy != HEAP_POLICY_OFF
@@ -663,6 +745,10 @@ def reduce_search_space(
     }
     if heap_active:
         thresholds["heap_policy"] = heap_policy
+    entropy_datas = _entropy_inputs(reference_data, member_data, entropy_from,
+                                    total_size)
+    if entropy_from != ENTROPY_FROM_FIRST:
+        thresholds["entropy_from"] = entropy_from
 
     safe_emit(
         progress_callback,
@@ -738,12 +824,15 @@ def reduce_search_space(
     )
 
     entropy_step = alignment
-    cache_key = (id(reference_data), total_size, entropy_window, entropy_step)
+    cache_key: Tuple[Any, ...] = (
+        id(reference_data), total_size, entropy_window, entropy_step)
+    if entropy_from != ENTROPY_FROM_FIRST:
+        cache_key += (entropy_from, tuple(id(d) for d in entropy_datas))
     if entropy_cache is not None and entropy_cache.get("key") == cache_key:
         profile_arr = entropy_cache["profile"]
     else:
-        profile_arr = _entropy_profile_array(
-            reference_data[:total_size], entropy_window, entropy_step
+        profile_arr = _max_entropy_profile(
+            entropy_datas, total_size, entropy_window, entropy_step
         )
         if entropy_cache is not None:
             entropy_cache["key"] = cache_key
@@ -763,20 +852,24 @@ def reduce_search_space(
         ),
     )
 
+    row_index = _object_row_index(object_rows)
     regions: List[CandidateRegion] = []
     for start, end in _runs_from_mask(surviving_mask):
         if end - start < min_region:
             continue
         if max_region and end - start > max_region:
             continue
-        mean_entropy = _region_mean_entropy(
-            start, end, profile_arr, entropy_step, entropy_window, reference_data
+        mean_entropy = max(
+            _region_mean_entropy(
+                start, end, profile_arr, entropy_step, entropy_window, data
+            )
+            for data in entropy_datas
         )
         has_variance = not fallback and variance.size >= end
         mean_variance = (
             float(variance[start:end].mean()) if variance.size >= end else 0.0
         )
-        region_entropy = float(shannon_entropy(reference_data[start:end]))
+        region_entropy = _region_entropy(entropy_datas, start, end)
         # No class counts in the fallback: the pipeline has already declared
         # the variance unusable at this N, so reporting "invariant everywhere"
         # would be a classification it does not stand behind.
@@ -803,6 +896,8 @@ def reduce_search_space(
                 score=components.total,
                 score_components=components,
                 heap=heap,
+                propagation=(row_index.annotate(int(start), int(end - start))
+                             if row_index is not None else None),
             )
         )
     regions = _rank_regions(regions, order)

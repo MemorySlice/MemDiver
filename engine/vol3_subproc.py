@@ -984,6 +984,42 @@ def run_vol(
                   framework=banner.group(0) if banner else None)
 
 
+#: File suffixes vol accepts as an ISF under a ``-s`` directory.
+ISF_SUFFIXES = (".json", ".json.xz", ".json.gz", ".json.bz2")
+
+
+def isf_link_name(isf: Path) -> str:
+    """A collision-free ``linux/`` file name for *isf*: a digest of its path, then its name."""
+    import hashlib
+
+    tag = hashlib.sha256(str(isf).encode("utf-8")).hexdigest()[:8]
+    name = isf.name if isf.name.endswith(ISF_SUFFIXES) else f"{isf.name}.json"
+    return f"{tag}-{name}"
+
+
+def isf_symbol_dir(isf: PathText, work_dir: Path) -> Path:
+    """*work_dir* as a ``vol -s`` directory holding *isf* under ``linux/`` (idempotent).
+
+    vol matches ISFs by banner under ``linux/``. The entry is a symlink named by a
+    digest of the resolved ISF path, so two ISFs with equal file names never collide;
+    on a filesystem without symlinks the file is copied instead.
+    """
+    import shutil
+
+    resolved = Path(isf).resolve()
+    linux = Path(work_dir) / "linux"
+    linux.mkdir(parents=True, exist_ok=True)
+    link = linux / isf_link_name(resolved)
+    if not (link.exists() or link.is_symlink()):
+        try:
+            link.symlink_to(resolved)
+        except FileExistsError:  # a concurrent caller linked it first
+            pass
+        except OSError:  # a filesystem without symlinks
+            shutil.copyfile(resolved, link)
+    return Path(work_dir)
+
+
 def named_plugin_spec(
     plugin: str, image: Path, *,
     plugin_dirs: Sequence[Path] = (), symbol_dirs: Sequence[Path] = (),

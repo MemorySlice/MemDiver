@@ -98,5 +98,58 @@
     "choiceDesc": "A full LiME / ELF core / raw image. Opens the Image panel (probe, profile, process list) instead of importing a dump.",
     "pathNotFile": "This path is not a file.",
     "open": "Open Image panel"
+  },
+  "siblings": {
+    "title": "Siblings",
+    "hint": "Processes of one binary that can stand in for N captures. Finding them walks every member's page tables, so it runs only on request.",
+    "find": "Find siblings",
+    "running": "Finding siblings...",
+    "none": "No sibling groups found in this image.",
+    "shape": "shape: {{shape}}",
+    "buildId": "build-id {{id}}",
+    "unknown": "unknown",
+    "membersCaption": "Members of the sibling group",
+    "col": {
+      "pid": "PID",
+      "comm": "Name",
+      "role": "Role",
+      "private": "Private / RSS"
+    },
+    "role": {
+      "listener": "listener",
+      "intermediate": "intermediate",
+      "child": "child",
+      "standalone": "standalone"
+    },
+    "privatePct": "{{pct}}%",
+    "analysed": "{{n}} analysed",
+    "openGroup": "Open group in workspace",
+    "runDiff": "Run sibling differential",
+    "needTwo": "A group needs at least two analysed members.",
+    "taxonomy": {
+      "session_secret_candidate": "session secret candidate",
+      "per_process_long_term": "per-process long-term",
+      "group_tier": "group tier",
+      "unclassified": "unclassified"
+    },
+    "diff": {
+      "running": "Running sibling differential...",
+      "regimeLine": "Alignment: {{regime}} (shape {{shape}})",
+      "viewFrom": "Addresses of member",
+      "empty": "The differential found no candidates.",
+      "caption": "Ranked sibling-differential candidates",
+      "col": {
+        "rank": "Rank",
+        "member": "Member",
+        "va": "VA",
+        "length": "Length",
+        "score": "Score",
+        "regime": "Regime",
+        "taxonomy": "Taxonomy",
+        "path": "Path"
+      },
+      "jumpTitle": "Show these bytes in this member's view",
+      "notMapped": "Not mapped in this member"
+    }
   }
 }

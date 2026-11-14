@@ -369,6 +369,23 @@ mount, `write_sample_files`, a `dmcrypt[]` record via `record_dmcrypt` with
 `export_containers.sh` and `mount_proof/kernel_proof.sh` are NOT extended for these two
 volumes: they are planted and recorded only, there is no mount proof for them yet.
 
+## Serpent/Twofish/cascade dm-crypt (capture v2e, `--dm-ciphers`)
+
+Opt-in item 15 (`secrets_stage.sh --dm-ciphers`; `--skip` names `luks2_serpent`,
+`luks2_twofish`, `plain_serpent_cbc`, `vc_cascade`) adds non-AES dm-crypt volumes, each
+mounted with `write_sample_files` and recorded via `record_dmcrypt`:
+
+| mapping | mount | setup |
+| --- | --- | --- |
+| `gt_luks2_serpent` | `/mnt/gt_luks2_serpent` | LUKS2 `--cipher serpent-xts-plain64 --key-size 512`, 64-byte `--volume-key-file`, ext4; opened with cryptsetup defaults (volume key as a kernel-keyring logon key). Keyslot area `--keyslot-cipher aes-xts-plain64` (cryptsetup refuses a Serpent or Twofish keyslot cipher without AF_ALG) |
+| `gt_luks2_twofish` | `/mnt/gt_luks2_twofish` | same with `twofish-xts-plain64` |
+| `gt_plain_serpent_cbc` | `/mnt/gt_plain_serpent_cbc` | plain dm-crypt `--cipher serpent-cbc-essiv:sha256 --key-size 256 --key-file <32 random bytes>`; key read back from the live table, must equal the key file |
+| `gt_vc_cascade`, `gt_vc_cascade_1`, `gt_vc_cascade_2` | `/mnt/gt_vc_cascade` (top, FAT) | VeraCrypt `--encryption=AES-Twofish-Serpent --hash=SHA-512`, opened with `cryptsetup open --type tcrypt --veracrypt`; one `dmcrypt[]` record per stacked layer with its own key plus `lower_dm` (the dm name or loop device it sits on), `cascade_top` and `cascade_position` (0 = top); `artefacts/tcryptDump_gt_vc_cascade.txt` and `dmsetup_tree_gt_vc_cascade.txt` |
+
+A cipher or tool the guest cannot use becomes a `gaps[]` entry naming it.
+`residency_check.py` labels XTS halves by the record's block cipher
+(`serpent256-half0`, `twofish256-half1`; AES unchanged).
+
 ## Building the ISF (symbol table) for the dump
 
 `dwarf2json linux --elf <debug vmlinux>` needs about 5 GB RSS for an Ubuntu
@@ -414,6 +431,7 @@ the dbgsym vmlinux, because in-guest dwarf2json runs out of memory at 4 GiB.
 | `ubuntu-24.04-secrets-x86-la57_6.8.0-136-generic` | x86_64, TCG, `-cpu max` | 5 levels (`cpuinfo_la57` true, mmap above 2^47 honoured) | 4,294,409,312 B | 64.5 MB | 3 h 23 min |
 | `ubuntu-24.04-secrets-x86-la57-v2c_6.8.0-136-generic` (2026-11-12, capture v2c; published on Zenodo with the v1, v2b and v2d captures) | x86_64, TCG, `-cpu max,la57=on` | 5 levels | 4,294,409,312 B | v2 ISF reused (banner check) | 37 min |
 | `ubuntu-24.04-secrets-x86-4level-v2d_6.8.0-136-generic` (2026-11-13, capture v2d: `--patched-code --dm-aes192`; stage gaps `[]`, strict pslist 168/168) | x86_64, TCG, `-cpu max,la57=off` | 4 levels | 4,294,409,312 B | v2 ISF reused (banner check) | 30 min |
+| `ubuntu-24.04-secrets-x86-4level-v2e_6.8.0-136-generic` (2026-11-13, capture v2e: `--dm-ciphers`; stage gaps `[]`; the sixth capture in the Zenodo data package) | x86_64, TCG, `-cpu max,la57=off` | 4 levels | 4,294,409,312 B | v2 ISF reused (banner check) | 42.5 min |
 
 What each capture showed under Volatility 3:
 

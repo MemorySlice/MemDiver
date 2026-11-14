@@ -1,4 +1,4 @@
-"""Memory-image CLI: ``memdiver image {probe,profile,open,processes,extract,siblings}``.
+"""Memory-image CLI: ``memdiver image {probe,profile,open,processes,extract,siblings,sibling-diff}``.
 
 Thin adapters over the ``image.*`` producers in :mod:`memdiver.app.tools_image`
 (the same functions behind the REST routes and the MCP tools). Unlike REST, the
@@ -58,6 +58,37 @@ def add_image_parser(sub) -> None:
     ext.add_argument("view", metavar="VIEW", help="process .mdview descriptor")
     ext.add_argument("--out", required=True, dest="out_path", help="Output .msl path")
     _add_siblings_parser(actions)
+    _add_sibling_diff_parser(actions)
+
+
+def _pid_list(text: str) -> list:
+    """``--pids 1,2,3`` -> ``[1, 2, 3]``."""
+    return [int(p) for p in text.split(",") if p.strip()]
+
+
+def _add_sibling_diff_parser(actions) -> None:
+    diff = actions.add_parser(
+        "sibling-diff", parents=[output_parent_parser()],
+        help="Differential over one sibling group: ranked candidates per member VA")
+    diff.add_argument("image", metavar="IMAGE", help="Memory image file")
+    diff.add_argument("--isf", help="Use this ISF file instead of the cached profile")
+    diff.add_argument("--comm", help="The only sibling group of this comm (>= 2 members)")
+    diff.add_argument("--pids", type=_pid_list, help="Members to compare, e.g. 11642,11653")
+    diff.add_argument("--group", type=int,
+                      help="Index into the groups 'image siblings' lists (same --comm)")
+    diff.add_argument("--include-parent", action="store_true",
+                      help="Also compare the listener / intermediates (default: sessions)")
+    from memdiver.core.image.private_frames import FRAMES_CHOICES, FRAMES_PRIVATE
+    from memdiver.core.image.sibling_diff import ALIGN_BY_AUTO, ALIGN_BY_CHOICES
+    diff.add_argument("--frames", choices=FRAMES_CHOICES, default=FRAMES_PRIVATE,
+                      help="Compare only frames private to one member (default) or all")
+    diff.add_argument("--top", type=int, default=50, help="Candidates returned per list")
+    diff.add_argument("--align-by", choices=ALIGN_BY_CHOICES, default=ALIGN_BY_AUTO,
+                      help="Override the regime the group's shape chooses (default auto)")
+    diff.add_argument("--no-propagate", action="store_true",
+                      help="Skip pointer propagation of heap objects")
+    diff.add_argument("--case", dest="case_dir",
+                      help="Case directory or bare name for the member .mdview files")
 
 
 def _add_siblings_parser(actions) -> None:
@@ -132,10 +163,17 @@ def _cmd_image_siblings(args: argparse.Namespace) -> int:
         not args.no_split_families).payload)
 
 
+def _cmd_image_sibling_diff(args: argparse.Namespace) -> int:
+    from memdiver.app.tools_sibling_diff import sibling_diff_result
+    return emit(args, sibling_diff_result(
+        args.image, args.isf, args.comm, args.pids, args.group, args.include_parent,
+        args.frames, args.top, args.align_by, not args.no_propagate, args.case_dir).payload)
+
+
 _IMAGE_HANDLERS: Dict[str, Callable[[argparse.Namespace], int]] = {
     "probe": _cmd_image_probe, "profile": _cmd_image_profile, "open": _cmd_image_open,
     "processes": _cmd_image_processes, "extract": _cmd_image_extract,
-    "siblings": _cmd_image_siblings,
+    "siblings": _cmd_image_siblings, "sibling-diff": _cmd_image_sibling_diff,
 }
 
 

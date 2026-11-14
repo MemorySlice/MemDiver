@@ -14,6 +14,10 @@ Each row is one key, IV or MAC key with its ``Tier`` and ``Proven`` verdict
   Paramiko, libssh, wolfSSH, or any implementation whose encoded K is still resident).
 * Tier ``B`` -- ``unverified``: OpenSSH ``newkeys``/``sshenc`` structure validated.
 * Tier ``C`` -- ``unverified``: a ChaCha20 state pair or an AES schedule (Dropbear, libssh2).
+* Tier ``B``/``C`` AES and HMAC-SHA2 keys become ``oracle:derived-state`` (the key's AES
+  schedule or HMAC midstates are in the process) or ``oracle:packet-residue`` (a leftover
+  packet's MAC checks under the key) -- memory-only proof class D: a live key of that
+  algorithm in this process; the direction is still the structure's.
 * ``rejected`` -- only from a trusted Tier A struct whose own, layout-anchored K does not
   derive its own keys (no anchored K: no verdict).
 
@@ -93,7 +97,7 @@ class SSHKeys(interfaces.plugins.PluginInterface):
         return results
 
     def _exportable(self, row) -> bool:
-        return row.proven == ssh_engine.PROVEN or (
+        return ssh_engine.is_proven(row.proven) or (
             row.proven == ssh_engine.UNVERIFIED and bool(self.config.get("export_unverified")))
 
     def _export(self, results) -> None:

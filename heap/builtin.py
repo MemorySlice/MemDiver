@@ -13,8 +13,8 @@ from __future__ import annotations
 import logging
 from typing import Callable, Dict, FrozenSet, List, NamedTuple, Optional, Tuple
 
-from memdiver.heap.allocators import (generic, jemalloc, mallocng, ptmalloc2,
-                                      scudo)
+from memdiver.heap.allocators import (generic, golang, jemalloc, mallocng,
+                                      ptmalloc2, scudo)
 from memdiver.heap.detect import evidence_score, name_signals
 from memdiver.heap.model import AllocatorKind, Evidence
 from memdiver.heap.registry import (AllocatorDescriptor, DetectContext,
@@ -77,7 +77,7 @@ class BuiltinSpec(NamedTuple):
 def _parser_overrides() -> Dict[AllocatorKind, Tuple[ProbeFn, ParseFn]]:
     """Collect ``(probe, parse)`` pairs from every allocator parser module."""
     overrides: Dict[AllocatorKind, Tuple[ProbeFn, ParseFn]] = {}
-    for module in (ptmalloc2, scudo, mallocng, jemalloc, generic):
+    for module in (ptmalloc2, scudo, mallocng, jemalloc, golang, generic):
         overrides.update(module.DESCRIPTOR_OVERRIDES)
     return overrides
 
@@ -100,6 +100,9 @@ BUILTIN_SPECS: List[BuiltinSpec] = [
     _spec(AllocatorKind.MALLOCNG, 50, _levels("L0", "L1", "L2")),
     _spec(AllocatorKind.DLMALLOC, 40, _levels("L0", "L1", "L2")),
     _spec(AllocatorKind.JEMALLOC, 30, _levels("L0", "L1"), partial=True),
+    # Above ptmalloc2: a cgo binary maps glibc too, but its validated Go heap
+    # (probe_golang scores 1.0 only on validated mspans) is the primary allocator.
+    _spec(AllocatorKind.GOLANG, 60, _levels("L0", "L1", "L2"), partial=True),
     _spec(AllocatorKind.GENERIC, 0, _levels("L0", "L1"), heuristic=True),
 ]
 

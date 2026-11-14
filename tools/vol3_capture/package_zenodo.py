@@ -66,6 +66,7 @@ PUBLISHED_STEMS = (
     "ubuntu-24.04-secrets-x86-4level-v2b_6.8.0-136-generic",
     "ubuntu-24.04-secrets-x86-la57-v2c_6.8.0-136-generic",
     "ubuntu-24.04-secrets-x86-4level-v2d_6.8.0-136-generic",
+    "ubuntu-24.04-secrets-x86-4level-v2e_6.8.0-136-generic",
 )
 STEM_NOTES = {
     PUBLISHED_STEMS[0]: "capture v1, 4-level paging. Needed for the eCryptfs tag-3 claim (C-EC2): "
@@ -84,6 +85,11 @@ STEM_NOTES = {
                         "ground truth (`patched_code[]`) and AES-192-XTS dm-crypt volumes "
                         "(`gt_luks2_x192`: LUKS2; `gt_plain_x192`: plain dm-crypt), next to the LUKS1, "
                         "LUKS2 and VeraCrypt volumes.",
+    PUBLISHED_STEMS[5]: "capture v2e, 4-level paging (same kernel and symbol table as v2): Serpent and "
+                        "Twofish dm-crypt volumes (`gt_luks2_serpent`, `gt_luks2_twofish`: LUKS2 with the "
+                        "kernel keyring; `gt_plain_serpent_cbc`: plain serpent-cbc-essiv) and a VeraCrypt "
+                        "AES-Twofish-Serpent cascade (`gt_vc_cascade`, `_1`, `_2`: three stacked dm-crypt "
+                        "devices) for C-DM6, next to the LUKS1, LUKS2 and VeraCrypt volumes.",
 }
 COMPRESSED = (".lime", ".isf.json", ".containers.tar")
 OPTIONAL = (".containers.tar", ".vol3_pslist.txt")
@@ -498,7 +504,8 @@ def record_metadata(authors: list, version: str, captures: int = len(PUBLISHED_S
         "description": (
             "<p>%s full-memory LiME captures of an Ubuntu 24.04 x86_64 guest (kernel 6.8.0-136-generic, "
             "4- and 5-level paging) in which known TEST secrets were planted before the dump: dm-crypt (LUKS1, "
-            "LUKS2, VeraCrypt, AES-192-XTS LUKS2 and plain), fscrypt v1/v2, eCryptfs, gocryptfs, kernel WireGuard and SSH sessions, plus "
+            "LUKS2, VeraCrypt, AES-192-XTS LUKS2 and plain, Serpent and Twofish LUKS2, Serpent-CBC plain and a VeraCrypt "
+            "AES-Twofish-Serpent cascade), fscrypt v1/v2, eCryptfs, gocryptfs, kernel WireGuard and SSH sessions, plus "
             "sibling process groups, process-lineage edge cases and patched-code processes (an inline hook and a ptrace "
             "breakpoint next to an untouched control) with their procfs ground truth. Each capture ships its "
             "Volatility 3 symbol table (ISF), a machine-readable ground-truth sidecar and the guest-side "
@@ -509,7 +516,7 @@ def record_metadata(authors: list, version: str, captures: int = len(PUBLISHED_S
         "license": "cc-by-4.0",
         "keywords": ["memory forensics", "Volatility 3", "Linux", "LiME", "ground truth", "dm-crypt",
                      "LUKS", "fscrypt", "eCryptfs", "gocryptfs", "WireGuard", "SSH", "key recovery",
-                     "5-level paging", "process lineage", "code patching"],
+                     "5-level paging", "process lineage", "code patching", "Serpent", "Twofish", "VeraCrypt"],
         "related_identifiers": [
             {"relation": "isSupplementTo", "identifier": REPO_URL, "resource_type": "software",
              "scheme": "url"},

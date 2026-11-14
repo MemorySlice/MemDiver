@@ -21,6 +21,7 @@ from ._shared import (
 )
 from ._search_reduce_heap import (attach_reduce_heap, effective_allocator, heap_policy_of,
                                   prepare_reduce_heap)
+from ._consensus_options import consensus_regime_kwargs
 from .consensus import _load_welford_session
 from .heap_report import report_candidate_heap, report_locate_key_heap
 
@@ -262,6 +263,7 @@ def _cmd_analyze_candidates(args: argparse.Namespace) -> int:
         force=force_memory_requested(args),
         heap_policy=heap_policy_of(args),
         allocator=getattr(args, "allocator", "auto"),
+        **consensus_regime_kwargs(args),
     )
     for warning in payload["warnings"]:
         print(f"memdiver: WARNING — {warning}", file=sys.stderr)

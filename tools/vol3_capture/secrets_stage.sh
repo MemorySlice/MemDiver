@@ -21,6 +21,9 @@
 #     bp_target (tracer stays attached), untouched control; see patched_code/
 #  14 (opt-in, --dm-aes192) dm-crypt AES-192-XTS (384-bit key, 2x24 bytes):
 #     LUKS2 + ext4 and plain dm-crypt (4096-byte sectors) + ext4
+#  15 (opt-in, --dm-ciphers) non-AES dm-crypt (capture v2e): LUKS2
+#     serpent-xts + twofish-xts (ext4), plain serpent-cbc-essiv (ext4) and a
+#     VeraCrypt AES-Twofish-Serpent cascade (3 stacked dm devices, FAT)
 # and writes the ground truth to OUT/secrets.json (schema memdiver-secrets-gt/1,
 # see README.md) plus OUT/secrets.tar.gz with the raw artefacts, and
 # OUT/samples.sha256 (path + sha256 of every plaintext sample file planted).
@@ -30,6 +33,7 @@
 # Usage: secrets_stage.sh [--out DIR] [--state DIR] [--wg-rekey-wait SECS]
 #                         [--no-install] [--skip ITEM[,ITEM...]] [--siblings]
 #                         [--lineage-cases] [--patched-code] [--dm-aes192]
+#                         [--dm-ciphers]
 #   --out DIR            sidecar dir (default /var/tmp/memdiver-secrets)
 #   --state DIR          disk-backed dir for loop images + key files
 #                        (default /var/lib/memdiver-gt)
@@ -39,7 +43,8 @@
 #   --skip LIST          comma list of: luks2,luks1,veracrypt,wireguard,
 #                        fscrypt,ecryptfs,gocryptfs,ssh,ssh_tier_a,btf,
 #                        siblings,siblings_frames,lineage,lineage_collect,
-#                        patched_code,patched_code_collect,luks2_x192,plain_x192
+#                        patched_code,patched_code_collect,luks2_x192,plain_x192,
+#                        luks2_serpent,luks2_twofish,plain_serpent_cbc,vc_cascade
 #   --siblings           also plant item 11 (sibling groups, capture v2b);
 #                        off by default, so older captures are reproducible
 #   --lineage-cases      also plant item 12 (lineage edge cases, capture v2c);
@@ -48,6 +53,9 @@
 #                        off by default, so older captures are reproducible
 #   --dm-aes192          also plant item 14 (AES-192-XTS dm-crypt, capture v2d);
 #                        off by default, so older captures are reproducible
+#   --dm-ciphers         also plant item 15 (Serpent/Twofish/cascade dm-crypt,
+#                        capture v2e); off by default, so older captures are
+#                        reproducible
 #
 # Idempotent: key material and images persist in --state and are reused; an
 # already-open mapping / mount / session is left as is and only re-recorded.
@@ -67,6 +75,7 @@ SIBLINGS=0
 LINEAGE=0
 PATCHED_CODE=0
 DM_AES192=0
+DM_CIPHERS=0
 VERACRYPT_VERSION="${VERACRYPT_VERSION:-1.26.24}"
 ORIG_ARGS=("$@")
 
@@ -81,7 +90,8 @@ while (( $# > 0 )); do
         --lineage-cases) LINEAGE=1; shift ;;
         --patched-code) PATCHED_CODE=1; shift ;;
         --dm-aes192) DM_AES192=1; shift ;;
-        -h|--help) sed -n '2,51p' "$0"; exit 0 ;;
+        --dm-ciphers) DM_CIPHERS=1; shift ;;
+        -h|--help) sed -n '2,59p' "$0"; exit 0 ;;
         *) echo "unknown flag: $1" >&2; exit 2 ;;
     esac
 done
@@ -163,7 +173,7 @@ install_packages() {
 
 load_modules() {
     local mod
-    for mod in loop dm_crypt wireguard xfs; do
+    for mod in loop dm_crypt wireguard xfs serpent_generic twofish_generic algif_skcipher; do
         modprobe "${mod}" 2>/dev/null || log "modprobe ${mod} failed (built-in or missing)"
     done
 }
@@ -174,8 +184,8 @@ load_modules() {
 
 record_dmcrypt() {   # NAME TYPE LOOP IMG MNT FS VK_FILE PASS [KEYRING_VK_JSON]
     local name="$1" type="$2" loop="$3" img="$4" mnt="$5" fs="$6" vkf="$7" pass="$8"
-    local table vk halves keyring_ref extra=()
-    [[ -n "${9:-}" ]] && extra=(keyring_vk:="$9")
+    local table vk halves keyring_ref extra=("${@:10}")   # 10..: extra gt k=v pairs
+    [[ -n "${9:-}" ]] && extra+=(keyring_vk:="$9")
     dmsetup table --showkeys "${name}" > "${ART}/dmsetup_${name}.txt"
     table="$(cat "${ART}/dmsetup_${name}.txt")"
     vk="$(hex_of "${vkf}")"
@@ -373,6 +383,132 @@ item_veracrypt() {
     cp "${STATE}/veracrypt.vk" "${ART}/keys/"
     record_dmcrypt gt_veracrypt tcrypt-veracrypt "${loop}" "${img}" /mnt/gt_veracrypt vfat \
         "${STATE}/veracrypt.vk" "${pass}"
+}
+
+# --------------------------------------------------------------------------
+# Item 15 (opt-in, --dm-ciphers): non-AES dm-crypt -- Serpent, Twofish and a
+# VeraCrypt AES-Twofish-Serpent cascade (capture v2e). A cipher the kernel or
+# cryptsetup cannot use becomes a gaps[] entry naming it, not a failed stage.
+# --------------------------------------------------------------------------
+
+# Write the key of dm table NAME (field 5, hex) to FILE as raw bytes.
+dm_table_key_to_file() {   # NAME FILE
+    local table
+    table="$(dmsetup table --showkeys "$1")"
+    python3 -c 'import sys; sys.stdout.buffer.write(bytes.fromhex(sys.argv[1]))' \
+        "$(awk '{print $5}' <<<"${table}")" > "$2"
+    chmod 600 "$2"
+    cp "$2" "${ART}/keys/"
+}
+
+# LUKS2 + ext4 with CIPHER (512-bit XTS key), opened with cryptsetup's defaults
+# (volume key in the kernel keyring as a logon key; no @u user-key link). The
+# keyslot area stays AES: cryptsetup refuses a non-AES keyslot cipher when the
+# kernel lacks AF_ALG (algif_skcipher); only the data segment is under test.
+luks2_cipher_volume() {   # NAME LABEL CIPHER
+    local name="$1" label="$2" cipher="$3" loop
+    local img="${STATE}/${label}.img" vkf="${STATE}/${label}.vk" pass="memdiver-${label}-pass"
+    ensure_random_key "${vkf}" 64
+    if [[ ! -s "${img}" ]]; then
+        truncate -s 64M "${img}"
+        printf '%s' "${pass}" | cryptsetup luksFormat --batch-mode --type luks2 \
+            --cipher "${cipher}" --key-size 512 --volume-key-file "${vkf}" \
+            --keyslot-cipher aes-xts-plain64 --keyslot-key-size 512 \
+            --pbkdf argon2id --pbkdf-memory 65536 --iter-time 200 --key-file=- "${img}" || {
+            rm -f "${img}"
+            gt gap "${FRAGS}" "${label}" "cryptsetup luksFormat --cipher ${cipher} failed (cipher unavailable?)"
+            return 0
+        }
+    fi
+    loop="$(attach_loop "${img}")"
+    if [[ ! -e "/dev/mapper/${name}" ]] && ! printf '%s' "${pass}" | \
+        cryptsetup open --type luks2 --key-file=- "${loop}" "${name}"; then
+        gt gap "${FRAGS}" "${label}" "cryptsetup open of ${cipher} failed (kernel cipher unavailable?)"
+        return 0
+    fi
+    blkid "/dev/mapper/${name}" >/dev/null || mkfs.ext4 -q "/dev/mapper/${name}"
+    mkdir -p "/mnt/${name}"
+    mountpoint -q "/mnt/${name}" || mount "/dev/mapper/${name}" "/mnt/${name}"
+    write_sample_files "/mnt/${name}" "${label}"
+    cryptsetup luksDump "${loop}" > "${ART}/luksDump_${name}.txt"
+    record_dmcrypt "${name}" luks2 "${loop}" "${img}" "/mnt/${name}" ext4 "${vkf}" "${pass}"
+}
+
+item_luks2_serpent() { luks2_cipher_volume gt_luks2_serpent luks2_serpent serpent-xts-plain64; }
+item_luks2_twofish() { luks2_cipher_volume gt_luks2_twofish luks2_twofish twofish-xts-plain64; }
+
+# Plain dm-crypt, Serpent-CBC with ESSIV: the 32-byte key file IS the volume key.
+item_plain_serpent_cbc() {
+    local name=gt_plain_serpent_cbc label=plain_serpent_cbc loop
+    local img="${STATE}/plain_serpent_cbc.img" kf="${STATE}/plain_serpent_cbc.key"
+    local vkf="${STATE}/plain_serpent_cbc.vk"
+    ensure_random_key "${kf}" 32
+    [[ -s "${img}" ]] || truncate -s 64M "${img}"
+    loop="$(attach_loop "${img}")"
+    if [[ ! -e "/dev/mapper/${name}" ]] && ! cryptsetup open --type plain \
+        --cipher serpent-cbc-essiv:sha256 --key-size 256 --key-file "${kf}" "${loop}" "${name}"; then
+        gt gap "${FRAGS}" "${label}" "cryptsetup open of serpent-cbc-essiv:sha256 failed (kernel cipher unavailable?)"
+        return 0
+    fi
+    blkid "/dev/mapper/${name}" >/dev/null || mkfs.ext4 -q "/dev/mapper/${name}"
+    mkdir -p "/mnt/${name}"
+    mountpoint -q "/mnt/${name}" || mount "/dev/mapper/${name}" "/mnt/${name}"
+    write_sample_files "/mnt/${name}" "${label}"
+    dm_table_key_to_file "${name}" "${vkf}"
+    cmp -s "${kf}" "${vkf}" || { echo "${label}: table key differs from the key file"; return 1; }
+    record_dmcrypt "${name}" plain "${loop}" "${img}" "/mnt/${name}" ext4 "${vkf}" ""
+}
+
+# Echo the dm name of block device MAJ:MIN, or LOOP when it is that loop device.
+dm_lower_name() {   # MAJ:MIN LOOP
+    local name
+    name="$(dmsetup info -c --noheadings --separator : -o name,major,minor 2>/dev/null \
+        | awk -F: -v d="$1" '$2":"$3==d{print $1}' | head -1)"
+    if [[ -n "${name}" ]]; then echo "${name}"
+    elif [[ "$(lsblk -dno MAJ:MIN "$2" | tr -d ' ')" == "$1" ]]; then echo "$2"
+    else echo "$1"; fi
+}
+
+# VeraCrypt AES-Twofish-Serpent: cryptsetup stacks one dm-crypt device per
+# cipher -- gt_vc_cascade_2 on the loop device, gt_vc_cascade_1 on it, and
+# gt_vc_cascade (mounted) on top. Every layer is a dmcrypt[] record with its own
+# key, its lower device (lower_dm) and its cascade_position (0 = top).
+item_vc_cascade() {
+    local name=gt_vc_cascade label=vc_cascade img="${STATE}/vc_cascade.hc" loop
+    local pass="memdiver-vc-cascade-pass" layer pos lower mnt fs
+    if ! ensure_veracrypt; then
+        gt gap "${FRAGS}" "${label}" "veracrypt console binary unobtainable for this distro/arch; cascade not created"
+        return 0
+    fi
+    if [[ ! -s "${img}" ]]; then
+        veracrypt --text --non-interactive --create "${img}" --size=64M \
+            --password="${pass}" --encryption=AES-Twofish-Serpent --hash=SHA-512 \
+            --filesystem=FAT --pim=0 --keyfiles= --random-source=/dev/urandom \
+            --volume-type=normal
+    fi
+    loop="$(attach_loop "${img}")"
+    if [[ ! -e "/dev/mapper/${name}" ]] && ! printf '%s\n' "${pass}" | \
+        cryptsetup open --type tcrypt --veracrypt "${loop}" "${name}"; then
+        gt gap "${FRAGS}" "${label}" "cryptsetup open --type tcrypt of the AES-Twofish-Serpent cascade failed (kernel cipher or AF_ALG algif_skcipher unavailable?)"
+        return 0
+    fi
+    mkdir -p "/mnt/${name}"
+    mountpoint -q "/mnt/${name}" || mount -t vfat "/dev/mapper/${name}" "/mnt/${name}"
+    write_sample_files "/mnt/${name}" "${label}"
+    printf '%s\n' "${pass}" | cryptsetup tcryptDump --veracrypt "${loop}" \
+        > "${ART}/tcryptDump_${name}.txt" 2>&1 || true
+    dmsetup ls --tree > "${ART}/dmsetup_tree_${name}.txt" 2>&1 || true
+    pos=0
+    for layer in "${name}" "${name}_1" "${name}_2"; do
+        dm_table_key_to_file "${layer}" "${STATE}/${layer}.vk"
+        lower="$(dm_lower_name "$(dmsetup table "${layer}" | awk '{print $7}')" "${loop}")"
+        mnt=""; fs=""
+        (( pos == 0 )) && { mnt="/mnt/${name}"; fs=vfat; }
+        record_dmcrypt "${layer}" tcrypt-veracrypt "${loop}" "${img}" "${mnt}" "${fs}" \
+            "${STATE}/${layer}.vk" "${pass}" "" lower_dm="${lower}" cascade_top="${name}" \
+            cascade_position:="${pos}"
+        pos=$(( pos + 1 ))
+    done
 }
 
 # --------------------------------------------------------------------------
@@ -920,6 +1056,10 @@ main() {
     run_item veracrypt item_veracrypt
     if (( DM_AES192 )); then run_item luks2_x192 item_luks2_x192; fi
     if (( DM_AES192 )); then run_item plain_x192 item_plain_x192; fi
+    if (( DM_CIPHERS )); then run_item luks2_serpent item_luks2_serpent; fi
+    if (( DM_CIPHERS )); then run_item luks2_twofish item_luks2_twofish; fi
+    if (( DM_CIPHERS )); then run_item plain_serpent_cbc item_plain_serpent_cbc; fi
+    if (( DM_CIPHERS )); then run_item vc_cascade item_vc_cascade; fi
     run_item fscrypt item_fscrypt
     run_item ecryptfs item_ecryptfs
     run_item gocryptfs item_gocryptfs

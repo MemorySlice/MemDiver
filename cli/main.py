@@ -77,6 +77,7 @@ from ._shared import (
     SEARCH_REDUCE_ALLOCATOR_CHOICES,
     to_cli_exit,
 )
+from ._consensus_options import add_consensus_regime_arguments
 from .import_keys import decrypt_output_parent_parser
 from .dataset import (
     _cmd_analyze,
@@ -554,6 +555,7 @@ def _build_parser() -> argparse.ArgumentParser:
     add_force_memory_argument(ac)
     add_heap_policy_argument(ac)
     add_allocator_argument(ac)
+    add_consensus_regime_arguments(ac)
     # brute-force
     bf = sub.add_parser(
         "brute-force",

@@ -32,6 +32,7 @@ export const HEAP_ALLOCATORS = [
   "scudo",
   "mallocng",
   "jemalloc",
+  "golang",
   "generic",
   "unknown",
 ] as const satisfies readonly HeapAllocatorKind[];

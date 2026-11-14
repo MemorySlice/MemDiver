@@ -12,6 +12,7 @@
     "scudo": "Scudo",
     "mallocng": "musl mallocng",
     "jemalloc": "jemalloc",
+    "golang": "Go runtime (mheap)",
     "generic": "Generic (heuristic)",
     "unknown": "Unknown allocator"
   },
@@ -137,6 +138,16 @@
     "flags": "Flags",
     "bin": "Bin",
     "extra": "Allocator fields",
+    "fieldLabels": {
+      "span_start": "Span start",
+      "mspan_va": "mspan record",
+      "spanclass": "Span class",
+      "noscan": "No pointers (noscan)",
+      "index": "Object index in span",
+      "alloc_state": "Allocation state",
+      "span_kind": "Span kind",
+      "span_source": "Span source"
+    },
     "previous": "Previous chunk",
     "next": "Next chunk",
     "offsetInChunk": "Offset in chunk",

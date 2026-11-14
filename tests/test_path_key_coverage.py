@@ -59,6 +59,8 @@ NOT_A_PATH = {
     "candidates_hex": "hex candidate keys graded by a format oracle, not files",
     "open_views": "bool: write a .mdview per sibling member (into the sandboxed case_dir)",
     "include_memdiver_plugins": "flag",
+    # vol3_referee (R11): substrings matched against capture STEMS inside the sandboxed corpus
+    "capture_filter": "stem substrings, nothing is opened from them",
     # dict-valued containers: the walker recurses, so the INNER path keys
     # (anchor_path, keylog_path, key_file, ...) are the ones checked
     "anchors": "list of dicts (anchor_path inside)", "keylog": "dict (keylog_path inside)",

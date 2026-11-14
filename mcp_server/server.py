@@ -93,8 +93,8 @@ def create_server():
     from memdiver.app import (
         tools_annotations, tools_case, tools_code_evidence, tools_detector_fixtures, tools_disasm, tools_heap, tools_image,
         tools_isf, tools_keyfinders, tools_strings,
-        tools_yara, tools_yara_rules, tools_vol3, tools_vol3_dev, tools_vol3_fixtures, tools_vol3_sources,
-        tools_format_oracle,
+        tools_yara, tools_yara_rules, tools_vol3, tools_vol3_dev, tools_vol3_fixtures, tools_vol3_referee, tools_vol3_sources,
+        tools_format_oracle, tools_sibling_diff,
     )
     # Rows land in the model's context window: a smaller default than REST/CLI.
     MCP_KEYFINDER_LIMIT = 200
@@ -1065,6 +1065,30 @@ def create_server():
             image_path, isf, comm, min_members, include_parent, accounting, open_views,
             case_dir, split_families)
 
+    @mcp.tool()
+    def image_sibling_diff(image_path: str, isf: Optional[str] = None,
+                           comm: Optional[str] = None, pids: Optional[List[int]] = None,
+                           group: Optional[int] = None, include_parent: bool = False,
+                           frames: str = "private", top: int = 50, align_by: str = "auto",
+                           propagate: bool = True, case_dir: Optional[str] = None) -> str:
+        """Differential over the sibling processes of ONE image: N processes of one binary
+        stand in for N captures; returns ranked key candidates with every member's VA.
+
+        Select the group by ``comm`` (the only group of that comm with >= 2 members),
+        ``pids`` or ``group`` (index into ``image_siblings`` groups). Members default to
+        sessions/workers (listener/monitors join with ``include_parent``). The alignment
+        regime is module_relative for every shape (``regime`` reports shape and reason;
+        ``align_by="virtual_address"`` overrides). Candidates
+        (structural/pointer/key_candidate, entropy over all members, top ``top``) carry
+        per-member ``va``/``share_class``, score, class counts, ``propagation`` path/state
+        and a ``taxonomy``: session_secret_candidate / group_tier / unclassified; plus
+        ``per_process_long_term`` (invariant, high entropy, private in every member).
+        Writes one process ``.mdview`` per member into ``case_dir``. Seconds per member.
+        """
+        return tools_sibling_diff.sibling_diff_result(
+            image_path, isf, comm, pids, group, include_parent, frames, top, align_by,
+            propagate, case_dir)
+
     # -- vol3.* : Volatility 3 plugins over a .mdview. Runs inline and blocks
     # (no TaskManager in this stdio process). A ``source`` plugin runs
     # UNSANDBOXED in this process (D7); its sha256 is logged.
@@ -1259,7 +1283,7 @@ def create_server():
 
     @mcp.tool()
     def synthesize_vol3_plugin(
-        dump_paths: List[str], name: str, oracle_kind: str,
+        dump_paths: List[str], name: str, oracle_kind: str = "",
         key_hex: Union[str, List[str]] = "", hit: Optional[dict] = None,
         oracle_sample_path: Union[str, List[str]] = "",
         oracle_params: Optional[dict] = None, context: int = SYNTH_DEFAULT_CONTEXT,
@@ -1270,7 +1294,9 @@ def create_server():
         key_file: Optional[str] = None, passphrase: Optional[str] = None,
         kem_key_file: Optional[str] = None, allow_high_entropy_context: bool = False,
         full_image_sample: Optional[str] = None, full_image_key_hex: str = "",
-        symbol_dirs: Optional[List[str]] = None,
+        symbol_dirs: Optional[List[str]] = None, prove_pids: Optional[List[int]] = None,
+        locator: str = "auto", key_label: Optional[str] = None,
+        keys: Optional[List[dict]] = None, keys_kind: Optional[str] = None,
     ) -> str:
         """A key located in N dumps -> a standalone Volatility 3 plugin, RUN and judged by ``Proven``.
 
@@ -1290,6 +1316,20 @@ def create_server():
         command as ``vol3_exec`` arguments (``plugin``, ``image_path``,
         ``plugin_dirs``, ``symbol_dirs``, ``args``). The key never appears in the reply.
         ``key_file`` / ``passphrase`` / ``kem_key_file`` decrypt encrypted ``.msl``.
+        ``.mdview`` sources are proven in their image (``--pid`` + the view's ISF).
+        ``prove_pids`` (held-out mode): also prove on these pids of ``full_image``
+        (else the one image the ``.mdview`` sources view); each verdict's
+        ``held_out`` is True only when that process was not learned from.
+        ``locator``: ``"anchor_regex"`` (bytes around the key), ``"pointer_path"``
+        (the pointer chain from a module global, identical in every process view)
+        or ``"auto"``; ``key_label`` names the key's role on pointer-path rows.
+        ``keys`` (multi-key, replaces key_hex/hit/key_label/full_image_key_hex):
+        ONE plugin for several labelled keys, ``[{label, key_hex | hit,
+        oracles? [{kind, params?, sample_path?}] | oracle_kind? + oracle_params?,
+        full_image_key_hex?}]``; one pointer path per label, an ordered oracle
+        list per label (``keys_kind="ssh"`` fills enc_*/mac_* defaults; then
+        ``oracle_kind`` may be empty). Verdicts carry ``labels``; a label with no
+        common path is listed in ``keys.refused``.
         """
         from memdiver.analysis.case import existing_case_dir
         from memdiver.app.vol3_surface_limits import check_synth_request
@@ -1304,7 +1344,8 @@ def create_server():
             key_file=key_file, passphrase=passphrase, kem_key_file=kem_key_file,
             allow_high_entropy_context=allow_high_entropy_context,
             full_image_sample=full_image_sample, full_image_key_hex=full_image_key_hex,
-            symbol_dirs=list(symbol_dirs or [])))
+            symbol_dirs=list(symbol_dirs or []), prove_pids=prove_pids,
+            locator=locator, key_label=key_label, keys=keys, keys_kind=keys_kind))
 
     # -- format oracles as a BYO-oracle source (C1) ---------------------------
     @mcp.tool()
@@ -1378,6 +1419,37 @@ def create_server():
             args=args, include_memdiver_plugins=include_memdiver_plugins,
             timeout_s=timeout_s, max_rows=max_rows, vol_bin=vol_bin, vol_python=vol_python,
             out_dir=out_dir)
+
+    @mcp.tool()
+    def vol3_referee(
+        plugin: str, corpus: str, spec: Union[str, Dict[str, Any]] = "",
+        pid_filter: Optional[List[int]] = None, capture_filter: Optional[List[str]] = None,
+        timeout_s: int = 900,
+    ) -> str:
+        """Score a Volatility 3 plugin NAME against a corpus's ground-truth sidecars.
+
+        Runs ``plugin`` (e.g. ``linux.dmcrypt``, ``memdiver.ssh``) over every capture in
+        ``corpus`` (a directory of captures with ``<stem>.secrets.json`` sidecars) under
+        the stock vol (and ``MEMDIVER_VOL3_ALT_VOL_PY`` when set) and reports per capture
+        x vol tree: ``recall`` (proven rows found / expected), ``false_rows`` (proven rows
+        no ground truth explains), ``seconds`` and ``exit_status``. ``spec`` is the column
+        spec mapping rows to the sidecar: omit it for the plugin's built-in, or pass a
+        spec object (``claims`` of ``secret_path``, ``match`` hex_equal|contains|pid_va,
+        ``row_key_column``, ``proven_column``/``proven_values``) or a built-in plugin name.
+        ``pid_filter`` adds ``--pid``; ``capture_filter`` keeps stems containing any
+        string; at most 4 captures per call; ``timeout_s`` is per run, 1..900. Plugin
+        FILES, plugin directories, launcher paths and spec files are CLI-only.
+        """
+        from memdiver.app.vol3_surface_limits import REFEREE_MAX_CAPTURES, check_referee_request
+
+        # "" = the plugin's built-in spec; a non-null default keeps the tool schema free of
+        # {"type": "null"} branches, which strict tool-calling backends reject.
+        spec = spec or None
+        check_referee_request(spec, timeout_s)
+        return tools_vol3_referee.referee_result(
+            plugin, corpus, spec, pid_filter=pid_filter, timeout=timeout_s,
+            capture_filter=capture_filter, max_captures=REFEREE_MAX_CAPTURES,
+            allow_plugin_files=False)
 
     # The case_schema resource moved to mcp_server/resources.py (T6.1): resources
     # bypass guard_tool, so it now runs behind the read sandbox with its siblings.
@@ -1567,6 +1639,10 @@ def create_server():
         force_memory: bool = False,
         heap_policy: str = "annotate",
         allocator: str = "auto",
+        align_by: str = "auto",
+        frames: str = "all",
+        propagate: bool = False,
+        entropy_from: str = "first",
     ) -> str:
         """Rank candidate regions across N dumps — NO oracle, NO capture needed.
 
@@ -1613,6 +1689,14 @@ def create_server():
         ``stages.heap_masked``; "off" disables heap analysis entirely.
         ``allocator`` ("auto", "ptmalloc2", "dlmalloc", "scudo", "mallocng",
         "jemalloc", "generic" or "off") picks the heap parser; "auto" detects.
+
+        ``align_by`` picks the consensus regime ("auto", "virtual_address",
+        "module_relative", "module_offset", "file_offset"; ``alignment`` is
+        the integer byte alignment). ``frames="private"`` compares only frames
+        private to one member (process views of one image). ``propagate``
+        appends pointer-propagated heap objects (regions gain
+        ``propagation``). ``entropy_from="all"`` scores entropy over every
+        member, so ranks do not depend on dump order. Defaults are unchanged.
         """
         return json.dumps(tools_pipeline.analyze_candidates(
             dump_paths=dump_paths,
@@ -1636,6 +1720,10 @@ def create_server():
             force=force_memory,
             heap_policy=heap_policy,
             allocator=allocator,
+            align_by=align_by,
+            frames=frames,
+            propagate=propagate,
+            entropy_from=entropy_from,
         ))
 
     @mcp.tool()

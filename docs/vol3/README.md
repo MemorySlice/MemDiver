@@ -19,22 +19,22 @@ Everything described here is checked by `make validate`. Each claim has an ID, g
 2. **Every row carries a proof status.** The `Proven` / `Oracle` / `Verified` column says `oracle:<kind>` (proven), `rejected` (the oracle contradicts the candidate) or `unverified` (no oracle applies). The oracle is memory-only or disk-only. Network traffic is never used.
 3. **Module structures without module symbols.** `crypt_config` (dm-crypt) and `wg_device` (WireGuard) live in kernel modules, so no kernel ISF contains them. The plugins find them with self-validating locators (AES round key 0 equals the raw key; `X25519(private)·G` equals the stored public key; HKDF identifier re-derivation) and read struct layouts from the kernel's own in-memory BTF.
 4. **Synthesis with an embedded oracle.** A recipe locates the key, an oracle inlined into the plugin source and hash-checked on load decides `Proven`, and the plugin is self-tested at emit time.
-5. **Reproducible validation.** Five x86_64 reference captures (4- and 5-level paging) with ground-truth sidecars, small in-repo `.msl` samples with a `SHA256SUMS` file, and a one-command gate.
+5. **Reproducible validation.** Six x86_64 reference captures (4- and 5-level paging) with ground-truth sidecars, small in-repo `.msl` samples with a `SHA256SUMS` file, and a one-command gate.
 
 ## Plugin overview
 
 | Plugin | Recovers | Strongest proof (label) |
 |---|---|---|
 | `linux.dmcrypt` | dm-crypt volume keys: LUKS1, LUKS2, VeraCrypt | key schedule in the tfm context plus LUKS header digest plus page-cache decryption (`O1+O2+O3`) |
-| `linux.wireguard` | interface identities, peers, preshared keys, in-flight ephemerals; transport keys with provenance | `X25519` self-consistency, MAC1 key, recomputed Noise chaining key |
+| `linux.wireguard` | interface identities, peers, preshared keys, in-flight ephemerals; transport keys with provenance | `X25519` self-consistency, MAC1 key, recomputed Noise chaining key, leftover data-message tag (`O_pkt`) |
 | `linux.keyring` | every key in `key_serial_tree`, decoded payloads | cross-proofs: eCryptfs signature, dm-crypt volume key, fscrypt v1 descriptor |
 | `linux.fscrypt` | fscrypt v1 master keys, v2 HKDF state | v1 descriptor, v2 identifier re-derived from HMAC-SHA512 midstates, per-file key equals inode schedule |
 | `linux.ecryptfs` | per-file encryption keys (FEK), FEKEK | `MD5(FEK) == root_iv`, tfm schedule, tag-3 packet unwrap |
 | `linux.btf_layouts` | struct layouts from the kernel's in-memory BTF | symbol walk with all cross-checks |
 | `memdiver.ssh` | SSH session keys: OpenSSH, Dropbear, libssh, wolfSSH, Paramiko, Go | RFC 4253 key derivation checked against the same memory (`oracle:ssh-kdf-consistency`) |
-| `memdiver.wireguard_go` | wireguard-go (and Tailscale-style) static keys, peers, PSK, ephemerals | `x25519-pubkey`, `x25519-dh-consistency`, `noise-chaining-key` |
+| `memdiver.wireguard_go` | wireguard-go (and Tailscale-style) static keys, peers, PSK, ephemerals; transport keys with provenance | `x25519-pubkey`, `x25519-dh-consistency`, `noise-chaining-key`, leftover data-message tag (`O_pkt`) |
 | `msl.info`, `msl.vasmap`, `msl.pagemap`, `msl.modules`, `msl.keyhints`, `msl.threads`, `msl.verify` | the Memory Slice container itself | hash-chain verification (`msl.verify`) |
-| synthesized plugins | any key a recipe can locate and an oracle can judge | seven format oracles, see [Synthesis](SYNTHESIS.md) |
+| synthesized plugins | any key a recipe can locate and an oracle can judge | nine format oracles, see [Synthesis](SYNTHESIS.md) |
 
 The suite also ships two stackers: one that stacks `.msl` captures as Volatility layers, and one that adds 5-level paging (LA57) support when Volatility itself does not have it yet.
 
@@ -52,7 +52,7 @@ pip install "memdiver[vol]"     # MemDiver plus volatility3 2.27+ (<3)
 vol -p "$(memdiver vol3 plugin-dir)" -h
 ```
 
-Volatility 3 is an optional extra (`vol`); plain `pip install memdiver` does not install it. If you already have Volatility 3, install plain `pip install memdiver` next to it and the same commands work. `memdiver vol3 plugin-dir` prints the installed `vol3plugins` directory. The plugin directory imports only the standard library and `volatility3` at module level, so `vol -h` stays fast (0.39 to 0.43 s measured with the msl plugins present). MemDiver is imported lazily and only when an encrypted or compressed `.msl` needs it.
+Volatility 3 is an optional extra (`vol`); plain `pip install memdiver` does not install it. If you already have Volatility 3, install plain `pip install memdiver` next to it and the same commands work. `memdiver vol3 plugin-dir` prints the installed `vol3plugins` directory. The plugin directory imports only the standard library and `volatility3` at module level, so `vol -h` stays fast (about 0.40 to 0.42 s, median 0.41 s over 10 runs of `vol -p "$(memdiver vol3 plugin-dir)" -h` with the msl plugins present; measured 2026-11-13 on an Apple M1 Max, CPython 3.11, Volatility 2.27.0). MemDiver is imported lazily and only when an encrypted or compressed `.msl` needs it.
 
 ### From a clone, without MemDiver
 
@@ -102,7 +102,7 @@ cd samples && sha256sum -c SHA256SUMS      # macOS: shasum -a 256 -c SHA256SUMS
 | Status | Meaning |
 |---|---|
 | `oracle:<kind>` or a plugin-specific label such as `O1+O2+O3:luks-digest+xfs` | An independent check passed: a MAC, a digest stored in the artefact, a filesystem structure, or a derivation that must hold inside the same memory. |
-| `unverified` | No oracle applies, or an offset was guessed. The value is shown but not claimed. Transport keys of WireGuard are always `unverified`. |
+| `unverified` | No oracle applies, or an offset was guessed. The value is shown but not claimed. A WireGuard transport key is `unverified` unless a leftover data message in memory reproduces its tag (`O_pkt`). |
 | `rejected` | The oracle contradicts the candidate. A budget or a guessed offset never produces `rejected`, only `unverified`. |
 
 | `conflict:pagecache` | dm-crypt: the O1 check passed, but the page-cache check decrypted to noise (for example dirty plaintext over a stale backing page). Neither proven nor rejected. |
@@ -117,9 +117,10 @@ The detailed list is in [Technical details](TECHNICAL_DETAILS.md#known-limits). 
 - Stock Volatility 3 has no AArch64 Linux layer, so the judged images are x86_64 (4-level and 5-level paging). The AArch64 capture was a development corpus read through a third-party fork.
 - Paramiko drops the shared secret `K` after key exchange, so it has no proof. libssh2 and AES-SIV (gocryptfs) are synthetic-only. OpenSSH and Dropbear on the x86 images are `unverified` because `K` is wiped.
 - The fscrypt 6.16+ and hardware-wrapped paths, eCryptfs tag-1 and AES-128/192, and the WireGuard PSK paths of wireguard-go are tested with synthetic data only.
-- The kernel WireGuard preshared key is `bound-to-proven-peer`, not oracle-proven. WireGuard transport keys have no memory-only oracle.
-- `linux.dmcrypt --nosymbols` scans the physical layer for AES key schedules, pairs them (XTS and ESSIV) and binds them to LUKS headers that are resident in memory; VeraCrypt keys stay unverified. It pairs only the layouts it knows (x86 AES-NI 6.8, arm64 CE and packed neighbours): the 6.10+ `aes_xts_key` layout and the generic `xts(ecb(aes))` template are not paired. WireGuard has no no-symbols fallback. Without `--nosymbols`, the plugins use ISF offsets, an exact built-in table or the kernel's own BTF, and say which.
+- The kernel WireGuard preshared key is `bound-to-proven-peer`, not oracle-proven. A WireGuard transport key is proven only when a data message sealed with it is still in memory (`O_pkt`, claim C-WG4); with no such residue the key stays `unverified`. Absence of residue is never evidence against a key. Transport keys do not prove the preshared key, and `O_pkt` is untested on AArch64.
+- `linux.dmcrypt --nosymbols` scans the physical layer for AES key schedules and Serpent/Twofish contexts, pairs them (XTS and ESSIV) and binds them to LUKS headers that are resident in memory; VeraCrypt keys and non-LUKS Serpent/Twofish keys stay unverified. It pairs only the layouts it knows (x86 AES-NI 6.8, arm64 CE and packed neighbours): the 6.10+ `aes_xts_key` layout and the generic `xts(ecb(aes))` template are not paired. WireGuard has no no-symbols fallback. Without `--nosymbols`, the plugins use ISF offsets, an exact built-in table or the kernel's own BTF, and say which.
 - The oracle step `O3` (page-cache proof for dm-crypt) is not available on AArch64.
+- dm-crypt supports AES, Serpent and Twofish (XTS and CBC) and VeraCrypt cascades of them. Serpent and Twofish run in pure Python only. Camellia, Kuznyechik and the IV modes benbi, null, lmk, tcw and eboiv are not supported, and the `xts-fsmagic` oracle does not handle cascades.
 - Plugin path arguments (for example `--offsets`, `--oracle-sample`) are read as given. They are not sandboxed by Volatility.
 
 ## Related tooling

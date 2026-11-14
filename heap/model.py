@@ -45,6 +45,7 @@ class AllocatorKind(str, Enum):
     SCUDO = "scudo"
     MALLOCNG = "mallocng"
     JEMALLOC = "jemalloc"
+    GOLANG = "golang"
     GENERIC = "generic"
     UNKNOWN = "unknown"
 

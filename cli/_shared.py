@@ -58,7 +58,7 @@ def add_force_memory_argument(parser: argparse.ArgumentParser) -> None:
 #: Mirrors ``memdiver.heap.analyze.parse_allocator_hint``; spelled out here
 #: because this module depends only on ``core`` (parity is test-guarded).
 ALLOCATOR_CHOICES = ("auto", "ptmalloc2", "dlmalloc", "scudo",
-                     "mallocng", "jemalloc", "generic")
+                     "mallocng", "jemalloc", "golang", "generic")
 
 #: ``--allocator`` choices on the consensus-backed commands: ``off`` skips the
 #: heap analysis entirely.

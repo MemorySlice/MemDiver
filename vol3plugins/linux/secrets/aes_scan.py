@@ -19,6 +19,10 @@ volume keys are still in physical memory as the ``key_enc`` schedules of the cip
 * ``build_candidates`` -- de-duplicated candidate keys (copies of one key in several places
   count once), and the schedules no pair used.
 
+Every hit and candidate carries its block ``cipher`` (default ``"aes"``): the pairing and the
+de-duplication also serve keys recovered from Serpent / Twofish contexts, which never pair
+across ciphers.
+
 Self-contained like every module in this directory: stdlib only at module level, no sibling
 or relative import, no ``__file__``; ``backend()`` is always ``"pure-python"`` (the numpy
 accelerator lives in the plugin, which imports MemDiver lazily).
@@ -83,6 +87,7 @@ class ScheduleHit(NamedTuple):
     address: int
     key: bytes
     full_ctx: bool
+    cipher: str = "aes"
 
 
 class XtsLayout(NamedTuple):
@@ -115,6 +120,7 @@ class Candidate:
     o1_full: bool = False
     copies: int = 1
     extra: Dict[str, str] = field(default_factory=dict)
+    cipher: str = "aes"
 
 
 def pair_xts(hits: Sequence[ScheduleHit], layouts: Iterable[XtsLayout]) -> List[Candidate]:
@@ -125,36 +131,38 @@ def pair_xts(hits: Sequence[ScheduleHit], layouts: Iterable[XtsLayout]) -> List[
     for low in sorted(hits):
         for layout in layouts:
             high = by_address.get(low.address + layout.distance)
-            if high is None or len(high.key) != len(low.key):
+            if high is None or len(high.key) != len(low.key) or high.cipher != low.cipher:
                 continue
             data, tweak = (low, high) if layout.first_role == "data" else (high, low)
             found.append(Candidate("xts", data.key + tweak.key, layout.name, (data.address, tweak.address),
-                                   layout.order_known, data.full_ctx and tweak.full_ctx))
+                                   layout.order_known, data.full_ctx and tweak.full_ctx, cipher=data.cipher))
     return found
 
 
 def pair_essiv(hits: Sequence[ScheduleHit], hash_names: Sequence[str] = ESSIV_HASHES) -> List[Candidate]:
     """ESSIV candidates: a schedule whose key hashes to the key of another schedule."""
-    by_key: Dict[bytes, List[ScheduleHit]] = {}
+    by_key: Dict[Tuple[str, bytes], List[ScheduleHit]] = {}
     for hit in hits:
-        by_key.setdefault(hit.key, []).append(hit)
+        by_key.setdefault((hit.cipher, hit.key), []).append(hit)
     found = []
     for data in sorted(hits):
         for name in hash_names:
-            ivs = by_key.get(hashlib.new(name, data.key).digest(), [])
+            ivs = by_key.get((data.cipher, hashlib.new(name, data.key).digest()), [])
             if ivs:
                 found.append(Candidate("essiv", data.key, "essiv:" + name, (data.address, ivs[0].address),
-                                       True, data.full_ctx and ivs[0].full_ctx, extra={"hash": name}))
+                                       True, data.full_ctx and ivs[0].full_ctx, extra={"hash": name},
+                                       cipher=data.cipher))
     return found
 
 
 def _aesscan_dedup(candidates: Iterable[Candidate]) -> List[Candidate]:
-    """One candidate per ``(kind, key)``: the first found, counting its copies."""
-    unique: Dict[Tuple[str, bytes], Candidate] = {}
+    """One candidate per ``(cipher, kind, key)``: the first found, counting its copies."""
+    unique: Dict[Tuple[str, str, bytes], Candidate] = {}
     for candidate in candidates:
-        known = unique.get((candidate.kind, candidate.key))
+        identity = (candidate.cipher, candidate.kind, candidate.key)
+        known = unique.get(identity)
         if known is None:
-            unique[(candidate.kind, candidate.key)] = candidate
+            unique[identity] = candidate
         else:
             known.copies += 1
             known.o1_full = known.o1_full or candidate.o1_full
@@ -168,7 +176,7 @@ def build_candidates(hits: Sequence[ScheduleHit], layouts: Iterable[XtsLayout],
     and one ``single`` candidate per distinct key of every schedule no pair used."""
     paired = pair_xts(hits, layouts) + pair_essiv(hits, hash_names)
     used = {address for candidate in paired for address in candidate.addresses}
-    singles = [Candidate("single", hit.key, "single", (hit.address,), True, hit.full_ctx)
+    singles = [Candidate("single", hit.key, "single", (hit.address,), True, hit.full_ctx, cipher=hit.cipher)
                for hit in sorted(hits) if hit.address not in used]
     paired = _aesscan_dedup(paired)
     paired.sort(key=lambda c: (not c.order_known, c.addresses))

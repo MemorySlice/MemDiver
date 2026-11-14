@@ -1,4 +1,4 @@
-"""Volatility 3 CLI: ``memdiver vol3 {list,describe,run,query,annotate,scaffold,check,import,write-config,source,fixture,plugin-dir,synthesize,exec}``.
+"""Volatility 3 CLI: ``memdiver vol3 {list,describe,run,query,annotate,scaffold,check,import,write-config,source,fixture,plugin-dir,synthesize,exec,referee}``.
 
 Thin adapters over the ``vol3.*`` producers in :mod:`memdiver.app.tools_vol3` and
 :mod:`memdiver.app.tools_vol3_dev` (the same functions behind the REST routes and
@@ -60,6 +60,7 @@ def add_vol3_parser(sub) -> None:
     _add_dev(actions)
     _add_source_fixture(actions)
     _add_synth_exec(actions)
+    _add_referee(actions)
 
 
 def _add_list_describe(actions) -> None:
@@ -324,6 +325,36 @@ def _add_synth_exec(actions) -> None:
                      help="Arguments passed to the plugin (after its name)")
 
 
+def _add_referee(actions) -> None:
+    ref = actions.add_parser(
+        "referee", parents=[output_parent_parser()],
+        help="Score ANY vol3 plugin against a corpus's ground-truth sidecars",
+        description="Runs the plugin over every capture of --corpus that has a "
+                    "<stem>.secrets.json sidecar, under the stock vol (and --alt-vol), and "
+                    "prints per capture x tree: recall, false rows, runtime, exit status. "
+                    "The rows are mapped to the sidecar by a column spec: a built-in for our "
+                    "own plugins, or --spec FILE (.json/.toml). Exit 0 when every run exited "
+                    "ok, 1 otherwise. The plugin FILE is imported and run by vol.")
+    ref.add_argument("--plugin", required=True,
+                     help="vol plugin name (linux.dmcrypt) or a plugin .py file")
+    ref.add_argument("--corpus", required=True, help="Directory of captures + .secrets.json sidecars")
+    ref.add_argument("--spec", help="Column spec: .json/.toml file or a built-in plugin name "
+                                    "(default: the plugin's built-in spec)")
+    ref.add_argument("--alt-vol", dest="alt_vol",
+                     help="A second vol tree (vol.py) scored beside the stock one "
+                          "(default: MEMDIVER_VOL3_ALT_VOL_PY)")
+    ref.add_argument("--pid", type=int, action="append", dest="pid_filter", default=[],
+                     help="Pass --pid N to the plugin (repeatable)")
+    ref.add_argument("--capture", action="append", dest="capture_filter", default=[],
+                     metavar="TEXT", help="Only captures whose stem contains TEXT (repeatable)")
+    ref.add_argument("-p", "--plugin-dir", action="append", dest="plugin_dirs", default=[],
+                     metavar="DIR", help="Extra vol -p directory (repeatable)")
+    ref.add_argument("--timeout", type=float, default=900, help="Seconds per run (default 900)")
+    ref.add_argument("--workers", type=int, default=None,
+                     help="Parallel (capture x tree) runs (default min(2, cpu count))")
+    _add_launcher(ref)
+
+
 def _add_launcher(p: argparse.ArgumentParser) -> None:
     p.add_argument("--vol-bin", dest="vol_bin",
                    help="vol / vol.py launcher (default: MEMDIVER_VOL3_BIN, else PATH)")
@@ -341,8 +372,9 @@ def _add_synthesize(actions) -> None:
                     "when every verify target proved the key (or none ran), 3 otherwise.")
     syn.add_argument("dumps", nargs="+", help="Captures holding the key (.msl or raw)")
     syn.add_argument("--name", required=True, help="Plugin name (a Python identifier)")
-    syn.add_argument("--oracle-kind", required=True, dest="oracle_kind",
-                     help="memdiver.oracles format that decides Proven, e.g. gocryptfs-gcm")
+    syn.add_argument("--oracle-kind", dest="oracle_kind", default="",
+                     help="memdiver.oracles format that decides Proven, e.g. gocryptfs-gcm "
+                          "(required unless --keys-file gives every label its oracles)")
     form = syn.add_mutually_exclusive_group(required=True)
     form.add_argument("--key-hex", action="append", dest="key_hex", metavar="HEX",
                       help="The key as hex (repeatable: one per dump)")
@@ -350,6 +382,14 @@ def _add_synthesize(actions) -> None:
                       help="File ('-' = stdin) with one hex key per line")
     form.add_argument("--hit", type=_json_object,
                       help='A located key: {"offset", "length"} or {"key_hex"} (+ dump_path)')
+    form.add_argument("--keys-file", dest="keys_file", metavar="FILE",
+                      help="Multi-key: JSON file ('-' = stdin) with a list of "
+                           "{label, key_hex | hit, oracles?, oracle_kind?, oracle_params?, "
+                           "full_image_key_hex?}; ONE plugin finds and proves every label")
+    syn.add_argument("--keys-kind", dest="keys_kind", metavar="KIND",
+                     help="Default per-label oracle lists for --keys-file (ssh: enc_* -> "
+                          "derived-state aes, packet-residue; mac_* -> derived-state "
+                          "hmac-sha256, packet-residue)")
     syn.add_argument("--oracle-sample", action="append", dest="oracle_samples", default=[],
                      metavar="PATH", help="Oracle evidence, e.g. a gocryptfs cipher dir "
                                           "(once for all dumps, or once per dump)")
@@ -365,6 +405,14 @@ def _add_synthesize(actions) -> None:
                      help="Skip the in-process verification")
     syn.add_argument("--allow-high-entropy-context", action="store_true",
                      dest="allow_high_entropy_context")
+    from memdiver.app.vol3_synth_locator import SYNTH_LOCATORS
+
+    syn.add_argument("--locator", choices=SYNTH_LOCATORS,
+                     default="auto", help="How the plugin finds the key: the bytes around it "
+                     "(anchor_regex), the pointer chain from a module global (pointer_path: "
+                     "process views), or auto (anchor, else pointer path for sibling views)")
+    syn.add_argument("--key-label", dest="key_label", metavar="LABEL",
+                     help="The key's role (e.g. enc_c2s), shown on rows a pointer path found")
     img = syn.add_argument_group("full-image verification under stock vol")
     img.add_argument("--full-image", dest="full_image", help="Full memory image to run it on")
     img.add_argument("--pid", type=int, help="Process the plugin is narrowed to (--pid)")
@@ -377,6 +425,9 @@ def _add_synthesize(actions) -> None:
                          metavar="FILE", help="File ('-' = stdin) holding that key")
     img.add_argument("-s", "--symbol-dir", action="append", dest="symbol_dirs", default=[],
                      metavar="DIR", help="ISF directory for the image (repeatable)")
+    img.add_argument("--prove-pid", type=int, action="append", dest="prove_pids", default=[],
+                     metavar="PID", help="Held-out mode: also prove on this pid of the image "
+                     "(--full-image, else the .mdview sources' image); repeatable")
     _add_launcher(syn)
 
 
@@ -400,6 +451,20 @@ def _synth_key_hex(args: argparse.Namespace) -> Any:
     return keys[0] if len(keys) == 1 else keys
 
 
+def _synth_keys(args: argparse.Namespace) -> Any:
+    """The ``keys`` list of ``--keys-file`` (never echoed: it holds key material), or None."""
+    if not args.keys_file:
+        return None
+    if args.keys_file == "-" and args.full_image_key_hex_file == "-":
+        raise _cli_invalid("only one of --keys-file / --full-image-key-hex-file can be '-'")
+    text = sys.stdin.read() if args.keys_file == "-" else Path(args.keys_file).expanduser(
+    ).read_text(encoding="utf-8")
+    try:
+        return json.loads(text)
+    except ValueError:
+        raise _cli_invalid("--keys-file is not JSON (a list of key entries)") from None
+
+
 def _synth_image_key_hex(args: argparse.Namespace) -> str:
     if not args.full_image_key_hex_file:
         return args.full_image_key_hex or ""
@@ -416,7 +481,8 @@ def _synth_kwargs(args: argparse.Namespace) -> Dict[str, Any]:
     samples = args.oracle_samples
     kwargs: Dict[str, Any] = {
         "dump_paths": list(args.dumps), "name": args.name, "oracle_kind": args.oracle_kind,
-        "key_hex": "" if args.hit else _synth_key_hex(args), "hit": args.hit,
+        "key_hex": "" if args.hit or args.keys_file else _synth_key_hex(args),
+        "hit": args.hit, "keys": _synth_keys(args), "keys_kind": args.keys_kind,
         "oracle_sample_path": samples[0] if len(samples) == 1 else (samples or None),
         "oracle_params": dict(args.oracle_params) if args.oracle_params else None,
         "case_dir": existing_case_dir(args.case_dir),
@@ -424,6 +490,8 @@ def _synth_kwargs(args: argparse.Namespace) -> Dict[str, Any]:
         "full_image_sample": args.full_image_sample,
         "full_image_key_hex": _synth_image_key_hex(args),
         "symbol_dirs": list(args.symbol_dirs), "vol_bin": args.vol_bin,
+        "prove_pids": list(args.prove_pids) or None,
+        "locator": args.locator, "key_label": args.key_label,
         "vol_python": args.vol_python, "key_file": args.key_file,
         "passphrase": args.passphrase, "kem_key_file": args.kem_key_file,
         "allow_high_entropy_context": args.allow_high_entropy_context,
@@ -474,6 +542,18 @@ def _cmd_vol3_exec(args: argparse.Namespace) -> int:
     return 0 if payload["ok"] else 1
 
 
+def _cmd_vol3_referee(args: argparse.Namespace) -> int:
+    from memdiver.app.tools_vol3_referee import referee_result
+    payload = referee_result(
+        args.plugin, args.corpus, args.spec, [args.vol_bin] if args.vol_bin else None,
+        args.pid_filter or None, args.timeout, capture_filter=args.capture_filter,
+        plugin_dirs=args.plugin_dirs, alt_vol=args.alt_vol, vol_python=args.vol_python,
+        allow_plugin_files=True, workers=args.workers).payload
+    print(payload["table"], file=sys.stderr)
+    emit(args, payload)
+    return 0 if payload["ok"] else 1
+
+
 _VOL3_HANDLERS: Dict[str, Callable[[argparse.Namespace], int]] = {
     "list": _cmd_vol3_list, "describe": _cmd_vol3_describe, "run": _cmd_vol3_run,
     "query": _cmd_vol3_query, "annotate": _cmd_vol3_annotate,
@@ -481,7 +561,7 @@ _VOL3_HANDLERS: Dict[str, Callable[[argparse.Namespace], int]] = {
     "import": _cmd_vol3_import, "write-config": _cmd_vol3_write_config,
     "source": _cmd_vol3_source, "fixture": _cmd_vol3_fixture,
     "plugin-dir": _cmd_vol3_plugin_dir, "synthesize": _cmd_vol3_synthesize,
-    "exec": _cmd_vol3_exec,
+    "exec": _cmd_vol3_exec, "referee": _cmd_vol3_referee,
 }
 
 

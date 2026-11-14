@@ -59,6 +59,10 @@ WRITE_TOOLS_EXTRA: Dict[str, str] = {
         "open_views=true writes one process .mdview per member (default: a case named "
         "after the image)"
     ),
+    "image_sibling_diff": (
+        "writes one process .mdview per compared member (default: a case named after "
+        "the image)"
+    ),
 }
 
 #: Tools too dangerous to hand to an agent even with per-call approval.

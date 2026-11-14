@@ -6,3 +6,5 @@ recursive-include algorithms/patterns *.json
 recursive-include docs *.md
 prune docs/dev
 recursive-include frontend/dist *
+# Developer tool (Go toolchain driver); never part of the sdist.
+prune tools/go_runtime_layouts

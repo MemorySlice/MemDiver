@@ -26,6 +26,7 @@ can still hold a GROUP secret (e.g. a key loaded before ``fork()``).
 from __future__ import annotations
 
 import bisect
+import threading
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -191,6 +192,9 @@ class PrivateFramesReport:
     """What ``frames="private"`` kept and excluded, per source and in total."""
 
     per_source: List[Dict[str, Any]] = field(default_factory=list)
+    #: The group ``ProcessClassification`` the sources were restricted with (default
+    #: classifier only; None for a custom one). Not part of the diagnostic.
+    classification: Optional[Any] = field(default=None, repr=False, compare=False)
 
     @property
     def captured_bytes(self) -> int:
@@ -238,14 +242,26 @@ def restrict_to_private_frames(
     opened process view (``.mdview``) of the same image with a distinct pid.
     """
     require_sibling_views(sources)
-    spans = (classifier or classify_view_sources)(sources)
+    classification, spans = _run_classifier(classifier or classify_view_sources, sources)
     wrapped = [PrivateFrameSource(src, s) for src, s in zip(sources, spans)]
     report = PrivateFramesReport([
         {"path": str(getattr(src, "path", "")), "pid": src.descriptor.pid,
          "captured_bytes": w.captured_bytes(), "private_bytes": w.private_bytes(),
          "bytes_by_class": w.bytes_by_class()}
-        for src, w in zip(sources, wrapped)])
+        for src, w in zip(sources, wrapped)], classification=classification)
     return wrapped, report
+
+
+def _run_classifier(classifier: FrameClassifier,
+                    sources: Sequence[Any]) -> Tuple[Any, List[List[ClassSpan]]]:
+    """``(classification, spans)``: only the default classifier also yields its classification.
+
+    Resolved by identity, so a replaced ``classify_view_sources`` (a test seam) is honoured
+    as a custom classifier.
+    """
+    if classifier is _DEFAULT_CLASSIFIER:
+        return _classify_group(sources)
+    return None, classifier(sources)
 
 
 def require_sibling_views(sources: Sequence[Any]) -> None:
@@ -263,23 +279,77 @@ def require_sibling_views(sources: Sequence[Any]) -> None:
         _unavailable("each process may appear once: two views of one pid share every frame")
 
 
-def _unavailable(reason: str) -> None:
-    raise CapabilityError(f"frames='private' is not available for these dumps: {reason}",
+def _unavailable(reason: str, subject: str = "these dumps") -> None:
+    raise CapabilityError(f"frames='private' is not available for {subject}: {reason}",
                           category=ErrorCategory.UNSUPPORTED, code=FRAMES_UNAVAILABLE)
+
+
+def _view_adapters(sources: Sequence[Any]) -> Dict[int, Any]:
+    """pid -> the open process adapter of each view (its VMAs and frame walk are cached)."""
+    from memdiver.core.image.adapters import ProcessAdapter
+    adapters = {}
+    for src in sources:
+        adapter = getattr(src, "open_adapter", None)
+        if isinstance(adapter, ProcessAdapter):
+            adapters[int(src.descriptor.pid)] = adapter
+    return adapters
+
+
+_last_classification_lock = threading.Lock()
+_last_classification: Dict[Any, Any] = {}
+
+
+def _classification_key(image_path: Any, pids: Sequence[int]) -> Any:
+    if image_path is None:
+        return None
+    return (str(Path(image_path).resolve()), tuple(sorted(int(p) for p in pids)))
+
+
+def last_classification(image_path: Any, pids: Sequence[int]) -> Optional[Any]:
+    """The group classification :func:`classify_view_sources` just made for ``pids``, or None.
+
+    One entry (image + member set): lets a caller that needs the SAME frame classes after a
+    ``frames="private"`` consensus reuse them instead of walking the frames again.
+    """
+    key = _classification_key(image_path, pids)
+    with _last_classification_lock:
+        return _last_classification.get(key) if key is not None else None
+
+
+def clear_last_classification() -> None:
+    with _last_classification_lock:
+        _last_classification.clear()
 
 
 def classify_view_sources(sources: Sequence[Any]) -> List[List[ClassSpan]]:
     """Default :data:`FrameClassifier`: walk and classify the views' pids as one group."""
+    return _classify_group(sources)[1]
+
+
+def _classify_group(sources: Sequence[Any]) -> Tuple[Any, List[List[ClassSpan]]]:
+    """``(ProcessClassification, spans per source)`` of the views' pids, walked as one group.
+
+    Also remembers the classification for :func:`last_classification`.
+    """
     from memdiver.core.image.context import image_context_for
     from memdiver.core.image.page_sharing import classify_processes
     first = sources[0]
     image_ctx = image_context_for(first.descriptor, Path(first.path))
     pids = [int(s.descriptor.pid) for s in sources]
-    result = classify_processes(image_ctx, pids)
+    result = classify_processes(image_ctx, pids, _view_adapters(sources))
     if result.same_address_space:
         _unavailable(f"pids {sorted(result.same_address_space)} share an address space "
                      f"(mm) with another member")
+    key = _classification_key(getattr(image_ctx, "image_path", None), pids)
+    with _last_classification_lock:
+        _last_classification.clear()
+        if key is not None:
+            _last_classification[key] = result
     spans: Dict[int, List[ClassSpan]] = {pid: [] for pid in pids}
     for page in result.classification.pages:
         spans[page.member].append((page.va, page.length, page.share_class))
-    return [spans[pid] for pid in pids]
+    return result, [spans[pid] for pid in pids]
+
+
+#: The real default classifier (see :func:`_run_classifier`).
+_DEFAULT_CLASSIFIER: FrameClassifier = classify_view_sources

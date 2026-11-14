@@ -380,7 +380,8 @@ export const runVol3Query = (caseDir: string, body: { sql?: string; saved?: stri
  */
 export const KNOWN_ORACLE_KINDS = [
   "gocryptfs-gcm", "luks", "xts-fsmagic", "aead-generic",
-  "x25519-pubkey", "x25519-dh-consistency", "ssh-kdf-consistency",
+  "x25519-pubkey", "x25519-dh-consistency", "ssh-kdf-consistency", "derived-state",
+  "packet-residue",
 ] as const;
 
 /** One entry of `GET /api/oracles/formats`. */

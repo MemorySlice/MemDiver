@@ -455,3 +455,72 @@ def test_entropy_fallback_finds_short_keys(key_length, threshold):
         report = run_over_buffer(source, data, extra_config={"show_unverified": True})
         found += any(h.key_hex == key.hex() for h in report.hits)
     assert found >= 18, found
+
+
+# -- --comm: every task of that name, one per address space (plan R4) -----------------
+
+def _comm_task(pid, name, mm=0x1000):
+    from types import SimpleNamespace
+    return SimpleNamespace(pid=pid, mm=mm, comm=SimpleNamespace(cast=lambda *a, **k: name))
+
+
+def _fake_pslist(tasks):
+    from types import SimpleNamespace
+    calls = []
+
+    def list_tasks(context, kernel, filter_func=None):
+        calls.append(filter_func)
+        return iter(tasks)
+
+    pslist = SimpleNamespace(PsList=SimpleNamespace(
+        list_tasks=list_tasks, create_pid_filter=lambda pids: ("pid-filter", tuple(pids))))
+    return pslist, calls
+
+
+def test_comm_option_is_declared_optional_list_of_names(source):
+    from volatility3.framework.configuration import requirements
+
+    cls, _module = _plugin_module(source)
+    (comm,) = [r for r in cls.get_requirements() if r.name == "comm"]
+    assert isinstance(comm, requirements.ListRequirement) and comm.optional
+    assert "ONE --comm" in comm.description
+
+
+def test_comm_selects_every_task_of_the_name_deduplicated_by_mm(source):
+    from types import SimpleNamespace
+
+    cls, _module = _plugin_module(source)
+    tasks = [_comm_task(1, "init", 0x100), _comm_task(10, "dropbear", 0x200),
+             _comm_task(11, "dropbear", 0x300), _comm_task(12, "dropbear", 0x300),  # thread
+             _comm_task(13, "dropbear", 0), _comm_task(20, "sshd", 0x400)]
+    pslist, calls = _fake_pslist(tasks)
+    me = SimpleNamespace(context=None, _task_comm=cls._task_comm)
+    pick = lambda pids, comms: [t.pid for t in cls._selected_tasks(me, pslist, "k", pids, comms)]  # noqa: E731
+    assert pick([], ["dropbear"]) == [10, 11]
+    assert pick([1], ["dropbear", "sshd"]) == [1, 10, 11, 20]
+    assert calls == [None, None], "--comm walks every task, unfiltered"
+
+
+def test_pid_only_keeps_the_pslist_pid_filter(source):
+    from types import SimpleNamespace
+
+    cls, _module = _plugin_module(source)
+    pslist, calls = _fake_pslist([_comm_task(7, "x")])
+    me = SimpleNamespace(context=None, _task_comm=cls._task_comm)
+    assert [t.pid for t in cls._selected_tasks(me, pslist, "k", [7], [])] == [7]
+    assert calls == [("pid-filter", (7,))]
+
+
+def test_scan_targets_honours_comm_without_pid(source):
+    from types import SimpleNamespace
+
+    cls, _module = _plugin_module(source)
+    seen = []
+    layer = SimpleNamespace(metadata={})
+    me = SimpleNamespace(
+        config={"comm": ["dropbear"]}, context=SimpleNamespace(layers={"base": layer}),
+        _base_layer=lambda: "base",
+        _process_layers=lambda pids, comms: seen.append((pids, comms)) or [("p10", None)],
+        _physical_layer=lambda name: "phys")
+    assert cls._scan_targets(me) == [("p10", True, None)]
+    assert seen == [([], ["dropbear"])]

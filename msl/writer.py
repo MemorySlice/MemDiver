@@ -38,6 +38,9 @@ from .enums import (ARGON2ID_MIN_LANES, ARGON2ID_MIN_MEMORY_KIB,
                     ThreadState)
 from .hashing import (default_integrity_algo, hash_bytes, hash_file, hash_stream,
                       integrity_hasher_factory)
+from .share_classes import (BLOCK_TYPE as SHARE_CLASS_BLOCK_TYPE,
+                            SEGMENT_PRODUCER as SHARE_CLASS_PRODUCER, ShareClassMap,
+                            encode_payload as encode_share_class_payload)
 from .types import (ConnectivityRow, PhysicalRange, MslConnArpEntry, MslConnIfaceStats,
                     MslConnIPv4Route, MslConnIPv6Route, MslConnMibCounter,
                     MslConnPacketSocket, MslConnSocketFamilyAgg,
@@ -956,6 +959,22 @@ class MslWriter:
         else:
             self._pointer_graph_segment = self.add_extension_segment(
                 producer, [block])
+        return block_uuid
+
+    def add_share_class_map(self, share_map: ShareClassMap,
+                            producer: Optional[str] = None) -> UUID:
+        """Register a share-class block in its own extension segment (spec 4.6).
+
+        The block (type ``share_classes.BLOCK_TYPE``, payload tagged
+        ``memdiver.shareclass/1``) is a producer-defined Structural block:
+        derived data, so the spec admits it only after the End-of-Capture
+        block; the capture segment is untouched and the segment carries its
+        own SegmentHash. Returns the block's UUID.
+        """
+        block_uuid = uuid4()
+        block = ExtensionBlock(SHARE_CLASS_BLOCK_TYPE, encode_share_class_payload(share_map),
+                               block_uuid)
+        self.add_extension_segment(producer or SHARE_CLASS_PRODUCER, [block])
         return block_uuid
 
     def add_connectivity_table(self, rows: Sequence[ConnectivityRow]) -> UUID:

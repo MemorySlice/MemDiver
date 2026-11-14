@@ -19,16 +19,24 @@ Tailscale, wireguard-android's ``libwg-go``, wireguard-apple's ``WireGuardKitGo`
   ``initiationCreated`` (chaining key recomputed), else ``unverified``.
 * ``preshared`` -- ``bound:peer-handshake`` (no PSK oracle exists: bound to a proven peer of a
   trusted handshake only), else ``unverified``.
-* ``send`` / ``receive`` -- transport keys, ALWAYS ``unverified`` (no memory-only oracle).
+* ``send`` / ``receive`` -- transport keys: ``oracle:packet-residue`` (O_pkt) when a WireGuard
+  data message in the SAME process's memory reproduces its ChaCha20-Poly1305 tag (needle
+  ``04 00 00 00 || receiver_index``: the keypair's ``localIndex`` proves ``recv``, its
+  ``remoteIndex`` proves ``send``), else ``unverified``. Each direction is a check that only
+  ever passes: no residue (or a hit that does not verify) is never evidence against a key.
+  The Detail starts with the keypair's label, stable across dumps (``O_pkt(recv+send)``,
+  ``O_pkt(send); recv:unverified (no packet residue found)``), then the evidence (form,
+  counter, VA of the lowest verifying copy, copies). ``--no-packet-residue`` skips the search.
 * ``rejected`` -- only from a trusted structure that contradicts its own proof.
 
 ``--export json`` writes ``wireguard_go.json``; ``--export showconf`` one
 ``wireguard_go.<pid>.<n>.conf`` per identity in ``wg showconf`` format (private key, listen port,
 fwmark, peers and bound PSKs; endpoints and allowed IPs are not read); ``--export keylog``
 writes ``wireguard_go.keylog`` in the Wireshark grammar of ``linux.wireguard`` (same writer)
-plus ``wireguard_go.wg-transport.json`` (transport keys are never proven: their key fields are
-null without ``--export-unverified``). Exports hold proven/bound material only unless
-``--export-unverified``.
+plus ``wireguard_go.wg-transport.json`` (as ``linux.wireguard``'s: per keypair ``send_status`` /
+``recv_status``, ``send_evidence`` / ``recv_evidence``, ``status`` (proven iff every nonzero key
+is) and ``verified`` (the label); a key field only for a proven direction). Exports hold
+proven/bound material only unless ``--export-unverified``.
 
 It needs neither MemDiver nor a crypto library (``cryptography`` only speeds X25519 up).
 """
@@ -47,7 +55,8 @@ from ..linux import wireguard as kernel_wg
 
 vollog = logging.getLogger(__name__)
 
-EXPORTABLE = (engine.PROVEN_ID, engine.PROVEN_DH, engine.PROVEN_CK, engine.BOUND_PSK)
+EXPORTABLE = (engine.PROVEN_ID, engine.PROVEN_DH, engine.PROVEN_CK, engine.BOUND_PSK,
+              engine.PROVEN_PKT)
 
 
 class WireGuardGo(interfaces.plugins.PluginInterface):
@@ -71,6 +80,10 @@ class WireGuardGo(interfaces.plugins.PluginInterface):
             requirements.BooleanRequirement(
                 name="export_unverified", optional=True, default=False,
                 description="Also export material that is not proven"),
+            requirements.BooleanRequirement(
+                name="no_packet_residue", optional=True, default=False,
+                description="Skip O_pkt (the search for WireGuard data messages that prove "
+                            "transport keys)"),
         ]
 
     # ------------------------------------------------------------------ analysis
@@ -82,7 +95,8 @@ class WireGuardGo(interfaces.plugins.PluginInterface):
             began = time.time()
             memory = engine.Memory(process_scope.target_segments(self.context, self.config,
                                                                  target))
-            analysis = engine.analyze(memory, not self.config.get("no_fallback"))
+            analysis = engine.analyze(memory, not self.config.get("no_fallback"),
+                                      not self.config.get("no_packet_residue"))
             vollog.info("memdiver.wireguard_go: pid %s (%s) %.1f MiB read, %d rows, %s, %.1f s",
                         target.pid, target.name, memory.size / 1048576.0, len(analysis.rows),
                         analysis.stats, time.time() - began)
@@ -148,21 +162,41 @@ class WireGuardGo(interfaces.plugins.PluginInterface):
         return lines
 
     def _transport(self, results) -> Dict[str, Any]:
-        keys = bool(self.config.get("export_unverified"))
+        everything = bool(self.config.get("export_unverified"))
         entries = []
         for target, analysis in results:
             for handshake in engine.dedup(analysis.handshakes):
                 for kp in handshake.keypairs:
-                    entries.append({
+                    entry = {
                         "pid": target.pid, "peer": engine.b64(handshake.remote_static),
                         "slot": kp.slot, "keypair": kp.address, "local_index": kp.local_index,
-                        "remote_index": kp.remote_index, "initiator": kp.initiator,
-                        "send_key": engine.b64(kp.send) if keys and kp.send else None,
-                        "recv_key": engine.b64(kp.recv) if keys and kp.recv else None,
-                        "status": engine.UNVERIFIED})
-        return {"note": engine.TRANSPORT_NOTE + ("" if keys else
-                                                 "; key fields need --export-unverified"),
-                "keypairs": entries}
+                        "remote_index": kp.remote_index, "initiator": kp.initiator}
+                    for direction in ("send", "recv"):
+                        key = kp.key(direction)
+                        shown = key and (engine.direction_proven(kp, direction) or everything)
+                        entry[direction + "_key"] = engine.b64(key) if shown else None
+                    entry.update(self._direction_fields(kp))
+                    entry.update({"status": engine.keypair_status(kp),
+                                  "verified": engine.keypair_label(kp,
+                                                                   analysis.packets_searched)})
+                    entries.append(entry)
+        return {"note": engine.TRANSPORT_NOTE + "; key fields are written for proven directions" + (
+            " (and, with --export-unverified, all others)" if everything else
+            " only (all of them with --export-unverified)"), "keypairs": entries}
+
+    @staticmethod
+    def _direction_fields(kp) -> Dict[str, Any]:
+        """``send_status`` / ``recv_status`` and the O_pkt evidence (``*_evidence``, None if none)."""
+        fields = {}  # type: Dict[str, Any]
+        for direction in ("send", "recv"):
+            if not kp.key(direction):
+                fields[direction + "_status"] = "none"
+            elif engine.direction_proven(kp, direction):
+                fields[direction + "_status"] = "proven"
+            else:
+                fields[direction + "_status"] = engine.UNVERIFIED
+            fields[direction + "_evidence"] = kp.packets.get(direction)
+        return fields
 
     def _json(self, results) -> List[Dict[str, Any]]:
         return [{"pid": t.pid, "process": t.name, "scope": t.scope, "stats": a.stats,

@@ -75,6 +75,7 @@ REVIEWED = frozenset({
     "image_probe",
     "image_processes",
     "image_profile",
+    "image_sibling_diff",
     "image_siblings",
     "import_raw_dump",
     "inspect_pcap",
@@ -124,6 +125,7 @@ REVIEWED = frozenset({
     "vol3_fixture_run",
     "vol3_import",
     "vol3_plugin_dir",
+    "vol3_referee",
     "vol3_plugins",
     "vol3_query",
     "vol3_run",
@@ -164,6 +166,7 @@ def test_known_reads(name):
 @pytest.mark.parametrize("name", [
     "annotations_add", "case_init", "isf_draft_set", "export_keylog", "capture_dump",
     "vol3_run", "propose_layout", "artifact_model_build", "yara_rule_put", "image_siblings",
+    "image_sibling_diff",
 ])
 def test_known_writes(name):
     assert CLS[name].access == tp.WRITE and CLS[name].reasons
@@ -183,7 +186,7 @@ def test_set_region_filter_stays_read():
 
 def test_exact_read_write_counts():
     reads = sum(c.access == tp.READ for c in CLS.values())
-    assert (reads, len(CLS) - reads) == (69, 58)  # C1: +3 format-oracle READ tools; S2: +image_siblings (WRITE)
+    assert (reads, len(CLS) - reads) == (70, 59)  # R11: +vol3_referee (READ: plugin NAMES only, no code-exec param); C1: +3 format-oracle READ tools; S2: +image_siblings (WRITE); R3: +image_sibling_diff (WRITE)
 
 
 @pytest.mark.parametrize("name", [

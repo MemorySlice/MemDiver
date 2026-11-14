@@ -71,17 +71,48 @@ C-DM3      Offsets from memory: with the built-in offset table hidden           
 C-DM4      ``linux.dmcrypt --nosymbols`` (no device-mapper walk, physical layer only):    capture
            both LUKS keys ``proven`` by ``O1+O2:luks-digest`` against the page-cached LUKS
            headers, VeraCrypt's key found but only ``unverified``, no other key proven.
+C-DM5      AES-192-XTS (48-byte keys) on capture v2d: ``linux.dmcrypt`` gives the LUKS2    capture
+           volume ``proven`` by ``O1+O2+O3:luks-digest+<evidence>`` and the plain volume
+           (4096-byte sectors, ``iv_large_sectors``) ``proven`` by ``O1+O3``, both KeySize 48
+           and byte-exact; every other device of v2d stays proven and byte-exact; with
+           ``--nosymbols`` the LUKS2 AES-192 key is ``proven`` by ``O1+O2:luks-digest``.
+           Checked against: guest ground truth (sidecar volume keys, ``dmsetup table``).
+C-DM6      Serpent, Twofish and a cipher cascade on capture v2e: ``linux.dmcrypt`` gives   capture
+           the LUKS2 serpent-xts and twofish-xts volumes (kernel keyring, so the raw key is
+           wiped and rebuilt from ``serpent_ctx`` / ``twofish_ctx``) ``proven`` by
+           ``O1+O2+O3:luks-digest+<evidence>``, the plain serpent-cbc-essiv volume by ``O1+O3``,
+           and all three layers of the VeraCrypt AES-Twofish-Serpent cascade (three stacked
+           dm-crypt devices) by ``O1+O3:<evidence>:cascade(3)``; every key byte-exact and every
+           other device of v2e proven; with ``--nosymbols`` both LUKS2 serpent/twofish keys are
+           ``proven`` by ``O1+O2:luks-digest`` and no proven key differs from the ground truth.
+           Checked against: guest ground truth (sidecar volume keys, ``dmsetup table`` per layer).
 C-WG1      ``linux.wireguard``: both interfaces' private keys, every peer public key,      capture
            endpoint, allowed IPs and the PSK equal ``wg show all dump``; identities and
            peers ``proven`` (O_id/O_mac1/O_dh + back-pointer); no guessed offsets.
 C-WG2      WireGuard handshake state: the in-flight handshake (peer with no completed     capture
            handshake) is proven via O_ck (recomputed Noise chaining key); the PSK is
-           ``PSK:bound-to-proven-peer``; transport keys are reported ``unverified``
-           (no memory-only oracle exists) and are never claimed proven.
+           ``PSK:bound-to-proven-peer``; every transport row is either ``proven`` with
+           ``O_pkt(`` in Verified (packet residue, C-WG4) or ``unverified``: never proven
+           any other way and never ``conflict``.
 C-WG3      Keylog export: ``--export keylog`` is Wireshark's WireGuard grammar (only the   capture
            four key types, 44-char base64, PSK only right after an ephemeral line), its
-           static private keys are the ground-truth ones, and the transport JSON holds
-           no key bytes.
+           static private keys are the ground-truth ones, and the transport JSON
+           (``wireguard.wg-transport.json``) holds a key only where that direction's
+           status is ``proven``; every key it holds equals the mirror end's opposite-
+           direction key (send == mirror recv: one packet seals both).
+C-WG4      Kernel WireGuard transport keys proven by packet residue (O_pkt) on captures   capture
+           v1 4-level, v1 LA57, v2b, v2c, v2d, v2e: every ``current`` keypair is
+           ``proven`` in both directions; the ``previous`` slot's per-direction statuses
+           equal the measured table (v1 4-level, v1 LA57, v2d: both unverified; v2b:
+           gtwgA send / gtwgB recv proven, the others unverified; v2c, v2e: all proven);
+           every proven direction is re-verified HERE, independently of the plugin: the
+           evidence's physical address is mapped to a ``.lime`` file offset through the
+           LiME segment headers, the header (type 4, receiver index = local index for
+           recv / remote index for send, counter) is read back and the Poly1305 tag is
+           recomputed with ``cryptography``'s ChaCha20Poly1305; ``--no-packet-residue``
+           makes every transport row ``unverified`` and leaves the identity and handshake
+           rows unchanged; no row is ``conflict``. Checked against: the capture's own
+           bytes (raw ``.lime``) and ``cryptography``; the sidecar names the interfaces.
 C-KR1      ``linux.keyring``: the ``key_serial_tree`` walk reproduces the guest's          capture
            ``/proc/keys`` (type + FULL description per serial; at most 2 keys garbage-
            collected before the dump; every extra plugin row is a ``_ses``/``_uid.N``/
@@ -134,7 +165,13 @@ C-LA57     5-level paging: the LA57 twin really runs 5 levels (sidecar          
            claims' arguments, passes their ground-truth checks against the LA57 capture's
            OWN sidecar and gives the verdicts of the 4-level capture (statuses, oracle
            labels, handshake states, key-type counts, sibling shapes, struct layouts;
-           keys, PIDs, addresses and list order removed).
+           keys, PIDs, addresses and list order removed). WireGuard transport rows: packet
+           residue is capture-dependent, so only the capture-independent part is compared
+           (every ``current`` keypair ``proven`` by ``O_pkt(recv+send)``, every other slot's
+           row count and non-O_pkt checks); every transport row of both captures is proven
+           via O_pkt or unverified, never ``conflict``. STOCK ``linux.pagecache.Files``
+           through our stacker lists every file the guest planted under its sidecar's
+           mount points; without ``-p vol3plugins`` the same run exits 0 with 0 rows.
 C-MOUNT1   Mount proof (capture v2b): ``tools/vol3_capture/mount_proof.sh`` runs the       capture
            plugins on the v2b image and, in Docker, opens the capture's REAL containers
            with only the plugin-exported keys: LUKS1/LUKS2/VeraCrypt via the exact
@@ -166,14 +203,20 @@ C-SSH2     ``memdiver.ssh.SSHKeys --pid`` on the x86 v2b full image: the libssh 
            its Paramiko peer (drops K after NEWKEYS) gives no proven row.
 C-WGGO1    ``memdiver.wireguard_go.WireGuardGo``. In-repo wireguard-go slice: static       sample
            key ``oracle:x25519-pubkey``, peer ``oracle:x25519-dh-consistency``, ephemeral
-           ``oracle:noise-chaining-key``, transport keys ``unverified``, all equal to
-           ``samples.json`` at its VAs; the keylog export's static key is the ground
-           truth and its transport JSON holds no key bytes. Checked against: build-time
-           keylog (keys) and the build-time verdicts/VAs of ``samples.json``. With
-           ``MEMDIVER_WG_GO_CORPUS``: on EVERY wireguard-go archive run (both roles, the     dumps
-           ``post_active`` dump converted to ``.msl``) the static key is proven and equals
-           the in-process keylog, the peer key likewise (trusted ``device_backpointer``),
-           no row is ``rejected`` and every transport key equals the keylog, unverified.
+           ``oracle:noise-chaining-key``, send AND receive ``oracle:packet-residue``
+           (O_pkt: a data message in the slice whose Poly1305 tag the key reproduces;
+           Detail ``O_pkt(recv+send)``), all equal to ``samples.json`` at its VAs; the
+           keylog export's static key is the ground truth; the transport JSON holds key
+           bytes exactly for the ``proven`` directions, equal to ``samples.json``.
+           ``--no-packet-residue`` turns both transport rows ``unverified`` and leaves
+           every other row unchanged. Checked against: build-time keylog (keys) and the
+           build-time verdicts/VAs of ``samples.json``. With ``MEMDIVER_WG_GO_CORPUS``:
+           on EVERY wireguard-go archive run (both roles, the ``post_active`` dump          dumps
+           converted to ``.msl``) the static key is proven and equals the in-process
+           keylog, the peer key likewise (trusted ``device_backpointer``), no row is
+           ``rejected``, and the send/receive rows are exactly the keylog's
+           ``WG_SEND_KEY_EPOCH0``/``WG_RECV_KEY_EPOCH0``, each ``oracle:packet-residue``
+           (no transport row unverified, rejected or conflict).
 C-WGGO2    ``memdiver.wireguard_go.WireGuardGo`` preshared key on REAL data: the        sample
            in-repo PSK slice (responder caught in ``responseCreated``, rig run with
            ``WG_PRESHARED_KEY``) gives the static key ``oracle:x25519-pubkey``, the peer
@@ -181,7 +224,7 @@ C-WGGO2    ``memdiver.wireguard_go.WireGuardGo`` preshared key on REAL data: the
            ``oracle:noise-chaining-key``, each equal to ``samples.json`` (the in-process
            keylog) at its VA; ``--export keylog`` has ``PRESHARED_KEY`` = the ground-truth
            PSK right after the ephemeral line. Checked against: build-time keylog.
-C-SIB1     ``memdiver.page_sharing.PageSharing`` on capture v2b (sibling groups of the     capture
+C-SIB1     ``memdiver.page_sharing.PageSharing`` on captures v2b, v2c (groups of the       capture
            sidecar's ``siblings[]``): ``--pid <the 17 members> --group`` gives exactly the
            three groups (dropbear ``forked``, gocryptfs ``independent``, OpenSSH ``mixed``:
            re-exec'd monitors, each with its forked session), build-ids = the sidecar's;
@@ -191,7 +234,14 @@ C-SIB1     ``memdiver.page_sharing.PageSharing`` on capture v2b (sibling groups 
            ``pagesharing.json``. ``--comm dropbear sshd gocryptfs --group`` puts every sidecar
            member in exactly one group, each sidecar group's members together in a group
            of the sidecar's shape and build-id (single-member groups and the capture's
-           earlier lineage trees of each binary are further groups).
+           earlier lineage trees of each binary are further groups). Every check runs on the
+           4-level capture v2b AND on the LA57 capture v2c (5-level paging; the same 17
+           members and 38 ground-truth pages, other pids and keys): per-member numbers
+           and the three groups agree with that capture's own sidecar (our stacker from
+           ``-p vol3plugins`` stacks LA57, see C-LA57); the label is ``C-SIB1/v2c``. The
+           in-process walk (``memdiver.core.image.page_sharing``) also gets each ground-
+           truth page at the kernel's own PFN, class ``private_dirty``, on both captures
+           (``tests/test_vol3plugins_sibling_frames_gate.py``).
 C-SIB2     ``memdiver.page_sharing --comm lineage_idle --pairs`` on capture v2c (LA57):  capture
            the nine members of the sidecar's four ``lineage_cases[]`` (L1 ASLR-off
            unrelated, L2 ASLR-off forked, L3 reparented forked, L4 reparented unrelated;
@@ -199,7 +249,67 @@ C-SIB2     ``memdiver.page_sharing --comm lineage_idle --pairs`` on capture v2c 
            the relation of the sidecar's ``expected_relation`` (forked -> ``same_exec``,
            independent -> ``different_exec``) and a deciding evidence (``DecidedBy`` not
            ``none``). Checked against: guest ground truth ``lineage_cases[]``.
-=========  ==============================================================================  ======
+C-PATCH1   ``memdiver.page_sharing --patched-code`` on capture v2d (3 processes of one   capture
+           gcc-built binary, sidecar ``patched_code[]``): over EVERY process of the image
+           the hook (5-byte ``jmp rel32`` via ``mprotect``) and the int3 (ptrace ``0xCC``)
+           process each give exactly one ``patched`` row, at the sidecar's page and file
+           offset, whose ``PatchedRanges`` / ``Bytes`` / ``Hexdump`` are the sidecar's
+           ``differing_offsets`` and original -> memory bytes; the untouched control and
+           every other process give no ``patched`` row; captures v2b and v2c (no planted
+           patch) give no ``patched`` row at all. ``PssKB`` of the 3 processes is within
+           8 kB of the guest's ``smaps_rollup`` Pss (``PrivateDirtyKB`` exact): Pss
+           depends on page-cache mapcounts that move between the guest's read and the
+           dump. Checked against: guest ground truth ``patched_code[]``.
+C-SIB3     MemDiver-side (no vol; vol column ``memdiver``): ``analysis.sibling_diff``      capture
+           with its defaults (module_relative + propagation for every shape, private
+           frames) over each sidecar group's members (sessions / daemons) on captures v2b
+           and v2c ranks a candidate overlapping EVERY member's ground-truth key; ground
+           truth is read only to score. The rank table is the claim, each pin +/- 1 (best
+           rank, worst member): v2b dropbear mac_s2c 4 / mac_c2s 5, OpenSSH enc_s2c 2 /
+           enc_c2s 6 / mac_s2c 7 / mac_c2s 8, gocryptfs 5; v2c dropbear mac_c2s 6 /
+           mac_s2c 9, OpenSSH mac_s2c 2 / enc_c2s 3 / mac_c2s 5 / enc_s2c 7, gocryptfs 11
+           (the one key outside the top 10). The reversed member order gives identical
+           ranks. Checked against: guest ground truth ``siblings[].frames`` (scoring
+           only).
+C-SIB4     Learn inside one image, prove on an unseen sibling (``synthesize_vol3_plugin``  capture
+           on ``.mdview`` views; the held-out proof is ``_synth_verify_full_image``, the
+           real vol of the row's tree, ``--pid``). v2b gocryptfs: 3 rotations (learn on 2
+           daemons' keys + vaults, prove the third with ITS vault from the image's own
+           page cache; ``held_out`` true, ``oracle:gocryptfs-gcm``: artefact proof). v2b
+           dropbear / OpenSSH: one multi-key plugin (``keys_kind="ssh"``) learned on 3
+           sessions proves all 4 labels of the 4th, memory-only (``derived-state`` /
+           ``packet-residue``). Cross-image (a vol run of the same plugins on v2c): the
+           gocryptfs plugin proves a v2c daemon's key with that daemon's page-cache vault
+           (artefact); the dropbear and OpenSSH plugins prove all 4 labels of all 4 v2c
+           sessions, memory-only, each = the v2c sidecar key. Checked against: guest
+           ground truth (sidecar keys; learning keys and the held-out row filter). Every
+           row runs on every tree: the plugin is synthesized and proven under that tree's
+           vol (``vol_bin``), once per tree, group and session, and reused across rows.
+C-MSL5     ``.msl`` share-class block (a spec-conformant extension segment) on v2b         capture
+           (OpenSSH 11794 and dropbear 11642, each with its sibling group): the block
+           round-trips ``core.image.page_sharing`` (frames.py) losslessly page for page
+           (class, PFN, smear, possibly-shared), and the private frames read back from the
+           ``.msl`` equal the view's. The slim reader and stock scanners still read the
+           file (``msl.info`` / ``msl.verify`` valid, ``msl.pagemap`` gains the three
+           share columns, ``regexscan`` finds ``SSH-2.0-``); ``msl.verify`` integrity
+           holds (segment verified, EoC FileHash ok); one flipped byte in the extension
+           segment is detected (``tampered``, the capture chain still ok, columns never
+           presented). Under a BARE vol (``MEMDIVER_VOL3_BARE_VOL``; skipped when unset)
+           the slim reader stacks both files, verifies a SHA-256 segment with hashlib and
+           skips a BLAKE3 one. Checked against: ``core.image.page_sharing`` classification.
+C-REF1     The referee scores plugins honestly (``app.tools_vol3_referee.referee_result``  capture
+           and ``engine.vol3_referee.claim_check``, every vol tree present):
+           ``linux.dmcrypt`` on the 4level capture gives recall 1.0 and 0 false rows
+           against the sidecar's volume keys; the gocryptfs sample plugin on v2b (positive
+           control) recall 1.0; a copy with its key offset shifted by 8 bytes recall 0.0,
+           ``exit ok``, no exception. Checked against: guest ground truth (sidecar).
+C-ROB1     Robustness matrix, public subset (``scripts/vol3_matrix.py``): every MemDiver   capture
+           plugin on the six public captures (v1 4-level, v1 LA57, v2b, v2c, v2d, v2e) under
+           the tree: every cell is a pass or a NAMED refusal (no traceback, unexplained
+           exit, timeout or silent empty result), and no ``proven`` row on a capture whose
+           sidecar lacks the plugin's target feature (negative controls). The ~20-image
+           corpus is not in the gate (see COMPATIBILITY.md).
+=======================================================================================  ======
 
 Environment
 -----------
@@ -253,6 +363,11 @@ STEM_V2B = "ubuntu-24.04-secrets-x86-4level-v2b_6.8.0-136-generic"
 # Capture v2c: v2b's secret set on 5-level paging (LA57) plus the four process-lineage edge cases
 # of ``lineage_cases[]`` (C-SIB2).
 STEM_V2C = "ubuntu-24.04-secrets-x86-la57-v2c_6.8.0-136-generic"
+# Capture v2d: v2b's kernel and ISF plus the three code-patch cases of ``patched_code[]`` (C-PATCH1).
+STEM_V2D = "ubuntu-24.04-secrets-x86-4level-v2d_6.8.0-136-generic"
+# Capture v2e: v2b's kernel and ISF plus Serpent/Twofish volumes and a VeraCrypt
+# AES-Twofish-Serpent cascade (``secrets_stage.sh --dm-ciphers``, C-DM6).
+STEM_V2E = "ubuntu-24.04-secrets-x86-4level-v2e_6.8.0-136-generic"
 HIDE_TABLE_ENV = "MEMDIVER_TEST_HIDE_OFFSET_TABLE"
 KEY_FILE_ENV = "MEMDIVER_MSL_KEY_FILE"
 SCRUBBED_ENV = ("PYTHONPATH", KEY_FILE_ENV, "MEMDIVER_MSL_KEM_KEY_FILE", "MEMDIVER_MSL_PASSPHRASE",
@@ -296,7 +411,7 @@ TREE_ENV = {"stock": "MEMDIVER_VOL3_VOL / vol", "alt": "MEMDIVER_VOL3_ALT_VOL_PY
 #: ``test_C_<ID>_...`` that requests the ``claim`` fixture is claim ``C-<ID>``.
 CLAIM_TEST = re.compile(r"^test_C_([A-Z0-9]+)_")
 #: The claim label's sub-id: the non-tree parameters (``C-LA57/dmcrypt``, ``C-EC2/la57``), else this table.
-CLAIM_CASE = {"test_C_LA57_five_level_paging": "pslist"}
+CLAIM_CASE = {"test_C_LA57_five_level_paging": "pslist", "test_C_LA57_stock_pagecache_through_our_stacker": "pagecache"}
 CLAIM_CASE_PARAMS = ("plugin", "stem", "impl", "session")
 #: Set by ``make validate CORPUS_FETCH=1``: a missing capture file FAILS its claim instead of skipping.
 CORPUS_REQUIRED_ENV = "MEMDIVER_CORPUS_REQUIRED"
@@ -319,7 +434,8 @@ def claim_of(item):
 
 def _case_id(value) -> str:
     """A short id of a claim parameter: capture stems by their variant, corpus runs by name."""
-    short = {STEM_4LEVEL: "4level", STEM_LA57: "la57", STEM_V2B: "v2b", STEM_V2C: "v2c"}
+    short = {STEM_4LEVEL: "4level", STEM_LA57: "la57", STEM_V2B: "v2b", STEM_V2C: "v2c",
+             STEM_V2D: "v2d", STEM_V2E: "v2e"}
     if isinstance(value, (tuple, list)):
         return "-".join(_case_id(v) for v in value)
     if value is None:
@@ -935,8 +1051,70 @@ def test_C_DM4_dmcrypt_nosymbols(tree, vols, symbol_dirs, claim):
                        for r in rows), device["name"]
 
 
+AES192_DEVICES = {"gt_luks2_x192": r"O1\+O2\+O3:luks-digest(\+[a-z0-9-]+)?", "gt_plain_x192": r"O1\+O3:pagecache-pair"}
+
+
+@pytest.mark.parametrize("tree", sorted(TREES))
+def test_C_DM5_dmcrypt_aes192_xts(tree, vols, symbol_dirs, claim):
+    claim("C-DM5", tree)
+    rows, _out, _res, truth = _dmcrypt(vols, tree, claim, symbol_dirs, stem=STEM_V2D)
+    devices = {d["name"]: d for d in truth["dmcrypt"]}
+    by_name = {r["Name"]: r for r in rows}
+    assert set(AES192_DEVICES) <= set(devices) and set(by_name) == set(devices)
+    for name, device in devices.items():  # no regression next to the AES-192 volumes
+        assert by_name[name]["Status"] == "proven" and by_name[name]["Key"] == device["volume_key_hex"], name
+    for name, oracle in AES192_DEVICES.items():
+        row = by_name[name]
+        assert int(row["KeySize"]) == 48 == devices[name]["key_bytes"], (name, row["KeySize"])
+        assert re.fullmatch(oracle, row["Oracle"]), (name, row["Oracle"])
+    nosym, _out, _res, _truth = _on_capture(vols, tree, claim, STEM_V2D, symbol_dirs,
+                                            ["linux.dmcrypt", "--nosymbols", "--verbose"])
+    luks192 = devices["gt_luks2_x192"]["volume_key_hex"]
+    proven = [r for r in nosym if r["Status"] == "proven" and r["Key"] == luks192]
+    assert len(proven) == 1 and re.fullmatch(r"O1(:key_enc)?\+O2:luks-digest", proven[0]["Oracle"]), proven
+
+CIPHER_DEVICES = {
+    "gt_luks2_serpent": r"O1\+O2\+O3:luks-digest\+[a-z0-9-]+",
+    "gt_luks2_twofish": r"O1\+O2\+O3:luks-digest\+[a-z0-9-]+",
+    "gt_plain_serpent_cbc": r"O1\+O3:[a-z0-9-]+",
+    "gt_vc_cascade": r"O1\+O3:[a-z0-9-]+:cascade\(3\)",
+    "gt_vc_cascade_1": r"O1\+O3:[a-z0-9-]+:cascade\(3\)",
+    "gt_vc_cascade_2": r"O1\+O3:[a-z0-9-]+:cascade\(3\)",
+}
+
+
+@pytest.mark.parametrize("tree", sorted(TREES))
+def test_C_DM6_dmcrypt_serpent_twofish_cascade(tree, vols, symbol_dirs, claim):
+    claim("C-DM6", tree)
+    rows, _out, _res, truth = _dmcrypt(vols, tree, claim, symbol_dirs, stem=STEM_V2E)
+    devices = {d["name"]: d for d in truth["dmcrypt"]}
+    by_name = {r["Name"]: r for r in rows}
+    assert set(CIPHER_DEVICES) <= set(devices) and set(by_name) == set(devices)
+    for name, device in devices.items():  # no regression next to the new ciphers
+        assert by_name[name]["Status"] == "proven" and by_name[name]["Key"] == device["volume_key_hex"], name
+    for name, oracle in CIPHER_DEVICES.items():
+        assert re.fullmatch(oracle, by_name[name]["Oracle"]), (name, by_name[name]["Oracle"])
+    assert [devices["gt_vc_cascade" + s]["cipher"].split("-")[0] for s in ("", "_1", "_2")] == [
+        "serpent", "twofish", "aes"]
+    nosym, _out, _res, _truth = _on_capture(vols, tree, claim, STEM_V2E, symbol_dirs,
+                                            ["linux.dmcrypt", "--nosymbols", "--verbose"])
+    proven = {r["Key"] for r in nosym if r["Status"] == "proven"}
+    assert {devices[n]["volume_key_hex"] for n in ("gt_luks2_serpent", "gt_luks2_twofish")} <= proven
+    assert proven <= {d["volume_key_hex"] for d in devices.values()}, "a proven key that is not a volume key"
+
+
 def _wireguard(vols, tree, claim, symbol_dirs, mode: str):
     return _on_capture(vols, tree, claim, STEM_4LEVEL, symbol_dirs, ["linux.wireguard", "--export", mode])
+
+
+WG_TRANSPORT_SLOTS = ("current", "previous", "next")
+
+
+def _assert_wg_transport_row(row: dict) -> None:
+    """A transport row is ``proven`` only via O_pkt (packet residue) or ``unverified``; never ``conflict``."""
+    assert row["Status"] in ("proven", "unverified"), (row["Slot"], row["Status"], row["Verified"])
+    if row["Status"] == "proven":
+        assert "O_pkt(" in row["Verified"], (row["Slot"], row["Verified"])
 
 
 @pytest.mark.parametrize("tree", sorted(TREES))
@@ -970,8 +1148,10 @@ def test_C_WG2_wireguard_handshake_state(tree, vols, symbol_dirs, claim):
         assert peer["handshake_state"] == "created_initiation" and peer["checks"]["O_ck"] == "pass"
     psk_rows = [r for r in rows if r["Slot"] == "handshake" and r["PSK"] != "(none)"]
     assert psk_rows and all("PSK:bound-to-proven-peer" in r["Verified"] for r in psk_rows)
-    transport = [r for r in rows if r["Slot"] in ("current", "previous", "next")]
-    assert transport and all(r["Status"] == "unverified" for r in transport)
+    transport = [r for r in rows if r["Slot"] in WG_TRANSPORT_SLOTS]
+    assert transport
+    for row in transport:
+        _assert_wg_transport_row(row)
 
 
 KEYLOG_LINE = re.compile(r"^(LOCAL_STATIC_PRIVATE_KEY|REMOTE_STATIC_PUBLIC_KEY|LOCAL_EPHEMERAL_PRIVATE_KEY"
@@ -994,8 +1174,209 @@ def test_C_WG3_wireguard_keylog_export(tree, vols, symbol_dirs, claim):
     assert statics == {i["private_key_b64"] for i in truth["wireguard"]}
     peers = {p["public_key_b64"] for i in truth["wireguard"] for p in i["peers"]}
     assert {m.group(2) for m in parsed if m.group(1) == "REMOTE_STATIC_PUBLIC_KEY"} <= peers
-    for entry in json.loads((out / "wireguard.wg-transport.json").read_text()).get("keypairs", []):
-        assert entry["send_key"] is None and entry["recv_key"] is None
+    entries = json.loads((out / "wireguard.wg-transport.json").read_text())["keypairs"]
+    _assert_wg_transport_keys(entries)
+
+
+def _assert_wg_transport_keys(entries: list) -> None:
+    """``wg-transport.json``: a key only where its direction is ``proven``; each key held equals the
+    mirror keypair's (local/remote index swapped, both ends in one image) opposite-direction key."""
+    by_indices = {(e["local_index"], e["remote_index"]): e for e in entries}
+    held = 0
+    for entry in entries:
+        for direction, opposite in (("send", "recv"), ("recv", "send")):
+            key = entry[direction + "_key"]
+            assert (key is not None) == (entry[direction + "_status"] == "proven"), (entry["slot"], direction)
+            if key is not None:
+                mirror = by_indices[(entry["remote_index"], entry["local_index"])]
+                assert mirror[opposite + "_key"] == key, (entry["slot"], direction)
+                held += 1
+    assert held, "no transport key proven: the current slot carries packet residue on every capture"
+
+
+def _fake_transport_entries(a_send: str, b_recv: str) -> list:
+    """Two mirror keypairs (A 1->2, B 2->1); A's send and B's recv are the same key."""
+    def entry(local, remote, send, recv):
+        return {"slot": "current", "local_index": local, "remote_index": remote,
+                "send_key": send, "recv_key": recv, "send_status": "proven" if send else "unverified",
+                "recv_status": "proven" if recv else "unverified"}
+    return [entry(1, 2, a_send, "K2"), entry(2, 1, "K2", b_recv)]
+
+
+def test_C_WG3_transport_key_checker():
+    """Corpus-free: keys only for proven directions, each equal to the mirror's opposite direction."""
+    _assert_wg_transport_keys(_fake_transport_entries("K1", "K1"))
+    with pytest.raises(AssertionError):  # a held key that the mirror end does not confirm
+        _assert_wg_transport_keys(_fake_transport_entries("K1", "K9"))
+    with pytest.raises(AssertionError):  # a key written for an unverified direction
+        _assert_wg_transport_keys([dict(e, send_status="unverified") for e in _fake_transport_entries("K1", "K1")])
+    with pytest.raises(AssertionError):  # no key at all
+        _assert_wg_transport_keys([dict(e, send_key=None, recv_key=None, send_status="unverified",
+                                        recv_status="unverified") for e in _fake_transport_entries("K1", "K1")])
+
+
+# --------------------------------------------------------------------------- C-WG4: O_pkt (packet residue)
+WG4_STEMS = (STEM_4LEVEL, STEM_LA57, STEM_V2B, STEM_V2C, STEM_V2D, STEM_V2E)
+_P, _U = "proven", "unverified"
+#: ``previous``-slot (send_status, recv_status) per sidecar netns, measured 2026-11-13 under vol
+#: 2.27.0 and 2.28.2 and equal to an independent ``cryptography`` census of every needle hit.
+#: Both tunnel ends are in one image, so one packet proves gtwgA's send AND gtwgB's recv (v2b).
+WG4_PREVIOUS = {
+    STEM_4LEVEL: {"gtwgA": (_U, _U), "gtwgB": (_U, _U)},
+    STEM_LA57: {"gtwgA": (_U, _U), "gtwgB": (_U, _U)},
+    STEM_V2B: {"gtwgA": (_P, _U), "gtwgB": (_U, _P)},
+    STEM_V2C: {"gtwgA": (_P, _P), "gtwgB": (_P, _P)},
+    STEM_V2D: {"gtwgA": (_U, _U), "gtwgB": (_U, _U)},
+    STEM_V2E: {"gtwgA": (_P, _P), "gtwgB": (_P, _P)},
+}
+WG_JSON_ARGS = ["linux.wireguard", "--export", "json"]
+LIME_MAGIC, LIME_HEADER_BYTES = 0x4C694D45, 32
+WG_DATA_HEADER_BYTES, WG_TAG_BYTES = 16, 16
+
+
+def _lime_segments(path: Path) -> list:
+    """``[(phys_start, phys_end_inclusive, file_offset_of_data)]`` from a LiME file's segment headers
+    (magic u32, version u32, s_addr u64, e_addr u64 inclusive, 8 reserved bytes; then the data)."""
+    segments, offset, size = [], 0, path.stat().st_size
+    with open(path, "rb") as handle:
+        while offset < size:
+            handle.seek(offset)
+            header = handle.read(LIME_HEADER_BYTES)
+            magic, version = int.from_bytes(header[0:4], "little"), int.from_bytes(header[4:8], "little")
+            start, end = int.from_bytes(header[8:16], "little"), int.from_bytes(header[16:24], "little")
+            assert magic == LIME_MAGIC and version == 1 and end >= start, (path.name, offset)
+            segments.append((start, end, offset + LIME_HEADER_BYTES))
+            offset += LIME_HEADER_BYTES + end - start + 1
+    assert offset == size, (path.name, offset, size)
+    return segments
+
+
+def _lime_read(path: Path, segments: list, address: int, length: int) -> bytes:
+    """``length`` bytes at physical ``address``; the window must lie inside one LiME segment."""
+    for start, end, data in segments:
+        if start <= address and address + length - 1 <= end:
+            with open(path, "rb") as handle:
+                handle.seek(data + address - start)
+                return handle.read(length)
+    raise AssertionError("physical %#x+%d is not inside one LiME segment" % (address, length))
+
+
+def _wg_packet_verifies(key: bytes, window: bytes, evidence: dict, receiver_index: int) -> bool:
+    """A WireGuard data message at ``window`` (header || body || tag) sealed with ``key``, checked with
+    ``cryptography`` alone: the header names ``receiver_index`` and the evidence's counter; a
+    ``plaintext`` body (decrypted in place) re-encrypts to the tag, any other form decrypts."""
+    from cryptography.exceptions import InvalidTag
+    from cryptography.hazmat.primitives.ciphers.aead import ChaCha20Poly1305
+
+    length, counter = evidence["encrypted_length"], evidence["counter"]
+    header = b"\x04\x00\x00\x00" + receiver_index.to_bytes(4, "little") + counter.to_bytes(8, "little")
+    body_end = WG_DATA_HEADER_BYTES + length
+    body, tag = window[WG_DATA_HEADER_BYTES:body_end], window[body_end:body_end + WG_TAG_BYTES]
+    if window[:WG_DATA_HEADER_BYTES] != header or len(tag) != WG_TAG_BYTES:
+        return False
+    aead, nonce = ChaCha20Poly1305(key), bytes(4) + counter.to_bytes(8, "little")
+    if evidence["form"] == "plaintext":
+        return aead.encrypt(nonce, body, None)[-WG_TAG_BYTES:] == tag
+    try:
+        aead.decrypt(nonce, body + tag, None)
+    except InvalidTag:
+        return False
+    return True
+
+
+def _wg_keypairs_by_netns(report: list, truth: dict) -> list:
+    """``[(sidecar netns name, keypair)]`` of ``wireguard.json``; interfaces matched by public key."""
+    names = {i["public_key_b64"]: i["netns"] for i in truth["wireguard"]}
+    return [(names[i["public_key"]], k) for i in report for p in i["peers"] for k in p["keypairs"]]
+
+
+def _assert_packet_evidence(lime: Path, keypairs: list, keys: dict) -> int:
+    """Re-verify every proven direction's O_pkt evidence from the raw ``.lime``; the count checked."""
+    segments, checked = _lime_segments(lime), 0
+    for _name, kp in keypairs:
+        send_key, recv_key = keys[kp["local_index"]]
+        for direction, key, index in (("send", send_key, kp["remote_index"]), ("recv", recv_key, kp["local_index"])):
+            if kp[direction + "_status"] != "proven":
+                continue
+            evidence = kp[direction + "_evidence"]
+            assert evidence["receiver_index"] == index, (kp["slot"], direction)
+            window = _lime_read(lime, segments, evidence["physical_address"],
+                                WG_DATA_HEADER_BYTES + evidence["encrypted_length"] + WG_TAG_BYTES)
+            assert _wg_packet_verifies(base64.b64decode(key), window, evidence, index), (kp["slot"], direction)
+            checked += 1
+    return checked
+
+
+@pytest.mark.parametrize("stem", WG4_STEMS)
+@pytest.mark.parametrize("tree", sorted(TREES))
+def test_C_WG4_transport_keys_proven_by_packet_residue(tree, stem, vols, symbol_dirs, claim):
+    claim("C-WG4", tree)
+    rows, out, _res, truth = _on_capture(vols, tree, claim, stem, symbol_dirs, WG_JSON_ARGS)
+    assert not [r for r in rows if r["Status"] == "conflict"]  # (e)
+    keypairs = _wg_keypairs_by_netns(json.loads((out / "wireguard.json").read_text()), truth)
+    previous = {}
+    for name, kp in keypairs:
+        statuses = (kp["send_status"], kp["recv_status"])
+        if kp["slot"] == "current":  # (a)
+            assert statuses == (_P, _P), (name, kp["slot"], statuses)
+        elif kp["slot"] == "previous":
+            assert name not in previous
+            previous[name] = statuses
+    assert previous == WG4_PREVIOUS[stem]  # (b)
+    keys = {r["LocalIndex"]: (r["SendKey"], r["RecvKey"]) for r in rows if r["Slot"] in WG_TRANSPORT_SLOTS}
+    assert _assert_packet_evidence(_capture(stem)[0][".lime"], keypairs, keys) >= 4  # (c)
+    off, _out, _res, _truth = _on_capture(vols, tree, claim, stem, symbol_dirs, WG_JSON_ARGS + ["--no-packet-residue"])
+    assert [r["Status"] for r in off if r["Slot"] in WG_TRANSPORT_SLOTS] == [_U] * len(keys)  # (d)
+    assert [r for r in off if r["Slot"] not in WG_TRANSPORT_SLOTS] == [
+        r for r in rows if r["Slot"] not in WG_TRANSPORT_SLOTS]
+    assert not [r for r in off if r["Status"] == "conflict"]
+
+
+def _fake_lime(path: Path, segments: list) -> None:
+    """A LiME file of ``[(phys_start, data)]`` segments."""
+    with open(path, "wb") as handle:
+        for start, data in segments:
+            handle.write(LIME_MAGIC.to_bytes(4, "little") + (1).to_bytes(4, "little")
+                         + start.to_bytes(8, "little") + (start + len(data) - 1).to_bytes(8, "little") + bytes(8))
+            handle.write(data)
+
+
+def _fake_wg_message(key: bytes, index: int, counter: int, payload: bytes, form: str) -> bytes:
+    from cryptography.hazmat.primitives.ciphers.aead import ChaCha20Poly1305
+
+    sealed = ChaCha20Poly1305(key).encrypt(bytes(4) + counter.to_bytes(8, "little"), payload, None)
+    body = payload if form == "plaintext" else sealed[:-WG_TAG_BYTES]
+    return b"\x04\x00\x00\x00" + index.to_bytes(4, "little") + counter.to_bytes(8, "little") + body + sealed[-WG_TAG_BYTES:]
+
+
+def test_C_WG4_lime_reader_and_independent_tag_check(tmp_path):
+    """Corpus-free: physical -> file offset through the segment headers, and the tag check accepts a
+    sealed message in each form and rejects a wrong key, index, counter or a flipped tag byte."""
+    key, index, payload = bytes(range(32)), 0x24AB206B, bytes(range(96))
+    plain = _fake_wg_message(key, index, 87, payload, "plaintext")
+    cipher = _fake_wg_message(key, index, 3, payload, "ciphertext")
+    keepalive = _fake_wg_message(key, index, 9, b"", "keepalive")
+    lime = tmp_path / "fake.lime"
+    second = bytes(0x80) + plain + cipher + keepalive + bytes(0x40)
+    _fake_lime(lime, [(0x1000, bytes(0x1000)), (0x10000, second)])
+    segments = _lime_segments(lime)
+    assert segments == [(0x1000, 0x1FFF, 32), (0x10000, 0x10000 + len(second) - 1, 0x1000 + 64)]
+    cases = ((0x10080, plain, "plaintext", 87, 96), (0x10080 + len(plain), cipher, "ciphertext", 3, 96),
+             (0x10080 + len(plain) + len(cipher), keepalive, "keepalive", 9, 0))
+    for address, message, form, counter, length in cases:
+        window = _lime_read(lime, segments, address, len(message))
+        assert window == message
+        evidence = {"form": form, "counter": counter, "encrypted_length": length}
+        assert _wg_packet_verifies(key, window, evidence, index)
+        assert not _wg_packet_verifies(bytes(32), window, evidence, index)
+        assert not _wg_packet_verifies(key, window, evidence, index + 1)
+        assert not _wg_packet_verifies(key, window, dict(evidence, counter=counter + 1), index)
+        assert not _wg_packet_verifies(key, window[:-1] + bytes([window[-1] ^ 1]), evidence, index)
+    with pytest.raises(AssertionError):  # a window across the hole between the segments
+        _lime_read(lime, segments, 0x1FF0, 0x20)
+    (tmp_path / "bad.lime").write_bytes(b"\x00" * 64)
+    with pytest.raises(AssertionError):
+        _lime_segments(tmp_path / "bad.lime")
 
 
 def _proc_keys(text: str) -> dict:
@@ -1285,6 +1666,42 @@ def test_C_LA57_five_level_check_rejects_a_four_level_capture():
             _assert_five_level_paging(truth, [{"OFFSET (V)": task_va}])
 
 
+def _planted_paths(truth: dict) -> set:
+    """Every file ``write_sample_files`` planted, as the guest path: dm-crypt and gocryptfs under
+    their mount points, fscrypt in each policy directory, eCryptfs in the upper (decrypted) mount."""
+    targets = [(d["mountpoint"], d["name"][len("gt_"):]) for d in truth["dmcrypt"]]
+    targets += [(f["directory"], "fscrypt_" + f["policy_version"]) for f in truth["fscrypt"]]
+    targets += [(e["mountpoint"], "ecryptfs") for e in truth["ecryptfs"]]
+    targets += [(g["mountpoint"], "gocryptfs") for g in truth["gocryptfs"]]
+    return {"%s/%s" % (directory, name) for directory, label in targets for name in _planted(label)}
+
+
+@pytest.mark.parametrize("tree", sorted(TREES))
+def test_C_LA57_stock_pagecache_through_our_stacker(tree, vols, symbol_dirs, claim, tmp_path):
+    """Our LA57 stacker makes STOCK plugins work on 5 levels, not only ours: stock
+    ``linux.pagecache.Files`` lists every planted file; stock vol alone fails silently (exit 0, 0 rows)."""
+    claim("C-LA57", tree)
+    rows, _out, _res, truth = _on_capture(vols, tree, claim, STEM_LA57, symbol_dirs, ["linux.pagecache.Files"])
+    planted = _planted_paths(truth)
+    assert len(planted) == 7 * len(PLANTED_FILES), planted  # LUKS2, LUKS1, VeraCrypt, fscrypt v1+v2, eCryptfs, gocryptfs
+    assert planted <= {r["FilePath"] for r in rows}, sorted(planted - {r["FilePath"] for r in rows})
+    vol, files = _tree(vols, tree, claim), _capture(STEM_LA57)[0]
+    alone, _out, result = vol.run(files[".lime"], ["linux.pagecache.Files"], plugin_dirs=(tmp_path,),
+                                  symbols=symbol_dirs(STEM_LA57))
+    assert (result.returncode, alone) == (0, [])
+
+
+def test_C_LA57_planted_paths_follow_the_sidecar():
+    """Corpus-free: the sidecar fields each target's planted files are read from."""
+    truth = {"dmcrypt": [{"name": "gt_luks2", "mountpoint": "/mnt/gt_luks2"}],
+             "fscrypt": [{"directory": "/mnt/gt_fscrypt/v1", "policy_version": "v1"}],
+             "ecryptfs": [{"mountpoint": "/mnt/gt_ecryptfs"}], "gocryptfs": [{"mountpoint": "/mnt/gt_gocryptfs"}]}
+    paths = _planted_paths(truth)
+    assert len(paths) == 4 * len(PLANTED_FILES)
+    assert {"/mnt/gt_luks2/gt_luks2_blob.bin", "/mnt/gt_fscrypt/v1/gt_fscrypt_v1_1.txt",
+            "/mnt/gt_ecryptfs/gt_ecryptfs_3.txt", "/mnt/gt_gocryptfs/gt_gocryptfs_2.txt"} <= paths
+
+
 # --------------------------------------------------------------------------- C-LA57: every kernel plugin
 # One check per kernel plugin. It runs the plugin with the 4-level claims' arguments (so a full gate
 # run reuses the 4-level runs) on ONE capture, asserts that capture's output against ITS OWN sidecar
@@ -1338,7 +1755,28 @@ def _la57_wireguard(run, truth, stem):
         i["private_key_b64"] for i in truth["wireguard"]}
     # interfaces come in wg_device address order (allocation-dependent): compare as multisets
     return (interfaces, sorted(Counter(m.group(1) for m in lines).items()),
-            sorted(Counter((r["Slot"], r["Status"], r["Verified"]) for r in rows).items()))
+            sorted(Counter((r["Slot"], r["Status"], r["Verified"]) for r in rows
+                           if r["Slot"] not in WG_TRANSPORT_SLOTS).items()),
+            _la57_wg_transport(rows, report))
+
+
+def _la57_wg_transport(rows: list, report: list) -> tuple:
+    """The capture-independent verdicts of the transport rows. Packet residue (O_pkt) depends on what
+    the capture caught, so only this is compared: every ``current`` row proven by O_pkt in both
+    directions, and per slot the keypair count with its non-O_pkt checks. Every transport row is
+    asserted proven-via-O_pkt or unverified (never ``conflict``) on each capture."""
+    from collections import Counter
+
+    transport = [r for r in rows if r["Slot"] in WG_TRANSPORT_SLOTS]
+    for row in transport:
+        _assert_wg_transport_row(row)
+    current = [(r["Slot"], r["Status"], r["Verified"]) for r in transport if r["Slot"] == "current"]
+    assert current and all(v[1:] == ("proven", "O_pkt(recv+send)+backptr+mirror") for v in current), current
+    keypairs = [k for i in report for p in i["peers"] for k in p["keypairs"]]
+    assert len(keypairs) == len(transport)
+    checks = Counter((k["slot"], tuple(sorted((n, v) for n, v in k["checks"].items() if not n.startswith("O_pkt:"))))
+                     for k in keypairs)
+    return sorted(Counter(current).items()), sorted(checks.items())
 
 
 def _la57_keyring(run, truth, stem):
@@ -1501,6 +1939,36 @@ def test_C_LA57_verdicts_ignore_the_capture_keys_but_not_the_verdicts(tmp_path):
         _la57_dmcrypt(run_b, truth_a, STEM_LA57)
 
 
+def _fake_wg_transport(previous_status: str, current_status: str = "proven", mirror: str = "pass") -> tuple:
+    """Rows + ``wireguard.json`` of one fake capture: a current and a previous keypair."""
+    labels = {"proven": "O_pkt(recv+send)+backptr+mirror",
+              "unverified": "unverified: no packet residue found; backptr+mirror"}
+    rows = [{"Slot": "identity", "Status": "proven", "Verified": "O_id"},
+            {"Slot": "current", "Status": current_status, "Verified": labels[current_status]},
+            {"Slot": "previous", "Status": previous_status, "Verified": labels[previous_status]}]
+    packets = {"O_pkt:recv": "pass", "O_pkt:send": "pass"}
+    report = [{"peers": [{"keypairs": [
+        {"slot": "current", "checks": dict({"backptr": "pass", "mirror": mirror}, **packets)},
+        {"slot": "previous", "checks": dict({"backptr": "pass", "mirror": mirror},
+                                            **(packets if previous_status == "proven" else {}))}]}]}]
+    return rows, report
+
+
+def test_C_LA57_wireguard_transport_verdicts_ignore_residue_but_not_the_current_slot():
+    """Corpus-free: previous-slot residue may differ between the captures; the current slot, the
+    non-O_pkt checks and the never-conflict / proven-only-by-O_pkt rule may not."""
+    reference = _la57_wg_transport(*_fake_wg_transport("unverified"))
+    assert _la57_wg_transport(*_fake_wg_transport("proven")) == reference
+    assert _la57_wg_transport(*_fake_wg_transport("unverified", mirror="fail")) != reference
+    with pytest.raises(AssertionError):  # the current slot must be proven on every capture
+        _la57_wg_transport(*_fake_wg_transport("unverified", current_status="unverified"))
+    for status, verified in (("conflict", "conflict: mirror"), ("proven", "backptr+mirror")):
+        rows, report = _fake_wg_transport("unverified")
+        rows[2] = dict(rows[2], Status=status, Verified=verified)
+        with pytest.raises(AssertionError):
+            _la57_wg_transport(rows, report)
+
+
 SSH_CORPUS = Path(os.environ.get("MEMDIVER_SSH_CORPUS", "") or "/nonexistent")
 SSH_PLUGIN = "memdiver.ssh.SSHKeys"
 #: Implementations that drop K after NEWKEYS (Paramiko ``_parse_newkeys``: ``self.K = None``).
@@ -1627,6 +2095,28 @@ def _wg_go_by_kind(rows) -> dict:
     return found
 
 
+WG_GO_TRANSPORT_KINDS = ("send", "receive")
+WG_GO_PROVEN_PKT = "oracle:packet-residue"
+WG_GO_KEYLOG_DIRECTION = {"send": "WG_SEND_KEY_EPOCH%d", "receive": "WG_RECV_KEY_EPOCH%d"}
+
+
+def _wg_go_epoch_transport(keylog_text: str, epoch: int = 0) -> dict:
+    """``{"send": hex, "receive": hex}`` of one epoch of a rig keylog (``<date> <time> NAME: hex``)."""
+    named = {}
+    for line in keylog_text.splitlines():
+        parts = line.split()
+        if len(parts) >= 4 and parts[2].endswith(":"):
+            named[parts[2][:-1]] = parts[3].lower()
+    return {kind: named[name % epoch] for kind, name in WG_GO_KEYLOG_DIRECTION.items()
+            if name % epoch in named}
+
+
+def _wg_go_split_transport(rows) -> tuple:
+    """``(transport rows, the other rows)`` of a WireGuardGo table, in table order."""
+    transport = [r for r in rows if r["Kind"] in WG_GO_TRANSPORT_KINDS]
+    return transport, [r for r in rows if r["Kind"] not in WG_GO_TRANSPORT_KINDS]
+
+
 def _wg_go_keylog(out: Path) -> list:
     lines = [line for line in (out / "wireguard_go.keylog").read_text().splitlines()
              if line and not line.startswith("#")]
@@ -1659,7 +2149,25 @@ def test_C_WGGO1_in_repo_sample(tree, vols, samples, claim):
     assert ("REMOTE_STATIC_PUBLIC_KEY", entry["keys"]["peer_public"]) in keylog
     assert ("LOCAL_EPHEMERAL_PRIVATE_KEY", entry["keys"]["ephemeral_private"]) in keylog
     transport = json.loads((out / "wireguard_go.wg-transport.json").read_text())["keypairs"]
-    assert transport and all(e["send_key"] is None and e["recv_key"] is None for e in transport)
+    assert entry["expected"]["send"]["proven"] == entry["expected"]["receive"]["proven"] == WG_GO_PROVEN_PKT
+    want = {"send": entry["keys"]["send"], "recv": entry["keys"]["receive"]}
+    for e in transport:
+        for d in ("send", "recv"):
+            shown = e[d + "_key"] is not None
+            assert shown == (e[d + "_status"] == "proven"), e
+            if shown:
+                assert base64.b64decode(e[d + "_key"]).hex() == want[d], e
+    assert [e for e in transport if e["status"] == "proven" and e["send_key"] and e["recv_key"]]
+    assert {r["Detail"].split(";")[0] for r in rows if r["Kind"] in WG_GO_TRANSPORT_KINDS} == {
+        "O_pkt(recv+send)"}
+    # --no-packet-residue: the transport rows fall back to unverified, every other row unchanged.
+    off, _out, _res = vol.run(target, [WG_GO_PLUGIN, "--no-packet-residue"])
+    on_transport, on_rest = _wg_go_split_transport(rows)
+    off_transport, off_rest = _wg_go_split_transport(off)
+    assert off_rest == on_rest
+    assert [(r["Kind"], r["Key"], r["Address"]) for r in off_transport] == [
+        (r["Kind"], r["Key"], r["Address"]) for r in on_transport]
+    assert off_transport and all(r["Proven"] == "unverified" for r in off_transport)
 
 
 @pytest.mark.parametrize("tree", sorted(TREES))
@@ -1734,9 +2242,29 @@ def test_C_WGGO1_static_key_proven_on_every_archive_run(tree, session, vols, wg_
         truth["peer_public"].hex()]
     assert {r["Locator"] for r in rows if r["Kind"] == "peer-public"} == {"device_backpointer"}
     assert not [r for r in rows if r["Proven"] == "rejected"]
-    transport = found.get("send", []) + found.get("receive", [])
-    assert transport and all(p == "unverified" and bytes.fromhex(k) in truth["transport"]
-                             for k, p, _a in transport)
+    epoch0 = _wg_go_epoch_transport(_wg_go_corpus.keylog_path(run, role).read_text())
+    assert sorted(epoch0) == sorted(WG_GO_TRANSPORT_KINDS)
+    for kind in WG_GO_TRANSPORT_KINDS:
+        assert [(k, p) for k, p, _a in found.get(kind, [])] == [(epoch0[kind], WG_GO_PROVEN_PKT)], kind
+        assert bytes.fromhex(epoch0[kind]) in truth["transport"]
+    assert not [r for r in rows if r["Kind"] in WG_GO_TRANSPORT_KINDS
+                and r["Proven"] in ("rejected", "conflict", "unverified")]
+
+
+def test_wg_go_transport_checkers_self_test():
+    """Self-test of the C-WGGO1 transport helpers (no vol, no corpus)."""
+    send, recv, later = "aa" * 32, "BB" * 32, "cc" * 32
+    text = "\n".join(["2026-08-08 12:57:54 WG_SEND_KEY_EPOCH0: " + send,
+                      "2026-08-08 12:57:54 WG_RECV_KEY_EPOCH0: " + recv,
+                      "2026-08-08 12:58:54 WG_SEND_KEY_EPOCH1: " + later,
+                      "garbage line", ""])
+    assert _wg_go_epoch_transport(text) == {"send": send, "receive": recv.lower()}
+    assert _wg_go_epoch_transport(text, 1) == {"send": later}
+    assert _wg_go_epoch_transport("") == {}
+    rows = [{"Kind": "static-private"}, {"Kind": "send"}, {"Kind": "peer-public"}, {"Kind": "receive"}]
+    transport, rest = _wg_go_split_transport(rows)
+    assert [r["Kind"] for r in transport] == ["send", "receive"]
+    assert [r["Kind"] for r in rest] == ["static-private", "peer-public"]
 
 
 def test_keylog_grammar_checker_rejects_bad_lines():
@@ -1966,6 +2494,78 @@ def test_C_SIB1_pagesharing_comm_selection_finds_the_three_identities(tree, vols
         _assert_private_dirty_equals_smaps(group, records)
 
 
+# C-SIB1 on the LA57 capture v2c: the same 17 sibling records and 38 ground-truth frames as v2b on
+# 5-level paging. ``Vol.run`` adds ``-p vol3plugins``, so our stacker (stock 2.27 / 2.28.2 cannot
+# stack LA57 alone, see C-LA57) is in place for every run. Appended to the v2b tests above, which
+# stay as they are; the claim label carries the stem (``C-SIB1/v2c``).
+SIB1_LA57_STEMS = (STEM_V2C,)
+SIB1_PRIVATE_CLASSES = ("private_dirty", "private_clean", "private_file_cow")
+
+
+def _sib1_found_groups(rows) -> dict:
+    found = {}
+    for row in rows:
+        found.setdefault(row["Group"], []).append(row)
+    return found
+
+
+@pytest.mark.parametrize("stem", SIB1_LA57_STEMS)
+@pytest.mark.parametrize("tree", sorted(TREES))
+def test_C_SIB1_pagesharing_groups_smaps_and_recall_on_la57(tree, stem, vols, symbol_dirs, claim):
+    claim("C-SIB1", tree)
+    _tree(vols, tree, claim)
+    _files, truth = _capture(stem)
+    groups = _sib_groups(truth)
+    pids = [str(r["pid"]) for r in truth["siblings"]]
+    started = time.monotonic()
+    rows, out, _res, _truth = _on_capture(vols, tree, claim, stem, symbol_dirs,
+                                          [PAGESHARING_PLUGIN, "--pid", *pids, "--group", "--dump"])
+    print("C-SIB1 %s %s: --pid x%d --group --dump %.1fs" % (stem, tree, len(pids), time.monotonic() - started))
+    found = _sib1_found_groups(rows)
+    assert len(found) == 3
+    for name, records in groups.items():
+        (group,) = [g for g in found.values() if {r["PID"] for r in g} == {r["pid"] for r in records}]
+        assert {r["Shape"] for r in group} == {SIB_SHAPES[name]}, name
+        assert {r["BuildId"] for r in group} == {records[0]["build_id"][:16]}, name
+        _assert_private_dirty_equals_smaps(group, records)
+    assert all(r["PatchedCode"] == 0 and r["Smear"] == 0 for r in rows)
+    document = json.loads((out / "pagesharing.json").read_text())
+    checked = [(record["pid"], frame["secret"], _private_at(document, record["pid"], int(frame["va"], 16)))
+               for record in truth["siblings"] for frame in record["frames"]]
+    print("C-SIB1 %s %s: %d ground-truth secret pages, classes %s" % (
+        stem, tree, len(checked), sorted({c for _p, _s, c in checked}, key=str)))
+    assert len(checked) == sum(len(r["frames"]) for r in truth["siblings"]) == 38
+    assert all(share_class in SIB1_PRIVATE_CLASSES for _pid, _secret, share_class in checked), checked
+    for member in document:  # the dump holds exactly the private pages, page for page
+        size = (out / member["private_file"]).stat().st_size
+        assert size == sum(length for _va, length, _off in member["private_runs"])
+
+
+@pytest.mark.parametrize("stem", SIB1_LA57_STEMS)
+@pytest.mark.parametrize("tree", sorted(TREES))
+def test_C_SIB1_pagesharing_comm_selection_finds_the_three_identities_on_la57(
+        tree, stem, vols, symbol_dirs, claim):
+    claim("C-SIB1", tree)
+    _tree(vols, tree, claim)
+    _files, truth = _capture(stem)
+    rows, _out, _res, _truth = _on_capture(vols, tree, claim, stem, symbol_dirs,
+                                           [PAGESHARING_PLUGIN, "--comm", "dropbear", "sshd",
+                                            "gocryptfs", "--group"])
+    found = _sib1_found_groups(rows)
+    print("C-SIB1 %s %s --comm: %d groups (single-member groups and older lineage trees included)" % (
+        stem, tree, len(found)))
+    for name, records in _sib_groups(truth).items():
+        members = {r["pid"] for r in records}
+        for pid in members:  # every sidecar member is in exactly one group
+            assert len([g for g in found.values() if pid in {r["PID"] for r in g}]) == 1, (name, pid)
+        (group,) = [g for g in found.values() if members & {r["PID"] for r in g}]
+        assert members <= {r["PID"] for r in group}, name
+        assert {r["Shape"] for r in group} == {SIB_SHAPES[name]}, name
+        assert {r["BuildId"] for r in group} == {records[0]["build_id"][:16]}, name
+        print("C-SIB1 %s --comm group %-9s %d members, shape %s" % (stem, name, len(group), group[0]["Shape"]))
+        _assert_private_dirty_equals_smaps(group, records)
+
+
 # --------------------------------------------------------------------------- C-SIB2 (process lineage)
 
 LINEAGE_COMM = "lineage_idle"
@@ -2190,15 +2790,19 @@ def test_claim_table_fails_a_missing_capture_when_the_corpus_is_required(tmp_pat
 
 
 def test_claim_of_labels_every_gate_claim(request):
-    """Every claim test of this module has a label C-<ID>[/plugin] and a tree; C-LA57 has 11 cases."""
+    """Every claim test of this module has a label C-<ID>[/plugin] and a tree; C-LA57 has 12 cases
+    (pslist, pagecache and the 10 kernel plugins), C-WG4 one per public capture."""
     items = [i for i in request.session.items if i.module is request.module] or [request.node]
     labels = [claim_of(i) for i in items if "claim" in getattr(i, "fixturenames", ())]
     assert all(label is not None for label in labels)
     la57 = {label["claim"] for label in labels if label["claim"].startswith("C-LA57")}
     if len(labels) > 20:  # the whole module was collected
-        assert la57 == {"C-LA57/pslist"} | {"C-LA57/" + p for p in LA57_CHECKS} and len(la57) == 11
+        assert la57 == {"C-LA57/pslist", "C-LA57/pagecache"} | {"C-LA57/" + p for p in LA57_CHECKS} and len(la57) == 12
         assert {label["claim"].split("/")[0] for label in labels} >= {
-            "C-MSL1", "C-SIB1", "C-SIB2", "C-MOUNT1", "C-SYN2", "C-KR1", "C-FS3", "C-EC1", "C-EC2", "C-WGGO2"}
+            "C-MSL1", "C-SIB1", "C-SIB2", "C-MOUNT1", "C-SYN2", "C-KR1", "C-FS3", "C-EC1", "C-EC2", "C-WGGO2",
+            "C-WG4"}
+        wg4 = {label["claim"] for label in labels if label["claim"].startswith("C-WG4")}
+        assert wg4 == {"C-WG4/" + _case_id(stem) for stem in WG4_STEMS} and len(wg4) == 6
 
 
 def test_proc_keys_compares_full_descriptions_and_reports_extra_rows():
@@ -2347,3 +2951,716 @@ def test_prerun_lays_out_the_scripts_plugins_directory_and_reuses_memoised_runs(
     assert (plugins / "gocryptfs" / "stdout.json").read_text() == "[6]"
     assert (plugins / "fscrypt" / "stderr.txt").read_text() == "banner"
     assert (tmp_path / "work" / "containers" / "gocryptfs_cipher").is_dir()
+
+
+# --------------------------------------------------------------------------- C-PATCH1 (capture v2d)
+
+
+PATCH_ROLES = ("hook", "int3", "control")
+PATCHED_VERDICT = "patched"
+#: |PssKB - smaps_rollup Pss| allowed: Pss of shared page-cache pages is 4096 / mapcount, and
+#: mapcounts move between the guest's smaps_rollup read and the dump (measured: -6 kB on all 3).
+PSS_TOLERANCE_KB = 8
+
+
+def _patch_records(truth) -> dict:
+    records = {r["role"]: r for r in truth.get("patched_code") or []}
+    assert sorted(records) == sorted(PATCH_ROLES), sorted(records)
+    return records
+
+
+def _expected_patch(record) -> tuple:
+    """``(PageVA, FileOffset, PatchedRanges, Bytes, Hexdump)`` of a patched sidecar record:
+    ``differing_offsets`` are relative to ``patch_va`` and must be one contiguous run."""
+    offsets = record["differing_offsets"]
+    first, count = offsets[0], len(offsets)
+    assert offsets == list(range(first, first + count)), offsets
+    patch_va, page_va = int(record["patch_va"], 16), int(record["page_va"], 16)
+    start = patch_va + first
+    original = record["original_bytes_hex"][2 * first:2 * (first + count)]
+    memory = record["memory_bytes_hex"][2 * first:2 * (first + count)]
+    return (page_va, record["file_page_offset"], "%#x-%#x" % (start, start + count), count,
+            "+%#x: %s -> %s" % (start - page_va, original, memory))
+
+
+def _patched_code_rows(vols, tree, claim, symbol_dirs, stem):
+    rows, _out, _res, truth = _on_capture(vols, tree, claim, stem, symbol_dirs,
+                                          [PAGESHARING_PLUGIN, "--patched-code"])
+    verdicts = {}
+    for row in rows:
+        verdicts[row["Verdict"]] = verdicts.get(row["Verdict"], 0) + 1
+    print("C-PATCH1 %s %s: %d rows over every process, verdicts %s" % (
+        _case_id(stem), tree, len(rows), sorted(verdicts.items())))
+    return rows, truth
+
+
+@pytest.mark.parametrize("stem", [STEM_V2D])
+@pytest.mark.parametrize("tree", sorted(TREES))
+def test_C_PATCH1_hook_and_int3_give_the_exact_patched_bytes(tree, stem, vols, symbol_dirs, claim):
+    claim("C-PATCH1", tree)
+    rows, truth = _patched_code_rows(vols, tree, claim, symbol_dirs, stem)
+    records = _patch_records(truth)
+    patched = [r for r in rows if r["Verdict"] == PATCHED_VERDICT]
+    for role in ("hook", "int3"):
+        record = records[role]
+        mine = [r for r in patched if r["PID"] == record["pid"]]
+        got = [(r["PageVA"], r["FileOffset"], r["PatchedRanges"], r["Bytes"], r["Hexdump"]) for r in mine]
+        print("C-PATCH1 %s %s pid %d: %s" % (role, tree, record["pid"], got))
+        assert got == [_expected_patch(record)], role
+        assert mine[0]["Path"] == record["binary"], role
+    control = records["control"]
+    assert control["differing_offsets"] == [] and control["pfn"] == control["page_cache_pfn"]
+    assert [r for r in rows if r["PID"] == control["pid"]] == []
+    others = sorted({r["PID"] for r in patched} - {records["hook"]["pid"], records["int3"]["pid"]})
+    assert others == [], "patched rows outside the planted processes: %s" % others
+
+
+@pytest.mark.parametrize("stem", [STEM_V2B, STEM_V2C])
+@pytest.mark.parametrize("tree", sorted(TREES))
+def test_C_PATCH1_no_patched_page_without_a_planted_patch(tree, stem, vols, symbol_dirs, claim):
+    claim("C-PATCH1", tree)
+    rows, truth = _patched_code_rows(vols, tree, claim, symbol_dirs, stem)
+    assert not truth.get("patched_code")
+    patched = [(r["PID"], r["COMM"], r["Path"], r["PatchedRanges"]) for r in rows
+               if r["Verdict"] == PATCHED_VERDICT]
+    assert patched == []
+
+
+@pytest.mark.parametrize("stem", [STEM_V2D])
+@pytest.mark.parametrize("tree", sorted(TREES))
+def test_C_PATCH1_pss_matches_smaps_rollup(tree, stem, vols, symbol_dirs, claim):
+    claim("C-PATCH1", tree)
+    _tree(vols, tree, claim)
+    _files, truth = _capture(stem)
+    records = _patch_records(truth)
+    pids = [str(records[role]["pid"]) for role in PATCH_ROLES]
+    rows, _out, _res, _truth = _on_capture(vols, tree, claim, stem, symbol_dirs,
+                                           [PAGESHARING_PLUGIN, "--pid", *pids])
+    by_pid = {r["PID"]: r for r in rows}
+    for role in PATCH_ROLES:
+        record = records[role]
+        row, kernel = by_pid[record["pid"]], record["smaps_rollup"]
+        delta = row["PssKB"] - kernel["Pss"]
+        print("C-PATCH1 %s %-7s pid %d: PssKB %d vs smaps_rollup Pss %d (delta %+d kB), "
+              "PrivateDirtyKB %d vs %d" % (tree, role, record["pid"], row["PssKB"], kernel["Pss"],
+                                           delta, row["PrivateDirtyKB"], kernel["Private_Dirty"]))
+        assert abs(delta) <= PSS_TOLERANCE_KB, (role, delta)
+        assert row["PrivateDirtyKB"] == kernel["Private_Dirty"], role
+        assert row["PatchedCode"] == (0 if role == "control" else 1), role
+
+
+# --------------------------------------------------------------------------- C-SIB3 (differential ranks)
+
+#: The vol column of a MemDiver-side claim row (no vol runs; the claim is ``analysis.sibling_diff``).
+NO_VOL_LABEL = "memdiver"
+#: Members of a sibling group: the sidecar records of these roles (the dropbear / OpenSSH listener
+#: and OpenSSH's monitors hold no ground-truth key; ``sibling_diff`` defaults to the same members).
+SIB_MEMBER_ROLES = ("session", "daemon")
+#: Measured 2026-11-13 (``sibling_diff_result`` defaults: module_relative + propagation for every
+#: shape, frames=private, entropy over all members): the best rank of a candidate overlapping each
+#: ground-truth key, the same in every member and in every member order. The published claim is
+#: this table; v2c gocryptfs (11) is the one key outside the top 10.
+SIB3_RANKS = {
+    STEM_V2B: {"dropbear": {"mac_c2s": 5, "mac_s2c": 4},
+               "gocryptfs": {"master_key": 5},
+               "openssh": {"enc_c2s": 6, "enc_s2c": 2, "mac_c2s": 8, "mac_s2c": 7}},
+    STEM_V2C: {"dropbear": {"mac_c2s": 6, "mac_s2c": 9},
+               "gocryptfs": {"master_key": 11},
+               "openssh": {"enc_c2s": 3, "enc_s2c": 7, "mac_c2s": 5, "mac_s2c": 2}},
+}
+#: How far a measured rank may move from its pin (either way) before the claim fails.
+SIB3_RANK_SLACK = 1
+
+
+def _sib_members(truth) -> dict:
+    """``{group: [member pid, ...]}`` (ascending pid) of the sidecar's ``siblings[]``."""
+    return {name: sorted(r["pid"] for r in records if r["role"] in SIB_MEMBER_ROLES)
+            for name, records in _sib_groups(truth).items()}
+
+
+def _sib3_member_ranks(payload, truth, members) -> dict:
+    """``{secret: [best rank of each member, ascending pid]}``, None where no candidate overlaps the
+    key. Ground truth only SCORES: it is read after the differential has ranked its candidates."""
+    from tests.test_sibling_diff_corpus import _best_ranks
+    by_pid = {r["pid"]: r for r in truth["siblings"]}
+    best = _best_ranks(payload, by_pid)
+    secrets = sorted({frame["secret"] for pid in members for frame in by_pid[pid]["frames"]})
+    return {secret: [best.get((pid, secret)) for pid in sorted(members)] for secret in secrets}
+
+
+def _sib3_group_rank(member_ranks: dict) -> dict:
+    """``{secret: worst member's best rank}`` (None when a member's key is not covered at all)."""
+    return {secret: None if None in ranks else max(ranks) for secret, ranks in member_ranks.items()}
+
+
+def _sib3_rank_drift(measured: dict, pinned: dict, slack: int = SIB3_RANK_SLACK) -> list:
+    """``[(group, secret, measured, pinned)]`` of every key not within *slack* of its pin."""
+    drift = []
+    for group, secrets in sorted(pinned.items()):
+        for secret, pin in sorted(secrets.items()):
+            got = measured.get(group, {}).get(secret)
+            if got is None or abs(got - pin) > slack:
+                drift.append((group, secret, got, pin))
+    return drift
+
+
+def _sib3_ranks_of_order(files, truth, members, order, case_dir: Path) -> dict:
+    """One ``sibling_diff_result`` (defaults) over *order* -> per-member ranks of each secret."""
+    from memdiver.app.tools_sibling_diff import sibling_diff_result
+    started = time.monotonic()
+    payload = sibling_diff_result(str(files[".lime"]), str(files[".isf.json"]), pids=list(order),
+                                  case_dir=str(case_dir)).payload
+    assert [m["pid"] for m in payload["members"]] == list(order)
+    assert payload["regime"]["regime"] == "module_relative" and payload["propagate"] is True
+    ranks = _sib3_member_ranks(payload, truth, members)
+    print("C-SIB3 %s order %s (%s) %.1fs: %s" % (payload["group"]["shape"], list(order),
+                                                 payload["regime"]["reason"], time.monotonic() - started,
+                                                 ranks))
+    return ranks
+
+
+@pytest.mark.parametrize("stem", [STEM_V2B, STEM_V2C])
+def test_C_SIB3_differential_ranks_the_ground_truth_keys_without_ground_truth(stem, claim, request,
+                                                                                tmp_path):
+    claim("C-SIB3", "stock")
+    request.node.user_properties.append(("vol", NO_VOL_LABEL))  # MemDiver-side: no vol tree
+    files, truth = _capture(stem)
+    measured = {}
+    for group, members in sorted(_sib_members(truth).items()):
+        in_order = _sib3_ranks_of_order(files, truth, members, members, tmp_path / group)
+        permuted = _sib3_ranks_of_order(files, truth, members, members[::-1], tmp_path / (group + "-r"))
+        assert permuted == in_order, (group, in_order, permuted)  # member order changes no rank
+        measured[group] = _sib3_group_rank(in_order)
+        print("C-SIB3 %s %-9s ranks %s (pinned %s)" % (_case_id(stem), group, measured[group],
+                                                      SIB3_RANKS[stem][group]))
+    assert _sib3_rank_drift(measured, SIB3_RANKS[stem]) == []
+
+
+def test_sib3_rank_pins_allow_the_slack_and_nothing_more():
+    pinned = {"g": {"a": 5, "b": 11}}
+    assert _sib3_rank_drift({"g": {"a": 6, "b": 10}}, pinned) == []
+    assert _sib3_rank_drift({"g": {"a": 7, "b": 11}}, pinned) == [("g", "a", 7, 5)]
+    assert _sib3_rank_drift({"g": {"a": 3, "b": 11}}, pinned) == [("g", "a", 3, 5)]
+    assert _sib3_rank_drift({"g": {"a": 5}}, pinned) == [("g", "b", None, 11)]
+    assert _sib3_group_rank({"a": [4, 5], "b": [2, None]}) == {"a": 5, "b": None}
+
+
+# --------------------------------------------------------------------------- C-SIB4 (held-out synthesis)
+
+SIB4_GROUPS = ("gocryptfs", "dropbear", "openssh")
+#: How each group's key is proven: the vault file from the image's page cache, or memory alone.
+SIB4_PROOF_CLASS = {"gocryptfs": "artefact (gocryptfs-gcm on the page-cache vault)",
+                    "dropbear": "memory-only", "openssh": "memory-only"}
+MEMORY_ONLY_ORACLES = ("oracle:derived-state", "oracle:packet-residue")
+SIB4_ORACLE_BUDGET = "600"
+
+
+@pytest.fixture(scope="session")
+def sib4(tmp_path_factory, symbol_dirs):
+    """Session memo of C-SIB4: page-cache vault samples, ``.mdview`` views and the synthesized
+    plugins (per tree), so every plugin is synthesized once and proven on as many rows as use it."""
+    return {"work": tmp_path_factory.mktemp("sib4"), "symbols": symbol_dirs, "memo": {}}
+
+
+def _sib4_memo(sib4, key, make):
+    if key not in sib4["memo"]:
+        sib4["memo"][key] = make()
+    return sib4["memo"][key]
+
+
+def _launch_args(vol: Vol) -> dict:
+    """``synthesize_vol3_plugin``'s launcher parameters naming one gate tree."""
+    if len(vol.argv) == 2:  # [interpreter, vol.py]
+        return {"vol_bin": vol.argv[1], "vol_python": vol.argv[0]}
+    return {"vol_bin": vol.argv[0]}
+
+
+def _sib4_tree(vols, tree, claim, stems) -> Vol:
+    """The tree (skip / strict fail as ``_tree``), the captures present, and the vol version recorded."""
+    vol = _tree(vols, tree, claim)
+    for stem in stems:
+        _capture(stem)
+        if not (CORPUS / (stem + ".meta.json")).is_file():
+            _corpus_missing("MEMDIVER_SECRETS_CORPUS capture %s not present (needs %s.meta.json)" % (stem, stem))
+    vol.run(_capture(stems[0])[0][".lime"], ["frameworkinfo.FrameworkInfo"])
+    claim.version(vol.version)
+    return vol
+
+
+def _sib4_vault(sib4, vols, stem: str, pid: int) -> Path:
+    """The gocryptfs daemon's vault, recovered from the image's OWN page cache (product helper,
+    stock vol, private cache): an oracle input, the same for every tree."""
+    from memdiver.app.image_vault_sample import make_vol_runner, vault_sample_from_image
+    from tests.test_image_vault_sample_corpus import _listing_cached
+    work = sib4["work"] / "vaults" / _case_id(stem)
+    files, _truth = _capture(stem)
+    run = _sib4_memo(sib4, ("runner", stem), lambda: _listing_cached(make_vol_runner(
+        files[".lime"], files[".isf.json"], work, work / "cache", vol_bin=_launch_args(vols["stock"])["vol_bin"])))
+    sample, meta = _sib4_memo(sib4, ("vault", stem, pid), lambda: vault_sample_from_image(
+        files[".lime"], files[".isf.json"], pid, "gocryptfs", out_dir=work, cache_path=work / "cache",
+        runner=run))
+    assert sample is not None, meta
+    return sample
+
+
+def _sib4_views(sib4, pids) -> list:
+    from tests.test_vol3_synth_pointer_path_corpus import _views
+    work = sib4["work"] / "views"
+    work.mkdir(exist_ok=True)
+    return _views(work, pids)
+
+
+def _sib4_gocryptfs_plugin(sib4, vols, vol: Vol, held: int) -> dict:
+    """Learn on the two other v2b daemons (their keys + vaults), prove ``--pid held`` in the full
+    image with ITS page-cache vault (``_synth_verify_full_image`` under this tree)."""
+    from memdiver.services import synthesize_vol3_plugin
+    from tests.test_image_vault_sample_corpus import DAEMONS
+    truth = {r["pid"]: r["gocryptfs"] for r in _capture(STEM_V2B)[1]["siblings"] if r["group"] == "gocryptfs"}
+    learned = [pid for pid in DAEMONS["v2b"] if pid != held]
+    case = sib4["work"] / vol.name / ("gocryptfs-%d" % held)
+    case.mkdir(parents=True, exist_ok=True)
+    return synthesize_vol3_plugin(
+        dump_paths=_sib4_views(sib4, learned), name="memdiver_sib4_gocryptfs_%s_%d" % (vol.name, held),
+        key_hex=[truth[pid]["master_key_hex"] for pid in learned], oracle_kind=ORACLE_KIND,
+        oracle_sample_path=[str(_sib4_vault(sib4, vols, STEM_V2B, pid)) for pid in learned],
+        case_dir=str(case), prove_pids=[held], full_image_sample=str(_sib4_vault(sib4, vols, STEM_V2B, held)),
+        **_launch_args(vol))
+
+
+def _sib4_ssh_plugin(sib4, vol: Vol, group: str) -> dict:
+    """ONE multi-key plugin (``keys_kind="ssh"``, 4 labels) learned on 3 v2b sessions, proven on
+    the 4th in the full image (``_synth_verify_full_image`` under this tree)."""
+    from memdiver.services import synthesize_vol3_plugin
+    from tests.test_vol3_synth_multikey_corpus import HELD, LEARN, SSH_KINDS, _in_memory
+    held = HELD[group]
+    keys = [{"label": kind, "key_hex": [_in_memory(STEM_V2B, group, p, kind) for p in LEARN[group]],
+             "full_image_key_hex": _in_memory(STEM_V2B, group, held, kind)} for kind in SSH_KINDS]
+    case = sib4["work"] / vol.name / group
+    case.mkdir(parents=True, exist_ok=True)
+    return synthesize_vol3_plugin(
+        dump_paths=_sib4_views(sib4, LEARN[group]), name="memdiver_sib4_%s_%s" % (group, vol.name),
+        keys=keys, keys_kind="ssh", case_dir=str(case), verify_on=(), prove_pids=[held],
+        symbol_dirs=[str(sib4["symbols"](STEM_V2B))], **_launch_args(vol))
+
+
+def _sib4_plugin(sib4, vols, vol: Vol, group: str, held=None) -> dict:
+    """Synthesize once per (tree, group[, held-out daemon]) and session."""
+    started = time.monotonic()
+    make = ((lambda: _sib4_gocryptfs_plugin(sib4, vols, vol, held)) if group == "gocryptfs"
+            else (lambda: _sib4_ssh_plugin(sib4, vol, group)))
+    result = _sib4_memo(sib4, ("plugin", vol.name, group, held), make)
+    print("C-SIB4 %s %s%s: plugin ready in %.1fs (memoised after the first row)" % (
+        vol.name, group, "" if held is None else " held-out %d" % held, time.monotonic() - started))
+    return result
+
+
+def _sib4_run_plugin(vol: Vol, sib4, stem: str, result: dict, args: list) -> list:
+    """The synthesized plugin under this tree's real vol on a full image (private cache)."""
+    target = "%s.%s" % (result["recipe"]["name"], result["recipe"]["class_name"])
+    rows, _out, _res = vol.run(_capture(stem)[0][".lime"], [target, *args],
+                               plugin_dirs=(PLUGINS, Path(result["plugin_dir"])), symbols=sib4["symbols"](stem),
+                               env={"PYTHONDONTWRITEBYTECODE": "1"})
+    return rows
+
+
+def _assert_sib4_gocryptfs_held_out(result: dict, held: int) -> None:
+    from tests.test_image_vault_sample_corpus import _assert_held_out_proven
+    truth = {r["pid"]: r["gocryptfs"] for r in _capture(STEM_V2B)[1]["siblings"] if r["group"] == "gocryptfs"}
+    _assert_held_out_proven(result, held, {"v2b": truth})  # held_out, pid_scope process, page-cache sample
+    verdict = result["verdicts"][-1]
+    assert {hit["proven"] for hit in verdict["proven_hits"]} == {PROVEN}, verdict["proven_hits"]
+    print("C-SIB4 gocryptfs v2b held-out %d: proven, held_out %s, %s" % (
+        held, verdict["held_out"], SIB4_PROOF_CLASS["gocryptfs"]))
+
+
+def _assert_sib4_ssh_held_out(result: dict, group: str) -> None:
+    from tests.test_vol3_synth_multikey_corpus import EXPECTED, HELD, SSH_KINDS
+    assert result["keys"]["labels"] == list(SSH_KINDS) and result["keys"]["refused"] == {}
+    (verdict,) = [v for v in result["verdicts"] if v.get("pid") == HELD[group]]
+    assert verdict["proven"] and verdict["held_out"] and verdict["pid_scope"] == "process", verdict
+    for kind in SSH_KINDS:
+        label = verdict["labels"][kind]
+        expected = "oracle:" + EXPECTED[group][kind].split(":")[0]
+        print("C-SIB4 %s v2b held-out %d %s: %s (%s)" % (group, HELD[group], kind, label["oracles"],
+                                                       SIB4_PROOF_CLASS[group]))
+        assert label["proven"] and label["oracles"] == [expected], (kind, label)
+        assert expected in MEMORY_ONLY_ORACLES
+
+
+@pytest.mark.parametrize("impl", SIB4_GROUPS)
+@pytest.mark.parametrize("stem", [STEM_V2B])
+@pytest.mark.parametrize("tree", sorted(TREES))
+def test_C_SIB4_learned_on_siblings_proves_the_unseen_sibling(tree, stem, impl, vols, sib4, claim):
+    claim("C-SIB4", tree)
+    vol = _sib4_tree(vols, tree, claim, [stem])
+    if impl != "gocryptfs":
+        _assert_sib4_ssh_held_out(_sib4_plugin(sib4, vols, vol, impl), impl)
+        return
+    from tests.test_image_vault_sample_corpus import DAEMONS
+    for held in DAEMONS["v2b"]:  # 3 rotations: learn on 2 daemons, prove the third
+        _assert_sib4_gocryptfs_held_out(_sib4_plugin(sib4, vols, vol, impl, held), held)
+
+
+def _assert_sib4_cross_gocryptfs(vol: Vol, sib4, vols, result: dict) -> None:
+    from tests.test_image_vault_sample_corpus import DAEMONS
+    pid = DAEMONS["v2c"][0]
+    key = next(r["gocryptfs"]["master_key_hex"] for r in _capture(STEM_V2C)[1]["siblings"] if r["pid"] == pid)
+    rows = _sib4_run_plugin(vol, sib4, STEM_V2C, result, [
+        "--pid", str(pid), "--oracle-sample", str(_sib4_vault(sib4, vols, STEM_V2C, pid))])
+    proven = [r for r in rows if r["Proven"] == PROVEN]
+    print("C-SIB4 gocryptfs v2b -> v2c %d: %d proven row(s), %s" % (pid, len(proven), SIB4_PROOF_CLASS["gocryptfs"]))
+    assert proven and all(r["KeyHex"] == key and r["Scope"] == "process:%d" % pid for r in proven), proven
+
+
+def _assert_sib4_cross_ssh(vol: Vol, sib4, result: dict, group: str) -> None:
+    from tests.test_vol3_synth_multikey_corpus import V2C_PIDS, _check
+    pids = V2C_PIDS[group]
+    rows = _sib4_run_plugin(vol, sib4, STEM_V2C, result,
+                            ["--pid", *map(str, pids), "--oracle-budget", SIB4_ORACLE_BUDGET])
+    for pid in pids:  # every label proven, memory-only, under its own label, = the v2c sidecar key
+        _check(rows, STEM_V2C, group, pid)
+    oracles = sorted({r["Proven"] for r in rows if r["Proven"].startswith("oracle:")})
+    print("C-SIB4 %s v2b -> v2c %s: 4/4 labels proven each, oracles %s (%s)" % (
+        group, list(pids), oracles, SIB4_PROOF_CLASS[group]))
+    assert oracles and all(o in MEMORY_ONLY_ORACLES for o in oracles), oracles
+
+
+@pytest.mark.parametrize("impl", SIB4_GROUPS)
+@pytest.mark.parametrize("stem", [(STEM_V2B, STEM_V2C)])
+@pytest.mark.parametrize("tree", sorted(TREES))
+def test_C_SIB4_plugin_learned_in_one_image_proves_another(tree, stem, impl, vols, sib4, claim):
+    claim("C-SIB4", tree)
+    vol = _sib4_tree(vols, tree, claim, list(stem))
+    if impl == "gocryptfs":  # the rotation that learned on v2b's first two daemons
+        from tests.test_image_vault_sample_corpus import DAEMONS
+        _assert_sib4_cross_gocryptfs(vol, sib4, vols, _sib4_plugin(sib4, vols, vol, impl, DAEMONS["v2b"][-1]))
+    else:
+        _assert_sib4_cross_ssh(vol, sib4, _sib4_plugin(sib4, vols, vol, impl), impl)
+
+
+
+
+# --------------------------------------------------------------------------- C-MSL5 (R14)
+
+#: (name, subject pid, the sibling group its share classes are relative to) on capture v2b.
+MSL5_SUBJECTS = (("openssh", 11794, (11794, 11892, 11848, 11948)),
+                 ("dropbear", 11642, (11642, 11653, 11664, 11675)))
+MSL5_SHARE_COLUMNS = ["ShareClass", "FirstPFN", "ShareFlags"]
+
+
+@pytest.fixture(scope="session")
+def msl5_extracts(tmp_path_factory):
+    """``(views, {(name, algo): .msl})``: each subject extracted twice (BLAKE3, SHA-256)."""
+    from memdiver.app.tools_image import image_extract_process_result
+    from memdiver.core.image.context import file_sha256
+    from memdiver.core.image.view_descriptor import ProfileRef, ViewDescriptor, ViewKind
+    from memdiver.msl.enums import HashAlgo
+    from memdiver.msl.writer import default_hash_algo
+
+    files, _truth = _capture(STEM_V2B)
+    sha = file_sha256(files[".lime"])
+    profile = ProfileRef(str(files[".isf.json"]), sha256=file_sha256(files[".isf.json"]),
+                         origin="explicit")
+    out = tmp_path_factory.mktemp("msl5")
+    views = {pid: ViewDescriptor(str(files[".lime"]), sha, ViewKind.PROCESS, pid=pid,
+                                 profile=profile).write(out / ("%d.mdview" % pid))
+             for _n, _p, group in MSL5_SUBJECTS for pid in group}
+    made = {}
+    for name, pid, group in MSL5_SUBJECTS:
+        for algo in ("blake3", "sha256"):
+            target = out / ("%s.%d.%s.msl" % (name, pid, algo))
+            with default_hash_algo(HashAlgo.SHA256 if algo == "sha256" else HashAlgo.BLAKE3):
+                payload = image_extract_process_result(str(views[pid]), str(target),
+                                                       share_pids=list(group)).payload
+            assert payload["share_classes"]["member_pids"] == list(group), payload
+            made[(name, algo)] = target
+    return views, made
+
+
+def _msl5_per_page(pages):
+    """``{va: (class, pfn, smear, possibly_shared)}`` per 4 KiB page of frames.py records."""
+    found = {}
+    for page in pages:
+        for i in range(max(page.length // 4096, 1)):
+            found[page.va + i * 4096] = (page.share_class, None if page.pfn is None else page.pfn + i,
+                                         bool(page.smear_conflict), bool(page.possibly_shared))
+    return found
+
+
+def _msl5_intervals(runs):
+    merged = []
+    for va, length in sorted((r[0], r[1]) for r in runs):
+        if merged and merged[-1][1] == va:
+            merged[-1][1] = va + length
+        else:
+            merged.append([va, va + length])
+    return merged
+
+
+def test_C_MSL5_share_class_block_round_trips_frames_py_losslessly(msl5_extracts, claim):
+    """Library half: block == frames.py page for page; private frames from the .msl == view."""
+    claim("C-MSL5", "stock")
+    from memdiver.core.dump_source import open_dump
+    from memdiver.core.image.context import image_context_for
+    from memdiver.core.image.msl_private_frames import private_frame_source_from_msl
+    from memdiver.core.image.page_sharing import classify_processes
+    from memdiver.core.image.private_frames import restrict_to_private_frames
+    from memdiver.core.image.sources import Vol3LayerSource
+    from memdiver.msl.integrity import verify_chain
+    from memdiver.msl.reader import MslReader
+    from memdiver.msl.share_classes import expand_pages
+
+    views, made = msl5_extracts
+    for name, pid, group in MSL5_SUBJECTS:
+        sources = [Vol3LayerSource(views[p]) for p in group]
+        for src in sources:
+            src.open()
+        try:
+            image_ctx = image_context_for(sources[0].descriptor, Path(sources[0].path))
+            truth = classify_processes(image_ctx, list(group))
+            expected = _msl5_per_page(p for p in truth.classification.pages if p.member == pid)
+            with MslReader(made[(name, "blake3")]) as reader:
+                share_map = reader.share_classes()
+                report = verify_chain(reader)
+            assert report.valid and [s.verified for s in report.segments] == [True], name
+            got = {p.va: (p.share_class, p.pfn, "smear_conflict" in p.flags,
+                          "possibly_shared" in p.flags) for p in expand_pages(share_map)}
+            assert share_map.subject_pid == pid and share_map.member_pids == group, name
+            assert got == expected, (name, len(got), len(expected))
+            wrapped, _report = restrict_to_private_frames(sources)
+            view_private = _msl5_intervals(wrapped[group.index(pid)].captured_runs())
+            with open_dump(made[(name, "blake3")]) as msl:
+                msl_private = _msl5_intervals(private_frame_source_from_msl(msl).captured_runs())
+            assert msl_private == view_private and msl_private, name
+        finally:
+            for src in sources:
+                src.close()
+
+
+@pytest.mark.parametrize("tree", sorted(TREES))
+def test_C_MSL5_stock_vol_reads_the_block_and_verifies(tree, vols, msl5_extracts, claim):
+    """msl.info / msl.verify valid (EoC FileHash over the capture, segment verified on its
+    own); msl.pagemap gains the 3 share columns and its pages match the block; a stock
+    scanner (regexscan) reads the file."""
+    claim("C-MSL5", tree)
+    vol = _tree(vols, tree, claim)
+    from memdiver.msl.reader import MslReader
+    from memdiver.msl.share_classes import expand_pages
+
+    _views, made = msl5_extracts
+    for (name, algo), msl in sorted(made.items()):
+        info = {r["Variable"]: r["Value"] for r in vol.run(msl, ["msl.info"])[0]}
+        assert info["Integrity"].startswith("valid"), (name, algo, info["Integrity"])
+        verify = vol.run(msl, ["msl.verify"])[0]
+        assert [r["Result"] for r in verify if r["Type"] == "verdict"] == ["valid"], (name, algo)
+        assert [r["Result"] for r in verify if r["Type"] == "extension segment"] == ["verified"]
+        summary = {r["Type"]: r["Result"] for r in verify if r["Scope"] == "summary"}
+        assert summary["EoC FileHash"] == "ok" and summary["extension segments"] == "1/1 verified"
+        pagemap = vol.run(msl, ["msl.pagemap"])[0]
+        assert all(c in pagemap[0] for c in MSL5_SHARE_COLUMNS), (name, algo)
+        with MslReader(msl) as reader:
+            share_map = reader.share_classes()
+        by_class, rows = {}, {}
+        for page in expand_pages(share_map):
+            by_class[page.share_class] = by_class.get(page.share_class, 0) + 1
+        for row in pagemap:
+            rows[row["ShareClass"]] = rows.get(row["ShareClass"], 0) + row["Pages"]
+        assert rows == by_class, (name, algo)
+        hits = vol.run(msl, ["regexscan.RegExScan", "--pattern", "SSH-2\\.0-"])[0]
+        assert hits, (name, algo)
+    claim.version(vol.version)
+
+
+def test_C_MSL5_bare_vol_skips_or_verifies_the_segment(vols, msl5_extracts, claim):
+    """No MemDiver, no blake3: the slim reader stacks both files and skips the block; with a
+    SHA-256 chain it verifies the segment with hashlib and shows the same pagemap as stock."""
+    claim("C-MSL5", "bare")
+    bare, stock = _tree(vols, "bare", claim), _tree(vols, "stock", claim)
+    _views, made = msl5_extracts
+    for (name, algo), msl in sorted(made.items()):
+        bare_map = bare.run(msl, ["msl.pagemap"])[0]
+        stock_map = stock.run(msl, ["msl.pagemap"])[0]
+        if algo == "sha256":
+            assert bare_map == stock_map, name
+            verify = bare.run(msl, ["msl.verify"])[0]
+            assert [r["Result"] for r in verify if r["Type"] == "verdict"] == ["valid"], name
+        else:  # BLAKE3 segment unverifiable here: never presented, base columns only
+            assert not any(c in bare_map[0] for c in MSL5_SHARE_COLUMNS), name
+            assert sum(r["Pages"] for r in bare_map) == sum(r["Pages"] for r in stock_map)
+        assert bare.run(msl, ["regexscan.RegExScan", "--pattern", "SSH-2\\.0-"])[0] == \
+            stock.run(msl, ["regexscan.RegExScan", "--pattern", "SSH-2\\.0-"])[0], (name, algo)
+    claim.version(bare.version)
+
+
+@pytest.mark.parametrize("tree", sorted(TREES))
+def test_C_MSL5_tampered_segment_is_detected_and_never_presented(tree, vols, msl5_extracts,
+                                                                 claim, tmp_path):
+    """One flipped byte in the share-class payload: msl.verify says tampered (the segment
+    FAILED, the capture chain and EoC FileHash still ok) and msl.pagemap drops the columns."""
+    claim("C-MSL5", tree)
+    vol = _tree(vols, tree, claim)
+    from memdiver.msl.reader import MslReader
+
+    _views, made = msl5_extracts
+    source = made[("dropbear", "blake3")]
+    with MslReader(source) as reader:
+        eoc = [h for h, _ in reader.iter_blocks() if h.block_type == 0x0FFF][0]
+    raw = bytearray(source.read_bytes())
+    raw[eoc.file_offset + eoc.block_length + 0x50 + 0x200] ^= 0x01  # inside the payload
+    tampered = tmp_path / "dropbear.segtampered.msl"
+    tampered.write_bytes(bytes(raw))
+    verify = vol.run(tampered, ["msl.verify"])[0]
+    summary = {r["Type"]: r["Result"] for r in verify if r["Scope"] == "summary"}
+    assert summary["verdict"] == "tampered" and summary["extension segments"] == "0/1 verified"
+    assert summary["hash chain"] == "ok" and summary["EoC FileHash"] == "ok"
+    assert [r["Result"] for r in verify if r["Type"] == "extension segment"] == ["FAILED"]
+    pagemap = vol.run(tampered, ["msl.pagemap"])[0]
+    assert not any(c in pagemap[0] for c in MSL5_SHARE_COLUMNS)
+    claim.version(vol.version)
+
+
+# --------------------------------------------------------------------------- C-REF1 (the referee scores honestly)
+
+REF1_SHIFTED_KEY_OFFSET = ("\"key_offset\": 64", "\"key_offset\": 72")
+REF1_VAULT = "gocryptfs_cipher"
+
+
+def _ref1_referee(vols, claim, *args, **kwargs) -> dict:
+    """``referee_result(...).payload``; a missing stock launcher fails strict runs (as ``_tree``)."""
+    from memdiver.app.tools_vol3_referee import referee_result
+    from memdiver.core.service_errors import CapabilityError
+    _tree(vols, "stock", claim)
+    try:
+        return referee_result(*args, **kwargs).payload
+    except CapabilityError as exc:
+        if exc.code == "vol3.referee.no_launcher":
+            pytest.skip("no stock vol launcher (%s)" % TREE_ENV["stock"])
+        raise
+
+
+def _ref1_trees(payload: dict, vols) -> None:
+    """Every record is one (capture, tree); the trees are exactly the gate's present ones."""
+    assert {r["tree"] for r in payload["captures"]} == {n for n in TREES if n in vols}, payload["summary"]
+
+
+@pytest.fixture(scope="session")
+def ref1_vault(tmp_path_factory):
+    """Only the gocryptfs vault of the v2b ``containers.tar``: the sample plugin's oracle sample."""
+    _capture(STEM_V2B)
+    tar_path = CORPUS / (STEM_V2B + ".containers.tar")
+    if not tar_path.is_file():
+        _corpus_missing("%s not present" % tar_path.name)
+    dest = tmp_path_factory.mktemp("ref1-vault")
+    with tarfile.open(tar_path) as archive:
+        members = [m for m in archive.getmembers()
+                   if m.name == REF1_VAULT or m.name.startswith(REF1_VAULT + "/")]
+        archive.extractall(dest, members=members, filter="data")
+    return dest / REF1_VAULT
+
+
+def _ref1_gocryptfs_spec(vault_dir: Path, truth) -> dict:
+    from memdiver.engine.vol3_referee_specs import BUILTIN_SPECS
+    """The spec of the daemon that holds the vault's key: the capture's ``ps_at_dump`` mount daemon."""
+    pid = None
+    for line in (CORPUS / (STEM_V2B + ".ps_at_dump.txt")).read_text().splitlines():
+        parts = line.split(None, 7)
+        if len(parts) == 8 and parts[1].isdigit() and parts[7].startswith("/usr/bin/gocryptfs"):
+            pid = int(parts[1])
+            break
+    assert pid is not None, "no gocryptfs daemon in ps_at_dump"
+    spec = dict(BUILTIN_SPECS[SAMPLE_PLUGIN])
+    spec["plugin_args"] = ["--pid", str(pid), "--oracle-sample", str(vault_dir)]
+    return spec
+
+
+@pytest.mark.parametrize("plugin", ["dmcrypt", "gocryptfs-right", "gocryptfs-shifted"])
+def test_C_REF1_referee_scores_right_plugins_one_and_a_wrong_one_zero(plugin, vols, ref1_vault,
+                                                                       claim, tmp_path):
+    """The referee agrees with the gate (dmcrypt on the 4level capture: recall 1.0, 0 false rows),
+    gives the sample plugin on v2b recall 1.0 (positive control), and a copy with its key offset
+    shifted by 8 bytes recall 0.0 with ``exit ok`` and no exception (it runs, it finds nothing)."""
+    claim("C-REF1", "stock")
+    from memdiver.engine.vol3_referee import claim_check
+    if plugin == "dmcrypt":
+        _files, truth = _capture(STEM_4LEVEL)
+        payload = _ref1_referee(vols, claim, "linux.dmcrypt", str(CORPUS), capture_filter=[STEM_4LEVEL])
+        expected = len(truth["dmcrypt"])
+        assert expected >= 3 and claim_check(payload) == []
+        for record in payload["captures"]:
+            assert (record["expected"], record["true_positives"], record["false_rows"]) == (
+                expected, expected, 0), record["tree"]
+            assert record["recall"] == 1.0 and record["exit_status"] == "ok", record["tree"]
+    else:
+        _files, truth = _capture(STEM_V2B)
+        spec = _ref1_gocryptfs_spec(ref1_vault, truth)
+        target = SAMPLE_PLUGIN
+        if plugin == "gocryptfs-shifted":
+            source = (SAMPLE_PLUGINS / "memdiver_gocryptfs.py").read_text()
+            assert source.count(REF1_SHIFTED_KEY_OFFSET[0]) == 1
+            target = tmp_path / "wrong_gocryptfs.py"
+            target.write_text(source.replace(*REF1_SHIFTED_KEY_OFFSET))
+        payload = _ref1_referee(vols, claim, str(target), str(CORPUS), spec, capture_filter=[STEM_V2B],
+                                allow_plugin_files=True)
+        problems = claim_check(payload)
+        for record in payload["captures"]:
+            assert record["exit_status"] == "ok", (record["tree"], record["stderr_tail"])
+            assert record["expected"] == 1
+            if plugin == "gocryptfs-right":
+                assert record["recall"] == 1.0 and record["false_rows"] == 0, record["tree"]
+            else:
+                assert record["recall"] == 0.0, record["tree"]
+        assert (problems == []) if plugin == "gocryptfs-right" else (
+            problems and all("recall 0.0" in p for p in problems)), problems
+    _ref1_trees(payload, vols)
+    print("C-REF1 %s\n%s" % (plugin, payload["table"]))
+    claim.version(vols["stock"].version)
+
+
+# --------------------------------------------------------------------------- C-ROB1 (robustness matrix, public subset)
+
+#: The public reference captures (v1 4-level, v1 LA57, v2b, v2c, v2d, v2e): the matrix's negative controls
+#: come from their sidecars' feature lists. The ~20-image corpus is not public; see COMPATIBILITY.md.
+ROB1_STEMS = {"v1": STEM_4LEVEL, "v1-la57": STEM_LA57, "v2b": STEM_V2B, "v2c": STEM_V2C, "v2d": STEM_V2D, "v2e": STEM_V2E}
+ROB1_TIMEOUT_S = 900
+
+
+def _rob1_module():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("vol3_matrix", REPO / "scripts" / "vol3_matrix.py")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["vol3_matrix"] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.mark.parametrize("tree", sorted(TREES))
+def test_C_ROB1_every_cell_passes_or_names_its_refusal(tree, vols, tmp_path, claim):
+    """``scripts/vol3_matrix.py`` over the 5 public captures x every MemDiver plugin under this tree:
+    every cell is a pass or a NAMED refusal (never a traceback, an unexplained exit, a timeout or a
+    silent empty result), and no plugin proves anything on a capture whose sidecar lacks its target
+    feature (the negative controls: e.g. wireguard-go on every capture)."""
+    claim("C-ROB1", tree)
+    vol = _tree(vols, tree, claim)
+    for stem in ROB1_STEMS.values():
+        _capture(stem)
+    matrix = _rob1_module()
+    images = matrix.discover_references(CORPUS, ROB1_STEMS)
+    assert len(images) == len(ROB1_STEMS), [i.stem for i in images]
+    launcher = matrix.sub.resolve_launcher(**_launch_args(vol))
+    store = matrix.ResultStore(tmp_path / "results.json")
+    runner = matrix.make_runner({tree: launcher}, tmp_path / "work", ROB1_TIMEOUT_S)
+    matrix.run_matrix([tree], images, matrix.DEFAULT_PLUGINS, runner, store, workers=2)
+    cells = list(store.cells.values())
+    matrix.apply_row_floor(cells, matrix.DEFAULT_PLUGINS)
+    print("C-ROB1 %s\n%s" % (tree, matrix.render_markdown(cells, matrix.DEFAULT_PLUGINS)))
+    assert len(cells) == len(images) * len(matrix.DEFAULT_PLUGINS)
+    bad = [(c["label"], c["plugin"], c["status"], c["note"]) for c in cells
+           if c["status"] not in (matrix.PASS, matrix.REFUSAL)]
+    assert bad == []
+    assert all(c["note"] for c in cells if c["status"] == matrix.REFUSAL)  # a refusal is named
+    by_feature = {p.name: p.feature for p in matrix.DEFAULT_PLUGINS}
+    features = {i.stem: i.features for i in images}
+    leaked = [(c["label"], c["plugin"], c["proven"]) for c in cells
+              if c["proven"] and by_feature[c["plugin"]] not in features[c["image"]]]
+    assert leaked == []
+    claim.version(vol.version)

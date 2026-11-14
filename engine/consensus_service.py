@@ -107,6 +107,9 @@ def build_consensus(
     allocator: str = "auto",
     alignment: str = ALIGNMENT_AUTO,
     frames: str = "all",
+    propagate: bool = False,
+    drop_heap_keys: Optional[bool] = None,
+    member_slabs: bool = False,
 ) -> ConsensusVector:
     """Open the dumps, optionally inspect each, and build a consensus vector.
 
@@ -149,6 +152,15 @@ def build_consensus(
         :mod:`memdiver.core.image.private_frames`); other sources raise
         ``CapabilityError`` ``consensus.frames_unavailable``. An unknown value
         raises before any dump is opened.
+    :param propagate: ``False`` (default, byte-identical) or ``True``: append
+        pointer-propagated heap-object rows to a VA / ``module_relative``
+        build (depth 5); ``drop_heap_keys`` (``None`` = the measured default)
+        leaves ``[heap]`` out of the positional slab. See
+        :meth:`~memdiver.engine.consensus.ConsensusVector.build_from_sources`.
+    :param member_slabs: ``True`` also reads every member's bytes in slab
+        order into ``cm.member_slabs`` while the dumps are open, the input of
+        ``reduce_search_space(entropy_from="all", member_data=...)``. Default
+        ``False``: ``cm.member_slabs`` stays ``None``.
     :returns: The built :class:`~memdiver.engine.consensus.ConsensusVector`.
     """
     _validate_allocator(allocator)
@@ -163,7 +175,11 @@ def build_consensus(
         cm = ConsensusVector()
         cm.build_from_sources(sources, normalize=normalize,
                               force=force, budget=budget, alignment=alignment,
-                              frames=frames)
+                              frames=frames, propagate=propagate,
+                              drop_heap_keys=drop_heap_keys)
+        if member_slabs:
+            from memdiver.engine.member_slab import member_slab_bytes
+            cm.member_slabs = member_slab_bytes(cm, sources)
         if allocator != ALLOCATOR_OFF:
             cm.heap = _annotate_heap(cm, sources, allocator)
     return cm

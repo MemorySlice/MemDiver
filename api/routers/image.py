@@ -9,6 +9,8 @@ The web face of :mod:`memdiver.app.tools_image`:
 * ``POST /api/image/extract-process`` — process view -> ``.msl`` (JOB).
 * ``GET  /api/image/siblings``        — sibling groups + frame accounting (inline; writes nothing).
 * ``POST /api/image/siblings``        — the same, optionally writing a ``.mdview`` per member (JOB).
+* ``POST /api/image/sibling-diff``    — the differential over one sibling group (JOB; writes
+  one ``.mdview`` per member).
 
 A job returns ``{"task_id", "status"}`` immediately; progress streams over
 ``/ws/tasks/{task_id}`` and the producer payload is the ``image_result`` artifact
@@ -23,7 +25,7 @@ router's: inside the upload directory or ``~/.memdiver``.
 
 from __future__ import annotations
 
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter
 
@@ -72,6 +74,20 @@ class SiblingsRequest(StrictModel):
     open_views: bool = False
     case_dir: Optional[str] = None
     split_families: bool = True
+
+
+class SiblingDiffRequest(StrictModel):
+    image_path: str
+    isf: Optional[str] = None
+    comm: Optional[str] = None
+    pids: Optional[List[int]] = None
+    group: Optional[int] = None
+    include_parent: bool = False
+    frames: str = "private"
+    top: int = 50
+    align_by: str = "auto"
+    propagate: bool = True
+    case_dir: Optional[str] = None
 
 
 def _contained(path: Optional[str]) -> Optional[str]:
@@ -148,3 +164,13 @@ def siblings_job(req: SiblingsRequest):
         "min_members": req.min_members, "include_parent": req.include_parent,
         "accounting": req.accounting, "open_views": req.open_views,
         "case_dir": _case_target(req.case_dir), "split_families": req.split_families})
+
+
+@router.post("/sibling-diff")
+def sibling_diff_job(req: SiblingDiffRequest):
+    """Submit the sibling-differential job (writes one ``.mdview`` per member)."""
+    return _submit("sibling_diff", {
+        "image_path": req.image_path, "isf": req.isf, "comm": req.comm, "pids": req.pids,
+        "group": req.group, "include_parent": req.include_parent, "frames": req.frames,
+        "top": req.top, "align_by": req.align_by, "propagate": req.propagate,
+        "case_dir": _case_target(req.case_dir)})

@@ -122,6 +122,12 @@ class Vol3LayerSource:
             self._descriptor = ViewDescriptor.read(self._path)
         return self._descriptor
 
+    @property
+    def open_adapter(self) -> Optional[LayerAdapter]:
+        """The layer adapter while the source is open (``None`` otherwise): callers reuse
+        its caches (e.g. a process adapter's ``page_frames()``) instead of rebuilding them."""
+        return self._adapter
+
     def size_for(self, view: str = "vas") -> int:
         if view == "raw":
             return self._image_path().stat().st_size

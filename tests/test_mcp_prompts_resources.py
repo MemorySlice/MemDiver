@@ -70,7 +70,7 @@ def test_resource_templates_listed(server):
 
 
 def test_tool_count_unchanged(server):
-    assert len(asyncio.run(server.list_tools())) == 127  # +3 format-oracle tools (C1), +image_siblings (S2)
+    assert len(asyncio.run(server.list_tools())) == 129  # R11 +vol3_referee, +3 format-oracle tools (C1), +image_siblings (S2), +image_sibling_diff (R3)
 
 
 @pytest.mark.parametrize("name", sorted(PROMPTS))

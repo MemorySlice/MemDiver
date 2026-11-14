@@ -173,13 +173,13 @@
         ]
       },
       "receive": {
-        "proven": "unverified",
+        "proven": "oracle:packet-residue",
         "addresses": [
           "0x400050c2a0"
         ]
       },
       "send": {
-        "proven": "unverified",
+        "proven": "oracle:packet-residue",
         "addresses": [
           "0x400050c280"
         ]
@@ -213,7 +213,9 @@
     "plugin_dir": "vol3plugins",
     "oracle_kinds": [
       "x25519-pubkey",
-      "x25519-dh-consistency"
+      "x25519-dh-consistency",
+      "noise-chaining-key",
+      "packet-residue"
     ]
   },
   "wireguard_go_psk": {

@@ -1399,6 +1399,16 @@ class MslReader:
         self._pointer_graphs_cache = cached
         return cached
 
+    def share_classes(self):
+        """The share-class map (``memdiver.shareclass/1``) of the verified segments, or None.
+
+        A producer-defined Structural block (spec 4.3/4.6), so it is read only
+        from verified extension segments; the last one in file order wins.
+        Returns a :class:`memdiver.msl.share_classes.ShareClassMap`.
+        """
+        from .share_classes import decode_blocks
+        return decode_blocks((h.block_type, p) for h, p in self.iter_extension_blocks())
+
     def collect_extension_vas_maps(self) -> List[MslVasMap]:
         """Collect VAS_MAP blocks (0x1001) from verified extension segments.
 

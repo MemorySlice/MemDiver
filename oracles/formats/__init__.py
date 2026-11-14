@@ -43,6 +43,9 @@ The format-module contract
        caller can budget a candidate sweep before running it.
    ``SAMPLE_KIND``
        Short human-readable description of the evidence the oracle needs.
+       Exactly ``"none"`` marks a format that proves from memory alone: a
+       generated plugin then loads it without any sample (``build_oracle``
+       gets ``b""``).
    ``build_oracle(params: dict, sample: bytes) -> oracle``
        Builds a verifier from caller parameters and a sample blob produced
        by ``make_sample``. Raises ``ValueError`` for a malformed sample or
@@ -56,7 +59,9 @@ The format-module contract
        self-contained; ``memdiver.oracles.verdict_from`` normalises it.
        A malformed candidate (wrong type) or an unusable sample (truncated)
        is ``error``, never ``rejected``: "rejected" must mean "this key is
-       not the key".
+       not the key". An ``error`` verdict may add ``"undecided": True`` when
+       the evidence is simply absent (no evidence either way); a generated
+       plugin shows such a candidate as ``unverified``.
    ``make_sample(...) -> bytes``
        Packs the evidence into a compact, self-describing blob of at most
        8 KiB (it is embedded base64 in generated plugins). The blob must not
@@ -101,8 +106,11 @@ The format-module contract
    ``oracle.ctx`` (JSON values only) merged under the run-time keys
    ``found`` (tuple of every candidate key of the pass that passed the
    filters), ``layer`` (the scanned layer name), ``read(offset, length)``
-   (padded bytes of that layer), ``offset`` (the candidate's first site) and
-   ``locators`` (names of the locators that found it). Ignore what you do not
+   (padded bytes of that layer), ``find(needle)`` (up to 16 offsets of
+   ``needle`` in the scan target's readable memory, read once per target),
+   ``readable()`` (that same memory as ``[(start, bytes)]`` runs),
+   ``offset`` (the candidate's first site) and ``locators`` (names of the
+   locators that found it). Ignore what you do not
    need; never raise on a missing key.
 
    A plugin never verifies past its ``--oracle-budget`` (default 120 s):

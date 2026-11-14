@@ -39,12 +39,28 @@ Proof (memory only -- no traffic, no pcap)
   ``noise_handshake.preshared_key`` is BTF-backed.  A user ``--offsets`` value there that differs
   from the built-in BTF entry makes the PSK ``unverified``; the same applies to the transport-key
   offsets (see ``wg_offsets.NO_ORACLE_KEYS``).
-* **Transport keys** (``noise_keypair.sending/receiving``) have NO memory-only oracle: the
-  chaining key they derive from is zeroed by ``handshake_zero()`` in
-  ``wg_noise_handshake_begin_session()``.  They are always ``unverified``, reported with their
-  provenance: ``is_valid``, birthdate age (boot clock from ``tk_core``), the index pairing
-  (``entry.peer`` back-pointer) and, when both ends of a tunnel live in this image (netns
-  setups), the mirror keypair (local/remote index swapped, send == peer's recv).
+* **O_pkt**  transport keys (``noise_keypair.sending/receiving``) have no key-derivation oracle:
+  the chaining key they derive from is zeroed by ``handshake_zero()`` in
+  ``wg_noise_handshake_begin_session()``.  A transport key is instead **proven** by a WireGuard
+  data message (type 4) still resident in physical memory whose Poly1305 tag it reproduces
+  (ChaCha20-Poly1305, nonce = counter): the residue is in RAM, so this stays memory only.  The
+  physical layer is scanned once for ``04 00 00 00 || receiver_index`` of every keypair index;
+  each hit is verified in one of three forms: ``plaintext`` (decrypted in place by the receiver:
+  header || plaintext || tag, the tag recomputed by re-encryption), ``ciphertext`` (as on the
+  wire) or ``keepalive`` (header || tag).  A message to ``receiver_index`` X is sealed with the
+  RECEIVING key of the keypair whose local index is X and the SENDING key of the keypair whose
+  remote index is X, so ``needle(local_index)`` proves ``recv`` and ``needle(remote_index)``
+  proves ``send``; with both tunnel ends in one image (netns setups) one packet proves a key of
+  each end (the mirror keypair).  Each direction is a check ``O_pkt:recv`` / ``O_pkt:send``
+  that only ever PASSes: absence of residue (or a hit whose tag does not verify: buffer reused)
+  is never evidence against a key.  A direction is proven when its key is nonzero, its O_pkt
+  passed, no check failed (``backptr``, ``mirror``) and no guessed offset is on the key path;
+  a user ``--offsets`` value does not block it (the tag is a real oracle).  The evidence (form,
+  counter, physical address of the lowest verifying copy, number of copies) goes to the row's
+  Detail and the JSON exports.  ``--no-packet-residue`` skips the scan: every transport key is
+  then ``unverified``, reported with its provenance: ``is_valid``, birthdate age (boot clock
+  from ``tk_core``), the index pairing (``entry.peer`` back-pointer) and the mirror keypair
+  (local/remote index swapped, send == peer's recv).
 
 Zeroing semantics (why material may be absent)
 ----------------------------------------------
@@ -69,10 +85,11 @@ Exports (``--export``; only ``proven`` material unless ``--export-unverified``)
 * ``keylog``: ``wireguard.keylog`` in Wireshark's grammar (``<type> = <base64>``; types
   ``LOCAL_STATIC_PRIVATE_KEY``, ``REMOTE_STATIC_PUBLIC_KEY``, ``LOCAL_EPHEMERAL_PRIVATE_KEY``,
   ``PRESHARED_KEY``; Wireshark links a PSK to the LAST ephemeral line, so a PSK line is only
-  written right after its ephemeral) plus ``wireguard.wg-transport.json`` (transport keys are
-  never proven: their key fields are null without ``--export-unverified``).
+  written right after its ephemeral) plus ``wireguard.wg-transport.json`` (Wireshark has no
+  transport-key type): per keypair ``send_status`` / ``recv_status`` and the O_pkt evidence; a
+  key field is written only for a proven direction (every one with ``--export-unverified``).
 * ``showconf``: ``wireguard.<netns>.<ifname>.conf`` in ``wg showconf`` format.
-* ``json``: ``wireguard.json``.
+* ``json``: ``wireguard.json`` (keypairs carry the same per-direction status and evidence).
 """
 
 import base64
@@ -85,12 +102,13 @@ from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple
 
 from volatility3.framework import exceptions, interfaces, renderers
 from volatility3.framework.configuration import requirements
+from volatility3.framework.layers import scanners
 from volatility3.framework.renderers import format_hints
 
 from . import btf_layouts, dmcrypt
 from .kernel_common import (SafeReader, write_text, align_up, arch_of, find_module, isf_size, iter_list, kernel_reader,
                             kernel_release, module_symbol, nonzero, symbol_address)
-from .secrets import wg_offsets, x25519
+from .secrets import chacha, residue_proof, wg_offsets, x25519
 from .secrets.noise import LABEL_COOKIE, LABEL_MAC1, initiation_chaining_key, precompute_key
 
 vollog = logging.getLogger(__name__)
@@ -107,7 +125,12 @@ INDEX_HASHTABLE_KEYPAIR = 1 << 1
 SLOTS = ("current", "previous", "next")
 HANDSHAKE_STATES = ("zeroed", "created_initiation", "consumed_initiation",
                     "created_response", "consumed_response")
-TRANSPORT_NOTE = "no memory-only oracle for transport keys (chaining key zeroed at session start)"
+TRANSPORT_NOTE = ("transport keys are proven only by a data message still in memory whose Poly1305 tag "
+                  "they reproduce (O_pkt); none found means unverified, never wrong")
+DIRECTIONS = ("recv", "send")  # label order of the per-direction O_pkt checks
+NO_RESIDUE = "no packet residue found"
+NOT_SEARCHED = "packet residue not searched (--no-packet-residue)"
+MAX_PACKET_SITES = 4096  # needle hits verified per receiver index (residue is a handful per key)
 
 PROVEN, UNVERIFIED, CONFLICT, NONE = "proven", "unverified", "conflict", "none"
 PASS, FAIL, NA = "pass", "fail", "n/a"
@@ -255,6 +278,14 @@ class Keypair:
     send_valid: bool
     recv_valid: bool
     checks: Dict[str, str] = field(default_factory=dict)
+    packets: Dict[str, Dict[str, Any]] = field(default_factory=dict)  # direction -> O_pkt evidence
+
+    def key(self, direction: str) -> Optional[bytes]:
+        return self.recv_key if direction == "recv" else self.send_key
+
+    def index(self, direction: str) -> Optional[int]:
+        """The receiver_index of messages sealed with this direction's key."""
+        return self.local_index if direction == "recv" else self.remote_index
 
 
 @dataclass
@@ -345,12 +376,34 @@ def peer_verdict(peer: Peer, guessed: Sequence[str] = ()) -> Verdict:
     return decide(nonzero(peer.remote_static), peer.checks, ("identity", "O_dh"), guessed)
 
 
-def keypair_verdict(keypair: Keypair) -> Verdict:
+def direction_verdict(keypair: Keypair, direction: str, guessed: Sequence[str] = ()) -> Verdict:
+    """One transport key: proven by its ``O_pkt:<direction>`` alone (absence never rejects)."""
+    checks = {name: result for name, result in keypair.checks.items()
+              if not name.startswith("O_pkt:") or name == "O_pkt:" + direction}
+    return decide(nonzero(keypair.key(direction)), checks, ("O_pkt:" + direction,), guessed)
+
+
+def keypair_verdict(keypair: Keypair, guessed: Sequence[str] = (), searched: bool = True) -> Verdict:
+    """Row verdict: ``proven`` iff every nonzero key is proven; the label names method and
+    directions only (stable across captures), the evidence lives in Detail / JSON."""
     verdict = decide(nonzero(keypair.send_key) or nonzero(keypair.recv_key), keypair.checks, ())
-    if verdict.status == UNVERIFIED:
-        verdict.label = "unverified: " + TRANSPORT_NOTE + (
-            "; " + verdict.label if verdict.label != "unverified" else "")
-    return verdict
+    if verdict.status != UNVERIFIED:
+        return verdict
+    present = [d for d in DIRECTIONS if nonzero(keypair.key(d))]
+    statuses = {d: direction_verdict(keypair, d, guessed).status for d in present}
+    proven = [d for d in present if keypair.checks.get("O_pkt:" + d) == PASS]
+    others = "+".join(name for name, result in keypair.checks.items()
+                      if result == PASS and not name.startswith("O_pkt:"))
+    method = "O_pkt(%s)" % "+".join(proven) + ("+" + others if others else "") if proven else ""
+    if proven and all(statuses[d] == PROVEN for d in present):
+        return Verdict(PROVEN, method)
+    if proven and guessed:
+        return Verdict(UNVERIFIED, "unverified: " + method + " (derived offsets)")
+    reason = NO_RESIDUE if searched else NOT_SEARCHED
+    if proven:
+        missing = "+".join(d for d in present if d not in proven)
+        return Verdict(UNVERIFIED, "%s; %s:unverified (%s)" % (method, missing, reason))
+    return Verdict(UNVERIFIED, "unverified: " + reason + ("; " + others if others else ""))
 
 
 def ephemeral_proven(peer: Peer, verdict: Verdict) -> bool:
@@ -600,6 +653,77 @@ def check_mirrors(interfaces_: Sequence[Interface]) -> None:
         kp.checks["mirror"] = PASS if same and nonzero(kp.send_key) else FAIL
 
 
+# --------------------------------------------------------------------------- O_pkt (packet residue)
+
+
+def packet_needles(keypairs: Sequence[Keypair]) -> Dict[bytes, int]:
+    """``needle -> receiver_index`` for every nonzero local / remote index of ``keypairs``."""
+    indices = {kp.index(d) for kp in keypairs for d in DIRECTIONS}
+    return {residue_proof.wireguard_needle(i): i for i in sorted(i for i in indices if i)}
+
+
+def scan_packet_sites(context: Any, physical: Any, needles: Dict[bytes, int],
+                      progress: Any = None) -> Dict[int, List[int]]:
+    """``receiver_index -> sorted physical addresses`` of every needle hit in ``physical``
+    (one ``MultiStringScanner`` pass; at most :data:`MAX_PACKET_SITES` per index)."""
+    sites: Dict[int, List[int]] = {}
+    if not needles:
+        return sites
+    scanner = scanners.MultiStringScanner(list(needles))
+    for address, needle in physical.scan(context, scanner, progress_callback=progress):
+        sites.setdefault(needles[bytes(needle)], []).append(int(address))
+    for index, found in sites.items():
+        found.sort()
+        if len(found) > MAX_PACKET_SITES:
+            vollog.warning("receiver_index %#010x: %d needle hits, verifying the first %d",
+                           index, len(found), MAX_PACKET_SITES)
+            del found[MAX_PACKET_SITES:]
+    return sites
+
+
+def read_window(physical: Any, address: int) -> bytes:
+    """``WG_WINDOW_BYTES`` from ``address`` (zero-padded holes), clipped to the layer end."""
+    room = int(physical.maximum_address) + 1 - address
+    try:
+        return physical.read(address, max(0, min(residue_proof.WG_WINDOW_BYTES, room)), pad=True)
+    except exceptions.InvalidAddressException:
+        return b""
+
+
+def prove_key_by_packets(key: Optional[bytes], index: Optional[int], addresses: Sequence[int],
+                         read: Any) -> Optional[Dict[str, Any]]:
+    """O_pkt evidence for ``key`` from the hits of its receiver ``index``: the match at the
+    lowest physical address plus ``physical_address`` and ``copies`` (verifying hits), or None."""
+    if not nonzero(key) or not index:
+        return None
+    matches = []
+    for address in addresses:
+        found = residue_proof.wireguard_prove_at(chacha, key, read(address), index)
+        if found is not None:
+            matches.append(dict(found, physical_address=address))
+    if not matches:
+        return None
+    return dict(min(matches, key=lambda m: m["physical_address"]), copies=len(matches))
+
+
+def apply_packet_proofs(keypairs: Sequence[Keypair], sites: Dict[int, List[int]], read: Any) -> None:
+    """Set ``O_pkt:<direction>`` = PASS (never FAIL) and the evidence on each proven key."""
+    for kp in keypairs:
+        for direction in DIRECTIONS:
+            index = kp.index(direction)
+            evidence = prove_key_by_packets(kp.key(direction), index, sites.get(index or 0, ()), read)
+            if evidence is not None:
+                kp.checks["O_pkt:" + direction] = PASS
+                kp.packets[direction] = evidence
+
+
+def packet_evidence_text(kp: Keypair) -> str:
+    """``recv:plaintext counter=2 phys=0x... copies=3`` per proven direction (Detail column)."""
+    return " ".join("%s:%s counter=%d phys=%#x copies=%d" % (
+        d, e["form"], e["counter"], e["physical_address"], e["copies"])
+        for d, e in ((d, kp.packets.get(d)) for d in DIRECTIONS) if e)
+
+
 def walk_interface(reader: SafeReader, kl: WgKernelLayout, off: wg_offsets.WgOffsets,
                    wg: int, dev: int, net: Optional[int], origin: str) -> Interface:
     name = reader.inline_string(dev + kl["net_device.name"], kl.sizes.get("net_device.name", 16)) or "?"
@@ -696,7 +820,10 @@ class WireGuard(interfaces.plugins.PluginInterface):
                 description="Write a Wireshark keylog (+ transport JSON), wg showconf files or a JSON report"),
             requirements.BooleanRequirement(
                 name="export_unverified", optional=True, default=False,
-                description="Also export material that is not proven (transport keys never are)"),
+                description="Also export material that is not proven (incl. transport keys without packet residue)"),
+            requirements.BooleanRequirement(
+                name="no_packet_residue", optional=True, default=False,
+                description="Skip O_pkt (the physical scan for WireGuard data messages that prove transport keys)"),
             requirements.BooleanRequirement(
                 name="verbose", optional=True, default=False,
                 description="Add a Detail column (offset provenance, counters, origin)"),
@@ -797,7 +924,33 @@ class WireGuard(interfaces.plugins.PluginInterface):
         interfaces_ = [walk_interface(self.reader, self.kl, self.offsets, wg, dev, net, origin)
                        for wg, (dev, net, origin) in sorted(self._found_devices(self.offsets).items())]
         check_mirrors(interfaces_)
+        self._prove_by_packets(interfaces_)
         return interfaces_
+
+    def _physical_layer(self) -> Any:
+        name = self.layer.config.get("memory_layer")
+        return self.context.layers[name] if name and name in self.context.layers else self.layer
+
+    def _prove_by_packets(self, interfaces_: Sequence[Interface]) -> None:
+        """O_pkt: one physical scan for every keypair index, then verify each hit's tag."""
+        self.packets_searched = not self.config.get("no_packet_residue")
+        keypairs = [k for i in interfaces_ for p in i.peers for k in p.keypairs]
+        if not self.packets_searched or not keypairs:
+            return
+        physical = self._physical_layer()
+        needles = packet_needles(keypairs)
+        sites = scan_packet_sites(self.context, physical, needles, getattr(self, "_progress_callback", None))
+        apply_packet_proofs(keypairs, sites, lambda address: read_window(physical, address))
+        vollog.info("O_pkt: %d receiver indices, %d needle hits, %d/%d transport keys proven by packet residue",
+                    len(needles), sum(len(v) for v in sites.values()),
+                    sum(len(k.packets) for k in keypairs),
+                    sum(nonzero(k.key(d)) for k in keypairs for d in DIRECTIONS))
+
+    def _keypair_verdict(self, kp: Keypair) -> Verdict:
+        return keypair_verdict(kp, self.guessed, getattr(self, "packets_searched", False))
+
+    def _direction_status(self, kp: Keypair, direction: str) -> str:
+        return direction_verdict(kp, direction, self.guessed).status
 
     # ------------------------------------------------------------------ output
 
@@ -835,7 +988,7 @@ class WireGuard(interfaces.plugins.PluginInterface):
             "latest_handshake=%d keepalive=%s rx=%d tx=%d" % (
                 peer.last_handshake, peer.keepalive or "off", peer.rx_bytes, peer.tx_bytes)
         for kp in peer.keypairs:
-            kp_verdict = keypair_verdict(kp)
+            kp_verdict = self._keypair_verdict(kp)
             yield dict(common, Slot=kp.slot, LocalIndex=self._hex(kp.local_index),
                        RemoteIndex=self._hex(kp.remote_index), Initiator=kp.initiator,
                        SendKey=b64(kp.send_key) if nonzero(kp.send_key) else na,
@@ -843,7 +996,9 @@ class WireGuard(interfaces.plugins.PluginInterface):
                        Birthdate=self._age(kp.send_birth), Valid=kp.send_valid and kp.recv_valid,
                        Status=kp_verdict.status, Verified=kp_verdict.label + self._transport_note(),
                        **{"Offset(V)": format_hints.Hex(kp.address)}), \
-                "send_valid=%s recv_valid=%s recv_birth=%s" % (kp.send_valid, kp.recv_valid, kp.recv_birth)
+                "send_valid=%s recv_valid=%s recv_birth=%s%s" % (
+                    kp.send_valid, kp.recv_valid, kp.recv_birth,
+                    " O_pkt " + packet_evidence_text(kp) if kp.packets else "")
 
     def _transport_note(self) -> str:
         untrusted = self.offsets.untrusted_no_oracle("noise_keypair") + \
@@ -927,23 +1082,35 @@ class WireGuard(interfaces.plugins.PluginInterface):
         return lines
 
     def _transport(self, interfaces_: List[Interface]) -> Dict[str, Any]:
-        keys = bool(self.config.get("export_unverified"))
+        everything = bool(self.config.get("export_unverified"))
         entries = []
         for iface in interfaces_:
             for peer in iface.peers:
                 for kp in peer.keypairs:
-                    verdict = keypair_verdict(kp)
-                    entries.append({
+                    verdict = self._keypair_verdict(kp)
+                    entry = {
                         "interface": iface.name, "netns": iface.netns, "peer": b64(peer.remote_static),
                         "slot": kp.slot, "local_index": kp.local_index, "remote_index": kp.remote_index,
                         "initiator": kp.initiator, "send_valid": kp.send_valid, "recv_valid": kp.recv_valid,
                         "send_birthdate_ns": kp.send_birth, "recv_birthdate_ns": kp.recv_birth,
-                        "boottime_at_dump_ns": self.boot_now,
-                        "send_key": b64(kp.send_key) if keys else None,
-                        "recv_key": b64(kp.recv_key) if keys else None,
-                        "status": verdict.status, "verified": verdict.label})
-        return {"note": TRANSPORT_NOTE + ("" if keys else "; key fields need --export-unverified"),
-                "keypairs": entries}
+                        "boottime_at_dump_ns": self.boot_now}
+                    for direction in ("send", "recv"):
+                        proven = self._direction_status(kp, direction) == PROVEN
+                        entry[direction + "_key"] = b64(kp.key(direction)) if proven or everything else None
+                    entry.update(self._direction_fields(kp))
+                    entry.update({"status": verdict.status, "verified": verdict.label})
+                    entries.append(entry)
+        return {"note": TRANSPORT_NOTE + "; key fields are written for proven directions" + (
+            " (and, with --export-unverified, all others)" if everything else
+            " only (all of them with --export-unverified)"), "keypairs": entries}
+
+    def _direction_fields(self, kp: Keypair) -> Dict[str, Any]:
+        """``send_status`` / ``recv_status`` and the O_pkt evidence (``*_evidence``, None if none)."""
+        fields: Dict[str, Any] = {}
+        for direction in ("send", "recv"):
+            fields[direction + "_status"] = self._direction_status(kp, direction)
+            fields[direction + "_evidence"] = kp.packets.get(direction)
+        return fields
 
     def _json(self, interfaces_: List[Interface]) -> List[Dict[str, Any]]:
         report = []
@@ -971,13 +1138,15 @@ class WireGuard(interfaces.plugins.PluginInterface):
             "persistent_keepalive": peer.keepalive, "latest_handshake": peer.last_handshake,
             "rx_bytes": peer.rx_bytes, "tx_bytes": peer.tx_bytes, "handshake_state": peer.state_name,
             "handshake_attempts": peer.attempts, "wg_peer": peer.address,
-            "keypairs": [{"slot": k.slot, "status": keypair_verdict(k).status, "checks": k.checks,
-                          "local_index": k.local_index, "remote_index": k.remote_index}
+            "keypairs": [dict({"slot": k.slot, "status": self._keypair_verdict(k).status, "checks": k.checks,
+                               "local_index": k.local_index, "remote_index": k.remote_index},
+                              **self._direction_fields(k))
                          for k in peer.keypairs]}
 
     def run(self) -> renderers.TreeGrid:
         self._setup()
         self.guessed: Sequence[str] = ()
+        self.packets_searched = False
         self.boot_now, self.wall_now = self._boot_and_wall_now()
         interfaces_ = self._collect()
         peers = [p for i in interfaces_ for p in i.peers]

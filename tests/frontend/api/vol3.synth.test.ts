@@ -72,6 +72,11 @@ describe("vol3 synthesize / exec client", () => {
   it("knows the gocryptfs oracle", () => {
     expect(KNOWN_ORACLE_KINDS).toContain("gocryptfs-gcm");
   });
+
+  it("knows the memory-only oracles", () => {
+    expect(KNOWN_ORACLE_KINDS).toContain("derived-state");
+    expect(KNOWN_ORACLE_KINDS).toContain("packet-residue");
+  });
 });
 
 describe("vol3ErrorOf", () => {

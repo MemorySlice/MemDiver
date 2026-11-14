@@ -3,7 +3,7 @@
 This module is the analysis behind the ``memdiver.wireguard_go.WireGuardGo`` Volatility 3
 plugin. It works on plain bytes (a :class:`Memory` of ``(virtual address, bytes)`` segments),
 knows nothing about Volatility and imports only the standard library and the stdlib-only
-``vol3plugins/linux/secrets/{x25519,noise}`` primitives, so it is unit-tested on synthetic memory and runs
+``vol3plugins/linux/secrets/{x25519,noise,chacha,residue_proof}`` primitives, so it is unit-tested on synthetic memory and runs
 unchanged under stock ``vol``. It covers every program built on the wireguard-go ``device``
 package: the ``wireguard-go`` daemon, Tailscale (its fork), wireguard-android's ``libwg-go`` and
 wireguard-apple's ``WireGuardKitGo``.
@@ -59,9 +59,22 @@ Proof (memory only, no traffic)
   proven too (see :func:`expected_chaining_key`).
 * PSK: otherwise no oracle exists. ``bound:peer-handshake`` only when it sits in a trusted
   (``device_backpointer``) handshake whose peer is proven; otherwise ``unverified``.
-* Transport keys (``Keypair.send``/``receive``): NEVER proven -- the chaining key they derive from
-  is zeroed by ``Handshake.Clear`` in ``BeginSymmetricSession``. Reported ``unverified`` with
-  their provenance (slot, indices, initiator flag). wireguard-go never zeroes old keypairs
+* ``oracle:packet-residue`` (O_pkt) -- transport keys (``Keypair.send``/``receive``) have no
+  key-derivation oracle (the chaining key they derive from is zeroed by ``Handshake.Clear`` in
+  ``BeginSymmetricSession``). A transport key is instead proven by a WireGuard data message
+  (type 4) still in the SAME process's memory whose ChaCha20-Poly1305 tag it reproduces
+  (``residue_proof.wireguard_prove_at``; forms ``ciphertext``, ``plaintext``, ``keepalive``).
+  wireguard-go keeps sent and received messages in 4 KiB pool buffers of its heap; measured on
+  the rig corpus, every site is ``ciphertext`` or ``keepalive``. A message to receiver index X
+  is sealed with the RECEIVE key of the keypair whose ``localIndex`` is X and the SEND key of
+  the keypair whose ``remoteIndex`` is X, so the needle ``04 00 00 00 || LE32(localIndex)``
+  proves ``recv`` and ``|| LE32(remoteIndex)`` proves ``send`` (:func:`prove_transport`,
+  search ``receiver-index``). Only a keypair whose index is unreadable or zero falls back to
+  the index-free site scan (``residue_proof.wireguard_search``, search ``site-scan``). Each
+  direction is a check that only ever PASSes: no residue, or a hit whose tag does not verify
+  (buffer reused), is never evidence against a key; such a key stays ``unverified`` with its
+  provenance (slot, indices, initiator flag). The evidence (form, counter, VA of the lowest
+  verifying copy, copies) goes to the row's Detail. wireguard-go never zeroes old keypairs
   (``device/keypair.go``), so stale epochs may also be in the heap; they are not chased.
 * ``rejected`` comes only from a trusted structure: a back-pointer handshake whose precomputed
   value does not match its proven identity, or a ``Device`` whose private key is a proven one
@@ -72,7 +85,7 @@ import base64
 import re
 import struct
 
-from ..linux.secrets import noise, x25519
+from ..linux.secrets import chacha, noise, residue_proof, x25519
 from .ssh_engine import MAX_POINTER, MIN_POINTER, Memory, high_entropy
 
 ID_ORACLE = "x25519-pubkey"
@@ -81,6 +94,8 @@ PROVEN_ID = "oracle:" + ID_ORACLE
 PROVEN_DH = "oracle:" + DH_ORACLE
 PROVEN_CK = "oracle:noise-chaining-key"
 BOUND_PSK = "bound:peer-handshake"
+PACKET_RESIDUE = "packet-residue"
+PROVEN_PKT = "oracle:" + PACKET_RESIDUE
 UNVERIFIED = "unverified"
 REJECTED = "rejected"
 KEY_LEN = 32
@@ -92,8 +107,15 @@ HANDSHAKE_STATES = ("zeroed", "initiationCreated", "initiationConsumed", "respon
                     "responseConsumed")
 INITIATION_CREATED = 1
 RESPONSE_CREATED = 3
-TRANSPORT_NOTE = ("no memory-only oracle for transport keys (their chaining key is zeroed by "
-                  "Handshake.Clear when the session begins)")
+TRANSPORT_NOTE = ("transport keys are proven only by a data message still in memory whose "
+                  "Poly1305 tag they reproduce (O_pkt); none found means unverified, never wrong")
+DIRECTIONS = ("recv", "send")  # label order of the per-direction O_pkt checks
+ROW_KIND = {"send": "send", "recv": "receive"}
+NO_RESIDUE = "no packet residue found"
+NOT_SEARCHED = "packet residue not searched (--no-packet-residue)"
+MAX_PACKET_SITES = 4096  # needle hits verified per receiver index (residue is a handful per key)
+SEARCH_INDEX = "receiver-index"   # needle 04 00 00 00 || LE32(index) of a known keypair index
+SEARCH_SITES = "site-scan"        # index unknown: every data-message header site
 
 # A clamped scalar: low 3 bits clear (byte 0), bit 255 clear and bit 254 set (byte 31). The
 # regex anchors on byte 31 and looks BEHIND for byte 0: a narrow class first runs at C speed
@@ -176,6 +198,21 @@ class Keypair(object):
         self.initiator = initiator
         self.local_index = local_index
         self.remote_index = remote_index
+        self.packets = {}            # direction -> O_pkt evidence (see prove_transport)
+
+    def key(self, direction):
+        return self.recv if direction == "recv" else self.send
+
+    def key_va(self, direction):
+        return self.recv_va if direction == "recv" else self.send_va
+
+    def index(self, direction):
+        """The receiver_index of messages sealed with this direction's key."""
+        return self.local_index if direction == "recv" else self.remote_index
+
+    def present(self):
+        """Directions whose key is resident and nonzero, in label order."""
+        return [d for d in DIRECTIONS if self.key(d) and any(self.key(d))]
 
 
 class Handshake(object):
@@ -234,11 +271,12 @@ class Row(object):
 
 
 class Analysis(object):
-    def __init__(self, identities, handshakes, rows, stats):
+    def __init__(self, identities, handshakes, rows, stats, packets_searched=False):
         self.identities = identities
         self.handshakes = handshakes
         self.rows = rows
         self.stats = stats
+        self.packets_searched = packets_searched
 
 
 # --------------------------------------------------------------------------- locators
@@ -492,6 +530,104 @@ def device_conflicts(memory, handshakes, identities, layout=LAYOUT):
     return conflicts
 
 
+# --------------------------------------------------------------------------- O_pkt (packet residue)
+
+
+def packet_window(memory, va):
+    """``WG_WINDOW_BYTES`` from ``va``, clipped to the end of its readable run."""
+    return memory.read_upto(va, residue_proof.WG_WINDOW_BYTES) or b""
+
+
+def prove_key_at_sites(memory, key, index, sites):
+    """O_pkt evidence for ``key`` from the needle hits ``sites`` of its receiver ``index``:
+    the match at the lowest VA plus ``va`` and ``copies`` (verifying hits), or ``None``."""
+    matches = []
+    for va in sites:
+        found = residue_proof.wireguard_prove_at(chacha, key, packet_window(memory, va), index)
+        if found is not None:
+            matches.append(dict(found, va=va))
+    if not matches:
+        return None
+    return dict(min(matches, key=lambda m: m["va"]), copies=len(matches), search=SEARCH_INDEX)
+
+
+class _SiteScan(object):
+    """The index-free fallback's bound ``residue_proof.Memory``, joined once and only when a
+    keypair index is unreadable (the join copies the whole process)."""
+
+    def __init__(self, memory):
+        self.memory = memory
+        self._bound = None
+
+    def prove(self, key):
+        if self._bound is None:
+            self._bound = residue_proof.Memory(self.memory.segments)
+        found = residue_proof.wireguard_search(chacha, self._bound, key)
+        return None if found is None else dict(found, copies=1, search=SEARCH_SITES)
+
+
+def prove_transport(memory, keypairs):
+    """O_pkt: set ``keypair.packets[direction]`` for every key a resident data message
+    proves. Returns ``{"search", "receiver-indices", "needle-hits", "proven", "keys"}``.
+
+    A known (nonzero) index is searched by its needle; only a key whose index is unknown
+    falls back to the index-free site scan. Never marks a key wrong.
+    """
+    sites, fallback, searches = {}, _SiteScan(memory), set()
+    for keypair in keypairs:
+        for direction in keypair.present():
+            key, index = keypair.key(direction), keypair.index(direction)
+            if index:
+                if index not in sites:
+                    needle = residue_proof.wireguard_needle(index)
+                    sites[index] = memory.find_all(needle, limit=MAX_PACKET_SITES)
+                evidence = prove_key_at_sites(memory, key, index, sites[index])
+                searches.add(SEARCH_INDEX)
+            else:
+                evidence = fallback.prove(key)
+                searches.add(SEARCH_SITES)
+            if evidence is not None:
+                keypair.packets[direction] = evidence
+    return {"search": "+".join(sorted(searches)) or "none", "receiver-indices": len(sites),
+            "needle-hits": sum(len(v) for v in sites.values()),
+            "proven": sum(len(k.packets) for k in keypairs),
+            "keys": sum(len(k.present()) for k in keypairs)}
+
+
+def direction_proven(keypair, direction):
+    return direction in keypair.packets
+
+
+def keypair_status(keypair):
+    """``proven`` iff every nonzero key of the keypair is proven, else ``unverified``."""
+    present = keypair.present()
+    return "proven" if present and all(direction_proven(keypair, d) for d in present) \
+        else UNVERIFIED
+
+
+def keypair_label(keypair, searched):
+    """Stable across dumps (method and directions only; the evidence is in Detail / JSON):
+    ``O_pkt(recv+send)``, ``O_pkt(send); recv:unverified (no packet residue found)``,
+    ``unverified: no packet residue found``."""
+    present = keypair.present()
+    proven = [d for d in present if direction_proven(keypair, d)]
+    reason = NO_RESIDUE if searched else NOT_SEARCHED
+    if not proven:
+        return "unverified: " + reason
+    method = "O_pkt(%s)" % "+".join(proven)
+    missing = [d for d in present if d not in proven]
+    if not missing:
+        return method
+    return "%s; %s:unverified (%s)" % (method, "+".join(missing), reason)
+
+
+def packet_evidence_text(evidence):
+    """``ciphertext counter=12 va=0x... copies=2 receiver_index 0x... (receiver-index)``."""
+    return "%s counter=%d va=0x%x copies=%d receiver_index 0x%08x (%s)" % (
+        evidence["form"], evidence["counter"], evidence["va"], evidence["copies"],
+        evidence["receiver_index"], evidence["search"])
+
+
 # --------------------------------------------------------------------------- analysis
 
 
@@ -539,24 +675,35 @@ def _ephemeral_row(handshake, common):
                 proven, detail, **common)]
 
 
-def _transport_rows(handshake):
+def _transport_rows(handshake, searched=False):
+    """One row per resident transport key (``send`` then ``receive``): ``oracle:packet-residue``
+    when its own direction is proven (O_pkt), else ``unverified``; the Detail starts with the
+    keypair's stable label."""
     rows = []
     for keypair in handshake.keypairs:
-        for kind, va, key in (("send", keypair.send_va, keypair.send),
-                              ("receive", keypair.recv_va, keypair.recv)):
+        label = keypair_label(keypair, searched)
+        where = "Keypair 0x%x slot %s, initiator %s" % (keypair.address, keypair.slot,
+                                                        keypair.initiator)
+        for direction in ("send", "recv"):
+            key = keypair.key(direction)
             if key is None:
                 continue
-            rows.append(Row(kind, key, [va], UNVERIFIED,
-                            "%s; Keypair 0x%x slot %s, initiator %s" % (
-                                TRANSPORT_NOTE, keypair.address, keypair.slot,
-                                keypair.initiator),
-                            peer=handshake.remote_static, slot=keypair.slot,
+            evidence = keypair.packets.get(direction)
+            if evidence is not None:
+                proven = PROVEN_PKT
+                detail = "%s; %s: %s; %s" % (label, direction, packet_evidence_text(evidence),
+                                             where)
+            else:
+                proven = UNVERIFIED
+                detail = "%s; %s; %s" % (label, TRANSPORT_NOTE, where)
+            rows.append(Row(ROW_KIND[direction], key, [keypair.key_va(direction)], proven,
+                            detail, peer=handshake.remote_static, slot=keypair.slot,
                             local_index=keypair.local_index,
                             remote_index=keypair.remote_index, locator=handshake.locator))
     return rows
 
 
-def _peer_rows(handshake):
+def _peer_rows(handshake, searched=False):
     hs = handshake
     common = dict(peer=hs.remote_static, local_index=hs.local_index,
                   remote_index=hs.remote_index, locator=hs.locator)
@@ -572,12 +719,13 @@ def _peer_rows(handshake):
                     "precomputedStaticStatic", **common)]
     rows += _psk_row(hs, common)
     if hs.dh:
-        rows += _ephemeral_row(hs, common) + _transport_rows(hs)
+        rows += _ephemeral_row(hs, common) + _transport_rows(hs, searched)
     return rows
 
 
-def analyze(memory, adjacency_fallback=True):
-    """Analyse one process's memory; returns an :class:`Analysis`."""
+def analyze(memory, adjacency_fallback=True, packet_residue=True):
+    """Analyse one process's memory; returns an :class:`Analysis`. ``packet_residue=False``
+    skips O_pkt (``--no-packet-residue``): every transport key is then ``unverified``."""
     identities = find_identities(memory)
     handshakes = find_backpointer_handshakes(memory, identities)
     stats = {"identities": len(identities), "backpointer-handshakes": len(handshakes)}
@@ -602,9 +750,12 @@ def analyze(memory, adjacency_fallback=True):
         rows.append(Row("static-private", private, [address], REJECTED,
                         "trusted Device.staticIdentity: its public key slot is not "
                         "X25519(private)*G", locator="device_backpointer"))
-    for handshake in dedup(ordered):
-        rows += _peer_rows(handshake)
-    return Analysis(identities, ordered, rows, stats)
+    unique = dedup(ordered)
+    if packet_residue:
+        stats["packet-residue"] = prove_transport(memory, [k for h in unique for k in h.keypairs])
+    for handshake in unique:
+        rows += _peer_rows(handshake, packet_residue)
+    return Analysis(identities, ordered, rows, stats, packet_residue)
 
 
 def dedup(handshakes):

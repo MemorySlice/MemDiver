@@ -50,6 +50,11 @@ The web face of :mod:`memdiver.app.tools_vol3` and :mod:`memdiver.app.tools_vol3
   such as ``--output`` are allowed; plugin-specific path arguments are
   NOT checked against the read sandbox.
 
+* ``POST /api/vol3/referee``      — score a plugin NAME against a corpus's ground-truth
+  sidecars (``referee_result``): recall, false rows, runtime, exit status per capture x
+  vol tree. ``spec`` is a column-spec object or a built-in plugin name; a plugin FILE,
+  ``plugin_dirs`` and launcher paths are CLI-only; at most 4 captures; ``timeout_s`` <= 900.
+
 ``source_name`` + ``case_dir`` stand in for raw ``source`` on describe/run/check.
 
 SECURITY: a user plugin (``source``) runs UNSANDBOXED, in-process, with the server's
@@ -73,7 +78,9 @@ from memdiver.api.routers.image import _case_target, _contained
 from memdiver.api.services.key_material import decode_key_material
 from memdiver.app.vol3_surface_limits import (
     MAX_EXEC_TIMEOUT_S,
+    REFEREE_MAX_CAPTURES,
     SYNTH_MAX_DUMPS,
+    check_referee_request,
     check_synth_request,
 )
 from memdiver.app import (
@@ -82,6 +89,7 @@ from memdiver.app import (
     tools_vol3,
     tools_vol3_dev,
     tools_vol3_fixtures,
+    tools_vol3_referee,
     tools_vol3_sources,
 )
 
@@ -330,7 +338,8 @@ class SynthesizeRequest(StrictModel, KeyMaterialFields):
 
     dump_paths: List[str] = Field(min_length=1, max_length=SYNTH_MAX_DUMPS)
     name: str
-    oracle_kind: str
+    #: Optional only with ``keys`` (a label's own oracles / ``keys_kind`` presets).
+    oracle_kind: str = ""
     secret_hex: Union[str, List[str]] = ""
     hit: Optional[Dict[str, Any]] = None
     oracle_sample_path: Union[None, str, List[Optional[str]]] = None
@@ -343,6 +352,15 @@ class SynthesizeRequest(StrictModel, KeyMaterialFields):
     full_image_sample: Optional[str] = None
     full_image_secret_hex: str = ""
     symbol_dirs: List[str] = Field(default_factory=list)
+    #: Held-out mode: also prove on these pids of the image (see the producer).
+    prove_pids: List[int] = Field(default_factory=list)
+    #: How the plugin finds the key: auto | anchor_regex | pointer_path (see the producer).
+    locator: str = "auto"
+    key_label: Optional[str] = None
+    #: Multi-key synthesis: ONE plugin for several labelled keys (see the producer).
+    #: Entries use the producer's field names (``key_hex`` there is the SECRET).
+    keys: Optional[List[Dict[str, Any]]] = None
+    keys_kind: Optional[str] = None
     vol_bin: Optional[str] = None
     vol_python: Optional[str] = None
     allow_high_entropy_context: bool = False
@@ -362,6 +380,15 @@ class ExecRequest(StrictModel):
     vol_bin: Optional[str] = None
     vol_python: Optional[str] = None
     out_dir: Optional[str] = None
+
+
+class RefereeRequest(StrictModel):
+    plugin: str
+    corpus: str
+    spec: Optional[Union[str, Dict[str, Any]]] = None
+    pid_filter: List[int] = Field(default_factory=list)
+    capture_filter: List[str] = Field(default_factory=list)
+    timeout_s: int = Field(default=tools_vol3_referee.DEFAULT_TIMEOUT_S, ge=1, le=MAX_EXEC_TIMEOUT_S)
 
 
 @router.get("/plugin-dir")
@@ -387,12 +414,14 @@ def _synth_kwargs(req: SynthesizeRequest) -> Dict[str, Any]:
             "allow_high_entropy_context": req.allow_high_entropy_context,
             "full_image_sample": req.full_image_sample,
             "full_image_key_hex": req.full_image_secret_hex,
-            "symbol_dirs": list(req.symbol_dirs)}
+            "symbol_dirs": list(req.symbol_dirs), "prove_pids": list(req.prove_pids) or None,
+            "locator": req.locator, "key_label": req.key_label,
+            "keys": req.keys, "keys_kind": req.keys_kind}
 
 
 def _is_synth_job(req: SynthesizeRequest) -> bool:
     """A full-image run (minutes of vol) or an explicit ``async`` is a job."""
-    return req.async_ or bool(req.full_image)
+    return req.async_ or bool(req.full_image) or bool(req.prove_pids)
 
 
 @router.post("/synthesize")
@@ -425,3 +454,17 @@ def exec_plugin(req: ExecRequest):
         include_memdiver_plugins=req.include_memdiver_plugins, timeout_s=req.timeout_s,
         max_rows=req.max_rows, vol_bin=req.vol_bin, vol_python=req.vol_python,
         out_dir=_contained(req.out_dir)).payload
+
+
+@router.post("/referee")
+def referee_plugin(req: RefereeRequest):
+    """Score a plugin NAME against a corpus's ground-truth sidecars (recall, false rows).
+
+    Plugin files, ``plugin_dirs``, launcher paths and spec FILES are not accepted here
+    (CLI / library only); at most 4 captures per request. Synchronous.
+    """
+    check_referee_request(req.spec, req.timeout_s)
+    return tools_vol3_referee.referee_result(
+        req.plugin, req.corpus, req.spec, pid_filter=req.pid_filter, timeout=req.timeout_s,
+        capture_filter=req.capture_filter, max_captures=REFEREE_MAX_CAPTURES,
+        allow_plugin_files=False).payload

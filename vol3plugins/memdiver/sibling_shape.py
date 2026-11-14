@@ -53,6 +53,8 @@ Import rule of this directory: standard library, ``volatility3`` and sibling mod
 this module needs the standard library only and runs on Python 3.8.
 """
 import collections
+import os
+import re
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
 SAME_EXEC, DIFFERENT_EXEC, CONFLICT = "same_exec", "different_exec", "conflict"
@@ -77,8 +79,8 @@ Evidence.__new__.__defaults__ = (None,) * len(Evidence._fields)
 #: One address space as the rule sees it. ``layout`` = (start_code, start_brk, start_stack,
 #: mmap_base) or ``None``; ``evidence`` an :data:`Evidence` or ``None``.
 Record = collections.namedtuple(
-    "Record", "pid ppid comm exe_path build_id build_id_source layout evidence")
-Record.__new__.__defaults__ = (None, None, None, None, None)
+    "Record", "pid ppid comm exe_path build_id build_id_source layout evidence script")
+Record.__new__.__defaults__ = (None, None, None, None, None, None)
 
 #: The relation of members ``a < b`` and the evidence values behind it (``e1``/``e2``/``e5``:
 #: ``"same"``/``"diff"``/``None``; ``e3``: shared anonymous frames or ``None`` = not
@@ -102,8 +104,148 @@ SharedAnon = Callable[[int, int], Optional[int]]
 
 # --- identity -------------------------------------------------------------------------------
 
+#: Executables that run a script: their build-id/path alone says nothing about the program.
+INTERPRETER = re.compile(
+    r"^(python[0-9.]*|perl[0-9.]*|ruby[0-9.]*|node(js)?|java|sh|bash|dash|zsh|php[0-9.]*)$")
+#: ``Record.script`` of a process running inline code (``-c``/``-e``): no script to tell apart.
+INLINE_SCRIPT = "-c"
+
+#: One interpreter's command-line grammar. ``inline``: options whose value is code (the
+#: process has no script); ``value``: options taking the next argument (or, for a short
+#: option, the rest of its cluster); ``attached``: short options that take only the rest of
+#: their cluster (never the next argument); ``digits``: short options that take only the
+#: digits after them (``-lne`` is ``-l -n -e``); ``named``: options naming the script,
+#: mapped to the prefix of :func:`interpreter_script`'s result; ``clusters``: short options combine
+#: (``-uc``); ``prefixes``: what starts an option (a shell's ``+x`` too).
+InterpreterFlags = collections.namedtuple(
+    "InterpreterFlags", "inline value attached digits named clusters prefixes")
+InterpreterFlags.__new__.__defaults__ = ((), (), (), (), {}, True, ("-",))
+
+INTERPRETER_FLAGS = {
+    # -E -I -d -i -u -O -B -s -S ... take no value.
+    "python": InterpreterFlags(inline=("-c",), value=("-W", "-X", "-Q", "--check-hash-based-pycs"),
+                               named={"-m": "module:"}),
+    # -p / -n are loop flags; -i.bak -Mmod -x -d:Mod carry their value attached.
+    "perl": InterpreterFlags(inline=("-e", "-E"), value=("-I",),
+                             attached=("-i", "-x", "-d", "-D", "-C", "-F", "-M", "-m"),
+                             digits=("-l", "-0")),
+    "ruby": InterpreterFlags(inline=("-e",), value=("-I", "-r", "-C", "-E", "--encoding"),
+                             attached=("-K", "-T", "-W", "-x", "-i", "-F"), digits=("-0",)),
+    "node": InterpreterFlags(inline=("-e", "--eval", "-p", "--print"),
+                             value=("-r", "--require", "--import", "--loader",
+                                    "--experimental-loader", "-C", "--conditions", "--title"),
+                             clusters=False),
+    "shell": InterpreterFlags(inline=("-c",), value=("-o", "+o", "-O", "+O", "--rcfile",
+                                                     "--init-file"),
+                              prefixes=("-", "+")),
+    "php": InterpreterFlags(inline=("-r", "-B", "-R", "-E"), value=("-c", "-d", "-z",
+                                                                   "--php-ini"),
+                            named={"-f": ""}),
+    # -Dk=v / -Xmx1g are one argument; java options never combine.
+    "java": InterpreterFlags(value=("-cp", "-classpath", "--class-path", "-p",
+                                    "--module-path", "--add-modules"),
+                             named={"-jar": "", "-m": "module:", "--module": "module:"},
+                             clusters=False),
+}
+#: Interpreter file name -> its :data:`INTERPRETER_FLAGS` family.
+_FAMILIES = (
+    (re.compile(r"^python[0-9.]*$"), "python"), (re.compile(r"^perl[0-9.]*$"), "perl"),
+    (re.compile(r"^ruby[0-9.]*$"), "ruby"), (re.compile(r"^node(js)?$"), "node"),
+    (re.compile(r"^(sh|bash|dash|zsh)$"), "shell"), (re.compile(r"^php[0-9.]*$"), "php"),
+    (re.compile(r"^java$"), "java"),
+)
+#: Grammar of an interpreter no family names: the first non-option argument is the script.
+_GENERIC_FLAGS = InterpreterFlags(clusters=False)
+
+
+def is_interpreter(exe_path: Optional[str], comm: Optional[str] = None) -> bool:
+    """Whether the executable (its file name, else ``comm``) is a known interpreter."""
+    name = os.path.basename(exe_path) if exe_path else (comm or "")
+    return bool(INTERPRETER.match(name))
+
+
+def interpreter_family(name: Optional[str]) -> Optional[str]:
+    """The :data:`INTERPRETER_FLAGS` family of an interpreter path or name, else ``None``."""
+    base = os.path.basename(name or "")
+    for pattern, family in _FAMILIES:
+        if pattern.match(base):
+            return family
+    return None
+
+
+def interpreter_script(argv: Sequence[str], interpreter: Optional[str] = None) -> Optional[str]:
+    """What an interpreter's ``argv`` runs: the first non-option argument after ``argv[0]``,
+    ``module:<name>`` for python's ``-m``, ``-jar``'s file, :data:`INLINE_SCRIPT` for inline
+    code, ``None`` when nothing is named (an interactive or stdin session).
+
+    The grammar is the family's (:data:`INTERPRETER_FLAGS`) of ``interpreter`` (the
+    executable path or comm), else of ``argv[0]``."""
+    argv = list(argv)
+    family = interpreter_family(interpreter) or interpreter_family(argv[0] if argv else None)
+    flags = INTERPRETER_FLAGS.get(family or "", _GENERIC_FLAGS)
+    args = argv[1:]
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        if not arg or arg == "-" or not arg.startswith(flags.prefixes):
+            return arg or None
+        if arg == "--":
+            return args[index + 1] if index + 1 < len(args) else None
+        found, index = _option(flags, args, index)
+        if found is not None:
+            return found
+    return None
+
+
+def _option(flags: InterpreterFlags, args: List[str], index: int) -> Tuple[Optional[str], int]:
+    """``(script or None, next index)`` of the option at ``args[index]``."""
+    arg = args[index]
+    if arg in flags.inline:
+        return INLINE_SCRIPT, index + 1
+    if arg in flags.named:
+        nxt = args[index + 1] if index + 1 < len(args) else None
+        return (flags.named[arg] + nxt if nxt else None), index + 2
+    if arg in flags.value:
+        return None, index + 2
+    if not flags.clusters or arg.startswith("--"):
+        return None, index + 1
+    return _cluster(flags, args, index)
+
+
+def _cluster(flags: InterpreterFlags, args: List[str], index: int) -> Tuple[Optional[str], int]:
+    """A short-option cluster (``-uc``, ``-lne``, ``-Wignore``) scanned like getopt."""
+    arg = args[index]
+    pos = 1
+    while pos < len(arg):
+        option, rest = arg[0] + arg[pos], arg[pos + 1:]
+        pos += 1
+        if option in flags.digits:
+            while pos < len(arg) and arg[pos].isdigit():
+                pos += 1
+            continue
+        if option in flags.inline:
+            return INLINE_SCRIPT, index + 1
+        if option in flags.attached:
+            return None, index + 1
+        if option in flags.named or option in flags.value:
+            value = rest or (args[index + 1] if index + 1 < len(args) else "")
+            step = 1 if rest else 2
+            if option in flags.named:
+                return (flags.named[option] + value if value else None), index + step
+            return None, index + step
+    return None, index + 1
+
+
 def identity(record: Record) -> Tuple[str, str]:
-    """(kind, value): build-id, else executable path, else comm."""
+    """(kind, value): build-id, else executable path, else comm; an interpreter's value
+    carries its script (``record.script``) so unrelated scripts never share an identity."""
+    kind, value = _base_identity(record)
+    if record.script:
+        value = "%s %s" % (value, record.script)
+    return kind, value
+
+
+def _base_identity(record: Record) -> Tuple[str, str]:
     if record.build_id:
         return "build_id", record.build_id
     if record.exe_path:
@@ -334,6 +476,19 @@ def describe_group(kind: str, ident: str, root: Optional[int], records: Sequence
                  pairs, layout_clusters(m.record for m in members if m.analysed))
 
 
+def _unpool_inline(families: List[Tuple[Optional[int], List[Record]]]
+                   ) -> List[Tuple[Optional[int], List[Record]]]:
+    """Inline-code (``-c``) processes pooled for want of any relative stay one group each:
+    they share an interpreter, not a program."""
+    out = []  # type: List[Tuple[Optional[int], List[Record]]]
+    for root, members in families:
+        if root is None:
+            out.extend((None, [member]) for member in members)
+        else:
+            out.append((root, members))
+    return out
+
+
 def group_siblings(records: Iterable[Record], include_parent: bool = False,
                    split_families: bool = True, min_members: int = 1,
                    shared_anon: Optional[SharedAnon] = None) -> List[Group]:
@@ -344,6 +499,8 @@ def group_siblings(records: Iterable[Record], include_parent: bool = False,
         items = sorted(items, key=lambda r: r.pid)
         verdicts = pair_verdicts(items, shared_anon)
         families = lineage_families(items, verdicts) if split_families else [(None, items)]
+        if ident.endswith(" " + INLINE_SCRIPT):
+            families = _unpool_inline(families)
         groups.extend(describe_group(kind, ident, root, members, verdicts, include_parent)
                       for root, members in families)
     kept = [g for g in groups if sum(1 for m in g.members if m.analysed) >= max(1, min_members)]

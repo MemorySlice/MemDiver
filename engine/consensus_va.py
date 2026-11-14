@@ -21,11 +21,12 @@ only the keys differ (``va:`` instead of ``mod:``/``anon:``).
 from __future__ import annotations
 
 import logging
-from typing import Any, List, NamedTuple, Optional, Tuple
+from typing import Any, FrozenSet, List, NamedTuple, Optional, Tuple
 
 import numpy as np
 
 from memdiver.core.region_align import (
+    ALIGNMENT_MODULE_RELATIVE,
     ALIGNMENT_VIRTUAL_ADDRESS,
     VA_INDEX_BYTES_PER_PAGE,
     AlignedLayout,
@@ -69,10 +70,44 @@ def supports_va_alignment(source: Any) -> bool:
     return bool(getattr(source, "supports_va_alignment", False))
 
 
+def _anon_va_starts(sources: List, keying: str) -> FrozenSet[int]:
+    """Anonymous start VAs common to every member (``module_relative`` only)."""
+    if keying != ALIGNMENT_MODULE_RELATIVE:
+        return frozenset()
+    from memdiver.core.module_relative import va_identical_anon_starts_of
+    return va_identical_anon_starts_of(sources)
+
+
+def _page_indexes(sources: List, region_filter=None, *, keying: str,
+                  heap_keys: bool, exclude_va: Optional[Any] = None) -> List[Any]:
+    """Every source's :class:`~memdiver.core.region_align.VaPageIndex`."""
+    anon_starts = _anon_va_starts(sources, keying)
+    return [build_va_page_index(i, src, region_filter=region_filter,
+                                keying=keying, anon_va_starts=anon_starts,
+                                heap_keys=heap_keys, exclude_va=exclude_va)
+            for i, src in enumerate(sources)]
+
+
+def object_excluded_bytes(sources: List, exclude_va: Any, *,
+                          keying: str = ALIGNMENT_VIRTUAL_ADDRESS,
+                          heap_keys: bool = True) -> List[int]:
+    """Per source, the positional bytes *exclude_va* would take out.
+
+    Indexes the pages only (no byte is read), so a caller can skip the
+    positional rebuild when an object-level pairing overlaps nothing.
+    """
+    if not exclude_va:
+        return [0] * len(sources)
+    return [ix.object_excluded_bytes for ix in
+            _page_indexes(sources, keying=keying, heap_keys=heap_keys,
+                          exclude_va=exclude_va)]
+
+
 def build_va_consensus(
     sources: List, region_filter=None, *,
     force: bool = False, budget=None, chunk_positions: Optional[int] = None,
-    keying: str = ALIGNMENT_VIRTUAL_ADDRESS,
+    keying: str = ALIGNMENT_VIRTUAL_ADDRESS, heap_keys: bool = True,
+    exclude_va: Optional[Any] = None,
 ) -> VaConsensusResult:
     """Align N VA-mapped dumps by virtual address and compute their variance.
 
@@ -103,18 +138,26 @@ def build_va_consensus(
         (default) or ``module_relative`` for independently launched process
         views. The slab then runs in key order, and each dump's layout row
         still carries that dump's own VA.
+    :param heap_keys: ``module_relative`` only: ``False`` leaves ``[heap]``
+        out of the positional slab (pointer propagation pairs it instead, see
+        :mod:`memdiver.engine.consensus_propagation`). Default ``True``.
+    :param exclude_va: optional :class:`~memdiver.core.va_ranges.VaRangeSet`
+        of VAs an object-level pairing explains; their VA-identity keyed bytes
+        stay out of the positional slab (``None`` = unchanged, see
+        :func:`~memdiver.core.region_align.build_va_page_index`).
     :returns: The :class:`VaConsensusResult`; empty (with a warning logged and
         ``coverage`` still populated) when the dumps share no mapped page.
     """
-    indexes = [build_va_page_index(i, src, region_filter=region_filter,
-                                   keying=keying)
-               for i, src in enumerate(sources)]
+    indexes = _page_indexes(sources, region_filter, keying=keying,
+                            heap_keys=heap_keys, exclude_va=exclude_va)
     region_maps = [ix.region_map for ix in indexes]
     slices = align_dumps(region_maps)
     by_va = keying == ALIGNMENT_VIRTUAL_ADDRESS
     coverage = AlignmentCoverage.from_alignment(
         region_maps, slices,
-        unkeyed_bytes=() if by_va else [ix.unkeyed_bytes for ix in indexes])
+        unkeyed_bytes=() if by_va else [ix.unkeyed_bytes for ix in indexes],
+        anon_va_keyed_bytes=() if by_va
+        else [ix.anon_va_keyed_bytes for ix in indexes])
 
     if not slices:
         logger.warning(

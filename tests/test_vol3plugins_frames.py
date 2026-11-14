@@ -107,7 +107,8 @@ def test_saved_dirty_bit_counts_as_dirty(mem):
     pt = PageTables(mem)
     pt.map4k(BASE, DATA, P | USER | ACCESSED | SAVED_DIRTY)
     (frame,) = _frames(layer(mem, pt), BASE, BASE + 0x1000)
-    assert F.entry_is_dirty(frame.entry) and not frame.entry & DIRTY
+    assert F.entry_is_dirty(frame.entry, saved_dirty=True) and not frame.entry & DIRTY
+    assert not F.entry_is_dirty(frame.entry)  # no kernel named: SavedDirty is not applied
 
 
 def test_absent_pages_are_merged_and_the_range_is_partitioned_exactly(mem):

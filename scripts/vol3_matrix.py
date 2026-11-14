@@ -1,0 +1,542 @@
+#!/usr/bin/env python3
+"""Robustness matrix (claim C-ROB1): every MemDiver vol3 plugin x image x vol tree, with negative controls.
+
+Runs ``vol -p <plugins> -f <image> <plugin>`` through ``engine.vol3_subproc`` for each cell and
+judges it by ONE rule:
+
+* ``pass`` (``✓``): exit 0, no Python traceback, no ``proven`` row the image cannot justify;
+* ``refusal`` (``R``): a NAMED, explained refusal (a coded ``error:...`` verdict, an
+  "unsupported" message, or vol itself saying the image/ISF cannot satisfy the plugin);
+* ``fail`` (``✗``): a traceback, an unexplained non-zero exit, or a ``proven`` row on an image
+  that does not contain the target (the negative control);
+* ``timeout`` (``T``): the wall-clock ceiling hit.
+
+"Contains the target": for the reference captures the ``<stem>.secrets.json`` sidecar says which
+features exist (``dmcrypt``, ``ssh``, ``gocryptfs``...); a plugin whose feature is absent is a
+negative control. The IMAGE corpus has no secrets, so EVERY ``proven`` row there is a failure
+unless :data:`PROVEN_ALLOWLIST` (or ``--allowlist``) names the (plugin, image-stem) pair.
+
+Inputs are environment variables only (never paths in the repo):
+
+* ``MEMDIVER_IMAGE_CORPUS``    dir of ``<stem>.lime`` + ``<stem>.isf.json`` images;
+* ``MEMDIVER_SECRETS_CORPUS``  dir of the reference captures with ``.secrets.json`` sidecars;
+* ``MEMDIVER_VOL3_VOL``        the stock ``vol`` (default: ``vol`` beside this python);
+* ``MEMDIVER_VOL3_ALT_VOL_PY`` a second tree's ``vol.py`` (e.g. 2.28.2);
+* ``MEMDIVER_VOL3_ALT_PYTHON`` that tree's interpreter (default: the launcher's own resolution).
+
+Resumable: cells already in ``--results`` are skipped. At most two vol processes run at once and
+never two on the same (tree, image), because one private ``--cache-path`` per pair is not safe to
+share.
+
+    python scripts/vol3_matrix.py --corpus image --trees stock --results r.json --markdown r.md
+"""
+from __future__ import annotations
+
+import argparse
+import dataclasses
+import json
+import logging
+import os
+import re
+import sys
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Callable, Dict, FrozenSet, Iterable, List, Optional, Sequence, Set, Tuple
+
+REPO = Path(__file__).resolve().parents[1]
+
+from memdiver.engine import vol3_subproc as sub  # noqa: E402
+
+logger = logging.getLogger("vol3_matrix")
+
+PASS, REFUSAL, FAIL, TIMEOUT = "pass", "refusal", "fail", "timeout"
+SYMBOL = {PASS: "✓", REFUSAL: "R", FAIL: "✗", TIMEOUT: "T"}
+MAX_WORKERS = max(1, min(2, os.cpu_count() or 1))  # the default pool size; --workers overrides
+DEFAULT_TIMEOUT = 900
+
+#: (plugin, image stem) pairs where a ``proven`` row on the IMAGE corpus is legitimate. Starts empty.
+PROVEN_ALLOWLIST: FrozenSet[Tuple[str, str]] = frozenset()
+
+
+@dataclass(frozen=True)
+class PluginSpec:
+    """One plugin of the matrix: vol name, extra args, sidecar feature it targets, its ``-p`` dir."""
+
+    name: str
+    args: Tuple[str, ...] = ()
+    feature: Optional[str] = None  # sidecar key; None = never expected to prove anything
+    where: str = "suite"           # "suite" = vol3plugins/, "sample" = samples/plugins/
+    expect_rows: bool = False      # a Linux image always has processes/keys: 0 rows = silent no-op
+
+    @property
+    def label(self) -> str:
+        return self.name.split(".")[-1] if self.where == "sample" else self.name
+
+
+DEFAULT_PLUGINS: Tuple[PluginSpec, ...] = (
+    PluginSpec("memdiver.page_sharing.PageSharing", ("--group",), expect_rows=True),
+    PluginSpec("memdiver.ssh.SSHKeys", feature="ssh"),
+    PluginSpec("memdiver.wireguard_go.WireGuardGo", feature="wireguard_go"),
+    PluginSpec("linux.dmcrypt.DmCrypt", ("--verbose",), feature="dmcrypt"),
+    PluginSpec("linux.wireguard.WireGuard", feature="wireguard"),
+    PluginSpec("linux.keyring.Keyring", feature="keys", expect_rows=True),
+    PluginSpec("linux.fscrypt.Fscrypt", feature="fscrypt"),
+    PluginSpec("linux.ecryptfs.Ecryptfs", feature="ecryptfs"),
+    PluginSpec("memdiver_gocryptfs.MemDiverSynthGocryptfs", feature="gocryptfs", where="sample"),
+)
+
+#: Reference captures of the secrets corpus (v1, v2b, v2c, v2d).
+REFERENCE_STEMS = {
+    "v1": "ubuntu-24.04-secrets-x86-4level_6.8.0-136-generic",
+    "v2b": "ubuntu-24.04-secrets-x86-4level-v2b_6.8.0-136-generic",
+    "v2c": "ubuntu-24.04-secrets-x86-la57-v2c_6.8.0-136-generic",
+    "v2d": "ubuntu-24.04-secrets-x86-4level-v2d_6.8.0-136-generic",
+}
+
+
+@dataclass(frozen=True)
+class Image:
+    """One image: where it is, its ISF, its kernel and which target features it holds."""
+
+    stem: str
+    lime: Path
+    isf: Path
+    kernel: str                       # "6.8"
+    label: str                        # table row label
+    corpus: str                       # "image" | "secrets"
+    features: Optional[FrozenSet[str]] = None  # None = no sidecar (image corpus: nothing)
+
+
+# --------------------------------------------------------------------------- discovery
+
+_NOT_X86_64 = re.compile(r"arm64|aarch64|i686|686|i386|-pae", re.I)
+_KERNEL = re.compile(r"_(\d+)\.(\d+)")
+
+
+def kernel_of(stem: str) -> str:
+    """``major.minor`` of the kernel named in an image stem ('?' when it names none)."""
+    match = _KERNEL.search(stem)
+    return "%s.%s" % match.groups() if match else "?"
+
+
+def _isf_for(directory: Path, stem: str) -> Optional[Path]:
+    for suffix in (".isf.json", ".gt.isf.json"):
+        if (directory / (stem + suffix)).is_file():
+            return directory / (stem + suffix)
+    return None
+
+
+def discover_images(corpus_dir: Path) -> List[Image]:
+    """Every x86_64 ``.lime`` of *corpus_dir* that has an ISF, sorted by (kernel, name)."""
+    found = []
+    for lime in sorted(corpus_dir.glob("*.lime")):
+        stem = lime.name[:-len(".lime")]
+        isf = _isf_for(corpus_dir, stem)
+        if _NOT_X86_64.search(stem) or isf is None or "secrets" in stem:
+            continue
+        found.append(Image(stem, lime, isf, kernel_of(stem), "%s (%s)" % (kernel_of(stem), stem),
+                           "image"))
+    return sorted(found, key=lambda i: (tuple(int(p) if p.isdigit() else 0
+                                              for p in i.kernel.split(".")), i.stem))
+
+
+def sidecar_features(sidecar: Path) -> FrozenSet[str]:
+    """Features of a ``memdiver-secrets-gt`` sidecar: its non-empty list sections (+ssh via siblings)."""
+    data = json.loads(sidecar.read_text())
+    present = {key for key, value in data.items() if isinstance(value, list) and value}
+    if any(s.get("group") in ("dropbear", "openssh") for s in data.get("siblings", [])):
+        present.add("ssh")
+    return frozenset(present)
+
+
+def discover_references(corpus_dir: Path, stems: Dict[str, str] = None) -> List[Image]:
+    """The reference captures present in *corpus_dir* (those with .lime, ISF and sidecar)."""
+    found = []
+    for tag, stem in (stems or REFERENCE_STEMS).items():
+        lime, sidecar = corpus_dir / (stem + ".lime"), corpus_dir / (stem + ".secrets.json")
+        isf = _isf_for(corpus_dir, stem)
+        if lime.is_file() and sidecar.is_file() and isf is not None:
+            found.append(Image(stem, lime, isf, kernel_of(stem), "%s (%s)" % (kernel_of(stem), tag),
+                               "secrets", sidecar_features(sidecar)))
+    return found
+
+
+# --------------------------------------------------------------------------- judging
+
+TRACEBACK = re.compile(r"Traceback \(most recent call last\)")
+#: Named refusals: our plugins' coded verdicts, and vol saying the image/ISF cannot serve the plugin.
+REFUSAL_PATTERNS = (
+    re.compile(r"error:[a-z0-9][a-z0-9_.-]*"),
+    re.compile(r"unsupported[- ][^\n]{0,80}"),
+    re.compile(r"[^\n]{0,60}\brefus(?:al|ed|es|ing)\b[^\n]{0,60}", re.I),
+    re.compile(r"Unable to validate the plugin requirements[^\n]{0,120}"),
+    re.compile(r"[^\n]{0,60}(?:not supported|no suitable address space|requires? kernel)[^\n]{0,60}", re.I),
+)
+VERDICT_COLUMNS = ("Proven", "Status", "Verified", "Verdict")
+PROVEN_PREFIXES = ("oracle:", "derived-state:")
+
+
+def is_proven_value(value: object) -> bool:
+    """A row verdict that claims proof (``proven``, ``oracle:...``, ``derived-state:...``)."""
+    return isinstance(value, str) and (value == "proven" or value.startswith(PROVEN_PREFIXES))
+
+
+def proven_rows(rows: Iterable[dict]) -> List[dict]:
+    """Rows whose verdict column claims ``proven``."""
+    return [r for r in rows if any(is_proven_value(r.get(c)) for c in VERDICT_COLUMNS)]
+
+
+def _error_verdict(row: dict) -> Optional[str]:
+    for column in VERDICT_COLUMNS:
+        value = row.get(column)
+        if isinstance(value, str) and value.startswith("error:"):
+            return value
+    return None
+
+
+def find_refusal(text: str) -> Optional[str]:
+    """The first named refusal in *text*, trimmed, or ``None``."""
+    for pattern in REFUSAL_PATTERNS:
+        match = pattern.search(text or "")
+        if match:
+            return match.group(0).strip()[:140]
+    return None
+
+
+def all_rows_refuse(rows: Sequence[dict]) -> Optional[str]:
+    """The refusal named by EVERY row (a coded ``error:`` verdict each), else ``None``."""
+    verdicts = [_error_verdict(r) for r in rows]
+    return verdicts[0] if rows and all(verdicts) else None
+
+
+@dataclass
+class Verdict:
+    status: str
+    note: str = ""
+    rows: int = 0
+    proven: int = 0
+
+
+def judge(run: Optional["sub.VolRun"], plugin: PluginSpec, image: Image,
+          allowlist: FrozenSet[Tuple[str, str]] = PROVEN_ALLOWLIST) -> Verdict:
+    """The pass rule for one cell. ``run`` is ``None`` when the wall-clock ceiling was hit."""
+    if run is None:
+        return Verdict(TIMEOUT, "wall-clock ceiling")
+    if TRACEBACK.search(run.stderr_tail or ""):
+        return Verdict(FAIL, "python traceback: " + _last_line(run.stderr_tail))
+    proven = proven_rows(run.rows)
+    verdict = Verdict(PASS, rows=len(run.rows), proven=len(proven))
+    if run.returncode != 0:
+        refusal = find_refusal(run.stderr_tail)
+        return (Verdict(REFUSAL, refusal) if refusal
+                else Verdict(FAIL, "exit %d: %s" % (run.returncode, _last_line(run.stderr_tail))))
+    if proven and not _may_prove(plugin, image, allowlist):
+        return Verdict(FAIL, "%d proven row(s) on an image without the target" % len(proven),
+                       len(run.rows), len(proven))
+    refusal = all_rows_refuse(run.rows) or (not run.rows and find_refusal(run.stderr_tail))
+    if refusal:
+        verdict.status, verdict.note = REFUSAL, refusal
+    elif plugin.expect_rows and not run.rows:
+        verdict.status, verdict.note = FAIL, SILENT_EMPTY
+    return verdict
+
+
+SILENT_EMPTY = "silent empty: exit 0, 0 rows, no refusal named"
+
+
+def apply_row_floor(cells: List[dict], plugins: Sequence[PluginSpec]) -> int:
+    """Re-judge stored ``pass`` cells of ``expect_rows`` plugins with 0 rows; returns how many flipped."""
+    floor = {p.name for p in plugins if p.expect_rows}
+    flipped = 0
+    for cell in cells:
+        if cell["status"] == PASS and cell["plugin"] in floor and cell["rows"] == 0:
+            cell["status"], cell["note"] = FAIL, SILENT_EMPTY
+            flipped += 1
+    return flipped
+
+
+def _may_prove(plugin: PluginSpec, image: Image, allowlist: FrozenSet[Tuple[str, str]]) -> bool:
+    if (plugin.name, image.stem) in allowlist:
+        return True
+    return image.features is not None and plugin.feature is not None and plugin.feature in image.features
+
+
+def _last_line(text: str) -> str:
+    lines = [ln.strip() for ln in (text or "").strip().splitlines() if ln.strip()]
+    return lines[-1][:140] if lines else ""
+
+
+def apply_known_limits(cells: List[dict], limits: Dict[str, str]) -> int:
+    """Turn a silent-empty failure into a named refusal when *limits* explains the image
+    (``{image-stem: why}``, e.g. "stock linux.pslist returns 0 rows"); returns how many."""
+    turned = 0
+    for cell in cells:
+        why = limits.get(cell["image"])
+        if why and cell["status"] == FAIL and cell["note"] == SILENT_EMPTY:
+            cell["status"], cell["note"] = REFUSAL, "vol limitation: " + why
+            turned += 1
+    return turned
+
+
+# --------------------------------------------------------------------------- results store
+
+def cell_key(tree: str, image: Image, plugin: PluginSpec) -> str:
+    return "|".join((tree, image.stem, plugin.name))
+
+
+class ResultStore:
+    """The JSON results file: loaded once, rewritten atomically after every cell."""
+
+    def __init__(self, path: Path) -> None:
+        self.path, self._lock = path, threading.Lock()
+        self.cells: Dict[str, dict] = {}
+        if path.is_file():
+            self.cells = {c["key"]: c for c in json.loads(path.read_text()).get("cells", [])}
+
+    def has(self, key: str) -> bool:
+        return key in self.cells
+
+    def add(self, cell: dict) -> None:
+        with self._lock:
+            self.cells[cell["key"]] = cell
+            tmp = self.path.with_suffix(self.path.suffix + ".tmp")
+            tmp.write_text(json.dumps({"cells": list(self.cells.values())}, indent=1))
+            os.replace(tmp, self.path)
+
+
+# --------------------------------------------------------------------------- running
+
+#: ``runner(plugin, image, tree)`` -> VolRun, or ``None`` on timeout. Injectable for tests.
+Runner = Callable[[PluginSpec, Image, str], Optional["sub.VolRun"]]
+
+
+def make_runner(launchers: Dict[str, "sub.Vol3Launcher"], work: Path, timeout: int) -> Runner:
+    """The real runner: ``run_vol`` with a private symbols dir and ``--cache-path`` per (tree, image)."""
+    plugin_dirs = {"suite": REPO / "vol3plugins", "sample": REPO / "samples" / "plugins"}
+
+    def run(plugin: PluginSpec, image: Image, tree: str):
+        symbols = _symbol_dir(work, image)
+        cache = work / ("cache-%s-%s" % (tree, image.stem))  # one vol cache per (tree, image)
+        cache.mkdir(parents=True, exist_ok=True)
+        spec = dataclasses.replace(
+            sub.named_plugin_spec(plugin.name, image.lime, plugin_dirs=[plugin_dirs[plugin.where]],
+                                  symbol_dirs=[symbols], plugin_args=plugin.args,
+                                  output_dir=_out_dir(work, tree, image, plugin)),
+            cache_path=str(cache))
+        try:
+            return sub.run_vol(launchers[tree], spec, timeout=timeout)
+        except sub.subprocess.TimeoutExpired:
+            return None
+
+    return run
+
+
+def _symbol_dir(work: Path, image: Image) -> Path:
+    return sub.isf_symbol_dir(image.isf, work / ("sym-" + image.stem))
+
+
+def _out_dir(work: Path, tree: str, image: Image, plugin: PluginSpec) -> Path:
+    directory = work / "out" / tree / image.stem / plugin.label
+    directory.mkdir(parents=True, exist_ok=True)
+    return directory
+
+
+def run_cell(runner: Runner, plugin: PluginSpec, image: Image, tree: str,
+             allowlist: FrozenSet[Tuple[str, str]] = PROVEN_ALLOWLIST) -> dict:
+    """Run and judge one cell; the returned dict is the results-file record."""
+    import time
+    started = time.monotonic()
+    try:
+        run = runner(plugin, image, tree)
+        verdict = judge(run, plugin, image, allowlist)
+        framework = getattr(run, "framework", None)
+    except Exception as err:  # a runner crash is a failed cell, not a dead matrix
+        run, verdict, framework = None, Verdict(FAIL, "runner error: %s: %s" % (type(err).__name__, err)), None
+    return {"key": cell_key(tree, image, plugin), "tree": tree, "image": image.stem,
+            "kernel": image.kernel, "label": image.label, "corpus": image.corpus,
+            "plugin": plugin.name, "status": verdict.status, "note": verdict.note,
+            "rows": verdict.rows, "proven": verdict.proven, "framework": framework,
+            "seconds": round(time.monotonic() - started, 1),
+            "stderr": "" if verdict.status == PASS else (getattr(run, "stderr_tail", "") or "")[-1500:]}
+
+
+def pending_groups(trees: Sequence[str], images: Sequence[Image], plugins: Sequence[PluginSpec],
+                   store: ResultStore) -> List[Tuple[str, Image, List[PluginSpec]]]:
+    """(tree, image, plugins still to run) per pair; a pair with nothing left is dropped."""
+    groups = []
+    for tree in trees:
+        for image in images:
+            todo = [p for p in plugins if not store.has(cell_key(tree, image, p))]
+            if todo:
+                groups.append((tree, image, todo))
+    return groups
+
+
+def run_matrix(trees: Sequence[str], images: Sequence[Image], plugins: Sequence[PluginSpec],
+               runner: Runner, store: ResultStore, workers: int = MAX_WORKERS,
+               allowlist: FrozenSet[Tuple[str, str]] = PROVEN_ALLOWLIST) -> int:
+    """Run every missing cell; returns how many ran. One worker per (tree, image) group."""
+    groups = pending_groups(trees, images, plugins, store)
+
+    def work(group):
+        tree, image, todo = group
+        for plugin in todo:
+            cell = run_cell(runner, plugin, image, tree, allowlist)
+            store.add(cell)
+            logger.info("%s %-6s %-46s %s %s", SYMBOL[cell["status"]], tree, image.stem,
+                        plugin.label, cell["note"])
+        return len(todo)
+
+    with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
+        return sum(pool.map(work, groups))
+
+
+# --------------------------------------------------------------------------- report
+
+def neutral_labels(cells: Sequence[dict]) -> List[dict]:
+    """Copies of ``cells`` whose image-corpus labels are ``image N (kernel K)``, not the image stem.
+
+    A stem names the image's distribution and build; a published report should not carry it.
+    Numbering follows :func:`_ordered_labels`, so it is stable for one result set.
+    """
+    image_cells = [c for c in cells if c.get("corpus") == "image"]
+    names = {label: "image %d (kernel %s)" % (n, next(c["kernel"] for c in image_cells if c["label"] == label))
+             for n, label in enumerate(_ordered_labels(image_cells), 1)}
+    return [dict(c, label=names[c["label"]]) if c.get("corpus") == "image" else c for c in cells]
+
+
+def render_markdown(cells: Sequence[dict], plugins: Sequence[PluginSpec], show_stems: bool = False) -> str:
+    """Per tree: a kernel x plugin table, then the per-cell notes of every non-pass cell.
+
+    Image-corpus rows are labelled ``image N (kernel K)`` unless ``show_stems`` is true.
+    """
+    if not show_stems:
+        cells = neutral_labels(cells)
+    out: List[str] = []
+    for tree in sorted({c["tree"] for c in cells}):
+        mine = [c for c in cells if c["tree"] == tree]
+        versions = sorted({c["framework"] for c in mine if c.get("framework")})
+        out += ["### %s (%s)" % (tree, ", ".join(versions) or "version unknown"), ""]
+        out += _table(mine, plugins) + [""] + _notes(mine)
+    out += ["Legend: ✓ pass, R named refusal, ✗ fail, T timeout, - not run."]
+    return "\n".join(out) + "\n"
+
+
+def _table(cells: Sequence[dict], plugins: Sequence[PluginSpec]) -> List[str]:
+    labels = _ordered_labels(cells)
+    header = "| Kernel | " + " | ".join(p.label.replace("memdiver.", "").replace("linux.", "")
+                                        for p in plugins) + " |"
+    lines = [header, "|" + "---|" * (len(plugins) + 1)]
+    for label in labels:
+        row = {c["plugin"]: c for c in cells if c["label"] == label}
+        marks = [SYMBOL[row[p.name]["status"]] if p.name in row else "-" for p in plugins]
+        lines.append("| %s | %s |" % (label, " | ".join(marks)))
+    return lines
+
+
+def _ordered_labels(cells: Sequence[dict]) -> List[str]:
+    def order(label_cell):
+        kernel = label_cell["kernel"]
+        return (tuple(int(p) if p.isdigit() else 0 for p in kernel.split(".")), label_cell["label"])
+    seen = {}
+    for cell in sorted(cells, key=order):
+        seen.setdefault(cell["label"], cell)
+    return list(seen)
+
+
+def _notes(cells: Sequence[dict]) -> List[str]:
+    notes = ["- %s %s / %s: %s" % (SYMBOL[c["status"]], c["label"], c["plugin"].split(".")[-1], c["note"])
+             for c in cells if c["status"] != PASS and c["note"]]
+    return sorted(notes) + [""] if notes else []
+
+
+def summarise(cells: Sequence[dict]) -> Dict[str, Dict[str, int]]:
+    """{plugin: {status: count}} over *cells*."""
+    totals: Dict[str, Dict[str, int]] = {}
+    for cell in cells:
+        bucket = totals.setdefault(cell["plugin"], {PASS: 0, REFUSAL: 0, FAIL: 0, TIMEOUT: 0})
+        bucket[cell["status"]] += 1
+    return totals
+
+
+# --------------------------------------------------------------------------- cli
+
+def resolve_launchers(trees: Sequence[str]) -> Dict[str, "sub.Vol3Launcher"]:
+    """Launchers for the requested trees, from the environment; a missing tree is an error."""
+    found = {}
+    for tree in trees:
+        if tree == "stock":
+            beside = Path(sys.executable).with_name("vol")
+            path = os.environ.get("MEMDIVER_VOL3_VOL") or (str(beside) if beside.is_file() else None)
+            python = None
+        else:
+            path, python = os.environ.get("MEMDIVER_VOL3_ALT_VOL_PY"), os.environ.get("MEMDIVER_VOL3_ALT_PYTHON")
+        launcher = sub.resolve_launcher(vol_bin=path, vol_python=python) if path else None
+        if launcher is None:
+            raise SystemExit("vol tree %r not found (set %s)" % (tree, "MEMDIVER_VOL3_VOL" if tree == "stock"
+                                                                  else "MEMDIVER_VOL3_ALT_VOL_PY"))
+        found[tree] = launcher
+    return found
+
+
+def select(items: Sequence, needles: Sequence[str], text: Callable) -> List:
+    return [i for i in items if not needles or any(n in text(i) for n in needles)]
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("--corpus", choices=("image", "secrets", "both"), default="both")
+    parser.add_argument("--trees", default="stock", help="comma list of stock,alt")
+    parser.add_argument("--results", type=Path, required=True)
+    parser.add_argument("--markdown", type=Path)
+    parser.add_argument("--work", type=Path, required=True, help="private scratch dir (caches, outputs)")
+    parser.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT)
+    parser.add_argument("--workers", type=int, default=MAX_WORKERS)
+    parser.add_argument("--plugin", action="append", default=[], help="substring filter (repeatable)")
+    parser.add_argument("--image", action="append", default=[], help="substring filter (repeatable)")
+    parser.add_argument("--allowlist", type=Path, help="JSON list of [plugin, image-stem] allowed to prove")
+    parser.add_argument("--known-limits", type=Path,
+                        help="JSON {image-stem: why} explaining silent-empty cells (a vol limitation)")
+    parser.add_argument("--show-stems", action="store_true",
+                        help="label image rows with the image stem (default: 'image N (kernel K)')")
+    parser.add_argument("--report-only", action="store_true", help="render the markdown, run nothing")
+    return parser
+
+
+def collect_images(corpus: str) -> List[Image]:
+    images: List[Image] = []
+    for kind, env, find in (("image", "MEMDIVER_IMAGE_CORPUS", discover_images),
+                            ("secrets", "MEMDIVER_SECRETS_CORPUS", discover_references)):
+        if corpus in (kind, "both") and os.environ.get(env):
+            images += find(Path(os.environ[env]))
+    return images
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    args = build_parser().parse_args(argv)
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    plugins = select(DEFAULT_PLUGINS, args.plugin, lambda p: p.name)
+    images = select(collect_images(args.corpus), args.image, lambda i: i.stem)
+    trees = [t for t in args.trees.split(",") if t]
+    allowlist = PROVEN_ALLOWLIST | frozenset(
+        tuple(x) for x in (json.loads(args.allowlist.read_text()) if args.allowlist else []))
+    args.work.mkdir(parents=True, exist_ok=True)
+    store = ResultStore(args.results)
+    if not args.report_only:
+        runner = make_runner(resolve_launchers(trees), args.work, args.timeout)
+        ran = run_matrix(trees, images, plugins, runner, store, args.workers, allowlist)
+        logger.info("ran %d cell(s); %d total in %s", ran, len(store.cells), args.results)
+    apply_row_floor(list(store.cells.values()), plugins)
+    if args.known_limits:
+        apply_known_limits(list(store.cells.values()), json.loads(args.known_limits.read_text()))
+    report = render_markdown(list(store.cells.values()), plugins, args.show_stems)
+    if args.markdown:
+        args.markdown.write_text(report)
+    print(report)
+    return 1 if any(c["status"] in (FAIL, TIMEOUT) for c in store.cells.values()) else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

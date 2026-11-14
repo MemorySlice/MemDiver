@@ -30,6 +30,13 @@ Tiers (the ``Tier`` column of every row)
          AES key schedule that re-expands from its first round key. ``unverified``: it
          shows a cipher key in use, not which session derived it.
 
+Tier B/C AES and HMAC-SHA2 keys are then tried by the memory-only oracles
+(:mod:`ssh_memproof`, proof class D): the key's derived state (AES schedule, HMAC
+midstates) or a leftover packet it authenticated, in the same process.
+``Proven = oracle:derived-state`` / ``oracle:packet-residue`` means "a live key of this
+algorithm in this process"; the tier, direction and role stay the structure's. Nothing
+found leaves the row ``unverified``, never ``rejected``.
+
 Tier A key lengths and algorithm names come from the negotiated algorithms the
 implementation stored when they are found (libssh ``ssh_crypto_struct.kex_methods``, the
 OpenSSH ``sshenc`` whose key buffer is the proven key), else they are inferred from the
@@ -46,9 +53,12 @@ import struct
 from bisect import bisect_right
 
 from ..linux.secrets import aes, ssh_kdf
+from . import ssh_memproof
 
 ORACLE_KIND = "ssh-kdf-consistency"
 PROVEN = "oracle:" + ORACLE_KIND
+#: Tier B/C rows proven from memory alone (proof class D, :mod:`ssh_memproof`).
+PROVEN_MEMORY = (ssh_memproof.PROVEN_DERIVED, ssh_memproof.PROVEN_RESIDUE)
 UNVERIFIED = "unverified"
 REJECTED = "rejected"
 HASH_SIZES = (20, 32, 48, 64)
@@ -1271,8 +1281,12 @@ def _tier_c_aes_rows(memory, proven_keys, earlier, stats):
     return rows
 
 
-def analyze(memory, process_name=None, implementation="auto", show_unbound=False):
-    """Analyse one process's memory; returns an :class:`Analysis`."""
+def analyze(memory, process_name=None, implementation="auto", show_unbound=False,
+            memory_proofs=True):
+    """Analyse one process's memory; returns an :class:`Analysis`.
+
+    ``memory_proofs`` runs the memory-only oracles over the Tier B/C rows
+    (:func:`ssh_memproof.upgrade`)."""
     role = role_of(process_name)
     tuples, stats = _locate(memory, implementation)
     evidences = prove(memory, tuples)
@@ -1291,8 +1305,15 @@ def analyze(memory, process_name=None, implementation="auto", show_unbound=False
         if show_unbound or want in ("dropbear", "libssh2") or _libtomcrypt_process(process_name):
             tier_c += _tier_c_aes_rows(memory, proven_keys, rows, stats)
     rows += tier_c
+    if memory_proofs:
+        ssh_memproof.upgrade(memory, tier_b + tier_c, UNVERIFIED, stats)
     stats["tuples"] = len(tuples)
     return Analysis(rows, len(tuples), evidences, stats)
+
+
+def is_proven(verdict):
+    """Any proof: the Tier A KDF or a memory-only Tier B/C proof."""
+    return verdict == PROVEN or verdict in PROVEN_MEMORY
 
 
 def openssh_newkeys_lines(rows, timestamp=0):

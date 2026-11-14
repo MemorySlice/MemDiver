@@ -5,8 +5,8 @@
 
 For each entry of ``keys[]`` in a ``memdiver-secrets-gt/1`` sidecar, counts
 exact byte matches of the full key in DUMP; 32/48/64-byte dm-crypt XTS volume
-keys are additionally split into their two AES-128/192/256 halves (data key,
-tweak key), since an expanded or split copy may hold only one half. Plain byte search over
+keys are additionally split into their two halves (data key, tweak key; labelled
+by the record's block cipher, e.g. ``aes256-half0`` or ``serpent256-half1``), since an expanded or split copy may hold only one half. Plain byte search over
 the whole file -- no profile, no address translation -- so it says whether a
 secret is resident, not which structure holds it.
 """
@@ -15,9 +15,10 @@ from __future__ import annotations
 
 import json
 import mmap
+import re
 import sys
 
-XTS_KEY_SIZES = (32, 48, 64)  # AES-128/192/256-XTS key1||key2
+XTS_KEY_SIZES = (32, 48, 64)  # 128/192/256-bit XTS key1||key2
 
 
 def count_hits(buf: mmap.mmap, needle: bytes) -> tuple[int, list[int]]:
@@ -32,22 +33,30 @@ def count_hits(buf: mmap.mmap, needle: bytes) -> tuple[int, list[int]]:
 
 def needles(doc: dict) -> list[tuple[str, bytes]]:
     out: list[tuple[str, bytes]] = []
-    xts = {d["name"] for d in doc.get("dmcrypt", []) if "xts" in d.get("cipher", "")}
+    xts = {d["name"]: d["cipher"] for d in doc.get("dmcrypt", [])
+           if "xts" in d.get("cipher", "")}
     for key in doc.get("keys", []):
         raw = bytes.fromhex(key["hex"])
         out.append((key["id"], raw))
         name = key["id"].rsplit(".", 1)[0]
         if name in xts and len(raw) in XTS_KEY_SIZES:
-            out.extend(xts_halves(key["id"], raw))
+            out.extend(xts_halves(key["id"], raw, block_cipher(xts[name])))
     return out
 
 
-def xts_halves(key_id: str, raw: bytes) -> list[tuple[str, bytes]]:
-    """``[id[aesN-half0], id[aesN-half1]]``: the data and tweak halves of an XTS key."""
+def block_cipher(dm_cipher: str) -> str:
+    """The block cipher of a dm-crypt cipher spec: ``serpent-xts-plain64`` and
+    ``capi:xts(serpent)-plain64`` -> ``serpent``."""
+    capi = re.match(r"capi:\w+\((\w+)\)", dm_cipher)
+    return (capi.group(1) if capi else dm_cipher.split("-", 1)[0]).lower()
+
+
+def xts_halves(key_id: str, raw: bytes, cipher: str = "aes") -> list[tuple[str, bytes]]:
+    """``[id[<cipher>N-half0], id[<cipher>N-half1]]``: the data and tweak halves of an XTS key."""
     half = len(raw) // 2
     bits = half * 8
-    return [(f"{key_id}[aes{bits}-half0]", raw[:half]),
-            (f"{key_id}[aes{bits}-half1]", raw[half:])]
+    return [(f"{key_id}[{cipher}{bits}-half0]", raw[:half]),
+            (f"{key_id}[{cipher}{bits}-half1]", raw[half:])]
 
 
 def main(argv: list[str]) -> int:

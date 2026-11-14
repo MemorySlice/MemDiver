@@ -227,12 +227,24 @@ def test_nothing_resident_is_n_a_with_the_page_index():
 
 @pytest.mark.parametrize("cfg, why", [
     (config(tag=16), "integrity (AEAD) layout"),
-    (config("capi:xts(aes)-plain64"), "unsupported dm-crypt cipher spec 'capi:xts(aes)-plain64'"),
+    (config("aes-cbc-benbi"), "unsupported dm-crypt cipher spec 'aes-cbc-benbi'"),
+    (config("capi:xts(cast6)-plain64"), "unsupported dm-crypt cipher spec 'cast6-xts-plain64'"),
 ])
 def test_unmodelled_layouts_are_n_a(cfg, why):
     pages = Pages()
     pages.add_bytes(CIPHER_MAP, cfg.start * 512, noise(4096, 7))
     assert prover(pages, cfg)(KEY64) == ("n/a", why, "")
+
+
+@pytest.mark.parametrize("capi, legacy, key", [
+    ("capi:xts(aes)-plain64", "aes-xts-plain64", KEY64),
+    ("capi:cbc(aes)-essiv:sha256", "aes-cbc-essiv:sha256", KEY32),
+])
+def test_capi_aes_strings_prove_like_their_legacy_spelling(capi, legacy, key):
+    """``capi:<chain>(aes)-<iv>`` is the same cipher as ``aes-<chain>-<iv>``: O3 must pass."""
+    pages = Pages()
+    pages.add_bytes(CIPHER_MAP, 256 * 512, encrypt_device(key, config(legacy, key_size=len(key)), head("vfat16")))
+    assert prover(pages, config(capi, key_size=len(key)))(key)[::2] == ("pass", "vfat")
 
 
 def test_no_source_reports_why():

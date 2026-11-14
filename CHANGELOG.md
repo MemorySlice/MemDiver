@@ -15,10 +15,43 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   (`tests/fixtures/dmcrypt_kernel_vectors/`, regenerated in Docker by `make_vectors.py`).
 - Capture rig: `--patched-code` (inline hook, ptrace breakpoint and an untouched control, with
   page-level ground truth) and `--dm-aes192`; capture v2d joins the published data package.
+- Serpent and Twofish dm-crypt keys: `linux.dmcrypt` proves them in XTS and CBC mode (IV modes
+  `plain64`, `plain`, `plain64be`, `essiv:<hash>`), also when LUKS2 keeps the key in the kernel
+  keyring (rebuilt from `serpent_ctx` / `twofish_ctx`). New pure-Python, stdlib-only primitives
+  `serpent`, `twofish` and `blockmodes` in `vol3plugins/linux/secrets/`.
+- VeraCrypt cascades (for example AES-Twofish-Serpent): the stacked dm-crypt layers are linked
+  and proven as one chain through the page cache (`O1+O3:<evidence>:cascade(<n>)`).
+- `linux.dmcrypt --nosymbols` also scans for Serpent and Twofish contexts and proves LUKS keys
+  through the resident header digest (`O1+O2:luks-digest`).
+- The `xts-fsmagic` oracle takes `serpent-` and `twofish-` specs (XTS and CBC); per-cipher costs
+  in `COST_US_BY_CIPHER`. Cascades are not supported by the oracle.
+- 66 Serpent/Twofish dm-crypt test vectors from a real Linux 6.12 kernel (114 in total), plus
+  NESSIE, Twofish reference and Linux testmgr known-answer tests.
+- Capture rig: `--dm-ciphers`; capture v2e (Serpent, Twofish and a VeraCrypt cascade) joins the
+  published data package as its sixth capture. New claim C-DM6 proves all 9 dm-crypt devices of
+  v2e with the ground-truth keys.
+
+- WireGuard transport keys can now be proven from memory alone (`O_pkt`, claim C-WG4): a
+  WireGuard data message still in RAM (type 4, receiver index, counter) whose ChaCha20-Poly1305
+  tag the key reproduces, in the `plaintext`, `ciphertext` or `keepalive` layout. `linux.wireguard`
+  scans the memory layer once for the receiver indices (about 2 s on a 4 GiB image), shows the
+  evidence in `Detail` and in `wireguard.wg-transport.json` (`send_status`/`recv_status`,
+  `*_evidence`; key bytes only for proven directions), and takes `--no-packet-residue` to opt
+  out. The `packet-residue` oracle accepts `protocol="wireguard"` (one 32-byte key, `role=auto`),
+  which also covers wireguard-go keys in synthesized plugins. The hand-written
+  `memdiver.wireguard_go` plugin proves its transport keys the same way (needle
+  `04 00 00 00 || receiver_index` from the keypair's own indices, index-free fallback; verdict
+  `oracle:packet-residue`; same `--no-packet-residue` and `wg-transport.json` fields; about 0.2 s
+  per slice). Absence of residue is never
+  evidence against a key. Not measured: AArch64, and TX-ciphertext residue on a lone kernel host.
 
 ### Changed
 - XTS keys with equal halves (refused by OpenSSL) no longer fall back to pure Python:
   about 60x faster.
+
+### Fixed
+- `linux.dmcrypt` rejected every cipher string in the kernel-API form
+  `capi:<chain>(<cipher>)-<iv>`, AES included; such strings are now accepted.
 
 ## [1.2.5] — 2026-11-13
 

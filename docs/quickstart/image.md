@@ -116,6 +116,21 @@ Every command prints a JSON payload, or writes it with `-o FILE`.
    writes one process `.mdview` per member. The same capability is
    `GET /api/image/siblings` and the MCP tool `image_siblings`.
 
+   The differential over one group is one more call:
+
+   ```bash
+   memdiver image sibling-diff memory.lime --comm dropbear
+   ```
+
+   It aligns the members `module_relative` for every group shape (the shape
+   and a reason are reported in `regime`; `--align-by virtual_address`
+   compares raw addresses instead), compares the frames private to one member with pointer
+   propagation, and returns the top candidates with every member's VA, share
+   class and a taxonomy label (`session_secret_candidate`, `group_tier`), plus
+   the `per_process_long_term` regions. `--pids` or `--group` select a group
+   when the `comm` is ambiguous. The same capability is
+   `POST /api/image/sibling-diff` (a job) and the MCP tool `image_sibling_diff`.
+
 :::{note}
 `vol3 run` blocks until the plugin finishes. Check `truncated` and
 `stop_reason` in its result. The defaults are a 100,000-row cap and a

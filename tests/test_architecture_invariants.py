@@ -1073,6 +1073,8 @@ _MCP_TOOL_PRODUCERS = {
     # entry. Guarded here so a new page/filter parameter cannot reach the web
     # and CLI surfaces while the agent surface silently keeps the old question.
     "consensus_regions": "class_regions_result",
+    # R3's in-image sibling differential. Mirrors its producer 1:1.
+    "image_sibling_diff": "sibling_diff_result",
 }
 #: Producer params that are orchestration internals, never surfaced on any tool.
 #: ``key_material`` is the resolved dict a surface *builds* from the individual
@@ -1115,6 +1117,7 @@ def test_mcp_pipeline_tools_expose_all_producer_params():
         tools_consensus,
         tools_inspect,
         tools_pipeline,
+        tools_sibling_diff,
     )
     from memdiver.mcp_server.server import create_server
 
@@ -1129,6 +1132,7 @@ def test_mcp_pipeline_tools_expose_all_producer_params():
         "analyze_region_result": tools_inspect,
         "aligned_window_result": tools_consensus,
         "class_regions_result": tools_consensus,
+        "sibling_diff_result": tools_sibling_diff,
     }
 
     problems = []

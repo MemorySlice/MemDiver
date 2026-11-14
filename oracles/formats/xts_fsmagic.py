@@ -24,16 +24,19 @@ Verdicts:
 All-zero ciphertext units never count either way.
 
 Geometry (as in the dm table ``<start> <len> crypt <spec> <key> <iv_offset> <dev>
-<offset> [sector_size:N] [iv_large_sectors]``): ``spec`` is one of ``aes-xts-plain64``,
-``aes-xts-plain``, ``aes-xts-plain64be``, ``aes-xts-essiv:sha256``, ``aes-cbc-plain64``,
-``aes-cbc-plain``, ``aes-cbc-plain64be``, ``aes-cbc-essiv:sha256``;
+<offset> [sector_size:N] [iv_large_sectors]``): ``spec`` is ``<cipher>-<chain>-<iv>`` with
+``cipher`` ``aes``, ``serpent`` or ``twofish``, ``chain`` ``xts`` or ``cbc`` and ``iv``
+``plain64``, ``plain``, ``plain64be`` or ``essiv:sha256`` (``aes-xts-plain64``,
+``serpent-cbc-essiv:sha256``, ...). Cipher cascades (VeraCrypt ``aes-twofish-serpent``,
+``serpent-twofish-aes``, ...) are NOT supported: such a volume chains several keys through
+several ciphers, and this oracle decrypts with exactly one cipher and one key;
 ``sector_size`` the encryption unit (512..4096); ``iv_offset`` the table's IV offset in
 512-byte sectors; ``iv_large`` the ``iv_large_sectors`` option; ``data_offset`` the byte
 offset of the data area in the container (informational, and the base of ``veracrypt``).
 Aliases: ``iv_mode`` = ``plain64`` | ``plain`` | ``plain64be`` | ``essiv-sha256`` |
-``veracrypt`` sets the IV part of ``spec`` (``essiv-sha256`` always means
-``aes-cbc-essiv:sha256``: name ``aes-xts-essiv:sha256`` in ``spec`` for XTS; ``veracrypt`` =
-``aes-xts-plain64`` with ``iv_offset = data_offset / 512``, ``data_offset`` defaulting to
+``veracrypt`` sets the IV part of ``spec`` and keeps its cipher (``essiv-sha256`` always
+means ``<cipher>-cbc-essiv:sha256``: name ``<cipher>-xts-essiv:sha256`` in ``spec`` for XTS;
+``veracrypt`` = ``<cipher>-xts-plain64`` with ``iv_offset = data_offset / 512``, ``data_offset`` defaulting to
 131072, i.e. ``iv_offset`` 256, as cryptsetup's tcrypt mapping does); ``first_unit`` is the
 IV sector of the data area's first unit (it sets ``iv_offset``: equal to it, or shifted left
 by ``log2(sector_size / 512)`` with ``iv_large``).
@@ -52,15 +55,20 @@ extent is ``[0, 4096)``; ``btrfs_unit=True`` (implied by ``fs="btrfs"``) adds th
 at 64 KiB holding the btrfs magic. The sample holds ciphertext only.
 
 The crypto lives in the stdlib-only primitives ``aes`` (``dm_decrypt_unit``,
-``dm_decrypt_block``, ``dm_iv_sector``) and ``fsmagic`` (``classify``, ``best_match``,
-``PROBES``), bound by the loader (see ``REQUIRES_PRIMITIVES``); ``aes`` uses
-``cryptography`` when importable and pure Python otherwise. Without them ``verify`` returns
-an ``error`` verdict.
+``dm_decrypt_block``, ``dm_iv_sector``), ``blockmodes`` (the same dm-crypt XTS / CBC / IV
+semantics for any 16-byte block cipher), ``serpent`` and ``twofish`` (``new(key)`` cipher
+factories handed to ``blockmodes.dm_decrypt_unit``) and ``fsmagic`` (``classify``,
+``best_match``, ``PROBES``), bound by the loader (see ``REQUIRES_PRIMITIVES``); ``aes`` uses
+``cryptography`` when importable and pure Python otherwise, Serpent and Twofish are always
+pure Python. When a primitive the spec needs is not loaded ``verify`` returns an ``error``
+verdict naming it.
 
 XTS takes 32, 48 and 64-byte keys (AES-128/192/256-XTS), including equal-half keys: a real
 Linux 6.12 dm-crypt accepted all of them, and its ciphertext for every spec above, key size
 and sector geometry is pinned in tests/fixtures/dmcrypt_kernel_vectors (``aes`` routes the
-shapes OpenSSL's own XTS refuses through a composed two-ECB path).
+shapes OpenSSL's own XTS refuses through a composed two-ECB path). Serpent and Twofish take
+the same lengths (XTS 32/48/64, CBC 16/24/32); ``blockmodes``, ``serpent`` and ``twofish``
+are pinned to real-kernel Serpent / Twofish dm-crypt ciphertext in the same fixture.
 """
 import collections
 import json
@@ -79,11 +87,22 @@ CANDIDATE_LENGTHS = (16, 24, 32, 48, 64)
 # 11.6 / 118 us for a 64-byte one in that run; 48 goes through the composed two-ECB path,
 # not OpenSSL's XTS. 48-byte volumes are rare, so COST_US keeps the 32/64-byte figure.
 # oracle.cost_us reports the one that applies.
+# COST_US / UNKNOWN_FS_COST_US are these AES figures (the module-level contract constant).
 COST_US = 20
 UNKNOWN_FS_COST_US = 180
+# Serpent / Twofish: pure Python only (no library exposes them), so these ARE pure-Python
+# figures and the oracle reports backend "<cipher>/pure-python", not the bare "pure-python"
+# a generated plugin multiplies by 20. Measured per verify() of a WRONG candidate, best of
+# 3 x 20, same machine/interpreter, ext4 sample with 4096-byte units (xts-plain64):
+# serpent 3.72 / 3.62 ms named (32 / 64-byte key), 4.27 / 4.30 ms fs="unknown"; twofish
+# 2.92 / 3.11 ms named, 5.89 / 6.57 ms fs="unknown". Key setup (~1 ms per Serpent or Twofish
+# key; XTS keys two, ESSIV a third) dominates, which is why the probe decrypts the unit's
+# prefix in one call. oracle.cost_us reports the figure of the oracle's own cipher.
+COST_US_BY_CIPHER = {"aes": COST_US, "serpent": 3700, "twofish": 3100}
+UNKNOWN_FS_COST_US_BY_CIPHER = {"aes": UNKNOWN_FS_COST_US, "serpent": 4300, "twofish": 6600}
 SAMPLE_KIND = ("the first ciphertext bytes of a dm-crypt / VeraCrypt data area (default 4 KiB) "
                "+ its dm geometry (spec, sector_size, iv_offset, iv_large) and filesystem")
-REQUIRES_PRIMITIVES = ("aes", "fsmagic")
+REQUIRES_PRIMITIVES = ("aes", "fsmagic", "blockmodes", "serpent", "twofish")
 
 SAMPLE_MAGIC = b"MDXF"
 SAMPLE_VERSION = 1
@@ -100,18 +119,22 @@ RANDOM_ENTROPY_BITS = 7.0
 MIN_ENTROPY_SAMPLE = 256  # fewer plaintext bytes say nothing reliable about entropy
 RANDOM_PROBE_DISTINCT = 14  # 16 random bytes have >= 14 distinct values ~99% of the time
 
-SPECS = ("aes-xts-plain64", "aes-xts-plain", "aes-xts-plain64be", "aes-xts-essiv:sha256",
-         "aes-cbc-plain64", "aes-cbc-plain", "aes-cbc-plain64be", "aes-cbc-essiv:sha256")
+CIPHERS = ("aes", "serpent", "twofish")
+_CHAIN_IVS = ("xts-plain64", "xts-plain", "xts-plain64be", "xts-essiv:sha256",
+              "cbc-plain64", "cbc-plain", "cbc-plain64be", "cbc-essiv:sha256")
+SPECS = tuple("%s-%s" % (cipher, tail) for cipher in CIPHERS for tail in _CHAIN_IVS)
 IV_MODES = ("plain64", "plain", "plain64be", "essiv-sha256", "veracrypt")
 FS_NAMES = ("ext4", "xfs", "vfat", "ntfs", "lvm2", "swap", "gpt", "btrfs", "unknown")
 FS_ALIASES = {"ext2": "ext4", "ext3": "ext4", "fat": "vfat", "fat12": "vfat", "fat16": "vfat",
               "fat32": "vfat", "msdos": "vfat", "exfat": "unknown", "": "unknown",
               "auto": "unknown", "none": "unknown"}
-KEY_LENGTHS = {"xts": (32, 48, 64), "cbc": (16, 24, 32)}
+# (cipher, chain) -> key lengths; XTS keys are key1||key2 (two equal halves).
+KEY_LENGTHS = dict(((cipher, chain), lengths) for cipher in CIPHERS
+                   for chain, lengths in (("xts", (32, 48, 64)), ("cbc", (16, 24, 32))))
 # LVM2 may put its label in any of sectors 0..3; fsmagic.PROBES lists sector 1 only.
 _EXTRA_PROBES = (("lvm2", 0x000, b"LABELONE"), ("lvm2", 0x400, b"LABELONE"),
                  ("lvm2", 0x600, b"LABELONE"))
-_SPEC_RE = re.compile(r"^aes-(xts|cbc)-(plain64be|plain64|plain|essiv:sha256)$")
+_SPEC_RE = re.compile(r"^(aes|serpent|twofish)-(xts|cbc)-(plain64be|plain64|plain|essiv:sha256)$")
 
 
 # --------------------------------------------------------------------------
@@ -138,20 +161,31 @@ def canonical_spec(spec, iv_mode=None):
     spec = str(spec or "aes-xts-plain64").strip().lower()
     match = _SPEC_RE.match(spec)
     if match is None or spec not in SPECS:
-        raise ValueError("unsupported dm-crypt spec %r; supported: %s" % (spec, ", ".join(SPECS)))
-    chain = match.group(1)
+        raise ValueError("unsupported dm-crypt spec %r; supported: %s (cascades are not)"
+                         % (spec, ", ".join(SPECS)))
+    cipher, chain = match.group(1), match.group(2)
     if iv_mode is None:
         return spec
     mode = str(iv_mode).strip().lower()
     if mode not in IV_MODES:
         raise ValueError("iv_mode must be one of %s, not %r" % (", ".join(IV_MODES), iv_mode))
     if mode == "essiv-sha256":
-        return "aes-cbc-essiv:sha256"
+        return "%s-cbc-essiv:sha256" % cipher
     if mode == "veracrypt":
         if chain != "xts":
-            raise ValueError("iv_mode veracrypt is aes-xts-plain64, not %s" % spec)
-        return "aes-xts-plain64"
-    return "aes-%s-%s" % (chain, mode)
+            raise ValueError("iv_mode veracrypt is %s-xts-plain64, not %s" % (cipher, spec))
+        return "%s-xts-plain64" % cipher
+    return "%s-%s-%s" % (cipher, chain, mode)
+
+
+def spec_cipher(spec):
+    """``"serpent"`` of ``"serpent-xts-plain64"``."""
+    return spec.split("-")[0]
+
+
+def _spec_key_lengths(spec):
+    cipher, chain = spec.split("-")[:2]
+    return KEY_LENGTHS[(cipher, chain)]
 
 
 def _unit_shift(sector_size):
@@ -179,7 +213,7 @@ def resolve_geometry(spec="aes-xts-plain64", sector_size=512, iv_offset=0, iv_la
     geometry = {"spec": spec, "sector_size": sector_size, "iv_offset": iv_offset,
                 "iv_large": iv_large, "data_offset": data_offset}
     if key_bytes is not None:
-        allowed = KEY_LENGTHS[spec.split("-")[1]]
+        allowed = _spec_key_lengths(spec)
         if _as_int(key_bytes, "key_bytes", 1) not in allowed:
             raise ValueError("key_bytes %d does not fit %s (%s)" % (key_bytes, spec, allowed))
         geometry["key_bytes"] = key_bytes
@@ -196,7 +230,7 @@ def key_lengths(geometry):
     """Exact candidate lengths for this geometry."""
     if geometry.get("key_bytes"):
         return (geometry["key_bytes"],)
-    return KEY_LENGTHS[geometry["spec"].split("-")[1]]
+    return _spec_key_lengths(geometry["spec"])
 
 
 # --------------------------------------------------------------------------
@@ -327,6 +361,76 @@ def _primitives():
     return globals().get("aes"), globals().get("fsmagic")
 
 
+def _needed_primitives(cipher):
+    """Primitive names the cipher's decryption path needs (``fsmagic`` judges the result)."""
+    return ("aes", "fsmagic") if cipher == "aes" else ("blockmodes", cipher, "fsmagic")
+
+
+def _missing_primitives(cipher):
+    return [name for name in _needed_primitives(cipher) if globals().get(name) is None]
+
+
+class _AesUnits:
+    """dm-crypt units through the ``aes`` primitive's own optimized dm path (unchanged)."""
+
+    def __init__(self, aes, spec, backend=None):
+        self.aes, self.spec = aes, spec
+        self.backend = backend or aes.backend()
+
+    def iv_sector(self, dm_sector, iv_offset, sector_size, iv_large):
+        return self.aes.dm_iv_sector(dm_sector, iv_offset, sector_size, iv_large)
+
+    def decrypt_unit(self, key, iv, unit):
+        return self.aes.dm_decrypt_unit(key, self.spec, iv, unit)
+
+    def decrypt_blocks(self, key, iv, unit, first, last):
+        """Blocks ``first..last`` of the plaintext unit.
+
+        Pure Python decrypts only the 1-2 blocks needed (``dm_decrypt_block``); with an
+        accelerated ``aes`` one library call over the unit's prefix is cheaper than the two
+        single-block calls (measured 14 vs 27 us for the ext4 probe at 0x438).
+        """
+        if self.backend == "cryptography":
+            prefix = self.aes.dm_decrypt_unit(key, self.spec, iv, unit[:(last + 1) * AES_BLOCK])
+            return prefix[first * AES_BLOCK:]
+        return b"".join(self.aes.dm_decrypt_block(key, self.spec, iv, unit, i)
+                        for i in range(first, last + 1))
+
+
+class _BlockmodesUnits:
+    """dm-crypt units of Serpent / Twofish: ``blockmodes`` driving the cipher's factory."""
+
+    def __init__(self, blockmodes, cipher_module, spec):
+        self.blockmodes, self.new_cipher, self.spec = blockmodes, cipher_module.new, spec
+        # Not the bare "pure-python": COST_US_BY_CIPHER already is the pure-Python figure,
+        # so a generated plugin must not apply its x20 accelerated-to-pure factor.
+        self.backend = "%s/pure-python" % spec_cipher(spec)
+
+    def iv_sector(self, dm_sector, iv_offset, sector_size, iv_large):
+        return self.blockmodes.dm_iv_sector(dm_sector, iv_offset, sector_size, iv_large)
+
+    def decrypt_unit(self, key, iv, unit):
+        return self.blockmodes.dm_decrypt_unit(self.new_cipher, key, self.spec, iv, unit)
+
+    def decrypt_blocks(self, key, iv, unit, first, last):
+        """Blocks ``first..last``: the unit's prefix in one call (key setup dominates)."""
+        return self.decrypt_unit(key, iv, unit[:(last + 1) * AES_BLOCK])[first * AES_BLOCK:]
+
+
+def _unit_cipher(spec, backend=None):
+    """The unit decryptor for ``spec``, or ``None`` when a primitive it needs is not loaded.
+
+    ``backend`` (the oracle's) picks the AES block path, so overriding ``oracle.backend``
+    still selects it as before.
+    """
+    cipher = spec_cipher(spec)
+    if _missing_primitives(cipher):
+        return None
+    if cipher == "aes":
+        return _AesUnits(globals()["aes"], spec, backend)
+    return _BlockmodesUnits(globals()["blockmodes"], globals()[cipher], spec)
+
+
 def shannon_entropy(data):
     """Bits per byte of ``data`` (0.0 for empty input)."""
     if not data:
@@ -345,13 +449,15 @@ class XtsFsmagicOracle:
         self.spec, self.sector_size = geometry["spec"], geometry["sector_size"]
         self.candidate_lengths = key_lengths(geometry)
         self.min_bits, self.entropy_min = min_bits, entropy_min
-        self.cost_us = COST_US if fs != "unknown" else UNKNOWN_FS_COST_US
+        self.cipher = spec_cipher(self.spec)
+        self.cost_us = (COST_US_BY_CIPHER if fs != "unknown"
+                        else UNKNOWN_FS_COST_US_BY_CIPHER)[self.cipher]
         self.units = [(rel + at, buf[at:at + self.sector_size])
                       for rel, buf in extents for at in range(0, len(buf), self.sector_size)]
         self.written = [(off, unit) for off, unit in self.units if any(unit)]
         self.zero_units = len(self.units) - len(self.written)
-        aes = globals().get("aes")
-        self.backend = aes.backend() if aes is not None else None
+        units = _unit_cipher(self.spec)
+        self.backend = units.backend if units is not None else None
         self._probes = None
 
     # -- cheap stage --------------------------------------------------------
@@ -370,12 +476,12 @@ class XtsFsmagicOracle:
                 len(candidate), self.spec, list(self.candidate_lengths))
         return None
 
-    def _iv_sector(self, aes, rel_offset):
+    def _iv_sector(self, units, rel_offset):
         g = self.geometry
-        return aes.dm_iv_sector(rel_offset // DM_SECTOR_BYTES, g["iv_offset"], g["sector_size"],
-                                g["iv_large"])
+        return units.iv_sector(rel_offset // DM_SECTOR_BYTES, g["iv_offset"], g["sector_size"],
+                               g["iv_large"])
 
-    def _probe_plan(self, aes, fsmagic):
+    def _probe_plan(self, units, fsmagic):
         """``[(magic offset, magic, unit offset, unit, iv sector)]`` for the named fs's probes."""
         if self._probes is None:
             plan = []
@@ -384,39 +490,29 @@ class XtsFsmagicOracle:
                     continue
                 for unit_off, unit in self.written:
                     if unit_off <= offset and offset + len(magic) <= unit_off + len(unit):
-                        plan.append((offset, magic, unit_off, unit, self._iv_sector(aes, unit_off)))
+                        plan.append((offset, magic, unit_off, unit, self._iv_sector(units, unit_off)))
             self._probes = plan
         return self._probes
 
     def _probe_reason(self, key):
         """Rejection reason when the named fs's magics are absent and the blocks look random."""
-        aes, fsmagic = _primitives()
-        if self.fs == "unknown" or aes is None or fsmagic is None:
+        units, fsmagic = _unit_cipher(self.spec, self.backend), globals().get("fsmagic")
+        if self.fs == "unknown" or units is None:
             return None
-        plan = self._probe_plan(aes, fsmagic)
+        plan = self._probe_plan(units, fsmagic)
         if not plan:
             return None
         for offset, magic, unit_off, unit, iv in plan:
-            plain = self._decrypt_span(aes, key, unit, iv, offset - unit_off, len(magic))
+            plain = self._decrypt_span(units, key, unit, iv, offset - unit_off, len(magic))
             if plain[0] == magic or len(set(plain[1])) < RANDOM_PROBE_DISTINCT:
                 return None
         return "no %s magic at %s; probe blocks decrypt to random bytes" % (
             self.fs, ", ".join("%#x" % p[0] for p in plan))
 
-    def _decrypt_span(self, aes, key, unit, iv, at, length):
-        """``(bytes at [at, at+length) of the plaintext unit, the first decrypted block)``.
-
-        Pure Python decrypts only the 1-2 blocks needed (``dm_decrypt_block``); with an
-        accelerated ``aes`` one library call over the unit's prefix is cheaper than the two
-        single-block calls (measured 14 vs 27 us for the ext4 probe at 0x438).
-        """
+    def _decrypt_span(self, units, key, unit, iv, at, length):
+        """``(bytes at [at, at+length) of the plaintext unit, the first decrypted block)``."""
         first, last = at // AES_BLOCK, (at + length - 1) // AES_BLOCK
-        if self.backend == "cryptography":
-            prefix = aes.dm_decrypt_unit(key, self.spec, iv, unit[:(last + 1) * AES_BLOCK])
-            blocks = prefix[first * AES_BLOCK:]
-        else:
-            blocks = b"".join(aes.dm_decrypt_block(key, self.spec, iv, unit, i)
-                              for i in range(first, last + 1))
+        blocks = units.decrypt_blocks(key, iv, unit, first, last)
         start = at - first * AES_BLOCK
         return blocks[start:start + length], blocks[:AES_BLOCK]
 
@@ -436,20 +532,22 @@ class XtsFsmagicOracle:
         reason = self._length_reason(key)
         if reason:
             return self._verdict("rejected", reason)
-        aes, fsmagic = _primitives()
-        if aes is None or fsmagic is None:
-            return self._verdict("error", "primitives aes and fsmagic are not loaded")
+        missing = _missing_primitives(self.cipher)
+        if missing:
+            return self._verdict("error", "primitives %s are not loaded (needed: %s)" % (
+                ", ".join(missing), " and ".join(_needed_primitives(self.cipher))))
+        units, fsmagic = _unit_cipher(self.spec, self.backend), globals()["fsmagic"]
         if not self.written:
             return self._verdict("error", "no-written-units: all %d sampled units are zero "
                                  "ciphertext" % len(self.units))
         reason = self._probe_reason(key)
         if reason:
             return self._verdict("rejected", "probe: " + reason)
-        return self._judge_plaintext(fsmagic, self._decrypt_written(aes, key))
+        return self._judge_plaintext(fsmagic, self._decrypt_written(units, key))
 
-    def _decrypt_written(self, aes, key):
+    def _decrypt_written(self, units, key):
         """``[(rel offset, plaintext unit)]`` for every non-zero ciphertext unit."""
-        return [(off, aes.dm_decrypt_unit(key, self.spec, self._iv_sector(aes, off), unit))
+        return [(off, units.decrypt_unit(key, self._iv_sector(units, off), unit))
                 for off, unit in self.written]
 
     def _judge_plaintext(self, fsmagic, plain_units):

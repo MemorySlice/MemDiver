@@ -751,6 +751,7 @@ export type HeapAllocatorKind =
   | "scudo"
   | "mallocng"
   | "jemalloc"
+  | "golang"
   | "generic"
   | "unknown";
 

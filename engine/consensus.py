@@ -14,7 +14,8 @@ import logging
 from array import array
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Dict, Iterator, List, Sequence, Tuple, Union
+from typing import (TYPE_CHECKING, Any, Dict, Iterator, List, NamedTuple, Optional,
+                    Sequence, Tuple, Union)
 
 import numpy as np
 
@@ -59,11 +60,13 @@ from .consensus_va import supports_va_alignment
 from .results import StaticRegion
 
 #: ``alignment=`` choices of :meth:`ConsensusVector.build_from_sources` and
-#: ``consensus_service.build_consensus``: the automatic choice, or an explicit
-#: VA regime for VA-capable sources.
+#: ``consensus_service.build_consensus``: the automatic choice, an explicit
+#: VA regime for VA-capable sources, or (R3, ``align_by`` on the surfaces) an
+#: explicit ``module_offset`` (native ``.msl`` only) / ``file_offset`` (any).
 ALIGNMENT_AUTO = "auto"
 ALIGNMENT_CHOICES = (ALIGNMENT_AUTO, ALIGNMENT_VIRTUAL_ADDRESS,
-                     ALIGNMENT_MODULE_RELATIVE)
+                     ALIGNMENT_MODULE_RELATIVE, ALIGNMENT_MODULE_OFFSET,
+                     ALIGNMENT_FILE_OFFSET)
 
 if TYPE_CHECKING:  # runtime import would pull the heap layer into every build
     from .consensus_heap import ConsensusHeap
@@ -204,6 +207,11 @@ class AlignmentReport:
     #: localize or act on them instead of echoing ``warnings`` prose. Kept
     #: separate from ``warnings`` so existing string banners are unchanged.
     diagnostics: Tuple[Any, ...] = ()
+    #: Pointer-propagation report (``engine.pointer_alignment.propagate``'s
+    #: ``report`` dict plus the build's row counts) when the build ran with
+    #: ``propagate=True``; ``None`` otherwise, and then absent from
+    #: :meth:`to_dict` so every other build serializes byte-identically.
+    propagation: Optional[Dict[str, Any]] = None
 
     @property
     def diagnostic_dicts(self) -> List[Dict[str, Any]]:
@@ -212,7 +220,7 @@ class AlignmentReport:
 
     def to_dict(self) -> Dict[str, Any]:
         """JSON-ready form for the CLI / API / MCP surfaces."""
-        return {
+        out: Dict[str, Any] = {
             "method": self.method,
             "bytes_compared": self.bytes_compared,
             "bytes_discarded": self.bytes_discarded,
@@ -221,6 +229,9 @@ class AlignmentReport:
             "warnings": list(self.warnings),
             "diagnostics": self.diagnostic_dicts,
         }
+        if self.propagation is not None:
+            out["propagation"] = self.propagation
+        return out
 
 
 # ---------------------------------------------------------------------------
@@ -449,6 +460,9 @@ class ConsensusVector:
         # lifetime as _va_index_cache; rebuilding it per call meant every VA
         # walk paid a pass over one row PER PAGE of the aligned build.
         self._va_starts_cache: Dict[int, List[int]] = {}
+        # (index list, running max of row ends) per dump: lets the VA walk
+        # back up over an earlier row that overlaps a later-starting one.
+        self._va_reach_cache: Dict[int, Tuple[List[Tuple[int, int, int]], List[int]]] = {}
         # Ascending slab_offset per msl_layout row — the bisect key for the
         # slab->VA direction. Same lifetime as _va_index_cache: both are
         # derived from msl_layout and both are dropped when a build replaces
@@ -473,6 +487,19 @@ class ConsensusVector:
         # attached by consensus_service.build_consensus. Purely additive: it
         # never feeds variance or classifications. None = not computed.
         self.heap: Union["ConsensusHeap", None] = None
+        # ``propagate=True`` builds only: one ``PropagatedRow`` per appended
+        # pointer-paired object row (engine.consensus_propagation), ascending
+        # slab offset. Empty for every other build.
+        self.object_rows: List[Any] = []
+        # Every member's bytes in slab order, read only on request
+        # (``consensus_service.build_consensus(member_slabs=True)``) for the
+        # ``entropy_from="all"`` ranking. None = not read.
+        self.member_slabs: Optional[List[bytes]] = None
+        # ``frames="private"`` builds only: the group frame classification
+        # (``page_sharing.ProcessClassification``) the members were restricted
+        # with, so a caller needing the same share classes reuses this walk.
+        # None = not classified by this build (or a custom classifier).
+        self.frame_classification: Optional[Any] = None
 
     @property
     def classifications(self) -> array:
@@ -543,6 +570,8 @@ class ConsensusVector:
         self, sources: List, normalize: bool = False, *,
         force: bool = False, budget: MemoryBudgetLike = None,
         alignment: str = ALIGNMENT_AUTO, frames: str = "all",
+        propagate: bool = False, propagation_depth: Optional[int] = None,
+        drop_heap_keys: Optional[bool] = None,
     ) -> None:
         """Build consensus from DumpSource objects.
 
@@ -581,6 +610,20 @@ class ConsensusVector:
         alignment, so they are not part of ``bytes_discarded``). Sources that
         cannot be classified raise ``CapabilityError``
         ``consensus.frames_unavailable``.
+
+        ``propagate``: ``False`` (default, unchanged) or ``True`` -- after the
+        positional VA / ``module_relative`` build, pair the heap objects the
+        aligned slots reach through pointers, in lockstep across the members,
+        and append them as extra layout rows (freed copies included, compared
+        but never followed); see :mod:`memdiver.engine.consensus_propagation`.
+        ``propagation_depth`` caps the pointer hops (default
+        ``DEFAULT_PROPAGATION_DEPTH`` = 5); ``drop_heap_keys`` leaves
+        ``[heap]`` out of the positional ``module_relative`` slab (default
+        ``DEFAULT_DROP_HEAP_KEYS``; ignored without ``propagate``). The report
+        lands in ``alignment_report.propagation`` and the rows in
+        :attr:`object_rows`. Other regimes, or sources without a VMA listing,
+        raise ``CapabilityError`` ``consensus.propagation_unavailable``.
+        Propagation reads the sources as given, also under ``frames="private"``.
         """
         validate_alignment_choice(alignment)
         from memdiver.core.image.private_frames import (
@@ -590,9 +633,16 @@ class ConsensusVector:
             logger.warning("Need >= 2 dumps for consensus, got %d", len(sources))
             return
         frames_report = None
+        full_sources = list(sources)
+        self.frame_classification = None
         if frames == FRAMES_PRIVATE:
             sources, frames_report = restrict_to_private_frames(sources)
+            self.frame_classification = frames_report.classification
         method = choose_alignment(sources, alignment)
+        if propagate:
+            from .consensus_propagation import require_propagation_regime
+            require_propagation_regime(method, full_sources)
+        self.object_rows = []
         self.num_dumps = len(sources)
         # Record the source order + reset any prior VA index so the overlay can
         # map a viewed dump's path -> index -> VA layout for this build.
@@ -608,9 +658,17 @@ class ConsensusVector:
             self._adopt_aligned(result, ALIGNMENT_MODULE_OFFSET)
         elif method in (ALIGNMENT_VIRTUAL_ADDRESS, ALIGNMENT_MODULE_RELATIVE):
             from .consensus_va import build_va_consensus
-            va_result = build_va_consensus(sources, force=force, budget=budget,
-                                           keying=method)
+            heap_keys = not _drops_heap_keys(propagate, drop_heap_keys)
+            va_result = build_va_consensus(
+                sources, force=force, budget=budget, keying=method,
+                heap_keys=heap_keys)
             self._adopt_aligned(va_result, method)
+            if propagate:
+                self._propagate(full_sources, propagation_depth,
+                                method == ALIGNMENT_MODULE_RELATIVE
+                                and _drops_heap_keys(True, drop_heap_keys),
+                                positional=_PositionalBuild(
+                                    sources, method, heap_keys, force, budget))
         else:
             self.msl_layout = None
             self._build_raw(sources, force=force, budget=budget)
@@ -619,6 +677,41 @@ class ConsensusVector:
             self.alignment_report = replace(
                 report, diagnostics=report.diagnostics + (frames_report.diagnostic(),))
         self._set_classifications(classify_variance(self.variance, self.thresholds))
+
+    def _propagate(self, sources: List, depth: Optional[int],
+                   heap_keys_dropped: bool,
+                   positional: Optional["_PositionalBuild"] = None) -> None:
+        """Append the pointer-propagated object rows (see ``build_from_sources``).
+
+        With *positional* (how the positional slab was built), objects take
+        precedence over positional rows for the same bytes: the slab is
+        rebuilt without the VAs the objects cover
+        (:func:`~memdiver.engine.consensus_propagation.give_objects_precedence`).
+        """
+        from .consensus_propagation import (DEFAULT_PROPAGATION_DEPTH, append_pairing,
+                                            give_objects_precedence, pair_objects)
+        pairing = pair_objects(
+            self, sources, max_depth=DEFAULT_PROPAGATION_DEPTH if depth is None else depth)
+        precedence = None
+        if positional is not None:
+            precedence = give_objects_precedence(
+                positional.sources, pairing, lambda exclude: self._rebuild_positional(
+                    positional, exclude), keying=positional.method,
+                heap_keys=positional.heap_keys)
+        append_pairing(self, pairing, drop_heap_keys=heap_keys_dropped,
+                       precedence=precedence)
+
+    def _rebuild_positional(self, positional: "_PositionalBuild", exclude_va: Any) -> None:
+        """Re-run the positional VA build without *exclude_va*; drop the VA caches."""
+        from .consensus_va import build_va_consensus
+        result = build_va_consensus(
+            positional.sources, force=positional.force, budget=positional.budget,
+            keying=positional.method, heap_keys=positional.heap_keys,
+            exclude_va=exclude_va)
+        self._adopt_aligned(result, positional.method)
+        self._va_index_cache = {}
+        self._va_starts_cache = {}
+        self._slab_starts_cache = None
 
     def _adopt_aligned(self, result, method: str) -> None:
         """Take an aligned build's slab, layout and coverage.
@@ -731,6 +824,24 @@ class ConsensusVector:
             self._va_starts_cache[dump_index] = cached
         return cached
 
+    def _va_reach(self, dump_index: int) -> List[int]:
+        """Running maximum of ``va_start + page_size`` over :meth:`_va_index_for`.
+
+        ``reach[k] > va`` says some row ``<= k`` still covers ``va``. Cached
+        against the identity of the index list, so every site that drops the
+        VA index cache drops this too.
+        """
+        idx = self._va_index_for(dump_index)
+        cached = self._va_reach_cache.get(dump_index)
+        if cached is None or cached[0] is not idx:
+            reach, top = [], 0
+            for va_start, _slab, size in idx:
+                top = max(top, va_start + size)
+                reach.append(top)
+            cached = (idx, reach)
+            self._va_reach_cache[dump_index] = cached
+        return cached[1]
+
     def _slab_starts(self) -> List[int]:
         """Cached ascending ``slab_offset`` per ``msl_layout`` row (bisect key).
 
@@ -788,6 +899,13 @@ class ConsensusVector:
         # bisect lands past the LAST entry sharing a va_start; back up onto the
         # first of them or overlapping rows before it would never be visited.
         while i > 0 and starts[i - 1] == starts[i]:
+            i -= 1
+        # Object rows appended after the positional slab (pointer / span
+        # pairing) may sit INSIDE a positional row of this dump: back up onto
+        # every earlier row that still reaches ``va``. A non-overlapping
+        # layout never moves here.
+        reach = self._va_reach(dump_index)
+        while i > 0 and reach[i - 1] > va:
             i -= 1
         while i < len(idx) and idx[i][0] < end:
             va_start, slab, page_size = idx[i]
@@ -1479,6 +1597,26 @@ class ConsensusVector:
 ConsensusMatrix = ConsensusVector
 
 
+class _PositionalBuild(NamedTuple):
+    """How ``build_from_sources`` built a positional VA slab (to rebuild it)."""
+
+    sources: List
+    method: str
+    heap_keys: bool
+    force: bool
+    budget: Any
+
+
+def _drops_heap_keys(propagate: bool, drop_heap_keys: Optional[bool]) -> bool:
+    """Whether the positional slab leaves ``[heap]`` unkeyed for this build."""
+    if not propagate:
+        return False
+    if drop_heap_keys is None:
+        from .consensus_propagation import DEFAULT_DROP_HEAP_KEYS
+        return DEFAULT_DROP_HEAP_KEYS
+    return bool(drop_heap_keys)
+
+
 def sources_region_filter_note(sources: List) -> Union[str, None]:
     """The view filter *sources* were opened with, as a ``to_note()`` string.
 
@@ -1509,10 +1647,11 @@ def choose_alignment(sources, alignment: str = ALIGNMENT_AUTO) -> str:
 
     ``"auto"``: native ``.msl`` -> module_offset; VA-capable -> the VA regime
     (:func:`_va_regime`); otherwise file_offset. An explicit
-    ``virtual_address`` / ``module_relative`` is honoured when the sources can
-    supply it and refused (``CapabilityError``) when they cannot -- an
-    override that silently fell back would report a method the caller did not
-    get.
+    ``virtual_address`` / ``module_relative`` / ``module_offset`` (every
+    source a native ``.msl``) / ``file_offset`` (always) is honoured when the
+    sources can supply it and refused (``CapabilityError``) when they cannot --
+    an override that silently fell back would report a method the caller did
+    not get.
     """
     validate_alignment_choice(alignment)
     if alignment == ALIGNMENT_AUTO:
@@ -1521,17 +1660,32 @@ def choose_alignment(sources, alignment: str = ALIGNMENT_AUTO) -> str:
         if _aligns_by_va(sources):
             return _va_regime(sources)
         return ALIGNMENT_FILE_OFFSET
-    ok = (_all_have_vmas(sources) if alignment == ALIGNMENT_MODULE_RELATIVE
-          else _aligns_by_va(sources))
-    if not ok:
+    if not _explicit_alignment_available(sources, alignment):
         raise CapabilityError(
             f"alignment {alignment!r} is not available for these dumps"
-            + (": every dump must be a process image view or an "
-               "image-extracted .msl"
-               if alignment == ALIGNMENT_MODULE_RELATIVE else ""),
+            + _UNAVAILABLE_HINTS.get(alignment, ""),
             category=ErrorCategory.UNSUPPORTED,
             code="consensus.alignment_unavailable")
     return alignment
+
+
+#: Why an explicit regime was refused (appended to the error message).
+_UNAVAILABLE_HINTS = {
+    ALIGNMENT_MODULE_RELATIVE: (": every dump must be a process image view or an "
+                                "image-extracted .msl"),
+    ALIGNMENT_MODULE_OFFSET: ": every dump must be a native .msl",
+}
+
+
+def _explicit_alignment_available(sources, alignment: str) -> bool:
+    """Whether *sources* can supply the explicitly requested regime."""
+    if alignment == ALIGNMENT_FILE_OFFSET:
+        return True
+    if alignment == ALIGNMENT_MODULE_OFFSET:
+        return all(_is_native_msl(s) for s in sources)
+    if alignment == ALIGNMENT_MODULE_RELATIVE:
+        return _all_have_vmas(sources)
+    return _aligns_by_va(sources)
 
 
 def _all_have_vmas(sources) -> bool:

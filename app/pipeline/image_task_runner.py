@@ -20,7 +20,7 @@ from memdiver.app.pipeline.artifact_paths import task_result_artifact
 
 STAGE = "image"
 JOBS = ("profile", "open_view", "extract_process", "case_export", "isf_probe", "isf_try",
-        "code_evidence", "siblings")
+        "code_evidence", "siblings", "sibling_diff")
 
 
 def _pakunoda_progress(ctx):
@@ -41,12 +41,14 @@ def _job_controls(job: str, ctx) -> Dict[str, Any]:
 
 
 def _call_producer(job: str, args: Dict[str, Any], **controls: Any) -> Dict[str, Any]:
-    from memdiver.app import tools_case, tools_code_evidence, tools_image, tools_isf
+    from memdiver.app import (tools_case, tools_code_evidence, tools_image, tools_isf,
+                              tools_sibling_diff)
     producers = {"code_evidence": tools_code_evidence.code_evidence_result,
 "profile": tools_image.image_profile_result,
                  "open_view": tools_image.image_open_view_result,
                  "extract_process": tools_image.image_extract_process_result,
                  "siblings": tools_image.image_siblings_result,
+                 "sibling_diff": tools_sibling_diff.sibling_diff_result,
                  "case_export": tools_case.case_export_result,
                  "isf_probe": tools_isf.isf_probe_result,
                  "isf_try": tools_isf.isf_try_result}

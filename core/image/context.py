@@ -168,11 +168,12 @@ def _new_vol3_context() -> Any:
     import volatility3.framework.layers
     import volatility3.plugins
     from volatility3 import framework
-    from volatility3.framework import contexts
+
+    from memdiver.core.image.vol3_context import new_vol3_context
     framework.require_interface_version(2, 0, 0)
     framework.import_files(sys.modules["volatility3.framework.layers"], True)
     framework.import_files(volatility3.plugins, True)  # Linux symbol extensions
-    return contexts.Context()
+    return new_vol3_context()   # installs the libmagic lock
 
 
 def _stack_physical(ctx: Any, image_path: Path) -> str:
@@ -184,9 +185,29 @@ def _stack_physical(ctx: Any, image_path: Path) -> str:
     ctx.config["base.location"] = image_path.resolve().as_uri()
     ctx.add_layer(physical.FileLayer(ctx, "base", "base"))
     stackers = [s for s in framework.class_subclasses(interfaces.automagic.StackerLayerInterface)
-                if not s.__name__.endswith("IntelStacker")]
+                if _is_physical_format_stacker(s)]
     stackers.sort(key=lambda s: getattr(s, "stack_order", 0))
     return LayerStacker.stack_layer(ctx, "base", stack_set=stackers)[0]
+
+
+#: Package of vol3's physical FORMAT stackers (LiME, ELF, AVML, QEMU, ...). OS
+#: stackers live in ``volatility3.framework.automagic`` instead.
+_FORMAT_STACKER_PACKAGE = "volatility3.framework.layers."
+
+
+def _is_physical_format_stacker(stacker: type) -> bool:
+    """True for a file-format stacker; False for every OS / paging stacker.
+
+    ``class_subclasses`` reflects what has been IMPORTED so far, process-wide:
+    the first :func:`_load_kernel` imports ``volatility3.framework.automagic.linux``
+    and with it ``LinuxIntelVMCOREINFOStacker`` — whose name does not end in
+    ``IntelStacker``. A name filter alone therefore let every LATER image get a
+    4-level ``Intel32e`` "primary" layer as its "physical" layer, which broke
+    the KASLR scan of an LA57 image opened after a 4-level one (measured: v2b
+    then v2c). Selecting by defining package does not depend on import order.
+    """
+    return (stacker.__module__.startswith(_FORMAT_STACKER_PACKAGE)
+            and not stacker.__name__.endswith("IntelStacker"))
 
 
 def _load_kernel(ctx: Any, physical: str, isf_path: Path,

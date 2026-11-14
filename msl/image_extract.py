@@ -3,9 +3,16 @@
 The input is an OPEN process-view :class:`~memdiver.core.image.sources.Vol3LayerSource`.
 One MEMORY_REGION is written per VMA with a real per-page state map taken from the
 view's run table (CAPTURED / FAILED / NOT_RESIDENT); only captured pages are ever read.
+
+When the caller hands over the process's classified frames (:class:`MemberFrameClasses`, from
+``core.image.page_sharing``), each region's per-page share class is appended as the
+``memdiver.shareclass/1`` block in an extension segment (:mod:`memdiver.msl.share_classes`);
+the capture segment is the same either way.
 """
 
 from __future__ import annotations
+
+import bisect
 
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -15,6 +22,8 @@ from memdiver.msl.enums import (
     ArchType, OSType, PageState, Protection, RegionType, SourceFormat, VasNameSource,
 )
 from memdiver.msl.importer import _looks_like_image
+from memdiver.msl.share_classes import (  # noqa: F401 - MemberFrameClasses re-exported
+    MemberFrameClasses, RegionShareClasses, ShareClassMap, runs_from_pages)
 from memdiver.msl.source_format import IMAGE_EXTRACT_NOTE_MARKER
 from memdiver.msl.types import MslVasEntry, PhysicalRange
 from memdiver.msl.writer import ModuleEntrySpec, MslWriter
@@ -38,6 +47,8 @@ class ExtractResult:
     physical_ranges: int
     modules_written: int = 0
     skipped_vmas: int = 0
+    #: Regions described by the share-class block (0 = no block written).
+    share_class_regions: int = 0
 
 
 def extract_process_to_msl(
@@ -46,8 +57,12 @@ def extract_process_to_msl(
     *,
     note_fields: Dict[str, str],
     physical_ranges: Optional[Sequence[PhysicalRange]] = None,
+    frame_classes: Optional[MemberFrameClasses] = None,
 ) -> ExtractResult:
-    """Write the process behind *source* (an open process view) to *output_path*."""
+    """Write the process behind *source* (an open process view) to *output_path*.
+
+    With *frame_classes*, the share-class block is appended in an extension segment.
+    """
     output_path = Path(output_path)
     layer = source.metadata().get("layer", {})
     pid = int(layer.get("pid", source.descriptor.pid or 0))
@@ -63,6 +78,7 @@ def extract_process_to_msl(
     totals = {name: 0 for name in _STATE_FOR_RUN}
     vas_entries: List[MslVasEntry] = []
     written = skipped = 0
+    region_uuids: List[Tuple[Any, Any, int]] = []  # (uuid, vma, pages)
     for vma in vmas:
         region_type = _region_type(vma)
         protection = _protection(vma.protection)
@@ -75,10 +91,11 @@ def extract_process_to_msl(
             continue
         states = _page_states(vma, runs, pages)
         _tally(totals, states)
-        writer.add_memory_region_source(
+        region_uuid = writer.add_memory_region_source(
             vma.start, pages * PAGE_SIZE, _captured_reader(source, vma, states),
             protection=protection, region_type=region_type,
             page_size_log2=PAGE_SIZE_LOG2, page_states=states)
+        region_uuids.append((region_uuid, vma, pages))
         written += 1
 
     writer.add_vas_map(vas_entries)
@@ -89,12 +106,40 @@ def extract_process_to_msl(
         orig_file_size=source.size_for("raw"),
         note=_note(note_fields, layer, pid))
     writer.add_end_of_capture()
+    share_regions = 0
+    if frame_classes is not None:
+        share_map = share_class_map(pid, frame_classes, region_uuids)
+        writer.add_share_class_map(share_map)
+        share_regions = len(share_map.regions)
     writer.write_streaming()  # read_chunk runs here: the source must stay open
     return ExtractResult(
         output_path=output_path, pid=pid, regions_written=written,
         captured_bytes=totals["captured"], state_bytes=totals,
         physical_ranges=len(physical_ranges or ()), modules_written=len(modules),
-        skipped_vmas=skipped)
+        skipped_vmas=skipped, share_class_regions=share_regions)
+
+
+# -- share classes ----------------------------------------------------------------
+
+def share_class_map(pid: int, frame_classes: MemberFrameClasses,
+                    regions: Sequence[Tuple[Any, Any, int]]) -> ShareClassMap:
+    """The share-class map of the written regions (``(uuid, vma, pages)`` each)."""
+    pages = sorted(frame_classes.pages, key=lambda p: int(p.va))
+    starts = [int(p.va) for p in pages]
+    described = tuple(
+        RegionShareClasses(region_uuid, vma.start, runs_from_pages(
+            vma.start, count, _pages_in(pages, starts, vma.start, count), PAGE_SIZE))
+        for region_uuid, vma, count in regions)
+    return ShareClassMap(pid, tuple(int(m) for m in frame_classes.member_pids), described,
+                         PAGE_SIZE_LOG2)
+
+
+def _pages_in(pages: Sequence[Any], starts: Sequence[int], base: int,
+              count: int) -> Sequence[Any]:
+    """Pages starting in ``[base, base + count pages)`` plus one that starts before it."""
+    lo = max(bisect.bisect_right(starts, base) - 1, 0)
+    hi = bisect.bisect_left(starts, base + count * PAGE_SIZE)
+    return pages[lo:hi]
 
 
 # -- classification ---------------------------------------------------------------

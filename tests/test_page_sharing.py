@@ -37,10 +37,10 @@ FILE = F.VmaInfo(LIB, LIB + 0x10000, F.VM_WRITE, True)
 SHARED = F.VmaInfo(SHM, SHM + 0x10000, F.VM_WRITE | F.VM_SHARED, True)
 
 
-def _classify(mem, tables_by_member, vmas, zero=()):
+def _classify(mem, tables_by_member, vmas, zero=(), rules=F.SAFE_RULES):
     lays = layers(mem, list(tables_by_member.values()))
     members = {m: list(F.member_frames(lay, vmas)) for m, lay in zip(tables_by_member, lays)}
-    return F.classify_frames(members, zero)
+    return F.classify_frames(members, zero, rules)
 
 
 def _page(result, member, va):
@@ -88,8 +88,10 @@ def test_zero_page_is_special_never_shared_and_not_rss(mem):
 def test_saved_dirty_page_is_private_dirty(mem):
     a = PageTables(mem)
     a.map4k(HEAP, PA, RO | SAVED_DIRTY)
-    page = _page(_classify(mem, {"a": a}, [ANON]), "a", HEAP)
+    page = _page(_classify(mem, {"a": a}, [ANON], rules=F.pte_rules_for_kernel("6.8.0")), "a", HEAP)
     assert page.dirty and page.share_class == F.PRIVATE_DIRTY
+    page = _page(_classify(mem, {"a": a}, [ANON]), "a", HEAP)  # no kernel named: bit 58 ignored
+    assert not page.dirty and page.share_class == F.PRIVATE_CLEAN
 
 
 def test_protnone_page_is_resident_and_classified_by_its_real_frame(mem):
@@ -226,6 +228,31 @@ def test_classify_processes_dedups_tasks_sharing_an_mm(mem, monkeypatch):
     assert set(result.accounting) == {1, 3} and set(result.walk_seconds) == {1, 3}
     assert _page(result.classification, 1, HEAP).share_class == F.SHARED_LINEAGE
     assert result.reduction(1) == 0.0
+
+
+def test_classify_processes_reuses_given_adapters_without_a_new_walk(mem, monkeypatch):
+    a = PageTables(mem)
+    a.map4k(HEAP, PA, RO_DIRTY)
+    (lay_a,) = layers(mem, [a])
+    walks = []
+
+    class Reused(object):
+        def mm_address(self):
+            return 0xA
+
+        def vmas(self):
+            return [ANON]
+
+        def page_frames(self):
+            walks.append(1)
+            return list(F.member_frames(lay_a, self.vmas()))
+
+    def forbidden(image_ctx, pid):
+        raise AssertionError("a new ProcessAdapter was built for a pid that had one")
+
+    monkeypatch.setattr(PS, "ProcessAdapter", forbidden)
+    result = PS.classify_processes(SimpleNamespace(has_kernel=False), [1], {1: Reused()})
+    assert set(result.accounting) == {1} and walks == [1]
 
 
 def test_protnone_is_already_captured_by_classify_on_linux_layers(mem):

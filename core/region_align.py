@@ -25,7 +25,7 @@ import logging
 import weakref
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any, Dict, Iterable, Iterator, List, Optional, Tuple
+from typing import Any, Collection, Dict, Iterable, Iterator, List, Optional, Tuple
 
 logger = logging.getLogger("memdiver.core.region_align")
 #: ASLR-invariant module+offset alignment (:func:`align_dumps` below): the
@@ -802,6 +802,7 @@ class AlignmentCoverage:
     def from_alignment(
         cls, region_maps: List[DumpRegionMap], slices: List[AlignedSlice],
         *, unkeyed_bytes: Sequence[int] = (),
+        anon_va_keyed_bytes: Sequence[int] = (),
     ) -> "AlignmentCoverage":
         """Coverage for an :func:`align_dumps` result.
 
@@ -813,12 +814,16 @@ class AlignmentCoverage:
             key (``module_relative``'s dropped anonymous memory). Counted as
             available, so they show up in ``bytes_discarded`` instead of
             vanishing from the arithmetic; empty for every other scheme.
+        :param anon_va_keyed_bytes: Per dump, captured bytes keyed by an
+            anonymous start VA identical in every dump (``anon:va:`` keys).
+            Only reported (beside *unkeyed_bytes*); never changes the
+            arithmetic, those pages are ordinary keyed pages.
         """
         extra = list(unkeyed_bytes) or [0] * len(region_maps)
         diagnostics = alignment_diagnostics(region_maps)
         if unkeyed_bytes:
             from memdiver.core.module_relative import unkeyed_diagnostic
-            note = unkeyed_diagnostic(unkeyed_bytes)
+            note = unkeyed_diagnostic(unkeyed_bytes, anon_va_keyed_bytes)
             diagnostics += () if note is None else (note,)
         return cls(
             bytes_compared=sum(s.page_size for s in slices),
@@ -863,6 +868,28 @@ class VaPageIndex:
     file_offsets: Dict[str, int]
     #: Captured bytes the key scheme had no key for (always 0 for ``va:``).
     unkeyed_bytes: int = 0
+    #: Captured bytes keyed ``anon:va:`` (``module_relative`` only; else 0).
+    anon_va_keyed_bytes: int = 0
+    #: Captured bytes left out because an object-level pairing covers them
+    #: (``exclude_va``; 0 without one).
+    object_excluded_bytes: int = 0
+
+
+#: Key prefixes whose key IS the virtual address (``va:``, ``anon:va:``): a
+#: VA excluded in every member then removes the same key everywhere.
+VA_IDENTITY_KEY_PREFIXES = ("va:", "anon:va:")
+
+
+def _exclusion_cut(key: Optional[str], va: int, chunk_end: int,
+                   exclude_va: Optional[Any]) -> Tuple[int, bool]:
+    """``(piece_end, excluded)`` of the page piece starting at *va*.
+
+    Only VA-identity keys are cut: an offset key (``mod:``, ``heap:+``) names
+    a different VA in every member, so a VA-uniform exclusion would desync it.
+    """
+    if not exclude_va or key is None or not key.startswith(VA_IDENTITY_KEY_PREFIXES):
+        return chunk_end, False
+    return exclude_va.cut(va, chunk_end)
 
 
 def va_page_key(page_va: int) -> str:
@@ -903,6 +930,9 @@ def build_va_page_index(
     page_size: int = VA_PAGE_SIZE, view: str = "vas",
     region_filter: Optional[Any] = None,
     keying: str = ALIGNMENT_VIRTUAL_ADDRESS,
+    anon_va_starts: Collection[int] = frozenset(),
+    heap_keys: bool = True,
+    exclude_va: Optional[Any] = None,
 ) -> VaPageIndex:
     """Index one dump's mapped VA pages for cross-dump alignment.
 
@@ -927,8 +957,20 @@ def build_va_page_index(
         from the source's VMA listing, see :mod:`core.module_relative`; pages
         with no key are skipped and counted in ``unkeyed_bytes``). Either way
         ``source_base_addr`` stays the page's real VA in this dump.
+    :param anon_va_starts: ``module_relative`` only: start VAs of anonymous
+        VMAs present in EVERY dump being aligned
+        (:func:`~memdiver.core.module_relative.va_identical_anon_starts`),
+        which are then keyed ``anon:va:{start}:+offset``. Empty = old rules.
+    :param heap_keys: ``module_relative`` only: ``False`` leaves ``[heap]``
+        pages unkeyed instead of ``heap:+offset`` (default ``True``, unchanged).
+    :param exclude_va: optional :class:`~memdiver.core.va_ranges.VaRangeSet`
+        of VAs an object-level pairing already explains; the VA-identity keyed
+        (``va:`` / ``anon:va:``) bytes inside it are left out and counted in
+        ``object_excluded_bytes``, cutting a page at the range boundaries.
+        ``None`` (default) = unchanged.
     :returns: The dump's :class:`VaPageIndex`.
     """
+    from memdiver.core.module_relative import ANON_VA_PREFIX
     from memdiver.core.region_view_filter import is_active
     if (region_filter is not None and is_active(region_filter)
             and getattr(source, "region_filter", None) is None):
@@ -939,10 +981,10 @@ def build_va_page_index(
         )
     regions: Dict[str, NormalizedRegion] = {}
     file_offsets: Dict[str, int] = {}
-    key_for = _page_keyer(source, keying)
+    key_for = _page_keyer(source, keying, anon_va_starts, heap_keys=heap_keys)
     ranges, read_view = _va_alignment_ranges(source, view)
     pages = _VaPageData(source, file_offsets, read_view)
-    unkeyed = 0
+    unkeyed = anon_keyed = excluded = 0
 
     for start_va, end_va, file_offset in ranges:
         start_va, end_va, file_offset = int(start_va), int(end_va), int(file_offset)
@@ -953,7 +995,10 @@ def build_va_page_index(
             # every page after it out of correspondence.
             chunk_end = min(end_va, va - (va % page_size) + page_size)
             key = key_for(va)
-            if key is None:
+            chunk_end, skip = _exclusion_cut(key, va, chunk_end, exclude_va)
+            if skip:
+                excluded += chunk_end - va
+            elif key is None:
                 unkeyed += chunk_end - va
             elif key not in regions:
                 regions[key] = NormalizedRegion(
@@ -965,16 +1010,20 @@ def build_va_page_index(
                     data_source=pages,
                 )
                 file_offsets[key] = file_offset + (va - start_va)
+                anon_keyed += (chunk_end - va) if key.startswith(ANON_VA_PREFIX) else 0
             va = chunk_end
 
     rmap = DumpRegionMap(dump_index=dump_index, regions=regions)
     if not regions:
         logger.warning("Dump %d exposes no mapped VA ranges", dump_index)
     return VaPageIndex(region_map=rmap, file_offsets=file_offsets,
-                       unkeyed_bytes=unkeyed)
+                       unkeyed_bytes=unkeyed, anon_va_keyed_bytes=anon_keyed,
+                       object_excluded_bytes=excluded)
 
 
-def _page_keyer(source: Any, keying: str):
+def _page_keyer(source: Any, keying: str,
+                anon_va_starts: Collection[int] = frozenset(), *,
+                heap_keys: bool = True):
     """``va -> key | None`` for one dump under the requested key scheme."""
     if keying == ALIGNMENT_VIRTUAL_ADDRESS:
         return va_page_key
@@ -986,7 +1035,7 @@ def _page_keyer(source: Any, keying: str):
         raise ValueError(
             f"{type(source).__name__} has no VMA listing; module_relative "
             f"alignment needs a process image view or an image-extracted .msl")
-    return ModuleRelativeKeyer(vmas)
+    return ModuleRelativeKeyer(vmas, anon_va_starts, heap_keys=heap_keys)
 
 
 def read_va_slab(

@@ -1,7 +1,10 @@
-"""C-SIB1 real-data recall gate of the in-image differential (plan S1) on capture v2b.
+"""C-SIB1 real-data recall gate of the in-image differential (plan S1) on captures v2b and v2c.
 
 ``MEMDIVER_SECRETS_CORPUS`` = absolute path of the acquired-secrets capture dir (unset ->
-skipped). Stem ``ubuntu-24.04-secrets-x86-4level-v2b_6.8.0-136-generic``. The sidecar's
+skipped). Every check runs once per stem: ``ubuntu-24.04-secrets-x86-4level-v2b_6.8.0-136-generic``
+(4-level paging) and ``ubuntu-24.04-secrets-x86-la57-v2c_6.8.0-136-generic`` (LA57, 5-level
+paging; the same 17 sibling records and 38 ground-truth frames, other pids and keys); a stem
+whose files are absent is skipped on its own. The sidecar's
 ``siblings[]`` holds three sibling groups (dropbear forked: listener + 4 sessions; OpenSSH
 re-exec: listener + 4 monitor->session pairs; gocryptfs: 3 independent daemons) and, per
 member, the kernel's own view of every page holding a per-session secret (``frames[]``:
@@ -31,22 +34,36 @@ from memdiver.vol3plugins.memdiver import frames as F
 
 _CORPUS = os.environ.get("MEMDIVER_SECRETS_CORPUS", "")
 CAPTURE_DIR = Path(_CORPUS) if _CORPUS else Path("/nonexistent")
-STEM = "ubuntu-24.04-secrets-x86-4level-v2b_6.8.0-136-generic"
+STEM_V2B = "ubuntu-24.04-secrets-x86-4level-v2b_6.8.0-136-generic"
+STEM_V2C = "ubuntu-24.04-secrets-x86-la57-v2c_6.8.0-136-generic"
+STEM = STEM_V2B  # the original single-capture name
 EXPECTED_FRAMES = 38
 #: Slack for the smaps comparison: drift over the acquisition window plus pages smaps
 #: skips (e.g. the PFNMAP ``[vvar]`` page, which our walk counts in rss).
 SMAPS_SLACK_KB = 64
 SMAPS_SLACK_RATIO = 0.05
 
-pytestmark = pytest.mark.skipif(
-    not all((CAPTURE_DIR / f"{STEM}{ext}").is_file()
-            for ext in (".lime", ".isf.json", ".secrets.json")),
-    reason="set MEMDIVER_SECRETS_CORPUS to the capture v2b directory")
+
+
+def _missing_files(stem):
+    return [f"{stem}{ext}" for ext in (".lime", ".isf.json", ".secrets.json")
+            if not (CAPTURE_DIR / f"{stem}{ext}").is_file()]
+
+
+@pytest.fixture(scope="module", params=[pytest.param(STEM_V2B, id="v2b"),
+                                        pytest.param(STEM_V2C, id="v2c")])
+def stem(request):
+    """The capture under test: each claim check runs on the 4-level and the LA57 capture."""
+    missing = _missing_files(request.param)
+    if missing:
+        pytest.skip("set MEMDIVER_SECRETS_CORPUS to the directory of capture %s (missing %s)"
+                    % (request.param, ", ".join(missing)))
+    return request.param
 
 
 @pytest.fixture(scope="module")
-def siblings():
-    return json.loads((CAPTURE_DIR / f"{STEM}.secrets.json").read_text())["siblings"]
+def siblings(stem):
+    return json.loads((CAPTURE_DIR / f"{stem}.secrets.json").read_text())["siblings"]
 
 
 @pytest.fixture(scope="module")
@@ -58,8 +75,8 @@ def groups(siblings):
 
 
 @pytest.fixture(scope="module")
-def image_ctx():
-    return ImageContext.build(CAPTURE_DIR / f"{STEM}.lime", CAPTURE_DIR / f"{STEM}.isf.json")
+def image_ctx(stem):
+    return ImageContext.build(CAPTURE_DIR / f"{stem}.lime", CAPTURE_DIR / f"{stem}.isf.json")
 
 
 def _variants(records):
@@ -178,3 +195,33 @@ def test_walk_time_per_process(classified):
         for pid, seconds in sorted(result.walk_seconds.items()):
             print("%-9s %-11s pid %5d walk %.3fs" % (name, label, pid, seconds))
             assert seconds < 30
+
+
+def test_c_sib1_every_secret_frame_is_private_dirty_at_the_kernels_pfn(groups, classified):
+    """The exact form of the recall claim, per capture: every ground-truth secret frame is
+    ``private_dirty`` (the guest wrote the key; kpageflags ANON|SWAPBACKED, exclusive, kpagecount 1)
+    at the PFN the kernel's pagemap reports, in the group with and without its listener."""
+    rows = _secret_rows(groups, classified)
+    assert rows
+    wrong = [(name, label, record["pid"], truth["secret"], truth["va"], truth["pfn"],
+              None if page is None else (page.pfn, page.share_class, page.decided_by))
+             for name, label, record, truth, page in rows
+             if page is None or page.pfn != truth["pfn"] or page.share_class != F.PRIVATE_DIRTY]
+    assert not wrong, "C-SIB1 counterexamples (walked vs kernel PFN, class): %r" % (wrong,)
+    members = {(name, label, record["pid"]) for name, label, record, *_ in rows}
+    print("C-SIB1 %d (variant, member, frame) rows on %d (variant, member) pairs, all private_dirty "
+          "at the kernel's PFN" % (len(rows), len(members)))
+
+
+def test_c_sib1_private_dirty_equals_the_kernels_smaps_rollup_for_every_member(groups, classified):
+    """Exact, not the loose bound above: ``Private_Dirty`` of every one of the 17 members equals the
+    guest's ``smaps_rollup`` (the slack only covers Rss, which counts the PFNMAP ``[vvar]`` page)."""
+    compared = 0
+    for name, records in groups.items():
+        accounting = classified[(name, "all")].accounting
+        for record in records:
+            ours = accounting[record["pid"]]["private_dirty"] // 1024
+            kernel = _smaps_kb(record)["Private_Dirty"]
+            assert ours == kernel, (name, record["pid"], record["role"], ours, kernel)
+            compared += 1
+    assert compared == len([r for records in groups.values() for r in records]) == 17

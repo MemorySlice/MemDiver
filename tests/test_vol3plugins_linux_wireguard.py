@@ -320,7 +320,7 @@ def test_transport_keys_are_unverified_and_mirrored_across_both_ends():
         [kp] = iface.peers[0].keypairs
         verdict = wg.keypair_verdict(kp)
         assert kp.checks == {"backptr": "pass", "mirror": "pass"}
-        assert verdict.status == wg.UNVERIFIED and "no memory-only oracle" in verdict.label
+        assert verdict.status == wg.UNVERIFIED and wg.NO_RESIDUE in verdict.label
     mem.put(ifaces[1].peers[0].keypairs[0].address + OFF["noise_keypair.sending"], bytes(range(32)))
     ifaces = [walk(mem, dev_a), walk(mem, dev_b)]
     wg.check_mirrors(ifaces)
@@ -460,7 +460,7 @@ def _run_and_check(tmp_path, vol_command, stem: str) -> None:
     psk_rows = [r for r in rows if r["Slot"] == "handshake" and r["PSK"] != "(none)"]
     assert psk_rows and all("PSK:bound-to-proven-peer" in r["Verified"] for r in psk_rows)
     transport = [r for r in rows if r["Slot"] in wg.SLOTS]
-    assert transport and all(r["Status"] == "unverified" for r in transport)
+    assert transport and all(r["Status"] in ("proven", "unverified") for r in transport)
     c_private = [k for k in json.loads(sidecar.read_text())["keys"] if k["id"] == "wireguard.C.private"]
     if c_private:  # phantom peer: generated, never configured -> must never surface
         assert base64.b64encode(bytes.fromhex(c_private[0]["hex"])).decode() not in result.stdout
@@ -658,3 +658,212 @@ def test_the_136_table_entry_equals_the_capture_isf():
             continue
         type_name, member = key.split(".")
         assert types[type_name]["fields"][member]["offset"] == value, key
+
+
+# --------------------------------------------------------------------------- O_pkt (packet residue)
+
+from cryptography.hazmat.primitives.ciphers.aead import ChaCha20Poly1305  # noqa: E402
+
+from memdiver.vol3plugins.linux.secrets import residue_proof  # noqa: E402
+
+LOCAL, REMOTE = 0x7A3B9C11, 0x2E5D4F86  # random-looking receiver indices
+
+
+def ipv4_icmp(total: int = 84) -> bytes:
+    """An IPv4 echo request of ``total`` bytes with a valid header checksum."""
+    header = bytearray(struct.pack(">BBHHHBBH4s4s", 0x45, 0, total, 0x1234, 0x4000, 64, 1, 0,
+                                   bytes([10, 200, 0, 1]), bytes([10, 200, 0, 2])))
+    words = sum(struct.unpack(">10H", bytes(header)))
+    while words >> 16:
+        words = (words & 0xFFFF) + (words >> 16)
+    header[10:12] = struct.pack(">H", ~words & 0xFFFF)
+    return bytes(header) + bytes(range(total - 20))
+
+
+def sealed(key: bytes, index: int, counter: int, form: str) -> bytes:
+    """A WireGuard data message to ``index`` in memory ``form`` (plaintext/ciphertext/keepalive)."""
+    header = residue_proof.wireguard_needle(index) + struct.pack("<Q", counter)
+    plain = b"" if form == "keepalive" else ipv4_icmp()
+    plain += bytes(-len(plain) % 16)
+    sealed_ = ChaCha20Poly1305(key).encrypt(bytes(4) + struct.pack("<Q", counter), plain, None)
+    body, tag = sealed_[:-16], sealed_[-16:]
+    return header + (plain if form == "plaintext" else body) + tag
+
+
+def bare_keypair(send: bytes = SEND, recv: bytes = RECV, **checks) -> "wg.Keypair":
+    kp = wg.Keypair("current", 0x1000, LOCAL, REMOTE, True, send, recv, 1, 1, True, True)
+    kp.checks.update({"backptr": wg.PASS, "mirror": wg.PASS}, **checks)
+    return kp
+
+
+def proven_both() -> dict:
+    return {"O_pkt:recv": wg.PASS, "O_pkt:send": wg.PASS}
+
+
+def test_o_pkt_direction_verdicts():
+    both = bare_keypair(**proven_both())
+    assert wg.direction_verdict(both, "recv").status == wg.PROVEN
+    assert wg.keypair_verdict(both) == wg.Verdict(wg.PROVEN, "O_pkt(recv+send)+backptr+mirror")
+    only_recv = bare_keypair(**{"O_pkt:recv": wg.PASS})
+    assert [wg.direction_verdict(only_recv, d).status for d in ("recv", "send")] == [wg.PROVEN, wg.UNVERIFIED]
+    assert wg.keypair_verdict(only_recv) == wg.Verdict(
+        wg.UNVERIFIED, "O_pkt(recv)+backptr+mirror; send:unverified (no packet residue found)")
+    only_send = bare_keypair(**{"O_pkt:send": wg.PASS})
+    assert wg.direction_verdict(only_send, "send").status == wg.PROVEN
+    assert wg.keypair_verdict(only_send).label.startswith("O_pkt(send)+")
+    neither = bare_keypair()
+    assert wg.keypair_verdict(neither) == wg.Verdict(wg.UNVERIFIED, "unverified: no packet residue found; backptr+mirror")
+    assert wg.NOT_SEARCHED in wg.keypair_verdict(neither, searched=False).label
+
+
+def test_o_pkt_never_overrides_a_failed_check_or_a_guessed_offset_or_a_zero_key():
+    conflict = bare_keypair(**dict(proven_both(), mirror=wg.FAIL))
+    assert wg.keypair_verdict(conflict).status == wg.CONFLICT
+    assert wg.direction_verdict(conflict, "recv").status == wg.CONFLICT
+    guessed = bare_keypair(**proven_both())
+    verdict = wg.keypair_verdict(guessed, guessed=("wg_peer.keypairs",))
+    assert verdict.status == wg.UNVERIFIED and "derived offsets" in verdict.label
+    assert wg.direction_verdict(guessed, "send", ("wg_peer.keypairs",)).status == wg.UNVERIFIED
+    zero = bare_keypair(send=bytes(32), recv=bytes(32))
+    assert wg.keypair_verdict(zero).status == wg.NONE
+    assert wg.direction_verdict(zero, "recv").status == wg.NONE
+    half = bare_keypair(send=bytes(32), **{"O_pkt:recv": wg.PASS})  # zero send key: only recv counts
+    assert wg.keypair_verdict(half) == wg.Verdict(wg.PROVEN, "O_pkt(recv)+backptr+mirror")
+    assert wg.direction_verdict(half, "send").status == wg.NONE
+
+
+def test_o_pkt_needles_cover_both_indices():
+    needles = wg.packet_needles([bare_keypair(), bare_keypair()])
+    assert needles == {b"\x04\x00\x00\x00" + struct.pack("<I", LOCAL): LOCAL,
+                       b"\x04\x00\x00\x00" + struct.pack("<I", REMOTE): REMOTE}
+    kp = bare_keypair()
+    kp.local_index = None
+    assert list(wg.packet_needles([kp]).values()) == [REMOTE]
+
+
+def physical_image(blobs) -> "physical.BufferDataLayer":
+    """A vol3 physical layer holding ``{address: bytes}`` in noise-free zeroed memory."""
+    data = bytearray(0x40000)
+    for address, blob in blobs.items():
+        data[address:address + len(blob)] = blob
+    context = contexts.Context()
+    layer = physical.BufferDataLayer(context, "pcfg", "phys", bytes(data))
+    context.add_layer(layer)
+    return context, layer
+
+
+def residue_blobs() -> dict:
+    """recv key: a plaintext copy twice (duplicates) + a non-verifying copy; send key: a
+    ciphertext and a keepalive; a third index never matches any keypair."""
+    wrong = hashlib.sha256(b"wrong").digest()
+    return {0x9000: sealed(RECV, LOCAL, 7, "plaintext"), 0x3000: sealed(RECV, LOCAL, 7, "plaintext"),
+            0x1000: sealed(wrong, LOCAL, 3, "plaintext"),
+            0x20000: sealed(SEND, REMOTE, 11, "ciphertext"), 0x18000: sealed(SEND, REMOTE, 2, "keepalive"),
+            0x30000: sealed(SEND, 0x55AA1234, 1, "plaintext")}
+
+
+def test_o_pkt_scan_and_verify_through_a_real_vol3_scan():
+    context, layer = physical_image(residue_blobs())
+    kp = bare_keypair()
+    sites = wg.scan_packet_sites(context, layer, wg.packet_needles([kp]))
+    assert sites == {LOCAL: [0x1000, 0x3000, 0x9000], REMOTE: [0x18000, 0x20000]}
+    wg.apply_packet_proofs([kp], sites, lambda address: wg.read_window(layer, address))
+    assert kp.checks["O_pkt:recv"] == kp.checks["O_pkt:send"] == wg.PASS
+    recv, send = kp.packets["recv"], kp.packets["send"]
+    assert (recv["form"], recv["counter"], recv["physical_address"], recv["copies"]) == ("plaintext", 7, 0x3000, 2)
+    assert (recv["ip_version"], recv["ip_length"], recv["ip_protocol"], recv["encrypted_length"]) == (4, 84, 1, 96)
+    assert (send["form"], send["physical_address"], send["copies"]) == ("keepalive", 0x18000, 2)
+    assert "recv:plaintext counter=7 phys=0x3000 copies=2" in wg.packet_evidence_text(kp)
+
+
+def test_o_pkt_a_non_verifying_hit_is_not_a_conflict():
+    wrong = hashlib.sha256(b"wrong").digest()
+    context, layer = physical_image({0x2000: sealed(wrong, LOCAL, 1, "plaintext"),
+                                     0x5000: sealed(wrong, REMOTE, 1, "ciphertext")})
+    kp = bare_keypair()
+    sites = wg.scan_packet_sites(context, layer, wg.packet_needles([kp]))
+    wg.apply_packet_proofs([kp], sites, lambda address: wg.read_window(layer, address))
+    assert not kp.packets and not any(name.startswith("O_pkt") for name in kp.checks)
+    assert wg.keypair_verdict(kp).status == wg.UNVERIFIED
+
+
+def test_o_pkt_window_is_clipped_at_the_end_of_the_layer():
+    blob = sealed(RECV, LOCAL, 4, "plaintext")
+    context, layer = physical_image({0x40000 - len(blob): blob})
+    assert wg.read_window(layer, 0x40000 - len(blob)) == blob
+    kp = bare_keypair()
+    wg.apply_packet_proofs([kp], wg.scan_packet_sites(context, layer, wg.packet_needles([kp])),
+                           lambda address: wg.read_window(layer, address))
+    assert kp.packets["recv"]["physical_address"] == 0x40000 - len(blob)
+
+
+class FakePhysical:
+    """``scan`` yields the given hits (and records the scanner); ``read`` is unused."""
+
+    maximum_address = 0xFFFF
+
+    def __init__(self, hits):
+        self.hits, self.scanner = hits, None
+
+    def scan(self, context, scanner, progress_callback=None):
+        self.scanner = scanner
+        return iter(self.hits)
+
+
+def test_o_pkt_scan_caps_the_hits_per_index(monkeypatch):
+    needle = residue_proof.wireguard_needle(LOCAL)
+    monkeypatch.setattr(wg, "MAX_PACKET_SITES", 2)
+    fake = FakePhysical([(0x300, needle), (0x100, needle), (0x200, needle)])
+    assert wg.scan_packet_sites(None, fake, {needle: LOCAL}) == {LOCAL: [0x100, 0x200]}
+    assert isinstance(fake.scanner, wg.scanners.MultiStringScanner)
+    assert wg.scan_packet_sites(None, FakePhysical([]), {}) == {}
+
+
+def _plugin_with_keypair(context, layer, **config):
+    mem = Mem()
+    dev_a = make_device(mem, PRIV_A, name="wgA")
+    peer = make_peer(mem, dev_a, PUB_B, PRIV_A)
+    put_keypair(mem, peer, "current", LOCAL, REMOTE, SEND, RECV)
+    link_peers(mem, dev_a, [peer])
+    iface = walk(mem, dev_a)
+    plugin = _bare(**config)
+    plugin._context, plugin.layer, plugin.boot_now = context, layer, None  # PluginInterface.context reads _context
+    plugin._prove_by_packets([iface])
+    return plugin, iface
+
+
+def test_o_pkt_runs_by_default_and_the_opt_out_skips_the_scan():
+    blobs = residue_blobs()
+    del blobs[0x20000], blobs[0x18000]  # only the recv key has residue
+    context, layer = physical_image(blobs)
+    plugin, iface = _plugin_with_keypair(context, layer)
+    [kp] = iface.peers[0].keypairs
+    assert plugin.packets_searched and set(kp.packets) == {"recv"}
+    assert "send:unverified (no packet residue found)" in plugin._keypair_verdict(kp).label
+    skipped, iface = _plugin_with_keypair(context, layer, no_packet_residue=True)
+    [kp] = iface.peers[0].keypairs
+    assert not skipped.packets_searched and not kp.packets
+    assert wg.NOT_SEARCHED in skipped._keypair_verdict(kp).label
+
+
+def test_o_pkt_exports_write_key_bytes_only_for_proven_directions():
+    blobs = residue_blobs()
+    del blobs[0x20000], blobs[0x18000]
+    context, layer = physical_image(blobs)
+    plugin, iface = _plugin_with_keypair(context, layer)
+    [entry] = plugin._transport([iface])["keypairs"]
+    assert (entry["recv_status"], entry["send_status"]) == (wg.PROVEN, wg.UNVERIFIED)
+    assert entry["recv_key"] == base64.b64encode(RECV).decode() and entry["send_key"] is None
+    assert entry["recv_evidence"]["copies"] == 2 and entry["send_evidence"] is None
+    assert entry["status"] == wg.UNVERIFIED
+    [json_kp] = plugin._peer_json(iface.peers[0])["keypairs"]
+    assert (json_kp["recv_status"], json_kp["send_status"]) == (wg.PROVEN, wg.UNVERIFIED)
+    assert json_kp["checks"]["O_pkt:recv"] == wg.PASS and "O_pkt:send" not in json_kp["checks"]
+    everything, iface = _plugin_with_keypair(context, layer, export_unverified=True)
+    [entry] = everything._transport([iface])["keypairs"]
+    assert entry["send_key"] == base64.b64encode(SEND).decode()
+    context, layer = physical_image(residue_blobs())
+    both, iface = _plugin_with_keypair(context, layer)
+    [entry] = both._transport([iface])["keypairs"]
+    assert entry["status"] == wg.PROVEN and entry["send_key"] and entry["recv_key"]
+    assert entry["verified"] == "O_pkt(recv+send)+backptr"

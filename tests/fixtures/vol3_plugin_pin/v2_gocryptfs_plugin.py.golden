@@ -15,6 +15,9 @@ Proven column
 ``rejected``       the oracle (or a cheap prefilter: entropy, or the oracle's
                    own ``prefilter``) says it is not.
 ``unverified``     not decided: no oracle sample was available, the
+                   oracle found no evidence either way (an ``error``
+                   verdict marked ``undecided``, e.g. ``no derived state
+                   resident``), the
                    ``--oracle-budget`` ran out (Detail ``budget: ...``), or the
                    oracle admits one key and it is already proven (Detail
                    ``skipped: key already proven``). A budget never rejects.
@@ -37,6 +40,8 @@ Scan target
 * ``--pid`` on a kernel image whose symbols resolve (``kernel`` module): each
   matching process's own layer (linux pslist), restricted to its VMAs (user
   space only), in process virtual addresses.
+  ``--comm NAME [NAME ...]`` adds every task of that name (one per address
+  space: threads share an ``mm``), e.g. all sessions of a forking server.
 * otherwise: the PHYSICAL memory layer beneath the kernel/top layer (e.g. the
   LiME layer, so offsets are physical addresses and container headers are not
   scanned); a flat file with no memory layer is scanned as the file itself.
@@ -54,6 +59,30 @@ from. ``--oracle-sample PATH`` replaces it: a packed sample blob, a raw
 artefact file, or a directory the format knows how to read (for gocryptfs the
 vault's cipher directory; the cipher is then read from its gocryptfs.conf).
 
+Pointer-path locator
+--------------------
+A ``pointer_path`` locator follows learned pointer chains from a module
+global to the key: ``p = *(module_base + root_offset)``, ``p = *(p + hop)``
+per hop, ``key = p + final_offset``; ``module_base`` is the lowest mapping
+of the module's file (matched by basename; by GNU build-id too when the
+recipe has one and the ELF header is readable). Every pointer must land in
+a mapped anonymous / heap mapping, else that path stops. It needs the
+target's mappings: a ``--pid`` process layer or a ``.msl`` slice. Its rows
+name the path's label in Detail (``path <label>``), so the role of a proven
+key comes from structure. A path may carry its own ``key_length``.
+
+Per-label oracles
+-----------------
+A multi-key recipe (``label_oracles``) gives each pointer-path label an
+ordered oracle list. Its candidates are verified in stages: stage k runs the
+k-th oracle of every candidate still undecided, so a candidate is proven by
+the FIRST oracle of its list that proves it (``Proven`` names that oracle).
+Otherwise its verdict is ``rejected`` if an oracle rejected it, else
+``unverified``, and Detail lists each oracle's reason. Every stage shares one
+``found`` (all candidates of the pass, every label), so an oracle that pairs
+keys sees them all. Candidates without a label use the recipe's ``oracle``,
+which is also the only one ``--oracle-sample`` / ``--oracle-param`` change.
+
 Options: ``--exhaustive`` runs every locator even after the anchor proved a
 key (to count candidates); ``--export`` writes a JSON report via the
 framework's file handler (name: ``--export-path`` or ``<stem>.json``).
@@ -65,13 +94,18 @@ the layer, whenever its candidate cap stops it early.
 Oracle budget
 -------------
 ``--oracle-budget SECONDS`` (default 120, 0 = unlimited) bounds the time spent
-in the oracle per run, NOT the scan. Candidates are verified anchor-first, then
+in the oracle per scan target (process or slice; the deadline restarts for each),
+NOT the scan. Candidates are verified anchor-first, then
 in locator order, then by entropy (highest first); one log line estimates the
 cost (candidates x the oracle's ``cost_us``, x20 on pure Python). Candidates
 left when the budget runs out stay ``unverified`` with the estimate in Detail.
 The oracle receives a ctx: the recipe's static ``oracle.ctx``, plus ``found``
 (every candidate key of the pass), ``layer``, ``read(offset, length)`` (padded
-read of the scanned layer), and per candidate ``offset`` and ``locators``.
+read of the scanned layer), ``find(needle)`` (up to 16 offsets of the needle in
+the target's readable memory, read once per target within the budget),
+``readable()`` (that same memory as ``[(start, bytes)]`` runs), and per
+candidate ``offset`` and ``locators``. A format whose ``SAMPLE_KIND`` is
+``"none"`` proves from memory alone and loads without any sample.
 
 Crypto backend
 --------------
@@ -199,7 +233,7 @@ MAX_ROWS = 4096
 #: Candidates whose Shannon entropy (bits/byte) is below this never reach the
 #: oracle: a real key is random. They are reported as rejected by the prefilter.
 PREFILTER_MIN_ENTROPY = 3.0
-IMPLEMENTED_LOCATORS = ("anchor_regex", "entropy")
+IMPLEMENTED_LOCATORS = ("anchor_regex", "entropy", "pointer_path")
 #: Bounds on reading an --oracle-sample DIRECTORY (a vault, not a filesystem).
 SAMPLE_DIR_MAX_DEPTH = 3
 SAMPLE_DIR_MAX_FILES = 10000
@@ -224,6 +258,20 @@ PURE_PYTHON_BACKEND = "pure-python"
 DEFAULT_ORACLE_BUDGET_S = 120.0
 #: COST_US is measured on an accelerated backend; pure Python is about this much slower.
 PURE_PYTHON_COST_FACTOR = 20
+#: ``SAMPLE_KIND`` of a format that proves from memory alone: it loads without a sample.
+NO_SAMPLE_KIND = "none"
+#: ``ctx["find"]``: offsets returned per needle, bytes of one target read for it at most,
+#: and the read size (the target is read once, in chunks of this many bytes).
+FIND_MAX_HITS = 16
+FIND_MAX_BYTES = 1 << 30
+FIND_READ_CHUNK = 1 << 24
+#: ``pointer_path``: bytes per pointer, the longest chain followed, and the most
+#: bytes of an ELF note segment read for a build-id.
+POINTER_SIZE = 8
+POINTER_PATH_MAX_HOPS = 16
+MSL_REGION_UNKNOWN = 0  # MSL RegionType (spec 5.1): UNKNOWN, IMAGE, MAPPED_FILE
+MSL_FILE_REGION_TYPES = (3, 4)
+ELF_NOTE_READ_MAX = 4096
 
 
 def error_code(detail):
@@ -236,6 +284,111 @@ def error_code(detail):
             break
         slug = candidate
     return "error:%s" % (slug or "oracle")
+
+
+def find_in_runs(runs, needle, limit=FIND_MAX_HITS):
+    """Offsets of *needle* in ``[(start, bytes)]`` runs (``bytes.find``), at most *limit*."""
+    hits = []
+    for start, data in runs if needle else ():
+        position = data.find(needle)
+        while position != -1 and len(hits) < limit:
+            hits.append(start + position)
+            position = data.find(needle, position + 1)
+        if len(hits) >= limit:
+            break
+    return hits
+
+
+def module_bases(maps, module):
+    """``{path: lowest start}`` of the file mappings whose basename is *module*."""
+    bases = {}
+    for start, _end, name, file_backed in maps:
+        if file_backed and name and os.path.basename(name) == module:
+            bases[name] = min(bases.get(name, start), start)
+    return bases
+
+
+def _msl_file_backed(region):
+    """Whether an ``.msl`` region maps a file: its MSL ``RegionType`` (IMAGE or
+    MAPPED_FILE) decides; an UNKNOWN / untyped region falls back to having a path."""
+    region_type = int(getattr(region, "region_type", MSL_REGION_UNKNOWN) or 0)
+    if region_type == MSL_REGION_UNKNOWN:
+        return bool(region.path)
+    return region_type in MSL_FILE_REGION_TYPES
+
+
+def mapping_kind(maps, address):
+    """``"file"`` / ``"anon"`` for the mapping holding *address*, else ``None``."""
+    for start, end, _name, file_backed in maps:
+        if start <= address < end:
+            return "file" if file_backed else "anon"
+    return None
+
+
+def follow_pointer_path(read_pointer, kind_of, base, path):
+    """``(key_address, None)``, or ``(None, reason)`` where the chain stopped.
+
+    *read_pointer(address)* is the pointer stored there (``None``: unreadable);
+    *kind_of(address)* is :func:`mapping_kind` over the target's mappings.
+    """
+    slot = base + int(path["root_offset"])
+    if kind_of(slot) is None:
+        return None, "root_unmapped"
+    hops = [int(hop) for hop in path.get("hops") or []]
+    if len(hops) > POINTER_PATH_MAX_HOPS:
+        return None, "too_many_hops"
+    pointer = read_pointer(slot)
+    for hop in hops + [None]:
+        if pointer is None:
+            return None, "unreadable"
+        if kind_of(pointer) != "anon":
+            return None, "not_anon"
+        if hop is None:
+            break
+        pointer = read_pointer(pointer + hop)
+    return pointer + int(path.get("final_offset", 0)), None
+
+
+def _u(data, start, size):
+    return int.from_bytes(data[start:start + size], "little")
+
+
+def elf_build_id(read, base):
+    """GNU build-id (hex) of the ELF64 little-endian image mapped at *base*, else ``None``.
+
+    *read(address, length)* returns bytes or ``None``. Notes are located by
+    file offset from *base* (the first PT_LOAD maps file offset 0 there).
+    """
+    header = read(base, 64)
+    if not header or header[:4] != b"\x7fELF" or header[4:6] != b"\x02\x01":
+        return None
+    phoff, phentsize, phnum = _u(header, 32, 8), _u(header, 54, 2), _u(header, 56, 2)
+    table = read(base + phoff, phentsize * phnum) if phnum and phentsize >= 56 else None
+    for index in range(phnum if table else 0):
+        entry = table[index * phentsize:(index + 1) * phentsize]
+        if _u(entry, 0, 4) != 4:  # PT_NOTE
+            continue
+        found = note_build_id(read(base + _u(entry, 8, 8),
+                                   min(_u(entry, 32, 8), ELF_NOTE_READ_MAX)) or b"")
+        if found:
+            return found
+    return None
+
+
+def note_build_id(notes):
+    """The ``GNU`` NT_GNU_BUILD_ID descriptor (hex) of a note segment, if any."""
+    position = 0
+    while position + 12 <= len(notes):
+        namesz, descsz, kind = (_u(notes, position + i, 4) for i in (0, 4, 8))
+        name_at = position + 12
+        desc_at = name_at + ((namesz + 3) & ~3)
+        end = desc_at + ((descsz + 3) & ~3)
+        if end > len(notes):
+            return None
+        if kind == 3 and notes[name_at:name_at + namesz].rstrip(b"\0") == b"GNU":
+            return notes[desc_at:desc_at + descsz].hex() or None
+        position = end
+    return None
 
 
 def parse_oracle_params(items):
@@ -445,6 +598,7 @@ class Candidate(object):
         self.locators = []
         self.proven = "unverified"
         self.site_scopes = {}    # key_offset -> Scope of the layer it was read from
+        self.labels = []         # pointer_path labels that reached this key
         self.detail = ""
         self._entropy = None
 
@@ -460,6 +614,10 @@ class Candidate(object):
         if len(self.sites) < MAX_OFFSETS_PER_CANDIDATE and all(
                 site[0] != key_offset for site in self.sites):
             self.sites.append((key_offset, pattern_offset, static_ratio, locator))
+
+    def add_label(self, label):
+        if label and label not in self.labels:
+            self.labels.append(label)
 
     @property
     def is_proven(self):
@@ -487,6 +645,11 @@ class MemDiverSynthGocryptfs(interfaces.plugins.PluginInterface):
             PrimaryOrKernelLayer(name="primary", description="Memory layer"),
             requirements.ListRequirement(
                 name="pid", element_type=int, description="Process IDs to scan",
+                optional=True),
+            requirements.ListRequirement(
+                name="comm", element_type=str,
+                description=("Process names to scan (task comm, exact match; every task of "
+                             "that name, one per address space); several follow ONE --comm"),
                 optional=True),
             requirements.StringRequirement(
                 name="oracle_sample",
@@ -575,6 +738,18 @@ class MemDiverSynthGocryptfs(interfaces.plugins.PluginInterface):
             self._layer_scopes = {}
         self._layer_scopes[layer_name] = scope
 
+    def _note_sections(self, layer_name, sections):
+        """Remember a target's sections (its VMAs) for ``ctx["find"]``."""
+        if not hasattr(self, "_layer_sections"):
+            self._layer_sections = {}
+        self._layer_sections[layer_name] = sections
+
+    def _note_task(self, layer_name, task):
+        """Remember the task behind a process layer (its mappings, for ``pointer_path``)."""
+        if not hasattr(self, "_layer_tasks"):
+            self._layer_tasks = {}
+        self._layer_tasks[layer_name] = task
+
     @staticmethod
     def _tag_scope(candidates, scope):
         """Give every site found so far without a scope the current target's scope."""
@@ -587,6 +762,7 @@ class MemDiverSynthGocryptfs(interfaces.plugins.PluginInterface):
         base = self._base_layer()
         metadata = self.context.layers[base].metadata
         pids = self.config.get("pid", None) or []
+        comms = self.config.get("comm", None) or []
         if metadata.get("msl"):
             slice_pid = metadata.get("pid")
             if pids and slice_pid is not None and int(slice_pid) not in pids:
@@ -594,15 +770,41 @@ class MemDiverSynthGocryptfs(interfaces.plugins.PluginInterface):
                                pids, slice_pid)
             self._note_scope(base, "msl:%s" % (slice_pid if slice_pid is not None else "?"))
             return [(base, True, None)]
-        if pids:
-            layers = self._process_layers(pids)
+        if pids or comms:
+            layers = self._process_layers(pids, comms)
             if layers:
                 return [(name, True, sections) for name, sections in layers]
-            vollog.warning("--pid %s could NOT be honoured (no kernel module, or no such "
-                           "process); scanning the whole physical layer instead", pids)
+            vollog.warning("--pid %s / --comm %s could NOT be honoured (no kernel module, or "
+                           "no such process); scanning the whole physical layer instead",
+                           pids, comms)
         return [(self._physical_layer(base), False, None)]
 
-    def _process_layers(self, pids):
+    @staticmethod
+    def _task_comm(task):
+        try:
+            return task.comm.cast("string", max_length=16, errors="replace")
+        except (exceptions.InvalidAddressException, AttributeError):
+            return ""
+
+    def _selected_tasks(self, pslist, kernel, pids, comms):
+        """``--pid`` tasks, plus every task named by ``--comm`` (one per address space)."""
+        if not comms:
+            return pslist.PsList.list_tasks(self.context, kernel,
+                                            pslist.PsList.create_pid_filter(list(pids)))
+        wanted_pids, wanted_comms, seen_mm, found = set(pids), set(comms), set(), []
+        for task in pslist.PsList.list_tasks(self.context, kernel):
+            if int(task.pid) not in wanted_pids and self._task_comm(task) not in wanted_comms:
+                continue
+            try:
+                mm = int(task.mm)
+            except exceptions.InvalidAddressException:
+                continue
+            if mm and mm not in seen_mm:  # threads / CLONE_VM children share an mm
+                seen_mm.add(mm)
+                found.append(task)
+        return found
+
+    def _process_layers(self, pids, comms=()):
         if self._kernel_module() is None:
             return []
         kernel = self.config["kernel"]
@@ -612,12 +814,14 @@ class MemDiverSynthGocryptfs(interfaces.plugins.PluginInterface):
             return []
         names = []
         try:
-            for task in pslist.PsList.list_tasks(
-                    self.context, kernel, pslist.PsList.create_pid_filter(list(pids))):
+            for task in self._selected_tasks(pslist, kernel, pids, comms):
                 layer = task.add_process_layer()
                 if layer:
                     self._note_scope(layer, "process:%d" % int(task.pid))
-                    names.append((layer, self._vma_sections(task)))
+                    self._note_task(layer, task)
+                    sections = self._vma_sections(task)
+                    self._note_sections(layer, sections)
+                    names.append((layer, sections))
         except (exceptions.SymbolError, exceptions.InvalidAddressException,
                 KeyError, TypeError) as err:
             vollog.warning("linux pslist could not enumerate processes: %s", err)
@@ -707,6 +911,93 @@ class MemDiverSynthGocryptfs(interfaces.plugins.PluginInterface):
                 scanner.max_candidates, layer_name, 100.0 * stats["coverage"],
                 scanner.stopped_at or 0)
 
+    def _pointer_path_locator(self, layer_name, params, candidates, stats):
+        """Follow every learned pointer path in the target; each reached key is a candidate."""
+        maps = self._mappings(layer_name)
+        if not maps:
+            stats["skipped"] = "no mappings: needs a --pid process layer or a .msl slice"
+            return
+        layer = self.context.layers[layer_name]
+        default_length = int(RECIPE["decoder"]["key_length"])
+        reader = self._pointer_reader(layer)
+
+        def kind_of(address):
+            return mapping_kind(maps, address)
+        for path in params.get("paths") or []:
+            for base in self._path_bases(layer, maps, path, stats):
+                address, reason = follow_pointer_path(reader, kind_of, base, path)
+                key_length = int(path.get("key_length") or default_length)
+                key = None if address is None else self._read_exact(layer, address, key_length)
+                if key is None:
+                    reason = reason or "key_unreadable"
+                    stats["stopped"] = stats.get("stopped", 0) + 1
+                    vollog.debug("pointer path %s stopped on %s: %s",
+                                 path.get("label"), layer_name, reason)
+                    continue
+                stats["hits"] = stats.get("hits", 0) + 1
+                candidate = candidates.setdefault(key, Candidate(key))
+                candidate.add_site(address, address, 0.0, "pointer_path")
+                candidate.add_label(path.get("label"))
+
+    def _path_bases(self, layer, maps, path, stats):
+        """Bases of the path's module (basename); a readable, different build-id is skipped."""
+        expected = path.get("build_id")
+        bases = []
+        for _name, base in sorted(module_bases(maps, path["module"]).items()):
+            found = elf_build_id(lambda a, n: self._read_exact(layer, a, n), base)
+            if expected and found and found != expected:
+                stats["build_id_mismatch"] = stats.get("build_id_mismatch", 0) + 1
+                continue
+            bases.append(base)
+        return bases
+
+    def _pointer_reader(self, layer):
+        def read_pointer(address):
+            data = self._read_exact(layer, address, POINTER_SIZE)
+            return None if data is None else int.from_bytes(data, "little")
+        return read_pointer
+
+    @staticmethod
+    def _read_exact(layer, address, length):
+        """*length* bytes at *address*, or ``None`` when any is unreadable."""
+        try:
+            return bytes(layer.read(address, length))
+        except exceptions.InvalidAddressException:
+            return None
+
+    def _mappings(self, layer_name):
+        """``[(start, end, name, file_backed)]`` of the target, by start (cached per target)."""
+        cache = getattr(self, "_layer_maps", None)
+        if cache is None:
+            cache = self._layer_maps = {}
+        if layer_name not in cache:
+            task = getattr(self, "_layer_tasks", {}).get(layer_name)
+            maps = self._task_mappings(task) if task is not None else \
+                self._slice_mappings(self.context.layers[layer_name])
+            cache[layer_name] = sorted(maps)
+        return cache[layer_name]
+
+    def _task_mappings(self, task):
+        try:
+            return [(int(vma.vm_start), int(vma.vm_end),
+                     str(vma.get_name(self.context, task) or ""), int(vma.vm_file) != 0)
+                    for vma in task.mm.get_vma_iter()]
+        except (exceptions.InvalidAddressException, AttributeError) as err:
+            vollog.warning("could not list the mappings of pid %s: %s", task.pid, err)
+            return []
+
+    @staticmethod
+    def _slice_mappings(layer):
+        """A ``.msl`` slice's region map (``memdiver`` MslLayer); other layers have none.
+
+        File-backed follows the region type (an image-extracted slice names its heap
+        and anonymous regions too); an untyped region falls back to having a path."""
+        region_map = getattr(layer, "region_map", None)
+        if not callable(region_map):
+            return []
+        return [(int(r.start), int(r.end), str(r.path or ""), _msl_file_backed(r))
+                for r in region_map()]
+
     def _spans(self, layer_name, sections):
         if sections:
             return sections
@@ -734,10 +1025,12 @@ class MemDiverSynthGocryptfs(interfaces.plugins.PluginInterface):
 
     # ------------------------------------------------------------------ oracle
 
-    def _sample_bytes(self, module):
-        """``(sample_blob, source)``; raises ValueError with a readable reason."""
-        override = self.config.get("oracle_sample", None)
-        spec = RECIPE.get("oracle") or {}
+    def _sample_bytes(self, module, spec=None):
+        """``(sample_blob, source)``; raises ValueError with a readable reason.
+
+        *spec* ``None`` is the recipe's oracle, the only one ``--oracle-sample`` replaces."""
+        override = self.config.get("oracle_sample", None) if spec is None else None
+        spec = (RECIPE.get("oracle") or {}) if spec is None else spec
         if override:
             path = override
             if path.startswith("file:"):
@@ -761,6 +1054,8 @@ class MemDiverSynthGocryptfs(interfaces.plugins.PluginInterface):
             if sample.get("sha256") and hashlib.sha256(blob).hexdigest() != sample["sha256"]:
                 raise ValueError("embedded oracle sample fails its sha256 check")
             return blob, "embedded"
+        if getattr(module, "SAMPLE_KIND", None) == NO_SAMPLE_KIND:
+            return b"", "memory (the format needs no sample)"
         raise ValueError("no oracle sample (pass --oracle-sample)")
 
     def _sample_from_raw(self, module, raw):
@@ -770,21 +1065,27 @@ class MemDiverSynthGocryptfs(interfaces.plugins.PluginInterface):
             return builder(raw, self._oracle_params())
         return module.make_sample(raw)
 
-    def _oracle_params(self):
+    def _oracle_params(self, spec=None):
+        """*spec*'s params; for the recipe's oracle (``None``) with ``--oracle-param`` on top."""
+        if spec is not None:
+            return dict(spec.get("params") or {})
         params = dict((RECIPE.get("oracle") or {}).get("params") or {})
         params.update(parse_oracle_params(self.config.get("oracle_param", None)))
         return params
 
-    def _load_oracle(self):
-        """``(oracle, kind, error)``: exactly one of oracle / error is set."""
-        spec = RECIPE.get("oracle")
+    def _load_oracle(self, spec=None):
+        """``(oracle, kind, error)``: exactly one of oracle / error is set.
+
+        *spec* ``None`` is the recipe's oracle (with the command-line overrides)."""
+        own = spec
+        spec = RECIPE.get("oracle") if spec is None else spec
         if not spec:
             return None, None, None
         kind = spec["kind"]
         try:
             module = load_inlined(kind, MEMDIVER_INLINED_SOURCES)
-            blob, source = self._sample_bytes(module)
-            oracle = module.build_oracle(self._oracle_params(), blob)
+            blob, source = self._sample_bytes(module, own)
+            oracle = module.build_oracle(self._oracle_params(own), blob)
             self._module_cost_us = getattr(module, "COST_US", None)
         except Exception as exc:  # any failure is reported per row, never fatal
             vollog.warning("oracle %s unavailable: %s", kind, exc)
@@ -808,6 +1109,8 @@ class MemDiverSynthGocryptfs(interfaces.plugins.PluginInterface):
 
     def _judge(self, candidates, oracle, kind, error, layer_name=None):
         """Filter, order, then verify the undecided candidates within the oracle budget."""
+        if getattr(self, "_chains", None):
+            return self._judge_chains(candidates, layer_name)
         proven_before = any(c.is_proven for c in candidates.values())
         pending = self._filter_candidates(candidates, oracle, kind, error)
         if not pending:
@@ -897,13 +1200,92 @@ class MemDiverSynthGocryptfs(interfaces.plugins.PluginInterface):
             "?" if cost is None else "%g" % cost,
             "unlimited" if left is None else "%.2f s" % left)
 
-    def _oracle_ctx(self, pending, layer_name):
-        """The pass ctx: the recipe's static ctx under found / layer / read."""
-        ctx = dict((RECIPE.get("oracle") or {}).get("ctx") or {})
+    def _oracle_ctx(self, pending, layer_name, static=None):
+        """The pass ctx: the static ctx (default: the recipe oracle's) under found / layer / ..."""
+        if static is None:
+            static = (RECIPE.get("oracle") or {}).get("ctx") or {}
+        ctx = dict(static)
         ctx["found"] = tuple(c.key for c in pending)
         ctx["layer"] = layer_name
         ctx["read"] = self._layer_reader(layer_name)
+        ctx["find"] = self._memory_finder(layer_name)
+        ctx["readable"] = self._memory_runs(layer_name)
         return ctx
+
+    def _memory_finder(self, layer_name):
+        """``find(needle) -> [offset]`` over the target's readable memory."""
+        runs = self._memory_runs(layer_name)
+        if runs is None:
+            return None
+
+        def find(needle):
+            return find_in_runs(runs(), bytes(needle))
+        return find
+
+    def _memory_runs(self, layer_name):
+        """``readable() -> [(start, bytes)]``: the target's readable memory.
+
+        The memory is read on the first call, once per target (only the latest target is
+        kept), and reading stops when the oracle budget runs out or at FIND_MAX_BYTES.
+        """
+        if layer_name is None:
+            return None
+        left = getattr(self, "_budget_left", None)
+        deadline = None if left is None else time.monotonic() + left
+
+        def readable():
+            cache = getattr(self, "_find_memory", None)
+            if cache is None or cache[0] != layer_name:
+                cache = self._find_memory = (layer_name,
+                                             self._readable_memory(layer_name, deadline))
+            return cache[1]
+        return readable
+
+    def _readable_memory(self, layer_name, deadline):
+        """``[(start, bytes)]`` of the target's readable runs (VMAs, slice runs, segments)."""
+        layer = self.context.layers[layer_name]
+        sections = getattr(self, "_layer_sections", {}).get(layer_name)
+        runs, total = [], 0
+        for start, length in self._readable_runs(layer, self._spans(layer_name, sections)):
+            if total >= FIND_MAX_BYTES or (deadline is not None and time.monotonic() >= deadline):
+                vollog.warning("ctx find on %s: read stopped after %d bytes (%s)", layer_name,
+                               total, "budget" if total < FIND_MAX_BYTES else "size cap")
+                break
+            length = min(length, FIND_MAX_BYTES - total)
+            runs.append((start, self._read_run(layer, start, length)))
+            total += length
+        return runs
+
+    @staticmethod
+    def _readable_runs(layer, spans):
+        """Mapped ``(start, length)`` runs of *spans*, adjacent pieces merged."""
+        mapping = getattr(layer, "mapping", None)
+        if mapping is None:  # a data layer: its spans are its bytes
+            return list(spans)
+        runs = []
+        for span_start, span_length in spans:
+            try:
+                for offset, size, _mapped, _mapped_size, _name in mapping(
+                        span_start, span_length, ignore_errors=True):
+                    if runs and runs[-1][0] + runs[-1][1] == offset:
+                        runs[-1] = (runs[-1][0], runs[-1][1] + size)
+                    else:
+                        runs.append((offset, size))
+            except exceptions.InvalidAddressException:
+                continue
+        return runs
+
+    @staticmethod
+    def _read_run(layer, start, length):
+        """*length* bytes from *start*, read in FIND_READ_CHUNK pieces; unreadable as zeros."""
+        chunks = []
+        for offset in range(start, start + length, FIND_READ_CHUNK):
+            size = min(FIND_READ_CHUNK, start + length - offset)
+            try:
+                chunks.append(bytes(layer.read(offset, size, pad=True)))
+            except exceptions.InvalidAddressException:
+                chunks.append(bytes(size))
+        return b"".join(chunks)
 
     def _layer_reader(self, layer_name):
         if layer_name is None:
@@ -965,8 +1347,102 @@ class MemDiverSynthGocryptfs(interfaces.plugins.PluginInterface):
             candidate.proven = "oracle:%s" % kind
         elif status == "rejected":
             self._reject(candidate, candidate.detail)
+        elif isinstance(verdict, dict) and verdict.get("undecided"):  # no evidence either way
+            candidate.proven = "unverified"
         else:
             candidate.proven = error_code(candidate.detail)
+
+    # ------------------------------------------------------- per-label oracles
+
+    def _load_chains(self, oracle, kind, error):
+        """``{label: [entry index]}`` from the recipe's ``label_oracles`` (``{}`` without).
+
+        ``self._entries[0]`` is the recipe's oracle (already armed); every other distinct
+        spec is armed once, so labels sharing an oracle share its per-target caches."""
+        default = RECIPE.get("oracle")
+        self._entries = [self._chain_entry(oracle, kind, error)]
+        armed = {json.dumps(default, sort_keys=True): 0} if default else {}
+        chains = {}
+        for label in sorted(RECIPE.get("label_oracles") or {}):
+            chain = []
+            for spec in RECIPE["label_oracles"][label]:
+                ident = json.dumps(spec, sort_keys=True)
+                if ident not in armed:
+                    armed[ident] = len(self._entries)
+                    self._entries.append(self._chain_entry(*self._load_oracle(spec),
+                                                           ctx=spec.get("ctx") or {}))
+                if armed[ident] not in chain:
+                    chain.append(armed[ident])
+            chains[label] = chain
+        return chains
+
+    def _chain_entry(self, oracle, kind, error, ctx=None):
+        """One armed oracle of the chains, with what ``_load_oracle`` noted on the plugin."""
+        if ctx is None:
+            ctx = (RECIPE.get("oracle") or {}).get("ctx") or {}
+        return {"oracle": oracle, "kind": kind, "error": error, "ctx": ctx,
+                "cost_us": getattr(self, "_module_cost_us", None),
+                "guessed": getattr(self, "_guessed_sample", False)}
+
+    def _chain_of(self, candidate):
+        """The candidate's entry indices: its labels' lists merged in order, else the default."""
+        chain = []
+        for label in candidate.labels:
+            for index in self._chains.get(label, ()):
+                if index not in chain:
+                    chain.append(index)
+        return chain or [0]
+
+    def _judge_chains(self, candidates, layer_name):
+        """Stage k verifies every undecided candidate with the k-th oracle of its chain."""
+        proven_before = any(c.is_proven for c in candidates.values())
+        todo = [c for c in candidates.values() if c.proven == "unverified"]
+        if not todo:
+            return
+        todo.sort(key=self._verify_order_key())
+        found = tuple(c.key for c in todo)
+        outcomes = dict((id(c), []) for c in todo)
+        for stage in range(max(len(self._chain_of(c)) for c in todo)):
+            for index, entry in enumerate(self._entries):
+                group = [c for c in todo if not c.is_proven
+                         and self._chain_of(c)[stage:stage + 1] == [index]]
+                if group:
+                    self._judge_stage(group, entry, found, layer_name, proven_before, outcomes)
+        for candidate in todo:
+            if not candidate.is_proven:
+                self._settle(candidate, outcomes[id(candidate)])
+
+    def _judge_stage(self, group, entry, found, layer_name, proven_before, outcomes):
+        """One oracle over *group*; an unproven candidate's verdict is kept for ``_settle``."""
+        self._module_cost_us, self._guessed_sample = entry["cost_us"], entry["guessed"]
+        oracle, kind = entry["oracle"], entry["kind"]
+        pending = self._filter_candidates(dict((id(c), c) for c in group), oracle, kind,
+                                          entry["error"])
+        if pending:
+            self._log_estimate(kind, oracle, len(pending))
+            ctx = self._oracle_ctx(pending, layer_name, entry["ctx"])
+            ctx["found"] = found
+            self._verify_in_order(pending, oracle, kind, ctx, proven_before)
+        for candidate in group:
+            if not candidate.is_proven:
+                outcomes[id(candidate)].append((kind, candidate.proven, candidate.detail))
+                candidate.proven, candidate.detail = "unverified", ""
+
+    @staticmethod
+    def _settle(candidate, outcomes):
+        """No oracle proved it: rejected if one rejected, else unverified, else the error."""
+        statuses = [status for _kind, status, _detail in outcomes]
+        for status in ("rejected", "unverified"):
+            if status in statuses:
+                candidate.proven = status
+                break
+        else:
+            candidate.proven = statuses[-1] if statuses else "unverified"
+        if len(outcomes) == 1:
+            candidate.detail = outcomes[0][2]
+        else:
+            candidate.detail = " | ".join(
+                "%s: %s" % (kind, detail or status) for kind, status, detail in outcomes)
 
     # ---------------------------------------------------------------- pipeline
 
@@ -974,11 +1450,13 @@ class MemDiverSynthGocryptfs(interfaces.plugins.PluginInterface):
         """Run the locators over every target and judge the candidates."""
         candidates, stats = {}, {"layers": [], "locators": {}}
         oracle, kind, error = self._load_oracle()
+        self._chains = self._load_chains(oracle, kind, error)
         exhaustive = bool(self.config.get("exhaustive", False))
         self._start_budget()
         started = time.time()
         for layer_name, is_slice, sections in self._scan_targets():
             stats["layers"].append(layer_name)
+            self._budget_left = self._budget_s  # each scan target gets the full budget
             for position, locator in enumerate(RECIPE["locators"]):
                 lstats = stats["locators"].setdefault(
                     "%d:%s" % (position, locator["kind"]), {"hits": 0})
@@ -993,6 +1471,8 @@ class MemDiverSynthGocryptfs(interfaces.plugins.PluginInterface):
                         continue
                     self._entropy_locator(layer_name, is_slice, sections, locator["params"],
                                           candidates, lstats)
+                elif locator["kind"] == "pointer_path":
+                    self._pointer_path_locator(layer_name, locator["params"], candidates, lstats)
                 else:
                     vollog.warning("locator %s is not implemented in this plugin",
                                    locator["kind"])
@@ -1014,10 +1494,14 @@ class MemDiverSynthGocryptfs(interfaces.plugins.PluginInterface):
         stats["proven"] = sum(1 for c in candidates.values() if c.is_proven)
         stats["oracle"] = {"kind": kind, "armed": oracle is not None, "error": error,
                            "budget_s": self._budget_s, "not_verified": self._budget_skipped}
+        if self._chains:
+            stats["oracle"]["chains"] = dict(
+                (label, [self._entries[i]["kind"] for i in chain])
+                for label, chain in self._chains.items())
         return candidates, stats
 
     def _start_budget(self):
-        """Arm the per-run oracle budget (seconds of verification, not of scanning)."""
+        """Parse the oracle budget (seconds of verification per scan target, not of scanning)."""
         try:
             self._budget_s = parse_oracle_budget(self.config.get("oracle_budget", None))
         except ValueError as exc:
@@ -1062,6 +1546,8 @@ class MemDiverSynthGocryptfs(interfaces.plugins.PluginInterface):
                 if len(rows) >= MAX_ROWS:
                     return rows
                 detail = "via %s" % "+".join(candidate.locators)
+                if candidate.labels:
+                    detail += "; path %s" % ",".join(candidate.labels)
                 if candidate.detail:
                     detail += "; " + candidate.detail
                 rows.append((key_offset, candidate.key.hex(),

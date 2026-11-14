@@ -175,6 +175,7 @@ from memdiver.app.tools_image import (
     image_profile_result,
     image_siblings_result,
 )
+from memdiver.app.tools_sibling_diff import sibling_diff_result
 
 # --- key finders (structure-based key recognition over captured bytes) --------
 from memdiver.app.tools_keyfinders import (
@@ -240,6 +241,7 @@ from memdiver.app.tools_vol3_fixtures import (
     vol3_fixture_put_result,
     vol3_fixture_run_result,
 )
+from memdiver.app.tools_vol3_referee import referee_result
 from memdiver.app.tools_vol3_sources import (
     vol3_source_get_result,
     vol3_source_list_result,
@@ -375,6 +377,8 @@ __all__ = [
     "image_processes_result",
     "image_extract_process_result",
     "image_siblings_result",
+    # the in-image sibling differential (R3): one image, N sibling processes.
+    "sibling_diff_result",
     # Volatility 3 — plugins over a .mdview into a case, saved queries, dev tools.
     "keyfinders_list_result",
     "keyfinders_scan_result",
@@ -413,6 +417,7 @@ __all__ = [
     "vol3_check_result",
     "vol3_import_parquet_result",
     "vol3_exec_result",
+    "referee_result",
     "vol3_write_config_result",
     "vol3_source_list_result",
     "vol3_source_get_result",

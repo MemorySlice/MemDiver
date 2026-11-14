@@ -2,7 +2,7 @@
 
 Every case is encrypted by the kernel's own dm-crypt target, so the vectors pin MemDiver's
 ``aes.dm_decrypt_unit`` to what Linux actually writes to disk, for every key size
-(AES-128/192/256-XTS), IV mode and sector geometry listed in ``CASES``. Keys and plaintext
+(AES-128/192/256-XTS, Serpent and Twofish XTS/CBC), IV mode and sector geometry listed in ``CASES``. Keys and plaintext
 are derived deterministically from ``SEED``, so a rerun on any kernel must reproduce the
 committed ``vectors.json`` byte for byte (``--check``).
 
@@ -39,6 +39,19 @@ CASES = [
 ] + [
     (spec, key_bytes, 512, False, 7)
     for spec in ("aes-cbc-plain64", "aes-cbc-plain64be", "aes-cbc-essiv:sha256")
+    for key_bytes in (16, 24, 32)
+]
+# Serpent and Twofish (appended, so every AES id above, and with it every AES vector, is unchanged).
+CASES += [
+    (cipher + spec, key_bytes, sector, large, iv_offset)
+    for cipher in ("serpent", "twofish")
+    for spec in ("-xts-plain64", "-xts-plain", "-xts-plain64be", "-xts-essiv:sha256")
+    for key_bytes in (32, 48, 64)
+    for sector, large, iv_offset in ((512, False, 7), (4096, True, 8))
+] + [
+    (cipher + spec, key_bytes, 512, False, 7)
+    for cipher in ("serpent", "twofish")
+    for spec in ("-cbc-plain64", "-cbc-plain64be", "-cbc-essiv:sha256")
     for key_bytes in (16, 24, 32)
 ]
 EQUAL_HALVES = [("aes-xts-plain64", key_bytes, 512, False, 7) for key_bytes in (32, 48, 64)]
@@ -91,7 +104,7 @@ def container_script(jobs):
             "  cp /dev/shm/%s.img /w/%s.cipher" % (cid, cid),
             "fi; losetup -d $L; rm -f /dev/shm/%s.img" % cid,
         ]
-    lines.append("grep -E '^(name|driver) ' /proc/crypto | paste - - | grep -E 'xts|cbc|essiv' | sort -u > /w/drivers.txt")
+    lines.append("grep -E '^(name|driver) ' /proc/crypto | paste - - | grep -E 'xts|cbc|essiv|serpent|twofish' | sort -u > /w/drivers.txt")
     return "\n".join(lines) + "\n"
 
 

@@ -780,6 +780,10 @@ def analyze_candidates(
     force: bool = False,
     heap_policy: str = "annotate",
     allocator: str = "auto",
+    align_by: str = "auto",
+    frames: str = "all",
+    propagate: bool = False,
+    entropy_from: str = "first",
 ) -> Dict[str, Any]:
     """N dumps in, a ranked candidate list out — with no oracle and no pcap.
 
@@ -846,8 +850,21 @@ def analyze_candidates(
     PRECONDITION when no usable heap annotation exists; "off" skips the heap
     analysis entirely. ``heap_status`` reports the annotation's status (absent
     under "off").
+
+    Consensus options (R3; every default leaves the output byte-identical):
+    ``align_by`` is the alignment REGIME (``auto`` | ``virtual_address`` |
+    ``module_relative`` | ``module_offset`` | ``file_offset``; not to be
+    confused with ``alignment``, the integer byte alignment of the reduction).
+    An explicit regime the dumps cannot supply is refused. ``frames="private"``
+    compares only frames private to one member of a set of process views of
+    ONE image. ``propagate=True`` appends pointer-propagated heap objects to a
+    VA / ``module_relative`` build (regions overlapping one carry
+    ``propagation``). ``entropy_from="all"`` gates and scores entropy over every
+    member's bytes (max), so ranks no longer depend on dump order.
     """
     from memdiver.engine.candidate_pipeline import (
+        ENTROPY_FROM_ALL,
+        ENTROPY_FROM_CHOICES,
         ORDERS,
         reduce_search_space,
         resolve_byte_classes,
@@ -871,6 +888,11 @@ def analyze_candidates(
     if order not in ORDERS:
         raise CapabilityError(
             f"order={order!r} is not one of {ORDERS}",
+            category=ErrorCategory.INVALID_INPUT,
+        )
+    if entropy_from not in ENTROPY_FROM_CHOICES:
+        raise CapabilityError(
+            f"entropy_from={entropy_from!r} is not one of {ENTROPY_FROM_CHOICES}",
             category=ErrorCategory.INVALID_INPUT,
         )
     try:
@@ -897,6 +919,8 @@ def analyze_candidates(
             [str(p) for p in paths], normalize=normalize,
             key_material=km, on_source=_observe, region_filter=region_filter,
             force=force, allocator=allocator_for_policy(allocator, heap_policy),
+            alignment=align_by, frames=frames, propagate=propagate,
+            member_slabs=entropy_from == ENTROPY_FROM_ALL,
         )
     except (OSError, ValueError) as exc:
         raise CapabilityError(
@@ -919,6 +943,9 @@ def analyze_candidates(
             heap_runs=heap_runs,
             heap_chunks=heap_chunks,
             heap_policy=heap_policy,
+            entropy_from=entropy_from,
+            member_data=cm.member_slabs,
+            object_rows=cm.object_rows or None,
         )
     except ValueError as exc:
         # An unsatisfiable filter combination (the clearest being an

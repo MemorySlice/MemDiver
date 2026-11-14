@@ -62,7 +62,7 @@ export function HeapChunkInspector({ dumpPath }: Props) {
           <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5" data-testid="heap-inspector-extra">
             {extra.map(([key, value]) => (
               <div key={key} className="contents" data-field={key}>
-                <dt className="font-mono md-text-muted">{key}</dt>
+                <dt className="font-mono md-text-muted">{t(`inspector.fieldLabels.${key}`, { defaultValue: key })}</dt>
                 <dd className="font-mono break-all">{formatFieldValue(key, value)}</dd>
               </div>
             ))}

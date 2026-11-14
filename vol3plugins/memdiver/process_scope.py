@@ -107,8 +107,10 @@ def targets(context, config, plugin_name: str, wanted: Callable[[str], bool]) ->
     if metadata.get("msl"):
         return [msl_target(context, base, metadata, pids, all_regions)]
     if kernel_module(context, config) is None:
-        raise ValueError("%s needs a .msl process slice or a Linux image with symbols (it "
-                         "reads process virtual memory)" % plugin_name)
+        # A named refusal, not a traceback: the image has no usable symbol table.
+        vollog.error("%s refused: it needs a .msl process slice or a Linux image with symbols "
+                     "(it reads process virtual memory); no kernel was identified", plugin_name)
+        return []
     return process_targets(context, config["kernel"], pids, wanted, all_regions)
 
 

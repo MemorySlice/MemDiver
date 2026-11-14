@@ -237,6 +237,10 @@ def analysis_candidates(req: AnalysisCandidatesRequest):
         force=req.force_memory,
         heap_policy=req.heap_policy,
         allocator=req.allocator,
+        align_by=req.align_by,
+        frames=req.frames,
+        propagate=req.propagate,
+        entropy_from=req.entropy_from,
     )
 
 

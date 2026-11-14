@@ -39,6 +39,13 @@ with a single training window they would otherwise be copied into the plugin.
 The provenance never records ``sha256(key)`` either (it is the ESSIV key of
 ``cbc-essiv:sha256``); it records a domain-separated :func:`key_id`.
 
+:func:`recipe_from_pointer_paths` builds a recipe whose first locator is a
+``pointer_path``: the pointer chains from a module global to the key that are
+identical in every source (``engine.pointer_paths``), each under a label (the
+key's role when the caller names it, else ``path#k``). It needs process
+memory with a VMA listing (``.mdview`` views, image-extracted ``.msl``) and
+is what a synthesis uses when no anchor survives across sibling sessions.
+
 Layering: ``architect`` imports ``engine``/``core``/``oracles`` only inside
 functions (``engine.vol3_emit`` imports ``architect`` at module level).
 """
@@ -67,7 +74,7 @@ logger = logging.getLogger("memdiver.architect.vol3_recipe")
 SCHEMA_ID = "memdiver-vol3-recipe/2"
 TEMPLATE_PATH = Path(__file__).resolve().parent / "templates" / "vol3_plugin_v2.py.tmpl"
 
-IMPLEMENTED_LOCATORS = ("anchor_regex", "entropy")
+IMPLEMENTED_LOCATORS = ("anchor_regex", "entropy", "pointer_path")
 RESERVED_LOCATORS = ("yara", "artifact_window", "aes_schedule", "pubkey_adjacency",
                      "kernel_struct")
 CANDIDATE_LAYOUTS = ("single",)
@@ -116,6 +123,10 @@ class DegenerateAnchorError(RecipeError):
 
 class HighEntropyContextError(RecipeError):
     """A static anchor run looks like a neighbouring secret (see the module docstring)."""
+
+
+class NoPointerPathError(RecipeError):
+    """No pointer path to the key is identical in every source."""
 
 
 # --------------------------------------------------------------------------
@@ -220,7 +231,7 @@ class OracleSample:
 
 
 #: ctx keys the generated plugin fills at run time; a recipe's static ctx may not set them.
-RUNTIME_ORACLE_CTX_KEYS = ("found", "layer", "read", "offset", "locators")
+RUNTIME_ORACLE_CTX_KEYS = ("found", "layer", "read", "find", "offset", "locators")
 
 
 @dataclass(frozen=True)
@@ -303,6 +314,10 @@ class PluginRecipe:
     oracle: Optional[OracleSpec] = None
     exporter: Exporter = field(default_factory=Exporter)
     provenance: Mapping[str, Any] = field(default_factory=dict)
+    #: Per pointer-path label, the ordered oracles that may prove its candidates
+    #: (a multi-key recipe, :mod:`architect.vol3_recipe_multikey`); a candidate is
+    #: proven by the FIRST that proves it. Empty: ``oracle`` judges every candidate.
+    label_oracles: Mapping[str, Tuple[OracleSpec, ...]] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         for label, value in (("name", self.name), ("class_name", self.class_name)):
@@ -312,15 +327,20 @@ class PluginRecipe:
             raise RecipeError("a recipe needs at least one locator")
         object.__setattr__(self, "locators", tuple(self.locators))
         object.__setattr__(self, "provenance", dict(self.provenance))
+        object.__setattr__(self, "label_oracles", _checked_label_oracles(self.label_oracles))
 
     def to_dict(self) -> dict:
-        return {"schema": SCHEMA_ID, "name": self.name, "class_name": self.class_name,
+        data = {"schema": SCHEMA_ID, "name": self.name, "class_name": self.class_name,
                 "description": self.description,
                 "locators": [loc.to_dict() for loc in self.locators],
                 "decoder": self.decoder.to_dict(),
                 "oracle": self.oracle.to_dict() if self.oracle else None,
                 "exporter": self.exporter.to_dict(),
                 "provenance": dict(self.provenance)}
+        if self.label_oracles:  # omitted when empty: single-key recipes stay byte-identical
+            data["label_oracles"] = {label: [spec.to_dict() for spec in chain]
+                                     for label, chain in self.label_oracles.items()}
+        return data
 
     def to_json(self) -> str:
         return json.dumps(self.to_dict(), indent=1, sort_keys=True)
@@ -338,6 +358,8 @@ class PluginRecipe:
             oracle=OracleSpec.from_dict(oracle) if oracle else None,
             exporter=Exporter.from_dict(data.get("exporter") or {}),
             provenance=dict(data.get("provenance") or {}),
+            label_oracles={str(label): tuple(OracleSpec.from_dict(s) for s in chain)
+                           for label, chain in (data.get("label_oracles") or {}).items()},
         )
 
     @classmethod
@@ -346,6 +368,35 @@ class PluginRecipe:
 
     def anchor_locators(self) -> List[Locator]:
         return [loc for loc in self.locators if loc.kind == "anchor_regex"]
+
+    def oracle_kinds(self) -> List[str]:
+        """Every oracle format the plugin inlines, once each, in first-use order."""
+        specs = ([self.oracle] if self.oracle else []) + [
+            spec for chain in self.label_oracles.values() for spec in chain]
+        return list(OrderedDict.fromkeys(spec.kind for spec in specs))
+
+
+#: A pointer-path label is shown in a row's Detail as ``path <a>,<b>; ...``.
+_LABEL = re.compile(r"^[A-Za-z0-9_.:#-]{1,64}$")
+
+
+def check_label(label: Any) -> str:
+    """*label* when it can name a pointer path in a row's Detail, else RecipeError."""
+    if not isinstance(label, str) or not _LABEL.match(label):
+        raise RecipeError(f"label {label!r} must be 1-64 of A-Z a-z 0-9 _ . : # -")
+    return label
+
+
+def _checked_label_oracles(value: Optional[Mapping[str, Any]]
+                           ) -> Dict[str, Tuple[OracleSpec, ...]]:
+    """``{label: (OracleSpec, ...)}``: safe labels, each with >= 1 oracle."""
+    checked: Dict[str, Tuple[OracleSpec, ...]] = {}
+    for label, chain in dict(value or {}).items():
+        specs = tuple(chain)
+        if not specs or not all(isinstance(s, OracleSpec) for s in specs):
+            raise RecipeError(f"label {label!r} needs a non-empty list of oracles")
+        checked[check_label(label)] = specs
+    return checked
 
 
 # --------------------------------------------------------------------------
@@ -405,6 +456,32 @@ def _check_renderable(recipe: PluginRecipe) -> None:
                 f"v2 template yet; implemented: {IMPLEMENTED_LOCATORS}")
     for locator in recipe.anchor_locators():
         _check_anchor_tokens(locator, recipe.decoder)
+    for locator in recipe.locators:
+        if locator.kind == "pointer_path":
+            _check_pointer_paths(locator)
+
+
+_POINTER_PATH_INT_FIELDS = ("root_offset", "final_offset")
+
+
+def _is_int(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _check_pointer_paths(locator: Locator) -> None:
+    """A ``pointer_path`` locator holds >= 1 path: module, integer offsets, a label."""
+    paths = locator.params.get("paths")
+    if not isinstance(paths, list) or not paths:
+        raise RecipeError("pointer_path locator needs a non-empty 'paths' list")
+    for index, path in enumerate(paths):
+        if not isinstance(path, dict) or not path.get("module") or not path.get("label"):
+            raise RecipeError(f"pointer path {index} needs 'module' and 'label'")
+        values = [path.get(k) for k in _POINTER_PATH_INT_FIELDS] + list(path.get("hops") or [])
+        if not all(_is_int(v) for v in values):
+            raise RecipeError(f"pointer path {index}: root_offset, hops and final_offset "
+                              f"must be integers")
+        if "key_length" in path and not (_is_int(path["key_length"]) and path["key_length"] > 0):
+            raise RecipeError(f"pointer path {index}: key_length must be a positive integer")
 
 
 def _check_anchor_tokens(locator: Locator, decoder: Decoder) -> None:
@@ -457,11 +534,12 @@ def _pattern_length(recipe: PluginRecipe) -> int:
 
 def oracle_bundle(recipe: PluginRecipe) -> str:
     """The inlined-oracle bundle text for ``recipe`` (``oracles.embed.render_bundle``)."""
-    if recipe.oracle is None:
+    kinds = recipe.oracle_kinds()
+    if not kinds:
         return _NO_ORACLE_BUNDLE
     from memdiver.oracles.embed import render_bundle
 
-    return render_bundle([recipe.oracle.kind])
+    return render_bundle(kinds)
 
 
 def render(recipe: PluginRecipe, *, bundle: Optional[str] = None) -> str:
@@ -898,12 +976,8 @@ def recipe_from_located_key(
         Locator("anchor_regex", {"pattern": pattern["wildcard_pattern"],
                                  "static_ratio": pattern["static_ratio"],
                                  "max_hits": int(max_anchor_hits), "alignment": 1}),
-        Locator("entropy", {"threshold": (entropy_threshold_for(key_length)
-                                          if entropy_threshold is None
-                                          else float(entropy_threshold)),
-                            "mode": entropy_mode,
-                            "step": _inferred_step(occurrences),
-                            "max_candidates": int(max_entropy_candidates)}),
+        _entropy_locator(key_length, occurrences, entropy_threshold, entropy_mode,
+                         max_entropy_candidates),
     )
     oracle = _oracle_spec(oracle_kind, oracle_sample_path, oracle_params, keys[0], diagnostics,
                           ctx=oracle_ctx)
@@ -917,6 +991,120 @@ def recipe_from_located_key(
                                            opener=opener)
     return recipe, {"reference_data": reference, "expected_offset": expected,
                     "diagnostics": diagnostics, "pattern": pattern}
+
+
+def _entropy_locator(key_length: int, occurrences: Sequence[_Occurrence],
+                     threshold: Optional[float], mode: str, max_candidates: int) -> Locator:
+    """The entropy locator both builders append (step inferred from the key alignment)."""
+    return Locator("entropy", {"threshold": (entropy_threshold_for(key_length)
+                                             if threshold is None else float(threshold)),
+                               "mode": mode,
+                               "step": _inferred_step(occurrences),
+                               "max_candidates": int(max_candidates)})
+
+
+def recipe_from_pointer_paths(
+    dump_paths: Sequence[Union[str, Path]],
+    key_hex: Union[str, Sequence[str]],
+    *,
+    oracle_kind: Optional[str],
+    oracle_sample_path: Optional[Union[str, Path]] = None,
+    oracle_params: Optional[Mapping[str, Any]] = None,
+    oracle_ctx: Optional[Mapping[str, Any]] = None,
+    name: str = "memdiver_secret",
+    class_name: Optional[str] = None,
+    description: str = "",
+    key_label: Optional[str] = None,
+    view: Optional[str] = None,
+    key_material: Optional[Dict[str, Any]] = None,
+    entropy_threshold: Optional[float] = None,
+    entropy_mode: str = "fallback",
+    max_entropy_candidates: int = DEFAULT_MAX_ENTROPY_CANDIDATES,
+    is_cancelled: Optional[Callable[[], bool]] = None,
+    opener: Optional[Callable[..., Any]] = None,
+) -> Tuple[PluginRecipe, Dict[str, Any]]:
+    """A recipe whose first locator follows the pointer paths common to every source.
+
+    The sources must be process memory with a VMA listing (``.mdview`` views,
+    image-extracted ``.msl``), one key per source (or one for all). Each
+    common path is labelled *key_label* (the key's role, e.g. ``enc_c2s``)
+    or ``path#k``. The entropy locator stays as a fallback, so the in-process
+    self-test over a flat slice still finds the key. *opener* / *is_cancelled*
+    as in :func:`recipe_from_located_key`.
+
+    Raises :class:`NoPointerPathError` (with the reason) when no path is
+    identical in every source.
+    """
+    paths = [str(Path(p).expanduser()) for p in dump_paths]
+    if not paths:
+        raise RecipeError("need at least one dump")
+    keys = _keys_per_dump(paths, key_hex)
+    key_length = len(keys[0])
+    occurrences = locate_occurrences(paths, keys, view=view, key_material=key_material,
+                                     is_cancelled=is_cancelled, opener=opener)
+    learned = _learn_pointer_paths(paths, keys, key_material, opener, is_cancelled)
+    if not learned.paths:
+        raise NoPointerPathError(f"no pointer path to the key is identical in all "
+                                 f"{len(paths)} sources: {learned.reason}")
+    labels = pointer_path_labels(len(learned.paths), key_label)
+    locators = (
+        Locator("pointer_path", {"paths": [p.to_params(label)
+                                           for p, label in zip(learned.paths, labels)]}),
+        _entropy_locator(key_length, occurrences, entropy_threshold, entropy_mode,
+                         max_entropy_candidates),
+    )
+    diagnostics: List[Dict[str, Any]] = [{
+        "code": "vol3_recipe.pointer_path", "severity": "info",
+        "message": f"{len(learned.paths)} pointer path(s) to the key are identical in all "
+                   f"{len(paths)} sources", "details": learned.summary()}]
+    oracle = _oracle_spec(oracle_kind, oracle_sample_path, oracle_params, keys[0], diagnostics,
+                          ctx=oracle_ctx)
+    provenance = _provenance(paths, keys, occurrences, 0, 0, (), view)
+    provenance.update(generator="memdiver.architect.vol3_recipe.recipe_from_pointer_paths",
+                      pointer_paths=[p.describe() for p in learned.paths])
+    recipe = PluginRecipe(
+        name=name, class_name=class_name or _class_name_for(name),
+        description=description or f"Secret reached by a pointer path ({key_length}-byte key)",
+        locators=locators, decoder=Decoder(0, key_length), oracle=oracle, provenance=provenance)
+    reference, expected = _reference_slice(occurrences[0], key_length, view, key_material,
+                                           opener=opener)
+    return recipe, {"reference_data": reference, "expected_offset": expected,
+                    "diagnostics": diagnostics, "pointer_paths": learned.summary()}
+
+
+def pointer_path_labels(count: int, key_label: Optional[str]) -> List[str]:
+    """One label per kept path: the caller's *key_label* for all, else ``path#k``."""
+    return [key_label if key_label else f"path#{k}" for k in range(count)]
+
+
+def _learn_pointer_paths(paths: Sequence[str], keys: Sequence[bytes],
+                         key_material: Optional[Dict[str, Any]],
+                         opener: Optional[Callable[..., Any]],
+                         is_cancelled: Optional[Callable[[], bool]]) -> Any:
+    """``engine.pointer_paths.learn_paths_from_sources`` over the opened *paths*."""
+    from contextlib import ExitStack
+
+    from memdiver.engine.pointer_paths import learn_paths_from_sources
+
+    with ExitStack() as stack:
+        sources = _open_pointer_sources(stack, paths, key_material, opener)
+        return learn_paths_from_sources(sources, keys, is_cancelled=is_cancelled)
+
+
+def _open_pointer_sources(stack: Any, paths: Sequence[str],
+                          key_material: Optional[Dict[str, Any]],
+                          opener: Optional[Callable[..., Any]]) -> List[Any]:
+    """*paths* opened on *stack*; :class:`NoPointerPathError` if one has no VMA listing."""
+    from memdiver.core.dump_source import open_dump
+    from memdiver.core.module_relative import alignment_vmas
+
+    sources = [stack.enter_context((opener or open_dump)(Path(p), **(key_material or {})))
+               for p in paths]
+    flat = [Path(p).name for p, s in zip(paths, sources) if not alignment_vmas(s)]
+    if flat:
+        raise NoPointerPathError(f"pointer paths need process memory with a VMA listing "
+                                 f"(.mdview views or image-extracted .msl): {flat}")
+    return sources
 
 
 def _oracle_spec(kind: Optional[str], sample_path: Optional[Union[str, Path]],
@@ -1010,9 +1198,42 @@ def _provenance(paths: Sequence[str], keys: Sequence[bytes],
         # The keys themselves are never written out; their (domain-separated)
         # digests correlate.
         "key_id_sha256": sorted({key_id(k) for k in keys}),
-        "dumps": [{"name": Path(p).name, "sha256": digest, "offsets": per_dump.get(p, [])}
+        "dumps": [_provenance_dump(p, digest, per_dump.get(p, []))
                   for p, digest in zip(paths, _dump_digests(paths))],
     }
+
+
+def _provenance_dump(path: str, digest: str, offsets: List[int]) -> Dict[str, Any]:
+    """One dump's provenance entry; an image-derived capture also records WHAT it is.
+
+    A native ``.msl`` / raw dump keeps exactly ``{name, sha256, offsets}``. For a
+    ``.mdview`` the ``sha256`` is the descriptor file's, which says nothing about
+    the memory, so ``capture`` adds the image sha256, view kind and pid (an
+    extracted ``.msl`` whose note names its image gets the same field).
+    """
+    entry: Dict[str, Any] = {"name": Path(path).name, "sha256": digest, "offsets": offsets}
+    capture = _capture_provenance(path)
+    if capture is not None:
+        entry["capture"] = capture
+    return entry
+
+
+def _capture_provenance(path: str) -> Optional[Dict[str, Any]]:
+    """``{kind, image_sha256, view, pid}`` of an image-derived capture, else ``None``.
+
+    Only a digest leaves here: a descriptor without an image sha256 records
+    ``image_sha256: None`` (never the image's absolute path).
+    """
+    from memdiver.engine.artifact_validation import capture_identity
+
+    identity = capture_identity(path)
+    if identity[0] != "view":
+        return None
+    _kind, image, view, pid = identity
+    sha = str(image).lower()
+    is_digest = len(sha) == 64 and all(c in "0123456789abcdef" for c in sha)
+    return {"kind": "view", "image_sha256": sha if is_digest else None,
+            "view": view, "pid": pid}
 
 
 #: sha256 per (realpath, size, mtime_ns, inode): a re-synthesis over the same

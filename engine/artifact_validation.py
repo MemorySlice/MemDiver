@@ -161,8 +161,11 @@ def capture_identity(path: str) -> Tuple[Any, ...]:
 
     ``.mdview`` descriptors: ``("view", image sha256 (else resolved image path),
     view kind, pid)`` - two descriptor files on the same image+pid are ONE
-    capture, different pids of one image are different captures. Anything else
-    (or an unreadable descriptor): ``("path", resolved path)``."""
+    capture, different pids of one image are different captures. An ``.msl``
+    MemDiver EXTRACTED from an image (its import note names ``image_sha256`` and
+    ``pid``) is that same process view: ``("view", image sha256, "process", pid)``,
+    so it and the ``.mdview`` it came from compare equal. Anything else (a native
+    ``.msl``, a raw dump, an unreadable file): ``("path", resolved path)``."""
     from pathlib import Path
 
     p = Path(path).expanduser()
@@ -175,7 +178,88 @@ def capture_identity(path: str) -> Tuple[Any, ...]:
             return ("view", image, d.view.value, d.pid)
         except (ValueError, KeyError, TypeError, OSError):
             pass
+    if p.suffix == ".msl" and p.is_file():
+        extracted = extracted_msl_origin(p)
+        if extracted is not None:
+            return process_capture_identity(*extracted)
     return ("path", resolved)
+
+
+def process_capture_identity(image_sha256: str, pid: int) -> Tuple[Any, ...]:
+    """The :func:`capture_identity` of process *pid* of the image with that sha256."""
+    from memdiver.core.image.view_descriptor import ViewKind
+    return ("view", str(image_sha256), ViewKind.PROCESS.value, int(pid))
+
+
+def is_held_out(identity: Optional[Tuple[Any, ...]], learned: Iterable[Tuple[Any, ...]]) -> bool:
+    """True only for a KNOWN identity no learned capture shares (never claimed by default)."""
+    return identity is not None and identity not in set(learned)
+
+
+#: Note keys of an image extraction (``msl.image_extract._note``) naming its origin.
+_NOTE_IMAGE_SHA, _NOTE_PID = "image_sha256", "pid"
+
+
+def extracted_msl_origin(path: Any) -> Optional[Tuple[str, int]]:
+    """``(image sha256, pid)`` of an image-extracted ``.msl``, else ``None``.
+
+    Read from the IMPORT_PROVENANCE note ``msl.image_extract`` writes (a
+    region-filtered copy keeps it). A native capture, an encrypted file this
+    call cannot read, or a note without both fields gives ``None``. The
+    16-byte header is peeked first, so only a plaintext IMPORTED file is
+    opened (a native capture or an encrypted container never is).
+    """
+    if not _plain_imported_msl(path):
+        return None
+    try:
+        from memdiver.msl.reader import MslReader
+        from memdiver.msl.source_format import IMAGE_EXTRACT_NOTE_MARKER, reader_is_image_extracted
+        with MslReader(path) as reader:
+            if not reader_is_image_extracted(reader):
+                return None
+            notes = [p.note or "" for p in reader.collect_import_provenance()]
+    except Exception:  # noqa: BLE001 - identity is best effort: unreadable -> a path identity
+        return None
+    for note in notes:
+        if IMAGE_EXTRACT_NOTE_MARKER in note:
+            origin = parse_extract_note(note)
+            if origin is not None:
+                return origin
+    return None
+
+
+#: ``.msl`` file header: magic (8 bytes), endianness, size, version, flags u32 LE at 0x0C.
+_MSL_FLAGS_AT, _MSL_HEADER_PEEK = 0x0C, 0x10
+
+
+def _plain_imported_msl(path: Any) -> bool:
+    """Header peek: an ``.msl`` with the IMPORTED flag and without ENCRYPTED."""
+    import struct
+
+    from memdiver.msl.enums import HeaderFlag
+    from memdiver.msl.reader import FILE_MAGIC
+    try:
+        with open(path, "rb") as handle:
+            head = handle.read(_MSL_HEADER_PEEK)
+    except OSError:
+        return False
+    if len(head) < _MSL_HEADER_PEEK or head[:8] != FILE_MAGIC:
+        return False
+    flags = struct.unpack_from("<I", head, _MSL_FLAGS_AT)[0]
+    return bool(flags & HeaderFlag.IMPORTED) and not flags & HeaderFlag.ENCRYPTED
+
+
+def parse_extract_note(note: str) -> Optional[Tuple[str, int]]:
+    """``(image_sha256, pid)`` from ``"<marker>; image_sha256=..; pid=..; ..."``; first value wins."""
+    fields: Dict[str, str] = {}
+    for segment in note.split(";"):
+        key, sep, value = segment.partition("=")
+        if sep and key.strip() not in fields:
+            fields[key.strip()] = value.strip()
+    sha, pid = fields.get(_NOTE_IMAGE_SHA, ""), fields.get(_NOTE_PID, "")
+    if not sha or not pid.isdigit():
+        return None
+    return sha.lower(), int(pid)
 
 
 def validation_record(learned_on: Sequence[str], results: Sequence[HeldOutResult],

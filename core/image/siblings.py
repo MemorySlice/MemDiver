@@ -85,6 +85,8 @@ class TaskFacts:
     start_brk: int = 0
     #: Kernel evidence of fork lineage (``None``: not read, e.g. a one-member identity).
     evidence: Optional[rule.Evidence] = None
+    #: Script an interpreter process runs (``None``: not an interpreter / unreadable).
+    script: Optional[str] = None
 
     @property
     def identity(self) -> Tuple[str, str]:
@@ -99,7 +101,7 @@ class TaskFacts:
     @property
     def record(self) -> "rule.Record":
         return rule.Record(self.pid, self.ppid, self.comm, self.exe_path, self.build_id,
-                           self.build_id_source, self.layout, self.evidence)
+                           self.build_id_source, self.layout, self.evidence, self.script)
 
 
 @dataclass(frozen=True)
@@ -332,8 +334,17 @@ def _task_facts(image_ctx: ImageContext, task: Any, pid: int, ppid: int, mm: int
     text_vma, header_vma = _exe_vmas(mm_obj, vmas)
     exe_path = _exe_path(image_ctx, text_vma, task)
     build_id, error = _read_build_id(image_ctx, task, header_vma, layer)
-    return TaskFacts(pid, ppid, _comm(task), mm, aslr, exe_path, build_id,
-                     "elf_note" if build_id else None, error, _int_field(mm_obj, "start_brk"))
+    comm = _comm(task)
+    script = _read_script(task, layer, exe_path, comm)
+    return TaskFacts(pid, ppid, comm, mm, aslr, exe_path, build_id,
+                     "elf_note" if build_id else None, error, _int_field(mm_obj, "start_brk"),
+                     script=script)
+
+
+def _read_script(task: Any, layer: Optional[Any], exe_path: Optional[str], comm: str
+                 ) -> Optional[str]:
+    from memdiver.vol3plugins.memdiver import sibling_evidence
+    return sibling_evidence.read_script(task, layer, exe_path, comm)
 
 
 def _exe_vmas(mm_obj: Any, vmas: Optional[List[Any]] = None

@@ -20,6 +20,7 @@ import { failureCode } from "./failure-details";
 import { ProcessTable } from "./ProcessTable";
 import { isMdview, openViewInWorkspace } from "./open-view-in-workspace";
 import { processListGate } from "./process-list-gate";
+import { SiblingsSection } from "./SiblingsSection";
 import { PAKUNODA_REPO_URL } from "./third-party";
 import { useImageJob } from "./useImageJob";
 
@@ -227,6 +228,7 @@ export function ImagePanel() {
           selectedPid={selectedPid} onSelect={(row) => useSelectionStore.getState().setPid(row.pid)} />}
       {(gate === "none" || gate === "physical") &&
         <p className="md-text-muted" data-testid="processes-need-kernel-view">{t("processes.needKernelView")}</p>}
+      {hasImage && <SiblingsSection />}
     </div>
   );
 }

@@ -35,6 +35,7 @@ Python 3.8 syntax.
 """
 import collections
 import logging
+import re
 from typing import Any, Dict, Iterable, Iterator, List, Mapping, Optional, Sequence, Set, Tuple
 
 from volatility3.framework import exceptions
@@ -120,10 +121,68 @@ def entry_is_writable(entry: Optional[int]) -> bool:
     return entry is not None and entry_is_resident(entry) and bool(entry & PTE_RW)
 
 
-def entry_is_dirty(entry: Optional[int]) -> bool:
-    """Hardware Dirty or the shadow-stack SavedDirty bit."""
-    return entry is not None and entry_is_resident(entry) and bool(
-        entry & (PTE_DIRTY | PTE_SAVED_DIRTY))
+def entry_is_dirty(entry: Optional[int], saved_dirty: bool = False) -> bool:
+    """Hardware Dirty, plus the shadow-stack SavedDirty bit when ``saved_dirty`` (pass
+    ``pte_rules_for_kernel(release).saved_dirty``: bit 58 is SavedDirty only on 6.6+).
+
+    Soft-dirty (bit 11, ``clear_refs`` tracking) is NEVER dirty: it records "written since
+    the last clear", and a page that was never written can carry it too.
+    """
+    mask = PTE_DIRTY | (PTE_SAVED_DIRTY if saved_dirty else 0)
+    return entry is not None and entry_is_resident(entry) and bool(entry & mask)
+
+
+#: First kernel where bit 58 is ``_PAGE_SAVED_DIRTY`` (shadow-stack support, 6.6). Before it
+#: the bit is a software bit (``_PAGE_DEVMAP`` on 4.x-6.5): reading it as "dirty" is wrong.
+SAVED_DIRTY_MIN_KERNEL = (6, 6)
+
+#: Which PTE rules a classification applied: ``saved_dirty`` (bit 58 counts as dirty) and
+#: ``source`` (the kernel release it was decided from, or why it was not).
+PteRules = collections.namedtuple("PteRules", "saved_dirty source")
+
+#: The pre-gate behaviour (bit 58 always dirty): wrong on 4.x-6.5, where bit 58 is
+#: ``_PAGE_DEVMAP``. Kept for callers that ask for it explicitly; never a default.
+LEGACY_RULES = PteRules(True, "unspecified")
+#: Rules of a caller that did not say which kernel it walked: like an unknown kernel,
+#: SavedDirty is NOT applied (pass :func:`pte_rules_for_kernel` rules to apply it on 6.6+).
+SAFE_RULES = PteRules(False, "unspecified")
+
+
+def parse_kernel_release(release: str) -> Optional[Tuple[int, int]]:
+    """``(major, minor)`` of ``6.8.0-136-generic``, ``None`` when it is not a release string."""
+    match = re.match(r"\s*(\d+)\.(\d+)", release or "")
+    return (int(match.group(1)), int(match.group(2))) if match else None
+
+
+def pte_rules_for_kernel(release: str) -> PteRules:
+    """The PTE rules of kernel ``release``; an unknown release never applies SavedDirty."""
+    version = parse_kernel_release(release)
+    if version is None:
+        return PteRules(False, "kernel unknown")
+    return PteRules(version >= SAVED_DIRTY_MIN_KERNEL, release.split()[0])
+
+
+def describe_rules(rules: PteRules) -> str:
+    """One line naming the rules applied (logged once per classification)."""
+    return "pte rules [%s]: saved-dirty(bit58)=%s (kernel>=%d.%d), soft-dirty(bit11)=ignored" % (
+        rules.source, "on" if rules.saved_dirty else "off", *SAVED_DIRTY_MIN_KERNEL)
+
+
+def kernel_release_of(context: Any, kernel: Any) -> str:
+    """``uname -r`` from ``linux_banner`` ('' when it cannot be read)."""
+    try:
+        layer = context.layers[kernel.layer_name]
+        address = kernel.offset + kernel.get_symbol("linux_banner").address
+        text = layer.read(address, 256, pad=True)
+    except Exception:  # any symbol/layer failure: the kernel is simply unknown
+        return ""
+    match = re.search(rb"Linux version (\S+)", text)
+    return match.group(1).decode("ascii", "replace") if match else ""
+
+
+def rules_for_image(context: Any, kernel: Any) -> PteRules:
+    """The PTE rules of the image ``kernel`` (module) lives in."""
+    return pte_rules_for_kernel(kernel_release_of(context, kernel))
 
 
 def entry_phys(entry: int, page_size: int = PAGE_SIZE, phys_bits: int = DEFAULT_PHYS_BITS) -> int:
@@ -292,7 +351,9 @@ def _huge_zero_pfn(kernel: Any) -> Optional[int]:
         for name in ("huge_zero_folio", "huge_zero_page"):
             if kernel.has_symbol(name):
                 return _pointer_pfn(kernel, int(kernel.object_from_symbol(name)))
-    except exceptions.InvalidAddressException:
+    except (exceptions.InvalidAddressException, TypeError, ValueError):
+        # TypeError/ValueError: the ISF knows the symbol but not its type (a ``Void`` object on
+        # a kernel built without that DWARF, e.g. 4.15): unlabelled, never fatal.
         vollog.warning("huge zero page unreadable; huge zero pages unlabelled")
     return None
 
@@ -311,20 +372,23 @@ def _pointer_pfn(kernel: Any, page_address: int) -> Optional[int]:
 # --- the classifier -----------------------------------------------------------------------
 
 def classify_frames(members: Mapping[Any, Iterable[Tuple[Any, PageFrame]]],
-                    zero_pfns: Iterable[int] = ()) -> FrameClassification:
+                    zero_pfns: Iterable[int] = (),
+                    rules: PteRules = SAFE_RULES) -> FrameClassification:
     """Label every page of every member (see the module docstring for the tiers).
 
     ``members`` maps a member id (e.g. a pid) to its ``(vma, frame)`` pairs; ``vma`` needs
     ``vm_flags`` and ``file_backed``. Returns the classified pages (member order, then walk
-    order) and per-member accounting in bytes.
+    order) and per-member accounting in bytes. ``rules`` says which PTE bits mean dirty (see
+    :func:`pte_rules_for_kernel`); the rules applied are logged once per call.
     """
+    vollog.info("%s", describe_rules(rules))
     walked = {member: list(pairs) for member, pairs in members.items()}
     zero = frozenset(zero_pfns)
     owners, writers = _frame_index(walked, zero)
     pages = []
     for member, pairs in walked.items():
         for vma, frame in pairs:
-            pages.append(_classify_page(member, vma, frame, zero, owners, writers))
+            pages.append(_classify_page(member, vma, frame, zero, owners, writers, rules))
     return FrameClassification(pages, {m: account(p for p in pages if p.member == m)
                                        for m in walked})
 
@@ -349,8 +413,10 @@ def _is_private(vma: Any) -> bool:
 
 
 def _classify_page(member: Any, vma: Any, frame: PageFrame, zero: frozenset,
-                   owners: Dict[int, Set[Any]], writers: Set[int]) -> ClassifiedPage:
-    dirty, writable = entry_is_dirty(frame.entry), entry_is_writable(frame.entry)
+                   owners: Dict[int, Set[Any]], writers: Set[int],
+                   rules: PteRules = SAFE_RULES) -> ClassifiedPage:
+    dirty = entry_is_dirty(frame.entry, rules.saved_dirty)
+    writable = entry_is_writable(frame.entry)
     smear = possibly = False
     if frame.state != RESIDENT:
         share_class, decided_by = frame.state, "T0"

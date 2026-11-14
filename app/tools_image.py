@@ -484,8 +484,13 @@ def _extract_payload(result: Any, view_path: Path, ranges: Sequence[Any]) -> Dic
             "physical_ranges": [[r.start, r.end_inclusive, r.label] for r in ranges]}
 
 
-def image_extract_process_result(view_path: str, out_path: str) -> "ServiceResult":
-    """Extract the process of a process view into an ``.msl`` at ``out_path``."""
+def image_extract_process_result(view_path: str, out_path: str,
+                                 share_pids: Optional[Sequence[int]] = None) -> "ServiceResult":
+    """Extract the process of a process view into an ``.msl`` at ``out_path``.
+
+    With a kernel profile the page share classes are appended as the ``.msl`` share-class
+    block, relative to the process alone or to ``share_pids`` (its sibling group).
+    """
     from memdiver.core.dump_source import open_dump
     path, descriptor = _read_descriptor(view_path)
     if descriptor.view is not ViewKind.PROCESS:
@@ -504,10 +509,29 @@ def image_extract_process_result(view_path: str, out_path: str) -> "ServiceResul
     image_ctx = _context_for(descriptor, path)
     ranges = list(_physical_ranges(image_ctx) or ())
     with open_dump(path) as source:
+        extra = _frame_classes_kwarg(image_ctx, source, descriptor.pid, share_pids)
         result = extract(source, target,
                          note_fields=_note_fields(descriptor, source.metadata(), image_ctx),
-                         physical_ranges=ranges)
-    return ServiceResult.ok(_extract_payload(result, path, ranges))
+                         physical_ranges=ranges, **extra)
+    payload = _extract_payload(result, path, ranges)
+    payload["share_classes"] = _share_class_summary(result, extra)
+    return ServiceResult.ok(payload)
+
+
+def _frame_classes_kwarg(image_ctx: ImageContext, source: Any, pid: int,
+                         share_pids: Optional[Sequence[int]]) -> Dict[str, Any]:
+    """``{"frame_classes": ...}`` when the image yields frame data, else ``{}``."""
+    from memdiver.core.image.share_class_export import member_frame_classes
+    classes = member_frame_classes(image_ctx, source, int(pid), share_pids)
+    return {"frame_classes": classes} if classes is not None else {}
+
+
+def _share_class_summary(result: Any, extra: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    classes = extra.get("frame_classes")
+    if classes is None:
+        return None
+    return {"member_pids": list(classes.member_pids),
+            "regions": getattr(result, "share_class_regions", 0)}
 
 
 # --- sibling groups (plan S2: in-image differential) ---------------------------------------

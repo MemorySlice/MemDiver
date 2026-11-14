@@ -6,6 +6,7 @@ Usage::
     vol -p <vol3plugins> -f image.lime memdiver.page_sharing --comm dropbear sshd --group --pairs
     vol -p <vol3plugins> -f image.lime memdiver.page_sharing --pid 11642 11653 --per-vma
     vol -p <vol3plugins> -f image.lime memdiver.page_sharing --comm gocryptfs --dump
+    vol -p <vol3plugins> -f image.lime memdiver.page_sharing --comm patch_target --patched-code
 
 A physical frame mapped by two processes has ONE content, so it cannot hold a value that
 differs between them. Every resident page of every selected process is walked once (PFN +
@@ -45,6 +46,18 @@ writable: acquisition smear, trust neither label), ``PossiblyShared`` (private b
 ``PatchedCode`` (private dirty pages inside a file-backed ``r-x`` mapping: an in-place code
 patching indicator). ``Rss`` counts every resident non-zero page, including the PFNMAP
 ``[vvar]`` page that the kernel's smaps leaves out (+4 kB against ``smaps_rollup``).
+``PssKB`` is the proportional set size as ``smaps_rollup`` computes it: every resident page
+(the zero page and ``VM_PFNMAP`` pages such as ``[vvar]`` excluded) counts ``4096 /
+page_mapcount()``, read from the page's ``struct page`` (``_mapcount + 1``, plus the folio's
+``_entire_mapcount + 1`` for a compound page) and summed with the kernel's 12-bit fixed point.
+When ``struct page`` is unreadable (no ``vmemmap_base`` / ``page._mapcount`` in the ISF) the
+mapcount is APPROXIMATED by how many PTEs of the analysed processes map the frame, which
+undercounts a frame shared with processes outside the selection.
+
+``--patched-code`` prints one row per private copy of a code page instead (:mod:`.patched_code`):
+the page diffed against the page-cache copy of the same file page, with verdict ``patched``,
+``identical-private`` or ``private-no-reference`` (not resident in the page cache: never a
+patch). Shared / clean code pages map the page-cache page itself and are not rows.
 
 ``--dump`` writes, per member, ``pagesharing.<pid>.private.dmp`` (its private pages,
 concatenated) and one ``pagesharing.json`` with each member's page-class runs and the
@@ -57,13 +70,14 @@ import json
 import logging
 import struct
 import time
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from volatility3.framework import exceptions, interfaces, renderers
 from volatility3.framework.configuration import requirements
 from volatility3.framework.renderers import format_hints
 
 from . import frames
+from . import patched_code
 from . import process_scope
 from . import sibling_evidence
 from . import sibling_shape
@@ -80,19 +94,27 @@ FORKED, INDEPENDENT, MIXED, SINGLE = (sibling_shape.FORKED, sibling_shape.INDEPE
                                       sibling_shape.MIXED, sibling_shape.SINGLE)
 
 #: One VMA with the facts the classifier (``vm_flags``, ``file_backed``) and the table need.
-VmaRecord = collections.namedtuple("VmaRecord", "start end vm_flags file_backed perms name")
+#: ``pgoff`` (``vm_pgoff``) and ``mapping`` (``vm_file->f_mapping``, 0 for anonymous) locate the
+#: page-cache copy of a file page (``--patched-code``).
+VmaRecord = collections.namedtuple("VmaRecord",
+                                   "start end vm_flags file_backed perms name pgoff mapping")
+VmaRecord.__new__.__defaults__ = (0, 0)
+VM_PFNMAP = 0x400  # smaps skips these pages (vm_normal_page() is NULL): no Pss
+PSS_SHIFT = 12     # fs/proc/task_mmu.c: Pss is accumulated in 1/4096 byte units
 
 #: One process (one address space) of the comparison. ``vmas`` are :data:`VmaRecord` rows;
 #: ``raw_vmas`` the vol3 VMAs they were read from (kept for the evidence reader).
 Member = collections.namedtuple(
-    "Member", "pid ppid comm layer_name vmas identity build_id exe layout evidence raw_vmas")
-Member.__new__.__defaults__ = (None, None)
+    "Member", "pid ppid comm layer_name vmas identity build_id exe layout evidence raw_vmas "
+              "script")
+Member.__new__.__defaults__ = (None, None, None)
 #: :func:`sibling_shape.identity` kind -> the prefix of ``Member.identity``.
 IDENTITY_PREFIX = {"build_id": "build-id:", "exe_path": "exe:", "comm": "comm:"}
 
 COUNTER_COLUMNS = [("RssKB", int), ("PrivateDirtyKB", int), ("PrivateCleanKB", int),
                    ("SharedLineageKB", int), ("SharedFileKB", int), ("ShmemKB", int),
-                   ("ZeroKB", int), ("SwappedKB", int), ("PrivatePct", float), ("Smear", int),
+                   ("ZeroKB", int), ("SwappedKB", int), ("PssKB", int), ("PrivatePct", float),
+                   ("Smear", int),
                    ("PossiblyShared", int), ("PatchedCode", int)]
 
 
@@ -146,7 +168,7 @@ def member_record(member: Member) -> "sibling_shape.Record":
     """The :mod:`.sibling_shape` record of one member."""
     return sibling_shape.Record(member.pid, member.ppid, member.comm, member.exe,
                                 member.build_id, "elf_note" if member.build_id else None,
-                                tuple(member.layout), member.evidence)
+                                tuple(member.layout), member.evidence, member.script)
 
 
 def identity_label(record: "sibling_shape.Record") -> str:
@@ -180,12 +202,49 @@ def sibling_groups(members: Sequence[Member], split: bool,
 
 def is_code(vma: Any) -> bool:
     """A file-backed ``r-x`` mapping (executable, not writable)."""
-    flags = int(vma.vm_flags)
-    return bool(vma.file_backed) and bool(flags & VM_EXEC) and not flags & VM_WRITE
+    return patched_code.is_file_code(vma)
 
 
-def tally(pairs: Iterable[Tuple[Any, frames.ClassifiedPage]]) -> Dict[str, Any]:
-    """Counters of one process or one VMA from ``(vma, classified page)`` pairs."""
+#: ``pfn -> page_mapcount()`` (``None`` = unknown).
+Mapcount = Callable[[int], Optional[int]]
+
+
+def pss_units(mapcount: Optional[int]) -> int:
+    """One 4 KiB page's Pss share in 1/4096 byte units, as ``smaps_account()`` adds it."""
+    full = frames.PAGE_SIZE << PSS_SHIFT
+    return full // mapcount if mapcount is not None and mapcount >= 2 else full
+
+
+def counts_for_pss(vma: Any, page: frames.ClassifiedPage) -> bool:
+    """A page smaps accounts: resident, not the zero page, not in a ``VM_PFNMAP`` VMA."""
+    if page.share_class in (frames.SWAPPED, frames.NOT_RESIDENT, frames.ZERO):
+        return False
+    return not int(getattr(vma, "vm_flags", 0) or 0) & VM_PFNMAP
+
+
+def pss_bytes(pairs: Iterable[Tuple[Any, frames.ClassifiedPage]],
+              mapcount: Optional[Mapcount] = None) -> int:
+    """Pss in bytes (floored like the kernel's ``>> PSS_SHIFT``); no ``mapcount``: all 1."""
+    units = sum(pss_units(mapcount(page.pfn) if mapcount else 1) * (page.length // frames.PAGE_SIZE)
+                for vma, page in pairs if counts_for_pss(vma, page))
+    return units >> PSS_SHIFT
+
+
+def frame_mapcounts(labelled: Dict[int, List[Tuple[Any, frames.ClassifiedPage]]]
+                    ) -> Dict[int, int]:
+    """``pfn -> PTEs of the analysed processes mapping it``: the Pss fallback mapcount."""
+    counts = collections.Counter()  # type: Dict[int, int]
+    for pairs in labelled.values():
+        for vma, page in pairs:
+            if counts_for_pss(vma, page):
+                counts[page.pfn] += 1
+    return counts
+
+
+def tally(pairs: Iterable[Tuple[Any, frames.ClassifiedPage]],
+          mapcount: Optional[Mapcount] = None) -> Dict[str, Any]:
+    """Counters of one process or one VMA from ``(vma, classified page)`` pairs
+    (``mapcount``: the Pss source, see :func:`pss_bytes`)."""
     pairs = list(pairs)
     pages = [page for _vma, page in pairs]
     totals = frames.account(pages)
@@ -198,6 +257,7 @@ def tally(pairs: Iterable[Tuple[Any, frames.ClassifiedPage]]) -> Dict[str, Any]:
         "shared_lineage": by_class[frames.SHARED_LINEAGE],
         "shared_file": by_class[frames.SHARED_FILE], "shmem": by_class[frames.SHMEM],
         "zero": totals["zero"], "swapped": totals["swapped"],
+        "pss": pss_bytes(pairs, mapcount),
         "private_pct": round(100.0 * frames.private_ratio(totals), 2),
         "smear": sum(1 for p in pages if p.smear_conflict),
         "possibly_shared": sum(1 for p in pages if p.possibly_shared),
@@ -210,7 +270,8 @@ def counter_values(counts: Dict[str, Any]) -> Tuple:
     kb = 1024
     return (counts["rss"] // kb, counts["private_dirty"] // kb, counts["private_clean"] // kb,
             counts["shared_lineage"] // kb, counts["shared_file"] // kb, counts["shmem"] // kb,
-            counts["zero"] // kb, counts["swapped"] // kb, float(counts["private_pct"]),
+            counts["zero"] // kb, counts["swapped"] // kb, counts["pss"] // kb,
+            float(counts["private_pct"]),
             counts["smear"], counts["possibly_shared"], counts["patched_code"])
 
 
@@ -281,7 +342,9 @@ def vma_records(context: Any, task: Any, vmas: Optional[List[Any]] = None) -> Li
             continue
         info = frames.vma_info(vma)
         records.append(VmaRecord(start, end, flags, info.file_backed, _perms(vma, flags),
-                                 _vma_name(context, task, vma, start, end, brk)))
+                                 _vma_name(context, task, vma, start, end, brk),
+                                 _int_field(vma, "vm_pgoff"),
+                                 _f_mapping(vma) if info.file_backed else 0))
     return records
 
 
@@ -343,6 +406,80 @@ class PageCacheReader(object):
             return None if phys is None else self._physical.read(phys, frames.PAGE_SIZE)
         except exceptions.InvalidAddressException:
             return None
+
+
+class PageMapcount(object):
+    """``pfn -> page_mapcount()`` from ``struct page`` (``vmemmap_base`` + pfn * size), as
+    ``/proc/kpagecount`` reports it: ``_mapcount + 1`` (a typed page counts 0), plus the
+    folio's ``_entire_mapcount + 1`` when the page is part of a compound page."""
+
+    def __init__(self, reader: Any, base: int, size: int, offsets: Dict[str, int],
+                 head_bit: int = 6) -> None:
+        self.reader, self.base, self.size = reader, base, size
+        self.offsets, self.head_bit = offsets, head_bit
+        self.cache = {}  # type: Dict[int, Optional[int]]
+
+    @classmethod
+    def for_kernel(cls, context: Any, kernel_name: str) -> Optional["PageMapcount"]:
+        from ..linux import kernel_common
+
+        vmlinux, layer, reader = kernel_common.kernel_reader(context, kernel_name)
+        symbol = kernel_common.symbol_address(vmlinux, "vmemmap_base", layer)
+        size = kernel_common.isf_size(vmlinux, "page")
+        offsets = {"mapcount": kernel_common.isf_offset(vmlinux, "page", "_mapcount"),
+                   "compound_head": kernel_common.isf_offset(vmlinux, "page", "compound_head"),
+                   "entire": kernel_common.isf_offset(vmlinux, "folio", "_entire_mapcount")}
+        base = reader.ptr(symbol) if symbol else None
+        if not base or not size or offsets["mapcount"] is None:
+            return None
+        return cls(reader, base, size, offsets, _page_flag_bit(vmlinux, "PG_head", 6))
+
+    def _s32(self, address: int) -> Optional[int]:
+        value = self.reader.u32(address)
+        return None if value is None else value - (1 << 32) if value & (1 << 31) else value
+
+    def _folio(self, page: int) -> Optional[int]:
+        """The compound head of ``page`` (``None``: not a compound page)."""
+        head = self.offsets.get("compound_head")
+        tail = self.reader.ptr(page + head) if head is not None else None
+        if tail is not None and tail & 1:
+            return tail - 1
+        flags = self.reader.u64(page)
+        return page if flags is not None and flags >> self.head_bit & 1 else None
+
+    def __call__(self, pfn: int) -> Optional[int]:
+        if pfn not in self.cache:
+            self.cache[pfn] = self._read(pfn)
+        return self.cache[pfn]
+
+    def _read(self, pfn: int) -> Optional[int]:
+        page = self.base + pfn * self.size
+        raw = self._s32(page + self.offsets["mapcount"])
+        if raw is None:
+            return None
+        count = max(raw + 1, 0)
+        folio = self._folio(page) if self.offsets.get("entire") is not None else None
+        entire = self._s32(folio + self.offsets["entire"]) if folio is not None else None
+        return count + (entire + 1 if entire is not None and entire >= 0 else 0)
+
+
+def _page_flag_bit(vmlinux: Any, name: str, default: int) -> int:
+    try:
+        return int(vmlinux.get_enumeration("pageflags").choices[name])
+    except Exception:  # vol3 raises SymbolError / KeyError: keep the v6.8 value
+        return default
+
+
+def mapcount_source(probe: Optional[Mapcount],
+                    labelled: Dict[int, List[Tuple[Any, frames.ClassifiedPage]]]) -> Mapcount:
+    """``probe`` with the analysed-PTE count (:func:`frame_mapcounts`) where it says nothing."""
+    fallback = frame_mapcounts(labelled)
+
+    def mapcount(pfn: int) -> Optional[int]:
+        found = probe(pfn) if probe is not None else None
+        return found if found is not None else fallback.get(pfn)
+
+    return mapcount
 
 
 def _f_mapping(vma: Any) -> int:
@@ -408,10 +545,11 @@ def make_member(context: Any, task: Any,
                                      vmas)
     except exceptions.InvalidAddressException:
         build_id, exe = None, None
-    identity = identity_label(sibling_shape.Record(pid, 0, name, exe, build_id))
+    script = sibling_evidence.read_script(task, context.layers[layer_name], exe, name)
+    identity = identity_label(sibling_shape.Record(pid, 0, name, exe, build_id, script=script))
     layout = tuple(_int_field(task.mm, f) for f in LAYOUT_FIELDS)
     return Member(pid, task_ppid(task), name, layer_name, vma_records(context, task, vmas),
-                  identity, build_id, exe, layout, raw_vmas=vmas)
+                  identity, build_id, exe, layout, raw_vmas=vmas, script=script)
 
 
 def with_evidence(context: Any, kernel_name: str, members: List[Member],
@@ -440,7 +578,7 @@ class PageSharing(interfaces.plugins.PluginInterface):
     """Labels every page of the selected processes private / shared by physical frame."""
 
     _required_framework_version = (2, 0, 0)
-    _version = (1, 1, 0)
+    _version = (1, 2, 0)  # 1.2: --patched-code, PssKB
 
     @classmethod
     def get_requirements(cls) -> List[interfaces.configuration.RequirementInterface]:
@@ -471,6 +609,10 @@ class PageSharing(interfaces.plugins.PluginInterface):
             requirements.BooleanRequirement(
                 name="dump", optional=True, default=False,
                 description="Write each member's private pages + pagesharing.json"),
+            requirements.BooleanRequirement(
+                name="patched_code", optional=True, default=False,
+                description="One row per private copy of a file-backed r-x page, diffed "
+                            "against the page-cache copy of the same file page"),
         ]
 
     # ------------------------------------------------------------------ analysis
@@ -500,9 +642,11 @@ class PageSharing(interfaces.plugins.PluginInterface):
             vollog.info("memdiver.page_sharing: pid %d shares the mm of pid %d; skipped", pid, kept)
         tasks = collections.OrderedDict((int(t.pid), t) for t in wanted)
         zero = frames.zero_page_pfns(self.context, kernel)
+        rules = frames.rules_for_image(self.context, kernel)
         groups = self._groups(kernel, self._members(wanted), tasks, zero)
         members = [m for group in groups for m in group.members]
-        if self.config.get("pairs") and not self.config.get("dump"):
+        if self.config.get("pairs") and not self.config.get("dump") \
+                and not self.config.get("patched_code"):
             return groups, {}
         walked = collections.OrderedDict((m.pid, self._walk(m)) for m in members)
         if self.config.get("global"):
@@ -513,12 +657,12 @@ class PageSharing(interfaces.plugins.PluginInterface):
             compare = collections.OrderedDict(walked)
             for member in self._members(t for t in others if int(t.mm) not in mms):
                 compare[member.pid] = walk(self.context, member)
-            labelled = split_by_member(frames.classify_frames(compare, zero), compare)
+            labelled = split_by_member(frames.classify_frames(compare, zero, rules), compare)
         else:
             labelled = {}
             for group in groups:
                 part = collections.OrderedDict((m.pid, walked[m.pid]) for m in group.members)
-                labelled.update(split_by_member(frames.classify_frames(part, zero), part))
+                labelled.update(split_by_member(frames.classify_frames(part, zero, rules), part))
         return groups, labelled
 
     def _walk(self, member: Member) -> List[Tuple[Any, frames.PageFrame]]:
@@ -556,12 +700,13 @@ class PageSharing(interfaces.plugins.PluginInterface):
         document = []
         for group in groups:
             for member, rule in zip(group.members, group.rule.members):
-                document.append(self._dump_member(group, member, rule, labelled[member.pid]))
+                document.append(self._dump_member(group, member, rule, labelled[member.pid],
+                                                  self._mapcount(labelled)))
         process_scope.write_text(self, "pagesharing.json",
                                  json.dumps(document, indent=1, sort_keys=True))
 
     def _dump_member(self, group: OutputGroup, member: Member, rule: "sibling_shape.Member",
-                     pairs) -> Dict[str, Any]:
+                     pairs, mapcount: Optional[Mapcount] = None) -> Dict[str, Any]:
         layer = self.context.layers[member.layer_name]
         name = "pagesharing.%d.private.dmp" % member.pid
         offsets = []  # type: List[List[Any]]
@@ -587,17 +732,32 @@ class PageSharing(interfaces.plugins.PluginInterface):
                 "private_file": name,
                 "private_runs": [[hex(va), size, at] for va, size, at, _end in offsets],
                 "classes": class_runs(page for _vma, page in pairs),
-                "counts": tally(pairs)}
+                "counts": tally(pairs, mapcount)}
+
+    def _mapcount(self, labelled) -> Mapcount:
+        """The Pss mapcount source: ``struct page`` (once per run), else the analysed PTEs."""
+        if not hasattr(self, "_page_mapcount"):
+            try:
+                self._page_mapcount = PageMapcount.for_kernel(self.context, self.config["kernel"])
+            except Exception as err:  # no usable struct page layout: approximate Pss
+                vollog.info("memdiver.page_sharing: struct page mapcount off: %s", err)
+                self._page_mapcount = None
+            if self._page_mapcount is None:
+                vollog.warning("memdiver.page_sharing: PssKB approximated from the analysed "
+                               "processes' PTEs (no struct page mapcount)")
+        return mapcount_source(self._page_mapcount, labelled)
 
     def _process_rows(self, groups: List[OutputGroup], labelled):
+        mapcount = self._mapcount(labelled)
         for group in groups:
             for member, rule in zip(group.members, group.rule.members):
                 yield 0, (group.number, group.rule.shape, group.layouts[member.pid], member.pid,
                           member.ppid, member.comm or "-", rule.role,
                           _short_identity(member, rule.record.build_id)) + \
-                    counter_values(tally(labelled[member.pid]))
+                    counter_values(tally(labelled[member.pid], mapcount))
 
     def _vma_rows(self, groups: List[OutputGroup], labelled):
+        mapcount = self._mapcount(labelled)
         for group in groups:
             for member in group.members:
                 by_vma = collections.OrderedDict()  # type: Dict[Any, List[Any]]
@@ -607,12 +767,29 @@ class PageSharing(interfaces.plugins.PluginInterface):
                     yield 0, (group.number, member.pid, member.comm or "-",
                               format_hints.Hex(vma.start), format_hints.Hex(vma.end), vma.perms,
                               vma.name or "-") + \
-                        counter_values(tally(by_vma.get((vma.start, vma.end), [])))
+                        counter_values(tally(by_vma.get((vma.start, vma.end), []), mapcount))
+
+    def _patched_rows(self, groups: List[OutputGroup], labelled):
+        """``--patched-code``: :func:`patched_code.member_findings` of every selected member."""
+        cache = getattr(self, "_page_cache", None)
+        reference = cache.read if cache is not None else None
+        for group in groups:
+            for member in group.members:
+                pairs = labelled[member.pid]
+                vollog.info("memdiver.page_sharing: pid %d: %d resident code pages, %d private",
+                            member.pid, *patched_code.code_page_summary(pairs))
+                read = _page_reader(self.context.layers[member.layer_name])
+                for found in patched_code.member_findings(member.pid, member.comm or "-", pairs,
+                                                          read, reference):
+                    yield 0, tuple(found._replace(page_va=format_hints.Hex(found.page_va),
+                                                  file_offset=format_hints.Hex(found.file_offset)))
 
     def run(self):
         groups, labelled = self._analyse()
         if self.config.get("dump"):
             self._dump(groups, labelled)
+        if self.config.get("patched_code"):
+            return renderers.TreeGrid(patched_code.COLUMNS, self._patched_rows(groups, labelled))
         if self.config.get("pairs"):
             return renderers.TreeGrid(PAIR_COLUMNS, pair_rows(groups))
         if self.config.get("per_vma"):
@@ -622,6 +799,16 @@ class PageSharing(interfaces.plugins.PluginInterface):
         columns = [("Group", int), ("Shape", str), ("Layout", str), ("PID", int), ("PPID", int),
                    ("COMM", str), ("Role", str), ("BuildId", str)]
         return renderers.TreeGrid(columns + COUNTER_COLUMNS, self._process_rows(groups, labelled))
+
+
+def _page_reader(layer: Any) -> Callable[[int], Optional[bytes]]:
+    """``va -> the 4 KiB page`` through a process layer (``None`` when it does not translate)."""
+    def read(va: int) -> Optional[bytes]:
+        try:
+            return bytes(layer.read(va, frames.PAGE_SIZE))
+        except exceptions.InvalidAddressException:
+            return None
+    return read
 
 
 #: ``--pairs``: one row per member pair of a group.

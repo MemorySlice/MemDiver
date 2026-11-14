@@ -20,6 +20,10 @@ Key recovery and proof
 * **O1** (always): every key part's full ``key_enc || key_dec || key_length`` must equal what
   ``aes.kernel_crypto_aes_ctx()`` builds from it.  A zeroed context can never pass (the
   schedule of the all-zero key is not zero).
+* Serpent and Twofish (``CTX_CIPHERS``): the key is inverted from its ``struct serpent_ctx`` /
+  ``struct twofish_ctx`` and O1 is ``kernel_ctx(key) == ctx``, by the same pointer-following
+  walk; an ``xts(...)`` template's child slot holds key1, its tweak slot key2, and an
+  ``essiv(...)`` template's IV cipher (keyed with ``H(key)``) is never the volume key.
 * **O2** (when a LUKS header is resident): the physical layer is scanned for LUKS headers
   (only when a LUKS device with a recovered key exists), a header binds to a device by UUID
   (``hash_cell.uuid`` = ``CRYPT-LUKS<n>-<uuid without dashes>-<name>``) and
@@ -27,9 +31,44 @@ Key recovery and proof
   physically contiguous with their binary header are re-paired by the header checksum.
 * ``Source`` says where the raw key bytes were found: ``crypt_config.key`` (the tail of the
   allocation; wiped when the key came from the kernel keyring) or ``tfm-schedule``.
+
+Cascades
+--------
+A cipher cascade is a stack of dm-crypt devices.  cryptsetup ``open --type tcrypt --veracrypt``
+of an AES-Twofish-Serpent container (lib/tcrypt/tcrypt.c ``TCRYPT_activate``) creates
+``<name>_2`` (aes, on the loop device at the data offset), ``<name>_1`` (twofish, on
+``/dev/mapper/<name>_2`` at offset 0) and ``<name>`` (serpent, on ``<name>_1``; the filesystem
+lives here), every layer with the same iv_offset; a write encrypts top first, bottom last.
+VeraCrypt's own mounter builds the same chain (``veracrypt1_1`` -> ``veracrypt1_0`` ->
+``veracrypt1``).  Alone, no layer has an O3 pair: the inner devices have no plaintext page cache,
+and dm-crypt submits bios to the lower device without filling its page cache.
+
+* Chains: every walked dm device records its dev_t (``gendisk.major`` : ``gendisk.first_minor``
+  of ``mapped_device.disk`` -- the dm major is whatever the image says).  A crypt target sits on
+  another layer when its ``dm_dev.name`` (``major:minor``) equals the dev_t of a walked dm device
+  that has exactly ONE target, a crypt one, and no other upper.  A lower dm device that is not a
+  crypt target (``linear``, ``integrity`` ...), or has more targets, ends the chain there (the
+  layer above it is the chain's bottom).  A single device is a chain of length 1 and is decided
+  exactly as before.
+* Chain O3 (``CascadeProver``, n >= 2): plaintext pages from the TOP layer's dm page cache,
+  ciphertext from the BOTTOM layer's ``ciphertext_source`` (loop backing file / bdev), sectors
+  mapped through each layer's ``begin`` / ``start`` (``cascade_shifts``), each unit decrypted
+  bottom -> top with each layer's key, cipher string, iv_offset, sector size and iv_large flag.
+  Pair search, fs-magic on unit 0, the noise count and the budgets (units x depth) are
+  ``O3Prover``'s.  Key combinations: the per-layer O3 candidates, at most ``MAX_CASCADE_KEYS``.
+* Verdicts (``decide_cascade``), after the single-device ones: pass -> every layer ``proven``
+  with ``proof_label(o1, [..., ("O3", "<evidence>:cascade(<n>)")])``, e.g.
+  ``O1+O3:pagecache-pair:cascade(3)`` / ``O1:key_enc+O3:vfat:cascade(2)`` (the evidence keeps
+  one ``:``-suffix; split on ``+`` first); fail -> ``conflict:pagecache`` on every layer (which
+  key is wrong is unknown, so none is rejected); a layer without a key -> the others
+  ``unverified:partial-key``; n/a -> every layer keeps its single-device verdict.  An O2 (LUKS
+  digest) result of a layer is never overturned: a pass stays proven, a fail skips the chain.
+  The chain and its layers (bottom > top) are named in the O3 detail; rows and exports stay
+  one per layer.
 """
 
 import hashlib
+import itertools
 import json
 import logging
 import re
@@ -47,12 +86,14 @@ from . import btf_layouts
 from .kernel_common import (IsfLayout, SafeReader, align_up, arch_of, find_module, isf_offset, isf_size,
                             iter_rb_nodes as _iter_rb, kernel_reader, kernel_release, module_symbol, nonzero,
                             symbol_address)
-from .secrets import aes, btf_memory, fsmagic, luks, pagecache
+from .secrets import aes, blockmodes, btf_memory, fsmagic, luks, pagecache, serpent, twofish
 from .secrets import offsets as dm_offsets
 
 vollog = logging.getLogger(__name__)
 
-CIPHER_STRING_RE = re.compile(r"^(capi:)?[a-z0-9]+(-[a-z0-9:()]+)+$")
+# legacy ``cipher-chain-iv[:opt]`` or the kernel-API ``capi:<chain>(<cipher>)[-iv[:opt]]`` form
+CIPHER_STRING_RE = re.compile(r"^(?:(capi:)?[a-z0-9]+(-[a-z0-9:()]+)+"
+                              r"|capi:[a-z0-9_]+\([a-z0-9_(),-]+\)(-[a-z0-9]+(:[a-z0-9_-]+)?)?)$")
 DEV_NAME_RE = re.compile(r"^[0-9]{1,4}:[0-9]{1,7}$")
 PLAUSIBLE_KEY_SIZES = frozenset({16, 24, 32, 48, 64, 96})
 PLAUSIBLE_KEY_PARTS = frozenset({1, 2, 3})
@@ -93,7 +134,7 @@ _LP64_DEFAULTS = {  # 6.8 LP64 offsets, used only when the ISF lacks a type
     "dm_target.type": 8, "dm_target.begin": 16, "dm_target.len": 24,
     "dm_target.num_discard_bios": 40, "dm_target.private": 56,
     "target_type.name": 8, "dm_dev.bdev": 0, "dm_dev.name": 28,
-    "block_device.bd_disk": 16, "gendisk.disk_name": 12,
+    "block_device.bd_disk": 16, "gendisk.disk_name": 12, "gendisk.major": 0, "gendisk.first_minor": 4,
     "crypto_skcipher.base": 8, "crypto_tfm.__crt_alg": 24, "crypto_tfm.__crt_ctx": 32,
     "crypto_alg.cra_ctxsize": 40, "crypto_alg.cra_name": 56, "crypto_alg.cra_driver_name": 184,
 }
@@ -222,7 +263,7 @@ def o1_enc_matches(ctx_bytes: Optional[bytes], key: bytes, byteorder: str = "lit
 
 @dataclass
 class Schedule:
-    """One AES key schedule found in a transform context."""
+    """One key found in a transform context: an AES schedule or a Serpent/Twofish ctx."""
 
     key: bytes
     address: int
@@ -318,6 +359,12 @@ def _inner_tfms(reader: SafeReader, kl: KernelLayout, tfm: TfmInfo) -> Iterator[
 
     Never reads past ``cra_ctxsize``: the words after it belong to another allocation.
     """
+    for _slot, inner in _inner_tfm_slots(reader, kl, tfm):
+        yield inner
+
+
+def _inner_tfm_slots(reader: SafeReader, kl: KernelLayout, tfm: TfmInfo) -> Iterator[Tuple[int, TfmInfo]]:
+    """``(pointer slot, transform)`` for every transform ``tfm``'s leading context words point at."""
     for slot in range(min(CTX_POINTER_SLOTS, tfm.ctx_size // reader.pointer_size)):
         pointer = reader.ptr(tfm.ctx + slot * reader.pointer_size)
         if not pointer or pointer % reader.pointer_size:
@@ -325,7 +372,7 @@ def _inner_tfms(reader: SafeReader, kl: KernelLayout, tfm: TfmInfo) -> Iterator[
         for base_offset in (kl["crypto_skcipher.base"], 0):
             inner = read_tfm(reader, kl, pointer + base_offset)
             if inner is not None:
-                yield inner
+                yield slot, inner
                 break
 
 
@@ -342,6 +389,123 @@ def collect_schedules(reader: SafeReader, kl: KernelLayout, tfm: TfmInfo,
         return found
     for inner in _inner_tfms(reader, kl, tfm):
         found.extend(collect_schedules(reader, kl, inner, byteorder, depth + 1, seen))
+    return found
+
+
+# --------------------------------------------------------------------------- Serpent / Twofish context oracle
+
+
+@dataclass(frozen=True)
+class CtxCipher:
+    """A block cipher whose kernel context is a pure function of its key (O1 beyond AES).
+
+    ``looks_like_ctx(buf, offset)`` is the cheap prefilter, ``key_from_ctx(ctx, key_len)`` the
+    self-checking inverse (None for memory that is no such context), ``kernel_ctx(key)`` the
+    forward map O1 compares with, ``new(key)`` the block-cipher factory O3 decrypts with.
+    ``scan_limit`` bounds the bytes of one transform context searched (an XTS driver that
+    fuses both halves keeps two contexts).
+    """
+
+    name: str
+    ctx_size: int
+    scan_limit: int
+    key_sizes: Tuple[int, ...]
+    looks_like_ctx: Callable[[bytes, int], bool]
+    key_from_ctx: Callable[..., Optional[bytes]]
+    kernel_ctx: Callable[[bytes], bytes]
+    new: Callable[[bytes], Any]
+
+
+def _ctx_cipher(module: Any) -> CtxCipher:
+    return CtxCipher(module.NAME, module.KERNEL_CTX_SIZE, max(CTX_SCAN_LIMIT, 2 * module.KERNEL_CTX_SIZE + 256),
+                     tuple(module.KEY_SIZES), module.looks_like_ctx, module.key_from_ctx,
+                     module.kernel_ctx, module.new)
+
+
+# struct serpent_ctx (528 bytes) / struct twofish_ctx (4256 bytes): the key is in no other form
+CTX_CIPHERS: Dict[str, CtxCipher] = {"serpent": _ctx_cipher(serpent), "twofish": _ctx_cipher(twofish)}
+# Template contexts whose pointer slots say which key they hold (crypto/xts.c xts_tfm_ctx
+# {child, tweak}: the child gets key1, the tweak cipher key2; crypto/essiv.c essiv_tfm_ctx
+# {skcipher, essiv_cipher, hash}: the IV cipher is keyed with H(volume key)).
+_TEMPLATE_ROLES = {"xts": ("data", "tweak"), "essiv": ("data", "essiv")}
+
+
+def ctx_key_lengths(cfg: "CryptConfig", cipher: CtxCipher) -> Tuple[int, ...]:
+    """Key lengths a context of ``cfg`` may hold, shortest first: the data key of one transform
+    (half of it for XTS) and, with ESSIV, the salt ``H(key)``."""
+    per_tfm = cfg.key_size // max(cfg.tfms_count, 1)
+    lengths = {per_tfm // 2 if cfg.spec.chainmode == "xts" else per_tfm}
+    salt = _essiv_digest(cfg.spec.ivopts, b"") if cfg.spec.ivmode == "essiv" else None
+    if salt:
+        lengths.add(len(salt))
+    return tuple(sorted(n for n in lengths if n in cipher.key_sizes))
+
+
+def ctx_key_at(cipher: CtxCipher, image: bytes, offset: int, lengths: Sequence[int]) -> Optional[bytes]:
+    """The key whose ``kernel_ctx`` is exactly the context at ``image[offset:]``, else None."""
+    if not cipher.looks_like_ctx(image, offset):
+        return None
+    ctx = image[offset:offset + cipher.ctx_size]
+    for length in lengths:
+        key = cipher.key_from_ctx(ctx, length)
+        if key is not None and cipher.kernel_ctx(key) == ctx:
+            return key
+    return None
+
+
+def find_ctx_keys(cipher: CtxCipher, buf: bytes, base: int, lengths: Sequence[int],
+                  byteorder: str = "little", step: int = 4) -> List[Schedule]:
+    """Every exact ``cipher`` kernel context in ``buf`` (O1 holds for each by construction)."""
+    image = _le_words(buf, byteorder)
+    found: List[Schedule] = []
+    offset = 0
+    while offset + cipher.ctx_size <= len(image):
+        key = ctx_key_at(cipher, image, offset, lengths)
+        if key is None:
+            offset += step
+            continue
+        found.append(Schedule(key=key, address=base + offset, full_ctx=True))
+        offset += cipher.ctx_size
+    return found
+
+
+def _scan_ctx_keys(reader: SafeReader, tfm: TfmInfo, cipher: CtxCipher, lengths: Sequence[int],
+                   byteorder: str) -> List[Schedule]:
+    # never read past cra_ctxsize: the neighbouring slab object may be another device's ctx
+    size = min(tfm.ctx_size or cipher.scan_limit, cipher.scan_limit)
+    hits = find_ctx_keys(cipher, reader.read(tfm.ctx, size) or b"", tfm.ctx, lengths, byteorder)
+    for hit in hits:
+        hit.driver = tfm.driver
+    return hits
+
+
+def _template_role(cra_name: str, slot: int) -> str:
+    roles = _TEMPLATE_ROLES.get(cra_name.split("(", 1)[0]) if "(" in cra_name else None
+    return roles[slot] if roles and slot < len(roles) else "?"
+
+
+def _with_role(keys: List[Schedule], role: str) -> List[Schedule]:
+    for key in keys:
+        if key.role == "?":
+            key.role = role
+    return keys
+
+
+def collect_ctx_keys(reader: SafeReader, kl: KernelLayout, tfm: TfmInfo, cipher: CtxCipher,
+                     lengths: Sequence[int], byteorder: str = "little", depth: int = 0,
+                     seen: Optional[set] = None) -> List[Schedule]:
+    """``cipher`` keys of ``tfm``: a ctx scan, else the inner transforms, each subtree's keys
+    tagged with the role its template slot gives it (``xts``: data/tweak, ``essiv``: data/essiv)."""
+    seen = set() if seen is None else seen
+    if tfm.base in seen or depth > MAX_TFM_DEPTH:
+        return []
+    seen.add(tfm.base)
+    found = _scan_ctx_keys(reader, tfm, cipher, lengths, byteorder)
+    if found:
+        return found
+    for slot, inner in _inner_tfm_slots(reader, kl, tfm):
+        keys = collect_ctx_keys(reader, kl, inner, cipher, lengths, byteorder, depth + 1, seen)
+        found.extend(_with_role(keys, _template_role(tfm.cra_name, slot)))
     return found
 
 
@@ -589,8 +753,26 @@ def recover_key(reader: SafeReader, kl: KernelLayout, cfg: CryptConfig,
         if tfm is None:
             parts.append(KeyPart(detail="tfms[%d] unreadable" % index))
             continue
-        parts.append(assemble_part(collect_schedules(reader, kl, tfm, byteorder), cfg.spec))
+        parts.append(_recover_part(reader, kl, tfm, cfg, byteorder))
     return _merge_parts(parts, cfg)
+
+
+def _recover_part(reader: SafeReader, kl: KernelLayout, tfm: TfmInfo, cfg: CryptConfig,
+                  byteorder: str) -> KeyPart:
+    """One transform's key: AES schedules, or the Serpent/Twofish contexts the spec names.
+
+    An XTS volume key never contains the ESSIV salt, so an ``essiv``-slot context is dropped
+    there; CBC-ESSIV pairs it with its data key (``_assemble_essiv``) and never reports it.
+    """
+    cipher = CTX_CIPHERS.get(cfg.spec.cipher or "")
+    if cipher is None:
+        return assemble_part(collect_schedules(reader, kl, tfm, byteorder), cfg.spec)
+    keys = collect_ctx_keys(reader, kl, tfm, cipher, ctx_key_lengths(cfg, cipher), byteorder)
+    if cfg.spec.chainmode == "xts":
+        keys = [key for key in keys if key.role != "essiv"]
+    if not keys:
+        return KeyPart(detail="no %s context in tfm" % cipher.name)
+    return assemble_part(keys, cfg.spec)
 
 
 def missing_key_material(key_length: int, cfg: CryptConfig) -> str:
@@ -1050,6 +1232,32 @@ def _looks_random(data: bytes) -> bool:
     return data.count(0) <= len(data) // 64 and len(set(data)) >= 0.6 * min(256, len(data))
 
 
+def _legacy_dm_spec(cipher_string: str) -> str:
+    """``capi:xts(aes)-plain64`` -> ``aes-xts-plain64``; a legacy cipher string unchanged."""
+    if not cipher_string.startswith("capi:"):
+        return cipher_string
+    cipher, chain, ivmode, ivopt = blockmodes.parse_dm_spec(cipher_string)
+    return "%s-%s-%s%s" % (cipher, chain, ivmode, ":" + ivopt if ivopt else "")
+
+
+def dm_decrypt_unit(key: bytes, cipher_string: str, iv_sector: int, data: bytes) -> bytes:
+    """One dm-crypt unit: AES through ``aes`` (its fast path), Serpent/Twofish through
+    ``blockmodes`` with their factory.  ``ValueError`` for anything neither models."""
+    spec = _legacy_dm_spec(cipher_string)
+    cipher = CTX_CIPHERS.get(spec.split("-", 1)[0])
+    if cipher is None:
+        return aes.dm_decrypt_unit(key, spec, iv_sector, data)
+    return blockmodes.dm_decrypt_unit(cipher.new, key, spec, iv_sector, data)
+
+
+def dm_decrypt_span(key: bytes, cfg: CryptConfig, iv_large: bool, dm_sector: int, data: bytes) -> bytes:
+    """Decrypt ``data`` (whole ``cfg.sector_size`` units) starting at target sector ``dm_sector``."""
+    size = cfg.sector_size
+    return b"".join(dm_decrypt_unit(key, cfg.cipher_string,
+                                    aes.dm_iv_sector(dm_sector + start // 512, cfg.iv_offset, size, iv_large),
+                                    data[start:start + size]) for start in range(0, len(data), size))
+
+
 @dataclass
 class O3Pages:
     """Page-cache access: ``lookup(mapping, index)`` -> physical address or None,
@@ -1058,6 +1266,9 @@ class O3Pages:
     lookup: Callable[[int, int], Optional[int]]
     iterate: Callable[[int, int], Iterator[Tuple[int, int]]]
     read: Callable[[int], Optional[bytes]]
+
+
+NO_PAGES = O3Pages(lambda m, i: None, lambda m, n: iter(()), lambda p: None)  # O3 cannot run at all
 
 
 class O3Prover:
@@ -1070,6 +1281,8 @@ class O3Prover:
     nothing resident -> ``n/a`` (never a rejection).  Page reads are shared by every key tried;
     the budgets are per device.
     """
+
+    max_units = O3_MAX_UNITS
 
     def __init__(self, pages: O3Pages, cfg: CryptConfig, begin: int, length: int, iv_large: bool,
                  cipher: Optional[Tuple[int, int, str]], plain: Optional[int] = None, why: str = "") -> None:
@@ -1089,11 +1302,15 @@ class O3Prover:
             return "n/a", self.why, ""
         started = time.perf_counter()
         try:
-            return self._prove(bytes(key))
+            return self._prove(self._key(key))
         except ValueError as error:  # a cipher / key size the dm primitives do not model
             return "n/a", str(error), ""
         finally:
             self.seconds += time.perf_counter() - started
+
+    @staticmethod
+    def _key(key: Any) -> Any:
+        return bytes(key)
 
     # ------------------------------------------------------------------ page access
 
@@ -1179,14 +1396,11 @@ class O3Prover:
     # ------------------------------------------------------------------ the proof
 
     def _decrypt(self, key: bytes, dm_sector: int, data: bytes) -> Optional[bytes]:
-        size = self.cfg.sector_size
-        if self.units + len(data) // size > O3_MAX_UNITS:
+        count = len(data) // self.cfg.sector_size
+        if self.units + count > self.max_units:
             return None
-        plain = b""
-        for start in range(0, len(data), size):
-            iv_sector = aes.dm_iv_sector(dm_sector + start // 512, self.cfg.iv_offset, size, self.iv_large)
-            plain += aes.dm_decrypt_unit(key, self.cfg.cipher_string, iv_sector, data[start:start + size])
-            self.units += 1
+        plain = dm_decrypt_span(key, self.cfg, self.iv_large, dm_sector, data)
+        self.units += count
         return plain
 
     def _prove(self, key: bytes) -> Tuple[str, str, str]:
@@ -1194,7 +1408,7 @@ class O3Prover:
         for dm_sector, plain, cipher in self._pair_candidates():
             decrypted = self._decrypt(key, dm_sector, cipher)
             if decrypted is None:
-                return "n/a", "unit budget (%d) spent" % O3_MAX_UNITS, ""
+                return "n/a", "unit budget (%d) spent" % self.max_units, ""
             if decrypted == plain:
                 return ("pass", "%s unit at dm sector %d decrypts to the resident dm page (%d bytes)"
                         % (self.cipher[2], dm_sector, len(plain)), "pagecache-pair")
@@ -1203,7 +1417,7 @@ class O3Prover:
         if head is not None:
             decrypted = self._decrypt(key, 0, head)
             if decrypted is None:
-                return "n/a", "unit budget (%d) spent" % O3_MAX_UNITS, ""
+                return "n/a", "unit budget (%d) spent" % self.max_units, ""
             match = fsmagic.best_match({0: decrypted}, O3_MIN_BITS)
             if match is not None:
                 return ("pass", "%s unit 0 decrypts to %s (%d bits: %s)"
@@ -1212,6 +1426,172 @@ class O3Prover:
         if noise:
             return "fail", "%d resident page pair(s) decrypt to noise (%s)" % (noise, self.cipher[2]), ""
         return "n/a", why, ""
+
+
+# --------------------------------------------------------------------------- cascades (stacked crypt layers)
+
+MAX_CASCADE_DEPTH = 8
+MAX_CASCADE_KEYS = 8  # per-layer key combinations (XTS half orders, alternates) tried per chain
+
+
+def _lower_links(crypt: List[Dict[str, Any]]) -> Dict[int, Dict[str, Any]]:
+    """``id(record) -> the record directly below it``: its ``dm_dev.name`` is the dev_t of an
+    enumerated dm device that has exactly one target, a crypt one, under exactly one upper."""
+    by_devt: Dict[str, List[Dict[str, Any]]] = {}
+    for record in crypt:
+        if record["device"].devt:
+            by_devt.setdefault(record["device"].devt, []).append(record)
+    links = {}
+    for record in crypt:
+        lower = by_devt.get(record["cfg"].dev_name, [])
+        if len(lower) == 1 and lower[0]["device"].num_targets == 1 and lower[0] is not record:
+            links[id(record)] = lower[0]
+    uppers = [id(lower) for lower in links.values()]
+    return {k: v for k, v in links.items() if uppers.count(id(v)) == 1}
+
+
+def cascade_chains(records: Sequence[Dict[str, Any]]) -> List[List[Dict[str, Any]]]:
+    """Every stack of >= 2 crypt layers, bottom -> top (see "Cascades"); single devices are absent."""
+    crypt = [r for r in records if r.get("cfg") is not None]
+    links = _lower_links(crypt)
+    below_something = {id(lower) for lower in links.values()}
+    chains = []
+    for top in crypt:
+        if id(top) in below_something or id(top) not in links:
+            continue
+        chain = [top]
+        while id(chain[-1]) in links and len(chain) < MAX_CASCADE_DEPTH:
+            lower = links[id(chain[-1])]
+            if any(lower is layer for layer in chain):
+                break
+            chain.append(lower)
+        chains.append(chain[::-1])
+    return chains
+
+
+@dataclass
+class CascadeLayer:
+    cfg: CryptConfig
+    begin: int  # dm_target.begin / len, in 512-byte sectors of this layer's dm device
+    length: int
+    iv_large: bool
+    name: str = ""
+
+
+def cascade_shifts(layers: Sequence[CascadeLayer]) -> List[int]:
+    """Per layer (bottom -> top): its target sector minus the TOP target sector of the same bytes.
+
+    Upper target sector ``t`` is sector ``upper.cfg.start + t`` of the lower dm device, i.e.
+    target sector ``upper.cfg.start + t - lower.begin`` of the lower target.
+    """
+    shifts = [0]
+    for lower, upper in zip(reversed(layers[:-1]), reversed(layers[1:])):
+        shifts.append(shifts[-1] + upper.cfg.start - lower.begin)
+    return shifts[::-1]
+
+
+def _cascade_unusable(layers: Sequence[CascadeLayer], shifts: Sequence[int]) -> str:
+    if any(layer.cfg.on_disk_tag_size for layer in layers):
+        return "integrity (AEAD) layout"
+    if any(shift < 0 for shift in shifts):
+        return "a lower layer starts above the top target"
+    if any(shift * 512 % layer.cfg.sector_size for layer, shift in zip(layers, shifts)):
+        return "layer units not aligned to the top target"
+    return ""
+
+
+class CascadeProver(O3Prover):
+    """O3 for a chain of crypt layers: ``prover(keys) -> (verdict, detail, evidence)``, ``keys``
+    one per layer, bottom -> top.
+
+    The plain ``O3Prover`` page logic in TOP target coordinates: plaintext from the top dm
+    device's page cache, ciphertext from the BOTTOM layer's source shifted by
+    ``cascade_shifts``, every unit decrypted bottom -> top with each layer's own key, cipher
+    string, iv_offset, sector size and iv_large flag.  Units are the largest layer sector size;
+    the unit budget scales with the depth.  A pass's evidence gets ``:cascade(<n>)``.
+    """
+
+    def __init__(self, pages: O3Pages, layers: Sequence[CascadeLayer],
+                 cipher: Optional[Tuple[int, int, str]], plain: Optional[int] = None, why: str = "") -> None:
+        layers, shifts = list(layers), cascade_shifts(layers)
+        top = layers[-1]
+        length = min([top.length] + [layer.length - shift for layer, shift in zip(layers, shifts)])
+        base = (cipher[0], cipher[1] + shifts[0] * 512, cipher[2]) if cipher else None
+        unit = replace(top.cfg, sector_size=max(layer.cfg.sector_size for layer in layers))
+        super().__init__(pages, unit, top.begin, max(length, 0), top.iv_large, base, plain, why)
+        self.layers, self.shifts = layers, shifts
+        self.max_units = O3_MAX_UNITS * len(layers)
+        self.tag = "cascade(%d)" % len(layers)
+        self.path = ">".join(layer.name or layer.cfg.dev_name for layer in layers)
+        if cipher is not None:
+            self.why = _cascade_unusable(layers, shifts)
+
+    def __call__(self, keys: Any) -> Tuple[str, str, str]:
+        verdict, detail, evidence = super().__call__(keys)
+        evidence = "%s:%s" % (evidence, self.tag) if verdict == "pass" else evidence
+        return verdict, "%s %s: %s" % (self.tag, self.path, detail), evidence
+
+    @staticmethod
+    def _key(key: Any) -> Any:
+        return tuple(bytes(k) for k in key)
+
+    def _decrypt(self, keys: Any, dm_sector: int, data: bytes) -> Optional[bytes]:
+        count = sum(len(data) // layer.cfg.sector_size for layer in self.layers)
+        if self.units + count > self.max_units:
+            return None
+        for layer, shift, key in zip(self.layers, self.shifts, keys):
+            data = dm_decrypt_span(key, layer.cfg, layer.iv_large, dm_sector + shift, data)
+        self.units += count
+        return data
+
+
+def _layer_candidates(recovery: Optional[Recovery]) -> List[Tuple[bytes, str, str]]:
+    """O3 candidates of one layer; a partial recovery keeps only its full-length ones."""
+    if recovery is None or not recovery.key:
+        return []
+    candidates = _o3_candidates(recovery)
+    return [c for c in candidates if len(c[0]) == recovery.key_size] if recovery.partial else candidates
+
+
+def _cascade_partial(verdict: Verdict, missing: int, depth: int) -> Verdict:
+    if not verdict.key or verdict.o2[0] == "pass":
+        return verdict
+    return Verdict(UNVERIFIED, "unverified:partial-key", verdict.key, verdict.source, verdict.o2,
+                   ("n/a", "cascade(%d): layer %d (bottom = 0) has no key" % (depth, missing), ""))
+
+
+def _cascade_proven(verdict: Verdict, candidate: Tuple[bytes, str, str], result: Tuple[str, str, str],
+                    defaulted_key_path: Sequence[str]) -> Verdict:
+    key, source, o1 = candidate
+    proofs = ([("O2", "luks-digest")] if verdict.o2[0] == "pass" else []) + [("O3", result[2])]
+    return _guard(Verdict(PROVEN, proof_label(o1, proofs), key, source, verdict.o2, result), defaulted_key_path)
+
+
+def _cascade_conflict(verdict: Verdict, result: Tuple[str, str, str]) -> Verdict:
+    if verdict.o2[0] == "pass":  # O2 proved this layer's key: the chain failure is only reported
+        return replace(verdict, o3=result)
+    return Verdict(CONFLICT, "conflict:pagecache", verdict.key, verdict.source, verdict.o2, result)
+
+
+def decide_cascade(verdicts: Sequence[Verdict], recoveries: Sequence[Optional[Recovery]], prover: Any,
+                   defaulted_key_path: Sequence[str] = ()) -> List[Verdict]:
+    """Chain verdicts (bottom -> top) from the single-device ones; see "Cascades"."""
+    verdicts = list(verdicts)
+    if any(v.o2[0] == "fail" for v in verdicts):
+        return verdicts
+    candidates = [_layer_candidates(r) for r in recoveries]
+    if not all(candidates):
+        missing = [not c for c in candidates].index(True)
+        return [_cascade_partial(v, missing, len(verdicts)) for v in verdicts]
+    primary = None
+    for combo in itertools.islice(itertools.product(*candidates), MAX_CASCADE_KEYS):
+        result = prover(tuple(key for key, _s, _o in combo))
+        primary = primary or result
+        if result[0] == "pass":
+            return [_cascade_proven(v, c, result, defaulted_key_path) for v, c in zip(verdicts, combo)]
+    if primary[0] == "fail":
+        return [_cascade_conflict(v, primary) for v in verdicts]
+    return verdicts
 
 
 # --------------------------------------------------------------------------- dmsetup line
@@ -1310,6 +1690,20 @@ class DmDevice:
     dm_name: str
     table: int
     disk: int = 0  # struct gendisk * of the dm device (O3 reads its plaintext page cache)
+    devt: str = ""  # its dev_t as ``major:minor`` (what an upper layer's ``dm_dev.name`` says)
+    num_targets: int = 0  # dm_table.num_targets
+
+
+def disk_devt(reader: SafeReader, kl: KernelLayout, disk: Optional[int]) -> str:
+    """``"major:minor"`` of a gendisk (``gendisk.major`` / ``first_minor``), as dm's
+    ``format_dev_t`` prints a ``dm_dev.name``; ``""`` when unreadable or major 0."""
+    major = reader.u32(disk + kl["gendisk.major"]) if disk else None
+    minor = reader.u32(disk + kl["gendisk.first_minor"]) if disk else None
+    return "%d:%d" % (major, minor) if major and minor is not None else ""
+
+
+def table_target_count(reader: SafeReader, kl: KernelLayout, table: int) -> int:
+    return reader.u32(table + kl["dm_table.num_targets"]) or 0
 
 
 def iter_rb_nodes(reader: SafeReader, kl: KernelLayout, root_node: Optional[int]) -> Iterator[int]:
@@ -1325,7 +1719,8 @@ def _device_from_md(reader: SafeReader, kl: KernelLayout, md: int,
     if not table:
         return None
     return DmDevice(name or reader.inline_string(md + kl["mapped_device.name"], 16) or "?",
-                    uuid or "", dm_name or "", table, disk or 0)
+                    uuid or "", dm_name or "", table, disk or 0, disk_devt(reader, kl, disk),
+                    table_target_count(reader, kl, table))
 
 
 def iter_devices_rb(reader: SafeReader, kl: KernelLayout, root: int) -> Iterator[DmDevice]:
@@ -1343,7 +1738,7 @@ def iter_devices_rb(reader: SafeReader, kl: KernelLayout, root: int) -> Iterator
 def iter_crypt_targets(reader: SafeReader, kl: KernelLayout,
                        table: int) -> Iterator[Tuple[int, int, int, int, int]]:
     """``(index, begin, len, private, num_discard_bios)`` of each ``crypt`` target."""
-    count = reader.u32(table + kl["dm_table.num_targets"]) or 0
+    count = table_target_count(reader, kl, table)
     targets = reader.ptr(table + kl["dm_table.targets"])
     size = kl.sizes.get("dm_target", 80)
     for index in range(min(count, MAX_TARGETS)) if targets else ():
@@ -1636,6 +2031,19 @@ class DmCrypt(interfaces.plugins.PluginInterface):
             if o3 is not None:
                 vollog.info("O3 %s: %s: %s (%d page reads, %d units, %.3f s)", record["device"].name,
                             record["verdict"].o3[0], record["verdict"].o3[1], o3.reads, o3.units, o3.seconds)
+        if o3_setup:
+            self._apply_cascades(records, o3_setup, guard)
+
+    def _apply_cascades(self, records: List[Dict[str, Any]], o3_setup: Tuple[Dict[str, int], Optional[O3Pages], str],
+                        guard: Sequence[str]) -> None:
+        """Re-decide every stacked chain of crypt layers as one unit (module docstring "Cascades")."""
+        for chain in cascade_chains(records):
+            prover = self._cascade_prover(chain, *o3_setup)
+            verdicts = decide_cascade([r["verdict"] for r in chain], [r["recovery"] for r in chain], prover, guard)
+            for record, verdict in zip(chain, verdicts):
+                record["verdict"] = verdict
+            vollog.info("O3 %s %s: %s (%d page reads, %d units, %.3f s)", prover.tag, prover.path,
+                        ", ".join(v.oracle for v in verdicts), prover.reads, prover.units, prover.seconds)
 
     # ------------------------------------------------------------------ O3
 
@@ -1684,14 +2092,30 @@ class DmCrypt(interfaces.plugins.PluginInterface):
                    why: str) -> O3Prover:
         cfg = record["cfg"]
         if pages is None:
-            return O3Prover(O3Pages(lambda m, i: None, lambda m, n: iter(()), lambda p: None), cfg,
-                            record["begin"], record["length"], False, None, None, why)
+            return O3Prover(NO_PAGES, cfg, record["begin"], record["length"], False, None, None, why)
+        cipher, why = self._o3_cipher(layout, cfg)
+        return O3Prover(pages, cfg, record["begin"], record["length"], self._iv_large(cfg), cipher,
+                        plaintext_source(self.reader, layout, record["device"]), why)
+
+    def _o3_cipher(self, layout: Dict[str, int], cfg: CryptConfig) -> Tuple[Optional[Tuple[int, int, str]], str]:
+        """``ciphertext_source``, retried once with the loop module's BTF layout."""
         cipher, why = ciphertext_source(self.reader, layout, cfg)
         if why.startswith("layout: loop_device") and self._o3_loop_layout(layout):
             cipher, why = ciphertext_source(self.reader, layout, cfg)
-        iv_large = _bit(cfg.cipher_flags, self.offsets.cipher_flag_bits, "CRYPT_IV_LARGE_SECTORS")
-        return O3Prover(pages, cfg, record["begin"], record["length"], iv_large, cipher,
-                        plaintext_source(self.reader, layout, record["device"]), why)
+        return cipher, why
+
+    def _iv_large(self, cfg: CryptConfig) -> bool:
+        return _bit(cfg.cipher_flags, self.offsets.cipher_flag_bits, "CRYPT_IV_LARGE_SECTORS")
+
+    def _cascade_prover(self, chain: List[Dict[str, Any]], layout: Dict[str, int], pages: Optional[O3Pages],
+                        why: str) -> CascadeProver:
+        """Plaintext from the top layer's dm page cache, ciphertext from the bottom layer's source."""
+        layers = [CascadeLayer(r["cfg"], r["begin"], r["length"], self._iv_large(r["cfg"]), r["device"].name)
+                  for r in chain]
+        if pages is None:
+            return CascadeProver(NO_PAGES, layers, None, None, why)
+        cipher, why = self._o3_cipher(layout, chain[0]["cfg"])
+        return CascadeProver(pages, layers, cipher, plaintext_source(self.reader, layout, chain[-1]["device"]), why)
 
     # ------------------------------------------------------------------ --nosymbols
 
@@ -1828,7 +2252,7 @@ class DmCrypt(interfaces.plugins.PluginInterface):
             stem = "dmcrypt.%s%s" % (device.name, ".t%d" % record["index"] if record["index"] else "")
             with self.open(stem + ".volume-key") as handle:
                 handle.write(verdict.key)
-            iv_large = _bit(cfg.cipher_flags, self.offsets.cipher_flag_bits, "CRYPT_IV_LARGE_SECTORS")
+            iv_large = self._iv_large(cfg)
             script = cryptsetup_script(device.name, device.uuid, cfg, stem + ".volume-key",
                                        record["replay_line"](verdict.key.hex()), verdict.oracle,
                                        bool(record.get("discards")), iv_large)

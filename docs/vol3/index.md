@@ -18,7 +18,8 @@ Start with the [overview](README.md). The other pages go deeper:
 | [Overview](README.md) | pitch, differentiators, plugin table, install, quick start on the in-repo samples |
 | [Usage](USAGE.md) | one section per plugin: options, examples, output columns, exports |
 | [Technical details](TECHNICAL_DETAILS.md) | oracle taxonomy, structure walks, proof semantics, honest limits |
-| [Plugin synthesis](SYNTHESIS.md) | recipe v2, locators, inlined oracles, the self-test, the seven format kinds |
+| [Sibling processes](SIBLINGS.md) | the differential inside one image: frame classes, sibling groups, alignment, ranks, learning plugins from siblings, memory-only proof |
+| [Plugin synthesis](SYNTHESIS.md) | recipe v2, locators, inlined oracles, the self-test, the nine format kinds |
 | [The .msl layer](MSL_LAYER.md) | `vol -f capture.msl`, the slim reader, the `msl.*` plugins |
 | [Validation](VALIDATION.md) | every claim ID, what it proves and on which data, `make validate`, the mount proof |
 | [Compatibility](COMPATIBILITY.md) | Volatility versions, kernels, paging modes, platforms |
@@ -32,6 +33,7 @@ README
 USAGE
 TECHNICAL_DETAILS
 SYNTHESIS
+SIBLINGS
 MSL_LAYER
 VALIDATION
 COMPATIBILITY

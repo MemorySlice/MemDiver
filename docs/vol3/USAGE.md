@@ -35,9 +35,9 @@ All plugins that recover keys print a proof status next to every key: `proven` o
 
 ### Description
 
-Lists active dm-crypt devices and recovers each volume key from memory. It walks the device-mapper structures, finds the `crypt_config` of every `crypt` target (a kernel-module type with no ISF entry), and reads the raw key out of the expanded AES-XTS or AES-CBC key schedule in the crypto transform. With the LUKS2 keyring path the kernel wipes `crypt_config.key` after setup, which is why the schedule is the source of truth.
+Lists active dm-crypt devices and recovers each volume key from memory. It walks the device-mapper structures, finds the `crypt_config` of every `crypt` target (a kernel-module type with no ISF entry), and reads the raw key out of the key material in the crypto transform: the expanded AES key schedule, or the Serpent or Twofish context. AES, Serpent and Twofish are supported in XTS and CBC mode, with the IV modes `plain64`, `plain`, `plain64be` and `essiv:<hash>`. With the LUKS2 keyring path the kernel wipes `crypt_config.key` after setup, which is why the transform is the source of truth.
 
-Handles LUKS1, LUKS2 and VeraCrypt volumes opened through dm-crypt.
+Handles LUKS1, LUKS2 and VeraCrypt volumes opened through dm-crypt. Cipher strings in the kernel-API form `capi:<chain>(<cipher>)-<iv>` are accepted. A VeraCrypt cascade (for example AES-Twofish-Serpent) opens as stacked dm-crypt devices, one per cipher; the plugin links the layers and proves the whole chain at once (see the proof labels below). Rows stay one per device.
 
 ### Requirements
 
@@ -54,15 +54,15 @@ Handles LUKS1, LUKS2 and VeraCrypt volumes opened through dm-crypt.
 | `--export-unverified` | with `--export masterkey` or `dmsetup`, also write keys that are not proven (each `dmsetup` line then follows a `# status: <name> <status> (<oracle>)` comment) |
 | `--verbose` | add `Status`, `Driver`, `Detail`, `O2` and `O3` columns |
 | `--btf-method {auto,symbols,both,off}` | module struct offsets from in-memory BTF: `auto`/`symbols` = walk only, `both` = walk plus a physical header scan that must agree, `off` = table or `--offsets` only |
-| `--nosymbols` | do not walk device-mapper: scan physical memory for AES key schedules, pair them, and prove them against LUKS headers found in memory (see below). Runs with or without a matching ISF |
+| `--nosymbols` | do not walk device-mapper: scan physical memory for AES key schedules and Serpent/Twofish contexts, pair them, and prove them against LUKS headers found in memory (see below). Runs with or without a matching ISF |
 | `--nosymbols-max-bytes N` | with `--nosymbols`, scan at most `N` bytes of physical memory (default 0 = all) |
 
 ### Without symbols: `--nosymbols`
 
 When the device-mapper structures cannot be walked (no ISF for the kernel, an ISF without the `dm_mod`/`dm_crypt` types, wrong offsets), `--nosymbols` recovers keys from the physical layer alone. The plugin warns with this suggestion whenever the walk is impossible or no symbol table matched.
 
-1. Every 4-byte-aligned AES-128/192/256 encryption schedule in physical memory is found (MemDiver's numpy finder when it is importable, a standard-library prefilter otherwise; both give the same hits). `O1` is checked on each: the whole kernel `crypto_aes_ctx` (`O1:schedule`) or only `key_enc` (`O1:key_enc`).
-2. Schedules are paired: XTS halves by the fixed distance inside the driver context (x86 AES-NI: tweak at 0, data at 496; arm64 CE: data at 0, tweak at 488; two packed contexts 484 bytes apart with the half order unknown), ESSIV as a data key plus a schedule whose key is the SHA-256 of it.
+1. Every 4-byte-aligned AES-128/192/256 encryption schedule in physical memory is found (MemDiver's numpy finder when it is importable, a standard-library prefilter otherwise; both give the same hits). `O1` is checked on each: the whole kernel `crypto_aes_ctx` (`O1:schedule`) or only `key_enc` (`O1:key_enc`). Serpent and Twofish contexts are found by the same pass.
+2. Schedules are paired: XTS halves by the fixed distance inside the driver context (x86 AES-NI: tweak at 0, data at 496; arm64 CE: data at 0, tweak at 488; two packed contexts 484 bytes apart with the half order unknown), ESSIV as a data key plus a schedule whose key is the SHA-256 of it. Serpent and Twofish XTS halves live in two separate transforms, so same-cipher pairs are tried against a resident LUKS header's digest instead (at most 64 PBKDF2 runs per header).
 3. LUKS1/LUKS2 headers in physical memory (page-cached by `cryptsetup open`) are parsed, and the candidates that fit each header's cipher and key size are tested against its digest (`O2`, at most 64 PBKDF2 runs per UUID). A match is `proven` and the row carries the header UUID.
 
 Output has the same columns. The first row is `mode: nosymbols` with the scan summary in `Source`; then one row per resident LUKS header (named `luks<N>-<uuid prefix>`: `proven`, or `none` with the reason), then every XTS/ESSIV pair no header accepted (`nosym-xts-<n>`, `nosym-essiv-<n>`) as `unverified:nosymbols`. VeraCrypt and plain dm-crypt have no header digest, and the page-cache proof (`O3`) needs the kernel structures, so their keys are never `proven` in this mode; they appear among the unverified rows next to other XTS users (fscrypt per-file keys, for example). `Offset(V)` is the physical address of the first schedule (or of the header). Only `--export masterkey` (proven keys; `--export-unverified` adds the rest) and `--export json` work: `dmsetup`/`cryptsetup` need the dm table.
@@ -96,7 +96,7 @@ vol -p "$P" -s symbols --offline -f ubuntu.lime -o out linux.dmcrypt --export cr
 | `Oracle` | the proof label, for example `O1+O2+O3:luks-digest+xfs` |
 | `Offset(V)` | virtual address of the `crypt_config` |
 
-The proof labels combine up to three oracles. `O1`: the key equals round key 0 of the AES schedule inside the transform. `O2`: PBKDF2 of the key equals the digest in the LUKS header found in memory. `O3`: ciphertext pages of the backing device decrypt to the resident plaintext page, or to a recognised filesystem head. VeraCrypt has no header digest that memory can check, so it is proven by `O1+O3`. The `Status` column (verbose) is one of `proven`, `unverified` (optionally `:xts-order`, `:defaulted-offsets` or `:partial-key`), `conflict` (optionally `:pagecache`), `rejected:luks-digest`, `rejected:pagecache` or `none`. `unverified:partial-key` means the AES schedules hold only part of the volume key (tcw, lmk, elephant and `authenc` keep IV-seed, whitening, Elephant or MAC bytes outside every cipher transform); the verbose `Detail` column names what is missing, and only an `O2` or `O3` pass on a full-length key can prove it. `conflict:pagecache` means `O1` passed but the page-cache pair decrypted to noise, which a dirty plaintext page over a stale backing page can cause; such a key is neither proven nor rejected.
+The proof labels combine up to three oracles. `O1`: the key equals round key 0 of the AES schedule inside the transform, or rebuilds the Serpent or Twofish context found there. `O2`: PBKDF2 of the key equals the digest in the LUKS header found in memory. `O3`: ciphertext pages of the backing device decrypt to the resident plaintext page, or to a recognised filesystem head. VeraCrypt has no header digest that memory can check, so it is proven by `O1+O3`. A cascade is proven as a chain: the bottom layer's ciphertext, decrypted bottom to top with each layer's key, must equal the top layer's page cache. A pass proves every layer, with the label `O1+O3:<evidence>:cascade(<n>)` (for example `O1+O3:pagecache-pair:cascade(3)`); a mismatch gives `conflict:pagecache` on all layers; a layer without a key leaves the others `unverified:partial-key`. The `Status` column (verbose) is one of `proven`, `unverified` (optionally `:xts-order`, `:defaulted-offsets` or `:partial-key`), `conflict` (optionally `:pagecache`), `rejected:luks-digest`, `rejected:pagecache` or `none`. `unverified:partial-key` means the AES schedules hold only part of the volume key (tcw, lmk, elephant and `authenc` keep IV-seed, whitening, Elephant or MAC bytes outside every cipher transform); the verbose `Detail` column names what is missing, and only an `O2` or `O3` pass on a full-length key can prove it. `conflict:pagecache` means `O1` passed but the page-cache pair decrypted to noise, which a dirty plaintext page over a stale backing page can cause; such a key is neither proven nor rejected.
 
 ### Exports
 
@@ -119,7 +119,7 @@ A LUKS2 `dmsetup` line refers to its key by keyring name (`:64:logon:cryptsetup:
 
 Lists WireGuard interfaces and peers of the in-kernel implementation and recovers their keys from memory alone. It walks every network namespace for `net_device` objects whose link ops are `wireguard`, derives `wg_device` from the device private area, and locates the static identity with a self-validating test (a 64-byte block where `X25519(block[32:64])·G == block[0:32]`).
 
-Recovered: interface private and public keys, peers, preshared keys, in-flight ephemeral private keys, endpoints, allowed IPs, listen port, handshake state, and transport (send/receive) keys with their provenance.
+Recovered: interface private and public keys, peers, preshared keys, in-flight ephemeral private keys, endpoints, allowed IPs, listen port, handshake state, and transport (send/receive) keys with their provenance and, when a leftover data message proves them, the packet evidence (`O_pkt`).
 
 ### Requirements
 
@@ -133,7 +133,8 @@ Recovered: interface private and public keys, peers, preshared keys, in-flight e
 |---|---|
 | `--offsets FILE` | JSON with WireGuard module struct offsets (a capture sidecar works) |
 | `--export {keylog,showconf,json}` | write a Wireshark key log plus transport JSON, `wg showconf` files, or a JSON report |
-| `--export-unverified` | also export material that is not proven (transport keys never are) |
+| `--export-unverified` | also export material that is not proven (for transport keys: the key bytes of every direction in `wireguard.wg-transport.json`) |
+| `--no-packet-residue` | skip `O_pkt`, the physical scan for WireGuard data messages that prove transport keys (saves about 2 s on a 4 GiB image; every transport key is then `unverified`) |
 | `--verbose` | add a `Detail` column: offset provenance, counters, origin |
 | `--btf-method {auto,symbols,both,off}` | as for `linux.dmcrypt` |
 
@@ -157,6 +158,7 @@ vol -p "$P" -s symbols --offline -f ubuntu.lime -o out linux.wireguard --export 
 | `HandshakeState`, `Slot` | handshake state; which keypair slot a transport key came from |
 | `LocalIndex`, `RemoteIndex`, `Initiator` | session indices and role |
 | `SendKey`, `RecvKey`, `Birthdate`, `Valid` | transport keys and their provenance |
+| `Verified` for a keypair row | `O_pkt(recv+send)` when both directions are proven by packet residue, `O_pkt(recv)` or `O_pkt(send)` for one; `Detail` (with `--verbose`) then gives layout, counter, physical address and copies |
 | `Status`, `Verified` | row status and the proof label |
 | `Offset(V)` | virtual address of the structure |
 
@@ -164,11 +166,11 @@ vol -p "$P" -s symbols --offline -f ubuntu.lime -o out linux.wireguard --export 
 
 | Mode | Files |
 |---|---|
-| `keylog` | `wireguard.keylog` in Wireshark's WireGuard grammar (`LOCAL_STATIC_PRIVATE_KEY`, `REMOTE_STATIC_PUBLIC_KEY`, `LOCAL_EPHEMERAL_PRIVATE_KEY`, `PRESHARED_KEY`; the PSK line follows its ephemeral line, and without a resident ephemeral the PSK appears as a comment) and `wireguard.wg-transport.json` (provenance only, no key bytes) |
+| `keylog` | `wireguard.keylog` in Wireshark's WireGuard grammar (`LOCAL_STATIC_PRIVATE_KEY`, `REMOTE_STATIC_PUBLIC_KEY`, `LOCAL_EPHEMERAL_PRIVATE_KEY`, `PRESHARED_KEY`; the PSK line follows its ephemeral line, and without a resident ephemeral the PSK appears as a comment) and `wireguard.wg-transport.json` (per keypair `send_status`, `recv_status`, `send_evidence`, `recv_evidence`; key bytes only for directions proven by `O_pkt`, all directions with `--export-unverified`) |
 | `showconf` | `wireguard.<netns>.<ifname>.conf` in `wg showconf` format |
-| `json` | `wireguard.json` |
+| `json` | `wireguard.json` (keypairs carry the same per-direction status and evidence) |
 
-The kernel wipes ephemerals at session start, so an ephemeral key exists only while a handshake is in flight. The preshared key is reported `PSK:bound-to-proven-peer`: it sits in the handshake of a peer whose identity is proven, but no memory-only oracle can judge the PSK itself.
+The kernel wipes ephemerals at session start, so an ephemeral key exists only while a handshake is in flight. The preshared key is reported `PSK:bound-to-proven-peer`: it sits in the handshake of a peer whose identity is proven, but no memory-only oracle can judge the PSK itself (transport keys do not prove it: the derivation needs the zeroed ephemerals). Transport keys are proven only when a data message sealed with them is still in memory; otherwise they stay `unverified`. The Wireshark key log has no transport-key type and is unchanged.
 
 ---
 
@@ -347,7 +349,7 @@ Recovers keys of userspace WireGuard: the `wireguard-go` daemon and programs bui
 | `peer-public` | `oracle:x25519-dh-consistency`: `X25519(static_private, remoteStatic) == precomputedStaticStatic` |
 | `ephemeral-private` | `oracle:noise-chaining-key` when the handshake is in `initiationCreated` (chaining key recomputed), else `unverified` |
 | `preshared` | `oracle:noise-chaining-key` in a `responseCreated` handshake; `bound:peer-handshake` when bound to a proven peer of a trusted handshake; else `unverified` |
-| `send`, `receive` | always `unverified` (no memory-only oracle for transport keys) |
+| `send`, `receive` | `oracle:packet-residue` (`O_pkt`, as for `linux.wireguard`) when a WireGuard data message in the same process's memory reproduces the key's ChaCha20-Poly1305 tag; else `unverified`. `Detail` starts with a stable label (`O_pkt(recv+send)`, `O_pkt(send); recv:unverified (no packet residue found)`), then form, counter, address and copies. Absence of residue is never evidence against a key |
 
 A peer counts as trusted only with the device back-pointer and the mac1-key adjacency. `rejected` appears only for a trusted structure that contradicts its own proof.
 
@@ -358,7 +360,8 @@ A peer counts as trusted only with the device back-pointer and the mac1-key adja
 | `--pid PID [PID ...]` | process IDs (default on an image: `wireguard-go`, `tailscaled`, `com.wireguard*`) |
 | `--all-regions`, `--max-mb N` | as for `memdiver.ssh` |
 | `--no-fallback` | skip the layout-free adjacency search for handshakes that no `Peer.device` back-pointer reaches |
-| `--export {json,showconf,keylog}` | `wireguard_go.json`, `wireguard_go.<pid>.<n>.conf`, or `wireguard_go.keylog` plus `wireguard_go.wg-transport.json` |
+| `--export {json,showconf,keylog}` | `wireguard_go.json`, `wireguard_go.<pid>.<n>.conf`, or `wireguard_go.keylog` plus `wireguard_go.wg-transport.json` (per keypair `send_status`, `recv_status`, `send_evidence`, `recv_evidence`, `status`, `verified`; key bytes only for proven directions, all of them with `--export-unverified`) |
+| `--no-packet-residue` | skip `O_pkt`, the search for data messages that prove transport keys (every transport key is then `unverified`) |
 | `--export-unverified` | also export material that is not proven |
 
 ### Examples
@@ -390,6 +393,16 @@ With `--group` the selection is split into sibling groups, so several instances 
 
 The grouping rules are `vol3plugins/memdiver/sibling_shape.py`, the same code MemDiver's `image.siblings` capability runs, so both give identical groups and shapes.
 
+`PssKB` is the proportional set size as the kernel's `smaps_rollup` computes it: every resident page (except the zero page and `VM_PFNMAP` pages such as `[vvar]`) counts 4096 / `page_mapcount()`, which is read from the page's `struct page` (`_mapcount + 1`, plus the folio's `_entire_mapcount + 1` for a compound page; the value `/proc/kpagecount` reports). If the ISF has no `vmemmap_base` or `page._mapcount`, the mapcount is approximated by how many PTEs of the analysed processes map the frame (a warning is logged). That approximation undercounts frames shared with processes outside the selection, so Pss comes out too high.
+
+**Code-patch detector (`--patched-code`).** A file-backed `r-x` mapping normally maps the page-cache page of its file. A process that writes to its own text (an inline hook installed via `mprotect`, a debugger's `int3` via `PTRACE_POKETEXT`, a text poke) gets a private anonymous copy of that page instead. `--patched-code` takes every private copy (class `private_dirty` or `private_file_cow`) inside a file-backed `r-x` VMA, reads the page-cache copy of the same file page (`vm_file->f_mapping`, index `vm_pgoff + (va - vm_start) / 4096`) and diffs the two. The verdict is one of:
+
+- `patched`: the bytes differ;
+- `identical-private`: the private copy holds the file's bytes;
+- `private-no-reference`: the file page is not resident in the page cache. With nothing to compare against, this is never reported as a patch.
+
+Shared and clean code pages map the page-cache page itself, so they never produce a row.
+
 ### Requirements
 
 A Linux image with its ISF. Standard library and Volatility 3 only.
@@ -405,6 +418,7 @@ A Linux image with its ISF. Standard library and Volatility 3 only.
 | `--per-vma` | one row per VMA instead of one per process |
 | `--global` | decide "shared" against every `linux.pslist` process |
 | `--dump` | write each member's private pages (`pagesharing.<pid>.private.dmp`) and `pagesharing.json` (page-class runs, `va -> file offset`, role, family and the member's pair verdicts) |
+| `--patched-code` | one row per private copy of a file-backed `r-x` page, diffed against the page-cache copy of the same file page (see above) |
 
 ### Examples
 
@@ -412,11 +426,70 @@ A Linux image with its ISF. Standard library and Volatility 3 only.
 vol -p "$P" -s symbols --offline -f ubuntu.lime memdiver.page_sharing --comm dropbear sshd gocryptfs --group
 vol -p "$P" -s symbols --offline -f ubuntu.lime memdiver.page_sharing --comm sshd --group --pairs
 vol -p "$P" -s symbols --offline -f ubuntu.lime -o out memdiver.page_sharing --pid 11642 11653 --group --dump
+vol -p "$P" -s symbols --offline -f ubuntu.lime memdiver.page_sharing --patched-code
+```
+
+`--patched-code` over every process of capture v2d (the hook and the int3 process; the untouched control process has no row):
+
+```text
+PID    COMM          Path                                            PageVA          FileOffset  Verdict  PatchedRanges                  Bytes  Hexdump
+11886  patch_target  /var/lib/memdiver-gt/patched_code/patch_target  0x59b0c0f19000  0x3000      patched  0x59b0c0f19000-0x59b0c0f19005  5      +0x0: f30f1efa55 -> e9fb1f0000
+11887  patch_target  /var/lib/memdiver-gt/patched_code/patch_target  0x5e7675feb000  0x4000      patched  0x5e7675feb000-0x5e7675feb001  1      +0x0: f3 -> cc
 ```
 
 ### Output Columns (Table Format)
 
-`Group`, `Shape`, `Layout`, `PID`, `PPID`, `COMM`, `Role`, `BuildId` (16 hex digits), then kB counters `RssKB`, `PrivateDirtyKB`, `PrivateCleanKB`, `SharedLineageKB`, `SharedFileKB`, `ShmemKB`, `ZeroKB`, `SwappedKB`, `PrivatePct`, and page counts `Smear`, `PossiblyShared`, `PatchedCode`. With `--pairs`: `Group`, `Shape`, `PID`, `PeerPID`, `InShape`, `Relation`, `DecidedBy` (`E5+E2`, `E1`, `E3`, `none`, or the disagreement of a conflict), `E1`, `E2`, `E3`, `E4`, `E5` (`same`/`diff`, a count for E3/E4, `-` = not available or not consulted).
+`Group`, `Shape`, `Layout`, `PID`, `PPID`, `COMM`, `Role`, `BuildId` (16 hex digits), then kB counters `RssKB`, `PrivateDirtyKB`, `PrivateCleanKB`, `SharedLineageKB`, `SharedFileKB`, `ShmemKB`, `ZeroKB`, `SwappedKB`, `PssKB`, `PrivatePct`, and page counts `Smear`, `PossiblyShared`, `PatchedCode`. With `--pairs`: `Group`, `Shape`, `PID`, `PeerPID`, `InShape`, `Relation`, `DecidedBy` (`E5+E2`, `E1`, `E3`, `none`, or the disagreement of a conflict), `E1`, `E2`, `E3`, `E4`, `E5` (`same`/`diff`, a count for E3/E4, `-` = not available or not consulted). With `--patched-code`: `PID`, `COMM`, `Path`, `PageVA`, `FileOffset` (of the page in the file), `Verdict`, `PatchedRanges` (`start-end` virtual addresses, end exclusive), `Bytes` (differing bytes), `Hexdump` (`+page offset: file bytes -> memory bytes`, at most 4 ranges of 16 bytes).
+
+---
+
+## Plugin: memdiver.sibling_diff
+
+### Description
+
+The differential over sibling processes of one image: N processes of one program (sessions of a forking server, independent daemons) are compared as N captures, and regions that differ between them are ranked as secret candidates. The plugin is the Volatility front end of MemDiver's `analysis.sibling_diff`. It picks the sibling group (the same rules as `memdiver.page_sharing --group`), opens one process view per member, aligns them (`module_relative` plus pointer propagation by default), compares the members' private frames and ranks the non-invariant regions. Each region gets a taxonomy label: `session_secret_candidate`, `group_tier` or `unclassified`. A second pass lists invariant high-entropy regions that are private in every member (`per_process_long_term`, rank `L<n>`). Background and measured ranks: [Sibling processes](SIBLINGS.md).
+
+A rank is a candidate, not a proof. To prove a key, synthesize a plugin from the siblings ([Command: memdiver vol3 synthesize](#command-memdiver-vol3-synthesize)).
+
+### Requirements
+
+A Linux image with its ISF, and MemDiver installed (`pip install "memdiver[vol]"`). MemDiver is imported only when the plugin runs, so `vol -h` stays fast. Without MemDiver, or when MemDiver refuses the selection, the plugin prints one `refused` row (`Status`, `Code`, `Detail`) and does not fail.
+
+### Options
+
+| Option | Description |
+|---|---|
+| `--comm NAME [NAME ...]` | the sibling group by process name; several names follow ONE `--comm` (one differential per name). A repeated `--comm` keeps only its last value |
+| `--pid PID [PID ...]` | the members as given; they must be one group |
+| `--group N` | the N-th group of the selection, when a name has several |
+| `--include-parent` | also compare the listener and intermediate processes (default: sessions only) |
+| `--frames private\|all` | compare only frames private to one member (default) or every frame |
+| `--align-by auto\|virtual_address\|module_relative` | override the alignment (default `auto`: `module_relative` with pointer propagation) |
+| `--top N` | candidates per pass (default 20) |
+| `--export-msl DIR` | write one `.msl` per member (`<comm>.<pid>.msl`, never overwriting) |
+
+### Examples
+
+```bash
+vol -p "$P" -s symbols --offline -f ubuntu.lime memdiver.sibling_diff.SiblingDiff --comm dropbear
+vol -p "$P" -s symbols --offline -f ubuntu.lime memdiver.sibling_diff.SiblingDiff --comm dropbear sshd
+vol -p "$P" -s symbols --offline -f ubuntu.lime memdiver.sibling_diff.SiblingDiff --pid 11970 12011 12056
+vol -p "$P" -s symbols --offline -f ubuntu.lime memdiver.sibling_diff.SiblingDiff --comm sshd --group 1 \
+    --export-msl ./members
+```
+
+### Output Columns (Table Format)
+
+One row per (candidate, member): `Rank`, `Group` (`<comm>:<index>`), `Shape`, `PID`, `COMM`, `VA` (the region's address in this member), `Length`, `Classes` (byte-class counts), `Score`, `Regime`, `Path` (the pointer-propagation path, `-` without one), `Taxonomy`.
+
+### The same differential from MemDiver
+
+`memdiver image siblings IMAGE` lists the groups; `memdiver image sibling-diff IMAGE` runs the differential. Both take `--isf FILE` and `--comm NAME`; `sibling-diff` also takes `--pids 11642,11653`, `--group N`, `--include-parent`, `--frames`, `--top` (default 50), `--align-by`, `--no-propagate` and `--case DIR` (where the member `.mdview` files go). The same call is `analysis.sibling_diff` in the library (`memdiver.services.sibling_diff_result`), `POST /api/image/sibling-diff` (a job) and the MCP tool `image_sibling_diff`.
+
+```bash
+memdiver image siblings ubuntu.lime --isf kernel.isf.json --comm sshd
+memdiver image sibling-diff ubuntu.lime --isf kernel.isf.json --comm dropbear
+```
 
 ---
 
@@ -495,7 +568,7 @@ memdiver vol3 synthesize --name memdiver_gocryptfs --oracle-kind gocryptfs-gcm -
 | Option | Description |
 |---|---|
 | `--name NAME` | plugin name (a Python identifier) |
-| `--oracle-kind KIND` | the format oracle: one of the [seven kinds](SYNTHESIS.md#the-seven-format-kinds) |
+| `--oracle-kind KIND` | the format oracle: one of the [nine kinds](SYNTHESIS.md#the-nine-format-kinds) |
 | `--key-hex HEX`, `--key-hex-file FILE`, `--hit HIT` | the key, one per dump or one for all |
 | `--oracle-sample PATH`, `--oracle-param KEY=VALUE` | oracle evidence and parameters |
 | `--context N` | bytes either side of the key that the anchor is measured over |
@@ -514,6 +587,25 @@ The exit code is 0 when every verify target proved the key (or none ran) and 3 o
 ## Output Files
 
 All `--export` files are written by Volatility's own file mechanism into the `-o` directory. Files that contain key material are the point of the export; treat them as secrets.
+
+## Scoring a plugin against ground truth (`vol3 referee`)
+
+```bash
+memdiver vol3 referee --plugin linux.dmcrypt --corpus "$MEMDIVER_SECRETS_CORPUS" [--alt-vol PATH] [--capture STEM] [--spec FILE] [--timeout SECONDS]
+```
+
+Runs the plugin (a vol plugin name, or a plugin `.py` file) over every capture of the corpus that has a `<stem>.secrets.json` sidecar, under the stock `vol` and the optional alternative tree, and prints per capture x tree the **recall** (proven rows found / expected), the **false rows** (proven rows no ground truth explains), the runtime and the exit status. A plugin that crashes, times out or finds nothing is a row with recall 0, never an error. Exit 0 when every run exited ok. `--capture TEXT` keeps only captures whose stem contains TEXT, `--pid N` passes `--pid N` to the plugin, `-p DIR` adds a plugin directory (each repeatable), and `--timeout` limits each run (default 900 s). What the referee scores on the reference captures is claim `C-REF1` in [Validation](VALIDATION.md).
+
+The mapping from plugin rows to the sidecar is a small column spec: a built-in for `linux.dmcrypt`, `linux.wireguard`, `memdiver.ssh`, the gocryptfs sample plugin and `memdiver.page_sharing --patched-code`, or `--spec FILE` (`.json` / `.toml`):
+
+```json
+{"plugin_args": ["--verbose"],
+ "claims": [{"name": "dmcrypt_volume_key", "secret_path": "dmcrypt[*].volume_key_hex",
+             "match": "hex_equal", "row_key_column": "Key",
+             "proven_column": "Status", "proven_values": ["proven"]}]}
+```
+
+`match` is `hex_equal`, `contains` or `pid_va` (rows located by `row_pid_column` / `row_va_column`; `secret_pid` / `secret_va` / `secret_where` read the sidecar records). `encoding` is `hex`, `base64` or `text`; `proven_values` are fnmatch globs; a `plugin_args` item `@gt:<path>` expands to sidecar values. TP/FP/FN come from the same scorer the artifact-model validation uses. The MCP tool `vol3_referee` and `POST /api/vol3/referee` take plugin **names** and built-in or inline specs only (a plugin file is code vol imports).
 
 ## Troubleshooting
 

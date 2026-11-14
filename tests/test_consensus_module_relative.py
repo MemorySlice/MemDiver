@@ -248,7 +248,10 @@ def test_explicit_module_relative_on_identical_layouts(tmp_path):
     cm = _build([_view(tmp_path, "a", BASE_A, 0), _view(tmp_path, "b", BASE_A, 1)],
                 alignment=ALIGNMENT_MODULE_RELATIVE)
     assert cm.alignment_report.method == ALIGNMENT_MODULE_RELATIVE
-    assert cm.alignment_report.bytes_compared == KEYED_BYTES
+    # The plain anonymous mmap sits at the SAME VA in both (identical layouts),
+    # so since the anon:va: rule (core.module_relative) it is keyed and compared
+    # too; before that rule it was dropped and this was KEYED_BYTES.
+    assert cm.alignment_report.bytes_compared == TOTAL_BYTES
 
 
 def test_explicit_module_relative_is_refused_for_sources_without_vmas(tmp_path):

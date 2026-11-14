@@ -289,3 +289,46 @@ def test_found_lists_every_filtered_candidate_of_the_pass():
     found = module.CALLS[0][1]["found"]
     assert set(found) == set(keys) and zero not in found
     assert module.CALLS[0][1]["read"] is None and module.CALLS[0][1]["layer"] is None
+
+
+# -- budget per scan target ----------------------------------------------------------------
+
+def _collect_over(targets, junk, budget, sleep_s=0.03):
+    """Run ``_collect`` over fake *targets*: target 0 finds junk (entropy) keys, the rest the
+    real key (anchor). Returns ``(candidates, stats, module)``."""
+    plugin, module = _plugin(_source(sleep_s=sleep_s))
+    plugin.__class__.config = property(lambda self: {"oracle_budget": budget,
+                                                     "exhaustive": True})
+    oracle = _oracle(module, sleep_s=sleep_s)
+    plugin._load_oracle = lambda spec=None: (oracle, "stub", None)
+    plugin._scan_targets = lambda: [(name, False, None) for name in targets]
+    plugin._oracle_ctx = lambda pending, layer_name=None, base=None: {}
+
+    def anchor(layer_name, sections, params, candidates, stats):
+        if layer_name != targets[0]:
+            candidates[fx.MASTER] = _candidate(module, fx.MASTER, "anchor", 0x4000)
+
+    def entropy(layer_name, is_slice, sections, params, candidates, stats):
+        if layer_name == targets[0]:
+            for i, key in enumerate(junk):
+                candidates[key] = _candidate(module, key, "entropy", i)
+    plugin._anchor_locator, plugin._entropy_locator = anchor, entropy
+    candidates, stats = plugin._collect()
+    return candidates, stats, module
+
+
+def test_budget_restarts_for_each_scan_target():
+    candidates, stats, module = _collect_over(["t1", "t2"], _keys(6), "0.05")
+    assert candidates[fx.MASTER].is_proven, "target 2 verifies despite target 1 exhausting"
+    left = [c for k, c in candidates.items() if k != fx.MASTER and "budget:" in c.detail]
+    assert left and all(c.proven == "unverified" for c in left), "over budget never rejects"
+
+
+def test_single_target_budget_is_unchanged():
+    candidates, stats, module = _collect_over(["only"], _keys(6), "0.05")
+    verified = len(module.CALLS)
+    assert 1 <= verified <= 4
+    assert stats["oracle"]["budget_s"] == 0.05
+    assert stats["oracle"]["not_verified"] == 6 - verified
+    assert all(c.proven == "unverified" and "budget:" in c.detail
+               for c in candidates.values() if "budget:" in c.detail)

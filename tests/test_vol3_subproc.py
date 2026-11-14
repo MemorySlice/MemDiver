@@ -142,6 +142,21 @@ def test_console_script_launcher_has_no_interpreter(clean_env, tmp_path, monkeyp
     assert launcher.source == 'which("vol")'
 
 
+@pytest.fixture
+def unhurried_pyenv_which(monkeypatch):
+    """Give the fake ``pyenv which`` a load-proof deadline.
+
+    The product allows ``pyenv which`` 5 s and, on timeout, keeps the shim --
+    the correct, benign fallback. But the fake ``pyenv`` is a ``/bin/sh``
+    script, and on a saturated machine (xdist at load average ~47) merely
+    forking it can exceed 5 s, so a test asserting the RESOLVED path failed
+    for a reason that has nothing to do with resolution. Raising the deadline
+    removes only that environmental race; the fallback itself stays pinned by
+    ``test_pyenv_shim_kept_when_pyenv_which_fails``.
+    """
+    monkeypatch.setattr("memdiver.engine.vol3_subproc._PYENV_WHICH_TIMEOUT", 300)
+
+
 def _fake_pyenv_world(tmp_path, *, which_exit=0):
     """A pyenv root with a shim ``vol``, a real ``vol`` + python, and a fake pyenv."""
     root = tmp_path / ".pyenv"
@@ -168,7 +183,9 @@ def _fake_pyenv_world(tmp_path, *, which_exit=0):
     return shim, vol, python
 
 
-def test_pyenv_shim_resolves_to_the_real_console_script(clean_env, tmp_path, monkeypatch):
+def test_pyenv_shim_resolves_to_the_real_console_script(
+    clean_env, tmp_path, monkeypatch, unhurried_pyenv_which,
+):
     shim, vol, python = _fake_pyenv_world(tmp_path)
     monkeypatch.setattr(
         "memdiver.engine.vol3_subproc.shutil.which",
@@ -181,7 +198,9 @@ def test_pyenv_shim_resolves_to_the_real_console_script(clean_env, tmp_path, mon
     assert launcher.python == str(python), "the shebang interpreter must now be knowable"
 
 
-def test_pyenv_shim_detected_by_content_outside_a_pyenv_tree(clean_env, tmp_path, monkeypatch):
+def test_pyenv_shim_detected_by_content_outside_a_pyenv_tree(
+    clean_env, tmp_path, monkeypatch, unhurried_pyenv_which,
+):
     shim, vol, _ = _fake_pyenv_world(tmp_path)
     moved = tmp_path / "elsewhere" / "vol"
     moved.parent.mkdir()

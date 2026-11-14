@@ -42,7 +42,9 @@ the analyst simply fills the field by hand as before.
 
 from __future__ import annotations
 
+import functools
 import logging
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
@@ -409,28 +411,69 @@ class FormatSuggestion:
 
 
 def suggest_format_oracle(
-    dump_path: "str | Path",
+    dump_path: "str | Path", *, image_sample: bool = True, work_dir: "str | Path | None" = None,
 ) -> Tuple[Optional[FormatSuggestion], str]:
     """Suggest the format oracle for *dump_path*: ``(suggestion, reason)``.
 
     ``suggestion`` is ``None`` when no signal names a kind; ``reason`` then
     says what was looked at. Never raises on unreadable inputs -- each signal
     that cannot be read is skipped and named in the reason.
+
+    For an ``.mdview`` process view the suggestion's sample is recovered from
+    the image's own page cache (``app.image_vault_sample``): three vol runs, so
+    ``image_sample=False`` skips it. The dump lands under *work_dir* (default:
+    a fresh temp dir).
     """
     path = Path(dump_path).expanduser()
     looked: List[str] = []
-    for signal in (_suggest_from_vault, _suggest_from_key_hints, _suggest_from_identity):
+    signals = [_suggest_from_vault, _suggest_from_key_hints, _suggest_from_identity]
+    if image_sample:
+        signals.insert(0, functools.partial(_suggest_from_image_view, work_dir=work_dir))
+    for signal in signals:
+        name = getattr(signal, "__name__", None) or signal.func.__name__
         try:
             suggestion, note = signal(path)
         except Exception as exc:  # noqa: BLE001 - one unreadable signal must not hide the next
-            logger.debug("format suggestion signal %s failed: %r", signal.__name__, exc)
-            suggestion, note = None, f"{signal.__name__.removeprefix('_suggest_from_')}: unreadable ({exc})"
+            logger.debug("format suggestion signal %s failed: %r", name, exc)
+            suggestion, note = None, f"{name.removeprefix('_suggest_from_')}: unreadable ({exc})"
         if suggestion is not None:
             if suggestion.sample_path is None:
                 suggestion.sample_needed = _SAMPLE_NEEDS.get(suggestion.kind)
             return suggestion, suggestion.reason
         looked.append(note)
     return None, "no format oracle fits this dump: " + "; ".join(looked)
+
+
+def _suggest_from_image_view(
+    path: Path, *, work_dir: "str | Path | None" = None,
+) -> Tuple[Optional[FormatSuggestion], str]:
+    """A gocryptfs daemon's ``.mdview``: the sample is its vault from the image's page cache."""
+    from memdiver.core.image.view_descriptor import SUFFIX, ViewDescriptor, ViewKind
+
+    if path.suffix != SUFFIX or not path.is_file():
+        return None, "not an .mdview image view"
+    view = ViewDescriptor.read(path)
+    image, isf = view.image_path(path), view.isf_path(path)
+    if view.view is not ViewKind.PROCESS or isf is None or not image.is_file():
+        return None, "the .mdview is not a process view of a readable image"
+    from memdiver.app.image_vault_sample import vault_sample_from_image
+
+    work = Path(work_dir) if work_dir else Path(tempfile.mkdtemp(prefix="memdiver_vault_"))
+    sample, meta = vault_sample_from_image(
+        image, isf, int(view.pid), "gocryptfs", out_dir=work / "image_vault",
+        cache_path=work / "volcache")
+    if sample is None:
+        return None, f"image page cache: {meta['reason']} ({meta['detail']})"
+    return FormatSuggestion(
+        kind="gocryptfs-gcm", confidence="high", signal="image_page_cache",
+        sample_path=str(sample),
+        reason=(f"pid {view.pid} is a gocryptfs daemon; sample = {meta['path']} "
+                f"(inode {meta['inode']}, {meta['resident_pages']} resident page(s), "
+                f"{', '.join(meta['metadata_files']) or 'no conf cached'}) from the image's "
+                f"page cache via {meta['cipher_dir_source']}; vol {meta['vol']}"),
+        params={"image_vault": {k: meta[k] for k in
+                                ("path", "inode", "resident_pages", "vol", "commands")}},
+    ), ""
 
 
 def _suggest_from_vault(path: Path) -> Tuple[Optional[FormatSuggestion], str]:

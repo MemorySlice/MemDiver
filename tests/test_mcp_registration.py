@@ -124,6 +124,8 @@ EXPECTED_TOOLS = {
     "image_extract_process",
     # S2: sibling groups of one image (in-image differential).
     "image_siblings",
+    # R3: the differential over one sibling group (analysis.sibling_diff).
+    "image_sibling_diff",
     # T2.2: Volatility 3 plugins over a .mdview, run into a case.
     "vol3_plugins", "vol3_describe", "vol3_run", "vol3_query", "vol3_annotate",
     "vol3_scaffold", "vol3_check", "vol3_import", "vol3_write_config",
@@ -131,7 +133,7 @@ EXPECTED_TOOLS = {
     "vol3_source_list", "vol3_source_get", "vol3_source_put",
     "vol3_fixture_put", "vol3_fixture_list", "vol3_fixture_run",
     # T3 (vol3 contest): the vol -p directory, plugin synthesis, run-by-name.
-    "vol3_plugin_dir", "synthesize_vol3_plugin", "vol3_exec",
+    "vol3_plugin_dir", "synthesize_vol3_plugin", "vol3_exec", "vol3_referee",
     # T3.3: key finders (structure-based key recognition) over captured bytes.
     "keyfinders_list", "keyfinders_scan",
     # YARA editor: compile-check + captured-bytes scan of one dump.
@@ -153,7 +155,7 @@ EXPECTED_TOOLS = {
 
 #: The exact registered-tool count, pinned on its own so the docs' "N tools"
 #: claims have one number to agree with.
-EXPECTED_TOOL_COUNT = 127
+EXPECTED_TOOL_COUNT = 129
 
 
 def _registered_tool_names(server) -> set:

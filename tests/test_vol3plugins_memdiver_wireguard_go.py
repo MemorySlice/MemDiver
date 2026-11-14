@@ -3,14 +3,16 @@
 Synthetic memory built from the Go struct definitions (``device/device.go``,
 ``noise-protocol.go``, ``keypair.go``; offsets written out independently of the engine's
 ``GoLayout``) checks every verdict: proven, rejected, the PSK rule (bound / unverified),
-transport keys never proven, and the Noise chaining-key proof of ephemerals. The two format
+transport keys proven only by packet residue (O_pkt: data messages sealed with
+``cryptography``'s ChaCha20Poly1305), and the Noise chaining-key proof of ephemerals. The two format
 oracles and the X25519 helpers are tested here too, plus the plugin's exports under ``vol``
 on a synthetic ``.msl`` (skipped without a ``vol`` beside this interpreter).
 
 Corpus-gated: ``MEMDIVER_WG_GO_CORPUS`` (the rig's ``archive`` directory, see
 ``tests/_wg_go_corpus.py``): EVERY dump of every wireguard-go run must prove the static key and
-the peer key, equal to the in-process keylog; transport keys equal the keylog and are never
-proven. Real-data claims under stock ``vol`` live in ``test_vol3plugins_corpus_gate.py``
+the peer key, equal to the in-process keylog; transport keys equal the keylog, a key proven by
+O_pkt is the keylog's key of that direction (SEND via the remote index, RECV via the local
+one), no dump before ``pre_active`` proves one, and every run/role proves all four keys. Real-data claims under stock ``vol`` live in ``test_vol3plugins_corpus_gate.py``
 (C-WGGO1).
 """
 import base64
@@ -499,6 +501,8 @@ def test_every_corpus_dump_proves_the_ground_truth_keys(session):
         pytest.skip("%s not set or holds no wireguard-go run" % corpus.CORPUS_ENV)
     run, role = session
     truth = corpus.ground_truth(run, role)
+    direction_of = _keylog_directions(run, role)
+    proven_keys = set()
     assert x25519.public_key(truth["static_private"]) == truth["static_public"]
     for dump in corpus.dumps(run, role):
         analysis = E.analyze(E.Memory(corpus.load_segments(dump)))
@@ -509,6 +513,235 @@ def test_every_corpus_dump_proves_the_ground_truth_keys(session):
             (truth["peer_public"], "device_backpointer")], where
         assert not rows(analysis, proven=E.REJECTED), where
         transport = rows(analysis, "send") + rows(analysis, "receive")
-        assert all(r.proven == E.UNVERIFIED and r.key in truth["transport"] for r in transport), where
+        assert all(r.proven in (E.UNVERIFIED, E.PROVEN_PKT) and r.key in truth["transport"]
+                   for r in transport), where
+        proven = [r for r in transport if r.proven == E.PROVEN_PKT]
+        assert all(direction_of[r.key] == r.kind for r in proven), where
+        if corpus.phase(dump) in PRE_KEY_PHASES:
+            assert not proven, where
+        proven_keys |= {r.key for r in proven}
         for row in rows(analysis, "ephemeral-private", E.PROVEN_CK):
             assert row.key in truth["ephemerals"], where
+    assert len(proven_keys) == 4, (run.name, role)   # SEND/RECV of both epochs
+
+
+PRE_KEY_PHASES = {"pre_handshake_start", "post_handshake_start", "pre_keys_installed",
+                  "post_keys_installed"}
+
+
+def _keylog_directions(run, role):
+    """``{transport key: "send" | "receive"}`` from the keylog's ``WG_SEND/RECV_KEY_*`` names."""
+    found = {}
+    for line in corpus.keylog_path(run, role).read_text().splitlines():
+        parts = line.split()
+        if len(parts) >= 4 and parts[2].startswith(("WG_SEND_KEY_", "WG_RECV_KEY_")):
+            found[bytes.fromhex(parts[3])] = "send" if "_SEND_" in parts[2] else "receive"
+    return found
+
+
+# --------------------------------------------------------------------------- O_pkt (packet residue)
+
+from cryptography.hazmat.primitives.ciphers.aead import ChaCha20Poly1305  # noqa: E402
+
+from memdiver.vol3plugins.linux.secrets import residue_proof  # noqa: E402
+
+LOCAL_INDEX, REMOTE_INDEX = 0xAABBCCDD, 0x01020304   # Process's Keypair.localIndex/remoteIndex
+POOL = ARENA + 0x100000                                # a separate segment of 4 KiB pool buffers
+
+
+def ipv4_packet(total=84):
+    """An IPv4 packet of ``total`` bytes with a valid header checksum."""
+    header = bytearray(struct.pack(">BBHHHBBH4s4s", 0x45, 0, total, 0x4242, 0x4000, 64, 1, 0,
+                                   bytes([10, 9, 0, 1]), bytes([10, 9, 0, 2])))
+    words = sum(struct.unpack(">10H", bytes(header)))
+    while words >> 16:
+        words = (words & 0xFFFF) + (words >> 16)
+    header[10:12] = struct.pack(">H", ~words & 0xFFFF)
+    return bytes(header) + bytes(range(total - 20))
+
+
+def sealed(key, index, counter, form):
+    """A data message to ``index`` sealed with ``cryptography``'s ChaCha20Poly1305, as it
+    stays in memory: ``ciphertext`` (on the wire), ``plaintext`` (decrypted in place) or
+    ``keepalive``."""
+    header = b"\x04\x00\x00\x00" + struct.pack("<IQ", index, counter)
+    plain = b"" if form == "keepalive" else ipv4_packet()
+    plain += bytes(-len(plain) % 16)
+    out = ChaCha20Poly1305(key).encrypt(bytes(4) + struct.pack("<Q", counter), plain, None)
+    return header + (plain if form == "plaintext" else out[:-16]) + out[-16:]
+
+
+def pool(*messages):
+    """``(va, bytes)``: each message at the start of its own 4 KiB buffer."""
+    data = bytearray(0x1000 * len(messages))
+    for n, message in enumerate(messages):
+        data[n * 0x1000:n * 0x1000 + len(message)] = message
+    return POOL, bytes(data)
+
+
+def transport(analysis):
+    return {r.kind: r for r in rows(analysis, "send") + rows(analysis, "receive")}
+
+
+def test_needle_is_the_data_message_prefix_of_the_receiver_index():
+    assert residue_proof.wireguard_needle(0x157A4FF5) == bytes.fromhex("04000000f54f7a15")
+    keypair = E.Keypair("current", 0, (1, b"s" * 32), (2, b"r" * 32), True, 7, 9)
+    assert (keypair.index("recv"), keypair.index("send")) == (7, 9)  # local proves recv
+    assert keypair.key("send") == b"s" * 32 and keypair.present() == ["recv", "send"]
+
+
+def test_receive_key_proven_by_ciphertext_send_left_unverified():
+    proc = Process()
+    analysis = E.analyze(proc.memory([pool(sealed(proc.recv, LOCAL_INDEX, 3, "ciphertext"))]))
+    found = transport(analysis)
+    assert found["receive"].proven == E.PROVEN_PKT and found["send"].proven == E.UNVERIFIED
+    label = "O_pkt(recv); send:unverified (no packet residue found)"
+    assert all(r.detail.startswith(label) for r in found.values())
+    assert "ciphertext counter=3 va=0x%x copies=1" % POOL in found["receive"].detail
+    assert E.TRANSPORT_NOTE in found["send"].detail
+    assert analysis.stats["packet-residue"] == {
+        "search": "receiver-index", "receiver-indices": 2, "needle-hits": 1, "proven": 1,
+        "keys": 2}
+
+
+def test_both_directions_proven_in_every_form_with_duplicates():
+    proc = Process()
+    messages = [sealed(proc.send, REMOTE_INDEX, 5, "keepalive"),
+                sealed(proc.recv, LOCAL_INDEX, 7, "plaintext"),
+                sealed(proc.recv, LOCAL_INDEX, 7, "plaintext"),     # a duplicate copy
+                sealed(proc.recv, LOCAL_INDEX, 8, "ciphertext")]
+    analysis = E.analyze(proc.memory([pool(*messages)]))
+    found = transport(analysis)
+    assert {r.proven for r in found.values()} == {E.PROVEN_PKT}
+    assert all(r.detail.startswith("O_pkt(recv+send); ") for r in found.values())
+    (keypair,) = analysis.handshakes[0].keypairs
+    assert E.keypair_status(keypair) == "proven"
+    assert keypair.packets["send"]["form"] == "keepalive" and keypair.packets["send"]["copies"] == 1
+    recv = keypair.packets["recv"]
+    assert (recv["form"], recv["counter"], recv["va"], recv["copies"]) == (
+        "plaintext", 7, POOL + 0x1000, 3)                     # lowest VA, every verifying hit
+    assert recv["receiver_index"] == LOCAL_INDEX and recv["search"] == E.SEARCH_INDEX
+
+
+def test_non_verifying_hits_never_prove_and_never_reject():
+    proc = Process()
+    garbage = b"\x04\x00\x00\x00" + struct.pack("<IQ", LOCAL_INDEX, 1) + rand(200)
+    swapped = sealed(proc.send, LOCAL_INDEX, 2, "ciphertext")   # wrong key for this index
+    reused = bytearray(sealed(proc.recv, LOCAL_INDEX, 3, "ciphertext"))
+    reused[-1] ^= 1                                               # buffer reused: tag broken
+    analysis = E.analyze(proc.memory([pool(garbage, swapped, bytes(reused))]))
+    found = transport(analysis)
+    assert {r.proven for r in found.values()} == {E.UNVERIFIED}
+    assert not rows(analysis, proven=E.REJECTED)
+    assert all(r.detail.startswith("unverified: no packet residue found") for r in found.values())
+    assert analysis.stats["packet-residue"]["needle-hits"] == 3
+
+
+def test_send_key_is_proven_only_through_the_remote_index():
+    proc = Process()
+    analysis = E.analyze(proc.memory([pool(sealed(proc.send, LOCAL_INDEX, 4, "keepalive"))]))
+    assert {r.proven for r in transport(analysis).values()} == {E.UNVERIFIED}
+    analysis = E.analyze(proc.memory([pool(sealed(proc.send, REMOTE_INDEX, 4, "keepalive"))]))
+    assert transport(analysis)["send"].proven == E.PROVEN_PKT
+
+
+def test_opt_out_leaves_every_transport_key_unverified_and_other_rows_unchanged():
+    proc = Process(psk=rand(32))
+    proc.initiation_created()
+    memory = proc.memory([pool(sealed(proc.send, REMOTE_INDEX, 1, "ciphertext"),
+                               sealed(proc.recv, LOCAL_INDEX, 1, "ciphertext"))])
+    searched, skipped = E.analyze(memory), E.analyze(memory, packet_residue=False)
+    assert {r.proven for r in transport(searched).values()} == {E.PROVEN_PKT}
+    assert {r.proven for r in transport(skipped).values()} == {E.UNVERIFIED}
+    assert all(r.detail.startswith("unverified: " + E.NOT_SEARCHED)
+               for r in transport(skipped).values())
+    assert "packet-residue" not in skipped.stats and not skipped.packets_searched
+
+    def others(analysis):
+        return [r.as_dict() for r in analysis.rows if r.kind not in ("send", "receive")]
+
+    assert others(searched) == others(skipped)
+
+
+def test_unknown_index_falls_back_to_the_site_scan():
+    proc = Process()
+    proc.put(KEYPAIR + 1104, bytes(8))                       # localIndex = remoteIndex = 0
+    analysis = E.analyze(proc.memory([pool(sealed(proc.recv, LOCAL_INDEX, 9, "ciphertext"))]))
+    found = transport(analysis)
+    assert found["receive"].proven == E.PROVEN_PKT and found["send"].proven == E.UNVERIFIED
+    assert "(site-scan)" in found["receive"].detail
+    assert analysis.stats["packet-residue"]["search"] == E.SEARCH_SITES
+
+
+def test_keypair_labels_are_stable():
+    keypair = E.Keypair("current", 0, (1, b"s" * 32), (2, b"r" * 32), True, 7, 9)
+    assert E.keypair_label(keypair, True) == "unverified: no packet residue found"
+    assert E.keypair_label(keypair, False) == "unverified: " + E.NOT_SEARCHED
+    keypair.packets["send"] = {}
+    assert E.keypair_label(keypair, True) == (
+        "O_pkt(send); recv:unverified (no packet residue found)")
+    assert E.keypair_status(keypair) == E.UNVERIFIED
+    keypair.packets["recv"] = {}
+    assert E.keypair_label(keypair, True) == "O_pkt(recv+send)"
+    assert E.keypair_status(keypair) == "proven"
+    only_send = E.Keypair("next", 0, (1, b"s" * 32), None, False, 7, 9)
+    only_send.packets["send"] = {}
+    assert E.keypair_label(only_send, True) == "O_pkt(send)"
+    assert E.keypair_status(only_send) == "proven"
+
+
+def _residue_msl(proc, tmp_path, *messages):
+    """The synthetic process with the messages in 4 KiB buffers inside its own heap."""
+    for n, message in enumerate(messages):
+        proc.put(ARENA + 0xA000 + n * 0x1000, message)
+    return _synthetic_msl(proc, tmp_path)
+
+
+def test_plugin_proves_transport_keys_and_exports_them(tmp_path):
+    proc = Process()
+    msl = _residue_msl(proc, tmp_path, sealed(proc.recv, LOCAL_INDEX, 2, "ciphertext"))
+    table, _ = _run_vol(msl, tmp_path)
+    verdicts = {r["Kind"]: r for r in table if r["Kind"] in ("send", "receive")}
+    assert verdicts["receive"]["Proven"] == "oracle:packet-residue"
+    assert verdicts["send"]["Proven"] == "unverified"
+    assert verdicts["receive"]["Detail"].startswith(
+        "O_pkt(recv); send:unverified (no packet residue found); recv: ciphertext counter=2 "
+        "va=0x%x copies=1" % (ARENA + 0xA000))
+
+    _, out = _run_vol(msl, tmp_path, "--export", "keylog")
+    (entry,) = json.loads((out / "wireguard_go.wg-transport.json").read_text())["keypairs"]
+    assert (entry["recv_key"], entry["send_key"]) == (_b64(proc.recv), None)
+    assert (entry["recv_status"], entry["send_status"]) == ("proven", "unverified")
+    assert entry["status"] == "unverified" and entry["send_evidence"] is None
+    assert entry["verified"] == "O_pkt(recv); send:unverified (no packet residue found)"
+    evidence = entry["recv_evidence"]
+    assert (evidence["form"], evidence["counter"], evidence["va"], evidence["copies"]) == (
+        "ciphertext", 2, ARENA + 0xA000, 1)
+
+    _, out = _run_vol(msl, tmp_path, "--export", "keylog", "--export-unverified")
+    (entry,) = json.loads((out / "wireguard_go.wg-transport.json").read_text())["keypairs"]
+    assert (entry["recv_key"], entry["send_key"]) == (_b64(proc.recv), _b64(proc.send))
+
+    _, out = _run_vol(msl, tmp_path, "--export", "json")
+    exported = {r["kind"]: r for r in json.loads((out / "wireguard_go.json").read_text())[0]["rows"]}
+    assert exported["receive"]["key_hex"] == proc.recv.hex()
+    assert exported["send"]["key_hex"] is None
+
+
+def test_plugin_opt_out_skips_packet_residue(tmp_path):
+    proc = Process()
+    msl = _residue_msl(proc, tmp_path, sealed(proc.recv, LOCAL_INDEX, 2, "ciphertext"),
+                       sealed(proc.send, REMOTE_INDEX, 3, "keepalive"))
+    table, _ = _run_vol(msl, tmp_path)
+    assert {r["Proven"] for r in table if r["Kind"] in ("send", "receive")} == {
+        "oracle:packet-residue"}
+    skipped, out = _run_vol(msl, tmp_path, "--no-packet-residue", "--export", "keylog")
+    assert {r["Proven"] for r in skipped if r["Kind"] in ("send", "receive")} == {"unverified"}
+    (entry,) = json.loads((out / "wireguard_go.wg-transport.json").read_text())["keypairs"]
+    assert entry["send_key"] is None and entry["recv_key"] is None
+    assert entry["verified"] == "unverified: " + E.NOT_SEARCHED
+
+    def others(table):
+        return [r for r in table if r["Kind"] not in ("send", "receive")]
+
+    assert others(table) == others(skipped)

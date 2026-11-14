@@ -65,6 +65,7 @@ def build(root: Path, work: Path) -> dict:
     assert rows["peer-public"][:2] == (truth["peer_public"].hex(), engine.PROVEN_DH), rows
     assert rows["ephemeral-private"][1] == engine.PROVEN_CK, rows
     assert {rows["send"][0], rows["receive"][0]} <= {k.hex() for k in truth["transport"]}, rows
+    assert rows["send"][1] == rows["receive"][1] == engine.PROVEN_PKT, rows  # O_pkt residue in the slice
     gzip_to(out, HERE / (NAME + ".gz"))
     return {
         "file": NAME + ".gz", "msl": NAME, "msl_sha256": sha256_file(out), "pid": pid,
@@ -100,7 +101,8 @@ def main() -> int:
     manifest["wireguard_go"] = entry
     manifest["wireguard_go_plugin"] = {
         "vol_plugin": "memdiver.wireguard_go.WireGuardGo", "plugin_dir": "vol3plugins",
-        "oracle_kinds": ["x25519-pubkey", "x25519-dh-consistency"]}
+        "oracle_kinds": ["x25519-pubkey", "x25519-dh-consistency",
+                         "noise-chaining-key", "packet-residue"]}
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
     write_sums()
     return 0

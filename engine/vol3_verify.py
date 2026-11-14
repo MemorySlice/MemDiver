@@ -57,6 +57,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
+from memdiver.core.image.vol3_context import new_vol3_context
 from memdiver.core.install_hints import missing_package_message
 from memdiver.core.service_errors import CapabilityError, ErrorCategory
 
@@ -69,7 +70,6 @@ try:
     import volatility3  # noqa: F401
     from volatility3 import framework as vol3_framework
     from volatility3.framework import constants as vol3_constants
-    from volatility3.framework import contexts as vol3_contexts
     from volatility3.framework import interfaces as vol3_interfaces
     from volatility3.framework.layers import physical as vol3_physical
 
@@ -457,7 +457,7 @@ def run_over_buffer(
     """Run the emitted plugin in *source* over *data* held in memory."""
     _require_volatility3()
     plugin_cls = load_plugin_class(source, module_name or _default_module_name(source))
-    context = vol3_contexts.Context()
+    context = new_vol3_context()
     layer = vol3_physical.BufferDataLayer(
         context, "base", FLAT_LAYER_NAME, bytes(data),
     )
@@ -492,7 +492,7 @@ def run_over_file(
     _require_volatility3()
     dump_path = Path(path)
     plugin_cls = load_plugin_class(source, module_name or _default_module_name(source))
-    context = vol3_contexts.Context()
+    context = new_vol3_context()
     context.config["base.location"] = dump_path.resolve().as_uri()
     layer = vol3_physical.FileLayer(context, "base", FLAT_LAYER_NAME)
     context.add_layer(layer)
@@ -520,7 +520,7 @@ def run_rows_over_buffer(
     """
     _require_volatility3()
     plugin_cls = load_plugin_class(source, module_name or _default_module_name(source))
-    context = vol3_contexts.Context()
+    context = new_vol3_context()
     layer = vol3_physical.BufferDataLayer(
         context, "base", FLAT_LAYER_NAME, bytes(data),
     )

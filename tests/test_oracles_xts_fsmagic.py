@@ -17,7 +17,7 @@ import pytest
 
 from memdiver.oracles import get_format, missing_contract
 from memdiver.oracles.embed import BUNDLE_SOURCES_NAME, inline_source, render_bundle
-from memdiver.vol3plugins.linux.secrets import aes
+from memdiver.vol3plugins.linux.secrets import aes, blockmodes, serpent, twofish
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "fsmagic"
 X = get_format("xts-fsmagic")
@@ -84,7 +84,7 @@ def test_registered_and_complete():
     assert missing_contract(X) == []
     assert X.KIND == "xts-fsmagic"
     assert X.CANDIDATE_LENGTHS == (16, 24, 32, 48, 64)
-    assert X.REQUIRES_PRIMITIVES == ("aes", "fsmagic")
+    assert X.REQUIRES_PRIMITIVES == ("aes", "fsmagic", "blockmodes", "serpent", "twofish")
     assert X.COST_US > 0
 
 
@@ -245,7 +245,9 @@ def test_iv_mode_and_first_unit_aliases():
     with pytest.raises(ValueError):
         X.canonical_spec("aes-xts-plain64", "benbi")
     with pytest.raises(ValueError):
-        X.canonical_spec("twofish-xts-plain64")
+        X.canonical_spec("camellia-xts-plain64")
+    with pytest.raises(ValueError):  # cascades are not supported
+        X.canonical_spec("aes-twofish-xts-plain64")
 
 
 @pytest.mark.parametrize("bad", [
@@ -357,9 +359,25 @@ def test_inlined_bundle_proves_with_no_memdiver_and_no_crypto_library(tmp_path):
     assert out == ["pure-python", "proven", "rejected", "True"]
 
 
-def test_inline_source_carries_both_primitives():
+def test_inline_source_carries_every_primitive():
     inlined = inline_source("xts-fsmagic")
-    assert [p.name for p in inlined.primitives] == ["aes", "fsmagic"]
+    assert [p.name for p in inlined.primitives] == [
+        "aes", "fsmagic", "blockmodes", "serpent", "twofish"]
+
+
+def test_inlined_bundle_proves_a_serpent_key_with_no_memdiver(tmp_path):
+    spec = "serpent-xts-plain64"
+    sample = X.make_sample(_bm_encrypt(KEY64, _head("vfat16"), spec, iv_offset=256),
+                           spec=spec, iv_mode="veracrypt", fs="vfat")
+    driver = (
+        "import base64\n"
+        f'fmt = load_inlined("xts-fsmagic", {BUNDLE_SOURCES_NAME})\n'
+        f'o = fmt.build_oracle({{}}, base64.b64decode("{base64.b64encode(sample).decode()}"))\n'
+        f'key = bytes.fromhex("{KEY64.hex()}"); bad = bytes([key[0] ^ 1]) + key[1:]\n'
+        'print(o.spec, o.backend, o.verify(key, {})["status"], o.verify(bad, {})["status"])\n'
+    )
+    out = _run_isolated(tmp_path, POISON_ALL + render_bundle(["xts-fsmagic"]) + driver)
+    assert out == [spec, "serpent/pure-python", "proven", "rejected"]
 
 
 # ------------------------------------------------------------------ sample_from_file (E2-FSYNTH R2-5)
@@ -394,3 +412,101 @@ def test_sample_from_file_honours_an_explicit_data_offset_and_spec():
 def test_sample_from_file_refuses_an_offset_past_the_end():
     with pytest.raises(ValueError):
         X.sample_from_file(bytes(4096), {"data_offset": 8192})
+
+
+# ------------------------------------------------------------------ Serpent / Twofish
+
+
+BM_CIPHERS = {"serpent": serpent, "twofish": twofish}
+BM_SPEC_TAILS = ("xts-plain64", "xts-plain", "xts-plain64be", "xts-essiv:sha256",
+                 "cbc-plain64", "cbc-plain", "cbc-plain64be", "cbc-essiv:sha256")
+BM_KEYS = {"xts": (KEY32, KEY48, KEY64), "cbc": (bytes(range(16)), bytes(range(24)), KEY32)}
+
+
+def _bm_encrypt(key, plaintext, spec, sector_size=512, iv_offset=0, iv_large=False):
+    """dm-crypt encryption of ``plaintext`` through ``blockmodes`` (kernel-vector-pinned)."""
+    new_cipher = BM_CIPHERS[spec.split("-")[0]].new
+    return b"".join(
+        blockmodes.dm_encrypt_unit(new_cipher, key, spec, blockmodes.dm_iv_sector(
+            at // 512, iv_offset, sector_size, iv_large), plaintext[at:at + sector_size])
+        for at in range(0, len(plaintext), sector_size))
+
+
+def _bm_cases():
+    for cipher in BM_CIPHERS:
+        for tail in BM_SPEC_TAILS:
+            for key in BM_KEYS[tail.split("-")[0]]:
+                yield "%s-%s" % (cipher, tail), key
+
+
+@pytest.mark.parametrize("spec,key", list(_bm_cases()),
+                         ids=["%s-%d" % (s, len(k)) for s, k in _bm_cases()])
+def test_serpent_twofish_proven_and_wrong_key_rejected(spec, key):
+    ct = _bm_encrypt(key, _head("ext4_csum"), spec, iv_offset=8)
+    o = _oracle(X.make_sample(ct, spec=spec, iv_offset=8, fs="ext4"))
+    assert o.cipher == spec.split("-")[0] and o.spec == spec
+    assert o.backend == "%s/pure-python" % o.cipher
+    assert o.candidate_lengths == tuple(len(k) for k in BM_KEYS[spec.split("-")[1]])
+    proof = o.verify(key, {})
+    assert proof["status"] == "proven", proof
+    assert proof["derived"]["fs"] == "ext4" and proof["derived"]["spec"] == spec
+    wrong = bytes([key[0] ^ 1]) + key[1:]
+    assert o.prefilter(wrong) is not None
+    assert o.verify(wrong, {})["status"] == "rejected"
+    assert o.prefilter(key) is None
+
+
+@pytest.mark.parametrize("cipher", sorted(BM_CIPHERS))
+def test_serpent_twofish_vfat_veracrypt_and_4k_units(cipher):
+    spec = "%s-xts-plain64" % cipher
+    ct = _bm_encrypt(KEY64, _head("vfat16"), spec, iv_offset=256)
+    sample = X.make_sample(ct, spec=spec, fs="vfat")
+    assert _oracle(sample).verify(KEY64, {})["status"] == "rejected"
+    assert _oracle(sample, iv_mode="veracrypt").verify(KEY64, {})["status"] == "proven"
+    ct4k = _bm_encrypt(KEY48, _head("ext4_csum"), spec, sector_size=4096, iv_offset=16,
+                       iv_large=True)
+    o = _oracle(X.make_sample(ct4k, spec=spec, sector_size=4096, iv_offset=16, iv_large=True,
+                              fs="unknown"))
+    assert o.verify(KEY48, {})["status"] == "proven"
+    assert o.verify(KEY32 + KEY32[:16], {})["status"] == "error"  # fs unknown: undecided
+
+
+def test_serpent_twofish_canonical_spec_keeps_the_cipher():
+    assert X.canonical_spec("serpent-xts-plain64", "veracrypt") == "serpent-xts-plain64"
+    assert X.canonical_spec("twofish-xts-essiv:sha256", "veracrypt") == "twofish-xts-plain64"
+    assert X.canonical_spec("serpent-xts-plain64", "essiv-sha256") == "serpent-cbc-essiv:sha256"
+    assert X.canonical_spec("TWOFISH-CBC-PLAIN", "plain64be") == "twofish-cbc-plain64be"
+    with pytest.raises(ValueError):
+        X.canonical_spec("serpent-cbc-plain64", "veracrypt")
+    with pytest.raises(ValueError):
+        X.resolve_geometry(spec="twofish-cbc-plain64", key_bytes=64)
+    assert X.key_lengths(X.resolve_geometry(spec="serpent-cbc-plain")) == (16, 24, 32)
+    assert set(X.CANDIDATE_LENGTHS) == set(n for v in X.KEY_LENGTHS.values() for n in v)
+
+
+def test_cost_us_follows_the_cipher():
+    for cipher in ("aes", "serpent", "twofish"):
+        spec = "%s-xts-plain64" % cipher
+        named = _oracle(X.make_sample(bytes(range(256)) * 16, spec=spec, fs="ext4"))
+        unknown = _oracle(X.make_sample(bytes(range(256)) * 16, spec=spec))
+        assert named.cost_us == X.COST_US_BY_CIPHER[cipher]
+        assert unknown.cost_us == X.UNKNOWN_FS_COST_US_BY_CIPHER[cipher]
+    assert X.COST_US_BY_CIPHER["aes"] == X.COST_US == 20
+
+
+@pytest.mark.parametrize("missing", ["blockmodes", "serpent"])
+def test_serpent_missing_primitive_is_an_error_naming_it(monkeypatch, missing):
+    spec = "serpent-xts-plain64"
+    o = _oracle(X.make_sample(_bm_encrypt(KEY64, _head("ext4_csum"), spec), spec=spec, fs="ext4"))
+    monkeypatch.delattr(X, missing)
+    verdict = o.verify(KEY64, {})
+    assert verdict["status"] == "error" and missing in verdict["detail"]
+    assert o.prefilter(os.urandom(64)) is None
+
+
+def test_aes_oracle_does_not_need_the_new_primitives(monkeypatch):
+    o = _oracle(X.make_sample(_encrypt(KEY64, _head("ext4_csum")), fs="ext4"))
+    for name in ("blockmodes", "serpent", "twofish"):
+        monkeypatch.delattr(X, name)
+    assert o.verify(KEY64, {})["status"] == "proven"
+    assert o.backend in ("cryptography", "pure-python")

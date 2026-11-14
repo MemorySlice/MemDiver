@@ -1,6 +1,6 @@
 # MCP tool reference
 
-MemDiver exposes **127 tools** (plus 8 prompts and 4 resources, below) to MCP-speaking agents. All tools are thin wrappers around the same pure functions used internally by the engine, so responses are identical whether you invoke them over MCP, through the CLI, or through the FastAPI backend.
+MemDiver exposes **129 tools** (plus 8 prompts and 4 resources, below) to MCP-speaking agents. All tools are thin wrappers around the same pure functions used internally by the engine, so responses are identical whether you invoke them over MCP, through the CLI, or through the FastAPI backend.
 
 ```{admonition} Analysis-time region filter (`region_filter`)
 :class: note
@@ -145,6 +145,7 @@ Full-image views of a memory image (LiME, ELF core, ...) via Volatility 3 (`pip 
 | `image_processes` | `pslist` of a kernel or process view (pid, ppid, comm, uid, has_mm, `kernel_va` Location); zero tasks is an error. |
 | `image_extract_process` | Extract a process view into an `.msl` file. |
 | `image_siblings` | Sibling groups of one image (processes of one binary by ELF build-id): shape, roles, per-member frame accounting; optional `.mdview` per member. |
+| `image_sibling_diff` | Differential over one sibling group (`comm`, `pids` or `group`): `module_relative` regime for every shape (shape and reason reported; `align_by=virtual_address` overrides), consensus over private frames with pointer propagation, top candidates (structural/pointer/key_candidate, entropy over all members) with every member's VA, share class and a taxonomy label, plus the `per_process_long_term` regions. Writes one `.mdview` per member. |
 | `vol3_plugins` | Bundled Volatility 3 plugins of an OS family. |
 | `vol3_describe` | A plugin's user requirements (bundled name, or `source` text). |
 | `vol3_run` | Run a plugin over a `.mdview` inline (blocks; no TaskManager in the stdio process); `case_dir` registers the table `vol3__<os>_<plugin>`. `limit`, `timeout_s`, `max_rows`, `column_map`. `source` plugins run **unsandboxed in-process** (SHA-256 logged). |
@@ -163,6 +164,7 @@ Full-image views of a memory image (LiME, ELF core, ...) via Volatility 3 (`pip 
 | `vol3_plugin_dir` | The installed `memdiver/vol3plugins` directory (the `vol -p` directory for `.msl` and the secrets plugins). |
 | `synthesize_vol3_plugin` | A key located in N dumps -> a standalone vol3 plugin with its oracle inlined, stored in an existing case's `vol3/plugins` and RUN (in-process on each `.msl`, optionally stock `vol` on a `full_image`); read `proven`. At most 16 dumps; a full-image run must fit a 3600 s worst-case vol budget. The key is never echoed. |
 | `vol3_exec` | Run a plugin by NAME under the stock `vol` launcher (`-p memdiver/vol3plugins;plugin_dirs`, `-s symbol_dirs`, args after the name). A `-p` holding `vol3/history`, `;` in paths and vol GLOBAL options in `args` (`-p`, `--log`, any single-dash flag) are refused; `timeout_s` is 1..900. Path arguments a plugin itself takes (e.g. `--oracle-sample <dir>`) are NOT checked against the read sandbox. A failing plugin is `ok: false` with `stderr_tail`. |
+| `vol3_referee` | Score a plugin NAME against a corpus's ground-truth sidecars (`<stem>.secrets.json`): per capture x vol tree `recall`, `false_rows` (proven rows no ground truth explains), `seconds`, `exit_status`. `spec` is a column spec (built-in per plugin, or an object with `claims`: `secret_path`, `match` hex_equal/contains/pid_va, `row_key_column`, `proven_column`/`proven_values`). At most 4 captures per call; plugin files, plugin dirs, launcher paths and spec files are CLI-only. |
 
 ## Format conversion
 

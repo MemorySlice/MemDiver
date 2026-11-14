@@ -40,7 +40,7 @@ Distribution notes: on an Alma 8 image with stock 2.27 `linux.dmcrypt` exits 0 w
 | Mode | Status |
 |---|---|
 | x86_64, 4-level paging | tested, stock Volatility |
-| x86_64, 5-level paging (LA57) | tested with this suite's stacker; stock 2.27 shows 0 processes. See [Upstream](UPSTREAM.md) |
+| x86_64, 5-level paging (LA57) | tested with this suite's stacker. Without it, stock 2.27.0 and 2.28.2 fail **silently**: every Linux plugin prints an empty table and exits 0, with no error. Measured on capture v2c: `linux.pslist` 0 rows (197 with `-p` this suite), `linux.pagecache.Files` 0 rows (35,040 with `-p` this suite, every planted file listed). See [Upstream](UPSTREAM.md) |
 | AArch64 | **stock Volatility 3 has no AArch64 Linux layer** (checked on 2.27.0, the development branch and PR #1991). The only one we know is the third-party `volatility3-arm64` fork of eurecom-s3. The AArch64 capture was used for development with that fork and is not part of the judged claims. The page-cache proof `O3` does not apply on AArch64 |
 | Windows and macOS guests | not supported; no Windows plugin exists in this suite |
 
@@ -75,3 +75,79 @@ Docker `ubuntu:24.04` (24.04.4, aarch64 host; the plugins read the x86_64 images
 Network note: that run was offline, with pre-downloaded wheels. A second run on the stock `ubuntu:24.04` image (24.04.5) with network, measured the same day, installed every dependency from PyPI (`pip install "<wheel>[vol,dev]"`, 181 s including apt), listed the MemDiver plugins with `vol -p "$(memdiver vol3 plugin-dir)" -h`, and gave the same result: 45 of 45 stock-tree claim rows passed, 0 failed, exit status 0, 1,062 s for `make validate`.
 
 macOS 26.6.2 (arm64), measured 2026-11-13: CPython 3.11.9, fresh venv, wheel built from the tree. `pip install "<wheel>[vol,dev]"` took 39 s (warm pip cache) and brought volatility3 2.28.2; `vol -p "$(memdiver vol3 plugin-dir)" -h` took 0.33 to 0.36 s. `make validate CORPUS_FETCH=1` against a local mirror of the data record: 46 of 46 stock-tree claim rows passed, including C-MOUNT1 (Docker), 0 failed; 52 optional rows skipped; exit status 0; 888 s in total. Every quick-start command of [README](README.md), [USAGE](USAGE.md) and `samples/README.md` (pip install and bare Volatility 2.27.0) ran with exit status 0 and printed what the documentation says (`oracle:gocryptfs-gcm` on both slices, six Tier A SSH rows per client, `msl.verify` `valid` and `tampered`, `proven=True` from `memdiver vol3 synthesize`), with every key equal to the ground truth in `samples/samples.json`.
+
+## Robustness matrix (C-ROB1)
+
+`scripts/vol3_matrix.py` runs every MemDiver plugin over every image under each vol tree (through `engine/vol3_subproc`, a private symbols directory and `--cache-path` per image, at most two vol processes at once, resumable from its JSON results file). Corpus directories and vol trees come from environment variables only (`MEMDIVER_IMAGE_CORPUS`, `MEMDIVER_SECRETS_CORPUS`, `MEMDIVER_VOL3_VOL`, `MEMDIVER_VOL3_ALT_VOL_PY`).
+
+**Pass rule per cell:** exit 0 or a named, explained refusal; no Python traceback on stderr; **no `proven` row on an image that does not contain the target** (negative control). For the reference captures the `.secrets.json` sidecar says which features exist (so `memdiver.wireguard_go`, absent from every capture, is a negative control there). The image corpus holds no secrets, so every `proven` row there is a failure unless the allowlist (empty) names it. A plugin that must always find something on a Linux image (`PageSharing`, `Keyring`) and prints 0 rows with exit 0 and no named refusal is a `silent empty` failure.
+
+Legend: ✓ pass, R named refusal, ✗ fail, T timeout. Measured 2026-11-13 on a shared, loaded host: 21 x86_64 images (kernels 3.10 to 6.19) under stock Volatility 3 2.27.0 (189 cells), and the four reference captures (v1, v2b, v2c, v2d) under 2.27.0 and 2.28.2 (72 cells). Result: **0 failed, 0 timed out, 0 `proven` rows on the image corpus**; refusals are listed under each table. Positive recall is not part of this matrix; the claim gate asserts it.
+
+### Image corpus, stock (Volatility 3 Framework 2.27.0)
+
+| Kernel | page_sharing.PageSharing | ssh.SSHKeys | wireguard_go.WireGuardGo | dmcrypt.DmCrypt | wireguard.WireGuard | keyring.Keyring | fscrypt.Fscrypt | ecryptfs.Ecryptfs | MemDiverSynthGocryptfs |
+|---|---|---|---|---|---|---|---|---|---|
+| image 1 (CentOS 7, kernel 3.10) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| image 2 (Ubuntu 18.04, kernel 4.15) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| image 3 (AlmaLinux 8, kernel 4.18) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| image 4 (Debian 10, kernel 4.19) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| image 5 (Ubuntu 20.04, kernel 5.4) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| image 6 (network OS, kernel 5.10) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| image 7 (Debian 11, kernel 5.10) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| image 8 (AlmaLinux 9, kernel 5.14) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| image 9 (Rocky Linux 9, kernel 5.14) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| image 10 (Ubuntu 22.04, kernel 5.15) | R | ✓ | ✓ | ✓ | ✓ | R | ✓ | ✓ | ✓ |
+| image 11 (network OS, AVML capture, kernel 6.1) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| image 12 (Debian 12, kernel 6.1) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| image 13 (Ubuntu 22.04, custom build A, kernel 6.1) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| image 14 (Ubuntu 22.04, custom build B, kernel 6.1) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| image 15 (Ubuntu 22.04, custom build C, no kallsyms, kernel 6.1) | R | R | R | R | R | R | R | R | ✓ |
+| image 16 (openSUSE Leap 15.6, kernel 6.4) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| image 17 (Fedora 40, kernel 6.8) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| image 18 (Ubuntu 24.04, kernel 6.8) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| image 19 (Fedora 41, kernel 6.11) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| image 20 (openSUSE Tumbleweed, kernel 6.14) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| image 21 (Arch Linux, kernel 6.19) | R | ✓ | ✓ | ✓ | ✓ | R | ✓ | ✓ | ✓ |
+
+- R image 10 (Ubuntu 22.04, kernel 5.15) / Keyring: vol limitation: stock linux.pslist returns 0 rows on this image
+- R image 10 (Ubuntu 22.04, kernel 5.15) / PageSharing: vol limitation: stock linux.pslist returns 0 rows on this image
+- R image 15 (Ubuntu 22.04, custom build C, no kallsyms, kernel 6.1) / DmCrypt: Unable to validate the plugin requirements: ['plugins.DmCrypt.kernel.layer_name', 'plugins.DmCrypt.kernel.symbol_table_name']
+- R image 15 (Ubuntu 22.04, custom build C, no kallsyms, kernel 6.1) / Ecryptfs: Unable to validate the plugin requirements: ['plugins.Ecryptfs.kernel.layer_name', 'plugins.Ecryptfs.kernel.symbol_table_name']
+- R image 15 (Ubuntu 22.04, custom build C, no kallsyms, kernel 6.1) / Fscrypt: Unable to validate the plugin requirements: ['plugins.Fscrypt.kernel.layer_name', 'plugins.Fscrypt.kernel.symbol_table_name']
+- R image 15 (Ubuntu 22.04, custom build C, no kallsyms, kernel 6.1) / Keyring: Unable to validate the plugin requirements: ['plugins.Keyring.kernel.layer_name', 'plugins.Keyring.kernel.symbol_table_name']
+- R image 15 (Ubuntu 22.04, custom build C, no kallsyms, kernel 6.1) / PageSharing: Unable to validate the plugin requirements: ['plugins.PageSharing.kernel.layer_name', 'plugins.PageSharing.kernel.symbol_table_name']
+- R image 15 (Ubuntu 22.04, custom build C, no kallsyms, kernel 6.1) / SSHKeys: volatility3.plugins.memdiver.process_scope: memdiver.ssh refused: it needs a .msl process slice or a Linux image with symbol
+- R image 15 (Ubuntu 22.04, custom build C, no kallsyms, kernel 6.1) / WireGuard: Unable to validate the plugin requirements: ['plugins.WireGuard.kernel.layer_name', 'plugins.WireGuard.kernel.symbol_table_name']
+- R image 15 (Ubuntu 22.04, custom build C, no kallsyms, kernel 6.1) / WireGuardGo: lity3.plugins.memdiver.process_scope: memdiver.wireguard_go refused: it needs a .msl process slice or a Linux image with symbol
+- R image 21 (Arch Linux, kernel 6.19) / Keyring: vol limitation: stock linux.pslist returns 0 rows on this image
+- R image 21 (Arch Linux, kernel 6.19) / PageSharing: vol limitation: stock linux.pslist returns 0 rows on this image
+
+### Reference captures, alt (Volatility 3 Framework 2.28.2)
+
+| Kernel | page_sharing.PageSharing | ssh.SSHKeys | wireguard_go.WireGuardGo | dmcrypt.DmCrypt | wireguard.WireGuard | keyring.Keyring | fscrypt.Fscrypt | ecryptfs.Ecryptfs | MemDiverSynthGocryptfs |
+|---|---|---|---|---|---|---|---|---|---|
+| 6.8 (v1) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| 6.8 (v2b) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| 6.8 (v2c) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| 6.8 (v2d) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+
+### Reference captures, stock (Volatility 3 Framework 2.27.0)
+
+| Kernel | page_sharing.PageSharing | ssh.SSHKeys | wireguard_go.WireGuardGo | dmcrypt.DmCrypt | wireguard.WireGuard | keyring.Keyring | fscrypt.Fscrypt | ecryptfs.Ecryptfs | MemDiverSynthGocryptfs |
+|---|---|---|---|---|---|---|---|---|---|
+| 6.8 (v1) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| 6.8 (v2b) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| 6.8 (v2c) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| 6.8 (v2d) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+
+Findings of the first run, both fixed (tests `tests/test_vol3plugins_frames_kernel_gate.py`, `tests/test_vol3plugins_process_scope_refusal.py`):
+
+- `memdiver.page_sharing` crashed with `TypeError: int() ... 'Void'` on kernels 4.15 and 4.18 (the ISF knows `huge_zero_pfn` but not its type); the huge zero page is now left unlabelled.
+- `memdiver.ssh` and `memdiver.wireguard_go` printed a traceback on an image without a symbol table; they now log `<plugin> refused: ...` and return no rows.
+
+Not plugin bugs (Volatility limitations): stock `linux.pslist` returns 0 rows on the 5.15 and 6.19 images, so `PageSharing` and `Keyring` (which start from the process list or find no keys) report a vol-limitation refusal there. The image whose kernel has no kallsyms and no matching ISF (6.1, no symbols) is refused by Volatility itself ("Unable to validate the plugin requirements") for every kernel plugin.
+
+### Kernel-gated PTE semantics
+
+`vol3plugins/memdiver/frames.py` reads the kernel release from `linux_banner` and applies **SavedDirty (PTE bit 58) only on kernels 6.6 and later**; on older kernels bit 58 is a software bit (`_PAGE_DEVMAP`), so it is not dirty. An unknown kernel does not apply it. **Soft-dirty (bit 11) is never dirty.** Each classification logs one line, e.g. `pte rules [6.8.0-136-generic]: saved-dirty(bit58)=on (kernel>=6.6), soft-dirty(bit11)=ignored` (visible with `vol -v`). The v2b and v2c results are unchanged (`tests/test_vol3plugins_sibling_frames_gate.py`: 14 passed).

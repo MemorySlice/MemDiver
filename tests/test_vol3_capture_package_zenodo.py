@@ -218,11 +218,17 @@ def test_packager_redacts_outside_patched_code_pages(tmp_path):
 
 def test_published_stems_include_capture_v2d_with_its_note():
     v2d = "ubuntu-24.04-secrets-x86-4level-v2d_6.8.0-136-generic"
-    assert pkg.PUBLISHED_STEMS[-1] == v2d and len(pkg.PUBLISHED_STEMS) == 5
+    assert v2d in pkg.PUBLISHED_STEMS
     assert len(set(pkg.PUBLISHED_STEMS)) == len(pkg.PUBLISHED_STEMS)
     assert "patched_code" in pkg.STEM_NOTES[v2d] and "AES-192-XTS" in pkg.STEM_NOTES[v2d]
     assert set(pkg.STEM_NOTES) == set(pkg.PUBLISHED_STEMS)
-    assert pkg.record_metadata([("F", "G", None)], "1.0")["description"].startswith("<p>Five ")
+    assert pkg.record_metadata([("F", "G", None)], "1.0")["description"].startswith("<p>Six ")
+
+
+def test_published_stems_end_with_capture_v2e_with_its_note():
+    v2e = "ubuntu-24.04-secrets-x86-4level-v2e_6.8.0-136-generic"
+    assert pkg.PUBLISHED_STEMS[-1] == v2e and len(pkg.PUBLISHED_STEMS) == 6
+    assert "Serpent" in pkg.STEM_NOTES[v2e] and "cascade" in pkg.STEM_NOTES[v2e] and "C-DM6" in pkg.STEM_NOTES[v2e]
 
 
 @needs_xz

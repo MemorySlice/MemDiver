@@ -252,3 +252,28 @@ def test_collect_for_reads_only_wanted_subjects_and_degrades_to_none(monkeypatch
         raise ValueError("no ISF types")
     monkeypatch.setattr(E.EvidenceReader, "for_kernel", classmethod(broken))
     assert E.collect_for(None, "kernel", subjects, [1, 2]) == {}
+
+
+# --- argv / script (R7) --------------------------------------------------------------------
+
+def _argv_task(argv_bytes, start=0x7000):
+    from types import SimpleNamespace
+    mm = SimpleNamespace(arg_start=start, arg_end=start + len(argv_bytes))
+    layer = SimpleNamespace(read=lambda va, n: argv_bytes[va - start:va - start + n])
+    return SimpleNamespace(mm=mm), layer
+
+
+def test_read_argv_splits_the_nul_separated_block():
+    from memdiver.vol3plugins.memdiver import sibling_evidence as E
+    task, layer = _argv_task(b"python3\0-m\0http.server\0")
+    assert E.read_argv(task, layer) == ["python3", "-m", "http.server"]
+    assert E.read_argv(task, None) is None
+
+
+def test_read_script_only_for_interpreters():
+    from memdiver.vol3plugins.memdiver import sibling_evidence as E
+    task, layer = _argv_task(b"python3\0-m\0http.server\0")
+    assert E.read_script(task, layer, "/usr/bin/python3", "python3") == "module:http.server"
+    assert E.read_script(task, layer, "/usr/sbin/dropbear", "dropbear") is None
+    big, big_layer = _argv_task(b"a" * 5000)
+    assert E.read_argv(big, big_layer) is None

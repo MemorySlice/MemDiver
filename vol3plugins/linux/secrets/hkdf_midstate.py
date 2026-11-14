@@ -8,6 +8,11 @@ No library can resume SHA-512 from a chaining state, so this module carries its 
 FIPS 180-4 compression function; ``backend()`` is therefore always ``"pure-python"``.
 The plain ``hkdf_extract``/``hkdf_expand`` helpers use the standard library's ``hmac``.
 
+The same compression-function trick covers HMAC-SHA256 (``sha256_compress``,
+``hmac_sha256_midstates``, ``pack_state``): OpenSSL/OpenSSH keep the inner and outer SHA-256
+chaining states of a prepared HMAC key as 8 little-endian 32-bit words, so a candidate key is
+proven by finding ``pack_state(inner)``/``pack_state(outer)`` in the process memory.
+
 Self-contained on purpose: at module level this file imports only the Python standard
 library (no MemDiver, no Volatility 3, no sibling module, no relative import) and it never
 reads ``__file__``, so it can be pasted verbatim into a generated single-file plugin.
@@ -81,7 +86,15 @@ _SHA512_K = (
     0x4cc5d4becb3e42b6, 0x597f299cfc657e2a, 0x5fcb6fab3ad6faec, 0x6c44198c4a475817,
 )
 
+# FIPS 180-4 derives SHA-256's constants from the same primes as SHA-512's, truncated to 32
+# bits: the IV is the top half of the SHA-512 IV, K[0:64] the top half of SHA-512's K[0:64].
+_SHA256_BLOCK_SIZE = 64
+_SHA256_MASK = (1 << 32) - 1
+_SHA256_IV = tuple(word >> 32 for word in _SHA512_IV)
+_SHA256_K = tuple(word >> 32 for word in _SHA512_K[:64])
+
 Sha512State = Tuple[int, int, int, int, int, int, int, int]
+Sha256State = Tuple[int, int, int, int, int, int, int, int]
 
 
 def backend() -> str:
@@ -141,18 +154,22 @@ def _sha512_checked_state(h, what: str) -> Sha512State:
 # --------------------------------------------------------------------------- HMAC / HKDF from midstates
 
 
+def _hmac_pad_blocks(key, block_size: int, digest_ctor) -> Tuple[bytes, bytes]:
+    """RFC 2104 ``(K^ipad, K^opad)`` blocks; a key over ``block_size`` is hashed first."""
+    key = bytes(key)
+    if len(key) > block_size:
+        key = digest_ctor(key).digest()
+    key = key.ljust(block_size, b"\0")
+    return bytes(byte ^ 0x36 for byte in key), bytes(byte ^ 0x5C for byte in key)
+
+
 def midstates_from_key(key) -> Tuple[Sha512State, Sha512State]:
     """``(ipad_h, opad_h)``: SHA-512 states after the ``K^ipad`` / ``K^opad`` block.
 
     Keys longer than 128 bytes are hashed first (RFC 2104), as lib/crypto/sha512.c
     ``__hmac_sha512_preparekey()`` and crypto/hmac.c ``hmac_setkey()`` do.
     """
-    key = bytes(key)
-    if len(key) > _SHA512_BLOCK_SIZE:
-        key = hashlib.sha512(key).digest()
-    key = key.ljust(_SHA512_BLOCK_SIZE, b"\0")
-    ipad_block = bytes(byte ^ 0x36 for byte in key)
-    opad_block = bytes(byte ^ 0x5C for byte in key)
+    ipad_block, opad_block = _hmac_pad_blocks(key, _SHA512_BLOCK_SIZE, hashlib.sha512)
     return sha512_compress(_SHA512_IV, ipad_block), sha512_compress(_SHA512_IV, opad_block)
 
 
@@ -231,6 +248,61 @@ def parse_sha512_state(
         "unknown layout %r (expected %r, %r or %r)"
         % (layout, SHA512_LAYOUT_HMAC_PADS, SHA512_LAYOUT_HMAC_CTX, SHA512_LAYOUT_HMAC_SHA512_KEY)
     )
+
+
+# --------------------------------------------------------------------------- SHA-256 / HMAC-SHA256 midstates
+
+
+def _sha256_schedule(block: bytes) -> list:
+    """FIPS 180-4 section 6.2.2 step 1: the 64-word message schedule."""
+    w = list(struct.unpack(">16I", block))
+    mask = _SHA256_MASK
+    for t in range(16, 64):
+        x, y = w[t - 15], w[t - 2]
+        s0 = ((x >> 7) | (x << 25)) ^ ((x >> 18) | (x << 14)) ^ (x >> 3)
+        s1 = ((y >> 17) | (y << 15)) ^ ((y >> 19) | (y << 13)) ^ (y >> 10)
+        w.append((w[t - 16] + (s0 & mask) + w[t - 7] + (s1 & mask)) & mask)
+    return w
+
+
+def sha256_compress(h: Sequence[int], block: bytes) -> Sha256State:
+    """One FIPS 180-4 SHA-256 compression: chaining state ``h`` (8 words) + 64-byte block."""
+    if len(h) != 8 or len(block) != _SHA256_BLOCK_SIZE:
+        raise ValueError("sha256_compress needs 8 state words and a 64-byte block")
+    w = _sha256_schedule(bytes(block))
+    mask = _SHA256_MASK
+    a, b, c, d, e, f, g, hh = h
+    for t in range(64):
+        big_s1 = (((e >> 6) | (e << 26)) ^ ((e >> 11) | (e << 21)) ^ ((e >> 25) | (e << 7))) & mask
+        t1 = hh + big_s1 + ((e & f) ^ (~e & g)) + _SHA256_K[t] + w[t]
+        big_s0 = (((a >> 2) | (a << 30)) ^ ((a >> 13) | (a << 19)) ^ ((a >> 22) | (a << 10))) & mask
+        t2 = big_s0 + ((a & b) ^ (a & c) ^ (b & c))
+        a, b, c, d, e, f, g, hh = (t1 + t2) & mask, a, b, c, (d + t1) & mask, e, f, g
+    return tuple((x + y) & mask for x, y in zip(h, (a, b, c, d, e, f, g, hh)))
+
+
+def hmac_sha256_midstates(key) -> Tuple[Sha256State, Sha256State]:
+    """``(inner, outer)``: SHA-256 states after the ``K^ipad`` / ``K^opad`` block.
+
+    Keys longer than 64 bytes are hashed first (RFC 2104), exactly as OpenSSL's
+    ``HMAC_Init_ex()`` does before it absorbs the two pads.
+    """
+    ipad_block, opad_block = _hmac_pad_blocks(key, _SHA256_BLOCK_SIZE, hashlib.sha256)
+    return sha256_compress(_SHA256_IV, ipad_block), sha256_compress(_SHA256_IV, opad_block)
+
+
+def pack_state(words, order: str = "little", word_bytes: int = 4) -> bytes:
+    """Chaining-state ``words`` as the bytes a process keeps in memory.
+
+    ``order`` is ``"little"`` (OpenSSL's ``SHA256_CTX.h[]`` on x86/ARM) or ``"big"`` (the
+    digest byte order); ``word_bytes`` is 4 for SHA-256 and 8 for SHA-512 states.
+    """
+    if order not in ("little", "big"):
+        raise ValueError("order must be 'little' or 'big', got %r" % (order,))
+    try:
+        return b"".join(int(word).to_bytes(word_bytes, order) for word in words)
+    except OverflowError:
+        raise ValueError("every state word must fit in %d unsigned bytes" % word_bytes) from None
 
 
 # --------------------------------------------------------------------------- plain HKDF (stdlib hmac)

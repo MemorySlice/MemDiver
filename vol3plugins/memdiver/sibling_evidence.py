@@ -62,6 +62,35 @@ def _try(read: Callable[[], Any]) -> Any:
         return None
 
 
+#: argv is read only up to this many bytes (vol3's ``linux.psaux`` rule).
+MAX_ARGV = 4096
+
+
+def read_argv(task: Any, layer: Any) -> Optional[List[str]]:
+    """The process's argv from ``mm->arg_start..arg_end`` (NUL-separated), as
+    ``linux.psaux`` reads it; ``None`` when unreadable or implausibly sized."""
+    if layer is None:
+        return None
+    start = _try(lambda: int(task.mm.arg_start))
+    end = _try(lambda: int(task.mm.arg_end))
+    if not start or not end or not 0 < end - start <= MAX_ARGV:
+        return None
+    data = _try(lambda: layer.read(start, end - start))
+    if not data:
+        return None
+    return bytes(data).decode("utf8", errors="replace").rstrip("\x00").split("\x00")
+
+
+def read_script(task: Any, layer: Any, exe_path: Optional[str], comm: Optional[str]
+                ) -> Optional[str]:
+    """The script an interpreter process runs (:func:`sibling_shape.interpreter_script`);
+    ``None`` for any other executable or when argv is unreadable. Both hosts' one call."""
+    if not sibling_shape.is_interpreter(exe_path, comm):
+        return None
+    argv = read_argv(task, layer)
+    return sibling_shape.interpreter_script(argv, exe_path or comm) if argv else None
+
+
 def read_vmas(task: Any, label: str = "memdiver") -> List[Any]:
     """The task's VMAs; an unreadable node ends the list (the VMAs read so far are kept)."""
     vmas = []  # type: List[Any]

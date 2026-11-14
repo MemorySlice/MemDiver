@@ -238,3 +238,83 @@ def test_describe_selection_and_verdict_row():
     row = S.verdict_row(whole.pairs[0])
     assert row == {"a": 1, "b": 2, "relation": "same_exec", "decided_by": "E5+E2",
                    "evidence": {"E1": "same", "E2": "same", "E3": None, "E4": None, "E5": "same"}}
+
+
+# --- interpreter identity (R7) -------------------------------------------------------------
+
+@pytest.mark.parametrize("argv,expected", [
+    (["python3", "/opt/app/server.py", "--port", "1"], "/opt/app/server.py"),
+    (["python3", "-u", "-O", "worker.py"], "worker.py"),
+    (["python3", "-m", "http.server", "8000"], "module:http.server"),
+    (["python3", "-W", "ignore", "x.py"], "x.py"),
+    (["python3", "-c", "print(1)"], "-c"),
+    (["bash", "-c", "sleep 1"], "-c"),
+    (["perl", "-e", "1"], "-c"),
+    (["java", "-cp", "lib", "-jar", "app.jar"], "app.jar"),
+    (["python3"], None),
+    (["python3", "-i"], None),
+    # per-interpreter grammar: python -E/-I/-d take no value, perl -p is a loop flag
+    (["python3", "-E", "/srv/a.py"], "/srv/a.py"),
+    (["python3", "-I", "/srv/a.py"], "/srv/a.py"),
+    (["python3", "-d", "/srv/a.py"], "/srv/a.py"),
+    (["python3", "-uc", "print(1)"], "-c"),
+    (["python3", "-Wignore", "x.py"], "x.py"),
+    (["python3", "-mhttp.server"], "module:http.server"),
+    (["python3", "--", "x.py"], "x.py"),
+    (["perl", "-p", "-e", "s/a/b/"], "-c"),
+    (["perl", "-p", "/x.pl"], "/x.pl"),
+    (["perl", "/x.pl"], "/x.pl"),
+    (["perl", "-lane", "print"], "-c"),
+    (["perl", "-i.bak", "/x.pl"], "/x.pl"),
+    (["perl", "-I", "lib", "/x.pl"], "/x.pl"),
+    (["perl", "-d:Trace", "/x.pl"], "/x.pl"),
+    (["ruby", "-rjson", "-E", "UTF-8", "a.rb"], "a.rb"),
+    (["node", "-r", "dotenv/config", "srv.js"], "srv.js"),
+    (["node", "-p", "1"], "-c"),
+    (["bash", "-lc", "sleep 1"], "-c"),
+    (["bash", "+x", "-o", "pipefail", "s.sh"], "s.sh"),
+    (["php", "-c", "/etc/php.ini", "a.php"], "a.php"),
+    (["php", "-f", "a.php"], "a.php"),
+    (["php", "-r", "echo 1;"], "-c"),
+    (["java", "-jar", "app.jar"], "app.jar"),
+    (["java", "-Xmx1g", "-Dk=v", "-cp", "lib", "com.Main"], "com.Main"),
+])
+def test_interpreter_script(argv, expected):
+    assert S.interpreter_script(argv) == expected
+
+
+def test_interpreter_script_takes_the_grammar_from_the_executable():
+    argv = ["worker", "-E", "/srv/a.py"]  # argv[0] rewritten: the exe names the family
+    assert S.interpreter_script(argv, "/usr/bin/python3.11") == "/srv/a.py"
+    assert S.interpreter_script(["perl", "-p", "/x.pl"], "perl") == "/x.pl"
+    assert S.interpreter_family("/usr/bin/python3.12") == "python"
+    assert S.interpreter_family("dropbear") is None
+
+
+@pytest.mark.parametrize("exe,comm,expected", [
+    ("/usr/bin/python3.11", "python3", True), ("/usr/bin/bash", "bash", True),
+    ("/usr/bin/node", "node", True), (None, "python3", True),
+    ("/usr/sbin/dropbear", "dropbear", False), ("/usr/bin/pythonista", "x", False),
+])
+def test_is_interpreter(exe, comm, expected):
+    assert S.is_interpreter(exe, comm) is expected
+
+
+def test_identity_adds_the_script_for_interpreters_only():
+    py_a = S.Record(1, 0, "python3", "/usr/bin/python3", "bb", script="/a.py")
+    py_b = S.Record(2, 0, "python3", "/usr/bin/python3", "bb", script="/b.py")
+    plain = S.Record(3, 0, "dropbear", "/usr/sbin/dropbear", "cc")
+    assert S.identity(py_a) == ("build_id", "bb /a.py") != S.identity(py_b)
+    assert S.identity(plain) == ("build_id", "cc")
+    assert S.identity(S.Record(4, 0, "python3", "/usr/bin/python3", "bb")) == ("build_id", "bb")
+
+
+def test_unrelated_scripts_do_not_pool_and_inline_code_stays_apart():
+    recs = [S.Record(10, 1, "python3", "/usr/bin/python3", "bb", script="/a.py"),
+            S.Record(11, 1, "python3", "/usr/bin/python3", "bb", script="/b.py"),
+            S.Record(12, 1, "python3", "/usr/bin/python3", "bb", script="/b.py"),
+            S.Record(13, 1, "python3", "/usr/bin/python3", "bb", script="-c"),
+            S.Record(14, 1, "python3", "/usr/bin/python3", "bb", script="-c")]
+    groups = S.group_siblings(recs)
+    pids = sorted(sorted(m.record.pid for m in g.members) for g in groups)
+    assert pids == [[10], [11, 12], [13], [14]]

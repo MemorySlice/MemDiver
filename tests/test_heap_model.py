@@ -27,7 +27,7 @@ def _layout(*chunks):
 
 def test_enum_values_are_stable():
     assert [k.value for k in AllocatorKind] == [
-        "ptmalloc2", "dlmalloc", "scudo", "mallocng", "jemalloc", "generic",
+        "ptmalloc2", "dlmalloc", "scudo", "mallocng", "jemalloc", "golang", "generic",
         "unknown"]
     assert [s.value for s in ChunkState] == [
         "in_use", "free", "cached", "quarantined", "unknown"]

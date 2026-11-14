@@ -419,6 +419,10 @@ CAPABILITIES: Tuple[Capability, ...] = (
     # -- sibling groups in one image (plan S2): instances of one binary as N captures --
     _cap("image.siblings", "memdiver.app.tools_image.image_siblings_result",
          ("library", "cli", "web", "mcp")),
+    # -- the in-image differential (plan R3): one sibling group -> ranked candidates
+    # per member VA, regime from the group's shape. A JOB on REST (writes .mdviews).
+    _cap("analysis.sibling_diff", "memdiver.app.tools_sibling_diff.sibling_diff_result",
+         ("library", "cli", "web", "mcp")),
     # -- Volatility 3 plugins over a .mdview (T2.2). User plugin source runs
     # UNSANDBOXED in-process (D7; 127.0.0.1-bound, sha256 logged). vol3.run is
     # inline on CLI/MCP and a job above 30 s / 10000 rows on REST.
@@ -445,6 +449,11 @@ CAPABILITIES: Tuple[Capability, ...] = (
     # ``<case>/vol3/plugins``. Refuses a ``-p`` holding ``vol3/history`` and
     # ``;`` in ``-p`` / ``-s`` paths. Wired on all four surfaces at once.
     _cap("vol3.exec", "memdiver.app.tools_vol3_dev.vol3_exec_result",
+         ("library", "cli", "web", "mcp")),
+    # The referee: score ANY vol3 plugin against a corpus's ground-truth sidecars by a
+    # column spec (R11). A plugin FILE / ``plugin_dirs`` / ``vol_bin`` are CLI + library
+    # only (vol imports them); REST and MCP take plugin NAMES and built-in specs.
+    _cap("vol3.referee", "memdiver.app.tools_vol3_referee.referee_result",
          ("library", "cli", "web", "mcp")),
     # -- Stored user plugin sources (T2.5) and plugin fixtures (T2.8, D13).
     _cap("vol3.source_list", "memdiver.app.tools_vol3_sources.vol3_source_list_result",

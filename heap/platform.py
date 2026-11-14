@@ -10,7 +10,8 @@ little-endian target.
 
 :func:`memory_map_of` does the same for the mapping list: one
 :class:`MappedRegion` shape over MSL region blocks, ``.maps`` sidecars and
-PT_LOAD tables.
+PT_LOAD tables and the VMAs of an image process view
+(:class:`~memdiver.core.image.sources.Vol3LayerSource`).
 
 Nothing here raises for an unknown or unopened source: the answers are
 :data:`ASSUMED_PLATFORM` and ``[]``. Sources are expected to be open.
@@ -18,6 +19,7 @@ Nothing here raises for an unknown or unopened source: the answers are
 
 from __future__ import annotations
 
+import bisect
 import logging
 from dataclasses import dataclass
 from typing import Any, Callable, Iterable, List, Literal, Optional, Tuple
@@ -67,6 +69,9 @@ _OS_NAMES = {0x0000: "windows", 0x0001: "linux", 0x0002: "macos",
              0x0003: "android", 0x0004: "ios", 0x0005: "freebsd"}
 _ARCH_NAMES = {0x0000: "x86", 0x0001: "x86_64", 0x0002: "arm64", 0x0003: "arm32"}
 _POINTER_SIZES = {"x86": 4, "arm32": 4}
+#: ``PagingSpec.arch`` spellings of a view descriptor -> our arch names.
+_PAGING_ARCH_NAMES = {"x86_64": "x86_64", "x86": "x86", "i386": "x86",
+                      "aarch64": "arm64", "arm64": "arm64", "arm": "arm32"}
 
 # Path fragments that betray the CPU of a Linux-family process, in order.
 _ARCH_PATH_HINTS = (
@@ -135,6 +140,21 @@ def _regioned_maps(source: Any) -> Optional[list]:
     return list(source._regions)  # noqa: SLF001 — no public accessor
 
 
+def _image_vmas(source: Any) -> Optional[list]:
+    """The VMAs of an open image process view, or ``None`` (not a view / not open).
+
+    A physical or kernel view is an image view too but lists no VMAs: ``[]``.
+    """
+    from memdiver.core.image.sources import Vol3LayerSource
+
+    if not isinstance(source, Vol3LayerSource):
+        return None
+    try:
+        return source.vmas()
+    except RuntimeError:  # the view is not open
+        return None
+
+
 def _msl_platform(source: Any) -> Optional[TargetPlatform]:
     reader = _msl_reader(source)
     if reader is None:
@@ -170,6 +190,29 @@ def _regioned_platform(source: Any) -> Optional[TargetPlatform]:
                           "mapping_names")
 
 
+def _image_platform(source: Any) -> Optional[TargetPlatform]:
+    """Linux (or Android, by VMA names) of an image process view.
+
+    The CPU is the descriptor's explicit ``paging.arch`` when it names one;
+    otherwise the VMA paths decide, defaulting to x86_64, the only CPU the
+    process-view adapters (Volatility 3 Linux, x86 paging) can read.
+    """
+    vmas = _image_vmas(source)
+    if not vmas:  # not a process view: a physical / kernel view has no OS to name
+        return None
+    names = [v.name for v in vmas]
+    os_name = _names_os(names)
+    paging = source.descriptor.paging
+    arch = _paging_arch(paging) or _arch_from_names(names, os_name)
+    endianness: Endianness = "big" if paging and paging.endian == "big" else "little"
+    return _make_platform(os_name, arch, endianness, "image_view")
+
+
+def _paging_arch(paging: Any) -> Optional[str]:
+    """Our arch name for a descriptor's ``PagingSpec.arch``, ``None`` if unstated."""
+    return _PAGING_ARCH_NAMES.get(paging.arch or "") if paging else None
+
+
 def _names_os(names: Iterable[Optional[str]]) -> str:
     from memdiver.msl.import_preview import names_platform
 
@@ -177,7 +220,7 @@ def _names_os(names: Iterable[Optional[str]]) -> str:
 
 
 _PLATFORM_PROBES: Tuple[Callable[[Any], Optional[TargetPlatform]], ...] = (
-    _msl_platform, _gcore_platform, _regioned_platform,
+    _msl_platform, _gcore_platform, _regioned_platform, _image_platform,
 )
 
 
@@ -308,8 +351,88 @@ def _nt_file_path(mappings: Iterable[Any], va: int) -> Optional[str]:
     return None
 
 
+#: Volatility 3's name for a VMA with no file that is neither heap, stack nor vDSO.
+_ANONYMOUS_VMA_NAME = "Anonymous Mapping"
+
+
+class _CapturedSpans:
+    """Which ``[start, end)`` ranges overlap a captured run of an image view."""
+
+    def __init__(self, runs: Iterable[Tuple[int, int, int]]):
+        """*runs*: ``(va, length, vas_offset)``, ascending and non-overlapping."""
+        spans = [(va, va + length) for va, length, _vas in runs]
+        self._starts = [start for start, _end in spans]
+        self._ends = [end for _start, end in spans]
+
+    def overlaps(self, start: int, end: int) -> bool:
+        last = bisect.bisect_left(self._starts, end) - 1
+        return last >= 0 and self._ends[last] > start
+
+
+def _image_region_name(vma: Any) -> str:
+    """The name the heap parsers expect: ``[heap]``, a path, ``[stack]``, or ``""``.
+
+    The image adapter labels the brk heap ``[heap]``; a VMA flagged
+    ``is_heap`` is named so whatever label it carries. Volatility's
+    "Anonymous Mapping" becomes ``""``, the name of an anonymous mapping in a
+    ``.maps`` listing (thread-arena discovery looks for nameless regions).
+    """
+    if vma.is_heap:
+        return "[heap]"
+    name = str(vma.name or "")
+    return "" if name == _ANONYMOUS_VMA_NAME else name
+
+
+def _image_mapped_region(vma: Any, captured: _CapturedSpans) -> MappedRegion:
+    name = _image_region_name(vma)
+    protection = vma.protection or ""
+    return MappedRegion(
+        va=int(vma.start), size=int(vma.end) - int(vma.start),
+        perms=_perms_string("r" in protection, "w" in protection, "x" in protection),
+        name=name, module_path=_module_path_of(name) if vma.file_backed else None,
+        captured=captured.overlaps(int(vma.start), int(vma.end)),
+    )
+
+
+def _image_map(source: Any) -> Optional[List[MappedRegion]]:
+    vmas = _image_vmas(source)
+    if vmas is None:
+        return None
+    captured = _CapturedSpans(source.captured_runs())
+    regions = [_image_mapped_region(vma, captured) for vma in vmas]
+    return _joined_heap_regions(sorted(regions, key=lambda r: r.va))
+
+
+def _joined_heap_regions(regions: List[MappedRegion]) -> List[MappedRegion]:
+    """Back-to-back ``[heap]`` regions of equal permissions as one region.
+
+    The kernel splits the brk heap into several VMAs once their flags differ
+    (a grown ``brk`` gets its own VMA), yet ptmalloc2 sees ONE heap: its
+    ``top`` chunk usually spans the seam, and a per-VMA walk would cut it off
+    (an implausible header, then no ``top`` to anchor ``main_arena`` on).
+    """
+    joined: List[MappedRegion] = []
+    for region in regions:
+        if joined and _continues_heap(joined[-1], region):
+            joined[-1] = _joined(joined[-1], region)
+        else:
+            joined.append(region)
+    return joined
+
+
+def _continues_heap(first: MappedRegion, second: MappedRegion) -> bool:
+    return (first.name == second.name == "[heap]" and first.end == second.va
+            and first.perms == second.perms)
+
+
+def _joined(first: MappedRegion, second: MappedRegion) -> MappedRegion:
+    return MappedRegion(va=first.va, size=first.size + second.size, perms=first.perms,
+                        name=first.name, module_path=None,
+                        captured=first.captured or second.captured)
+
+
 _MAP_PROBES: Tuple[Callable[[Any], Optional[List[MappedRegion]]], ...] = (
-    _msl_map, _gcore_map, _regioned_map,
+    _msl_map, _gcore_map, _regioned_map, _image_map,
 )
 
 

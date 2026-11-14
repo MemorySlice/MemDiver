@@ -44,6 +44,8 @@ READ_PATH_KEYS = frozenset({
     # The ``vol`` launcher and its interpreter are EXECUTED (verify-plugin,
     # synthesize, vol3 exec): a sandboxed deployment confines them like reads.
     "vol_bin", "vol_python",
+    # vol3_referee: the corpus directory of captures + ground-truth sidecars is read.
+    "corpus",
 })
 
 #: Argument names that carry a filesystem path the server will WRITE. REST

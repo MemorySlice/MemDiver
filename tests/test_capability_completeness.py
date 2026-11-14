@@ -309,6 +309,12 @@ EXEMPT_ROUTES: FrozenSet[Tuple[str, str]] = frozenset({
         "inline, write-free twin and is covered directly).",
     ),
     (
+        "image:POST /sibling-diff",
+        "Async dispatch to image_task_runner.run_image_job (job='sibling_diff'): "
+        "walks every member's page tables, writes one .mdview per member and builds "
+        "the consensus; the worker calls tools_sibling_diff.sibling_diff_result.",
+    ),
+    (
         "case:POST /export",
         "Async dispatch to image_task_runner.run_image_job (job='case_export'): "
         "walks a multi-GB view's runs / an .msl's heap; the worker calls "

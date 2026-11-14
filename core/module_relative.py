@@ -12,8 +12,14 @@ WHERE it is, from the process's own VMA list:
   ``.bss``) -> ``mod:{path}:bss:+{va - bss_start:#014x}``;
 * ``[heap]`` -> ``heap:+{va - heap_start:#014x}``, heap start being the lowest
   heap VMA start (the kernel's ``start_brk`` page);
-* every other anonymous VMA (mmap arenas, thread stacks, ``[stack]``,
-  ``[vdso]``) -> no key: the page is left OUT of the alignment.
+* a writable private anonymous VMA whose START VA is identical in EVERY member
+  of the alignment -> ``anon:va:{start:#x}:+{va - start:#014x}``. ASLR moves
+  modules and ``[heap]``, but a runtime that picks its arena address itself
+  (Go: ``0xc000000000``) places it at the same VA in every instance, so the
+  start VA is an ASLR-invariant key. Never ``[stack]``/``[vdso]``/``[vvar]``,
+  never file-backed, shared or non-writable memory (guard regions);
+* every other anonymous VMA (mmap arenas at random addresses, thread stacks,
+  ``[stack]``, ``[vdso]``) -> no key: the page is left OUT of the alignment.
 
 Why other anonymous memory is dropped rather than given an ordinal key: an
 ordinal (``anon:{size}:{n}``) only corresponds when both processes created
@@ -35,12 +41,23 @@ from __future__ import annotations
 
 import bisect
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import (Any, Collection, Dict, FrozenSet, List, NamedTuple, Optional, Sequence,
+                    Tuple)
+
+from memdiver.core.image.adapters import VM_SHARED
 
 #: Diagnostic code: captured bytes the module-relative scheme had no key for.
+#: Its details also count the bytes keyed by an identical anonymous start VA
+#: (``anon_va_keyed_bytes``) when there are any.
 MODULE_RELATIVE_UNKEYED = "module_relative_unkeyed"
 
 _OFFSET_FORMAT = "{:#014x}"
+#: Key prefix of a page in a VA-identical anonymous VMA; ``{start:#x}`` follows.
+ANON_VA_PREFIX = "anon:va:"
+#: Key prefix of a module page: ``mod:{path}:{offset}``.
+MODULE_KEY_PREFIX = "mod:"
+#: Between a module's path and the offset of a page of its ``.bss``.
+BSS_KEY_MARK = ":bss:+"
 
 
 @dataclass(frozen=True)
@@ -52,11 +69,30 @@ class AlignmentVma:
     name: str
     file_backed: bool
     is_heap: bool
+    #: ``"rwx"``-style permissions (``"-"`` for a missing bit); ``""`` = unknown,
+    #: which never qualifies for :attr:`is_va_keyable_anon`.
+    protection: str = ""
+    #: Raw ``vm_area_struct.vm_flags``; ``0`` when unknown (an extracted ``.msl``
+    #: keeps no flags, so it cannot tell MAP_SHARED from private anonymous).
+    vm_flags: int = 0
 
     @property
     def is_module(self) -> bool:
         """A file mapping with a real path (``<unresolved>`` names never key)."""
         return self.file_backed and self.name.startswith("/")
+
+    @property
+    def is_va_keyable_anon(self) -> bool:
+        """Writable private anonymous memory: what an identical start VA may key.
+
+        ``[stack]`` / ``[vdso]`` / ``[vvar]`` (bracketed names) never qualify;
+        neither do ``[heap]`` (keyed by its own rule), file mappings, MAP_SHARED
+        mappings, or ``---`` guard regions (no ``w``).
+        """
+        return (not self.file_backed and not self.is_heap
+                and not self.name.startswith("[")
+                and "w" in self.protection
+                and not self.vm_flags & VM_SHARED)
 
 
 # -- VMA listings ------------------------------------------------------------------
@@ -74,7 +110,9 @@ def alignment_vmas(source: Any) -> Optional[List[AlignmentVma]]:
         return None
     vmas = [AlignmentVma(int(v.start), int(v.end), str(v.name or ""),
                          bool(getattr(v, "file_backed", False)),
-                         bool(getattr(v, "is_heap", False)))
+                         bool(getattr(v, "is_heap", False)),
+                         str(getattr(v, "protection", "") or ""),
+                         int(getattr(v, "vm_flags", 0) or 0))
             for v in listing()]
     return vmas or None
 
@@ -98,9 +136,20 @@ def _extracted_msl_vmas(source: Any) -> Optional[List[AlignmentVma]]:
     vmas = [AlignmentVma(int(e.base_addr), int(e.base_addr) + int(e.region_size),
                          str(e.mapped_path or ""),
                          int(e.region_type) in file_types,
-                         int(e.region_type) == int(RegionType.HEAP))
+                         int(e.region_type) == int(RegionType.HEAP),
+                         _rwx_from_protection_bits(int(e.protection)))
             for e in vas_map.entries]
     return vmas or None
+
+
+def _rwx_from_protection_bits(bits: int) -> str:
+    """``"rw-"``-style string of an MSL ``Protection`` bit set (guard has none)."""
+    from memdiver.msl.enums import Protection
+    if bits & int(Protection.GUARD):
+        return "---"
+    return "".join(flag if bits & int(bit) else "-" for flag, bit in
+                   (("r", Protection.READ), ("w", Protection.WRITE),
+                    ("x", Protection.EXECUTE)))
 
 
 # -- layout comparison -------------------------------------------------------------
@@ -128,14 +177,42 @@ def layouts_differ(listings: Sequence[Sequence[AlignmentVma]]) -> bool:
     return any(len({b[path] for b in bases}) > 1 for path in common)
 
 
+def va_identical_anon_starts(
+        listings: Sequence[Optional[Sequence[AlignmentVma]]]) -> FrozenSet[int]:
+    """Start VAs at which EVERY listing has a :attr:`~AlignmentVma.is_va_keyable_anon` VMA.
+
+    Empty when any listing is missing (the alignment is refused for it anyway)
+    or there is none; one member's anonymous VMAs alone prove nothing.
+    """
+    if not listings or not all(listings):
+        return frozenset()
+    per_member = [{v.start for v in vmas if v.is_va_keyable_anon}  # type: ignore[union-attr]
+                  for vmas in listings]
+    return frozenset(set.intersection(*per_member))
+
+
+def va_identical_anon_starts_of(sources: Sequence[Any]) -> FrozenSet[int]:
+    """:func:`va_identical_anon_starts` over the VMA listings of *sources*."""
+    return va_identical_anon_starts([alignment_vmas(s) for s in sources])
+
+
 # -- keying ------------------------------------------------------------------------
 
 class ModuleRelativeKeyer:
-    """Page VA -> module-relative key (or ``None``) for one process's VMAs."""
+    """Page VA -> module-relative key (or ``None``) for one process's VMAs.
 
-    def __init__(self, vmas: Sequence[AlignmentVma]) -> None:
+    *anon_va_starts* are the start VAs that are keyable anonymous VMAs in every
+    member of the alignment (:func:`va_identical_anon_starts`); a keyer cannot
+    see the other members, so the caller computes them. Empty (the default) =
+    the original rules only. ``heap_keys=False`` leaves ``[heap]`` unkeyed
+    (see :func:`_keyed_spans`); the default keeps the ``heap:+off`` rule.
+    """
+
+    def __init__(self, vmas: Sequence[AlignmentVma],
+                 anon_va_starts: Collection[int] = frozenset(), *,
+                 heap_keys: bool = True) -> None:
         ordered = sorted(vmas, key=lambda v: v.start)
-        self._spans = _keyed_spans(ordered)
+        self._spans = _keyed_spans(ordered, anon_va_starts, heap_keys=heap_keys)
         self._starts = [span[0] for span in self._spans]
 
     def __call__(self, va: int) -> Optional[str]:
@@ -148,9 +225,44 @@ class ModuleRelativeKeyer:
         return prefix + _OFFSET_FORMAT.format(va - base)
 
 
-def _keyed_spans(ordered: Sequence[AlignmentVma]
+class ParsedKey(NamedTuple):
+    """A :class:`ModuleRelativeKeyer` key split back into its parts."""
+
+    #: Everything before the offset, as the keyer prepends it (``"mod:/p:bss:+"``).
+    prefix: str
+    offset: int
+    #: The module path of a ``mod:`` key (``.bss`` included), else ``None``.
+    module_path: Optional[str]
+
+
+def parse_key(key: str) -> ParsedKey:
+    """``"mod:/p:bss:+0x..10"`` -> ``ParsedKey("mod:/p:bss:+", 0x10, "/p")``.
+
+    The inverse of :class:`ModuleRelativeKeyer`: ``mod:/p:0x..``, ``mod:/p:bss:+0x..``,
+    ``heap:+0x..`` and ``anon:va:0x..:+0x..``.
+    """
+    head, tail = key.rsplit(":", 1)
+    sign = "+" if tail.startswith("+") else ""
+    return ParsedKey(f"{head}:{sign}", int(tail.lstrip("+"), 16), _module_path_of(key))
+
+
+def _module_path_of(key: str) -> Optional[str]:
+    if not key.startswith(MODULE_KEY_PREFIX):
+        return None
+    body = key[len(MODULE_KEY_PREFIX):]
+    return body.split(BSS_KEY_MARK, 1)[0] if BSS_KEY_MARK in body else body.rsplit(":", 1)[0]
+
+
+def _keyed_spans(ordered: Sequence[AlignmentVma],
+                 anon_va_starts: Collection[int] = frozenset(), *,
+                 heap_keys: bool = True,
                  ) -> List[Tuple[int, int, str, int]]:
-    """``(start, end, key_prefix, key_base)`` for every keyable VMA, by start."""
+    """``(start, end, key_prefix, key_base)`` for every keyable VMA, by start.
+
+    ``heap_keys=False`` leaves ``[heap]`` unkeyed (pointer propagation pairs
+    heap objects instead; ``heap:+off`` pairs unrelated objects across
+    allocation-order families).
+    """
     bases = module_bases(ordered)
     last_start = {v.name: v.start for v in ordered if v.is_module}
     heap_starts = [v.start for v in ordered if v.is_heap]
@@ -159,12 +271,18 @@ def _keyed_spans(ordered: Sequence[AlignmentVma]
     prev: Optional[AlignmentVma] = None
     for vma in ordered:
         if vma.is_module:
-            spans.append((vma.start, vma.end, f"mod:{vma.name}:", bases[vma.name]))
+            spans.append((vma.start, vma.end, f"{MODULE_KEY_PREFIX}{vma.name}:",
+                          bases[vma.name]))
         elif vma.is_heap:
-            spans.append((vma.start, vma.end, "heap:+", heap_base))
+            if heap_keys:
+                spans.append((vma.start, vma.end, "heap:+", heap_base))
         elif _is_bss_of(vma, prev, last_start):
             assert prev is not None  # nosec B101 - _is_bss_of checked it
-            spans.append((vma.start, vma.end, f"mod:{prev.name}:bss:+", vma.start))
+            spans.append((vma.start, vma.end, f"{MODULE_KEY_PREFIX}{prev.name}{BSS_KEY_MARK}",
+                          vma.start))
+        elif vma.start in anon_va_starts and vma.is_va_keyable_anon:
+            spans.append((vma.start, vma.end,
+                          f"{ANON_VA_PREFIX}{vma.start:#x}:+", vma.start))
         prev = vma
     return spans
 
@@ -176,17 +294,38 @@ def _is_bss_of(vma: AlignmentVma, prev: Optional[AlignmentVma],
             and prev.end == vma.start and last_start[prev.name] == prev.start)
 
 
-def unkeyed_diagnostic(unkeyed_bytes: Sequence[int]) -> Optional[Any]:
-    """INFO ``Diagnostic`` naming the captured bytes left out per dump, if any."""
-    if not any(unkeyed_bytes):
+def unkeyed_diagnostic(unkeyed_bytes: Sequence[int],
+                       anon_va_keyed_bytes: Sequence[int] = ()) -> Optional[Any]:
+    """INFO ``Diagnostic`` naming the captured bytes left out per dump, if any.
+
+    *anon_va_keyed_bytes* (per dump) are the bytes keyed by an identical
+    anonymous start VA; they are reported beside the unkeyed count and only
+    appear in ``details`` when non-zero, so a run without any keeps the exact
+    pre-existing diagnostic.
+    """
+    unkeyed_any, anon_any = any(unkeyed_bytes), any(anon_va_keyed_bytes)
+    if not (unkeyed_any or anon_any):
         return None
     from memdiver.core.service_result import Diagnostic, Severity
-    total = sum(unkeyed_bytes)
+    details: dict = {"unkeyed_bytes": [int(n) for n in unkeyed_bytes]}
+    if anon_any:
+        details["anon_va_keyed_bytes"] = [int(n) for n in anon_va_keyed_bytes]
     return Diagnostic(
         code=MODULE_RELATIVE_UNKEYED,
-        message=(f"module_relative alignment left {total} captured bytes "
-                 f"unaligned: anonymous memory outside heap and module .bss "
-                 f"has no ASLR-invariant key across independent processes"),
+        message=_diagnostic_message(sum(unkeyed_bytes), sum(anon_va_keyed_bytes)),
         severity=Severity.INFO,
-        details={"unkeyed_bytes": [int(n) for n in unkeyed_bytes]},
+        details=details,
     )
+
+
+def _diagnostic_message(unkeyed_total: int, anon_total: int) -> str:
+    parts = []
+    if unkeyed_total:
+        parts.append(f"module_relative alignment left {unkeyed_total} captured "
+                     f"bytes unaligned: anonymous memory outside heap and module "
+                     f".bss has no ASLR-invariant key across independent processes")
+    if anon_total:
+        parts.append(f"module_relative alignment keyed {anon_total} captured "
+                     f"bytes of anonymous memory by a start VA identical in every "
+                     f"dump (anon:va: keys)")
+    return "; ".join(parts)

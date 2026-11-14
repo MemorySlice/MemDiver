@@ -104,6 +104,11 @@ from memdiver.engine.consensus import (
     AlignmentReport,
     ConsensusVector,
 )
+from memdiver.engine.object_consensus import (
+    ObjectSegment,
+    build_object_vector,
+    slab_length,
+)
 
 logger = logging.getLogger("memdiver.engine.scudo_chunk_consensus")
 
@@ -1031,39 +1036,25 @@ def _assemble_vector(
     """
     row_class = row_class or {}
     row_masked_offsets = row_masked_offsets or {}
-    total = sum(s.page_size for s in slices)
-    variance = np.zeros(total, dtype=np.float32)
-    reference = bytearray(total)
-    layout: List[Tuple[int, int, List[int]]] = []
-    rows: List[SignatureRow] = []
-    off = 0
-    for s in slices:
-        mat = np.stack([np.frombuffer(d, dtype=np.uint8) for d in s.data]).astype(np.float32)
-        seg_var = np.var(mat, axis=0)
-        variance[off:off + s.page_size] = seg_var
-        reference[off:off + s.page_size] = s.data[0]
-        layout.append((off, s.page_size, [int(v) for v in s.source_vaddrs]))
-        cls, origin, size = _parse_signature(s.key)
-        rows.append(SignatureRow(
-            sig=s.key, slab_offset=off, length=s.page_size, class_id=cls,
-            origin=origin, size=size, mean_variance=float(seg_var.mean()) if s.page_size else 0.0,
-            user_vas=tuple(int(v) for v in s.source_vaddrs),
-            content_class=row_class.get(s.key, CONTENT_SIGNATURE_UNIQUE),
-            masked_word_offsets=row_masked_offsets.get(s.key, ())))
-        off += s.page_size
-
-    cm = ConsensusVector(thresholds=thresholds)
-    cm.num_dumps = len(dump_paths)
-    cm.size = total
-    cm.variance = variance
-    cm.reference_bytes = bytes(reference)
-    cm.classifications = classify_variance(variance, thresholds)
-    cm.msl_layout = layout
-    cm.dump_paths = [str(p) for p in dump_paths]
-    cm.region_filter = None
-    cm.heap = None
-    cm.alignment_report = _coverage_report(total, per_dump, ambiguous, missing, content_ran)
+    report = _coverage_report(slab_length(slices), per_dump, ambiguous, missing, content_ran)
+    cm, segments = build_object_vector(slices, dump_paths, thresholds, report)
+    rows = [_signature_row(seg, row_class, row_masked_offsets) for seg in segments]
     return cm, rows
+
+
+def _signature_row(
+    seg: ObjectSegment,
+    row_class: Mapping[str, str],
+    row_masked_offsets: Mapping[str, Tuple[int, ...]],
+) -> SignatureRow:
+    """The :class:`SignatureRow` of one laid-out chunk segment."""
+    cls, origin, size = _parse_signature(seg.key)
+    return SignatureRow(
+        sig=seg.key, slab_offset=seg.slab_offset, length=seg.length, class_id=cls,
+        origin=origin, size=size, mean_variance=seg.mean_variance,
+        user_vas=seg.member_vas,
+        content_class=row_class.get(seg.key, CONTENT_SIGNATURE_UNIQUE),
+        masked_word_offsets=row_masked_offsets.get(seg.key, ()))
 
 
 #: What one kept ``ScudoChunk`` costs beyond its user bytes: 273 measured on
