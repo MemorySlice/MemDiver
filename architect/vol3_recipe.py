@@ -369,11 +369,14 @@ class PluginRecipe:
     def anchor_locators(self) -> List[Locator]:
         return [loc for loc in self.locators if loc.kind == "anchor_regex"]
 
+    def oracle_specs(self) -> List[OracleSpec]:
+        """Every oracle spec of the plugin: the single-key one, then each label's chain."""
+        return ([self.oracle] if self.oracle else []) + [
+            spec for chain in self.label_oracles.values() for spec in chain]
+
     def oracle_kinds(self) -> List[str]:
         """Every oracle format the plugin inlines, once each, in first-use order."""
-        specs = ([self.oracle] if self.oracle else []) + [
-            spec for chain in self.label_oracles.values() for spec in chain]
-        return list(OrderedDict.fromkeys(spec.kind for spec in specs))
+        return list(OrderedDict.fromkeys(spec.kind for spec in self.oracle_specs()))
 
 
 #: A pointer-path label is shown in a row's Detail as ``path <a>,<b>; ...``.
@@ -537,9 +540,27 @@ def oracle_bundle(recipe: PluginRecipe) -> str:
     kinds = recipe.oracle_kinds()
     if not kinds:
         return _NO_ORACLE_BUNDLE
-    from memdiver.oracles.embed import render_bundle
+    from memdiver.oracles.embed import inline_source, render_bundle
 
-    return render_bundle(kinds)
+    lengths = _candidate_key_lengths(recipe)
+    return render_bundle([inline_source(kind, uses=_oracle_uses(recipe, kind, lengths))
+                          for kind in kinds])
+
+
+def _candidate_key_lengths(recipe: PluginRecipe) -> Tuple[int, ...]:
+    """Every key length a candidate of ``recipe`` can have (decoder + pointer paths)."""
+    lengths = {recipe.decoder.key_length}
+    for locator in recipe.locators:
+        if locator.kind == "pointer_path":
+            lengths.update(int(path.get("key_length") or recipe.decoder.key_length)
+                           for path in locator.params.get("paths") or ())
+    return tuple(sorted(lengths))
+
+
+def _oracle_uses(recipe: PluginRecipe, kind: str, lengths: Tuple[int, ...]) -> list:
+    """``[(params, key lengths)]`` of each spec of ``kind``; a sampled spec's params are unknown."""
+    return [(None if spec.sample else dict(spec.params), lengths)
+            for spec in recipe.oracle_specs() if spec.kind == kind]
 
 
 def render(recipe: PluginRecipe, *, bundle: Optional[str] = None) -> str:

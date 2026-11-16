@@ -22,9 +22,12 @@ Functions
 * :func:`search` -- ``{encoding: hit count}`` of the needles found outside the candidate's
   own bytes, given ``find(needle) -> [position]``.
 * :func:`detail` -- the ``derived-state:<chain>:<encodings>; <n> hit(s)`` proof detail.
+* :class:`NeedleSweep` -- ``find`` for a known needle set by ONE pass over the memory (a
+  large pass: hundreds of candidates, each with its needles).
 * :func:`schedule_is_consistent` -- a 176/208/240-byte blob that IS an AES schedule
   (FIPS-197 recurrence over its own bytes, natural or word-swapped).
 """
+import re
 
 AES_KEY_LENGTHS = (16, 24, 32)
 #: Whole-schedule lengths (recurrence mode) -> the key length they expand from.
@@ -33,6 +36,12 @@ AES_SCHEDULE_LENGTHS = {176: 16, 208: 24, 240: 32}
 SCHEDULE_NEEDLE_BYTES = 32
 #: The oracle name a proof detail starts with.
 DERIVED_STATE = "derived-state"
+#: :class:`NeedleSweep` indexes each needle by this many leading bytes.
+SWEEP_PREFIX_BYTES = 8
+#: A pass with at least this many needles sweeps its memory once (~0.2 us/byte) instead of
+#: one ``bytes.find`` per needle (~0.2 ns/byte/needle).
+SWEEP_MIN_NEEDLES = 512
+_NONZERO = re.compile(b"[^\\x00]")
 
 
 def schedule_needles(aes, key, prefix=""):
@@ -126,3 +135,44 @@ def detail(chain, counts):
     """``derived-state:<chain>:<enc>[+<enc>...]; <n> hit(s)`` of :func:`search`'s counts."""
     return "%s:%s:%s; %d hit(s)" % (DERIVED_STATE, chain, "+".join(sorted(counts)),
                                     sum(counts.values()))
+
+
+class NeedleSweep(object):
+    """``find(needle) -> [position]`` for a known needle set, by ONE pass over the runs.
+
+    The same positions as one ``bytes.find`` loop per needle over ``[(start, bytes)]``
+    runs: run order, overlapping hits, at most *limit* per needle. ``find`` returns
+    ``None`` for a needle it was not built with (or one shorter than SWEEP_PREFIX_BYTES):
+    the caller falls back to its own find. Zero runs are skipped unless a needle starts
+    with SWEEP_PREFIX_BYTES zero bytes.
+    """
+
+    def __init__(self, runs, needles, limit):
+        self._groups = {}
+        for needle in set(bytes(n) for n in needles):
+            if len(needle) >= SWEEP_PREFIX_BYTES:
+                self._groups.setdefault(needle[:SWEEP_PREFIX_BYTES], []).append(needle)
+        self._hits = dict((n, []) for group in self._groups.values() for n in group)
+        self._limit = limit
+        for start, data in runs:
+            self._sweep(start, data)
+
+    def find(self, needle):
+        hits = self._hits.get(bytes(needle))
+        return None if hits is None else list(hits)
+
+    def _sweep(self, start, data):
+        width, groups, hits, limit = SWEEP_PREFIX_BYTES, self._groups, self._hits, self._limit
+        zeros = bytes(width)
+        skip_zeros = zeros not in groups
+        position, end = 0, len(data) - width + 1
+        while position < end:
+            window = data[position:position + width]
+            if skip_zeros and window == zeros:
+                nonzero = _NONZERO.search(data, position)
+                position = (nonzero.start() if nonzero else len(data)) - width + 1
+                continue
+            for needle in groups.get(window, ()):
+                if len(hits[needle]) < limit and data.startswith(needle, position):
+                    hits[needle].append(start + position)
+            position += 1

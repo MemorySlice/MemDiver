@@ -11,7 +11,9 @@
 
 A label's oracle list is, in this order: its ``oracles``, its ``oracle_kind``,
 the *keys_kind* preset for its role (the label's prefix before ``_``; ``ssh``:
-:data:`KEYS_KIND_PRESETS`), else the call's ``oracle_kind`` / ``oracle_params``.
+:data:`KEYS_KIND_PRESETS`; for a key of one length :data:`KEYS_KIND_LENGTH_PRESETS` first,
+e.g. a 64-byte ssh ``enc`` key -> derived-state ``chacha20-keystream``), else the call's
+``oracle_kind`` / ``oracle_params``.
 The recipe is built by ``architect.vol3_recipe_multikey``. A verify target is
 judged per label (:class:`LabelJudge`): a label is proven there when a row
 reached by its pointer path is proven by one of its oracles (holding the
@@ -25,6 +27,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
+from memdiver.core.needle import normalize_hex
 from memdiver.core.service_errors import CapabilityError, ErrorCategory
 from memdiver.engine.vol3_verify import PROVEN_PREFIX
 
@@ -39,6 +42,13 @@ KEYS_KIND_PRESETS: Dict[str, Dict[str, Tuple[Dict[str, Any], ...]]] = {
     },
 }
 KEYS_KINDS = tuple(KEYS_KIND_PRESETS)
+#: Per ``(keys_kind, role, length)``, the preset that replaces :data:`KEYS_KIND_PRESETS`' for
+#: a key of one length: a 64-byte ssh ``enc`` key is chacha20-poly1305@openssh.com (K_2 || K_1).
+KEYS_KIND_LENGTH_PRESETS: Dict[Tuple[str, str, int], Tuple[Dict[str, Any], ...]] = {
+    (KEYS_KIND_SSH, "enc", 64): (
+        {"kind": "derived-state", "params": {"chain": "chacha20-keystream"}},
+        _PACKET_RESIDUE_SSH),
+}
 #: How a plugin row's Detail names the pointer-path label(s) that reached its key.
 PATH_MARK = "; path "
 _ENTRY_FIELDS = frozenset({"label", "key_hex", "hit", "oracles", "oracle_kind",
@@ -139,7 +149,9 @@ def _entry_oracles(entry: Mapping[str, Any], label: str, keys_kind: Optional[str
         return list(entry["oracles"])
     if entry.get("oracle_kind"):
         return [{"kind": entry["oracle_kind"], "params": entry.get("oracle_params") or {}}]
-    preset = KEYS_KIND_PRESETS.get(keys_kind or "", {}).get(label.split("_", 1)[0])
+    role = label.split("_", 1)[0]
+    preset = (length_preset(keys_kind, role, _entry_key_length(entry))
+              or KEYS_KIND_PRESETS.get(keys_kind or "", {}).get(role))
     if preset:
         return list(preset)
     if default:
@@ -147,6 +159,26 @@ def _entry_oracles(entry: Mapping[str, Any], label: str, keys_kind: Optional[str
     raise _invalid(f"keys entry {label} has no oracle: give it oracles / oracle_kind, a "
                    f"keys_kind whose roles include its prefix, or a call oracle_kind",
                    "oracle_required")
+
+
+def length_preset(keys_kind: Optional[str], role: str,
+                  length: Optional[int]) -> Optional[Tuple[Dict[str, Any], ...]]:
+    """The *role*'s preset for a key of *length* bytes, or None (the role's usual preset)."""
+    return KEYS_KIND_LENGTH_PRESETS.get((keys_kind or "", role, length or 0))
+
+
+def _entry_key_length(entry: Mapping[str, Any]) -> Optional[int]:
+    """The entry's key length in bytes (its first key_hex, else its hit), or None if unclear."""
+    if entry.get("hit") is not None:
+        length = entry["hit"].get("length") if isinstance(entry["hit"], Mapping) else None
+        return length if isinstance(length, int) else None
+    key_hex = entry.get("key_hex")
+    if isinstance(key_hex, (list, tuple)):
+        key_hex = key_hex[0] if key_hex else ""
+    try:
+        return len(bytes.fromhex(normalize_hex(str(key_hex or "")))) or None
+    except ValueError:
+        return None
 
 
 def _oracle_request(item: Any, label: str) -> Any:

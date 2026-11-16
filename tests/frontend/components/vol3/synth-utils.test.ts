@@ -13,7 +13,8 @@ const draft = (patch: Partial<SynthDraft> = {}): SynthDraft => ({
   dumps: [{ path: RUN1, secretHex: KEY1, samplePath: "/data/run_0001/cipher" }],
   name: "memdiver_gocryptfs", oracleKind: "gocryptfs-gcm", caseDir: "my-case", context: "64",
   verifyOnMsl: true, allowHighEntropy: false, fullImage: "", pid: "", fullImageSample: "",
-  fullImageSecretHex: "", symbolDirs: "", ...patch,
+  fullImageSecretHex: "", symbolDirs: "",
+  oracleChain: "aes", oracleProtocol: "ssh", keysKind: "", keys: [{ label: "enc_c2s", secretHex: "" }], ...patch,
 });
 
 describe("secret handling", () => {

@@ -100,11 +100,14 @@ in locator order, then by entropy (highest first); one log line estimates the
 cost (candidates x the oracle's ``cost_us``, x20 on pure Python). Candidates
 left when the budget runs out stay ``unverified`` with the estimate in Detail.
 The oracle receives a ctx: the recipe's static ``oracle.ctx``, plus ``found``
-(every candidate key of the pass), ``layer``, ``read(offset, length)`` (padded
-read of the scanned layer), ``find(needle)`` (up to 16 offsets of the needle in
-the target's readable memory, read once per target within the budget),
+(every candidate key of the pass), ``pending`` (the keys this oracle verifies in
+the pass), ``layer``, ``read(offset, length)`` (padded
+read of the scanned layer), ``find(needle)`` (up to ``find_limit`` = 16 offsets of
+the needle in the target's readable memory, read once per target within the budget),
 ``readable()`` (that same memory as ``[(start, bytes)]`` runs), and per
-candidate ``offset`` and ``locators``. A format whose ``SAMPLE_KIND`` is
+candidate ``offset`` and ``locators``. A pass verifies only the candidates a
+locator found in the CURRENT scan target: a key is proven by the memory it was
+found in, never by another process's. A format whose ``SAMPLE_KIND`` is
 ``"none"`` proves from memory alone and loads without any sample.
 
 Crypto backend
@@ -587,6 +590,32 @@ class PrimaryOrKernelLayer(requirements.TranslationLayerRequirement):
         if context.config.get(own, None) is None and context.config.get(kernel_layer, None):
             return {}
         return super().unsatisfied(context, config_path)
+
+
+class ScanCandidates(dict):
+    """Every candidate of the run (key -> Candidate) plus the keys a locator reached in the
+    CURRENT scan target: a candidate is judged only with the memory it was found in."""
+
+    def __init__(self):
+        dict.__init__(self)
+        self.in_target = set()
+
+    def __setitem__(self, key, candidate):
+        self.in_target.add(key)
+        dict.__setitem__(self, key, candidate)
+
+    def setdefault(self, key, default=None):
+        self.in_target.add(key)
+        return dict.setdefault(self, key, default)
+
+    def current(self):
+        return dict((k, c) for k, c in self.items() if k in self.in_target)
+
+
+def target_candidates(candidates):
+    """The candidates found in the current scan target (every one of a plain dict)."""
+    current = getattr(candidates, "current", None)
+    return current() if current is not None else candidates
 
 
 class Candidate(object):
@@ -1112,7 +1141,7 @@ class MemDiverSynthGocryptfs(interfaces.plugins.PluginInterface):
         if getattr(self, "_chains", None):
             return self._judge_chains(candidates, layer_name)
         proven_before = any(c.is_proven for c in candidates.values())
-        pending = self._filter_candidates(candidates, oracle, kind, error)
+        pending = self._filter_candidates(target_candidates(candidates), oracle, kind, error)
         if not pending:
             return
         pending.sort(key=self._verify_order_key())
@@ -1205,7 +1234,8 @@ class MemDiverSynthGocryptfs(interfaces.plugins.PluginInterface):
         if static is None:
             static = (RECIPE.get("oracle") or {}).get("ctx") or {}
         ctx = dict(static)
-        ctx["found"] = tuple(c.key for c in pending)
+        ctx["found"] = ctx["pending"] = tuple(c.key for c in pending)
+        ctx["find_limit"] = FIND_MAX_HITS
         ctx["layer"] = layer_name
         ctx["read"] = self._layer_reader(layer_name)
         ctx["find"] = self._memory_finder(layer_name)
@@ -1396,7 +1426,7 @@ class MemDiverSynthGocryptfs(interfaces.plugins.PluginInterface):
     def _judge_chains(self, candidates, layer_name):
         """Stage k verifies every undecided candidate with the k-th oracle of its chain."""
         proven_before = any(c.is_proven for c in candidates.values())
-        todo = [c for c in candidates.values() if c.proven == "unverified"]
+        todo = [c for c in target_candidates(candidates).values() if c.proven == "unverified"]
         if not todo:
             return
         todo.sort(key=self._verify_order_key())
@@ -1448,7 +1478,7 @@ class MemDiverSynthGocryptfs(interfaces.plugins.PluginInterface):
 
     def _collect(self):
         """Run the locators over every target and judge the candidates."""
-        candidates, stats = {}, {"layers": [], "locators": {}}
+        candidates, stats = ScanCandidates(), {"layers": [], "locators": {}}
         oracle, kind, error = self._load_oracle()
         self._chains = self._load_chains(oracle, kind, error)
         exhaustive = bool(self.config.get("exhaustive", False))
@@ -1457,6 +1487,7 @@ class MemDiverSynthGocryptfs(interfaces.plugins.PluginInterface):
         for layer_name, is_slice, sections in self._scan_targets():
             stats["layers"].append(layer_name)
             self._budget_left = self._budget_s  # each scan target gets the full budget
+            candidates.in_target = set()
             for position, locator in enumerate(RECIPE["locators"]):
                 lstats = stats["locators"].setdefault(
                     "%d:%s" % (position, locator["kind"]), {"hits": 0})

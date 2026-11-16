@@ -50,14 +50,64 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   peer is a Docker container on the capture host (auto-detected, free UDP port, no extra
   arguments; host `wg-quick` fallback). `secrets_stage.sh` sets it up only when the peer file is
   present, so other captures are unchanged; helper `tools/vol3_capture/wg_lone_host_peer.sh`.
+- `memdiver.extract` Volatility plugin: `vol -p vol3plugins -f image memdiver.extract --pid N
+  --out x.msl` (or `--comm NAME --out-dir DIR`) writes a per-process `.msl` from a full image,
+  with the image sha256 and pid in its provenance note; one row per file, named refusal rows,
+  never overwrites. Needs MemDiver; no share-class block (C-EXT1).
+- In-image sibling differential: `analysis.sibling_diff` (CLI `memdiver image sibling-diff`,
+  REST job, MCP `image_sibling_diff`) compares N sibling processes of one image as N captures and
+  ranks the non-invariant private regions; the vol plugin `memdiver.sibling_diff` is its front end
+  (needs MemDiver; refuses with a named row without it). Ranks on the ground-truth keys are gated
+  (C-SIB3, C-SIB5); learn on some siblings, prove on an unseen one (C-SIB4).
+- `memdiver.page_sharing`: which processes share which frames, with kernel-pagemap ground truth
+  (C-SIB1, C-SIB2); `--patched-code` lists code pages changed in memory (inline hook, ptrace
+  breakpoint) with PssKB per process (C-PATCH1).
+- `.msl` share-class block (type 0x1F5C, written as an extension segment, spec unchanged): the
+  per-page share classification round-trips losslessly and the slim reader still reads the
+  file (C-MSL5).
+- Robustness matrix `scripts/vol3_matrix.py`: every MemDiver plugin on every public capture under
+  each vol tree, each cell a pass or a named refusal; `--extra` adds columns for `sibling_diff`
+  and `extract` (C-ROB1).
+- Referee for plugins (`memdiver vol3 referee`, REST, MCP `vol3_referee`): scores a plugin's
+  rows against a capture's sidecar ground truth (recall, false rows), with positive and negative
+  controls (C-REF1).
+- Memory-only oracles (proof class D, never `rejected`): `derived-state` (chains `aes`,
+  `hmac-sha256`, `hmac-sha512`, `hkdf-sha256`, `chacha20-keystream`) and `packet-residue` (SSH
+  modes A, C and P, WireGuard mode W).
+- `memdiver.ssh` proves `chacha20-poly1305@openssh.com` keys from memory alone, through a cached
+  key stream or leftover packets (C-SSH3); the role comes from the session structure, and the
+  AES and HMAC-SHA2 sibling-session keys get the same memory-only proofs (C-SSH4).
+- Packet export of tag-verified in-memory packets (`--dump-packets`, `--dump-pcap`) on
+  linux.wireguard, memdiver.ssh, memdiver.wireguard_go; raw + JSON index, optional pcapng with
+  synthetic framing and timestamps, labelled; no pcap is read by any plugin (C-PKT1).
+- Multi-key synthesis (`keys=[...]`, `--keys-file`, `--keys-kind ssh`) writes one plugin for
+  several keys, with a `pointer_path` locator learned from sibling views and a held-out proof
+  on an unseen sibling (C-SIB4).
+- Per-use primitive inlining: a synthesized plugin carries only the primitives its oracles use,
+  so it is smaller (see the trade-off in `docs/vol3/SYNTHESIS.md`).
+- Symbol-free Go heap parser (`AllocatorKind.GOLANG`), with layouts generated from toolchain
+  DWARF.
+- Web UI: a Siblings section in the ImagePanel (find groups, open one in the workspace, run the
+  sibling differential with a per-member table).
+- `scripts/time_to_plugin.py` measures the time from sample to proven plugin.
+- Matrix status `P` for `memdiver.ssh` rows proven in the live acquisition SSH session on the
+  image corpus.
 
 ### Changed
 - XTS keys with equal halves (refused by OpenSSL) no longer fall back to pure Python:
   about 60x faster.
+- Synthesized plugins judge only candidates found in the current scan target, and derived-state
+  checks large passes in one memory sweep (Dropbear multi-key on v2c: 494 s to 25 s).
 
 ### Fixed
 - `linux.dmcrypt` rejected every cipher string in the kernel-API form
   `capi:<chain>(<cipher>)-<iv>`, AES included; such strings are now accepted.
+- `openssh_newkeys_lines` assigns `MODE IN`/`OUT` by role for the sshd keylog export (an sshd
+  client-to-server key is `IN`).
+- A libmagic race crashed the web backend when ISF probes overlapped; a process-wide lock now
+  guards vol3's magic detection.
+- Opening a second image in one process failed (`_stack_physical` picked an Intel32e layer
+  as the physical one); only Volatility's format stackers are used now.
 
 ## [1.2.5] — 2026-11-13
 

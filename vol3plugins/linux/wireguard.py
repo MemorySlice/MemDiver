@@ -105,7 +105,7 @@ from volatility3.framework.configuration import requirements
 from volatility3.framework.layers import scanners
 from volatility3.framework.renderers import format_hints
 
-from . import btf_layouts, dmcrypt
+from . import btf_layouts, dmcrypt, packet_dump, packet_records
 from .kernel_common import (SafeReader, write_text, align_up, arch_of, find_module, isf_size, iter_list, kernel_reader,
                             kernel_release, module_symbol, nonzero, symbol_address)
 from .secrets import chacha, residue_proof, wg_offsets, x25519
@@ -724,6 +724,11 @@ def packet_evidence_text(kp: Keypair) -> str:
         for d, e in ((d, kp.packets.get(d)) for d in DIRECTIONS) if e)
 
 
+def peer_session(iface: Interface, peer: Peer) -> str:
+    """``wg0 netns 4026531840 peer@0x...``: the session name of a peer's exported packets."""
+    return "%s netns %s peer@%#x" % (iface.name, iface.netns, peer.address)
+
+
 def walk_interface(reader: SafeReader, kl: WgKernelLayout, off: wg_offsets.WgOffsets,
                    wg: int, dev: int, net: Optional[int], origin: str) -> Interface:
     name = reader.inline_string(dev + kl["net_device.name"], kl.sizes.get("net_device.name", 16)) or "?"
@@ -800,7 +805,7 @@ def keylog_lines(iface: Interface, peer: Peer, with_ephemeral: bool, with_psk: b
 # --------------------------------------------------------------------------- the plugin
 
 
-class WireGuard(interfaces.plugins.PluginInterface):
+class WireGuard(packet_dump.PacketDumpMixin, interfaces.plugins.PluginInterface):
     """Lists WireGuard interfaces/peers and recovers their keys, proven from memory alone."""
 
     _required_framework_version = (2, 0, 0)
@@ -828,7 +833,7 @@ class WireGuard(interfaces.plugins.PluginInterface):
                 name="verbose", optional=True, default=False,
                 description="Add a Detail column (offset provenance, counters, origin)"),
             btf_layouts.btf_method_requirement(),
-        ]
+        ] + packet_dump.export_requirements()
 
     # ------------------------------------------------------------------ setup
 
@@ -941,6 +946,7 @@ class WireGuard(interfaces.plugins.PluginInterface):
         needles = packet_needles(keypairs)
         sites = scan_packet_sites(self.context, physical, needles, getattr(self, "_progress_callback", None))
         apply_packet_proofs(keypairs, sites, lambda address: read_window(physical, address))
+        self._packet_sites, self._packet_physical = sites, physical  # --dump-packets/--dump-pcap
         vollog.info("O_pkt: %d receiver indices, %d needle hits, %d/%d transport keys proven by packet residue",
                     len(needles), sum(len(v) for v in sites.values()),
                     sum(len(k.packets) for k in keypairs),
@@ -1040,6 +1046,18 @@ class WireGuard(interfaces.plugins.PluginInterface):
                 if self.config.get("verbose"):
                     row.append(detail)
                 yield 0, tuple(row)
+        yield from self._dump_rows()
+
+    def _dump_row(self, summary: Dict[str, Any]) -> Tuple:
+        """The ``--dump-packets`` / ``--dump-pcap`` result row (Slot ``packet-export`` /
+        ``pcap-export``, Status ``written`` / ``refused``, Verified the path, count, reason)."""
+        na = renderers.NotApplicableValue()
+        values = {"Slot": summary["kind"], "Status": summary["status"],
+                  "Verified": packet_dump.detail(summary)}
+        row = [values.get(name, na) for name, _ in self.COLUMNS]
+        if self.config.get("verbose"):
+            row.append("packets=%d path=%s" % (summary["packets"], summary["path"]))
+        return tuple(row)
 
     # ------------------------------------------------------------------ exports
 
@@ -1157,4 +1175,75 @@ class WireGuard(interfaces.plugins.PluginInterface):
                     self.arch, self.kver)
         if self.config.get("export"):
             self._export(interfaces_)
+        self._write_packet_exports(interfaces_)
         return renderers.TreeGrid(self._columns(), self._generator(interfaces_))
+
+    # ------------------------------------------------------------------ --dump-packets / --dump-pcap
+
+    _packet_physical: Any = None  # the layer O_pkt scanned; _prove_by_packets sets it and _packet_sites
+
+    def _export_records(self, interfaces_: Sequence[Interface]) -> List[Dict[str, Any]]:
+        """Packet records of every verifying O_pkt site of every PROVEN transport key: the
+        physical address of each copy, the key's direction and label, its birthdate."""
+        records: List[Dict[str, Any]] = []
+        if self._packet_physical is None:
+            return records
+        for iface in interfaces_:
+            for peer in iface.peers:
+                session = peer_session(iface, peer)
+                for kp in peer.keypairs:
+                    for direction in DIRECTIONS:
+                        if self._direction_status(kp, direction) == PROVEN:
+                            records.extend(self._key_records(session, kp, direction))
+        return records
+
+    def _key_records(self, session: str, kp: Keypair, direction: str) -> List[Dict[str, Any]]:
+        key, index, physical = kp.key(direction), kp.index(direction), self._packet_physical
+        labels = {"layer": physical.name, "direction": direction, "session": session,
+                  "key_label": "linux.wireguard %s %s %s" % (session, kp.slot, direction),
+                  "implementation": "linux kernel wireguard",
+                  "key_birth": self._birth_block(kp, direction)}
+        found = []
+        for address in self._packet_sites.get(index or 0, ()):
+            record = packet_records.wireguard_packet_record(chacha, key, read_window(physical, address), index)
+            if record is not None:
+                record.update(labels, phys=address)
+                found.append(record)
+        return found
+
+    def _birth_block(self, kp: Keypair, direction: str) -> Optional[Dict[str, Any]]:
+        """``noise_symmetric_key.birthdate`` (CLOCK_BOOTTIME ns) of one direction, with its
+        wall time through ``tk_core.timekeeper.offs_real`` when readable."""
+        birth = kp.recv_birth if direction == "recv" else kp.send_birth
+        if not birth:
+            return None
+        member = "noise_keypair.receiving" if direction == "recv" else "noise_keypair.sending"
+        address = kp.address + self.offsets[member] + self.offsets["noise_symmetric_key.birthdate"]
+        return packet_dump.boot_time_block(birth, "ns", "%s.birthdate@%#x" % (member, address),
+                                           self._kernel_clock())
+
+    def _clock_module(self) -> Any:
+        return self.vmlinux
+
+    def _handshake_times(self, interfaces_: Sequence[Interface]) -> List[Dict[str, Any]]:
+        """Per peer ``wg_peer.walltime_last_handshake`` (CLOCK_REALTIME timespec64)."""
+        times = []
+        for iface in interfaces_:
+            for peer in iface.peers:
+                base = peer.address + self.offsets["wg_peer.walltime_last_handshake"]
+                sec_at = base + self.kl["timespec64.tv_sec"]
+                nsec_at = base + self.kl.offsets.get("timespec64.tv_nsec", 8)
+                sec, nsec = self.reader.u64(sec_at), self.reader.u64(nsec_at)
+                if not sec or nsec is None or nsec >= 1000000000:
+                    continue
+                times.append({"session": peer_session(iface, peer),
+                              "field": "wg_peer.walltime_last_handshake@%#x" % base, "clock": "realtime",
+                              "value": "%d.%09d" % (sec, nsec), "wall_utc": packet_dump.utc(sec + nsec / 1e9)})
+        return times
+
+    def _packet_meta(self, interfaces_: Sequence[Interface]) -> Dict[str, Any]:
+        clock = self._kernel_clock()
+        return {"capture": "%s %s" % (self.arch, self.kver), "tool": "linux.wireguard --dump-packets/--dump-pcap",
+                "implementation": "linux kernel wireguard",
+                "time_reference": {"kernel_clock": clock, "last_handshake": self._handshake_times(interfaces_),
+                                   "per_packet_time": "none in memory (no skb holds a residue packet)"}}

@@ -22,6 +22,7 @@ from memdiver.oracles import get_format
 from memdiver.oracles.embed import BUNDLE_SOURCES_NAME, inline_module, render_bundle
 from memdiver.oracles.formats import packet_residue as pr
 from memdiver.vol3plugins.linux.secrets import aes
+from tests import _ssh_chacha_fixtures as F
 
 get_format(pr.KIND)  # binds the primitives into pr (the registry does it on discovery)
 
@@ -184,7 +185,7 @@ def test_role_mac_never_tries_the_candidate_as_an_enc_key():
 
 def test_candidate_lengths_follow_the_role():
     fmt = get_format(pr.KIND)
-    assert fmt.build_oracle({}, b"").candidate_lengths == (16, 24, 32)
+    assert fmt.build_oracle({}, b"").candidate_lengths == (16, 24, 32, 64)  # 64: mode P
     assert fmt.build_oracle({"role": "mac"}, b"").candidate_lengths == (32,)
     assert fmt.build_oracle({"role": "enc"}, b"").candidate_lengths == (16, 24, 32)
 
@@ -458,3 +459,120 @@ def test_a_rendered_v2_plugin_proves_a_wireguard_key_end_to_end():
     assert "packet-residue:W:ciphertext:counter=5" in proven[0]["Detail"], proven
     absent = rows(_wg_message("ciphertext", key=MAC_KEY))
     assert [r["Proven"] for r in absent] == ["unverified"], absent
+
+
+# -- protocol ssh, chacha20-poly1305@openssh.com (mode P) -------------------------------------
+# Packets built with ``cryptography`` (tests/_ssh_chacha_fixtures.py), independent of the
+# stdlib ``chacha`` primitive the oracle drives.
+
+CP_KEY = hashlib.sha512(b"packet-residue chacha20-poly1305 key").digest()  # K_2 || K_1
+CP_SITE = 0x2C08
+
+
+def _cp_packet(form, key=CP_KEY, seq=6):
+    """enc_len || ciphertext || tag (``wire``) or plain len || plaintext || tag (``in-place``)."""
+    plain = bytes([4, 80]) + struct.pack(">I", 21) + b"keepalive@openssh.com" + bytes(1) + bytes(4)
+    plain += bytes(-len(plain) % 8)
+    return F.assemble(form, key, seq, plain)
+
+
+def _cp_memory(packet=b""):
+    data = _filler()
+    _place(data, CP_SITE, packet)
+    return data
+
+
+@pytest.mark.parametrize("form", ["wire", "in-place"])
+def test_chacha_key_is_proven_from_each_residue_form(form):
+    verdict = _verify(CP_KEY, _cp_memory(_cp_packet(form, seq=6)))
+    assert verdict["status"] == "proven", verdict
+    assert verdict["detail"].startswith("packet-residue:P:%s:seq=6:va=0x%x" % (
+        form, BASE + CP_SITE)), verdict
+    derived = verdict["derived"]
+    assert (derived["mode"], derived["form"], derived["seq"], derived["msg_type"]) == (
+        "P", form, 6, 80)
+
+
+@pytest.mark.parametrize("key", [
+    CP_KEY[:32] + bytes(32),  # wrong K_1
+    bytes(32) + CP_KEY[32:],  # wrong K_2
+    F.flip(CP_KEY),  # one bit off
+])
+@pytest.mark.parametrize("form", ["wire", "in-place"])
+def test_chacha_wrong_key_is_unverified_never_rejected(form, key):
+    _assert_unverified(_verify(key, _cp_memory(_cp_packet(form))))
+
+
+def test_chacha_absent_residue_is_unverified():
+    verdict = _verify(CP_KEY, _cp_memory())
+    _assert_unverified(verdict)
+    assert "chacha20-poly1305" in verdict["detail"] and verdict["derived"]["mode"] == "P"
+
+
+def test_chacha_seq_window_and_length_caps_are_params():
+    data = _cp_memory(_cp_packet("wire", seq=50))
+    _assert_unverified(_verify(CP_KEY, data, seq_max=50))
+    assert _verify(CP_KEY, data, seq_max=51)["status"] == "proven"
+    _assert_unverified(_verify(CP_KEY, data, length_max=16))
+    blob = pr.make_sample(length_max=16)
+    oracle = get_format(pr.KIND).build_oracle({}, blob)
+    assert oracle.chacha_caps["length_max"] == 16
+
+
+def test_chacha_mode_needs_role_auto():
+    data = _cp_memory(_cp_packet("wire"))
+    for role in ("mac", "enc"):
+        _assert_unverified(_verify(CP_KEY, data, role=role))
+
+
+@pytest.mark.parametrize("params, message", [
+    ({"length_min": 0}, "length_min"),
+    ({"inplace_length_max": -1}, "inplace_length_max"),
+])
+def test_chacha_bad_caps_fail_fast(params, message):
+    with pytest.raises(ValueError, match=message):
+        get_format(pr.KIND).build_oracle(params, b"")
+
+
+def test_ssh_needs_chacha_only_for_a_64_byte_key(monkeypatch):
+    aes_modes, chacha_mode = pr.MODE_PRIMITIVES["AC"], pr.MODE_PRIMITIVES["P"]
+    assert set(pr.PROTOCOL_PRIMITIVES["ssh"]) == set(aes_modes) | set(chacha_mode)
+    assert set(pr.PROTOCOL_PRIMITIVES["wireguard"]) == set(pr.MODE_PRIMITIVES["W"])
+    assert pr.ssh_primitives(CP_KEY) == chacha_mode
+    assert pr.ssh_primitives(CP_KEY, "mac") == pr.ssh_primitives(MAC_KEY) == aes_modes
+    assert pr.ssh_primitives(None) == aes_modes  # a malformed candidate: modes A/C
+    data = _cp_memory(_cp_packet("wire"))
+    monkeypatch.setattr(pr, "aes", None)
+    assert _verify(CP_KEY, data)["status"] == "proven"
+    monkeypatch.undo()
+    monkeypatch.setattr(pr, "chacha", None)
+    assert _verify(CP_KEY, data)["detail"] == "primitive chacha is not available"
+
+
+_INLINED_CP_SCRIPT = """\
+import sys
+for _blocked in ("memdiver", "cryptography", "Crypto"):
+    sys.modules[_blocked] = None
+exec(open("bundle.py").read())
+fmt = load_inlined("packet-residue", {sources})
+key, data = (bytes.fromhex(line) for line in open("cp.hex").read().split())
+runs = [(0x5000, data)]
+oracle = fmt.build_oracle({{}}, b"")
+good = oracle.verify(key, {{"readable": lambda: runs}})
+bad = oracle.verify(bytes([key[0] ^ 1]) + key[1:], {{"readable": lambda: runs}})
+print(good["status"], good["detail"].split(";")[0], bad["status"], bad.get("undecided"))
+"""
+
+
+def test_inlined_bundle_proves_a_chacha_key_in_an_isolated_subprocess(tmp_path):
+    bundle = render_bundle([inline_module(get_format(pr.KIND))])
+    (tmp_path / "bundle.py").write_text(bundle, encoding="utf-8")
+    data = bytes(64) + _cp_packet("in-place", seq=3) + bytes(64)
+    (tmp_path / "cp.hex").write_text(CP_KEY.hex() + "\n" + data.hex(), encoding="utf-8")
+    script = tmp_path / "run.py"
+    script.write_text(_INLINED_CP_SCRIPT.format(sources=BUNDLE_SOURCES_NAME), encoding="utf-8")
+    result = subprocess.run([sys.executable, "-I", script.name], cwd=tmp_path,
+                            capture_output=True, text=True, timeout=120)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.split() == ["proven", "packet-residue:P:in-place:seq=3:va=0x5040",
+                                     "error", "True"]

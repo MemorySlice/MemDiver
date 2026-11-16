@@ -14,7 +14,7 @@ All numbers below come from the execution log of the project ([`docs/dev/contest
 | B. Key digest | PBKDF2 of the key stored in a header | LUKS1 `mkDigest`, LUKS2 `digests` | 2^-160 or smaller |
 | C. Plaintext structure | decrypt a sector or block, check for filesystem structure | dm-crypt and VeraCrypt data areas (`xts-fsmagic`): ext4, XFS, FAT, NTFS, LVM2, swap, GPT, btrfs | scored in bits; proof threshold 64 bits by default |
 | D. Key self-consistency (memory only) | derive and compare inside the same dump | AES round key 0 equals the raw key, or the key rebuilds the kernel's Serpent or Twofish context (dm-crypt `O1`); `X25519(priv)·G` equals the stored public key; `X25519(priv, remote)` equals the precomputed secret; Noise chaining key recomputation; SSH keys A-F from `(K, H, session_id)`; fscrypt HKDF identifier and per-file key; eCryptfs `MD5(FEK) == root_iv`; `derived-state`: the key's AES schedule, HMAC ipad/opad midstates or HKDF chain found in the same process (absent state is `unverified`, never `rejected`) | structural: a wrong candidate does not satisfy a one-way relation to bytes elsewhere in memory |
-| E. Network traffic | | **not used anywhere in this suite** | |
+| E. Network traffic | | No proof reads a packet capture. Packets left in memory can prove a key; `--dump-pcap` only writes them out (synthetic framing). | |
 
 Notes on the table:
 
@@ -142,8 +142,8 @@ The plugin reads the writable mappings of a process (keys never live in read-onl
 | wolfSSH | `WOLFSSH.k`, `.h`, `.sessionId` | A, proven |
 | Go `x/crypto/ssh` | `kexResult{H, K, SessionID}` and the ChaCha20-Poly1305 cipher (length key first) | A, proven |
 | Paramiko | `Transport.K`, `.H`, `.session_id` | no proof: Paramiko drops `K` after NEWKEYS |
-| OpenSSH | `newkeys[MODE_MAX]` to `sshenc{key_len, iv_len, block_size, key, iv}` | B (client and sshd agree per direction; `K` is wiped): AES keys and HMAC-SHA2 keys `oracle:derived-state`, IVs and ChaCha keys `unverified` |
-| Dropbear | ChaCha20 state pair or AES schedule | C: AES keys `oracle:derived-state` (word-swapped libtomcrypt schedule), ChaCha keys `unverified` |
+| OpenSSH | `newkeys[MODE_MAX]` to `sshenc{key_len, iv_len, block_size, key, iv}` | B (client and sshd agree per direction; `K` is wiped): AES keys and HMAC-SHA2 keys `oracle:derived-state`; ChaCha keys `oracle:derived-state` when the cached key-stream block of both halves is resident, else `oracle:packet-residue` (mode P) when a leftover packet is (OpenSSL 3 `PROV_CHACHA20_CTX`); IVs `unverified`; role from `session_state.server_side` |
+| Dropbear | ChaCha20 state pair or AES schedule | C: AES keys `oracle:derived-state` (word-swapped libtomcrypt schedule); ChaCha keys `oracle:derived-state` when the cached key-stream block of both halves is resident, else `oracle:packet-residue` (mode P) when a leftover packet is (libtomcrypt `chacha_state` tail); recv/trans from `ses.keys` |
 | libssh2 | AES schedule | C; tested with synthetic data only |
 
 **The Tier A oracle** (`ssh-kdf-consistency`). Given `K` (as mpint), `H` and `session_id` found together, derive the six keys A to F of RFC 4253 section 7.2 with `hashlib`, and count how many of them occur in the same memory. Two or more distinct letters mean `proven`: each match is a prefix of at least 96 bits of an independent SHA-2 output, so two cannot match by chance. Zero matches from a trusted structure give `rejected`. Exactly one match is "inconclusive" and never promoted. IV, key and MAC lengths are taken from the negotiated cipher (see below), not from how far a memory match ran; an early version took lengths from the match and produced a 32-byte IV where the ground truth is 16.
@@ -152,7 +152,7 @@ The plugin reads the writable mappings of a process (keys never live in read-onl
 
 **Negotiated algorithms.** For libssh the `kex_methods` string-pointer array near the anchor names the algorithms; for OpenSSH the `sshenc` record at the matched key does. Both are reported as `lengths: negotiated(libssh|openssh)` in `Detail`. Go and wolfSSH remain `inferred`, because Go's algorithm names live in `.rodata`, which the writable-only scan does not read.
 
-**Real results.** Tier A proven with keys equal to the implementation's own ground truth: Go x/crypto (ChaCha20-Poly1305 and AES-GCM), libssh A to F, wolfSSH A to F, on arm64 Docker `.msl` captures. On the x86_64 full image, a libssh 0.10.6 client (aes256-ctr, hmac-sha2-256) gives 6 of 6 `oracle:ssh-kdf-consistency`, byte-equal to the guest's record (0.1 to 0.2 s of plugin analysis); its Paramiko peer gives 0 rows, as expected. On the x86 LiME images OpenSSH is Tier B and Dropbear Tier C. Their AES keys are proven by derived state when the AES schedule is resident, and OpenSSH HMAC-SHA2 keys when the HMAC midstates are resident (see the memory-only proofs above); ChaCha20 keys and all IVs stay `unverified`; Dropbear MAC keys are not located by `memdiver.ssh`.
+**Real results.** Tier A proven with keys equal to the implementation's own ground truth: Go x/crypto (ChaCha20-Poly1305 and AES-GCM), libssh A to F, wolfSSH A to F, on arm64 Docker `.msl` captures. On the x86_64 full image, a libssh 0.10.6 client (aes256-ctr, hmac-sha2-256) gives 6 of 6 `oracle:ssh-kdf-consistency`, byte-equal to the guest's record (0.1 to 0.2 s of plugin analysis); its Paramiko peer gives 0 rows, as expected. On the x86 LiME images OpenSSH is Tier B and Dropbear Tier C. Their AES keys are proven by derived state when the AES schedule is resident, and OpenSSH HMAC-SHA2 keys when the HMAC midstates are resident (see the memory-only proofs above); ChaCha20-Poly1305 keys are proven by the cached key-stream block of both halves (on v2b and v2c, 10 of 10 per capture, `oracle:derived-state`; a leftover packet proves the same keys by `packet-residue` mode P when no block is cached); all IVs stay `unverified`; Dropbear MAC keys are not located by `memdiver.ssh`.
 
 ### memdiver.wireguard_go
 
@@ -172,7 +172,7 @@ See [The .msl layer](MSL_LAYER.md).
 
 Every format oracle declares `COST_US`, the measured cost of verifying one wrong candidate, plus optional `prefilter` and `unique`. The synthesized-plugin template uses them as follows.
 
-- `--oracle-budget SECONDS` (default 120; 0 means unlimited) counts only oracle time and is armed once per run.
+- `--oracle-budget SECONDS` (default 120; 0 means unlimited) counts only oracle time; the deadline restarts for each scan target (process or slice).
 - Candidates are filtered, passed through the oracle's prefilter, and ordered: anchor hits first, then locator order, then entropy candidates. The plugin logs one estimate line, then verifies until the budget runs out.
 - Leftovers become `unverified` with a `budget:` detail. When the oracle declares itself `unique` (one key per artefact, as for gocryptfs) and a key is already proven, the rest are `unverified` with `skipped: key already proven`. A budget never produces `rejected`.
 
@@ -210,12 +210,12 @@ Collected from the "open" lines of the execution log. None of these changes a `p
 
 **SSH**
 
-- Paramiko drops `K` after NEWKEYS and therefore has no proof. libssh2 is synthetic-only. OpenSSH and Dropbear on the x86 images are `unverified`. There is no x86 Tier A capture for Go or wolfSSH.
+- Paramiko drops `K` after NEWKEYS and therefore has no proof. libssh2 is synthetic-only. OpenSSH and Dropbear on the x86 images have `K` wiped; their AES keys and OpenSSH's HMAC-SHA2 keys are `oracle:derived-state` when the schedule or midstates are resident, ChaCha keys are proven by their cached key-stream blocks or a leftover packet, while IVs stay `unverified`. There is no x86 Tier A capture for Go or wolfSSH.
 
 **Synthesis**
 
-- A recipe locator is an anchor pattern or an entropy scan. The kinds `yara`, `artifact_window`, `aes_schedule`, `pubkey_adjacency` and `kernel_struct` are reserved and not implemented. The candidate layout is a single key.
-- Only gocryptfs has a captured full-image proof of synthesis (`--pid` on a kernel image). The LUKS oracle works end to end but needed `--allow-high-entropy-context` for LUKS1 and a 1,024-byte context for LUKS2 (which gives a YARA rule libyara will not match).
+- A recipe locator is an anchor pattern, an entropy scan or a `pointer_path`. The kinds `yara`, `artifact_window`, `aes_schedule`, `pubkey_adjacency` and `kernel_struct` are reserved and not implemented. The candidate layout is one key or, for multi-key plugins, several labelled keys.
+- Full-image synthesis (`--pid` on a kernel image) is proven by `C-SIB4` for SSH (dropbear, OpenSSH) and gocryptfs, including gocryptfs from memory alone. The LUKS oracle works end to end but needed `--allow-high-entropy-context` for LUKS1 and a 1,024-byte context for LUKS2 (which gives a YARA rule libyara will not match).
 - Static oracle context values are JSON, so oracles that need byte context would need hex decoding; cancellation is checked between steps only.
 
 **Interface**

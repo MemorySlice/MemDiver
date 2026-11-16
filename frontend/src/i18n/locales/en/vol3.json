@@ -247,7 +247,11 @@
     "name": "Plugin name (Python identifier)",
     "oracle": "Oracle",
     "suggestion": "Suggested: {{reason}} (confidence: {{confidence}})",
-    "confidence": { "high": "high", "medium": "medium", "low": "low" },
+    "confidence": {
+      "high": "high",
+      "medium": "medium",
+      "low": "low"
+    },
     "case": "Case (existing case directory or name)",
     "casePlaceholder": "e.g. my-case",
     "noCase": "Without a case the plugin goes to a temporary directory and is not kept.",
@@ -288,7 +292,8 @@
       "secretPerDump": "Give the first dump's key (used for every dump), or one key for every dump.",
       "context": "Context must be a whole number of bytes.",
       "pid": "The process id must be a whole number.",
-      "imageSecretHex": "The image key must be an even number of hex digits."
+      "imageSecretHex": "The image key must be an even number of hex digits.",
+      "keysIncomplete": "Give every key a label and a hex value."
     },
     "status": {
       "proven": "proven",
@@ -323,6 +328,40 @@
       "copyCommand": "Copy vol command",
       "copied": "Copied.",
       "source": "Plugin source ({{lines}} lines)"
+    },
+    "chain": {
+      "label": "Derived-state chain",
+      "help": "Which derived state to look for in memory beside the key.",
+      "option": {
+        "aes": "aes (key schedule)",
+        "hmac-sha256": "hmac-sha256",
+        "hmac-sha512": "hmac-sha512",
+        "hkdf-sha256": "hkdf-sha256 (e.g. gocryptfs)",
+        "chacha20-keystream": "chacha20-keystream (e.g. a 64-byte SSH key)"
+      }
+    },
+    "protocol": {
+      "label": "Packet-residue protocol",
+      "help": "Which protocol's packet residue proves the key.",
+      "option": {
+        "ssh": "SSH",
+        "wireguard": "WireGuard"
+      }
+    },
+    "memoryOnly": "Memory-only oracle: proven from the dump alone, no sample needed.",
+    "keysKind": {
+      "label": "Key set (several keys, one plugin)",
+      "none": "One key (default)",
+      "help": "A preset gives each key role (label prefix enc or mac) its own oracles.",
+      "option": {
+        "ssh": "SSH session keys"
+      },
+      "keys": "Labelled keys",
+      "labelAria": "Key {{n}} label",
+      "labelPlaceholder": "e.g. enc_c2s",
+      "secretAria": "Key {{n}} (hex)",
+      "removeAria": "Remove key {{n}}",
+      "add": "Add key"
     }
   },
   "exec": {

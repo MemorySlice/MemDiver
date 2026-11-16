@@ -21,7 +21,9 @@ Tiers (the ``Tier`` column of every row)
 ``B`` -- OpenSSH structural validation (the Fox-IT 2020 baseline): ``struct newkeys`` ->
          ``sshenc{name, cipher, enabled, key_len, iv_len, block_size, key, iv}`` whose
          name string, ``struct sshcipher`` and lengths agree; direction from the
-         ``newkeys[MODE_MAX]`` pointer pair. ``unverified``: OpenSSH wipes K after
+         ``newkeys[MODE_MAX]`` pointer pair, the role (client/server) from the
+         ``session_state`` around it (``server_side``, cross-checked by the receive/send
+         cipher contexts' encrypt flags) when it reads cleanly, else from the process name. ``unverified``: OpenSSH wipes K after
          ``kex_derive_keys``. If K is still resident, the generic Tier A locator proves
          the same keys and the row is Tier A instead.
 ``C`` -- cipher-state consistency only (Dropbear/libtomcrypt, libssh2, OpenSSH built
@@ -30,9 +32,10 @@ Tiers (the ``Tier`` column of every row)
          AES key schedule that re-expands from its first round key. ``unverified``: it
          shows a cipher key in use, not which session derived it.
 
-Tier B/C AES and HMAC-SHA2 keys are then tried by the memory-only oracles
-(:mod:`ssh_memproof`, proof class D): the key's derived state (AES schedule, HMAC
-midstates) or a leftover packet it authenticated, in the same process.
+Tier B/C AES, ChaCha20-Poly1305 and HMAC-SHA2 keys are then tried by the memory-only
+oracles (:mod:`ssh_memproof`, proof class D): the key's derived state (AES schedule,
+ChaCha20 cached key-stream block of both halves, HMAC midstates) or a leftover packet it
+authenticated, in the same process. IVs stay ``unverified``.
 ``Proven = oracle:derived-state`` / ``oracle:packet-residue`` means "a live key of this
 algorithm in this process"; the tier, direction and role stay the structure's. Nothing
 found leaves the row ``unverified``, never ``rejected``.
@@ -837,14 +840,27 @@ def find_openssh_newkeys(memory):
     return out
 
 
-def openssh_modes(memory, encs):
-    """``{sshenc va: "in"|"out"}`` from ``newkeys[MODE_MAX]`` (two adjacent pointers)."""
+def _aligned_pointers(memory, va, limit=16):
+    """The 8-aligned slots among the first *limit* places that hold a pointer to *va*."""
+    return [slot for slot in memory.find_all(struct.pack("<Q", va), limit=limit)
+            if slot % 8 == 0]
+
+
+def newkeys_slots(memory, encs):
+    """``{sshenc va: [aligned slots pointing to it]}`` -- the ``newkeys[MODE_MAX]``
+    candidates that :func:`openssh_modes` and :func:`openssh_structure_role` both read."""
+    return {enc.va: _aligned_pointers(memory, enc.va) for enc in encs}
+
+
+def openssh_modes(memory, encs, slots=None):
+    """``{sshenc va: "in"|"out"}`` from ``newkeys[MODE_MAX]`` (two adjacent pointers).
+    *slots* is :func:`newkeys_slots` of *encs* when the caller already has it."""
     addresses = {e.va for e in encs}
+    if slots is None:
+        slots = newkeys_slots(memory, encs)
     modes = {}
     for enc in encs:
-        for slot_va in memory.find_all(struct.pack("<Q", enc.va), limit=16):
-            if slot_va % 8:
-                continue
+        for slot_va in slots[enc.va]:
             after, before = memory.qword(slot_va + 8), memory.qword(slot_va - 8)
             if after in addresses and after != enc.va:
                 modes.setdefault(enc.va, "in")
@@ -853,6 +869,91 @@ def openssh_modes(memory, encs):
                 modes.setdefault(enc.va, "out")
                 modes.setdefault(before, "in")
     return modes
+
+
+# --------------------------------------------------------------------------- pinned layouts
+# Every struct offset below is pinned to one build (x86_64); a different version needs its
+# own values. ``ssh_packets`` reads its session-time offsets from here too.
+
+#: OpenSSH 9.6p1 (WITH_ZLIB) ``struct session_state``, relative to the ``newkeys[MODE_MAX]``
+#: slot: ``initialized`` and ``server_side`` ints before it, and the
+#: ``receive_context``/``send_context`` pointers at the struct start (slot - 344 + 16/24).
+SESSION_NEWKEYS_OFFSET = 344
+SESSION_INITIALIZED_BACK = 28
+SESSION_SERVER_SIDE_BACK = 20
+SESSION_CONTEXTS = (16, 24)
+#: ``session_state.rekey_time`` (``monotime()`` seconds), from the struct start.
+OPENSSH_REKEY_TIME = 440
+#: ``struct sshcipher_ctx {int plaintext; int encrypt; ...}``: receive 0, send 1.
+CIPHER_CTX_FLAGS = struct.Struct("<ii")
+#: Dropbear 2022.83 ``struct key_context``: ``recv`` then ``trans``
+#: (``key_context_directional``, 4616 bytes each), the cipher state 40 bytes into each.
+DROPBEAR_CIPHER_STATE = 40
+DROPBEAR_DIRECTIONAL = 4616
+#: Dropbear 2022.83: three equal monotonic-second fields around the ``ses.keys`` pointer
+#: slot (session start / last key exchange; the field names are not confirmed).
+DROPBEAR_TIME_SLOTS = (-0x30, -0x10, 0x90)
+
+
+def _session_state_role(memory, slot):
+    """``"server"``/``"client"`` from the ``session_state`` around a ``newkeys`` slot, when
+    ``initialized == 1``, ``server_side`` is 0/1 and the receive/send cipher contexts carry
+    encrypt flags 0/1 (the layout cross-check); else None."""
+    base = slot - SESSION_NEWKEYS_OFFSET
+    initialized = memory.dword(slot - SESSION_INITIALIZED_BACK)
+    server_side = memory.dword(slot - SESSION_SERVER_SIDE_BACK)
+    if initialized != 1 or server_side not in (0, 1):
+        return None
+    flags = []
+    for offset in SESSION_CONTEXTS:
+        ptr = memory.qword(base + offset)
+        raw = memory.read(ptr, CIPHER_CTX_FLAGS.size) if _pointer(ptr) else None
+        if raw is None:
+            return None
+        flags.append(CIPHER_CTX_FLAGS.unpack(raw))
+    if flags != [(0, 0), (0, 1)]:
+        return None
+    return "server" if server_side else "client"
+
+
+def openssh_structure_role(memory, encs, slots=None):
+    """``(role, session_state va)`` read from the ``session_state`` that holds the
+    ``newkeys[MODE_MAX]`` pair of two validated sshenc, or None when no slot reads cleanly
+    or two slots disagree. *slots* is :func:`newkeys_slots` of *encs*, when known."""
+    addresses = {e.va for e in encs}
+    if slots is None:
+        slots = newkeys_slots(memory, encs)
+    found = {}
+    for enc in encs:
+        for slot in slots[enc.va]:
+            after = memory.qword(slot + 8)
+            if after not in addresses or after == enc.va:
+                continue
+            role = _session_state_role(memory, slot)
+            if role is not None:
+                found.setdefault(role, slot - SESSION_NEWKEYS_OFFSET)
+    if len(found) != 1:
+        return None
+    return next(iter(found.items()))
+
+
+def resolve_role(process_name, structure):
+    """``(role, source, note)``: the structure's role when it read cleanly, else the process
+    name's. ``source`` (a stats value) is ``structure``, ``structure=name`` (both agree),
+    ``process-name`` or ``unknown``. ``note`` is the row-detail suffix: set only when the
+    structure decided what the name could not (no name role, or a different one), so rows
+    whose role the name already gave keep their detail unchanged."""
+    named = role_of(process_name)
+    if structure is None:
+        return named, "process-name" if named else "unknown", ""
+    role, where = structure
+    if named == role:
+        return role, "structure=name", ""
+    note = "; role %s from structure (session_state 0x%x: server_side, cipher-ctx encrypt " \
+           "flags)" % (role, where)
+    if named is not None:
+        note += ", process name says %s" % named
+    return role, "structure", note
 
 
 # --------------------------------------------------------------------------- Tier C
@@ -976,13 +1077,19 @@ def role_of(process_name):
     return None
 
 
+#: ``newkeys`` mode (in/out) / Dropbear ``key_context`` half (recv/trans) -> the
+#: connection direction, per process role.
+DIRECTIONS = {
+    "client": {"out": "c2s", "in": "s2c", "trans": "c2s", "recv": "s2c"},
+    "server": {"in": "c2s", "out": "s2c", "recv": "c2s", "trans": "s2c"},
+}
+
+
 def _direction(mode, role):
     """``newkeys`` mode (in/out) or Dropbear ``key_context`` half (recv/trans) -> c2s/s2c
     for a known role, else the raw mode."""
-    if role == "client":
-        return {"out": "c2s", "in": "s2c", "trans": "c2s", "recv": "s2c"}.get(mode, mode or "?")
-    if role == "server":
-        return {"in": "c2s", "out": "s2c", "recv": "c2s", "trans": "s2c"}.get(mode, mode or "?")
+    if role in DIRECTIONS:
+        return DIRECTIONS[role].get(mode, mode or "?")
     return mode or "?"
 
 
@@ -993,6 +1100,27 @@ def dropbear_modes(pairs):
     if len(tomcrypt) != 2:
         return {}
     return {tomcrypt[0]: "recv", tomcrypt[1]: "trans"}
+
+
+
+def dropbear_keys_modes(memory, pairs):
+    """``({va: "recv"|"trans"}, {recv va: [ses.keys slots]})`` anchored on a pointer to the
+    ``key_context`` (``ses.keys``): a pair at ``keys + 40`` is ``recv``, one at
+    ``keys + 40 + 4616`` is ``trans``. A pair that both readings claim is left out. The
+    second dict keeps, per ``recv`` pair, the aligned slots holding ``ses.keys``."""
+    modes, recv_slots = {}, {}
+    for va, _key, layout in pairs:
+        if layout != "libtomcrypt":
+            continue
+        slots = {mode: _aligned_pointers(memory, va - back)
+                 for mode, back in (("recv", DROPBEAR_CIPHER_STATE),
+                                    ("trans", DROPBEAR_CIPHER_STATE + DROPBEAR_DIRECTIONAL))}
+        claims = [mode for mode, found in slots.items() if found]
+        if len(claims) == 1:
+            modes[va] = claims[0]
+            if claims[0] == "recv":
+                recv_slots[va] = slots["recv"]
+    return modes, recv_slots
 
 
 AES_KEY_LENGTHS = (32, 24, 16)
@@ -1126,8 +1254,15 @@ def resolve_algorithms(memory, evidence, negotiated):
 class Analysis(object):
     """Everything found in one process, as rows."""
 
-    def __init__(self, rows, tuples_tried, evidence, stats):
+    def __init__(self, rows, tuples_tried, evidence, stats, role=None, role_note="",
+                 anchors=None):
         self.rows = rows
+        self.role = role                  # the process's role (structure, else name) or None
+        self.role_note = role_note        # resolve_role's note (on Tier B rows only)
+        #: the structures the analysis located, keyed only when it searched for them:
+        #: ``session_state`` -- :func:`openssh_structure_role`'s ``(role, va)`` or None;
+        #: ``ses.keys`` -- :func:`dropbear_keys_modes`' ``{recv va: [slots]}``.
+        self.anchors = anchors if anchors is not None else {}
         self.tuples_tried = tuples_tried
         self.evidence = evidence
         self.stats = stats
@@ -1216,13 +1351,15 @@ def _trusted_rejections(memory, tuples, evidences):
     return rows
 
 
-def _tier_b_rows(memory, role, proven_keys, stats, encs=None):
-    """Tier B: validated OpenSSH ``newkeys``/``sshenc`` whose key no Tier A row proved."""
+def _tier_b_rows(memory, role, proven_keys, stats, encs=None, role_note="", slots=None):
+    """Tier B: validated OpenSSH ``newkeys``/``sshenc`` whose key no Tier A row proved.
+    ``role_note`` (from :func:`resolve_role`) ends the detail when the structure set the
+    role; *slots* is :func:`newkeys_slots` of *encs* when known."""
     rows = []
     if encs is None:
         encs = find_openssh_newkeys(memory)
     stats["openssh-newkeys"] = len(encs)
-    modes = openssh_modes(memory, encs)
+    modes = openssh_modes(memory, encs, slots)
     for enc in encs:
         if enc.key[:16] in proven_keys:
             continue
@@ -1232,9 +1369,9 @@ def _tier_b_rows(memory, role, proven_keys, stats, encs=None):
             again = [len(memory.find_all(enc.key[i:i + 32], limit=3)) > 1 for i in (0, 32)]
             halves = "; both 32-byte halves also resident elsewhere" if all(again) else ""
         detail = ("tier B: OpenSSH newkeys/sshenc at 0x%x (%s, key_len %d, iv_len %d%s) "
-                  "consistent; K not resident, no KDF proof%s"
+                  "consistent; K not resident, no KDF proof%s%s"
                   % (enc.va, enc.name, len(enc.key), len(enc.iv),
-                     ", sshcipher checked" if enc.cipher_checked else "", halves))
+                     ", sshcipher checked" if enc.cipher_checked else "", halves, role_note))
         rows.append(KeyRow("openssh", "B", direction, "key", enc.name, enc.key,
                            [enc.key_ptr], UNVERIFIED, detail, "", "openssh:newkeys"))
         if enc.iv:
@@ -1246,12 +1383,18 @@ def _tier_b_rows(memory, role, proven_keys, stats, encs=None):
     return rows
 
 
-def _tier_c_chacha_rows(memory, role, proven_keys, tier_b, stats):
-    """Tier C: ChaCha20 state pairs not already a Tier A/B key."""
+def _tier_c_chacha_rows(memory, role, proven_keys, tier_b, stats, anchors=None):
+    """Tier C: ChaCha20 state pairs not already a Tier A/B key. *anchors* (a dict) receives
+    the ``ses.keys`` slots of the ``recv`` pairs."""
     rows = []
     pairs = find_chacha_pairs(memory)
     stats["chacha-pairs"] = len(pairs)
-    modes = dropbear_modes(pairs)
+    modes, recv_slots = dropbear_keys_modes(memory, pairs)
+    if anchors is not None:
+        anchors["ses.keys"] = recv_slots
+    anchor = "ses.keys"
+    if not modes:
+        modes, anchor = dropbear_modes(pairs), "address order"
     for va, key, layout in pairs:
         if key[:16] in proven_keys or any(r.key[:32] == key[:32] for r in tier_b):
             continue
@@ -1261,7 +1404,8 @@ def _tier_c_chacha_rows(memory, role, proven_keys, tier_b, stats):
                            "chacha20-poly1305@openssh.com", key, [va], UNVERIFIED,
                            "tier C: %s ChaCha20 state pair at 0x%x (rounds 20) re-expands "
                            "to this 64-byte key%s; no KDF proof"
-                           % (layout, va, (", key_context.%s" % mode) if mode else ""),
+                           % (layout, va, (", key_context.%s (%s)" % (mode, anchor))
+                              if mode else ""),
                            "", "chacha-state-pair"))
     return rows
 
@@ -1287,28 +1431,33 @@ def analyze(memory, process_name=None, implementation="auto", show_unbound=False
 
     ``memory_proofs`` runs the memory-only oracles over the Tier B/C rows
     (:func:`ssh_memproof.upgrade`)."""
-    role = role_of(process_name)
     tuples, stats = _locate(memory, implementation)
     evidences = prove(memory, tuples)
     want = (implementation or "auto").lower()
     # OpenSSH sshenc records: Tier B rows, and the negotiated cipher of a Tier A proof
     encs = find_openssh_newkeys(memory) if want in ("auto", "openssh") else []
+    slots = newkeys_slots(memory, encs)
+    anchors = {}
+    if want in ("auto", "openssh"):
+        anchors["session_state"] = openssh_structure_role(memory, encs, slots) if encs else None
+    role, stats["role-source"], role_note = resolve_role(process_name,
+                                                         anchors.get("session_state"))
     rows, proven_keys = _tier_a_rows(memory, evidences, encs)
     rows += _trusted_rejections(memory, tuples, evidences)
     tier_b = []
     if want in ("auto", "openssh"):
-        tier_b = _tier_b_rows(memory, role, proven_keys, stats, encs)
+        tier_b = _tier_b_rows(memory, role, proven_keys, stats, encs, role_note, slots)
     rows += tier_b
     tier_c = []
     if want in ("auto", "dropbear", "libssh2", "openssh"):
-        tier_c = _tier_c_chacha_rows(memory, role, proven_keys, tier_b, stats)
+        tier_c = _tier_c_chacha_rows(memory, role, proven_keys, tier_b, stats, anchors)
         if show_unbound or want in ("dropbear", "libssh2") or _libtomcrypt_process(process_name):
             tier_c += _tier_c_aes_rows(memory, proven_keys, rows, stats)
     rows += tier_c
     if memory_proofs:
         ssh_memproof.upgrade(memory, tier_b + tier_c, UNVERIFIED, stats)
     stats["tuples"] = len(tuples)
-    return Analysis(rows, len(tuples), evidences, stats)
+    return Analysis(rows, len(tuples), evidences, stats, role, role_note, anchors)
 
 
 def is_proven(verdict):
@@ -1316,9 +1465,27 @@ def is_proven(verdict):
     return verdict == PROVEN or verdict in PROVEN_MEMORY
 
 
-def openssh_newkeys_lines(rows, timestamp=0):
+#: Keylog ``MODE`` of a raw (role-less) row direction: what the process sends is OUT.
+NEWKEYS_RAW_MODES = {"out": "OUT", "in": "IN", "trans": "OUT", "recv": "IN"}
+#: Keylog ``MODE`` of a row direction, relative to the process, derived from
+#: :data:`DIRECTIONS`: what a client sends (c2s) is its OUT, what a server receives (c2s)
+#: its IN.
+NEWKEYS_MODES = {role: {direction: NEWKEYS_RAW_MODES[mode] for mode, direction in table.items()}
+                 for role, table in DIRECTIONS.items()}
+
+
+def newkeys_mode(direction, role=None):
+    """``IN``/``OUT``/``UNKNOWN`` of a row direction for a process of *role* (None: the
+    rows' direction is taken as a client's, as before roles were passed)."""
+    by_role = NEWKEYS_MODES.get(role or "client", NEWKEYS_MODES["client"])
+    return by_role.get(direction) or NEWKEYS_RAW_MODES.get(direction, "UNKNOWN")
+
+
+def openssh_newkeys_lines(rows, timestamp=0, role=None):
     """KeyLifespan / OpenSSH keylog-patch lines: ``<ts> NEWKEYS MODE IN|OUT CIPHER <name>
-    KEY <hex> IV <hex|unknown>`` -- one per direction with a cipher key."""
+    KEY <hex> IV <hex|unknown>`` -- one per direction with a cipher key. ``MODE`` is
+    relative to the process: pass its *role* (``Analysis.role``) so that an sshd's c2s
+    key is ``IN``."""
     lines = []
     by_direction = {}
     for row in rows:
@@ -1330,7 +1497,7 @@ def openssh_newkeys_lines(rows, timestamp=0):
         if key is None:
             continue
         iv = kinds.get("iv")
-        mode = {"c2s": "OUT", "s2c": "IN", "out": "OUT", "in": "IN"}.get(direction, "UNKNOWN")
+        mode = newkeys_mode(direction, role)
         lines.append("%d NEWKEYS MODE %s CIPHER %s KEY %s IV %s" % (
             timestamp, mode, key.cipher, key.key.hex(), iv.key.hex() if iv else "unknown"))
     return lines

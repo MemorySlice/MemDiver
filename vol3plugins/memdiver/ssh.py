@@ -41,6 +41,8 @@ from volatility3.framework.renderers import format_hints
 
 from . import process_scope
 from . import ssh_engine
+from . import ssh_packets
+from ..linux import packet_dump
 
 vollog = logging.getLogger(__name__)
 
@@ -53,7 +55,7 @@ def is_ssh_process(name: str) -> bool:
     return name in SSH_PROCESS_NAMES
 
 
-class SSHKeys(interfaces.plugins.PluginInterface):
+class SSHKeys(packet_dump.PacketDumpMixin, interfaces.plugins.PluginInterface):
     """Recovers SSH session keys from processes and proves them from memory (tiers A/B/C)."""
 
     _required_framework_version = (2, 0, 0)
@@ -76,7 +78,7 @@ class SSHKeys(interfaces.plugins.PluginInterface):
             requirements.BooleanRequirement(
                 name="export_unverified", optional=True, default=False,
                 description="Also export keys that are not proven"),
-        ]
+        ] + packet_dump.export_requirements()
 
     # ------------------------------------------------------------------ output
 
@@ -93,8 +95,44 @@ class SSHKeys(interfaces.plugins.PluginInterface):
             vollog.info("memdiver.ssh: pid %s (%s) %.1f MiB read, %d rows, %s, %.1f s",
                         target.pid, target.name, memory.size / 1048576.0, len(analysis.rows),
                         analysis.stats, time.time() - began)
+            if packet_dump.requested(self.config):
+                try:
+                    self._collect_packets(target, memory, analysis)
+                except Exception as error:  # reported as a refusal row per option
+                    self._collection_error = error
             results.append((target, analysis))
         return results
+
+    # ------------------------------------------------------------------ --dump-packets / --dump-pcap
+
+    def _clock_module(self):
+        """The kernel module of a full kernel image; None on a ``.msl`` slice (no kernel)."""
+        module = process_scope.kernel_module(self.context, self.config)
+        metadata = self.context.layers[process_scope.base_layer(self.context, self.config)].metadata
+        return None if metadata.get("msl") else module
+
+    def _collect_packets(self, target, memory, analysis) -> None:
+        """Packet records and the session time of one process, while its memory is read."""
+        found = ssh_packets.session_time(memory, analysis)
+        birth = None
+        if found is not None:
+            value, source, label, monotonic = found
+            birth = packet_dump.boot_time_block(value, "s", source, self._kernel_clock(), label,
+                                                monotonic)
+        records = ssh_packets.packet_records(memory, analysis, target.pid, target.name,
+                                             target.layer_name, birth=birth)
+        self._packet_records.extend(records)
+        self._session_times.append({"pid": target.pid, "process": target.name, "session_time": birth})
+
+    def _export_records(self, _results):
+        return self._packet_records
+
+    def _packet_meta(self, results):
+        return {"capture": ", ".join(t.scope for t, _ in results) or None,
+                "tool": "memdiver.ssh --dump-packets/--dump-pcap",
+                "time_reference": {"kernel_clock": self._kernel_clock() if results else None,
+                                   "sessions": self._session_times,
+                                   "per_packet_time": "none in memory"}}
 
     def _exportable(self, row) -> bool:
         return ssh_engine.is_proven(row.proven) or (
@@ -113,7 +151,7 @@ class SSHKeys(interfaces.plugins.PluginInterface):
             stamp = int(time.time())
             for target, analysis in results:
                 rows = [r for r in analysis.rows if self._exportable(r)]
-                body = ssh_engine.openssh_newkeys_lines(rows, stamp)
+                body = ssh_engine.openssh_newkeys_lines(rows, stamp, analysis.role)
                 lines.append("# pid %s %s: %d line(s)" % (target.pid, target.name, len(body)))
                 lines.extend(body)
             process_scope.write_text(self, "ssh_keys.newkeys.log", "\n".join(lines) + "\n")
@@ -138,11 +176,23 @@ class SSHKeys(interfaces.plugins.PluginInterface):
                     target.scope,
                     row.detail,
                 )
+        yield from self._dump_rows()
+
+    @staticmethod
+    def _dump_row(summary):
+        """The ``--dump-packets`` / ``--dump-pcap`` result row: Kind ``packet-export`` /
+        ``pcap-export``, Length the packet count, Proven ``written`` / ``refused``, Scope the
+        path, Detail the reason."""
+        return (-1, "-", "-", "-", "-", summary["kind"], "-", "-", summary["packets"],
+                format_hints.Hex(0), 0, summary["status"], summary["path"],
+                packet_dump.detail(summary))
 
     def run(self):
+        self._packet_records, self._session_times = [], []  # --dump-packets/--dump-pcap
         results = self._analyse()
         if self.config.get("export"):
             self._export(results)
+        self._write_packet_exports(results)
         columns = [("PID", int), ("Process", str), ("Implementation", str), ("Tier", str),
                    ("Direction", str), ("Kind", str), ("Cipher", str), ("KeyHex", str),
                    ("Length", int), ("Address", format_hints.Hex), ("Copies", int),

@@ -45,6 +45,12 @@ export interface SynthDumpDraft {
   samplePath: string;
 }
 
+/** One labelled key of a multi-key (`keys_kind`) synthesis. */
+export interface SynthKeyDraft {
+  label: string;
+  secretHex: string;
+}
+
 export interface SynthDraft {
   dumps: SynthDumpDraft[];
   name: string;
@@ -58,7 +64,24 @@ export interface SynthDraft {
   fullImageSample: string;
   fullImageSecretHex: string;
   symbolDirs: string;
+  /** `derived-state` chain; sent as `oracle_params.chain` only for that kind. */
+  oracleChain: string;
+  /** `packet-residue` protocol; sent as `oracle_params.protocol` only for that kind. */
+  oracleProtocol: string;
+  /** `""` = single key; else a `keys_kind` preset and the labelled keys below. */
+  keysKind: string;
+  keys: SynthKeyDraft[];
 }
+
+/** `oracle_params` of the draft's kind, or `undefined` when the kind takes none. */
+export function oracleParamsOf(d: SynthDraft): Record<string, unknown> | undefined {
+  if (d.oracleKind === "derived-state" && d.oracleChain) return { chain: d.oracleChain };
+  if (d.oracleKind === "packet-residue" && d.oracleProtocol) return { protocol: d.oracleProtocol };
+  return undefined;
+}
+
+/** Is the draft a multi-key one (a `keys_kind` preset chosen)? */
+export const multiKey = (d: SynthDraft) => d.keysKind !== "";
 
 /** Error KEYS (vol3 namespace) of a draft; empty when it can be sent. */
 export function validateDraft(d: SynthDraft): string[] {
@@ -68,7 +91,12 @@ export function validateDraft(d: SynthDraft): string[] {
   if (!isPluginName(d.name.trim())) errors.push("synth.error.name");
   if (d.oracleKind.trim() === "") errors.push("synth.error.oracle");
   const secrets = dumps.map((x) => x.secretHex.trim());
-  if (secrets.some((s) => s !== "" && !isHexSecret(s))) errors.push("synth.error.secretHex");
+  if (multiKey(d)) {
+    const keys = d.keys;
+    if (keys.length === 0 || keys.some((k) => k.label.trim() === "" || k.secretHex.trim() === "")) {
+      errors.push("synth.error.keysIncomplete");
+    } else if (keys.some((k) => !isHexSecret(k.secretHex.trim()))) errors.push("synth.error.secretHex");
+  } else if (secrets.some((s) => s !== "" && !isHexSecret(s))) errors.push("synth.error.secretHex");
   else if (secretForm(secrets) === null) errors.push("synth.error.secretPerDump");
   if (d.context.trim() !== "" && !/^\d+$/.test(d.context.trim())) errors.push("synth.error.context");
   if (d.pid.trim() !== "" && !/^\d+$/.test(d.pid.trim())) errors.push("synth.error.pid");
@@ -116,7 +144,11 @@ export function buildSynthRequest(
     dump_paths: dumps.map((x) => x.path.trim()),
     name: d.name.trim(),
     oracle_kind: d.oracleKind.trim(),
-    secret_hex: secretForm(dumps.map((x) => x.secretHex.trim())) ?? undefined,
+    ...(multiKey(d) ? {
+      keys_kind: d.keysKind,
+      keys: d.keys.map((k) => ({ label: k.label.trim(), key_hex: normalizeHex(k.secretHex) })),
+    } : { secret_hex: secretForm(dumps.map((x) => x.secretHex.trim())) ?? undefined }),
+    oracle_params: oracleParamsOf(d),
     oracle_sample_path: sampleForm(dumps.map((x) => x.samplePath.trim())),
     context: d.context.trim() === "" ? undefined : Number(d.context.trim()),
     case_dir: d.caseDir.trim() || undefined,

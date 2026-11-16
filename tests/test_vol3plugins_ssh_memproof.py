@@ -197,7 +197,9 @@ def test_candidates_are_capped_and_only_tier_b_c_aes_or_hmac():
              _row("key", "aes256-ctr", rand(32), tier="A")]
     picked = M.candidates(rows, E.UNVERIFIED)
     assert len(picked) == M.MAX_CANDIDATES and all(r.cipher == "aes256-ctr" for r in picked)
-    assert M.candidates(rows[-4:], E.UNVERIFIED) == []
+    # G3a: a 64-byte chacha20-poly1305 key is now a candidate; IV, SHA-1 MAC and tier A not
+    assert [r.cipher for r in M.candidates(rows[-4:], E.UNVERIFIED)] == \
+        ["chacha20-poly1305@openssh.com"]
 
 
 # --------------------------------------------------------------------------- engine wiring
@@ -317,3 +319,12 @@ def test_detail_is_one_format_for_the_oracle_and_the_plugin():
     prover = M.MemoryProver(E.Memory([(BASE, b"\0" * 8 + ENC[:16])]))
     proof = prover.derived_state("aes", [("natural", ENC[:16])], None, 32)
     assert proof.detail == "derived-state:aes:natural; 1 hit(s)"
+
+
+def test_find_cache_key_is_needle_and_limit():
+    heap = Heap()
+    prover = M.MemoryProver(heap.memory())
+    needle = bytes(heap.data[0x100:0x110])
+    assert prover._find(needle) == prover._find(needle, M.FIND_LIMIT)
+    prover._find(needle, 4)
+    assert set(prover._hits) == {(needle, M.FIND_LIMIT), (needle, 4)}

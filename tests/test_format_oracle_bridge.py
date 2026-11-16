@@ -517,3 +517,41 @@ def test_singleton_reset_leaves_no_registry():
     reset_oracle_registry()
     with pytest.raises(RuntimeError):
         get_oracle_registry()
+
+
+@pytest.mark.parametrize("kind, expected", [
+    ("ssh-kdf-consistency", [("packet-residue", {"protocol": "ssh"}), ("derived-state", {"chain": "aes"})]),
+    ("x25519-pubkey", [("packet-residue", {"protocol": "wireguard"}),
+                       ("derived-state", {"chain": "chacha20-keystream"})]),
+    ("gocryptfs-gcm", [("derived-state", {"chain": "hkdf-sha256"})]),
+    ("luks", [("derived-state", {"chain": "aes"})]),
+    ("aead-generic", []),
+])
+def test_memory_only_alternatives_per_kind(kind, expected):
+    alts = oracle_autoconfig.memory_only_alternatives(kind)
+    assert [(a["kind"], a["params"]) for a in alts] == expected
+    assert all(a["memory_only"] and a["sample_needed"] is None and a["reason"] for a in alts)
+
+
+def test_suggestion_carries_alternatives_without_changing_primary(tmp_path):
+    suggestion, _ = oracle_autoconfig.suggest_format_oracle(_vault_run(tmp_path))
+    assert suggestion.kind == "gocryptfs-gcm" and suggestion.signal == "vault"
+    wire = suggestion.to_dict()
+    assert [a["kind"] for a in wire["alternatives"]] == ["derived-state"]
+    assert wire["alternatives"][0]["params"] == {"chain": "hkdf-sha256"}
+
+
+def test_alternatives_are_valid_oracle_params():
+    from memdiver.oracles.formats import derived_state, packet_residue  # noqa: F401
+    for kind in ("ssh-kdf-consistency", "x25519-pubkey", "gocryptfs-gcm", "luks", "xts-fsmagic"):
+        for alt in oracle_autoconfig.memory_only_alternatives(kind):
+            if alt["kind"] == "derived-state":
+                assert alt["params"]["chain"] in derived_state.CHAINS
+            else:
+                assert alt["params"]["protocol"] in ("ssh", "wireguard")
+
+
+def test_no_suggestion_has_no_alternatives(tmp_path):
+    dump = tmp_path / "x.bin"
+    dump.write_bytes(b"\0" * 64)
+    assert oracle_autoconfig.suggest_format_oracle(dump)[0] is None

@@ -293,3 +293,75 @@ def test_a_paths_own_key_length_is_read():
     candidates = {}
     plugin._pointer_path_locator("proc", recipe.locators[0].params, candidates, {})
     assert list(candidates) == [KEYS["enc_c2s"][:16]]
+
+
+# -- a key is judged only with the memory of the scan target it was found in --------------
+
+KA, KB, KC = (hashlib.sha256(name).digest() for name in (b"only-in-A", b"in-both", b"A-proves"))
+
+
+class _PerTargetOracle:
+    """Proves *key* only in the targets ``proves[key]`` names; logs every (layer, key)."""
+
+    def __init__(self, proves):
+        self.proves, self.log = proves, []
+
+    def verify(self, key, ctx):
+        self.log.append((ctx["layer"], key))
+        if ctx["layer"] in self.proves.get(key, ()):
+            return {"status": "proven", "detail": "state in %s" % ctx["layer"]}
+        return {"status": "error", "undecided": True, "detail": "nothing here"}
+
+
+def _collect_per_target(found, proves, chains):
+    """``_collect`` over targets A, B whose pointer-path locator finds ``found[target]``."""
+    plugin, module = _plugin(_recipe())
+    oracle = _PerTargetOracle(proves)
+    entry = {"oracle": oracle, "kind": "stub", "error": None, "ctx": {}, "cost_us": None,
+             "guessed": False}
+
+    def load_chains(*_default):
+        plugin._entries = [entry]
+        return {"x": [0]} if chains else {}
+
+    def locate(layer_name, params, candidates, stats):
+        for key in found[layer_name]:
+            candidate = candidates.setdefault(key, module.Candidate(key))
+            candidate.add_site(0x1000 + len(stats), 0x1000, 0.0, "pointer_path")
+            candidate.add_label("x")
+    plugin.__class__.config = property(lambda self: {})
+    plugin._load_oracle = lambda spec=None: (oracle, "stub", None)
+    plugin._load_chains = load_chains
+    plugin._scan_targets = lambda: [("A", False, None), ("B", False, None)]
+    plugin._pointer_path_locator = locate
+    plugin._oracle_ctx = lambda pending, layer_name, static=None: {
+        "layer": layer_name, "found": tuple(c.key for c in pending)}
+    candidates, _stats = plugin._collect()
+    return candidates, oracle.log
+
+
+@pytest.mark.parametrize("chains", [True, False], ids=["label-chains", "recipe-oracle"])
+def test_a_candidate_is_judged_only_in_the_target_it_was_found_in(chains):
+    candidates, log = _collect_per_target(
+        {"A": [KA, KB, KC], "B": [KB]}, {KA: ["B"], KB: ["B"], KC: ["A"]}, chains)
+    assert ("B", KA) not in log, "a key found only in A is not judged with B's memory"
+    assert candidates[KA].proven == "unverified"
+    assert candidates[KB].is_proven and log.count(("A", KB)) == log.count(("B", KB)) == 1
+    assert candidates[KC].is_proven and ("B", KC) not in log
+    assert sorted(log) == sorted([("A", KA), ("A", KB), ("A", KC), ("B", KB)])
+
+
+def test_the_same_key_found_in_both_targets_is_proven_by_either():
+    for proves in (["A"], ["B"], ["A", "B"]):
+        candidates, _log = _collect_per_target({"A": [KB], "B": [KB]}, {KB: proves}, True)
+        assert candidates[KB].is_proven, proves
+
+
+def test_the_pass_ctx_names_its_pending_keys_and_the_find_limit():
+    layer, maps = _process()
+    plugin, module = _plugin(_recipe(), layer, maps)
+    pending = [module.Candidate(KA), module.Candidate(KB)]
+    ctx = plugin._oracle_ctx(pending, "proc")
+    assert ctx["pending"] == ctx["found"] == (KA, KB)
+    assert ctx["find_limit"] == module.FIND_MAX_HITS
+    assert ctx["find"](KEYS["enc_c2s"]) == module.find_in_runs(ctx["readable"](), KEYS["enc_c2s"])

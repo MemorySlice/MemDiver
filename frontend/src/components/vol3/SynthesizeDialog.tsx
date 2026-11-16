@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import {
-  cancelVol3Job, getVol3SynthJobPayload, isJobTicket, KNOWN_ORACLE_KINDS, listFormatOracles,
+  cancelVol3Job, DERIVED_STATE_CHAINS, getVol3SynthJobPayload, isJobTicket, KNOWN_ORACLE_KINDS, listFormatOracles,
+  PACKET_RESIDUE_PROTOCOLS, SYNTH_KEYS_KINDS,
   suggestFormatOracle, synthesizeVol3Plugin, vol3ErrorOf,
   type FormatOracleSuggestion, type Vol3JobTicket, type Vol3SynthesizeRequest, type Vol3SynthesizeResult,
 } from "@/api/vol3";
@@ -13,7 +14,7 @@ import { useJobRun, type JobRunState } from "@/hooks/useJobRun";
 import { useDumpStore } from "@/stores/dump-store";
 import { SynthesizeResult } from "./SynthesizeResult";
 import {
-  buildSynthRequest, defaultPluginName, maskSecret, validateDraft, type SynthDraft, type SynthDumpDraft,
+  buildSynthRequest, defaultPluginName, maskSecret, multiKey, validateDraft, type SynthDraft, type SynthDumpDraft, type SynthKeyDraft,
 } from "./synth-utils";
 import { buttonClass, inputClass } from "./styles";
 
@@ -33,6 +34,22 @@ export interface SynthesizeDialogProps {
 
 const emptyDump = (path = "", secretHex = ""): SynthDumpDraft => ({ path, secretHex, samplePath: "" });
 
+/** A labelled select of an oracle parameter; its texts live under `synth.<ns>.*`. */
+function ParamSelect({ ns, testId, value, options, onChange }: {
+  ns: "chain" | "protocol"; testId: string; value: string; options: readonly string[];
+  onChange: (value: string) => void;
+}) {
+  const { t } = useTranslation("vol3");
+  return (
+    <label className="block space-y-0.5"><span className="md-text-secondary">{t(`synth.${ns}.label`)}</span>
+      <select className={inputClass} value={value} data-testid={testId}
+        onChange={(e) => onChange(e.target.value)}>
+        {options.map((o) => <option key={o} value={o}>{t(`synth.${ns}.option.${o}`)}</option>)}
+      </select>
+      <span className="md-text-muted block">{t(`synth.${ns}.help`)}</span></label>
+  );
+}
+
 function initialDraft(p: SynthesizeDialogProps): SynthDraft {
   const dumps = p.initialDumps.length > 0
     ? p.initialDumps.map((path, i) => emptyDump(path, i === 0 ? p.initialSecretHex ?? "" : ""))
@@ -42,6 +59,8 @@ function initialDraft(p: SynthesizeDialogProps): SynthDraft {
     dumps, name: defaultPluginName(oracleKind), oracleKind, caseDir: p.initialCaseDir ?? "",
     context: "64", verifyOnMsl: true, allowHighEntropy: false,
     fullImage: "", pid: "", fullImageSample: "", fullImageSecretHex: "", symbolDirs: "",
+    oracleChain: DERIVED_STATE_CHAINS[0], oracleProtocol: PACKET_RESIDUE_PROTOCOLS[0],
+    keysKind: "", keys: [{ label: "enc_c2s", secretHex: "" }],
   };
 }
 
@@ -263,6 +282,8 @@ export function SynthesizeDialog(props: SynthesizeDialogProps) {
 
   const set = <K extends keyof SynthDraft>(key: K, value: SynthDraft[K]) =>
     setDraft((d) => ({ ...d, [key]: value }));
+  const setKey = (i: number, patch: Partial<SynthKeyDraft>) =>
+    setDraft((d) => ({ ...d, keys: d.keys.map((x, j) => (j === i ? { ...x, ...patch } : x)) }));
   const setDump = (i: number, patch: Partial<SynthDumpDraft>) =>
     setDraft((d) => ({ ...d, dumps: d.dumps.map((x, j) => (j === i ? { ...x, ...patch } : x)) }));
 
@@ -297,16 +318,18 @@ export function SynthesizeDialog(props: SynthesizeDialogProps) {
               <input type="text" className={`${inputClass} font-mono`} value={d.path}
                 aria-label={t("synth.dumps.path", { n: i + 1 })} placeholder={t("synth.dumps.pathPlaceholder")}
                 onChange={(e) => setDump(i, { path: e.target.value })} data-testid="synth-dump-path" />
-              <div className="flex items-center gap-1">
-                <input type="password" autoComplete="off" spellCheck={false} className={`${inputClass} font-mono`}
-                  value={d.secretHex} aria-label={t("synth.dumps.secret", { n: i + 1 })}
-                  placeholder={i === 0 ? t("synth.dumps.secretPlaceholder") : t("synth.dumps.secretSamePlaceholder")}
-                  onChange={(e) => setDump(i, { secretHex: e.target.value })} data-testid="synth-dump-secret" />
-                {d.secretHex && (
-                  <span className="font-mono md-text-muted whitespace-nowrap" data-testid="synth-dump-secret-mask">
-                    {maskSecret(d.secretHex)}</span>
-                )}
-              </div>
+              {!multiKey(draft) && (
+                <div className="flex items-center gap-1">
+                  <input type="password" autoComplete="off" spellCheck={false} className={`${inputClass} font-mono`}
+                    value={d.secretHex} aria-label={t("synth.dumps.secret", { n: i + 1 })}
+                    placeholder={i === 0 ? t("synth.dumps.secretPlaceholder") : t("synth.dumps.secretSamePlaceholder")}
+                    onChange={(e) => setDump(i, { secretHex: e.target.value })} data-testid="synth-dump-secret" />
+                  {d.secretHex && (
+                    <span className="font-mono md-text-muted whitespace-nowrap" data-testid="synth-dump-secret-mask">
+                      {maskSecret(d.secretHex)}</span>
+                  )}
+                </div>
+              )}
               <input type="text" className={`${inputClass} font-mono`} value={d.samplePath}
                 aria-label={t("synth.dumps.sample", { n: i + 1 })} placeholder={t("synth.dumps.samplePlaceholder")}
                 onChange={(e) => setDump(i, { samplePath: e.target.value })} data-testid="synth-dump-sample" />
@@ -338,9 +361,48 @@ export function SynthesizeDialog(props: SynthesizeDialogProps) {
                 .map((k) => <option key={k} value={k}>{k}</option>)}
             </select></label>
         </div>
+        {draft.oracleKind === "derived-state" && (
+          <ParamSelect ns="chain" testId="synth-chain" value={draft.oracleChain}
+            options={DERIVED_STATE_CHAINS} onChange={(v) => set("oracleChain", v)} />
+        )}
+        {draft.oracleKind === "packet-residue" && (
+          <ParamSelect ns="protocol" testId="synth-protocol" value={draft.oracleProtocol}
+            options={PACKET_RESIDUE_PROTOCOLS} onChange={(v) => set("oracleProtocol", v)} />
+        )}
+        {(draft.oracleKind === "derived-state" || draft.oracleKind === "packet-residue") && (
+          <p className="md-text-muted" data-testid="synth-memory-only">{t("synth.memoryOnly")}</p>
+        )}
         {suggestion && (
           <p className="md-text-muted break-all" data-testid="synth-oracle-suggestion">
             {t("synth.suggestion", { reason: suggestion.reason, confidence: t(`synth.confidence.${suggestion.confidence}`) })}</p>
+        )}
+        <label className="block space-y-0.5"><span className="md-text-secondary">{t("synth.keysKind.label")}</span>
+          <select className={inputClass} value={draft.keysKind} data-testid="synth-keys-kind"
+            onChange={(e) => set("keysKind", e.target.value)}>
+            <option value="">{t("synth.keysKind.none")}</option>
+            {SYNTH_KEYS_KINDS.map((k) => <option key={k} value={k}>{t(`synth.keysKind.option.${k}`)}</option>)}
+          </select>
+          <span className="md-text-muted block">{t("synth.keysKind.help")}</span></label>
+        {multiKey(draft) && (
+          <fieldset className="space-y-1" data-testid="synth-keys">
+            <legend className="md-text-secondary">{t("synth.keysKind.keys")}</legend>
+            {draft.keys.map((k, i) => (
+              <div key={i} className="flex items-center gap-1" data-testid="synth-key">
+                <input type="text" className={`${inputClass} font-mono`} value={k.label}
+                  aria-label={t("synth.keysKind.labelAria", { n: i + 1 })} placeholder={t("synth.keysKind.labelPlaceholder")}
+                  onChange={(e) => setKey(i, { label: e.target.value })} data-testid="synth-key-label" />
+                <input type="password" autoComplete="off" spellCheck={false} className={`${inputClass} font-mono`}
+                  value={k.secretHex} aria-label={t("synth.keysKind.secretAria", { n: i + 1 })}
+                  placeholder={t("synth.dumps.secretPlaceholder")}
+                  onChange={(e) => setKey(i, { secretHex: e.target.value })} data-testid="synth-key-secret" />
+                <button type="button" className={buttonClass} data-testid="synth-key-remove"
+                  aria-label={t("synth.keysKind.removeAria", { n: i + 1 })}
+                  onClick={() => set("keys", draft.keys.filter((_, j) => j !== i))}>{t("synth.dumps.remove")}</button>
+              </div>
+            ))}
+            <button type="button" className={buttonClass} data-testid="synth-key-add"
+              onClick={() => set("keys", [...draft.keys, { label: "", secretHex: "" }])}>{t("synth.keysKind.add")}</button>
+          </fieldset>
         )}
         <label className="block space-y-0.5"><span className="md-text-secondary">{t("synth.case")}</span>
           <input type="text" className={`${inputClass} font-mono`} value={draft.caseDir}

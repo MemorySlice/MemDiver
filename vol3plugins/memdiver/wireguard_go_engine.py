@@ -271,12 +271,15 @@ class Row(object):
 
 
 class Analysis(object):
-    def __init__(self, identities, handshakes, rows, stats, packets_searched=False):
+    def __init__(self, identities, handshakes, rows, stats, packets_searched=False,
+                 packet_sites=None):
         self.identities = identities
         self.handshakes = handshakes
         self.rows = rows
         self.stats = stats
         self.packets_searched = packets_searched
+        # receiver_index -> needle-hit VAs O_pkt searched (ints only: no memory is kept)
+        self.packet_sites = {} if packet_sites is None else packet_sites
 
 
 # --------------------------------------------------------------------------- locators
@@ -559,21 +562,27 @@ class _SiteScan(object):
         self.memory = memory
         self._bound = None
 
-    def prove(self, key):
+    def bound(self):
+        """The joined ``residue_proof.Memory`` (joined once, shared with :meth:`prove`)."""
         if self._bound is None:
             self._bound = residue_proof.Memory(self.memory.segments)
-        found = residue_proof.wireguard_search(chacha, self._bound, key)
+        return self._bound
+
+    def prove(self, key):
+        found = residue_proof.wireguard_search(chacha, self.bound(), key)
         return None if found is None else dict(found, copies=1, search=SEARCH_SITES)
 
 
-def prove_transport(memory, keypairs):
+def prove_transport(memory, keypairs, sites=None):
     """O_pkt: set ``keypair.packets[direction]`` for every key a resident data message
     proves. Returns ``{"search", "receiver-indices", "needle-hits", "proven", "keys"}``.
 
     A known (nonzero) index is searched by its needle; only a key whose index is unknown
-    falls back to the index-free site scan. Never marks a key wrong.
+    falls back to the index-free site scan. Never marks a key wrong. *sites* (a dict, filled
+    here: ``receiver_index -> needle-hit VAs``) keeps the per-index searches for reuse.
     """
-    sites, fallback, searches = {}, _SiteScan(memory), set()
+    sites = {} if sites is None else sites
+    fallback, searches = _SiteScan(memory), set()
     for keypair in keypairs:
         for direction in keypair.present():
             key, index = keypair.key(direction), keypair.index(direction)
@@ -751,11 +760,13 @@ def analyze(memory, adjacency_fallback=True, packet_residue=True):
                         "trusted Device.staticIdentity: its public key slot is not "
                         "X25519(private)*G", locator="device_backpointer"))
     unique = dedup(ordered)
+    packet_sites = {}
     if packet_residue:
-        stats["packet-residue"] = prove_transport(memory, [k for h in unique for k in h.keypairs])
+        stats["packet-residue"] = prove_transport(memory, [k for h in unique for k in h.keypairs],
+                                                  packet_sites)
     for handshake in unique:
         rows += _peer_rows(handshake, packet_residue)
-    return Analysis(identities, ordered, rows, stats, packet_residue)
+    return Analysis(identities, ordered, rows, stats, packet_residue, packet_sites)
 
 
 def dedup(handshakes):

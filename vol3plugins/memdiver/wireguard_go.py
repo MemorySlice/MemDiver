@@ -51,6 +51,8 @@ from volatility3.framework.renderers import format_hints
 
 from . import process_scope
 from . import wireguard_go_engine as engine
+from . import wireguard_go_packets
+from ..linux import packet_dump
 from ..linux import wireguard as kernel_wg
 
 vollog = logging.getLogger(__name__)
@@ -59,7 +61,7 @@ EXPORTABLE = (engine.PROVEN_ID, engine.PROVEN_DH, engine.PROVEN_CK, engine.BOUND
               engine.PROVEN_PKT)
 
 
-class WireGuardGo(interfaces.plugins.PluginInterface):
+class WireGuardGo(packet_dump.PacketDumpMixin, interfaces.plugins.PluginInterface):
     """Recovers wireguard-go static, peer, PSK and transport keys and proves them from memory."""
 
     _required_framework_version = (2, 0, 0)
@@ -84,7 +86,7 @@ class WireGuardGo(interfaces.plugins.PluginInterface):
                 name="no_packet_residue", optional=True, default=False,
                 description="Skip O_pkt (the search for WireGuard data messages that prove "
                             "transport keys)"),
-        ]
+        ] + packet_dump.export_requirements()
 
     # ------------------------------------------------------------------ analysis
 
@@ -100,8 +102,31 @@ class WireGuardGo(interfaces.plugins.PluginInterface):
             vollog.info("memdiver.wireguard_go: pid %s (%s) %.1f MiB read, %d rows, %s, %.1f s",
                         target.pid, target.name, memory.size / 1048576.0, len(analysis.rows),
                         analysis.stats, time.time() - began)
+            if packet_dump.requested(self.config):
+                self._collect_packets(target, memory, analysis)
             results.append((target, analysis))
         return results
+
+    # ------------------------------------------------------------------ --dump-packets / --dump-pcap
+
+    def _collect_packets(self, target, memory, analysis) -> None:
+        """Packet records and peer times of one process, while its memory is still read."""
+        self._packet_records.extend(wireguard_go_packets.packet_records(
+            memory, analysis, target.pid, target.name, target.layer_name))
+        self._handshake_times.extend(wireguard_go_packets.handshake_times(memory, analysis,
+                                                                          target.pid))
+
+    def _export_records(self, _results):
+        return self._packet_records
+
+    def _packet_meta(self, results) -> Dict[str, Any]:
+        return {"capture": ", ".join(t.scope for t, _ in results) or None,
+                "tool": "memdiver.wireguard_go --dump-packets/--dump-pcap",
+                "implementation": "wireguard-go",
+                "time_reference": {
+                    "key_birth": "Keypair.created (Go time.Time, CLOCK_REALTIME wall + monotonic)",
+                    "last_handshake": self._handshake_times,
+                    "per_packet_time": "none in memory"}}
 
     # ------------------------------------------------------------------ exports
 
@@ -244,11 +269,23 @@ class WireGuardGo(interfaces.plugins.PluginInterface):
                     target.scope,
                     row.detail,
                 )
+        yield from self._dump_rows()
+
+    @staticmethod
+    def _dump_row(summary):
+        """The ``--dump-packets`` / ``--dump-pcap`` result row: Kind ``packet-export`` /
+        ``pcap-export``, Copies the packet count, Proven ``written`` / ``refused``, Locator the
+        option, Scope the path, Detail the reason."""
+        return (-1, "-", summary["kind"], "-", "-", "-", format_hints.Hex(0), format_hints.Hex(0),
+                format_hints.Hex(0), summary["packets"], summary["status"], summary["option"],
+                summary["path"], packet_dump.detail(summary))
 
     def run(self):
+        self._packet_records, self._handshake_times = [], []  # --dump-packets/--dump-pcap
         results = self._analyse()
         if self.config.get("export"):
             self._export(results)
+        self._write_packet_exports(results)
         columns = [("PID", int), ("Process", str), ("Kind", str), ("Key", str), ("Peer", str),
                    ("Slot", str), ("LocalIndex", format_hints.Hex),
                    ("RemoteIndex", format_hints.Hex), ("Address", format_hints.Hex),

@@ -7,7 +7,7 @@ What the suite was run on, and what is only expected to work. "Tested" below mea
 | Version | Status |
 |---|---|
 | 2.27.0 (stock release) | tested; the version of the main development environment |
-| 2.28.2 (contest target; upstream develop at commit fffd844b) | tested; every claim runs on both versions when `MEMDIVER_VOL3_ALT_VOL_PY` is set, and the plugin outputs on 2.27.0 equal those on 2.28.2 for all 77 `msl.*` outputs and for the kernel plugins |
+| 2.28.2 (contest target; upstream develop at commit fffd844b) | tested; every claim runs on both versions when `MEMDIVER_VOL3_ALT_VOL_PY` is set (exceptions: `C-SYN2` runs on a bare vol, `C-SIB3` is MemDiver-side with no vol, and the `C-REF1` rows are recorded under 2.27.0, each scoring both trees), and the plugin outputs on 2.27.0 equal those on 2.28.2 for all 77 `msl.*` outputs and for the kernel plugins |
 | other 2.x | not tested; `memdiver` requires `volatility3>=2.27,<3` |
 
 All plugins declare `_required_framework_version = (2, 0, 0)`. The plugin directory imports only the standard library and `volatility3` at module level; a test enforces this by AST and by checking that importing every plugin the Volatility way leaves no `memdiver` module loaded.
@@ -19,7 +19,7 @@ A cold 2.28.2 run on a kernel image takes about 74 s because of ISF schema valid
 | Target | Status |
 |---|---|
 | Ubuntu 24.04, kernel 6.8.0-136-generic, x86_64, 4-level paging | tested on a real capture; all kernel plugins and the mount proof |
-| Ubuntu 24.04, kernel 6.8.0-136-generic, x86_64, 5-level paging (LA57) | tested on a real capture (`C-LA57`, Volatility 2.27.0 and 2.28.2, through this suite's `LinuxLA57IntelStacker`): `linux.pslist` lists the processes, and nine plugins (six kernel plugins `linux.dmcrypt`, `linux.wireguard`, `linux.keyring`, `linux.fscrypt`, `linux.ecryptfs`, `linux.btf_layouts`, and three process plugins `memdiver.ssh`, `memdiver.page_sharing`, `memdiver.wireguard_go`; ten checks, `linux.dmcrypt` also from in-memory BTF) give the verdicts of the 4-level twin and the capture's own ground-truth keys, in about the same time. The mount proof was not run on it, nor on capture v2c (v2b's content on LA57), on which only the lineage claim `C-SIB2` runs |
+| Ubuntu 24.04, kernel 6.8.0-136-generic, x86_64, 5-level paging (LA57) | tested on a real capture (`C-LA57`, Volatility 2.27.0 and 2.28.2, through this suite's `LinuxLA57IntelStacker`): `linux.pslist` lists the processes, and nine plugins (six kernel plugins `linux.dmcrypt`, `linux.wireguard`, `linux.keyring`, `linux.fscrypt`, `linux.ecryptfs`, `linux.btf_layouts`, and three process plugins `memdiver.ssh`, `memdiver.page_sharing`, `memdiver.wireguard_go`; ten checks, `linux.dmcrypt` also from in-memory BTF) give the verdicts of the 4-level twin and the capture's own ground-truth keys, in about the same time. The mount proof was not run on it, nor on capture v2c (v2b's content on LA57), on which the lineage claim `C-SIB2` runs, and also `C-SIB1`, `C-SIB3` to `C-SIB5`, `C-WG4`, `C-ROB1`, `C-SSH3`, `C-SSH4` and `C-PKT1` |
 | Ubuntu 24.04, kernel 6.8.0-136-generic, AArch64 | development corpus only, through a third-party Volatility fork (see below) |
 | Other kernels | WireGuard: exact built-in layouts for 60 x86_64 kernels (below); dm-crypt: exact entry for 6.8.0-136 only; every other kernel needs trusted in-memory BTF or `--offsets` |
 
@@ -80,9 +80,9 @@ macOS 26.6.2 (arm64), measured 2026-11-13: CPython 3.11.9, fresh venv, wheel bui
 
 `scripts/vol3_matrix.py` runs every MemDiver plugin over every image under each vol tree (through `engine/vol3_subproc`, a private symbols directory and `--cache-path` per image, at most two vol processes at once, resumable from its JSON results file). Corpus directories and vol trees come from environment variables only (`MEMDIVER_IMAGE_CORPUS`, `MEMDIVER_SECRETS_CORPUS`, `MEMDIVER_VOL3_VOL`, `MEMDIVER_VOL3_ALT_VOL_PY`).
 
-**Pass rule per cell:** exit 0 or a named, explained refusal; no Python traceback on stderr; **no `proven` row on an image that does not contain the target** (negative control). For the reference captures the `.secrets.json` sidecar says which features exist (so `memdiver.wireguard_go`, absent from every capture, is a negative control there). The image corpus holds no secrets, so every `proven` row there is a failure unless the allowlist (empty) names it. A plugin that must always find something on a Linux image (`PageSharing`, `Keyring`) and prints 0 rows with exit 0 and no named refusal is a `silent empty` failure.
+**Pass rule per cell:** exit 0 or a named, explained refusal; no Python traceback on stderr; **no `proven` row on an image that does not contain the target** (negative control), with one exception, status `P`: on the image corpus a `proven` row of `memdiver.ssh` counts as a positive (a pass) only when its pid is an `sshd` or `sshd-session` process whose parent is also `sshd` or `sshd-session` in the image's own `linux.pslist` run, i.e. the live SSH session the image was acquired over. Any other `proven` row there, and every `proven` row of any other plugin, is still a failure; so is a `proven` row when the image lists no such session. For the reference captures the `.secrets.json` sidecar says which features exist (so `memdiver.wireguard_go`, absent from every capture, is a negative control there). The image corpus has no planted secrets, so every `proven` row there is a failure unless it is a `P` row or the allowlist (empty) names it. A plugin that must always find something on a Linux image (`PageSharing`, `Keyring`) and prints 0 rows with exit 0 and no named refusal is a `silent empty` failure.
 
-Legend: ✓ pass, R named refusal, ✗ fail, T timeout. Measured 2026-11-13 on a shared, loaded host: 21 x86_64 images (kernels 3.10 to 6.19) under stock Volatility 3 2.27.0 (189 cells), and the four reference captures (v1, v2b, v2c, v2d) under 2.27.0 and 2.28.2 (72 cells). Result: **0 failed, 0 timed out, 0 `proven` rows on the image corpus**; refusals are listed under each table. Positive recall is not part of this matrix; the claim gate asserts it.
+Legend: ✓ pass, P positive (a proven row of the live SSH acquisition session; counts as a pass), R named refusal, ✗ fail, T timeout. Measured 2026-11-13 on a shared, loaded host: 20 x86_64 images and 1 arm64 image (Ubuntu 22.04, kernel 5.15; Volatility lists no tasks on it) (kernels 3.10 to 6.19) under stock Volatility 3 2.27.0 (189 cells), and the four reference captures (v1, v2b, v2c, v2d) under 2.27.0 and 2.28.2 (72 cells). Result of that run, before the ChaCha memory proofs existed: **0 failed, 0 timed out, 0 `proven` rows on the image corpus**; refusals are listed under each table. Positive recall is not part of this matrix beyond the `P` cells below; the claim gate asserts it.
 
 ### Image corpus, stock (Volatility 3 Framework 2.27.0)
 
@@ -146,7 +146,87 @@ Findings of the first run, both fixed (tests `tests/test_vol3plugins_frames_kern
 - `memdiver.page_sharing` crashed with `TypeError: int() ... 'Void'` on kernels 4.15 and 4.18 (the ISF knows `huge_zero_pfn` but not its type); the huge zero page is now left unlabelled.
 - `memdiver.ssh` and `memdiver.wireguard_go` printed a traceback on an image without a symbol table; they now log `<plugin> refused: ...` and return no rows.
 
-Not plugin bugs (Volatility limitations): stock `linux.pslist` returns 0 rows on the 5.15 and 6.19 images, so `PageSharing` and `Keyring` (which start from the process list or find no keys) report a vol-limitation refusal there. The image whose kernel has no kallsyms and no matching ISF (6.1, no symbols) is refused by Volatility itself ("Unable to validate the plugin requirements") for every kernel plugin.
+Not plugin bugs (Volatility limitations): stock `linux.pslist` returns 0 rows on the 5.15 image (the arm64 one: stock Volatility has no AArch64 Linux layer) and on the 6.19 image (Arch Linux; the guest had an SSH session, Volatility 2.27.0 and 2.28.2 list no task), so `PageSharing` and `Keyring` (which start from the process list or find no keys) report a vol-limitation refusal there. The image whose kernel has no kallsyms and no matching ISF (6.1, no symbols) is refused by Volatility itself ("Unable to validate the plugin requirements") for every kernel plugin.
+
+### Results of 2026-11-15 (all eleven columns, both trees, `P` rule)
+
+Same host and method, columns now `PageSharing`, `SSHKeys`, `WireGuardGo`, `DmCrypt`, `WireGuard`, `Keyring`, `Fscrypt`, `Ecryptfs`, the gocryptfs sample, plus the opt-in `SiblingDiff` and `Extract` columns (`--extra`; each gets a `--comm` or `--pid` chosen from the image's own `linux.pslist`, `Extract` writes into a scratch directory that is deleted).
+
+**Six reference captures x 11 columns x 2 trees** (v1, v1-la57, v2b, v2c, v2d, v2e; 132 cells): 128 pass, 4 named refusals (`SiblingDiff` on v2d and v2e, `sibling_diff.no_group`, on both trees), 0 failed. 2.28.2:
+
+| Kernel | page_sharing.PageSharing | ssh.SSHKeys | wireguard_go.WireGuardGo | dmcrypt.DmCrypt | wireguard.WireGuard | keyring.Keyring | fscrypt.Fscrypt | ecryptfs.Ecryptfs | MemDiverSynthGocryptfs | sibling_diff.SiblingDiff | extract.Extract |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 6.8 (v1) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| 6.8 (v1-la57) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| 6.8 (v2b) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| 6.8 (v2c) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| 6.8 (v2d) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | R | ✓ |
+| 6.8 (v2e) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | R | ✓ |
+
+and 2.27.0:
+
+| Kernel | page_sharing.PageSharing | ssh.SSHKeys | wireguard_go.WireGuardGo | dmcrypt.DmCrypt | wireguard.WireGuard | keyring.Keyring | fscrypt.Fscrypt | ecryptfs.Ecryptfs | MemDiverSynthGocryptfs | sibling_diff.SiblingDiff | extract.Extract |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 6.8 (v1) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| 6.8 (v1-la57) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| 6.8 (v2b) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| 6.8 (v2c) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| 6.8 (v2d) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | R | ✓ |
+| 6.8 (v2e) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | R | ✓ |
+
+**Image corpus on 2.28.2** (21 images x 11 columns = 231 cells): 191 pass, 17 `P`, 23 named refusals, 0 failed, 0 timed out. The refusals are Volatility limitations (no tasks on image 10 and image 21) or a plugin's own named refusal (`SiblingDiff` finds no sibling group of two or more on most images; `Extract` has no process to select on images 10 and 21):
+
+| Kernel | page_sharing.PageSharing | ssh.SSHKeys | wireguard_go.WireGuardGo | dmcrypt.DmCrypt | wireguard.WireGuard | keyring.Keyring | fscrypt.Fscrypt | ecryptfs.Ecryptfs | MemDiverSynthGocryptfs | sibling_diff.SiblingDiff | extract.Extract |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| image 1 (CentOS 7, kernel 3.10) | ✓ | P | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | R | ✓ |
+| image 2 (Ubuntu 18.04, kernel 4.15) | ✓ | P | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | R | ✓ |
+| image 3 (AlmaLinux 8, kernel 4.18) | ✓ | P | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | R | ✓ |
+| image 4 (Debian 10, kernel 4.19) | ✓ | P | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | R | ✓ |
+| image 5 (Ubuntu 20.04, kernel 5.4) | ✓ | P | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | R | ✓ |
+| image 6 (network OS, kernel 5.10) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| image 7 (Debian 11, kernel 5.10) | ✓ | P | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | R | ✓ |
+| image 8 (AlmaLinux 9, kernel 5.14) | ✓ | P | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | R | ✓ |
+| image 9 (Rocky Linux 9, kernel 5.14) | ✓ | P | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | R | ✓ |
+| image 10 (Ubuntu 22.04, arm64, kernel 5.15) | R | ✓ | ✓ | ✓ | ✓ | R | ✓ | ✓ | ✓ | R | R |
+| image 11 (network OS, AVML capture, kernel 6.1) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| image 12 (Debian 12, kernel 6.1) | ✓ | P | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | R | ✓ |
+| image 13 (Ubuntu 22.04, custom build A, kernel 6.1) | ✓ | P | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | R | ✓ |
+| image 14 (Ubuntu 22.04, custom build B, kernel 6.1) | ✓ | P | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | R | ✓ |
+| image 15 (Ubuntu 22.04, custom build C, no kallsyms, kernel 6.1) | ✓ | P | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | R | ✓ |
+| image 16 (openSUSE Leap 15.6, kernel 6.4) | ✓ | P | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | R | ✓ |
+| image 17 (Fedora 40, kernel 6.8) | ✓ | P | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | R | ✓ |
+| image 18 (Ubuntu 24.04, kernel 6.8) | ✓ | P | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | R | ✓ |
+| image 19 (Fedora 41, kernel 6.11) | ✓ | P | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| image 20 (openSUSE Tumbleweed, kernel 6.14) | ✓ | P | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| image 21 (Arch Linux, kernel 6.19) | R | ✓ | ✓ | ✓ | ✓ | R | ✓ | ✓ | ✓ | R | R |
+
+**`P` cells.** The 17 images were acquired over an SSH session (a notty `sshd` / `sshd-session` child of the listener's per-connection `[priv]` process, OpenSSH 7.4 to 10.3 on the guests), so the session's ChaCha20-Poly1305 keys really are in memory and `memdiver.ssh` proves them from that memory alone (`oracle:derived-state` or `oracle:packet-residue`). 34 such rows on the 17 images were re-verified independently with `cryptography` (key stream and Poly1305 tag recomputed from the packet bytes found in the process). The two images that list a user space but no session child (image 6, a network OS; image 11, a network OS AVML capture) have no proven row and stay ✓. The two vacuous ✓ cells of the `SSHKeys` column are images 10 and 21: Volatility lists no tasks there (image 10 is arm64; on image 21 the guest did have a session), so there is nothing to prove and the column passes because `SSHKeys` is not a plugin that must find something; the `silent empty` rule applies to `PageSharing` and `Keyring` only, which the table shows as `R` there.
+
+**Stock 2.27.0, `SSHKeys` and the two opt-in columns on the image corpus** (63 cells): 16 `P`, 4 ✓ (images 6, 10, 11, 21), 1 `R` (image 15, whose kernel has no kallsyms and no matching ISF: `memdiver.ssh` refuses by name; 2.28.2 reads it and gives `P`):
+
+| Kernel | ssh.SSHKeys | sibling_diff.SiblingDiff | extract.Extract |
+|---|---|---|---|
+| image 1 (CentOS 7, kernel 3.10) | P | R | ✓ |
+| image 2 (Ubuntu 18.04, kernel 4.15) | P | R | ✓ |
+| image 3 (AlmaLinux 8, kernel 4.18) | P | R | ✓ |
+| image 4 (Debian 10, kernel 4.19) | P | R | ✓ |
+| image 5 (Ubuntu 20.04, kernel 5.4) | P | R | ✓ |
+| image 6 (network OS, kernel 5.10) | ✓ | ✓ | ✓ |
+| image 7 (Debian 11, kernel 5.10) | P | R | ✓ |
+| image 8 (AlmaLinux 9, kernel 5.14) | P | R | ✓ |
+| image 9 (Rocky Linux 9, kernel 5.14) | P | R | ✓ |
+| image 10 (Ubuntu 22.04, arm64, kernel 5.15) | ✓ | R | R |
+| image 11 (network OS, AVML capture, kernel 6.1) | ✓ | ✓ | ✓ |
+| image 12 (Debian 12, kernel 6.1) | P | R | ✓ |
+| image 13 (Ubuntu 22.04, custom build A, kernel 6.1) | P | R | ✓ |
+| image 14 (Ubuntu 22.04, custom build B, kernel 6.1) | P | R | ✓ |
+| image 15 (Ubuntu 22.04, custom build C, no kallsyms, kernel 6.1) | R | R | R |
+| image 16 (openSUSE Leap 15.6, kernel 6.4) | P | R | ✓ |
+| image 17 (Fedora 40, kernel 6.8) | P | R | ✓ |
+| image 18 (Ubuntu 24.04, kernel 6.8) | P | R | ✓ |
+| image 19 (Fedora 41, kernel 6.11) | P | ✓ | ✓ |
+| image 20 (openSUSE Tumbleweed, kernel 6.14) | P | ✓ | ✓ |
+| image 21 (Arch Linux, kernel 6.19) | ✓ | R | R |
 
 ### Kernel-gated PTE semantics
 

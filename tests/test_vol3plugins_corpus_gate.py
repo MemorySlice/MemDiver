@@ -17,7 +17,7 @@ whenever a row did not pass. With ``MEMDIVER_CORPUS_REQUIRED=1`` the table also 
 (exit 1, ``STRICT VALIDATION FAILED`` line) when a claim row FAILED or ERRORed, which includes
 every corpus gap (``_corpus_missing``: a missing capture, or an SSH / wireguard-go corpus dir
 that is set but empty) and an absent stock vol. A row SKIPPED because an optional input is not
-configured (alt / bare vol tree, SSH / wireguard-go corpus env var, Docker) stays ``skipped`` with
+configured (alt / bare vol tree, SSH / wireguard-go / image corpus env var, Docker) stays ``skipped`` with
 its reason and does not change the exit status.
 
 Claims
@@ -190,7 +190,8 @@ C-SSH1     ``memdiver.ssh.SSHKeys``. In-repo libssh + wolfSSH slices: Tier A    
            post-auth sshd each give Tier B rows for c2s and s2c whose 64-byte keys are
            identical across the two processes, cipher = the sidecar's; the Dropbear
            server's Tier C ChaCha pairs equal its OpenSSH client's keys per direction;
-           all ``unverified`` (K is wiped), none proven; checked against self-consistency
+           ChaCha rows proven memory-only (``oracle:derived-state`` / ``oracle:packet-residue``),
+           every other row ``unverified`` (K is wiped); checked against self-consistency
            (the sidecar holds no OpenSSH/Dropbear session keys). With ``MEMDIVER_SSH_CORPUS``
            (``.msl`` client slices + ``gt.json`` from the implementations' own key
            hooks): every Go/libssh/wolfSSH slice gives Tier A ``oracle:ssh-kdf-consistency``
@@ -201,6 +202,40 @@ C-SSH2     ``memdiver.ssh.SSHKeys --pid`` on the x86 v2b full image: the libssh 
            byte-equal (and of equal length) to the sidecar's ``ssh_tier_a`` keys, cipher
            and MAC = the sidecar's negotiated names (``lengths: negotiated(libssh)``);
            its Paramiko peer (drops K after NEWKEYS) gives no proven row.
+C-SSH3     ``memdiver.ssh.SSHKeys`` on the v1 4-level, v1 LA57, v2b, v2c full images,       capture
+           ChaCha20-Poly1305,
+           from memory alone (the sidecar holds no ChaCha session key). All 10 ChaCha rows
+           (OpenSSH client 4, sshd 4, Dropbear 2) are ``oracle:derived-state`` or
+           ``oracle:packet-residue``. Corroboration without ground truth: each client's
+           peer (the post-auth sshd of the OpenSSH session, the Dropbear session process)
+           holds the same key per direction (c2s = c2s, s2c = s2c), and the four 32-byte
+           halves of the two directions differ. Negative control, on each process's own
+           ``memdiver.extract`` slice: the real key proves in-process, and two one-bit
+           flips of it (one in each 32-byte half) prove nothing by either oracle.
+C-SSH4     The AES and HMAC-SHA2 keys of the sibling sessions (paramiko clients, aes256-ctr)  capture
+           on v2b and v2c: ``memdiver.ssh`` Tier B/C rows of the 4 Dropbear and 4 OpenSSH
+           sshd session processes are exactly 8 Dropbear AES, 8 OpenSSH AES and 8 OpenSSH
+           HMAC-SHA2 rows, each ``oracle:derived-state`` and equal to the sidecar's
+           ``siblings.<group>-<n>.{enc,mac}_{c2s,s2c}`` key of its group and direction.
+C-SSH5     Optional, ``MEMDIVER_IMAGE_CORPUS`` (a private ~20-image acquisition corpus,    corpus
+           not published; unset it skips). ``memdiver.ssh.SSHKeys`` per image under each tree:
+           every proven row belongs to an ``sshd`` / ``sshd-session`` child of ``sshd`` (the
+           live acquisition session), the proven-row count and oracle are the pinned ones
+           (no-session images 0; ARM64 / 0-task images are named known limits, a skip; a
+           tree's named refusal is pinned), and each proven row re-verifies with ``cryptography``
+           alone on its process's ``memdiver.extract`` slice: a cached ChaCha20 block next to
+           each key half or a tag-valid packet (ChaCha20-Poly1305 / AES-GCM), while a
+           one-bit-off key matches nothing. Self-consistency plus that independent re-check;
+           there is no guest ground truth.
+C-PKT1     Packets exported by ``--dump-packets DIR`` / ``--dump-pcap FILE`` of             capture
+           ``memdiver.ssh`` (v2b 36, v2c 37 packets) and ``linux.wireguard`` (v2b 9, v2c 7,
+           each with 2 key labels) re-verify from the written files alone: the Poly1305 (or
+           AEAD / HMAC-SHA256) tag is recomputed from ``<n>.wire.bin`` with ``cryptography``
+           and the keys of the plugin's own ``--export`` of the same run; no key bytes (raw,
+           hex or an 8-byte prefix) in any exported file; the pcapng holds one block per
+           packet plus labelled synthetic banners (``tshark`` only checks that it opens and
+           counts the frames; skipped when absent). A second run into the same paths gives
+           ``refused`` rows with exit 0.
 C-WGGO1    ``memdiver.wireguard_go.WireGuardGo``. In-repo wireguard-go slice: static       sample
            key ``oracle:x25519-pubkey``, peer ``oracle:x25519-dh-consistency``, ephemeral
            ``oracle:noise-chaining-key``, send AND receive ``oracle:packet-residue``
@@ -285,6 +320,24 @@ C-SIB4     Learn inside one image, prove on an unseen sibling (``synthesize_vol3
            ground truth (sidecar keys; learning keys and the held-out row filter). Every
            row runs on every tree: the plugin is synthesized and proven under that tree's
            vol (``vol_bin``), once per tree, group and session, and reused across rows.
+C-SIB5     The vol plugin ``memdiver.sibling_diff.SiblingDiff`` under the real ``vol`` of   capture
+           each tree (``--comm dropbear`` / ``sshd`` / ``gocryptfs``, symbols by ``-s``)
+           on captures v2b and v2c gives the C-SIB3 ranks: the best rank of a ranked row
+           overlapping each ground-truth key, worst member of the group, each within +/- 1
+           of the C-SIB3 pin (v2b dropbear 4 / 5, OpenSSH 2 / 6 / 7 / 8, gocryptfs 5; v2c
+           dropbear 6 / 9, OpenSSH 2 / 3 / 5 / 7, gocryptfs 11); no ``refused`` row; the
+           ranked rows (rank, pid, VA, length) of 2.27.0 equal those of 2.28.2. Checked
+           against: guest ground truth ``siblings[].frames`` (scoring only).
+C-EXT1     The vol plugin ``memdiver.extract.Extract`` under the real ``vol`` of each      capture
+           tree (stock 2.27.0 and 2.28.2, symbols by ``-s``) writes a per-process ``.msl``
+           from the full v2b image (``--pid`` of the OpenSSH post-auth sshd and of the
+           Dropbear session, both taken from the sidecar and the image's own ``memdiver.ssh``
+           rows): row ``written``, ``msl.verify`` valid; the slice's regions (base, size,
+           page-state runs, captured bytes) digest the same under both trees (files differ
+           by uuid and timestamps, so no file hash), and every captured run's bytes equal the
+           image's process view at those VAs; ``memdiver.ssh`` on the slice (no ISF) gives
+           the same set of (key, cipher, tier) as ``memdiver.ssh --pid`` on the image.
+           Checked against: the image's own process view and ``memdiver.ssh --pid``.
 C-MSL5     ``.msl`` share-class block (a spec-conformant extension segment) on v2b         capture
            (OpenSSH 11794 and dropbear 11642, each with its sibling group): the block
            round-trips ``core.image.page_sharing`` (frames.py) losslessly page for page
@@ -338,13 +391,17 @@ import json
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tarfile
 import time
 from pathlib import Path
+from typing import NamedTuple
 
 import pytest
+
+from tests import _ssh_chacha_fixtures as F
 
 REPO = Path(__file__).resolve().parents[1]
 PLUGINS = REPO / "vol3plugins"
@@ -585,6 +642,7 @@ class Vol:
         self.name, self.argv, self.work = name, argv, work
         self.version = name
         self._done = {}
+        self._started = 0  # runs started (fresh re-runs replace a memo entry, so len(_done) is no counter)
 
     def cache(self, image: Path) -> Path:
         cache = self.work / ("cache-" + hashlib.sha256(str(image).encode()).hexdigest()[:12])
@@ -592,13 +650,15 @@ class Vol:
         return cache
 
     def run(self, image: Path, plugin_args: list, plugin_dirs=(PLUGINS,), symbols: Path = None,
-            env: dict = None, renderer: str = "json", check: bool = True):
-        """``(rows or text, output dir, completed process)`` of one vol run (memoised)."""
+            env: dict = None, renderer: str = "json", check: bool = True, fresh: bool = False):
+        """``(rows or text, output dir, completed process)`` of one vol run (memoised; ``fresh`` runs it
+        again, e.g. to see what a second run into the same output paths does, and replaces the memo)."""
         key = (str(image), tuple(plugin_args), tuple(map(str, plugin_dirs)), str(symbols),
                tuple(sorted((env or {}).items())), renderer)
-        if key in self._done:
+        if key in self._done and not fresh:
             return self._done[key]
-        out = self.work / ("out-%d" % len(self._done))
+        out = self.work / ("out-%d" % self._started)
+        self._started += 1
         out.mkdir()
         argv = list(self.argv) + ["-q", "-r", renderer, "--offline", "--cache-path", str(self.cache(image)),
                                   "-p", ";".join(map(str, plugin_dirs)), "-f", str(image), "-o", str(out)]
@@ -1997,7 +2057,11 @@ def test_C_SSH1_openssh_and_dropbear_structural(tree, stem, vols, symbol_dirs, c
     db_server = _ssh_keys(rows, int(dropbear["server_pids"]), "C")
     assert sorted(db_client) == ["c2s", "s2c"] and db_server == db_client
     ssh_pids = {openssh["client_pid"], dropbear["client_pid"], int(dropbear["server_pids"])} | servers
-    assert all(r["Proven"] == "unverified" for r in rows if r["PID"] in ssh_pids)
+    mine = [r for r in rows if r["PID"] in ssh_pids]
+    chacha = _ssh3_chacha_rows(mine)
+    assert chacha and all(r["Proven"] in SSH3_ORACLES for r in chacha), [
+        (r["PID"], r["Proven"]) for r in chacha if r["Proven"] not in SSH3_ORACLES]
+    assert all(r["Proven"] == "unverified" for r in mine if r not in chacha)
     by_pid, _o, _r = _tree(vols, tree, claim).run(
         _capture(stem)[0][".lime"], [SSH_PLUGIN, "--pid", str(openssh["client_pid"])],
         symbols=symbol_dirs(stem))
@@ -2800,7 +2864,7 @@ def test_claim_of_labels_every_gate_claim(request):
         assert la57 == {"C-LA57/pslist", "C-LA57/pagecache"} | {"C-LA57/" + p for p in LA57_CHECKS} and len(la57) == 12
         assert {label["claim"].split("/")[0] for label in labels} >= {
             "C-MSL1", "C-SIB1", "C-SIB2", "C-MOUNT1", "C-SYN2", "C-KR1", "C-FS3", "C-EC1", "C-EC2", "C-WGGO2",
-            "C-WG4"}
+            "C-WG4", "C-SIB5", "C-EXT1", "C-SSH3", "C-SSH4", "C-SSH5", "C-PKT1"}
         wg4 = {label["claim"] for label in labels if label["claim"].startswith("C-WG4")}
         assert wg4 == {"C-WG4/" + _case_id(stem) for stem in WG4_STEMS} and len(wg4) == 6
 
@@ -3664,3 +3728,924 @@ def test_C_ROB1_every_cell_passes_or_names_its_refusal(tree, vols, tmp_path, cla
               if c["proven"] and by_feature[c["plugin"]] not in features[c["image"]]]
     assert leaked == []
     claim.version(vol.version)
+
+
+# --------------------------------------------------------------------------- C-SIB5 (the vol plugin)
+
+SIBLING_DIFF_PLUGIN = "memdiver.sibling_diff.SiblingDiff"
+#: sidecar group -> the ``--comm`` that selects it (OpenSSH's daemon is ``sshd``).
+SIB5_COMMS = {"dropbear": "dropbear", "openssh": "sshd", "gocryptfs": "gocryptfs"}
+#: Measured 2026-11-14: on v2c, ``--comm gocryptfs`` selects four members (the three daemons the sidecar
+#: records plus PID 9930, a fourth gocryptfs process), and the master key ranks 8; the library gives the
+#: same 8 for that selection. C-SIB3 passes ``pids=`` the three recorded daemons and ranks it 11. So this
+#: is a member-selection difference, not plugin-vs-library: this cell is pinned to 8, not to the C-SIB3 11.
+SIB5_RANK_OVERRIDES = {(STEM_V2C, "gocryptfs"): {"master_key": 8}}
+#: ``{(claim, case): {tree: value}}`` of this session: the second tree compares with the first.
+_ACROSS_TREES: dict = {}
+
+
+def _assert_same_across_trees(claim_id: str, case, tree: str, value) -> None:
+    """Record *value* of *tree*; once both Volatility trees have run, the two values must be equal."""
+    seen = _ACROSS_TREES.setdefault((claim_id, case), {})
+    seen[tree] = value
+    if len(seen) == 2:
+        assert seen["stock"] == seen["alt"], (claim_id, case)
+
+
+def _sib5_ranked_rows(rows, members) -> list:
+    """``[(rank, pid, va, length)]`` of the plugin's ranked (not ``L<n>`` long-term) member rows."""
+    return sorted((int(r["Rank"]), r["PID"], r["VA"], r["Length"]) for r in rows
+                  if r["PID"] in members and str(r["Rank"]).isdigit())
+
+
+def _sib5_group_rank(ranked, truth, members) -> dict:
+    """``{secret: worst member's best rank}``: the best rank of a row overlapping each ground-truth
+    key (32 bytes) in each member, scored as the C-SIB3 table is (ground truth only scores)."""
+    by_pid = {r["pid"]: r for r in truth["siblings"]}
+    best = {}
+    for rank, pid, va, length in ranked:
+        for frame in by_pid[pid]["frames"]:
+            key_va = int(frame["va"], 16)
+            if va < key_va + 32 and key_va < va + length:
+                best[(pid, frame["secret"])] = min(best.get((pid, frame["secret"]), rank), rank)
+    secrets = sorted({f["secret"] for pid in members for f in by_pid[pid]["frames"]})
+    return _sib3_group_rank({s: [best.get((pid, s)) for pid in sorted(members)] for s in secrets})
+
+
+@pytest.mark.parametrize("stem", [STEM_V2B, STEM_V2C])
+@pytest.mark.parametrize("tree", sorted(TREES))
+def test_C_SIB5_vol_plugin_sibling_diff_reproduces_the_sib3_ranks(tree, stem, vols, symbol_dirs, claim):
+    claim("C-SIB5", tree)
+    _tree(vols, tree, claim)
+    _files, truth = _capture(stem)
+    for group, members in sorted(_sib_members(truth).items()):
+        started = time.monotonic()
+        rows, _out, _res, _truth = _on_capture(vols, tree, claim, stem, symbol_dirs,
+                                               [SIBLING_DIFF_PLUGIN, "--comm", SIB5_COMMS[group]])
+        assert not any("refused" in r for r in rows), rows[:1]
+        ranked = _sib5_ranked_rows(rows, members)
+        measured = _sib5_group_rank(ranked, truth, members)
+        pinned = SIB5_RANK_OVERRIDES.get((stem, group), SIB3_RANKS[stem][group])
+        print("C-SIB5 %s %s %-9s %d rows %.1fs ranks %s (pinned %s)" % (
+            _case_id(stem), tree, group, len(ranked), time.monotonic() - started, measured, pinned))
+        assert _sib3_rank_drift({group: measured}, {group: pinned}) == []
+        _assert_same_across_trees("C-SIB5", (stem, group), tree, ranked)  # both trees: the same rows
+
+
+def test_sib5_group_rank_scores_the_worst_member():
+    truth = {"siblings": [{"pid": 1, "frames": [{"secret": "k", "va": "0x1000"}]},
+                          {"pid": 2, "frames": [{"secret": "k", "va": "0x2000"}]}]}
+    ranked = [(3, 1, 0x1000, 16), (7, 2, 0x1F00, 0x200), (2, 2, 0x5000, 16)]
+    assert _sib5_group_rank(ranked, truth, [1, 2]) == {"k": 7}
+    assert _sib5_group_rank(ranked[:1], truth, [1, 2]) == {"k": None}
+    assert _sib5_ranked_rows([{"PID": 1, "Rank": "L1", "VA": 1, "Length": 1},
+                              {"PID": 9, "Rank": "1", "VA": 1, "Length": 1},
+                              {"PID": 1, "Rank": "2", "VA": 5, "Length": 6}], {1}) == [(2, 1, 5, 6)]
+
+
+# --------------------------------------------------------------------------- C-SIB4 gocryptfs, memory-only
+
+#: gocryptfs proven from memory alone: the HKDF-SHA256 chain gocryptfs derives from its master key
+#: (PRK midstates, content and EME keys, their AES schedules) found in the held-out process itself.
+#: No vault, no page cache: the gocryptfs row's memory-only twin of the artefact proof above.
+SIB4_GOCRYPTFS_MEMORY = "gocryptfs-memory"
+SIB4_GOCRYPTFS_MEMORY_ORACLE = ("derived-state", {"chain": "hkdf-sha256"})
+SIB4_GOCRYPTFS_MEMORY_PROVEN = "oracle:" + SIB4_GOCRYPTFS_MEMORY_ORACLE[0]
+SIB4_PROOF_CLASS_MEMORY = "memory-only (derived-state hkdf-sha256, no vault sample)"
+
+
+def _sib4_gocryptfs_truth(stem: str) -> dict:
+    """``{pid: master_key_hex}`` of a capture's gocryptfs daemons (the sidecar's ground truth)."""
+    return {r["pid"]: r["gocryptfs"]["master_key_hex"] for r in _capture(stem)[1]["siblings"]
+            if r["group"] == "gocryptfs"}
+
+
+def _sib4_gocryptfs_memory_plugin(sib4, vol: Vol, held: int) -> dict:
+    """Learn on the two other v2b daemons' keys (no vault), prove ``--pid held`` in the full image
+    with the derived-state oracle only; the held-out key is the row filter, never an oracle input."""
+    from memdiver.services import synthesize_vol3_plugin
+    from tests.test_image_vault_sample_corpus import DAEMONS
+    truth = _sib4_gocryptfs_truth(STEM_V2B)
+    learned = [pid for pid in DAEMONS["v2b"] if pid != held]
+    case = sib4["work"] / vol.name / ("%s-%d" % (SIB4_GOCRYPTFS_MEMORY, held))
+    case.mkdir(parents=True, exist_ok=True)
+    kind, params = SIB4_GOCRYPTFS_MEMORY_ORACLE
+    return synthesize_vol3_plugin(
+        dump_paths=_sib4_views(sib4, learned), name="memdiver_sib4_gocryptfs_mem_%s_%d" % (vol.name, held),
+        key_hex=[truth[pid] for pid in learned], oracle_kind=kind, oracle_params=dict(params),
+        case_dir=str(case), prove_pids=[held], full_image_key_hex=truth[held], **_launch_args(vol))
+
+
+def _sib4_memory_plugin(sib4, vol: Vol, held: int) -> dict:
+    """Synthesize once per (tree, held-out daemon) and session."""
+    started = time.monotonic()
+    result = _sib4_memo(sib4, ("plugin", vol.name, SIB4_GOCRYPTFS_MEMORY, held),
+                        lambda: _sib4_gocryptfs_memory_plugin(sib4, vol, held))
+    print("C-SIB4 %s %s held-out %d: plugin ready in %.1fs (memoised after the first row)" % (
+        vol.name, SIB4_GOCRYPTFS_MEMORY, held, time.monotonic() - started))
+    return result
+
+
+def _assert_sib4_gocryptfs_memory_held_out(result: dict, held: int) -> None:
+    verdict = result["verdicts"][-1]
+    assert verdict["proven"] is True, verdict
+    assert (verdict["pid"], verdict["held_out"], verdict["pid_scope"]) == (held, True, "process"), verdict
+    assert verdict["image_sample"] is False and verdict["proven_by_image_sample"] is False, verdict
+    assert result["proven"] is True and result["held_out_proven"] is True
+    assert {hit["proven"] for hit in verdict["proven_hits"]} == {SIB4_GOCRYPTFS_MEMORY_PROVEN}, verdict
+    text = json.dumps(result, default=str)
+    assert not any(key in text for key in _sib4_gocryptfs_truth(STEM_V2B).values())
+    print("C-SIB4 gocryptfs v2b held-out %d: proven, held_out %s, %s" % (
+        held, verdict["held_out"], SIB4_PROOF_CLASS_MEMORY))
+
+
+def _assert_sib4_cross_gocryptfs_memory(vol: Vol, sib4, result: dict) -> None:
+    """The v2b-learned plugin on v2c, ``--pid`` only: no ``--oracle-sample``, no vault."""
+    from tests.test_image_vault_sample_corpus import DAEMONS
+    pid = DAEMONS["v2c"][0]
+    key = _sib4_gocryptfs_truth(STEM_V2C)[pid]
+    rows = _sib4_run_plugin(vol, sib4, STEM_V2C, result, ["--pid", str(pid)])
+    proven = [r for r in rows if r["Proven"] == SIB4_GOCRYPTFS_MEMORY_PROVEN]
+    print("C-SIB4 gocryptfs v2b -> v2c %d: %d proven row(s), %s" % (pid, len(proven), SIB4_PROOF_CLASS_MEMORY))
+    assert proven and all(r["KeyHex"] == key and r["Scope"] == "process:%d" % pid for r in proven), proven
+
+
+@pytest.mark.parametrize("impl", [SIB4_GOCRYPTFS_MEMORY])
+@pytest.mark.parametrize("stem", [STEM_V2B])
+@pytest.mark.parametrize("tree", sorted(TREES))
+def test_C_SIB4_gocryptfs_held_out_sibling_proven_from_memory_alone(tree, stem, impl, vols, sib4, claim):
+    claim("C-SIB4", tree)
+    vol = _sib4_tree(vols, tree, claim, [stem])
+    from tests.test_image_vault_sample_corpus import DAEMONS
+    for held in DAEMONS["v2b"]:  # 3 rotations: learn on 2 daemons, prove the third from memory
+        _assert_sib4_gocryptfs_memory_held_out(_sib4_memory_plugin(sib4, vol, held), held)
+
+
+@pytest.mark.parametrize("impl", [SIB4_GOCRYPTFS_MEMORY])
+@pytest.mark.parametrize("stem", [(STEM_V2B, STEM_V2C)])
+@pytest.mark.parametrize("tree", sorted(TREES))
+def test_C_SIB4_gocryptfs_plugin_learned_in_one_image_proves_another_from_memory(tree, stem, impl, vols,
+                                                                               sib4, claim):
+    claim("C-SIB4", tree)
+    vol = _sib4_tree(vols, tree, claim, list(stem))
+    from tests.test_image_vault_sample_corpus import DAEMONS
+    _assert_sib4_cross_gocryptfs_memory(vol, sib4, _sib4_memory_plugin(sib4, vol, DAEMONS["v2b"][-1]))
+
+
+# --------------------------------------------------------------------------- C-EXT1 (memdiver.extract)
+
+EXTRACT_PLUGIN = "memdiver.extract.Extract"
+
+
+def _ssh_key_set(rows) -> set:
+    """``{(key hex, cipher, tier)}``: what a slice and the image's process view must agree on (the
+    direction, role, proof and scope columns may differ on a slice)."""
+    return {(r["KeyHex"], r["Cipher"], r["Tier"]) for r in rows if r.get("KeyHex")}
+
+
+def _ext1_pid(impl: str, truth: dict, full_rows: list) -> int:
+    """The sidecar's Dropbear session pid; the OpenSSH post-auth sshd is the lowest sshd pid whose
+    Tier B keys equal the OpenSSH client's (the sidecar's ``server_pids`` is the privileged monitor)."""
+    sessions = {s["server"]: s for s in truth["ssh"]}
+    if impl == "dropbear":
+        return int(sessions["dropbear"]["server_pids"])
+    client = _ssh_keys(full_rows, sessions["openssh"]["client_pid"], "B")
+    servers = sorted({r["PID"] for r in full_rows if r["Process"] == "sshd"
+                      and _ssh_keys(full_rows, r["PID"], "B") == client})
+    assert client and servers, "no sshd process holds the OpenSSH client's keys"
+    return servers[0]
+
+
+def _msl_runs(path: Path) -> list:
+    """``[(va_start, length, avail, bytes)]`` of every captured run of a slice: decoded once per slice."""
+    from memdiver.msl.reader import MslReader
+    with MslReader(path) as reader:
+        return [(r.va_start, r.length, r.avail, bytes(reader.run_view(r, 0, r.avail)))
+                for r in reader.captured_run_index().by_va]
+
+
+def _msl_region_digest(path: Path, runs: list) -> str:
+    """sha256 over MemDiver's reading of every region (base, size, page-state runs) and every captured
+    run (VA, length, bytes). Independent of the file's uuid and timestamps."""
+    from memdiver.msl.reader import MslReader
+    digest = hashlib.sha256()
+    with MslReader(path) as reader:
+        for region in sorted(reader.collect_regions(), key=lambda r: int(r.base_addr)):
+            digest.update(repr((int(region.base_addr), int(region.region_size), int(region.page_size),
+                                [(int(i.start_page), int(i.state), int(i.count))
+                                 for i in region.page_intervals])).encode())
+    for va_start, length, avail, data in runs:
+        digest.update(repr((va_start, length, avail)).encode())
+        digest.update(data)
+    return digest.hexdigest()
+
+
+def _assert_slice_equals_process_view(msl: Path, runs: list, image: Path, isf: Path, pid: int) -> int:
+    """Every captured run of the slice is, byte for byte, the image's process view at those VAs."""
+    from memdiver.core.image.context import file_sha256
+    from memdiver.core.image.sources import Vol3LayerSource
+    from memdiver.core.image.view_descriptor import ProfileRef, ViewDescriptor, ViewKind
+    profile = ProfileRef(str(isf), sha256=file_sha256(isf), origin="explicit")
+    view = ViewDescriptor(str(image), file_sha256(image), ViewKind.PROCESS, pid=pid, profile=profile)
+    source = Vol3LayerSource(view.write(msl.with_suffix(".mdview")))
+    source.open()
+    try:
+        wrong = [hex(va) for va, _length, avail, data in runs
+                 if data != source.read_location(va, avail).data]
+    finally:
+        source.close()
+    assert runs and not wrong, (pid, len(runs), wrong[:5])
+    return len(runs)
+
+
+def _extract_slice(vol: Vol, files: dict, symbols: Path, pids: list, out: Path = None,
+                   out_dir: Path = None) -> dict:
+    """``{pid: slice path}`` of ONE ``memdiver.extract`` run: ``out`` (a file: exactly one pid) or ``out_dir``."""
+    target = ["--out", str(out)] if out else ["--out-dir", str(out_dir)]
+    rows = vol.run(files[".lime"], [EXTRACT_PLUGIN, "--pid"] + [str(p) for p in pids] + target,
+                   symbols=symbols)[0]
+    assert sorted((r["Status"], r["PID"]) for r in rows) == [("written", p) for p in sorted(pids)], rows
+    return {r["PID"]: Path(r["Path"]) for r in rows}
+
+
+@pytest.mark.parametrize("impl", ["openssh", "dropbear"])
+@pytest.mark.parametrize("tree", sorted(TREES))
+def test_C_EXT1_extract_writes_a_slice_equal_to_the_process_view(tree, impl, vols, symbol_dirs, claim):
+    claim("C-EXT1", tree)
+    vol = _tree(vols, tree, claim)
+    files, truth = _capture(STEM_V2B)
+    symbols = symbol_dirs(STEM_V2B)
+    full, _o, _r = vol.run(files[".lime"], [SSH_PLUGIN], symbols=symbols)
+    pid = _ext1_pid(impl, truth, full)
+    started = time.monotonic()
+    target = vol.work / ("ext1-%s.%d.msl" % (impl, pid))
+    _extract_slice(vol, files, symbols, [pid], out=target)
+    claim.version(vol.version)
+    verify = vol.run(target, ["msl.verify"])[0]
+    assert [r["Result"] for r in verify if r["Type"] == "verdict"] == ["valid"], verify
+    runs = _msl_runs(target)
+    digest = _msl_region_digest(target, runs)
+    compared = _assert_slice_equals_process_view(target, runs, files[".lime"], files[".isf.json"], pid)
+    on_slice = vol.run(target, [SSH_PLUGIN])[0]          # no -s: the slice needs no ISF
+    on_image = vol.run(files[".lime"], [SSH_PLUGIN, "--pid", str(pid)], symbols=symbols)[0]
+    assert _ssh_key_set(on_slice) == _ssh_key_set(on_image) and _ssh_key_set(on_slice), (
+        sorted(_ssh_key_set(on_slice) ^ _ssh_key_set(on_image)))
+    print("C-EXT1 %s %s pid %d %d runs equal the process view, digest %s, %d key rows equal, %.1fs" % (
+        _case_id(impl), tree, pid, compared, digest[:16], len(_ssh_key_set(on_slice)),
+        time.monotonic() - started))
+    _assert_same_across_trees("C-EXT1", impl, tree, (digest, len(runs)))  # both trees: the same memory
+
+
+def test_ext1_ssh_key_set_ignores_direction_and_proof():
+    one = [{"KeyHex": "aa", "Cipher": "c", "Tier": "B", "Direction": "in", "Proven": "unverified"}]
+    two = [{"KeyHex": "aa", "Cipher": "c", "Tier": "B", "Direction": "c2s", "Proven": "oracle:x"},
+           {"KeyHex": "", "Cipher": "c", "Tier": "B"}]
+    assert _ssh_key_set(one) == _ssh_key_set(two) == {("aa", "c", "B")}
+
+
+# --------------------------------------------------------------------------- C-SSH3 (ChaCha, memory only)
+
+#: A proof the image's own memory gives (no ground truth, no packet capture, no key log).
+SSH3_ORACLES = ("oracle:derived-state", "oracle:packet-residue")
+SSH3_ROLES = {"ssh": "OpenSSH client", "sshd": "sshd", "dropbear": "Dropbear"}
+SSH3_STEMS = (STEM_4LEVEL, STEM_LA57, STEM_V2B, STEM_V2C)
+
+
+def _ssh3_chacha_rows(rows) -> list:
+    return [r for r in rows if r["Cipher"].startswith("chacha20") and r["Kind"].startswith("key")]
+
+
+def _ssh3_keys_by_pid(rows) -> dict:
+    """``{pid: {"c2s": key bytes, "s2c": key bytes}}``; a process holds exactly one key per direction."""
+    held = {}
+    for row in rows:
+        held.setdefault(row["PID"], {}).setdefault(row["Direction"], set()).add(bytes.fromhex(row["KeyHex"]))
+    for pid, directions in held.items():
+        assert sorted(directions) == ["c2s", "s2c"] and all(len(k) == 1 for k in directions.values()), pid
+    return {pid: {d: next(iter(keys)) for d, keys in directions.items()} for pid, directions in held.items()}
+
+
+def _ssh3_sessions(keys: dict, roles: dict) -> tuple:
+    """``({client pid: [peer pids]}, [unpaired pids])``: a client's peers hold its c2s key AND its s2c key."""
+    sessions = {pid: sorted(p for p, k in keys.items() if p != pid and roles[p] != "ssh" and k == keys[pid])
+                for pid in keys if roles[pid] == "ssh"}
+    paired = {p for peers in sessions.values() for p in peers} | set(sessions)
+    return sessions, sorted(set(keys) - paired)
+
+
+def _ssh3_halves_differ(session_keys: dict) -> bool:
+    """The two directions use four different 32-byte halves (K_2 || K_1 of each direction)."""
+    halves = [k[i:i + 32] for k in session_keys.values() for i in (0, 32)]
+    return len(set(halves)) == 4
+
+
+def _ssh3_control(prover, key: bytes) -> tuple:
+    """Prove *key* on the process's own memory (*prover*), then every one-bit flip of it (one per 32-byte
+    half) must prove nothing, by either oracle. Returns ``(proof label of the real key, flips tried)``."""
+    real = prover.prove_chacha(key)
+    assert real is not None, "the real key does not prove on its own process's memory"
+    flips = (0, 511)   # one bit in each 32-byte half
+    for bit in flips:
+        bad = F.flip(key, bit)
+        assert prover.chacha_state(bad) is None, (key[:4].hex(), bit)
+        assert prover.chacha_residue(bad) is None, (key[:4].hex(), bit)
+    return real.detail.split(":")[0], len(flips)
+
+
+@pytest.mark.parametrize("stem", SSH3_STEMS)
+@pytest.mark.parametrize("tree", sorted(TREES))
+def test_C_SSH3_chacha_keys_proven_from_memory_alone(tree, stem, vols, symbol_dirs, claim):
+    claim("C-SSH3", tree)
+    started = time.monotonic()
+    rows, _out, _res, truth = _on_capture(vols, tree, claim, stem, symbol_dirs, [SSH_PLUGIN])
+    chacha = _ssh3_chacha_rows(rows)
+    assert chacha and {r["Proven"] for r in chacha} <= set(SSH3_ORACLES), [
+        (r["PID"], r["Proven"]) for r in chacha if r["Proven"] not in SSH3_ORACLES]
+    roles = {r["PID"]: r["Process"] for r in chacha}
+    assert set(roles.values()) == set(SSH3_ROLES), roles
+    keys = _ssh3_keys_by_pid(chacha)
+    sessions, unpaired = _ssh3_sessions(keys, roles)
+    by_server = {s["server"]: s for s in truth["ssh"]}
+    openssh, dropbear = by_server["openssh"], by_server["dropbear"]
+    assert [roles[p] for p in sessions[openssh["client_pid"]]] == ["sshd"]
+    assert sessions[dropbear["client_pid"]] == [int(dropbear["server_pids"])]
+    assert roles[int(dropbear["server_pids"])] == "dropbear"
+    for client, peers in sessions.items():
+        for peer in peers:   # the peer's c2s is the client's c2s, its s2c the client's s2c
+            assert keys[peer] == keys[client], (client, peer)
+        assert _ssh3_halves_differ(keys[client]), client
+    assert all(roles[p] == "sshd" and p not in (openssh["client_pid"], dropbear["client_pid"]) for p in unpaired)
+    counts = {SSH3_ROLES[role]: sum(1 for r in chacha if r["Process"] == role) for role in SSH3_ROLES}
+    by_oracle = {o: sum(1 for r in chacha if r["Proven"] == o) for o in SSH3_ORACLES}
+    print("C-SSH3 %s %s %d chacha rows, by role %s, by oracle %s, %d sessions, unpaired sshd %s, %.1fs" % (
+        _case_id(stem), tree, len(chacha), counts, by_oracle, len(sessions), unpaired, time.monotonic() - started))
+    assert len(chacha) == 10 and counts == {"OpenSSH client": 4, "sshd": 4, "Dropbear": 2}, counts
+
+
+@pytest.mark.parametrize("stem", SSH3_STEMS)
+@pytest.mark.parametrize("tree", sorted(TREES))
+def test_C_SSH3_one_flipped_bit_proves_nothing(tree, stem, vols, symbol_dirs, claim):
+    """Negative control on each proven process's own memory (its ``memdiver.extract`` slice, which
+    C-EXT1 shows equals the process view): the real key proves, the one-bit-off keys do not."""
+    claim("C-SSH3", tree)
+    started = time.monotonic()
+    vol = _tree(vols, tree, claim)
+    files, _truth = _capture(stem)
+    symbols = symbol_dirs(stem)
+    chacha = _ssh3_chacha_rows(vol.run(files[".lime"], [SSH_PLUGIN], symbols=symbols)[0])
+    claim.version(vol.version)
+    from memdiver.vol3plugins.memdiver import ssh_memproof
+    from tests.test_vol3plugins_memdiver_ssh import memory_from_msl
+    held = _ssh3_keys_by_pid(chacha)
+    slices = _extract_slice(vol, files, symbols, sorted(held), out_dir=vol.work / ("ssh3-%s" % _case_id(stem)))
+    controls = []
+    for pid, path in sorted(slices.items()):    # each slice is decoded once
+        prover = ssh_memproof.MemoryProver(memory_from_msl(path, writable_only=False))
+        for direction in ("c2s", "s2c"):
+            controls.append((pid, direction) + _ssh3_control(prover, held[pid][direction]))
+    print("C-SSH3 control %s %s: %d keys, real proven and %d one-bit flips each unproven (%s), %.1fs" % (
+        _case_id(stem), tree, len(controls), controls[0][3], sorted({c[2] for c in controls}),
+        time.monotonic() - started))
+    assert len(controls) == 10
+
+
+def test_ssh3_session_pairing_and_flip_helpers():
+    a, b = bytes(range(64)), bytes(range(64, 128))
+    keys = {1: {"c2s": a, "s2c": b}, 2: {"c2s": a, "s2c": b}, 3: {"c2s": b, "s2c": a}, 4: {"c2s": a, "s2c": a}}
+    roles = {1: "ssh", 2: "sshd", 3: "sshd", 4: "sshd"}
+    assert _ssh3_sessions(keys, roles) == ({1: [2]}, [3, 4])     # swapped or one-sided is no peer
+    assert _ssh3_halves_differ(keys[1]) and not _ssh3_halves_differ(keys[4])
+    flip = F.flip
+    assert flip(a, 255) != a and flip(flip(a, 255), 255) == a
+    assert sum(x != y for x, y in zip(a, flip(a, 9))) == 1
+
+
+# --------------------------------------------------------------------------- C-SSH4 (AES/HMAC, memory proofs)
+
+
+def _ssh4_truth_keys(truth: dict) -> dict:
+    """``{(group, name): {key hex}}`` of the sidecar's ``siblings.<group>-<n>.<name>`` keys (enc/mac only)."""
+    found = {}
+    for entry in truth["keys"]:
+        match = re.fullmatch(r"siblings\.(dropbear|openssh)-\d+\.((?:enc|mac)_(?:c2s|s2c))", entry["id"])
+        if match:
+            found.setdefault(match.groups(), set()).add(entry["hex"].lower())
+    return found
+
+
+def _ssh4_session_rows(rows, members: set) -> list:
+    """Tier B/C AES and HMAC-SHA2 key rows of the sibling sessions (IV rows excluded)."""
+    return [r for r in rows if r["PID"] in members and r["Tier"] in ("B", "C")
+            and r["Kind"] in ("key", "mac") and r["Cipher"].startswith(("aes", "hmac-sha2"))]
+
+
+def _ssh4_row_matches_truth(row: dict, truth_keys: dict) -> bool:
+    group = "dropbear" if row["Process"] == "dropbear" else "openssh"
+    kind = "enc" if row["Kind"] == "key" else "mac"
+    names = ["%s_%s" % (kind, row["Direction"])] if row["Direction"] in ("c2s", "s2c") else [
+        "%s_c2s" % kind, "%s_s2c" % kind]
+    return any(row["KeyHex"] in truth_keys.get((group, name), ()) for name in names)
+
+
+@pytest.mark.parametrize("stem", [STEM_V2B, STEM_V2C])
+@pytest.mark.parametrize("tree", sorted(TREES))
+def test_C_SSH4_aes_and_hmac_keys_of_the_sibling_sessions_equal_the_ground_truth(
+        tree, stem, vols, symbol_dirs, claim):
+    claim("C-SSH4", tree)
+    started = time.monotonic()
+    rows, _out, _res, truth = _on_capture(vols, tree, claim, stem, symbol_dirs, [SSH_PLUGIN])
+    groups = _sib_members(truth)
+    members = set(groups["dropbear"]) | set(groups["openssh"])
+    wanted = _ssh4_session_rows(rows, members)
+    truth_keys = _ssh4_truth_keys(truth)
+    wrong = [(r["PID"], r["Kind"], r["Proven"]) for r in wanted
+             if r["Proven"] != "oracle:derived-state" or not _ssh4_row_matches_truth(r, truth_keys)]
+    counts = {(r["Process"], r["Kind"]): 0 for r in wanted}
+    for r in wanted:
+        counts[(r["Process"], r["Kind"])] += 1
+    print("C-SSH4 %s %s %d AES/HMAC rows %s, %d derived-state and equal to the ground truth, %.1fs" % (
+        _case_id(stem), tree, len(wanted), sorted(counts.items()), len(wanted) - len(wrong),
+        time.monotonic() - started))
+    assert not wrong, wrong
+    assert counts == {("dropbear", "key"): 8, ("sshd", "key"): 8, ("sshd", "mac"): 8}, counts
+
+
+def test_ssh4_row_matches_truth_by_direction():
+    truth_keys = {("openssh", "enc_c2s"): {"aa"}, ("openssh", "enc_s2c"): {"bb"}, ("dropbear", "enc_s2c"): {"cc"}}
+    row = {"Process": "sshd", "Kind": "key", "Direction": "c2s", "KeyHex": "aa"}
+    assert _ssh4_row_matches_truth(row, truth_keys)
+    assert not _ssh4_row_matches_truth(dict(row, KeyHex="bb"), truth_keys)        # the other direction's key
+    assert _ssh4_row_matches_truth({"Process": "dropbear", "Kind": "key", "Direction": "?", "KeyHex": "cc"}, truth_keys)
+    assert not _ssh4_row_matches_truth({"Process": "dropbear", "Kind": "mac", "Direction": "?", "KeyHex": "cc"}, truth_keys)
+
+
+# --------------------------------------------------------------------------- C-PKT1 (packet export)
+
+PKT1_WG_PLUGIN = "linux.wireguard"
+
+
+class Pkt1Case(NamedTuple):
+    """One C-PKT1 run: the plugin, its ``--export`` format, and the exact counts of the 2.27.0 and 2.28.2 runs
+    (packets; labels per packet = the keys a WireGuard packet names, 0 = not checked)."""
+    protocol: str
+    stem: str
+    plugin: str
+    export: str
+    packets: int
+    labels: int
+
+    @property
+    def name(self) -> str:
+        return "%s-%s" % ("wg" if self.protocol == "wireguard" else self.protocol, _case_id(self.stem))
+
+
+PKT1_CASES = (
+    Pkt1Case("ssh", STEM_V2B, SSH_PLUGIN, "json", 36, 0),
+    Pkt1Case("ssh", STEM_V2C, SSH_PLUGIN, "json", 37, 0),
+    Pkt1Case("wireguard", STEM_V2B, PKT1_WG_PLUGIN, "keylog", 9, 2),
+    Pkt1Case("wireguard", STEM_V2C, PKT1_WG_PLUGIN, "keylog", 7, 2),
+)
+PKT1_BANNER = b"SSH-2.0-MemDiver_synthetic"
+
+
+def _pkt1_fingerprint(key: bytes) -> str:
+    return hashlib.sha256(key).hexdigest()[:8]
+
+
+def _pkt1_keys(out: Path) -> dict:
+    """``{fingerprint: key}`` from the plugin's OWN ``--export`` files of the run (never the ground truth)."""
+    keys = {}
+    for path in out.glob("ssh_keys.json"):
+        for process in json.loads(path.read_text()):
+            for row in process["rows"]:
+                if row.get("key_hex"):
+                    key = bytes.fromhex(row["key_hex"])
+                    keys[_pkt1_fingerprint(key)] = key
+    for path in out.glob("*.wg-transport.json"):
+        for entry in json.loads(path.read_text())["keypairs"]:
+            for name in ("send_key", "recv_key"):
+                if entry.get(name):
+                    key = base64.b64decode(entry[name])
+                    keys[_pkt1_fingerprint(key)] = key
+    return keys
+
+
+def _pkt1_xor(left: bytes, right: bytes) -> bytes:
+    return bytes(a ^ b for a, b in zip(left, right))
+
+
+def _pkt1_ssh_verifies(entry: dict, key: bytes, plain: bytes, wire) -> bool:
+    """OpenSSH ChaCha (mode P): the Poly1305 tag of the written wire bytes under the key's tag key,
+    and the plaintext equals the decryption; HMAC-SHA256 (mode A/C): the MAC of seq || plaintext."""
+    import hmac
+    from cryptography.hazmat.primitives.poly1305 import Poly1305
+    seq = entry["seq"]
+    if entry["mode"] == "P":
+        enc_len, body, tag = wire[:4], wire[4:-16], wire[-16:]
+        if Poly1305.generate_tag(F.stream(key[:32], 0, seq, 32), enc_len + body) != tag:
+            return False
+        length = int.from_bytes(_pkt1_xor(enc_len, F.stream(key[32:], 0, seq, 4)), "big")
+        text = _pkt1_xor(body, F.stream(key[:32], 1, seq, 64 + len(body))[:len(body)])
+        return length == len(body) and plain == length.to_bytes(4, "big") + text
+    tag = wire[-32:] if wire is not None else bytes.fromhex(entry["tag"]["hex"])
+    return hmac.new(key, seq.to_bytes(4, "big") + plain, "sha256").digest() == tag
+
+
+def _pkt1_wg_verifies(entry: dict, key: bytes, plain: bytes, wire) -> bool:
+    """WireGuard transport data: the header names the counter, the AEAD tag of the written wire bytes
+    verifies under the key, and the plaintext is the decrypted inner packet."""
+    from cryptography.hazmat.primitives.ciphers.aead import ChaCha20Poly1305
+    if wire[:4] != b"\x04\x00\x00\x00" or int.from_bytes(wire[8:16], "little") != entry["counter"]:
+        return False
+    try:
+        inner = ChaCha20Poly1305(key).decrypt(bytes(4) + wire[8:16], wire[16:], None)
+    except Exception:  # InvalidTag
+        return False
+    return inner[:len(plain)] == plain
+
+
+def _pkt1_reverify(index: dict, directory: Path, keys: dict) -> dict:
+    """``{"verified", "no_key"}`` over every index entry, from the written files and *keys* alone."""
+    verified = no_key = 0
+    for entry in index["packets"]:
+        key = keys.get(entry["key"]["fingerprint"])
+        if key is None:
+            no_key += 1
+            continue
+        plain = (directory / entry["files"]["plaintext"]).read_bytes()
+        wire = (directory / entry["files"]["wire"]).read_bytes() if entry["files"]["wire"] else None
+        check = _pkt1_ssh_verifies if entry["protocol"] == "ssh" else _pkt1_wg_verifies
+        assert check(entry, key, plain, wire), (entry["files"], entry["key"]["fingerprint"])
+        verified += 1
+    return {"verified": verified, "no_key": no_key}
+
+
+def _pkt1_tshark(pcap: Path):
+    """``(frames, "")`` from ``tshark -r`` (only a file-opens check; never a verdict input), or ``(None, reason)``."""
+    exe = shutil.which("tshark")
+    if exe is None:
+        return None, "tshark not on PATH"
+    done = subprocess.run([exe, "-r", str(pcap)], capture_output=True, text=True, timeout=120)
+    frames = [l for l in done.stdout.splitlines() if l.strip()]
+    if done.returncode != 0:
+        return None, "tshark exit %d" % done.returncode
+    return len(frames), ""
+
+
+def _pkt1_export_rows(rows: list) -> dict:
+    """``{kind: (status, detail)}`` of the packet-export / pcap-export rows (SSH and WireGuard columns differ)."""
+    found = {}
+    for r in rows:
+        kind = r.get("Kind") or r.get("Slot")
+        if kind in ("packet-export", "pcap-export"):
+            found[kind] = (r.get("Proven") or r.get("Status"), r.get("Detail") or r.get("Verified"))
+    return found
+
+
+def _pkt1_pcap_blocks(rows: list) -> tuple:
+    """``(blocks, banners)`` from the ``pcap-export`` row's detail: ``N pcapng block(s) incl. B synthetic SSH banner(s)``."""
+    detail = _pkt1_export_rows(rows)["pcap-export"][1]
+    match = re.search(r"(\d+) pcapng block\(s\) incl\. (\d+) synthetic SSH banner", detail)
+    assert match, detail
+    return int(match.group(1)), int(match.group(2))
+
+
+def _pkt1_run(vol, files, symbols, case, fresh: bool = False) -> tuple:
+    """Run the case's plugin dumping packets; returns ``(rows, out dir, packet dir, pcap path)``.
+    ``fresh``: the same command again (a second run into the same paths), not the memoised first run."""
+    packets, pcap = vol.work / ("pkt1-%s" % case.name), vol.work / ("pkt1-%s.pcapng" % case.name)
+    args = [case.plugin, "--export", case.export, "--dump-packets", str(packets), "--dump-pcap", str(pcap)]
+    rows, out, _res = vol.run(files[".lime"], args, symbols=symbols, fresh=fresh)
+    return rows, out, packets, pcap
+
+
+def _pkt1_assert(rows, out, packets, pcap, case) -> dict:
+    """The C-PKT1 body for one run; returns the numbers the printed line reports."""
+    expected, protocol = case.packets, case.protocol
+    exported = _pkt1_export_rows(rows)
+    assert {k: v[0] for k, v in exported.items()} == {"packet-export": "written", "pcap-export": "written"}, exported
+    index = json.loads((packets / "packets.json").read_text())
+    assert len(index["packets"]) == expected == index["counts"]["packets"], (len(index["packets"]), expected)
+    assert {e["protocol"] for e in index["packets"]} == {protocol}
+    if case.labels:   # WireGuard: every packet names the send and the recv key
+        assert all(len(e["keys"]) >= case.labels for e in index["packets"])
+    keys = _pkt1_keys(out)
+    assert keys, "the plugin's own --export wrote no key"
+    result = _pkt1_reverify(index, packets, keys)
+    assert result == {"verified": expected, "no_key": 0}, result
+    blobs = [p.read_bytes() for p in packets.iterdir()] + [pcap.read_bytes()]
+    F.assert_no_key_bytes(blobs, keys.values())   # no key bytes in the export
+    blocks, banners = _pkt1_pcap_blocks(rows)
+    per_packet = 1 if protocol == "ssh" else 2   # WireGuard: the inner IP packet and the wire frame
+    assert blocks == expected * per_packet + banners, (blocks, expected, banners)
+    assert pcap.read_bytes().count(PKT1_BANNER) == banners
+    assert banners == 0 if protocol == "wireguard" else banners > 0
+    assert b"synthetic" in pcap.read_bytes()   # the framing and banners are labelled as synthetic
+    frames, why = _pkt1_tshark(pcap)
+    if frames is not None:
+        assert frames == blocks, (frames, blocks)
+    return {"packets": expected, "verified": result["verified"], "blocks": blocks, "banners": banners,
+            "tshark": frames if frames is not None else "skipped (%s)" % why}
+
+
+def _pkt1_assert_refused(rows) -> None:
+    exported = _pkt1_export_rows(rows)
+    assert {k: v[0] for k, v in exported.items()} == {"packet-export": "refused", "pcap-export": "refused"}, exported
+    assert all("refusing to overwrite" in v[1] and "0 tag-verified" in v[1] for v in exported.values()), exported
+
+
+@pytest.mark.parametrize("stem, case", [(c.stem, c) for c in PKT1_CASES], ids=[c.name for c in PKT1_CASES])
+@pytest.mark.parametrize("tree", sorted(TREES))
+def test_C_PKT1_packets_reverify_from_the_written_files(tree, stem, case, vols, symbol_dirs, claim):
+    claim("C-PKT1", tree)
+    started = time.monotonic()
+    vol = _tree(vols, tree, claim)
+    files, _truth = _capture(stem)
+    symbols = symbol_dirs(stem)
+    rows, out, packets, pcap = _pkt1_run(vol, files, symbols, case)
+    claim.version(vol.version)
+    numbers = _pkt1_assert(rows, out, packets, pcap, case)
+    _pkt1_assert_refused(_pkt1_run(vol, files, symbols, case, fresh=True)[0])   # exit 0 (vol.run checks)
+    print("C-PKT1 %s %s %s %s, refused on re-run, %.1fs" % (
+        case.protocol, _case_id(stem), tree, numbers, time.monotonic() - started))
+
+
+def test_pkt1_verifiers_reject_a_flipped_byte_and_a_wrong_key():
+    from cryptography.hazmat.primitives.ciphers.aead import ChaCha20Poly1305
+    key, plain, counter = bytes(range(32)), b"E" + bytes(19), 7
+    nonce = counter.to_bytes(8, "little")
+    wire = b"\x04\x00\x00\x00" + bytes(4) + nonce + ChaCha20Poly1305(key).encrypt(bytes(4) + nonce, plain, None)
+    entry = {"counter": counter}
+    assert _pkt1_wg_verifies(entry, key, plain, wire)
+    assert not _pkt1_wg_verifies(entry, bytes(32), plain, wire)
+    assert not _pkt1_wg_verifies(entry, key, plain, wire[:-1] + bytes([wire[-1] ^ 1]))
+    assert not _pkt1_wg_verifies({"counter": 8}, key, plain, wire)
+    F.assert_no_key_bytes([b"nothing here"], [key])
+    for leak in (key, key.hex().encode(), key[:8], key[:8].hex().encode()):   # any form of the key is caught
+        with pytest.raises(AssertionError):
+            F.assert_no_key_bytes([b".." + leak], [key])
+
+
+# --------------------------------------------------------------------------- C-SSH5 (live acquisition SSH sessions, private image corpus)
+
+SSH5_IMAGE_ENV = "MEMDIVER_IMAGE_CORPUS"
+SSH5_COMMS = ("sshd", "sshd-session")
+SSH5_SIGMA = b"expand 32-byte k"
+SSH5_SEQ_MAX = 1024        # packet sequence numbers tried per ChaCha key
+SSH5_GCM_COUNTERS = 256    # invocation counters tried per AES-GCM key
+SSH5_MAX_LEN = 0x40000
+SSH5_STEMS = (
+    "alma-8_4.18.0-553.16.1.el8_10", "alma-9_5.14.0-427.el9", "arch_6.19.10-arch1-1",
+    "arista-eos-4.36.1F_5.10.165.Ar-48367454.4361F", "centos-7_3.10.0-1160.el7",
+    "cumulus-5.10.0_6.1.0-cl-1-amd64_avml", "debian-10_4.19.0-27-amd64", "debian-11_5.10.0-36-amd64",
+    "debian-12_6.1.0-28-amd64", "fedora-40_6.8.5-301.fc40.x86_64", "fedora-41_6.11.4-301.fc41.x86_64",
+    "opensuse-leap-15.6_6.4.0-150600.23-default", "opensuse-tumbleweed_6.14.0-1-default",
+    "rocky-9_5.14.0-427.el9", "ubuntu-18.04_4.15.0-213-generic", "ubuntu-20.04_5.4.0-216-generic",
+    "ubuntu-22.04_5.15.0-131-generic", "ubuntu-22.04_6.1.128-pakunoda-kallsymsall",
+    "ubuntu-22.04_6.1.128-pakunoda-kallsymsn", "ubuntu-22.04_6.1.128-pakunoda-nokallsyms",
+    "ubuntu-24.04_6.8.0-52-generic")
+_SSH5_RESIDUE = {"alma-8_4.18.0-553.16.1.el8_10", "centos-7_3.10.0-1160.el7", "debian-10_4.19.0-27-amd64",
+                 "ubuntu-18.04_4.15.0-213-generic", "ubuntu-20.04_5.4.0-216-generic"}
+#: Pinned per image (both trees unless ``SSH5_TREE_PINS`` says otherwise): proven rows as measured
+#: 2026-11-16 (one per direction of the one live session); ``(rows, oracle, cipher prefix)``.
+SSH5_PINS = {
+    stem: (2, "oracle:packet-residue" if stem in _SSH5_RESIDUE else "oracle:derived-state", "chacha20")
+    for stem in SSH5_STEMS if not stem.startswith(("arista", "cumulus", "arch_", "ubuntu-22.04_5.15"))}
+SSH5_PINS["opensuse-tumbleweed_6.14.0-1-default"] = (2, "oracle:derived-state", "aes128-gcm")
+SSH5_PINS["arista-eos-4.36.1F_5.10.165.Ar-48367454.4361F"] = (0, None, None)   # no SSH session in the image
+SSH5_PINS["cumulus-5.10.0_6.1.0-cl-1-amd64_avml"] = (0, None, None)
+#: Known limits: the plugin proves nothing here and the reason is a property of the image, not a pass.
+SSH5_LIMITS = {
+    "ubuntu-22.04_5.15.0-131-generic": "ARM64 image: no x86 task list, so no session process to prove",
+    "arch_6.19.10-arch1-1": "vol lists 0 tasks for this kernel: no process to select, so the claim is vacuous",
+}
+#: ``{(tree, stem): refusal text}``: a NAMED refusal of that tree (measured 2026-11-16: 2.27.0 cannot build
+#: the kernel layer of the image without kallsyms, 2.28.2 can); the pinned text must be in vol's refusal.
+SSH5_TREE_REFUSALS = {("stock", "ubuntu-22.04_6.1.128-pakunoda-nokallsyms"):
+                      "Unable to validate the plugin requirements"}
+
+
+def _ssh5_image(stem: str) -> tuple:
+    """``(lime, isf)`` of *stem* in ``MEMDIVER_IMAGE_CORPUS``: unset skips (optional corpus); set but without
+    the image is a corpus gap."""
+    root = os.environ.get(SSH5_IMAGE_ENV, "")
+    if not root:
+        _optional_corpus_missing(SSH5_IMAGE_ENV, "image")
+    lime = Path(root) / (stem + ".lime")
+    isf = next((p for p in (Path(root) / (stem + s) for s in (".isf.json", ".gt.isf.json")) if p.is_file()), None)
+    if not lime.is_file() or isf is None:
+        _optional_corpus_missing(SSH5_IMAGE_ENV, "%s.lime with its ISF" % stem)
+    return lime, isf
+
+
+def _ssh5_symbols(vol: Vol, stem: str, isf: Path) -> Path:
+    root = vol.work / ("ssh5-sym-" + stem)
+    if not root.exists():
+        (root / "linux").mkdir(parents=True)
+        (root / "linux" / (stem + ".json")).symlink_to(isf)
+    return root
+
+
+def _ssh5_run(vol: Vol, lime: Path, plugin: str, symbols: Path) -> tuple:
+    """``(rows, refusal)``: the rows of one vol run, or ``([], the run's named refusal / exit status)``."""
+    parsed, _out, result = vol.run(lime, [plugin], symbols=symbols, check=False)
+    if result.returncode == 0:
+        return parsed, None
+    text = result.stdout + result.stderr
+    named = _rob1_module().find_refusal(text)
+    return [], named or "exit %d: %s" % (result.returncode, " ".join(text.split())[-120:])
+
+
+def _ssh5_session_pids(pslist_rows: list) -> frozenset:
+    ssh = {r["PID"] for r in pslist_rows if r["COMM"] in SSH5_COMMS}
+    return frozenset(r["PID"] for r in pslist_rows if r["COMM"] in SSH5_COMMS and r["PPID"] in ssh)
+
+
+# -- the independent re-check: ``cryptography`` only, no MemDiver code; at most 8 hex chars of a key surface
+
+
+def _ssh5_keystream(key: bytes, counter: int, seq_or_nonce, count: int) -> bytes:
+    from cryptography.hazmat.primitives.ciphers import Cipher, algorithms
+    tail = seq_or_nonce if isinstance(seq_or_nonce, bytes) else seq_or_nonce.to_bytes(8, "big")
+    nonce16 = counter.to_bytes(8, "little") + tail
+    return Cipher(algorithms.ChaCha20(key, nonce16), mode=None).encryptor().update(bytes(count))
+
+
+def _ssh5_block_matches(key: bytes, window: bytes) -> bool:
+    """The 64-byte block cached in *window* (``sigma | key | 16 state words | block | trailer``) is the ChaCha20
+    block of *key*: OpenSSL's provider layout (counter as stored, one less, or 0) or libtomcrypt's."""
+    words, block = window[48:64], window[64:128]
+    counter = int.from_bytes(words[:8], "little")
+    if any(_ssh5_keystream(key, c, words[8:16], 64) == block for c in {counter, (counter - 1) % (1 << 64), 0}):
+        return True
+    if window[:16] != SSH5_SIGMA:
+        return False
+    low, high, iv0, iv1 = struct.unpack("<4I", words)
+    left, ivlen = struct.unpack("<QQ", window[128:144])
+    if not (16 <= left <= 64 and ivlen in (8, 12)):
+        return False
+    counter = ((low | high << 32) - 1) if ivlen == 8 else ((low - 1) | high << 32)
+    return counter >= 0 and _ssh5_keystream(key, counter, struct.pack("<2I", iv0, iv1), 64)[-left:] == block[-left:]
+
+
+def _ssh5_cached_blocks(segments: list, true_half: bytes, test_half: bytes) -> int:
+    """Windows around the occurrences of *true_half* whose cached ChaCha20 block *test_half* reproduces."""
+    hits = 0
+    for _va, data in segments:
+        at = data.find(true_half)
+        while at != -1:
+            window = data[at - 16:at + 128] if at >= 16 and at + 128 <= len(data) else None
+            hits += bool(window) and _ssh5_block_matches(test_half, window)
+            at = data.find(true_half, at + 1)
+    return hits
+
+
+def _ssh5_chacha_packets(segments: list, k2: bytes, k1: bytes, first_only: bool = False) -> int:
+    """OpenSSH wire-form packets in *segments* whose Poly1305 tag verifies under ``(k2, k1)`` for some
+    sequence number 0..1024: length = BE32(first 4 bytes xor ChaCha20(k1, 0, seq)), tag over length + body."""
+    import numpy as np
+    from cryptography.exceptions import InvalidSignature
+    from cryptography.hazmat.primitives.poly1305 import Poly1305
+    arrays = [(data, np.frombuffer(data, dtype=np.uint8)) for _va, data in segments if len(data) >= 24]
+    found = 0
+    for seq in range(SSH5_SEQ_MAX + 1):
+        head, polykey = _ssh5_keystream(k1, 0, seq, 4), None
+        for data, arr in arrays:
+            size = len(arr) - 20
+            mask = (arr[:size] == head[0]) & ((arr[1:size + 1] ^ head[1]) < (SSH5_MAX_LEN >> 16))
+            for at in map(int, np.flatnonzero(mask)):
+                length = int.from_bytes(bytes(a ^ b for a, b in zip(data[at:at + 4], head)), "big")
+                if length < 5 or at + 4 + length + 16 > len(data):
+                    continue
+                polykey = polykey or _ssh5_keystream(k2, 0, seq, 32)
+                try:
+                    Poly1305.verify_tag(polykey, data[at:at + 4 + length], data[at + 4 + length:at + 20 + length])
+                except InvalidSignature:
+                    continue
+                found += 1
+                if first_only:
+                    return found
+    return found
+
+
+def _ssh5_gcm_packets(segments: list, key: bytes, iv: bytes, first_only: bool = False) -> int:
+    """aes*-gcm@openssh.com packets (clear length || ciphertext || tag) that AES-GCM under *key* authenticates,
+    nonce = fixed IV part || BE64(invocation counter + n), n 0..256, the clear length as associated data."""
+    from cryptography.exceptions import InvalidTag
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    gcm, base = AESGCM(key), int.from_bytes(iv[4:], "big")
+    nonces = [iv[:4] + ((base + n) % (1 << 64)).to_bytes(8, "big") for n in range(SSH5_GCM_COUNTERS + 1)]
+    found = 0
+    for _va, data in segments:
+        at = data.find(b"\x00\x00")
+        while at != -1 and at + 4 <= len(data):
+            length = int.from_bytes(data[at:at + 4], "big")
+            if 16 <= length <= SSH5_MAX_LEN and length % 16 == 0 and at + 20 + length <= len(data):
+                for nonce in nonces:
+                    try:
+                        gcm.decrypt(nonce, data[at + 4:at + 20 + length], data[at:at + 4])
+                    except InvalidTag:
+                        continue
+                    found += 1
+                    break
+                if first_only and found:
+                    return found
+            at = data.find(b"\x00\x00", at + 1)
+    return found
+
+
+def _ssh5_recheck(segments: list, row: dict, ivs: dict) -> dict:
+    """Re-verify one proven row on its process's memory: a cached ChaCha20 block beside each key half, or an
+    authenticated packet; and every one-bit-off key matches nothing (``controls`` counts what it did match)."""
+    key = bytes.fromhex(row["KeyHex"])
+    if row["Cipher"].startswith("chacha20"):
+        k2, k1 = key[:32], key[32:]
+        cached = all(_ssh5_cached_blocks(segments, half, half) for half in (k2, k1))
+        packets = _ssh5_chacha_packets(segments, k2, k1, first_only=True)
+        controls = sum(_ssh5_cached_blocks(segments, half, F.flip(half, 0)) for half in (k2, k1))
+        controls += _ssh5_chacha_packets(segments, F.flip(k2, 0), k1) + _ssh5_chacha_packets(segments, k2, F.flip(k1, 0))
+    else:
+        iv = ivs[row["Direction"]]
+        cached, packets = False, _ssh5_gcm_packets(segments, key, iv, first_only=True)
+        controls = _ssh5_gcm_packets(segments, F.flip(key, 0), iv)
+    return {"cached_block": cached, "packets": packets, "controls": controls,
+            "verified": (cached or packets > 0) and controls == 0}
+
+
+def _ssh5_rechecks(vol: Vol, lime: Path, symbols: Path, proven: list, rows: list) -> list:
+    """``[(row, recheck)]`` for every proven row, on ONE ``memdiver.extract`` run over all its pids."""
+    from tests.test_vol3plugins_memdiver_ssh import memory_from_msl
+    pids = sorted({r["PID"] for r in proven})
+    slices = _extract_slice(vol, {".lime": lime}, symbols, pids, out_dir=vol.work / ("ssh5-" + lime.stem))
+    done = []
+    for pid in pids:
+        segments = memory_from_msl(slices[pid]).segments
+        ivs = {r["Direction"]: bytes.fromhex(r["KeyHex"]) for r in rows if r["PID"] == pid and r["Kind"] == "iv"}
+        done += [(r, _ssh5_recheck(segments, r, ivs)) for r in proven if r["PID"] == pid]
+    return done
+
+
+@pytest.mark.parametrize("stem", SSH5_STEMS)
+@pytest.mark.parametrize("tree", sorted(TREES))
+def test_C_SSH5_live_session_keys_proven_and_rechecked(tree, stem, vols, claim):
+    """Optional (``MEMDIVER_IMAGE_CORPUS``, a private corpus that is not published: self-consistency plus an
+    independent ``cryptography`` re-check, no ground truth). Per image and tree: every proven row belongs to a
+    ``sshd`` / ``sshd-session`` child of ``sshd`` (the acquisition session), the proven-row count is the pinned
+    one, and each proven row's key re-verifies on its process's memory with a one-bit-off key matching nothing."""
+    claim("C-SSH5", tree)
+    started = time.monotonic()
+    lime, isf = _ssh5_image(stem)
+    vol = _tree(vols, tree, claim)
+    symbols = _ssh5_symbols(vol, stem, isf)
+    if (tree, stem) in SSH5_TREE_REFUSALS:
+        _rows, refusal = _ssh5_run(vol, lime, "linux.pslist.PsList", symbols)
+        claim.version(vol.version)
+        print("C-SSH5 %s %s refused: %s" % (_case_id(stem), tree, refusal))
+        assert refusal and SSH5_TREE_REFUSALS[(tree, stem)] in refusal, refusal
+        return
+    pslist, refusal = _ssh5_run(vol, lime, "linux.pslist.PsList", symbols)
+    claim.version(vol.version)
+    assert refusal is None, refusal
+    sessions = _ssh5_session_pids(pslist)
+    ssh, refusal = _ssh5_run(vol, lime, SSH_PLUGIN, symbols)
+    assert refusal is None, refusal
+    proven = _rob1_module().proven_rows(ssh)
+    print("C-SSH5 %s %s: %d tasks, session pids %s, %d proven of %d rows" % (
+        _case_id(stem), tree, len(pslist), sorted(sessions), len(proven), len(ssh)))
+    if stem in SSH5_LIMITS:
+        assert not pslist or not sessions, "the known limit no longer holds: %s" % SSH5_LIMITS[stem]
+        assert not proven, "the known limit no longer holds: %s" % SSH5_LIMITS[stem]
+        pytest.skip("KNOWN LIMIT (%s): %s" % (_case_id(stem), SSH5_LIMITS[stem]))
+    count, oracle, cipher = SSH5_PINS[stem]
+    assert len(proven) == count, [(r["PID"], r["Proven"]) for r in proven]
+    assert {r["PID"] for r in proven} <= sessions
+    assert all(r["Process"] in SSH5_COMMS for r in proven)
+    assert all(r["Proven"] == oracle and r["Cipher"].startswith(cipher) for r in proven), [
+        (r["Proven"], r["Cipher"]) for r in proven]
+    verdicts = _ssh5_rechecks(vol, lime, symbols, proven, ssh) if proven else []
+    assert all(v["verified"] for _r, v in verdicts), [(r["PID"], r["Direction"], v) for r, v in verdicts]
+    print("C-SSH5 %s %s: %d rows [%s], re-check: cached block %d, tag-valid packets %d, controls %d, %.1fs" % (
+        _case_id(stem), tree, len(proven), oracle, sum(v["cached_block"] for _r, v in verdicts),
+        sum(v["packets"] for _r, v in verdicts), sum(v["controls"] for _r, v in verdicts),
+        time.monotonic() - started))
+
+
+def test_ssh5_recheck_helpers_accept_a_sealed_packet_and_reject_a_flipped_key():
+    """Self-test of the C-SSH5 re-check (no vol, no corpus): a packet sealed by the fixtures verifies, a one-bit-off
+    key matches nothing, and the cached-block window test agrees."""
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    key, pad = bytes(range(64)), bytes(40)
+    memory = [(0x1000, pad + F.wire(key, seq=7) + pad)]
+    assert _ssh5_chacha_packets(memory, key[:32], key[32:]) == 1
+    assert _ssh5_chacha_packets(memory, F.flip(key[:32], 0), key[32:]) == 0
+    assert _ssh5_chacha_packets(memory, key[:32], F.flip(key[32:], 0)) == 0
+    half = key[:32]
+    words = (3).to_bytes(8, "little") + bytes(8)
+    window = bytes(16) + half + words + _ssh5_keystream(half, 3, bytes(8), 64) + bytes(16)
+    assert _ssh5_cached_blocks([(0, window)], half, half) == 1
+    assert _ssh5_cached_blocks([(0, window)], half, F.flip(half, 0)) == 0
+    aes, iv, plain = bytes(range(16)), bytes(range(12)), bytes(32)
+    length = len(plain).to_bytes(4, "big")
+    packet = length + AESGCM(aes).encrypt(iv[:4] + (int.from_bytes(iv[4:], "big") + 2).to_bytes(8, "big"), plain, length)
+    assert _ssh5_gcm_packets([(0, pad + packet)], aes, iv) == 1
+    assert _ssh5_gcm_packets([(0, pad + packet)], F.flip(aes, 0), iv) == 0

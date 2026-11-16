@@ -9,7 +9,11 @@ judges it by ONE rule:
   "unsupported" message, or vol itself saying the image/ISF cannot satisfy the plugin);
 * ``fail`` (``✗``): a traceback, an unexplained non-zero exit, or a ``proven`` row on an image
   that does not contain the target (the negative control);
-* ``timeout`` (``T``): the wall-clock ceiling hit.
+* ``timeout`` (``T``): the wall-clock ceiling hit;
+* ``positive`` (``P``, counts as a pass): ONLY for a plugin with ``session_positive`` (``memdiver.ssh``) on the
+  IMAGE corpus, when every ``proven`` row's pid is an ``sshd``/``sshd-session`` process whose parent is also
+  ``sshd``/``sshd-session`` (taken from the image's ``linux.pslist`` run). Those images were acquired over
+  an SSH session, so the live session's keys are really in them; any other proven row stays ``fail``.
 
 "Contains the target": for the reference captures the ``<stem>.secrets.json`` sidecar says which
 features exist (``dmcrypt``, ``ssh``, ``gocryptfs``...); a plugin whose feature is absent is a
@@ -24,6 +28,22 @@ Inputs are environment variables only (never paths in the repo):
 * ``MEMDIVER_VOL3_ALT_VOL_PY`` a second tree's ``vol.py`` (e.g. 2.28.2);
 * ``MEMDIVER_VOL3_ALT_PYTHON`` that tree's interpreter (default: the launcher's own resolution).
 
+Opt-in columns (``--extra``; :data:`EXTRA_PLUGINS`, not part of :data:`DEFAULT_PLUGINS`, so the C-ROB1
+cell counts do not move): ``memdiver.sibling_diff.SiblingDiff`` and ``memdiver.extract.Extract``. Both
+need a selector, and the matrix chooses one per (tree, image) from a ``linux.pslist.PsList`` run:
+
+* ``Extract --pid P --out-dir D``: P is the lowest userspace pid (pid 1 when listed; kernel threads,
+  ``PPID`` 2, and pid 2 are skipped); D is a fresh scratch dir, deleted after the cell;
+* ``SiblingDiff --comm C``: C is the userspace command with the most processes (at least two, ties by
+  name), i.e. the largest sibling group the image really has;
+* no userspace process listed (stock ``linux.pslist`` returns 0 rows on some images): the plugin runs
+  with no selector and its own ``refused`` row names why.
+
+Both plugins print a ``refused`` row (Status/Code/Detail) with exit 0 instead of failing. For these
+columns (``refused_rows``) a result whose rows ALL are ``refused`` counts as a NAMED REFUSAL (``R``,
+note ``code: detail``), never as a silent-empty failure and never as a pass. Neither column can prove
+anything (no ``Proven`` column; a proven row would still fail the negative control).
+
 Resumable: cells already in ``--results`` are skipped. At most two vol processes run at once and
 never two on the same (tree, image), because one private ``--cache-path`` per pair is not safe to
 share.
@@ -33,11 +53,13 @@ share.
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 import dataclasses
 import json
 import logging
 import os
 import re
+import shutil
 import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -51,8 +73,11 @@ from memdiver.engine import vol3_subproc as sub  # noqa: E402
 
 logger = logging.getLogger("vol3_matrix")
 
-PASS, REFUSAL, FAIL, TIMEOUT = "pass", "refusal", "fail", "timeout"
-SYMBOL = {PASS: "✓", REFUSAL: "R", FAIL: "✗", TIMEOUT: "T"}
+PASS, REFUSAL, FAIL, TIMEOUT, POSITIVE = "pass", "refusal", "fail", "timeout", "positive"
+SYMBOL = {PASS: "✓", REFUSAL: "R", FAIL: "✗", TIMEOUT: "T", POSITIVE: "P"}
+#: Statuses that count as a pass in the summary (a ``P`` is a pass with a stronger claim).
+PASSING = (PASS, POSITIVE)
+SESSION_COMMS = frozenset({"sshd", "sshd-session"})
 MAX_WORKERS = max(1, min(2, os.cpu_count() or 1))  # the default pool size; --workers overrides
 DEFAULT_TIMEOUT = 900
 
@@ -69,6 +94,10 @@ class PluginSpec:
     feature: Optional[str] = None  # sidecar key; None = never expected to prove anything
     where: str = "suite"           # "suite" = vol3plugins/, "sample" = samples/plugins/
     expect_rows: bool = False      # a Linux image always has processes/keys: 0 rows = silent no-op
+    target: Optional[str] = None   # "pid" | "comm": the matrix picks the selector from a pslist run
+    refused_rows: bool = False     # all-``refused`` rows (Status/Code/Detail) = a named refusal
+    scratch_out_dir: bool = False  # the plugin writes files: give it a fresh ``--out-dir``, deleted after
+    session_positive: bool = False  # image corpus: proven rows of an SSH-session child count as ``P``
 
     @property
     def label(self) -> str:
@@ -77,7 +106,7 @@ class PluginSpec:
 
 DEFAULT_PLUGINS: Tuple[PluginSpec, ...] = (
     PluginSpec("memdiver.page_sharing.PageSharing", ("--group",), expect_rows=True),
-    PluginSpec("memdiver.ssh.SSHKeys", feature="ssh"),
+    PluginSpec("memdiver.ssh.SSHKeys", feature="ssh", session_positive=True),
     PluginSpec("memdiver.wireguard_go.WireGuardGo", feature="wireguard_go"),
     PluginSpec("linux.dmcrypt.DmCrypt", ("--verbose",), feature="dmcrypt"),
     PluginSpec("linux.wireguard.WireGuard", feature="wireguard"),
@@ -87,12 +116,20 @@ DEFAULT_PLUGINS: Tuple[PluginSpec, ...] = (
     PluginSpec("memdiver_gocryptfs.MemDiverSynthGocryptfs", feature="gocryptfs", where="sample"),
 )
 
-#: Reference captures of the secrets corpus (v1, v2b, v2c, v2d).
+#: The opt-in columns (``--extra``): the sibling differential and the process extractor.
+EXTRA_PLUGINS: Tuple[PluginSpec, ...] = (
+    PluginSpec("memdiver.sibling_diff.SiblingDiff", target="comm", refused_rows=True),
+    PluginSpec("memdiver.extract.Extract", target="pid", refused_rows=True, scratch_out_dir=True),
+)
+
+#: The six published reference captures of the secrets corpus (v1 4-level, v1 LA57, v2b, v2c, v2d, v2e).
 REFERENCE_STEMS = {
     "v1": "ubuntu-24.04-secrets-x86-4level_6.8.0-136-generic",
+    "v1-la57": "ubuntu-24.04-secrets-x86-la57_6.8.0-136-generic",
     "v2b": "ubuntu-24.04-secrets-x86-4level-v2b_6.8.0-136-generic",
     "v2c": "ubuntu-24.04-secrets-x86-la57-v2c_6.8.0-136-generic",
     "v2d": "ubuntu-24.04-secrets-x86-4level-v2d_6.8.0-136-generic",
+    "v2e": "ubuntu-24.04-secrets-x86-4level-v2e_6.8.0-136-generic",
 }
 
 
@@ -205,6 +242,13 @@ def find_refusal(text: str) -> Optional[str]:
     return None
 
 
+def refused_rows_reason(rows: Sequence[dict]) -> Optional[str]:
+    """``code: detail`` when EVERY row is a ``Status == refused`` row (first row's reason), else ``None``."""
+    if rows and all(r.get("Status") == "refused" for r in rows):
+        return ("%s: %s" % (rows[0].get("Code", "?"), rows[0].get("Detail", "")))[:140]
+    return None
+
+
 def all_rows_refuse(rows: Sequence[dict]) -> Optional[str]:
     """The refusal named by EVERY row (a coded ``error:`` verdict each), else ``None``."""
     verdicts = [_error_verdict(r) for r in rows]
@@ -219,9 +263,27 @@ class Verdict:
     proven: int = 0
 
 
+def session_child_pids(pslist_rows: Sequence[dict]) -> FrozenSet[int]:
+    """Pids of ``sshd``/``sshd-session`` processes whose parent is also one (an acquisition session)."""
+    ssh_pids = {r["PID"] for r in pslist_rows if r.get("COMM") in SESSION_COMMS}
+    return frozenset(r["PID"] for r in pslist_rows
+                     if r.get("COMM") in SESSION_COMMS and r.get("PPID") in ssh_pids)
+
+
+def _is_session_positive(plugin: PluginSpec, image: Image, proven: Sequence[dict],
+                         session_pids: FrozenSet[int]) -> bool:
+    """Every proven row belongs to an SSH-session child, on an image corpus that holds no planted secret."""
+    return (plugin.session_positive and image.corpus == "image"
+            and all(r.get("PID") in session_pids for r in proven))
+
+
 def judge(run: Optional["sub.VolRun"], plugin: PluginSpec, image: Image,
-          allowlist: FrozenSet[Tuple[str, str]] = PROVEN_ALLOWLIST) -> Verdict:
-    """The pass rule for one cell. ``run`` is ``None`` when the wall-clock ceiling was hit."""
+          allowlist: FrozenSet[Tuple[str, str]] = PROVEN_ALLOWLIST,
+          session_pids: FrozenSet[int] = frozenset()) -> Verdict:
+    """The pass rule for one cell. ``run`` is ``None`` when the wall-clock ceiling was hit.
+
+    ``session_pids``: the image's SSH-session child pids (:func:`session_child_pids`); empty when it has none.
+    """
     if run is None:
         return Verdict(TIMEOUT, "wall-clock ceiling")
     if TRACEBACK.search(run.stderr_tail or ""):
@@ -233,9 +295,13 @@ def judge(run: Optional["sub.VolRun"], plugin: PluginSpec, image: Image,
         return (Verdict(REFUSAL, refusal) if refusal
                 else Verdict(FAIL, "exit %d: %s" % (run.returncode, _last_line(run.stderr_tail))))
     if proven and not _may_prove(plugin, image, allowlist):
+        if _is_session_positive(plugin, image, proven, session_pids):
+            return Verdict(POSITIVE, "%d proven row(s) from the live SSH acquisition session" % len(proven),
+                           len(run.rows), len(proven))
         return Verdict(FAIL, "%d proven row(s) on an image without the target" % len(proven),
                        len(run.rows), len(proven))
-    refusal = all_rows_refuse(run.rows) or (not run.rows and find_refusal(run.stderr_tail))
+    refusal = (all_rows_refuse(run.rows) or (plugin.refused_rows and refused_rows_reason(run.rows))
+               or (not run.rows and find_refusal(run.stderr_tail)))
     if refusal:
         verdict.status, verdict.note = REFUSAL, refusal
     elif plugin.expect_rows and not run.rows:
@@ -292,8 +358,11 @@ class ResultStore:
     def __init__(self, path: Path) -> None:
         self.path, self._lock = path, threading.Lock()
         self.cells: Dict[str, dict] = {}
+        self.pslists: Dict[str, List[dict]] = {}  # "tree|stem" -> pslist rows the selectors used
         if path.is_file():
-            self.cells = {c["key"]: c for c in json.loads(path.read_text()).get("cells", [])}
+            data = json.loads(path.read_text())
+            self.cells = {c["key"]: c for c in data.get("cells", [])}
+            self.pslists = data.get("pslists", {})
 
     def has(self, key: str) -> bool:
         return key in self.cells
@@ -301,36 +370,114 @@ class ResultStore:
     def add(self, cell: dict) -> None:
         with self._lock:
             self.cells[cell["key"]] = cell
-            tmp = self.path.with_suffix(self.path.suffix + ".tmp")
-            tmp.write_text(json.dumps({"cells": list(self.cells.values())}, indent=1))
-            os.replace(tmp, self.path)
+            self._write()
+
+    def add_pslist(self, key: str, rows: List[dict]) -> None:
+        with self._lock:
+            self.pslists[key] = rows
+            self._write()
+
+    def _write(self) -> None:
+        tmp = self.path.with_suffix(self.path.suffix + ".tmp")
+        tmp.write_text(json.dumps({"cells": list(self.cells.values()), "pslists": self.pslists}, indent=1))
+        os.replace(tmp, self.path)
 
 
 # --------------------------------------------------------------------------- running
 
-#: ``runner(plugin, image, tree)`` -> VolRun, or ``None`` on timeout. Injectable for tests.
+#: ``runner(plugin, image, tree)`` -> VolRun, or ``None`` on timeout. Injectable for tests. A runner MAY
+#: also have ``session_pids(image, tree)`` -> the image's SSH-session child pids (see ``run_cell``).
 Runner = Callable[[PluginSpec, Image, str], Optional["sub.VolRun"]]
 
+PSLIST_FIELDS = ("PID", "PPID", "COMM")
 
-def make_runner(launchers: Dict[str, "sub.Vol3Launcher"], work: Path, timeout: int) -> Runner:
-    """The real runner: ``run_vol`` with a private symbols dir and ``--cache-path`` per (tree, image)."""
-    plugin_dirs = {"suite": REPO / "vol3plugins", "sample": REPO / "samples" / "plugins"}
 
-    def run(plugin: PluginSpec, image: Image, tree: str):
-        symbols = _symbol_dir(work, image)
-        cache = work / ("cache-%s-%s" % (tree, image.stem))  # one vol cache per (tree, image)
+class MatrixRunner:
+    """The real runner: ``run_vol`` with a private symbols dir and ``--cache-path`` per (tree, image).
+
+    One ``linux.pslist`` run per (tree, image) feeds the ``--pid``/``--comm`` selectors and the SSH-session
+    rule; its (PID, PPID, COMM) rows are kept in the :class:`ResultStore` so a resumed run never repeats it.
+    """
+
+    def __init__(self, launchers: Dict[str, "sub.Vol3Launcher"], work: Path, timeout: int,
+                 store: Optional[ResultStore] = None) -> None:
+        self.launchers, self.work, self.timeout = launchers, work, timeout
+        self.store = store or ResultStore(work / "pslists.json")
+        self._failed_pslists: set = set()  # "tree|stem" whose pslist failed this session
+        self.plugin_dirs = {"suite": REPO / "vol3plugins", "sample": REPO / "samples" / "plugins"}
+
+    def _spec(self, plugin: PluginSpec, image: Image, tree: str, args: Sequence[str]):
+        symbols = _symbol_dir(self.work, image)
+        cache = self.work / ("cache-%s-%s" % (tree, image.stem))  # one vol cache per (tree, image)
         cache.mkdir(parents=True, exist_ok=True)
-        spec = dataclasses.replace(
-            sub.named_plugin_spec(plugin.name, image.lime, plugin_dirs=[plugin_dirs[plugin.where]],
-                                  symbol_dirs=[symbols], plugin_args=plugin.args,
-                                  output_dir=_out_dir(work, tree, image, plugin)),
+        return dataclasses.replace(
+            sub.named_plugin_spec(plugin.name, image.lime, plugin_dirs=[self.plugin_dirs[plugin.where]],
+                                  symbol_dirs=[symbols], plugin_args=args,
+                                  output_dir=_out_dir(self.work, tree, image, plugin)),
             cache_path=str(cache))
+
+    def pslist(self, image: Image, tree: str) -> List[dict]:
+        """The (PID, PPID, COMM) rows of the image's ``linux.pslist`` run (``[]`` when it lists none)."""
+        key = "%s|%s" % (tree, image.stem)
+        if key in self.store.pslists:  # one pslist per (tree, image); a group's cells run in turn
+            return self.store.pslists[key]
+        if key not in self._failed_pslists:
+            try:
+                done = sub.run_vol(self.launchers[tree], self._spec(PluginSpec("linux.pslist.PsList"),
+                                                                    image, tree, ()), timeout=self.timeout)
+            except sub.subprocess.TimeoutExpired:
+                done = None
+            if done is not None and done.returncode == 0:
+                self.store.add_pslist(key, [{k: r.get(k) for k in PSLIST_FIELDS} for r in done.rows])
+                return self.store.pslists[key]
+            # a timeout / failed run is not "no processes": never persisted, retried on resume
+            self._failed_pslists.add(key)
+        return []
+
+    def session_pids(self, image: Image, tree: str) -> FrozenSet[int]:
+        return session_child_pids(self.pslist(image, tree))
+
+    def selector(self, plugin: PluginSpec, image: Image, tree: str) -> Tuple[str, ...]:
+        """``--pid P`` / ``--comm C`` for a ``target`` plugin (empty when the image lists no userspace)."""
+        value = pick_target(plugin.target, self.pslist(image, tree))
+        return () if value is None else ("--" + plugin.target, value)
+
+    def __call__(self, plugin: PluginSpec, image: Image, tree: str):
+        args = tuple(plugin.args) + (self.selector(plugin, image, tree) if plugin.target else ())
+        scratch = None
+        if plugin.scratch_out_dir:  # a fresh dir the plugin may write into; never kept
+            scratch = self.work / "extract" / tree / image.stem
+            shutil.rmtree(scratch, ignore_errors=True)
+            scratch.mkdir(parents=True)
+            args += ("--out-dir", str(scratch))
         try:
-            return sub.run_vol(launchers[tree], spec, timeout=timeout)
+            return sub.run_vol(self.launchers[tree], self._spec(plugin, image, tree, args), timeout=self.timeout)
         except sub.subprocess.TimeoutExpired:
             return None
+        finally:
+            if scratch is not None:
+                shutil.rmtree(scratch, ignore_errors=True)
 
-    return run
+
+def make_runner(launchers: Dict[str, "sub.Vol3Launcher"], work: Path, timeout: int,
+                store: Optional[ResultStore] = None) -> MatrixRunner:
+    """The real runner (see :class:`MatrixRunner`); *store* persists its pslist rows with the results."""
+    return MatrixRunner(launchers, work, timeout, store)
+
+
+def pick_target(kind: str, rows: Sequence[dict]) -> Optional[str]:
+    """The selector value for ``target`` *kind* from ``linux.pslist`` rows, or ``None`` (none userspace).
+
+    Userspace = not pid 2 (``kthreadd``) and ``PPID`` not 2. ``pid``: the lowest such pid; ``comm``: the
+    command with the most processes (at least two; ties broken by name).
+    """
+    user = [r for r in rows if isinstance(r.get("PID"), int) and r["PID"] >= 1
+            and r["PID"] != 2 and r.get("PPID") != 2]
+    if kind == "pid":
+        return str(min(r["PID"] for r in user)) if user else None
+    counts = Counter(row.get("COMM") or "" for row in user)
+    groups = sorted(((-n, comm) for comm, n in counts.items() if n >= 2 and comm))
+    return groups[0][1] if groups else None
 
 
 def _symbol_dir(work: Path, image: Image) -> Path:
@@ -343,6 +490,16 @@ def _out_dir(work: Path, tree: str, image: Image, plugin: PluginSpec) -> Path:
     return directory
 
 
+def _session_pids_if_needed(runner: Runner, run: Optional["sub.VolRun"], plugin: PluginSpec,
+                            image: Image, tree: str) -> FrozenSet[int]:
+    """The image's SSH-session pids, asked of the runner (a ``linux.pslist`` run) only when the cell
+    could become ``P``: a ``session_positive`` plugin with proven rows on the image corpus."""
+    sessions = getattr(runner, "session_pids", None)  # only a pslist-aware runner knows the sessions
+    needed = (sessions is not None and plugin.session_positive and image.corpus == "image"
+              and run is not None and proven_rows(run.rows))
+    return sessions(image, tree) if needed else frozenset()
+
+
 def run_cell(runner: Runner, plugin: PluginSpec, image: Image, tree: str,
              allowlist: FrozenSet[Tuple[str, str]] = PROVEN_ALLOWLIST) -> dict:
     """Run and judge one cell; the returned dict is the results-file record."""
@@ -350,7 +507,7 @@ def run_cell(runner: Runner, plugin: PluginSpec, image: Image, tree: str,
     started = time.monotonic()
     try:
         run = runner(plugin, image, tree)
-        verdict = judge(run, plugin, image, allowlist)
+        verdict = judge(run, plugin, image, allowlist, _session_pids_if_needed(runner, run, plugin, image, tree))
         framework = getattr(run, "framework", None)
     except Exception as err:  # a runner crash is a failed cell, not a dead matrix
         run, verdict, framework = None, Verdict(FAIL, "runner error: %s: %s" % (type(err).__name__, err)), None
@@ -359,7 +516,7 @@ def run_cell(runner: Runner, plugin: PluginSpec, image: Image, tree: str,
             "plugin": plugin.name, "status": verdict.status, "note": verdict.note,
             "rows": verdict.rows, "proven": verdict.proven, "framework": framework,
             "seconds": round(time.monotonic() - started, 1),
-            "stderr": "" if verdict.status == PASS else (getattr(run, "stderr_tail", "") or "")[-1500:]}
+            "stderr": "" if verdict.status in PASSING else (getattr(run, "stderr_tail", "") or "")[-1500:]}
 
 
 def pending_groups(trees: Sequence[str], images: Sequence[Image], plugins: Sequence[PluginSpec],
@@ -420,7 +577,8 @@ def render_markdown(cells: Sequence[dict], plugins: Sequence[PluginSpec], show_s
         versions = sorted({c["framework"] for c in mine if c.get("framework")})
         out += ["### %s (%s)" % (tree, ", ".join(versions) or "version unknown"), ""]
         out += _table(mine, plugins) + [""] + _notes(mine)
-    out += ["Legend: ✓ pass, R named refusal, ✗ fail, T timeout, - not run."]
+    out += ["Legend: ✓ pass, P positive (proven row of a live SSH acquisition session; counts as a pass), "
+            "R named refusal, ✗ fail, T timeout, - not run."]
     return "\n".join(out) + "\n"
 
 
@@ -456,7 +614,7 @@ def summarise(cells: Sequence[dict]) -> Dict[str, Dict[str, int]]:
     """{plugin: {status: count}} over *cells*."""
     totals: Dict[str, Dict[str, int]] = {}
     for cell in cells:
-        bucket = totals.setdefault(cell["plugin"], {PASS: 0, REFUSAL: 0, FAIL: 0, TIMEOUT: 0})
+        bucket = totals.setdefault(cell["plugin"], {PASS: 0, POSITIVE: 0, REFUSAL: 0, FAIL: 0, TIMEOUT: 0})
         bucket[cell["status"]] += 1
     return totals
 
@@ -495,6 +653,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT)
     parser.add_argument("--workers", type=int, default=MAX_WORKERS)
     parser.add_argument("--plugin", action="append", default=[], help="substring filter (repeatable)")
+    parser.add_argument("--extra", action="store_true",
+                        help="also run EXTRA_PLUGINS (sibling_diff, extract); default columns unchanged")
     parser.add_argument("--image", action="append", default=[], help="substring filter (repeatable)")
     parser.add_argument("--allowlist", type=Path, help="JSON list of [plugin, image-stem] allowed to prove")
     parser.add_argument("--known-limits", type=Path,
@@ -517,7 +677,7 @@ def collect_images(corpus: str) -> List[Image]:
 def main(argv: Optional[Sequence[str]] = None) -> int:
     args = build_parser().parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(message)s")
-    plugins = select(DEFAULT_PLUGINS, args.plugin, lambda p: p.name)
+    plugins = select(DEFAULT_PLUGINS + (EXTRA_PLUGINS if args.extra else ()), args.plugin, lambda p: p.name)
     images = select(collect_images(args.corpus), args.image, lambda i: i.stem)
     trees = [t for t in args.trees.split(",") if t]
     allowlist = PROVEN_ALLOWLIST | frozenset(
@@ -525,7 +685,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     args.work.mkdir(parents=True, exist_ok=True)
     store = ResultStore(args.results)
     if not args.report_only:
-        runner = make_runner(resolve_launchers(trees), args.work, args.timeout)
+        runner = make_runner(resolve_launchers(trees), args.work, args.timeout, store)
         ran = run_matrix(trees, images, plugins, runner, store, args.workers, allowlist)
         logger.info("ran %d cell(s); %d total in %s", ran, len(store.cells), args.results)
     apply_row_floor(list(store.cells.values()), plugins)

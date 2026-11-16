@@ -28,7 +28,7 @@ import importlib.util
 from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
-from typing import Iterable
+from typing import Any, Iterable, Mapping, Optional, Sequence, Tuple
 
 from . import PRIMITIVES_PACKAGE, PRIMITIVES_SUBDIR, _inline_runtime, get_format
 from ._inline_runtime import (  # noqa: F401 - re-exported API
@@ -118,21 +118,56 @@ def wrap_block(role: str, name: str, text: str) -> tuple[str, str]:
     return inline_marker(role, name, sha, "begin") + text + inline_marker(role, name, sha, "end"), sha
 
 
-def inline_source(kind: str, *, primitives_dir: str | Path | None = None) -> InlinedOracle:
+#: One use of an oracle in a plugin: its params (``None``: unknown, e.g. a sample may pin
+#: them) and the candidate key lengths it may see.
+OracleUse = Tuple[Optional[Mapping[str, Any]], Sequence[int]]
+
+
+def inline_source(kind: str, *, primitives_dir: str | Path | None = None,
+                  uses: Optional[Iterable[OracleUse]] = None) -> InlinedOracle:
     """Marker-wrapped source of the registered format ``kind`` (+ its primitives)."""
-    return inline_module(get_format(kind), primitives_dir=primitives_dir)
+    return inline_module(get_format(kind), primitives_dir=primitives_dir, uses=uses)
 
 
-def inline_module(module: ModuleType, *, primitives_dir: str | Path | None = None) -> InlinedOracle:
-    """Marker-wrapped source of a format ``module`` loaded from a file."""
+def inline_module(module: ModuleType, *, primitives_dir: str | Path | None = None,
+                  uses: Optional[Iterable[OracleUse]] = None) -> InlinedOracle:
+    """Marker-wrapped source of a format ``module`` loaded from a file.
+
+    With ``uses``, only the primitives those uses need (:func:`required_primitives`).
+    """
     if module.__file__ is None:
         raise ValueError(f"{module.__name__} has no source file to inline")
     wrapped, sha = wrap_block("oracle", module.KIND, read_paste_safe_source(module.__file__))
     primitives = _inline_primitives(
-        module.KIND, getattr(module, "REQUIRES_PRIMITIVES", ()),
+        module.KIND, required_primitives(module, uses),
         Path(primitives_dir) if primitives_dir else default_primitives_dir(),
     )
     return InlinedOracle(module.KIND, wrapped, sha, primitives)
+
+
+def required_primitives(module: Any, uses: Optional[Iterable[OracleUse]] = None
+                        ) -> Tuple[str, ...]:
+    """The primitives a plugin inlines for ``module`` used as ``uses``.
+
+    A format module MAY expose ``required_primitives(params, key_lengths)``; then this is
+    the union over ``uses``, in ``REQUIRES_PRIMITIVES`` order. Otherwise, and whenever a
+    use is unknown (no params, no key lengths) or the hook refuses it, every primitive
+    in ``REQUIRES_PRIMITIVES``: a plugin may carry too much, never too little for its uses.
+    """
+    declared = tuple(getattr(module, "REQUIRES_PRIMITIVES", ()))
+    hook = getattr(module, "required_primitives", None)
+    uses = list(uses or ())
+    if not callable(hook) or not uses:
+        return declared
+    needed: set = set()
+    for params, key_lengths in uses:
+        if params is None or not key_lengths:
+            return declared
+        try:
+            needed.update(hook(dict(params), tuple(int(n) for n in key_lengths)))
+        except (TypeError, ValueError):
+            return declared
+    return tuple(name for name in declared if name in needed)
 
 
 def _inline_primitives(

@@ -137,6 +137,8 @@ Recovered: interface private and public keys, peers, preshared keys, in-flight e
 | `--no-packet-residue` | skip `O_pkt`, the physical scan for WireGuard data messages that prove transport keys (saves about 2 s on a 4 GiB image; every transport key is then `unverified`) |
 | `--verbose` | add a `Detail` column: offset provenance, counters, origin |
 | `--btf-method {auto,symbols,both,off}` | as for `linux.dmcrypt` |
+| `--dump-packets DIR` | write every packet whose tag verified under a proven key: `<n>.bin` (plaintext), `<n>.wire.bin` (wire form) and `packets.json` (see Packet export below); default off |
+| `--dump-pcap FILE` | write the same packets as pcapng (synthetic framing and timestamps); usable with `--dump-packets`; default off |
 
 ### Examples
 
@@ -144,6 +146,7 @@ Recovered: interface private and public keys, peers, preshared keys, in-flight e
 vol -p "$P" -s symbols --offline -f ubuntu.lime linux.wireguard
 vol -p "$P" -s symbols --offline -f ubuntu.lime -o out linux.wireguard --export showconf
 vol -p "$P" -s symbols --offline -f ubuntu.lime -o out linux.wireguard --export keylog
+vol -p "$P" -s symbols --offline -f ubuntu.lime linux.wireguard --dump-packets wg_packets --dump-pcap wg.pcapng
 ```
 
 ### Output Columns (Table Format)
@@ -171,6 +174,10 @@ vol -p "$P" -s symbols --offline -f ubuntu.lime -o out linux.wireguard --export 
 | `json` | `wireguard.json` (keypairs carry the same per-direction status and evidence) |
 
 The kernel wipes ephemerals at session start, so an ephemeral key exists only while a handshake is in flight. The preshared key is reported `PSK:bound-to-proven-peer`: it sits in the handshake of a peer whose identity is proven, but no memory-only oracle can judge the PSK itself (transport keys do not prove it: the derivation needs the zeroed ephemerals). Transport keys are proven only when a data message sealed with them is still in memory; otherwise they stay `unverified`. The Wireshark key log has no transport-key type and is unchanged.
+
+### Packet export (`--dump-packets`, `--dump-pcap`)
+
+Exports every WireGuard data message whose Poly1305 tag verified under a transport key the plugin reports as `proven` (`O_pkt`), every verifying copy, not only the lowest one the `Verified` label names. Each packet carries its physical address (`location.phys`, the O_pkt scan's layer), the direction (`send`/`recv`), a key label (interface, netns, `wg_peer` address, slot) and the key's SHA-256 fingerprint. With both tunnel ends in one image a message verifies under the sender's send key and the receiver's receive key: it is one packet with both labels in `keys`. Times: the key's birth is `noise_symmetric_key.birthdate` (CLOCK_BOOTTIME ns) converted to wall time as boottime + `tk_core.timekeeper.offs_real` - `offs_boot`, and `packets.json` lists each peer's `wg_peer.walltime_last_handshake` (CLOCK_REALTIME). The kernel keeps no per-packet time, so each packet timestamp is the key's birth plus its order times 1 µs. One extra row per option follows the table: `Slot` `packet-export` or `pcap-export`, `Status` `written` or `refused`, `Verified` the path, packet count and reason. Framing and timestamps are synthetic; no pcap is ever read; an export is never a verification input. Nothing is ever overwritten (an existing `packets.json` / `<n>.bin` in `DIR` or an existing `FILE` is refused), and no key byte reaches an export file: keys are named by the first 8 hex digits of their SHA-256.
 
 ---
 
@@ -302,8 +309,8 @@ Recovers SSH session keys from processes and proves them from memory. It reads t
 | Tier | Meaning | `Proven` |
 |---|---|---|
 | A | The exchange secret `K`, hash `H` and `session_id` are in memory, and at least two RFC 4253 keys derived from them are found in the same memory | `oracle:ssh-kdf-consistency` |
-| B | OpenSSH `newkeys`/`sshenc` structure is valid and client and sshd agree per direction, but `K` is wiped | `unverified` |
-| C | An AES schedule or a ChaCha20 state pair is resident (Dropbear, libssh2) | `unverified` |
+| B | OpenSSH `newkeys`/`sshenc` structure is valid and client and sshd agree per direction, but `K` is wiped | AES keys and HMAC-SHA2 keys `oracle:derived-state` (schedule or midstates resident in the process); ChaCha keys `oracle:derived-state` (cached key-stream block of both halves) or `oracle:packet-residue` (a leftover packet); IVs `unverified` |
+| C | An AES schedule or a ChaCha20 state pair is resident (Dropbear, libssh2) | AES keys `oracle:derived-state`; ChaCha keys `oracle:derived-state` or `oracle:packet-residue`, as for B |
 
 Implementations: OpenSSH, Dropbear, libssh, wolfSSH, Paramiko, and Go `x/crypto/ssh`.
 
@@ -322,6 +329,8 @@ A `.msl` process capture, or a Linux image (with ISF) plus `--pid`. Without `--p
 | `--show-unbound` | also list AES schedules that no SSH structure binds (tier C) |
 | `--export {json,keylog}` | `ssh_keys.json`, or `ssh_keys.newkeys.log` in the OpenSSH keylog-patch `NEWKEYS` format |
 | `--export-unverified` | also export keys that are not proven |
+| `--dump-packets DIR` | write every packet whose tag verified under a proven key: `<n>.bin` (plaintext), `<n>.wire.bin` (wire form) and `packets.json` (see Packet export below); default off |
+| `--dump-pcap FILE` | write the same packets as pcapng (synthetic framing and timestamps); usable with `--dump-packets`; default off |
 
 ### Examples
 
@@ -329,11 +338,16 @@ A `.msl` process capture, or a Linux image (with ISF) plus `--pid`. Without `--p
 vol -p "$P" -f samples/ssh_libssh_client.msl memdiver.ssh.SSHKeys
 vol -p "$P" -f samples/ssh_wolfssh_client.msl -o out memdiver.ssh.SSHKeys --export keylog
 vol -p "$P" -s symbols --offline -f ubuntu.lime memdiver.ssh.SSHKeys --pid 11559
+vol -p "$P" -s symbols --offline -f ubuntu.lime memdiver.ssh.SSHKeys --dump-packets ssh_packets --dump-pcap ssh.pcapng
 ```
 
 ### Output Columns (Table Format)
 
 `PID`, `Process`, `Implementation`, `Tier`, `Direction`, `Kind` (key, IV or MAC with a letter A-F where applicable), `Cipher`, `KeyHex`, `Length`, `Address`, `Copies`, `Proven`, `Scope` (`process:<pid>`, `msl:<pid>` or `physical`), `Detail`. The `Detail` column says whether lengths and algorithm names were negotiated (read from memory) or inferred.
+
+### Packet export (`--dump-packets`, `--dump-pcap`)
+
+Exports every SSH binary packet whose tag verified under a key row that is proven (any `Proven` value but `unverified`/`rejected`): `chacha20-poly1305@openssh.com` keys by their Poly1305 tag (as on the wire, or Dropbear's in-place decrypted form), `hmac-sha2-256` MAC keys by a plaintext packet with its tag or a ciphertext decrypted with one of the process's AES keys. Each packet carries its virtual address and layer, the PID and process, the row's direction (`c2s`/`s2c`) and a session named by the fingerprints of the process's proven c2s/s2c keys, so the client and the server of one connection are one session. Times are read only where the structure is anchored: OpenSSH 9.6's `session_state.rekey_time` (`monotime()` seconds = CLOCK_BOOTTIME, set at the key exchange), Dropbear 2022.83's three equal monotonic-second fields beside `ses.keys` (session start / last key exchange). On a Linux image they get a wall time through `tk_core.timekeeper.offs_real`; a `.msl` slice has no kernel, so they stay boot-relative and the export says so. In the pcapng each session is one synthetic TCP stream carrying the decrypted binary packets after one synthetic identification string per direction (not from memory, labelled), so Wireshark shows the message codes; ciphertext and tag stay in `<n>.wire.bin`. One extra row per option follows the table: `Kind` `packet-export` or `pcap-export`, `Length` the packet count, `Proven` `written` or `refused`, `Scope` the path, `Detail` the reason. Framing and timestamps are synthetic; no pcap is ever read; an export is never a verification input. Nothing is ever overwritten (an existing `packets.json` / `<n>.bin` in `DIR` or an existing `FILE` is refused), and no key byte reaches an export file: keys are named by the first 8 hex digits of their SHA-256.
 
 ---
 
@@ -363,17 +377,24 @@ A peer counts as trusted only with the device back-pointer and the mac1-key adja
 | `--export {json,showconf,keylog}` | `wireguard_go.json`, `wireguard_go.<pid>.<n>.conf`, or `wireguard_go.keylog` plus `wireguard_go.wg-transport.json` (per keypair `send_status`, `recv_status`, `send_evidence`, `recv_evidence`, `status`, `verified`; key bytes only for proven directions, all of them with `--export-unverified`) |
 | `--no-packet-residue` | skip `O_pkt`, the search for data messages that prove transport keys (every transport key is then `unverified`) |
 | `--export-unverified` | also export material that is not proven |
+| `--dump-packets DIR` | write every packet whose tag verified under a proven key: `<n>.bin` (plaintext), `<n>.wire.bin` (wire form) and `packets.json` (see Packet export below); default off |
+| `--dump-pcap FILE` | write the same packets as pcapng (synthetic framing and timestamps); usable with `--dump-packets`; default off |
 
 ### Examples
 
 ```bash
 vol -p "$P" -f samples/wireguard_go_initiator.msl memdiver.wireguard_go.WireGuardGo
 vol -p "$P" -f samples/wireguard_go_psk.msl -o out memdiver.wireguard_go.WireGuardGo --export keylog
+vol -p "$P" -f wg.msl memdiver.wireguard_go.WireGuardGo --dump-packets wg_packets --dump-pcap wg.pcapng
 ```
 
 ### Output Columns (Table Format)
 
 `PID`, `Process`, `Kind`, `Key`, `Peer`, `Slot`, `LocalIndex`, `RemoteIndex`, `Address`, `Copies`, `Proven`, `Locator`, `Scope`, `Detail`.
+
+### Packet export (`--dump-packets`, `--dump-pcap`)
+
+Exports every WireGuard data message in the process whose tag verified under a transport key proven by `O_pkt`, every verifying copy, with its virtual address and layer, the PID and process, the direction (`send`/`recv`) and a key label (`Peer` address, slot). Times: the key's birth is `Keypair.created` (a Go `time.Time`: wall clock plus the monotonic reading since process start), and `packets.json` lists each peer's `lastHandshakeNano` (Unix ns). Each packet timestamp is the key's birth plus its order times 1 µs. One extra row per option follows the table: `Kind` `packet-export` or `pcap-export`, `Copies` the packet count, `Proven` `written` or `refused`, `Locator` the option, `Scope` the path, `Detail` the reason. Framing and timestamps are synthetic; no pcap is ever read; an export is never a verification input. Nothing is ever overwritten (an existing `packets.json` / `<n>.bin` in `DIR` or an existing `FILE` is refused), and no key byte reaches an export file: keys are named by the first 8 hex digits of their SHA-256.
 
 ---
 
@@ -490,6 +511,41 @@ One row per (candidate, member): `Rank`, `Group` (`<comm>:<index>`), `Shape`, `P
 memdiver image siblings ubuntu.lime --isf kernel.isf.json --comm sshd
 memdiver image sibling-diff ubuntu.lime --isf kernel.isf.json --comm dropbear
 ```
+
+---
+
+## Plugin: memdiver.extract
+
+### Description
+
+Writes a per-process `.msl` slice from a full Linux memory image, so one process can be handed to `memdiver.ssh`, `memdiver.wireguard_go`, `msl.verify` or MemDiver itself without the multi-gigabyte image and without an ISF. It is the Volatility front end of MemDiver's image-to-`.msl` extractor, the call `memdiver.sibling_diff --export-msl` also makes. The slice records the image sha256 and the pid in its provenance note, so the capture identity is the same as for other extracted slices. No share-class block is written (share classes need the sibling group: use `memdiver.sibling_diff --export-msl` for that).
+
+### Requirements
+
+A Linux image with symbols and MemDiver (`pip install memdiver`), imported only when the plugin runs. A `.msl` input is refused (it is already a slice).
+
+### Options
+
+| Option | Description |
+|---|---|
+| `--pid PID [PID ...]` | process IDs to extract |
+| `--comm NAME [NAME ...]` | process names (task comm, exact match); a union with `--pid` |
+| `--out FILE` | output file; exactly one process must be selected |
+| `--out-dir DIR` | output directory for several processes: `<comm>.<pid>.msl` |
+
+Nothing selected is refused; the plugin never extracts every process. An existing file is never overwritten.
+
+### Examples
+
+```bash
+vol -p "$P" -s symbols --offline -f ubuntu.lime memdiver.extract --pid 10138 --out sshd.10138.msl
+vol -p "$P" -s symbols --offline -f ubuntu.lime memdiver.extract --comm dropbear --out-dir ./slices
+vol -p "$P" -f sshd.10138.msl memdiver.ssh
+```
+
+### Output Columns (Table Format)
+
+One row per file: `Status` (`written` or `refused`), `Code` (the refusal name, `-` when written), `PID`, `COMM`, `Path`, `Regions`, `Bytes` (file size), `SHA256` (of the file), `Detail`. Refusal codes: `memdiver_not_installed`, `no_selection`, `pid_not_found`, `no_kernel`, `out_needs_one_process`, `no_output`, `output_exists`, `input_is_msl`, `image_not_a_file`. Refusals are rows, not tracebacks.
 
 ---
 

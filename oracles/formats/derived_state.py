@@ -43,6 +43,17 @@ Chains (``params["chain"]``):
     ``key<i>-word-swapped``). Info strings: the one after ``:``, else ``params["infos"]``,
     else the gocryptfs pair ("AES-GCM file content encryption", "EME filename encryption").
     ``params["length"]`` is the expanded key length (default 32).
+``chacha20-keystream``
+    A 32-byte ChaCha20 key or a 64-byte SSH chacha20-poly1305 key (halves K2, K1): the
+    cached key-stream block in the ChaCha context around each half (``ctx["read"]`` or
+    ``ctx["readable"]``). ``proven`` (``derived-state:chacha20-keystream:<layout>``) only when
+    every half is; see the ``chacha_state_proof`` primitive.
+
+A large pass (``ctx["pending"]``: the keys the caller verifies in this pass, with
+``ctx["readable"]`` and ``ctx["find_limit"]``, the hits its ``find`` returns per needle) is
+searched with ONE sweep over the memory for the needles of every pending key
+(``state_proof.NeedleSweep``, from SWEEP_MIN_NEEDLES needles on): the same hits as
+``ctx["find"]``, which is used otherwise (a smaller pass, a ctx without those keys).
 
 The primitives are the stdlib-only ``aes``, ``hkdf_midstate`` and ``state_proof`` (the
 needle and search logic, shared with ``memdiver.ssh``; ``vol3plugins/linux/secrets/``),
@@ -69,10 +80,13 @@ CANDIDATE_LENGTHS = tuple(sorted(set(AES_KEY_LENGTHS) | set(AES_SCHEDULE_LENGTHS
 # for the HKDF chain, the dearest.
 COST_US = 20000
 SAMPLE_KIND = "none"
-REQUIRES_PRIMITIVES = ("aes", "hkdf_midstate", "state_proof")
+REQUIRES_PRIMITIVES = ("aes", "hkdf_midstate", "state_proof", "chacha", "chacha_state_proof")
 SAMPLE_MAGIC = b"MDDERIVED1"
 SAMPLE_MAX_BYTES = 8192
-CHAINS = ("aes", "hmac-sha256", "hmac-sha512", "hkdf-sha256")
+CHAINS = ("aes", "hmac-sha256", "hmac-sha512", "hkdf-sha256", "chacha20-keystream")
+CHACHA_CHAIN = "chacha20-keystream"
+#: The chacha20-keystream chain's candidate lengths (one ChaCha20 key, an SSH key pair).
+CHACHA_KEY_LENGTHS = (32, 64)
 GOCRYPTFS_INFOS = ("AES-GCM file content encryption", "EME filename encryption")
 NO_STATE = "no derived state resident"
 #: Schedule bytes searched after round key 0 (two round keys: 2^-256 by chance).
@@ -127,6 +141,16 @@ def split_chain(chain):
     return base, (info if sep else None)
 
 
+def required_primitives(params, key_lengths):
+    """The primitives verifying with *params* uses: ``chacha`` + ``chacha_state_proof`` for the
+    ``chacha20-keystream`` chain, ``aes`` + ``hkdf_midstate`` + ``state_proof`` for every other
+    (the default ``aes`` too). An unknown chain raises ``ValueError``."""
+    base, _info = split_chain((params or {}).get("chain", "aes"))
+    if base == CHACHA_CHAIN:
+        return ("chacha", "chacha_state_proof")
+    return ("aes", "hkdf_midstate", "state_proof")
+
+
 def _infos(info, params):
     if info is not None:
         return (info,)
@@ -146,6 +170,14 @@ def _hkdf():
 
 def _core():
     return globals().get("state_proof")
+
+
+def _chacha():
+    return globals().get("chacha")
+
+
+def _chacha_core():
+    return globals().get("chacha_state_proof")
 
 
 def _shared(name):
@@ -207,6 +239,7 @@ class DerivedStateOracle:
             raise ValueError("length must be 1..8160 bytes, not %r" % (self.length,))
         self.candidate_lengths = self._lengths()
         self.unique = False
+        self._pass = None  # (pending, id(runs), sweep or None, {key: needles}) of the pass
 
     def _lengths(self):
         if self.chain == "aes":
@@ -214,6 +247,8 @@ class DerivedStateOracle:
                                 | set(_shared("AES_SCHEDULE_LENGTHS"))))
         if self.chain == "hmac-sha512":
             return HMAC_SHA512_LENGTHS
+        if self.chain == CHACHA_CHAIN:
+            return CHACHA_KEY_LENGTHS
         return HMAC_SHA256_LENGTHS
 
     def verify(self, candidate, ctx=None):
@@ -224,10 +259,12 @@ class DerivedStateOracle:
             return self._verdict("error", "verify failed: %r" % (exc,))
 
     def _verify(self, candidate, ctx):
-        missing = [n for n, p in (("aes", _aes()), ("hkdf_midstate", _hkdf()),
-                                  ("state_proof", _core())) if p is None]
+        missing = [n for n in required_primitives({"chain": self.chain}, ())
+                   if globals().get(n) is None]
         if missing:
             return self._verdict("error", "primitive %s is not available" % ", ".join(missing))
+        if self.chain == CHACHA_CHAIN:
+            return self._verify_chacha(candidate, ctx)
         if not isinstance(candidate, (bytes, bytearray, memoryview)) or not bytes(candidate):
             return self._verdict("error", "candidate must be non-empty bytes")
         key = bytes(candidate)
@@ -236,10 +273,83 @@ class DerivedStateOracle:
         find = ctx.get("find")
         if not callable(find):
             return self._verdict("error", "ctx['find'] is missing: no memory to search")
-        return self._judge(search(find, self._needles(key), ctx.get("offset"), len(key)))
+        sweep, needles = self._pass_sweep(ctx), self._cached_needles(key)
+        if sweep is not None and all(sweep.find(n) is not None for _e, n in needles):
+            find = sweep.find
+        return self._judge(search(find, needles, ctx.get("offset"), len(key)))
 
     def _needles(self, key):
         return _core().chain_needles(_aes(), _hkdf(), self.chain, key, self.infos, self.length)
+
+    def _cached_needles(self, key):
+        cache = self._pass[3] if self._pass is not None else {}
+        if key not in cache:
+            cache[key] = self._needles(key)
+        return cache[key]
+
+    def _pass_sweep(self, ctx):
+        """The pass's ``NeedleSweep`` (built once per pass), or None: no ``pending`` /
+        ``readable`` / ``find_limit`` in ctx, or fewer than SWEEP_MIN_NEEDLES needles."""
+        pending, readable, limit = ctx.get("pending"), ctx.get("readable"), ctx.get("find_limit")
+        if not pending or not callable(readable) or not isinstance(limit, int):
+            self._pass = None  # no pass: never grow an earlier pass's needle cache
+            return None
+        runs = readable()
+        if self._pass is None or self._pass[0] is not pending or self._pass[1] != id(runs):
+            self._pass = (pending, id(runs), None, {})
+            needles = self._pass_needles(pending)
+            if len(needles) >= _core().SWEEP_MIN_NEEDLES:
+                self._pass = (pending, id(runs), _core().NeedleSweep(runs, needles, limit),
+                              self._pass[3])
+        return self._pass[2]
+
+    def _pass_needles(self, pending):
+        """Every needle of the pending keys this chain searches memory for."""
+        needles = set()
+        for key in pending:
+            key = bytes(key)
+            if len(key) not in self.candidate_lengths or (
+                    self.chain == "aes" and len(key) in _shared("AES_SCHEDULE_LENGTHS")):
+                continue
+            try:
+                needles.update(n for _e, n in self._cached_needles(key))
+            except ValueError:
+                continue
+        return needles
+
+    def _verify_chacha(self, candidate, ctx):
+        """The ``chacha20-keystream`` chain: every half's cached key-stream block (its
+        primitives checked by :meth:`_verify`)."""
+        if not isinstance(candidate, (bytes, bytearray, memoryview)) or not bytes(candidate):
+            return self._verdict("error", "candidate must be non-empty bytes")
+        key = bytes(candidate)
+        if len(key) not in CHACHA_KEY_LENGTHS:
+            return self._verdict("error", "a ChaCha20 key is 32 bytes (64 for SSH), got %d"
+                                 % len(key))
+        find, read = ctx.get("find"), self._chacha_reader(ctx)
+        if not callable(find) or read is None:
+            return self._verdict("error", "ctx['find'] and ctx['read'] (or ctx['readable']) "
+                                          "are needed: no memory to search")
+        result = _chacha_core().prove_key(_chacha(), find, read, key)
+        halves = dict((name, [dict(h) for h in hits]) for name, hits in result["halves"])
+        if not result["proven"]:
+            proven = [name for name, hits in result["halves"] if hits]
+            verdict = self._absent("chain %s searched; halves proven: %s"
+                                   % (self.chain, "+".join(proven) or "none"))
+            verdict["derived"]["halves"] = halves
+            return verdict
+        return self._verdict("proven", _chacha_core().detail(result),
+                             {"chain": self.chain, "encodings": _chacha_core().layouts(result),
+                              "halves": halves})
+
+    @staticmethod
+    def _chacha_reader(ctx):
+        read = ctx.get("read")
+        if callable(read):
+            return read
+        readable = ctx.get("readable")
+        runs = readable() if callable(readable) else readable
+        return _chacha_core().reader_from_runs(runs) if runs is not None else None
 
     def _recurrence(self, blob):
         encoding = schedule_is_consistent(blob)

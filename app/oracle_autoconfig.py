@@ -386,6 +386,48 @@ _SAMPLE_NEEDS: Dict[str, str] = {
 }
 
 
+#: Memory-only oracles worth offering BESIDE a primary suggestion, per primary kind:
+#: ``(kind, params, why)``. They need no sample (no ciphertext, no pcap): they verify a
+#: located key from derived state resident in the same dump. Appended, never replacing.
+_MEMORY_ONLY_ALTERNATIVES: Dict[str, Tuple[Tuple[str, Dict[str, Any], str], ...]] = {
+    "gocryptfs-gcm": (
+        ("derived-state", {"chain": "hkdf-sha256"},
+         "a 32-byte gocryptfs master key leaves its HKDF-derived content key resident"),
+    ),
+    "ssh-kdf-consistency": (
+        ("packet-residue", {"protocol": "ssh"},
+         "an SSH session key leaves packet residue (needs no sample)"),
+        ("derived-state", {"chain": "aes"},
+         "the cipher's expanded key schedule is resident (a 64-byte key is "
+         "chacha20-poly1305@openssh.com: use chain chacha20-keystream)"),
+    ),
+    "x25519-pubkey": (
+        ("packet-residue", {"protocol": "wireguard"},
+         "a WireGuard transport key leaves packet residue (needs no sample)"),
+        ("derived-state", {"chain": "chacha20-keystream"},
+         "WireGuard data keys are ChaCha20-Poly1305: its keystream state is resident"),
+    ),
+    "luks": (
+        ("derived-state", {"chain": "aes"}, "the AES key schedule of the volume key is resident"),
+    ),
+    "xts-fsmagic": (
+        ("derived-state", {"chain": "aes"}, "the AES key schedule of the volume key is resident"),
+    ),
+}
+
+
+#: Wire flags every alternative carries: it proves from memory alone, needs no sample.
+_MEMORY_ONLY_FLAGS: Dict[str, Any] = {"memory_only": True, "sample_needed": None}
+
+
+def memory_only_alternatives(kind: str) -> List[Dict[str, Any]]:
+    """The memory-only oracles to offer beside *kind* (empty for a kind with none)."""
+    return [
+        {"kind": alt, "params": dict(params), "reason": why, **_MEMORY_ONLY_FLAGS}
+        for alt, params, why in _MEMORY_ONLY_ALTERNATIVES.get(kind, ())
+    ]
+
+
 @dataclass
 class FormatSuggestion:
     """A format oracle that fits a dump, and why. ``sample_path`` may be ``None``."""
@@ -397,6 +439,8 @@ class FormatSuggestion:
     params: Dict[str, Any] = field(default_factory=dict)
     signal: str = ""
     sample_needed: Optional[str] = None
+    #: Memory-only oracles (``derived-state`` / ``packet-residue``) offered beside ``kind``.
+    alternatives: List[Dict[str, Any]] = field(default_factory=list)
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -407,6 +451,7 @@ class FormatSuggestion:
             "confidence": self.confidence,
             "signal": self.signal,
             "sample_needed": self.sample_needed,
+            "alternatives": [dict(a) for a in self.alternatives],
         }
 
 
@@ -439,6 +484,7 @@ def suggest_format_oracle(
         if suggestion is not None:
             if suggestion.sample_path is None:
                 suggestion.sample_needed = _SAMPLE_NEEDS.get(suggestion.kind)
+            suggestion.alternatives = memory_only_alternatives(suggestion.kind)
             return suggestion, suggestion.reason
         looked.append(note)
     return None, "no format oracle fits this dump: " + "; ".join(looked)

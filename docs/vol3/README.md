@@ -1,6 +1,6 @@
 # MemDiver Volatility 3 Plugins: Secrets in Memory, Proven
 
-Volatility 3 plugins that recover cryptographic keys from Linux memory images and process captures, and **prove every key** with an oracle that uses only the encrypted artefact or the memory itself. Never network traffic.
+Volatility 3 plugins that recover cryptographic keys from Linux memory images and process captures, and **prove every key** with an oracle that uses only the encrypted artefact or the memory itself. No proof reads a packet capture. Packets left in memory can prove a key; `--dump-pcap` only writes them out (synthetic framing).
 
 ## Abstract
 
@@ -8,7 +8,7 @@ MemDiver turns a secret found in a process slice into a Volatility 3 plugin: loc
 
 The suite has two halves:
 
-- **Kernel and process plugins**, written by hand: `linux.dmcrypt`, `linux.wireguard`, `linux.keyring`, `linux.fscrypt`, `linux.ecryptfs`, `memdiver.ssh`, `memdiver.wireguard_go`, and the layer and inspection plugins for the Memory Slice format (`msl.*`).
+- **Kernel and process plugins**, written by hand: `linux.dmcrypt`, `linux.wireguard`, `linux.keyring`, `linux.fscrypt`, `linux.ecryptfs`, `memdiver.ssh`, `memdiver.wireguard_go`, `memdiver.page_sharing`, `memdiver.sibling_diff`, `memdiver.extract`, and the layer and inspection plugins for the Memory Slice format (`msl.*`).
 - **Plugin synthesis**: `memdiver vol3 synthesize` writes a single-file plugin that carries its own oracle and runs under stock Volatility 3 with no MemDiver and no crypto library installed.
 
 Everything described here is checked by `make validate`. Each claim has an ID, ground truth that does not come from the plugin, and a result in a printed claim table (see [Validation](VALIDATION.md)).
@@ -16,7 +16,7 @@ Everything described here is checked by `make validate`. Each claim has an ID, g
 ## What is different
 
 1. **First Volatility 3 plugins for several secret stores.** As of a survey on 2026-11-06 we found no Volatility 3 plugin for WireGuard, dm-crypt/LUKS, the Linux kernel keyring, fscrypt, eCryptfs or FUSE vaults such as gocryptfs. (This is a literature and repository survey, not an exhaustive search.)
-2. **Every row carries a proof status.** The `Proven` / `Oracle` / `Verified` column says `oracle:<kind>` (proven), `rejected` (the oracle contradicts the candidate) or `unverified` (no oracle applies). The oracle is memory-only or disk-only. Network traffic is never used.
+2. **Every row carries a proof status.** The `Proven` / `Oracle` / `Verified` column says `oracle:<kind>` (proven), `rejected` (the oracle contradicts the candidate) or `unverified` (no oracle applies). The oracle is memory-only or disk-only. No proof reads a packet capture. Packets left in memory can prove a key; `--dump-pcap` only writes them out (synthetic framing).
 3. **Module structures without module symbols.** `crypt_config` (dm-crypt) and `wg_device` (WireGuard) live in kernel modules, so no kernel ISF contains them. The plugins find them with self-validating locators (AES round key 0 equals the raw key; `X25519(private)·G` equals the stored public key; HKDF identifier re-derivation) and read struct layouts from the kernel's own in-memory BTF.
 4. **Synthesis with an embedded oracle.** A recipe locates the key, an oracle inlined into the plugin source and hash-checked on load decides `Proven`, and the plugin is self-tested at emit time.
 5. **Reproducible validation.** Six x86_64 reference captures (4- and 5-level paging) with ground-truth sidecars, small in-repo `.msl` samples with a `SHA256SUMS` file, and a one-command gate.
@@ -31,8 +31,11 @@ Everything described here is checked by `make validate`. Each claim has an ID, g
 | `linux.fscrypt` | fscrypt v1 master keys, v2 HKDF state | v1 descriptor, v2 identifier re-derived from HMAC-SHA512 midstates, per-file key equals inode schedule |
 | `linux.ecryptfs` | per-file encryption keys (FEK), FEKEK | `MD5(FEK) == root_iv`, tfm schedule, tag-3 packet unwrap |
 | `linux.btf_layouts` | struct layouts from the kernel's in-memory BTF | symbol walk with all cross-checks |
-| `memdiver.ssh` | SSH session keys: OpenSSH, Dropbear, libssh, wolfSSH, Paramiko, Go | RFC 4253 key derivation checked against the same memory (`oracle:ssh-kdf-consistency`) |
+| `memdiver.ssh` | SSH session keys: OpenSSH, Dropbear, libssh, wolfSSH, Paramiko, Go | RFC 4253 key derivation checked against the same memory (`oracle:ssh-kdf-consistency`); AES schedule or HMAC midstates of a tier B or C key resident in the same process (`oracle:derived-state`) |
 | `memdiver.wireguard_go` | wireguard-go (and Tailscale-style) static keys, peers, PSK, ephemerals; transport keys with provenance | `x25519-pubkey`, `x25519-dh-consistency`, `noise-chaining-key`, leftover data-message tag (`O_pkt`) |
+| `memdiver.page_sharing` | per-process page accounting by share class (with `PssKB`), sibling groups (`--group`), pair evidence (`--pairs`), and code patches (`--patched-code`) | no key proof: frame classification checked against the guest's ground truth (`C-SIB1`, `C-SIB2`); `--patched-code` diffs each private copy of a file-backed executable page against its page-cache copy (`C-PATCH1`) |
+| `memdiver.sibling_diff` | candidate secret regions ranked by the differential over N sibling processes of one image (needs MemDiver) | none: a rank is a candidate (`C-SIB3`); a plugin synthesized from the siblings proves it (`C-SIB4`) |
+| `memdiver.extract` | a per-process `.msl` slice written from a full image (`--pid` / `--comm`, `--out` / `--out-dir`; needs MemDiver) | none: a slice, not a finding; `msl.verify` checks its hash chain |
 | `msl.info`, `msl.vasmap`, `msl.pagemap`, `msl.modules`, `msl.keyhints`, `msl.threads`, `msl.verify` | the Memory Slice container itself | hash-chain verification (`msl.verify`) |
 | synthesized plugins | any key a recipe can locate and an oracle can judge | nine format oracles, see [Synthesis](SYNTHESIS.md) |
 
@@ -61,7 +64,7 @@ git clone https://github.com/MemorySlice/MemDiver
 vol -p MemDiver/vol3plugins -f image.lime linux.dmcrypt
 ```
 
-The kernel plugins and the process plugins need neither MemDiver nor a crypto library: AES, ChaCha20, X25519, HKDF and the SSH KDF all exist as pure-Python fallbacks. A bare Volatility 3 reads plaintext, uncompressed `.msl` files through a slim reader (see [The .msl layer](MSL_LAYER.md)). `-p` takes several directories separated by `;` on every OS.
+The kernel plugins and the process plugins need neither MemDiver nor a crypto library, with two exceptions: `memdiver.sibling_diff` and `memdiver.extract` need MemDiver installed (without it they refuse with a named row): AES, ChaCha20, X25519, HKDF and the SSH KDF all exist as pure-Python fallbacks. A bare Volatility 3 reads plaintext, uncompressed `.msl` files through a slim reader (see [The .msl layer](MSL_LAYER.md)). `-p` takes several directories separated by `;` on every OS.
 
 ## Quick start on the in-repo samples
 
@@ -115,8 +118,8 @@ A guessed or user-supplied structure offset on the key path can never yield `pro
 The detailed list is in [Technical details](TECHNICAL_DETAILS.md#known-limits). The short version:
 
 - Stock Volatility 3 has no AArch64 Linux layer, so the judged images are x86_64 (4-level and 5-level paging). The AArch64 capture was a development corpus read through a third-party fork.
-- Paramiko drops the shared secret `K` after key exchange, so it has no proof. libssh2 and AES-SIV (gocryptfs) are synthetic-only. OpenSSH and Dropbear on the x86 images are `unverified` because `K` is wiped.
-- The fscrypt 6.16+ and hardware-wrapped paths, eCryptfs tag-1 and AES-128/192, and the WireGuard PSK paths of wireguard-go are tested with synthetic data only.
+- Paramiko drops the shared secret `K` after key exchange, so it has no proof. libssh2 and AES-SIV (gocryptfs) are synthetic-only. OpenSSH and Dropbear on the x86 images have `K` wiped; their AES keys and OpenSSH's HMAC-SHA2 keys are proven from memory alone (`oracle:derived-state`) when the schedule or midstates are resident, IVs stay `unverified`, ChaCha20-Poly1305 keys are proven from memory by a cached key-stream block or a leftover packet (`C-SSH3`), and `memdiver.ssh` does not locate Dropbear MAC keys.
+- The fscrypt 6.16+ and hardware-wrapped paths, eCryptfs tag-1 and AES-128/192, and the WireGuard PSK paths of wireguard-go other than the real `responseCreated` case (proven, `C-WGGO2`) are tested with synthetic data only.
 - The kernel WireGuard preshared key is `bound-to-proven-peer`, not oracle-proven. A WireGuard transport key is proven only when a data message sealed with it is still in memory (`O_pkt`, claim C-WG4); with no such residue the key stays `unverified`. Absence of residue is never evidence against a key. Transport keys do not prove the preshared key, and nothing in a settled kernel handshake does (the ephemerals are zeroed). `O_pkt` works on the one AArch64 capture (current keypair proven, with an AArch64-capable vol fork) but is not a gate claim there. A lone host's `send` key needs leftover outgoing ciphertext: on one AArch64 lone-host capture (peer outside the VM) the current `send` key was proven that way, which is a single observation, not a gate claim.
 - `linux.dmcrypt --nosymbols` scans the physical layer for AES key schedules and Serpent/Twofish contexts, pairs them (XTS and ESSIV) and binds them to LUKS headers that are resident in memory; VeraCrypt keys and non-LUKS Serpent/Twofish keys stay unverified. It pairs only the layouts it knows (x86 AES-NI 6.8, arm64 CE and packed neighbours): the 6.10+ `aes_xts_key` layout and the generic `xts(ecb(aes))` template are not paired. WireGuard has no no-symbols fallback. Without `--nosymbols`, the plugins use ISF offsets, an exact built-in table or the kernel's own BTF, and say which.
 - The oracle step `O3` (page-cache proof for dm-crypt) is not available on AArch64.

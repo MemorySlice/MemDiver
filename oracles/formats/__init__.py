@@ -79,6 +79,15 @@ The format-module contract
        primitive (or ``memdiver``) directly. Every declared primitive must
        exist when a plugin is generated: the inliner refuses to emit a plugin
        that silently lacks one.
+   ``required_primitives(params, key_lengths) -> tuple`` (optional)
+       The subset of ``REQUIRES_PRIMITIVES`` that verifying with ``params``
+       (the recipe's, a dict) candidates of ``key_lengths`` (ints) uses. A
+       generated plugin then inlines only the union over its uses
+       (``memdiver.oracles.embed.required_primitives``); without the hook,
+       for a sampled spec or when it raises ``ValueError``, all of
+       ``REQUIRES_PRIMITIVES``. A run-time ``--oracle-param`` that switches
+       to a mode whose primitive was not inlined gets the format's
+       ``primitive ... is not available`` error verdict.
 
    Optional attributes of the BUILT oracle object (a generated plugin reads
    them with ``getattr``; leaving them out keeps the old behaviour):

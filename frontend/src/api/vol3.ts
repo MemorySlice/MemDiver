@@ -378,6 +378,15 @@ export const runVol3Query = (caseDir: string, body: { sql?: string; saved?: stri
  * `oracles/formats/*.py` `KIND` and is used only when that listing route fails.
  * An unknown kind is refused by the server with its list of known ones.
  */
+/** `derived-state` chains (`oracles/formats/derived_state.py` CHAINS). */
+export const DERIVED_STATE_CHAINS = [
+  "aes", "hmac-sha256", "hmac-sha512", "hkdf-sha256", "chacha20-keystream",
+] as const;
+/** `packet-residue` protocols. */
+export const PACKET_RESIDUE_PROTOCOLS = ["ssh", "wireguard"] as const;
+/** `keys_kind` presets (`app/vol3_synth_keys.py` KEYS_KINDS). */
+export const SYNTH_KEYS_KINDS = ["ssh"] as const;
+
 export const KNOWN_ORACLE_KINDS = [
   "gocryptfs-gcm", "luks", "xts-fsmagic", "aead-generic",
   "x25519-pubkey", "x25519-dh-consistency", "ssh-kdf-consistency", "derived-state",
@@ -411,6 +420,17 @@ export interface FormatOracleSuggestion {
   confidence: FormatSuggestionConfidence;
   signal: "vault" | "key_hint" | "process";
   sample_needed: string | null;
+  /** Memory-only oracles (`derived-state` / `packet-residue`) offered beside `kind`. */
+  alternatives?: FormatOracleAlternative[];
+}
+
+/** A memory-only oracle offered beside the primary suggestion: needs no sample. */
+export interface FormatOracleAlternative {
+  kind: string;
+  params: Record<string, unknown>;
+  reason: string;
+  memory_only: boolean;
+  sample_needed: string | null;
 }
 
 export interface FormatOracleSuggestResponse {
@@ -438,6 +458,10 @@ export interface Vol3SynthesizeRequest {
   /** Oracle evidence (e.g. a gocryptfs cipher dir), one for all dumps or one per dump. */
   oracle_sample_path?: string | (string | null)[] | null;
   oracle_params?: Record<string, unknown> | null;
+  /** Multi-key synthesis: ONE plugin for several labelled keys; replaces `secret_hex`. */
+  keys?: { label: string; key_hex: string }[];
+  /** Preset oracles per key role (label prefix `enc` / `mac`). */
+  keys_kind?: string;
   context?: number;
   /** An EXISTING case (directory or bare name); blank stores nothing durable. */
   case_dir?: string;

@@ -11,6 +11,12 @@ the SAME process memory the row was found in (read once by the plugin):
 * MAC keys (HMAC-SHA2): ``derived-state`` -- the HMAC ipad/opad midstates; then
   ``packet-residue`` mode A (a plaintext packet with its tag), then mode C with the
   process's AES-key candidates.
+* ``chacha20-poly1305@openssh.com`` keys (64 bytes, ``K_2 || K_1``): ``derived-state`` --
+  the key-stream block a ChaCha20 context caches beside each half (OpenSSL 3
+  ``PROV_CHACHA20_CTX`` in OpenSSH, libtomcrypt ``chacha_state`` in Dropbear;
+  ``chacha_state_proof``), proven only when BOTH halves are; then ``packet-residue`` mode P
+  -- a leftover packet whose Poly1305 tag the key computes (wire form, or Dropbear's
+  in-place decrypted form), which proves both halves together (``residue_proof``).
 
 A proof shows "a live key of this algorithm in this process"; the row's direction and role
 stay what the structure said (``newkeys`` mode, ``key_context`` half). A found proof sets
@@ -24,7 +30,8 @@ stops at a per-process deadline of :data:`RESIDUE_BUDGET_S` seconds.
 """
 import time
 
-from ..linux.secrets import aes, hkdf_midstate, residue_proof, state_proof
+from ..linux.secrets import (aes, chacha, chacha_state_proof, hkdf_midstate, residue_proof,
+                             state_proof)
 
 DERIVED_STATE = state_proof.DERIVED_STATE
 PACKET_RESIDUE = "packet-residue"
@@ -36,6 +43,7 @@ RESIDUE_BUDGET_S = 30.0        # per process, residue search only (derived state
 AES_LENGTHS = state_proof.AES_KEY_LENGTHS
 HMAC_CHAINS = (("sha2-512", "sha512", 64), ("sha2-256", "sha256", 32))
 FIND_LIMIT = 16                # hits kept per derived-state needle
+CHACHA_KEY_LENGTH = residue_proof.SSHCP_KEY_BYTES
 
 
 class Proof(object):
@@ -67,6 +75,12 @@ def is_aes_key(row):
         row.cipher.startswith("aes")
 
 
+def is_chacha_key(row):
+    """A 64-byte ``chacha20-poly1305@openssh.com`` key (``K_2 || K_1``)."""
+    return row.kind == "key" and len(row.key) == CHACHA_KEY_LENGTH and \
+        row.cipher.startswith("chacha20")
+
+
 def is_mac_key(row):
     return row.kind == "mac" and hmac_hash(row.cipher, row.key) is not None
 
@@ -82,16 +96,16 @@ class MemoryProver(object):
 
     # -- derived state --------------------------------------------------------
 
-    def _find(self, needle):
-        """The first :data:`FIND_LIMIT` hits of *needle*, one memory pass per distinct needle.
+    def _find(self, needle, limit=FIND_LIMIT):
+        """The first *limit* hits of *needle*, one memory pass per distinct needle.
 
         Rows of one process often share a key (Tier B and C, several copies), hence the
         same needles. A single regex alternation over all needles was measured 7-14x
         SLOWER than one ``bytes.find`` pass per needle, so the needles are only deduped.
         """
-        hits = self._hits.get(needle)
+        hits = self._hits.get((needle, limit))
         if hits is None:
-            hits = self._hits[needle] = self.memory.find_all(needle, limit=FIND_LIMIT)
+            hits = self._hits[needle, limit] = self.memory.find_all(needle, limit=limit)
         return list(hits)
 
     def derived_state(self, chain, needles, own_va, length):
@@ -107,6 +121,17 @@ class MemoryProver(object):
     def hmac_state(self, key, hash_name, own_va):
         needles = state_proof.hmac_needles(hkdf_midstate, key, hash_name)
         return self.derived_state("hmac-" + hash_name, needles, own_va, len(key))
+
+    def chacha_state(self, key):
+        """64-byte ChaCha20-Poly1305 key: a Proof when BOTH halves have a context whose
+        cached key-stream block the half recomputes."""
+        result = chacha_state_proof.prove_key(
+            chacha, lambda needle: self._find(needle, chacha_state_proof.MAX_KEY_HITS),
+            self.memory.read, key)
+        if not result["proven"]:
+            return None
+        counts = ", ".join("%s %d hit(s)" % (name, len(hits)) for name, hits in result["halves"])
+        return Proof(PROVEN_DERIVED, "%s; %s" % (chacha_state_proof.detail(result), counts))
 
     # -- packet residue -------------------------------------------------------
 
@@ -129,6 +154,18 @@ class MemoryProver(object):
                 return Proof(PROVEN_RESIDUE, residue_proof.residue_detail(found)[0])
         return None
 
+    def chacha_residue(self, key):
+        """64-byte ChaCha20-Poly1305 key: mode P (a wire or in-place packet it authenticated)
+        within the shared residue deadline."""
+        search = self.residue()
+        if search.expired():
+            return None
+        hits = residue_proof.ssh_chacha_search(chacha, search.memory, key,
+                                               deadline=search.deadline)
+        if not hits:
+            return None
+        return Proof(PROVEN_RESIDUE, residue_proof.ssh_chacha_detail(hits[0], len(hits))[0])
+
     def budget_spent(self):
         return self._residue is not None and self._residue.expired()
 
@@ -140,6 +177,10 @@ class MemoryProver(object):
         if proof is None and macs:
             proof = self.residue_proof([lambda s: s.mode_c_as_enc(key, macs[:MAX_PARTNERS])])
         return proof
+
+    def prove_chacha(self, key):
+        """ChaCha20-Poly1305 key: cached blocks (constant time), then mode P."""
+        return self.chacha_state(key) or self.chacha_residue(key)
 
     def prove_mac(self, key, mac_name, own_va, encs):
         """HMAC key: midstates, then mode A, then mode C against the AES candidates *encs*."""
@@ -170,6 +211,8 @@ def _unique(keys):
 
 
 def _prove_row(prover, row, encs, macs):
+    if is_chacha_key(row):
+        return prover.prove_chacha(row.key)
     if is_aes_key(row):
         return prover.prove_enc(row.key, _own_va(row), [m for m in macs if m != row.key])
     return prover.prove_mac(row.key, row.cipher, _own_va(row),
@@ -178,15 +221,19 @@ def _prove_row(prover, row, encs, macs):
 
 def _claim(row, proof):
     """What the proof shows, honestly: a live key of the algorithm in this process."""
-    what = "%s key" % ("MAC" if row.kind == "mac" else "AES-%d" % (len(row.key) * 8))
+    if is_chacha_key(row):
+        what = "ChaCha20-Poly1305 key (both 32-byte halves)"
+    else:
+        what = "%s key" % ("MAC" if row.kind == "mac" else "AES-%d" % (len(row.key) * 8))
     return ("; memory-only proof (class D): %s -- a live %s in this process; direction from "
             "the structure, not the proof" % (proof.detail, what))
 
 
 def candidates(rows, unverified):
-    """Tier B/C AES and HMAC-SHA2 rows still ``unverified``, at most MAX_CANDIDATES."""
+    """Tier B/C AES, ChaCha20-Poly1305 and HMAC-SHA2 rows still ``unverified``, at most
+    MAX_CANDIDATES."""
     found = [r for r in rows if r.tier in ("B", "C") and r.proven == unverified
-             and (is_aes_key(r) or is_mac_key(r))]
+             and (is_aes_key(r) or is_chacha_key(r) or is_mac_key(r))]
     return found[:MAX_CANDIDATES]
 
 

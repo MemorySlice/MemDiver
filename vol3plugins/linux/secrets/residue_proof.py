@@ -23,19 +23,32 @@ primitive (this directory's ``aes`` module: ``expand_key``, ``swap_words``,
 Work is capped by ``caps`` (:data:`DEFAULTS`) and, optionally, a ``deadline``
 (``time.monotonic()`` value) after which every search stops and finds nothing.
 
+Each mode has ONE match generator yielding every match (:meth:`ResidueSearch.mode_a_matches`,
+:meth:`ResidueSearch.pair_matches`, :func:`wireguard_matches`, mode P's ``_sshcp_matches``);
+the proofs take its first match. Full per-packet records for export are built from the same
+generators outside this primitive (``vol3plugins/linux/packet_records.py``), so a generated
+plugin that only proves does not carry them.
+
 WireGuard (the ``# --- wireguard`` section at the end, mode ``W``): a transport key proven
 by a data message it authenticated, still in memory (a kernel skb or a wireguard-go
 buffer): decrypted in place, as on the wire (ciphertext), or as a keepalive.
 The ChaCha20-Poly1305 primitive (this directory's ``chacha`` module) is passed in as
 ``chacha``, as ``aes`` is above; its caps are :data:`WG_DEFAULTS`.
+
+SSH ``chacha20-poly1305@openssh.com`` (the ``# --- ssh chacha20-poly1305`` section, mode
+``P``): a 64-byte key proven by a packet it authenticated, as on the wire or decrypted in
+place with its tag kept (:func:`ssh_chacha_search`, caps :data:`SSHCP_DEFAULTS`), with the
+same ``chacha`` primitive.
 """
 import bisect
 import hashlib
+import heapq
 import hmac
 import re
 import struct
 import time
 import weakref
+from itertools import islice
 
 MAC_KEY_LENGTHS = (32,)  # hmac-sha2-256
 ENC_KEY_LENGTHS = (16, 24, 32)  # aes128/192/256-ctr
@@ -63,6 +76,11 @@ _RESIDUE_LOW_BYTES = b"".join(re.escape(bytes([b])) for b in range(PACKET_MIN % 
 #: A plaintext header: packet_length < 0x8900 with (L + 4) % 16 == 0, padding_length >= 4.
 _RESIDUE_PLAIN_HEADER = re.compile(
     b"(?=\\x00\\x00[\\x00-\\x88][" + _RESIDUE_LOW_BYTES + b"][\\x04-\\xff])", re.DOTALL)
+
+
+def _residue_expired(deadline):
+    """Whether the ``time.monotonic()`` *deadline* (``None``: none) has passed."""
+    return deadline is not None and time.monotonic() > deadline
 
 
 # --------------------------------------------------------------------------- memory
@@ -338,7 +356,7 @@ class ResidueSearch:
         return self
 
     def expired(self):
-        return self.deadline is not None and time.monotonic() > self.deadline
+        return _residue_expired(self.deadline)
 
     def partners(self, key, found):
         """The first ``max_partners`` other candidates, in the caller's order."""
@@ -362,16 +380,21 @@ class ResidueSearch:
 
     def mode_a(self, key):
         """A plaintext packet with *key*'s tag right after it."""
+        found = next(self.mode_a_matches(key), None)
+        return None if found is None else match("A", found[0], found[1], found[2], "mac")
+
+    def mode_a_matches(self, key):
+        """Every plaintext packet with *key*'s tag right after it, shortest first, as
+        ``(seq, va, packet, tag)``; stops past the deadline."""
         packets = self._cached("plain", None, lambda: plaintext_packets(
             self.memory, self.caps["max_packets"]))
         keyed = seq_macs(key, self.caps["seq_max"])
         for va, packet, tag in packets:
             if self.expired():
-                return None
+                return
             seq = matching_seq(keyed, packet, tag)
             if seq is not None:
-                return match("A", seq, va, packet, "mac")
-        return None
+                yield seq, va, packet, tag
 
     # -- mode C ---------------------------------------------------------------
 
@@ -390,8 +413,19 @@ class ResidueSearch:
         return self.pair(key, macs, "enc", None) if macs else None
 
     def pair(self, enc_key, macs, role, partner):
-        """Mode C over *enc_key*'s residues against every MAC key in *macs*; a MAC key's
-        HMAC states are built only once a residue needs them."""
+        """Mode C over *enc_key*'s residues against every MAC key in *macs*: the first
+        :meth:`pair_matches` match."""
+        for seq, va, plaintext, _tag, how, mac_key in self.pair_matches(enc_key, macs):
+            other = partner if partner is not None else mac_key
+            return match("C", seq, va, plaintext, role,
+                         dict(how, partner=other[:4].hex(),
+                              partner_role="enc" if role == "mac" else "mac"))
+        return None
+
+    def pair_matches(self, enc_key, macs):
+        """Every residue of *enc_key* whose tag a MAC key in *macs* checks (the first such
+        key), as ``(seq, va, plaintext, tag, how, mac_key)``; a MAC key's HMAC states are
+        built only once a residue needs them."""
         keyed = {}
         for va, plaintext, tag, how in self._residues(enc_key):
             for mac_key in macs:
@@ -399,11 +433,8 @@ class ResidueSearch:
                     keyed[mac_key] = seq_macs(mac_key, self.caps["seq_max"])
                 seq = matching_seq(keyed[mac_key], plaintext, tag)
                 if seq is not None:
-                    other = partner if partner is not None else mac_key
-                    return match("C", seq, va, plaintext, role,
-                                 dict(how, partner=other[:4].hex(),
-                                      partner_role="enc" if role == "mac" else "mac"))
-        return None
+                    yield seq, va, plaintext, tag, how, mac_key
+                    break
 
     def _residues(self, enc_key):
         return self._cached("cipher", enc_key, lambda: Lazy(self._decrypted(enc_key)))
@@ -483,9 +514,12 @@ WG_DEFAULTS = {"counter_max": 1 << 32, "max_sites": 4096}
 #: SCTP, UDP-Lite.
 WG_IPV6_NEXT_HEADERS = frozenset((0, 4, 6, 17, 41, 43, 44, 47, 50, 51, 58, 59, 60, 132, 136))
 _WG_KEY_BYTES = 32
-_WG_CHACHA_BLOCK = 64
-#: A Poly1305 tag is uniform: one with more zero bytes or fewer distinct bytes is not one.
-_WG_MAX_ZERO_TAG_BYTES, _WG_MIN_DISTINCT_TAG_BYTES = 4, 10
+#: A ChaCha20 block (WireGuard and SSH chacha20-poly1305 alike).
+_RESIDUE_CHACHA_BLOCK = 64
+#: A Poly1305 tag (16 bytes) is uniform: one with more zero bytes or fewer distinct bytes
+#: is not one (WireGuard and SSH chacha20-poly1305 alike).
+_RESIDUE_POLY1305_TAG_BYTES = 16
+_RESIDUE_POLY1305_MAX_ZERO_TAG_BYTES, _RESIDUE_POLY1305_MIN_DISTINCT_TAG_BYTES = 4, 10
 #: Per-target header sites of :func:`wireguard_sites`, keyed by the bound :class:`Memory`.
 _WG_SITE_CACHE = weakref.WeakKeyDictionary()
 
@@ -525,9 +559,13 @@ def wireguard_ip_packet(head):
     return None
 
 
-def _wg_plausible_tag(tag):
-    return (len(tag) == WG_TAG_BYTES and tag.count(0) <= _WG_MAX_ZERO_TAG_BYTES
-            and len(set(tag)) >= _WG_MIN_DISTINCT_TAG_BYTES)
+def _residue_plausible_poly1305_tag(tag):
+    return (len(tag) == _RESIDUE_POLY1305_TAG_BYTES
+            and tag.count(0) <= _RESIDUE_POLY1305_MAX_ZERO_TAG_BYTES
+            and len(set(tag)) >= _RESIDUE_POLY1305_MIN_DISTINCT_TAG_BYTES)
+
+
+_wg_plausible_tag = _residue_plausible_poly1305_tag
 
 
 def _wg_tag(chacha, otk, ciphertext):
@@ -539,10 +577,11 @@ def _wg_tag(chacha, otk, ciphertext):
 
 def _wg_keystream(chacha, key, nonce, offset, length):
     """*length* bytes of the data keystream (block 1 onward) from byte *offset*."""
-    first, last = offset // _WG_CHACHA_BLOCK, (offset + length - 1) // _WG_CHACHA_BLOCK
+    first = offset // _RESIDUE_CHACHA_BLOCK
+    last = (offset + length - 1) // _RESIDUE_CHACHA_BLOCK
     stream = chacha.chacha20_xor(key, 1 + first, nonce,
-                                 bytes((last - first + 1) * _WG_CHACHA_BLOCK))
-    skip = offset - first * _WG_CHACHA_BLOCK
+                                 bytes((last - first + 1) * _RESIDUE_CHACHA_BLOCK))
+    skip = offset - first * _RESIDUE_CHACHA_BLOCK
     return stream[skip:skip + length]
 
 
@@ -576,7 +615,7 @@ def _wg_keepalive(chacha, key, nonce, otk, window):
 def _wg_plaintext(chacha, key, nonce, otk, window):
     """header || plaintext || tag: re-encrypt the plaintext, recompute the tag."""
     start = WG_HEADER_BYTES
-    packet = wireguard_ip_packet(window[start:start + _WG_CHACHA_BLOCK])
+    packet = wireguard_ip_packet(window[start:start + _RESIDUE_CHACHA_BLOCK])
     if packet is None:
         return None
     ip_length = packet[1]
@@ -596,7 +635,7 @@ def _wg_ciphertext(chacha, key, nonce, otk, window):
     """header || ciphertext || tag: block 1 decrypts the IP header, padding decrypts to
     zeros, the tag is checked over the ciphertext."""
     start = WG_HEADER_BYTES
-    first = bytes(window[start:start + _WG_CHACHA_BLOCK])
+    first = bytes(window[start:start + _RESIDUE_CHACHA_BLOCK])
     head = xor(first, chacha.chacha20_block(key, 1, nonce)[:len(first)])
     packet = wireguard_ip_packet(head)
     if packet is None:
@@ -697,18 +736,27 @@ def wireguard_search(chacha, memory, key, receiver_indices=None, caps=None, dead
     The receiver index need not be known: every :func:`wireguard_sites` site is tried, or
     only those whose index is in *receiver_indices* when given.
     """
+    for position, _window, found in wireguard_matches(chacha, memory, key, receiver_indices,
+                                                      caps, deadline):
+        return dict(found, va=memory.va(position))
+    return None
+
+
+def wireguard_matches(chacha, memory, key, receiver_indices=None, caps=None, deadline=None):
+    """EVERY data message in a bound :class:`Memory` that *key* authenticated, in memory
+    order, as ``(position, window, found)`` (*found* as :func:`wireguard_prove_at`); stops
+    past *deadline*. Sites as :func:`wireguard_search`."""
     wanted = None if receiver_indices is None else frozenset(receiver_indices)
     view = memoryview(memory.blob)
     for position, end, index, _counter in wireguard_sites(memory, caps):
-        if deadline is not None and time.monotonic() > deadline:
-            return None
+        if _residue_expired(deadline):
+            return
         if wanted is not None and index not in wanted:
             continue
         window = view[position:min(end, position + WG_WINDOW_BYTES)]
         found = wireguard_prove_at(chacha, key, window, index)
         if found is not None:
-            return dict(found, va=memory.va(position))
-    return None
+            yield position, window, found
 
 
 def wireguard_detail(found):
@@ -728,4 +776,267 @@ def wireguard_detail(found):
     kind = "IPv%d" % found["ip_version"] if found["ip_version"] else "keepalive"
     detail = "packet-residue:W:%s:counter=%d%s; receiver_index %s; %d-byte packet (%s)" % (
         form, found["counter"], where, derived["receiver_index"], length, kind)
+    return detail, derived
+
+
+# --------------------------------------------------------------------------- ssh chacha20-poly1305
+#
+# OpenSSH's ``chacha20-poly1305@openssh.com`` (PROTOCOL.chacha20poly1305), mode ``P``: one
+# 64-byte key ``K_2 (bytes 0..31, payload) || K_1 (bytes 32..63, length)``, the 8-byte
+# nonce is the sequence number ``n`` as a big-endian u64, ChaCha20 is the original DJB
+# variant (64-bit block counter; ``chacha20_block`` with a 12-byte nonce of 4 zero bytes ||
+# BE64(n) is the same function for counters < 2^32). A packet is
+# ``enc_len (4) || ciphertext (L) || tag (16)``:
+#
+# * ``enc_len = uint32_be(L) XOR ChaCha20(K_1, n, block 0)[0:4]``,
+# * ``ciphertext = (padding_length || payload || padding) XOR ChaCha20(K_2, n, block 1..)``,
+# * ``tag = Poly1305(ChaCha20(K_2, n, block 0)[0:32], enc_len || ciphertext)``,
+#
+# with ``L % 8 == 0``. Two forms stay in memory with the tag right after the packet:
+#
+# * ``wire``     -- as sent / received (OpenSSH's input and output sshbufs, dropbear's write
+#   buffers). The length check selects ``n``: ``L`` decrypted under ``K_1`` must be a
+#   plausible length for some ``n < seq_max``; only then is a Poly1305 tag computed.
+# * ``in-place`` -- decrypted in place, the tag kept (dropbear's read buffer): the PLAIN
+#   length, the plaintext, the tag. It is re-encrypted for every ``n < seq_max`` (the
+#   length cannot select it) and the tag recomputed; candidates are plain-length headers
+#   with a plausible padding length and message number, shortest first.
+#
+# A miss is never evidence against a key: the buffers may have been reused or wiped.
+
+SSHCP_KEY_BYTES = 64
+SSHCP_TAG_BYTES = 16
+SSHCP_FORMS = ("wire", "in-place")
+#: Caps of :func:`ssh_chacha_search`: sequence numbers ``0..seq_max-1``; the packet length
+#: ``L`` (excluding the 4-byte length) in ``length_min..length_max`` and a multiple of 8
+#: (OpenSSH sends 8-byte packets: an empty payload with 6 bytes of padding); an in-place
+#: candidate at most ``inplace_length_max`` bytes (it is re-encrypted ``seq_max`` times);
+#: at most ``max_sites`` wire header sites, ``max_inplace`` in-place candidates per target
+#: and ``max_hits`` hits per search.
+SSHCP_DEFAULTS = {"seq_max": 1024, "length_min": 8, "length_max": 35000,
+                  "inplace_length_max": 1024, "max_sites": 1 << 20, "max_inplace": 4096,
+                  "max_hits": 64}
+_SSHCP_LENGTH_MULTIPLE = 8
+#: Per-target in-place candidates of :func:`ssh_chacha_inplace_sites`, keyed by the Memory.
+_SSHCP_SITE_CACHE = weakref.WeakKeyDictionary()
+#: A plain-length header: ``00 00 xx yy`` (L < 0x8900, L % 8 == 0), padding length >= 4,
+#: then a known message number.
+_SSHCP_PLAIN_HEADER = re.compile(
+    b"(?=\\x00\\x00[\\x00-\\x88]["
+    + b"".join(re.escape(bytes([b])) for b in range(0, 256, _SSHCP_LENGTH_MULTIPLE))
+    + b"][\\x04-\\xff]["
+    + b"".join(re.escape(bytes([t])) for t in sorted(SSH_MESSAGE_TYPES)) + b"])", re.DOTALL)
+
+
+def _sshcp_nonce(seq):
+    """The 12-byte RFC 8439 nonce equal to the DJB nonce BE64(seq) with counter high = 0."""
+    return bytes(4) + struct.pack(">Q", seq)
+
+
+def _sshcp_length_ok(length, caps):
+    return (length % _SSHCP_LENGTH_MULTIPLE == 0
+            and caps["length_min"] <= length <= caps["length_max"])
+
+
+class SshChachaKey:
+    """Per-key tables of one 64-byte key: the K_1 length key stream for every sequence
+    number (and its first two bytes, the wire prefilter), Poly1305 keys and K_2 payload key
+    streams computed on first use."""
+
+    def __init__(self, chacha, key, seq_max):
+        self.chacha, self.seq_max = chacha, seq_max
+        self.k2, self.k1 = bytes(key[:32]), bytes(key[32:SSHCP_KEY_BYTES])
+        self.length_pads = []
+        self.prefixes = {}
+        for seq in range(seq_max):
+            pad = chacha.chacha20_block(self.k1, 0, _sshcp_nonce(seq))[:4]
+            self.length_pads.append(struct.unpack(">I", pad)[0])
+            self.prefixes.setdefault(struct.unpack("=H", pad[:2])[0], []).append(seq)
+        self._poly, self._stream = {}, {}
+
+    def poly_key(self, seq):
+        if seq not in self._poly:
+            self._poly[seq] = self.chacha.chacha20_block(self.k2, 0, _sshcp_nonce(seq))[:32]
+        return self._poly[seq]
+
+    def payload_stream(self, seq, length):
+        """The first *length* bytes of K_2's key stream (block 1 onward) for *seq*."""
+        stream = self._stream.get(seq, b"")
+        if len(stream) < length:  # whole blocks; extend, never recompute
+            more = -(-length // _RESIDUE_CHACHA_BLOCK) * _RESIDUE_CHACHA_BLOCK - len(stream)
+            stream += _wg_keystream(self.chacha, self.k2, _sshcp_nonce(seq), len(stream), more)
+            self._stream[seq] = stream
+        return stream[:length]
+
+    def tag(self, seq, message):
+        return self.chacha.poly1305_mac(self.poly_key(seq), message)
+
+
+def ssh_chacha_wire_sites(memory, tables, max_sites):
+    """``[(position, [seq, ...])]``: positions whose first two bytes equal the K_1 length
+    pad's for some sequence number (a length below 2^16 has zero high bytes), in memory
+    order, at most *max_sites*. One dict lookup per 16-bit word at both alignments."""
+    return list(_sshcp_wire_site_iter(memory, tables, max_sites))
+
+
+def _sshcp_wire_site_iter(memory, tables, max_sites):
+    """:func:`ssh_chacha_wire_sites`, lazily: the two alignments merged in memory order, so
+    a search that stops early (a hit, the deadline) scans no further."""
+    blob, prefixes = memory.blob, tables.prefixes
+
+    def aligned(align):
+        end = align + (len(blob) - align) // 2 * 2
+        if end - align < 2:
+            return iter(())
+        words = memoryview(blob)[align:end].cast("H")
+        return ((align + 2 * i, prefixes[w]) for i, w in enumerate(words) if w in prefixes)
+
+    return islice(heapq.merge(aligned(0), aligned(1), key=lambda site: site[0]), max_sites)
+
+
+def _sshcp_wire_at(memory, tables, position, seqs, caps):
+    """``(seq, length)`` of a wire-form packet at *position* the key authenticated."""
+    blob = memory.blob
+    raw = blob[position:position + 4]
+    if len(raw) < 4:  # a site in the last 3 bytes of memory
+        return None
+    word = struct.unpack(">I", raw)[0]
+    for seq in seqs:
+        length = word ^ tables.length_pads[seq]
+        if not _sshcp_length_ok(length, caps):
+            continue
+        end = position + 4 + length
+        if not memory.inside(position, 4 + length + SSHCP_TAG_BYTES):
+            continue
+        tag = blob[end:end + SSHCP_TAG_BYTES]
+        if not _residue_plausible_poly1305_tag(tag) or ZERO_RUN in blob[position + 4:end]:
+            continue
+        if tables.tag(seq, blob[position:end]) == tag:
+            return seq, length
+    return None
+
+
+def ssh_chacha_inplace_sites(memory, caps):
+    """``[(position, length)]``: plain-length headers (padding length >= 4 and below the
+    length, a known message number) with a plausible tag after the packet, shortest first,
+    at most ``max_inplace``. Cached per target and caps (they do not depend on the key)."""
+    slot = (caps["length_min"], min(caps["length_max"], caps["inplace_length_max"]),
+            caps["max_inplace"])
+    cached = _SSHCP_SITE_CACHE.setdefault(memory, {})
+    if slot not in cached:
+        cached[slot] = _sshcp_scan_inplace(memory, slot)
+    return cached[slot]
+
+
+def _sshcp_scan_inplace(memory, slot):
+    length_min, length_max, max_inplace = slot
+    blob, sites = memory.blob, []
+    for found in _SSHCP_PLAIN_HEADER.finditer(blob):
+        position = found.start()
+        length = struct.unpack(">I", blob[position:position + 4])[0]
+        if not length_min <= length <= length_max or blob[position + 4] > length - 2:
+            continue
+        end = position + 4 + length
+        if (memory.inside(position, 4 + length + SSHCP_TAG_BYTES)
+                and _residue_plausible_poly1305_tag(blob[end:end + SSHCP_TAG_BYTES])):
+            sites.append((position, length))
+    sites.sort(key=lambda site: (site[1], site[0]))
+    return sites[:max_inplace]
+
+
+def _sshcp_inplace_at(memory, tables, position, length, deadline):
+    """The sequence number under which the in-place packet at *position* re-encrypts to
+    its tag, or ``None``."""
+    blob = memory.blob
+    plaintext = blob[position + 4:position + 4 + length]
+    tag = blob[position + 4 + length:position + 4 + length + SSHCP_TAG_BYTES]
+    for seq in range(tables.seq_max):
+        if seq % 64 == 0 and _residue_expired(deadline):
+            return None
+        enc_len = struct.pack(">I", length ^ tables.length_pads[seq])
+        ciphertext = xor(plaintext, tables.payload_stream(seq, length))
+        if tables.tag(seq, enc_len + ciphertext) == tag:
+            return seq
+    return None
+
+
+def _sshcp_hit(memory, form, position, seq, length, padding_and_type):
+    padding, msg_type = padding_and_type
+    return {"form": form, "position": position, "va": memory.va(position), "seq": seq,
+            "length": length, "padding": padding, "msg_type": msg_type}
+
+
+def ssh_chacha_search(chacha, memory, key, caps=None, deadline=None, limit=None,
+                      forms=SSHCP_FORMS):
+    """Packets in a bound :class:`Memory` that the 64-byte *key* authenticated: a list of
+    ``{"form", "position", "va", "seq", "length", "padding", "msg_type"}``, wire form
+    first, each in memory order (in-place shortest first), at most *limit* (default
+    ``max_hits``). Past *deadline* (a ``time.monotonic()`` value) the search stops; hits
+    found before it are kept (each is a proof). An empty list is never evidence against
+    the key; a key of another length finds nothing."""
+    return _ssh_chacha_hits(chacha, memory, key, caps, deadline, limit, forms)[0]
+
+
+def _ssh_chacha_hits(chacha, memory, key, caps=None, deadline=None, limit=None,
+                     forms=SSHCP_FORMS):
+    """``(hits, tables)``: :func:`ssh_chacha_search`'s hits and the key's
+    :class:`SshChachaKey` (``None`` for a key it does not search), for a caller that
+    expands the hits without rebuilding the tables."""
+    caps = dict(SSHCP_DEFAULTS, **(caps or {}))
+    key = bytes(key)
+    limit = caps["max_hits"] if limit is None else limit
+    if len(key) != SSHCP_KEY_BYTES or limit < 1:
+        return [], None
+    tables = SshChachaKey(chacha, key, caps["seq_max"])
+    return list(islice(_sshcp_matches(memory, tables, caps, deadline, forms), limit)), tables
+
+
+def _sshcp_matches(memory, tables, caps, deadline, forms):
+    """Every hit, wire form first (in memory order), then in-place (shortest first)."""
+    if "wire" in forms:
+        for hit in _sshcp_search_wire(memory, tables, caps, deadline):
+            yield hit
+    if "in-place" in forms:
+        for hit in _sshcp_search_inplace(memory, tables, caps, deadline):
+            yield hit
+
+
+def _sshcp_search_wire(memory, tables, caps, deadline):
+    sites = _sshcp_wire_site_iter(memory, tables, caps["max_sites"])
+    for count, (position, seqs) in enumerate(sites):
+        if count % 256 == 0 and _residue_expired(deadline):
+            return
+        found = _sshcp_wire_at(memory, tables, position, seqs, caps)
+        if found is None:
+            continue
+        seq, length = found
+        head = memory.blob[position + 4:position + 6]
+        plain = xor(head, tables.payload_stream(seq, 2))
+        yield _sshcp_hit(memory, "wire", position, seq, length, (plain[0], plain[1]))
+
+
+def _sshcp_search_inplace(memory, tables, caps, deadline):
+    for position, length in ssh_chacha_inplace_sites(memory, caps):
+        if _residue_expired(deadline):
+            return
+        seq = _sshcp_inplace_at(memory, tables, position, length, deadline)
+        if seq is None:
+            continue
+        head = memory.blob[position + 4:position + 6]
+        yield _sshcp_hit(memory, "in-place", position, seq, length, (head[0], head[1]))
+
+
+def ssh_chacha_detail(found, count=None):
+    """``(detail, derived)`` of a mode-P match, e.g. ``packet-residue:P:wire:seq=7:
+    va=0x...; chacha20-poly1305 64-byte key; type 4, 128-byte packet``. *count*, when
+    given, is the number of packets found (``found`` is the first)."""
+    derived = {"protocol": "ssh", "mode": "P", "cipher": "chacha20-poly1305@openssh.com",
+               "form": found["form"], "seq": found["seq"], "va": "0x%x" % found["va"],
+               "packet_length": found["length"], "msg_type": found["msg_type"]}
+    detail = "packet-residue:P:%s:seq=%d:va=%s; chacha20-poly1305 64-byte key; type %d, " \
+             "%d-byte packet" % (found["form"], found["seq"], derived["va"], found["msg_type"],
+                                 found["length"])
+    if count is not None:
+        derived["packets"] = count
+        detail += "; %d packet(s)" % count
     return detail, derived
