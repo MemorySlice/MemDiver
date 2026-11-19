@@ -88,6 +88,7 @@ function StepSelectData({ error }: { error: string | null }) {
   );
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [showBrowser, setShowBrowser] = useState(false);
+  const imageMode = useImageStore((s) => s.wizardImageMode);
 
   const handleBrowseSelect = (path: string) => {
     setInputPath(path);
@@ -153,6 +154,8 @@ function StepSelectData({ error }: { error: string | null }) {
         <FileBrowser
           onSelect={handleBrowseSelect}
           onClose={() => setShowBrowser(false)}
+          allFiles={imageMode}
+          allowDirectorySelection={!imageMode}
         />
       )}
     </div>

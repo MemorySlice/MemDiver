@@ -225,6 +225,22 @@ def _tls_pcap_factory(config: dict) -> Any:
 register_resource_type("tls-pcap", _tls_pcap_factory)
 
 
+def _wireguard_pcap_factory(config: dict) -> Any:
+    from memdiver.engine.resources.pcap_adapters import native_capture_resource
+
+    return native_capture_resource("wireguard", config)
+
+
+def _openvpn_pcap_factory(config: dict) -> Any:
+    from memdiver.engine.resources.pcap_adapters import native_capture_resource
+
+    return native_capture_resource("openvpn", config)
+
+
+register_resource_type("wireguard-pcap", _wireguard_pcap_factory)
+register_resource_type("openvpn-pcap", _openvpn_pcap_factory)
+
+
 #: Guards the one-time registration of the ``format:<KIND>`` resource types.
 _FORMAT_TYPES_REGISTERED = False
 
@@ -333,7 +349,10 @@ def build_oracle(config: Optional[dict]) -> Any:
     resource = build_resource(config)
     from memdiver.engine.resources.format_oracle import FormatOracleAdapter
 
-    if isinstance(resource, FormatOracleAdapter):
+    if isinstance(resource, FormatOracleAdapter) or (
+        callable(getattr(resource, "verify", None))
+        and not callable(getattr(resource, "challenges", None))
+    ):
         return resource
     # Both caps are rejected below 1, by the same helper, for the same reason --
     # see :func:`_require_positive_cap`. The record cap is checked inside the

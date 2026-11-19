@@ -379,7 +379,13 @@ jobs:
       - name: vol3 plugin and oracle tests
         run: |
           export MEMDIVER_VOL3_VOL="$(dirname "$(command -v python)")/vol"
-          python -m pytest -q -n auto -rs -p no:cacheprovider tests/test_vol3plugins_*.py tests/test_oracles_*.py --ignore=tests/test_vol3plugins_corpus_gate.py
+          plugin_tests=()
+          for test_file in tests/test_vol3plugins_*.py; do
+            if [[ "$test_file" != tests/test_vol3plugins_corpus_gate.py ]]; then
+              plugin_tests+=("$test_file")
+            fi
+          done
+          python -m pytest -q -n auto -rs -p no:cacheprovider "${plugin_tests[@]}" tests/test_oracles_*.py
       - name: make validate (in-repo samples; bare claims via the bare venv)
         run: |
           export MEMDIVER_VOL3_VOL="$(dirname "$(command -v python)")/vol"

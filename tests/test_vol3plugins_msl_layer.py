@@ -591,12 +591,12 @@ def test_vol_parallelism_processes_finishes_with_the_hits(plain_slice, tmp_path)
     vol.write_text(VOL_CLI)
     env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
     result = subprocess.run(
-        [sys.executable, str(vol), "-q", "-r", "json", "-p", str(PLUGIN_DIR), "-f", str(path),
+        [sys.executable, str(vol), "-q", "-vvv", "-r", "json", "-p", str(PLUGIN_DIR), "-f", str(path),
          "--parallelism", "processes", "regexscan.RegExScan", "--pattern", NEEDLE.decode()],
         capture_output=True, text=True, cwd=tmp_path, env=env, timeout=180)
     assert result.returncode == 0, result.stderr
     rows = json.loads(result.stdout[result.stdout.index("["):])
-    assert [row["Offset"] for row in rows] == [STRADDLE_VA, NEEDLE_VA]
+    assert [row["Offset"] for row in rows] == [STRADDLE_VA, NEEDLE_VA], result.stderr
 
 
 def test_cache_key_is_salted_and_length_prefixed():

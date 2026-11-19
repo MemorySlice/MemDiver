@@ -1,13 +1,14 @@
 [build-system]
-requires = ["setuptools>=68.0"]
+requires = ["setuptools>=77.0.3"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "memdiver"
-version = "1.2.5"
+version = "1.2.6"
 description = "Interactive platform for identifying and analyzing data structures in memory dumps"
 readme = "README.md"
-license = {text = "Apache 2.0"}
+license = "Apache-2.0"
+license-files = ["LICENSE"]
 requires-python = ">=3.11"
 authors = [
     {name = "MemorySlice contributors"},
@@ -23,7 +24,6 @@ keywords = [
 classifiers = [
     "Development Status :: 4 - Beta",
     "Intended Audience :: Science/Research",
-    "License :: OSI Approved :: Apache Software License",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
@@ -200,7 +200,7 @@ all = ["memdiver[marimo]", "memdiver[vol]", "memdiver[disasm]", "memdiver[agent]
 # people type; it must resolve rather than error on an unknown extra. See the
 # volatility3[full] name-collision note above.
 full = ["memdiver[all]"]
-dev = ["pytest>=8.0", "pytest-asyncio>=0.23", "pytest-cov>=5.0", "httpx>=0.27", "ruff>=0.6", "mypy>=2.4,<3", "hypothesis", "pytest-xdist>=3.5"]
+dev = ["pytest>=8.0", "pytest-asyncio>=0.24", "pytest-cov>=5.0", "httpx>=0.27", "ruff>=0.6", "mypy>=2.4,<3", "hypothesis", "pytest-xdist>=3.5", "pytest-timeout>=2.3"]
 docs = [
     "sphinx>=8,<9",
     "sphinx-rtd-theme>=2.0,<4",
@@ -267,6 +267,9 @@ memdiver = "memdiver.cli:main"
 
 [tool.setuptools]
 package-dir = {"memdiver" = "."}
+# The repository root maps to memdiver. Ship runtime data via the explicit
+# package-data globs below, and use MANIFEST.in for source distribution files.
+include-package-data = false
 packages = [
     "memdiver",
     "memdiver.core",
@@ -316,6 +319,7 @@ packages = [
 ]
 
 [tool.pytest.ini_options]
+asyncio_default_fixture_loop_scope = "function"
 pythonpath = ["."]
 # The browser e2e suite (marker ``e2e``) is DESELECTED by default: pytest-playwright's
 # synchronous ``page`` fixture drives Playwright on its own event loop, which cannot
@@ -692,6 +696,7 @@ memdiver = [
     # runtime, so a `pip install memdiver` that omitted them would serve the
     # panel's 404-with-published-URL fallback instead of the real page.
     "docs/**/*.md",
+    "docs/*.md",
     # The BYO-oracle Examples tab (GET /api/oracles/examples) reads the bundled
     # templates straight off disk from docs/oracle/examples/, which holds no
     # .md at all -- so without these two globs the whole directory is absent
@@ -702,6 +707,7 @@ memdiver = [
     "docs/**/*.toml",
     # Volatility 3 recipe-v2 plugin template read by architect/vol3_recipe.py.
     "architect/templates/*.tmpl",
+    "frontend/dist/*",
     "frontend/dist/**/*",
 ]
 

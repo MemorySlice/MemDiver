@@ -49,6 +49,10 @@ def _paramiko_reference(k_int, h, sid, letter, nbytes, hash_fn):
         K, H, session_id, kex_engine = k_int, h, sid, Engine()
         _logged_hash_selection = True
 
+        def _add_K(self, message):
+            # Paramiko delegates shared-secret serialization to this hook.
+            message.add_mpint(self.K)
+
         def _log(self, *args):
             pass
 

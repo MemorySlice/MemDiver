@@ -20,6 +20,7 @@ interface FileBrowserProps {
    * otherwise invisible in this dialog.
    */
   allFiles?: boolean;
+  allowDirectorySelection?: boolean;
 }
 
 function deriveFilter(editPath: string | null, currentPath: string): string {
@@ -33,7 +34,12 @@ function deriveFilter(editPath: string | null, currentPath: string): string {
   return remainder.toLowerCase();
 }
 
-export function FileBrowser({ onSelect, onClose, allFiles = false }: FileBrowserProps) {
+export function FileBrowser({
+  onSelect,
+  onClose,
+  allFiles = false,
+  allowDirectorySelection = true,
+}: FileBrowserProps) {
   const { t } = useTranslation("wizard");
   const [currentPath, setCurrentPath] = useState<string>("");
   const [editPath, setEditPath] = useState<string | null>(null);
@@ -214,13 +220,13 @@ export function FileBrowser({ onSelect, onClose, allFiles = false }: FileBrowser
           >
             {t("common:cancel")}
           </button>
-          <button
+          {allowDirectorySelection && <button
             onClick={handleSelectCurrentDir}
             disabled={!currentPath}
             className="px-3 py-1.5 text-sm rounded bg-[var(--md-accent-blue)] md-text-on-accent hover:opacity-90 transition-opacity disabled:opacity-40"
           >
             {t("browser.selectDirectory")}
-          </button>
+          </button>}
         </div>
       </div>
     </div>

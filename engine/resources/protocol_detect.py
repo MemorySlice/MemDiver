@@ -94,6 +94,8 @@ PROTOCOL_RESOURCE_TYPES: Dict[str, str] = {
     "dtls": "dtls-pcap",
     "quic": "quic-pcap",
     "ssh": "ssh-pcap",
+    "wireguard": "wireguard-pcap",
+    "openvpn": "openvpn-pcap",
     "http": "",
     "tcp": "",
     "udp": "",
@@ -107,6 +109,8 @@ _PROTOCOL_DETAILS: Dict[str, str] = {
     "dtls": "DTLS record layer on {n} UDP association(s)",
     "quic": "QUIC long-header packets on {n} UDP association(s)",
     "ssh": "SSH transport banner on {n} connection(s)",
+    "wireguard": "WireGuard transport on {n} UDP association(s)",
+    "openvpn": "OpenVPN on {n} association(s)",
     "http": "cleartext HTTP on {n} connection(s) — there is nothing to decrypt",
     "tcp": "{n} TCP connection(s) carrying no protocol MemDiver recognises",
     "udp": "{n} UDP association(s) carrying no protocol MemDiver recognises",
@@ -363,7 +367,7 @@ def _group_udp_connections(
 
 
 def _extract_udp(
-    datalink: int, buf: bytes
+    datalink: int, buf: bytes, *, require_complete: bool = False
 ) -> Optional[Tuple[Tuple[str, int, str, int], bytes]]:
     """Peel link/IP/UDP, returning (flow_key, datagram payload) or None.
 
@@ -381,7 +385,7 @@ def _extract_udp(
         if not isinstance(udp, dpkt.udp.UDP):
             return None
         payload = bytes(udp.data)
-        if not payload:
+        if not payload or (require_complete and udp.ulen != len(payload) + 8):
             return None
         key = (_ip_str(ip.src), udp.sport, _ip_str(ip.dst), udp.dport)
         return key, payload
@@ -432,6 +436,8 @@ def _classify_udp(payloads: Iterable[bytes]) -> Tuple[str, str]:
     exactly the guessing this module exists to avoid.
     """
     for raw in payloads:
+        if len(raw) >= 32 and raw[:4] == b"\x04\0\0\0" and len(raw) % 16 == 0:
+            return "wireguard", "WireGuard transport header"
         if _looks_like_dtls(raw):
             return "dtls", "DTLS record header"
         version = _quic_long_header_version(raw)

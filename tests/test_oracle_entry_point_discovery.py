@@ -248,7 +248,7 @@ def test_importing_the_module_does_not_load_entry_points():
 
     Import-time discovery would drag every installed plugin into every process
     that merely wants ``BUILTIN_ORACLE_PATH``, so the module ships with the
-    latch clear and only the built-in registered. Asked in a FRESH interpreter
+    latch clear and only the built-ins registered. Asked in a FRESH interpreter
     rather than by reloading in-process: this test's whole subject is what a
     bare import does, and a reload would answer for a module the rest of the
     suite has already touched.
@@ -266,7 +266,10 @@ def test_importing_the_module_does_not_load_entry_points():
         capture_output=True, text=True, check=True,
     ).stdout.strip()
 
-    assert out == "False False [('tls-pcap', 'first-party')]"
+    assert out == (
+        "False False [('openvpn-pcap', 'first-party'), ('tls-pcap', 'first-party'), "
+        "('wireguard-pcap', 'first-party')]"
+    )
 
 
 def test_unknown_resource_type_still_raises_after_discovery(advertise):

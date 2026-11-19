@@ -1,0 +1,35 @@
+name: Capture adapter integration
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+jobs:
+  tshark:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/checkout@v4
+        with:
+          repository: wireshark/wireshark
+          ref: b439fb7b47a9fe9a01ccbb6078ac20737155af80 # Wireshark 4.6.7
+          path: wireshark-source
+          persist-credentials: false
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build flex bison libglib2.0-dev libgcrypt20-dev libgnutls28-dev libpcre2-dev libpcap-dev libc-ares-dev libxml2-dev
+          python -m pip install -e '.[dev]'
+      - name: Build pinned TShark and editcap
+        run: |
+          cmake -S wireshark-source -B wireshark-build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_wireshark=OFF -DBUILD_stratoshark=OFF -DBUILD_sharkd=OFF -DENABLE_LUA=OFF
+          cmake --build wireshark-build --target tshark editcap --parallel 4
+          echo "$PWD/wireshark-build/run" >> "$GITHUB_PATH"
+      - name: Verify the build and run capture regressions
+        run: |
+          tshark --version | head -n 1 | grep -F '4.6.7'
+          python -m pytest -q tests/test_pcap_adapters.py

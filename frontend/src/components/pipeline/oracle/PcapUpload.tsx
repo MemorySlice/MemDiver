@@ -25,6 +25,7 @@ import { UploadDirPrompt } from "@/components/settings/UploadDirPrompt";
 import { isUploadDirUnconfigured } from "@/components/settings/upload-dir-error";
 import { usePipelineStore } from "@/stores/pipeline-store";
 import { PcapFieldBrowser } from "./PcapFieldBrowser";
+import { PcapProtocolVerifier } from "./PcapProtocolVerifier";
 import { pcapSessionSummary, sessionHasAppRecords } from "./pcap-session";
 import { pcapErrorMessage, usePcapArm } from "./use-pcap-arm";
 
@@ -270,6 +271,10 @@ export function PcapUpload() {
         <div className="text-xs md-text-muted">
           {t("stages.oracle.pcap.noSessions")}
         </div>
+      )}
+
+      {pcapPath && !busy && (
+        <PcapProtocolVerifier key={pcapPath} pcapPath={pcapPath} tlsClientRandom={tlsClientRandom} />
       )}
 
       {showUploadDirPrompt && (

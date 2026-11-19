@@ -322,3 +322,27 @@ def test_validate_pcap_error_detail_does_not_leak_server_layout(client, tmp_path
     assert r.status_code == 400, r.text
     detail = r.json()["detail"]
     assert str(tmp_path) not in detail
+
+
+def test_explicit_tls_verification_is_available_without_tshark(client, monkeypatch):
+    import json
+
+    from memdiver.engine.resources import pcap_adapters
+
+    def unused_tshark(*args):
+        pytest.fail("native TLS verification attempted to invoke TShark")
+
+    monkeypatch.setattr(pcap_adapters, "Tshark", unused_tshark)
+    fixtures = Path(__file__).parent / "e2e" / "fixtures" / "pcap"
+    manifest = json.loads((fixtures / "manifest.json").read_text())
+    body = {
+        "pcap_path": str(fixtures / "session_tls13.pcap"),
+        "protocol": "tls",
+        "key_type": "master_or_traffic_secret",
+        "candidate_hex": manifest["secret_hex"],
+    }
+    response = client.post("/api/pcaps/verify", json=body)
+    assert response.status_code == 200
+    assert response.json()["status"] == "key_verified"
+    assert "plaintext" not in response.text
+    assert body["candidate_hex"] not in response.text

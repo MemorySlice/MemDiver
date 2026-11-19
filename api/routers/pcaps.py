@@ -18,12 +18,13 @@ from __future__ import annotations
 
 import logging
 import os
+from dataclasses import asdict
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Annotated, Dict, List, Optional
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, SecretStr
 
 from memdiver.api.config import Settings
 from memdiver.api.dependencies import get_api_settings, upload_dir_or_409
@@ -266,3 +267,43 @@ def locate_field(body: LocateFieldPairsRequest):
         pcap_max_records=body.pcap_max_records,
         pcap_max_challenges=body.pcap_max_challenges,
     )
+
+
+class InspectCaptureRequest(BaseModel):
+    pcap_path: str
+    protocol: str = Field(default="", max_length=64)
+    decode_as: str = Field(default="", max_length=24)
+
+
+@router.post("/inspect-protocols")
+def inspect_protocols(body: InspectCaptureRequest):
+    from memdiver.engine.resources.pcap_adapters import inspect_capture
+
+    return inspect_capture(Path(body.pcap_path).expanduser(), body.protocol, body.decode_as)
+
+
+class VerifyCaptureRequest(InspectCaptureRequest):
+    key_type: str = Field(max_length=64)
+    candidate_hex: SecretStr
+    resource_type: str = Field(default="", max_length=128)
+    frames: list[Annotated[int, Field(ge=1, le=2**32 - 1)]] = Field(default_factory=list, max_length=256)
+    metadata: dict = Field(default_factory=dict)
+
+
+@router.post("/verify")
+def verify_pcap(body: VerifyCaptureRequest):
+    from memdiver.engine.resources.pcap_adapters import CaptureResult, UNAVAILABLE, verify_capture
+
+    try:
+        encoded = body.candidate_hex.get_secret_value()
+        if not 2 <= len(encoded) <= 32768:
+            raise ValueError("invalid candidate length")
+        candidate = bytes.fromhex(encoded)
+        if not candidate:
+            raise ValueError("empty candidate")
+    except ValueError:
+        return asdict(CaptureResult(UNAVAILABLE, body.protocol, reason="candidate must be hexadecimal"))
+    return asdict(verify_capture(
+        Path(body.pcap_path).expanduser(), body.protocol, body.key_type, candidate,
+        frames=set(body.frames), metadata=body.metadata, decode_as=body.decode_as, resource_type=body.resource_type,
+    ))

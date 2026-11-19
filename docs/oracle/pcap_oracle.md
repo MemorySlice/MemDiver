@@ -414,3 +414,44 @@ recovered key to its byte value. This feeds the survival/labelling analytics.
 
 Once a key is confirmed, export it as a Wireshark-loadable NSS key log — see
 [](../user_guide/keylog_export.md).
+
+## Verify a candidate against another capture protocol
+
+In the PCAP panel, open **Inspect protocols and verify a candidate**, then
+inspect the capture and select the protocol, candidate key type, and stream.
+The panel shows protected frame numbers and missing prerequisites. For an
+ambiguous capture, select a protocol and enter a Decode As selector such as
+`udp.port==4433`, then inspect again. The API exposes the same workflow through
+`POST /api/pcaps/inspect-protocols` and `POST /api/pcaps/verify`. Both
+accept `pcap_path`, `protocol`, and optional `decode_as`. Verification also
+accepts `key_type`, `candidate_hex`, `frames`, and `metadata`.
+
+| Protocol | Candidate and session inputs | Evidence |
+| --- | --- | --- |
+| DTLS | DTLS 1.2 master secret as `CLIENT_RANDOM`, or an installed dissector's DTLS 1.3 handshake or application traffic secret. Supply `metadata.client_random` and a capture containing the handshake. | Protected Finished for DTLS 1.2, or a decrypted unified-header record for DTLS 1.3. |
+| QUIC | QUIC v1 or v2 `CLIENT_TRAFFIC_SECRET_0` or `SERVER_TRAFFIC_SECRET_0`. Supply `metadata.client_random` and a capture containing the ClientHello on the same UDP stream as the protected packets. | A decrypted short-header 1-RTT frame sent in the selected direction. Only short-header datagrams are eligible. |
+| SSH | `SHARED_SECRET` or `PRIVATE_KEY`, with the corresponding KEXINIT cookie as `metadata.cookie`. Requires a TShark build exposing `ssh.keylog_file` and a negotiated algorithm for which the dissector reports MAC validity. | Valid protected packet MAC. |
+| WireGuard | Raw `transport_key` and selected directional UDP data frames, or a Wireshark key-log type with the corresponding handshake. Put any other necessary key types in `metadata.auxiliary_keys`, with hex-encoded values or lists of hex-encoded values. | A valid transport tag, a successfully decrypted handshake response, or an authenticated keepalive. |
+| OpenVPN | Raw `data_key`, selected directional UDP data frames, `metadata.cipher` of `AES-128-GCM` or `AES-256-GCM`, `metadata.framing` of `udp-data-v1` or `udp-data-v2`, and the eight-byte directional `metadata.implicit_iv` in hex. | A valid data-channel tag. |
+
+OpenVPN verification supports the legacy 32-bit packet ID and tag layout.
+TCP framing, epoch framing, and non-GCM ciphers are unavailable. For native
+WireGuard and OpenVPN scanning, use an existing oracle configuration with
+`resource_type` set to `wireguard-pcap` or `openvpn-pcap`, respectively,
+and include `pcap`, `frames`, and the required `metadata`. The TLS
+`tls-pcap` resource continues to run without TShark.
+
+The verification result is `key_verified`, `decryption_observed`,
+`no_match`, or `verification_unavailable`. Evidence includes the adapter,
+evidence type, and capture frame where available. TShark checks compare the
+candidate run to a baseline with any embedded secrets and auxiliary keys
+already present. The response contains no key or plaintext.
+
+Installed `memdiver.oracles` plugins can handle an unknown protocol. Choose
+**Custom resource** and enter the registered `resource_type` and selected
+frames. The resource factory receives `pcap`, `frames`, and `metadata`.
+It can return a resource that yields `DecryptionChallenge` objects, or an
+object with a reproducible boolean `verify(candidate)` method. An installed
+plugin can also call `register_capture_adapter` with a protocol's dissector,
+key-log preference, key formatter, protected-frame filter, and evidence
+filter to participate in discovery and TShark verification.
