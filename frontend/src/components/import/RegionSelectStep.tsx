@@ -45,6 +45,7 @@ export interface RegionSelectStepProps {
   allowMapsFile?: boolean;
   /** Memory map the preview is run with (controlled when given, else local state). */
   mapsPath?: string | null;
+  wizardLayout?: boolean;
   onMapsPathChange?: (next: string | null) => void;
 }
 
@@ -129,6 +130,7 @@ export function RegionSelectStep({
   allowMapsFile = false,
   mapsPath: mapsPathProp,
   onMapsPathChange,
+  wizardLayout = false,
 }: RegionSelectStepProps) {
   const { t } = useTranslation("import");
   const [attempt, setAttempt] = useState(0);
@@ -200,7 +202,9 @@ export function RegionSelectStep({
         />
       )}
 
+      {wizardLayout && preview && <WizardRegionBand preview={preview} selected={selected} />}
       <RegionCategoryChecklist
+        collapseAbsent={wizardLayout}
         selected={selected}
         onChange={onSelectedChange}
         totals={preview?.totals}
@@ -231,9 +235,52 @@ export function RegionSelectStep({
       )}
 
       {preview && preview.regions.length > 0 && (
-        <RegionPreviewTable regions={preview.regions} selected={selected} />
+        wizardLayout ? <details className="rounded border border-[var(--md-border)] p-2">
+          <summary className="cursor-pointer text-sm">{t("step.showRegions", { count: preview.regions.length })}</summary>
+          <RegionPreviewTable regions={preview.regions} selected={selected} />
+        </details> : <RegionPreviewTable regions={preview.regions} selected={selected} />
       )}
     </section>
+  );
+}
+
+const REGION_COLORS: Record<RegionCategory, string> = {
+  heap: "var(--md-accent-orange)", stack: "var(--md-accent-purple)",
+  image_code: "var(--md-accent-blue)", image_data: "var(--md-accent-green)",
+  mapped_file: "var(--md-accent-cyan)", shared: "var(--md-accent-blue)",
+  unclassified: "var(--md-text-muted)", runtime: "var(--md-accent-red)",
+};
+
+function WizardRegionBand({ preview, selected }: { preview: ImportPreview; selected: readonly RegionCategory[] }) {
+  const { t } = useTranslation("import");
+  const ordered = [...preview.regions].sort((a, b) => a.base_addr - b.base_addr);
+  const segments: { category: RegionCategory; size: number; gapBefore: boolean }[] = [];
+  let end = 0;
+  for (const region of ordered) {
+    if (region.size <= 0) continue;
+    const previous = segments.at(-1);
+    const gapBefore = !!previous && region.base_addr > end;
+    if (previous?.category === region.category && !gapBefore) previous.size += region.size;
+    else segments.push({ category: region.category, size: region.size, gapBefore });
+    end = Math.max(end, region.base_addr + region.size);
+  }
+  if (!segments.length) return null;
+  return (
+    <figure className="space-y-2 rounded border border-[var(--md-border)] p-2">
+      <figcaption className="sr-only">{t("step.addressBand")}</figcaption>
+      <div className="flex h-4 overflow-hidden rounded bg-[var(--md-bg-secondary)]" aria-hidden="true">
+        {segments.map((segment, index) => <span key={index} title={t(`category.${segment.category}.label`)}
+          style={{ flex: `${segment.size} 1 0`, background: REGION_COLORS[segment.category],
+            opacity: selected.includes(segment.category) ? 0.9 : 0.25,
+            borderInlineStart: segment.gapBefore ? "2px solid var(--md-border)" : undefined }} />)}
+      </div>
+      <div className="flex flex-wrap gap-3 text-xs md-text-muted">
+        {REGION_CATEGORIES.filter((kind) => preview.totals[kind]?.count).map((kind) => (
+          <span key={kind}><span aria-hidden="true" className="mr-1 inline-block h-2 w-2 rounded-sm" style={{ background: REGION_COLORS[kind] }} />
+            {t(`category.${kind}.label`)}</span>
+        ))}
+      </div>
+    </figure>
   );
 }
 

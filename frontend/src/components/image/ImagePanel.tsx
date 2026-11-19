@@ -59,7 +59,7 @@ export function ImagePanel() {
     if (!imagePath.trim()) return;
     // Only the newest probe may write: a slow answer for an older path is dropped.
     const ticket = ++latestProbe.current;
-    const live = () => ticket === latestProbe.current;
+    const live = () => ticket === latestProbe.current && useImageStore.getState().imagePath === imagePath;
     setProbing(true);
     setError(null);
     try {
@@ -77,6 +77,12 @@ export function ImagePanel() {
     } finally {
       if (live()) setProbing(false);
     }
+  }, [imagePath, isfPath]);
+
+  useEffect(() => {
+    latestProbe.current += 1;
+    setError(null);
+    setProbing(false);
   }, [imagePath, isfPath]);
 
   // Auto-probe once the typed path has rested; an ISF change re-probes at once.

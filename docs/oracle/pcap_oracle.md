@@ -428,7 +428,7 @@ accepts `key_type`, `candidate_hex`, `frames`, and `metadata`.
 
 | Protocol | Candidate and session inputs | Evidence |
 | --- | --- | --- |
-| DTLS | DTLS 1.2 master secret as `CLIENT_RANDOM`, or an installed dissector's DTLS 1.3 handshake or application traffic secret. Supply `metadata.client_random` and a capture containing the handshake. | Protected Finished for DTLS 1.2, or a decrypted unified-header record for DTLS 1.3. |
+| DTLS | A DTLS 1.2 `CLIENT_RANDOM` master secret with an AES-GCM or AES-CCM-8 suite verifies natively. Supply the complete hellos and optionally restrict by `metadata.client_random`. DTLS 1.3 traffic secrets use TShark. | Native AEAD tag, or dissector evidence from a protected record. |
 | QUIC | QUIC v1 or v2 `CLIENT_TRAFFIC_SECRET_0` or `SERVER_TRAFFIC_SECRET_0`. Supply `metadata.client_random` and a capture containing the ClientHello on the same UDP stream as the protected packets. | A decrypted short-header 1-RTT frame sent in the selected direction. Only short-header datagrams are eligible. |
 | SSH | `SHARED_SECRET` or `PRIVATE_KEY`, with the corresponding KEXINIT cookie as `metadata.cookie`. Requires a TShark build exposing `ssh.keylog_file` and a negotiated algorithm for which the dissector reports MAC validity. | Valid protected packet MAC. |
 | WireGuard | Raw `transport_key` and selected directional UDP data frames, or a Wireshark key-log type with the corresponding handshake. Put any other necessary key types in `metadata.auxiliary_keys`, with hex-encoded values or lists of hex-encoded values. | A valid transport tag, a successfully decrypted handshake response, or an authenticated keepalive. |
@@ -455,3 +455,9 @@ object with a reproducible boolean `verify(candidate)` method. An installed
 plugin can also call `register_capture_adapter` with a protocol's dissector,
 key-log preference, key formatter, protected-frame filter, and evidence
 filter to participate in discovery and TShark verification.
+
+DTLS 1.2 uses native authentication when a supported record is available.
+Set `use_tshark: true` on an explicit verification request to select the
+TShark check. To scan DTLS 1.2 candidates through the shared oracle pipeline,
+set `resource_type = "dtls-pcap"` and provide `pcap` in the oracle config.
+TShark is optional for native capture verification.

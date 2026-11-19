@@ -20,6 +20,7 @@ interface FileBrowserProps {
    * otherwise invisible in this dialog.
    */
   allFiles?: boolean;
+  memoryFiles?: boolean;
   allowDirectorySelection?: boolean;
 }
 
@@ -38,6 +39,7 @@ export function FileBrowser({
   onSelect,
   onClose,
   allFiles = false,
+  memoryFiles = false,
   allowDirectorySelection = true,
 }: FileBrowserProps) {
   const { t } = useTranslation("wizard");
@@ -66,7 +68,7 @@ export function FileBrowser({
       // single-argument call, so nothing downstream changes behaviour.
       const result = allFiles
         ? await browsePath(path, true)
-        : await browsePath(path);
+        : memoryFiles ? await browsePath(path, false, true) : await browsePath(path);
       if (result.error) {
         setError(result.error);
         setEntries([]);
@@ -83,7 +85,7 @@ export function FileBrowser({
     } finally {
       setLoading(false);
     }
-  }, [t, allFiles]);
+  }, [t, allFiles, memoryFiles]);
 
   useEffect(() => {
     void loadFavourites();
@@ -153,6 +155,15 @@ export function FileBrowser({
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
       <div
         data-testid="file-browser"
+        role="dialog"
+        aria-modal="true"
+        aria-label={t("browser.title")}
+        onKeyDown={(event) => {
+          if (event.key === "Escape" && !(event.target instanceof HTMLInputElement)) {
+            event.stopPropagation();
+            onClose();
+          }
+        }}
         className="w-full max-w-lg mx-4 rounded-lg shadow-xl border border-[var(--md-border)]"
         style={{ background: "var(--md-bg-secondary)", maxHeight: "70vh" }}
       >

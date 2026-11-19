@@ -140,22 +140,25 @@ def test_tshark_dtls_and_quic(tshark, tmp_path, protocol, label):
     candidate = bytes.fromhex(encoded)
     metadata = {"client_random": random}
 
-    result = verify_capture(path, protocol, label, candidate, metadata=metadata)
+    result = verify_capture(path, protocol, label, candidate, metadata=metadata, use_tshark=True)
     assert result.status == "decryption_observed"
     assert result.frame
-    assert verify_capture(path, protocol, label, bytes(len(candidate)), metadata=metadata).status == NO_MATCH
-    assert verify_capture(path, protocol, label, candidate).status == UNAVAILABLE
+    assert verify_capture(path, protocol, label, bytes(len(candidate)), metadata=metadata, use_tshark=True).status == NO_MATCH
+    assert verify_capture(path, protocol, label, candidate, use_tshark=True).status == UNAVAILABLE
 
     embedded = FIXTURES / f"{protocol}.pcapng"
-    assert verify_capture(embedded, protocol, label, candidate, frames={result.frame}, metadata=metadata).status == UNAVAILABLE
+    assert verify_capture(embedded, protocol, label, candidate, frames={result.frame}, metadata=metadata, use_tshark=True).status == UNAVAILABLE
     if protocol == "quic":
         initial = tmp_path / "initial.pcapng"
         editcap("-r", path, initial, 47)
-        assert verify_capture(initial, protocol, label, candidate, metadata=metadata).status == UNAVAILABLE
+        assert verify_capture(initial, protocol, label, candidate, metadata=metadata, use_tshark=True).status == UNAVAILABLE
     else:
+        native = verify_capture(path, protocol, label, candidate, metadata=metadata)
+        assert native.status == "key_verified"
+        assert native.frame == result.frame
         truncated = tmp_path / "truncated.pcapng"
         truncated.write_bytes(path.read_bytes()[:-5])
-        assert verify_capture(truncated, protocol, label, candidate, metadata=metadata).status == UNAVAILABLE
+        assert verify_capture(truncated, protocol, label, candidate, metadata=metadata, use_tshark=True).status == UNAVAILABLE
 
 
 def test_tshark_ssh(tshark):
@@ -192,3 +195,44 @@ def test_tshark_manual_decode_as_and_mixed_protocols(tshark, tmp_path):
     assert {"wg", "openvpn"} <= set(forced["protocols"])
     assert [session["protocol"] for session in forced["sessions"]] == ["openvpn"]
     assert forced["sessions"][0]["protected_frames"] == [2]
+
+
+def test_native_dtls_fragmented_hellos_and_reordered_records(tmp_path, monkeypatch):
+    from memdiver.core.kdf_tls import derive_tls12_keys
+
+    monkeypatch.setattr(pcap_adapters, "Tshark", lambda *args: pytest.fail("native DTLS used TShark"))
+    client, server = bytes(range(32)), bytes(range(32, 64))
+    master = bytes(range(48))
+    suite = 0xC02F
+    keys = derive_tls12_keys(master, client, server, suite)
+
+    def record(kind, epoch, sequence, body):
+        return bytes([kind]) + b"\xfe\xfd" + epoch.to_bytes(2, "big") + sequence.to_bytes(6, "big") + len(body).to_bytes(2, "big") + body
+
+    def fragment(kind, total, offset, piece):
+        return bytes([kind]) + total.to_bytes(3, "big") + bytes(2) + offset.to_bytes(3, "big") + len(piece).to_bytes(3, "big") + piece
+
+    def server_packet(payload):
+        packet = dpkt.ethernet.Ethernet(udp(payload, 5555))
+        packet.data.src, packet.data.dst = packet.data.dst, packet.data.src
+        packet.data.data.sport = 4433
+        return bytes(packet)
+
+    hello = b"\xfe\xfd" + client
+    server_hello = b"\xfe\xfd" + server + b"\0" + suite.to_bytes(2, "big") + b"\0"
+    seq = b"\x00\x01" + (7).to_bytes(6, "big")
+    plaintext = b"DTLS test record"
+    aad = seq + b"\x17\xfe\xfd" + len(plaintext).to_bytes(2, "big")
+    encrypted = AESGCM(keys.client_write_key).encrypt(keys.client_write_iv + seq, plaintext, aad)
+    app = udp(record(23, 1, 7, seq + encrypted), 4433)
+    first = udp(record(22, 0, 0, fragment(1, len(hello), 0, hello[:15])), 4433)
+    last = udp(record(22, 0, 1, fragment(1, len(hello), 15, hello[15:])), 4433)
+    reply = server_packet(record(22, 0, 0, fragment(2, len(server_hello), 0, server_hello)))
+    path = capture(tmp_path / "dtls.pcap", app, last, reply, first)
+    assert verify_capture(path, "dtls", "CLIENT_RANDOM", master).frame == 1
+    assert verify_capture(path, "dtls", "CLIENT_RANDOM", bytes(48)).status == NO_MATCH
+    incomplete = capture(tmp_path / "incomplete.pcap", app, reply, first)
+    from memdiver.engine.resources.dtls_pcap import DtlsPcapResource
+    assert list(DtlsPcapResource(incomplete).challenges()) == []
+    truncated = capture(tmp_path / "truncated.pcap", first, reply, last, app[:-8])
+    assert list(DtlsPcapResource(truncated).challenges()) == []

@@ -225,6 +225,18 @@ def _tls_pcap_factory(config: dict) -> Any:
 register_resource_type("tls-pcap", _tls_pcap_factory)
 
 
+def _dtls_pcap_factory(config: dict) -> Any:
+    from pathlib import Path
+
+    from memdiver.engine.resources.dtls_pcap import DtlsPcapResource
+
+    random = config.get("client_random")
+    return DtlsPcapResource(Path(config["pcap"]), bytes.fromhex(random) if random else None)
+
+
+register_resource_type("dtls-pcap", _dtls_pcap_factory)
+
+
 def _wireguard_pcap_factory(config: dict) -> Any:
     from memdiver.engine.resources.pcap_adapters import native_capture_resource
 

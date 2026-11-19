@@ -5,6 +5,13 @@ import "@/i18n";
 
 const getPathInfo = vi.hoisted(() => vi.fn());
 const browsePath = vi.hoisted(() => vi.fn());
+vi.mock("@/api/image", async (orig) => ({
+  ...(await orig<typeof import("@/api/image")>()),
+  probeImage: vi.fn(async (path: string) => ({
+    image: path, size: 4096, image_sha256: null,
+    profile: { status: "unknown" }, physical_layer_chain: ["LiME"], versions: {},
+  })),
+}));
 vi.mock("@/api/client", async (orig) => ({
   ...(await orig<typeof import("@/api/client")>()),
   getPathInfo,
@@ -25,6 +32,7 @@ const renderWizard = () => render(<ThemeProvider><Wizard /></ThemeProvider>);
 
 beforeEach(() => {
   getPathInfo.mockReset();
+  getPathInfo.mockResolvedValue({ exists: false, is_file: false, is_directory: false });
   browsePath.mockReset();
   useImageStore.getState().reset();
   useDumpStore.getState().clearAll();
@@ -40,34 +48,38 @@ describe("wizard Memory image choice", () => {
       entries: [{ name: "memory.lime", path: "/captures/memory.lime", is_dir: false, size: 4096, extension: ".lime" }],
     });
     renderWizard();
-    fireEvent.click(screen.getByTestId("wizard-memory-image"));
+    fireEvent.change(screen.getByLabelText("Treat as"), { target: { value: "image" } });
     fireEvent.click(screen.getByRole("button", { name: "Open" }));
     fireEvent.click(await screen.findByRole("button", { name: /memory\.lime/ }));
     expect(browsePath).toHaveBeenCalledWith("/captures", true);
     expect(useAppStore.getState().inputPath).toBe("/captures/memory.lime");
   });
 
-  it("routes an image file to the Image panel without the dump flow", async () => {
-    getPathInfo.mockResolvedValue({ exists: true, is_file: true, is_directory: false });
+  it("detects a LiME image and offers the setup steps before opening a view", async () => {
+    getPathInfo.mockResolvedValue({ exists: true, is_file: true, is_directory: false, file_size: 4096, memory_kind: "image" });
     renderWizard();
-    fireEvent.click(screen.getByTestId("wizard-memory-image"));
-    fireEvent.click(screen.getByRole("button", { name: "Open Image panel" }));
-    await waitFor(() => expect(useAppStore.getState().appView).toBe("workspace"));
-    expect(useImageStore.getState().imagePath).toBe("/img.lime");
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    expect(await screen.findByRole("heading", { name: "Kernel profile" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    expect(screen.getByRole("button", { name: "Physical view" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Walk page tables" })).toBeInTheDocument();
+    expect(useAppStore.getState().appView).toBe("wizard");
     expect(useDumpStore.getState().dumps).toHaveLength(0);
-    // Regression: the image path must not become a dataset root (that fired
-    // /api/dataset/runs?root=<image> → 404 and "Failed to load runs").
-    expect(useAppStore.getState().inputMode).toBe("file");
-    expect(useAppStore.getState().inputPath).toBe("");
-    // ...and the first view opened must not trigger the wizard's auto analysis run.
-    expect(useAppStore.getState().analysisApproach).toBe("inspect");
+  });
+
+  it("uses the combined filter before the operator chooses a type", async () => {
+    useBrowserStore.setState({ loaded: true, lastDir: "/captures" });
+    browsePath.mockResolvedValue({ current: "/captures", parent: "/", entries: [] });
+    renderWizard();
+    fireEvent.click(screen.getByRole("button", { name: "Open" }));
+    await waitFor(() => expect(browsePath).toHaveBeenCalledWith("/captures", false, true));
   });
 
   it("rejects a directory and stays in the wizard", async () => {
     getPathInfo.mockResolvedValue({ exists: true, is_file: false, is_directory: true });
     renderWizard();
-    fireEvent.click(screen.getByTestId("wizard-memory-image"));
-    fireEvent.click(screen.getByRole("button", { name: "Open Image panel" }));
+    fireEvent.change(screen.getByLabelText("Treat as"), { target: { value: "image" } });
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
     expect(await screen.findByText("This path is not a file.")).toBeInTheDocument();
     expect(useImageStore.getState().imagePath).toBe("");
   });

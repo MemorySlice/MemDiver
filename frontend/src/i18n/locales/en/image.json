@@ -1,4 +1,31 @@
 {
+  "kernelModal": {
+    "title": "No kernel profile for this image",
+    "step": "Kernel profile · step 2 of 3",
+    "tried": "What was tried",
+    "continue": "How to continue",
+    "build": "Build the profile from the image",
+    "copy": "Copy",
+    "retry": "Check again",
+    "haveIsf": "I have an ISF file",
+    "browse": "Browse…",
+    "without": "Continue without a profile",
+    "walk": "Walk page tables",
+    "physical": "Physical view",
+    "details": "Technical details",
+    "copyReport": "Copy error report",
+    "back": "Back to image",
+    "copied": "Copied",
+    "copyFailed": "Unable to copy to the clipboard",
+    "buildHint": "The optional image extra can reconstruct a matching ISF and cache it for this image.",
+    "sources": {
+      "explicit": "Explicit ISF",
+      "cache": "Local cache",
+      "draft": "ISF draft",
+      "pakunoda": "pakunoda",
+      "vol3": "Vol3 symbol tables"
+    }
+  },
   "job": {
     "noPayload": "The job finished but its stored result could not be read."
   },
@@ -97,7 +124,10 @@
     "choice": "Memory image",
     "choiceDesc": "A full LiME / ELF core / raw image. Opens the Image panel (probe, profile, process list) instead of importing a dump.",
     "pathNotFile": "This path is not a file.",
-    "open": "Open Image panel"
+    "open": "Open Image panel",
+    "profileTitle": "Kernel profile",
+    "viewTitle": "View",
+    "lookupProfile": "Find or build profile"
   },
   "siblings": {
     "title": "Siblings",

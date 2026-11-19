@@ -157,7 +157,7 @@ describe("Wizard Back leaves the wizard rather than dead-ending", () => {
   it("leaves the wizard on Escape at step 0 too", () => {
     render(mount());
 
-    fireEvent.keyDown(window, { key: "Escape" });
+    fireEvent.keyDown(document, { key: "Escape" });
 
     expect(useAppStore.getState().appView).toBe("landing");
   });

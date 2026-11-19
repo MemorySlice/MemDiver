@@ -434,3 +434,28 @@ def test_discover_on_the_gocryptfs_fixture(client):
     assert names == ["gdb_raw.bin", "lldb_raw.bin"]
     assert {e["run"] for e in body["dumps"]} == {"run_0001"}
     assert body["counts_by_kind"] == {"gdb_raw": 1, "lldb_raw": 1}
+
+
+def test_memory_browse_is_scoped_to_callers_that_request_it(client, isolated_env):
+    root = isolated_env / "memory"
+    root.mkdir()
+    for name in ("dump.msl", "host.LiME", "process.core", "custom", "notes.txt"):
+        (root / name).write_bytes(b"fixture")
+    (root / "runs").mkdir()
+
+    def names(**options):
+        result = client.get("/api/path/browse", params={"path": str(root), **options})
+        assert result.status_code == 200
+        return {entry["name"] for entry in result.json()["entries"]}
+
+    assert names() == {"dump.msl", "runs"}
+    assert names(memory_files=True) == {"dump.msl", "host.LiME", "process.core", "runs"}
+    assert names(all_files=True) == {"dump.msl", "host.LiME", "process.core", "custom", "notes.txt", "runs"}
+
+
+@pytest.mark.parametrize(("header", "kind"), [(b"MEMSLICE", "dump"), (b"EMiL", "image"), (b"\x7fELF", "ambiguous")])
+def test_memory_kind_uses_content_for_extensionless_inputs(client, isolated_env, header, kind):
+    file = isolated_env / "capture"
+    file.write_bytes(header)
+    response = client.get("/api/path/info", params={"path": str(file), "detect_memory_kind": True})
+    assert response.json()["memory_kind"] == kind

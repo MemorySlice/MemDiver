@@ -17,5 +17,42 @@
     "badge": "RECOVERED",
     "hint": "Saved automatically when you last discarded a session.",
     "deleteConfirm": "Delete the recovered work? This is the only copy."
+  },
+  "start": "Start a session",
+  "startDescription": "Open a dump, a full memory image or a directory. MemDiver detects which it is and shows the steps that apply.",
+  "inputLabel": "Enter a path or browse for a file",
+  "browse": "Browse…",
+  "open": "Open",
+  "whatCanOpen": "What you can open",
+  "continue": "Continue a session",
+  "search": "Search name or path",
+  "sort": "Sort sessions",
+  "lastOpened": "Most recent",
+  "name": "Name",
+  "restore": "Restore",
+  "noMatches": "No sessions match the filters.",
+  "thisWeek": "This week",
+  "earlier": "Earlier",
+  "missing": "File not found",
+  "temporary": "In a temporary folder",
+  "locate": "Locate file…",
+  "actions": "Actions for {{name}}",
+  "deleteFailed": "Could not delete the session.",
+  "kind": {
+    "process-dump": "Process dump",
+    "memory-image": "Memory image",
+    "directory": "Directory",
+    "empty": "Empty"
+  },
+  "description": {
+    "process-dump": ".msl, ELF core or raw dump of one process.",
+    "memory-image": "LiME, ELF core or raw image of a whole system.",
+    "directory": "Several runs of one library, or a dataset of several libraries."
+  },
+  "filters": {
+    "all": "All",
+    "process-dump": "Process dumps",
+    "memory-image": "Memory images",
+    "directory": "Directories"
   }
 }

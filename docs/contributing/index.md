@@ -13,6 +13,7 @@ memdiver web
 # NOTE: one hoisted npm install at the REPO ROOT -- frontend/ and tests/e2e/
 # are npm workspaces. Do NOT `cd frontend` first; see "JS install" below.
 npm ci && npm run dev
+# Open http://127.0.0.1:5173 for live updates. Port 8080 serves the built UI.
 
 # Marimo sandbox
 memdiver ui

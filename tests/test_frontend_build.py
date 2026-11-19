@@ -157,10 +157,7 @@ def test_the_warning_says_exactly_what_to_do(tree):
     warning = frontend_build.frontend_build_warning() or ""
 
     assert frontend_build.BUILD_COMMAND in warning
-    # The second half of the fix: a rebuild alone can still look like nothing
-    # happened, because the browser holds index.html and with it the old
-    # bundle's content-hashed name.
-    assert "hard refresh" in warning
+    assert "Reload the page normally" in warning
     assert "index.html" in warning
 
 
@@ -177,12 +174,11 @@ def test_warns_when_there_is_no_build_at_all(tree):
     assert "hard refresh" not in warning
 
 
-def test_silent_when_the_build_directory_is_empty(tree):
-    """An empty dist is not something to compare mtimes against."""
+def test_warns_when_the_build_directory_is_empty(tree):
     write(tree / "frontend" / "src" / "App.tsx", NEW)
     (tree / "frontend" / "dist").mkdir(parents=True)
 
-    assert frontend_build.frontend_build_warning() is None
+    assert "no built web UI" in (frontend_build.frontend_build_warning() or "")
 
 
 # ---------------------------------------------------------------------------
@@ -214,3 +210,37 @@ def test_web_command_prints_the_warning_before_serving(tree, monkeypatch, capsys
     err = capsys.readouterr().err
     assert "OLDER" in err
     assert frontend_build.BUILD_COMMAND in err
+
+
+@pytest.mark.parametrize("input_path", ["frontend/public/icon.svg", "frontend/index.html", "frontend/vite.config.ts",
+                                       "frontend/tsconfig.app.json", "frontend/package.json", "package-lock.json"])
+def test_checks_build_inputs_against_index(tree, input_path):
+    write(tree / "frontend/src/App.tsx", OLD)
+    write(tree / "frontend/dist/index.html", OLD)
+    write(tree / "frontend/dist/unrelated.txt", NEW + 1)
+    write(tree / input_path, NEW)
+    assert input_path in (frontend_build.frontend_build_warning() or "")
+
+
+def test_served_index_revalidates_after_rebuild(tree):
+    from fastapi.testclient import TestClient
+
+    from memdiver.api.main import create_app
+
+    index = write(tree / "frontend/dist/index.html", OLD, "old")
+    write(tree / "frontend/dist/asset.js", OLD, "asset")
+    client = TestClient(create_app())
+    original = client.get("/")
+    assert original.headers["Cache-Control"] == "no-cache"
+    assert original.text == "old"
+    cached = client.get("/index.html", headers={"If-None-Match": original.headers["etag"]})
+    assert cached.status_code == 304
+    assert cached.headers["Cache-Control"] == "no-cache"
+
+    write(index, NEW, "rebuilt")
+    rebuilt = client.get("/", headers={"If-None-Match": original.headers["etag"]})
+    assert rebuilt.status_code == 200
+    assert rebuilt.text == "rebuilt"
+    assert rebuilt.headers["Cache-Control"] == "no-cache"
+    assert client.get("/asset.js").text == "asset"
+    assert client.get("/openapi.json").status_code == 200

@@ -28,16 +28,17 @@ test.describe("image siblings", () => {
     await dismissFtueIfPresent(page);
     await page.getByRole("button", { name: /New Session/i }).first().click();
     await page.getByPlaceholder("Enter path to file or directory").fill(IMAGE);
-    await page.getByTestId("wizard-memory-image").check();
-    await page.getByRole("button", { name: "Open Image panel" }).click();
-
-    await expect(page.getByTestId("image-panel")).toBeVisible({ timeout: 30_000 });
-    // A workspace tour can mount over the panel once it opens.
+    await page.getByLabel("Treat as").selectOption("image");
+    await page.getByRole("button", { name: "Next" }).click();
+    await page.getByLabel(/ISF file/).fill(ISF);
+    await page.getByRole("button", { name: "Find or build profile" }).click();
+    await page.getByRole("button", { name: "Next" }).click();
+    await expect(page.getByRole("button", { name: /open kernel/i })).toBeEnabled({ timeout: 120_000 });
+    await page.getByRole("button", { name: /open kernel/i }).click();
+    await expect(page.getByTestId("image-panel")).toBeVisible({ timeout: 120_000 });
     await dismissFtueIfPresent(page);
-    await page.getByTestId("isf-input").fill(ISF);
-    await page.getByRole("button", { name: /^Use$/ }).click();
 
-    // Let the ISF re-probe finish first: the backend has been seen to die (SIGTRAP) when a
+    // Let the workspace probe finish first: the backend has been seen to die (SIGTRAP) when a
     // probe with the ISF overlaps the sibling job on the 4 GB image.
     await expect(page.getByTestId("probe-format")).toBeVisible({ timeout: 120_000 });
     await expect(page.getByRole("status").filter({ hasText: /Probing/ })).toHaveCount(0, { timeout: 120_000 });

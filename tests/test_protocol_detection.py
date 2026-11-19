@@ -327,7 +327,7 @@ def test_dtls_is_recognised_from_its_record_header(tmp_path):
     candidates = detect_protocols(path)
     assert [c.protocol for c in candidates] == ["dtls"]
     assert candidates[0].resource_type == "dtls-pcap"
-    assert candidates[0].decryptable is False
+    assert candidates[0].decryptable is True
 
 
 def test_a_mixed_capture_reports_every_protocol_decryptable_first(tmp_path):

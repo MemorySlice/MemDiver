@@ -286,6 +286,7 @@ class VerifyCaptureRequest(InspectCaptureRequest):
     key_type: str = Field(max_length=64)
     candidate_hex: SecretStr
     resource_type: str = Field(default="", max_length=128)
+    use_tshark: bool = False
     frames: list[Annotated[int, Field(ge=1, le=2**32 - 1)]] = Field(default_factory=list, max_length=256)
     metadata: dict = Field(default_factory=dict)
 
@@ -306,4 +307,5 @@ def verify_pcap(body: VerifyCaptureRequest):
     return asdict(verify_capture(
         Path(body.pcap_path).expanduser(), body.protocol, body.key_type, candidate,
         frames=set(body.frames), metadata=body.metadata, decode_as=body.decode_as, resource_type=body.resource_type,
+        use_tshark=body.use_tshark,
     ))

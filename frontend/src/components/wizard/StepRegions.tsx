@@ -63,6 +63,7 @@ export function StepRegions({ onPreviewChange, decryption, onDecryptionChange }:
   return (
     <RegionSelectStep
       paths={paths}
+      wizardLayout
       dumpCount={dumpCount}
       selected={categories}
       onSelectedChange={setCategories}

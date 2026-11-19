@@ -18,6 +18,8 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Callable, Optional, Union
 
+from memdiver.core.kdf_tls import Tls12SuiteParams
+
 
 class SuccessStrategy(Enum):
     """How a decryption attempt is judged successful."""
@@ -42,7 +44,7 @@ class DerivationContext:
     version: str                               # e.g. "12" / "13"
     client_random: Optional[bytes] = None
     server_random: Optional[bytes] = None
-    cipher_suite: Optional[Union[int, str]] = None   # IANA code (preferred) or name
+    cipher_suite: Optional[Union[int, str, Tls12SuiteParams]] = None   # IANA code (preferred) or name
     record_iv: bytes = b""                     # explicit per-record nonce/IV from the wire
     seq_num: int = 0                           # record sequence number (for XOR nonces)
 
@@ -61,3 +63,4 @@ class DecryptionChallenge:
     validator: Optional[Callable[[bytes], bool]] = None
     derivation: Optional[DerivationContext] = None
     label: str = ""                            # human-readable hint for logging
+    frame: Optional[int] = None

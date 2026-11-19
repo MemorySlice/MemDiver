@@ -31,3 +31,8 @@ export function implicatedOf(err: unknown): ImplicatedItem[] {
       ? [{ item: o.item, ...(typeof o.reason === "string" ? { reason: o.reason } : {}) }] : [];
   });
 }
+
+export function profileAttempts(message: string, fallback: string[][] = []): string[][] {
+  const attempts = [...message.matchAll(/^\s*([\w-]+):\s*((?:miss|hit).*)$/gm)];
+  return attempts.length ? attempts.map(([, source, outcome]) => [source, outcome]) : fallback;
+}

@@ -502,7 +502,14 @@ def create_app() -> FastAPI:
             raise HTTPException(status_code=404, detail="favicon not found")
         return FileResponse(icon, media_type="image/svg+xml")
 
+    class FrontendStaticFiles(StaticFiles):
+        def file_response(self, full_path, stat_result, scope, status_code=200):
+            response = super().file_response(full_path, stat_result, scope, status_code)
+            if Path(full_path).name == "index.html":
+                response.headers["Cache-Control"] = "no-cache"
+            return response
+
     if frontend_dist.is_dir():
-        app.mount("/", StaticFiles(directory=str(frontend_dist), html=True), name="frontend")
+        app.mount("/", FrontendStaticFiles(directory=str(frontend_dist), html=True), name="frontend")
 
     return app

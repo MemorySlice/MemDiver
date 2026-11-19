@@ -91,7 +91,7 @@ async function enterDirtyWorkspace(page: Page): Promise<void> {
 
 /** The session landing page — where every reset is supposed to end up. */
 function sessionList(page: Page) {
-  return page.getByRole("heading", { name: "Sessions", exact: true });
+  return page.getByRole("heading", { name: "Continue a session", exact: true });
 }
 
 test.describe("unsaved work guard", () => {
@@ -135,8 +135,8 @@ test.describe("unsaved work guard", () => {
     await page.locator(newSession.save).click();
     await expect(sessionList(page)).toBeVisible();
 
-    const row = page.locator(".md-panel").filter({ hasText: name }).first();
-    await row.getByRole("button", { name: "Load", exact: true }).click();
+    const row = page.getByTestId(`session-row-${name}`);
+    await row.getByTestId("open-session").click();
 
     // Restored, and restored INTO exploration mode — the change that was saved.
     await expect(page.locator(tab("bookmarks"))).toBeVisible({ timeout: 60_000 });
@@ -283,7 +283,7 @@ test.describe("unsaved work guard", () => {
     expect(rendered).not.toContain(RECOVERY);
 
     // And it is a real way back: loading it restores the discarded work.
-    await recovery.getByRole("button", { name: "Load", exact: true }).click();
+    await recovery.getByRole("button", { name: "Restore", exact: true }).click();
     await expect(page.locator(tab("bookmarks"))).toBeVisible({ timeout: 60_000 });
     await expect(page.locator(tab("entropy"))).toBeVisible();
   });
@@ -324,8 +324,8 @@ test.describe("unsaved work guard", () => {
       await route.continue();
     });
 
-    const row = page.locator(".md-panel").filter({ hasText: name }).first();
-    await row.getByRole("button", { name: "Load", exact: true }).click();
+    const row = page.getByTestId(`session-row-${name}`);
+    await row.getByTestId("open-session").click();
 
     await expect(page.locator(tab("bookmarks"))).toBeVisible({ timeout: 60_000 });
     await expect(page.locator(tab("entropy"))).toBeVisible();

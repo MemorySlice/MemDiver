@@ -6,13 +6,13 @@ import path from "path";
 // The vitest suite lives OUTSIDE this package now, at <repo>/tests/frontend/,
 // so that every test tree in the repo hangs off one root `tests/`. Everything
 // below that has to reach it goes through this one constant.
-const FRONTEND_TESTS = path.resolve(__dirname, "../tests/frontend");
+const FRONTEND_TESTS = path.resolve(import.meta.dirname, "../tests/frontend");
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   resolve: {
     alias: {
-      "@": path.resolve(__dirname, "./src"),
+      "@": path.resolve(import.meta.dirname, "./src"),
       // Test-only helpers live beside the tests, not in src/.
       "@tests": FRONTEND_TESTS,
     },
@@ -71,8 +71,9 @@ export default defineConfig({
     // over /@fs/ -- including the memory dumps in tests/fixtures/. Pin it back
     // to what the dev server actually needs.
     fs: {
-      allow: [__dirname, path.resolve(__dirname, "../node_modules")],
+      allow: [import.meta.dirname, path.resolve(import.meta.dirname, "../node_modules")],
     },
+    host: "127.0.0.1",
     port: 5173,
     // Object form with `changeOrigin: false` on purpose. The string shorthand
     // implies `changeOrigin: true`, which rewrites Host to the backend's while

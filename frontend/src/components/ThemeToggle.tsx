@@ -1,4 +1,5 @@
 import { useTranslation } from "react-i18next";
+import { SessionIcon } from "@/components/common/SessionIcon";
 import { useTheme } from "@/hooks/useTheme";
 
 const LABEL_KEYS: Record<string, string> = {
@@ -11,10 +12,25 @@ const ICONS: Record<string, string> = {
   dark: "\u263E",     // moon
 };
 
-export function ThemeToggle() {
+export function ThemeToggle({ segmented = false }: { segmented?: boolean }) {
   const { t } = useTranslation("misc");
   const { theme, setTheme, highContrast, toggleHighContrast } = useTheme();
   const next = theme === "light" ? "dark" : "light";
+
+  if (segmented) return (
+    <div className="flex items-center gap-1 rounded-lg bg-[var(--md-bg-secondary)] p-1 text-xs">
+      {(["light", "dark"] as const).map((choice) => (
+        <button key={choice} aria-pressed={theme === choice && !highContrast}
+          className={`rounded px-2 py-1 ${theme === choice && !highContrast ? "bg-[var(--md-bg-primary)] shadow-sm" : ""}`}
+          onClick={() => { setTheme(choice); if (highContrast) toggleHighContrast(); }}>
+          <SessionIcon name={`theme-${choice}`} /> {t(LABEL_KEYS[choice])}
+        </button>
+      ))}
+      <button aria-pressed={highContrast} className="rounded px-2 py-1" onClick={toggleHighContrast}>
+        <SessionIcon name="theme-high-contrast" /> {t("app.highContrastLabel", { defaultValue: "High contrast" })}
+      </button>
+    </div>
+  );
 
   return (
     <div className="flex items-center gap-1">

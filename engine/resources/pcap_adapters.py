@@ -354,7 +354,7 @@ def native_capture_resource(protocol: str, config: dict) -> NativeCaptureResourc
 def verify_capture(
     path: Path, protocol: str, key_type: str, candidate: bytes, *,
     frames: set[int] | None = None, metadata: dict | None = None, decode_as: str = "",
-    resource_type: str = "",
+    resource_type: str = "", use_tshark: bool = False,
 ) -> CaptureResult:
     """Verify one explicitly selected candidate. Return only frame evidence."""
     from memdiver.engine.resources.builtin_oracle import build_oracle, registered_resource_types
@@ -413,6 +413,20 @@ def verify_capture(
             if frame is not None:
                 return CaptureResult("key_verified", protocol, frame, "aead_tag")
             return CaptureResult(NO_MATCH, protocol)
+
+        if protocol == "dtls" and key_type == "CLIENT_RANDOM" and not use_tshark:
+            from memdiver.engine.resources.dtls_pcap import DtlsPcapResource
+
+            random = bytes.fromhex(_identifier(metadata, "client_random", 32)) if metadata.get("client_random") else None
+            try:
+                oracle = ResourceOracle(DtlsPcapResource(path, random, frames, decode_as))
+            except ValueError as exc:
+                raise CaptureUnavailable(str(exc)) from exc
+            if len(oracle):
+                record = oracle.matching_tls12_record(candidate)
+                if record:
+                    return CaptureResult("key_verified", protocol, record.frame, "aead_tag")
+                return CaptureResult(NO_MATCH, protocol)
 
         rule = adapter.tshark.get(key_type)
         if rule is None:
@@ -563,4 +577,25 @@ def inspect_capture(path: Path, protocol: str = "", decode_as: str = "") -> dict
                     })
     except CaptureUnavailable as exc:
         result["reason"] = str(exc)
+        if protocol in ("", "dtls"):
+            from memdiver.engine.resources.dtls_pcap import DtlsPcapResource
+
+            sessions: dict[str, set[int]] = {}
+            try:
+                for record in DtlsPcapResource(path, decode_as=decode_as).challenges():
+                    if record.frame is not None and record.derivation and record.derivation.client_random:
+                        random = record.derivation.client_random.hex()
+                        sessions.setdefault(random, set()).add(record.frame)
+            except ValueError:
+                pass
+            if sessions and "dtls" not in result["protocols"]:
+                result["protocols"].append("dtls")
+            result["sessions"].extend({
+                "protocol": "dtls", "stream": random,
+                "protected_frames": sorted(frames)[:256],
+                "protected_frame_count": len(frames),
+                "missing_prerequisites": [],
+                "unsupported_key_types": [key for key in ADAPTERS["dtls"].tshark if key != "CLIENT_RANDOM"],
+                "session_identifiers": {"client_random": [random]},
+            } for random, frames in sessions.items())
     return result

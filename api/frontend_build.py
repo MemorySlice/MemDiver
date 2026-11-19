@@ -12,12 +12,6 @@ is deliberately a plain function returning text rather than a log call, so the
 caller decides where it goes and the whole thing is testable without capturing
 log records.
 
-Scope of the heuristic, stated honestly: it compares the newest mtime under
-``frontend/src`` with the newest under ``frontend/dist``. It therefore misses a
-change to ``frontend/index.html``, ``vite.config.ts`` or ``package.json``, and
-it can report a false positive after a ``git checkout`` rewrites source mtimes.
-Both are the right way round — a needless "you may want to rebuild" costs a
-command, while a missed stale build costs an afternoon.
 """
 
 from __future__ import annotations
@@ -33,6 +27,7 @@ DIST_ENV_VAR = "MEMDIVER_FRONTEND_DIST"
 
 #: The command that rebuilds the bundle, quoted in every message below.
 BUILD_COMMAND = "npm run build --workspace frontend"
+_DEV_HINT = "  For live frontend updates, run npm run dev and open http://127.0.0.1:5173.\n"
 
 
 def _package_root() -> Path:
@@ -104,20 +99,30 @@ def frontend_build_warning() -> str | None:
         return None
 
     dist = frontend_dist_path()
-    if not dist.is_dir():
+    index = dist / "index.html"
+    if not index.is_file():
+        restart = "" if dist.is_dir() else "  Restart MemDiver after creating the build directory.\n"
         return (
-            f"WARNING: no built web UI found at {_display(dist)}.\n"
-            "  The API is running, but the browser interface will not be served.\n"
-            "\n"
-            "  To build it:\n"
-            f"    {BUILD_COMMAND}\n"
+            f"WARNING: no built web UI found at {_display(index)}.\n"
+            f"  Build it with {BUILD_COMMAND}.\n"
+            + restart + _DEV_HINT
         )
 
-    newest_src = newest_file(src)
-    newest_dist = newest_file(dist)
-    if newest_src is None or newest_dist is None:
+    frontend = src.parent
+    roots = (src, frontend / "public")
+    inputs = [entry for root in roots if (entry := newest_file(root)) is not None]
+    for path in (
+        frontend / "index.html", frontend / "vite.config.ts", frontend / "package.json",
+        frontend.parent / "package.json", frontend.parent / "package-lock.json",
+        *frontend.glob("tsconfig*.json"),
+    ):
+        if path.is_file():
+            inputs.append((path, path.stat().st_mtime))
+    newest_dist = index.stat().st_mtime
+    if not inputs:
         return None
-    if newest_src[1] <= newest_dist[1]:
+    newest_src = max(inputs, key=lambda entry: entry[1])
+    if newest_src[1] <= newest_dist:
         return None
 
     return (
@@ -126,13 +131,10 @@ def frontend_build_warning() -> str | None:
         "  every change made since that build simply will not be there.\n"
         "\n"
         f"    newest source   {_stamp(newest_src[1])}  {_display(newest_src[0])}\n"
-        f"    built UI        {_stamp(newest_dist[1])}  {_display(dist)}\n"
+        f"    built UI        {_stamp(newest_dist)}  {_display(index)}\n"
         "\n"
         "  To apply your changes:\n"
         f"    1. {BUILD_COMMAND}\n"
-        "    2. reload the page with a hard refresh (Cmd/Ctrl+Shift+R) — the\n"
-        "       browser caches index.html, so a plain reload can keep serving\n"
-        "       the old bundle even after a rebuild.\n"
-        "\n"
-        "  Restarting this server is not required: the files are read per request.\n"
+        "    2. Reload the page normally. Restarting the server is unnecessary.\n"
+        + _DEV_HINT
     )

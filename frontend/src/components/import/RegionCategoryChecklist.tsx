@@ -18,6 +18,7 @@ export interface RegionCategoryChecklistProps {
   /** Smaller layout without descriptions (the upload tab's batch selector). */
   compact?: boolean;
   disabled?: boolean;
+  collapseAbsent?: boolean;
 }
 
 /**
@@ -31,10 +32,13 @@ export function RegionCategoryChecklist({
   totals,
   compact = false,
   disabled = false,
+  collapseAbsent = false,
 }: RegionCategoryChecklistProps) {
   const { t } = useTranslation("import");
   const legendId = useId();
   const chosen = new Set(selected);
+  const absent = collapseAbsent && totals ? REGION_CATEGORIES.filter((category) => !totals[category]?.count) : [];
+  const visible = REGION_CATEGORIES.filter((category) => !absent.includes(category));
 
   const toggle = (category: RegionCategory) => {
     const next = new Set(chosen);
@@ -71,7 +75,7 @@ export function RegionCategoryChecklist({
       </div>
 
       <ul className={compact ? "grid grid-cols-2 gap-1" : "space-y-1"}>
-        {REGION_CATEGORIES.map((category) => (
+        {visible.map((category) => (
           <li key={category}>
             <CategoryRow
               category={category}
@@ -85,6 +89,9 @@ export function RegionCategoryChecklist({
         ))}
       </ul>
 
+      {absent.length > 0 && <p className="px-2 text-xs md-text-muted">
+        {t("checklist.absentSummary", { categories: absent.map((kind) => t(`category.${kind}.label`)).join(" · ") })}
+      </p>}
       {selected.length === 0 && (
         <p role="alert" className="text-xs" style={{ color: "var(--md-accent-red)" }}>
           {t("checklist.noneSelected")}

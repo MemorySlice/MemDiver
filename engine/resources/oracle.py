@@ -76,7 +76,7 @@ class ResourceOracle:
             d = ch.derivation
             if d is None:
                 self._raw.append(ch)
-            elif d.protocol == "TLS" and d.version == "12":
+            elif d.protocol in ("TLS", "DTLS") and d.version == "12":
                 sig = (d.client_random, d.server_random, d.cipher_suite)
                 self._tls12_groups.setdefault(sig, []).append(ch)
             elif d.protocol == "TLS" and d.version == "13":
@@ -102,16 +102,25 @@ class ResourceOracle:
             if self._verify_raw(candidate, ch):
                 return True
         if len(candidate) == _TLS12_MASTER_SECRET_LEN:
-            for (cr, sr, suite), records in self._tls12_groups.items():
-                keys = self._derive_tls12(candidate, cr, sr, suite)
-                if keys is not None and any(self._check_tls12(keys, ch) for ch in records):
-                    return True
+            if self.matching_tls12_record(candidate) is not None:
+                return True
         if len(candidate) in _TLS13_SECRET_LENS:
             for suite, records in self._tls13_groups.items():
                 rk = self._derive_tls13(candidate, suite)
                 if rk is not None and any(self._check_tls13(rk, ch) for ch in records):
                     return True
         return False
+
+    def matching_tls12_record(self, candidate: bytes) -> DecryptionChallenge | None:
+        if not HAS_CRYPTO or len(candidate) != _TLS12_MASTER_SECRET_LEN:
+            return None
+        for (client, server, suite), records in self._tls12_groups.items():
+            keys = self._derive_tls12(candidate, client, server, suite)
+            if keys is not None:
+                for record in records:
+                    if self._check_tls12(keys, record):
+                        return record
+        return None
 
     @staticmethod
     def _aead_confirms(verifier_name: str, key: bytes, nonce: bytes,

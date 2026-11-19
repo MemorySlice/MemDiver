@@ -295,6 +295,7 @@ export interface SessionDumpEntry {
 export type { TaskStatus, StageRecord, ArtifactSpec, TaskRecord } from "./pipeline";
 
 export interface PathInfo {
+  memory_kind?: "image" | "dump" | "ambiguous";
   exists: boolean;
   is_file: boolean;
   is_directory: boolean;

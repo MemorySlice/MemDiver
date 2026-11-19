@@ -15,6 +15,7 @@ try:
     from cryptography.hazmat.primitives import padding as sym_padding
     from cryptography.hazmat.primitives.ciphers.aead import (
         AESGCM,
+        AESCCM,
         ChaCha20Poly1305,
     )
     HAS_CRYPTO = True
@@ -194,6 +195,17 @@ class AesGcmVerifier(_AeadVerifier):
         return AESGCM(key)
 
 
+class AesCcm8Verifier(_AeadVerifier):
+    """AES-CCM with an eight-byte authentication tag."""
+
+    def __init__(self, key_length: int) -> None:
+        self.key_length = key_length
+        self.cipher_name = f"AES-{key_length * 8}-CCM-8"
+
+    def _aead(self, key: bytes):
+        return AESCCM(key, tag_length=8)
+
+
 class ChaChaPolyVerifier(_AeadVerifier):
     """ChaCha20-Poly1305 (AEAD) decryption verification."""
 
@@ -217,6 +229,8 @@ VERIFIER_REGISTRY: dict[str, CipherVerifier] = {
     "AES-256-CBC": AesCbcVerifier(),
     "AES-128-GCM": AesGcmVerifier(16),
     "AES-256-GCM": AesGcmVerifier(32),
+    "AES-128-CCM-8": AesCcm8Verifier(16),
+    "AES-256-CCM-8": AesCcm8Verifier(32),
     "CHACHA20-POLY1305": ChaChaPolyVerifier(),
 }
 

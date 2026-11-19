@@ -382,9 +382,9 @@ export const getTask = (taskId: string) =>
   request<TaskRecord>(`/api/tasks/${taskId}`);
 
 // Path info
-export const getPathInfo = (path: string) =>
+export const getPathInfo = (path: string, detectMemoryKind = false) =>
   request<PathInfo>(
-    `/api/path/info?path=${encodeURIComponent(path)}`,
+    `/api/path/info?path=${encodeURIComponent(path)}${detectMemoryKind ? "&detect_memory_kind=true" : ""}`,
   );
 
 // File browser
@@ -396,10 +396,11 @@ export const getPathInfo = (path: string) =>
  * config editor does not — a gocryptfs ciphertext sample has no extension at
  * all, so with the filter on the file the user must pick is invisible.
  */
-export const browsePath = (path?: string, allFiles = false) => {
+export const browsePath = (path?: string, allFiles = false, memoryFiles = false) => {
   const qs = new URLSearchParams();
   if (path) qs.set("path", path);
   if (allFiles) qs.set("all_files", "true");
+  else if (memoryFiles) qs.set("memory_files", "true");
   const query = qs.toString();
   return request<BrowseResult>(
     query ? `/api/path/browse?${query}` : "/api/path/browse",

@@ -267,7 +267,7 @@ def test_importing_the_module_does_not_load_entry_points():
     ).stdout.strip()
 
     assert out == (
-        "False False [('openvpn-pcap', 'first-party'), ('tls-pcap', 'first-party'), "
+        "False False [('dtls-pcap', 'first-party'), ('openvpn-pcap', 'first-party'), ('tls-pcap', 'first-party'), "
         "('wireguard-pcap', 'first-party')]"
     )
 

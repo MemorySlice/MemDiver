@@ -42,7 +42,8 @@
     "categoryStats_one": "{{count}} region · {{bytes}}",
     "categoryStats_other": "{{count}} regions · {{bytes}}",
     "categoryAbsent": "none in this dump",
-    "noneSelected": "Select at least one category."
+    "noneSelected": "Select at least one category.",
+    "absentSummary": "Not in this dump: {{categories}}"
   },
   "step": {
     "indicator": "Regions",
@@ -84,7 +85,9 @@
       "android_other": "Android process: {{count}} runtime regions ({{bytes}}) — zygote/boot image, ART metadata and device mappings — are excluded by default. Select \"Runtime\" to keep them.",
       "generic_one": "{{count}} platform runtime region ({{bytes}}) is excluded by default. Select \"Runtime\" to keep it.",
       "generic_other": "{{count}} platform runtime regions ({{bytes}}) are excluded by default. Select \"Runtime\" to keep them."
-    }
+    },
+    "showRegions": "Show all {{count}} regions",
+    "addressBand": "Address-space band"
   },
   "materialize": {
     "label": "Write filtered copy (materialize)",

@@ -1,15 +1,18 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { useTranslation } from "react-i18next";
-import { ThemeToggle } from "@/components/ThemeToggle";
+import { WizardImageSetup } from "./WizardImageSetup";
 import { FileBrowser } from "@/components/wizard/FileBrowser";
 import { getPathInfo } from "@/api/client";
-import { useAppStore, SINGLE_FILE_ALGORITHMS, REFERENCE_ALGORITHMS, MULTI_DUMP_ALGORITHMS, PROTOCOL_ALGORITHMS } from "@/stores/app-store";
-import type { AlgorithmName } from "@/stores/app-store";
-import { useKeyboardShortcuts } from "@/hooks/useKeyboardShortcuts";
+import { useAppStore, APP_MODES, VERIFICATION_ALGORITHMS, EXPLORATION_ALGORITHMS } from "@/stores/app-store";
+import { useDebounced } from "@/hooks/useDebounced";
+import { Modal } from "@/components/common/Modal";
+import { SessionLanding } from "@/components/landing/SessionLanding";
+import { SessionIcon } from "@/components/common/SessionIcon";
+import { formatBytes } from "@/utils/format-bytes";
 import { getAlgorithmAvailability, type AlgorithmAvailability } from "@/api/algorithms";
 import { readableFailure } from "@/api/client";
-import type { ImportPreview } from "@/api/types";
+import type { ImportPreview, PathInfo } from "@/api/types";
 import { StepRegions, type WizardDecryption } from "@/components/wizard/StepRegions";
 import { applyRegionSelection } from "@/components/wizard/apply-region-selection";
 import { useRegionSelectionStore } from "@/stores/region-selection-store";
@@ -19,65 +22,41 @@ import i18n from "@/i18n";
 
 const ALGO_AVAILABLE_PENDING: AlgorithmAvailability = { available: true, reason: null };
 
-function WizardHeader() {
-  return (
-    <div className="mb-8">
-      <div className="fixed top-3 right-4 z-40">
-        <ThemeToggle />
-      </div>
-      <div className="flex items-center gap-3">
-        <img src="/memdiver-logo.svg" alt="" className="h-[96px] w-[96px]" />
-        <span className="text-7xl font-bold md-text-accent">MemDiver</span>
-      </div>
-    </div>
-  );
-}
-
 const STEP_INDICATOR_KEYS: Record<string, string> = {
   "Select Data": "step.indicator.selectData",
   "Regions": "import:step.indicator",
   "Directory Type": "step.indicator.directoryType",
   "Analysis": "step.indicator.analysis",
+  "Kernel profile": "image:wizard.profileTitle",
+  "View": "image:wizard.viewTitle",
 };
 
-function StepIndicator({ steps, current }: { steps: string[]; current: number }) {
+function StepIndicator({ steps, current, summaries }: { steps: string[]; current: number; summaries: Record<string, string> }) {
   const { t } = useTranslation("wizard");
   return (
-    <div className="flex mb-8 gap-1">
-      {steps.map((step, i) => (
-        <div key={step} className="flex-1 text-center">
-          <div
-            className={`h-1 rounded-full mb-1 ${
-              i <= current ? "bg-[var(--md-accent-blue)]" : "bg-[var(--md-border)]"
-            }`}
-          />
-          <span className={`text-xs ${i <= current ? "md-text-accent" : "md-text-muted"}`}>
-            {t(STEP_INDICATOR_KEYS[step] ?? step)}
+    <ol className="mb-5 flex flex-wrap gap-2 border-b border-[var(--md-border)] py-3">
+      {steps.map((step, index) => (
+        <li key={step} aria-current={index === current ? "step" : undefined}
+          className={`flex items-center gap-2 rounded-lg border px-3 py-2 ${index === current ? "border-[var(--md-accent-blue)]" : "border-transparent"}`}>
+          <span className={`grid h-6 w-6 place-items-center rounded-full text-xs ${index === current ? "bg-[var(--md-accent-blue)] md-text-on-accent" : "bg-[var(--md-bg-secondary)]"}`}>
+            {index < current ? <SessionIcon name="check" size={12} /> : index + 1}
           </span>
-        </div>
+          <span className="text-xs"><strong className="block">{t(STEP_INDICATOR_KEYS[step] ?? step)}</strong>
+            {summaries[step] && <span className="md-text-muted">{summaries[step]}</span>}</span>
+        </li>
       ))}
-    </div>
+    </ol>
   );
 }
 
-/** "Memory image": the path is a full image for the Image panel, not a dump to import. */
-function MemoryImageChoice() {
-  const { t } = useTranslation("image");
-  const on = useImageStore((s) => s.wizardImageMode);
-  const setOn = useImageStore((s) => s.setWizardImageMode);
-  return (
-    <label className="flex items-start gap-2 text-sm cursor-pointer">
-      <input type="checkbox" checked={on} onChange={(e) => setOn(e.target.checked)}
-        data-testid="wizard-memory-image" className="mt-0.5 accent-[var(--md-accent-blue)]" />
-      <span>
-        <span className="font-medium">{t("wizard.choice")}</span>
-        <span className="block text-xs md-text-muted">{t("wizard.choiceDesc")}</span>
-      </span>
-    </label>
-  );
-}
+type InputOverride = "auto" | "dump" | "image";
 
-function StepSelectData({ error }: { error: string | null }) {
+function StepSelectData({ error, override, setOverride, onInspect }: {
+  error: string | null;
+  override: InputOverride;
+  setOverride: (kind: InputOverride) => void;
+  onInspect: (inspection: { path: string; info: PathInfo }) => void;
+}) {
   const { t } = useTranslation("wizard");
   const { inputPath, setInputPath, keylogFilename } = useAppStore(
     useShallow((s) => ({
@@ -88,8 +67,23 @@ function StepSelectData({ error }: { error: string | null }) {
   );
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [showBrowser, setShowBrowser] = useState(false);
-  const imageMode = useImageStore((s) => s.wizardImageMode);
+  const imageMode = override === "image";
 
+  const restingPath = useDebounced(inputPath.trim(), 250);
+  const [inspection, setInspection] = useState<{ path: string; info: PathInfo }>();
+  useEffect(() => {
+    if (!restingPath) return;
+    let current = true;
+    void getPathInfo(restingPath, true).then((info) => {
+      if (current && info?.exists) {
+        const inspected = { path: restingPath, info };
+        setInspection(inspected);
+        onInspect(inspected);
+      }
+    }).catch(() => {});
+    return () => { current = false; };
+  }, [restingPath, onInspect]);
+  const detected = inspection?.path === inputPath.trim() ? inspection?.info : undefined;
   const handleBrowseSelect = (path: string) => {
     setInputPath(path);
     setShowBrowser(false);
@@ -119,7 +113,23 @@ function StepSelectData({ error }: { error: string | null }) {
         </button>
       </div>
 
-      <MemoryImageChoice />
+      <label className="flex items-center gap-2 text-sm">
+        {t("step.selectData.treatAs")}
+        <select value={override} onChange={(event) => setOverride(event.target.value as InputOverride)}
+          className="rounded border border-[var(--md-border)] p-2">
+          <option value="auto">{t("step.selectData.detect")}</option>
+          <option value="dump">{t("step.selectData.processDump")}</option>
+          <option value="image">{t("image:wizard.choice")}</option>
+        </select>
+      </label>
+
+      {detected && <p className="rounded bg-[var(--md-bg-secondary)] p-3 text-sm md-text-secondary">
+        {detected.is_directory ? t("step.selectData.detected", { type: t("landing:kind.directory") })
+          : detected.memory_kind === "image" ? t("step.selectData.detected", { type: t("landing:kind.memory-image") })
+            : detected.memory_kind === "dump" ? t("step.selectData.detected", { type: t("landing:kind.process-dump") })
+              : t("step.selectData.ambiguous")}
+        {detected.is_file && Number.isFinite(detected.file_size) && <span> · {formatBytes(detected.file_size)}</span>}
+      </p>}
 
       {error && <p className="text-sm" style={{ color: "var(--md-accent-red)" }}>{error}</p>}
 
@@ -155,6 +165,7 @@ function StepSelectData({ error }: { error: string | null }) {
           onSelect={handleBrowseSelect}
           onClose={() => setShowBrowser(false)}
           allFiles={imageMode}
+          memoryFiles
           allowDirectorySelection={!imageMode}
         />
       )}
@@ -253,10 +264,9 @@ function StepAnalysis() {
   const hasKeylog = pathInfo?.has_keylog ?? !!keylogFilename;
   const modeParam = isSingleFile ? "file" : (inputMode ?? undefined);
 
-  const allAlgos: AlgorithmName[] = useMemo(
-    () => [...SINGLE_FILE_ALGORITHMS, ...REFERENCE_ALGORITHMS, ...MULTI_DUMP_ALGORITHMS, ...PROTOCOL_ALGORITHMS],
-    [],
-  );
+  const mode = useAppStore((s) => s.mode);
+  const setMode = useAppStore((s) => s.setMode);
+  const allAlgos = mode === "verification" ? VERIFICATION_ALGORITHMS : EXPLORATION_ALGORITHMS;
 
   // Algorithm availability is decided server-side (GET
   // /api/algorithms/availability). Fetch the map whenever the input context
@@ -292,6 +302,13 @@ function StepAnalysis() {
     <div className="space-y-4">
       <h2 className="text-lg font-semibold md-text-accent">{t("step.analysis.title")}</h2>
 
+      <div className="flex flex-wrap gap-2" role="group" aria-label={t("analysis:modeBanner.modeLabel")}>
+        {APP_MODES.map((choice) => <button key={choice} data-testid={`wizard-mode-${choice}`}
+          aria-pressed={mode === choice} onClick={() => { if (mode !== choice) setMode(choice); }}
+          className={`rounded-lg border px-3 py-2 text-sm ${choice === mode ? "border-[var(--md-accent-blue)] bg-[var(--md-bg-selected)]" : "border-[var(--md-border)]"}`}>
+          {t(`analysis:modeBanner.${choice}Name`)}
+        </button>)}
+      </div>
       <div className="space-y-3">
         {/* Auto-Analyze option */}
         <button
@@ -417,24 +434,31 @@ export function Wizard() {
   const [validating, setValidating] = useState(false);
   const [finishing, setFinishing] = useState(false);
   const [finishError, setFinishError] = useState<string | null>(null);
-  const imageMode = useImageStore((s) => s.wizardImageMode);
+  const [imageMode, setImageMode] = useState(false);
+  const [inspection, setInspection] = useState<{ path: string; info: PathInfo }>();
+  const [override, setOverride] = useState<InputOverride>(() => useImageStore.getState().wizardImageMode ? "image" : "auto");
   // The "Memory image" choice must not outlive the wizard (Back to sessions).
   useEffect(() => () => useImageStore.getState().setWizardImageMode(false), []);
   const [regionPreview, setRegionPreview] = useState<ImportPreview | null>(null);
   // Encrypted-.msl key inputs: component state only (outlives the Regions
   // step, never persisted), sent in the import-path POST body.
   const [decryption, setDecryption] = useState<WizardDecryption>({ keyMaterial: {}, decryptOutput: false });
-  const regionCount = useRegionSelectionStore((s) => s.wizardCategories.length);
+  const categories = useRegionSelectionStore((s) => s.wizardCategories);
+  const regionCount = categories.length;
+  const mode = useAppStore((s) => s.mode);
+  const algorithmCount = useAppStore((s) => s.selectedAlgorithms.length);
 
   // Dynamic step list based on path detection. "Regions" needs a validated
   // path to preview, so it only appears once the path is known to exist.
-  const isDirectory = pathInfo?.is_directory ?? false;
+  const inspected = inspection?.path === inputPath.trim() ? inspection?.info : undefined;
+  const isDirectory = (wizardStep === 0 ? inspected : pathInfo)?.is_directory ?? false;
   const hasRegions = pathInfo?.exists === true;
-  const steps = imageMode
-    ? ["Select Data"]
+  const showingImage = wizardStep === 0 ? override === "image" || (override === "auto" && inspected?.memory_kind === "image") : imageMode;
+  const steps = showingImage
+    ? ["Select Data", "Kernel profile", "View"]
     : [
         "Select Data",
-        ...(hasRegions ? ["Regions"] : []),
+        ...(hasRegions || (wizardStep === 0 && !!inputPath.trim()) ? ["Regions"] : []),
         ...(isDirectory ? ["Directory Type"] : []),
         "Analysis",
       ];
@@ -461,50 +485,26 @@ export function Wizard() {
     }
   }, [setWizardStep, setAppView]);
 
-  /** A memory image skips the dump flow: validate the file, then open the Image panel. */
-  const openImageEntry = useCallback(async (path: string) => {
-    const info = await getPathInfo(path);
-    if (!info.exists || !info.is_file) {
-      setPathError(info.exists ? i18n.t("image:wizard.pathNotFile")
-        : t("validation.pathNotExist", { path }));
-      return;
-    }
-    useImageStore.getState().setImagePath(path);
-    useImageStore.getState().setWizardImageMode(false);
-    // The image is NOT the workspace's input: left as `inputPath` under the default
-    // "dataset" mode, the main area treated the image file as a dataset root
-    // (404s on /api/dataset/runs + /phases, "Failed to load runs"). The workspace
-    // starts empty in file mode; opening a view fills it (openViewInWorkspace).
-    const app = useAppStore.getState();
-    app.setInputMode("file");
-    app.setPathInfo(info);
-    app.setInputPath("");
-    // The image route skips the Analysis step, so nothing chose "auto": without
-    // this the first opened view (a whole kernel VAS) got a full analysis run.
-    app.setAnalysisApproach("inspect");
-    app.completeWizard();
-  }, [t]);
-
   const validateAndAdvance = useCallback(async () => {
     const path = useAppStore.getState().inputPath.trim();
     if (!path) return;
     setValidating(true);
     setPathError(null);
     try {
-      if (useImageStore.getState().wizardImageMode) {
-        await openImageEntry(path);
-        return;
-      }
-      const info = await getPathInfo(path);
+      const info = await getPathInfo(path, true);
       const store = useAppStore.getState();
+      if (path !== store.inputPath.trim() || store.appView !== "wizard") return;
       store.setPathInfo(info);
       if (!info.exists) {
         setPathError(t("validation.pathNotExist", { path }));
         return;
       }
-      if (info.is_file) {
-        store.setInputMode("file");
+      if (override === "image" && !info.is_file) {
+        setPathError(t("image:wizard.pathNotFile"));
+        return;
       }
+      if (info.is_file) store.setInputMode("file");
+      setImageMode(info.is_file && (override === "image" || (override === "auto" && info.memory_kind === "image")));
       if (info.is_directory && info.dump_count === 0 && info.detected_mode === "unknown") {
         setPathError(t("validation.noDumps"));
         return;
@@ -515,7 +515,7 @@ export function Wizard() {
     } finally {
       setValidating(false);
     }
-  }, [setWizardStep, t, openImageEntry]);
+  }, [setWizardStep, t, override]);
 
   /**
    * Apply the Regions choice, then enter the workspace. A conversion or
@@ -564,9 +564,6 @@ export function Wizard() {
     }
   }, [wizardStep, steps.length, setWizardStep, finishWizard, currentStepName, validateAndAdvance]);
 
-  const shortcuts = useMemo(() => ({ escape: goBack }), [goBack]);
-  useKeyboardShortcuts(shortcuts);
-
   const isLast = wizardStep === steps.length - 1;
   /**
    * What the final button promises.
@@ -585,57 +582,48 @@ export function Wizard() {
         ? regionCount === 0
         : finishing;
 
+  const kind = showingImage ? "memory-image" : isDirectory ? "directory" : "process-dump";
+  const pathSummary = pathInfo?.is_file ? `${inputPath.split(/[\\/]/).at(-1)} · ${formatBytes(pathInfo.file_size)}` : "";
+  const kept = regionPreview?.regions.filter((region) => categories.includes(region.category)) ?? [];
+  const keptBytes = kept.reduce((size, region) => size + region.captured_bytes, 0);
+  const summaries = {
+    "Select Data": pathSummary,
+    Regions: regionPreview ? t("regionStepSummary", { count: kept.length, total: regionPreview.regions.length }) : "",
+    Analysis: t("analysisStepSummary", {
+      mode: t(`analysis:modeBanner.${mode}Name`),
+      details: analysisApproach === "inspect" ? t("step.analysis.inspect.label") : t("algorithmCount", { count: algorithmCount }),
+    }),
+  };
+
   return (
-    <div className="min-h-screen flex flex-col" style={{ background: "var(--md-bg-primary)" }}>
-      <div className="max-w-xl mx-auto mt-8 p-8 w-full">
-        <WizardHeader />
-        <StepIndicator steps={steps} current={wizardStep} />
-
-        {/* Step content */}
-        <div className="md-panel p-6 mb-6">
-          {currentStepName === "Select Data" && <StepSelectData error={pathError} />}
-          {currentStepName === "Regions" && (
-            <StepRegions
-              onPreviewChange={setRegionPreview}
-              decryption={decryption}
-              onDecryptionChange={setDecryption}
-            />
-          )}
-          {currentStepName === "Directory Type" && <StepDirectoryType />}
-          {currentStepName === "Analysis" && <StepAnalysis />}
-        </div>
-
-        {finishing && (
-          <p role="status" className="text-sm md-text-muted mb-3">{t("import:step.finishing")}</p>
-        )}
-        {finishError && (
-          <p role="alert" className="text-sm mb-3" style={{ color: "var(--md-accent-red)" }}>
-            {finishError}
-          </p>
-        )}
-
-        {/* Navigation */}
-        <div className="flex justify-between">
-          <button
-            onClick={goBack}
-            className="px-4 py-2 rounded border border-[var(--md-border)] disabled:opacity-30 hover:bg-[var(--md-bg-hover)] transition-colors"
-          >
-            {wizardStep === 0 ? t("nav.backToSessions") : t("common:back")}
-          </button>
-          <button
-            onClick={goForward}
-            disabled={nextDisabled}
-            className="px-4 py-2 rounded md-text-on-accent transition-all disabled:opacity-30 disabled:cursor-not-allowed"
-            style={{
-              background: nextDisabled ? "var(--md-text-muted)" : "var(--md-accent-blue)",
-            }}
-          >
-            {validating || finishing
-              ? "\u23F3"
-              : imageMode ? i18n.t("image:wizard.open") : isLast ? t(finalActionKey) : t("common:next")}
-          </button>
-        </div>
-      </div>
-    </div>
+    <>
+      <div inert aria-hidden="true"><SessionLanding background /></div>
+      <Modal title={t("titleWithKind", { kind: t(`landing:kind.${kind}`) })}
+        icon={`kind-${kind}`} wide onClose={() => setAppView("landing")}
+        testId="new-session-wizard" closeOnBackdrop={false}
+        footer={<div className="flex w-full flex-wrap items-center gap-2">
+          <span className="mr-auto text-xs md-text-muted">{regionPreview && t("summary", {
+            count: kept.length,
+            bytes: formatBytes(keptBytes),
+          })}</span>
+          {wizardStep > 0 && <button onClick={goBack} className="rounded border border-[var(--md-border)] px-3 py-2">{t("common:back")}</button>}
+          <button onClick={() => setAppView("landing")} className="rounded px-3 py-2">{wizardStep === 0 ? t("nav.backToSessions") : t("common:cancel")}</button>
+          {!(imageMode && currentStepName === "View") && <button onClick={goForward} disabled={nextDisabled}
+            className="rounded bg-[var(--md-accent-blue)] px-4 py-2 font-semibold md-text-on-accent disabled:opacity-50">
+            {validating || finishing ? t("working")
+              : isLast ? t(finalActionKey) : t("common:next")}
+          </button>}
+        </div>}>
+        <StepIndicator steps={steps} current={wizardStep} summaries={summaries} />
+        {currentStepName === "Select Data" && <StepSelectData error={pathError} override={override} setOverride={setOverride} onInspect={setInspection} />}
+        {currentStepName === "Regions" && <StepRegions onPreviewChange={setRegionPreview}
+          decryption={decryption} onDecryptionChange={setDecryption} />}
+        {currentStepName === "Directory Type" && <StepDirectoryType />}
+        {currentStepName === "Analysis" && <StepAnalysis />}
+        {imageMode && wizardStep > 0 && <WizardImageSetup key={inputPath} path={inputPath.trim()} step={currentStepName} />}
+        {finishing && <p role="status" className="mt-3 text-sm md-text-muted">{t("import:step.finishing")}</p>}
+        {finishError && <p role="alert" className="mt-3 text-sm text-[var(--md-accent-red)]">{finishError}</p>}
+      </Modal>
+    </>
   );
 }

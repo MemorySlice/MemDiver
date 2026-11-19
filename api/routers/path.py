@@ -18,11 +18,12 @@ logger = logging.getLogger("memdiver.api.routers.path")
 router = APIRouter()
 
 _DUMP_EXTENSIONS = {".dump", ".msl"}
+_MEMORY_EXTENSIONS = _DUMP_EXTENSIONS | {".raw", ".bin", ".core", ".dmp", ".lime", ".avml", ".mem", ".img", ".vmem", ".vmcore", ".mdview"}
 _MAX_CHILDREN = 5000
 
 
 @router.get("/info")
-def path_info(path: str):
+def path_info(path: str, detect_memory_kind: bool = False):
     """Detect whether a path is a file or directory and gather metadata."""
     p = Path(path)
     if not p.exists():
@@ -53,6 +54,15 @@ def path_info(path: str):
 
     if is_file:
         result["detected_mode"] = "single_file"
+        if detect_memory_kind:
+            with p.open("rb") as handle:
+                header = handle.read(8)
+            if header[:4] in (b"LiME", b"EMiL") or p.suffix.lower() == ".lime":
+                result["memory_kind"] = "image"
+            elif header == b"MEMSLICE" or header.startswith(b"MDMP") or p.suffix.lower() == ".msl":
+                result["memory_kind"] = "dump"
+            else:
+                result["memory_kind"] = "ambiguous"
         return result
 
     if is_dir:
@@ -99,14 +109,15 @@ _BROWSE_MAX_ENTRIES = 500
 
 
 @router.get("/browse")
-def browse_directory(path: str | None = None, all_files: bool = False):
+def browse_directory(path: str | None = None, all_files: bool = False, memory_files: bool = False):
     """List directory contents for a file browser UI.
 
     ``all_files`` is opt-in and defaults to today's behaviour (dumps only),
     so every existing caller keeps the exact listing it already gets. It
     exists because a file picked through this browser is not always a dump:
     an oracle's sample ciphertext may carry no extension at all, which the
-    ``_DUMP_EXTENSIONS`` filter can never surface.
+    ``_DUMP_EXTENSIONS`` filter can never surface. ``memory_files`` broadens the
+    default to known memory file extensions for the session picker.
     """
     # Without a path the browser opens on $HOME -- or, when the opt-in
     # read-path sandbox is on and $HOME is outside it, on the first allowed
@@ -125,6 +136,7 @@ def browse_directory(path: str | None = None, all_files: bool = False):
     # the FileBrowser's "up" control stops where the policy would refuse.
     parent = clamp_parent(p)
 
+    extensions = _MEMORY_EXTENSIONS if memory_files else _DUMP_EXTENSIONS
     dirs: list[dict] = []
     files: list[dict] = []
     try:
@@ -138,7 +150,7 @@ def browse_directory(path: str | None = None, all_files: bool = False):
                         "size": 0,
                         "extension": "",
                     })
-                elif child.is_file() and (all_files or child.suffix.lower() in _DUMP_EXTENSIONS):
+                elif child.is_file() and (all_files or child.suffix.lower() in extensions):
                     files.append({
                         "name": child.name,
                         "path": str(child.resolve()),

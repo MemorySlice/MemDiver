@@ -37,7 +37,13 @@
       "referenceData": "Reference Data (optional)",
       "keylogLabel": "Keylog file:",
       "keylogPlaceholder": "keylog.csv",
-      "referenceNote": "Provide known keys, struct definitions, or other reference data for verification algorithms."
+      "referenceNote": "Provide known keys, struct definitions, or other reference data for verification algorithms.",
+      "treatAs": "Treat as",
+      "detect": "Detect automatically",
+      "processDump": "Process dump",
+      "settings": "File details",
+      "detected": "Detected: {{type}}",
+      "ambiguous": "This file could be a process dump or a memory image. Choose Treat as to override the process dump default."
     },
     "directoryType": {
       "title": "What is this directory?",
@@ -65,6 +71,10 @@
         "desc": "View the dump without running analysis algorithms."
       },
       "note": "You can always run or toggle algorithms later from the workspace."
+    },
+    "regions": {
+      "band": "Address space",
+      "empty": "Not in this dump: {{categories}}"
     }
   },
   "validation": {
@@ -130,5 +140,12 @@
       "label": "Entropy Window",
       "desc": "High-entropy byte windows"
     }
-  }
+  },
+  "titleWithKind": "New session · {{kind}}",
+  "working": "Working…",
+  "summary": "Keeping {{count}} regions · {{bytes}}",
+  "regionStepSummary": "{{count}} of {{total}} kept",
+  "analysisStepSummary": "{{mode}} · {{details}}",
+  "algorithmCount_one": "{{count}} algorithm",
+  "algorithmCount_other": "{{count}} algorithms"
 }

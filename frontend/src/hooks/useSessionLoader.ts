@@ -11,6 +11,7 @@ import { isRecoverySession } from "@/utils/session-names";
 interface LoadOptions {
   onError?: (msg: string) => void;
   onSuccess?: (name: string) => void;
+  relocation?: { from: string; to: string };
 }
 
 /**
@@ -51,9 +52,25 @@ export function useSessionLoader() {
       //
       // The recovery copy is the deliberate exception: it is a safety net the
       // user never asked for, so it stays dirty to nudge a real save.
-      const restore = isRecoverySession(name) ? null : beginPristineRestore();
+      const restore = isRecoverySession(name) || opts?.relocation ? null : beginPristineRestore();
       try {
         const snap = await loadSession(name);
+        if (opts?.relocation) {
+          const { from, to } = opts.relocation;
+          const replace = (path: string) => path === from ? to : path.startsWith(`${from}/`) ? to + path.slice(from.length) : path;
+          snap.input_path = replace(snap.input_path);
+          snap.dataset_root = replace(snap.dataset_root);
+          snap.dumps = snap.dumps?.map((dump) => ({ ...dump, path: replace(dump.path) }));
+          if (snap.active_dump_path) snap.active_dump_path = replace(snap.active_dump_path);
+          if (snap.origin_dump_path) snap.origin_dump_path = replace(snap.origin_dump_path);
+          if (snap.solo_dump_path) snap.solo_dump_path = replace(snap.solo_dump_path);
+          snap.selected_dump_paths = snap.selected_dump_paths?.map(replace);
+          snap.collapsed_dump_paths = snap.collapsed_dump_paths?.map(replace);
+          snap.excluded_dump_paths = snap.excluded_dump_paths?.map(replace);
+          if (snap.dump_weights) snap.dump_weights = Object.fromEntries(
+            Object.entries(snap.dump_weights).map(([path, weight]) => [replace(path), weight]),
+          );
+        }
         await useAppStore.getState().restoreSession(snap);
         if (snap.analysis_result) {
           const setResult = useAnalysisStore.getState().setResult;
@@ -78,7 +95,7 @@ export function useSessionLoader() {
         // The recovery copy is the deliberate exception: it is a safety net the
         // user never asked for, so it stays unsaved to nudge a real save under
         // a name they chose.
-        if (!isRecoverySession(name)) {
+        if (restore) {
           markSessionSaved(buildSessionSnapshot(""));
           // The restore's own chain is done. The window stays open until the
           // analyst touches the page, because effects downstream of the restore

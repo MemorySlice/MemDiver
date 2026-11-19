@@ -20,6 +20,7 @@
 
 import { useCallback, useEffect, useEffectEvent, useId, useRef } from "react";
 import { useTranslation } from "react-i18next";
+import { SessionIcon } from "./SessionIcon";
 
 export interface ModalProps {
   /** Accessible name for the dialog, rendered as its heading. */
@@ -36,6 +37,8 @@ export interface ModalProps {
   /** Rendered in the bordered footer row, typically the action buttons. */
   footer?: React.ReactNode;
   testId?: string;
+  wide?: boolean;
+  icon?: string;
   children: React.ReactNode;
 }
 
@@ -46,10 +49,13 @@ export function Modal({
   initialFocusRef,
   footer,
   testId = "modal",
+  wide = false,
+  icon,
   children,
 }: ModalProps) {
   const { t } = useTranslation("common");
   const titleId = useId();
+  const dialogRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
 
   // Focus on open, restore on close. `previous` is captured at mount so the
@@ -70,7 +76,8 @@ export function Modal({
   // still expects Escape to work.
   useEffect(() => {
     const onEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
+      const topmost = Array.from(document.querySelectorAll('[aria-modal="true"]')).at(-1);
+      if (event.key === "Escape" && topmost === dialogRef.current) onClose();
     };
     document.addEventListener("keydown", onEscape);
     return () => document.removeEventListener("keydown", onEscape);
@@ -79,6 +86,7 @@ export function Modal({
   const handleKeyDown = useCallback(
     (event: React.KeyboardEvent<HTMLDivElement>) => {
       if (event.key !== "Tab") return;
+      if (Array.from(document.querySelectorAll('[aria-modal="true"]')).at(-1) !== dialogRef.current) return;
       // Minimal focus trap: cycle within the dialog's own tabbables.
       const focusable = event.currentTarget.querySelectorAll<HTMLElement>(
         'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
@@ -105,12 +113,13 @@ export function Modal({
       data-testid={`${testId}-overlay`}
     >
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
         data-testid={testId}
         onClick={(event) => event.stopPropagation()}
-        className="flex max-h-full w-full max-w-lg flex-col rounded border shadow-xl text-[var(--text-sm)]"
+        className={`flex max-h-full w-full flex-col rounded-xl border shadow-xl text-[var(--text-sm)] ${wide ? "max-w-4xl md-session-redesign" : "max-w-lg"}`}
         style={{
           background: "var(--md-bg-primary)",
           borderColor: "var(--md-border)",
@@ -122,7 +131,7 @@ export function Modal({
           style={{ borderColor: "var(--md-border)" }}
         >
           <h2 id={titleId} className="text-[var(--text-sm)] font-semibold truncate">
-            {title}
+            {icon && <span className="mr-2 md-text-accent"><SessionIcon name={icon} size={20} /></span>}{title}
           </h2>
           <button
             ref={closeRef}
@@ -130,7 +139,7 @@ export function Modal({
             aria-label={t("close")}
             className="px-[var(--space-2)] rounded hover:bg-[var(--md-bg-hover)] transition-colors md-text-secondary"
           >
-            ×
+            {icon ? <SessionIcon name="close" /> : "×"}
           </button>
         </header>
 
