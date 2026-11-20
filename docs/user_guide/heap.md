@@ -39,6 +39,7 @@ allocator, **L2** chunk walk, **L3** free-list walk.
 | `mallocng` | musl ≥ 1.2.1 (Alpine and static musl builds) | musl loader / libc mapped (`ld-musl-*.so.1`, `libc.musl-*`) | L0–L2 | Groups found through the `meta->mem == group` back-pointer check, slot state from `avail_mask` / `freed_mask`, in-band slot headers decoded to recover the requested size | — |
 | `jemalloc` | FreeBSD, Firefox, Redis, pre-11 Android bionic | `libjemalloc*` mapped, `jemalloc`-named regions, `[anon:libc_malloc]` on Android when no scudo regions exist | L0–L1 (+ slot inference) | Region attribution, plus one slot stride per mapping inferred from the jemalloc 5.x small size-class table. Slots are headerless, in state `unknown`, with confidence ≤ 0.6. | **partial** |
 | `generic` | anything else with in-band size words | weak fallback whenever a memory map exists | L0–L1 | Boundary-tag size chains of at least 4 links. State is always `unknown` and confidence is capped at 0.3. | **heuristic** |
+| `cpython` | CPython 3.8–3.13 processes (64-bit) | CPython interpreter mapped (`python3.X` / `libpython3.X`) AND validated pymalloc pools (content probe); a confirmed arena scores 1.0 and outranks ptmalloc2 (priority 55 vs 50); no pools scores 0, so the process falls back to its malloc allocator | L0–L3 | pymalloc pools found by their self-consistent headers, blocks live / freed / virgin from the pool free lists, Python objects typed through `ob_type -> tp_name`, `bytes` / `int` decoded; plus the malloc allocator's chunks (ptmalloc2 on glibc). See [CPython (pymalloc)](#cpython-pymalloc). | — |
 
 **partial** means only part of the allocator's structures are parsed, so chunks
 outside them are not listed. **heuristic** means chunk boundaries are inferred,
@@ -92,6 +93,234 @@ first, then the other candidates in score order, and finally `generic`. Every
 attempt is recorded in `coverage.analysis` (`requested`, `detected`, `chosen`,
 `fell_back`, `attempts`), and every failed attempt adds a line to
 `diagnostics`. The only error is an unknown allocator name.
+
+## CPython (pymalloc)
+
+A Python process allocates in two layers. Requests of at most 512 bytes (almost
+every object: `str`, `tuple`, `bytes`, `int`, `dict`, frames, small buffers) are
+served by CPython's own **pymalloc** (`Objects/obmalloc.c`); larger ones go to
+`PyMem_RawMalloc`, which is glibc `malloc`. pymalloc takes its memory as
+anonymous `mmap` **arenas**, not as malloc chunks, so a ptmalloc2 walk of a
+Python process never sees the objects that make up most of its heap. The
+`cpython` allocator reads both layers.
+
+### Layout
+
+pymalloc carves arenas into **pools** (aligned to their size), and a pool into
+**blocks** of one size class, a multiple of 16 bytes (16 … 512, 32 classes on
+64-bit). Each pool starts with a 48-byte `struct pool_header`:
+
+| Offset | Field | Meaning |
+|---|---|---|
+| +0 | `ref.count` (uint32) | blocks allocated in the pool |
+| +8 | `freeblock` | head of the pool's free list |
+| +16 / +24 | `nextpool` / `prevpool` | size-class ring, or the arena's free-pool list |
+| +32 | `arenaindex` (uint32) | owning `arena_object` |
+| +36 | `szidx` (uint32) | size class: block size = (szidx + 1) × 16 |
+| +40 | `nextoffset` (uint32) | offset of the first never-used block |
+| +44 | `maxnextoffset` (uint32) | pool size − block size |
+
+Detection needs no symbols. Every 4 KiB-aligned address of the captured
+anonymous writable memory is parsed as a header and kept only when it is
+self-consistent: `szidx < 32`; `maxnextoffset + block size` is a pool size the
+address is aligned to; `nextoffset` lies on a block boundary between the second
+block and the pool end; `ref.count` does not exceed the blocks carved so far;
+`freeblock` is `NULL` or a carved block. Pools sharing an `arenaindex` within
+one arena span form an arena; a lone pool with no `nextpool` / `prevpool` link
+to a sibling is reported as unconfirmed.
+
+Blocks below `nextoffset` were handed out at least once. Those on the pool's
+free list (walked from `freeblock`, each free block's first word links to the
+next) are `free`, the rest `in_use`. Blocks at or beyond `nextoffset` are
+*virgin* in this incarnation of the pool. A free list that leaves the pool,
+cycles or runs into uncaptured bytes stops the walk; the blocks it did not
+reach are `unknown`, and `ref.count` is checked against the walk (a pool whose
+count disagrees is counted in `inconsistent_pools`).
+
+A block holds a `PyObject` at offset 0, or 16 for GC objects (a 16-byte
+`PyGC_Head` comes first), or 32 from 3.11 on (two managed dict / weakref words
+precede the GC head). The object's `ob_type` must point to a ready type object:
+a printable `tp_name`, sane `tp_basicsize` / `tp_itemsize`, `Py_TPFLAGS_READY`,
+and a metatype chain that ends at `type`. The type's own GC and managed-dict
+flags must predict the same offset, which rules out a pointer that merely looks
+like a type.
+
+| Version (64-bit) | Arena | Pool | `int` layout | Notes |
+|---|---|---|---|---|
+| 3.8, 3.9 | 256 KiB | 4 KiB | `ob_size` = ±ndigits | |
+| 3.10 | 1 MiB | 16 KiB | `ob_size` | radix tree (default); 1 MiB / 4 KiB when built without it |
+| 3.11 | 1 MiB | 16 KiB | `ob_size` | managed-dict pre-header |
+| 3.12, 3.13 | 1 MiB | 16 KiB | `lv_tag` = ndigits << 3 \| sign | immortal refcounts (≥ `0x3FFFFFFF`) |
+
+Detection reads the pool size from each header, so all three pool / arena
+configurations work without knowing the version. The version comes from the
+`Py_Version` dynamic symbol of the mapped interpreter (3.11+, when its pages are
+captured) or from the image's file name (`python3.12`, `libpython3.11.so.1.0`);
+`coverage.cpython.version_source` says which. It picks the `int` layout:
+30-bit digits at +24, the digit count and sign in `ob_size` before 3.12 and in
+`lv_tag` from 3.12. A `bytes` object is the object head, `ob_size` (+16),
+`ob_shash` (+24) and the NUL-terminated payload at +32, the same on every
+supported version.
+
+### What the layout holds
+
+`analyze_heap(dump, "cpython")` returns ONE layout with both layers:
+
+- every pool's header as an `allocator_meta` chunk (`bin = "pymalloc_pool_header"`);
+- one chunk per carved block (`bin = "pymalloc_<size>"`, `extra.allocator = "pymalloc"`).
+  A freed block's first 8 bytes are `free_link`, the rest `free_data`;
+- the never-used tail of each pool as one `free` chunk (`bin = "pymalloc_virgin"`);
+- the chunks of the process's malloc allocator (the best auto-detected
+  non-CPython candidate, ptmalloc2 on glibc), minus any that overlap a pool,
+  with `extra.allocator` naming it;
+- arenas of kind `pymalloc_arena` (with `arenaindex`, `pools`, `confirmed`), regions
+  of kind `pymalloc_arena`, and one free list of kind `pymalloc_pool` per pool
+  with free blocks (`index` = size class).
+
+A block or malloc chunk holding a validated object carries `extra.type`
+(`tp_name`), `object_va` and `object_offset` (past the pre-header),
+`object_size` when it can be measured (`bytes` and `int` from their length
+fields, other types `tp_basicsize + tp_itemsize × |ob_size|`), `refcnt` when it
+survives, and for `bytes` also `bytes_len`. `coverage.cpython` is the census:
+version and its source, arenas, pools by block size, block states, the top 20
+types (live and freed) by count with their bytes, and `explained_bytes` /
+`explained_fraction` — how much of the captured anonymous memory the pools and
+malloc chunks cover.
+
+### Freed objects are residue
+
+Freeing a pymalloc block writes ONE word: the free-list link, over `ob_refcnt`
+of a plain object (`_gc_next` of a GC one). `ob_type`, the length fields and the
+payload stay until the block is handed out again, so a freed `bytes` object
+still decodes to its full content. Those blocks are flagged `extra.residue =
+true` and keep their type. pymalloc reuses a size class's most recently freed
+block first, so residue is short-lived in a busy size class and long-lived in a
+quiet one, and it disappears with its arena: an arena whose pools all become
+empty is unmapped.
+
+This matters because Python code cannot wipe memory. A key held in a `bytes`
+object (Paramiko's session keys, a `hashlib` digest sliced to an IV) cannot be
+overwritten in place, and every slice, concatenation or `int.to_bytes` makes
+another copy that is freed, not cleared. The `cpython` layout tells you, for
+each copy, whether it is a live object (still referenced) or residue, and which
+type held it.
+
+### Real data
+
+Ubuntu 24.04 capture v2b (Python 3.12.3, `Py_Version` read from
+`/usr/bin/python3.12`), processes extracted with `memdiver.extract`:
+
+| Process | Arenas / pools | Blocks live / freed / virgin | Typed live | Anonymous memory explained |
+|---|---|---|---|---|
+| Paramiko server (pid 11578) | 9 / 537 (16 KiB) | 87,610 / 153 / 1,924 | 82,289 (94 %) | 96.0 % (pools 8.8 MB + glibc chunks 5.2 MB) |
+| Paramiko client (pid 11635) | 9 / 541 | 88,579 / 255 / 2,349 | 83,218 (94 %) | 96.1 % |
+| unattended-upgrade (pid 884) | 5 / 293 | 48,850 / 85 / 2,275 | 46,373 (95 %) | 95.9 % |
+
+The top live types by count are `str`, `tuple`, `bytes`, `function` and
+`code` in all three. Every Python-side copy of the SSH session material in the
+nine Paramiko processes (pids 11578, 11635, 11646, 11657, 11668, 11692, 11721,
+11751, 11850) is a live `bytes` object whose payload starts exactly at the key:
+in the server 7 objects (the IVs A/B as 16-byte, the keys C–F and H, which is
+also the session id, as 32-byte `bytes`), in each client 6 (IVs, cipher and MAC
+keys of both directions). The copies OpenSSL holds sit in in-use glibc chunks,
+and the shared secret K survives once per client in mpint encoding inside a
+freed (tcache) glibc chunk of 288–912 bytes that is not a Python object. The
+freed `bytes` objects of these processes (39 in the server, 22 in client
+11635) hold none of the ground-truth keys. By chunk bytes, a ptmalloc2 walk
+alone covers about 37 % of the server's captured anonymous memory and the
+pymalloc pools about 63 %.
+
+### Using it
+
+```bash
+memdiver heap summary dump.msl --allocator cpython --json   # census in coverage.cpython
+memdiver heap chunks dump.msl --allocator cpython --state free
+memdiver heap at dump.msl --allocator cpython --va 0x7502b06ee350
+```
+
+`--allocator auto` (the default) already answers `cpython` for a Python process
+with validated pools; `--allocator cpython` forces it. The REST routes take
+`?allocator=cpython`, the MCP heap tools `allocator="cpython"`, and the library
+`analyze_heap(dump, "cpython")`. The consensus commands accept `--allocator
+cpython` for the heap-role annotation, `consensus-begin` / `search-reduce` too
+(it is reduce-ready), and `heap_policy="user_data"` is enabled for it (see
+[user_data on a CPython heap](#user_data-on-a-cpython-heap)). For sibling
+alignment, `pointer_alignment.member_from_source(source)` pairs Python objects
+at their exact object extent (auto-detected; it was `"cpython"`-only before).
+
+The layout core is the standard-library module
+`vol3plugins/linux/secrets/cpython_heap.py` (`scan_pymalloc`, `TypeResolver`,
+`iter_typed_blocks`, `decode_bytes`, `decode_int`, `census`), which the Volatility
+plugins can use on `(va, bytes)` segments of a process directly.
+
+### Auto-detection (since 2026-11-20)
+
+A CPython process is also a glibc process. Until 2026-11-20 the descriptor was
+registered with `opt_in=True` (never ranked under `auto`), so a Python process
+detected as `ptmalloc2`. It is now a normal candidate:
+
+- no interpreter image mapped: the probe scores 0 and reads nothing, so every
+  non-Python process detects exactly as before (checked on real OpenSSH sshd,
+  Dropbear, gocryptfs, wireguard-go, libssh and wolfSSH slices: same verdict,
+  same chunks);
+- interpreter mapped but no validated pymalloc pool: the probe scores 0 (its
+  evidence still lists the interpreter and the missing pools) and the process
+  falls back to its malloc allocator;
+- a confirmed pymalloc arena: the probe scores 1.0, ties glibc, and the higher
+  priority (55 vs 50) makes `cpython` the verdict. On capture v2b all nine
+  Paramiko processes and `unattended-upgrade` now detect as `cpython` (about
+  100,000 chunks instead of about 12,000 ptmalloc2 chunks; about 4.5 s instead
+  of 2.4 s per 30 MB slice).
+
+A plugin that wants the old behaviour re-registers the descriptor with
+`opt_in=True`. `cpython` is also reduce-ready, so an incremental session
+(`consensus-begin --allocator auto`) over a Python process keeps its heap roles
+instead of turning `unsupported_allocator`.
+
+### user_data on a CPython heap
+
+`heap_policy="user_data"` keeps, on a `cpython` layout, exactly what it keeps
+on ptmalloc2, by role:
+
+- kept: live pymalloc objects and live malloc chunk payload (`user_data`);
+  freed pymalloc blocks (`residue`) and freed / tcache malloc chunks as
+  `free_data`, flagged `freed`, because freed objects keep their payload until
+  the block is reused (only the first word is overwritten); the never-carved
+  tail of a pool (`pymalloc_virgin`, `free_data`) for the same reason (a reused
+  pool can hold a former size class's bytes there); `mixed` bytes;
+- dropped: pool headers (`allocator_meta`), a freed block's first word (the
+  pool free-list link, `free_link`, like ptmalloc2's `fd`), malloc chunk
+  headers, the top chunk, and every byte outside a parsed pool or chunk
+  (including pools whose header is not self-consistent).
+
+Validated on capture v2b (2026-11-20): in each of the nine Paramiko processes
+all 12 ground-truth key hits (A–F, H / session id, K in three encodings; 108
+in total) lie in user-data roles of the `cpython` layout, while a ptmalloc2
+layout of the same slice drops the pymalloc-held ones (8 of 12 in the server, 6
+of 12 per client). On a real `analyze-candidates` run over the eight client
+slices (`--align-by file_offset`, the only regime that maps their heap bytes;
+`module_relative` and `virtual_address` compare no heap byte that holds a key)
+`user_data` removed 4,969,330 of 15,586,188 variance survivors, cut the regions
+from 23,053 (575,262 bytes) to 7,393 (181,260 bytes) and kept all 96 key hits
+inside the kept bytes and every key hit the `off` run had in a region. The same
+run forced to `--allocator ptmalloc2` (the old auto verdict) dropped 48 of the
+96 key hits and every key-bearing region.
+
+### Limits
+
+- 64-bit little-endian only; free-threaded builds (`python3.13t`) use mimalloc
+  and are not covered.
+- A pool whose header page was not captured is invisible; a pool whose tail was
+  not captured keeps its captured blocks.
+- The arena's own `arena_object` table (`address`, `nfreepools`) and the
+  interpreter's `usedpools` are not located, so an arena's extent is bounded by
+  its validated pools.
+- Type names that are not printable ASCII (non-ASCII class names) are not
+  resolved; such objects stay untyped. Objects inside malloc chunks are typed
+  only when they start at the chunk's user data.
+- Debug builds (`PYTHONMALLOC=debug`, `pymalloc_debug`) add guard bytes around
+  every block and fill freed memory; `PYTHONMALLOC=malloc` disables pymalloc
+  entirely (then everything is glibc).
 
 ## Roles and states
 
@@ -269,6 +498,10 @@ policy**:
 memdiver consensus snapshots/*.msl -o consensus.json --allocator auto
 memdiver analyze-candidates snapshots/*.msl --heap-policy mask -o candidates.json
 ```
+
+New `--heap-policy user_data` (CLI, MCP, REST, key finders) uses the heap as a filter: it keeps only bytes inside heap chunk user data; freed slots are kept and flagged `heap.freed`; each candidate lists its overlapping chunks in `heap.chunks[]`; the removed bytes are counted in `stages.heap_outside_user_data`. ptmalloc2 and (since 2026-11-20) cpython; other allocators and empty heap maps are refused. Measured 2026-11-20 on the in-repo samples (single dumps, entropy-only): wolfSSH client 3,504 → 1,888 candidate bytes (-46 %), libssh client 9,560 → 9,392, with the same known keys covered as under `annotate`. Go heaps are not enabled (no real-data proof yet). The Web UI policy selectors (candidate filters, pipeline thresholds, key finders) offer it since 2026-11-20.
+
+`consensus` (MCP / library) and `memdiver consensus` (CLI) accept `align_by`/`--align-by`, `frames`/`--frames private` and `propagate`/`--propagate`, the same options as `analyze-candidates`. Non-default values are echoed in the result and in `consensus.json`, and the slab-to-VA layout is written to `slab_layout.json` (`slab_layout_path`, null for a flat build); `memdiver.engine.slab_layout.slab_offset_to_va` turns a hit offset back into its VA. These options need the batch path and are refused together with `persist_welford` (code `consensus.options_need_batch`). The web runner is unchanged.
 
 `--heap-policy` (CLI), `heap_policy` (web candidates request, MCP
 `analyze_candidates` / `search_reduce`) select the policy. For

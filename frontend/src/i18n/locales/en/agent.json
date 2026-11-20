@@ -1,5 +1,11 @@
 {
   "title": "Agent",
+  "workspace": {
+    "title": "AI workspace",
+    "configuration": "Chat configuration",
+    "back": "Back to memory workspace",
+    "model": "Model for new chats: {{provider}} · {{model}}"
+  },
   "panelAria": "Agent chat",
   "status": {
     "loading": "Checking the agent backend...",

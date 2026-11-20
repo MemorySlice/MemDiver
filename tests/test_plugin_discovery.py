@@ -101,11 +101,13 @@ def test_discover_subclasses_last_write_wins_by_name():
 _EXPECTED_ALGORITHMS = {
     "aes_schedule",
     "change_point",
+    "chacha_state",
     "constraint_validator",
     "differential",
     "entropy_scan",
     "entropy_window",
     "exact_match",
+    "openssh_shielded_key",
     "pattern_match",
     "pem_scan",
     "rsa_der",

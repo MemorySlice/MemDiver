@@ -58,6 +58,7 @@ from .isf import _cmd_isf, add_isf_parser
 from .disasm import _cmd_disasm, add_disasm_parser
 from .strings import _cmd_strings, add_strings_parser
 from .vol3 import _cmd_vol3, add_vol3_parser
+from .pipeline_run import _cmd_pipeline, add_pipeline_parser
 from .heap import (
     _HEAP_HANDLERS,
     _cmd_heap,
@@ -218,6 +219,9 @@ __all__ = [
     # vol3
     "add_vol3_parser",
     "_cmd_vol3",
+    # pipeline run (one-call pipeline)
+    "_cmd_pipeline",
+    "add_pipeline_parser",
     # fixtures
     "add_fixtures_parser",
     "_cmd_fixtures",

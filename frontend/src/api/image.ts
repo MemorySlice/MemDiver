@@ -86,7 +86,8 @@ export interface ExtractResult {
 }
 
 export interface OpenViewArgs {
-  image_path: string;
+  image_path?: string;
+  view_path?: string;
   view: ImageViewKind;
   pid?: number;
   isf?: string;

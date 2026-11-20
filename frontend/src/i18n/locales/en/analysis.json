@@ -102,12 +102,20 @@
     "importing": "Importing {{name}}…"
   },
   "modeBanner": {
+    "infoTitle": "What each mode adds",
+    "changed": "Switched to {{name}}. Algorithm selection reset to mode defaults.",
+    "undo": "Undo",
+    "features": {
+      "verification": "Analysis, results, strings, key verification and the pipeline.",
+      "exploration": "Entropy, consensus, live consensus, variance, convergence, VAS, Architect and experiments.",
+      "heap": "Allocator overview, chunks, size histogram and free lists."
+    },
     "verification": "Validate known patterns with focused algorithms and quick feedback.",
     "exploration": "Full discovery toolkit — all algorithms, entropy visualization, cross-dump consensus.",
     "modeLabel": "Mode:",
-    "verificationName": "verification",
-    "explorationName": "exploration",
+    "verificationName": "Verification",
+    "explorationName": "Exploration",
     "heap": "Exploration plus heap analysis — allocator detection, chunk table, free lists and a heap layer in the hex view.",
-    "heapName": "heap"
+    "heapName": "Heap"
   }
 }

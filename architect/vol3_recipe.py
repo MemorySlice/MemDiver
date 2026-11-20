@@ -465,6 +465,8 @@ def _check_renderable(recipe: PluginRecipe) -> None:
 
 
 _POINTER_PATH_INT_FIELDS = ("root_offset", "final_offset")
+#: Where a pointer path starts: a module slot, or (``value``) a type tag's occurrences.
+POINTER_PATH_ROOTS = ("module", "value")
 
 
 def _is_int(value: Any) -> bool:
@@ -485,6 +487,11 @@ def _check_pointer_paths(locator: Locator) -> None:
                               f"must be integers")
         if "key_length" in path and not (_is_int(path["key_length"]) and path["key_length"] > 0):
             raise RecipeError(f"pointer path {index}: key_length must be a positive integer")
+        if path.get("root", "module") not in POINTER_PATH_ROOTS:
+            raise RecipeError(f"pointer path {index}: root must be one of {POINTER_PATH_ROOTS}")
+        if path.get("root") == "value" and not _is_int(path.get("value_offset")):
+            raise RecipeError(f"pointer path {index}: a value root needs an integer "
+                              f"value_offset")
 
 
 def _check_anchor_tokens(locator: Locator, decoder: Decoder) -> None:
@@ -496,8 +503,9 @@ def _check_anchor_tokens(locator: Locator, decoder: Decoder) -> None:
     if all(t == "??" for t in tokens):
         raise RecipeError("anchor pattern has no static byte")
     key_offset = int(locator.params.get("key_offset", decoder.key_offset))
-    if key_offset + decoder.key_length > len(tokens):
-        raise RecipeError(f"key [{key_offset}, +{decoder.key_length}) lies outside the "
+    key_length = int(locator.params.get("key_length", decoder.key_length))
+    if key_offset + key_length > len(tokens):
+        raise RecipeError(f"key [{key_offset}, +{key_length}) lies outside the "
                           f"{len(tokens)}-byte anchor pattern")
 
 
@@ -523,9 +531,10 @@ def _yara_rule(recipe: PluginRecipe) -> str:
                "wildcard_pattern": tokens,
                "static_ratio": float(params.get("static_ratio", 0.0))}
     key_offset = int(params.get("key_offset", recipe.decoder.key_offset))
+    key_length = int(params.get("key_length", recipe.decoder.key_length))
     return YaraExporter.export(pattern, rule_name=recipe.name,
                                description=recipe.description[:200] or None,
-                               key_offset=key_offset, key_length=recipe.decoder.key_length)
+                               key_offset=key_offset, key_length=key_length)
 
 
 def _pattern_length(recipe: PluginRecipe) -> int:
@@ -554,6 +563,8 @@ def _candidate_key_lengths(recipe: PluginRecipe) -> Tuple[int, ...]:
         if locator.kind == "pointer_path":
             lengths.update(int(path.get("key_length") or recipe.decoder.key_length)
                            for path in locator.params.get("paths") or ())
+        elif locator.kind == "anchor_regex" and locator.params.get("key_length"):
+            lengths.add(int(locator.params["key_length"]))
     return tuple(sorted(lengths))
 
 
@@ -980,23 +991,14 @@ def recipe_from_located_key(
     key_length = len(keys[0])
     occurrences = locate_occurrences(paths, keys, view=view, key_material=key_material,
                                      is_cancelled=is_cancelled, opener=opener)
-    windows, pad_left = _read_windows(occurrences, key_length, context, view=view,
-                                      key_material=key_material, opener=opener)
-    mask = _static_mask(windows, pad_left, key_length)
-    derived = _wildcard_key_derived(windows, mask, keys)
-    pattern = PatternGenerator.generate(windows[0], mask, name=name,
-                                        min_static_ratio=min_static_ratio)
-    if pattern is None:
-        raise RecipeError(f"too few static bytes around the key for an anchor "
-                          f"({sum(mask)}/{len(mask)}); widen the context")
-    diagnostics = _builder_diagnostics(occurrences, windows) + derived
-    diagnostics.extend(_high_entropy_context_diagnostics(
-        windows[0], mask, distinct_keys=len(set(keys)),
-        allow=allow_high_entropy_context))
+    anchor = learn_anchor(occurrences, keys, context=context, name=name, view=view,
+                          key_material=key_material, opener=opener,
+                          min_static_ratio=min_static_ratio,
+                          allow_high_entropy_context=allow_high_entropy_context)
+    windows, pad_left, pattern = anchor.windows, anchor.pad_left, anchor.pattern
+    diagnostics = anchor.diagnostics
     locators = (
-        Locator("anchor_regex", {"pattern": pattern["wildcard_pattern"],
-                                 "static_ratio": pattern["static_ratio"],
-                                 "max_hits": int(max_anchor_hits), "alignment": 1}),
+        Locator("anchor_regex", anchor.locator_params(max_anchor_hits)),
         _entropy_locator(key_length, occurrences, entropy_threshold, entropy_mode,
                          max_entropy_candidates),
     )
@@ -1012,6 +1014,49 @@ def recipe_from_located_key(
                                            opener=opener)
     return recipe, {"reference_data": reference, "expected_offset": expected,
                     "diagnostics": diagnostics, "pattern": pattern}
+
+
+@dataclass(frozen=True)
+class LearnedAnchor:
+    """The anchor around a located key: its windows, static mask, pattern, diagnostics."""
+
+    windows: List[bytes]
+    pad_left: int
+    mask: List[bool]
+    pattern: Dict[str, Any]
+    diagnostics: List[Dict[str, Any]]
+
+    def locator_params(self, max_anchor_hits: int = DEFAULT_MAX_ANCHOR_HITS) -> Dict[str, Any]:
+        """The ``anchor_regex`` locator's params (the key offset is the decoder's)."""
+        return {"pattern": self.pattern["wildcard_pattern"],
+                "static_ratio": self.pattern["static_ratio"],
+                "max_hits": int(max_anchor_hits), "alignment": 1}
+
+
+def learn_anchor(occurrences: Sequence[_Occurrence], keys: Sequence[bytes], *,
+                 context: int = DEFAULT_CONTEXT, name: str = "memdiver_secret",
+                 view: Optional[str] = None, key_material: Optional[Dict[str, Any]] = None,
+                 opener: Optional[Callable[..., Any]] = None, min_static_ratio: float = 0.3,
+                 allow_high_entropy_context: bool = False) -> LearnedAnchor:
+    """:func:`recipe_from_located_key`'s anchor: bytes equal in every window around the key.
+
+    Raises :class:`RecipeError` when too few bytes are static and
+    :class:`HighEntropyContextError` per the adjacent-secret rule."""
+    key_length = len(keys[0])
+    windows, pad_left = _read_windows(occurrences, key_length, context, view=view,
+                                      key_material=key_material, opener=opener)
+    mask = _static_mask(windows, pad_left, key_length)
+    derived = _wildcard_key_derived(windows, mask, keys)
+    pattern = PatternGenerator.generate(windows[0], mask, name=name,
+                                        min_static_ratio=min_static_ratio)
+    if pattern is None:
+        raise RecipeError(f"too few static bytes around the key for an anchor "
+                          f"({sum(mask)}/{len(mask)}); widen the context")
+    diagnostics = _builder_diagnostics(occurrences, windows) + derived
+    diagnostics.extend(_high_entropy_context_diagnostics(
+        windows[0], mask, distinct_keys=len(set(keys)),
+        allow=allow_high_entropy_context))
+    return LearnedAnchor(windows, pad_left, mask, pattern, diagnostics)
 
 
 def _entropy_locator(key_length: int, occurrences: Sequence[_Occurrence],

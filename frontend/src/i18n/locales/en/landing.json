@@ -20,7 +20,14 @@
   },
   "start": "Start a session",
   "startDescription": "Open a dump, a full memory image or a directory. MemDiver detects which it is and shows the steps that apply.",
-  "inputLabel": "Enter a path or browse for a file",
+  "inputLabel": "Drop or enter a file path",
+  "dropNeedsPath": "This drop did not include a file path. Browse for the file or enter its path.",
+  "context": {
+    "memSlice": "MemSlice .msl",
+    "dumps_one": "{{count}} dump",
+    "dumps_other": "{{count}} dumps",
+    "keylog": "Keylog found"
+  },
   "browse": "Browse…",
   "open": "Open",
   "whatCanOpen": "What you can open",
@@ -33,6 +40,7 @@
   "noMatches": "No sessions match the filters.",
   "thisWeek": "This week",
   "earlier": "Earlier",
+  "emptyHint": "No data loaded yet",
   "missing": "File not found",
   "temporary": "In a temporary folder",
   "locate": "Locate file…",

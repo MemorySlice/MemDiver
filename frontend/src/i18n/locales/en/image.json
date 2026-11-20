@@ -1,5 +1,9 @@
 {
   "kernelModal": {
+    "detectedBanner": "Detected kernel banner",
+    "hit": "Profile found",
+    "miss": "No match",
+    "unresolved": "Unresolved",
     "title": "No kernel profile for this image",
     "step": "Kernel profile · step 2 of 3",
     "tried": "What was tried",
@@ -91,6 +95,14 @@
     "draftTitle": "ISF draft"
   },
   "processes": {
+    "openVol3": "Run Vol3 plugin…",
+    "vol3ForPid": "Run Vol3 on PID {{pid}}",
+    "flat": "Flat",
+    "byBinary": "By binary",
+    "tree": "Tree",
+    "groupCount_one": "{{count}} process",
+    "groupCount_other": "{{count}} processes",
+    "arrangement": "Process list arrangement",
     "title": "Processes",
     "loading": "Listing processes...",
     "empty": "No process matches the filter.",
@@ -130,6 +142,9 @@
     "lookupProfile": "Find or build profile"
   },
   "siblings": {
+    "switchTitle": "Comparing siblings needs Exploration",
+    "switchDescription": "Switching adds cross-dump tools and resets the algorithm selection to Exploration defaults. You can undo the mode change.",
+    "switchAndCompare": "Switch and compare",
     "title": "Siblings",
     "hint": "Processes of one binary that can stand in for N captures. Finding them walks every member's page tables, so it runs only on request.",
     "find": "Find siblings",

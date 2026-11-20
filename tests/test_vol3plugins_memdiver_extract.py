@@ -126,3 +126,32 @@ def test_memdiver_missing_is_a_row(env, monkeypatch):
 def test_memdiver_imported_lazily():
     src = open(EX.__file__).read().split("class Extract")[0]
     assert "import memdiver" not in src and "from memdiver" not in src
+
+
+# -- L1: --group passes share_pids (the sibling_diff --export-msl path) -------------------
+
+def test_group_requirement_is_optional_and_off_by_default():
+    reqs = {r.name: r for r in EX.Extract.get_requirements()}
+    assert reqs["group"].optional and reqs["group"].default is False
+
+
+def test_group_passes_every_selected_pid_as_share_pids(env):
+    rows = _rows(env, comm=["sshd"], pid=[20], group=True, out_dir=str(env.tmp / "g"))
+    assert [(r[0], r[2]) for r in rows] == [("written", 10), ("written", 20), ("written", 30)]
+    shares = [c[2] for c in env.calls if c[0] == "extract"]
+    assert shares == [[10, 20, 30]] * 3
+
+
+def test_no_group_keeps_the_default_call(env):
+    _rows(env, comm=["sshd"], out_dir=str(env.tmp / "d"))
+    assert [c[2] for c in env.calls if c[0] == "extract"] == [None, None]
+
+
+def test_group_with_one_process_is_refused(env):
+    rows = _rows(env, pid=[10], group=True, out=str(env.tmp / "x.msl"))
+    assert [r[1] for r in rows] == ["group_needs_two"] and not env.calls
+
+
+def test_group_share_pids_helper():
+    assert EX.group_share_pids([{"pid": 3}, {"pid": 1}], False) == (None, None)
+    assert EX.group_share_pids([{"pid": 3}, {"pid": 1}], True) == ([3, 1], None)

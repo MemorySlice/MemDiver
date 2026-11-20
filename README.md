@@ -243,6 +243,7 @@ Newer subcommands at a glance:
 - `isf` — ISF workbench: run pakunoda probes on a full image and edit versioned ISF drafts in a case (`probe`, `draft create|list|get|set|import|retract|versions|diff|validate|export`, `try`, `code-evidence`), e.g. `memdiver isf draft set ./case $SHA d struct --args '{"name": "task_struct", "size": 9792}'`
 - `disasm` — disassemble the captured bytes at an address of a dump (never across a capture gap), e.g. `memdiver disasm kernel.mdview 0xffffffff81000000 64`
 - `vol3` — run Volatility 3 plugins over a `.mdview` into a case and query them (`list`, `describe`, `run`, `query`, `annotate`, `scaffold`, `check`, `import`, `write-config`), e.g. `memdiver vol3 run --view p.mdview --plugin linux.pslist --case ./case`
+- `pipeline` — the whole differential pipeline in one call (`run`: consensus → search-reduce → brute-force → escalate → plugin, with one verdict: Recovered / Floor too high / Absent / Inconclusive; `--template proven` with a format oracle emits a self-proving plugin), e.g. `memdiver pipeline run d1.msl d2.msl d3.msl --oracle-kind gocryptfs-gcm --oracle-sample ./vault --output-dir ./run`
 - `yara` — YARA rule editor backend: compile-check a rule with its failing line, scan one dump's captured bytes with VA coordinates and coverage (`check`, `scan`, `rules list|get|put|delete` for stored library/case rules; put/delete default to the case when `--case` is given, `get --scope library|case|auto`), e.g. `memdiver yara scan rule.yar dump.msl --offset 0x7f0000000000 --length 0x1000`
 - `keys` — key finders: recognise key material by structure in a dump's captured bytes (`list`, `scan`), e.g. `memdiver keys scan dump.msl --finder aes_schedule --heap-policy annotate --case ./case`
 - `fixtures` — detector fixtures: positive controls and decoys with a pass / fail / indeterminate verdict for YARA rules and key finders (`run`, `add`, `list`, `remove`), e.g. `memdiver fixtures run --kind keyfinder aes_schedule`
@@ -338,7 +339,9 @@ please cite the accompanying paper:
   author={Baier, Daniel and Lambertz, Martin},
   journal={Digital Threats: Research and Practice},
   year={2026},
-  publisher={ACM, New York, NY}
+  publisher={ACM, New York, NY},
+  doi={10.1145/3848418},
+  url={https://doi.org/10.1145/3848418}
 }
 ```
 

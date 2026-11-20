@@ -98,7 +98,7 @@ def test_list_discovers_finders_in_the_keyfinders_package():
     aes = next(f for f in out["finders"] if f["name"] == "aes_schedule")
     assert {p["name"] for p in aes["parameters"]} >= {"stride", "aes_min_confidence"}
     assert next(p for p in aes["parameters"] if p["name"] == "stride")["default"] == 1
-    assert out["heap_policies"] == ["off", "annotate", "mask"]
+    assert out["heap_policies"] == ["off", "annotate", "mask", "user_data"]
 
 
 # -- raw dumps -----------------------------------------------------------------------

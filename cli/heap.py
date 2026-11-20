@@ -206,8 +206,36 @@ def render_summary(payload: dict) -> List[str]:
     lines += ["", "Chunks by state:"] + _table(("STATE", "COUNT", "BYTES"),
                                                state_rows)
     lines += ["", "Size histogram:"] + _table(("SIZE", "COUNT"), histogram_rows)
+    lines += _cpython_census_lines(payload)
     lines += ["", "Evidence:"] + _evidence_lines(payload.get("evidence", []))
     return lines + _diagnostic_lines(payload)
+
+
+_CENSUS_TOP_TYPES = 8
+
+
+def _cpython_census_lines(payload: dict) -> List[str]:
+    """The ``coverage.cpython`` census of an ``--allocator cpython`` summary (else nothing)."""
+    census = (payload.get("coverage") or {}).get("cpython")
+    if not isinstance(census, dict):
+        return []
+    blocks = census.get("blocks", {})
+    version = ".".join(str(v) for v in census.get("version") or []) or "unknown"
+    fraction = census.get("explained_fraction")
+    lines = ["", "CPython (pymalloc):",
+             f"  Version:  {version} ({census.get('version_source') or 'not found'})",
+             f"  Arenas:   {census.get('arenas')}  pools: {census.get('pools')} "
+             f"({census.get('pool_bytes')} bytes)",
+             f"  Blocks:   live {blocks.get('live', 0)}  freed {blocks.get('free', 0)}  "
+             f"virgin {blocks.get('virgin', 0)}  unknown {blocks.get('unknown', 0)}",
+             f"  Explained: {'-' if fraction is None else f'{fraction:.1%}'} of "
+             f"{census.get('anonymous_bytes')} captured anonymous bytes"]
+    for state, label in (("live", "Top live types"), ("free", "Top freed types (residue)")):
+        rows = [[r["type"], r["count"], r["bytes"]]
+                for r in census.get("top_types", {}).get(state, [])[:_CENSUS_TOP_TYPES]]
+        if rows:
+            lines += ["", f"{label}:"] + _table(("TYPE", "COUNT", "BYTES"), rows)
+    return lines
 
 
 def render_chunks(payload: dict) -> List[str]:

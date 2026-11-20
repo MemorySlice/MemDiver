@@ -296,6 +296,7 @@ export type { TaskStatus, StageRecord, ArtifactSpec, TaskRecord } from "./pipeli
 
 export interface PathInfo {
   memory_kind?: "image" | "dump" | "ambiguous";
+  memory_format?: "msl";
   exists: boolean;
   is_file: boolean;
   is_directory: boolean;
@@ -753,6 +754,7 @@ export type HeapAllocatorKind =
   | "mallocng"
   | "jemalloc"
   | "golang"
+  | "cpython"
   | "generic"
   | "unknown";
 
@@ -946,7 +948,7 @@ export type HeapRoleCode = number;
 export type HeapRoleNameLegend = Record<string, string>;
 
 /** What the candidate reduction does with the consensus heap roles. */
-export const HEAP_POLICIES = ["annotate", "mask", "off"] as const;
+export const HEAP_POLICIES = ["annotate", "mask", "off", "user_data"] as const;
 export type HeapPolicy = (typeof HEAP_POLICIES)[number];
 
 /** The anchor chunk holding a candidate's first byte (slab coordinates). */

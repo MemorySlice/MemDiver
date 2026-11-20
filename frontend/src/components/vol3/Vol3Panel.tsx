@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { readableFailure } from "@/api/client";
@@ -40,18 +41,28 @@ const buttonClass =
 const MODES = ["run", "editor", "processes", "query"] as const;
 type Mode = (typeof MODES)[number];
 const PROCESS_PLUGIN = "linux.pstree.PsTree";
-const isProcessListing = (r: Vol3RunResult) => /ps(list|tree|scan)/i.test(r.plugin) && canBuildTree(r.columns);
+const PROCESS_SOURCES = /^(linux\.(?:pslist|pstree|psscan|pidhashtable))(?:\.|$)/i;
+
+function processSource(plugin: string) {
+  return plugin.match(PROCESS_SOURCES)?.[1]?.toLowerCase() ?? "";
+}
 
 const pidArgument = (reqs: readonly Vol3Requirement[]) =>
   reqs.find((r) => r.type === "array" && (r.name === "pid" || r.name === "pids"))?.name ?? null;
 
 /** Run a Volatility 3 plugin over the active `.mdview` and work with its rows. */
-export function Vol3Panel() {
+export function Vol3Panel({ resultsTarget, onRunStarted, requestedPlugin = "", requestId = 0 }: {
+  resultsTarget?: HTMLElement | null;
+  onRunStarted?: () => void;
+  requestedPlugin?: string;
+  requestId?: number;
+} = {}) {
   const { t } = useTranslation("vol3");
-  const activePath = useActiveDump()?.path ?? "";
+  const activeDump = useActiveDump();
+  const activePath = activeDump?.path ?? "";
   const viewPath = isMdview(activePath) ? activePath : "";
   /** A `.msl` runs under stock vol (`-f x.msl`), not through the in-process `.mdview` runner. */
-  const mslPath = isMslImage(activePath) ? activePath : "";
+  const mslPath = activeDump?.format === "msl" || isMslImage(activePath) ? activePath : "";
   const caseDir = useImageStore((s) => s.caseDir);
   const [plugins, setPlugins] = useState<Vol3Plugin[]>([]);
   const [selected, setSelected] = useState("");
@@ -64,14 +75,19 @@ export function Vol3Panel() {
   const [asJob, setAsJob] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [mode, setMode] = useState<Mode>("run");
+  const [processPlugin, setProcessPlugin] = useState(PROCESS_PLUGIN);
   const [processResult, setProcessResult] = useState<Vol3RunResult | null>(null);
+  const [processRuns, setProcessRuns] = useState<Record<string, Vol3RunResult>>({});
+  const [noticeDismissed, setNoticeDismissed] = useState(false);
   const [filterToPid, setFilterToPid] = useState(false);
   const [queryNote, setQueryNote] = useState<string | null>(null);
   const selectedPid = useSelectionStore((s) => s.pid);
   const lastAutoPid = useRef<string>("");
   const [hint, setHint] = useState<NavResolution | null>(null);
   const { state, run, cancel } = useVol3Run();
-  const result = state.result;
+  const [history, setHistory] = useState<Vol3RunResult[]>([]);
+  const [openedRun, setOpenedRun] = useState<Vol3RunResult | null>(null);
+  const result = onRunStarted ? openedRun : state.result;
   const { ctx, loadIntervals, view } = useViewContext(viewPath, result);
   const requirements = useMemo(() => description?.requirements ?? [], [description]);
   const pidArg = pidArgument(requirements);
@@ -84,12 +100,23 @@ export function Vol3Panel() {
   const resultHasPid = Boolean(result?.columns.some((c) => c.name.trim().toLowerCase() === "pid"));
 
   // The view's capture is the selection's capture (D14); a different capture drops the pid.
-  useEffect(() => { useSelectionStore.getState().setCaptureId(captureId); }, [captureId]);
+  useEffect(() => { if (captureId !== null) useSelectionStore.getState().setCaptureId(captureId); }, [captureId]);
   // Remember the latest process listing (adjusting state while rendering, not in an effect).
   const [seenResult, setSeenResult] = useState<Vol3RunResult | null>(null);
-  if (result !== seenResult) {
-    setSeenResult(result);
-    if (result && isProcessListing(result)) setProcessResult(result);
+  if (state.result !== seenResult) {
+    setSeenResult(state.result);
+    if (state.result) {
+      const source = processSource(state.result.plugin);
+      if (source) {
+        setProcessResult(state.result);
+        setProcessRuns({ ...processRuns, [source]: state.result });
+        setNoticeDismissed(false);
+      }
+      if (onRunStarted) {
+        setHistory([...history.slice(-11), state.result]);
+        setOpenedRun(state.result);
+      }
+    }
   }
   // Default the plugin's pid argument to the selected process, visibly, unless the
   // process view already fixes it or the user typed their own value.
@@ -105,21 +132,39 @@ export function Vol3Panel() {
   }, [pidArg, selectedPid, ctx.kind, description]);
 
   useEffect(() => {
-    listVol3Plugins().then((l) => setPlugins(l.plugins)).catch((e) => setLoadError(readableFailure(e)));
-  }, []);
+    if (mslPath) return;
+    let current = true;
+    listVol3Plugins().then((l) => { if (current) setPlugins(l.plugins); }).catch((e) => { if (current) setLoadError(readableFailure(e)); });
+    return () => { current = false; };
+  }, [mslPath]);
 
-  const choose = (name: string) => {
+  const describeRequest = useRef(0);
+  const choose = useCallback((name: string) => {
+    const request = ++describeRequest.current;
     setSelected(name);
+    setLoadError(null);
     setDescription(null);
     setOverrides({});
     setErrors({});
     describeVol3Plugin(name)
-      .then((d) => { setDescription(d); setDraft(initialDraft(d.requirements)); })
-      .catch((e) => setLoadError(readableFailure(e)));
-  };
+      .then((d) => {
+        if (request !== describeRequest.current) return;
+        setDescription(d);
+        setDraft(initialDraft(d.requirements));
+      })
+      .catch((e) => { if (request === describeRequest.current) setLoadError(readableFailure(e)); });
+  }, []);
+
+  useEffect(() => {
+    if (requestedPlugin && !mslPath) {
+      setMode("run");
+      choose(requestedPlugin);
+    }
+  }, [choose, mslPath, requestedPlugin, requestId]);
 
   const loadProcessTree = () => {
-    void run({ view_path: viewPath, plugin: PROCESS_PLUGIN, case_dir: caseDir.trim() });
+    onRunStarted?.();
+    void run({ view_path: viewPath, plugin: processPlugin, case_dir: caseDir.trim() });
   };
 
   const sendQueryToHighlights = async (q: Vol3QueryResult) => {
@@ -136,6 +181,7 @@ export function Vol3Panel() {
     const built = buildArgs(requirements, draft);
     setErrors(built.errors);
     if (Object.keys(built.errors).length > 0) return;
+    onRunStarted?.();
     void run({
       view_path: viewPath, plugin: selected, args: built.args, case_dir: caseDir.trim(),
       limit: Number(limit) || undefined, timeout_s: Number(timeoutS) || undefined,
@@ -167,61 +213,29 @@ export function Vol3Panel() {
   };
 
   const running = state.status === "running";
+  const processOptions = [...new Set([PROCESS_PLUGIN, ...plugins.map(({ name }) => name).filter(processSource)])];
+  const listRun = processRuns["linux.pslist"];
+  const scanRun = processRuns["linux.psscan"];
+  let scanOnly = 0;
+  if (listRun && scanRun && !listRun.truncated && !scanRun.truncated
+      && listRun.rows.length === listRun.row_count && scanRun.rows.length === scanRun.row_count
+      && listRun.columns.some((column) => column.name.trim().toLowerCase() === "pid")
+      && scanRun.columns.some((column) => column.name.trim().toLowerCase() === "pid")) {
+    const listed = new Set(listRun.rows.map((_, index) => rowPid(listRun, index)));
+    scanOnly = new Set(scanRun.rows.map((_, index) => rowPid(scanRun, index))
+      .filter((pid) => pid !== null && !listed.has(pid))).size;
+  }
   const pct = state.pct === null ? null : Math.round(state.pct * 100);
-  return (
-    <div data-testid="vol3-panel" className="p-2 space-y-3 overflow-auto h-full text-xs">
-      <h3 className="font-semibold md-text-accent">{t("title")}</h3>
-      {loadError && <p role="alert" data-testid="vol3-load-error" style={{ color: "var(--md-accent-red)" }}>{loadError}</p>}
-      <label className="block space-y-0.5"><span className="md-text-secondary">{t("run.caseDir")}</span>
-        <input type="text" value={caseDir} onChange={(e) => useImageStore.getState().setCaseDir(e.target.value)}
-            placeholder={t("run.casePlaceholder")} className={inputClass} data-testid="vol3-case-dir" /></label>
-      <div role="tablist" aria-label={t("mode.label")} className="flex flex-wrap gap-1" data-testid="vol3-mode">
-        {MODES.map((m) => (
-          <button key={m} type="button" role="tab" aria-selected={mode === m} data-testid={`vol3-mode-${m}`}
-            onClick={() => setMode(m)}
-            className={`${buttonClass} ${mode === m ? "bg-[var(--md-bg-hover)] md-text-accent" : ""}`}>{t(`mode.${m}`)}</button>
+  const results = (
+    <>
+      {history.length > 0 && <div className="flex gap-2 overflow-x-auto" role="group" aria-label={t("result.runHistory")}>
+        {history.map((item, index) => (
+          <button type="button" key={index} className={`${buttonClass} shrink-0 ${item === openedRun ? "bg-[var(--md-bg-selected)]" : ""}`}
+            aria-pressed={item === openedRun} onClick={() => { setOpenedRun(item); setHint(null); }}>
+            {item.plugin} · {item.rows_returned}
+          </button>
         ))}
-      </div>
-      {/* Hidden, not unmounted: switching to Run must not discard the source being edited. */}
-      <div hidden={mode !== "editor"}>
-        <PluginEditor viewPath={viewPath} caseDir={caseDir} running={state.status === "running"}
-          onRun={(req) => void run(req)} />
-      </div>
-      {mode === "processes" && (
-        <ProcessTree result={processResult} loading={running} onLoad={loadProcessTree} />
-      )}
-      {mode === "query" && (
-        <QueryBox caseDir={caseDir} note={queryNote} onSendToHighlights={(q) => void sendQueryToHighlights(q)} />
-      )}
-      {/* The in-process runner needs an `.mdview`; an `.msl` gets the stock-vol form below instead. */}
-      {mode === "run" && !mslPath && (
-        <>
-          <PluginPicker plugins={plugins} selected={selected} onSelect={choose} />
-          {description && (
-            <ArgsForm requirements={requirements} draft={draft} errors={errors}
-              pidAutoFill={ctx.kind === "process" ? pidArg : null}
-              selectedPid={ctx.kind === "process" || pidArg === null ? null : selectedPid}
-              selectedPidArg={pidArg}
-              onChange={(name, value) => setDraft((d) => ({ ...d, [name]: value }))} />
-          )}
-          <div className="grid grid-cols-2 gap-2">
-            <label className="space-y-0.5"><span className="md-text-secondary">{t("run.limit")}</span>
-              <input type="text" value={limit} onChange={(e) => setLimit(e.target.value)} className={inputClass} data-testid="run-limit" /></label>
-            <label className="space-y-0.5"><span className="md-text-secondary">{t("run.timeout")}</span>
-              <input type="text" value={timeoutS} onChange={(e) => setTimeoutS(e.target.value)} className={inputClass} data-testid="run-timeout" /></label>
-          </div>
-          <label className="flex items-center gap-1"><input type="checkbox" checked={asJob} onChange={(e) => setAsJob(e.target.checked)} data-testid="run-async" />
-            <span>{t("run.async")}</span></label>
-          <div className="flex gap-2">
-            <button type="button" className={buttonClass} data-testid="vol3-run"
-              disabled={!viewPath || !selected || !description || running || state.status === "cancelling"} onClick={start}>{t("run.button")}</button>
-            {running && state.taskId && <button type="button" className={buttonClass} data-testid="vol3-cancel"
-              onClick={() => void cancel()}>{t("run.cancel")}</button>}
-          </div>
-        </>
-      )}
-      {mode === "run" && !viewPath && !mslPath && <p className="md-text-muted" data-testid="needs-view">{t("run.needView")}</p>}
-      {mode === "run" && mslPath && <Vol3ExecForm imagePath={mslPath} caseDir={caseDir} />}
+      </div>}
       {running && (
         <p role="status" data-testid="vol3-progress">
           {state.msg ?? t("run.running")}{pct !== null && ` ${t("run.progress", { pct })}`}</p>
@@ -231,6 +245,7 @@ export function Vol3Panel() {
       {state.status === "error" && <p role="alert" data-testid="vol3-error" style={{ color: "var(--md-accent-red)" }}>{state.error}</p>}
       {result && (
         <>
+          {history.length > 0 && <h4 className="font-mono font-semibold">{result.plugin}</h4>}
           <RunSummary result={result} />
           {Object.keys(overrides).length > 0 && <p className="md-text-muted" data-testid="override-hint">{t("table.reRunHint")}</p>}
           {resultHasPid && (
@@ -253,7 +268,94 @@ export function Vol3Panel() {
           <ResultActions result={result} caseDir={caseDir} onHighlight={(c) => void highlight(c)} />
         </>
       )}
-      {mode === "run" && (
+
+    </>
+  );
+  return (
+    <div data-testid="vol3-panel" className="p-2 space-y-3 overflow-auto h-full text-xs">
+      <h3 className="font-semibold md-text-accent">{t("title")}</h3>
+      {loadError && <p role="alert" data-testid="vol3-load-error" style={{ color: "var(--md-accent-red)" }}>{loadError}</p>}
+      <label className="block space-y-0.5"><span className="md-text-secondary">{t("run.caseDir")}</span>
+        <input type="text" value={caseDir} onChange={(e) => useImageStore.getState().setCaseDir(e.target.value)}
+            placeholder={t("run.casePlaceholder")} className={inputClass} data-testid="vol3-case-dir" /></label>
+      {!mslPath && <div role="tablist" aria-label={t("mode.label")} className="flex flex-wrap gap-1" data-testid="vol3-mode">
+        {MODES.map((m) => (
+          <button key={m} type="button" role="tab" aria-selected={mode === m} data-testid={`vol3-mode-${m}`}
+            onClick={() => setMode(m)}
+            className={`${buttonClass} ${mode === m ? "bg-[var(--md-bg-hover)] md-text-accent" : ""}`}>{t(`mode.${m}`)}</button>
+        ))}
+      </div>}
+      {/* Hidden, not unmounted: switching to Run must not discard the source being edited. */}
+      {!mslPath && <div hidden={mode !== "editor"}>
+        <PluginEditor viewPath={viewPath} caseDir={caseDir} running={state.status === "running"}
+          onRun={(req) => { onRunStarted?.(); void run(req); }} />
+      </div>}
+      {mode === "processes" && (
+        <section className="space-y-2">
+          <label className="block space-y-1">
+            <span>{t("processes.source")}</span>
+            <select className={inputClass} value={processPlugin} onChange={(event) => {
+              setProcessPlugin(event.target.value);
+              setProcessResult(processRuns[processSource(event.target.value)] ?? null);
+            }}>
+              {processOptions.map((name) => <option key={name} value={name}>{processSource(name)}</option>)}
+            </select>
+          </label>
+          {Object.keys(processRuns).length > 0 && <ul className="space-y-1 rounded border border-[var(--md-border)] p-2">
+            {Object.entries(processRuns).map(([source, run]) => <li key={source} className="flex justify-between gap-1">
+              <span className="font-mono">{source}</span><span>{t("result.rows", { returned: run.rows_returned, total: run.row_count })}</span>
+            </li>)}
+          </ul>}
+          {scanOnly > 0 && !noticeDismissed && <div className="rounded border border-[var(--md-border)] p-2">
+            <p>{t("processes.scanOnly", { count: scanOnly })}</p>
+            <button type="button" className={buttonClass} onClick={() => setNoticeDismissed(true)}>{t("processes.dismiss")}</button>
+          </div>}
+          <ProcessTree result={processResult && canBuildTree(processResult.columns) ? processResult : null}
+            loading={running} onLoad={loadProcessTree} />
+          {processResult && !canBuildTree(processResult.columns) && <p className="md-text-secondary">{t("processes.flatResult")}</p>}
+        </section>
+      )}
+      {mode === "query" && (
+        <QueryBox caseDir={caseDir} note={queryNote} onSendToHighlights={(q) => void sendQueryToHighlights(q)} />
+      )}
+      {/* The in-process runner needs an `.mdview`; an `.msl` gets the stock-vol form below instead. */}
+      {mode === "run" && !mslPath && (
+        <>
+          {view && <div className="rounded-md border border-[var(--md-border)] p-2">
+            <p>{t("run.context", { kind: view.kind, profile: view.profile?.origin ?? t("run.noProfile") })}</p>
+            {selectedPid !== null && <span className="mt-1 inline-block rounded bg-[var(--md-bg-selected)] px-2 py-1">PID {selectedPid}</span>}
+          </div>}
+          <PluginPicker plugins={plugins} selected={selected} onSelect={choose} />
+          {description && (
+            <ArgsForm requirements={requirements} draft={draft} errors={errors}
+              pidAutoFill={ctx.kind === "process" ? pidArg : null}
+              selectedPid={ctx.kind === "process" || pidArg === null ? null : selectedPid}
+              selectedPidArg={pidArg}
+              onChange={(name, value) => setDraft((d) => ({ ...d, [name]: value }))} />
+          )}
+          {description && <pre className="rounded border border-[var(--md-border)] p-2 font-mono whitespace-pre-wrap break-all">
+            {selected} {JSON.stringify(buildArgs(requirements, draft).args)}
+          </pre>}
+          <div className="grid grid-cols-2 gap-2">
+            <label className="space-y-0.5"><span className="md-text-secondary">{t("run.limit")}</span>
+              <input type="text" value={limit} onChange={(e) => setLimit(e.target.value)} className={inputClass} data-testid="run-limit" /></label>
+            <label className="space-y-0.5"><span className="md-text-secondary">{t("run.timeout")}</span>
+              <input type="text" value={timeoutS} onChange={(e) => setTimeoutS(e.target.value)} className={inputClass} data-testid="run-timeout" /></label>
+          </div>
+          <label className="flex items-center gap-1"><input type="checkbox" checked={asJob} onChange={(e) => setAsJob(e.target.checked)} data-testid="run-async" />
+            <span>{t("run.async")}</span></label>
+          <div className="flex gap-2">
+            <button type="button" className={buttonClass} data-testid="vol3-run"
+              disabled={!viewPath || !selected || !description || running || state.status === "cancelling"} onClick={start}>{t("run.button")}</button>
+            {running && state.taskId && <button type="button" className={buttonClass} data-testid="vol3-cancel"
+              onClick={() => void cancel()}>{t("run.cancel")}</button>}
+          </div>
+        </>
+      )}
+      {mode === "run" && !viewPath && !mslPath && <p className="md-text-muted" data-testid="needs-view">{t("run.needView")}</p>}
+      {mode === "run" && mslPath && <Vol3ExecForm imagePath={mslPath} caseDir={caseDir} mslOnly />}
+      {resultsTarget ? createPortal(results, resultsTarget) : results}
+      {mode === "run" && !mslPath && (
         <details data-testid="rules-details">
           <summary className="cursor-pointer md-text-secondary">{t("rules.title")}</summary>
           <RuleEditor stored={tableRules.stored} ready={tableRules.ready} error={tableRules.error}

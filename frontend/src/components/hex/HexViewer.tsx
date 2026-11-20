@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { useVirtualizer } from "@tanstack/react-virtual";
+import { useAppStore } from "@/stores/app-store";
 import { useHexStore } from "@/stores/hex-store";
 import { useConsensusStore } from "@/stores/consensus-store";
 import { HexRow } from "./HexRow";
@@ -8,7 +9,7 @@ import { absenceForPageState, type AbsenceKind } from "@/utils/absence-classes";
 import { HexToolbar } from "./HexToolbar";
 import { HexLegend } from "./HexLegend";
 import { HexStatusBar } from "./HexStatusBar";
-import { SearchMinimap } from "./SearchMinimap";
+import { AddressSpaceBand } from "./AddressSpaceBand";
 import { ConsensusVarianceMinimap } from "./ConsensusVarianceMinimap";
 import { buildRegionIndex, regionsForView } from "./highlight-utils";
 import { windowCount, clampWindowStart } from "./window-utils";
@@ -25,10 +26,12 @@ interface Props {
   fileSize: number;
   format?: string;
   onOffsetClick?: (offset: number) => void;
+  allowComparison?: boolean;
 }
 
-export function HexViewer({ dumpPath, fileSize, format = "raw", onOffsetClick }: Props) {
+export function HexViewer({ dumpPath, fileSize, format = "raw", onOffsetClick, allowComparison = true }: Props) {
   const { t } = useTranslation("hex");
+  const heapMode = useAppStore((s) => s.mode === "heap");
   const containerRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
 
@@ -55,8 +58,6 @@ export function HexViewer({ dumpPath, fileSize, format = "raw", onOffsetClick }:
   const selection = useHexStore((s) => s.selection);
   const highlightedRegions = useHexStore((s) => s.highlightedRegions);
   const availableViews = useHexStore((s) => s.availableViews);
-  const searchOffsets = useHexStore((s) => s.searchOffsets);
-  const scrollToOffset = useHexStore((s) => s.scrollToOffset);
   const windowStartRow = useHexStore((s) => s.windowStartRow);
   const setCursor = useHexStore((s) => s.setCursor);
   const startSelection = useHexStore((s) => s.startSelection);
@@ -71,7 +72,7 @@ export function HexViewer({ dumpPath, fileSize, format = "raw", onOffsetClick }:
   // Consensus overlay state. When overlayEnabled, visible rows fetch
   // per-byte classifications from the backend; each byte picks up a
   // consensus-* CSS class defined in hex.css:140-156.
-  const overlayEnabled = useConsensusStore((s) => s.overlayEnabled);
+  const overlayEnabled = useConsensusStore((s) => allowComparison && s.overlayEnabled);
   const pageClassifications = useConsensusStore((s) => s.pageClassifications);
   // VA-keyed classifications drive the coordinate-correct overlay for .msl
   // dumps in the "va" view. Rotating on this repaints rows as ranges load.
@@ -119,7 +120,7 @@ export function HexViewer({ dumpPath, fileSize, format = "raw", onOffsetClick }:
   // dumpPath/format/already-loaded, so this is a no-op for dumps with no page states
   // or when the fetch has already run.
   useEffect(() => {
-    if (viewMode === "va" && !pageStatesLoaded) {
+    if ((viewMode === "va" || viewMode === "vas") && !pageStatesLoaded) {
       fetchPageStates();
     }
   }, [viewMode, pageStatesLoaded, detectedFormat, fetchPageStates]);
@@ -316,12 +317,10 @@ export function HexViewer({ dumpPath, fileSize, format = "raw", onOffsetClick }:
   );
 
   const getVarianceAt = useCallback(
-    (offset: number): number | undefined => {
-      return useHexStore.getState().neighborhoodVarianceMap.get(offset);
-    },
-    // No dep needed — reads from getState() on each call.
-     
-    []
+    (offset: number): number | undefined => allowComparison
+      ? useHexStore.getState().neighborhoodVarianceMap.get(offset)
+      : undefined,
+    [allowComparison]
   );
 
   const getClassificationAtStable = useCallback(
@@ -396,6 +395,16 @@ export function HexViewer({ dumpPath, fileSize, format = "raw", onOffsetClick }:
     >
       <HexToolbar />
       <HexLegend />
+      {heapMode && (format === "msl" || detectedFormat === "msl") && viewMode === "vas" && (
+        <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 text-xs md-bg-cyan-subtle">
+          <span>{t("heap:layer.memoryView")}</span>
+          <button type="button" className="rounded border border-[var(--md-border)] px-2 py-0.5 hover:bg-[var(--md-bg-hover)]"
+            onClick={() => useHexStore.getState().showView("raw")}>{t("heap:layer.backToContainer")}</button>
+        </div>
+      )}
+      <AddressSpaceBand dumpPath={dumpPath} size={effectiveFileSize}
+        first={absRow(Math.max(0, virtualizer.range?.startIndex ?? firstVisibleIndex)) * BYTES_PER_ROW}
+        end={absRow(Math.max(0, virtualizer.range?.endIndex ?? lastVisibleIndex) + 1) * BYTES_PER_ROW} />
       <div className="flex-1 flex min-h-0">
       <div
         ref={scrollRef}
@@ -443,16 +452,6 @@ export function HexViewer({ dumpPath, fileSize, format = "raw", onOffsetClick }:
           ))}
         </div>
       </div>
-        {searchOffsets.length > 0 && (
-          <div className="shrink-0 flex items-stretch py-1 pr-1">
-            <SearchMinimap
-              fileSize={effectiveFileSize}
-              offsets={searchOffsets}
-              currentOffset={absRow(Math.max(0, firstVisibleIndex)) * BYTES_PER_ROW}
-              onClickOffset={scrollToOffset}
-            />
-          </div>
-        )}
         {overlayEnabled && format === "msl" && viewMode === "va" && consensusId && (
           <div className="shrink-0 flex items-stretch py-1 pr-1">
             <ConsensusVarianceMinimap

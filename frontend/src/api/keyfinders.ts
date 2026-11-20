@@ -11,7 +11,7 @@ import { getTaskPayload, postLossless, type WireInt } from "./lossless-json";
 import { hasKey } from "./guards";
 import { compact, request } from "./client";
 
-export type HeapPolicy = "off" | "annotate" | "mask";
+export type HeapPolicy = "off" | "annotate" | "mask" | "user_data";
 
 export interface KeyFinderParameter {
   name: string;

@@ -308,26 +308,28 @@ Recovers SSH session keys from processes and proves them from memory. It reads t
 
 | Tier | Meaning | `Proven` |
 |---|---|---|
-| A | The exchange secret `K`, hash `H` and `session_id` are in memory, and at least two RFC 4253 keys derived from them are found in the same memory | `oracle:ssh-kdf-consistency` |
+| A | The exchange secret `K`, hash `H` and `session_id` are in memory, and at least two RFC 4253 keys derived from them are found in the same memory (Paramiko drops its `K` int at NEWKEYS; the encoded `K` its exchange-hash input left resident is tried first) | `oracle:ssh-kdf-consistency` |
 | B | OpenSSH `newkeys`/`sshenc` structure is valid and client and sshd agree per direction, but `K` is wiped | AES keys and HMAC-SHA2 keys `oracle:derived-state` (schedule or midstates resident in the process); ChaCha keys `oracle:derived-state` (cached key-stream block of both halves) or `oracle:packet-residue` (a leftover packet); IVs `unverified` |
-| C | An AES schedule or a ChaCha20 state pair is resident (Dropbear, libssh2) | AES keys `oracle:derived-state`; ChaCha keys `oracle:derived-state` or `oracle:packet-residue`, as for B |
+| C | An AES schedule or a ChaCha20 state pair is resident (Dropbear, libssh2) | AES keys `oracle:derived-state`; ChaCha keys `oracle:derived-state` or `oracle:packet-residue`, as for B; a Dropbear server's AES-CTR key in its `key_context` (`ses.keys`) gets its direction and a MAC-key row (proven memory-only, e.g. `oracle:packet-residue`) |
+| C, bound | A process with no `K` of its own (a Paramiko server after NEWKEYS, a Dropbear session) holds a key that another process **of the same run** proves by Tier A: C/D as cipher state (AES schedule, ChaCha20 blocks, or an unbound tier C row), E/F as bytes present, only for a session whose C or D is bound | `peer-bound:<pid>` (the proving process); the row takes that key's letter and direction; never a KDF proof in this process |
 
-Implementations: OpenSSH, Dropbear, libssh, wolfSSH, Paramiko, and Go `x/crypto/ssh`.
+Implementations, clients and servers: OpenSSH (`ssh` client, `sshd` server), Dropbear (`dropbear` server, `dbclient`), libssh, wolfSSH, Paramiko and Go `x/crypto/ssh`.
 
 ### Requirements
 
-A `.msl` process capture, or a Linux image (with ISF) plus `--pid`. Without `--pid` on an image, every `ssh`, `sshd` and `dropbear` task is scanned. No MemDiver and no crypto library: `hashlib` does the key derivation.
+A `.msl` process capture, or a Linux image (with ISF) plus `--pid` and/or `--comm`. Without either on an image, every task named like an OpenSSH, Dropbear or wolfSSH server (`sshd`, `sshd-session`, `sshd-auth`, `dropbear`, `wolfsshd`) or an OpenSSH/Dropbear client (`ssh`, `dbclient`, `scp`, `sftp`) is scanned. A program built on an SSH library runs under its own name and is selected only by `--pid` or `--comm`: Paramiko clients and servers run as `python3`, a libssh program under its program name. No MemDiver and no crypto library: `hashlib` does the key derivation.
 
 ### Options
 
 | Option | Description |
 |---|---|
 | `--pid PID [PID ...]` | process IDs |
+| `--comm NAME [NAME ...]` | process names (task `comm`, exact match), instead of the default set; with `--pid` a union. Default off (the default selection is unchanged) |
 | `--implementation {auto,openssh,dropbear,libssh,wolfssh,paramiko,go}` | only run the locators of one implementation |
 | `--all-regions` | also read non-writable mappings |
 | `--max-mb N` | read at most N MiB per process |
 | `--show-unbound` | also list AES schedules that no SSH structure binds (tier C) |
-| `--export {json,keylog}` | `ssh_keys.json`, or `ssh_keys.newkeys.log` in the OpenSSH keylog-patch `NEWKEYS` format |
+| `--export {json,keylog,wireshark}` | `ssh_keys.json`, `ssh_keys.newkeys.log` in the OpenSSH keylog-patch `NEWKEYS` format, or `ssh_keys.wireshark.log` for Wireshark's SSH dissector (see Wireshark export below) |
 | `--export-unverified` | also export keys that are not proven |
 | `--dump-packets DIR` | write every packet whose tag verified under a proven key: `<n>.bin` (plaintext), `<n>.wire.bin` (wire form) and `packets.json` (see Packet export below); default off |
 | `--dump-pcap FILE` | write the same packets as pcapng (synthetic framing and timestamps); usable with `--dump-packets`; default off |
@@ -338,8 +340,15 @@ A `.msl` process capture, or a Linux image (with ISF) plus `--pid`. Without `--p
 vol -p "$P" -f samples/ssh_libssh_client.msl memdiver.ssh.SSHKeys
 vol -p "$P" -f samples/ssh_wolfssh_client.msl -o out memdiver.ssh.SSHKeys --export keylog
 vol -p "$P" -s symbols --offline -f ubuntu.lime memdiver.ssh.SSHKeys --pid 11559
+vol -p "$P" -s symbols --offline -f ubuntu.lime memdiver.ssh.SSHKeys --comm sshd dropbear ssh python3 --pid 11587
 vol -p "$P" -s symbols --offline -f ubuntu.lime memdiver.ssh.SSHKeys --dump-packets ssh_packets --dump-pcap ssh.pcapng
+vol -p "$P" -s symbols --offline -f ubuntu.lime -o out memdiver.ssh.SSHKeys --pid 11587 --export wireshark
+tshark -r capture.pcap -o ssh.keylog_file:out/ssh_keys.wireshark.log -d tcp.port==2200,ssh -Y ssh
 ```
+
+### Both ends of a connection (`peer-bound`)
+
+Run both processes of a connection in one run (`--comm` / `--pid`). A process that proves its own keys (Tier A) is left as it is. A process without a `K` of its own (a Paramiko server after NEWKEYS whose encoded `K` is gone, a Dropbear session) is read once more, and every key C-F that another process of the run proves by Tier A is looked for: C/D must be an unbound tier C row of that key or the key as cipher state (its AES schedule or ChaCha20 cached blocks, derived state); E/F (the MAC keys) only when their bytes are present and the same session's C or D was bound. A bound row takes the proven key's letter, direction and algorithm, stays tier C and says `peer-bound:<pid>`; its `Detail` names the proving process and what is resident here (the derived-state evidence, or the copies of the MAC key, e.g. `1 CPython bytes object (free)` for a freed pymalloc block). It is never a KDF proof in this process. Keys a structure already binds (OpenSSH tier B, Dropbear ChaCha and AES-CTR `key_context` halves) are not touched, and the default selection (no Paramiko or libssh process) binds nothing, so its output is unchanged.
 
 ### Output Columns (Table Format)
 
@@ -348,6 +357,19 @@ vol -p "$P" -s symbols --offline -f ubuntu.lime memdiver.ssh.SSHKeys --dump-pack
 ### Packet export (`--dump-packets`, `--dump-pcap`)
 
 Exports every SSH binary packet whose tag verified under a key row that is proven (any `Proven` value but `unverified`/`rejected`): `chacha20-poly1305@openssh.com` keys by their Poly1305 tag (as on the wire, or Dropbear's in-place decrypted form), `hmac-sha2-256` MAC keys by a plaintext packet with its tag or a ciphertext decrypted with one of the process's AES keys. Each packet carries its virtual address and layer, the PID and process, the row's direction (`c2s`/`s2c`) and a session named by the fingerprints of the process's proven c2s/s2c keys, so the client and the server of one connection are one session. Times are read only where the structure is anchored: OpenSSH 9.6's `session_state.rekey_time` (`monotime()` seconds = CLOCK_BOOTTIME, set at the key exchange), Dropbear 2022.83's three equal monotonic-second fields beside `ses.keys` (session start / last key exchange). On a Linux image they get a wall time through `tk_core.timekeeper.offs_real`; a `.msl` slice has no kernel, so they stay boot-relative and the export says so. In the pcapng each session is one synthetic TCP stream carrying the decrypted binary packets after one synthetic identification string per direction (not from memory, labelled), so Wireshark shows the message codes; ciphertext and tag stay in `<n>.wire.bin`. One extra row per option follows the table: `Kind` `packet-export` or `pcap-export`, `Length` the packet count, `Proven` `written` or `refused`, `Scope` the path, `Detail` the reason. Framing and timestamps are synthetic; no pcap is ever read; an export is never a verification input. Nothing is ever overwritten (an existing `packets.json` / `<n>.bin` in `DIR` or an existing `FILE` is refused), and no key byte reaches an export file: keys are named by the first 8 hex digits of their SHA-256.
+
+### Wireshark export (`--export wireshark`)
+
+Writes `ssh_keys.wireshark.log` (mode 0600) in the format of Wireshark's `ssh.keylog_file` preference: one `<KEXINIT cookie> SHARED_SECRET <K>` line per cookie, for every shared secret `K` that a Tier A proof stands on (`oracle:ssh-kdf-consistency`: keys re-derived from `K`, `H` and `session_id` are in the same memory) and whose session's 16-byte `SSH_MSG_KEXINIT` cookie is **located** in the same process from the implementation's own layout:
+
+| Implementation | Cookie source |
+|---|---|
+| libssh | `ssh_crypto_struct.server_kex` / `client_kex` (`struct ssh_kex_struct`), the two structs right before the elected `kex_methods[]`; each side only when its offered name lists contain the elected kex, host-key and cipher names |
+| Paramiko | `Transport.local_kex_init` / `remote_kex_init`: live bytes objects holding one whole KEXINIT payload, referenced from the same attribute storage as the proven `K` int or, after NEWKEYS (the proof from the encoded `K`), as the proven `H` bytes object; a KEXINIT that Paramiko already freed is referenced by nothing and gives no cookie (on v2b, each Paramiko client still holds its own, client-side one) |
+
+`K` is proven; the cookie is only Wireshark's lookup key (it looks the server's cookie up first, then the client's): a wrong cookie matches no session in the capture, so it can make Wireshark decrypt nothing, never decrypt wrongly. `K` is written as Wireshark parses it (packet-ssh.c `ssh_keylog_hash_write_secret`): the encoding that entered `H` without its 4-byte length, i.e. the mpint body (with its 0x00 sign byte) for DH/ECDH/curve25519 and the raw string for the sntrup761/mlkem768 hybrids, so Wireshark hashes exactly the proven `K`. Wireshark re-derives the session keys from `K` and the key exchange in the capture; it takes no session keys.
+
+No line is written for a proven `K` whose cookie is not located (Go `x/crypto/ssh`, wolfSSH and a resident OpenSSH `K` keep no cookie after the key exchange), for a `K` longer than Wireshark's 512 bytes, or for a session whose process holds no `K` at all (OpenSSH and Dropbear free or zero it after the key exchange, and a Paramiko server whose encoded `K` is gone; their Tier B/C or `peer-bound` session keys are in the other exports). The client of such a session usually has the line: Wireshark decrypts the connection from either end's `K`. The table gets one `wireshark-secret` row per proven `K` (`Length` the K bytes, `Address` the first cookie, `Copies` the cookie count, `Proven` `exported` / `not-exported`, `Detail` the K fingerprint `sha256:<16 hex>` and the cookies with their addresses) and one `wireshark-export` summary row (`Length` the line count, `Scope` the file) that counts the processes holding session keys without a resident `K`. Rows carry the fingerprint, never `K`; comment lines start with `# `, which Wireshark skips. The plugin reads no pcap: `K` and the cookie come from memory, and the capture is only what Wireshark decrypts afterwards. `--export` takes one format per run.
 
 ---
 
@@ -512,6 +534,26 @@ memdiver image siblings ubuntu.lime --isf kernel.isf.json --comm sshd
 memdiver image sibling-diff ubuntu.lime --isf kernel.isf.json --comm dropbear
 ```
 
+### memdiver vol3 discover
+
+`memdiver vol3 discover` is the blind run: the sibling differential above, then a memory-only oracle over the ranked windows, ending in keys that are PROVEN without any ground truth. Give one sibling group of an image (`--image IMAGE` with `--comm NAME`, `--pids 11642,11653` or `--group N`; also `--isf`, `--include-parent`, `--align-by`, `--no-propagate`, `--top`, `--case DIR`) or N positional `.msl` / `.mdview` dumps. `--source differential|keyscan` (repeatable; default both) chooses the candidate sources. `--oracle-kind`, `--oracle-param KEY=VALUE`, `--oracle-sample PATH`, `--image-sample/--no-image-sample` and `--residue/--no-residue` override the suggested oracle; `--unaligned`, `--length BYTES`, `--budget SECONDS` (per member) and `--max-regions` bound the sweep. `--synthesize NAME` also emits plugin `NAME` from the proven keys of every member except `--hold-out PID`, which proves it (`--synth-case`, `-s DIR`, `--vol-bin`, `--vol-python` go to the synthesis). `--include-keys` adds the key bytes to the rows (default: `key_id` and `fingerprint` only); `--json` prints the payload without the stderr summary.
+
+```bash
+memdiver vol3 discover --image ubuntu.lime --isf kernel.isf.json --comm dropbear \
+    --synthesize memdiver_dropbear -o discovered.json
+memdiver vol3 discover a.msl b.msl c.msl --source keyscan --json
+```
+
+The exit code is 0 when the group `verdict` is `recovered`, 3 for `none_proven` / `inconclusive`. The same call is `analysis.discover` in the library (`memdiver.services.discover_keys_result`), `POST /api/vol3/discover` (always a job: `vol3_discover` kind, `vol3_discover_result` artifact; no `include_keys`, and `synth_options` limited to `case_dir`, `symbol_dirs`, `verify_on`, `context`) and the MCP tool `vol3_discover` (same `synth_options` limit).
+
+### memdiver pipeline run
+
+`memdiver pipeline run DUMP DUMP ... --output-dir DIR` runs the whole pipeline in one call (consensus, search-reduce, brute force, floor-free escalation, plugin emit) over at least two dumps and returns its verdict: Recovered, Floor too high, Absent or Inconclusive. Give exactly one oracle: `--oracle SCRIPT` (with `--oracle-config`), `--oracle-kind KIND` (a first-party format oracle; `--oracle-sample`, `--oracle-param KEY=VALUE`) or `--pcap`. The payload is JSON (stdout, or `-o FILE`) and a verdict line goes to stderr.
+
+The exit code is 0 for Recovered and Floor too high, 2 for Absent, 3 for Inconclusive or no verdict.
+
+`--template anchor|proven` chooses the emitted plugin. `anchor` (the default) is the variance-anchor plugin, unchanged. `proven` produces a self-proving plugin and needs a first-party format oracle (`--oracle-kind`); with any other oracle the emit stage records the named refusal `pipeline.emit.proven_needs_format_oracle`. `--no-emit` skips the plugin. The same call is the MCP tool `pipeline_run` (WRITE).
+
 ---
 
 ## Plugin: memdiver.extract
@@ -532,8 +574,11 @@ A Linux image with symbols and MemDiver (`pip install memdiver`), imported only 
 | `--comm NAME [NAME ...]` | process names (task comm, exact match); a union with `--pid` |
 | `--out FILE` | output file; exactly one process must be selected |
 | `--out-dir DIR` | output directory for several processes: `<comm>.<pid>.msl` |
+| `--group` | classify the share-class block against all selected processes (at least 2, else refusal `group_needs_two`), so the written `.msl` set supports `frames=private` without the image |
 
 Nothing selected is refused; the plugin never extracts every process. An existing file is never overwritten.
+
+`frames=private` now works on image-extracted `.msl` files alone: when every input carries a share-class block, the blocks classify the frames and no image is reopened. Raw or mixed inputs still refuse with `frames_unavailable`; a set of self-only blocks (each naming only its own process) refuses with a hint to re-extract the members together. `memdiver image extract --share-pids PIDS` is the same classification from the MemDiver CLI. Measured 2026-11-20, capture v2b, Dropbear group of 4 sessions extracted with `--group`: private frames keep 475,136 of 9,846,784 bytes (4.83 %), and all 8 ground-truth key pages fall inside the private set.
 
 ### Examples
 
@@ -545,7 +590,179 @@ vol -p "$P" -f sshd.10138.msl memdiver.ssh
 
 ### Output Columns (Table Format)
 
-One row per file: `Status` (`written` or `refused`), `Code` (the refusal name, `-` when written), `PID`, `COMM`, `Path`, `Regions`, `Bytes` (file size), `SHA256` (of the file), `Detail`. Refusal codes: `memdiver_not_installed`, `no_selection`, `pid_not_found`, `no_kernel`, `out_needs_one_process`, `no_output`, `output_exists`, `input_is_msl`, `image_not_a_file`. Refusals are rows, not tracebacks.
+One row per file: `Status` (`written` or `refused`), `Code` (the refusal name, `-` when written), `PID`, `COMM`, `Path`, `Regions`, `Bytes` (file size), `SHA256` (of the file), `Detail`. Refusal codes: `memdiver_not_installed`, `no_selection`, `pid_not_found`, `no_kernel`, `out_needs_one_process`, `no_output`, `output_exists`, `input_is_msl`, `image_not_a_file`, `group_needs_two`. Refusals are rows, not tracebacks.
+
+---
+
+## Plugin: memdiver.keyscan
+
+### Description
+
+A protocol-blind sweep for symmetric keys. It finds every AES-128/192/256 key whose whole encryption key schedule is stored beside it (in natural byte order or as 32-bit-swapped words) and every ChaCha20 context whose cached key-stream block re-computes from the stored key: OpenSSL 3 provider contexts and libtomcrypt states are proven that way. OpenSSH `chacha_ctx` pairs keep no cached block, so they are reported `unverified`. HMAC midstates are not scanned, because they are not self-checking. It works without MemDiver (standard library and Volatility 3 only), on a `.msl` slice (no ISF) and on selected processes of a full Linux image.
+
+### Proof wording
+
+A proven row is memory-only proof class D: the key's own stored state re-computes from it. It says `live key, role unknown`: a live key of that algorithm is in that process, but which session, peer or direction it serves is not known. Keys that library self-tests use (`00 01 02 ...`, the SP 800-38A AES keys) are shown as `test-vector`, never as live. A ChaCha20 state whose structure is right but whose block is gone is `unverified` (`candidate key, role unknown`). This is not yet a gate claim.
+
+### Requirements
+
+A `.msl` process slice, or a Linux image plus `--pid` and/or `--comm` and `-s <ISF dir>` like the other `memdiver.*` process plugins (without symbols the plugin refuses with `no_kernel`; the plugin never sweeps every process). On a `.msl` slice `--pid` and `--comm` are ignored.
+
+### Options
+
+| Option | Description |
+|---|---|
+| `--pid PID [PID ...]` | process IDs to scan (image only) |
+| `--comm NAME [NAME ...]` | process names (task comm, exact match); a union with `--pid` |
+| `--all-regions` | also read non-writable mappings (default: writable only) |
+| `--max-mb N` | read at most N MiB per process |
+| `--max-seconds N` | stop scanning a process after N seconds (default 120; `0` = no limit); an `incomplete` row says how far it got |
+| `--export json` | write the proven keys, with the key in hex, to `--export-file` |
+| `--export-file FILE` | export path (default `keyscan.json`); never overwritten: an existing file gives a refused row `output_exists` |
+| `--export-unverified` | also export unverified keys |
+
+### Examples
+
+```bash
+vol -p "$P" -f samples/ssh_libssh_client.msl memdiver.keyscan
+vol -p "$P" -f samples/ssh_wolfssh_client.msl memdiver.keyscan --export json
+vol -p "$P" -s symbols --offline -f ubuntu.lime memdiver.keyscan --pid 10138
+vol -p "$P" -s symbols --offline -f ubuntu.lime memdiver.keyscan --comm sshd dropbear
+```
+
+Measured 2026-11-16 (staging runs, Volatility 2.27.0 and 2.28.2 gave identical results): `samples/ssh_libssh_client.msl` gives 5 proven keys and 1 test vector, `samples/ssh_wolfssh_client.msl` gives 2 proven keys (word-swapped), each in about 0.55 s. On capture v2b, sshd (pid 10138) gives 7 proven keys (4 ChaCha20 halves from the OpenSSL provider, 3 AES), Dropbear (pid 10052) gives 4 (libtomcrypt) and agetty gives none. The scan costs about 0.4 s per 10 MiB.
+
+### Output Columns (Table Format)
+
+`PID`, `Process`, `VA`, `Algorithm`, `Bits`, `Encoding`, `Fingerprint` (first 4 bytes in hex and the length; no row shows key bytes), `Status` (`proven`, `unverified`, `test-vector`, plus `summary`, `incomplete`, `written` and `refused`), `Proof`, `Copies` (raw copies of the key as stored, anywhere in the memory read), `Scope` (`process:<pid>`, `msl:<pid>`), `Detail`. Each process ends with a `summary` row. Refusal codes: `no_kernel`, `no_selection`, `pid_not_found`, `comm_not_found`, `output_exists`, `export_failed`. Refusals are rows, not tracebacks.
+
+### Export
+
+`--export json` writes one document with, per process, the scan stats and the keys with `key_hex` (like `ssh_keys.json` of `memdiver.ssh`); test-vector keys are exported flagged as such.
+
+### Limits
+
+From one slice a key can be found and proven, but an anchor plugin cannot be learned from one slice: synthesis needs at least 2 dumps (see [Synthesis](SYNTHESIS.md)).
+
+---
+
+## Plugin: memdiver.discover
+
+### Description
+
+The blind run: keys PROVEN from memory alone, with no ground truth as input. It takes one sibling group of a full image (`--comm`, `--pid` or `--group`, as in `memdiver.sibling_diff`; `--include-parent` adds the listener) or a `.msl` slice plus its peers, builds differential candidates and keyscan candidates, and checks each candidate window with a memory-only oracle against the memory of the member it came from. The default oracles are the derived-state chains `aes`, `hmac-sha256` and `hkdf-sha256`; `--residue` adds the SSH packet-residue oracle. The result is the proven keys with a role label (chain plus slot), a rank and a source, and one verdict per group. It is the Volatility front end of the CLI `memdiver vol3 discover` (see [memdiver vol3 discover](#memdiver-vol3-discover)), the REST job `POST /api/vol3/discover` and the MCP tool `vol3_discover`.
+
+### Requirements
+
+MemDiver installed (`pip install memdiver`; it is imported only inside `run()`, otherwise the plugin refuses with `memdiver_not_installed`). A full image needs `-s <ISF dir>` (without it: a `no_kernel` row). A `.msl` slice needs at least one peer.
+
+### Options
+
+| Option | Description |
+|---|---|
+| `--comm NAME [NAME ...]` | process names (exact match); one discovery per name; several names follow ONE `--comm` |
+| `--pid PID [PID ...]` | the members as given |
+| `--group N` | index of the sibling group when the selection has several |
+| `--include-parent` | also compare the listener / intermediate processes |
+| `--peer PATH [PATH ...]` | peer `.msl` slices of the `-f` slice; space-separated after ONE `--peer`, because Volatility keeps only the last of a repeated list option |
+| `--residue` | also use the packet-residue oracle |
+| `--top N` | ranked regions swept (default 1000) |
+| `--budget SECONDS` | per member (default 120; `<= 0` unlimited) |
+| `--synthesize-dir DIR` | write the plugin synthesized from the blind keys of N-1 members into DIR |
+| `--synth-name NAME` | name of the synthesized plugin (default `memdiver_discovered`) |
+| `--hold-out PID` | the member that proves the plugin without teaching it (default: the last) |
+
+### Examples
+
+```bash
+vol -p "$P" -f ubuntu.lime -s symbols memdiver.discover --comm dropbear --residue
+vol -p "$P" -f ubuntu.lime -s symbols memdiver.discover --pid 11642 11653 11664
+vol -p "$P" -f a.msl memdiver.discover --peer b.msl c.msl
+vol -p "$P" -f ubuntu.lime -s symbols memdiver.discover --comm dropbear --residue --synthesize-dir ./plugins
+```
+
+Measured 2026-11-20 on capture v2b, the Dropbear group (4 forked sessions), `--comm dropbear --residue`: verdict `recovered`, 16 key rows across the 4 members (encryption keys by derived-state `aes` on the word-swapped schedule, MAC keys by packet residue), identical under Volatility 2.27.0 and 2.28.2, 107 s each. With `--synthesize-dir` a plugin (247 KB) was written and proven on the held-out session (418 s).
+
+### Output Columns (Table Format)
+
+`Row` (`key`, `verdict`, `plugin` or `refused`), `Status`, `Group`, `PID`, `COMM`, `VA`, `Length`, `Label`, `Proven`, `Oracle`, `Rank`, `Source`, `Detail`. A `key` row is one proven key of a member (`Source` is `differential` or `keyscan`; `Detail` has the key kind and a `key_id`); no key bytes are printed. A `verdict` row is one per group: `Status` `recovered`, `none_proven` or `inconclusive`. A `plugin` row reports the synthesized file and whether it proved.
+
+### Refusal codes
+
+`refused` rows carry a named reason, never a traceback: `memdiver_not_installed`, `no_selection`, `no_kernel`, `image_not_a_file`, `too_few_dumps`, `peer_not_found`, `peer_needs_msl`, `output_exists`, `synthesize_needs_one_group`, or a MemDiver code (`discover.*`, `sibling_diff.*`).
+
+### Synthesis
+
+`--synthesize-dir DIR` learns a plugin from the blind keys of every member except the held-out one and proves it on the held-out member (see [Synthesis](SYNTHESIS.md)). It never overwrites: an existing target gives a refused row `output_exists`, checked before discovery starts.
+
+### Limits
+
+"Proven" means a live key proven by the named chain, not necessarily the key you were looking for: the label is a role label, not ground truth, and says which chain proved it. Ground truth is never an input. A group with no proven key is `none_proven`, and a run that could not decide is `inconclusive`; neither is a claim of absence.
+
+---
+
+## Plugin: memdiver.ssh_hostkeys
+
+### Description
+
+Recovers the long-lived private keys of OpenSSH processes (sshd host keys, `ssh-agent` identities) and proves each one from the image alone. OpenSSH 8.1 and later keeps such keys *shielded*: the SHA-512 of a 16 KiB random pre-key gives an AES-256-CTR key (bytes 0-31) and IV (bytes 32-47), and the private serialisation, padded `01 02 03 ...`, is encrypted with them. `struct sshkey` ends with the members `shielded_private`, `shielded_len`, `shield_prekey` and `shield_prekey_len` (always 16384). The pre-key and the blob live in the same process, so a memory image holds everything needed to unshield the key. The plugin finds each `struct sshkey` by those four trailing members, reads the pre-key and the blob, and decrypts the blob. It needs neither MemDiver nor a crypto library (standard library and Volatility 3 only; checked under a bare vol, claim C-SSH6).
+
+### Proof
+
+A key is `proven` only when both hold:
+
+- the plaintext parses as exactly one OpenSSH private serialisation followed by its `01 02 03 ...` padding, and
+- the private part re-derives the public key: Ed25519 the public key from the 32-byte seed (the stored 64-byte secret must end with it, and the struct's own `ed25519_pk` member must point at the same key when the member is found: check `struct-pk`); ECDSA (P-256, P-384, P-521) `d * G == Q` with `Q` on the curve; RSA `n == p * q`, `e * d == 1 mod lcm(p-1, q-1)` and `iqmp * q == 1 mod p`.
+
+A decrypted key whose check fails is `rejected`. DSA, XMSS, certificate (`-cert-v01`) and FIDO `sk-` keys (only a key handle is in memory; the private key stays in the authenticator) are named `unverified` rows, never proven.
+
+### Requirements
+
+A `.msl` process slice (one process, no ISF), or a Linux image with `-s <ISF dir>` (without symbols: a `refused` row `no_kernel`). On an image the default scope is every process named `sshd`, `sshd-session`, `sshd-auth`, `ssh-agent` or `ssh`; when there is none, one `none` row (`no_openssh_process`) says so, which is not an error.
+
+### Options
+
+| Option | Description |
+|---|---|
+| `--pid PID [PID ...]` | process IDs to scan instead of the OpenSSH ones (image only) |
+| `--comm NAME [NAME ...]` | process names (task comm, exact match) instead of the OpenSSH ones; a union with `--pid` |
+| `--all` | scan every process with an address space |
+| `--all-regions` | also read non-writable mappings (default: writable only) |
+| `--max-mb N` | read at most N MiB per process |
+| `--export-dir DIR` | write every distinct proven key as an OpenSSH private key file, plus `fingerprints.json` (see Export below); never overwrites |
+
+On a `.msl` slice `--pid`, `--comm` and `--all` are ignored.
+
+### Examples
+
+```bash
+vol -p "$P" -s symbols --offline -f ubuntu.lime memdiver.ssh_hostkeys
+vol -p "$P" -s symbols --offline -f ubuntu.lime memdiver.ssh_hostkeys --pid 10005
+vol -p "$P" -s symbols --offline -f ubuntu.lime memdiver.ssh_hostkeys --all
+vol -p "$P" -f sshd.msl memdiver.ssh_hostkeys
+vol -p "$P" -s symbols --offline -f ubuntu.lime memdiver.ssh_hostkeys --export-dir ./hostkeys
+ssh-keygen -y -f ./hostkeys/ssh-ed25519-<16 hex>.key      # prints the public key of an exported key
+```
+
+Measured on the public captures v2b and v2c (Volatility 2.27.0, warm symbol cache): 24 proven rows on each, the 3 host keys (RSA-3072, ECDSA P-256, Ed25519) in each of the 8 key-holding `sshd` processes (2 listeners and 6 `[priv]` monitors; the post-auth session children hold none), one fingerprint per key type per capture. The Ed25519 fingerprint equals the `Server host key` that the capture's OpenSSH client logged. A run takes about 11 to 13 s on a warm symbol cache; the first run on an image builds the cache and takes about 80 to 120 s. `--all` scanned 67 (v2b) and 78 (v2c) processes and proved nothing outside `sshd`. On an extracted sshd `.msl` slice: about 2.3 s, 3 proven rows.
+
+### Output Columns (Table Format)
+
+`PID`, `Process`, `ShieldVA` (the address of the struct's `shielded_private` member), `KeyType` (for example `ssh-ed25519`, `ecdsa-sha2-nistp256`, `ssh-rsa`), `Size` (bits, or the curve name), `Verdict` (`proven`, `rejected`, `unverified`, plus `summary`, `none`, `written` and `refused`), `Checks` (the checks run, a failed one marked `!`, for example `!struct-pk`), `Fingerprint` (the public key's `SHA256:` fingerprint as `ssh-keygen -l` prints it), `Detail`. One row per key; each process ends with a `summary` row (bytes read, shield candidates, keys, seconds). Rows never hold private key bytes. Refusal codes (`Verdict` `refused`, `Detail` `<code>: ...`): `no_kernel`, `pid_not_found`, `comm_not_found`, `output_exists`, `export_failed`. Refusals are rows, not tracebacks.
+
+### Export (`--export-dir`)
+
+`--export-dir DIR` (created with mode 0700 when missing) writes, for every distinct proven key (one set of files per public key, however many processes hold it), an unencrypted OpenSSH private key file `<type>-<first 16 hex digits of the SHA-256 of the public key blob>.key` (mode 0600; `ssh-keygen -y -f` loads it), its `.pub` line, and one `fingerprints.json` (per key: type, size, fingerprint, public key line, checks, file name, and the holders with pid, process and `shield_va`; no private bytes). Only proven keys are exported. Existing files are never overwritten: if any target name exists, nothing is written and the run ends in a `refused` row `output_exists`. A successful export adds one `written` row with the directory and the key count. The `.key` files hold the private keys unencrypted.
+
+### Validation
+
+Claim C-SSH6 (see [Validation](VALIDATION.md)). In the robustness matrix `scripts/vol3_matrix.py` the plugin is an opt-in `--extra` column with target feature `ssh`; the C-ROB1 default columns are unchanged. The same engine is the MemDiver key finder `openssh_shielded_key` (`memdiver keys scan <dump> --finder openssh_shielded_key`).
+
+### Limits
+
+- Only shielded keys are found: a `struct sshkey` with its four shield members, as OpenSSH 8.1 and later keeps long-lived keys. Session keys are `memdiver.ssh`'s job.
+- 64-bit little-endian processes only (the four members are read as 8-byte little-endian values).
+- DSA, XMSS, certificate and FIDO `sk-` keys are `unverified`, never proven.
 
 ---
 

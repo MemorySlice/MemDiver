@@ -208,6 +208,8 @@ FIND_READ_CHUNK = 1 << 24
 #: bytes of an ELF note segment read for a build-id.
 POINTER_SIZE = 8
 POINTER_PATH_MAX_HOPS = 16
+#: A value-rooted pointer path (``root: value``): tag occurrences followed per module base.
+VALUE_ROOT_MAX_HITS = 4096
 MSL_REGION_UNKNOWN = 0  # MSL RegionType (spec 5.1): UNKNOWN, IMAGE, MAPPED_FILE
 MSL_FILE_REGION_TYPES = (3, 4)
 ELF_NOTE_READ_MAX = 4096
@@ -262,6 +264,26 @@ def mapping_kind(maps, address):
         if start <= address < end:
             return "file" if file_backed else "anon"
     return None
+
+
+def find_value_roots(runs, tag, kind_of, limit=VALUE_ROOT_MAX_HITS):
+    """Pointer-aligned addresses in anonymous memory holding the qword *tag*, at most *limit*.
+
+    A value-rooted pointer path starts at each: the object there is type-tagged by a
+    constant of the module's read-only data (``module base + value_offset``).
+    """
+    needle = (tag & 0xFFFFFFFFFFFFFFFF).to_bytes(POINTER_SIZE, "little")
+    roots = []
+    for start, data in runs:
+        position = data.find(needle)
+        while position != -1:
+            address = start + position
+            if address % POINTER_SIZE == 0 and kind_of(address) == "anon":
+                roots.append(address)
+                if len(roots) >= limit:
+                    return roots
+            position = data.find(needle, position + 1)
+    return roots
 
 
 def follow_pointer_path(read_pointer, kind_of, base, path):
@@ -813,7 +835,8 @@ class @@CLASS_NAME@@(interfaces.plugins.PluginInterface):
     def _anchor_locator(self, layer_name, sections, params, candidates, stats):
         decoder = RECIPE["decoder"]
         key_offset = int(params.get("key_offset", decoder["key_offset"]))
-        key_length = int(decoder["key_length"])
+        key_length = int(params.get("key_length", decoder["key_length"]))
+        labels = params.get("labels") or ()
         tokens = params["pattern"]
         length = len(tokens.split())
         alignment = max(1, int(params.get("alignment", 1)))
@@ -836,6 +859,8 @@ class @@CLASS_NAME@@(interfaces.plugins.PluginInterface):
             key = bytes(window[key_offset:key_offset + key_length])
             candidate = candidates.setdefault(key, Candidate(key))
             candidate.add_site(offset + key_offset, offset, static_ratio, "anchor")
+            for label in labels:
+                candidate.add_label(label)
         stats["hits"] = stats.get("hits", 0) + hits
 
     def _entropy_locator(self, layer_name, is_slice, sections, params, candidates, stats):
@@ -889,7 +914,7 @@ class @@CLASS_NAME@@(interfaces.plugins.PluginInterface):
         def kind_of(address):
             return mapping_kind(maps, address)
         for path in params.get("paths") or []:
-            for base in self._path_bases(layer, maps, path, stats):
+            for base in self._path_roots(layer_name, layer, maps, path, stats):
                 address, reason = follow_pointer_path(reader, kind_of, base, path)
                 key_length = int(path.get("key_length") or default_length)
                 key = None if address is None else self._read_exact(layer, address, key_length)
@@ -903,6 +928,23 @@ class @@CLASS_NAME@@(interfaces.plugins.PluginInterface):
                 candidate = candidates.setdefault(key, Candidate(key))
                 candidate.add_site(address, address, 0.0, "pointer_path")
                 candidate.add_label(path.get("label"))
+
+    def _path_roots(self, layer_name, layer, maps, path, stats):
+        """Where the path's ``root_offset`` is added: each module base, or (``root: value``)
+        each occurrence of the tag ``module base + value_offset`` in anonymous memory."""
+        bases = self._path_bases(layer, maps, path, stats)
+        if path.get("root", "module") != "value":
+            return bases
+        runs = self._memory_runs(layer_name)
+        roots = []
+        for base in bases:
+            tag = base + int(path["value_offset"])
+            found = find_value_roots(runs() if runs else (), tag, lambda a: mapping_kind(maps, a))
+            if len(found) >= VALUE_ROOT_MAX_HITS:
+                stats["value_roots_truncated"] = True
+            roots.extend(found)
+        stats["value_roots"] = stats.get("value_roots", 0) + len(roots)
+        return roots
 
     def _path_bases(self, layer, maps, path, stats):
         """Bases of the path's module (basename); a readable, different build-id is skipped."""

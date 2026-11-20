@@ -157,8 +157,8 @@
   "mainView": {
     "label": "Main view layout",
     "single": "Single",
-    "sideBySide": "Side by side ({{count}})",
-    "overlay": "Overlay",
+    "sideBySide": "Split ({{count}})",
+    "overlay": "Consensus",
     "singleTitle": "One pane, showing the focused dump",
     "sideBySideTitle": "Every selected dump in its own aligned pane",
     "overlayTitle": "Every selected dump superimposed, byte by byte",
@@ -377,5 +377,34 @@
     "consensusRange": "Consensus range fetch failed: {{status}}",
     "consensusVaRange": "Consensus VA range fetch failed: {{status}}",
     "consensusVaOverview": "Consensus VA overview fetch failed: {{status}}"
+  },
+  "addressBand": {
+    "title": "Address space",
+    "kernel": "Kernel address space",
+    "process": "Process {{pid}} address space",
+    "mappedBytes": "{{bytes}} mapped",
+    "scale": "Address-space scale",
+    "zoom": "Address-space zoom",
+    "zoomIn": "Zoom in",
+    "zoomOut": "Zoom out",
+    "fit": "Fit",
+    "mapped": "Mapped only",
+    "linear": "Linear",
+    "jump": "Jump in address space. Use Left and Right arrows, Home or End.",
+    "data": "Data",
+    "uncaptured": "Not in image",
+    "unmapped": "Unmapped",
+    "collapsed": "Unmapped (collapsed)",
+    "search": "Search hits ({{count}})",
+    "bookmarks": "Bookmarks",
+    "vol3Rows": "Vol3 rows"
+  },
+  "consensusDetail": {
+    "withLanes": "With lanes A\u2013D",
+    "consensusOnly": "Consensus only",
+    "lane": "Comparison lane: {{name}}",
+    "differences": "Differences in view",
+    "absent": "Missing from a dump",
+    "empty": "No loaded differences in this view."
   }
 }

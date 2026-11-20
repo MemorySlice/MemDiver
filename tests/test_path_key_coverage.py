@@ -59,6 +59,9 @@ NOT_A_PATH = {
     "candidates_hex": "hex candidate keys graded by a format oracle, not files",
     "open_views": "bool: write a .mdview per sibling member (into the sandboxed case_dir)",
     "include_memdiver_plugins": "flag",
+    # vol3_discover (J4): candidate-source names, a bool, a plugin name
+    "sources": "candidate source names (differential|keyscan)",
+    "image_sample": "bool: recover a page-cache vault sample from the image",
     # vol3_referee (R11): substrings matched against capture STEMS inside the sandboxed corpus
     "capture_filter": "stem substrings, nothing is opened from them",
     # dict-valued containers: the walker recurses, so the INNER path keys

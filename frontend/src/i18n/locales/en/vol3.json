@@ -1,6 +1,14 @@
 {
   "title": "Volatility 3",
+  "processes": {
+    "source": "Process list source",
+    "scanOnly_one": "psscan reports {{count}} PID absent from pslist.",
+    "scanOnly_other": "psscan reports {{count}} PIDs absent from pslist.",
+    "dismiss": "Dismiss",
+    "flatResult": "This source reports a flat list. See the run results for its rows."
+  },
   "plugin": {
+    "pidOnly": "Only plugins that take a PID",
     "search": "Search plugins",
     "count": "{{shown}} of {{total}} plugins",
     "none": "No plugin matches."
@@ -20,6 +28,8 @@
     "pidSelected": "Prefilled from the selected process (pid {{pid}})."
   },
   "run": {
+    "context": "Runs on {{kind}} view · {{profile}}",
+    "noProfile": "No profile",
     "limit": "Row limit",
     "timeout": "Timeout (s)",
     "async": "Run as a background job",
@@ -35,6 +45,7 @@
     "needView": "Open a memory image view (.mdview) in the workspace to run plugins."
   },
   "result": {
+    "runHistory": "Vol3 runs",
     "rows": "{{returned}} of {{total}} rows",
     "elapsed": "{{s}} s",
     "truncated": "Truncated: the run stopped early ({{reason}}). These rows are NOT the complete result.",

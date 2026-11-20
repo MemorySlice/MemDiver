@@ -681,7 +681,9 @@ def test_real_msl_captures_prove_ground_truth_keys(session, tmp_path):
             msl = target
         analysis = E.analyze(memory_from_msl(msl), proc.get("process_name", ""))
         proven = _rows(analysis, tier="A", proven=E.PROVEN)
-        if proc["implementation"] == "paramiko":   # _parse_newkeys sets self.K = None
+        # was: every Paramiko slice proves nothing (self.K = None); its server slice now proves from the
+        # encoded K its exchange-hash input left behind; the client slice's encoded K is gone too
+        if (proc["implementation"], proc["role"]) == ("paramiko", "client"):
             assert proven == []
             continue
         assert len({r.letter for r in proven}) >= 2, (proc["implementation"], analysis.stats)

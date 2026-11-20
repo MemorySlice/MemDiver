@@ -77,7 +77,10 @@ from ._shared import (
     SEARCH_REDUCE_ALLOCATOR_CHOICES,
     to_cli_exit,
 )
-from ._consensus_options import add_consensus_regime_arguments
+from ._consensus_options import (
+    add_consensus_build_arguments,
+    add_consensus_regime_arguments,
+)
 from .import_keys import decrypt_output_parent_parser
 from .dataset import (
     _cmd_analyze,
@@ -112,6 +115,7 @@ from .disasm import _cmd_disasm, add_disasm_parser
 from .strings import _cmd_strings, add_strings_parser
 from .oracle import _cmd_oracle, add_oracle_parser
 from .vol3 import _cmd_vol3, add_vol3_parser
+from .pipeline_run import _cmd_pipeline, add_pipeline_parser
 from .experiment import _cmd_experiment
 from .pipeline import (
     DEFAULT_AUTO_EXPORT_CONTEXT,
@@ -233,6 +237,7 @@ def _build_parser() -> argparse.ArgumentParser:
     add_force_memory_argument(cs)
     add_allocator_argument(cs)
     add_mixed_ok_argument(cs)
+    add_consensus_build_arguments(cs)
     # incremental consensus (Welford-backed, persisted state)
     cb = sub.add_parser(
         "consensus-begin",
@@ -1258,6 +1263,10 @@ def _build_parser() -> argparse.ArgumentParser:
     # producers as /api/vol3 and the MCP vol3_* tools).
     add_vol3_parser(sub)
 
+    # pipeline run — the whole differential pipeline in one call over
+    # app.tools_pipeline_run (same producer as the MCP pipeline_run tool).
+    add_pipeline_parser(sub)
+
     # keys — key finders over app.tools_keyfinders (same producers as
     # /api/keyfinders and the MCP keyfinders_* tools).
     add_keys_parser(sub)
@@ -1494,6 +1503,7 @@ def main():
         "case": _cmd_case,
         "image": _cmd_image,
         "vol3": _cmd_vol3,
+        "pipeline": _cmd_pipeline,
         "keys": _cmd_keys,
         "yara": _cmd_yara,
         "isf": _cmd_isf,

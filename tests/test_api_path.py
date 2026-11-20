@@ -459,3 +459,4 @@ def test_memory_kind_uses_content_for_extensionless_inputs(client, isolated_env,
     file.write_bytes(header)
     response = client.get("/api/path/info", params={"path": str(file), "detect_memory_kind": True})
     assert response.json()["memory_kind"] == kind
+    assert response.json().get("memory_format") == ("msl" if header == b"MEMSLICE" else None)

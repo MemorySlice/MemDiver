@@ -14,6 +14,7 @@ from ._shared import (
     force_memory_requested,
     keylog_spec_from_args,
 )
+from ._consensus_options import consensus_build_options
 from .heap_report import report_consensus_heap, report_session_heap_record
 
 logger = logging.getLogger("memdiver.cli")
@@ -108,6 +109,7 @@ def _cmd_consensus(args: argparse.Namespace) -> int:
         [str(p) for p in dump_paths], mixed_ok=getattr(args, "mixed_ok", False))
     logger.info("Building consensus from %d dumps", len(dump_paths))
     key_material = _key_material_from_args(args)
+    regime_options = consensus_build_options(args)
     # build_consensus opens each dump as a context-managed source, warns on
     # tag status per source (the on_source hook, in order) while they are all
     # live, builds the vector, then closes the sources — cm retains its own
@@ -120,6 +122,7 @@ def _cmd_consensus(args: argparse.Namespace) -> int:
         region_filter=region_filter,
         force=force_memory_requested(args),
         allocator=getattr(args, "allocator", "auto"),
+        **_build_regime_kwargs(regime_options),
     )
 
     min_len = args.min_length
@@ -142,6 +145,9 @@ def _cmd_consensus(args: argparse.Namespace) -> int:
             for r in static
         ],
     }
+    # Additive: the non-default --align-by / --frames / --propagate (absent by
+    # default, so a default report is byte-identical to before).
+    result.update(regime_options)
     if cm.region_filter is not None:
         # Offsets above are filtered-view offsets; say so (additive key, so
         # an unfiltered report is byte-identical to before).
@@ -183,6 +189,15 @@ def _cmd_consensus(args: argparse.Namespace) -> int:
 
     _write_output(result, args.output)
     return 0
+
+
+def _build_regime_kwargs(regime_options: dict) -> dict:
+    """``build_consensus`` kwargs for the non-default regime options (``align_by``
+    is that function's ``alignment``)."""
+    kwargs = dict(regime_options)
+    if "align_by" in kwargs:
+        kwargs["alignment"] = kwargs.pop("align_by")
+    return kwargs
 
 
 def _consensus_state_paths(state_path: Path) -> "tuple[Path, Path]":

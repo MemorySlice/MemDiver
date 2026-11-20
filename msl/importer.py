@@ -14,7 +14,7 @@ from memdiver.core.binary_formats.elf_core_reader import (ElfCoreReader, NtFileE
                                                  PtLoadSegment, PF_R, PF_W, PF_X,
                                                  machine_to_arch_type)
 from memdiver.core.binary_formats.minidump_reader import (
-    MinidumpReader,
+    MinidumpInfo, MinidumpReader,
     MEM_COMMIT, MEM_RESERVE, MEM_FREE,
     MEM_IMAGE, MEM_MAPPED, MEM_PRIVATE,
     PAGE_READONLY, PAGE_READWRITE, PAGE_WRITECOPY,
@@ -1118,6 +1118,25 @@ def _minidump_searchable(mapped: MappedFile, spec):
     return spec.data
 
 
+def _add_minidump_modules(writer: MslWriter, info: MinidumpInfo) -> None:
+    """Module List Index + Process Identity from the minidump's module stream.
+
+    The modules go through :func:`_add_module_index` like ELF NT_FILE
+    mappings. The exe path is the first module (the ModuleListStream lists
+    the main image first); the start time is MiscInfo's ProcessCreateTime.
+    A dump without a module stream gets neither block (output unchanged).
+    """
+    if not info.modules:
+        return
+    _add_module_index(writer, [
+        NtFileEntry(start=m.base, end=m.base + m.size, page_offset=0, path=m.name)
+        for m in info.modules])
+    created = info.process_create_time or 0
+    writer.add_process_identity(exe_path=info.modules[0].name,
+                                start_time_ns=created * 1_000_000_000,
+                                emit_when_imported=True)
+
+
 def _minidump_selection_plan(info, specs, page_size_log2: int,
                              selection: Optional[RegionSelection]
                              ) -> _SelectionPlan:
@@ -1172,6 +1191,7 @@ def import_minidump(
         writer = MslWriter(
             output_path, pid=eff_pid, os_type=os_type, arch_type=arch,
         )
+        _add_minidump_modules(writer, info)
 
         regions = _derive_regions(
             reader, page_size_log2,

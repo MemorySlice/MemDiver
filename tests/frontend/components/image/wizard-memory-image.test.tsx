@@ -48,7 +48,7 @@ describe("wizard Memory image choice", () => {
       entries: [{ name: "memory.lime", path: "/captures/memory.lime", is_dir: false, size: 4096, extension: ".lime" }],
     });
     renderWizard();
-    fireEvent.change(screen.getByLabelText("Treat as"), { target: { value: "image" } });
+    fireEvent.click(screen.getByRole("button", { name: /^Memory image$/ }));
     fireEvent.click(screen.getByRole("button", { name: "Open" }));
     fireEvent.click(await screen.findByRole("button", { name: /memory\.lime/ }));
     expect(browsePath).toHaveBeenCalledWith("/captures", true);
@@ -67,6 +67,20 @@ describe("wizard Memory image choice", () => {
     expect(useDumpStore.getState().dumps).toHaveLength(0);
   });
 
+  it("labels a recognized MemSlice dump and marks the finished step green", async () => {
+    useAppStore.setState({ inputPath: "/extensionless" });
+    getPathInfo.mockResolvedValue({
+      exists: true, is_file: true, is_directory: false,
+      file_size: 4096, memory_kind: "dump", memory_format: "msl",
+    });
+    renderWizard();
+    await waitFor(() => expect(screen.getAllByText(/MemSlice \.msl/)).toHaveLength(2));
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    await waitFor(() => expect(useAppStore.getState().wizardStep).toBe(1));
+    const finishedStep = screen.getByText("Select Data").closest("li");
+    expect(finishedStep?.querySelector(".wizard-step-complete use")).toHaveAttribute("href", "/session-icons.svg#md-check");
+  });
+
   it("uses the combined filter before the operator chooses a type", async () => {
     useBrowserStore.setState({ loaded: true, lastDir: "/captures" });
     browsePath.mockResolvedValue({ current: "/captures", parent: "/", entries: [] });
@@ -78,7 +92,7 @@ describe("wizard Memory image choice", () => {
   it("rejects a directory and stays in the wizard", async () => {
     getPathInfo.mockResolvedValue({ exists: true, is_file: false, is_directory: true });
     renderWizard();
-    fireEvent.change(screen.getByLabelText("Treat as"), { target: { value: "image" } });
+    fireEvent.click(screen.getByRole("button", { name: /^Memory image$/ }));
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
     expect(await screen.findByText("This path is not a file.")).toBeInTheDocument();
     expect(useImageStore.getState().imagePath).toBe("");

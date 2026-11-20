@@ -134,6 +134,8 @@ class AllocatorDescriptor:
     structure instead of reading it. ``parse=None`` means detect-only.
     ``reduce_ready`` opts the allocator in to heap-aware candidate
     reduction: set it only once the parser is validated for that use.
+    ``opt_in`` keeps the allocator out of auto-detection (it is neither
+    ranked nor tried under ``"auto"``); only an explicit hint selects it.
     """
 
     kind: AllocatorKind
@@ -144,6 +146,7 @@ class AllocatorDescriptor:
     partial: bool = False
     heuristic: bool = False
     reduce_ready: bool = False
+    opt_in: bool = False
 
 
 @dataclass(frozen=True)

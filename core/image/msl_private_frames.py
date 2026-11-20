@@ -49,6 +49,21 @@ def private_frame_source_from_msl(source: Any) -> PrivateFrameSource:
     return PrivateFrameSource(source, msl_class_spans(source))
 
 
+def single_member_hint(maps: Sequence[ShareClassMap]) -> str:
+    """``"; hint: ..."`` when a block names only its own process, else ``""``.
+
+    A block classified against its process alone calls every page that no other process of
+    the image maps "private", so it cannot separate private from shared frames within a group.
+    """
+    lone = sorted(int(m.subject_pid) for m in maps if len(tuple(m.member_pids)) <= 1)
+    if not lone:
+        return ""
+    return (f"; hint: the block of pid(s) {lone} names only its own process, so it cannot "
+            f"separate private from shared frames within the group: re-extract the members "
+            f"together as one group (a group extract that classifies every member against "
+            f"the whole sibling set, or the sibling differential's .msl export)")
+
+
 def classify_msl_sources(sources: Sequence[Any]) -> List[List[ClassSpan]]:
     """A ``FrameClassifier`` over N extracted ``.msl`` files of one sibling group.
 
@@ -58,7 +73,8 @@ def classify_msl_sources(sources: Sequence[Any]) -> List[List[ClassSpan]]:
     member_sets = {frozenset(m.member_pids) for m in maps}
     if len(member_sets) != 1:
         _unavailable("the .msl files were classified against different member sets: "
-                     f"{sorted(sorted(s) for s in member_sets)}")
+                     f"{sorted(sorted(s) for s in member_sets)}"
+                     f"{single_member_hint(maps)}")
     subjects = [m.subject_pid for m in maps]
     if len(set(subjects)) != len(subjects) or not set(subjects) <= next(iter(member_sets)):
         _unavailable(f"each .msl must hold a different member of the set; got pids {subjects}")

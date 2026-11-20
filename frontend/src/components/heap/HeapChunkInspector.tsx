@@ -5,13 +5,15 @@
  * key listed generically.
  */
 
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useShallow } from "zustand/react/shallow";
 
+import { useHeapFreeListData } from "@/hooks/useHeapData";
 import { selectHeapDump, useHeapStore } from "@/stores/heap-store";
 import { decodeChunkFlags, orderedExtraFields } from "./chunk-fields";
 import { confidencePercent, formatAddress, formatFieldValue, formatFlags } from "./heap-format";
-import { jumpHexToViewOffset } from "./heap-navigation";
+import { jumpHexToVa, jumpHexToViewOffset } from "./heap-navigation";
 
 interface Props {
   dumpPath: string;
@@ -19,16 +21,24 @@ interface Props {
 
 export function HeapChunkInspector({ dumpPath }: Props) {
   const { t } = useTranslation("heap");
-  const { chunk, allocator } = useHeapStore(
+  const { chunk, allocator, freeLists } = useHeapStore(
     useShallow((s) => {
       const e = selectHeapDump(dumpPath)(s);
-      return { chunk: e.selectedChunk, allocator: e.summary?.allocator ?? e.detection?.best ?? null };
+      return { chunk: e.selectedChunk, freeLists: e.freeLists, allocator: e.summary?.allocator ?? e.detection?.best ?? null };
     }),
   );
+
+  const [failedJump, setFailedJump] = useState<number | null>(null);
+  const hasLink = allocator === "ptmalloc2" && chunk?.state === "cached" && typeof chunk.extra.fd === "number";
+  useHeapFreeListData(hasLink ? dumpPath : "");
 
   if (!chunk) {
     return <p className="p-2 text-xs md-text-muted" data-testid="heap-inspector-empty">{t("inspector.empty")}</p>;
   }
+
+  const linked = hasLink ? freeLists?.lists.find((list) => list.decoded && !list.corrupt && !list.cycle
+    && list.chunk_vas.includes(chunk.va)) : undefined;
+  const next = linked?.chunk_vas[linked.chunk_vas.indexOf(chunk.va) + 1];
 
   const flags = formatFlags(decodeChunkFlags(allocator, chunk.flags));
   const extra = orderedExtraFields(allocator, chunk);
@@ -67,6 +77,18 @@ export function HeapChunkInspector({ dumpPath }: Props) {
               </div>
             ))}
           </dl>
+        </section>
+      )}
+      {next !== undefined && (
+        <section className="rounded border border-[var(--md-border)] p-2">
+          <h5 className="font-semibold">{t("inspector.decodedLink")}</h5>
+          <p className="font-mono break-all">{formatFieldValue("fd", chunk.extra.fd)} → {formatAddress(next)}</p>
+          <button type="button" className="md-text-accent hover:underline" onClick={() => {
+            setFailedJump(null);
+            void jumpHexToVa(dumpPath, next).then((ok) => { if (!ok) setFailedJump(next); })
+              .catch(() => setFailedJump(next));
+          }}>{t("inspector.nextInList")}</button>
+          {failedJump === next && <p role="status" className="md-text-warning">{t("overview.regionUnmapped")}</p>}
         </section>
       )}
       {chunk.view_offset !== null && (

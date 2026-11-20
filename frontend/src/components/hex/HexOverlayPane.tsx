@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useVirtualizer } from "@tanstack/react-virtual";
 
@@ -20,6 +20,8 @@ import {
   effectiveOverlayRenderMode,
   useOverlayRenderStore,
 } from "@/stores/overlay-render-store";
+import { varianceCategoryForCode } from "@/utils/variance-classes";
+import { ConsensusDifferences, type Difference } from "./ConsensusDifferences";
 import { HEAP_ROLE_NONE } from "@/utils/heap-roles";
 import { chunkErrorSignature } from "./chunk-error-signal";
 import { ConsensusErrorBanner } from "./ConsensusErrorBanner";
@@ -65,6 +67,7 @@ export function HexOverlayPane() {
   const { t } = useTranslation("hex");
   const containerRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const [lanesShown, setLanesShown] = useState(false);
 
   const { anchor, selected, selectedPaths } = useAlignedSelection();
 
@@ -81,6 +84,7 @@ export function HexOverlayPane() {
   const highlightedRegions = useHexStore((s) => s.highlightedRegions);
   const availableViews = useHexStore((s) => s.availableViews);
   const setCursor = useHexStore((s) => s.setCursor);
+  const jump = useHexStore((s) => s.scrollToOffset);
   const startSelection = useHexStore((s) => s.startSelection);
   const extendSelection = useHexStore((s) => s.extendSelection);
   const setFocusColumn = useHexStore((s) => s.setFocusColumn);
@@ -119,6 +123,8 @@ export function HexOverlayPane() {
   const { soloPath, includedPaths, weightFor } = useOverlayComposition(selected);
 
   useHexKeyboard(containerRef);
+  const lanes = lanesShown && !soloPath ? includedPaths.slice(0, 4) : [];
+  const rowHeight = (1 + lanes.length) * 20;
 
   const effectiveFileSize = storeFileSize > 0 ? storeFileSize : (anchor?.size ?? 0);
   const totalRows = Math.ceil(effectiveFileSize / BYTES_PER_ROW);
@@ -129,7 +135,7 @@ export function HexOverlayPane() {
   const virtualizer = useVirtualizer({
     count,
     getScrollElement: () => scrollRef.current,
-    estimateSize: () => 20,
+    estimateSize: () => rowHeight,
     overscan: 10,
   });
 
@@ -266,6 +272,33 @@ export function HexOverlayPane() {
     [anchorPath, anchorVersion, chunkErrorKey, includedPaths, soloPath],
   );
 
+  const firstOffset = Math.max(0, absRow(virtualizer.range?.startIndex ?? firstVisibleIndex)) * BYTES_PER_ROW;
+  const endOffset = Math.min(effectiveFileSize, (absRow(virtualizer.range?.endIndex ?? lastVisibleIndex) + 1) * BYTES_PER_ROW);
+  const differences = useMemo(() => {
+    void chunkErrorKey;
+    const runs: Difference[] = [];
+    const store = useMultiHexStore.getState();
+    if (soloPath || includedPaths.length < 2) return runs;
+    for (let offset = firstOffset; offset < endOffset; offset++) {
+      const differs = getDiffersAt(offset);
+      const missing = !differs && includedPaths.some((path) => store.absenceAt(path, offset) === "not-in-dump")
+        && includedPaths.some((path) => store.isPresentAt(path, offset));
+      if (!differs && !missing) continue;
+      const classified = varianceCategoryForCode(getClassificationAt(offset) ?? -1);
+      const category = missing ? "not_in_dump" : classified === "invariant" ? "differs" : classified ?? "differs";
+      const previous = runs.at(-1);
+      if (previous && previous.category === category && previous.offset + previous.length === offset) previous.length++;
+      else runs.push({ offset, length: 1, category });
+    }
+    return runs;
+  }, [firstOffset, endOffset, getDiffersAt, getClassificationAt, includedPaths, soloPath, chunkErrorKey]);
+
+  const getConsensusGlyph = useCallback((offset: number) => {
+    if (!getDiffersAt(offset)) return undefined;
+    const vote = pluralityAt(offset, includedPaths, weightFor);
+    return vote.present > 1 && vote.agreeing * 2 <= vote.present ? "≠" : undefined;
+  }, [getDiffersAt, includedPaths, weightFor]);
+
   const handleMouseDown = useCallback(
     (e: React.MouseEvent) => {
       const target = (e.target as HTMLElement).closest("[data-offset]");
@@ -359,6 +392,12 @@ export function HexOverlayPane() {
           say right now".
         */}
         <OverlayRenderModeSwitch enabled={alignedDumpCount >= 2 && soloPath === null} />
+        {!soloPath && <button type="button" aria-pressed={lanesShown}
+          className="ml-auto rounded border border-[var(--md-border)] px-2 py-0.5 aria-pressed:md-bg-accent aria-pressed:md-text-on-accent"
+          onClick={() => {
+            setLanesShown(!lanesShown);
+            virtualizer.measure();
+          }}>{t(lanesShown ? "consensusDetail.withLanes" : "consensusDetail.consensusOnly")}</button>}
       </div>
       <HexAlignmentChip
         paths={selectedPaths}
@@ -457,11 +496,12 @@ export function HexOverlayPane() {
                 key={vItem.index}
                 data-index={vItem.index}
                 className="absolute w-full"
-                style={{ top: vItem.start, height: 20 }}
+                style={{ top: vItem.start, height: rowHeight }}
               >
                 <HexRow
                   rowOffset={absRow(vItem.index) * BYTES_PER_ROW}
                   getByteAt={getByteAt}
+                  getDisplayGlyph={lanes.length > 0 ? getConsensusGlyph : undefined}
                   cursorOffset={cursorOffset}
                   selectionStart={selectionStart}
                   selectionEnd={selectionEnd}
@@ -478,10 +518,33 @@ export function HexOverlayPane() {
                   offsetBase={gutter.offsetBase}
                   addressDigits={gutter.addressDigits}
                 />
+                {lanes.map((path, laneIndex) => {
+                  const store = useMultiHexStore.getState();
+                  const name = selected.find((dump) => dump.path === path)?.name ?? path;
+                  return <div key={path} className="hex-row font-mono md-bg-secondary" aria-label={t("consensusDetail.lane", { name })}>
+                    <span className="hex-offset" title={name}>{String.fromCharCode(65 + laneIndex)}</span>
+                    <span className="hex-bytes">
+                      {Array.from({ length: BYTES_PER_ROW }, (_, index) => {
+                        const offset = absRow(vItem.index) * BYTES_PER_ROW + index;
+                        const absence = store.absenceAt(path, offset);
+                        const byte = absence === null ? store.getByteAt(path, offset) : undefined;
+                        const matching = byte !== undefined && byte === getByteAt(offset) && getConsensusGlyph(offset) === undefined;
+                        return <span key={index} data-offset={offset} data-col="hex"
+                          className={`hex-byte ${matching || byte === undefined ? "md-text-muted" : "md-text-accent"}`}
+                          style={{ marginLeft: index === 8 ? 6 : undefined }}
+                          title={absence ?? (byte === undefined ? undefined : byte.toString(16).padStart(2, "0"))}>
+                          {byte === undefined ? "··" : matching ? "·" : byte.toString(16).padStart(2, "0")}
+                        </span>;
+                      })}
+                    </span>
+                  </div>;
+                })}
               </div>
             ))}
           </div>
         </div>
+        <ConsensusDifferences differences={differences} first={firstOffset} end={endOffset}
+          selected={cursorOffset} onJump={jump} />
       </div>
 
       <HexStatusBar />

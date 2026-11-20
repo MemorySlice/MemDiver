@@ -24,12 +24,20 @@
     }
   },
   "step": {
+    "intro": {
+      "process-dump": "One process. Pick the memory to keep, then how to analyse it.",
+      "memory-image": "Open a full memory image. Check its kernel profile, then choose a view.",
+      "directory": "Choose a directory to analyse its memory captures."
+    },
     "indicator": {
       "selectData": "Select Data",
       "directoryType": "Directory Type",
       "analysis": "Analysis"
     },
     "selectData": {
+      "pathLabel": "File or directory",
+      "format": "Format",
+      "size": "Size",
       "title": "Select Data",
       "description": "Enter a path or browse to a dump file or directory.",
       "pathPlaceholder": "Enter path to file or directory",
@@ -42,6 +50,7 @@
       "detect": "Detect automatically",
       "processDump": "Process dump",
       "settings": "File details",
+      "memSliceFormat": "MemSlice .msl",
       "detected": "Detected: {{type}}",
       "ambiguous": "This file could be a process dump or a memory image. Choose Treat as to override the process dump default."
     },

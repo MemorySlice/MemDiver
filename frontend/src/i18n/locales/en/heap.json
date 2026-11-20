@@ -13,6 +13,7 @@
     "mallocng": "musl mallocng",
     "jemalloc": "jemalloc",
     "golang": "Go runtime (mheap)",
+    "cpython": "CPython (pymalloc + malloc)",
     "generic": "Generic (heuristic)",
     "unknown": "Unknown allocator"
   },
@@ -42,6 +43,8 @@
     "layerError": "Heap layer unavailable"
   },
   "layer": {
+    "memoryView": "Showing the MemSlice memory view so heap chunks can be mapped.",
+    "backToContainer": "Back to container view",
     "toggle": "Heap layer",
     "enable": "Show heap layer",
     "disable": "Hide heap layer",
@@ -131,6 +134,8 @@
     "more": "… {{count}} more"
   },
   "inspector": {
+    "decodedLink": "Safe-linked pointer → next chunk",
+    "nextInList": "Next in list →",
     "empty": "Select a chunk to inspect it.",
     "header": "Header",
     "headerLength": "Header length",
@@ -146,7 +151,17 @@
       "index": "Object index in span",
       "alloc_state": "Allocation state",
       "span_kind": "Span kind",
-      "span_source": "Span source"
+      "span_source": "Span source",
+      "allocator": "Sub-allocator",
+      "type": "Python type",
+      "object_va": "Object address",
+      "object_offset": "Object offset in block",
+      "object_size": "Object size",
+      "bytes_len": "bytes length",
+      "refcnt": "Reference count",
+      "residue": "Freed-object residue",
+      "pool_va": "pymalloc pool",
+      "szidx": "Size class index"
     },
     "previous": "Previous chunk",
     "next": "Next chunk",
@@ -215,7 +230,9 @@
       "mask": "Mask metadata",
       "maskHint": "Drop allocator-metadata bytes before reducing and adjust scores by heap role.",
       "off": "Off",
-      "offHint": "Ignore heap roles entirely."
+      "offHint": "Ignore heap roles entirely.",
+      "user_data": "User data only",
+      "user_dataHint": "Keep only chunk user data (live and freed payload, freed flagged); ptmalloc2 and CPython heaps only."
     }
   },
   "locate": {

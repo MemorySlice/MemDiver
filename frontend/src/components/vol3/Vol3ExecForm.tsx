@@ -13,7 +13,9 @@ import { lines, shellSplit } from "./synth-utils";
  * (`POST /api/vol3/exec`): the in-process runner above needs an `.mdview`,
  * while `vol -f <x>.msl` works through MemDiver's own vol3 plugins.
  */
-export function Vol3ExecForm({ imagePath, caseDir }: { imagePath: string; caseDir: string }) {
+const MSL_PLUGINS = ["msl.info", "msl.vasmap", "msl.modules", "msl.threads", "msl.pagemap", "msl.keyhints", "msl.verify"];
+
+export function Vol3ExecForm({ imagePath, caseDir, mslOnly = false }: { imagePath: string; caseDir: string; mslOnly?: boolean }) {
   const { t } = useTranslation("vol3");
   const [plugin, setPlugin] = useState("msl.info");
   const [pluginDirs, setPluginDirs] = useState("");
@@ -44,11 +46,19 @@ export function Vol3ExecForm({ imagePath, caseDir }: { imagePath: string; caseDi
       <p className="md-text-muted">{t("exec.mslHint")}</p>
       <p className="font-mono md-text-secondary break-all" data-testid="vol3-exec-image">{imagePath}</p>
       <label className="block space-y-0.5"><span className="md-text-secondary">{t("exec.plugin")}</span>
-        <input type="text" className={`${inputClass} font-mono`} value={plugin}
-          onChange={(e) => setPlugin(e.target.value)} data-testid="vol3-exec-plugin" /></label>
-      <label className="block space-y-0.5"><span className="md-text-secondary">{t("exec.pluginDirs")}</span>
+        {mslOnly ? (
+          <select className={`${inputClass} font-mono`} value={plugin}
+            onChange={(e) => setPlugin(e.target.value)} data-testid="vol3-exec-plugin">
+            {MSL_PLUGINS.map((name) => <option key={name}>{name}</option>)}
+          </select>
+        ) : (
+          <input type="text" className={`${inputClass} font-mono`} value={plugin}
+            onChange={(e) => setPlugin(e.target.value)} data-testid="vol3-exec-plugin" />
+        )}
+      </label>
+      {!mslOnly && <label className="block space-y-0.5"><span className="md-text-secondary">{t("exec.pluginDirs")}</span>
         <textarea rows={2} className={`${inputClass} font-mono`} value={pluginDirs}
-          onChange={(e) => setPluginDirs(e.target.value)} data-testid="vol3-exec-plugin-dirs" /></label>
+          onChange={(e) => setPluginDirs(e.target.value)} data-testid="vol3-exec-plugin-dirs" /></label>}
       <label className="block space-y-0.5"><span className="md-text-secondary">{t("exec.args")}</span>
         <input type="text" className={`${inputClass} font-mono`} value={args}
           onChange={(e) => setArgs(e.target.value)} data-testid="vol3-exec-args" /></label>

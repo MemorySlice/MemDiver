@@ -34,9 +34,9 @@ def effective_allocator(args: argparse.Namespace) -> str:
 
     allocator = getattr(args, "allocator", ALLOCATOR_OFF)
     policy = heap_policy_of(args)
-    if allocator == ALLOCATOR_OFF and policy == "mask":
+    if allocator == ALLOCATOR_OFF and policy in ("mask", "user_data"):
         raise CapabilityError(
-            "--heap-policy mask needs heap roles, but --allocator off disables "
+            f"--heap-policy {policy} needs heap roles, but --allocator off disables "
             "heap analysis; use --allocator auto|ptmalloc2 or --heap-policy "
             "annotate|off",
             category=ErrorCategory.INVALID_INPUT)

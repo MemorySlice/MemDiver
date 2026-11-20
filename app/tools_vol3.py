@@ -63,7 +63,7 @@ def _plugin_info(plugin: str, source: Optional[str]) -> Any:
 
 def vol3_plugins_result(os_family: str = "linux") -> "ServiceResult":
     """The bundled plugins of one OS family with description and version."""
-    plugins = [p.to_dict() for p in _runner().list_plugins(os_family)]
+    plugins = [{**p.to_dict(), "pid_argument": _pid_argument(p)} for p in _runner().list_plugins(os_family)]
     return ServiceResult.ok({"os_family": os_family, "plugins": plugins,
                              "count": len(plugins)})
 

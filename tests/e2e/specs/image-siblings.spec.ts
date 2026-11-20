@@ -28,7 +28,7 @@ test.describe("image siblings", () => {
     await dismissFtueIfPresent(page);
     await page.getByRole("button", { name: /New Session/i }).first().click();
     await page.getByPlaceholder("Enter path to file or directory").fill(IMAGE);
-    await page.getByLabel("Treat as").selectOption("image");
+    await page.getByRole("group", { name: "Treat as" }).getByRole("button", { name: "Memory image" }).click();
     await page.getByRole("button", { name: "Next" }).click();
     await page.getByLabel(/ISF file/).fill(ISF);
     await page.getByRole("button", { name: "Find or build profile" }).click();
@@ -43,6 +43,8 @@ test.describe("image siblings", () => {
     await expect(page.getByTestId("probe-format")).toBeVisible({ timeout: 120_000 });
     await expect(page.getByRole("status").filter({ hasText: /Probing/ })).toHaveCount(0, { timeout: 120_000 });
 
+    await page.getByTestId("tab-processes").click();
+
     // Nothing is computed until asked.
     await expect(page.getByTestId("sibling-group")).toHaveCount(0);
     await page.getByTestId("siblings-find").click();
@@ -53,6 +55,7 @@ test.describe("image siblings", () => {
     expect(await dropbear.getByTestId("sibling-member").count()).toBeGreaterThanOrEqual(2);
 
     await dropbear.getByTestId("sibling-run-diff").click();
+    await page.getByRole("button", { name: "Switch and compare" }).click();
     const table = dropbear.getByTestId("sibling-candidate-table");
     await expect(table).toBeVisible({ timeout: 480_000 });
     await expect(dropbear.getByTestId("sibling-regime")).toContainText("module_relative");

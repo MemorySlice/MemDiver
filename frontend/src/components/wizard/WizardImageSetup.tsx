@@ -1,3 +1,4 @@
+import { SessionIcon } from "@/components/common/SessionIcon";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -81,7 +82,7 @@ export function WizardImageSetup({ path, step }: { path: string; step: string })
               placeholder={t("profile.isfPlaceholder")} onChange={(event) => setIsf(event.target.value)} />
           </label>
           <button className={action} onClick={() => search(isf.trim())} disabled={profile.state.status === "running"}>
-            {t("wizard.lookupProfile")}
+            <SessionIcon name="nav-isf" />{" "}{t("wizard.lookupProfile")}
           </button>
           <JobStatus testId="wizard-profile-progress" state={profile.state} label={t("profile.running")} onCancel={() => void profile.cancel()} />
         </>
@@ -93,9 +94,9 @@ export function WizardImageSetup({ path, step }: { path: string; step: string })
               placeholder={t("case.placeholder")} onChange={(event) => setCaseDir(event.target.value)} />
           </label>
           <div className="flex flex-wrap gap-2">
-            <button className={action} disabled={!profileReady || viewJob.state.status === "running"} onClick={() => open("kernel")}>{t("views.openKernel")}</button>
-            <button className={action} disabled={viewJob.state.status === "running"} onClick={() => open("physical")}>{t("kernelModal.physical")}</button>
-            <button className={action} disabled={viewJob.state.status === "running"} onClick={() => open("walk")}>{t("kernelModal.walk")}</button>
+            <button className={action} disabled={!profileReady || viewJob.state.status === "running"} onClick={() => open("kernel")}><SessionIcon name="kind-memory-image" />{" "}{t("views.openKernel")}</button>
+            <button className={action} disabled={viewJob.state.status === "running"} onClick={() => open("physical")}><SessionIcon name="nav-image" />{" "}{t("kernelModal.physical")}</button>
+            <button className={action} disabled={viewJob.state.status === "running"} onClick={() => open("walk")}><SessionIcon name="nav-isf" />{" "}{t("kernelModal.walk")}</button>
           </div>
         </>
       )}

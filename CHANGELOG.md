@@ -6,6 +6,64 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- `memdiver.ssh.SSHKeys`: a Dropbear SERVER's AES-CTR keys now carry their direction and its MAC keys
+  from the process's own memory: an AES schedule inside a `key_context` half (`ses.keys` points
+  0x140 bytes before it; `trans` is 4616 = 0x1208 bytes after `recv`; libtomcrypt CTR header)
+  gives an `aes*-ctr` row with c2s/s2c and a MAC-key row from the half's `mackey` (schedule +
+  0x10a0, hmac-sha1 / hmac-sha2-256 by its zero tail), both proven memory-only (AES
+  `oracle:derived-state`, MAC `oracle:packet-residue` on v2b/v2c). On v2b and v2c all 4 Dropbear
+  sibling servers per image give enc + MAC per direction equal to the sidecar (8/8 keys, 8/8 MAC
+  keys per image)
+  without peer binding (C-SSH4: 32 rows; C-SSH7: v2b 9/13/1, v2c 10/13/0). The IV is not
+  recoverable (only the live CTR counter is kept). `dbclient`, `.msl` slices without a process
+  name and every other implementation are unchanged; the default output changes only for
+  Dropbear server processes.
+- Heap allocator `cpython` (opt-in): CPython's pymalloc next to the existing allocators. Pools are found without symbols by their self-consistent `pool_header` (4 KiB and 16 KiB pools, 256 KiB and 1 MiB arenas, Python 3.8–3.13 on 64-bit), blocks are live / freed / virgin from the pool free lists, objects are typed through `ob_type -> tp_name` (GC and managed-dict pre-headers checked against the type's flags), and `bytes` / `int` (`ob_size` and 3.12+ `lv_tag`) are decoded, live or freed. Freed blocks are flagged `residue` (only their first word is overwritten). One layout holds the pymalloc blocks and the glibc chunks; `coverage.cpython` carries the census (arenas, pools per size class, block states, top types, explained bytes). The version comes from `Py_Version` or the interpreter's file name. Never auto-detected: ask with `--allocator cpython` (CLI heap and consensus commands), `?allocator=cpython` (REST), `allocator="cpython"` (MCP, library); auto-detection output is unchanged. `heap_policy="user_data"` stays ptmalloc2-only. Pointer alignment pairs Python objects at their object extent (`member_from_source(source, "cpython")`). Layout core: `vol3plugins/linux/secrets/cpython_heap.py` (stdlib only). On capture v2b's nine Paramiko processes every Python-side SSH key copy is a live, typed `bytes` object; pools plus glibc chunks explain 96 % of the captured anonymous memory.
+- `memdiver.ssh.SSHKeys --export wireshark` writes `ssh_keys.wireshark.log` (0600) for
+  Wireshark's `ssh.keylog_file`: `<KEXINIT cookie> SHARED_SECRET <K>` for every K a Tier A
+  proof (`oracle:ssh-kdf-consistency`) stands on whose KEXINIT cookie is located in the same
+  process (libssh `ssh_kex_struct`, Paramiko kex-init bytes objects). K is written as
+  packet-ssh.c re-encodes it, so Wireshark hashes exactly the proven K; the cookie is only a
+  lookup key. Go/wolfSSH (no cookie after the KEX) and OpenSSH/Dropbear (no K) get no line and
+  are counted in the new `wireshark-secret` / `wireshark-export` rows, which carry K
+  fingerprints, never K. Default off; without it the output is unchanged. C-SSH2 checks it on
+  capture v2b (K equal to the sidecar's, cookies read back from the process's own slice).
+- `memdiver.ssh.SSHKeys` proves Paramiko after NEWKEYS. Paramiko sets `Transport.K = None`, but
+  the encoded K of its exchange-hash input stays resident; encoded K x live `H` bytes objects
+  are now tried FIRST (exchange-hash tails first), ahead of the int x bytes tuples that used to
+  fill the 50,000-tuple cap. On v2b and v2c all 16 Paramiko sibling clients and v2c's Paramiko
+  server prove A-F, equal to the sidecar (about 7-8 s per Python process); their Wireshark
+  cookie comes from a live KEXINIT referenced next to `H`, so `--export wireshark` writes their
+  `SHARED_SECRET` lines too. The Paramiko server slice of the SSH corpus proves A-F (its client
+  slice has no K left). New `--comm NAME...` selects processes by name (a union with `--pid`;
+  default off, the default ssh/sshd/dropbear selection is unchanged): Paramiko runs as
+  `python3`, libssh programs under their own name. Within one run, a process with no K of its
+  own gets the keys another process proves by Tier A as `peer-bound:<pid>` tier C rows (C/D as
+  resident cipher state or an unbound row, E/F when their bytes are present, freed CPython
+  `bytes` objects recognised through `cpython_heap`), never a KDF proof: the v2b Paramiko
+  server and the Dropbear sibling servers (whose MAC keys were not located before; superseded
+  for Dropbear servers by the self-proven rows above). Default
+  output is unchanged (byte-identical on v2b, v2c and the traffic demo image). New claim
+  C-SSH7: both ends of all 9 in-image connections hold the same keys, equal to the sidecar,
+  and all 23 in-image SSH ends give proven rows on v2b and v2c.
+- `consensus` (MCP / library) and `memdiver consensus` accept `align_by`/`--align-by`, `frames`/`--frames private` and `propagate`/`--propagate` like `analyze-candidates`; non-default values are echoed in the result and `consensus.json`, and the slab-to-VA layout goes to `slab_layout.json` (`slab_layout_path`). Refused with `persist_welford` (`consensus.options_need_batch`). Web runner unchanged.
+- `--heap-policy user_data` (CLI, MCP, REST, key finders): keeps only bytes inside ptmalloc2 heap chunk user data, flags freed slots `heap.freed`, lists `heap.chunks[]`, counts removals in `stages.heap_outside_user_data`. wolfSSH client 3,504 → 1,888 candidate bytes. Go heaps not enabled; the Web UI selector does not offer it yet.
+- Image-extracted `.msl` files now support `frames=private` without the image:
+  `memdiver.extract --group` and `memdiver image extract --share-pids` classify the share-class
+  block against the whole group, and when every input carries a block no image is reopened.
+  Raw or mixed inputs still refuse with `frames_unavailable`; a set of self-only blocks refuses
+  with a hint to re-extract the members together.
+- `memdiver pipeline run` and MCP `pipeline_run` run the whole pipeline in one call and return
+  its verdict (Recovered / Floor too high / Absent / Inconclusive). Pipeline emit
+  `template="proven"` produces a self-proving plugin when the oracle is a first-party format
+  oracle, and otherwise records a named refusal; the `anchor` default is unchanged.
+- Blind run, keys proven from memory alone: producer `discover_keys_result` (capability
+  `analysis.discover`), CLI `memdiver vol3 discover`, REST job `POST /api/vol3/discover`, MCP
+  `vol3_discover` (WRITE) and Volatility plugin `memdiver.discover`. Differential and keyscan
+  candidates go through memory-only oracles (derived-state `aes`, `hmac-sha256`,
+  `hkdf-sha256`; `--residue` adds SSH packet residue) to proven keys with a role label, plus a
+  verdict per group; `--synthesize-dir` writes a plugin learned from N-1 members and proven on
+  the held-out one. Measured on capture v2b (Dropbear, 4 sessions): `recovered`, 16 keys.
 - AES-192-XTS (48-byte dm-crypt keys): `linux.dmcrypt` (O3 page-cache proof) and the
   `xts-fsmagic` oracle now decrypt it. OpenSSL has no AES-192-XTS mode, so XTS is built from
   AES-192 ECB; Linux and cryptsetup accept such volumes (LUKS2 needs `--keyslot-key-size 512`).
@@ -92,8 +150,57 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `scripts/time_to_plugin.py` measures the time from sample to proven plugin.
 - Matrix status `P` for `memdiver.ssh` rows proven in the live acquisition SSH session on the
   image corpus.
+- `memdiver.keyscan` Volatility 3 plugin and its stdlib scan core
+  `vol3plugins/linux/secrets/keyscan.py`: finds AES-128/192/256 key schedules (natural and
+  word-swapped) and ChaCha20 contexts in a `.msl` slice or in selected processes of an image,
+  with no MemDiver install. Proof is memory-only class D ("live key, role unknown"); test-vector
+  keys are never shown as live. Options `--pid`, `--comm`, `--all-regions`, `--max-mb`,
+  `--max-seconds`, `--export json`, `--export-file`, `--export-unverified` (claim C-SCAN1).
+- `engine/oracle_memory.py` (a memory-only oracle context outside a generated plugin) and
+  `engine/candidate_oracle.py` (a candidate sweep over a sibling differential, default chains
+  aes / hmac-sha256 / hkdf-sha256). Not yet on a surface: the planned discover producer wires them.
+- `memdiver.ssh_hostkeys` Volatility 3 plugin and its stdlib core
+  `vol3plugins/linux/secrets/openssh_shield.py` (with the pure-Python `ed25519.py` and
+  `nist_ec.py` and the new AES-CTR `aes.ctr_crypt`): unshields OpenSSH (>= 8.1) private keys
+  (sshd host keys, `ssh-agent` identities) with the 16 KiB pre-key held in the same process and
+  proves each from the image alone: the serialisation parses with its `01 02 03 ...` padding and
+  the private part re-derives the public key (Ed25519 seed, also against the struct's own
+  `ed25519_pk`; ECDSA `d * G == Q` on the curve; RSA `n == p * q`, `e * d`, `iqmp`). DSA, XMSS,
+  certificate and FIDO `sk-` keys are `unverified` rows; a failed check is `rejected`. Rows carry
+  the `SHA256:` fingerprint as `ssh-keygen -l` prints it, never private bytes. Default scope:
+  every `sshd`, `sshd-session`, `sshd-auth`, `ssh-agent` and `ssh` process (a `.msl` slice is
+  one process); options `--pid`, `--comm`, `--all`, `--all-regions`, `--max-mb`, `--export-dir`
+  (unencrypted OpenSSH private key files, 0600, loadable by `ssh-keygen -y -f`, plus `.pub` and
+  `fingerprints.json`; never overwrites). Needs neither MemDiver nor a crypto library. On
+  captures v2b and v2c: 24 proven rows each (3 host keys x 8 key-holding sshd), the Ed25519
+  fingerprint equal to the host key the capture's OpenSSH client logged (claim C-SSH6). Opt-in
+  `--extra` column of `scripts/vol3_matrix.py` with feature `ssh`; the C-ROB1 default columns are
+  unchanged.
+- Key finder `openssh_shielded_key` (`memdiver keys scan <dump> --finder openssh_shielded_key`;
+  REST and MCP through the same key-finder producer): the `memdiver.ssh_hostkeys` engine on a
+  dump window. Hits carry `key_type`, `key_size`, `verdict`, `checks`, `fingerprint`,
+  `public_key`, `detail`, `prekey_offset`, `shielded_offset`, `shielded_len` and the `proof`
+  block, never private key bytes. On the extracted v2b sshd `.msl` slices it finds the same 3
+  proven keys as the plugin, in the `va` and `vas` views. The struct, its pre-key and its blob
+  must lie in one page-aligned, VA-contiguous window.
 
 ### Changed
+- Heap allocator `cpython` is now auto-detected, reduce-ready and enabled for
+  `heap_policy="user_data"` (it was opt-in, ptmalloc2-only for `user_data`; the `Added` entry
+  below describes the original opt-in release). A Python process with a confirmed pymalloc
+  arena detects as `cpython` (ties glibc at 1.0, priority 55 > 50); without validated pools
+  the probe scores 0 and the process stays `ptmalloc2`; non-Python processes are unchanged
+  (same verdict and chunks on real OpenSSH sshd, Dropbear, gocryptfs, wireguard-go, libssh and
+  wolfSSH slices). `search-reduce` / `consensus-begin` accept `--allocator cpython`, and
+  `member_from_source(source)` pairs Python objects at their object extent under `auto`.
+  `user_data` keeps live pymalloc objects and malloc payload, and keeps freed blocks
+  (`residue`), freed malloc chunks and the never-carved pool tail as flagged `free_data`; it
+  drops pool headers and a freed block's first word. On capture v2b all 108 ground-truth SSH
+  key hits of the nine Paramiko processes stay in kept bytes (a ptmalloc2 layout drops the
+  pymalloc-held ones); an `analyze-candidates --align-by file_offset` run over the eight
+  clients cut regions 23,053 -> 7,393 with every key hit kept. Web UI: the heap panel lists
+  `cpython` with its label and the CPython object fields first in the chunk inspector; the
+  candidate / pipeline / key-finder heap-policy selectors offer `user_data`.
 - XTS keys with equal halves (refused by OpenSSL) no longer fall back to pure Python:
   about 60x faster.
 - Synthesized plugins judge only candidates found in the current scan target, and derived-state

@@ -1,5 +1,8 @@
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { Modal } from "@/components/common/Modal";
+import { useAppStore } from "@/stores/app-store";
 import type { SiblingDiffResult, SiblingGroup } from "@/api/image-siblings";
 import { startSiblingDiffJob } from "@/api/image-siblings";
 import { JobStatus } from "./JobStatus";
@@ -22,6 +25,12 @@ interface Props {
 /** One sibling group: its members, "Open group in workspace" and "Run sibling differential". */
 export function SiblingGroupCard({ group, index, imagePath, isf, caseDir }: Props) {
   const { t } = useTranslation("image");
+  const mode = useAppStore((state) => state.mode);
+  const [pending, setPending] = useState<(() => void) | null>(null);
+  const compare = (action: () => void) => {
+    if (mode === "verification") setPending(() => action);
+    else action();
+  };
   const diffJob = useImageJob<SiblingDiffResult>();
   const views = memberViewPaths(group);
   const running = diffJob.state.status === "running";
@@ -67,12 +76,24 @@ export function SiblingGroupCard({ group, index, imagePath, isf, caseDir }: Prop
       <div className="flex gap-2 flex-wrap">
         <button className={buttonClass} data-testid="sibling-open-group"
           disabled={views.length < 2} title={views.length < 2 ? t("siblings.needTwo") : undefined}
-          onClick={() => void openGroupInWorkspace(views)}>{t("siblings.openGroup")}</button>
+          onClick={() => compare(() => void openGroupInWorkspace(views))}>{t("siblings.openGroup")}</button>
         <button className={buttonClass} data-testid="sibling-run-diff"
           disabled={!canDiff(group) || running} title={canDiff(group) ? undefined : t("siblings.needTwo")}
-          onClick={runDiff}>{t("siblings.runDiff")}</button>
+          onClick={() => compare(runDiff)}>{t("siblings.runDiff")}</button>
+        {mode === "verification" && <span className="rounded border border-[var(--md-accent-purple)] px-1.5 py-0.5">{t("analysis:modeBanner.explorationName")}</span>}
         <span className="md-text-muted">{t("siblings.analysed", { n: analysedMembers(group).length })}</span>
       </div>
+      {pending && <Modal title={t("siblings.switchTitle")} onClose={() => setPending(null)}
+        footer={<>
+          <button type="button" className={buttonClass} onClick={() => setPending(null)}>{t("common:cancel")}</button>
+          <button type="button" className={buttonClass} onClick={() => {
+            useAppStore.getState().setMode("exploration");
+            setPending(null);
+            pending();
+          }}>{t("siblings.switchAndCompare")}</button>
+        </>}>
+        <p>{t("siblings.switchDescription")}</p>
+      </Modal>}
       <JobStatus state={diffJob.state} label={t("siblings.diff.running")}
         testId="sibling-diff-progress" onCancel={() => void diffJob.cancel()} />
       {diffJob.state.result && (

@@ -9,6 +9,7 @@ import { useAnalysisStore } from "@/stores/analysis-store";
 import { useResultsStore } from "@/stores/results-store";
 import { ModeBanner } from "@/components/analysis/ModeBanner";
 import { MODE_ACCENT } from "@/components/analysis/mode-accent";
+import { useImageViewFacts, viewFactsOf } from "@/hooks/useImageViewFacts";
 import { AnalysisPanel } from "@/components/analysis/AnalysisPanel";
 import { ConsensusBuilder } from "@/components/analysis/ConsensusBuilder";
 import { ScanResultsPanel } from "@/components/results/ScanResultsPanel";
@@ -54,7 +55,7 @@ import {
 import { HexOverlay } from "@/components/hex/HexOverlay";
 import { pairOverlayKind } from "./pair-overlay-routing";
 import { HexComparison } from "@/components/hex/HexComparison";
-import { IMAGE_VIEW_FORMAT, useHexStore } from "@/stores/hex-store";
+import { useHexStore } from "@/stores/hex-store";
 import { NeighborhoodOverlayPanel } from "@/components/hex/NeighborhoodOverlayPanel";
 import { useDumpStore } from "@/stores/dump-store";
 import { useActiveDump } from "@/hooks/useActiveDump";
@@ -86,7 +87,7 @@ import { KeyFindersPanel } from "@/components/keyfinders/KeyFindersPanel";
 import { YaraPanel } from "@/components/yara/YaraPanel";
 import { IsfBuilder } from "@/components/isf/IsfBuilder";
 import { ObjectModelPanel } from "@/components/semantic/ObjectModelPanel";
-import { AgentChatPanel } from "@/components/agent/AgentChatPanel";
+import { AgentWorkspace } from "@/components/agent/AgentWorkspace";
 import { useKeyFinderStore } from "@/stores/keyfinder-store";
 import { isMdview, isMslImage } from "@/components/image/open-view-in-workspace";
 import { useImageStore } from "@/stores/image-store";
@@ -105,28 +106,33 @@ function ResizeHandle({ orientation = "vertical" }: { orientation?: "horizontal"
   );
 }
 
-function Toolbar({ onNewSession }: { onNewSession: () => void }) {
+function Toolbar({ onNewSession, image, onImageSettings, showHeap }: {
+  onNewSession: () => void;
+  image: string;
+  onImageSettings: () => void;
+  showHeap: boolean;
+}) {
   const { t } = useTranslation("layout");
-  const mode = useAppStore((s) => s.mode);
+  const mode = useAppStore((state) => state.mode);
   const [notebookAvailable, setNotebookAvailable] = useState(false);
   useEffect(() => {
     getNotebookStatus().then((d) => setNotebookAvailable(d.available)).catch(() => {});
   }, []);
   return (
-    <div data-tour-id="workspace-toolbar" className="flex items-center justify-between px-4 h-10 border-b border-[var(--md-border)] md-bg-secondary">
+    <div data-tour-id="workspace-toolbar" className="flex min-h-10 flex-wrap items-center justify-between gap-2 border-b px-4 py-1 md-bg-secondary"
+      style={{ borderBottomColor: MODE_ACCENT[mode === "heap" && !showHeap ? "exploration" : mode] }}>
       <div className="flex items-center gap-2">
         <img src="/memdiver-logo.svg" alt="" className="h-6 w-6" />
         <span className="font-bold md-text-accent text-sm">MemDiver</span>
-        <span
-          className="text-xs px-2 py-0.5 rounded uppercase md-text-on-accent"
-          style={{
-            background: MODE_ACCENT[mode],
-          }}
-        >
-          {t(`modeBadge.${mode}`)}
-        </span>
+        <ModeBanner showHeap={showHeap} />
       </div>
       <div className="flex items-center gap-2">
+        {image && <button type="button" onClick={onImageSettings}
+          title={image} className="flex min-w-0 max-w-72 gap-2 rounded border border-[var(--md-border)] px-2 py-1 text-xs">
+          <WorkspaceIcon name="image" />
+          <span className="truncate font-mono">{image.split(/[/\\]/).at(-1)}</span>
+          <span className="shrink-0">{t("imageSettings")}</span>
+        </button>}
         {/*
           The trailing slash on "/notebook/" is load-bearing. Starlette compiles
           a Mount as `path + "/{path:path}"`, so Mount("/notebook") never matches
@@ -160,48 +166,89 @@ function Toolbar({ onNewSession }: { onNewSession: () => void }) {
   );
 }
 
-type SideTab = "bookmarks" | "dumps" | "format" | "structures" | "sessions" | "import" | "heap" | "image" | "vol3" | "keyfinders" | "yara" | "isf" | "object" | "agent";
-export type BottomTab = "analysis" | "results" | "strings" | "entropy" | "consensus" | "live-consensus" | "architect" | "experiment" | "convergence" | "variance" | "vas" | "verify-key" | "pipeline" | "heap";
+type SideTab = "bookmarks" | "dumps" | "format" | "structures" | "sessions" | "import" | "heap" | "image" | "processes" | "vol3" | "keyfinders" | "yara" | "isf" | "object" | "agent";
+export type BottomTab = "analysis" | "results" | "strings" | "entropy" | "consensus" | "live-consensus" | "architect" | "experiment" | "convergence" | "variance" | "vas" | "verify-key" | "pipeline" | "heap" | "vol3-runs";
 
-const BASE_SIDE_TABS: readonly SideTab[] = ["bookmarks", "dumps", "format", "structures", "sessions", "import", "agent"];
-/** Heap mode adds its overview tab; no other mode offers it. */
-const HEAP_SIDE_TABS: readonly SideTab[] = [...BASE_SIDE_TABS, "heap"];
+const PROCESS_TABS: readonly SideTab[] = ["bookmarks", "dumps", "format", "structures", "sessions", "import"];
+const IMAGE_TABS: readonly SideTab[] = ["image", "processes", "vol3", "isf", "structures", "bookmarks", "sessions"];
+const SIDE_ICON: Partial<Record<SideTab, string>> = {
+  image: "image", processes: "processes", vol3: "vol3", isf: "isf",
+  structures: "structs", keyfinders: "keys", yara: "yara", agent: "agent",
+  bookmarks: "bookmarks", dumps: "dumps", heap: "heap",
+};
 
-function Sidebar() {
+function WorkspaceIcon({ name }: { name: string }) {
+  return <svg width="17" height="17" className="shrink-0" aria-hidden="true">
+    <use href={`/workspace-icons.svg#md-nav-${name}`} />
+  </svg>;
+}
+
+function useWorkspaceMemoryContext() {
+  const activeDump = useActiveDump();
+  const activePath = activeDump?.path ?? "";
+  const imagePath = useImageStore((state) => state.imagePath);
+  const descriptor = isMdview(activePath);
+  const facts = useImageViewFacts(descriptor ? activePath : "");
+  const view = viewFactsOf(facts);
+  const primedProfile = useImageStore((state) => state.viewHasProfile[activePath]);
+  const kind = view?.kind ?? (facts.status === "ready" ? facts.preview.view_kind : null);
+  return {
+    activePath,
+    fullImage: (!activePath && imagePath !== "") || (descriptor && kind !== "process"),
+    imagePath: descriptor ? view?.image_path ?? imagePath : imagePath,
+    msl: activeDump?.format === "msl" || isMslImage(activePath),
+    kind,
+    hasProfile: view?.has_profile ?? primedProfile ?? false,
+  };
+}
+
+type WorkspaceMemoryContext = ReturnType<typeof useWorkspaceMemoryContext>;
+
+function Sidebar({ context, onAgent, openVol3, vol3Target, imageSettingsRequest, vol3Request, requestedPlugin, onProcessPlugin }: {
+  context: WorkspaceMemoryContext;
+  onAgent: () => void;
+  openVol3: () => void;
+  vol3Target: HTMLElement | null;
+  imageSettingsRequest: number;
+  vol3Request: number;
+  requestedPlugin: string;
+  onProcessPlugin: (plugin: string) => void;
+}) {
   const { t } = useTranslation("layout");
   const mode = useAppStore((s) => s.mode);
-  const imagePath = useImageStore((s) => s.imagePath);
-  const detectedFormat = useHexStore((s) => s.detectedFormat);
-  const activeViewPath = useActiveDump()?.path ?? "";
-  // The Image panel serves full memory images: one picked in the wizard, or
-  // an open `.mdview` image view.
-  const showImageTab = imagePath !== "" || detectedFormat === IMAGE_VIEW_FORMAT || isMdview(activeViewPath);
-  const [sideTab, setSideTab] = useState<SideTab>(
-    imagePath ? "image" : mode === "heap" ? "heap" : "bookmarks");
-  const baseTabs = mode === "heap" ? HEAP_SIDE_TABS : BASE_SIDE_TABS;
-  // An open `.msl` runs under stock vol, so it gets the Volatility 3 panel alone.
-  const showVol3Only = !showImageTab && isMslImage(activeViewPath);
-  const withImage = showImageTab ? [...baseTabs, "image" as const, "vol3" as const, "isf" as const]
-    : showVol3Only ? [...baseTabs, "vol3" as const] : baseTabs;
-  // Key finders scan any open dump, so the tab follows the dump, not the image.
-  const sideTabs = activeViewPath ? [...withImage, "keyfinders" as const, "yara" as const, "object" as const] : withImage;
-  // Entering heap mode opens its overview; leaving it drops a tab that no
-  // longer exists. Adjusted during render, guarded by the last mode seen.
-  const [prevMode, setPrevMode] = useState(mode);
-  if (prevMode !== mode) {
-    setPrevMode(mode);
-    if (mode === "heap") setSideTab("heap");
-    else if (!sideTabs.includes(sideTab)) setSideTab("bookmarks");
+  const { activePath, fullImage, msl, kind, hasProfile } = context;
+  const [sideTab, setSideTab] = useState<SideTab>(fullImage ? "image" : mode === "heap" ? "heap" : "bookmarks");
+  const baseTabs = fullImage
+    ? IMAGE_TABS.filter((tab) => (tab !== "vol3" && tab !== "processes") || (kind === "kernel" && hasProfile))
+    : [...PROCESS_TABS, ...(mode === "heap" ? ["heap" as const] : []), ...(msl ? ["vol3" as const] : [])];
+  const sideTabs: SideTab[] = [
+    ...baseTabs,
+    ...(activePath ? ["keyfinders", "yara", ...(fullImage ? [] : ["object"])] as SideTab[] : []),
+    "agent",
+  ];
+  const selected = sideTabs.includes(sideTab) ? sideTab : fullImage ? "image" : "bookmarks";
+  const [openedVol3Path, setOpenedVol3Path] = useState("");
+  if (selected === "vol3" && openedVol3Path !== activePath) setOpenedVol3Path(activePath);
+  const [lastRequest, setLastRequest] = useState(imageSettingsRequest);
+  if (lastRequest !== imageSettingsRequest) {
+    setLastRequest(imageSettingsRequest);
+    if (fullImage) setSideTab("image");
   }
-  // A freshly picked image opens its panel; a vanished image drops the tab.
-  const [prevImagePath, setPrevImagePath] = useState(imagePath);
-  if (prevImagePath !== imagePath) {
-    setPrevImagePath(imagePath);
-    if (imagePath) setSideTab("image");
+  const [lastVol3Request, setLastVol3Request] = useState(vol3Request);
+  if (lastVol3Request !== vol3Request) {
+    setLastVol3Request(vol3Request);
+    if (sideTabs.includes("vol3")) setSideTab("vol3");
   }
-  if ((sideTab === "image" || sideTab === "vol3" || sideTab === "isf") && !showImageTab
-    && !(sideTab === "vol3" && showVol3Only)) setSideTab("bookmarks");
-  if ((sideTab === "keyfinders" || sideTab === "yara" || sideTab === "object") && !activeViewPath) setSideTab("bookmarks");
+  const [previousMode, setPreviousMode] = useState(mode);
+  if (previousMode !== mode) {
+    setPreviousMode(mode);
+    if (mode === "heap" && !fullImage) setSideTab("heap");
+  }
+  const [previousContext, setPreviousContext] = useState(fullImage);
+  if (previousContext !== fullImage) {
+    setPreviousContext(fullImage);
+    setSideTab(fullImage ? "image" : "bookmarks");
+  }
   const activeDump = useActiveDump();
   const dumpPath = activeDump?.path ?? "";
   const { bookmarks, addBookmark, removeBookmarkEntry, jumpToBookmark, multiView } = useHexStore(
@@ -216,25 +263,26 @@ function Sidebar() {
   const cursorOffset = useHexStore((s) => s.cursorOffset);
 
   return (
-    <div data-tour-id="workspace-sidebar" className="h-full flex flex-col overflow-hidden md-bg-secondary">
-      <div className="flex border-b border-[var(--md-border)]">
+    <div data-tour-id="workspace-sidebar" className="grid h-full min-w-0 grid-cols-[auto_minmax(0,1fr)] overflow-hidden md-bg-secondary">
+      <nav aria-label={t("workspaceTools")} className="flex min-w-16 flex-col overflow-y-auto border-r border-[var(--md-border)] px-1 py-2">
         {sideTabs.map((tab) => (
           <button
             key={tab}
-            onClick={() => setSideTab(tab)}
+            onClick={tab === "agent" ? onAgent : () => setSideTab(tab)}
             title={t(`tabs.${tab}`)}
-            // The bottom panel also has a "heap" tab; keep the ids distinct.
+            aria-pressed={selected === tab}
             data-testid={tab === "heap" ? "tab-heap-overview" : `tab-${tab}`}
-            className={`flex-1 text-xs py-1.5 capitalize transition-colors truncate px-1 ${
-              sideTab === tab ? "bg-[var(--md-bg-hover)]" : "md-text-secondary hover:bg-[var(--md-bg-hover)]"
+            className={`my-0.5 flex min-h-10 flex-col items-center justify-center gap-0.5 rounded-md px-1.5 py-1 text-[11px] leading-tight transition-colors ${
+              selected === tab ? "bg-[var(--md-bg-selected)] md-text-accent" : "md-text-secondary hover:bg-[var(--md-bg-hover)]"
             }`}
           >
+            {SIDE_ICON[tab] && <WorkspaceIcon name={SIDE_ICON[tab]} />}
             {t(`tabs.${tab}`)}
           </button>
         ))}
-      </div>
-      <div className="flex-1 overflow-auto">
-        {sideTab === "bookmarks" && (
+      </nav>
+      <div className="min-w-0 overflow-auto">
+        {selected === "bookmarks" && (
           <>
             <BookmarkList
               bookmarks={bookmarks}
@@ -250,8 +298,8 @@ function Sidebar() {
             )}
           </>
         )}
-        {sideTab === "dumps" && <DumpList />}
-        {sideTab === "format" && dumpPath && (
+        {selected === "dumps" && <DumpList />}
+        {selected === "format" && dumpPath && (
           <>
             <FormatNavigator dumpPath={dumpPath} />
             {dumpPath.endsWith(".msl") && (
@@ -305,20 +353,22 @@ function Sidebar() {
             )}
           </>
         )}
-        {sideTab === "format" && !dumpPath && (
+        {selected === "format" && !dumpPath && (
           <p className="p-3 text-xs md-text-muted">{t("loadFileToDetectFormat")}</p>
         )}
-        {sideTab === "structures" && <StructureList />}
-        {sideTab === "sessions" && <SessionManager />}
-        {sideTab === "import" && <FileUpload />}
-        {sideTab === "heap" && <HeapOverview dumpPath={dumpPath} />}
-        {sideTab === "image" && <ImagePanel />}
-        {sideTab === "vol3" && <Vol3Panel />}
-        {sideTab === "keyfinders" && <KeyFindersPanel />}
-        {sideTab === "yara" && <YaraPanel />}
-        {sideTab === "isf" && <IsfBuilder />}
-        {sideTab === "object" && <ObjectModelPanel />}
-        {sideTab === "agent" && <AgentChatPanel />}
+        {selected === "structures" && <StructureList />}
+        {selected === "sessions" && <SessionManager />}
+        {selected === "import" && <FileUpload />}
+        {selected === "heap" && <HeapOverview dumpPath={dumpPath} />}
+        {(selected === "image" || selected === "processes") && <ImagePanel section={selected === "processes" ? "processes" : "image"} sourcePath={context.imagePath} onProcessPlugin={onProcessPlugin} />}
+        {sideTabs.includes("vol3") && openedVol3Path === activePath && <div hidden={selected !== "vol3"}>
+          <Vol3Panel key={activePath} resultsTarget={fullImage ? vol3Target : null} onRunStarted={fullImage ? openVol3 : undefined}
+            requestedPlugin={requestedPlugin} requestId={vol3Request} />
+        </div>}
+        {selected === "keyfinders" && <KeyFindersPanel />}
+        {selected === "yara" && <YaraPanel />}
+        {selected === "isf" && <IsfBuilder />}
+        {selected === "object" && <ObjectModelPanel />}
       </div>
     </div>
   );
@@ -516,9 +566,9 @@ function DatasetOverview({ path }: { path: string }) {
  * It renders the SAME `DumpSelectionStrip` the Import tab mounts, so the two
  * entry points cannot drift apart.
  */
-function MainAreaDumpBar() {
+function MainAreaDumpBar({ fullImage }: { fullImage: boolean }) {
   const inputMode = useAppStore((s) => s.inputMode);
-  if (inputMode !== "file") return null;
+  if (inputMode !== "file" || fullImage) return null;
   return (
     <div
       data-testid="main-area-dump-bar"
@@ -574,7 +624,7 @@ export function PairAlignedOverlay({ ids }: { ids: [string, string] }) {
   return <HexOverlayPane />;
 }
 
-function MainContent() {
+function MainContent({ fullImage }: { fullImage: boolean }) {
   const { t } = useTranslation("layout");
   const inputMode = useAppStore((s) => s.inputMode);
   const inputPath = useAppStore((s) => s.inputPath);
@@ -607,7 +657,7 @@ function MainContent() {
   }
 
   if (inputMode === "file") {
-    if ((viewMode === "overlay" || viewMode === "comparison") && comparisonDumpIds) {
+    if (!fullImage && (viewMode === "overlay" || viewMode === "comparison") && comparisonDumpIds) {
       const pathA = dumps.find((d) => d.id === comparisonDumpIds[0])?.path;
       const pathB = dumps.find((d) => d.id === comparisonDumpIds[1])?.path;
       if (pathA && pathB) {
@@ -637,19 +687,19 @@ function MainContent() {
     // lay out the whole selection, so they take no path props. `reconcileSelection`
     // (I4) degrades `mainView` to "single" below two selected dumps, so neither
     // branch can be reached without something to lay out.
-    if (mainView === "sideBySide") return <MultiHexViewer />;
-    if (mainView === "overlay") return <HexOverlayPane />;
+    if (!fullImage && mainView === "sideBySide") return <MultiHexViewer />;
+    if (!fullImage && mainView === "overlay") return <HexOverlayPane />;
 
     const dumpPath = activeDump?.path ?? path;
     const fileSize = activeDump?.fileSize ?? 0;
     const format = activeDump?.format ?? "raw";
-    return <HexViewer dumpPath={dumpPath} fileSize={fileSize} format={format} />;
+    return <HexViewer dumpPath={dumpPath} fileSize={fileSize} format={format} allowComparison={!fullImage} />;
   }
 
   return <DatasetOverview path={path} />;
 }
 
-function DetailPanel() {
+function DetailPanel({ fullImage }: { fullImage: boolean }) {
   const { t } = useTranslation("layout");
   const neighborhoodOverlay = useHexStore((s) => s.activeNeighborhoodOverlay);
   const overlay = useHexStore((s) => s.activeStructureOverlay);
@@ -661,11 +711,11 @@ function DetailPanel() {
   // itself cannot: WHICH dumps disagree at the cursor. It outranks the
   // structure/neighborhood panels because the user is looking at a byte stream
   // whose whole point is the cross-dump comparison.
-  if (mainView === "overlay" && inputMode === "file") {
+  if (!fullImage && mainView === "overlay" && inputMode === "file") {
     return <OverlayDetailPanel />;
   }
 
-  if (neighborhoodOverlay) {
+  if (!fullImage && neighborhoodOverlay) {
     return <NeighborhoodOverlayPanel />;
   }
 
@@ -756,16 +806,21 @@ function OverlayDetailPanel() {
   );
 }
 
-const EXPLORATION_BOTTOM_TABS: readonly BottomTab[] = ["analysis", "results", "strings", "entropy", "consensus", "live-consensus", "architect", "experiment", "convergence", "variance", "vas", "verify-key", "pipeline"];
+const VERIFICATION_BOTTOM_TABS: readonly BottomTab[] = ["analysis", "results", "strings", "verify-key", "pipeline"];
+const EXPLORATION_TOOLS: readonly BottomTab[] = ["entropy", "consensus", "live-consensus", "architect", "experiment", "convergence", "variance", "vas"];
 
 /** Bottom tabs per mode; heap mode is exploration plus the heap panel. */
 const BOTTOM_TABS_BY_MODE: Readonly<Record<AppMode, readonly BottomTab[]>> = {
-  verification: ["analysis", "results", "strings", "verify-key", "pipeline"],
-  exploration: EXPLORATION_BOTTOM_TABS,
-  heap: ["analysis", "heap", ...EXPLORATION_BOTTOM_TABS.slice(1)],
+  verification: VERIFICATION_BOTTOM_TABS,
+  exploration: [...VERIFICATION_BOTTOM_TABS, ...EXPLORATION_TOOLS],
+  heap: [...VERIFICATION_BOTTOM_TABS, "heap", ...EXPLORATION_TOOLS],
 };
 
-function BottomTabs() {
+function BottomTabs({ context, vol3TargetRef, vol3RunRequest }: {
+  context: WorkspaceMemoryContext;
+  vol3TargetRef: (node: HTMLDivElement | null) => void;
+  vol3RunRequest: number;
+}) {
   const { t } = useTranslation("layout");
   // Aliased reference to the translate function: the tab-row `.map((t) => ...)`
   // below shadows `t` with the tab name, so the aria-label lookup inside that
@@ -802,7 +857,15 @@ function BottomTabs() {
   // a pipeline-run-scoped hit — that overlay is the one "live" variance
   // series the workspace already tracks.
   const neighborhoodOverlay = useHexStore((s) => s.activeNeighborhoodOverlay);
-  const availableTabs = BOTTOM_TABS_BY_MODE[mode];
+  const availableTabs: readonly BottomTab[] = context.fullImage
+    ? ["analysis", "results", "strings", "verify-key", ...(context.kind === "kernel" && context.hasProfile ? ["vol3-runs" as const] : [])]
+    : BOTTOM_TABS_BY_MODE[mode];
+  const [previousVol3Request, setPreviousVol3Request] = useState(vol3RunRequest);
+  if (vol3RunRequest !== previousVol3Request) {
+    setPreviousVol3Request(vol3RunRequest);
+    if (availableTabs.includes("vol3-runs")) setTab("vol3-runs");
+  }
+  const activeTab = availableTabs.includes(tab) ? tab : "analysis";
 
   // The tab switches below react to store changes, so they adjust state
   // during render (each guarded by the value it last saw) instead of in
@@ -845,7 +908,7 @@ function BottomTabs() {
 
   // Request entropy the first time the tab is shown for a dump; the loading
   // flag is raised here so the fetch effect below only does the I/O.
-  if (tab === "entropy" && dumpPath && entropyPath !== dumpPath) {
+  if (activeTab === "entropy" && dumpPath && entropyPath !== dumpPath) {
     setEntropyPath(dumpPath);
     setEntropyLoading(true);
     setEntropyRefine("idle");
@@ -902,7 +965,7 @@ function BottomTabs() {
   }, [tab]);
 
   useEffect(() => {
-    if (tab !== "vas" || !dumpPath) return;
+    if (activeTab !== "vas" || !dumpPath) return;
     if (vasPathRef.current === dumpPath) return;
     vasPathRef.current = dumpPath;
     let cancelled = false;
@@ -917,19 +980,24 @@ function BottomTabs() {
         );
       });
     return () => { cancelled = true; };
-  }, [tab, dumpPath, t]);
+  }, [activeTab, dumpPath, t]);
 
   return (
     <div data-tour-id="workspace-bottom" className="h-full flex flex-col md-bg-secondary">
-      <ModeBanner />
-      <div className="flex gap-4 px-3 py-1.5 border-b border-[var(--md-border)]">
-        {availableTabs.map((t) => (
+      <div className="flex min-w-0 items-center gap-1 overflow-x-auto px-3 py-1.5 border-b border-[var(--md-border)]">
+        {availableTabs.map((t, index) => (
+          <div key={t} className="flex shrink-0 items-center gap-1">
+          {(index === 0 || t === "heap" || t === "entropy" || t === "vol3-runs") && (
+            <span className="px-1 text-[10px] font-semibold uppercase tracking-wide md-text-muted">
+              {translate(`tabGroups.${t === "heap" ? "heap" : t === "entropy" ? "explore" : t === "vol3-runs" ? "vol3" : "analyse"}`)}
+            </span>
+          )}
           <button
             key={t}
             onClick={() => setTab(t)}
             data-testid={`tab-${t}`}
             className={`text-xs px-2 py-0.5 capitalize transition-colors flex items-center ${
-              tab === t
+              activeTab === t
                 ? "font-semibold border-b-2 border-[var(--md-accent-blue)] bg-[var(--md-bg-hover)] rounded-t"
                 : "md-text-secondary hover:bg-[var(--md-bg-hover)] rounded"
             }`}
@@ -952,6 +1020,7 @@ function BottomTabs() {
               </span>
             )}
           </button>
+          </div>
         ))}
       </div>
       {/* Focusable + labelled so keyboard users can scroll panels whose
@@ -962,10 +1031,11 @@ function BottomTabs() {
         role="region"
         aria-label={translate("bottomPanelContentAria")}
       >
-        {tab === "analysis" && <AnalysisPanel />}
-        {tab === "results" && <ScanResultsPanel />}
-        {(tab === "entropy" || entropyPath) && (
-          <div aria-live="polite" hidden={tab !== "entropy"} data-testid="entropy-panel">
+        {availableTabs.includes("vol3-runs") && <div ref={vol3TargetRef} hidden={activeTab !== "vol3-runs"} className="space-y-2 p-3" />}
+        {activeTab === "analysis" && <AnalysisPanel />}
+        {activeTab === "results" && <ScanResultsPanel />}
+        {(activeTab === "entropy" || entropyPath) && (
+          <div aria-live="polite" hidden={activeTab !== "entropy"} data-testid="entropy-panel">
             {!dumpPath ? (
               <p className="p-3 text-sm md-text-muted">{t("loadDumpForEntropy")}</p>
             ) : entropyLoading ? (
@@ -989,14 +1059,14 @@ function BottomTabs() {
             )}
           </div>
         )}
-        {tab === "strings" && (
+        {activeTab === "strings" && (
           !dumpPath ? (
             <p className="p-3 text-sm md-text-muted">{t("loadDumpForStrings")}</p>
           ) : (
             <StringsWorkbench dumpPath={dumpPath} />
           )
         )}
-        {tab === "consensus" && (
+        {activeTab === "consensus" && (
           <div className="space-y-2">
             <ConsensusChart onNavigate={setTab} />
             {/* The ranked candidate list belongs under the histogram it
@@ -1007,23 +1077,23 @@ function BottomTabs() {
             </ErrorBoundary>
           </div>
         )}
-        {tab === "live-consensus" && <ConsensusBuilder />}
-        {tab === "architect" && <ArchitectPlaceholder />}
-        {tab === "experiment" && <ExperimentPanel />}
-        {tab === "convergence" && <ConvergenceChart data={null} />}
-        {tab === "variance" && (
+        {activeTab === "live-consensus" && <ConsensusBuilder />}
+        {activeTab === "architect" && <ArchitectPlaceholder />}
+        {activeTab === "experiment" && <ExperimentPanel />}
+        {activeTab === "convergence" && <ConvergenceChart data={null} />}
+        {activeTab === "variance" && (
           neighborhoodOverlay && neighborhoodOverlay.variance.length > 0 ? (
             <VarianceMap variance={neighborhoodOverlay.variance} />
           ) : (
             <p className="p-3 text-sm md-text-muted">{t("noVarianceData")}</p>
           )
         )}
-        {tab === "vas" && (
+        {activeTab === "vas" && (
           <VasChart entries={vasData.path === dumpPath ? vasData.entries : []} />
         )}
-        {tab === "verify-key" && <KeyVerificationPanel />}
-        {tab === "pipeline" && <PipelinePanel />}
-        {tab === "heap" && <HeapPanel dumpPath={dumpPath} />}
+        {activeTab === "verify-key" && <KeyVerificationPanel />}
+        {activeTab === "pipeline" && <PipelinePanel />}
+        {activeTab === "heap" && <HeapPanel dumpPath={dumpPath} />}
       </div>
     </div>
   );
@@ -1054,6 +1124,26 @@ export function Workspace() {
   useBeforeUnloadGuard();
   const existingSessionNames = useExistingSessionNames(guard.open);
   const sidebarRef = useRef<PanelImperativeHandle>(null);
+  const context = useWorkspaceMemoryContext();
+  const [agentOpen, setAgentOpen] = useState(false);
+  const [imageSettingsRequest, setImageSettingsRequest] = useState(0);
+  const [vol3Request, setVol3Request] = useState(0);
+  const [requestedPlugin, setRequestedPlugin] = useState("");
+  const [vol3RunRequest, setVol3RunRequest] = useState(0);
+  const [vol3Target, setVol3Target] = useState<HTMLDivElement | null>(null);
+  const showImageSettings = () => {
+    setAgentOpen(false);
+    sidebarRef.current?.expand();
+    setImageSettingsRequest((value) => value + 1);
+  };
+  const showVol3 = useCallback((plugin = "") => {
+    if (!context.msl && (!context.fullImage || context.kind !== "kernel" || !context.hasProfile)) return;
+    setAgentOpen(false);
+    sidebarRef.current?.expand();
+    setRequestedPlugin(plugin);
+    setVol3Request((value) => value + 1);
+  }, [context.fullImage, context.hasProfile, context.kind, context.msl]);
+  const openVol3Run = useCallback(() => setVol3RunRequest((value) => value + 1), []);
 
   const toggleSidebar = useCallback(() => {
     const panel = sidebarRef.current;
@@ -1080,16 +1170,20 @@ export function Workspace() {
       const input = document.querySelector<HTMLInputElement>('input[placeholder="0x offset"]');
       input?.focus();
     },
-    "ctrl+b": () => toggleSidebar(),
-  }), [guard.requestNewSession, handleCtrlS, toggleSidebar]);
+    "ctrl+b": () => { if (!agentOpen) toggleSidebar(); },
+    "ctrl+k": () => { if (!agentOpen) showVol3(); },
+  }), [guard.requestNewSession, handleCtrlS, toggleSidebar, showVol3, agentOpen]);
 
   useKeyboardShortcuts(shortcuts);
 
   return (
-    <div className="h-screen flex flex-col" style={{ background: "var(--md-bg-primary)" }}>
-      <Toolbar onNewSession={guard.requestNewSession} />
+    <div className="md-session-redesign h-screen flex flex-col" style={{ background: "var(--md-bg-primary)" }}>
+      {!agentOpen && <Toolbar onNewSession={guard.requestNewSession} image={context.fullImage ? context.imagePath : ""}
+        onImageSettings={showImageSettings} showHeap={!context.fullImage} />}
+      {agentOpen && <div className="flex min-h-0 flex-1 flex-col"><AgentWorkspace onBack={() => setAgentOpen(false)} /></div>}
+      <div hidden={agentOpen} className={agentOpen ? "" : "flex min-h-0 flex-1"}>
       <Group orientation="vertical" id="memdiver-v-layout" className="flex-1">
-        <Panel id="top" defaultSize="60%" minSize="25%">
+        <Panel id="top" defaultSize="72%" minSize="25%">
           <Group orientation="horizontal" id="memdiver-h-layout">
             <Panel
               id="sidebar"
@@ -1100,16 +1194,17 @@ export function Workspace() {
               collapsedSize="0%"
               panelRef={sidebarRef}
             >
-              <Sidebar />
+              <Sidebar context={context} onAgent={() => setAgentOpen(true)}
+                openVol3={openVol3Run} vol3Target={vol3Target} imageSettingsRequest={imageSettingsRequest} vol3Request={vol3Request} requestedPlugin={requestedPlugin} onProcessPlugin={showVol3} />
             </Panel>
             <ResizeHandle />
             <Panel id="main" defaultSize="45%" minSize="20%">
               <HexFocusBridge />
-              <HeapModeBridge />
+              {!context.fullImage && <HeapModeBridge />}
               <div data-tour-id="workspace-main" className="h-full flex flex-col min-h-0">
-                <MainAreaDumpBar />
+                <MainAreaDumpBar fullImage={context.fullImage} />
                 <div className="flex-1 min-h-0">
-                  <MainContent />
+                  <MainContent fullImage={context.fullImage} />
                 </div>
               </div>
             </Panel>
@@ -1123,16 +1218,17 @@ export function Workspace() {
               collapsedSize="0%"
             >
               <div data-tour-id="workspace-detail" className="h-full">
-                <DetailPanel />
+                <DetailPanel fullImage={context.fullImage} />
               </div>
             </Panel>
           </Group>
         </Panel>
         <ResizeHandle orientation="horizontal" />
-        <Panel id="bottom" defaultSize="40%" minSize="12%" maxSize="60%">
-          <BottomTabs />
+        <Panel id="bottom" defaultSize="28%" minSize="12%" maxSize="60%">
+          <BottomTabs context={context} vol3TargetRef={setVol3Target} vol3RunRequest={vol3RunRequest} />
         </Panel>
       </Group>
+      </div>
       <NotificationStack />
       {guard.open && <NewSessionDialog guard={guard} existingNames={existingSessionNames} />}
     </div>

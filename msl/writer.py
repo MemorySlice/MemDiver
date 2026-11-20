@@ -327,7 +327,9 @@ class MslWriter:
       * If imported=True and add_import_provenance() was called, that block
         is emitted as Block 0 with HeaderFlag.IMPORTED set.
       * If imported=False and add_process_identity() was called, that block
-        is emitted as Block 0.
+        is emitted as Block 0. If imported=True it is dropped, unless it was
+        added with ``emit_when_imported=True``: then it follows Import
+        Provenance (spec 5.4, "after Import Provenance for imports").
       * If add_module_list_index() was called, the index is emitted as
         Block 1, immediately followed by one Module Entry block per
         module, each with parent_uuid = index UUID.
@@ -387,6 +389,7 @@ class MslWriter:
         # Spec-mandated positional slots (resolved at write() time).
         self._import_provenance: Optional[Tuple[bytes, UUID]] = None
         self._process_identity: Optional[Tuple[bytes, UUID]] = None
+        self._identity_when_imported = False
         self._module_list: Optional[Tuple[List[ModuleEntrySpec], UUID]] = None
         self._system_context: Optional[Tuple[bytes, UUID, int]] = None  # (payload, uuid, table_bitmap)
         self._sc_children: List[Tuple[int, bytes, UUID, int]] = []
@@ -627,10 +630,13 @@ class MslWriter:
 
     def add_process_identity(self, ppid: int = 0, session_id: int = 0,
                              start_time_ns: int = 0,
-                             exe_path: str = "", cmd_line: str = "") -> UUID:
+                             exe_path: str = "", cmd_line: str = "",
+                             emit_when_imported: bool = False) -> UUID:
         """Add a Process Identity block (spec §5.4, type 0x0040).
 
         For imported=False (live) acquisitions, this is emitted as Block 0.
+        An imported file drops it unless *emit_when_imported* is set; then it
+        is emitted right after Import Provenance (Block 1).
         """
         exe_bytes = _pack_padded_str(exe_path) if exe_path else b""
         exe_raw_len = (len(exe_path.encode("utf-8")) + 1) if exe_path else 0
@@ -644,6 +650,7 @@ class MslWriter:
         payload += exe_bytes + cmd_bytes
         block_uuid = uuid4()
         self._process_identity = (payload, block_uuid)
+        self._identity_when_imported = emit_when_imported
         self._cap_bitmap |= CapBit.PROCESS_IDENTITY
         return block_uuid
 
@@ -1252,6 +1259,9 @@ class MslWriter:
         if self._imported and self._import_provenance is not None:
             payload, uid = self._import_provenance
             out.append((BlockType.IMPORT_PROVENANCE, payload, uid, _ZERO_UUID, 0))
+            if self._identity_when_imported and self._process_identity is not None:
+                payload, uid = self._process_identity
+                out.append((BlockType.PROCESS_IDENTITY, payload, uid, _ZERO_UUID, 0))
         elif (not self._imported) and self._process_identity is not None:
             payload, uid = self._process_identity
             out.append((BlockType.PROCESS_IDENTITY, payload, uid, _ZERO_UUID, 0))

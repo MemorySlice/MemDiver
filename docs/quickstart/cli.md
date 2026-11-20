@@ -328,6 +328,10 @@ available RAM, or `MEMDIVER_MEMORY_BUDGET_MB`). Narrow the input
 memdiver consensus dumps/ --force-memory -o consensus.json
 ```
 
+`consensus` (MCP / library) and `memdiver consensus` (CLI) accept `align_by`/`--align-by`, `frames`/`--frames private` and `propagate`/`--propagate`, the same options as `analyze-candidates`. Non-default values are echoed in the result and in `consensus.json`, and the slab-to-VA layout is written to `slab_layout.json` (`slab_layout_path`, null for a flat build); `memdiver.engine.slab_layout.slab_offset_to_va` turns a hit offset back into its VA. These options need the batch path and are refused together with `persist_welford` (code `consensus.options_need_batch`). The web runner is unchanged.
+
+New `--heap-policy user_data` (CLI, MCP, REST, key finders) uses the heap as a filter: it keeps only bytes inside heap chunk user data; freed slots are kept and flagged `heap.freed`; each candidate lists its overlapping chunks in `heap.chunks[]`; the removed bytes are counted in `stages.heap_outside_user_data`. ptmalloc2 only; other allocators and empty heap maps are refused. Measured 2026-11-20 on the in-repo samples (single dumps, entropy-only): wolfSSH client 3,504 → 1,888 candidate bytes (-46 %), libssh client 9,560 → 9,392, with the same known keys covered as under `annotate`. Go heaps are not enabled (no real-data proof yet). The Web UI policy selector does not offer it yet.
+
 See [Memory budget](../user_guide/cli_reference.md) for details.
 
 ## Complete subcommand list
@@ -339,7 +343,7 @@ Consensus (incremental Welford)
 : `consensus`, `consensus-begin`, `consensus-add`, `consensus-finalize`, `consensus-window`, `consensus-regions`
 
 Pipeline (Phase-25 orchestration)
-: `search-reduce`, `analyze-candidates`, `brute-force`, `n-sweep`, `auto-floor`, `emit-plugin`
+: `search-reduce`, `analyze-candidates`, `brute-force`, `n-sweep`, `auto-floor`, `emit-plugin`, and `pipeline` (`memdiver pipeline run`: all stages in one call, with one verdict)
 
 Semantic layout &amp; artifact model
 : `propose-layout`, `model-build`, `model-export`, `model-validate`, `consensus-anchor`, `xref-pointers`

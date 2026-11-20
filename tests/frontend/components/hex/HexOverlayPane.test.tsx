@@ -1220,3 +1220,17 @@ describe("HexOverlayPane failed build behind the fence", () => {
     );
   });
 });
+
+it("reveals actual lane bytes and a no-majority glyph, with jumpable differences", () => {
+  seed({
+    ...BYTES({ "/dumps/d0.msl": 0xaa, "/dumps/d1.msl": 0xbb, "/dumps/d2.msl": 0xcc }),
+    differsAt: (offset) => offset === 1,
+    classAt: () => 2,
+  });
+  const { container } = render(<HexOverlayPane />);
+  fireEvent.click(screen.getByRole("button", { name: "Consensus only" }));
+  expect(hexCell(container, 1)).toHaveTextContent("≠");
+  expect(screen.getAllByLabelText("Comparison lane: d1.msl")[0]).toHaveTextContent("bb");
+  fireEvent.click(screen.getByRole("button", { name: /\+1.*pointer/i }));
+  expect(useHexStore.getState().cursorOffset).toBe(1);
+});

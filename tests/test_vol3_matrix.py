@@ -227,10 +227,22 @@ _REFUSED = {"Status": "refused", "Code": "no_selector", "Detail": "name the sibl
 
 
 def test_extra_columns_are_opt_in_and_default_columns_unchanged():
-    assert [p.name for p in M.EXTRA_PLUGINS] == ["memdiver.sibling_diff.SiblingDiff", "memdiver.extract.Extract"]
+    assert [p.name for p in M.EXTRA_PLUGINS] == ["memdiver.sibling_diff.SiblingDiff", "memdiver.extract.Extract",
+                                                  "memdiver.keyscan.KeyScan", "memdiver.ssh_hostkeys.SSHHostKeys"]
     assert len(M.DEFAULT_PLUGINS) == 9
     assert not {p.name for p in M.EXTRA_PLUGINS} & {p.name for p in M.DEFAULT_PLUGINS}
     assert M.build_parser().parse_args(["--results", "r", "--work", "w"]).extra is False
+
+
+def test_the_hostkeys_column_needs_no_selector_and_proves_only_where_the_sidecar_has_ssh():
+    hostkeys = M.EXTRA_PLUGINS[-1]
+    assert hostkeys.feature == "ssh" and hostkeys.target is None
+    proven = _run([{"PID": 900, "Verdict": "proven"}])
+    stem = M.REFERENCE_STEMS["v2b"]
+    assert M.judge(proven, hostkeys, _image(frozenset({"ssh", "dmcrypt"}), stem)).status == M.PASS
+    negative = M.judge(proven, hostkeys, _image(frozenset({"dmcrypt"}), stem))
+    assert negative.status == M.FAIL and negative.proven == 1  # the negative control
+    assert M.judge(proven, hostkeys, _image()).status == M.FAIL  # image corpus: no sidecar, no allowlist
 
 
 def test_reference_stems_are_the_six_published_captures():

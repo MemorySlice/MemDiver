@@ -8,6 +8,7 @@ import {
   isAllCategories,
   isDefaultCategories,
   orderCategories,
+  regionBandColor,
 } from "./region-categories";
 
 export interface RegionCategoryChecklistProps {
@@ -57,16 +58,16 @@ export function RegionCategoryChecklist({
       <legend id={legendId} className="text-sm font-medium">
         {t("checklist.legend")}
       </legend>
-      <div className="flex items-center gap-2 flex-wrap">
+      <div className={`flex items-center gap-2 flex-wrap ${collapseAbsent ? "justify-end" : ""}`}>
         <QuickButton
-          label={t("checklist.defaults")}
+          label={t(collapseAbsent ? "checklist.secretsPreset" : "checklist.defaults")}
           hint={t("checklist.defaultsHint")}
           active={isDefaultCategories(selected)}
           onClick={() => onChange([...DEFAULT_REGION_CATEGORIES])}
           testId="region-defaults"
         />
         <QuickButton
-          label={t("checklist.all")}
+          label={t(collapseAbsent ? "checklist.everythingPreset" : "checklist.all")}
           hint={t("checklist.allHint")}
           active={isAllCategories(selected)}
           onClick={() => onChange([...REGION_CATEGORIES])}
@@ -74,7 +75,7 @@ export function RegionCategoryChecklist({
         />
       </div>
 
-      <ul className={compact ? "grid grid-cols-2 gap-1" : "space-y-1"}>
+      <ul className={compact ? "grid grid-cols-2 gap-1" : collapseAbsent ? "divide-y divide-[var(--md-border)] overflow-hidden rounded-lg border border-[var(--md-border)]" : "space-y-1"}>
         {visible.map((category) => (
           <li key={category}>
             <CategoryRow
@@ -84,6 +85,7 @@ export function RegionCategoryChecklist({
               total={totals?.[category]}
               hasTotals={totals !== undefined}
               compact={compact}
+              wizardStyle={collapseAbsent}
             />
           </li>
         ))}
@@ -139,6 +141,7 @@ function CategoryRow({
   total,
   hasTotals,
   compact,
+  wizardStyle,
 }: {
   category: RegionCategory;
   checked: boolean;
@@ -146,6 +149,7 @@ function CategoryRow({
   total?: { count: number; bytes: number };
   hasTotals: boolean;
   compact: boolean;
+  wizardStyle: boolean;
 }) {
   const { t } = useTranslation("import");
   const descId = useId();
@@ -157,9 +161,10 @@ function CategoryRow({
 
   return (
     <label
-      className={`flex items-start gap-2 text-sm p-1 rounded cursor-pointer hover:bg-[var(--md-bg-hover)] ${
-        hasTotals && !total ? "opacity-60" : ""
-      }`}
+      className={`flex items-start gap-2 text-sm cursor-pointer hover:bg-[var(--md-bg-hover)]
+        ${wizardStyle ? "px-3 py-2" : "rounded p-1"}
+        ${wizardStyle && checked ? "bg-[var(--md-bg-selected)]" : ""}
+        ${hasTotals && !total ? "opacity-60" : ""}`}
       title={compact ? t(`category.${category}.desc`) : undefined}
     >
       <input
@@ -170,6 +175,8 @@ function CategoryRow({
         data-testid={`region-category-${category}`}
         className="mt-0.5 accent-[var(--md-accent-blue)]"
       />
+      {wizardStyle && <span aria-hidden="true" className="mt-1 h-2.5 w-2.5 shrink-0 rounded-sm"
+        style={{ background: regionBandColor(category, checked) }} />}
       <span className="min-w-0 flex-1">
         <span className="font-medium">{t(`category.${category}.label`)}</span>
         {stats && (

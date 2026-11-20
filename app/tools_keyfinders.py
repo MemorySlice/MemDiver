@@ -22,7 +22,10 @@ Semantic-workbench rules this module is built around:
 
 ``heap_policy``: ``off`` | ``annotate`` (attach the holding allocator chunk) |
 ``mask`` (keep only hits whose first AND last byte sit in one chunk's
-``user_data``). ``mask`` is decided per hit from the chunk annotation rather than
+``user_data``) | ``user_data`` (keep hits wholly inside one chunk's user data OR
+a freed chunk's stale payload; each kept row's ``heap`` gains ``freed``;
+ptmalloc2 only, any other allocator is a PRECONDITION error). ``mask`` /
+``user_data`` are decided per hit from the chunk annotation rather than
 through :class:`~memdiver.engine.consensus_heap.HeapRoleRuns`, which is a
 consensus-slab-coordinate structure; a single dump's hit already has an exact
 VA, so the per-hit check is exact and needs no projection.
@@ -46,7 +49,10 @@ from memdiver.core.service_result import ServiceResult
 
 FINDERS_PACKAGE = "memdiver.algorithms.keyfinders"
 DEFAULT_FINDERS: Tuple[str, ...] = ("aes_schedule",)
-HEAP_POLICIES: Tuple[str, ...] = ("off", "annotate", "mask")
+HEAP_POLICIES: Tuple[str, ...] = ("off", "annotate", "mask", "user_data")
+#: Hit roles each filtering policy keeps (a stale payload is user data, freed).
+_KEPT_ROLES: Dict[str, Tuple[str, ...]] = {
+    "mask": ("user_data",), "user_data": ("user_data", "free_data")}
 #: Rows a scan returns before it stops and reports ``truncated``.
 DEFAULT_LIMIT = 10_000
 #: Author of the ``key_hit`` analysis-record entries.
@@ -225,22 +231,34 @@ def _annotate_heap(plan: Plan, hits: List[_Hit]) -> None:
                            or last["chunk_va"] != first["chunk_va"]}
 
 
-def _in_user_data(row: Dict[str, Any]) -> bool:
+def _in_user_data(row: Dict[str, Any], roles: Tuple[str, ...] = ("user_data",)) -> bool:
     heap = row["heap"]
-    return heap is not None and heap["role"] == "user_data" and not heap["spans_chunks"]
+    return heap is not None and heap["role"] in roles and not heap["spans_chunks"]
+
+
+def _flag_freed(hits: List[_Hit]) -> None:
+    """``user_data``: refuse a non-enabled allocator, flag freed-chunk hits."""
+    from memdiver.app._pipeline_heap import require_user_data_allocator
+    from memdiver.engine.consensus_heap import FREED_STATE_VALUES
+
+    require_user_data_allocator([h.row["heap"] for h in hits], "user_data")
+    for hit in hits:
+        hit.row["heap"]["freed"] = hit.row["heap"]["state"] in FREED_STATE_VALUES
 
 
 def _enrich(plan: Plan, hits: List[_Hit], regions: Regions,
             policy: str) -> Tuple[List[_Hit], int]:
-    """Attach region (+ heap) context; ``mask`` drops hits outside chunk user data."""
+    """Attach region (+ heap) context; ``mask`` / ``user_data`` drop hits outside it."""
     for hit in hits:
         hit.row["region"] = regions.at(hit.row["va"])
     if policy == "off" or not hits:
         return hits, 0
     _annotate_heap(plan, hits)
-    if policy != "mask":
+    if policy not in _KEPT_ROLES:
         return hits, 0
-    kept = [h for h in hits if _in_user_data(h.row)]
+    kept = [h for h in hits if _in_user_data(h.row, _KEPT_ROLES[policy])]
+    if policy == "user_data":
+        _flag_freed(kept)
     return kept, len(hits) - len(kept)
 
 

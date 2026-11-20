@@ -1,6 +1,7 @@
 """AES primitives for proving dm-crypt, fscrypt and gocryptfs keys recovered from memory.
 
-ECB, CBC, XTS (dm-crypt), GCM (any nonce length) and SIV (RFC 5297, as gocryptfs uses it).
+ECB, CBC, CTR (OpenSSH ``aes*-ctr`` and its shielded private keys), XTS (dm-crypt), GCM
+(any nonce length) and SIV (RFC 5297, as gocryptfs uses it).
 
 Self-contained on purpose: at module level this file imports only the Python standard
 library (no MemDiver, no Volatility 3, no sibling module, no relative import) and it never
@@ -418,6 +419,37 @@ def cbc_encrypt(key, iv, data) -> bytes:
 def cbc_decrypt(key, iv, data) -> bytes:
     """AES-CBC decryption, no padding (``data`` is whole 16-byte blocks)."""
     return _aes_cbc(key, iv, data, False)
+
+
+# --------------------------------------------------------------------------- CTR (OpenSSH aes*-ctr)
+
+
+def _aes_ctr_pure(key: bytes, counter: int, data: bytes) -> bytes:
+    """Keystream ``E(K, counter + i mod 2^128)`` for every (partial) block, XORed into ``data``."""
+    cipher = _AesPureCipher(key)
+    blocks = -(-len(data) // _AES_BLOCK_SIZE)
+    keystream = b"".join(
+        cipher.encrypt(((counter + i) & _AES_MASK128).to_bytes(16, "big")) for i in range(blocks))
+    return _aes_xor(data, keystream)
+
+
+def ctr_crypt(key, counter_block, data, pure: bool = False) -> bytes:
+    """AES-CTR; encryption and decryption are the same operation.
+
+    The whole 16-byte ``counter_block`` is ONE big-endian 128-bit counter, incremented once
+    per block and wrapping ``ff..ff -> 00..00`` (NIST SP 800-38A, OpenSSL
+    ``CRYPTO_ctr128_encrypt``, OpenSSH ``aes128/192/256-ctr`` and the ``aes256-ctr`` of
+    ``sshkey_unshield_private()``) -- not GCM's 32-bit ``inc32`` and not the bit-masked SIV
+    counter.  ``data`` may have any length; a partial last block uses a truncated keystream.
+    ``pure=True`` never touches ``cryptography`` (as if ``MEMDIVER_PUREPY_CRYPTO=1``).
+    """
+    key = _aes_checked_key(key)
+    counter_block = _aes_single_block(counter_block)
+    data = bytes(data)
+    ops = _aes_cryptography(pure)
+    if ops is not None:
+        return _aes_fast(ops, key, ops[2].CTR(counter_block), data, True)
+    return _aes_ctr_pure(key, int.from_bytes(counter_block, "big"), data)
 
 
 # --------------------------------------------------------------------------- XTS (dm-crypt plain64)

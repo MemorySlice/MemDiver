@@ -7,7 +7,7 @@ matches the peer table, an fscrypt key identifier recomputed from the kernel's H
 
 What lives here
 ---------------
-* ``aes``           -- AES block/ECB/CBC/XTS/GCM/SIV, dm-crypt ESSIV, and the exact key-schedule
+* ``aes``           -- AES block/ECB/CBC/CTR/XTS/GCM/SIV, dm-crypt ESSIV, and the exact key-schedule
   layouts the kernel keeps in ``struct crypto_aes_ctx`` (``key_enc`` / ``key_dec``).
 * ``serpent``       -- Serpent in the Linux (NESSIE) byte order, bitsliced ECB, and
   ``kernel_ctx`` / ``key_from_ctx`` for ``struct serpent_ctx`` (post-S-box subkeys). Pure Python.
@@ -17,10 +17,23 @@ What lives here
   cipher, which the caller passes in.
 * ``chacha``        -- ChaCha20, HChaCha20, Poly1305 and (X)ChaCha20-Poly1305, pure Python only:
   the no-library tier of the gocryptfs format oracle (XChaCha vaults).
+* ``keyscan``       -- the stdlib scan core of ``memdiver.keyscan``: AES key schedules (natural and
+  word-swapped) and ChaCha20 states found without a protocol; proof class D, role unknown.
 * ``x25519``        -- RFC 7748 X25519 (WireGuard static and ephemeral keys), clamping.
+* ``ed25519``       -- RFC 8032 Ed25519 public key from a 32-byte seed (proves an OpenSSH Ed25519
+  private key re-derives its public key). Pure Python.
+* ``nist_ec``       -- NIST P-256/P-384/P-521 ``d * G`` and the on-curve check (proves an OpenSSH
+  ECDSA private key). Pure Python.
+* ``openssh_shield`` -- OpenSSH (>= 8.1) shielded private keys: finds ``struct sshkey``'s shield
+  members, unshields (SHA-512 of the 16 KiB pre-key, AES-256-CTR) and proves the key pair by
+  re-derivation; the core of ``memdiver.ssh_hostkeys`` and the ``openssh_shielded_key`` finder.
 * ``hkdf_midstate`` -- pure-Python SHA-512 compression and HMAC/HKDF-Expand resumed from the
   HMAC-SHA512 ipad/opad midstates that fscrypt keeps instead of its HKDF PRK, plus the
   parsers for both kernel layouts of that state and fscrypt's info-string/identifier rules.
+* ``cpython_heap`` -- CPython's object layout and pymalloc allocator, symbol-free: pool headers
+  validated in anonymous memory, blocks live/freed/virgin from the pool free lists, objects typed
+  through ``ob_type -> tp_name``, ``bytes``/``int`` decoders (3.8-3.13); the core of MemDiver's
+  opt-in ``cpython`` heap allocator.
 
 The self-contained rule (enforced by ``tests/test_vol3plugins_secrets_aes.py``)
 --------------------------------------------------------------------------------

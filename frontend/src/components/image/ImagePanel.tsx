@@ -27,7 +27,7 @@ import { useImageJob } from "./useImageJob";
 /** The image path is typed key by key: only a path that has rested is probed. */
 const PROBE_DEBOUNCE_MS = 300;
 
-type Intent = { kind: "open" } | { kind: "kernel" } | { kind: "extract"; pid: number };
+type Intent = ({ kind: "open" } | { kind: "kernel" } | { kind: "extract"; pid: number }) & { sourceView?: string };
 
 const inputClass =
   "w-full px-2 py-1 text-xs rounded border border-[var(--md-border)] bg-[var(--md-bg-secondary)]";
@@ -35,9 +35,14 @@ const buttonClass =
   "px-2 py-1 text-xs rounded border border-[var(--md-border)] hover:bg-[var(--md-bg-hover)] disabled:opacity-40";
 
 /** Probe, profile and view actions for a full memory image, plus its process list. */
-export function ImagePanel() {
+export function ImagePanel({ section = "all", sourcePath = "", onProcessPlugin }: {
+  section?: "all" | "image" | "processes";
+  sourcePath?: string;
+  onProcessPlugin?: (plugin: string) => void;
+} = {}) {
   const { t } = useTranslation("image");
-  const imagePath = useImageStore((s) => s.imagePath);
+  const configuredImagePath = useImageStore((s) => s.imagePath);
+  const imagePath = configuredImagePath || sourcePath;
   const isfPath = useImageStore((s) => s.isfPath);
   const caseDir = useImageStore((s) => s.caseDir);
   const storedKernelView = useImageStore((s) => s.kernelViewPath);
@@ -45,21 +50,22 @@ export function ImagePanel() {
   const { setImagePath, setIsfPath, setCaseDir, setKernelViewPath } = useImageStore.getState();
   const activePath = useActiveDump()?.path ?? "";
   // The process list reads a kernel/process view: the one opened here, or the active .mdview.
-  const kernelView = storedKernelView || (isMdview(activePath) ? activePath : "");
+  const kernelView = isMdview(activePath) ? activePath : storedKernelView;
 
   const probe: ImageProbe | null = useImageStore((s) => s.probes[imagePath.trim()]) ?? null;
   const [probing, setProbing] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [rows, setRows] = useState<ProcessRow[]>([]);
+  const [processList, setProcessList] = useState<{ viewPath: string; rows: ProcessRow[] } | null>(null);
+  const rows = processList?.viewPath === kernelView ? processList.rows : [];
   const [isfDraft, setIsfDraft] = useState(isfPath);
   const intent = useRef<Intent>({ kind: "open" });
   const latestProbe = useRef(0);
 
   const runProbe = useCallback(async (banners: boolean) => {
-    if (!imagePath.trim()) return;
+    if (section === "processes" || !imagePath.trim()) return;
     // Only the newest probe may write: a slow answer for an older path is dropped.
     const ticket = ++latestProbe.current;
-    const live = () => ticket === latestProbe.current && useImageStore.getState().imagePath === imagePath;
+    const live = () => ticket === latestProbe.current && (useImageStore.getState().imagePath || sourcePath) === imagePath;
     setProbing(true);
     setError(null);
     try {
@@ -77,7 +83,7 @@ export function ImagePanel() {
     } finally {
       if (live()) setProbing(false);
     }
-  }, [imagePath, isfPath]);
+  }, [imagePath, isfPath, section, sourcePath]);
 
   useEffect(() => {
     latestProbe.current += 1;
@@ -94,6 +100,7 @@ export function ImagePanel() {
   const extractJob = useImageJob<ExtractResult>();
   const viewJob = useImageJob<OpenViewResult>((result) => {
     const current = intent.current;
+    if (current.sourceView && current.sourceView !== kernelView) return;
     // The backend's `ViewDescriptor.to_dict()` OMITS `profile` when the view has none, so
     // a descriptor without the key (or with `profile: null`) is a profile-less view.
     invalidateImageViewFacts(result.view_path);
@@ -121,18 +128,22 @@ export function ImagePanel() {
   const gate = processListGate(kernelView, facts, primedProfile);
   useEffect(() => {
     setNeedsProfile(false);
-    if (gate !== "list") { setRows([]); return; }
+    if (section === "image" || gate !== "list") { setProcessList(null); return; }
     let cancelled = false;
     listImageProcesses(kernelView)
-      .then((list) => { if (!cancelled) setRows(list.processes); })
+      .then((list) => {
+        if (cancelled) return;
+        if (list.capture_id) useSelectionStore.getState().setCaptureId(list.capture_id);
+        setProcessList({ viewPath: kernelView, rows: list.processes });
+      })
       .catch((err) => {
         if (cancelled) return;
-        setRows([]);
+        setProcessList(null);
         if (failureCode(err) === "kernel_view_required") setNeedsProfile(true);
         else setError(readableFailure(err));
       });
     return () => { cancelled = true; };
-  }, [kernelView, gate]);
+  }, [kernelView, gate, section]);
 
   const openView = (view: ImageViewKind, next: Intent, pid?: number, extra: Partial<OpenViewArgs> = {}) => {
     intent.current = next;
@@ -140,14 +151,19 @@ export function ImagePanel() {
       image_path: imagePath.trim(), view, pid, isf: isfPath || undefined, case_dir: caseDir.trim(), ...extra,
     }));
   };
-  const rowOpen = (row: ProcessRow) => openView("process", { kind: "open" }, row.pid);
-  const rowExtract = (row: ProcessRow) => openView("process", { kind: "extract", pid: row.pid }, row.pid);
+  const openProcess = (row: ProcessRow, next: Intent) => {
+    intent.current = { ...next, sourceView: kernelView };
+    void viewJob.start(() => startOpenViewJob({ view_path: kernelView, view: "process", pid: row.pid }));
+  };
+  const rowOpen = (row: ProcessRow) => openProcess(row, { kind: "open" });
+  const rowExtract = (row: ProcessRow) => openProcess(row, { kind: "extract", pid: row.pid });
   const busy = viewJob.state.status === "running" || extractJob.state.status === "running";
   const hasImage = imagePath.trim() !== "";
   const extracted = extractJob.state.result;
 
   return (
-    <div data-testid="image-panel" className="p-2 space-y-3 overflow-auto h-full text-xs">
+    <div data-testid="image-panel" className="p-3 space-y-3 overflow-auto h-full text-sm">
+      {section !== "processes" && <>
       <h3 className="font-semibold md-text-accent">{t("title")}</h3>
       <label className="block space-y-1">
         <span className="md-text-secondary">{t("pathLabel")}</span>
@@ -214,6 +230,8 @@ export function ImagePanel() {
       </div>
       <KernelViewVariants disabled={!hasImage || busy} caseDir={caseDir}
         onOpen={(extra) => openView("kernel", { kind: "kernel" }, undefined, extra)} />
+      </>}
+      {error && section === "processes" && <ImageError message={error} />}
       <JobStatus state={viewJob.state} label={t("views.opening")} testId="view-progress" />
       <JobStatus state={extractJob.state} label={t("extract.running", {
         pid: intent.current.kind === "extract" ? intent.current.pid : "" })} testId="extract-progress" />
@@ -225,7 +243,11 @@ export function ImagePanel() {
         </p>
       )}
 
-      <h4 className="font-semibold md-text-secondary">{t("processes.title")}</h4>
+      {section !== "image" && <>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h4 className="font-semibold md-text-secondary">{t("processes.title")}</h4>
+        {onProcessPlugin && <button type="button" onClick={() => onProcessPlugin("")} className={buttonClass}>{t("processes.openVol3")}</button>}
+      </div>
       {gate === "wait" && <p role="status" className="md-text-muted">{t("processes.loading")}</p>}
       {(gate === "needProfile" || (gate === "list" && needsProfile)) &&
         <p className="md-text-muted" data-testid="processes-need-profile">{t("processes.needProfile")}</p>}
@@ -234,7 +256,20 @@ export function ImagePanel() {
           selectedPid={selectedPid} onSelect={(row) => useSelectionStore.getState().setPid(row.pid)} />}
       {(gate === "none" || gate === "physical") &&
         <p className="md-text-muted" data-testid="processes-need-kernel-view">{t("processes.needKernelView")}</p>}
-      {hasImage && <SiblingsSection />}
+      {selectedPid !== null && !needsProfile && gate === "list" && onProcessPlugin && (
+        <section className="rounded-md border border-[var(--md-border)] p-2">
+          <h5 className="mb-2 text-xs font-semibold">{t("processes.vol3ForPid", { pid: selectedPid })}</h5>
+          <div className="flex flex-wrap gap-1">
+            {["linux.proc.Maps", "linux.elfs.Elfs", "linux.lsof.Lsof"].map((plugin) => (
+              <button type="button" key={plugin} className={buttonClass} onClick={() => onProcessPlugin(plugin)}>
+                {plugin.replace(/^linux\./, "").replace(/\.(Elfs|Lsof)$/, "")}
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+      {hasImage && (!sourcePath || configuredImagePath === sourcePath) && <SiblingsSection />}
+      </>}
     </div>
   );
 }

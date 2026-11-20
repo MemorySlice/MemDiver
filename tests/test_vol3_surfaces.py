@@ -37,8 +37,8 @@ def test_cli_registers_every_action():
     from memdiver.cli.vol3 import _VOL3_HANDLERS
     assert set(_VOL3_HANDLERS) == {"list", "describe", "run", "query", "annotate",
                                    "scaffold", "check", "import", "write-config",
-                                   "source", "fixture", "plugin-dir", "synthesize", "exec",
-                                   "referee"}
+                                   "source", "fixture", "plugin-dir", "synthesize", "discover",
+                                   "exec", "referee"}
 
 
 def test_cli_without_action_prints_choices(capsys):

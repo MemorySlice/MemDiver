@@ -138,8 +138,10 @@ def test_detect_context_is_lazy():
     assert ctx.regions == [] and ctx.modules == []
 
 
-def test_reduce_ready_kinds_is_ptmalloc2_only():
-    assert registry.reduce_ready_kinds() == (AllocatorKind.PTMALLOC2,)
+def test_reduce_ready_kinds_are_cpython_and_ptmalloc2():
+    # Was (AllocatorKind.PTMALLOC2,): cpython is reduce-ready since it is
+    # auto-detected (2026-11-20), in registry priority order.
+    assert registry.reduce_ready_kinds() == (AllocatorKind.CPYTHON, AllocatorKind.PTMALLOC2)
 
 
 def test_third_party_descriptor_defaults_not_reduce_ready(restore_registry):

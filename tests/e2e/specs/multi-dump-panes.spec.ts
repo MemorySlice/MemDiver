@@ -209,7 +209,7 @@ test.describe("multi-dump side-by-side panes", () => {
     // pane count so the user is not guessing what "side by side" will produce.
     await expect(sideBySide).toBeEnabled();
     await expect(sideBySide).not.toHaveAttribute("aria-disabled", "true");
-    await expect(sideBySide).toHaveText("Side by side (2)");
+    await expect(sideBySide).toHaveText("Split (2)");
 
     // --- 4. Two panes render, once a consensus describes the selection.
     await sideBySide.click();

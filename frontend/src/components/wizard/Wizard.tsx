@@ -4,8 +4,9 @@ import { useTranslation } from "react-i18next";
 import { WizardImageSetup } from "./WizardImageSetup";
 import { FileBrowser } from "@/components/wizard/FileBrowser";
 import { getPathInfo } from "@/api/client";
-import { useAppStore, APP_MODES, VERIFICATION_ALGORITHMS, EXPLORATION_ALGORITHMS } from "@/stores/app-store";
+import { useAppStore, VERIFICATION_ALGORITHMS, EXPLORATION_ALGORITHMS } from "@/stores/app-store";
 import { useDebounced } from "@/hooks/useDebounced";
+import { ModeBanner } from "@/components/analysis/ModeBanner";
 import { Modal } from "@/components/common/Modal";
 import { SessionLanding } from "@/components/landing/SessionLanding";
 import { SessionIcon } from "@/components/common/SessionIcon";
@@ -38,7 +39,7 @@ function StepIndicator({ steps, current, summaries }: { steps: string[]; current
       {steps.map((step, index) => (
         <li key={step} aria-current={index === current ? "step" : undefined}
           className={`flex items-center gap-2 rounded-lg border px-3 py-2 ${index === current ? "border-[var(--md-accent-blue)]" : "border-transparent"}`}>
-          <span className={`grid h-6 w-6 place-items-center rounded-full text-xs ${index === current ? "bg-[var(--md-accent-blue)] md-text-on-accent" : "bg-[var(--md-bg-secondary)]"}`}>
+          <span className={`grid h-6 w-6 place-items-center rounded-full text-xs ${index < current ? "wizard-step-complete" : index === current ? "bg-[var(--md-accent-blue)] md-text-on-accent" : "bg-[var(--md-bg-secondary)]"}`}>
             {index < current ? <SessionIcon name="check" size={12} /> : index + 1}
           </span>
           <span className="text-xs"><strong className="block">{t(STEP_INDICATOR_KEYS[step] ?? step)}</strong>
@@ -84,6 +85,16 @@ function StepSelectData({ error, override, setOverride, onInspect }: {
     return () => { current = false; };
   }, [restingPath, onInspect]);
   const detected = inspection?.path === inputPath.trim() ? inspection?.info : undefined;
+  const detectedKind = detected?.is_directory ? "directory"
+    : detected?.memory_kind === "image" ? "memory-image"
+      : detected?.memory_kind === "dump" ? "process-dump" : undefined;
+  const format = detected?.memory_format === "msl" ? t("step.selectData.memSliceFormat")
+    : detected?.extension || undefined;
+  const overrideChoices: { value: InputOverride; label: string }[] = [
+    { value: "auto", label: t("step.selectData.detect") },
+    { value: "dump", label: t("step.selectData.processDump") },
+    { value: "image", label: t("image:wizard.choice") },
+  ];
   const handleBrowseSelect = (path: string) => {
     setInputPath(path);
     setShowBrowser(false);
@@ -99,6 +110,7 @@ function StepSelectData({ error, override, setOverride, onInspect }: {
       <div className="flex gap-2">
         <input
           type="text"
+          aria-label={t("step.selectData.pathLabel")}
           value={inputPath}
           onChange={(e) => setInputPath(e.target.value)}
           placeholder={t("step.selectData.pathPlaceholder")}
@@ -113,23 +125,41 @@ function StepSelectData({ error, override, setOverride, onInspect }: {
         </button>
       </div>
 
-      <label className="flex items-center gap-2 text-sm">
-        {t("step.selectData.treatAs")}
-        <select value={override} onChange={(event) => setOverride(event.target.value as InputOverride)}
-          className="rounded border border-[var(--md-border)] p-2">
-          <option value="auto">{t("step.selectData.detect")}</option>
-          <option value="dump">{t("step.selectData.processDump")}</option>
-          <option value="image">{t("image:wizard.choice")}</option>
-        </select>
-      </label>
-
-      {detected && <p className="rounded bg-[var(--md-bg-secondary)] p-3 text-sm md-text-secondary">
-        {detected.is_directory ? t("step.selectData.detected", { type: t("landing:kind.directory") })
-          : detected.memory_kind === "image" ? t("step.selectData.detected", { type: t("landing:kind.memory-image") })
-            : detected.memory_kind === "dump" ? t("step.selectData.detected", { type: t("landing:kind.process-dump") })
-              : t("step.selectData.ambiguous")}
-        {detected.is_file && Number.isFinite(detected.file_size) && <span> · {formatBytes(detected.file_size)}</span>}
-      </p>}
+      <div className="flex flex-wrap items-center gap-3">
+        {detected && <p className={`min-w-64 flex-1 rounded border border-[var(--md-border)] p-3 text-sm
+          ${detectedKind ? "md-bg-success-subtle md-text-success" : "bg-[var(--md-bg-secondary)] md-text-secondary"}`}>
+          <SessionIcon name={detectedKind ? "status-success" : "status-info"} />{" "}
+          {detectedKind ? t("step.selectData.detected", { type: t(`landing:kind.${detectedKind}`) })
+            : t("step.selectData.ambiguous")}
+          {detected.memory_format === "msl" && <span> · {format}</span>}
+        </p>}
+        {(!detected?.is_directory || override !== "auto") && (
+          <div className="ml-auto flex flex-wrap items-center gap-2 text-sm" role="group" aria-label={t("step.selectData.treatAs")}>
+            <span className="md-text-secondary">{t("step.selectData.treatAs")}</span>
+            <div className="flex flex-wrap gap-1 rounded-lg border border-[var(--md-border)] bg-[var(--md-bg-secondary)] p-1">
+              {overrideChoices.map(({ value, label }) => (
+                <button type="button" key={value} aria-pressed={override === value}
+                  className={`rounded px-2 py-1 text-xs ${override === value
+                    ? "bg-[var(--md-bg-primary)] font-semibold text-[var(--md-text-primary)] shadow-sm"
+                    : "md-text-secondary hover:bg-[var(--md-bg-hover)]"}`}
+                  onClick={() => setOverride(value)}>{label}</button>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+      {detected?.is_file && Number.isFinite(detected.file_size) && (
+        <dl className="grid gap-2 sm:grid-cols-2">
+          {format && <div className="rounded border border-[var(--md-border)] p-3">
+            <dt className="text-xs md-text-muted">{t("step.selectData.format")}</dt>
+            <dd className="mt-1 font-mono text-sm">{format}</dd>
+          </div>}
+          <div className="rounded border border-[var(--md-border)] p-3">
+            <dt className="text-xs md-text-muted">{t("step.selectData.size")}</dt>
+            <dd className="mt-1 font-mono text-sm">{formatBytes(detected.file_size)}</dd>
+          </div>
+        </dl>
+      )}
 
       {error && <p className="text-sm" style={{ color: "var(--md-accent-red)" }}>{error}</p>}
 
@@ -265,7 +295,6 @@ function StepAnalysis() {
   const modeParam = isSingleFile ? "file" : (inputMode ?? undefined);
 
   const mode = useAppStore((s) => s.mode);
-  const setMode = useAppStore((s) => s.setMode);
   const allAlgos = mode === "verification" ? VERIFICATION_ALGORITHMS : EXPLORATION_ALGORITHMS;
 
   // Algorithm availability is decided server-side (GET
@@ -302,13 +331,7 @@ function StepAnalysis() {
     <div className="space-y-4">
       <h2 className="text-lg font-semibold md-text-accent">{t("step.analysis.title")}</h2>
 
-      <div className="flex flex-wrap gap-2" role="group" aria-label={t("analysis:modeBanner.modeLabel")}>
-        {APP_MODES.map((choice) => <button key={choice} data-testid={`wizard-mode-${choice}`}
-          aria-pressed={mode === choice} onClick={() => { if (mode !== choice) setMode(choice); }}
-          className={`rounded-lg border px-3 py-2 text-sm ${choice === mode ? "border-[var(--md-accent-blue)] bg-[var(--md-bg-selected)]" : "border-[var(--md-border)]"}`}>
-          {t(`analysis:modeBanner.${choice}Name`)}
-        </button>)}
-      </div>
+      <ModeBanner idPrefix="wizard-mode" />
       <div className="space-y-3">
         {/* Auto-Analyze option */}
         <button
@@ -599,7 +622,8 @@ export function Wizard() {
     <>
       <div inert aria-hidden="true"><SessionLanding background /></div>
       <Modal title={t("titleWithKind", { kind: t(`landing:kind.${kind}`) })}
-        icon={`kind-${kind}`} wide onClose={() => setAppView("landing")}
+        icon={`kind-${kind}`} iconClassName={`session-kind-tile session-kind-${kind}`}
+        description={t(`step.intro.${kind}`)} wide onClose={() => setAppView("landing")}
         testId="new-session-wizard" closeOnBackdrop={false}
         footer={<div className="flex w-full flex-wrap items-center gap-2">
           <span className="mr-auto text-xs md-text-muted">{regionPreview && t("summary", {

@@ -49,6 +49,12 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, TYPE_CHECKING
 
 from memdiver.app.pipeline.artifact_paths import resolve_artifact_dir
 from memdiver.app.pipeline.artifact_events import EmittingArtifactList
+from memdiver.app.pipeline.emit_proven import (
+    TEMPLATE_ANCHOR,
+    TEMPLATE_PROVEN,
+    ProvenEmitInputs,
+    emit_proven_plugin,
+)
 
 from memdiver.core.artifact_util import register_artifact, sha256_streamed
 
@@ -617,6 +623,7 @@ def _run_emit_plugin(
     ctx,
     artifact_dir: Path,
     artifacts: List[Dict[str, Any]],
+    proven: Optional["ProvenEmitInputs"] = None,
 ) -> Optional[Path]:
     """Emit a Vol3 plugin from the first hit, or return None if hits empty.
 
@@ -631,6 +638,11 @@ def _run_emit_plugin(
     writes ``<name>.py`` + ``<name>_fields.json``, and the generated plugin is
     byte-identical to the previous inline path. This wrapper keeps the artifact
     registration + cancel translation.
+
+    ``emit_params["template"] == "proven"`` (with *proven*, the run's sources and
+    oracle) branches, after the same empty-hits skip and clamp, to
+    :func:`_run_emit_proven`. Any other template -- ``"anchor"``, the default --
+    takes the unchanged anchor path below.
     """
     from memdiver.app import tools_pipeline
 
@@ -645,6 +657,11 @@ def _run_emit_plugin(
         return None
     hit_index = int(emit_params.get("hit_index", 0))
     hit_index = max(0, min(hit_index, len(hits) - 1))
+    if emit_params.get("template", TEMPLATE_ANCHOR) == TEMPLATE_PROVEN:
+        return _run_emit_proven(
+            hits[hit_index], emit_params, proven or ProvenEmitInputs((), None, None),
+            ctx=ctx, artifact_dir=artifact_dir, artifacts=artifacts,
+        )
     name = emit_params.get("name", "memdiver_plugin")
     description = emit_params.get("description")
     v_thresh = emit_params.get("variance_threshold")
@@ -694,6 +711,49 @@ def _run_emit_plugin(
         media_type="text/plain",
     )
     return output_path
+
+
+_PROVEN_ARTIFACTS = (
+    ("plugin", "vol3_plugin", "text/x-python"),
+    ("recipe", "vol3_plugin_recipe", "application/json"),
+    ("yara", "vol3_yara_rule", "text/plain"),
+    ("proof", "vol3_plugin_proof", "application/json"),
+)
+
+
+def _run_emit_proven(
+    hit: Dict[str, Any],
+    emit_params: Dict[str, Any],
+    proven: "ProvenEmitInputs",
+    *,
+    ctx,
+    artifact_dir: Path,
+    artifacts: List[Dict[str, Any]],
+) -> Optional[Path]:
+    """``template="proven"``: synthesize a self-proving plugin (``app.pipeline.emit_proven``).
+
+    Records ``summary["emit"]`` (template, proven, or the named refusal),
+    registers the written files, and translates the synthesis' cancel signal.
+    Returns the plugin path, or ``None`` on a refusal.
+    """
+    from memdiver.engine.progress import Cancelled
+
+    try:
+        record = emit_proven_plugin(
+            hit, emit_params, proven, emit=_producer_sink(ctx),
+            is_cancelled=ctx.is_cancelled, output_dir=artifact_dir / "emit_plugin",
+        )
+    except Cancelled as exc:
+        raise _CancelledByContext() from exc
+    files = record.pop("files")
+    for role, name, media_type in _PROVEN_ARTIFACTS:
+        if role in files:
+            register_artifact(
+                artifacts, artifact_dir, name=name,
+                relpath=f"emit_plugin/{files[role].name}", media_type=media_type,
+            )
+    proven.summary["emit"] = record
+    return files.get("plugin")
 
 
 def run_auto_floor_stage(
@@ -1033,6 +1093,9 @@ def _stage_emit_plugin(state: "PipelineState") -> None:
         ctx=state.ctx,
         artifact_dir=state.artifact_dir,
         artifacts=state.artifacts,
+        proven=ProvenEmitInputs(
+            state.source_paths, state.oracle_path, state.oracle_config, state.summary,
+        ),
     )
     state.summary["plugin_path"] = str(plugin_path) if plugin_path else None
 
@@ -1266,7 +1329,9 @@ def run_pipeline(params: Dict[str, Any], ctx) -> Dict[str, Any]:
       ``exhaustive``. The oracle config is NOT read from here — see the
       top-level ``oracle_config`` above.
     * ``emit`` (dict, optional): ``name``, ``description``, ``hit_index``,
-      ``min_static_ratio``.
+      ``min_static_ratio``, ``template`` (``"anchor"`` default, or ``"proven"``:
+      a self-proving plugin for a first-party format oracle, else a named
+      refusal in ``summary["emit"]``).
     * ``force_memory`` (bool, default False): bypass the consensus
       memory-budget guard (forwarded to the consensus stage as ``force=``).
       Without it an over-budget fold raises ``CapabilityError``

@@ -13,8 +13,8 @@ from __future__ import annotations
 import logging
 from typing import Callable, Dict, FrozenSet, List, NamedTuple, Optional, Tuple
 
-from memdiver.heap.allocators import (generic, golang, jemalloc, mallocng,
-                                      ptmalloc2, scudo)
+from memdiver.heap.allocators import (cpython, generic, golang, jemalloc,
+                                      mallocng, ptmalloc2, scudo)
 from memdiver.heap.detect import evidence_score, name_signals
 from memdiver.heap.model import AllocatorKind, Evidence
 from memdiver.heap.registry import (AllocatorDescriptor, DetectContext,
@@ -72,12 +72,13 @@ class BuiltinSpec(NamedTuple):
     parse: Optional[ParseFn] = None
     probe: Optional[ProbeFn] = None
     reduce_ready: bool = False
+    opt_in: bool = False
 
 
 def _parser_overrides() -> Dict[AllocatorKind, Tuple[ProbeFn, ParseFn]]:
     """Collect ``(probe, parse)`` pairs from every allocator parser module."""
     overrides: Dict[AllocatorKind, Tuple[ProbeFn, ParseFn]] = {}
-    for module in (ptmalloc2, scudo, mallocng, jemalloc, golang, generic):
+    for module in (ptmalloc2, scudo, mallocng, jemalloc, golang, generic, cpython):
         overrides.update(module.DESCRIPTOR_OVERRIDES)
     return overrides
 
@@ -87,10 +88,11 @@ _OVERRIDES = _parser_overrides()
 
 def _spec(kind: AllocatorKind, priority: int, levels: FrozenSet[str],
           *, partial: bool = False, heuristic: bool = False,
-          reduce_ready: bool = False) -> BuiltinSpec:
+          reduce_ready: bool = False, opt_in: bool = False) -> BuiltinSpec:
     probe, parse = _OVERRIDES[kind]
     return BuiltinSpec(kind, priority, levels, partial, heuristic,
-                       parse=parse, probe=probe, reduce_ready=reduce_ready)
+                       parse=parse, probe=probe, reduce_ready=reduce_ready,
+                       opt_in=opt_in)
 
 
 BUILTIN_SPECS: List[BuiltinSpec] = [
@@ -103,6 +105,15 @@ BUILTIN_SPECS: List[BuiltinSpec] = [
     # Above ptmalloc2: a cgo binary maps glibc too, but its validated Go heap
     # (probe_golang scores 1.0 only on validated mspans) is the primary allocator.
     _spec(AllocatorKind.GOLANG, 60, _levels("L0", "L1", "L2"), partial=True),
+    # Above ptmalloc2: a CPython process is also a glibc process, but its
+    # layout is the composite pymalloc + malloc heap (the ptmalloc2 chunks
+    # outside pymalloc pools stay in it). probe_cpython scores 0 without
+    # validated pools, so such a process still detects as ptmalloc2.
+    # reduce_ready: a session reduce ("auto") on a Python process must not
+    # turn unsupported now that it detects as cpython; user_data was checked
+    # on capture v2b's Paramiko processes (app/_pipeline_heap.py).
+    _spec(AllocatorKind.CPYTHON, 55, _levels("L0", "L1", "L2", "L3"),
+          reduce_ready=True),
     _spec(AllocatorKind.GENERIC, 0, _levels("L0", "L1"), heuristic=True),
 ]
 
@@ -112,7 +123,7 @@ def builtin_descriptor(spec: BuiltinSpec) -> AllocatorDescriptor:
         kind=spec.kind, detect=name_detector(spec.kind, spec.probe),
         parse=spec.parse, priority=spec.priority, levels=spec.levels,
         partial=spec.partial, heuristic=spec.heuristic,
-        reduce_ready=spec.reduce_ready,
+        reduce_ready=spec.reduce_ready, opt_in=spec.opt_in,
     )
 
 

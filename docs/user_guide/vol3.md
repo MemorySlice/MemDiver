@@ -216,6 +216,10 @@ image (default: every `ssh`, `sshd`, `dropbear` process). Each row names its pro
 `rejected` appears only when a trusted Tier A struct (K and its own key buffers) does not
 derive its keys. One matching key is never called a proof. `--export keylog` writes
 the OpenSSH keylog-patch `NEWKEYS` lines (proven keys only unless `--export-unverified`).
+`--export wireshark` writes `ssh_keys.wireshark.log` for Wireshark's `ssh.keylog_file`
+(`<KEXINIT cookie> SHARED_SECRET <K>`) for each proven K whose KEXINIT cookie is located in
+the same process (libssh, Paramiko); OpenSSH and Dropbear sessions get no line, since their
+processes no longer hold K (see the [plugin reference](../vol3/USAGE.md)).
 The wolfSSH layout is checked on captures of wolfSSH 1.4.20 only.
 
 ### WireGuard keys of userspace WireGuard: `memdiver.wireguard_go.WireGuardGo`

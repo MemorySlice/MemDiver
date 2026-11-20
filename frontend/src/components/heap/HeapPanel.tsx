@@ -43,13 +43,23 @@ export function HeapPanel({ dumpPath }: Props) {
         />
         <HeapLegend dumpPath={dumpPath} />
       </div>
-      <div className="flex-1 flex min-h-0">
-        <div className="flex-1 min-w-0 min-h-0 overflow-auto">
+      <div className="flex-1 flex flex-wrap lg:flex-nowrap min-h-0 overflow-auto">
+        <div className="flex-1 min-w-0 min-h-36 lg:min-h-0 overflow-auto">
           {view === "chunks" && <HeapChunkTable dumpPath={dumpPath} />}
           {view === "histogram" && <HistogramView dumpPath={dumpPath} />}
           {view === "freeLists" && <HeapFreeLists dumpPath={dumpPath} />}
         </div>
-        <aside className="w-72 shrink-0 border-l border-[var(--md-border)] overflow-auto">
+        {view === "chunks" && <aside className="hidden 2xl:flex flex-col w-64 shrink-0 min-h-0 overflow-auto border-l border-[var(--md-border)]">
+          <section aria-label={t("panels.histogram")} className="border-b border-[var(--md-border)]">
+            <h4 className="px-3 pt-2 text-xs font-semibold">{t("panels.histogram")}</h4>
+            <HistogramView dumpPath={dumpPath} />
+          </section>
+          <section aria-label={t("panels.freeLists")}>
+            <h4 className="px-3 pt-2 text-xs font-semibold">{t("panels.freeLists")}</h4>
+            <HeapFreeLists dumpPath={dumpPath} />
+          </section>
+        </aside>}
+        <aside aria-label={t("panels.inspector")} className="w-full lg:w-72 shrink-0 border-t lg:border-t-0 lg:border-l border-[var(--md-border)] overflow-auto md-bg-secondary">
           <HeapChunkInspector dumpPath={dumpPath} />
         </aside>
       </div>

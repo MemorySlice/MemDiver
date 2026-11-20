@@ -44,6 +44,18 @@ columns (``refused_rows``) a result whose rows ALL are ``refused`` counts as a N
 note ``code: detail``), never as a silent-empty failure and never as a pass. Neither column can prove
 anything (no ``Proven`` column; a proven row would still fail the negative control).
 
+Two more opt-in columns follow the same rules:
+
+* ``memdiver.keyscan.KeyScan --pid P``: the selector is chosen like Extract's (same P, same no-selector
+  fallback, no ``--out-dir``); it is a ``refused_rows`` column too, so all-``refused`` rows are a NAMED
+  REFUSAL. It has no feature, so a proven row fails the negative control.
+* ``memdiver.ssh_hostkeys.SSHHostKeys`` (OpenSSH shielded sshd host keys / ssh-agent keys, unshielded and
+  proven): NO selector, its default scope is every ``sshd``, ``sshd-session``, ``sshd-auth``,
+  ``ssh-agent`` and ``ssh`` process. Its ``Verdict`` column is judged like any verdict column, and it
+  targets feature ``ssh``: a proven host key passes on a reference capture whose sidecar lists ``ssh``
+  (all six run an OpenSSH sshd), while a proven host key on a capture without that feature (no
+  OpenSSH server), or on the image corpus without an allowlist entry, fails the negative control.
+
 Resumable: cells already in ``--results`` are skipped. At most two vol processes run at once and
 never two on the same (tree, image), because one private ``--cache-path`` per pair is not safe to
 share.
@@ -120,6 +132,8 @@ DEFAULT_PLUGINS: Tuple[PluginSpec, ...] = (
 EXTRA_PLUGINS: Tuple[PluginSpec, ...] = (
     PluginSpec("memdiver.sibling_diff.SiblingDiff", target="comm", refused_rows=True),
     PluginSpec("memdiver.extract.Extract", target="pid", refused_rows=True, scratch_out_dir=True),
+    PluginSpec("memdiver.keyscan.KeyScan", target="pid", refused_rows=True),
+    PluginSpec("memdiver.ssh_hostkeys.SSHHostKeys", feature="ssh"),
 )
 
 #: The six published reference captures of the secrets corpus (v1 4-level, v1 LA57, v2b, v2c, v2d, v2e).
@@ -654,7 +668,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--workers", type=int, default=MAX_WORKERS)
     parser.add_argument("--plugin", action="append", default=[], help="substring filter (repeatable)")
     parser.add_argument("--extra", action="store_true",
-                        help="also run EXTRA_PLUGINS (sibling_diff, extract); default columns unchanged")
+                        help="also run EXTRA_PLUGINS (sibling_diff, extract, keyscan, ssh_hostkeys); "
+                             "default columns unchanged")
     parser.add_argument("--image", action="append", default=[], help="substring filter (repeatable)")
     parser.add_argument("--allowlist", type=Path, help="JSON list of [plugin, image-stem] allowed to prove")
     parser.add_argument("--known-limits", type=Path,

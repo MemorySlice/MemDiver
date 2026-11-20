@@ -1075,6 +1075,10 @@ _MCP_TOOL_PRODUCERS = {
     "consensus_regions": "class_regions_result",
     # R3's in-image sibling differential. Mirrors its producer 1:1.
     "image_sibling_diff": "sibling_diff_result",
+    # J4's blind run. Mirrors its producer 1:1 (minus on_progress / is_cancelled).
+    "vol3_discover": "discover_keys_result",
+    # L2's one-call pipeline. Mirrors its producer 1:1 (minus on_progress / is_cancelled).
+    "pipeline_run": "pipeline_run",
 }
 #: Producer params that are orchestration internals, never surfaced on any tool.
 #: ``key_material`` is the resolved dict a surface *builds* from the individual
@@ -1117,6 +1121,8 @@ def test_mcp_pipeline_tools_expose_all_producer_params():
         tools_consensus,
         tools_inspect,
         tools_pipeline,
+        tools_discover,
+        tools_pipeline_run,
         tools_sibling_diff,
     )
     from memdiver.mcp_server.server import create_server
@@ -1133,6 +1139,8 @@ def test_mcp_pipeline_tools_expose_all_producer_params():
         "aligned_window_result": tools_consensus,
         "class_regions_result": tools_consensus,
         "sibling_diff_result": tools_sibling_diff,
+        "discover_keys_result": tools_discover,
+        "pipeline_run": tools_pipeline_run,
     }
 
     problems = []

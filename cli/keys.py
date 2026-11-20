@@ -36,7 +36,7 @@ def add_keys_parser(sub) -> None:
                       help="Window start, in --view coordinates (decimal or 0x hex)")
     scan.add_argument("--length", type=lambda x: int(x, 0), help="Window length in bytes")
     scan.add_argument("--heap-policy", dest="heap_policy", choices=HEAP_POLICIES,
-                      default="annotate", help="off | annotate | mask (default: annotate)")
+                      default="annotate", help="off | annotate | mask | user_data (default: annotate)")
     scan.add_argument("--params", type=_json_object, help="JSON finder params, e.g. '{\"stride\": 4}'")
     scan.add_argument("--case", dest="case_dir",
                       help="Case directory: register the key_hits table + key_hit annotations")

@@ -462,3 +462,36 @@ body {
 .session-kind-memory-image { color: var(--md-accent-blue); background: color-mix(in srgb, currentColor 12%, transparent); }
 .session-kind-directory { color: var(--md-accent-cyan); background: color-mix(in srgb, currentColor 12%, transparent); }
 .session-kind-empty { color: var(--md-text-secondary); background: var(--md-bg-secondary); }
+
+.session-kind-tile {
+  display: grid;
+  flex: none;
+  width: 2rem;
+  height: 2rem;
+  place-items: center;
+  border-radius: 0.5rem;
+}
+.session-kind-tile.session-kind-empty,
+.session-empty-hint {
+  background: color-mix(in srgb, var(--md-text-secondary) 12%, var(--md-bg-primary));
+}
+.session-empty-hint {
+  display: inline-block;
+  border-radius: 0.25rem;
+  padding-inline: 0.25rem;
+  color: var(--md-text-secondary);
+  font-size: 0.75rem;
+}
+.session-recovery-banner {
+  border-color: color-mix(in srgb, var(--md-accent-orange) 45%, var(--md-border));
+  background: color-mix(in srgb, var(--md-accent-orange) 9%, var(--md-bg-primary));
+}
+.session-recovery-icon {
+  display: inline-flex;
+  align-items: center;
+  color: var(--md-accent-orange);
+}
+.wizard-step-complete {
+  background: var(--md-accent-green);
+  color: var(--md-bg-primary);
+}

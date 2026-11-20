@@ -57,6 +57,10 @@ def add_image_parser(sub) -> None:
                              help="Extract a process .mdview into an .msl file")
     ext.add_argument("view", metavar="VIEW", help="process .mdview descriptor")
     ext.add_argument("--out", required=True, dest="out_path", help="Output .msl path")
+    ext.add_argument("--share-pids", type=_pid_list, default=None, metavar="PIDS",
+                     help="Classify the share-class block against this sibling group "
+                          "(e.g. 11794,11848,11892,11948; the view's pid is added), so the "
+                          ".msl files of the group support frames=private on their own")
     _add_siblings_parser(actions)
     _add_sibling_diff_parser(actions)
 
@@ -152,6 +156,10 @@ def _cmd_image_processes(args: argparse.Namespace) -> int:
 
 def _cmd_image_extract(args: argparse.Namespace) -> int:
     from memdiver.app.tools_image import image_extract_process_result
+    share_pids = getattr(args, "share_pids", None)
+    if share_pids:
+        return emit(args, image_extract_process_result(args.view, args.out_path,
+                                                       share_pids=share_pids).payload)
     return emit(args, image_extract_process_result(args.view, args.out_path).payload)
 
 

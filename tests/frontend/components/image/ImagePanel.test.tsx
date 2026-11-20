@@ -5,6 +5,7 @@ import "@/i18n";
 
 import { stubVirtualizerLayout } from "../../helpers/virtualizer";
 import type { ProcessRow } from "@/api/image";
+import { useAppStore } from "@/stores/app-store";
 import { useDumpStore } from "@/stores/dump-store";
 import { useImageStore } from "@/stores/image-store";
 
@@ -266,6 +267,29 @@ describe("ImagePanel", () => {
     fireEvent.click(within(result).getByText("Open"));
     await waitFor(() => expect(useDumpStore.getState().dumps.at(-1)?.format).toBe("msl"));
     expect(useDumpStore.getState().dumps.some((d) => d.path === "/cases/p30.mdview")).toBe(false);
+  });
+
+  it.each([
+    "Open process view 30",
+    "Extract to .msl 30",
+  ])("uses the active descriptor for %s despite another image in settings", async (action) => {
+    const kernel = "/cases/b/kernel.mdview";
+    useAppStore.setState({ inputPath: kernel, inputMode: "file" });
+    useImageStore.setState({
+      imagePath: "/a.lime",
+      isfPath: "/a.isf.json",
+      caseDir: "/cases/a",
+      kernelViewPath: "/cases/a/kernel.mdview",
+      viewHasProfile: { [kernel]: true },
+    });
+    api.startOpenViewJob.mockResolvedValue({ task_id: "tv", status: "pending" });
+
+    render(<ImagePanel section="processes" sourcePath="/b.lime" />);
+    await screen.findAllByTestId("process-row");
+    expect(api.listImageProcesses).toHaveBeenCalledWith(kernel);
+    fireEvent.click(screen.getByLabelText(action));
+    expect(api.startOpenViewJob).toHaveBeenCalledWith({ view_path: kernel, view: "process", pid: 30 });
+    useAppStore.setState({ inputPath: "", inputMode: "dataset" });
   });
 
   it("shows a failed job as a readable error", async () => {

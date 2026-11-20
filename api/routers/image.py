@@ -29,11 +29,13 @@ from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter
 
+from memdiver.api.path_policy import admit_read_path, allowed_roots
 from memdiver.api.dependencies import task_manager_or_503
 from memdiver.api.routers._common import StrictModel, submit_job
 from memdiver.api.routers.annotations import contained_case_dir
 from memdiver.app import tools_image
 from memdiver.core.path_sandbox import is_bare_case_name
+from memdiver.core.service_errors import CapabilityError
 
 router = APIRouter()
 
@@ -47,7 +49,8 @@ class ProfileRequest(StrictModel):
 
 
 class OpenViewRequest(StrictModel):
-    image_path: str
+    image_path: Optional[str] = None
+    view_path: Optional[str] = None
     view: str
     pid: Optional[int] = None
     isf: Optional[str] = None
@@ -126,11 +129,22 @@ def profile_image(req: ProfileRequest):
 @router.post("/open-view")
 def open_view(req: OpenViewRequest):
     """Submit the job that writes a ``.mdview`` for one view of the image."""
+    case_dir = _case_target(req.case_dir)
+    if req.view_path and not (req.case_dir or req.out_path):
+        source = admit_read_path(req.view_path).resolve()
+        candidate = source.parent.parent
+        if source.parent.name == "views" and (candidate / "case.json").is_file():
+            try:
+                case_dir = contained_case_dir(str(candidate))
+            except CapabilityError:
+                # A read-only source case can still produce views in the default case.
+                pass
     return _submit("open_view", {
         "image_path": req.image_path, "view": req.view, "pid": req.pid, "isf": req.isf,
-        "case_dir": _case_target(req.case_dir), "out_path": _contained(req.out_path),
+        "case_dir": case_dir, "out_path": _contained(req.out_path),
         "no_profile": req.no_profile, "paging": req.paging, "draft": req.draft,
-        "draft_version": req.draft_version})
+        "draft_version": req.draft_version, "view_path": req.view_path,
+        "source_read_roots": [str(root) for root in allowed_roots()] if req.view_path else None})
 
 
 @router.get("/processes")

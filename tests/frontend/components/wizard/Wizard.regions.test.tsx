@@ -38,8 +38,8 @@ function preview(isMsl: boolean): ImportPreview {
     format: isMsl ? "msl" : "elf_core",
     is_msl: isMsl,
     regions: [],
-    totals: { heap: { count: 1, bytes: 4096 }, stack: { count: 1, bytes: 4096 }, image_code: { count: 2, bytes: 8192 } },
-    summary: { included_count: 4, included_bytes: 16384, excluded_count: 0, excluded_bytes: 0 },
+    totals: { heap: { count: 1, bytes: 4096 }, stack: { count: 1, bytes: 4096 }, unclassified: { count: 1, bytes: 4096 }, image_code: { count: 2, bytes: 8192 } },
+    summary: { included_count: 5, included_bytes: 20480, excluded_count: 0, excluded_bytes: 0 },
     notes: [],
   };
 }
@@ -48,7 +48,7 @@ async function reachRegions(path: string, ext: string, isMsl: boolean) {
   getPathInfo.mockResolvedValue(fileInfo(ext));
   previewImport.mockResolvedValue(preview(isMsl));
   render(<ThemeProvider><Wizard /></ThemeProvider>);
-  fireEvent.change(screen.getByPlaceholderText(/path/i), { target: { value: path } });
+  fireEvent.change(screen.getByRole("textbox", { name: "File or directory" }), { target: { value: path } });
   fireEvent.click(screen.getByRole("button", { name: "Next" }));
   await screen.findByTestId("region-select-step");
   await screen.findByTestId("region-summary");

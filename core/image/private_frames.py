@@ -240,7 +240,15 @@ def restrict_to_private_frames(
 
     Raises ``CapabilityError`` (:data:`FRAMES_UNAVAILABLE`) unless every source is an
     opened process view (``.mdview``) of the same image with a distinct pid.
+
+    When every source is an image-extracted ``.msl`` (one carrying the
+    ``memdiver.shareclass/1`` block) and no ``classifier`` is given, the classes come from
+    the blocks (:func:`~memdiver.core.image.msl_private_frames.classify_msl_sources`), the
+    pid from each block's subject, and no image is reopened. Raw and mixed inputs take the
+    view path above unchanged.
     """
+    if classifier is None and all_image_extracted_msl(sources):
+        return _restrict_msl_sources(sources)
     require_sibling_views(sources)
     classification, spans = _run_classifier(classifier or classify_view_sources, sources)
     wrapped = [PrivateFrameSource(src, s) for src, s in zip(sources, spans)]
@@ -249,6 +257,41 @@ def restrict_to_private_frames(
          "captured_bytes": w.captured_bytes(), "private_bytes": w.private_bytes(),
          "bytes_by_class": w.bytes_by_class()}
         for src, w in zip(sources, wrapped)], classification=classification)
+    return wrapped, report
+
+
+def all_image_extracted_msl(sources: Sequence[Any]) -> bool:
+    """True when every source is an open ``.msl`` whose verified segments hold a share-class block."""
+    if not sources:
+        return False
+    return all(_msl_share_map(src) is not None for src in sources)
+
+
+def _msl_share_map(source: Any) -> Optional[Any]:
+    """The share-class map of an open ``.msl`` source, or None (not an ``.msl``, no block)."""
+    if getattr(source, "format_name", None) != "msl":
+        return None
+    get_reader = getattr(source, "get_reader", None)
+    try:
+        return get_reader().share_classes() if get_reader is not None else None
+    except Exception:  # noqa: BLE001 - an unreadable block is "no block": the view path decides
+        return None
+
+
+def _restrict_msl_sources(
+    sources: Sequence[Any],
+) -> Tuple[List[PrivateFrameSource], PrivateFramesReport]:
+    """:func:`restrict_to_private_frames` over image-extracted ``.msl`` files, blocks only."""
+    from memdiver.core.image.msl_private_frames import (classify_msl_sources,
+                                                         msl_share_class_map)
+    spans = classify_msl_sources(sources)
+    wrapped = [PrivateFrameSource(src, s) for src, s in zip(sources, spans)]
+    report = PrivateFramesReport([
+        {"path": str(getattr(src, "path", "")),
+         "pid": int(msl_share_class_map(src).subject_pid),
+         "captured_bytes": w.captured_bytes(), "private_bytes": w.private_bytes(),
+         "bytes_by_class": w.bytes_by_class()}
+        for src, w in zip(sources, wrapped)])
     return wrapped, report
 
 

@@ -104,9 +104,15 @@ def detect_in_context(ctx: DetectContext,
 
 
 def rank_candidates(ctx: DetectContext) -> List[Candidate]:
-    """Every registered detector's score on *ctx*, best first."""
+    """Every registered detector's score on *ctx*, best first.
+
+    Opt-in allocators (``AllocatorDescriptor.opt_in``) are not ranked: only
+    an explicit hint selects them.
+    """
     candidates = []
     for desc in registered_allocators():
+        if desc.opt_in:
+            continue
         result = run_detector(desc, ctx)
         candidates.append(Candidate(desc.kind, result.score, result.evidence))
     # sorted() is stable, so equal scores keep registry priority order.

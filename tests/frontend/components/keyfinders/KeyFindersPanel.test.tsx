@@ -236,4 +236,16 @@ describe("KeyFindersPanel", () => {
     const { default: i18n } = await import("@/i18n");
     expect(i18n.exists("keyfinders:run.noPayload")).toBe(true);
   });
+
+  it("offers heap_policy user_data and sends it with the scan", async () => {
+    api.scanKeyFinders.mockResolvedValue(result({ heap_policy: "user_data" }));
+    await openPanel();
+    const button = screen.getByTestId("keyfinders-heap-user_data");
+    expect(button).toHaveTextContent("User data");
+    fireEvent.click(button);
+    expect(button).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(screen.getByTestId("keyfinders-run"));
+    await screen.findByTestId("keyfinders-table");
+    expect(api.scanKeyFinders).toHaveBeenCalledWith(expect.objectContaining({ heap_policy: "user_data" }));
+  });
 });

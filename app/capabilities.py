@@ -169,6 +169,15 @@ CAPABILITIES: Tuple[Capability, ...] = (
          ("library", "cli", "web", "mcp")),
     _cap("pipeline.emit_plugin", "memdiver.app.tools_pipeline.emit_plugin",
          ("library", "cli", "web", "mcp")),
+    # L2: the whole pipeline in ONE inline call (consensus -> search_reduce ->
+    # brute_force -> [escalate] -> [nsweep] -> [emit_plugin], plus the escalation
+    # verdict). A thin producer over app.pipeline.pipeline_runner.run_pipeline,
+    # the very stage composition POST /api/pipeline/run submits as a job -- so web
+    # is wired through that runner, like the pipeline.* stages above (the route
+    # stays an async-dispatch EXEMPT_ROUTES entry). CLI ``memdiver pipeline run``,
+    # MCP ``pipeline_run``.
+    _cap("pipeline.run", "memdiver.app.tools_pipeline_run.pipeline_run",
+         ("library", "cli", "web", "mcp")),
     _cap("pipeline.export_pattern", "memdiver.app.tools_pipeline.export_pattern",
          ("library", "cli", "web", "mcp")),
     # The exact COMPLEMENT of ``export.key_pattern``: "I know the offset, I do
@@ -422,6 +431,10 @@ CAPABILITIES: Tuple[Capability, ...] = (
     # -- the in-image differential (plan R3): one sibling group -> ranked candidates
     # per member VA, regime from the group's shape. A JOB on REST (writes .mdviews).
     _cap("analysis.sibling_diff", "memdiver.app.tools_sibling_diff.sibling_diff_result",
+         ("library", "cli", "web", "mcp")),
+    # -- the blind run (J3/J4): sibling group / N dumps -> differential -> memory-only
+    # oracle -> PROVEN keys -> optional plugin. A JOB on REST (POST /api/vol3/discover).
+    _cap("analysis.discover", "memdiver.app.tools_discover.discover_keys_result",
          ("library", "cli", "web", "mcp")),
     # -- Volatility 3 plugins over a .mdview (T2.2). User plugin source runs
     # UNSANDBOXED in-process (D7; 127.0.0.1-bound, sha256 logged). vol3.run is

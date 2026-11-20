@@ -23,10 +23,12 @@ export function HeapLayerToggle({ dumpPath }: { dumpPath: string | null }) {
       aria-pressed={enabled}
       title={t(enabled ? "layer.disable" : "layer.enable")}
       data-testid="heap-layer-toggle"
-      className={`px-2 py-0.5 rounded border border-[var(--md-border)] shrink-0 ${
+      className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded border border-[var(--md-border)] shrink-0 ${
         enabled ? "md-bg-cyan-subtle font-semibold" : "hover:bg-[var(--md-bg-hover)]"
       }`}
     >
+      <img src="/analysis-icons/heap-layer-light.svg" alt="" className="size-4 dark:hidden" />
+      <img src="/analysis-icons/heap-layer-dark.svg" alt="" className="size-4 hidden dark:block" />
       {t("layer.toggle")}
     </button>
   );

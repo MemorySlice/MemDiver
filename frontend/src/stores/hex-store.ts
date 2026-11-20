@@ -99,6 +99,7 @@ interface FlatPageInterval {
   va: number;
   end: number;
   state: PageState;
+  vasOffset?: number;
 }
 
 interface HexState {
@@ -522,7 +523,8 @@ export const useHexStore = create<HexState>((set, get) => ({
         for (const region of data.regions) {
           if (region.base_addr < spanStart) spanStart = region.base_addr;
           for (const iv of region.intervals) {
-            flat.push({ va: iv.va, end: iv.va + iv.length, state: iv.state });
+            flat.push({ va: iv.va, end: iv.va + iv.length, state: iv.state,
+              ...(iv.vas_offset === undefined ? {} : { vasOffset: iv.vas_offset }) });
           }
         }
         flat.sort((a, b) => a.va - b.va);

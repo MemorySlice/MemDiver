@@ -24,6 +24,7 @@ export interface Vol3Plugin {
   name: string;
   description: string;
   version: string;
+  pid_argument?: string | null;
 }
 
 export interface Vol3PluginList {

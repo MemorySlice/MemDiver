@@ -15,6 +15,14 @@ A label whose key has no common pointer path is REFUSED (its reason in a
 diagnostic and in ``provenance.refused_labels``); the other labels are still
 emitted. Only when no label is left is :class:`NoPointerPathError` raised.
 
+With ``fallbacks=True`` (what synthesis passes) a label without a common
+module-rooted path falls back, per label, to a common VALUE-ROOTED path
+(``engine.pointer_paths.ValueRootedPath``: the referrer object is found by a
+type tag into the module's read-only data, e.g. a Go key held only by heap
+objects and goroutine stacks), then to a labelled ANCHOR (the bytes around the
+key, ``vol3_recipe.learn_anchor``). A label is refused only when all three fail,
+with every reason; the recipe only when no label has any locator.
+
 The recipe's ``oracle`` is the first kept label's first oracle: it judges
 candidates without a label (the entropy fallback the in-process self-test
 uses) and is what ``--oracle-sample`` / ``--oracle-param`` override.
@@ -42,13 +50,18 @@ from .vol3_recipe import (
     _oracle_spec,
     _provenance,
     _reference_slice,
+    anchor_quality,
     check_label,
     key_id,
+    learn_anchor,
     locate_occurrences,
 )
 
 GENERATOR = "memdiver.architect.vol3_recipe_multikey.recipe_from_labelled_pointer_paths"
 REFUSED_LABEL_CODE = "vol3_recipe.pointer_path_label_refused"
+FALLBACK_LABEL_CODE = "vol3_recipe.label_locator_fallback"
+#: How a kept label is found (``fallbacks=True``), in the order they are tried.
+LABEL_POINTER_PATH, LABEL_VALUE_PATH, LABEL_ANCHOR = "pointer_path", "value_path", "anchor"
 
 
 @dataclass(frozen=True)
@@ -82,6 +95,10 @@ class _LearnedLabel:
     keys: List[bytes]
     occurrences: List[Any]
     paths: List[Any]
+    #: ``fallbacks=True``: how the label is found and, for an anchor, its locator params.
+    how: str = LABEL_POINTER_PATH
+    anchor: Optional[Dict[str, Any]] = None
+    anchor_diagnostics: Tuple[Dict[str, Any], ...] = ()
 
 
 def recipe_from_labelled_pointer_paths(
@@ -96,16 +113,25 @@ def recipe_from_labelled_pointer_paths(
     max_entropy_candidates: int = DEFAULT_MAX_ENTROPY_CANDIDATES,
     is_cancelled: Optional[Callable[[], bool]] = None,
     opener: Optional[Callable[..., Any]] = None,
+    fallbacks: bool = False,
 ) -> Tuple[PluginRecipe, Dict[str, Any]]:
     """ONE recipe whose ``pointer_path`` locator reaches every label's key.
 
     *labelled* holds one :class:`LabelledKey` per role (labels unique). The
     sources are process memory with a VMA listing, as for
     ``vol3_recipe.recipe_from_pointer_paths``. Extras as there, plus
-    ``refused_labels`` ``{label: reason}``.
+    ``refused_labels`` ``{label: reason}``. *fallbacks* adds the per-label
+    value-rooted path / anchor fallbacks (module docstring) and the extra
+    ``label_locators`` ``{label: how}``.
     """
     paths = [str(Path(p).expanduser()) for p in dump_paths]
     _check_labelled(paths, labelled)
+    if fallbacks:
+        return _recipe_with_fallbacks(paths, labelled, name=name, class_name=class_name,
+                                      description=description, view=view,
+                                      key_material=key_material,
+                                      max_entropy_candidates=max_entropy_candidates,
+                                      is_cancelled=is_cancelled, opener=opener)
     kept, refused = _learn_labels(paths, labelled, view, key_material, is_cancelled, opener)
     if not kept:
         raise NoPointerPathError("no label has a pointer path identical in all "
@@ -175,6 +201,13 @@ class _IndexedSources:
         from memdiver.engine.pointer_paths import learn_paths_from_indexed
 
         return learn_paths_from_indexed(self._built(), keys, is_cancelled=self._is_cancelled)
+
+    def learn_value(self, keys: Sequence[bytes]) -> Any:
+        """``engine.pointer_paths.learn_value_paths_from_indexed`` for one label's *keys*."""
+        from memdiver.engine.pointer_paths import learn_value_paths_from_indexed
+
+        return learn_value_paths_from_indexed(self._built(), keys,
+                                              is_cancelled=self._is_cancelled)
 
     def _built(self) -> List[Any]:
         if self._error is not None:
@@ -257,11 +290,14 @@ def _diagnostics(kept: Sequence[_LearnedLabel], refused: Mapping[str, str],
         "message": f"{sum(len(k.paths) for k in kept)} pointer path(s) for "
                    f"{len(kept)} label(s) are identical in all {sources} sources",
         "details": {"labels": {k.item.label: [p.describe() for p in k.paths] for k in kept}}}]
-    for label, reason in refused.items():
-        diagnostics.append({"code": REFUSED_LABEL_CODE, "severity": "warning",
-                            "message": f"label {label} is not in the plugin: {reason}",
-                            "details": {"label": label, "reason": reason}})
-    return diagnostics
+    return diagnostics + _refused_diagnostics(refused)
+
+
+def _refused_diagnostics(refused: Mapping[str, str]) -> List[Dict[str, Any]]:
+    return [{"code": REFUSED_LABEL_CODE, "severity": "warning",
+             "message": f"label {label} is not in the plugin: {reason}",
+             "details": {"label": label, "reason": reason}}
+            for label, reason in refused.items()]
 
 
 def _multikey_provenance(paths: Sequence[str], kept: Sequence[_LearnedLabel],
@@ -281,3 +317,137 @@ def _multikey_provenance(paths: Sequence[str], kept: Sequence[_LearnedLabel],
     if refused:
         provenance["refused_labels"] = dict(refused)
     return provenance
+
+
+# -- per-label fallbacks (fallbacks=True) ---------------------------------------------
+
+
+def _recipe_with_fallbacks(paths: Sequence[str], labelled: Sequence[LabelledKey], *,
+                           name: str, class_name: Optional[str], description: str,
+                           view: Optional[str], key_material: Optional[Dict[str, Any]],
+                           max_entropy_candidates: int,
+                           is_cancelled: Optional[Callable[[], bool]],
+                           opener: Optional[Callable[..., Any]]
+                           ) -> Tuple[PluginRecipe, Dict[str, Any]]:
+    """:func:`recipe_from_labelled_pointer_paths` with the per-label fallback chain."""
+    with ExitStack() as stack:
+        indexed = _IndexedSources(stack, paths, key_material, opener, is_cancelled)
+        kept, refused = [], {}
+        for item in labelled:
+            learned, reason = _learn_label_with_fallbacks(paths, item, name, view, key_material,
+                                                          is_cancelled, opener, indexed)
+            if learned is None:
+                refused[item.label] = reason
+            else:
+                kept.append(learned)
+    if not kept:
+        raise NoPointerPathError(f"no label has a pointer path identical in all {len(paths)} "
+                                 f"sources or an anchor: " + _reasons(refused))
+    diagnostics = _fallback_diagnostics(kept, refused, len(paths))
+    first = kept[0]
+    key_length = len(first.keys[0])
+    label_oracles = {k.item.label: _label_specs(k, diagnostics) for k in kept}
+    how = {k.item.label: k.how for k in kept}
+    provenance = _multikey_provenance(paths, kept, refused, view)
+    for k in kept:
+        provenance["labels"][k.item.label]["locator"] = k.how
+    recipe = PluginRecipe(
+        name=name, class_name=class_name or _class_name_for(name),
+        description=description or "Secrets reached by pointer paths or anchors: "
+                                   + ", ".join(f"{label} ({h})" for label, h in how.items()),
+        locators=_fallback_locators(kept, max_entropy_candidates),
+        decoder=Decoder(0, key_length), oracle=label_oracles[first.item.label][0],
+        provenance=provenance, label_oracles=label_oracles)
+    reference, expected = _reference_slice(first.occurrences[0], key_length, view,
+                                           key_material, opener=opener)
+    return recipe, {"reference_data": reference, "expected_offset": expected,
+                    "diagnostics": diagnostics, "refused_labels": dict(refused),
+                    "pointer_paths": {k.item.label: [p.describe() for p in k.paths]
+                                      for k in kept},
+                    "label_locators": how}
+
+
+def _learn_label_with_fallbacks(paths: Sequence[str], item: LabelledKey, name: str,
+                                view: Optional[str], key_material: Optional[Dict[str, Any]],
+                                is_cancelled: Optional[Callable[[], bool]],
+                                opener: Optional[Callable[..., Any]], indexed: _IndexedSources
+                                ) -> Tuple[Optional[_LearnedLabel], str]:
+    """``(learned, "")``: module path, else value-rooted path, else anchor; or ``(None, why)``."""
+    keys = _keys_per_dump(paths, item.key_hex)
+    try:
+        occurrences = locate_occurrences(paths, keys, view=view, key_material=key_material,
+                                         is_cancelled=is_cancelled, opener=opener)
+    except RecipeError as exc:  # the key is in none of the sources: nothing can find it
+        return None, str(exc)
+    reasons = []
+    for how, learn in ((LABEL_POINTER_PATH, indexed.learn),
+                       (LABEL_VALUE_PATH, indexed.learn_value)):
+        try:
+            learned = learn(keys)
+        except NoPointerPathError as exc:
+            reasons.append(f"{how}: {exc}")
+            continue
+        if learned.paths:
+            return _LearnedLabel(item, keys, occurrences, list(learned.paths), how), ""
+        reasons.append(f"{how}: no path is identical in all {len(paths)} sources: "
+                       f"{learned.reason}")
+    try:
+        params, diagnostics = _label_anchor(occurrences, keys, item.label, name, view,
+                                            key_material, opener)
+    except RecipeError as exc:
+        return None, "; ".join(reasons + [f"{LABEL_ANCHOR}: {exc}"])
+    return _LearnedLabel(item, keys, occurrences, [], LABEL_ANCHOR, params,
+                         tuple(diagnostics)), ""
+
+
+def _label_anchor(occurrences: Sequence[Any], keys: Sequence[bytes], label: str, name: str,
+                  view: Optional[str], key_material: Optional[Dict[str, Any]],
+                  opener: Optional[Callable[..., Any]]
+                  ) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
+    """``recipe_from_located_key``'s anchor for one label: params carry key offset / length."""
+    anchor = learn_anchor(occurrences, keys, name=name, view=view, key_material=key_material,
+                          opener=opener)
+    params = dict(anchor.locator_params(), key_offset=anchor.pad_left,
+                  key_length=len(keys[0]), labels=[label])
+    quality = anchor_quality(Locator("anchor_regex", params))
+    if quality["degenerate"]:
+        raise RecipeError(f"the anchor is degenerate ({quality['distinct_bytes']} distinct "
+                          f"byte value(s) over {quality['static_bytes']} static bytes)")
+    return params, list(anchor.diagnostics)
+
+
+def _fallback_locators(kept: Sequence[_LearnedLabel], max_entropy_candidates: int
+                       ) -> Tuple[Locator, ...]:
+    """Every pathed label in one ``pointer_path`` locator, one anchor per distinct pattern
+    (labels merged), then the entropy fallback."""
+    locators = []
+    pathed = [k for k in kept if k.paths]
+    if pathed:
+        locators.append(Locator("pointer_path", {"paths": _path_params(pathed)}))
+    anchors: Dict[Tuple[str, int, int], Dict[str, Any]] = {}
+    for k in kept:
+        if k.anchor is None:
+            continue
+        ident = (k.anchor["pattern"], k.anchor["key_offset"], k.anchor["key_length"])
+        merged = anchors.setdefault(ident, dict(k.anchor, labels=[]))
+        merged["labels"].append(k.item.label)
+    locators.extend(Locator("anchor_regex", params) for params in anchors.values())
+    first = kept[0]
+    locators.append(_entropy_locator(len(first.keys[0]), first.occurrences, None, "fallback",
+                                     max_entropy_candidates))
+    return tuple(locators)
+
+
+def _fallback_diagnostics(kept: Sequence[_LearnedLabel], refused: Mapping[str, str],
+                          sources: int) -> List[Dict[str, Any]]:
+    pathed = [k for k in kept if k.paths]
+    diagnostics = _diagnostics(pathed, {}, sources) if pathed else []
+    for k in kept:
+        if k.how != LABEL_POINTER_PATH:
+            diagnostics.append({
+                "code": FALLBACK_LABEL_CODE, "severity": "info",
+                "message": f"label {k.item.label} has no common module-rooted pointer path; "
+                           f"the plugin finds it by its {k.how.replace('_', ' ')}",
+                "details": {"label": k.item.label, "locator": k.how}})
+        diagnostics.extend(k.anchor_diagnostics)
+    return diagnostics + _refused_diagnostics(refused)

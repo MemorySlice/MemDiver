@@ -20,6 +20,7 @@ from __future__ import annotations
 import json
 import re
 import time
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
@@ -48,6 +49,7 @@ from memdiver.core.image.view_descriptor import (
     ViewDescriptor,
     ViewKind,
 )
+from memdiver.core.path_sandbox import admit
 from memdiver.core.service_errors import CapabilityError, ErrorCategory, require_file
 from memdiver.core.service_result import ServiceResult
 
@@ -328,32 +330,58 @@ def _profile_choice(image: Path, sha: str, kind: ViewKind, isf: Optional[Path],
     return _profile_for_view(image, sha, isf)
 
 
-def image_open_view_result(image_path: str, view: str, pid: Optional[int] = None,
+def image_open_view_result(image_path: Optional[str], view: str, pid: Optional[int] = None,
                            isf: Optional[str] = None, case_dir: Optional[str] = None,
                            out_path: Optional[str] = None, *, no_profile: bool = False,
                            paging: Optional[Dict[str, Any]] = None,
                            draft: Optional[str] = None,
-                           draft_version: Optional[str] = None) -> "ServiceResult":
+                           draft_version: Optional[str] = None,
+                           view_path: Optional[str] = None,
+                           source_read_roots: Optional[Sequence[str]] = None) -> "ServiceResult":
     """Write a ``.mdview`` descriptor for one view of the image; return its path.
 
     ``no_profile`` opens a KERNEL view without any ISF (plan T4.3): ``paging``
     supplies ``pgd_phys``/``arch``/... or, without ``pgd_phys``, pakunoda finds a
     verified root. ``draft`` (+ ``draft_version``, with ``case_dir``) uses an ISF
-    draft from the case's analysis record as the profile.
+    draft from the case's analysis record as the profile. A process view
+    opened from ``view_path`` inherits that kernel view's capture and profile.
     """
     kind = _view_kind(view, pid)
     if no_profile and kind is not ViewKind.KERNEL:
         raise _invalid("no_profile applies to the kernel view only", "no_profile_view")
     if no_profile and (isf or draft):
         raise _invalid("no_profile excludes isf and draft", "no_profile_conflict")
-    image = _image_file(image_path)
-    isf_file = _isf_file(isf)
-    sha = file_sha256(image)
     draft_tag: Dict[str, str] = {}
-    profile = _profile_choice(image, sha, kind, isf_file, no_profile, draft, draft_version,
-                              case_dir, draft_tag)
-    spec = _discovered_paging(image, paging) if no_profile else (
-        PagingSpec.from_dict(paging) if paging else None)
+    if view_path:
+        if kind is not ViewKind.PROCESS or any((image_path, isf, no_profile, paging, draft, draft_version)):
+            raise _invalid("view_path opens a process view using the source descriptor's capture and profile",
+                           "view_source_conflict")
+        roots = [Path(path) for path in source_read_roots or ()]
+        source_path, source = _read_descriptor(str(admit(view_path, roots)))
+        if source.view is not ViewKind.KERNEL or source.profile is None:
+            raise _invalid("the source must be a profiled kernel view", "kernel_view_required")
+        image = _image_file(str(admit(source.image_path(source_path), roots)))
+        sha = file_sha256(image)
+        if sha != source.image_sha256:
+            raise _invalid("the source descriptor's capture has changed", "view_capture_mismatch")
+        stored_isf = source.isf_path(source_path)
+        source_isf = _isf_file(str(admit(stored_isf, roots))) if stored_isf else None
+        if source_isf is None:
+            raise _invalid("the source kernel view has no ISF", "kernel_view_required")
+        if source.profile.sha256 and file_sha256(source_isf) != source.profile.sha256:
+            raise _invalid("the source descriptor's profile has changed", "view_profile_mismatch")
+        profile = replace(source.profile, isf=str(source_isf))
+        spec = source.paging
+    else:
+        if not image_path:
+            raise _invalid("an image_path or source view_path is required", "image_path_required")
+        image = _image_file(image_path)
+        isf_file = _isf_file(isf)
+        sha = file_sha256(image)
+        profile = _profile_choice(image, sha, kind, isf_file, no_profile, draft, draft_version,
+                                  case_dir, draft_tag)
+        spec = _discovered_paging(image, paging) if no_profile else (
+            PagingSpec.from_dict(paging) if paging else None)
     descriptor = ViewDescriptor(str(image), sha, kind, pid=pid, profile=profile, paging=spec)
     target = _view_target(image, kind, pid, case_dir, out_path, profile=profile,
                           paging=spec, draft_tag=draft_tag.get("tag"))

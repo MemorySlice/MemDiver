@@ -14,7 +14,8 @@ Tiers (the ``Tier`` column of every row)
          searched in the SAME memory. Two or more distinct letters found is a proof
          (``Proven = oracle:ssh-kdf-consistency``, the rule of the format oracle of that
          name). Locators: Go ``x/crypto/ssh`` (``kexResult`` slice header), Paramiko /
-         CPython (``Transport.K`` int + ``H``/``session_id`` bytes objects), libssh
+         CPython (``Transport.K`` int, or -- after NEWKEYS, ``self.K = None`` -- the encoded K
+         its exchange-hash input left resident, + ``H``/``session_id`` bytes objects), libssh
          (``ssh_crypto_struct``: ``session_id_len, session_id, digest_len, secret_hash``
          + the ``shared_secret`` BIGNUM), wolfSSH (inline ``h``, ``k``, ``sessionId``), and a generic one for an encoded K that is still resident (an OpenSSH
          ``sshbuf`` holding ``mpint``/``string`` K next to the ``session_id`` sshbuf).
@@ -30,7 +31,9 @@ Tiers (the ``Tier`` column of every row)
          without OpenSSL): a ChaCha20 state pair (``"expand 32-byte k"`` + key words,
          rounds 20; the two 32-byte halves of the chacha20-poly1305@openssh.com key) or an
          AES key schedule that re-expands from its first round key. ``unverified``: it
-         shows a cipher key in use, not which session derived it.
+         shows a cipher key in use, not which session derived it. A Dropbear SERVER's
+         AES-CTR schedule inside its ``key_context`` (``ses.keys``) also gives the direction
+         and the half's MAC key (:func:`dropbear_ctr_halves`, :func:`dropbear_mac_key`).
 
 Tier B/C AES, ChaCha20-Poly1305 and HMAC-SHA2 keys are then tried by the memory-only
 oracles (:mod:`ssh_memproof`, proof class D): the key's derived state (AES schedule,
@@ -50,12 +53,19 @@ cipher state in memory; the row detail says which (``lengths: negotiated(libssh)
 buffers read from the SAME implementation struct) whose re-derived keys do not match; K must
 come from the struct's own slot at a known layout offset (libssh
 :data:`LIBSSH_SHARED_SECRET_BACK`), never from a nearby look-alike.
+
+``peer-bound:<pid>`` (:func:`bind_peers`, one run over several processes): a process with no
+Tier A proof of its own (no K left: a Paramiko server after NEWKEYS, a Dropbear session) holds a
+key that another process of the same run proves by Tier A -- C/D as cipher state (AES schedule,
+ChaCha20 blocks) or an unbound Tier C row, E/F as bytes, only for a session whose C or D is bound.
+The row gets the peer key's letter and direction; it stays Tier C, never a KDF proof here.
 """
+import hashlib
 import re
 import struct
 from bisect import bisect_right
 
-from ..linux.secrets import aes, ssh_kdf
+from ..linux.secrets import aes, cpython_heap, ssh_kdf
 from . import ssh_memproof
 
 ORACLE_KIND = "ssh-kdf-consistency"
@@ -225,7 +235,7 @@ class KeyRow(object):
     """One output row (a key, IV or MAC key) with its tier and verdict."""
 
     def __init__(self, implementation, tier, direction, kind, cipher, key, addresses,
-                 proven, detail, letter="", locator=""):
+                 proven, detail, letter="", locator="", session=None):
         self.implementation = implementation
         self.tier = tier
         self.direction = direction
@@ -237,6 +247,8 @@ class KeyRow(object):
         self.detail = detail
         self.letter = letter
         self.locator = locator
+        #: a Tier A row's ``session_id`` (groups the rows of one proof); never rendered
+        self.session = session
 
     def as_dict(self):
         return {"implementation": self.implementation, "tier": self.tier,
@@ -337,12 +349,10 @@ def _py_long_values(memory):
     return values
 
 
-def find_python_kex(memory):
-    """CPython (Paramiko ``Transport.K`` int, ``H``/``session_id`` bytes objects).
-
-    The bytes type is the type pointer most of the hash-sized bytes look-alikes share.
-    Every big int is a K candidate and every hash-sized bytes object an H candidate.
-    """
+def python_hashes(memory):
+    """``[(data va, bytes)]`` of the distinct hash-sized CPython bytes objects (live: refcount and
+    type checked) of the bytes type, the type pointer most of the look-alikes share; ``[]`` when
+    the process holds none. Paramiko keeps ``Transport.H`` and ``session_id`` as such objects."""
     by_type = _py_bytes_objects(memory)
     if not by_type:
         return []
@@ -353,18 +363,74 @@ def find_python_kex(memory):
         if data not in seen:
             seen.add(data)
             hashes.append((va, data))
+    return hashes
+
+
+#: Tier A locators of the CPython (Paramiko) tuples.
+PY_ENCODED_K_LOCATOR = "cpython:encoded-K+bytes"
+PY_INT_K_LOCATOR = "cpython:int+bytes"
+
+#: Sizes of the field an exchange-hash input holds right before ``mpint(K)``: ``string(Q_S)``
+#: of curve25519/X448 and NIST P-256/384/521 (RFC 8731, RFC 5656), or ``mpint(f)`` of a
+#: 1024..8192-bit DH group (RFC 4253 8, RFC 4419), with and without its sign byte.
+EXCHANGE_HASH_TAIL_FIELDS = (32, 56, 65, 97, 133, 128, 129, 256, 257, 384, 385, 512, 513, 768,
+                             769, 1024, 1025)
+
+
+def ends_exchange_hash_input(memory, va):
+    """True when the encoded K at ``va`` ends an exchange-hash input: a length-prefixed
+    ``Q_S``/``f`` field ends exactly at ``va`` (RFC 4253 8: ``... e, f, K`` / RFC 5656 4:
+    ``... Q_C, Q_S, K``). Paramiko serialises that input into a ``Message`` before hashing it,
+    and the buffer's tail outlives ``Transport.K = None``. A ranking hint only: every encoded
+    K is still tried, this one first."""
+    for size in EXCHANGE_HASH_TAIL_FIELDS:
+        prefix = memory.read(va - 4 - size, 4)
+        if prefix is not None and struct.unpack(">I", prefix)[0] == size:
+            return True
+    return False
+
+
+def find_python_encoded_kex(memory, hashes, encoded=None):
+    """CPython after NEWKEYS (Paramiko ``_parse_newkeys``: ``self.K = None``, the int is freed):
+    every encoded K still resident (:func:`find_encoded_k`) x every hash-sized bytes object
+    (:func:`python_hashes`; ``H`` and ``session_id`` stay live). K candidates that end an
+    exchange-hash input (:func:`ends_exchange_hash_input`) come first (the candidate cap of
+    :func:`prove` cuts from the end); the rest follow in address order. ``encoded`` is
+    :func:`find_encoded_k` of ``memory`` when the caller already has it."""
+    if not hashes:
+        return []
+    if encoded is None:
+        encoded = find_encoded_k(memory)
+    ranked = sorted(encoded, key=lambda found: not ends_exchange_hash_input(memory, found[0]))
+    return [KexTuple("python/paramiko", [k], h, h, None, {"K": k_va, "H": h_va},
+                     locator=PY_ENCODED_K_LOCATOR)
+            for k_va, k in ranked for h_va, h in hashes]
+
+
+def find_python_kex(memory, encoded=None):
+    """CPython (Paramiko): ``[KexTuple]`` of the encoded-K tuples
+    (:func:`find_python_encoded_kex`, FIRST) and then the live ``Transport.K`` int x
+    ``H``/``session_id`` bytes objects (``cpython:int+bytes``).
+
+    The bytes type is the type pointer most of the hash-sized bytes look-alikes share.
+    Every big int is a K candidate and every hash-sized bytes object an H candidate.
+    ``encoded`` is :func:`find_encoded_k` of ``memory`` when the caller already has it.
+    """
+    hashes = python_hashes(memory)
+    if not hashes:
+        return []
+    out = find_python_encoded_kex(memory, hashes, encoded)
     longs = []
     seen_k = set()
     for va, value in _py_long_values(memory):
         if value not in seen_k:
             seen_k.add(value)
             longs.append((va, value))
-    out = []
     for k_va, value in longs:
         k_options = [ssh_kdf.encode_mpint(value)]
         for h_va, h in hashes:
             out.append(KexTuple("python/paramiko", k_options, h, h, None,
-                                {"K": k_va, "H": h_va}, locator="cpython:int+bytes"))
+                                {"K": k_va, "H": h_va}, locator=PY_INT_K_LOCATOR))
     return out
 
 
@@ -574,10 +640,11 @@ def find_sshbuf_hashes(memory):
     return out
 
 
-def find_resident_k(memory, hashes):
-    """Generic Tier A: an encoded K still resident, paired with every known H/session_id."""
+def find_resident_k(memory, hashes, encoded=None):
+    """Generic Tier A: an encoded K still resident, paired with every known H/session_id.
+    ``encoded`` is :func:`find_encoded_k` of ``memory`` when the caller already has it."""
     out = []
-    for k_va, k in find_encoded_k(memory):
+    for k_va, k in (find_encoded_k(memory) if encoded is None else encoded):
         for h_va, h in hashes:
             out.append(KexTuple("resident-K", [k], h, h, None, {"K": k_va, "H": h_va},
                                 locator="generic:encoded-K+session_id"))
@@ -893,6 +960,19 @@ DROPBEAR_DIRECTIONAL = 4616
 #: Dropbear 2022.83: three equal monotonic-second fields around the ``ses.keys`` pointer
 #: slot (session start / last key exchange; the field names are not confirmed).
 DROPBEAR_TIME_SLOTS = (-0x30, -0x10, 0x90)
+#: Dropbear 2022.83, AES in CTR mode (libtomcrypt ``symmetric_CTR``): the header ints
+#: ``cipher, blocklen, padlen, mode, ctrlen`` at the cipher state (big-endian counter:
+#: ``mode`` has 0x1000), the AES key schedule 0x140 bytes into each ``key_context`` half, and
+#: the half's ``mackey[MAX_MAC_LEN]`` 0x10a0 bytes past the schedule (MAX_MAC_LEN 32 in a
+#: build without hmac-sha2-512: ``mackey`` and ``valid`` fill the half's last 40 bytes).
+DROPBEAR_CTR_HEADER = struct.Struct("<5i")
+DROPBEAR_CTR_BIG_ENDIAN = 0x1000
+DROPBEAR_CTR_SCHEDULE = 0x140
+DROPBEAR_MAC_KEY = DROPBEAR_CTR_SCHEDULE + 0x10a0
+DROPBEAR_MAX_MAC_LEN = 32
+#: MAC key length -> name: the key is copied into a zeroed ``mackey``, so its length is the
+#: buffer up to its all-zero tail (hmac-sha1 20 bytes, hmac-sha2-256 32 bytes).
+DROPBEAR_MACS = ((20, "hmac-sha1"), (32, "hmac-sha2-256"))
 
 
 def _session_state_role(memory, slot):
@@ -1062,14 +1142,24 @@ def find_aes_schedules(memory, limit=256):
 # --------------------------------------------------------------------------- analysis
 
 
+def program_name(process_name):
+    """The program a process name or exe path names: its basename on ``/`` and ``\\``;
+    a Windows image (``.exe`` in any case) loses the suffix and is lower-cased, so
+    ``C:\\...\\OpenSSH\\ssh.exe`` and ``SSH.EXE`` both give ``ssh``."""
+    name = re.split(r"[/\\]", process_name or "")[-1]
+    if name.lower().endswith(".exe"):
+        return name[:-4].lower()
+    return name
+
+
 def _libtomcrypt_process(process_name):
     """Dropbear (server or dbclient) keeps AES keys only as libtomcrypt schedules."""
-    name = (process_name or "").rsplit("/", 1)[-1]
+    name = program_name(process_name)
     return name.startswith("dropbear") or name == "dbclient"
 
 
 def role_of(process_name):
-    name = (process_name or "").rsplit("/", 1)[-1]
+    name = program_name(process_name)
     if name in SERVER_NAMES or name.startswith("sshd"):
         return "server"
     if name in CLIENT_NAMES:
@@ -1121,6 +1211,46 @@ def dropbear_keys_modes(memory, pairs):
             if claims[0] == "recv":
                 recv_slots[va] = slots["recv"]
     return modes, recv_slots
+
+
+def _dropbear_ctr_header(memory, half):
+    """True when a ``key_context`` half's cipher state starts with a CTR header: 16-byte
+    blocks and a big-endian counter (SSH's ``aes*-ctr``)."""
+    raw = memory.read(half + DROPBEAR_CIPHER_STATE, DROPBEAR_CTR_HEADER.size)
+    if raw is None:
+        return False
+    _cipher, blocklen, _padlen, mode, _ctrlen = DROPBEAR_CTR_HEADER.unpack(raw)
+    return blocklen == 16 and bool(mode & DROPBEAR_CTR_BIG_ENDIAN)
+
+
+def dropbear_ctr_halves(memory, schedules):
+    """``{schedule va: (mode, half va)}`` of the AES schedules held in a Dropbear
+    ``key_context`` half, anchored like :func:`dropbear_keys_modes`: a pointer to the
+    ``key_context`` (``ses.keys``) at ``schedule - 0x140`` makes it ``recv``, one at
+    ``schedule - 0x140 - 4616`` ``trans``; exactly one of the two, and the half's cipher state
+    must carry a CTR header. *schedules* is :func:`find_aes_schedules`' list."""
+    found = {}
+    for va, _key, _byteorder in schedules:
+        half = va - DROPBEAR_CTR_SCHEDULE
+        claims = [mode for mode, keys in (("recv", half), ("trans", half - DROPBEAR_DIRECTIONAL))
+                  if _aligned_pointers(memory, keys)]
+        if len(claims) == 1 and _dropbear_ctr_header(memory, half):
+            found[va] = (claims[0], half)
+    return found
+
+
+def dropbear_mac_key(memory, half):
+    """``(mac name, key, va)`` of a ``key_context`` half's ``mackey``, or None: the length is
+    the buffer up to its all-zero tail and must be a Dropbear HMAC's, the key high-entropy."""
+    va = half + DROPBEAR_MAC_KEY
+    raw = memory.read(va, DROPBEAR_MAX_MAC_LEN)
+    if raw is None:
+        return None
+    for length, name in DROPBEAR_MACS:
+        key = raw[:length]
+        if not raw[length:].strip(b"\0") and high_entropy(key):
+            return name, key, va
+    return None
 
 
 AES_KEY_LENGTHS = (32, 24, 16)
@@ -1269,9 +1399,12 @@ class Analysis(object):
 
 
 def _locate(memory, implementation):
-    """Every Tier A tuple candidate, honouring an implementation filter."""
+    """Every Tier A tuple candidate, honouring an implementation filter. The encoded-K scan
+    (:func:`find_encoded_k`) is shared by the Paramiko and the generic resident-K locators."""
     want = (implementation or "auto").lower()
     tuples, stats = [], {}
+    encoded = find_encoded_k(memory) if want in ("auto", "paramiko", "openssh", "resident") \
+        else []
 
     def run(name, finder, *args):
         if want in ("auto", name):
@@ -1284,12 +1417,14 @@ def _locate(memory, implementation):
     if "libssh" in stats:
         stats["libssh-anchored-K"] = sum(1 for t in tuples if t.trusted_k is not None)
     run("wolfssh", find_wolfssh_kex)
-    run("paramiko", find_python_kex)
+    run("paramiko", find_python_kex, encoded)
+    if "paramiko" in stats:
+        stats["paramiko-encoded-K"] = sum(1 for t in tuples if t.locator == PY_ENCODED_K_LOCATOR)
     if want in ("auto", "openssh", "resident"):
         hashes = find_sshbuf_hashes(memory)
         hashes += [(t.where.get("H", 0), t.exchange_hash) for t in tuples
-                   if t.locator != "cpython:int+bytes"][:64]
-        found = find_resident_k(memory, hashes)
+                   if t.locator not in (PY_INT_K_LOCATOR, PY_ENCODED_K_LOCATOR)][:64]
+        found = find_resident_k(memory, hashes, encoded)
         stats["resident-K"] = len(found)
         stats["sshbuf-H"] = len(hashes)
         tuples.extend(found)
@@ -1320,7 +1455,7 @@ def _tier_a_rows(memory, evidences, encs=()):
             key = evidence.derived[letter][:length]
             addresses = [entry[0] for entry in evidence.matches[letter]]
             rows.append(KeyRow(kex.implementation, "A", direction, kind, name, key, addresses,
-                               PROVEN, detail, letter, kex.locator))
+                               PROVEN, detail, letter, kex.locator, kex.session_id))
             proven_keys.add(key[:16])
             for entry in evidence.matches[letter]:
                 if entry[1] == 32:
@@ -1410,18 +1545,48 @@ def _tier_c_chacha_rows(memory, role, proven_keys, tier_b, stats, anchors=None):
     return rows
 
 
-def _tier_c_aes_rows(memory, proven_keys, earlier, stats):
-    """Tier C: AES key schedules whose key is no ``earlier`` (Tier A/B) row's key."""
+def _tier_c_aes_rows(memory, proven_keys, earlier, stats, dropbear_role=None):
+    """Tier C: AES key schedules whose key is no ``earlier`` (Tier A/B) row's key. With
+    ``dropbear_role="server"`` a schedule in a Dropbear ``key_context`` half
+    (:func:`dropbear_ctr_halves`) gives a directional ``aes*-ctr`` row plus the half's MAC
+    key (:func:`_dropbear_ctr_rows`); every other schedule keeps its unbound row."""
     rows = []
     schedules = find_aes_schedules(memory)
     stats["aes-schedules"] = len(schedules)
+    halves = dropbear_ctr_halves(memory, schedules) if dropbear_role == "server" else {}
+    if halves:
+        stats["dropbear-ctr-halves"] = len(halves)
     for va, key, byteorder in schedules:
         if key[:16] in proven_keys or any(r.key[:len(key)] == key for r in earlier):
+            continue
+        if va in halves:
+            rows += _dropbear_ctr_rows(memory, dropbear_role, va, key, byteorder, halves[va])
             continue
         rows.append(KeyRow("?", "C", "?", "key", "aes%d" % (len(key) * 8), key, [va],
                            UNVERIFIED, "tier C: AES key schedule at 0x%x (%s-endian "
                            "words) re-expands from this key; not bound to SSH"
                            % (va, byteorder), "", "aes-schedule"))
+    return rows
+
+
+def _dropbear_ctr_rows(memory, role, va, key, byteorder, claim):
+    """A Dropbear ``key_context`` half's Tier C rows: the AES-CTR key (direction from the
+    half, ``recv``/``trans``, and the process role) and, when its bytes are key-like, the
+    half's MAC key. Both stay ``unverified`` until a memory-only oracle proves them."""
+    mode, half = claim
+    direction = _direction(mode, role)
+    where = "Dropbear key_context.%s at 0x%x (ses.keys, CTR header)" % (mode, half)
+    rows = [KeyRow("dropbear", "C", direction, "key", "aes%d-ctr" % (len(key) * 8), key, [va],
+                   UNVERIFIED, "tier C: AES key schedule at 0x%x (%s-endian words) re-expands "
+                   "from this key; %s; no KDF proof" % (va, byteorder, where),
+                   "", "dropbear:key_context")]
+    mac = dropbear_mac_key(memory, half)
+    if mac is not None:
+        name, mac_key, mac_va = mac
+        rows.append(KeyRow("dropbear", "C", direction, "mac", name, mac_key, [mac_va],
+                           UNVERIFIED, "tier C: mackey at 0x%x (%d bytes, zero tail) of %s; "
+                           "no KDF proof" % (mac_va, len(mac_key), where),
+                           "", "dropbear:key_context"))
     return rows
 
 
@@ -1452,7 +1617,8 @@ def analyze(memory, process_name=None, implementation="auto", show_unbound=False
     if want in ("auto", "dropbear", "libssh2", "openssh"):
         tier_c = _tier_c_chacha_rows(memory, role, proven_keys, tier_b, stats, anchors)
         if show_unbound or want in ("dropbear", "libssh2") or _libtomcrypt_process(process_name):
-            tier_c += _tier_c_aes_rows(memory, proven_keys, rows, stats)
+            dropbear_role = role if _libtomcrypt_process(process_name) else None
+            tier_c += _tier_c_aes_rows(memory, proven_keys, rows, stats, dropbear_role)
     rows += tier_c
     if memory_proofs:
         ssh_memproof.upgrade(memory, tier_b + tier_c, UNVERIFIED, stats)
@@ -1461,8 +1627,183 @@ def analyze(memory, process_name=None, implementation="auto", show_unbound=False
 
 
 def is_proven(verdict):
-    """Any proof: the Tier A KDF or a memory-only Tier B/C proof."""
-    return verdict == PROVEN or verdict in PROVEN_MEMORY
+    """Any proof: the Tier A KDF, a memory-only Tier B/C proof, or a key bound to another
+    process's Tier A proof (:func:`bind_peers`, never a KDF proof in this process)."""
+    return verdict == PROVEN or verdict in PROVEN_MEMORY or is_peer_bound(verdict)
+
+
+# --------------------------------------------------------------------------- peer binding (one run)
+
+#: ``Proven`` prefix of a key bound to another process's Tier A proof, followed by its pid(s).
+PEER_BOUND = "peer-bound:"
+#: The letters a peer's Tier A proof binds: cipher keys C/D (to a key this process holds as
+#: cipher state) and MAC keys E/F (bytes resident, of a session whose C or D is bound here).
+PEER_CIPHER_LETTERS = "CD"
+PEER_MAC_LETTERS = "EF"
+PEER_FIND_LIMIT = 16
+
+
+def is_peer_bound(verdict):
+    return verdict.startswith(PEER_BOUND)
+
+
+def _peer_sessions(entries, pid):
+    """``{(peer pid, session_id): {letter: KeyRow}}`` of the Tier A rows (C-F) that the OTHER
+    processes of the run prove."""
+    sessions = {}
+    for other, analysis in entries:
+        if other == pid:
+            continue
+        for row in analysis.rows:
+            if row.tier == "A" and row.proven == PROVEN and \
+                    row.letter in PEER_CIPHER_LETTERS + PEER_MAC_LETTERS:
+                sessions.setdefault((other, row.session), {})[row.letter] = row
+    return sessions
+
+
+def _peer_note(letter, pids, peer):
+    return ("peer-bound: equals key %s (%s) that pid %s (%s) proves by %s (tier A); no K in "
+            "this process, so no KDF proof here" % (letter, peer.direction,
+                                                     ", ".join(str(p) for p in pids),
+                                                     peer.implementation, PROVEN))
+
+
+def _bind(row, letter, pids, peer, resident):
+    """Bind ``row`` (in place) to the peer key's letter, direction and algorithm."""
+    row.kind, row.direction = ssh_kdf.LETTER_ROLE[letter]
+    row.letter, row.cipher = letter, peer.cipher
+    row.proven = PEER_BOUND + ",".join(str(p) for p in pids)
+    row.detail = (row.detail + "; " if row.detail else "tier C: ") + \
+        _peer_note(letter, pids, peer) + ("; resident here: %s" % resident if resident else "")
+    return row
+
+
+def _cipher_state(prover, key):
+    """The derived-state proof that ``key`` is live cipher state here (an AES schedule or a
+    ChaCha20 cached block), or None. Packet residue is not tried (seconds per key)."""
+    if len(key) == ssh_memproof.CHACHA_KEY_LENGTH:
+        return prover.chacha_state(key)
+    if len(key) in ssh_memproof.AES_LENGTHS:
+        return prover.aes_state(key, None)
+    return None
+
+
+def cpython_bytes_state(heap, va, length):
+    """``live``/``free``/``unknown`` when the ``length`` bytes at ``va`` are exactly the payload of a
+    CPython ``bytes`` object at the start of a pymalloc block of ``heap``
+    (:func:`cpython_heap.scan_pymalloc`), else None. A freed block keeps the object but its
+    first word (the free-list link), so the payload of a freed ``bytes`` object still reads."""
+    block = heap.block_at(va - cpython_heap.PYBYTES_SVAL_OFFSET)
+    if block is None or block.va != va - cpython_heap.PYBYTES_SVAL_OFFSET:
+        return None
+    pool = heap.pool_at(block.va)
+    found = cpython_heap.decode_bytes(pool.block_bytes(block), 0, block.va, block.size)
+    if found is None or found.payload_va != va or found.length != length:
+        return None
+    return block.state
+
+
+class _PeerProcess(object):
+    """One process without a Tier A proof of its own, and its memory, read again on first use."""
+
+    def __init__(self, analysis, read_memory):
+        self.analysis = analysis
+        self._read = read_memory
+        self._prover = None
+        self._heap = None
+        self.bound = 0
+
+    @property
+    def prover(self):
+        if self._prover is None:
+            self._prover = ssh_memproof.MemoryProver(self._read())
+        return self._prover
+
+    def where(self, vas, length):
+        """How the copies at ``vas`` are held: CPython ``bytes`` objects (live / freed pymalloc
+        blocks) counted by state, any other copy as ``other``."""
+        if self._heap is None:
+            self._heap = cpython_heap.scan_pymalloc(self.prover.memory.segments)
+        states = {}
+        for va in vas:
+            state = cpython_bytes_state(self._heap, va, length) if self._heap.pools else None
+            label = "CPython bytes object (%s)" % state if state else "other"
+            states[label] = states.get(label, 0) + 1
+        return ", ".join("%d %s" % (n, label) for label, n in sorted(states.items()))
+
+    def holds(self, key):
+        """A row of this process already carries ``key`` with a direction (Tier B structure,
+        a Dropbear ``key_context`` half, an earlier binding)."""
+        return any(r.key == key and r.direction in ("c2s", "s2c") for r in self.analysis.rows)
+
+    def unbound_row(self, key):
+        return next((r for r in self.analysis.rows if r.key == key and r.direction == "?"
+                     and r.kind == "key" and r.proven != REJECTED), None)
+
+    def add(self, letter, pids, peer, addresses, resident):
+        kind = ssh_kdf.LETTER_ROLE[letter][0]
+        row = KeyRow("?", "C", "?", kind, peer.cipher, peer.key, addresses, UNVERIFIED, "",
+                     "", "peer:" + peer.locator)
+        self.analysis.rows.append(_bind(row, letter, pids, peer, resident))
+        self.bound += 1
+
+    def bind_cipher_key(self, letter, pids, peer):
+        """C/D: an unbound row with the peer's key, else the key as cipher state here."""
+        if self.holds(peer.key):
+            return False
+        row = self.unbound_row(peer.key)
+        if row is not None:
+            _bind(row, letter, pids, peer, "")
+            self.bound += 1
+            return True
+        proof = _cipher_state(self.prover, peer.key)
+        if proof is None:
+            return False
+        own = self.prover.memory.find_all(peer.key, limit=PEER_FIND_LIMIT)
+        self.add(letter, pids, peer, own, proof.detail)
+        return True
+
+    def bind_mac_key(self, letter, pids, peer):
+        """E/F: only when the MAC key's bytes are in this process."""
+        if any(r.key == peer.key for r in self.analysis.rows):
+            return
+        found = self.prover.memory.find_all(peer.key, limit=PEER_FIND_LIMIT)
+        if found:
+            self.add(letter, pids, peer, found, "%d cop%s of the MAC key's bytes: %s" % (
+                len(found), "y" if len(found) == 1 else "ies", self.where(found, len(peer.key))))
+
+
+def bind_peers(entries, read_memory):
+    """Bind, within one run, the keys of processes WITHOUT a Tier A proof of their own to the
+    keys another process proves (e.g. a Paramiko server whose K is gone, and the libssh client
+    of the same connection). ``entries`` is ``[(pid, Analysis)]``; ``read_memory(index)`` reads
+    the memory of ``entries[index]`` again (only when needed). Rows change in place:
+
+    * C/D -- an unbound row (Tier C, direction ``?``) with the peer's key, else the key as
+      cipher state of this process (derived state: AES schedule / ChaCha20 cached blocks);
+    * E/F -- of a session whose C or D got bound here, when the MAC key's bytes are present.
+
+    A bound row gets the peer key's letter, direction and algorithm and ``Proven``
+    ``peer-bound:<pid>[,<pid>]`` -- never a KDF proof (no K in this process), never Tier A.
+    Keys a row already carries with a direction are left alone. Returns the rows bound."""
+    total = 0
+    for index, (pid, analysis) in enumerate(entries):
+        if any(r.tier == "A" and r.proven == PROVEN for r in analysis.rows):
+            continue        # it proves its own session(s)
+        sessions = _peer_sessions(entries, pid)
+        if not sessions:
+            continue
+        process = _PeerProcess(analysis, lambda index=index: read_memory(index))
+        for (_peer_pid, session), letters in sorted(sessions.items(), key=lambda kv: kv[0][0]):
+            pids = sorted({p for (p, s) in sessions if s == session})
+            cipher = [process.bind_cipher_key(letter, pids, letters[letter])
+                      for letter in PEER_CIPHER_LETTERS if letter in letters]
+            if any(cipher):
+                for letter in PEER_MAC_LETTERS:
+                    if letter in letters:
+                        process.bind_mac_key(letter, pids, letters[letter])
+        total += process.bound
+    return total
 
 
 #: Keylog ``MODE`` of a raw (role-less) row direction: what the process sends is OUT.
@@ -1502,3 +1843,247 @@ def openssh_newkeys_lines(rows, timestamp=0, role=None):
             timestamp, mode, key.cipher, key.key.hex(), iv.key.hex() if iv else "unknown"))
     return lines
 
+
+
+# --------------------------------------------------------------------------- Wireshark SHARED_SECRET export
+
+#: ``SSH_MSG_KEXINIT``: ``byte 20, byte[16] cookie, name-list[10], boolean, uint32 0`` (RFC 4253 7.1).
+MSG_KEXINIT = 20
+COOKIE_SIZE = 16
+KEXINIT_NAME_LISTS = 10
+KEXINIT_MAX = 1 << 14           # a whole KEXINIT payload (OpenSSH's own offer is ~1.5 KiB)
+#: libssh ``struct ssh_kex_struct {unsigned char cookie[16]; char *methods[SSH_KEX_METHODS];}``;
+#: ``ssh_crypto_struct`` holds ``server_kex, client_kex, kex_methods[]`` in that order.
+LIBSSH_KEX_STRUCT = COOKIE_SIZE + 8 * LIBSSH_KEX_METHODS
+LIBSSH_KEX_SIDES = (("server", 2), ("client", 1))    # (side, ssh_kex_structs before kex_methods)
+#: Elected ``kex_methods`` slots every offer must list: kex, host key, cipher c2s, cipher s2c.
+LIBSSH_OFFER_SLOTS = (0, 1, 2, 3)
+#: Bytes on either side of a reference to the proven K int object searched for references to a
+#: KEXINIT bytes object: the same instance's attribute storage (CPython values array or entries).
+PY_ATTRIBUTE_WINDOW = 0x400
+#: Longest K Wireshark takes (packet-ssh.c ``ssh_kex_make_bignum``: 512 bytes).
+WIRESHARK_MAX_SECRET = 512
+KEXINIT_SIDES = ((("ext-info-c", "kex-strict-c-v00@openssh.com"), "client"),
+                 (("ext-info-s", "kex-strict-s-v00@openssh.com"), "server"))
+
+
+class KexCookie(object):
+    """One KEXINIT cookie LOCATED in a process: Wireshark's lookup key for a session, never a
+    proof (a wrong cookie matches no session in the capture, so nothing is decrypted)."""
+
+    def __init__(self, side, cookie, va, source):
+        self.side = side            # "server", "client" or "peer" (side not known)
+        self.cookie = bytes(cookie)
+        self.va = va                # where the 16 cookie bytes were read
+        self.source = source        # the layout anchor, e.g. ``libssh:ssh_kex_struct``
+
+
+class SharedSecret(object):
+    """A K that a Tier A proof stands on, and the KEXINIT cookies located for its session."""
+
+    def __init__(self, implementation, locator, k_encoded, where):
+        self.implementation = implementation
+        self.locator = locator
+        self.k_encoded = bytes(k_encoded)
+        self.where = dict(where)
+        self.cookies = []           # [KexCookie]
+
+    @property
+    def secret(self):
+        """K as Wireshark's ``SHARED_SECRET`` takes it: the encoding without its uint32 length.
+        packet-ssh.c (``ssh_keylog_hash_write_secret``) re-adds the length, and a 0x00 only when
+        the top bit is set -- an mpint body already carries that byte; a string K (sntrup761 /
+        mlkem768 hybrids) is used as is. Either way Wireshark hashes exactly ``k_encoded``."""
+        return self.k_encoded[4:]
+
+    def fingerprint(self):
+        """``sha256:`` and the first 16 hex digits of SHA-256 over :attr:`secret`."""
+        return "sha256:" + hashlib.sha256(self.secret).hexdigest()[:16]
+
+    def exportable(self):
+        return bool(self.cookies) and len(self.secret) <= WIRESHARK_MAX_SECRET
+
+    def lines(self):
+        """``<cookie hex> SHARED_SECRET <K hex>``, one per located cookie (Wireshark looks the
+        server's cookie up first, then the client's)."""
+        if not self.exportable():
+            return []
+        return ["%s SHARED_SECRET %s" % (c.cookie.hex(), self.secret.hex()) for c in self.cookies]
+
+    def add(self, cookies):
+        for cookie in cookies:
+            if all(c.cookie != cookie.cookie for c in self.cookies):
+                self.cookies.append(cookie)
+
+
+def _libssh_elected_vas(memory, va, window=LIBSSH_METHODS_WINDOW):
+    return [at for at in range(va, va + window, 8)
+            if _is_negotiated_methods(_libssh_methods(memory, at))]
+
+
+def _offer_lists(offer, elected):
+    """True when every elected kex/host-key/cipher name is in the offer's comma list."""
+    return all(elected[slot] in offer[slot].split(",") for slot in LIBSSH_OFFER_SLOTS)
+
+
+def find_libssh_cookies(memory, va, window=LIBSSH_METHODS_WINDOW):
+    """``[KexCookie]`` of libssh ``ssh_crypto_struct.server_kex`` / ``client_kex``, the two
+    ``ssh_kex_struct`` right before the elected ``kex_methods`` that :func:`find_libssh_negotiated`
+    finds by shape after ``session_id_len`` at ``va``. A side counts only when its ten ``methods``
+    are readable strings whose comma lists hold the elected kex, host-key and cipher names, and
+    its cookie looks random. Nothing when the elected array is absent or not unique."""
+    elected_at = _libssh_elected_vas(memory, va, window)
+    if len(elected_at) != 1:
+        return []
+    elected = _libssh_methods(memory, elected_at[0])
+    cookies = []
+    for side, back in LIBSSH_KEX_SIDES:
+        base = elected_at[0] - back * LIBSSH_KEX_STRUCT
+        cookie = memory.read(base, COOKIE_SIZE)
+        offer = _libssh_methods(memory, base + COOKIE_SIZE)
+        if cookie and offer and high_entropy(cookie) and _offer_lists(offer, elected):
+            cookies.append(KexCookie(side, cookie, base, "libssh:ssh_kex_struct"))
+    return cookies
+
+
+_NAME_LIST = re.compile(rb"[\x21-\x2b\x2d-\x7e]+(?:,[\x21-\x2b\x2d-\x7e]+)*")
+
+
+def parse_kexinit(payload):
+    """``(cookie, [10 name-lists])`` of exactly one whole ``SSH_MSG_KEXINIT`` payload, else None
+    (the kex and cipher lists must not be empty; trailing bytes are refused)."""
+    payload = bytes(payload)
+    if len(payload) < 1 + COOKIE_SIZE + 4 * KEXINIT_NAME_LISTS + 5 or payload[0] != MSG_KEXINIT:
+        return None
+    at, lists = 1 + COOKIE_SIZE, []
+    for _ in range(KEXINIT_NAME_LISTS):
+        size = struct.unpack(">I", payload[at:at + 4])[0] if at + 4 <= len(payload) else -1
+        text = payload[at + 4:at + 4 + size] if size >= 0 else b""
+        if size < 0 or len(text) != size or (text and not _NAME_LIST.fullmatch(text)):
+            return None
+        lists.append(text.decode("ascii"))
+        at += 4 + size
+    if payload[at:] not in (b"\x00\x00\x00\x00\x00", b"\x01\x00\x00\x00\x00"):
+        return None
+    if not (lists[0] and lists[2] and lists[3]):
+        return None
+    return payload[1:1 + COOKIE_SIZE], lists
+
+
+def kexinit_side(lists):
+    """``client`` / ``server`` from the kex list's RFC 8308 / strict-kex marker, else ``peer``."""
+    names = lists[0].split(",")
+    for markers, side in KEXINIT_SIDES:
+        if any(marker in names for marker in markers):
+            return side
+    return "peer"
+
+
+_PY_KEXINIT_SCOUT = re.compile(rb"\x14(?s:.{16})\x00\x00[\x00-\x3f](?s:.)[\x21-\x7e]")
+
+
+def find_python_kexinits(memory, bytes_type):
+    """``{object va: (cookie, side)}`` of CPython bytes objects of type ``bytes_type`` (refcount,
+    type, size, hash, data, NUL) whose data is one whole KEXINIT payload (Paramiko
+    ``Transport.local_kex_init`` / ``remote_kex_init``)."""
+    found = {}
+    for start, data in memory.segments:
+        for hit in _PY_KEXINIT_SCOUT.finditer(data):
+            va = start + hit.start() - 32
+            if va % 8 or va < start:
+                continue
+            refcnt, type_ptr, size = struct.unpack("<QQQ", data[va - start:va - start + 24])
+            if type_ptr != bytes_type or not 0 < refcnt < (1 << 32) or not 0 < size <= KEXINIT_MAX:
+                continue
+            raw = memory.read(va + 32, size + 1)
+            parsed = parse_kexinit(raw[:-1]) if raw and raw[-1:] == b"\x00" else None
+            if parsed:
+                found[va] = (parsed[0], kexinit_side(parsed[1]))
+    return found
+
+
+def _pointer_words(memory, va, span):
+    """``(base, [qword])`` of the 8-aligned words within ``span`` bytes on either side of ``va``
+    (clamped to its segment), or None."""
+    base = (max(va - span, 0) // 8) * 8
+    while base < va and memory.read(base, 8) is None:
+        base += 8
+    window = memory.read_upto(base, va - base + span + 8)
+    if not window:
+        return None
+    usable = len(window) // 8 * 8
+    return base, struct.unpack("<%dQ" % (usable // 8), window[:usable])
+
+
+def find_python_cookies(memory, kex, cache, window=PY_ATTRIBUTE_WINDOW, anchor=None):
+    """``[KexCookie]`` of KEXINIT bytes objects (same type as the tuple's H object) referenced
+    within ``window`` bytes of an aligned reference to ``anchor`` -- by default the tuple's K
+    int object: the same instance's attribute storage (Paramiko keeps ``K``, ``local_kex_init``
+    and ``remote_kex_init`` until NEWKEYS)."""
+    anchor_va = kex.where.get("K") if anchor is None else anchor
+    h_va = kex.where.get("H")
+    bytes_type = memory.qword(h_va - 24) if h_va else None
+    if not (anchor_va and bytes_type):
+        return []
+    if bytes_type not in cache:
+        cache[bytes_type] = find_python_kexinits(memory, bytes_type)
+    objects = cache[bytes_type]
+    cookies = []
+    for ref in memory.find_all(struct.pack("<Q", anchor_va), limit=64) if objects else []:
+        words = _pointer_words(memory, ref, window) if ref % 8 == 0 else None
+        for va in sorted(set(words[1]) & set(objects)) if words else []:
+            cookie, side = objects[va]
+            cookies.append(KexCookie(side, cookie, va + 33, "cpython:kex_init bytes"))
+    return cookies
+
+
+def find_python_cookies_by_h(memory, kex, cache, window=PY_ATTRIBUTE_WINDOW):
+    """:func:`find_python_cookies` anchored on the tuple's H bytes OBJECT (``Transport.H`` /
+    ``session_id``) for an encoded-K tuple, whose K is no object any more (``self.K = None``):
+    a KEXINIT bytes object the same attribute storage still references (live, refcount and type
+    checked) names the session. A freed KEXINIT is referenced by nothing and gives no cookie."""
+    h_va = kex.where.get("H")
+    return find_python_cookies(memory, kex, cache, window, anchor=h_va - 32) if h_va else []
+
+
+#: Cookie locators by Tier A locator: only an implementation whose own layout ties the cookies to
+#: the proven tuple (Go, wolfSSH and the generic resident-K tuple have none after the KEX).
+COOKIE_LOCATORS = {
+    "libssh:ssh_crypto_struct": lambda memory, kex, cache: find_libssh_cookies(memory,
+                                                                               kex.where["crypto"]),
+    PY_INT_K_LOCATOR: find_python_cookies,
+    PY_ENCODED_K_LOCATOR: find_python_cookies_by_h,
+}
+
+
+def shared_secrets(memory, analysis):
+    """``[SharedSecret]``: one per K a Tier A proof stands on (the oracle's rule re-run on the
+    bytes read back, as for the rows), with the KEXINIT cookies located for its session from the
+    layout of the implementation its tuple came from (:data:`COOKIE_LOCATORS`). A proven K
+    without a located cookie keeps ``cookies == []`` and gives no Wireshark line."""
+    by_k, cache = {}, {}
+    for evidence in analysis.evidence:
+        if verdict(evidence, memory)[0] != "proven":
+            continue
+        kex = evidence.kex
+        entry = by_k.get(evidence.k_encoded)
+        if entry is None:
+            entry = by_k[evidence.k_encoded] = SharedSecret(kex.implementation, kex.locator,
+                                                            evidence.k_encoded, kex.where)
+        locate = COOKIE_LOCATORS.get(kex.locator)
+        cookies = locate(memory, kex, cache) if locate else []
+        if cookies and not entry.cookies:   # the tuple whose layout anchors the cookies names it
+            entry.implementation, entry.locator, entry.where = (kex.implementation, kex.locator,
+                                                                dict(kex.where))
+        entry.add(cookies)
+    return list(by_k.values())
+
+
+def keys_without_k(analysis, secrets):
+    """Sorted implementations of a process's Tier B/C session-key rows when it has no proven K:
+    sessions no ``SHARED_SECRET`` line can cover (OpenSSH and Dropbear free or zero K after the
+    KEX). Empty when a K was proven or no session key was found."""
+    if secrets:
+        return []
+    return sorted({r.implementation for r in analysis.rows
+                   if r.tier in ("B", "C") and r.kind == "key" and r.proven != REJECTED})

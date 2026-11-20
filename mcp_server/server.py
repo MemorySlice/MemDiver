@@ -66,6 +66,12 @@ def create_server():
         VOL3_SUBPROC_TIMEOUT_S,
     )
     from memdiver.app.tools_vol3_dev import DEFAULT_EXEC_MAX_ROWS, DEFAULT_EXEC_TIMEOUT_S
+    # ``vol3_discover``'s defaults are the producer's (top, sources, per-member budget).
+    from memdiver.app.tools_discover import (
+        DEFAULT_TOP as DISCOVER_DEFAULT_TOP,
+        SOURCES as DISCOVER_SOURCES,
+    )
+    from memdiver.engine.candidate_oracle import DEFAULT_BUDGET_S as DISCOVER_DEFAULT_BUDGET_S
     # Same reason: the key-location tool defaults must be the engine's numbers.
     from memdiver.engine.key_location import (
         DEFAULT_KEY_CONTEXT,
@@ -94,7 +100,7 @@ def create_server():
         tools_annotations, tools_case, tools_code_evidence, tools_detector_fixtures, tools_disasm, tools_heap, tools_image,
         tools_isf, tools_keyfinders, tools_strings,
         tools_yara, tools_yara_rules, tools_vol3, tools_vol3_dev, tools_vol3_fixtures, tools_vol3_referee, tools_vol3_sources,
-        tools_format_oracle, tools_sibling_diff,
+        tools_format_oracle, tools_sibling_diff, tools_discover, tools_pipeline_run,
     )
     # Rows land in the model's context window: a smaller default than REST/CLI.
     MCP_KEYFINDER_LIMIT = 200
@@ -393,6 +399,9 @@ def create_server():
         and parser ``diagnostics``. ``partial``/``heuristic`` flag an
         allocator whose parse is incomplete or guessed. ``regions`` limits
         parsing to the named mappings; ``max_chunks`` caps the walk.
+        ``allocator="cpython"`` (auto-detected on validated pools) parses a Python
+        process: pymalloc blocks typed by ``tp_name`` plus its glibc chunks,
+        freed blocks flagged ``residue``, census in ``coverage.cpython``.
         """
         return tools_heap.heap_summary_result(
             _session, dump_path, allocator, base_va=base_va,
@@ -667,7 +676,8 @@ def create_server():
         (``va`` default for .msl/.mdview, ``vas`` for .msl, ``raw`` for a flat file).
         A structure straddling a capture gap is never found in invented zeros.
         ``heap_policy``: ``off`` | ``annotate`` (chunk context) | ``mask`` (keep only
-        hits inside one chunk's user data). Every row has ``addr`` + ``space`` +
+        hits inside one chunk's user data) | ``user_data`` (like ``mask`` but freed
+        slots kept and flagged ``heap.freed``; ptmalloc2 only). Every row has ``addr`` + ``space`` +
         ``location``; ``coverage`` says what was scanned and ``truncated`` whether
         ``limit`` cut the rows. ``candidates`` feeds verify/brute_force. With
         ``case_dir`` the hits become the ``key_hits`` case table (joinable to
@@ -1347,6 +1357,51 @@ def create_server():
             symbol_dirs=list(symbol_dirs or []), prove_pids=prove_pids,
             locator=locator, key_label=key_label, keys=keys, keys_kind=keys_kind))
 
+    @mcp.tool()
+    def vol3_discover(
+        image_path: Optional[str] = None, isf: Optional[str] = None,
+        comm: Optional[str] = None, pids: Optional[List[int]] = None,
+        group: Optional[int] = None, include_parent: bool = False,
+        dump_paths: Optional[List[str]] = None, top: int = DISCOVER_DEFAULT_TOP,
+        align_by: str = "auto", propagate: bool = True, case_dir: Optional[str] = None,
+        sources: List[str] = list(DISCOVER_SOURCES),  # noqa: B006 - never mutated
+        oracle_kind: str = "", oracle_params: Optional[dict] = None,
+        oracle_sample_path: Optional[str] = None, image_sample: Optional[bool] = None,
+        residue: Optional[bool] = None, unaligned: bool = False,
+        lengths: Optional[List[int]] = None, budget_s: Optional[float] = DISCOVER_DEFAULT_BUDGET_S,
+        max_regions: Optional[int] = None, include_keys: bool = False,
+        synthesize: bool = False, synth_name: str = "memdiver_discovered",
+        hold_out: Optional[int] = None, synth_options: Optional[dict] = None,
+    ) -> str:
+        """Blind run: sibling group / N dumps -> differential -> PROVEN keys -> optional plugin.
+
+        Input: ``image_path`` + a group selector (``comm`` / ``pids`` / ``group``, see
+        ``image_sibling_diff``; ``isf``, ``include_parent``, ``case_dir``, ``align_by``,
+        ``propagate``), or ``dump_paths`` (>= 2 ``.msl`` / ``.mdview``). Candidates come from
+        ``sources`` (``differential`` and/or ``keyscan``); every window is checked ONLY
+        against the memory of its own member by a memory-only oracle (``oracle_kind`` +
+        ``oracle_params`` + ``oracle_sample_path``, else the suggestion; ``residue``,
+        ``image_sample`` steer it). ``budget_s`` is seconds per member (<= 0 unlimited).
+        Read ``verdict`` (``recovered`` / ``none_proven`` / ``inconclusive``), each member's
+        ``proven`` rows (VA, chain, role) and ``key_slots`` (the same key across members).
+        Rows carry ``key_id`` / ``fingerprint``; ``include_keys`` adds the key bytes.
+        ``synthesize`` also emits plugin ``synth_name`` from the proven keys of every member
+        but ``hold_out`` (``synth_options``: ``case_dir``, ``symbol_dirs``, ``verify_on``,
+        ``context`` only). Writes one ``.mdview`` per member; seconds to minutes.
+        """
+        from memdiver.app.discover_surface import check_discover_dumps, checked_synth_options
+        check_discover_dumps(dump_paths)
+        return tools_discover.discover_keys_result(
+            image_path=image_path, isf=isf, comm=comm, pids=pids, group=group,
+            include_parent=include_parent, dump_paths=dump_paths, top=top,
+            align_by=align_by, propagate=propagate, case_dir=case_dir, sources=sources,
+            oracle_kind=oracle_kind, oracle_params=oracle_params,
+            oracle_sample_path=oracle_sample_path, image_sample=image_sample,
+            residue=residue, unaligned=unaligned, lengths=lengths, budget_s=budget_s,
+            max_regions=max_regions, include_keys=include_keys, synthesize=synthesize,
+            synth_name=synth_name, hold_out=hold_out,
+            synth_options=checked_synth_options(synth_options) or None)
+
     # -- format oracles as a BYO-oracle source (C1) ---------------------------
     @mcp.tool()
     def format_oracles() -> str:
@@ -1686,7 +1741,10 @@ def create_server():
         sits in (``chunk`` / ``residual`` fields) without changing the ranking;
         "mask" removes allocator metadata (chunk headers, free-list links)
         from the candidates before reduction and reports the cost under
-        ``stages.heap_masked``; "off" disables heap analysis entirely.
+        ``stages.heap_masked``; "user_data" keeps ONLY bytes inside chunk user
+        data (freed slots kept, flagged ``heap.freed``, overlapping chunks in
+        ``heap.chunks``; cost under ``stages.heap_outside_user_data``;
+        ptmalloc2 only); "off" disables heap analysis entirely.
         ``allocator`` ("auto", "ptmalloc2", "dlmalloc", "scudo", "mallocng",
         "jemalloc", "generic" or "off") picks the heap parser; "auto" detects.
 
@@ -1767,7 +1825,9 @@ def create_server():
         ``heap_policy`` uses the heap layout persisted beside the variance
         artifact: "annotate" (default, non-destructive) tags candidates with
         their heap chunk; "mask" removes allocator metadata from the
-        candidates (count under ``stages.heap_masked``); "off" disables it.
+        candidates (count under ``stages.heap_masked``); "user_data" keeps only
+        chunk user-data bytes, freed slots flagged (count under
+        ``stages.heap_outside_user_data``; ptmalloc2 only); "off" disables it.
         """
         return json.dumps(tools_pipeline.search_reduce(
             variance_path=variance_path,
@@ -1985,6 +2045,60 @@ def create_server():
             kem_key_file=kem_key_file,
         ))
 
+    @mcp.tool()
+    def pipeline_run(
+        dump_paths: List[str], output_dir: str,
+        oracle_path: Optional[str] = None,
+        oracle_config: Optional[Dict[str, Any]] = None,
+        oracle_config_path: Optional[str] = None,
+        oracle_kind: Optional[str] = None,
+        oracle_sample_path: Optional[str] = None,
+        oracle_params: Optional[Dict[str, Any]] = None,
+        pcap_path: Optional[str] = None,
+        tls_client_random: Optional[str] = None,
+        pcap_max_records: Optional[int] = None,
+        pcap_max_challenges: Optional[int] = None,
+        reduce_kwargs: Optional[Dict[str, Any]] = None,
+        key_sizes: Optional[List[int]] = None, stride: int = 1, jobs: int = 0,
+        exhaustive: bool = True, top_k: int = 10,
+        escalate: bool = True, escalate_oracle_budget: Optional[int] = None,
+        nsweep_n_values: Optional[List[int]] = None,
+        emit: bool = True, emit_template: str = "anchor",
+        plugin_name: str = "memdiver_plugin", hit_index: int = 0,
+        variance_threshold: Optional[float] = None, min_static_ratio: float = 0.3,
+        region_filter: Optional[str] = None,
+        force_memory: bool = False, mixed_ok: bool = False,
+    ) -> str:
+        """The whole pipeline in ONE call: N dumps + one oracle -> verdict (+ plugin).
+
+        consensus -> search_reduce -> brute_force -> escalate (after a miss) ->
+        [n_sweep when ``nsweep_n_values``] -> emit_plugin, written to ``output_dir``
+        (the web pipeline's stages and artifacts). Exactly one oracle:
+        ``oracle_path`` (+ ``oracle_config`` / ``oracle_config_path``), a
+        first-party format oracle ``oracle_kind`` (+ ``oracle_sample_path`` /
+        ``oracle_params``; see ``format_oracles``), or ``pcap_path``.
+        ``emit_template="proven"`` (format oracles only, else a named refusal in
+        ``emit.refusal``) emits a plugin that proves the key itself.
+        Read ``verdict_label`` (Recovered / Floor too high / Absent / Inconclusive,
+        or null), ``verdict_source``, ``verified_count``, ``hits``, ``plugin_path``
+        and ``emit``. Seconds to minutes.
+        """
+        return json.dumps(tools_pipeline_run.pipeline_run(
+            dump_paths=dump_paths, output_dir=output_dir,
+            oracle_path=oracle_path, oracle_config=oracle_config,
+            oracle_config_path=oracle_config_path, oracle_kind=oracle_kind,
+            oracle_sample_path=oracle_sample_path, oracle_params=oracle_params,
+            pcap_path=pcap_path, tls_client_random=tls_client_random,
+            pcap_max_records=pcap_max_records, pcap_max_challenges=pcap_max_challenges,
+            reduce_kwargs=reduce_kwargs, key_sizes=tuple(key_sizes or (32,)),
+            stride=stride, jobs=jobs, exhaustive=exhaustive, top_k=top_k,
+            escalate=escalate, escalate_oracle_budget=escalate_oracle_budget,
+            nsweep_n_values=nsweep_n_values, emit=emit, emit_template=emit_template,
+            plugin_name=plugin_name, hit_index=hit_index,
+            variance_threshold=variance_threshold, min_static_ratio=min_static_ratio,
+            region_filter=region_filter, force_memory=force_memory, mixed_ok=mixed_ok,
+        ))
+
     # ------------------------------------------------------------------
     # Additional inspect tools
     # ------------------------------------------------------------------
@@ -2071,6 +2185,9 @@ def create_server():
         allocator: str = "auto",
         mixed_ok: bool = False,
         group_by: Optional[str] = None,
+        align_by: str = "auto",
+        frames: str = "all",
+        propagate: bool = False,
     ) -> str:
         """Build a per-byte consensus variance vector; writes variance.npy.
 
@@ -2099,6 +2216,14 @@ def create_server():
         "jemalloc", "generic" or "off") drives the non-destructive heap-role
         annotation (reported under ``heap``); "auto" detects the allocator and
         "off" disables heap analysis.
+
+        ``align_by`` (alignment regime: "auto", "virtual_address",
+        "module_relative", "module_offset", "file_offset"), ``frames``
+        ("all" or "private": only frames private to one member of a set of
+        process views of one image) and ``propagate`` (append
+        pointer-propagated heap objects) mirror ``analyze_candidates``. When
+        any is non-default it is echoed and ``slab_layout_path`` names the
+        slab-to-VA layout (null for a flat build) so hit offsets map to VAs.
         """
         return json.dumps(tools_pipeline.consensus(
             dump_paths=dump_paths, output_dir=output_dir, normalize=normalize,
@@ -2106,6 +2231,7 @@ def create_server():
             key_file=key_file, passphrase=passphrase, kem_key_file=kem_key_file,
             force=force_memory, allocator=allocator,
             mixed_ok=mixed_ok, group_by=group_by,
+            align_by=align_by, frames=frames, propagate=propagate,
         ))
 
     @mcp.tool()

@@ -15,6 +15,10 @@ const PREFERRED_FIELDS: Readonly<Partial<Record<HeapAllocatorKind, readonly stri
   golang: [
     "span_start", "spanclass", "noscan", "index", "alloc_state", "span_kind", "span_source", "mspan_va",
   ],
+  cpython: [
+    "allocator", "type", "object_va", "object_offset", "object_size", "bytes_len", "refcnt",
+    "residue", "pool_va", "szidx", "index",
+  ],
 };
 
 /** ptmalloc/dlmalloc low size-word bits. */

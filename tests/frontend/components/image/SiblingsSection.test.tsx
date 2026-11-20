@@ -58,6 +58,7 @@ beforeEach(() => {
   ws.calls.length = 0;
   useDumpStore.getState().clearAll();
   useAppStore.getState().setHexFocus(null);
+  useAppStore.getState().setMode("exploration");
   useImageStore.getState().reset();
   useImageStore.setState({ imagePath: "/img.lime", caseDir: "" });
 });
@@ -89,6 +90,17 @@ describe("SiblingsSection", () => {
     expect(within(rows[1]).getByText("42%")).toBeInTheDocument();
     expect(within(rows[1]).getByText("child")).toBeInTheDocument();
     expect(within(rows[0]).getByText("listener")).toBeInTheDocument();
+  });
+
+  it("requires confirmation before switching from Verification to compare", async () => {
+    useAppStore.getState().setMode("verification");
+    await findSiblings();
+    fireEvent.click(await screen.findByTestId("sibling-open-group"));
+    expect(useAppStore.getState().mode).toBe("verification");
+    expect(useDumpStore.getState().selectedDumpIds).toHaveLength(0);
+    fireEvent.click(screen.getByRole("button", { name: "Switch and compare" }));
+    await waitFor(() => expect(useDumpStore.getState().selectedDumpIds).toHaveLength(2));
+    expect(useAppStore.getState().mode).toBe("exploration");
   });
 
   it("opens the group's N views side by side", async () => {

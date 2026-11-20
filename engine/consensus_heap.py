@@ -323,6 +323,29 @@ class HeapChunkIndex:
         }
         return {**hit, **self._arena_entry(i)}
 
+    def chunks_in(self, slab_offset: int, length: int) -> List[Dict[str, Any]]:
+        """Every chunk overlapping ``[slab_offset, slab_offset + length)``.
+
+        A range lookup over the sorted, disjoint chunk starts. Each entry is
+        ``{start, size, state, agree, freed, overlap}`` (+ ``arena`` when
+        known); ``overlap`` is how many bytes of the range lie in the chunk.
+        """
+        lo, hi = int(slab_offset), int(slab_offset) + max(0, int(length))
+        i0 = max(0, int(np.searchsorted(self.slab_starts, lo, side="right")) - 1)
+        i1 = int(np.searchsorted(self.slab_starts, hi, side="left"))
+        out: List[Dict[str, Any]] = []
+        for i in range(i0, i1):
+            start, size = int(self.slab_starts[i]), int(self.sizes[i])
+            overlap = min(start + size, hi) - max(start, lo)
+            if overlap <= 0:
+                continue
+            state = _STATE_ORDER[int(self.states[i])].value
+            out.append({"start": start, "size": size, "state": state,
+                        "agree": int(self.agree[i]),
+                        "freed": state in FREED_STATE_VALUES,
+                        "overlap": overlap, **self._arena_entry(i)})
+        return out
+
     def _arena_entry(self, i: int) -> Dict[str, str]:
         """``{"arena": kind}`` when the chunk's arena kind is known, else ``{}``."""
         assert self.arena_kinds is not None  # nosec B101 — set by __post_init__; narrows Optional for mypy

@@ -1,4 +1,4 @@
-"""Volatility 3 CLI: ``memdiver vol3 {list,describe,run,query,annotate,scaffold,check,import,write-config,source,fixture,plugin-dir,synthesize,exec,referee}``.
+"""Volatility 3 CLI: ``memdiver vol3 {list,describe,run,query,annotate,scaffold,check,import,write-config,source,fixture,plugin-dir,synthesize,discover,exec,referee}``.
 
 Thin adapters over the ``vol3.*`` producers in :mod:`memdiver.app.tools_vol3` and
 :mod:`memdiver.app.tools_vol3_dev` (the same functions behind the REST routes and
@@ -60,6 +60,9 @@ def add_vol3_parser(sub) -> None:
     _add_dev(actions)
     _add_source_fixture(actions)
     _add_synth_exec(actions)
+    from .vol3_discover import add_discover_parser
+    from .image import _pid_list
+    add_discover_parser(actions, _key_value, _pid_list)
     _add_referee(actions)
 
 
@@ -527,6 +530,11 @@ def _cmd_vol3_synthesize(args: argparse.Namespace) -> int:
     return 0 if payload["proven"] or not verdicts else 3
 
 
+def _cmd_vol3_discover(args: argparse.Namespace) -> int:
+    from .vol3_discover import cmd_vol3_discover
+    return cmd_vol3_discover(args)
+
+
 def _cmd_vol3_exec(args: argparse.Namespace) -> int:
     from memdiver.app.tools_vol3_dev import vol3_exec_result
     payload = vol3_exec_result(
@@ -561,6 +569,7 @@ _VOL3_HANDLERS: Dict[str, Callable[[argparse.Namespace], int]] = {
     "import": _cmd_vol3_import, "write-config": _cmd_vol3_write_config,
     "source": _cmd_vol3_source, "fixture": _cmd_vol3_fixture,
     "plugin-dir": _cmd_vol3_plugin_dir, "synthesize": _cmd_vol3_synthesize,
+    "discover": _cmd_vol3_discover,
     "exec": _cmd_vol3_exec, "referee": _cmd_vol3_referee,
 }
 

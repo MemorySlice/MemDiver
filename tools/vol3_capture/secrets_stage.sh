@@ -24,6 +24,9 @@
 #  15 (opt-in, --dm-ciphers) non-AES dm-crypt (capture v2e): LUKS2
 #     serpent-xts + twofish-xts (ext4), plain serpent-cbc-essiv (ext4) and a
 #     VeraCrypt AES-Twofish-Serpent cascade (3 stacked dm devices, FAT)
+#  16 (opt-in, --capture-traffic) tcpdump of the planted sessions, a
+#     DEMONSTRATION only (no plugin, oracle or gate reads a pcap): SSH on lo,
+#     WireGuard outer UDP on gtvethA; stays live through the dump
 #  4b (automatic, no flag) WireGuard lone host: gtwgL in the root netns, its
 #     peer OUTSIDE the VM; only when the host put wg_lone_host.peer into
 #     --state first (acquire_dump.sh --wg-lone-host, wg_lone_host_peer.sh)
@@ -36,7 +39,7 @@
 # Usage: secrets_stage.sh [--out DIR] [--state DIR] [--wg-rekey-wait SECS]
 #                         [--no-install] [--skip ITEM[,ITEM...]] [--siblings]
 #                         [--lineage-cases] [--patched-code] [--dm-aes192]
-#                         [--dm-ciphers]
+#                         [--dm-ciphers] [--capture-traffic]
 #   --out DIR            sidecar dir (default /var/tmp/memdiver-secrets)
 #   --state DIR          disk-backed dir for loop images + key files
 #                        (default /var/lib/memdiver-gt)
@@ -48,7 +51,7 @@
 #                        siblings,siblings_frames,lineage,lineage_collect,
 #                        patched_code,patched_code_collect,luks2_x192,plain_x192,
 #                        luks2_serpent,luks2_twofish,plain_serpent_cbc,vc_cascade,
-#                        wg_lone_host
+#                        wg_lone_host,traffic
 #   --siblings           also plant item 11 (sibling groups, capture v2b);
 #                        off by default, so older captures are reproducible
 #   --lineage-cases      also plant item 12 (lineage edge cases, capture v2c);
@@ -60,6 +63,10 @@
 #   --dm-ciphers         also plant item 15 (Serpent/Twofish/cascade dm-crypt,
 #                        capture v2e); off by default, so older captures are
 #                        reproducible
+#   --capture-traffic    also start item 16 (tcpdump into STATE/traffic, see
+#                        traffic_capture.sh); the host stops it after the dump.
+#                        Off by default: tcpdump and its buffers end up in the
+#                        image, so a capture with it is a demonstration image
 #
 # Idempotent: key material and images persist in --state and are reused; an
 # already-open mapping / mount / session is left as is and only re-recorded.
@@ -80,6 +87,7 @@ LINEAGE=0
 PATCHED_CODE=0
 DM_AES192=0
 DM_CIPHERS=0
+TRAFFIC=0
 VERACRYPT_VERSION="${VERACRYPT_VERSION:-1.26.24}"
 ORIG_ARGS=("$@")
 
@@ -95,7 +103,8 @@ while (( $# > 0 )); do
         --patched-code) PATCHED_CODE=1; shift ;;
         --dm-aes192) DM_AES192=1; shift ;;
         --dm-ciphers) DM_CIPHERS=1; shift ;;
-        -h|--help) sed -n '2,63p' "$0"; exit 0 ;;
+        --capture-traffic) TRAFFIC=1; shift ;;
+        -h|--help) sed -n '2,70p' "$0"; exit 0 ;;
         *) echo "unknown flag: $1" >&2; exit 2 ;;
     esac
 done
@@ -107,6 +116,7 @@ fi
 ART="${OUT}/artefacts"
 FRAGS="${OUT}/fragments.jsonl"
 SIB="${STATE}/siblings"
+TRAFFIC_DIR="${STATE}/traffic"
 mkdir -p "${OUT}" "${ART}/keys" "${STATE}"
 chmod 700 "${STATE}"
 rm -f "${FRAGS}"
@@ -520,6 +530,28 @@ item_vc_cascade() {
 }
 
 # --------------------------------------------------------------------------
+# Item 16 (opt-in, --capture-traffic): tcpdump of the planted sessions. A
+# DEMONSTRATION only: no plugin, oracle or gate reads a pcap. Started before
+# the sessions, stopped by the host after the dump (traffic_capture.sh stop).
+# --------------------------------------------------------------------------
+
+traffic_start() {   # NAME NETNS IFACE [FILTER...]
+    bash "${HERE}/traffic_capture.sh" start "${TRAFFIC_DIR}" "$@" || return 1
+    gt add "${FRAGS}" traffic name="$1" netns="$2" iface="$3" filter="${*:4}" \
+        pcap="${TRAFFIC_DIR}/$1.pcap" \
+        note="demonstration only; tcpdump was live during the dump; read by no plugin, oracle or gate"
+}
+
+# Every SSH session of items 8, 8b and 11 connects to 127.0.0.1, so lo carries them all.
+item_traffic_lo() {
+    if ! command -v tcpdump >/dev/null && (( INSTALL )); then
+        DEBIAN_FRONTEND=noninteractive apt-get install -y -qq tcpdump >/dev/null
+    fi
+    traffic_start ssh_lo - lo tcp port 22 or tcp port 2022 or tcp port "${SSH_TIER_A_PORT}" \
+        or tcp port "${SIB_DROPBEAR_PORT}" or tcp port "${SIB_SSHD_PORT}"
+}
+
+# --------------------------------------------------------------------------
 # Item 4: WireGuard -- started first, finished last (rekey wait overlaps)
 # --------------------------------------------------------------------------
 
@@ -565,6 +597,12 @@ wg_topology() {
 item_wireguard_start() {
     wg_keys
     wg_topology
+    # Item 16: outer UDP of A<->B and of the in-flight initiations to dead peer C,
+    # started before the first ping so the first handshake is in the pcap.
+    if (( TRAFFIC )); then
+        traffic_start wg_gtvethA "${WG_A}" gtvethA udp \
+            || gt gap "${FRAGS}" traffic_wg "tcpdump on ${WG_A}/gtvethA did not start"
+    fi
     start_detached "${STATE}/wg_ping_B.pid" ip netns exec "${WG_A}" ping -i 1 10.200.0.2
     start_detached "${STATE}/wg_ping_C.pid" ip netns exec "${WG_A}" ping -i 2 10.200.0.3
     local i
@@ -1164,6 +1202,7 @@ main() {
     # grant search/read to the possessor only, so without this the LUKS2 VK
     # and fscrypt legacy key lookups below fail even as root.
     keyctl link @u @s >/dev/null 2>&1 || log "keyctl link @u @s failed"
+    if (( TRAFFIC )); then run_item traffic item_traffic_lo; fi
     run_item wireguard item_wireguard_start
     if (( WG_LONE )); then run_item wg_lone_host item_wg_lone_host_start; fi
     run_item luks2 item_luks2

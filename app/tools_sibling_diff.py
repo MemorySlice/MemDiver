@@ -106,8 +106,9 @@ def _region_row(region: Any, cm: Any, pids: Sequence[int], index: rules.ShareCla
     row["slab_offset"] = row.pop("offset")
     row["taxonomy"] = rules.taxonomy_label(classes, invariant)
     row["members"] = [{"pid": pid, "va": va if va >= 0 else None,
-                       "va_hex": hex(va) if va >= 0 else None, "share_class": cls}
-                      for pid, va, cls in zip(pids, first, classes)]
+                       "va_hex": hex(va) if va >= 0 else None, "share_class": cls,
+                       "va_last": end if end >= 0 else None}
+                      for pid, va, end, cls in zip(pids, first, last, classes)]
     return row
 
 

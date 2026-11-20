@@ -77,7 +77,9 @@ ORDERS = (ORDER_OFFSET, ORDER_RANK)
 HEAP_POLICY_OFF = "off"
 HEAP_POLICY_ANNOTATE = "annotate"
 HEAP_POLICY_MASK = "mask"
-HEAP_POLICIES = (HEAP_POLICY_OFF, HEAP_POLICY_ANNOTATE, HEAP_POLICY_MASK)
+HEAP_POLICY_USER_DATA = "user_data"
+HEAP_POLICIES = (HEAP_POLICY_OFF, HEAP_POLICY_ANNOTATE, HEAP_POLICY_MASK,
+                 HEAP_POLICY_USER_DATA)
 
 #: ``entropy_from`` values: whose bytes the entropy gate and score read.
 #: ``"first"`` (default) = ``reference_data`` alone, the historical behaviour;
@@ -228,6 +230,10 @@ class StageCounts:
     # metadata). ``None`` when the gate did not run; then absent from
     # :meth:`to_dict`, so the funnel of every other policy is unchanged.
     heap_masked: Optional[int] = None
+    # Variance survivors REMOVED by the ``heap_policy="user_data"`` filter
+    # (every byte outside chunk user data). ``None`` when the filter did not
+    # run; then absent from :meth:`to_dict`, like ``heap_masked``.
+    heap_outside_user_data: Optional[int] = None
 
     def to_dict(self) -> dict:
         out = {
@@ -239,6 +245,8 @@ class StageCounts:
         }
         if self.heap_masked is not None:
             out["heap_masked"] = self.heap_masked
+        if self.heap_outside_user_data is not None:
+            out["heap_outside_user_data"] = self.heap_outside_user_data
         return out
 
 
@@ -568,6 +576,17 @@ def _apply_heap_mask(
     return kept
 
 
+def _apply_heap_user_data(
+    variance_mask: np.ndarray, heap_runs: "HeapRoleRuns", stages: StageCounts,
+) -> np.ndarray:
+    """Keep only chunk user-data bytes; record how many survivors that cost."""
+    from memdiver.engine.candidate_heap import user_data_mask
+
+    kept = variance_mask & user_data_mask(heap_runs, int(variance_mask.size))
+    stages.heap_outside_user_data = int(variance_mask.sum()) - int(kept.sum())
+    return kept
+
+
 def _heap_annotation(
     heap_runs: "HeapRoleRuns",
     heap_chunks: Optional["HeapChunkIndex"],
@@ -576,12 +595,18 @@ def _heap_annotation(
     length: int,
     components: CandidateScore,
 ) -> Dict[str, Any]:
-    """Annotate one region; under ``"mask"`` also set ``components.heap``."""
+    """Annotate one region; under ``"mask"`` also set ``components.heap``.
+
+    ``"user_data"`` adds the overlapping ``chunks`` and the ``freed`` flag.
+    """
     from memdiver.engine.candidate_heap import (
         heap_score_adjustment,
         region_heap_annotation,
+        user_data_annotation,
     )
 
+    if heap_policy == HEAP_POLICY_USER_DATA:
+        return user_data_annotation(heap_runs, heap_chunks, start, length)
     annotation = region_heap_annotation(heap_runs, heap_chunks, start, length)
     if heap_policy == HEAP_POLICY_MASK:
         components.heap = heap_score_adjustment(annotation, length)
@@ -680,6 +705,9 @@ def reduce_search_space(
     ``heap`` dict on every region and changes nothing else; ``"mask"`` also
     removes allocator-metadata bytes before the reduction (counted in
     ``stages.heap_masked``) and adds ``score_components.heap`` to each score;
+    ``"user_data"`` keeps ONLY chunk user-data bytes (freed slots kept and
+    flagged; removed bytes counted in ``stages.heap_outside_user_data``;
+    each region's ``heap`` gains ``chunks`` and ``freed``; scores untouched);
     ``"off"`` ignores them. With ``heap_runs=None`` every policy is ``"off"``:
     the result is byte-identical to a call without these arguments.
 
@@ -773,6 +801,9 @@ def reduce_search_space(
     if heap_active and heap_policy == HEAP_POLICY_MASK:
         assert heap_runs is not None  # nosec B101 - implied by heap_active
         variance_mask = _apply_heap_mask(variance_mask, heap_runs, stages)
+    elif heap_active and heap_policy == HEAP_POLICY_USER_DATA:
+        assert heap_runs is not None  # nosec B101 - implied by heap_active
+        variance_mask = _apply_heap_user_data(variance_mask, heap_runs, stages)
     safe_emit(
         progress_callback,
         ProgressEvent(

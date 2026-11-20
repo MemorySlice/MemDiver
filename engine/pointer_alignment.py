@@ -54,7 +54,7 @@ __all__ = [
     "DEFAULT_MAX_DEPTH", "DEFAULT_MAX_PAIRS", "DEFAULT_WINDOW",
     "EXTENT_ALLOCATOR", "EXTENT_WINDOW",
     "ObjectExtent", "ObjectProvider", "MemoryReader", "HeapLayoutObjects",
-    "GoHeapObjects", "go_slot_state",
+    "GoHeapObjects", "go_slot_state", "CPythonHeapObjects",
     "PrivateRanges", "Member", "member_from_source", "SlotRun",
     "module_slot_runs", "PairedObject", "PropagationResult", "propagate",
     "paired_slices",
@@ -210,6 +210,32 @@ class GoHeapObjects:
         return ObjectExtent(start, size, go_slot_state(obj.alloc_state))
 
 
+class CPythonHeapObjects(HeapLayoutObjects):
+    """:class:`ObjectProvider` over a ``cpython`` layout (``heap.allocators.cpython``).
+
+    Python pointers address the ``PyObject``, not its block: a target inside a
+    typed object (``extra["object_va"]`` / ``extra["object_size"]``, past the GC
+    and managed pre-header) resolves to that OBJECT's extent with its block's
+    state, so equal objects of one type pair at their exact size; a target in
+    the pre-header is a non-followable ``"header"`` extent. Anything else --
+    untyped pymalloc blocks, the malloc chunks of the composite layout -- falls
+    back to :class:`HeapLayoutObjects`, whose 16-byte ``size_slack`` the malloc
+    chunks still need.
+    """
+
+    def object_at(self, va: int) -> Optional[ObjectExtent]:
+        chunk = self._layout.chunk_at(va)
+        extra = chunk.extra if chunk is not None else {}
+        start, size = extra.get("object_va"), extra.get("object_size")
+        if chunk is None or start is None or size is None:
+            return super().object_at(va)
+        if start <= va < start + size:
+            return ObjectExtent(start, size, chunk.state.value)
+        if chunk.user_va <= va < start:
+            return ObjectExtent(chunk.user_va, start - chunk.user_va, "header")
+        return super().object_at(va)
+
+
 def go_slot_state(alloc_state: str) -> str:
     """A Go slot's ``alloc_state`` in :class:`ObjectExtent` terms."""
     return _GO_SLOT_STATES.get(alloc_state, STATE_UNKNOWN)
@@ -223,18 +249,19 @@ class _NoObjects:
         return None
 
 
-def member_from_source(source: Any) -> Member:
+def member_from_source(source: Any, allocator: str = "auto") -> Member:
     """A :class:`Member` of an open process view / extracted ``.msl``.
 
     Objects come from :func:`memdiver.heap.analyze.analyze_heap`: ptmalloc2
     chunks on glibc processes, the validated ``mspan`` slots
     (:class:`GoHeapObjects`) on Go processes; a source whose allocator is
-    unknown pairs by window only.
+    unknown pairs by window only. ``"cpython"`` (auto-detected on a Python process) pairs
+    Python objects at their exact extent (:class:`CPythonHeapObjects`).
     """
     from memdiver.heap.analyze import analyze_heap_in_context
     from memdiver.heap.memory import VaMemory
 
-    layout, ctx = analyze_heap_in_context(source)
+    layout, ctx = analyze_heap_in_context(source, allocator)
     return Member(memory=VaMemory(source), objects=_objects_of(source, layout, ctx),
                   vmas=alignment_vmas(source) or [])
 
@@ -245,6 +272,8 @@ def _objects_of(source: Any, layout: Any, ctx: Any = None) -> ObjectProvider:
         heap = _go_heap(source, ctx)
         if heap.spans:
             return GoHeapObjects(heap)
+    if layout.allocator == AllocatorKind.CPYTHON and layout.chunks:
+        return CPythonHeapObjects(layout)
     return HeapLayoutObjects(layout) if layout.chunks else _NoObjects()
 
 

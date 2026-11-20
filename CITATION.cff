@@ -26,6 +26,7 @@ preferred-citation:
       given-names: Martin
   journal: "Digital Threats: Research and Practice"
   year: 2026
+  doi: 10.1145/3848418
   publisher:
     name: ACM
     city: New York

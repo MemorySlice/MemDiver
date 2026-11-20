@@ -9,7 +9,11 @@
   },
   "analysisRunningAria": "Analysis running",
   "bottomPanelContentAria": "Bottom panel content",
+  "workspaceTools": "Workspace tools",
+  "imageSettings": "Image settings",
+  "tabGroups": { "analyse": "Analyse", "heap": "Heap", "explore": "Explore", "vol3": "Vol3 runs" },
   "tabs": {
+    "processes": "Processes",
     "bookmarks": "bookmarks",
     "dumps": "dumps",
     "format": "format",
@@ -26,6 +30,7 @@
     "agent": "agent"
   },
   "bottomTabs": {
+    "vol3-runs": "Results",
     "variance": "variance",
     "vas": "vas",
     "heap": "heap"

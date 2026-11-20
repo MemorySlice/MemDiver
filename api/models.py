@@ -128,7 +128,7 @@ class HeapAllocatorFields(BaseModel):
         default="auto",
         description=(
             "Allocator for the non-destructive heap-role annotation: auto, "
-            "ptmalloc2, dlmalloc, scudo, mallocng, jemalloc, generic, or off "
+            "ptmalloc2, dlmalloc, scudo, mallocng, jemalloc, golang, cpython, generic, or off "
             "(no heap analysis)."
         ),
     )
@@ -341,7 +341,9 @@ class AnalysisCandidatesRequest(KeyMaterialFields, RegionFilterFields, MemoryOve
     normalize: bool = False
     project_id: str = ""
     #: "annotate" (default, non-destructive: each region gains ``heap``),
-    #: "mask" (allocator metadata removed, ``stages.heap_masked``) or "off".
+    #: "mask" (allocator metadata removed, ``stages.heap_masked``),
+    #: "user_data" (only chunk user data kept, freed flagged,
+    #: ``stages.heap_outside_user_data``) or "off".
     heap_policy: str = "annotate"
     #: Consensus regime (NOT ``alignment``, the integer byte alignment): auto |
     #: virtual_address | module_relative | module_offset | file_offset.

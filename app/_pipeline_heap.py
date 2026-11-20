@@ -22,6 +22,21 @@ HeapInputs = Tuple[Optional[Any], Optional[Any]]
 
 _NO_HEAP: HeapInputs = (None, None)
 
+#: Policies that cannot run without usable heap roles (PRECONDITION otherwise).
+HEAP_REQUIRED_POLICIES: Tuple[str, ...] = ("mask", "user_data")
+
+#: ``heap_policy="user_data"`` keeps only chunk user data, so a wrong chunk
+#: map silently drops the key. It is enabled only for allocators whose map
+#: was checked against real dumps: ptmalloc2 and cpython. golang is
+#: deliberately absent until a real-data run proves its user-data roles keep
+#: the known keys. cpython: live pymalloc objects and live malloc chunks are
+#: kept; freed pymalloc blocks (``residue``) and the never-carved pool tail are
+#: kept as FREE_DATA and flagged ``freed``, exactly as ptmalloc2's free chunks
+#: (only a freed block's first word, the pool free-list link, and the pool
+#: headers are dropped). Validated by a reduce run on capture v2b's Paramiko
+#: processes: every sidecar key location stayed inside the kept bytes.
+USER_DATA_ALLOCATORS: Tuple[str, ...] = ("ptmalloc2", "cpython")
+
 
 def checked_heap_policy(heap_policy: str) -> str:
     """Reject an unknown ``heap_policy`` as INVALID_INPUT."""
@@ -35,7 +50,8 @@ def checked_heap_policy(heap_policy: str) -> str:
     return heap_policy
 
 
-def _mask_unavailable(reason: str, *, reduce_ready: bool = False) -> CapabilityError:
+def _mask_unavailable(reason: str, *, reduce_ready: bool = False,
+                      policy: str = "mask") -> CapabilityError:
     """PRECONDITION error for ``mask`` without usable heap roles.
 
     Only paths that enforce a reduce-ready allocator (the ``search-reduce``
@@ -46,8 +62,8 @@ def _mask_unavailable(reason: str, *, reduce_ready: bool = False) -> CapabilityE
                         f"({', '.join(reduce_ready_allocators())})"
                         if reduce_ready else "")
     return CapabilityError(
-        f"heap_policy='mask' needs consensus heap roles, but {reason}. "
-        f"Masking needs dumps with a VA map (.msl / core){allocator_clause} "
+        f"heap_policy={policy!r} needs consensus heap roles, but {reason}. "
+        f"{'Masking' if policy == 'mask' else 'Filtering'} needs dumps with a VA map (.msl / core){allocator_clause} "
         f"and heap analysis enabled (an allocator other than 'off'); "
         f"otherwise use heap_policy='annotate' / 'off'.",
         category=ErrorCategory.PRECONDITION,
@@ -88,13 +104,61 @@ def heap_unavailable_reason(heap: Optional[Any]) -> str:
 
 
 def require_heap_for_mask(heap: Optional[Any], heap_policy: str) -> None:
-    """PRECONDITION error when ``mask`` meets a missing / unusable heap."""
+    """PRECONDITION error when ``mask`` / ``user_data`` meets an unusable heap."""
     from memdiver.engine.consensus_heap import STATUS_OK
 
-    if heap_policy == "mask" and (heap is None or heap.status != STATUS_OK):
+    if heap_policy not in HEAP_REQUIRED_POLICIES:
+        return
+    if heap is None or heap.status != STATUS_OK:
         raise _mask_unavailable(
             f"the heap annotation is unavailable ({heap_unavailable_reason(heap)})",
-            reduce_ready=True)
+            reduce_ready=True, policy=heap_policy)
+    require_user_data_allocator(heap.per_dump, heap_policy)
+    require_user_data_roles(heap.runs, heap_policy)
+
+
+def require_user_data_roles(runs: Any, heap_policy: str) -> None:
+    """PRECONDITION error when ``user_data`` meets a map with no user data.
+
+    A heap annotation can be ``ok`` yet hold no chunk at all (an allocator
+    detected but nothing parsed -- seen on a real Go dump detected as
+    ptmalloc2). "Keep only user data" would then silently drop every byte.
+    """
+    from memdiver.engine.candidate_heap import USER_DATA_ROLES
+
+    if heap_policy != "user_data":
+        return
+    roles = getattr(runs, "roles", None)
+    wanted = {int(r) for r in USER_DATA_ROLES}
+    if roles is None or not any(int(r) in wanted for r in set(roles.tolist())):
+        raise CapabilityError(
+            "heap_policy='user_data' needs chunk user data, but the heap "
+            "annotation maps none (no chunk was parsed); filtering would drop "
+            "every byte. Use heap_policy='annotate' / 'off'.",
+            category=ErrorCategory.PRECONDITION,
+        )
+
+
+def require_user_data_allocator(per_dump: Any, heap_policy: str) -> None:
+    """PRECONDITION error when ``user_data`` meets an allocator not enabled for it.
+
+    *per_dump* are the consensus heap's per-dump records (``allocator`` set on
+    every projected dump). Every other policy, and records without an
+    allocator, pass.
+    """
+    if heap_policy != "user_data":
+        return
+    found = sorted({str(r["allocator"]) for r in per_dump or ()
+                    if isinstance(r, dict) and r.get("allocator")})
+    refused = [name for name in found if name not in USER_DATA_ALLOCATORS]
+    if refused:
+        raise CapabilityError(
+            f"heap_policy='user_data' is enabled for "
+            f"{', '.join(USER_DATA_ALLOCATORS)} only, but the heap was "
+            f"analysed as {', '.join(refused)} (its user-data map is not yet "
+            f"validated on real dumps); use heap_policy='mask' / 'annotate'.",
+            category=ErrorCategory.PRECONDITION,
+        )
 
 
 def reduce_heap_block(heap: Any) -> Dict[str, Any]:
@@ -135,18 +199,24 @@ def load_heap_beside(variance_path: str, heap_policy: str) -> HeapInputs:
     """Heap inputs for a reduce over ``variance_path`` (its sibling npz).
 
     No npz: ``(None, None)`` — the reduction then behaves as ``"off"`` — except
-    under an explicit ``"mask"``, which is a PRECONDITION error.
+    under an explicit ``"mask"`` / ``"user_data"``, which is a PRECONDITION
+    error. ``"user_data"`` also checks the allocator the sibling
+    ``consensus.json`` recorded (:func:`require_user_data_allocator`).
     """
     if heap_policy == "off":
         return _NO_HEAP
     path = Path(variance_path).parent / HEAP_ROLES_FILENAME
     if not path.is_file():
-        if heap_policy == "mask":
-            raise _mask_unavailable(f"no {HEAP_ROLES_FILENAME} beside {variance_path}")
+        if heap_policy in HEAP_REQUIRED_POLICIES:
+            raise _mask_unavailable(f"no {HEAP_ROLES_FILENAME} beside {variance_path}",
+                                    policy=heap_policy)
         return _NO_HEAP
     from memdiver.engine.consensus_heap import load_heap_npz
 
-    return load_heap_npz(path)
+    runs, chunks = load_heap_npz(path)
+    require_user_data_allocator(_recorded_per_dump(path.parent), heap_policy)
+    require_user_data_roles(runs, heap_policy)
+    return runs, chunks
 
 
 def heap_inputs_from_consensus(cm: Any, heap_policy: str) -> HeapInputs:
@@ -157,11 +227,27 @@ def heap_inputs_from_consensus(cm: Any, heap_policy: str) -> HeapInputs:
 
     heap = getattr(cm, "heap", None)
     if heap is None or heap.status != STATUS_OK:
-        if heap_policy == "mask":
+        if heap_policy in HEAP_REQUIRED_POLICIES:
             status = "allocator='off'" if heap is None else f"status={heap.status!r}"
-            raise _mask_unavailable(f"the consensus heap annotation is unavailable ({status})")
+            raise _mask_unavailable(
+                f"the consensus heap annotation is unavailable ({status})",
+                policy=heap_policy)
         return _NO_HEAP
+    require_user_data_allocator(heap.per_dump, heap_policy)
+    require_user_data_roles(heap.runs, heap_policy)
     return heap.runs, heap.chunks
+
+
+def _recorded_per_dump(directory: Path) -> Any:
+    """``consensus.json``'s ``heap.per_dump`` in *directory* (``[]`` if absent)."""
+    import json
+
+    try:
+        meta = json.loads((directory / "consensus.json").read_text())
+    except (OSError, ValueError):
+        return []
+    heap = meta.get("heap") if isinstance(meta, dict) else None
+    return heap.get("per_dump", []) if isinstance(heap, dict) else []
 
 
 def allocator_for_policy(allocator: str, heap_policy: str) -> str:

@@ -110,6 +110,7 @@ function neighborhoodClass(label: string): string | null {
 interface HexRowProps {
   rowOffset: number;
   getByteAt: (offset: number) => number | undefined;
+  getDisplayGlyph?: (offset: number, byte: number) => string | undefined;
   getVarianceAt?: (offset: number) => number | undefined;
   cursorOffset: number | null;
   selectionStart: number | null;
@@ -212,6 +213,7 @@ interface HexRowProps {
 export const HexRow = memo(function HexRow({
   rowOffset,
   getByteAt,
+  getDisplayGlyph,
   getVarianceAt,
   cursorOffset,
   selectionStart,
@@ -473,6 +475,9 @@ export const HexRow = memo(function HexRow({
       printed = loaded ? HEX_BYTE[byteVal] : (absenceMeta?.glyph ?? "--");
     }
 
+    const displayGlyph = byteVal !== undefined && !pageStateAbsent ? getDisplayGlyph?.(byteOffset, byteVal) : undefined;
+    if (displayGlyph && !glyphMode) printed = displayGlyph;
+
     // Add gap after 8th byte for visual grouping
     const extraStyle = i === 8 ? GROUP_GAP_STYLE : undefined;
 
@@ -497,7 +502,7 @@ export const HexRow = memo(function HexRow({
         className={`hex-char ${classStr}`}
         title={tooltip || undefined}
       >
-        {loaded && !pageStateAbsent ? ASCII_BYTE[byteVal] : PAGE_STATE_ABSENT_ASCII}
+        {(!glyphMode && displayGlyph) || (loaded && !pageStateAbsent ? ASCII_BYTE[byteVal] : PAGE_STATE_ABSENT_ASCII)}
       </span>
     );
   }

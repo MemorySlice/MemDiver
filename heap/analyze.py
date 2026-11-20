@@ -91,17 +91,21 @@ def analyze_heap(source: Any, allocator: Any = AUTO_HINT, *,
     return _cached(key, lambda: _analyze_source(source, hint, base_va, options))
 
 
-def analyze_heap_in_context(source: Any) -> Tuple[HeapLayout, DetectContext]:
-    """``analyze_heap(source)`` of an opened source, plus the context it used.
+def analyze_heap_in_context(source: Any, allocator: Any = AUTO_HINT
+                            ) -> Tuple[HeapLayout, DetectContext]:
+    """``analyze_heap(source, allocator)`` of an opened source, plus its context.
 
     The context keeps the per-allocator parses (e.g. the Go ``GoHeap``), so a
     caller that needs more than the layout reuses them instead of parsing the
     heap again. On a layout cache hit the context is fresh and parses lazily.
+    *allocator* is ``"auto"`` (the default) or an :class:`AllocatorKind` value,
+    e.g. ``"cpython"``.
     """
+    hint = parse_allocator_hint(allocator)
     options = ParseOptions(max_chunks=DEFAULT_MAX_CHUNKS, regions=None)
     ctx = DetectContext(source)
-    key = _source_cache_key(source, None, None, options)
-    layout = _cached(key, lambda: _analyze_source(source, None, None, options, ctx))
+    key = _source_cache_key(source, hint, None, options)
+    layout = _cached(key, lambda: _analyze_source(source, hint, None, options, ctx))
     return layout, ctx
 
 

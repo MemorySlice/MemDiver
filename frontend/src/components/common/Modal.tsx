@@ -39,6 +39,8 @@ export interface ModalProps {
   testId?: string;
   wide?: boolean;
   icon?: string;
+  iconClassName?: string;
+  description?: string;
   children: React.ReactNode;
 }
 
@@ -51,6 +53,8 @@ export function Modal({
   testId = "modal",
   wide = false,
   icon,
+  iconClassName = "md-text-accent",
+  description,
   children,
 }: ModalProps) {
   const { t } = useTranslation("common");
@@ -130,9 +134,13 @@ export function Modal({
           className="flex items-center justify-between gap-[var(--space-3)] px-[var(--space-4)] py-[var(--space-3)] border-b"
           style={{ borderColor: "var(--md-border)" }}
         >
-          <h2 id={titleId} className="text-[var(--text-sm)] font-semibold truncate">
-            {icon && <span className="mr-2 md-text-accent"><SessionIcon name={icon} size={20} /></span>}{title}
-          </h2>
+          <div className="flex min-w-0 items-center gap-2">
+            {icon && <span className={iconClassName}><SessionIcon name={icon} size={18} /></span>}
+            <div className="min-w-0">
+              <h2 id={titleId} className="truncate text-[var(--text-sm)] font-semibold">{title}</h2>
+              {description && <p className="mt-1 text-xs md-text-secondary">{description}</p>}
+            </div>
+          </div>
           <button
             ref={closeRef}
             onClick={onClose}

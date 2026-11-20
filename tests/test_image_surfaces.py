@@ -26,7 +26,7 @@ from memdiver.core.image.profiles import (
     ProfileResolution,
     write_cached_isf,
 )
-from memdiver.core.image.view_descriptor import MAGIC, ViewDescriptor, ViewKind
+from memdiver.core.image.view_descriptor import MAGIC, ProfileRef, ViewDescriptor, ViewKind
 from memdiver.core.service_errors import CapabilityError, ErrorCategory
 
 
@@ -204,6 +204,45 @@ def test_open_process_view_uses_explicit_isf_and_case_dir(image, isf, tmp_path):
     desc = ViewDescriptor.read(Path(out["view_path"]))
     assert desc.pid == 22176 and desc.profile.origin == "explicit"
     assert desc.profile.sha256 == file_sha256(isf)
+
+
+def test_process_view_inherits_exact_kernel_capture_and_profile(image, isf, tmp_path):
+    path = tmp_path / "img" / "kernel.mdview"
+    source = ViewDescriptor(
+        image.name, file_sha256(image), ViewKind.KERNEL,
+        profile=ProfileRef(isf.name, file_sha256(isf), "explicit"),
+    )
+    source.write(path)
+
+    out = ti.image_open_view_result(None, "process", pid=42, view_path=str(path)).payload
+    process_path = Path(out["view_path"])
+    process = ViewDescriptor.read(process_path)
+    assert process.image_path(process_path) == image.resolve()
+    assert process.isf_path(process_path) == isf.resolve()
+    assert process.capture_id == source.capture_id
+    assert process.profile.sha256 == source.profile.sha256
+    assert process.pid == 42
+    assert process_path.parent.parent.name == image.stem
+
+    with pytest.raises(CapabilityError, match="source descriptor"):
+        ti.image_open_view_result(str(image), "process", pid=42, view_path=str(path))
+    image.write_bytes(b"changed")
+    with pytest.raises(CapabilityError, match="capture has changed"):
+        ti.image_open_view_result(None, "process", pid=42, view_path=str(path))
+
+
+def test_process_view_checks_resolved_descriptor_inputs_against_read_policy(image, isf, tmp_path):
+    allowed = tmp_path / "allowed"
+    allowed.mkdir()
+    path = allowed / "kernel.mdview"
+    ViewDescriptor(
+        str(image), file_sha256(image), ViewKind.KERNEL,
+        profile=ProfileRef(str(isf), file_sha256(isf), "explicit"),
+    ).write(path)
+    with pytest.raises(CapabilityError) as denied:
+        ti.image_open_view_result(None, "process", pid=7, view_path=str(path),
+                                  source_read_roots=[str(allowed)])
+    assert denied.value.code == "path.outside_sandbox"
 
 
 def test_open_view_out_path_and_cached_profile(image, tmp_path):
@@ -485,6 +524,19 @@ def test_rest_slow_endpoints_submit_jobs_with_contained_writes(client, manager, 
     assert all(s["runner"].endswith("image_task_runner.run_image_job")
                for s in manager.submitted)
     assert all(j["task_root"] == str(tmp_path / "tasks") for j in jobs)
+
+
+def test_rest_process_view_keeps_the_source_case_when_writable(client, manager, tmp_path):
+    case = tmp_path / "uploads" / "my-case"
+    views = case / "views"
+    views.mkdir(parents=True)
+    (case / "case.json").write_text('{"v": 1, "name": "my-case"}')
+    descriptor = views / "kernel.mdview"
+    response = client.post("/api/image/open-view", json={
+        "view_path": str(descriptor), "view": "process", "pid": 7,
+    })
+    assert response.status_code == 200
+    assert manager.submitted[-1]["params"]["args"]["case_dir"] == str(case.resolve())
 
 
 def test_rest_writes_outside_the_write_roots_are_refused(client, manager, image, tmp_path):

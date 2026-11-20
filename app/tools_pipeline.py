@@ -330,10 +330,11 @@ def search_reduce(
 ) -> Dict[str, Any]:
     """Reduce consensus variance to a region list via the Phase 25 filter chain.
 
-    ``heap_policy`` ("annotate" | "mask" | "off") applies the consensus heap
-    roles the consensus stage wrote beside ``variance_path``
+    ``heap_policy`` ("annotate" | "mask" | "user_data" | "off") applies the
+    consensus heap roles the consensus stage wrote beside ``variance_path``
     (``heap_roles.npz``; see ``engine.candidate_heap``). Without that file
-    "annotate" behaves exactly as "off"; "mask" then raises PRECONDITION.
+    "annotate" behaves exactly as "off"; "mask" / "user_data" then raise
+    PRECONDITION ("user_data" also for a non-ptmalloc2 heap).
 
     ``region_filter``: the region view filter the reference is read through.
     ``None`` reuses the one the consensus stage recorded beside
@@ -843,10 +844,12 @@ def analyze_candidates(
     echoes ``region_filter`` (``None`` = unfiltered) because every region
     offset is then a filtered-view offset.
 
-    ``heap_policy`` ("annotate" | "mask" | "off") applies the consensus heap
-    roles (built with ``allocator``; see ``engine.candidate_heap``).
-    "annotate" adds a ``heap`` dict per region and changes nothing else;
-    "mask" drops allocator metadata and adjusts scores, and raises
+    ``heap_policy`` ("annotate" | "mask" | "user_data" | "off") applies the
+    consensus heap roles (built with ``allocator``; see
+    ``engine.candidate_heap``). "annotate" adds a ``heap`` dict per region and
+    changes nothing else; "user_data" keeps only chunk user data (freed slots
+    flagged; ptmalloc2 only); "mask" drops allocator metadata and adjusts
+    scores; both raise
     PRECONDITION when no usable heap annotation exists; "off" skips the heap
     analysis entirely. ``heap_status`` reports the annotation's status (absent
     under "off").
@@ -2030,6 +2033,9 @@ def consensus(
     allocator: str = "auto",
     mixed_ok: bool = False,
     group_by: Optional[str] = None,
+    align_by: str = "auto",
+    frames: str = "all",
+    propagate: bool = False,
 ) -> Dict[str, Any]:
     """Build a per-byte consensus variance vector across N dumps.
 
@@ -2073,9 +2079,30 @@ def consensus(
     usable annotation is written to ``heap_roles.npz`` beside the variance for
     ``search_reduce``'s ``heap_policy``. The incremental ``persist_welford``
     path does not annotate.
+
+    Consensus options (L3; the same regime options as ``analyze_candidates`` /
+    ``sibling_diff_result``, batch path only): ``align_by`` is the alignment
+    REGIME (``auto`` | ``virtual_address`` | ``module_relative`` |
+    ``module_offset`` | ``file_offset``), ``frames="private"`` compares only
+    frames private to one member of a set of process views of ONE image, and
+    ``propagate=True`` appends pointer-propagated heap objects. Each is echoed
+    in the meta / ``consensus.json`` only when non-default, and then the
+    slab-to-VA layout of an aligned build is written to ``slab_layout.json``
+    (``slab_layout_path``; ``None`` for a flat build) so slab offsets map back
+    to VAs (:func:`memdiver.engine.slab_layout.slab_offset_to_va`). Combined
+    with ``persist_welford=True`` they are refused (code
+    ``consensus.options_need_batch``): the incremental fold supports none of
+    them. Every default leaves the output byte-identical.
     """
     from memdiver.core.region_view_filter import region_filter_note
     from memdiver.engine.consensus_service import build_consensus
+
+    regime_options = _non_default_regime_options(align_by, frames, propagate)
+    if regime_options and persist_welford:
+        raise CapabilityError(
+            "align_by / frames / propagate need the batch consensus; they cannot "
+            f"be combined with persist_welford (got {sorted(regime_options)})",
+            category=ErrorCategory.INVALID_INPUT, code=CONSENSUS_OPTIONS_NEED_BATCH)
 
     try:
         region_filter = region_filter_note(region_filter)
@@ -2099,7 +2126,8 @@ def consensus(
             key_file=key_file, passphrase=passphrase, kem_key_file=kem_key_file,
             persist_welford=persist_welford, on_progress=on_progress,
             is_cancelled=is_cancelled, region_filter=region_filter,
-            force=force, allocator=allocator)
+            force=force, allocator=allocator, align_by=align_by,
+            frames=frames, propagate=propagate)
     from memdiver.engine.cohorts import require_single_cohort
 
     cohort = require_single_cohort([str(p) for p in paths], mixed_ok=mixed_ok)
@@ -2121,6 +2149,7 @@ def consensus(
         cm = build_consensus(
             paths, normalize=normalize, key_material=km, on_source=_raise_if_locked,
             region_filter=region_filter, force=force, allocator=allocator,
+            **_regime_build_kwargs(regime_options, align_by, frames, propagate),
         )
     except (OSError, ValueError) as exc:
         raise CapabilityError(
@@ -2157,6 +2186,8 @@ def consensus(
     heap_block = write_consensus_heap(cm.heap, out)
     if heap_block is not None:
         meta["heap"] = heap_block
+    if regime_options:
+        meta.update(_regime_meta(regime_options, cm, out, paths))
     _dump_json(meta, out / "consensus.json")
     _emit(on_progress, "stage_end", stage="consensus", pct=1.0,
           msg=f"variance ready ({cm.size} bytes)",
@@ -2165,6 +2196,36 @@ def consensus(
 
 
 NO_COHORT_DIRNAME = "_no_cohort"
+
+#: Refusal code: a consensus regime option combined with ``persist_welford``.
+CONSENSUS_OPTIONS_NEED_BATCH = "consensus.options_need_batch"
+_REGIME_DEFAULTS: Dict[str, Any] = {"align_by": "auto", "frames": "all",
+                                    "propagate": False}
+
+
+def _non_default_regime_options(align_by: str, frames: str,
+                                propagate: bool) -> Dict[str, Any]:
+    """The consensus regime options that differ from their defaults."""
+    given = {"align_by": align_by, "frames": frames, "propagate": bool(propagate)}
+    return {k: v for k, v in given.items() if v != _REGIME_DEFAULTS[k]}
+
+
+def _regime_build_kwargs(regime_options: Dict[str, Any], align_by: str,
+                         frames: str, propagate: bool) -> Dict[str, Any]:
+    """``build_consensus`` kwargs; empty for defaults (the call stays as before)."""
+    if not regime_options:
+        return {}
+    return {"alignment": align_by, "frames": frames, "propagate": propagate}
+
+
+def _regime_meta(regime_options: Dict[str, Any], cm: Any, out: Path,
+                 paths: List[Path]) -> Dict[str, Any]:
+    """Echo of the non-default options plus the persisted slab-to-VA layout."""
+    from memdiver.engine.slab_layout import write_slab_layout
+
+    layout_path = write_slab_layout(cm, out, [str(p) for p in paths])
+    return {**regime_options,
+            "slab_layout_path": str(layout_path) if layout_path else None}
 
 
 def _consensus_by_cohort(

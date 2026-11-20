@@ -37,6 +37,7 @@ python3 tools/vol3_capture/residency_check.py dump.lime dump.secrets.json
 | `export_containers.sh` | guest (root), **after** the dump | packs the encrypted images/dirs + `samples.sha256` into a sparse `containers.tar` for a later mount proof |
 | `wg_lone_host_peer.sh` | host | item 4b: WireGuard peer **outside** the VM (Docker, else host `wg-quick`); writes the peer file the stage looks for (see "WireGuard lone host") |
 | `paging_probe.py` | guest | page-table depth (4 vs 5 levels) for `kernel.paging` |
+| `traffic_capture.sh` | guest (root) | item 16: start/stop the demonstration tcpdumps (see "Traffic capture") |
 | `mount_proof.sh` | host (Docker) | mount proof: plugin-recovered keys open the exported containers (see "Mount proof") |
 | `mount_proof/Dockerfile`, `mount_proof/kernel_proof.sh` | Docker (privileged) | runner image; kernel dm-crypt/fscrypt/FUSE half of the proof |
 | `mount_proof_userspace.py` | host + Docker | hash checks, claim table, userspace dm-crypt/eCryptfs/fscrypt-v2 decryption |
@@ -429,6 +430,28 @@ acquire_dump.sh ... --secrets-stage <repo>/tools/vol3_capture/secrets_stage.sh -
   the `wg_lone_host_peer.sh down` command).
 - Standalone: `wg_lone_host_peer.sh up DIR` / `add-guest DIR PUBKEY` / `status DIR` /
   `dump DIR OUT` / `down DIR`; `WG_LONE_HOST_ENDPOINT_IP` overrides `10.0.2.2`.
+
+## Traffic capture (item 16, `--capture-traffic`): demonstration only
+
+Opt-in. The stage starts two tcpdumps before the sessions they record, and they stay
+live through the dump:
+
+| pcap | netns / interface | carries |
+| --- | --- | --- |
+| `ssh_lo.pcap` | root / `lo`, TCP ports 22, 2022, 2200, 2023, 2201 | every SSH session of items 8, 8b and 11, from the TCP handshake on |
+| `wg_gtvethA.pcap` | `gtwgA` / `gtvethA`, UDP | WireGuard A<->B handshakes and transport data, and the initiations to dead peer C |
+
+Stop them after the dump with `traffic_capture.sh stop STATE/traffic` (the capture
+rig's `--secrets-capture-traffic` passes `--capture-traffic` to the stage, then stops
+the captures after the dump and writes `<artifact>.traffic.tar`). The sidecar gets one
+`traffic[]` record per capture.
+
+- The pcaps are a demonstration for readers. No plugin, oracle or gate reads them.
+- tcpdump, its capture buffers and the pcap pages are in the image, so a capture taken
+  with this flag is not comparable with v2b-v2e for residue counts.
+- Addresses are the stage's own (127.0.0.1, 10.199.0.0/24, 192.0.2.1). The pcaps hold
+  no host MAC or host address: lo has all-zero MACs and the veth MACs are random.
+  Timestamps are the guest's real clock, which is the capture date.
 
 ## Building the ISF (symbol table) for the dump
 

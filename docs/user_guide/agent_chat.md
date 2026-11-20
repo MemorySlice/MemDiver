@@ -85,7 +85,7 @@ memdiver web
 
 ### Picking the provider
 
-In the panel's **Settings**, choose the **Provider**. Providers that are not configured are greyed out and show why (for example "set OPENAI_API_KEY on the server to enable openai"). Changing the provider resets the model to that provider's default and clears the tool set and price fields. Then:
+Open **Agent** from the memory workspace, expand **Settings** in **Chat configuration**, and choose the **Provider**. Providers that are not configured are greyed out and show why (for example "set OPENAI_API_KEY on the server to enable openai"). Changing the provider resets the model to that provider's default and clears the tool set and price fields. Then:
 
 - **Model**: type a model name, or press **Load models** to ask the provider which models it serves (the request runs on the server; neither the key nor the URL reaches the browser) and pick one from the suggestions.
 - **Effort** is only used by OpenAI; for other providers it is disabled.

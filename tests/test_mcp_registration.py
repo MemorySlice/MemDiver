@@ -126,6 +126,10 @@ EXPECTED_TOOLS = {
     "image_siblings",
     # R3: the differential over one sibling group (analysis.sibling_diff).
     "image_sibling_diff",
+    # J4: the blind run (analysis.discover).
+    "vol3_discover",
+    # L2: the whole pipeline in one call (pipeline.run).
+    "pipeline_run",
     # T2.2: Volatility 3 plugins over a .mdview, run into a case.
     "vol3_plugins", "vol3_describe", "vol3_run", "vol3_query", "vol3_annotate",
     "vol3_scaffold", "vol3_check", "vol3_import", "vol3_write_config",
@@ -155,7 +159,7 @@ EXPECTED_TOOLS = {
 
 #: The exact registered-tool count, pinned on its own so the docs' "N tools"
 #: claims have one number to agree with.
-EXPECTED_TOOL_COUNT = 129
+EXPECTED_TOOL_COUNT = 131
 
 
 def _registered_tool_names(server) -> set:

@@ -53,7 +53,7 @@ function PlaybookMenu({ onText }: { onText: (text: string) => void }) {
  * Memoized: the reducer keeps every settled item's identity on a streamed token, so only
  * the bubble that is still streaming re-renders (onDecide is a stable store action).
  */
-const Bubble = memo(function Bubble({ item, onDecide }: { item: TranscriptItem; onDecide: ReturnType<typeof useAgentChat>["sendApproval"] }) {
+const Bubble = memo(function Bubble({ item, onDecide, onOpenEvidence }: { item: TranscriptItem; onOpenEvidence?: () => void; onDecide: ReturnType<typeof useAgentChat>["sendApproval"] }) {
   const { t } = useTranslation("agent");
   switch (item.kind) {
     case "user":
@@ -68,14 +68,14 @@ const Bubble = memo(function Bubble({ item, onDecide }: { item: TranscriptItem; 
           <span className="sr-only">{t("chat.assistant")}: </span><EvidenceText text={item.text} />
         </div>
       );
-    case "tool": return <ToolCallCard item={item} />;
+    case "tool": return <ToolCallCard item={item} onOpenEvidence={onOpenEvidence} />;
     case "approval": return <ApprovalCard item={item} onDecide={onDecide} />;
     case "error":
       return <p role="alert" className="text-xs" style={{ color: "var(--md-accent-red)" }}>{t("chat.error", { code: item.code, message: item.message })}</p>;
   }
 });
 
-export function AgentChatPanel() {
+export function AgentChatPanel({ workspace = false, onOpenEvidence }: { workspace?: boolean; onOpenEvidence?: () => void }) {
   const { t } = useTranslation("agent");
   const chat = useAgentChat();
   const [draft, setDraft] = useState("");
@@ -83,6 +83,8 @@ export function AgentChatPanel() {
   useEffect(() => { endRef.current?.scrollIntoView?.({ block: "end" }); }, [chat.items]);
 
   const live = chat.state === "ready" || chat.state === "running";
+  const provider = chat.bundle?.settings.provider;
+  const model = chat.bundle?.settings.model;
   const canStart = !!chat.status?.available && chat.state !== "starting";
   const scope = chatScope();
   const send = () => { if (chat.sendMessage(draft)) setDraft(""); };
@@ -90,13 +92,16 @@ export function AgentChatPanel() {
     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(); }
   };
 
-  return (
-    <section aria-label={t("panelAria")} className="flex flex-col gap-2 p-2 h-full overflow-hidden">
+  const controls = (
+    <div className={`flex min-h-0 flex-col gap-2 ${workspace ? "overflow-auto lg:gap-4" : "shrink-0"}`}>
       <AgentStatusBanner status={chat.status} error={chat.statusError} />
-      <details className="shrink-0">
+      {workspace && provider && <p className="text-sm font-medium">
+        {t("workspace.model", { provider, model: model || "—" })}
+      </p>}
+      <details className="shrink-0 rounded border border-[var(--md-border)] p-2">
         <summary className="text-xs cursor-pointer">{t("settings.title")}</summary>
         {chat.bundle && (
-          <div className="max-h-56 overflow-auto">
+          <div className={`overflow-auto ${workspace ? "max-h-[40vh] pt-3" : "max-h-56"}`}>
             <AgentSettingsForm bundle={chat.bundle} onSave={chat.saveSettings} />
           </div>
         )}
@@ -120,9 +125,13 @@ export function AgentChatPanel() {
         <p role="alert" className="text-xs" style={{ color: "var(--md-accent-red)" }}>{chat.connectionError}</p>
       )}
       <UsageMeter usage={chat.usage} />
+    </div>
+  );
+  const conversation = (
+    <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden">
       <div role="log" aria-label={t("chat.transcriptAria")} aria-live="polite"
-        className="flex-1 min-h-24 overflow-auto flex flex-col gap-2">
-        {chat.items.map((item, i) => <Bubble key={i} item={item} onDecide={chat.sendApproval} />)}
+        className={`flex min-h-0 flex-1 flex-col gap-2 overflow-auto ${workspace ? "rounded-lg bg-[var(--md-bg-secondary)] p-4" : ""}`}>
+        {chat.items.map((item, i) => <Bubble key={i} item={item} onDecide={chat.sendApproval} onOpenEvidence={onOpenEvidence} />)}
         {chat.state === "closed" && <p className="text-xs md-text-muted">{t("chat.closedNotice")}</p>}
         <div ref={endRef} />
       </div>
@@ -139,6 +148,22 @@ export function AgentChatPanel() {
           )}
         </div>
       </div>
+    </div>
+  );
+
+  return (
+    <section aria-label={t("panelAria")} className={workspace
+      ? "flex h-full min-h-0 flex-col gap-4 lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(270px,340px)]"
+      : "flex h-full min-h-0 flex-col gap-2 overflow-hidden p-2"}>
+      {workspace ? (
+        <>
+          <aside className="md-panel order-first max-h-[38%] overflow-auto rounded-xl p-3 lg:order-last lg:max-h-none lg:p-5">
+            <h2 className="mb-3 text-sm font-semibold">{t("workspace.configuration")}</h2>
+            {controls}
+          </aside>
+          <div className="md-panel flex min-h-0 flex-1 flex-col rounded-xl p-4 sm:p-5">{conversation}</div>
+        </>
+      ) : <>{controls}{conversation}</>}
     </section>
   );
 }

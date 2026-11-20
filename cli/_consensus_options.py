@@ -31,6 +31,17 @@ ENTROPY_FROM_CHOICES = (ENTROPY_FROM_FIRST, "all")
 
 def add_consensus_regime_arguments(parser: argparse.ArgumentParser) -> None:
     """Register ``--align-by``, ``--frames``, ``--propagate`` and ``--entropy-from``."""
+    add_consensus_build_arguments(parser)
+    parser.add_argument(
+        "--entropy-from", choices=ENTROPY_FROM_CHOICES, default=ENTROPY_FROM_FIRST,
+        help="all: gate and score entropy over every member's bytes (rank does not "
+             "depend on dump order); default first")
+
+
+def add_consensus_build_arguments(parser: argparse.ArgumentParser) -> None:
+    """Register the three consensus BUILD options: ``--align-by``, ``--frames``,
+    ``--propagate`` (``consensus`` takes these; ``--entropy-from`` is a
+    reduction option of ``analyze-candidates`` only)."""
     parser.add_argument(
         "--align-by", choices=ALIGN_BY_CHOICES, default=ALIGN_BY_AUTO,
         help="Consensus alignment regime (default auto: the strongest the dumps "
@@ -43,10 +54,6 @@ def add_consensus_regime_arguments(parser: argparse.ArgumentParser) -> None:
         "--propagate", action="store_true",
         help="Append pointer-propagated heap objects (virtual_address / "
              "module_relative builds); regions overlapping one carry 'propagation'")
-    parser.add_argument(
-        "--entropy-from", choices=ENTROPY_FROM_CHOICES, default=ENTROPY_FROM_FIRST,
-        help="all: gate and score entropy over every member's bytes (rank does not "
-             "depend on dump order); default first")
 
 
 def consensus_regime_kwargs(args: argparse.Namespace) -> Dict[str, Any]:
@@ -55,3 +62,15 @@ def consensus_regime_kwargs(args: argparse.Namespace) -> Dict[str, Any]:
             "frames": getattr(args, "frames", FRAMES_ALL),
             "propagate": bool(getattr(args, "propagate", False)),
             "entropy_from": getattr(args, "entropy_from", ENTROPY_FROM_FIRST)}
+
+
+def consensus_build_options(args: argparse.Namespace) -> Dict[str, Any]:
+    """The NON-DEFAULT ``align_by`` / ``frames`` / ``propagate`` from parsed flags.
+
+    Empty when every flag is at its default, so a caller can forward it (and
+    echo it) without changing a default call or its output.
+    """
+    given = {key: value for key, value in consensus_regime_kwargs(args).items()
+             if key != "entropy_from"}
+    defaults = {"align_by": ALIGN_BY_AUTO, "frames": FRAMES_ALL, "propagate": False}
+    return {key: value for key, value in given.items() if value != defaults[key]}

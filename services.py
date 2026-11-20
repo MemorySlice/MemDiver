@@ -104,6 +104,8 @@ from memdiver.app.tools_pipeline import (
     verify_vol3_plugin,
 )
 from memdiver.app.tools_pipeline_android import search_reduce_android
+# L2 -- the whole pipeline in one inline call (consensus -> ... -> emit + verdict).
+from memdiver.app.tools_pipeline_run import pipeline_run
 # A7 -- a located key -> a standalone, oracle-proven vol3 plugin (+ the -p dir).
 from memdiver.app.tools_pipeline import synthesize_vol3_plugin, vol3_plugin_dir
 
@@ -284,6 +286,7 @@ __all__ = [
     "analyze_candidates",
     "search_reduce",
     "search_reduce_android",
+    "pipeline_run",
     "brute_force",
     "n_sweep",
     "auto_floor",
@@ -379,6 +382,8 @@ __all__ = [
     "image_siblings_result",
     # the in-image sibling differential (R3): one image, N sibling processes.
     "sibling_diff_result",
+    # the blind run (J3/J4): differential -> memory-only oracle -> proven keys -> plugin.
+    "discover_keys_result",  # noqa: F822 - lazy, see __getattr__
     # Volatility 3 — plugins over a .mdview into a case, saved queries, dev tools.
     "keyfinders_list_result",
     "keyfinders_scan_result",
@@ -430,3 +435,16 @@ __all__ = [
     "suggest_format_oracle_result",
     "format_oracle_spec_result",
 ]
+
+
+def __getattr__(name: str):
+    """``discover_keys_result``, re-exported LAZILY (PEP 562).
+
+    ``app.tools_discover`` imports ``engine.candidate_oracle``, which imports the format
+    oracles; an eager import here would make every ``import memdiver`` pull them in
+    (``tests/test_format_oracle_bridge.py`` pins that it must not).
+    """
+    if name == "discover_keys_result":
+        from memdiver.app.tools_discover import discover_keys_result
+        return discover_keys_result
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

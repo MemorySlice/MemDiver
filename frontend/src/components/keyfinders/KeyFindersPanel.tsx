@@ -15,7 +15,7 @@ import {
 } from "./keyfinder-hits";
 import { useKeyFinderScan } from "./useKeyFinderScan";
 
-const HEAP_POLICIES: readonly HeapPolicy[] = ["off", "annotate", "mask"];
+const HEAP_POLICIES: readonly HeapPolicy[] = ["off", "annotate", "mask", "user_data"];
 const buttonClass =
   "px-2 py-1 text-xs rounded border border-[var(--md-border)] hover:bg-[var(--md-bg-hover)] disabled:opacity-40";
 

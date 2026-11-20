@@ -898,7 +898,10 @@ def _synth_build_multikey_recipe(paths: Sequence[Path], labelled: _SynthLabelled
                                   is_cancelled: Optional[Callable[[], bool]] = None,
                                   opener: Optional[Callable[..., Any]] = None
                                   ) -> Tuple[Any, Dict[str, Any]]:
-    """ONE recipe for every labelled key (``architect.vol3_recipe_multikey``)."""
+    """ONE recipe for every labelled key (``architect.vol3_recipe_multikey``).
+
+    A label without a common module-rooted pointer path falls back to a value-rooted
+    path, then to a labelled anchor (``fallbacks=True``)."""
     from memdiver.architect import vol3_recipe as vr
     from memdiver.architect.vol3_recipe_multikey import (LabelledKey,
                                                          recipe_from_labelled_pointer_paths)
@@ -908,7 +911,7 @@ def _synth_build_multikey_recipe(paths: Sequence[Path], labelled: _SynthLabelled
     try:
         return recipe_from_labelled_pointer_paths(
             [str(p) for p in paths], items, name=name, key_material=km or None,
-            is_cancelled=is_cancelled, opener=opener)
+            is_cancelled=is_cancelled, opener=opener, fallbacks=True)
     except (vr.RecipeError, vr.UnimplementedLocatorError) as exc:
         raise _synth_error_from_recipe(exc) from exc
 
@@ -934,6 +937,8 @@ def _synth_multikey(recipe: Any, extras: Dict[str, Any], labelled: _SynthLabelle
     image_keys = {k: v for k, v in labelled.image_keys.items() if k in chains} or None
     summary = {"labels": list(chains), "oracles": chains,
                "refused": dict(extras.get("refused_labels") or {})}
+    if extras.get("label_locators"):  # {label: pointer_path | value_path | anchor}
+        summary["locators"] = dict(extras["label_locators"])
     return _SynthMultiKey(LabelJudge(chains), keys, image_keys, summary)
 
 

@@ -57,9 +57,11 @@ def path_info(path: str, detect_memory_kind: bool = False):
         if detect_memory_kind:
             with p.open("rb") as handle:
                 header = handle.read(8)
-            if header[:4] in (b"LiME", b"EMiL") or p.suffix.lower() == ".lime":
+            if header == b"MEMSLICE":
+                result.update(memory_kind="dump", memory_format="msl")
+            elif header[:4] in (b"LiME", b"EMiL") or p.suffix.lower() == ".lime":
                 result["memory_kind"] = "image"
-            elif header == b"MEMSLICE" or header.startswith(b"MDMP") or p.suffix.lower() == ".msl":
+            elif header.startswith(b"MDMP") or p.suffix.lower() == ".msl":
                 result["memory_kind"] = "dump"
             else:
                 result["memory_kind"] = "ambiguous"

@@ -177,6 +177,8 @@ for (const variant of VARIANTS) {
       await openButtons.first().click();
       await expect(page.getByRole("tab", { name: "VA", exact: true })).toHaveAttribute("aria-selected", "true");
 
+      // Return to the same chat after inspecting its evidence in the memory workspace.
+      await page.getByTestId("tab-agent").click();
       // Turn 2: same tool, approved for this chat -> no second card, the note is written.
       await page.locator("#agent-composer").fill("One more note.");
       await panel2.getByRole("button", { name: "Send" }).click();

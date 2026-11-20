@@ -91,7 +91,7 @@ describe("MainViewSwitcher from two selected dumps", () => {
   it("names the pane count so the label is not a guess", () => {
     render(<MainViewSwitcher />);
 
-    expect(screen.getByTestId("main-view-sideBySide")).toHaveTextContent("Side by side (2)");
+    expect(screen.getByTestId("main-view-sideBySide")).toHaveTextContent("Split (2)");
   });
 
   it("drives mainView, and keeps aria-selected on exactly one tab", () => {

@@ -490,6 +490,8 @@ files = [
     # Wave 7 -- B1 key-location compute. New and fully typed from the start;
     # the verdict invariants are the whole point, so keep them type-checked.
     "engine/key_location.py",
+    "engine/oracle_memory.py",
+    "engine/candidate_oracle.py",
     # Wave 8 -- B5.0 vol3 proof harness. Typed from the start. vol3_verify.py
     # in particular: its dataclass field NAMES are the contract
     # engine/detector_metrics.py duck-types on, so a silent Optional/int slip
@@ -560,6 +562,8 @@ files = [
     "heap/allocators/mallocng.py",
     "heap/allocators/jemalloc.py",
     "heap/allocators/generic.py",
+    # CPython pymalloc (opt-in allocator; layout core in vol3plugins/linux/secrets).
+    "heap/allocators/cpython.py",
     "app/tools_heap.py",
     # Heap roles projected onto the consensus slab (VA -> slab interval math).
     "engine/consensus_heap.py",
@@ -576,6 +580,8 @@ files = [
     # their three remaining errors (Optional narrowing) were fixed.
     "app/tools_isf.py",
     "app/tools_keyfinders.py",
+    # J3 blind run producer (differential -> memory-only oracle -> proven keys).
+    "app/tools_discover.py",
 
 ]
 

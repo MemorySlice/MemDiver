@@ -10,6 +10,7 @@ caller asks for all regions (secrets never live in read-only file mappings), at 
 Import rule of this directory: standard library, ``volatility3`` and sibling modules only.
 """
 import logging
+import re
 from typing import Callable, Iterable, List, Optional, Tuple
 
 from volatility3.framework import exceptions, interfaces
@@ -114,6 +115,11 @@ def targets(context, config, plugin_name: str, wanted: Callable[[str], bool]) ->
     return process_targets(context, config["kernel"], pids, wanted, all_regions)
 
 
+def exe_basename(path: str) -> str:
+    """The last component of a POSIX or Windows exe path (split on ``/`` and ``\\``)."""
+    return re.split(r"[/\\]", path)[-1]
+
+
 def msl_target(context, base, metadata, pids, all_regions) -> Target:
     pid = metadata.get("pid")
     if pids and pid is not None and int(pid) not in pids:
@@ -123,7 +129,7 @@ def msl_target(context, base, metadata, pids, all_regions) -> Target:
     if not all_regions and hasattr(layer, "region_map"):
         sections = [(r.start, r.end - r.start) for r in layer.region_map()
                     if r.protection & MSL_WRITE and r.end > r.start]
-    name = (metadata.get("msl_exe_path") or "").rsplit("/", 1)[-1]
+    name = exe_basename(metadata.get("msl_exe_path") or "")
     return Target(base, sections, pid, name, "msl:%s" % (pid if pid is not None else "?"))
 
 

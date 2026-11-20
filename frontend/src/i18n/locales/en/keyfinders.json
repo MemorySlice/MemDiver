@@ -39,12 +39,14 @@
     "policy": {
       "off": "Off",
       "annotate": "Annotate",
-      "mask": "Mask"
+      "mask": "Mask",
+      "user_data": "User data"
     },
     "policyHint": {
       "off": "Do not look up the allocator chunk of a hit.",
       "annotate": "Show the heap chunk holding each hit.",
-      "mask": "Keep only hits that sit inside one chunk's user data."
+      "mask": "Keep only hits that sit inside one chunk's user data.",
+      "user_data": "Keep hits inside one chunk's live or freed user data, freed ones flagged (ptmalloc2 and CPython heaps only)."
     },
     "role": {
       "none": "none",

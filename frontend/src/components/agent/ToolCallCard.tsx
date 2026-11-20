@@ -13,7 +13,7 @@ function Badge({ children, color, testId }: { children: string; color: string; t
   );
 }
 
-export function ToolCallCard({ item }: { item: ToolItem }) {
+export function ToolCallCard({ item, onOpenEvidence }: { item: ToolItem; onOpenEvidence?: () => void }) {
   const { t } = useTranslation("agent");
   const [open, setOpen] = useState(false);
   const r = item.result;
@@ -47,7 +47,7 @@ export function ToolCallCard({ item }: { item: ToolItem }) {
               <button key={i} type="button" disabled={!enabled}
                 title={enabled ? undefined : t(navigable ? "tool.dumpNotOpen" : "tool.vaOnly")}
                 aria-label={t("tool.openInHexAt", { where: describeLocation(loc) })}
-                onClick={() => openLocationInHex(loc)}
+                onClick={() => { if (openLocationInHex(loc)) onOpenEvidence?.(); }}
                 className="px-1.5 py-0.5 rounded border border-[var(--md-border)] hover:bg-[var(--md-bg-hover)] disabled:opacity-50">
                 {t("tool.openInHex")}
               </button>

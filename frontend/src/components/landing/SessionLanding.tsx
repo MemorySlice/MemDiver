@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { deleteSession, getPathInfo } from "@/api/client";
-import type { SessionInfo } from "@/api/types";
+import type { PathInfo, SessionInfo } from "@/api/types";
 import { SessionIcon } from "@/components/common/SessionIcon";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { FileBrowser } from "@/components/wizard/FileBrowser";
@@ -18,6 +18,23 @@ const primary = "rounded-lg bg-[var(--md-accent-blue)] px-5 py-2 text-sm font-se
 
 function filename(path: string) {
   return path.split(/[\\/]/).at(-1) || path;
+}
+
+/** A drop may carry a path the server can open. Browser File names alone cannot. */
+function droppedServerPath(data: DataTransfer): string | null {
+  const entries = (data.getData("text/uri-list") || data.getData("text/plain"))
+    .split(/\r?\n/).map((entry) => entry.trim()).filter((entry) => entry && !entry.startsWith("#"));
+  if (entries.length !== 1) return null;
+  const [entry] = entries;
+  if (entry.startsWith("/") || /^[A-Za-z]:[\\/]/.test(entry)) return entry;
+  try {
+    const url = new URL(entry);
+    if (url.protocol !== "file:" || (url.hostname && url.hostname !== "localhost") || url.search || url.hash) return null;
+    const path = decodeURIComponent(url.pathname);
+    return path.replace(/^\/([A-Za-z]:[\\/])/, "$1") || null;
+  } catch {
+    return null;
+  }
 }
 
 function kindOf(session: SessionInfo): InputKind {
@@ -43,25 +60,33 @@ function SessionRow({ session, busy, onOpen, onDelete, onLocate }: {
   onLocate: () => void;
 }) {
   const { t } = useTranslation("landing");
-  const [checkedPath, setCheckedPath] = useState<{ path: string; exists: boolean }>();
+  const [checkedPath, setCheckedPath] = useState<{ path: string; info: PathInfo }>();
   const [menu, setMenu] = useState(false);
   const path = session.input_path;
   useEffect(() => {
     if (!path) return;
     let current = true;
-    void getPathInfo(path).then((info) => { if (current) setCheckedPath({ path, exists: info.exists }); }).catch(() => {});
+    void getPathInfo(path, true).then((info) => { if (current) setCheckedPath({ path, info }); }).catch(() => {});
     return () => { current = false; };
   }, [path]);
-  const missing = checkedPath?.path === path && !checkedPath.exists;
-  const name = path ? filename(path) : session.display_name || session.name;
-  const folder = path.slice(0, Math.max(0, path.length - name.length));
+  const pathInfo = checkedPath?.path === path ? checkedPath.info : undefined;
+  const missing = pathInfo?.exists === false;
+  const inputName = path ? filename(path) : "";
+  const name = session.display_name || session.name || inputName;
+  const folder = path.slice(0, Math.max(0, path.length - inputName.length));
   const displayFolder = folder.length > 58 ? `${folder.slice(0, 25)}…${folder.slice(-30)}` : folder;
   const temporary = /^\/(?:private\/)?(?:tmp\/|var\/folders\/)/.test(path);
   const kind = kindOf(session);
+  const dumpCount = session.dump_count || (kind === "directory" ? pathInfo?.dump_count : undefined);
+  const context = !missing ? [
+    pathInfo?.memory_format === "msl" ? t("context.memSlice") : null,
+    dumpCount ? t("context.dumps", { count: dumpCount }) : null,
+    pathInfo?.has_keylog ? t("context.keylog") : null,
+  ].filter(Boolean) : [];
 
   return (
     <div data-testid={`session-row-${session.name}`} className="relative flex items-start gap-3 border-b border-[var(--md-border)] p-3 last:border-b-0">
-      <span className={`rounded-lg p-2 session-kind-${kind}`}><SessionIcon name={`kind-${kind}`} /></span>
+      <span className={`session-kind-tile session-kind-${kind}`}><SessionIcon name={`kind-${kind}`} /></span>
       <div className="min-w-0 flex-1 space-y-1">
         <div className="flex flex-wrap items-center gap-2 text-xs">
           <button data-testid="open-session" className="max-w-full truncate text-sm font-semibold hover:underline" disabled={busy || missing} onClick={onOpen}>
@@ -70,7 +95,11 @@ function SessionRow({ session, busy, onOpen, onDelete, onLocate }: {
           <span className={`rounded-full px-2 py-0.5 session-kind-${kind}`}>{t(`kind.${kind}`)}</span>
           {session.mode && <span className="capitalize md-text-muted">• {session.mode}</span>}
         </div>
-        {folder && <p className="truncate text-xs font-mono md-text-muted" title={path}>{displayFolder}</p>}
+        {path && <p className="truncate text-xs font-mono md-text-muted" title={path}><span className="text-[var(--md-text-primary)]">{inputName}</span>{" "}{displayFolder}</p>}
+        {kind === "empty" && <span className="session-empty-hint">{t("emptyHint")}</span>}
+        {context.length > 0 && <div className="flex flex-wrap gap-1">
+          {context.map((label) => <span key={label} className="session-empty-hint">{label}</span>)}
+        </div>}
         {missing ? <p className="text-xs text-[var(--md-accent-red)]"><SessionIcon name="status-error" /> {t("missing")}</p>
           : temporary && <p className="text-xs md-text-muted"><SessionIcon name="status-warning" /> {t("temporary")}</p>}
       </div>
@@ -92,6 +121,7 @@ export function SessionLanding({ background = false }: { background?: boolean })
   const [loadingSession, setLoadingSession] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [path, setPath] = useState("");
+  const [dropNotice, setDropNotice] = useState("");
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<InputKind | "all">("all");
   const [sort, setSort] = useState("recent");
@@ -156,21 +186,32 @@ export function SessionLanding({ background = false }: { background?: boolean })
           <h1 className="text-xl font-semibold">{t("start")}</h1>
           <p className="text-sm md-text-secondary">{t("startDescription")}</p>
           <form className="space-y-3 rounded-xl border border-dashed border-[var(--md-accent-blue)] p-3"
+            onDragOver={(event) => {
+              event.preventDefault();
+              event.dataTransfer.dropEffect = "copy";
+            }}
+            onDrop={(event) => {
+              event.preventDefault();
+              const chosen = droppedServerPath(event.dataTransfer);
+              if (chosen) setPath(chosen);
+              setDropNotice(chosen ? "" : t("dropNeedsPath"));
+            }}
             onSubmit={(event) => { event.preventDefault(); if (path.trim()) start(path.trim()); }}>
             <label className="grid gap-2 text-sm">
               <span><SessionIcon name="upload" /> {t("inputLabel")}</span>
               <input className="rounded border border-[var(--md-border)] p-2 font-mono text-xs" value={path}
-                placeholder="/path/to/dump.msl" onChange={(event) => setPath(event.target.value)} />
+                placeholder="/path/to/dump.msl" onChange={(event) => { setPath(event.target.value); setDropNotice(""); }} />
             </label>
             <div className="flex gap-2">
               <button type="button" className={button} onClick={() => setBrowsing("new")}>{t("browse")}</button>
               <button className={`${primary} flex-1`} disabled={!path.trim()}>{t("open")}</button>
             </div>
+            {dropNotice && <p role="status" className="text-xs md-text-secondary">{dropNotice}</p>}
           </form>
           <h2 className="text-xs font-semibold uppercase md-text-muted">{t("whatCanOpen")}</h2>
           {kinds.map((kind) => <button key={kind} className="md-panel flex w-full items-start gap-3 rounded-xl p-3 text-left hover:bg-[var(--md-bg-hover)]"
             onClick={() => start(path.trim(), kind)}>
-            <span className={`rounded p-2 session-kind-${kind}`}><SessionIcon name={`kind-${kind}`} /></span>
+            <span className={`session-kind-tile session-kind-${kind}`}><SessionIcon name={`kind-${kind}`} /></span>
             <span><strong className="block text-sm">{t(`kind.${kind}`)}</strong>
               <span className="block text-xs md-text-secondary">{t(`description.${kind}`)}</span></span>
           </button>)}
@@ -188,15 +229,15 @@ export function SessionLanding({ background = false }: { background?: boolean })
             </div>
           </div>
           <div className="flex flex-wrap gap-2">
-            {(["all", ...kinds] as const).map((kind) => <button key={kind} aria-pressed={filter === kind}
+            {(["all", "memory-image", "process-dump", "directory"] as const).map((kind) => <button key={kind} aria-pressed={filter === kind}
               className={`rounded-full px-3 py-1 text-xs border border-[var(--md-border)] ${filter === kind ? "bg-[var(--md-accent-blue)] md-text-on-accent" : ""}`}
               onClick={() => setFilter(kind)}>{t(`filters.${kind}`)} {kind === "all" ? normal.length : normal.filter((s) => kindOf(s) === kind).length}</button>)}
           </div>
-          {recovery && !hideRecovery && <div data-testid="recovery-session" className="flex flex-wrap items-center gap-2 rounded-lg border border-[var(--md-accent-orange)] p-3 text-sm">
-            <SessionIcon name="restore" /><div className="flex-1"><strong>{t("recovery.title")} · {dateLabel(recovery.created_at)}</strong>
+          {recovery && !hideRecovery && <div data-testid="recovery-session" className="session-recovery-banner flex flex-wrap items-center gap-2 rounded-lg border p-3 text-sm">
+            <span className="session-recovery-icon"><SessionIcon name="restore" size={18} /></span><div className="flex-1"><strong>{t("recovery.title")} · {dateLabel(recovery.created_at)}</strong>
               <p className="text-xs md-text-muted">{t("recovery.hint")}</p></div>
             <button className={button} onClick={() => void load(recovery.name)}>{t("restore")}</button>
-            <button className={button} onClick={() => void remove(recovery.name)}>{t("common:delete")}</button>
+            <button className="rounded px-3 py-2 text-sm hover:bg-[var(--md-bg-hover)]" onClick={() => void remove(recovery.name)}>{t("common:delete")}</button>
             <button aria-label={t("common:close")} onClick={() => setHideRecovery(true)}><SessionIcon name="close" /></button>
           </div>}
           {background || loading ? <p role="status">{t("loadingSessions")}</p> : error ?

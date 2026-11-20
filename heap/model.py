@@ -48,6 +48,10 @@ class AllocatorKind(str, Enum):
     GOLANG = "golang"
     GENERIC = "generic"
     UNKNOWN = "unknown"
+    #: CPython's pymalloc (opt-in, never auto-detected; see
+    #: :mod:`memdiver.heap.allocators.cpython`). Appended last so every
+    #: existing member keeps its position.
+    CPYTHON = "cpython"
 
 
 class ChunkState(str, Enum):

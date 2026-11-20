@@ -109,3 +109,15 @@ export function protectionString(protection: number): string {
 export function isMslPath(path: string): boolean {
   return path.toLowerCase().endsWith(".msl");
 }
+
+const REGION_COLORS: Record<RegionCategory, string> = {
+  heap: "var(--md-accent-orange)", stack: "var(--md-accent-purple)",
+  image_code: "var(--md-accent-blue)", image_data: "var(--md-accent-green)",
+  mapped_file: "var(--md-accent-cyan)", shared: "var(--md-accent-blue)",
+  unclassified: "var(--md-text-muted)", runtime: "var(--md-accent-red)",
+};
+
+export function regionBandColor(category: RegionCategory, selected: boolean): string {
+  const color = REGION_COLORS[category];
+  return selected ? color : `color-mix(in srgb, ${color} 25%, var(--md-bg-secondary))`;
+}

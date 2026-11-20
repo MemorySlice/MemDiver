@@ -16,6 +16,9 @@ extraction and region enumeration:
   skipped (logged) rather than raising, since they are optional enrichment.
 - ``ExceptionStream`` -> the id of the thread that raised the exception
   (``MinidumpInfo.exception_thread_id``).
+- ``ModuleListStream`` -> the loaded images (:class:`MinidumpModule`: base,
+  size, UTF-16 name). Optional enrichment like the thread list: a malformed
+  stream or entry is logged and skipped rather than raising.
 
 The reader never slurps the whole file: all I/O goes through a single
 ``mmap`` view opened in :meth:`MinidumpReader.open`. Minidumps are
@@ -80,6 +83,8 @@ PROCESSOR_ARCHITECTURE_ARM64 = 12
 
 # MINIDUMP_MISC_INFO.Flags1 bit: ProcessId field is valid.
 MINIDUMP_MISC1_PROCESS_ID = 0x1
+# MINIDUMP_MISC_INFO.Flags1 bit: ProcessCreateTime/UserTime/KernelTime valid.
+MINIDUMP_MISC1_PROCESS_TIMES = 0x2
 
 
 # Public data classes ---------------------------------------------------------
@@ -136,6 +141,15 @@ class MinidumpThread:
     ctx_size: int = 0
 
 
+@dataclass(frozen=True)
+class MinidumpModule:
+    """One MINIDUMP_MODULE entry: image base, image size and its full path."""
+
+    base: int
+    size: int
+    name: str
+
+
 @dataclass
 class MinidumpInfo:
     """Parsed summary of a Windows minidump."""
@@ -148,6 +162,9 @@ class MinidumpInfo:
     has_memory_info_list: bool = False
     threads: List[MinidumpThread] = field(default_factory=list)
     exception_thread_id: Optional[int] = None
+    modules: List[MinidumpModule] = field(default_factory=list)
+    # MINIDUMP_MISC_INFO.ProcessCreateTime (seconds since the Unix epoch), when flagged.
+    process_create_time: Optional[int] = None
 
 
 # struct formats (minidump, little-endian) -----------------------------------
@@ -192,6 +209,18 @@ _MISC_INFO_SIZE = _MISC_INFO.size  # 12
 # ThreadContext (MINIDUMP_LOCATION_DESCRIPTOR: DataSize, Rva).
 _THREAD = struct.Struct("<IIIIQQIIII")
 _THREAD_SIZE = _THREAD.size  # 48
+
+# MINIDUMP_MISC_INFO.ProcessCreateTime (u32) follows ProcessId.
+_MISC_CREATE_TIME = struct.Struct("<I")
+_MISC_CREATE_TIME_OFFSET = 12
+
+# MINIDUMP_MODULE (packed, 108 bytes, same on x86/x64/ARM64): BaseOfImage (u64)
+# @0, SizeOfImage @8, CheckSum @12, TimeDateStamp @16, ModuleNameRva @20; the
+# VS_FIXEDFILEINFO and the CV/Misc records that follow are not decoded.
+_MODULE_PREFIX = struct.Struct("<QIIII")
+_MODULE_SIZE = 108
+# A module path longer than this (bytes of UTF-16) is treated as malformed.
+_MODULE_NAME_MAX_BYTES = 0x10000
 
 # MINIDUMP_EXCEPTION_STREAM starts with ThreadId (u32).
 _EXCEPTION_THREAD_ID = struct.Struct("<I")
@@ -358,6 +387,8 @@ class MinidumpReader:
             self._parse_thread_list(rva, data_size, info)
         elif stream_type == EXCEPTION_STREAM:
             self._parse_exception(rva, data_size, info)
+        elif stream_type == MODULE_LIST_STREAM:
+            self._parse_module_list(rva, data_size, info)
         else:
             logger.debug("Skipping stream type %d (rva=%d)", stream_type, rva)
 
@@ -478,6 +509,11 @@ class MinidumpReader:
         _size_of_info, flags1, process_id = _MISC_INFO.unpack_from(buf, rva)
         if flags1 & MINIDUMP_MISC1_PROCESS_ID:
             info.pid = process_id
+        time_end = _MISC_CREATE_TIME_OFFSET + _MISC_CREATE_TIME.size
+        if (flags1 & MINIDUMP_MISC1_PROCESS_TIMES and data_size >= time_end
+                and rva + time_end <= len(buf)):
+            info.process_create_time = _MISC_CREATE_TIME.unpack_from(
+                buf, rva + _MISC_CREATE_TIME_OFFSET)[0]
 
     def _parse_thread_list(
         self, rva: int, data_size: int, info: MinidumpInfo,
@@ -529,3 +565,48 @@ class MinidumpReader:
             logger.warning("Skipping malformed exception stream at rva=%d", rva)
             return
         info.exception_thread_id = _EXCEPTION_THREAD_ID.unpack_from(buf, rva)[0]
+
+    def _parse_module_list(
+        self, rva: int, data_size: int, info: MinidumpInfo,
+    ) -> None:
+        """Parse a MINIDUMP_MODULE_LIST (u32 count + 108-byte entries).
+
+        Optional enrichment: the count is clamped to what fits in the stream
+        and file, and an entry whose name cannot be read is skipped (logged).
+        """
+        buf = self._mmap
+        assert buf is not None
+        file_len = len(buf)
+        if rva < 0 or data_size < 4 or rva + 4 > file_len:
+            logger.warning("Skipping malformed module list at rva=%d", rva)
+            return
+        count = struct.unpack_from("<I", buf, rva)[0]
+        base = rva + 4
+        fits = max(0, (min(rva + data_size, file_len) - base) // _MODULE_SIZE)
+        if count > fits:
+            logger.warning(
+                "Module list claims %d modules but only %d fit; truncating",
+                count, fits,
+            )
+            count = fits
+        for i in range(count):
+            image_base, image_size, _checksum, _stamp, name_rva = (
+                _MODULE_PREFIX.unpack_from(buf, base + i * _MODULE_SIZE))
+            name = self._read_minidump_string(name_rva)
+            if name is None:
+                logger.warning("Skipping module %d: unreadable name at rva=%d",
+                               i, name_rva)
+                continue
+            info.modules.append(MinidumpModule(
+                base=image_base, size=image_size, name=name))
+
+    def _read_minidump_string(self, rva: int) -> Optional[str]:
+        """Decode a MINIDUMP_STRING (u32 byte length + UTF-16LE), else None."""
+        buf = self._mmap
+        assert buf is not None
+        if rva <= 0 or rva + 4 > len(buf):
+            return None
+        length = struct.unpack_from("<I", buf, rva)[0]
+        if length % 2 or length > _MODULE_NAME_MAX_BYTES or rva + 4 + length > len(buf):
+            return None
+        return bytes(buf[rva + 4:rva + 4 + length]).decode("utf-16-le", "replace")

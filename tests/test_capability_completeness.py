@@ -108,6 +108,23 @@ EXEMPT_PRODUCERS: FrozenSet[Tuple[str, str]] = frozenset({
         "on block 0, no dump is opened). Returns nothing, no surface of its own.",
     ),
     (
+        "memdiver.app.tools_discover.group_verdict",
+        "Internal helper, not a capability: the group verdict of the registered "
+        "analysis.discover, public so tests and the synthesis planner share it. Returns a "
+        "tuple, not a ServiceResult, and has no surface of its own.",
+    ),
+    (
+        "memdiver.app.tools_discover.key_slots",
+        "Internal helper, not a capability: the group's key slots of the registered "
+        "analysis.discover. Returns a list, not a ServiceResult, and has no surface of its own.",
+    ),
+    (
+        "memdiver.app.tools_discover.synthesis_entries",
+        "Internal helper, not a capability: plans the synthesis of the registered "
+        "analysis.discover from the proven slots. Returns a tuple, not a ServiceResult, "
+        "and has no surface of its own.",
+    ),
+    (
         "memdiver.app.tools_vol3_dev.require_launcher",
         "Internal helper, not a capability: resolves the vol launcher or refuses with "
         "launcher_report, shared by the registered vol3.exec and synth.vol3_plugin.",
@@ -313,6 +330,12 @@ EXEMPT_ROUTES: FrozenSet[Tuple[str, str]] = frozenset({
         "Async dispatch to image_task_runner.run_image_job (job='sibling_diff'): "
         "walks every member's page tables, writes one .mdview per member and builds "
         "the consensus; the worker calls tools_sibling_diff.sibling_diff_result.",
+    ),
+    (
+        "vol3:POST /discover",
+        "Async dispatch to vol3_discover_task_runner.run_discover_job: the blind run "
+        "sweeps every member's memory (seconds to minutes); the worker calls "
+        "tools_discover.discover_keys_result.",
     ),
     (
         "case:POST /export",

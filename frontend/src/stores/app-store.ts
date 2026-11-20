@@ -91,6 +91,7 @@ interface AppState {
 
   // UI mode (workspace toggle)
   mode: AppMode;
+  previousModeSelection: { mode: AppMode; selectedAlgorithms: AlgorithmName[] } | null;
   inputMode: "file" | "directory" | "dataset";
   inputPath: string;
 
@@ -130,6 +131,8 @@ interface AppState {
   setLibraries: (libs: string[]) => void;
   setPhase: (phase: string) => void;
   setMode: (mode: AppMode) => void;
+  undoModeChange: () => void;
+  dismissModeChange: () => void;
   setInputMode: (mode: "file" | "directory" | "dataset") => void;
   setInputPath: (path: string) => void;
   setAppView: (view: "landing" | "wizard" | "workspace") => void;
@@ -162,6 +165,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   selectedLibraries: [],
   selectedPhase: "",
   mode: "verification",
+  previousModeSelection: null,
   inputMode: "dataset",
   inputPath: "",
   appView: "landing",
@@ -183,13 +187,17 @@ export const useAppStore = create<AppState>((set, get) => ({
   setLibraries: (libs) => set({ selectedLibraries: libs }),
   setPhase: (phase) => set({ selectedPhase: phase }),
   setMode: (mode) =>
-    set({
+    set((state) => state.mode === mode ? state : {
       mode,
+      previousModeSelection: { mode: state.mode, selectedAlgorithms: state.selectedAlgorithms },
       selectedAlgorithms:
         mode === "verification"
           ? [...VERIFICATION_ALGORITHMS]
           : [...EXPLORATION_ALGORITHMS],
     }),
+  undoModeChange: () => set((state) => state.previousModeSelection
+    ? { ...state.previousModeSelection, previousModeSelection: null } : state),
+  dismissModeChange: () => set({ previousModeSelection: null }),
   setInputMode: (mode) => set({ inputMode: mode }),
   setInputPath: (path) => set({ inputPath: path }),
   setAppView: (view) => set({ appView: view }),
@@ -244,6 +252,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       selectedLibraries: snap.selected_libraries,
       selectedPhase: snap.selected_phase,
       mode: parseAppMode(snap.mode),
+      previousModeSelection: null,
       inputMode: resolvedMode,
       inputPath: snap.input_path,
       selectedAlgorithms: (snap.selected_algorithms ?? []) as AlgorithmName[],
@@ -359,6 +368,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       templateName: "Auto-detect",
       fullWidthHex: false,
       mode: "verification",
+      previousModeSelection: null,
       lastLoadedSnapshot: null,
       // A fresh workspace has nothing saved. Leaving the previous session's
       // digest here would make the next dirty-check compare against work that

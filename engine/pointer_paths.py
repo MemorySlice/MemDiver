@@ -36,7 +36,7 @@ from __future__ import annotations
 
 import posixpath
 from dataclasses import dataclass, field, replace
-from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Set, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Set, Tuple, cast
 
 import numpy as np
 
@@ -47,7 +47,8 @@ from memdiver.engine.pointer_alignment import (
 __all__ = [
     "DEFAULT_MAX_DEPTH", "DEFAULT_MAX_FANOUT", "DEFAULT_WINDOW", "DEFAULT_MAX_KEPT",
     "PointerPath", "SourcePaths", "LearnedPaths", "paths_to_key", "learn_common_paths",
-    "learn_paths_from_sources",
+    "learn_paths_from_sources", "DEFAULT_TAG_WINDOW", "DEFAULT_MAX_TAGS", "ValueRootedPath",
+    "value_rooted_paths_to_key", "learn_value_paths_from_indexed",
 ]
 
 #: Dereferences from the root to the key (R0c: every OpenSSH kind at depth 4).
@@ -63,6 +64,11 @@ MAX_FRONTIER = 50_000
 MAX_PATHS_PER_SOURCE = 20_000
 MODULE_PREFIX = MODULE_KEY_PREFIX
 BSS_MARK = BSS_KEY_MARK
+#: Value-rooted paths: bytes either side of a referrer slot searched for a type tag.
+DEFAULT_TAG_WINDOW = 64
+#: Value-rooted paths: occurrences of a tag in a source's writable memory above which it
+#: is no root (the plugin follows at most this many tag occurrences per module base).
+DEFAULT_MAX_TAGS = 4096
 
 
 @dataclass(frozen=True)
@@ -327,7 +333,8 @@ def _common_build_id(paths: Sequence[PointerPath]) -> Tuple[bool, Optional[str]]
 
 
 def learn_common_paths(per_source: Sequence[SourcePaths], *,
-                       max_kept: int = DEFAULT_MAX_KEPT) -> LearnedPaths:
+                       max_kept: int = DEFAULT_MAX_KEPT,
+                       kind: str = "module-rooted") -> LearnedPaths:
     """The paths identical in EVERY source (build-ids compatible), shortest first."""
     summary = [{"paths": len(s.paths), "key_occurrences": len(s.key_vas), **s.counts}
                for s in per_source]
@@ -347,14 +354,15 @@ def learn_common_paths(per_source: Sequence[SourcePaths], *,
             continue
         kept.append(replace(by_sig[0][sig], build_id=build_id))
     kept.sort(key=_path_rank)
-    reason = None if kept else _no_path_reason(per_source, len(common), clashes)
+    reason = None if kept else _no_path_reason(per_source, len(common), clashes, kind)
     return LearnedPaths(kept[:max_kept], summary, reason)
 
 
-def _no_path_reason(per_source: Sequence[SourcePaths], common: int, clashes: int) -> str:
+def _no_path_reason(per_source: Sequence[SourcePaths], common: int, clashes: int,
+                    kind: str = "module-rooted") -> str:
     if any(not s.paths for s in per_source):
         empty = [i for i, s in enumerate(per_source) if not s.paths]
-        return (f"no module-rooted pointer path reaches the key in source(s) {empty} "
+        return (f"no {kind} pointer path reaches the key in source(s) {empty} "
                 f"(depth <= {DEFAULT_MAX_DEPTH})")
     if common and clashes == common:
         return "the common paths start in modules whose build-ids differ between sources"
@@ -410,3 +418,178 @@ def learn_paths_from_sources(sources: Sequence[Any], keys: Sequence[bytes], *,
                                        key, **search))
     return learn_common_paths(per_source, max_kept=max_kept)
 
+
+
+# -- value-rooted paths -------------------------------------------------------------
+#
+# A module-rooted path starts at a fixed module slot. When no module slot leads to the
+# key (a Go program keeps its keys in heap objects reached only from goroutine stacks),
+# the object holding a referrer may still be TYPE-TAGGED: a qword near the referrer slot,
+# in the same live allocator object, holds a fixed module-relative constant in a
+# read-only, non-executable segment of the module (a Go type descriptor / itab, a C++
+# vtable's rodata neighbour, a string literal). A plugin finds every occurrence of that
+# constant (``module base + value_offset``) in anonymous memory and follows the path from
+# ``tag address + root_offset``. The tag is bound to the module's build-id.
+
+
+@dataclass(frozen=True)
+class ValueRootedPath:
+    """A pointer path rooted at a type tag: ``slot = tag_va + root_offset``, then the hops."""
+
+    module: str
+    value_offset: int
+    root_offset: int
+    hops: Tuple[int, ...]
+    final_offset: int
+    key_length: int
+    build_id: Optional[str] = None
+
+    @property
+    def signature(self) -> Tuple[Any, ...]:
+        """What must be identical in every source (never equal to a module-rooted one)."""
+        return ("value", self.module, self.value_offset, self.root_offset, self.hops,
+                self.final_offset, self.key_length)
+
+    @property
+    def depth(self) -> int:
+        return len(self.hops) + 1
+
+    def describe(self) -> str:
+        steps = "".join(f" -> +{h:#x}" for h in self.hops)
+        sign = "-" if self.root_offset < 0 else "+"
+        return (f"[{self.module}+{self.value_offset:#x}]@T{sign}{abs(self.root_offset):#x}"
+                f"{steps} -> key+{self.final_offset:#x}")
+
+    def to_params(self, label: str) -> Dict[str, Any]:
+        """The recipe's JSON form (``root: value``), under *label*."""
+        return {"label": label, "root": "value", "module": self.module,
+                "build_id": self.build_id, "value_offset": self.value_offset,
+                "root_offset": self.root_offset, "hops": list(self.hops),
+                "final_offset": self.final_offset, "path": self.describe()}
+
+
+def _read_only_segments(member: Member) -> List[Tuple[int, int, str, int]]:
+    """``[(start, end, module path, module base)]`` of read-only, non-exec module VMAs."""
+    bases = _module_bases(member)
+    return [(v.start, v.end, v.name, bases[v.name]) for v in member.vmas
+            if v.is_module and v.name in bases and len(v.protection or "") == 3
+            and v.protection[0] == "r" and v.protection[1] != "w" and v.protection[2] != "x"]
+
+
+class _ValueRootSearch(_ReverseSearch):
+    """The reverse search, recording type-tagged referrer objects as roots."""
+
+    def __init__(self, member: Member, index: _Index, key_length: int, *, tag_window: int,
+                 **search: Any) -> None:
+        super().__init__(member, index, key_length, **search)
+        self.tag_window = tag_window
+        self.read_only = _read_only_segments(member)
+
+    def _step(self, level: Sequence[_Partial], is_key: bool,
+              found: Dict[Tuple, Any]) -> List[_Partial]:
+        nxt = []
+        for partial in level:
+            lo = self._lowest_entry(partial.target, is_key)
+            if lo is None:
+                continue
+            for slot, value in self.index.referrers(lo, partial.target, self.max_fanout):
+                tail = (partial.target - value,) + partial.tail
+                for root in self._value_roots(slot, tail):
+                    found.setdefault(root.signature, root)
+                if self._root(slot, tail) is None and slot not in partial.seen:
+                    nxt.append(_Partial(slot, tail, partial.seen | {slot}))
+        self._count("expanded", len(level))
+        return nxt
+
+    def _value_roots(self, slot: int, tail: Tuple[int, ...]) -> List[ValueRootedPath]:
+        """A root per tag within ``tag_window`` of *slot* in the same live object."""
+        extent = self.member.objects.object_at(slot)
+        if extent is None or extent.state != STATE_IN_USE:
+            return []
+        lo = max(extent.start, slot - self.tag_window)
+        hi = min(extent.start + extent.size, slot + self.tag_window + WORD)
+        roots = []
+        for at in range(lo - (lo - extent.start) % WORD, hi - WORD + 1, WORD):
+            found = None if at == slot else self._tag_at(at)
+            if found is not None:
+                name, value_offset = found
+                roots.append(ValueRootedPath(posixpath.basename(name), value_offset, slot - at,
+                                             tail[:-1], tail[-1], self.key_length))
+        return roots
+
+    def _tag_at(self, at: int) -> Optional[Tuple[str, int]]:
+        data = self.member.memory.read(at, WORD)
+        if data is None:
+            return None
+        value = int.from_bytes(data, "little")
+        for start, end, name, base in self.read_only:
+            if start <= value < end:
+                return name, value - base
+        return None
+
+
+def _tag_occurrences(index: _Index, tag: int, cap: int) -> int:
+    """Occurrences of the qword *tag* in the indexed memory (counting stops above *cap*)."""
+    needle, total = tag.to_bytes(WORD, "little"), 0
+    for _va, data in index.runs:
+        total += data.count(needle)
+        if total > cap:
+            break
+    return total
+
+
+def _within_tag_cap(member: Member, index: _Index, paths: Sequence[ValueRootedPath],
+                    cap: int, counts: Dict[str, int]) -> List[ValueRootedPath]:
+    """*paths* whose tag occurs at most *cap* times (a plugin could not follow more)."""
+    bases = {posixpath.basename(name): base for name, base in _module_bases(member).items()}
+    occurrences: Dict[Tuple[str, int], int] = {}
+    kept = []
+    for path in paths:
+        tag = (path.module, path.value_offset)
+        if tag not in occurrences:
+            occurrences[tag] = _tag_occurrences(index, bases[path.module] + path.value_offset,
+                                                cap)
+        if occurrences[tag] <= cap:
+            kept.append(path)
+        else:
+            counts["tag_over_cap"] = counts.get("tag_over_cap", 0) + 1
+    return kept
+
+
+def value_rooted_paths_to_key(member: Member, key: bytes, *,
+                              max_depth: int = DEFAULT_MAX_DEPTH,
+                              max_fanout: int = DEFAULT_MAX_FANOUT,
+                              window: int = DEFAULT_WINDOW,
+                              tag_window: int = DEFAULT_TAG_WINDOW,
+                              max_tags: int = DEFAULT_MAX_TAGS,
+                              index: Optional[_Index] = None) -> SourcePaths:
+    """Every value-rooted pointer path to any occurrence of *key* in one source.
+
+    Needs an allocator (the tag must sit in the referrer's live object). A tag
+    occurring more than *max_tags* times in the source is dropped."""
+    index = _Index(member) if index is None else index
+    key_vas = index.find(bytes(key))
+    search = _ValueRootSearch(member, index, len(key), max_depth=max_depth,
+                              max_fanout=max_fanout, window=window, tag_window=tag_window)
+    found = search.run(key_vas) if key_vas else []
+    capped = _within_tag_cap(member, index, cast(List[ValueRootedPath], found), max_tags,
+                             search.counts)
+    paths = _with_build_ids(member, cast(List[PointerPath], capped))
+    counts = dict(search.counts, pointers=int(len(index.values)), key_occurrences=len(key_vas))
+    return SourcePaths(cast(List[PointerPath], paths), key_vas, counts)
+
+
+def learn_value_paths_from_indexed(indexed: Sequence[IndexedMember], keys: Sequence[bytes], *,
+                                   is_cancelled: Optional[Callable[[], bool]] = None,
+                                   **search: Any) -> LearnedPaths:
+    """:func:`learn_paths_from_indexed` for value-rooted paths (``max_kept`` as there)."""
+    from memdiver.engine.progress import Cancelled
+
+    max_kept = int(search.pop("max_kept", DEFAULT_MAX_KEPT))
+    per_source = []
+    for source, key in zip(indexed, keys):
+        if is_cancelled is not None and is_cancelled():
+            raise Cancelled()
+        per_source.append(value_rooted_paths_to_key(source.member, key, index=source.index,
+                                                    **search))
+    return learn_common_paths(per_source, max_kept=max_kept, kind="value-rooted")

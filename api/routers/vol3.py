@@ -22,6 +22,10 @@ The web face of :mod:`memdiver.app.tools_vol3` and :mod:`memdiver.app.tools_vol3
 * ``PUT  /api/vol3/fixtures/{name}`` — store a fixture (plugin/source, view, predicates).
 * ``POST /api/vol3/fixtures/{name}/run`` — run it; verdict pass|fail|indeterminate.
 * ``GET  /api/vol3/plugin-dir``   — the installed ``memdiver/vol3plugins`` (``vol -p``).
+* ``POST /api/vol3/discover``     — the blind run as a JOB (``discover_keys_result``):
+  differential -> memory-only oracle -> proven keys -> optional plugin. No
+  ``include_keys`` (a job's result is persisted); ``synth_options`` is limited to
+  ``app.discover_surface.REMOTE_SYNTH_OPTION_KEYS``.
 * ``POST /api/vol3/synthesize``   — located key -> standalone plugin, verified by its
   oracle (``synthesize_vol3_plugin``). The key to synthesize for arrives as
   ``secret_hex`` (and the full image's ground truth as ``full_image_secret_hex``);
@@ -76,6 +80,11 @@ from memdiver.api.models import KeyMaterialFields
 from memdiver.api.routers._common import StrictModel, submit_job
 from memdiver.api.routers.image import _case_target, _contained
 from memdiver.api.services.key_material import decode_key_material
+from memdiver.app.discover_surface import check_discover_dumps, checked_synth_options
+from memdiver.app.tools_discover import DEFAULT_TOP as DISCOVER_DEFAULT_TOP
+from memdiver.app.tools_discover import SOURCES as DISCOVER_SOURCES
+from memdiver.engine.candidate_oracle import DEFAULT_BUDGET_S as DISCOVER_DEFAULT_BUDGET_S
+from memdiver.core.service_errors import CapabilityError, ErrorCategory
 from memdiver.app.vol3_surface_limits import (
     MAX_EXEC_TIMEOUT_S,
     REFEREE_MAX_CAPTURES,
@@ -99,6 +108,9 @@ _RUNNER = "memdiver.app.pipeline.vol3_task_runner.run_vol3_job"
 _SYNTH_RUNNER = "memdiver.app.pipeline.vol3_synth_task_runner.run_synth_job"
 #: Job kind of a background synthesis; its artifact is ``vol3_synth_result``.
 SYNTH_JOB_KIND = "vol3_synth"
+_DISCOVER_RUNNER = "memdiver.app.pipeline.vol3_discover_task_runner.run_discover_job"
+#: Job kind of a background blind run; its artifact is ``vol3_discover_result``.
+DISCOVER_JOB_KIND = "vol3_discover"
 #: A run within both bounds is answered inline; beyond either it becomes a job.
 SYNC_MAX_TIMEOUT_S = 30.0
 SYNC_MAX_LIMIT = 10_000
@@ -367,6 +379,41 @@ class SynthesizeRequest(StrictModel, KeyMaterialFields):
     async_: bool = Field(default=False, alias="async")
 
 
+class DiscoverRequest(StrictModel):
+    """Body of ``POST /discover``: ``discover_keys_result``'s parameters (always a job).
+
+    Input: ``image_path`` + a group selector (``comm`` / ``pids`` / ``group``), or
+    ``dump_paths`` (>= 2). There is no ``include_keys``: a job's result is persisted, so
+    key bytes never ride on it (the rows carry ``key_id`` / ``fingerprint``).
+    """
+
+    image_path: Optional[str] = None
+    isf: Optional[str] = None
+    comm: Optional[str] = None
+    pids: Optional[List[int]] = None
+    group: Optional[int] = None
+    include_parent: bool = False
+    dump_paths: Optional[List[str]] = None
+    top: int = DISCOVER_DEFAULT_TOP
+    align_by: str = "auto"
+    propagate: bool = True
+    case_dir: Optional[str] = None
+    sources: List[str] = Field(default_factory=lambda: list(DISCOVER_SOURCES))
+    oracle_kind: str = ""
+    oracle_params: Optional[Dict[str, Any]] = None
+    oracle_sample_path: Optional[str] = None
+    image_sample: Optional[bool] = None
+    residue: Optional[bool] = None
+    unaligned: bool = False
+    lengths: Optional[List[int]] = None
+    budget_s: Optional[float] = DISCOVER_DEFAULT_BUDGET_S
+    max_regions: Optional[int] = None
+    synthesize: bool = False
+    synth_name: str = "memdiver_discovered"
+    hold_out: Optional[int] = None
+    synth_options: Optional[Dict[str, Any]] = None
+
+
 class ExecRequest(StrictModel):
     plugin: str
     image_path: str
@@ -443,6 +490,32 @@ def synthesize_plugin(req: SynthesizeRequest):
         return submit_job(task_manager_or_503(), SYNTH_JOB_KIND, _SYNTH_RUNNER,
                           {"kwargs": kwargs, "key_material_hex": wire_km})
     return tools_pipeline.synthesize_vol3_plugin(**kwargs, key_material=km)
+
+
+def _discover_kwargs(req: DiscoverRequest) -> Dict[str, Any]:
+    """The producer's kwargs; the case is contained, the remote ``synth_options`` checked."""
+    check_discover_dumps(req.dump_paths)
+    kwargs = req.model_dump(exclude={"synth_options"})
+    kwargs["case_dir"] = _case_target(req.case_dir)
+    kwargs["synth_options"] = checked_synth_options(req.synth_options) or None
+    return kwargs
+
+
+@router.post("/discover")
+def discover_keys(req: DiscoverRequest):
+    """Blind run as a job: differential -> memory-only oracle -> proven keys -> plugin.
+
+    Returns the task id; progress and cancel are the shared job channel, the result is the
+    ``vol3_discover_result`` artifact (and the terminal ``summary``). A request the
+    producer would refuse outright (no input, bad ``sources``) fails here, not in a job.
+    """
+    kwargs = _discover_kwargs(req)
+    if bool(kwargs["image_path"]) == bool(kwargs["dump_paths"]):
+        raise CapabilityError("give exactly one of image_path (+ a group selector) or "
+                              "dump_paths", category=ErrorCategory.INVALID_INPUT,
+                              code="discover.input_form")
+    return submit_job(task_manager_or_503(), DISCOVER_JOB_KIND, _DISCOVER_RUNNER,
+                      {"kwargs": kwargs})
 
 
 @router.post("/exec")

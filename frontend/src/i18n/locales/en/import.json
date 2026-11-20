@@ -34,6 +34,8 @@
     }
   },
   "checklist": {
+    "secretsPreset": "Where secrets live",
+    "everythingPreset": "Everything",
     "legend": "Region categories",
     "defaults": "Defaults",
     "defaultsHint": "Select heap, stack and unclassified",
@@ -87,6 +89,7 @@
       "generic_other": "{{count}} platform runtime regions ({{bytes}}) are excluded by default. Select \"Runtime\" to keep them."
     },
     "showRegions": "Show all {{count}} regions",
+    "collapsedGaps": "Unmapped (collapsed)",
     "addressBand": "Address-space band"
   },
   "materialize": {

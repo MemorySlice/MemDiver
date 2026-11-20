@@ -21,8 +21,8 @@ describe("ModeBanner", () => {
     // Under zustand v5 a bare object-returning selector loops forever inside
     // useSyncExternalStore; mounting at all is the assertion.
     expect(() => render(<ModeBanner />)).not.toThrow();
-    // verification, exploration, heap.
-    expect(screen.getAllByRole("button").length).toBe(3);
+    // Verification, Exploration, Heap and the comparison dialog.
+    expect(screen.getAllByRole("button").length).toBe(4);
   });
 
   it("does not re-render on app-store fields it never reads", () => {
@@ -63,4 +63,14 @@ describe("ModeBanner", () => {
     expect(screen.getByTestId("mode-verification")).toHaveAttribute("aria-pressed", "false");
     expect(screen.getByText(/heap analysis/i)).toBeInTheDocument();
   });
+  it("undoes a mode switch and restores the prior algorithm selection", () => {
+    useAppStore.getState().setSelectedAlgorithms([]);
+    render(<ModeBanner />);
+    fireEvent.click(screen.getByTestId("mode-exploration"));
+    expect(useAppStore.getState().selectedAlgorithms.length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    expect(useAppStore.getState().mode).toBe("verification");
+    expect(useAppStore.getState().selectedAlgorithms).toEqual([]);
+  });
+
 });

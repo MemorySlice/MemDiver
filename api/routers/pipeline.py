@@ -68,7 +68,7 @@ class ReduceParams(BaseModel):
     #: ``tools_pipeline.search_reduce``; "mask" without heap roles fails the
     #: run with a PRECONDITION error. The nsweep / escalate / auto-floor reduce
     #: paths have no heap roles and drop it (``pipeline_runner``).
-    heap_policy: Literal["annotate", "mask", "off"] = "annotate"
+    heap_policy: Literal["annotate", "mask", "off", "user_data"] = "annotate"
 
 
 class BruteForceParams(BaseModel):
@@ -106,6 +106,11 @@ class EmitParams(BaseModel):
     hit_index: int = 0
     min_static_ratio: float = 0.3
     variance_threshold: Optional[float] = None
+    #: ``"anchor"`` (default): the variance-anchor plugin. ``"proven"``: a plugin
+    #: synthesized with the run's first-party format oracle inlined, which proves
+    #: the key on every dump (``app.pipeline.emit_proven``); any other oracle is a
+    #: named refusal in the run's ``summary["emit"]``, never a silent anchor.
+    template: Literal["anchor", "proven"] = "anchor"
 
 
 class RefineRequest(BaseModel):

@@ -9,8 +9,12 @@ The Volatility front end of MemDiver's image-to-``.msl`` extractor
 (:func:`memdiver.app.tools_image.image_extract_process_result`, the same call
 ``memdiver.sibling_diff --export-msl`` makes). Each selected process becomes one slice with
 the image sha256 and the pid in its provenance note, so ``memdiver.ssh`` and the other
-process plugins read it without the image and without an ISF. No share-class block is
-written (share classes need the sibling group: ``memdiver.sibling_diff --export-msl``).
+process plugins read it without the image and without an ISF. The share-class block is
+classified against the process alone, which cannot separate private from shared frames
+within a group. ``--group`` classifies it against every selected process instead (the
+``share_pids`` that ``memdiver.sibling_diff --export-msl`` passes), so the written files
+support ``frames=private`` on their own; it needs at least two selected processes
+(refusal ``group_needs_two``).
 
 Selection: ``--pid`` and/or ``--comm`` (a union); nothing selected is refused (the plugin
 never extracts "everything"). ``--out FILE`` takes exactly one process; ``--out-dir DIR``
@@ -21,7 +25,7 @@ One row per file: ``Status`` ``written`` with ``PID``, ``COMM``, ``Path``, ``Reg
 ``Bytes`` (the file size) and ``SHA256`` (of the file), or ``refused`` with a ``Code`` and a
 ``Detail``. Refusals are rows, not tracebacks: ``memdiver_not_installed``, ``no_selection``,
 ``pid_not_found``, ``no_kernel``, ``out_needs_one_process``, ``output_exists``,
-``input_is_msl``, ``no_output``, ``image_not_a_file``.
+``input_is_msl``, ``no_output``, ``image_not_a_file``, ``group_needs_two``.
 
 **Needs MemDiver** (``pip install memdiver``), imported only inside ``run()``.
 
@@ -83,11 +87,32 @@ def plan_outputs(members: List[Dict[str, Any]], out: Optional[str],
     return planned, refusals
 
 
+def group_share_pids(members: List[Dict[str, Any]],
+                     group: bool) -> Tuple[Optional[List[int]], Optional[Tuple]]:
+    """``(share_pids, refusal)``: the selected pids under ``--group``, else ``(None, None)``."""
+    if not group:
+        return None, None
+    pids = [int(m["pid"]) for m in members]
+    if len(pids) < 2:
+        return None, refusal_row("group_needs_two", "--group classifies frames across a "
+                                 "sibling group: select at least two processes, got %d"
+                                 % len(pids))
+    return pids, None
+
+
+def extract_member(extract: Any, view_path: str, target: str,
+                   share_pids: Optional[List[int]]) -> Dict[str, Any]:
+    """One extraction; ``share_pids`` is passed only under ``--group`` (default call unchanged)."""
+    if share_pids:
+        return extract(view_path, target, share_pids=share_pids).payload
+    return extract(view_path, target).payload
+
+
 class Extract(interfaces.plugins.PluginInterface):
     """Writes a per-process .msl slice from a Linux memory image (needs MemDiver)."""
 
     _required_framework_version = (2, 0, 0)
-    _version = (1, 0, 0)
+    _version = (1, 1, 0)
 
     @classmethod
     def get_requirements(cls) -> List[interfaces.configuration.RequirementInterface]:
@@ -99,6 +124,10 @@ class Extract(interfaces.plugins.PluginInterface):
             requirements.StringRequirement(
                 name="out_dir", optional=True,
                 description="Output directory (several processes: <comm>.<pid>.msl)"),
+            requirements.BooleanRequirement(
+                name="group", optional=True, default=False,
+                description="Classify the share-class block against all selected processes "
+                            "(a sibling group), so the files support frames=private"),
         ]
 
     def _members(self) -> Tuple[List[Dict[str, Any]], List[Tuple]]:
@@ -133,7 +162,8 @@ class Extract(interfaces.plugins.PluginInterface):
         return image, isf_location(self.context, self.config["kernel"]), []
 
     def _write_all(self, image: str, isf: Optional[str],
-                   planned: List[Tuple[Dict[str, Any], str]]) -> List[Tuple]:
+                   planned: List[Tuple[Dict[str, Any], str]],
+                   share_pids: Optional[List[int]] = None) -> List[Tuple]:
         from memdiver.app.tools_image import (image_extract_process_result,
                                               image_open_view_result)
         from memdiver.core.service_errors import CapabilityError
@@ -147,7 +177,8 @@ class Extract(interfaces.plugins.PluginInterface):
                         out_path=os.path.join(scratch, "%d.mdview" % member["pid"]))
                     parent = os.path.dirname(os.path.abspath(target))
                     os.makedirs(parent, exist_ok=True)
-                    out = image_extract_process_result(view.payload["view_path"], target).payload
+                    out = extract_member(image_extract_process_result,
+                                         view.payload["view_path"], target, share_pids)
                 except CapabilityError as err:
                     rows.append(refusal_row(getattr(err, "code", None) or "capability_error",
                                             str(err), member["pid"], member["comm"], target))
@@ -167,9 +198,13 @@ class Extract(interfaces.plugins.PluginInterface):
         planned, more = plan_outputs(members, self.config.get("out", None),
                                      self.config.get("out_dir", None)) if members else ([], [])
         rows = refusals + more
+        share_pids, group_refusal = (group_share_pids(members, bool(self.config.get("group")))
+                                     if members else (None, None))
+        if group_refusal:
+            return rows + [group_refusal]
         if planned:
             try:
-                rows += self._write_all(image, isf, planned)
+                rows += self._write_all(image, isf, planned, share_pids)
             except ImportError as err:
                 return rows + [refusal_row(MEMDIVER_MISSING, "MemDiver is not installed (%s): "
                                            "pip install memdiver" % err)]

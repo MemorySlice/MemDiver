@@ -13,6 +13,7 @@ import {
   REGION_CATEGORIES,
   isAllCategories,
   selectionCounts,
+  regionBandColor,
 } from "./region-categories";
 
 export interface RegionSelectStepProps {
@@ -244,13 +245,6 @@ export function RegionSelectStep({
   );
 }
 
-const REGION_COLORS: Record<RegionCategory, string> = {
-  heap: "var(--md-accent-orange)", stack: "var(--md-accent-purple)",
-  image_code: "var(--md-accent-blue)", image_data: "var(--md-accent-green)",
-  mapped_file: "var(--md-accent-cyan)", shared: "var(--md-accent-blue)",
-  unclassified: "var(--md-text-muted)", runtime: "var(--md-accent-red)",
-};
-
 function WizardRegionBand({ preview, selected }: { preview: ImportPreview; selected: readonly RegionCategory[] }) {
   const { t } = useTranslation("import");
   const ordered = [...preview.regions].sort((a, b) => a.base_addr - b.base_addr);
@@ -265,20 +259,24 @@ function WizardRegionBand({ preview, selected }: { preview: ImportPreview; selec
     end = Math.max(end, region.base_addr + region.size);
   }
   if (!segments.length) return null;
+  const segmentColor = (category: RegionCategory) => regionBandColor(category, selected.includes(category));
   return (
     <figure className="space-y-2 rounded border border-[var(--md-border)] p-2">
       <figcaption className="sr-only">{t("step.addressBand")}</figcaption>
       <div className="flex h-4 overflow-hidden rounded bg-[var(--md-bg-secondary)]" aria-hidden="true">
         {segments.map((segment, index) => <span key={index} title={t(`category.${segment.category}.label`)}
-          style={{ flex: `${segment.size} 1 0`, background: REGION_COLORS[segment.category],
-            opacity: selected.includes(segment.category) ? 0.9 : 0.25,
-            borderInlineStart: segment.gapBefore ? "2px solid var(--md-border)" : undefined }} />)}
+          style={{ flex: `${segment.size} 1 0`, background: segmentColor(segment.category),
+            borderInlineStart: segment.gapBefore ? "2px double var(--md-border)" : undefined }} />)}
       </div>
       <div className="flex flex-wrap gap-3 text-xs md-text-muted">
         {REGION_CATEGORIES.filter((kind) => preview.totals[kind]?.count).map((kind) => (
-          <span key={kind}><span aria-hidden="true" className="mr-1 inline-block h-2 w-2 rounded-sm" style={{ background: REGION_COLORS[kind] }} />
+          <span key={kind}><span aria-hidden="true" className="mr-1 inline-block h-2 w-2 rounded-sm" style={{ background: segmentColor(kind) }} />
             {t(`category.${kind}.label`)}</span>
         ))}
+        {segments.some((segment) => segment.gapBefore) && (
+          <span><span aria-hidden="true" className="mr-1 inline-block h-2 w-2 border-x border-[var(--md-border)]" />
+            {t("step.collapsedGaps")}</span>
+        )}
       </div>
     </figure>
   );

@@ -27,6 +27,7 @@ from memdiver.algorithms.base import AlgorithmResult, AnalysisContext, BaseAlgor
 from memdiver.algorithms.keyfinders.aes_tables import (
     RCON, ROUNDS, SBOX_NP, XTIME_NP, expand_key, mix_column, schedule_words,
 )
+from memdiver.algorithms.keyfinders.proof import proof_metadata
 from memdiver.core.constants import UNKNOWN_KEY
 
 FORWARD, INVERSE = "forward", "inverse"
@@ -158,6 +159,7 @@ def _match(data: Any, offset: int, layout: Layout, nk: int, key: bytes,
         "key_hex": key.hex(), "key_bits": bits, "orientation": layout.orientation,
         "byte_order": layout.byte_order, "matched_words": matched, "derived_words": derived,
         "key_distinct_bytes": len(set(key)),
+        **proof_metadata(matched == derived),
     }
     literal = _literal_key_offset(layout, nk)
     if literal is not None:
