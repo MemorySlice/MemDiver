@@ -36,6 +36,8 @@ REVIEWED = frozenset({
     "code_evidence",
     "consensus",
     "consensus_regions",
+    "consensus_reference_rows",
+    "consensus_reference_check",
     "context_at",
     "detect_format",
     "detector_fixtures_add",
@@ -188,7 +190,7 @@ def test_set_region_filter_stays_read():
 
 def test_exact_read_write_counts():
     reads = sum(c.access == tp.READ for c in CLS.values())
-    assert (reads, len(CLS) - reads) == (70, 61)  # L2: +pipeline_run (WRITE: output_dir + oracle_path code exec); J4: +vol3_discover (WRITE: case_dir / .mdview per member); R11: +vol3_referee (READ: plugin NAMES only, no code-exec param); C1: +3 format-oracle READ tools; S2: +image_siblings (WRITE); R3: +image_sibling_diff (WRITE)
+    assert (reads, len(CLS) - reads) == (72, 61)  # L2: +pipeline_run (WRITE: output_dir + oracle_path code exec); J4: +vol3_discover (WRITE: case_dir / .mdview per member); R11: +vol3_referee (READ: plugin NAMES only, no code-exec param); C1: +3 format-oracle READ tools; S2: +image_siblings (WRITE); R3: +image_sibling_diff (WRITE)
 
 
 @pytest.mark.parametrize("name", [

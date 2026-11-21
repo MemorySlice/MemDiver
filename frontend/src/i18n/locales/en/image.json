@@ -191,10 +191,43 @@
         "score": "Score",
         "regime": "Regime",
         "taxonomy": "Taxonomy",
-        "path": "Path"
+        "path": "Path",
+        "proven": "Proven",
+        "oracle": "Oracle",
+        "actions": "Actions"
       },
       "jumpTitle": "Show these bytes in this member's view",
       "notMapped": "Not mapped in this member"
+    },
+    "discover": {
+      "action": "Find and prove keys",
+      "hint": "Runs the differential over this group, then checks every key-sized window with a memory-only oracle against the member it came from. No ground truth is used.",
+      "running": "Finding and proving keys...",
+      "cancelled": "Key discovery cancelled.",
+      "verdict": {
+        "recovered": "Keys proven.",
+        "none_proven": "No key proven.",
+        "inconclusive": "Inconclusive: nothing proven, but the search did not finish."
+      },
+      "summary": "{{keys}} proven key(s) across {{members}} member(s), {{seconds}} s.",
+      "status": {
+        "proven": "Proven",
+        "provenTitle": "An oracle proved a key in this region from memory alone.",
+        "unverified": "Unverified",
+        "unverifiedTitle": "No window of this region was proven by an oracle.",
+        "notChecked": "—",
+        "notCheckedTitle": "Not checked yet: run \"Find and prove keys\"."
+      },
+      "outsideShown": "proven outside the shown regions",
+      "exportLowEntropy": "A low-entropy key cannot be exported",
+      "exportPreparing": "Reading keys...",
+      "noMappedRegions": "The dump has no mapped regions, so a virtual address cannot be read.",
+      "exportReadFailed": "The proven key could not be read back from every member's memory, so nothing was exported.",
+      "sameKeyAs": "(same key as {{label}})",
+      "exportShort": "Export plugin",
+      "exportAria": "Export {{label}} as a Volatility 3 plugin (one key per member)",
+      "slotRank": "r{{rank}}",
+      "slotKey": "{{n}} member(s) · key {{keyId}}"
     }
   }
 }

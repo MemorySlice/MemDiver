@@ -19,9 +19,11 @@ import {
   type CaptureTool,
   type DeviceKind,
 } from '@/api/capture';
-import { readableFailure } from '@/api/client';
+import { apiErrorCode, readableFailure } from '@/api/client';
 import { notifyError } from '@/utils/errorNotifier';
 import { CaptureReportView } from './CaptureReportView';
+
+import { CaptureInstallWarning } from "./CaptureInstallWarning";
 
 const NOTIFY_CONTEXT = 'capture-panel';
 const INPUT_CLASS =
@@ -99,6 +101,7 @@ function OptionalFields({ form, update }: { form: CaptureForm; update: (patch: P
 
 export function CapturePanel() {
   const { t } = useTranslation('misc');
+  const [installWarning, setInstallWarning] = useState(false);
   const [form, setForm] = useState<CaptureForm>(INITIAL_CAPTURE_FORM);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -117,6 +120,10 @@ export function CapturePanel() {
     try {
       setReport(await captureProcess(body));
     } catch (err) {
+      if (apiErrorCode(err) === "capture.extra_required") {
+        setInstallWarning(true);
+        return;
+      }
       const message = t('capture.requestFailed', { msg: readableFailure(err) });
       setError(message);
       notifyError(message, NOTIFY_CONTEXT);
@@ -127,6 +134,7 @@ export function CapturePanel() {
 
   return (
     <section className="flex flex-col gap-2" data-testid="capture-panel">
+      {installWarning && <CaptureInstallWarning onClose={() => setInstallWarning(false)} />}
       <h2 className="text-sm font-semibold text-[var(--md-text-primary)]">{t('capture.heading')}</h2>
       <input
         type="text"

@@ -30,11 +30,14 @@ import type {
   ArtifactSpec,
   BruteForceParams,
   EmitParams,
+  EmitRefusal,
+  EscalationVerdict,
   NSweepParams,
   PcapPair,
   PcapSession,
   PipelineRunRequest,
   ReduceParams,
+  RunSummary,
   ScudoParams,
   StageRecord,
   TaskRecord,
@@ -243,6 +246,9 @@ export interface PipelineFormValues {
   bruteForce: BruteForceParams;
   nsweep: NSweepParams | null;
   emit: EmitParams | null;
+  // Opt-in escalation (floor-free fall-through). Optional so a persisted form
+  // from before this field existed is still valid; sent only when ``true``.
+  escalate?: boolean;
   // The server refuses ``nsweep`` and ``emit`` for the Scudo method, so
   // everything that selects it clears those two as well.
   scudo: ScudoParams | null;
@@ -297,6 +303,10 @@ export interface PipelineState {
   /** Holds its own diagnostics because the brute_force ``stage_end`` replaces ``warnings``. */
   scudoSummary: ScudoReduceSummary | null;
   inferredFields: InferredField[];
+  /** ``summary["escalation"]`` from the ``done`` event; ``null`` when the run did not escalate. */
+  escalation: EscalationVerdict | null;
+  /** The named refusal from ``summary["emit"]`` (``template="proven"`` only), else ``null``. */
+  emitRefusal: EmitRefusal | null;
   artifacts: ArtifactSpec[];
   activeStage: string | null;
   activeStagePct: number;
@@ -393,6 +403,8 @@ function baseRunState(): Pick<
   | "warnings"
   | "scudoSummary"
   | "inferredFields"
+  | "escalation"
+  | "emitRefusal"
   | "artifacts"
   | "activeStage"
   | "activeStagePct"
@@ -413,6 +425,8 @@ function baseRunState(): Pick<
     warnings: [],
     scudoSummary: null,
     inferredFields: [],
+    escalation: null,
+    emitRefusal: null,
     artifacts: [],
     activeStage: null,
     activeStagePct: 0,
@@ -463,6 +477,27 @@ function pickActiveStage(stages: StageRecord[]): StageRecord | null {
   if (running) return running;
   const succeeded = [...stages].reverse().find((s) => s.status === "succeeded");
   return succeeded ?? null;
+}
+
+/**
+ * The ``escalation`` / ``emitRefusal`` patch a run summary yields: the live
+ * ``done.extra`` and the persisted ``TaskRecord.run_summary`` share one shape,
+ * so the live reducer and the reload hydration read it the same way. A field
+ * that is missing or malformed contributes nothing (never a reset).
+ */
+export function runSummaryPatch(
+  summary: RunSummary | null | undefined,
+): Partial<Pick<PipelineState, "escalation" | "emitRefusal">> {
+  const patch: Partial<Pick<PipelineState, "escalation" | "emitRefusal">> = {};
+  const escalation: EscalationVerdict | null | undefined = summary?.escalation;
+  if (escalation && typeof escalation.verdict === "string") {
+    patch.escalation = escalation;
+  }
+  const refusal: EmitRefusal | null | undefined = summary?.emit?.refusal;
+  if (refusal && typeof refusal.code === "string") {
+    patch.emitRefusal = refusal;
+  }
+  return patch;
 }
 
 /** Weight given to the newest instantaneous rate by the EWMA smoother. */
@@ -723,6 +758,8 @@ export function reducePipelineEvent(
       break;
     }
     case "done": {
+      // The run summary rides on ``done.extra``.
+      Object.assign(patch, runSummaryPatch(event.extra as RunSummary | null));
       patch.status = "succeeded";
       patch.activeStagePct = 1;
       patch.throughput = null;
@@ -864,6 +901,9 @@ export const usePipelineStore = create<PipelineState>()(
           activeStagePct: active?.pct ?? 0,
           activeStageMsg: active?.msg ?? "",
           timings: deriveTimings(stages),
+          // The verdict / refusal the ``done`` event carried; a record
+          // without ``run_summary`` leaves the current values alone.
+          ...runSummaryPatch(record.run_summary),
         });
       },
       resetRun: () =>

@@ -538,6 +538,10 @@ memdiver image sibling-diff ubuntu.lime --isf kernel.isf.json --comm dropbear
 
 `memdiver vol3 discover` is the blind run: the sibling differential above, then a memory-only oracle over the ranked windows, ending in keys that are PROVEN without any ground truth. Give one sibling group of an image (`--image IMAGE` with `--comm NAME`, `--pids 11642,11653` or `--group N`; also `--isf`, `--include-parent`, `--align-by`, `--no-propagate`, `--top`, `--case DIR`) or N positional `.msl` / `.mdview` dumps. `--source differential|keyscan` (repeatable; default both) chooses the candidate sources. `--oracle-kind`, `--oracle-param KEY=VALUE`, `--oracle-sample PATH`, `--image-sample/--no-image-sample` and `--residue/--no-residue` override the suggested oracle; `--unaligned`, `--length BYTES`, `--budget SECONDS` (per member) and `--max-regions` bound the sweep. `--synthesize NAME` also emits plugin `NAME` from the proven keys of every member except `--hold-out PID`, which proves it (`--synth-case`, `-s DIR`, `--vol-bin`, `--vol-python` go to the synthesis). `--include-keys` adds the key bytes to the rows (default: `key_id` and `fingerprint` only); `--json` prints the payload without the stderr summary.
 
+`--hold-out` takes a member id: the 0-based dump index with N dumps, the PID with `--image`. It also accepts the process PID of a `.msl` / `.mdview` member when exactly one member has it; a value that is both an index and a PID selects the index. The synthesis result carries `synthesis.plugin_path`, and the CLI prints that path on stderr. Without `--synth-case` the plugin is written to a system temp directory: move it out of there when it was derived from private data.
+
+Windows targets: on a minidump-derived `.msl`, pointer paths are searched in a fixed 0x800-byte window. The library function `windows_heap_bounded_member(source)` (`engine/pointer_alignment.py`; not on the CLI or API) bounds them by real Windows heap blocks instead, and synthesis tries those bounded stages first. On real Windows OpenSSH dumps the bounded search finds no module-rooted path (the object chain above each key is referenced only from thread stacks; the window paths that prove are adjacency paths that rely on the same allocation order in every session). See [Pointer paths on minidump .msl](../user_guide/heap.md#pointer-paths-on-minidump-msl).
+
 ```bash
 memdiver vol3 discover --image ubuntu.lime --isf kernel.isf.json --comm dropbear \
     --synthesize memdiver_dropbear -o discovered.json
@@ -552,7 +556,7 @@ The exit code is 0 when the group `verdict` is `recovered`, 3 for `none_proven` 
 
 The exit code is 0 for Recovered and Floor too high, 2 for Absent, 3 for Inconclusive or no verdict.
 
-`--template anchor|proven` chooses the emitted plugin. `anchor` (the default) is the variance-anchor plugin, unchanged. `proven` produces a self-proving plugin and needs a first-party format oracle (`--oracle-kind`); with any other oracle the emit stage records the named refusal `pipeline.emit.proven_needs_format_oracle`. `--no-emit` skips the plugin. The same call is the MCP tool `pipeline_run` (WRITE).
+`--template anchor|proven` chooses the emitted plugin. `anchor` (the default) is the variance-anchor plugin, unchanged. `proven` produces a self-proving plugin and needs a first-party format oracle (`--oracle-kind`); with any other oracle the emit stage records the named refusal `pipeline.emit.proven_needs_format_oracle`. This refusal is recorded in `summary["emit"]` when the run starts, so it also appears when brute force finds no hit; the run itself is not failed, and its brute-force and escalation results stay usable. `--no-emit` skips the plugin. The same call is the MCP tool `pipeline_run` (WRITE).
 
 ---
 
@@ -575,6 +579,7 @@ A Linux image with symbols and MemDiver (`pip install memdiver`), imported only 
 | `--out FILE` | output file; exactly one process must be selected |
 | `--out-dir DIR` | output directory for several processes: `<comm>.<pid>.msl` |
 | `--group` | classify the share-class block against all selected processes (at least 2, else refusal `group_needs_two`), so the written `.msl` set supports `frames=private` without the image |
+| `--threads` | also write one MSL Thread Context block per thread (main thread first): the user registers the kernel saved at the top of each thread's kernel stack (`pt_regs`, x86_64), plus `fs_base` / `gs_base` from `task->thread`. Off by default (the slice is then written exactly as before); needed to learn thread-rooted pointer paths from extracted slices |
 
 Nothing selected is refused; the plugin never extracts every process. An existing file is never overwritten.
 
@@ -602,7 +607,7 @@ A protocol-blind sweep for symmetric keys. It finds every AES-128/192/256 key wh
 
 ### Proof wording
 
-A proven row is memory-only proof class D: the key's own stored state re-computes from it. It says `live key, role unknown`: a live key of that algorithm is in that process, but which session, peer or direction it serves is not known. Keys that library self-tests use (`00 01 02 ...`, the SP 800-38A AES keys) are shown as `test-vector`, never as live. A ChaCha20 state whose structure is right but whose block is gone is `unverified` (`candidate key, role unknown`). This is not yet a gate claim.
+A proven row is memory-only proof class D: the key's own stored state re-computes from it. It says `live key, role unknown`: a live key of that algorithm is in that process, but which session, peer or direction it serves is not known. Keys that library self-tests use (`00 01 02 ...`, the SP 800-38A AES keys) are shown as `test-vector`, never as live. A ChaCha20 state whose structure is right but whose block is gone is `unverified` (`candidate key, role unknown`). Gate claim `C-SCAN1` checks it on captures v2b and v2c under both trees: the server session processes prove the same ChaCha20 key halves that `memdiver.ssh` proves for them (see [VALIDATION.md](VALIDATION.md)).
 
 ### Requirements
 
@@ -670,7 +675,7 @@ MemDiver installed (`pip install memdiver`; it is imported only inside `run()`, 
 | `--budget SECONDS` | per member (default 120; `<= 0` unlimited) |
 | `--synthesize-dir DIR` | write the plugin synthesized from the blind keys of N-1 members into DIR |
 | `--synth-name NAME` | name of the synthesized plugin (default `memdiver_discovered`) |
-| `--hold-out PID` | the member that proves the plugin without teaching it (default: the last) |
+| `--hold-out PID` | the member that proves the plugin without teaching it (default: the last); a process PID with an image, the 0-based dump index or the dump's PID with `.msl` peers |
 
 ### Examples
 
@@ -694,6 +699,8 @@ Measured 2026-11-20 on capture v2b, the Dropbear group (4 forked sessions), `--c
 ### Synthesis
 
 `--synthesize-dir DIR` learns a plugin from the blind keys of every member except the held-out one and proves it on the held-out member (see [Synthesis](SYNTHESIS.md)). It never overwrites: an existing target gives a refused row `output_exists`, checked before discovery starts.
+
+Keys of different members normally pair by their slot in the differential (rank and offset). Minidump slices (Windows) have no heap MemDiver parses, so the same key lands in a different region in each process; when no slot is proven in every learner (or the plugin builder refuses the rank slot's keys), the keys pair by shared pointer path instead: two keys are one label when the same module-rooted path (module, root offset, hops, final offset) reaches both (an AES key and its word-swapped form count as one key). A member with two keys that no common path tells apart is refused with `discover.ambiguous_pointer_path`. The `plugin` row's `Detail` ends with `pairing rank` or `pairing pointer_path`. When every learner is a Windows minidump `.msl` whose segment / NT heap parses, the pointer pairing first uses the heap's real blocks: heap-bounded module-rooted paths, then heap-bounded value-rooted paths (static-data anchors such as OpenSSH's `sshenc.cipher` pointer into ssh.exe's cipher table, `[ssh.exe+X]@T+0x18 -> key+0x0`), and only then the 0x800-window module paths. A static anchor that reaches several keys of every learner alike (both directions of one cipher) makes ONE label (the summary's slot names `keys_per_learner` and `peer_key_ids`; the plugin finds and proves all of them); learners holding different numbers of such keys are refused with `discover.ambiguous_static_anchor` and fall back to the window. The summary's `pointer_path.root_kind` is `module`, `value` or `module_window` (the bounded stages' reason under `heap_bounded`); on every other input the pairing and its summary are unchanged. keyscan's unverified OpenSSH `chacha_ctx` halves (OpenSSH's own ChaCha20, no cached key-stream block) are joined into the 64-byte `chacha20-poly1305@openssh.com` key and proven by packet residue (CLI: not with `--no-residue`).
 
 ### Limits
 
@@ -816,6 +823,8 @@ A synthesized plugin is a single `.py` file named after `--name`, with a class `
 ### Output Columns
 
 `KeyOffset`, `KeyHex`, `KeyEntropy`, `KeyLength`, `PatternOffset`, `StaticRatio`, `Proven`, `Scope` (`msl:<pid>`, `process:<pid>` or `physical`), `Detail`.
+
+A recipe with a thread-rooted pointer path (`root: "thread"`, see [Plugin synthesis](SYNTHESIS.md)) finds its threads in the `.msl` slice's Thread Context blocks or, with `--pid` on a Linux x86_64 image, in each thread's saved `pt_regs` (the task and `task.get_threads()`). Any other target skips those paths (`thread.no_thread_context` in the `--export` stats of the `pointer_path` locator, `thread_skipped`); a frame anchor missing from every thread counts as `anchor_not_on_stack`. Rows found that way say `via pointer_path; path <label>` like any other pointer path.
 
 ### Example
 

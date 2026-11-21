@@ -22,7 +22,10 @@ import type { ConvergenceSweepResult, ConvergencePoint } from '../../api/types';
 import { TaskWebSocket } from '@/api/websocket';
 import type { TaskProgressEvent } from '@/api/websocket';
 import { notifyError } from '@/utils/errorNotifier';
+import { ApiError, apiErrorCode } from '@/api/client';
 import { CapturePanel } from './CapturePanel';
+
+import { CaptureInstallWarning } from "./CaptureInstallWarning";
 
 export interface ExperimentConfig {
   targetScript: string;
@@ -47,6 +50,7 @@ const NOTIFY_CONTEXT = 'experiment-panel';
 
 export function ExperimentPanel() {
   const { t } = useTranslation('misc');
+  const [installWarning, setInstallWarning] = useState(false);
   const [targetScript, setTargetScript] = useState('tests/fixtures/aes_sample_process.py');
   const [numRuns, setNumRuns] = useState(30);
   const [tools, setTools] = useState(['memslicer', 'lldb', 'fridump']);
@@ -200,6 +204,11 @@ export function ExperimentPanel() {
     if (!resp.ok) {
       const detail = await resp.text();
       setRunning(false);
+      if (apiErrorCode(new ApiError(resp.status, detail)) === "capture.extra_required") {
+        setStatus("");
+        setInstallWarning(true);
+        return;
+      }
       const httpErr = t('experiment.httpError', { status: resp.status, detail });
       setStatus(httpErr);
       notifyError(httpErr, NOTIFY_CONTEXT);
@@ -220,6 +229,7 @@ export function ExperimentPanel() {
       className="flex flex-col gap-4 p-4 h-full overflow-auto"
       data-testid="experiment-panel"
     >
+      {installWarning && <CaptureInstallWarning onClose={() => setInstallWarning(false)} />}
       <h2 className="text-sm font-semibold text-[var(--md-text-primary)]">{t('experiment.heading')}</h2>
 
       {/* Target script */}

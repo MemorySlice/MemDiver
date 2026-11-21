@@ -278,7 +278,8 @@
       "add": "Add dump",
       "remove": "Remove",
       "removeAria": "Remove dump {{n}}",
-      "singleHint": "With a single dump the anchor cannot be told apart from program constants: add a second capture, or allow high-entropy context under Advanced."
+      "singleHint": "With a single dump the anchor cannot be told apart from program constants: add a second capture, or allow high-entropy context under Advanced.",
+      "perDumpPrefilled": "Each dump's own proven key is filled in (one key per dump)."
     },
     "fullImage": {
       "legend": "Full memory image (optional)",

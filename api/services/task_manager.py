@@ -251,6 +251,13 @@ class TaskRecord:
     #: "budget_bytes", "details"}`` (see ``api.memory_budget_errors``).
     error_info: Optional[Dict[str, Any]] = None
     schema_version: int = SCHEMA_VERSION
+    #: Optional, non-secret run summary a runner hands back as
+    #: ``result["record_summary"]`` (pipeline: escalation verdict + emit
+    #: refusal, see ``app.pipeline.run_summary``) so a reloaded client can
+    #: repaint what the live ``done`` event carried. ``None`` -- the default,
+    #: and every record written before the field existed -- is omitted from
+    #: :meth:`to_dict`, so such records serialize exactly as before.
+    run_summary: Optional[Dict[str, Any]] = None
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -266,6 +273,7 @@ class TaskRecord:
             "ended_at": self.ended_at,
             "error": self.error,
             "error_info": self.error_info,
+            **({"run_summary": self.run_summary} if self.run_summary is not None else {}),
         }
 
     @classmethod
@@ -305,7 +313,13 @@ class TaskRecord:
             error=data.get("error"),
             error_info=data.get("error_info"),
             schema_version=data.get("schema_version", SCHEMA_VERSION),
+            run_summary=_optional_dict(data.get("run_summary")),
         )
+
+
+def _optional_dict(value: Any) -> Optional[Dict[str, Any]]:
+    """``value`` when it is a dict, else ``None`` (a hand-edited record never breaks load)."""
+    return value if isinstance(value, dict) else None
 
 
 def _task_failure(exc: BaseException) -> tuple[str, Optional[Dict[str, Any]]]:
@@ -907,6 +921,7 @@ class TaskManager:
                     size=spec_data.get("size", 0),
                     sha256=spec_data.get("sha256"),
                 ))
+            record.run_summary = _optional_dict(result.get("record_summary"))
 
         self._finalize(
             task_id,

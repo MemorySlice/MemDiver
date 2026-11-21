@@ -210,6 +210,12 @@ CAPABILITIES: Tuple[Capability, ...] = (
     _cap("consensus.class_regions",
          "memdiver.app.tools_consensus.class_regions_result",
          ("library", "cli", "web", "mcp")),
+    _cap("consensus.reference_rows",
+         "memdiver.app.tools_consensus_reference.reference_rows_result",
+         ("library", "cli", "web", "mcp")),
+    _cap("consensus.reference_check",
+         "memdiver.app.tools_consensus_reference.reference_check_result",
+         ("library", "cli", "web", "mcp")),
     # Anchor-relative consensus: statistics keyed by delta from each dump's OWN
     # anchor (e.g. the located key), the correct frame around heap objects.
     _cap("consensus.anchor",

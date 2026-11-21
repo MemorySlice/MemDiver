@@ -1,0 +1,2512 @@
+## POST /api/agent/chats
+operationId: create_chat_api_agent_chats_post
+body {"application/json": {"schema": {"$ref": "#/components/schemas/ChatRequest"}}}
+response 200 {"application/json": {"schema": {"additionalProperties": true, "type": "object"}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## DELETE /api/agent/chats/{chat_id}
+operationId: delete_chat_api_agent_chats__chat_id__delete
+param {"in": "path", "name": "chat_id", "required": true, "schema": {"type": "string"}}
+response 204 null
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## GET /api/agent/playbooks
+operationId: get_playbooks_api_agent_playbooks_get
+response 200 {"application/json": {"schema": {"items": {}, "type": "array"}}}
+## POST /api/agent/playbooks/{name}/render
+operationId: render_playbook_api_agent_playbooks__name__render_post
+param {"in": "path", "name": "name", "required": true, "schema": {"type": "string"}}
+body {"application/json": {"schema": {"$ref": "#/components/schemas/RenderRequest"}}}
+response 200 {"application/json": {"schema": {"additionalProperties": true, "type": "object"}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/agent/providers/{provider_id}/models
+operationId: list_provider_models_api_agent_providers__provider_id__models_post
+param {"in": "path", "name": "provider_id", "required": true, "schema": {"type": "string"}}
+response 200 {"application/json": {"schema": {"additionalProperties": true, "type": "object"}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## GET /api/agent/settings
+operationId: get_agent_settings_api_agent_settings_get
+response 200 {"application/json": {"schema": {"additionalProperties": true, "type": "object"}}}
+## PUT /api/agent/settings
+operationId: put_agent_settings_api_agent_settings_put
+body {"application/json": {"schema": {"additionalProperties": true, "type": "object"}}}
+response 200 {"application/json": {"schema": {"additionalProperties": true, "type": "object"}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## GET /api/agent/status
+operationId: get_agent_status_api_agent_status_get
+response 200 {"application/json": {"schema": {"additionalProperties": true, "type": "object"}}}
+## GET /api/algorithms/availability
+operationId: get_algorithm_availability_api_algorithms_availability_get
+param {"in": "query", "name": "algorithms", "required": false, "schema": {"anyOf": [{"items": {"type": "string"}, "type": "array"}, {"type": "null"}]}}
+param {"in": "query", "name": "dump_count", "required": false, "schema": {"default": 0, "type": "integer"}}
+param {"in": "query", "name": "has_candidate_keys", "required": false, "schema": {"default": false, "type": "boolean"}}
+param {"in": "query", "name": "has_keylog", "required": false, "schema": {"default": false, "type": "boolean"}}
+param {"in": "query", "name": "mode", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/analysis/auto-export
+operationId: auto_export_api_analysis_auto_export_post
+body {"application/json": {"schema": {"$ref": "#/components/schemas/AutoExportRequest"}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/analysis/batch
+operationId: run_batch_api_analysis_batch_post
+body {"application/json": {"schema": {"$ref": "#/components/schemas/BatchRunRequest"}}}
+response 200 {"application/json": {"schema": {"$ref": "#/components/schemas/BatchRunResponse"}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/analysis/candidates
+operationId: analysis_candidates_api_analysis_candidates_post
+body {"application/json": {"schema": {"$ref": "#/components/schemas/AnalysisCandidatesRequest"}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/analysis/consensus
+operationId: run_consensus_api_analysis_consensus_post
+body {"application/json": {"schema": {"$ref": "#/components/schemas/ConsensusRequest"}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/analysis/consensus/aligned-window
+operationId: consensus_aligned_window_api_analysis_consensus_aligned_window_post
+body {"application/json": {"schema": {"$ref": "#/components/schemas/AlignedWindowRequest"}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/analysis/consensus/anchor
+operationId: consensus_anchor_api_analysis_consensus_anchor_post
+body {"application/json": {"schema": {"$ref": "#/components/schemas/AnchorConsensusRequest"}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## GET /api/analysis/consensus/range
+operationId: consensus_range_api_analysis_consensus_range_get
+param {"in": "query", "name": "consensus_id", "required": true, "schema": {"type": "string"}}
+param {"in": "query", "name": "length", "required": false, "schema": {"default": 1024, "type": "integer"}}
+param {"in": "query", "name": "offset", "required": false, "schema": {"default": 0, "type": "integer"}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/analysis/consensus/reference/check
+operationId: consensus_reference_check_api_analysis_consensus_reference_check_post
+body {"application/json": {"schema": {"$ref": "#/components/schemas/ConsensusReferenceCheckRequest"}}}
+response 200 {"application/json": {"schema": {"$ref": "#/components/schemas/ConsensusReferenceCheckResponse"}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/analysis/consensus/reference/rows
+operationId: consensus_reference_rows_api_analysis_consensus_reference_rows_post
+body {"application/json": {"schema": {"$ref": "#/components/schemas/ConsensusReferenceRowsRequest"}}}
+response 200 {"application/json": {"schema": {"$ref": "#/components/schemas/ConsensusReferenceRowsResponse"}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/analysis/consensus/regions
+operationId: consensus_regions_api_analysis_consensus_regions_post
+body {"application/json": {"schema": {"$ref": "#/components/schemas/ConsensusRegionsRequest"}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## GET /api/analysis/consensus/va-overview
+operationId: consensus_va_overview_api_analysis_consensus_va_overview_get
+param {"in": "query", "name": "bins", "required": false, "schema": {"default": 256, "type": "integer"}}
+param {"in": "query", "name": "consensus_id", "required": true, "schema": {"type": "string"}}
+param {"in": "query", "name": "dump_path", "required": true, "schema": {"type": "string"}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## GET /api/analysis/consensus/va-range
+operationId: consensus_va_range_api_analysis_consensus_va_range_get
+param {"in": "query", "name": "consensus_id", "required": true, "schema": {"type": "string"}}
+param {"in": "query", "name": "dump_path", "required": true, "schema": {"type": "string"}}
+param {"in": "query", "name": "length", "required": false, "schema": {"default": 1024, "type": "integer"}}
+param {"in": "query", "name": "va", "required": false, "schema": {"default": 0, "type": "integer"}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/analysis/convergence
+operationId: run_convergence_api_analysis_convergence_post
+body {"application/json": {"schema": {"$ref": "#/components/schemas/ConvergenceRequest"}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/analysis/export-keylog
+operationId: export_keylog_api_analysis_export_keylog_post
+body {"application/json": {"schema": {"$ref": "#/components/schemas/ExportKeylogRequest"}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/analysis/key-pattern
+operationId: analysis_key_pattern_api_analysis_key_pattern_post
+body {"application/json": {"schema": {"$ref": "#/components/schemas/KeyPatternRequest"}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/analysis/locate-key
+operationId: analysis_locate_key_api_analysis_locate_key_post
+body {"application/json": {"schema": {"$ref": "#/components/schemas/LocateKeyRequest"}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/analysis/manual-export
+operationId: manual_export_api_analysis_manual_export_post
+body {"application/json": {"schema": {"$ref": "#/components/schemas/ManualExportRequest"}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## GET /api/analysis/patterns
+operationId: list_patterns_api_analysis_patterns_get
+response 200 {"application/json": {"schema": {}}}
+## POST /api/analysis/run
+operationId: run_analysis_api_analysis_run_post
+body {"application/json": {"schema": {"$ref": "#/components/schemas/AnalyzeRequestAPI"}}}
+response 200 {"application/json": {"schema": {"$ref": "#/components/schemas/AnalysisRunResponse"}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/analysis/run-file
+operationId: run_file_analysis_api_analysis_run_file_post
+body {"application/json": {"schema": {"$ref": "#/components/schemas/AnalyzeFileRequest"}}}
+response 200 {"application/json": {"schema": {"$ref": "#/components/schemas/AnalysisRunResponse"}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/analysis/verify-key
+operationId: verify_key_api_analysis_verify_key_post
+body {"application/json": {"schema": {"$ref": "#/components/schemas/VerifyKeyRequest"}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## GET /api/annotations
+operationId: list_annotations_api_annotations_get
+param {"in": "query", "name": "capture_id", "required": true, "schema": {"type": "string"}}
+param {"in": "query", "name": "case_dir", "required": true, "schema": {"type": "string"}}
+param {"in": "query", "name": "include_superseded", "required": false, "schema": {"default": false, "type": "boolean"}}
+param {"in": "query", "name": "kind", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/annotations/add
+operationId: add_annotation_api_annotations_add_post
+body {"application/json": {"schema": {"$ref": "#/components/schemas/memdiver__api__routers__annotations__AddRequest"}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/annotations/retract
+operationId: retract_annotation_api_annotations_retract_post
+body {"application/json": {"schema": {"$ref": "#/components/schemas/RetractRequest"}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/annotations/supersede
+operationId: supersede_annotation_api_annotations_supersede_post
+body {"application/json": {"schema": {"$ref": "#/components/schemas/SupersedeRequest"}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/architect/check-static
+operationId: check_static_api_architect_check_static_post
+body {"application/json": {"schema": {"$ref": "#/components/schemas/CheckStaticRequest"}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/architect/export
+operationId: export_pattern_api_architect_export_post
+body {"application/json": {"schema": {"$ref": "#/components/schemas/memdiver__api__routers__architect__ExportRequest"}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/architect/generate-pattern
+operationId: generate_pattern_api_architect_generate_pattern_post
+body {"application/json": {"schema": {"$ref": "#/components/schemas/GeneratePatternRequest"}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/case/context-at
+operationId: context_at_api_case_context_at_post
+body {"application/json": {"schema": {"$ref": "#/components/schemas/ContextAtRequest"}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/case/export
+operationId: export_case_api_case_export_post
+body {"application/json": {"schema": {"$ref": "#/components/schemas/memdiver__api__routers__case__ExportRequest"}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/case/init
+operationId: init_case_api_case_init_post
+body {"application/json": {"schema": {"$ref": "#/components/schemas/InitRequest"}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## GET /api/case/manifest
+operationId: case_manifest_api_case_manifest_get
+param {"in": "query", "name": "case_dir", "required": true, "schema": {"type": "string"}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/case/query
+operationId: case_query_api_case_query_post
+body {"application/json": {"schema": {"$ref": "#/components/schemas/memdiver__api__routers__case__QueryRequest"}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## GET /api/case/schema
+operationId: case_schema_api_case_schema_get
+param {"in": "query", "name": "case_dir", "required": true, "schema": {"type": "string"}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## GET /api/case/status
+operationId: case_status_api_case_status_get
+param {"in": "query", "name": "case_dir", "required": true, "schema": {"type": "string"}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/consensus/begin
+operationId: begin_session_api_consensus_begin_post
+body {"application/json": {"schema": {"$ref": "#/components/schemas/BeginRequest"}}}
+response 200 {"application/json": {"schema": {"$ref": "#/components/schemas/BeginResponse"}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## DELETE /api/consensus/{session_id}
+operationId: delete_session_api_consensus__session_id__delete
+param {"in": "path", "name": "session_id", "required": true, "schema": {"type": "string"}}
+response 200 {"application/json": {"schema": {"additionalProperties": {"type": "boolean"}, "type": "object"}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## GET /api/consensus/{session_id}
+operationId: get_session_api_consensus__session_id__get
+param {"in": "path", "name": "session_id", "required": true, "schema": {"type": "string"}}
+response 200 {"application/json": {"schema": {"$ref": "#/components/schemas/SessionStatusResponse"}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/consensus/{session_id}/add-path
+operationId: add_path_api_consensus__session_id__add_path_post
+param {"in": "path", "name": "session_id", "required": true, "schema": {"type": "string"}}
+body {"application/json": {"schema": {"$ref": "#/components/schemas/AddPathRequest"}}}
+response 200 {"application/json": {"schema": {"$ref": "#/components/schemas/AddResponse"}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/consensus/{session_id}/add-upload
+operationId: add_upload_api_consensus__session_id__add_upload_post
+param {"in": "path", "name": "session_id", "required": true, "schema": {"type": "string"}}
+body {"multipart/form-data": {"schema": {"$ref": "#/components/schemas/Body_add_upload_api_consensus__session_id__add_upload_post"}}}
+response 200 {"application/json": {"schema": {"$ref": "#/components/schemas/AddResponse"}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/consensus/{session_id}/finalize
+operationId: finalize_session_api_consensus__session_id__finalize_post
+param {"in": "path", "name": "session_id", "required": true, "schema": {"type": "string"}}
+response 200 {"application/json": {"schema": {"$ref": "#/components/schemas/FinalizeResponse"}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## GET /api/dataset/phases
+operationId: list_phases_api_dataset_phases_get
+param {"in": "query", "name": "library_dir", "required": true, "schema": {"type": "string"}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## GET /api/dataset/protocols
+operationId: list_protocols_api_dataset_protocols_get
+response 200 {"application/json": {"schema": {}}}
+## GET /api/dataset/runs
+operationId: list_runs_api_dataset_runs_get
+param {"in": "query", "name": "limit", "required": false, "schema": {"anyOf": [{"type": "integer"}, {"type": "null"}]}}
+param {"in": "query", "name": "offset", "required": false, "schema": {"default": 0, "type": "integer"}}
+param {"in": "query", "name": "root", "required": true, "schema": {"type": "string"}}
+response 200 {"application/json": {"schema": {"additionalProperties": true, "type": "object"}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/dataset/scan
+operationId: scan_dataset_api_dataset_scan_post
+body {"application/json": {"schema": {"$ref": "#/components/schemas/memdiver__api__models__ScanRequest"}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## GET /api/detector-fixtures
+operationId: list_fixtures_api_detector_fixtures_get
+param {"in": "query", "name": "artifact", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+param {"in": "query", "name": "artifact_kind", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+param {"in": "query", "name": "case_dir", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/detector-fixtures/run
+operationId: run_fixtures_api_detector_fixtures_run_post
+body {"application/json": {"schema": {"$ref": "#/components/schemas/memdiver__api__routers__detector_fixtures__RunRequest"}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## DELETE /api/detector-fixtures/{name}
+operationId: remove_fixture_api_detector_fixtures__name__delete
+param {"in": "path", "name": "name", "required": true, "schema": {"type": "string"}}
+param {"in": "query", "name": "case_dir", "required": true, "schema": {"type": "string"}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## PUT /api/detector-fixtures/{name}
+operationId: add_fixture_api_detector_fixtures__name__put
+param {"in": "path", "name": "name", "required": true, "schema": {"type": "string"}}
+body {"application/json": {"schema": {"$ref": "#/components/schemas/memdiver__api__routers__detector_fixtures__AddRequest"}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/disasm
+operationId: disassemble_api_disasm_post
+body {"application/json": {"schema": {"$ref": "#/components/schemas/DisasmRequest"}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## GET /api/docs/{doc_path}
+operationId: read_doc_api_docs__doc_path__get
+param {"in": "path", "name": "doc_path", "required": true, "schema": {"type": "string"}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/dumps/import-path
+operationId: import_dump_path_api_dumps_import_path_post
+body {"application/json": {"schema": {"$ref": "#/components/schemas/ImportPathRequest"}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/dumps/preview
+operationId: preview_dump_api_dumps_preview_post
+body {"application/json": {"schema": {"$ref": "#/components/schemas/PreviewRequest"}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/dumps/upload
+operationId: upload_dump_api_dumps_upload_post
+param {"in": "query", "name": "output_dir", "required": false, "schema": {"default": "", "type": "string"}}
+param {"in": "query", "name": "pid", "required": false, "schema": {"default": 0, "type": "integer"}}
+body {"multipart/form-data": {"schema": {"$ref": "#/components/schemas/Body_upload_dump_api_dumps_upload_post"}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/experiment/capture
+operationId: capture_endpoint_api_experiment_capture_post
+body {"application/json": {"schema": {"$ref": "#/components/schemas/CaptureRequest"}}}
+response 200 {"application/json": {"schema": {"additionalProperties": true, "type": "object"}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/experiment/run
+operationId: run_experiment_endpoint_api_experiment_run_post
+body {"application/json": {"schema": {"$ref": "#/components/schemas/ExperimentRunRequest"}}}
+response 200 {"application/json": {"schema": {"$ref": "#/components/schemas/ExperimentRunResponse"}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## GET /api/heap/chunk-at
+operationId: heap_chunk_at_api_heap_chunk_at_get
+param {"in": "query", "name": "allocator", "required": false, "schema": {"default": "auto", "type": "string"}}
+param {"in": "query", "name": "base_va", "required": false, "schema": {"anyOf": [{"minimum": 0, "type": "integer"}, {"type": "null"}]}}
+param {"in": "query", "name": "dump_path", "required": true, "schema": {"type": "string"}}
+param {"in": "query", "name": "kem_key_hex", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+param {"in": "query", "name": "key_hex", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+param {"in": "query", "name": "max_chunks", "required": false, "schema": {"default": 200000, "minimum": 1, "type": "integer"}}
+param {"in": "query", "name": "offset", "required": false, "schema": {"anyOf": [{"minimum": 0, "type": "integer"}, {"type": "null"}]}}
+param {"in": "query", "name": "passphrase", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+param {"in": "query", "name": "regions", "required": false, "schema": {"anyOf": [{"items": {"type": "string"}, "type": "array"}, {"type": "null"}]}}
+param {"in": "query", "name": "va", "required": false, "schema": {"anyOf": [{"minimum": 0, "type": "integer"}, {"type": "null"}]}}
+param {"in": "query", "name": "view", "required": false, "schema": {"default": "vas", "type": "string"}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## GET /api/heap/chunks
+operationId: heap_chunks_api_heap_chunks_get
+param {"in": "query", "name": "allocator", "required": false, "schema": {"default": "auto", "type": "string"}}
+param {"in": "query", "name": "base_va", "required": false, "schema": {"anyOf": [{"minimum": 0, "type": "integer"}, {"type": "null"}]}}
+param {"in": "query", "name": "dump_path", "required": true, "schema": {"type": "string"}}
+param {"in": "query", "name": "kem_key_hex", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+param {"in": "query", "name": "key_hex", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+param {"in": "query", "name": "length", "required": false, "schema": {"anyOf": [{"type": "integer"}, {"type": "null"}]}}
+param {"in": "query", "name": "max_chunks", "required": false, "schema": {"default": 200000, "minimum": 1, "type": "integer"}}
+param {"in": "query", "name": "max_size", "required": false, "schema": {"anyOf": [{"minimum": 0, "type": "integer"}, {"type": "null"}]}}
+param {"in": "query", "name": "min_size", "required": false, "schema": {"anyOf": [{"minimum": 0, "type": "integer"}, {"type": "null"}]}}
+param {"in": "query", "name": "offset", "required": false, "schema": {"anyOf": [{"type": "integer"}, {"type": "null"}]}}
+param {"in": "query", "name": "page", "required": false, "schema": {"default": 0, "type": "integer"}}
+param {"in": "query", "name": "page_size", "required": false, "schema": {"default": 200, "type": "integer"}}
+param {"in": "query", "name": "passphrase", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+param {"in": "query", "name": "regions", "required": false, "schema": {"anyOf": [{"items": {"type": "string"}, "type": "array"}, {"type": "null"}]}}
+param {"in": "query", "name": "state", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+param {"in": "query", "name": "va_end", "required": false, "schema": {"anyOf": [{"minimum": 0, "type": "integer"}, {"type": "null"}]}}
+param {"in": "query", "name": "va_start", "required": false, "schema": {"anyOf": [{"minimum": 0, "type": "integer"}, {"type": "null"}]}}
+param {"in": "query", "name": "view", "required": false, "schema": {"default": "vas", "type": "string"}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## GET /api/heap/detect
+operationId: heap_detect_api_heap_detect_get
+param {"in": "query", "name": "allocator", "required": false, "schema": {"default": "auto", "type": "string"}}
+param {"in": "query", "name": "base_va", "required": false, "schema": {"anyOf": [{"minimum": 0, "type": "integer"}, {"type": "null"}]}}
+param {"in": "query", "name": "dump_path", "required": true, "schema": {"type": "string"}}
+param {"in": "query", "name": "kem_key_hex", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+param {"in": "query", "name": "key_hex", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+param {"in": "query", "name": "passphrase", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## GET /api/heap/free-lists
+operationId: heap_free_lists_api_heap_free_lists_get
+param {"in": "query", "name": "allocator", "required": false, "schema": {"default": "auto", "type": "string"}}
+param {"in": "query", "name": "base_va", "required": false, "schema": {"anyOf": [{"minimum": 0, "type": "integer"}, {"type": "null"}]}}
+param {"in": "query", "name": "dump_path", "required": true, "schema": {"type": "string"}}
+param {"in": "query", "name": "kem_key_hex", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+param {"in": "query", "name": "key_hex", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+param {"in": "query", "name": "kind", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+param {"in": "query", "name": "max_chunks", "required": false, "schema": {"default": 200000, "minimum": 1, "type": "integer"}}
+param {"in": "query", "name": "passphrase", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+param {"in": "query", "name": "regions", "required": false, "schema": {"anyOf": [{"items": {"type": "string"}, "type": "array"}, {"type": "null"}]}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## GET /api/heap/roles
+operationId: heap_roles_api_heap_roles_get
+param {"in": "query", "name": "allocator", "required": false, "schema": {"default": "auto", "type": "string"}}
+param {"in": "query", "name": "base_va", "required": false, "schema": {"anyOf": [{"minimum": 0, "type": "integer"}, {"type": "null"}]}}
+param {"in": "query", "name": "dump_path", "required": true, "schema": {"type": "string"}}
+param {"in": "query", "name": "kem_key_hex", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+param {"in": "query", "name": "key_hex", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+param {"in": "query", "name": "length", "required": false, "schema": {"default": 65536, "type": "integer"}}
+param {"in": "query", "name": "max_chunks", "required": false, "schema": {"default": 200000, "minimum": 1, "type": "integer"}}
+param {"in": "query", "name": "offset", "required": false, "schema": {"default": 0, "type": "integer"}}
+param {"in": "query", "name": "passphrase", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+param {"in": "query", "name": "regions", "required": false, "schema": {"anyOf": [{"items": {"type": "string"}, "type": "array"}, {"type": "null"}]}}
+param {"in": "query", "name": "view", "required": false, "schema": {"default": "vas", "type": "string"}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## GET /api/heap/summary
+operationId: heap_summary_api_heap_summary_get
+param {"in": "query", "name": "allocator", "required": false, "schema": {"default": "auto", "type": "string"}}
+param {"in": "query", "name": "base_va", "required": false, "schema": {"anyOf": [{"minimum": 0, "type": "integer"}, {"type": "null"}]}}
+param {"in": "query", "name": "dump_path", "required": true, "schema": {"type": "string"}}
+param {"in": "query", "name": "kem_key_hex", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+param {"in": "query", "name": "key_hex", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+param {"in": "query", "name": "max_chunks", "required": false, "schema": {"default": 200000, "minimum": 1, "type": "integer"}}
+param {"in": "query", "name": "passphrase", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+param {"in": "query", "name": "regions", "required": false, "schema": {"anyOf": [{"items": {"type": "string"}, "type": "array"}, {"type": "null"}]}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/image/extract-process
+operationId: extract_process_api_image_extract_process_post
+body {"application/json": {"schema": {"$ref": "#/components/schemas/ExtractRequest"}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/image/open-view
+operationId: open_view_api_image_open_view_post
+body {"application/json": {"schema": {"$ref": "#/components/schemas/OpenViewRequest"}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## GET /api/image/probe
+operationId: probe_image_api_image_probe_get
+param {"in": "query", "name": "banners", "required": false, "schema": {"default": false, "type": "boolean"}}
+param {"in": "query", "name": "image_path", "required": true, "schema": {"type": "string"}}
+param {"in": "query", "name": "isf", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## GET /api/image/processes
+operationId: list_processes_api_image_processes_get
+param {"in": "query", "name": "limit", "required": false, "schema": {"default": 100000, "type": "integer"}}
+param {"in": "query", "name": "view_path", "required": true, "schema": {"type": "string"}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/image/profile
+operationId: profile_image_api_image_profile_post
+body {"application/json": {"schema": {"$ref": "#/components/schemas/ProfileRequest"}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/image/sibling-diff
+operationId: sibling_diff_job_api_image_sibling_diff_post
+body {"application/json": {"schema": {"$ref": "#/components/schemas/SiblingDiffRequest"}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## GET /api/image/siblings
+operationId: list_siblings_api_image_siblings_get
+param {"in": "query", "name": "accounting", "required": false, "schema": {"default": true, "type": "boolean"}}
+param {"in": "query", "name": "comm", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+param {"in": "query", "name": "image_path", "required": true, "schema": {"type": "string"}}
+param {"in": "query", "name": "include_parent", "required": false, "schema": {"default": false, "type": "boolean"}}
+param {"in": "query", "name": "isf", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+param {"in": "query", "name": "min_members", "required": false, "schema": {"default": 1, "type": "integer"}}
+param {"in": "query", "name": "split_families", "required": false, "schema": {"default": true, "type": "boolean"}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/image/siblings
+operationId: siblings_job_api_image_siblings_post
+body {"application/json": {"schema": {"$ref": "#/components/schemas/SiblingsRequest"}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## GET /api/inspect/blocks
+operationId: list_blocks_api_inspect_blocks_get
+param {"in": "query", "name": "kem_key_hex", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+param {"in": "query", "name": "key_hex", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+param {"in": "query", "name": "msl_path", "required": true, "schema": {"type": "string"}}
+param {"in": "query", "name": "passphrase", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## GET /api/inspect/byte-search
+operationId: search_bytes_api_inspect_byte_search_get
+param {"in": "query", "name": "cursor", "required": false, "schema": {"default": 0, "type": "integer"}}
+param {"in": "query", "name": "dump_path", "required": true, "schema": {"type": "string"}}
+param {"in": "query", "name": "kem_key_hex", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+param {"in": "query", "name": "key_hex", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+param {"in": "query", "name": "max_results", "required": false, "schema": {"default": 500, "type": "integer"}}
+param {"in": "query", "name": "passphrase", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+param {"in": "query", "name": "pattern_format", "required": false, "schema": {"default": "hex", "type": "string"}}
+param {"in": "query", "name": "pattern_hex", "required": true, "schema": {"type": "string"}}
+param {"in": "query", "name": "view", "required": false, "schema": {"default": "raw", "enum": ["raw", "vas", "va"], "type": "string"}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## GET /api/inspect/connections
+operationId: list_connections_api_inspect_connections_get
+param {"in": "query", "name": "kem_key_hex", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+param {"in": "query", "name": "key_hex", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+param {"in": "query", "name": "msl_path", "required": true, "schema": {"type": "string"}}
+param {"in": "query", "name": "passphrase", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## GET /api/inspect/entropy
+operationId: get_entropy_api_inspect_entropy_get
+param {"in": "query", "name": "buckets", "required": false, "schema": {"anyOf": [{"type": "integer"}, {"type": "null"}]}}
+param {"in": "query", "name": "dump_path", "required": true, "schema": {"type": "string"}}
+param {"in": "query", "name": "kem_key_hex", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+param {"in": "query", "name": "key_hex", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+param {"in": "query", "name": "length", "required": false, "schema": {"default": 0, "type": "integer"}}
+param {"in": "query", "name": "max_positions", "required": false, "schema": {"anyOf": [{"type": "integer"}, {"type": "null"}]}}
+param {"in": "query", "name": "offset", "required": false, "schema": {"default": 0, "type": "integer"}}
+param {"in": "query", "name": "passphrase", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+param {"in": "query", "name": "resolution", "required": false, "schema": {"default": "auto", "enum": ["auto", "sampled", "full"], "type": "string"}}
+param {"in": "query", "name": "step", "required": false, "schema": {"default": 16, "type": "integer"}}
+param {"in": "query", "name": "threshold", "required": false, "schema": {"anyOf": [{"type": "number"}, {"type": "null"}]}}
+param {"in": "query", "name": "view", "required": false, "schema": {"anyOf": [{"enum": ["raw", "vas", "va"], "type": "string"}, {"type": "null"}]}}
+param {"in": "query", "name": "window", "required": false, "schema": {"default": 32, "type": "integer"}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## GET /api/inspect/env-blocks
+operationId: list_environment_blocks_api_inspect_env_blocks_get
+param {"in": "query", "name": "msl_path", "required": true, "schema": {"type": "string"}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## GET /api/inspect/file-descriptors
+operationId: list_file_descriptors_api_inspect_file_descriptors_get
+param {"in": "query", "name": "msl_path", "required": true, "schema": {"type": "string"}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## GET /api/inspect/format
+operationId: detect_format_endpoint_api_inspect_format_get
+param {"in": "query", "name": "dump_path", "required": true, "schema": {"type": "string"}}
+param {"in": "query", "name": "force_format", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+param {"in": "query", "name": "kem_key_hex", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+param {"in": "query", "name": "key_hex", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+param {"in": "query", "name": "offset", "required": false, "schema": {"default": 0, "type": "integer"}}
+param {"in": "query", "name": "passphrase", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## GET /api/inspect/handles
+operationId: list_handles_api_inspect_handles_get
+param {"in": "query", "name": "kem_key_hex", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+param {"in": "query", "name": "key_hex", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+param {"in": "query", "name": "msl_path", "required": true, "schema": {"type": "string"}}
+param {"in": "query", "name": "passphrase", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## GET /api/inspect/hex
+operationId: read_hex_api_inspect_hex_get
+param {"in": "query", "name": "dump_path", "required": true, "schema": {"type": "string"}}
+param {"in": "query", "name": "kem_key_hex", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+param {"in": "query", "name": "key_hex", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+param {"in": "query", "name": "length", "required": false, "schema": {"default": 256, "type": "integer"}}
+param {"in": "query", "name": "offset", "required": false, "schema": {"default": 0, "minimum": 0, "type": "integer"}}
+param {"in": "query", "name": "passphrase", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+param {"in": "query", "name": "region_filter", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+param {"in": "query", "name": "view", "required": false, "schema": {"default": "raw", "enum": ["raw", "vas", "va"], "type": "string"}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## GET /api/inspect/hex-raw
+operationId: read_hex_raw_api_inspect_hex_raw_get
+param {"in": "query", "name": "dump_path", "required": true, "schema": {"type": "string"}}
+param {"in": "query", "name": "kem_key_hex", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+param {"in": "query", "name": "key_hex", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+param {"in": "query", "name": "length", "required": false, "schema": {"default": 8192, "type": "integer"}}
+param {"in": "query", "name": "offset", "required": false, "schema": {"default": 0, "type": "integer"}}
+param {"in": "query", "name": "passphrase", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+param {"in": "query", "name": "region_filter", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+param {"in": "query", "name": "view", "required": false, "schema": {"default": "raw", "enum": ["raw", "vas", "va"], "type": "string"}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## GET /api/inspect/import-provenance
+operationId: get_import_provenance_api_inspect_import_provenance_get
+param {"in": "query", "name": "kem_key_hex", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+param {"in": "query", "name": "key_hex", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+param {"in": "query", "name": "msl_path", "required": true, "schema": {"type": "string"}}
+param {"in": "query", "name": "passphrase", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+response 200 {"application/json": {"schema": {"$ref": "#/components/schemas/ImportProvenanceResponse"}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## GET /api/inspect/module-index
+operationId: list_module_index_api_inspect_module_index_get
+param {"in": "query", "name": "kem_key_hex", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+param {"in": "query", "name": "key_hex", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+param {"in": "query", "name": "msl_path", "required": true, "schema": {"type": "string"}}
+param {"in": "query", "name": "passphrase", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## GET /api/inspect/modules
+operationId: list_modules_api_inspect_modules_get
+param {"in": "query", "name": "kem_key_hex", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+param {"in": "query", "name": "key_hex", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+param {"in": "query", "name": "msl_path", "required": true, "schema": {"type": "string"}}
+param {"in": "query", "name": "passphrase", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## GET /api/inspect/network-connections
+operationId: list_network_connections_api_inspect_network_connections_get
+param {"in": "query", "name": "msl_path", "required": true, "schema": {"type": "string"}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## GET /api/inspect/page-states
+operationId: get_page_states_api_inspect_page_states_get
+param {"in": "query", "name": "kem_key_hex", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+param {"in": "query", "name": "key_hex", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+param {"in": "query", "name": "msl_path", "required": true, "schema": {"type": "string"}}
+param {"in": "query", "name": "passphrase", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+param {"in": "query", "name": "view", "required": false, "schema": {"default": "va", "enum": ["va", "vas"], "type": "string"}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## GET /api/inspect/processes
+operationId: list_processes_api_inspect_processes_get
+param {"in": "query", "name": "kem_key_hex", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+param {"in": "query", "name": "key_hex", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+param {"in": "query", "name": "msl_path", "required": true, "schema": {"type": "string"}}
+param {"in": "query", "name": "passphrase", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## GET /api/inspect/region
+operationId: analyze_region_api_inspect_region_get
+param {"in": "query", "name": "dump_path", "required": true, "schema": {"type": "string"}}
+param {"in": "query", "name": "kem_key_hex", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+param {"in": "query", "name": "key_hex", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+param {"in": "query", "name": "offset", "required": false, "schema": {"default": 0, "minimum": 0, "type": "integer"}}
+param {"in": "query", "name": "passphrase", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+param {"in": "query", "name": "view", "required": false, "schema": {"default": "raw", "enum": ["raw", "vas", "va"], "type": "string"}}
+param {"in": "query", "name": "window", "required": false, "schema": {"default": 64, "type": "integer"}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## GET /api/inspect/resolve-va
+operationId: resolve_va_api_inspect_resolve_va_get
+param {"in": "query", "name": "dump_path", "required": true, "schema": {"type": "string"}}
+param {"in": "query", "name": "kem_key_hex", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+param {"in": "query", "name": "key_hex", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+param {"in": "query", "name": "passphrase", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+param {"in": "query", "name": "va", "required": true, "schema": {"type": "integer"}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## GET /api/inspect/security-tokens
+operationId: list_security_tokens_api_inspect_security_tokens_get
+param {"in": "query", "name": "msl_path", "required": true, "schema": {"type": "string"}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## GET /api/inspect/session-info
+operationId: get_session_info_api_inspect_session_info_get
+param {"in": "query", "name": "kem_key_hex", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+param {"in": "query", "name": "key_hex", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+param {"in": "query", "name": "msl_path", "required": true, "schema": {"type": "string"}}
+param {"in": "query", "name": "passphrase", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## GET /api/inspect/strings
+operationId: extract_strings_api_inspect_strings_get
+param {"in": "query", "name": "chunk_size", "required": false, "schema": {"default": 8388608, "type": "integer"}}
+param {"in": "query", "name": "cursor", "required": false, "schema": {"default": 0, "type": "integer"}}
+param {"in": "query", "name": "dump_path", "required": true, "schema": {"type": "string"}}
+param {"in": "query", "name": "encoding", "required": false, "schema": {"default": "ascii", "type": "string"}}
+param {"in": "query", "name": "kem_key_hex", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+param {"in": "query", "name": "key_hex", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+param {"in": "query", "name": "length", "required": false, "schema": {"default": 0, "type": "integer"}}
+param {"in": "query", "name": "max_results", "required": false, "schema": {"default": 500, "type": "integer"}}
+param {"in": "query", "name": "min_length", "required": false, "schema": {"default": 4, "type": "integer"}}
+param {"in": "query", "name": "offset", "required": false, "schema": {"default": 0, "type": "integer"}}
+param {"in": "query", "name": "passphrase", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## GET /api/inspect/structure
+operationId: identify_structure_api_inspect_structure_get
+param {"in": "query", "name": "dump_path", "required": true, "schema": {"type": "string"}}
+param {"in": "query", "name": "offset", "required": false, "schema": {"default": 0, "type": "integer"}}
+param {"in": "query", "name": "protocol", "required": false, "schema": {"default": "", "type": "string"}}
+param {"in": "query", "name": "view", "required": false, "schema": {"anyOf": [{"enum": ["raw", "vas", "va"], "type": "string"}, {"type": "null"}]}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## GET /api/inspect/structure-apply
+operationId: apply_structure_api_inspect_structure_apply_get
+param {"in": "query", "name": "dump_path", "required": true, "schema": {"type": "string"}}
+param {"in": "query", "name": "kem_key_hex", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+param {"in": "query", "name": "key_hex", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+param {"in": "query", "name": "offset", "required": false, "schema": {"default": 0, "type": "integer"}}
+param {"in": "query", "name": "passphrase", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+param {"in": "query", "name": "structure_name", "required": false, "schema": {"default": "", "type": "string"}}
+param {"in": "query", "name": "view", "required": false, "schema": {"anyOf": [{"enum": ["raw", "vas", "va"], "type": "string"}, {"type": "null"}]}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## GET /api/inspect/system-context
+operationId: list_system_context_api_inspect_system_context_get
+param {"in": "query", "name": "msl_path", "required": true, "schema": {"type": "string"}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## GET /api/inspect/tag-status
+operationId: get_tag_status_api_inspect_tag_status_get
+param {"in": "query", "name": "msl_path", "required": true, "schema": {"type": "string"}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/inspect/tag-status
+operationId: probe_tag_status_with_key_api_inspect_tag_status_post
+body {"application/json": {"schema": {"$ref": "#/components/schemas/TagStatusUnlockRequest"}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## GET /api/inspect/thread-contexts
+operationId: list_thread_contexts_api_inspect_thread_contexts_get
+param {"in": "query", "name": "msl_path", "required": true, "schema": {"type": "string"}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## GET /api/inspect/vas
+operationId: get_vas_regions_api_inspect_vas_get
+param {"in": "query", "name": "kem_key_hex", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+param {"in": "query", "name": "key_hex", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+param {"in": "query", "name": "msl_path", "required": true, "schema": {"type": "string"}}
+param {"in": "query", "name": "passphrase", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## GET /api/inspect/xref
+operationId: get_cross_references_api_inspect_xref_get
+param {"in": "query", "name": "msl_path", "required": true, "schema": {"type": "string"}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/inspect/xref/pointers
+operationId: xref_pointers_api_inspect_xref_pointers_post
+body {"application/json": {"schema": {"$ref": "#/components/schemas/XrefPointersRequest"}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/isf/code-evidence
+operationId: code_evidence_api_isf_code_evidence_post
+body {"application/json": {"schema": {"$ref": "#/components/schemas/CodeEvidenceRequest"}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## GET /api/isf/drafts
+operationId: list_drafts_api_isf_drafts_get
+param {"in": "query", "name": "capture_id", "required": true, "schema": {"type": "string"}}
+param {"in": "query", "name": "case_dir", "required": true, "schema": {"type": "string"}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/isf/drafts
+operationId: create_draft_api_isf_drafts_post
+body {"application/json": {"schema": {"$ref": "#/components/schemas/CreateRequest"}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## GET /api/isf/drafts/{name}
+operationId: get_draft_api_isf_drafts__name__get
+param {"in": "path", "name": "name", "required": true, "schema": {"type": "string"}}
+param {"in": "query", "name": "capture_id", "required": true, "schema": {"type": "string"}}
+param {"in": "query", "name": "case_dir", "required": true, "schema": {"type": "string"}}
+param {"in": "query", "name": "include_origins", "required": false, "schema": {"default": false, "type": "boolean"}}
+param {"in": "query", "name": "limit", "required": false, "schema": {"default": 200, "type": "integer"}}
+param {"in": "query", "name": "offset", "required": false, "schema": {"default": 0, "type": "integer"}}
+param {"in": "query", "name": "only", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+param {"in": "query", "name": "search", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+param {"in": "query", "name": "version", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/isf/drafts/{name}/diff
+operationId: diff_draft_api_isf_drafts__name__diff_post
+param {"in": "path", "name": "name", "required": true, "schema": {"type": "string"}}
+body {"application/json": {"schema": {"$ref": "#/components/schemas/DiffRequest"}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/isf/drafts/{name}/export
+operationId: export_draft_api_isf_drafts__name__export_post
+param {"in": "path", "name": "name", "required": true, "schema": {"type": "string"}}
+body {"application/json": {"schema": {"$ref": "#/components/schemas/memdiver__api__routers__isf__ExportRequest"}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/isf/drafts/{name}/import
+operationId: import_draft_api_isf_drafts__name__import_post
+param {"in": "path", "name": "name", "required": true, "schema": {"type": "string"}}
+body {"application/json": {"schema": {"$ref": "#/components/schemas/memdiver__api__routers__isf__ImportRequest"}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/isf/drafts/{name}/retract
+operationId: retract_draft_entry_api_isf_drafts__name__retract_post
+param {"in": "path", "name": "name", "required": true, "schema": {"type": "string"}}
+body {"application/json": {"schema": {"$ref": "#/components/schemas/RetractRequest"}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/isf/drafts/{name}/set
+operationId: set_draft_api_isf_drafts__name__set_post
+param {"in": "path", "name": "name", "required": true, "schema": {"type": "string"}}
+body {"application/json": {"schema": {"$ref": "#/components/schemas/SetRequest"}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/isf/drafts/{name}/validate
+operationId: validate_draft_api_isf_drafts__name__validate_post
+param {"in": "path", "name": "name", "required": true, "schema": {"type": "string"}}
+body {"application/json": {"schema": {"$ref": "#/components/schemas/ValidateRequest"}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## GET /api/isf/drafts/{name}/versions
+operationId: draft_versions_api_isf_drafts__name__versions_get
+param {"in": "path", "name": "name", "required": true, "schema": {"type": "string"}}
+param {"in": "query", "name": "capture_id", "required": true, "schema": {"type": "string"}}
+param {"in": "query", "name": "case_dir", "required": true, "schema": {"type": "string"}}
+param {"in": "query", "name": "limit", "required": false, "schema": {"default": 200, "type": "integer"}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/isf/probe
+operationId: probe_api_isf_probe_post
+body {"application/json": {"schema": {"$ref": "#/components/schemas/ProbeRequest"}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/isf/try
+operationId: try_isf_api_isf_try_post
+body {"application/json": {"schema": {"$ref": "#/components/schemas/TryRequest"}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## GET /api/keyfinders
+operationId: list_finders_api_keyfinders_get
+response 200 {"application/json": {"schema": {}}}
+## POST /api/keyfinders/scan
+operationId: scan_dump_api_keyfinders_scan_post
+body {"application/json": {"schema": {"$ref": "#/components/schemas/memdiver__api__routers__keyfinders__ScanRequest"}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## GET /api/notebook/status
+operationId: notebook_status_api_notebook_status_get
+response 200 {"application/json": {"schema": {}}}
+## GET /api/oracles
+operationId: list_oracles_api_oracles_get
+response 200 {"application/json": {"schema": {}}}
+## POST /api/oracles/enable
+operationId: enable_oracles_api_oracles_enable_post
+body {"application/json": {"schema": {"anyOf": [{"$ref": "#/components/schemas/EnableRequest"}, {"type": "null"}]}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## GET /api/oracles/examples
+operationId: list_examples_api_oracles_examples_get
+response 200 {"application/json": {"schema": {}}}
+## POST /api/oracles/examples/{filename}/load
+operationId: load_example_oracle_api_oracles_examples__filename__load_post
+param {"in": "path", "name": "filename", "required": true, "schema": {"type": "string"}}
+body {"application/json": {"schema": {"anyOf": [{"$ref": "#/components/schemas/LoadExampleRequest"}, {"type": "null"}]}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/oracles/examples/{filename}/suggest-config
+operationId: suggest_example_config_endpoint_api_oracles_examples__filename__suggest_config_post
+param {"in": "path", "name": "filename", "required": true, "schema": {"type": "string"}}
+body {"application/json": {"schema": {"anyOf": [{"$ref": "#/components/schemas/SuggestConfigRequest"}, {"type": "null"}]}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## GET /api/oracles/formats
+operationId: list_format_oracles_api_oracles_formats_get
+response 200 {"application/json": {"schema": {}}}
+## POST /api/oracles/formats/suggest
+operationId: suggest_format_oracle_endpoint_api_oracles_formats_suggest_post
+body {"application/json": {"schema": {"$ref": "#/components/schemas/SuggestFormatOracleRequest"}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/oracles/formats/{kind}
+operationId: add_format_oracle_api_oracles_formats__kind__post
+param {"in": "path", "name": "kind", "required": true, "schema": {"type": "string"}}
+body {"application/json": {"schema": {"anyOf": [{"$ref": "#/components/schemas/AddFormatOracleRequest"}, {"type": "null"}]}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## DELETE /api/oracles/orphans
+operationId: prune_orphan_oracles_api_oracles_orphans_delete
+response 200 {"application/json": {"schema": {}}}
+## GET /api/oracles/status
+operationId: oracle_status_api_oracles_status_get
+response 200 {"application/json": {"schema": {}}}
+## POST /api/oracles/upload
+operationId: upload_oracle_api_oracles_upload_post
+body {"multipart/form-data": {"schema": {"$ref": "#/components/schemas/Body_upload_oracle_api_oracles_upload_post"}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## DELETE /api/oracles/{oracle_id}
+operationId: delete_oracle_api_oracles__oracle_id__delete
+param {"in": "path", "name": "oracle_id", "required": true, "schema": {"type": "string"}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/oracles/{oracle_id}/arm
+operationId: arm_oracle_api_oracles__oracle_id__arm_post
+param {"in": "path", "name": "oracle_id", "required": true, "schema": {"type": "string"}}
+body {"application/json": {"schema": {"$ref": "#/components/schemas/ArmRequest"}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/oracles/{oracle_id}/dry-run
+operationId: dry_run_oracle_api_oracles__oracle_id__dry_run_post
+param {"in": "path", "name": "oracle_id", "required": true, "schema": {"type": "string"}}
+body {"application/json": {"schema": {"$ref": "#/components/schemas/DryRunRequest"}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/oracles/{oracle_id}/smoke-test
+operationId: smoke_test_oracle_api_oracles__oracle_id__smoke_test_post
+param {"in": "path", "name": "oracle_id", "required": true, "schema": {"type": "string"}}
+body {"application/json": {"schema": {"$ref": "#/components/schemas/SmokeTestRequest"}}}
+response 200 {"application/json": {"schema": {"$ref": "#/components/schemas/SmokeTestResponse"}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## GET /api/path/browse
+operationId: browse_directory_api_path_browse_get
+param {"in": "query", "name": "all_files", "required": false, "schema": {"default": false, "type": "boolean"}}
+param {"in": "query", "name": "memory_files", "required": false, "schema": {"default": false, "type": "boolean"}}
+param {"in": "query", "name": "path", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## GET /api/path/discover-dumps
+operationId: discover_dumps_api_path_discover_dumps_get
+param {"in": "query", "name": "kinds", "required": false, "schema": {"anyOf": [{"items": {"type": "string"}, "type": "array"}, {"type": "null"}]}}
+param {"in": "query", "name": "limit", "required": false, "schema": {"default": 500, "type": "integer"}}
+param {"in": "query", "name": "path", "required": true, "schema": {"type": "string"}}
+param {"in": "query", "name": "recursive", "required": false, "schema": {"default": true, "type": "boolean"}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## GET /api/path/info
+operationId: path_info_api_path_info_get
+param {"in": "query", "name": "detect_memory_kind", "required": false, "schema": {"default": false, "type": "boolean"}}
+param {"in": "query", "name": "path", "required": true, "schema": {"type": "string"}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/pcaps/inspect-protocols
+operationId: inspect_protocols_api_pcaps_inspect_protocols_post
+body {"application/json": {"schema": {"$ref": "#/components/schemas/InspectCaptureRequest"}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/pcaps/locate-field
+operationId: locate_field_api_pcaps_locate_field_post
+body {"application/json": {"schema": {"$ref": "#/components/schemas/LocateFieldPairsRequest"}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/pcaps/upload
+operationId: upload_pcap_api_pcaps_upload_post
+body {"multipart/form-data": {"schema": {"$ref": "#/components/schemas/Body_upload_pcap_api_pcaps_upload_post"}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/pcaps/validate
+operationId: validate_pcap_api_pcaps_validate_post
+body {"application/json": {"schema": {"$ref": "#/components/schemas/ValidatePcapRequest"}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/pcaps/verify
+operationId: verify_pcap_api_pcaps_verify_post
+body {"application/json": {"schema": {"$ref": "#/components/schemas/VerifyCaptureRequest"}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/pipeline/auto-floor
+operationId: run_auto_floor_endpoint_api_pipeline_auto_floor_post
+body {"application/json": {"schema": {"$ref": "#/components/schemas/AutoFloorRunRequest"}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/pipeline/infer-fields
+operationId: infer_fields_endpoint_api_pipeline_infer_fields_post
+body {"application/json": {"schema": {"$ref": "#/components/schemas/InferFieldsRequest"}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/pipeline/run
+operationId: run_pipeline_endpoint_api_pipeline_run_post
+body {"application/json": {"schema": {"$ref": "#/components/schemas/PipelineRunRequest"}}}
+response 200 {"application/json": {"schema": {"$ref": "#/components/schemas/PipelineRunResponse"}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## DELETE /api/pipeline/runs/{task_id}
+operationId: cancel_run_api_pipeline_runs__task_id__delete
+param {"in": "path", "name": "task_id", "required": true, "schema": {"type": "string"}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## GET /api/pipeline/runs/{task_id}
+operationId: get_run_api_pipeline_runs__task_id__get
+param {"in": "path", "name": "task_id", "required": true, "schema": {"type": "string"}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## GET /api/pipeline/runs/{task_id}/artifacts/{name}
+operationId: download_artifact_api_pipeline_runs__task_id__artifacts__name__get
+param {"in": "path", "name": "name", "required": true, "schema": {"type": "string"}}
+param {"in": "path", "name": "task_id", "required": true, "schema": {"type": "string"}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## GET /api/pipeline/runs/{task_id}/neighborhood
+operationId: get_neighborhood_api_pipeline_runs__task_id__neighborhood_get
+param {"in": "path", "name": "task_id", "required": true, "schema": {"type": "string"}}
+param {"in": "query", "name": "length", "required": false, "schema": {"default": 32, "type": "integer"}}
+param {"in": "query", "name": "neighborhood_pad", "required": false, "schema": {"default": 64, "type": "integer"}}
+param {"in": "query", "name": "offset", "required": true, "schema": {"type": "integer"}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/pipeline/runs/{task_id}/refine
+operationId: refine_consensus_api_pipeline_runs__task_id__refine_post
+param {"in": "path", "name": "task_id", "required": true, "schema": {"type": "string"}}
+body {"application/json": {"schema": {"$ref": "#/components/schemas/RefineRequest"}}}
+response 200 {"application/json": {"schema": {"$ref": "#/components/schemas/RefineResponse"}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/scan/score
+operationId: score_detector_api_scan_score_post
+body {"application/json": {"schema": {"$ref": "#/components/schemas/ScoreDetectorRequest"}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/scan/verify-plugin
+operationId: verify_plugin_api_scan_verify_plugin_post
+body {"application/json": {"schema": {"$ref": "#/components/schemas/VerifyPluginRequest"}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/scan/yara
+operationId: scan_yara_api_scan_yara_post
+body {"application/json": {"schema": {"$ref": "#/components/schemas/ScanYaraRequest"}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/semantic/model-build
+operationId: model_build_api_semantic_model_build_post
+body {"application/json": {"schema": {"$ref": "#/components/schemas/ModelBuildRequest"}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/semantic/model-export
+operationId: model_export_api_semantic_model_export_post
+body {"application/json": {"schema": {"$ref": "#/components/schemas/ModelExportRequest"}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/semantic/model-validate
+operationId: model_validate_api_semantic_model_validate_post
+body {"application/json": {"schema": {"$ref": "#/components/schemas/ModelValidateRequest"}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/semantic/propose-layout
+operationId: propose_layout_api_semantic_propose_layout_post
+body {"application/json": {"schema": {"$ref": "#/components/schemas/ProposeLayoutRequest"}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## GET /api/sessions/
+operationId: list_sessions_api_sessions__get
+response 200 {"application/json": {"schema": {}}}
+## POST /api/sessions/
+operationId: save_session_api_sessions__post
+body {"application/json": {"schema": {"$ref": "#/components/schemas/SessionPayload"}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## DELETE /api/sessions/{name}
+operationId: delete_session_api_sessions__name__delete
+param {"in": "path", "name": "name", "required": true, "schema": {"type": "string"}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## GET /api/sessions/{name}
+operationId: load_session_api_sessions__name__get
+param {"in": "path", "name": "name", "required": true, "schema": {"type": "string"}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## DELETE /api/settings/favourites
+operationId: delete_favourite_api_settings_favourites_delete
+param {"in": "query", "name": "path", "required": true, "schema": {"type": "string"}}
+response 200 {"application/json": {"schema": {"additionalProperties": true, "type": "object"}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## GET /api/settings/favourites
+operationId: get_favourites_api_settings_favourites_get
+response 200 {"application/json": {"schema": {"additionalProperties": true, "type": "object"}}}
+## POST /api/settings/favourites
+operationId: save_favourite_api_settings_favourites_post
+body {"application/json": {"schema": {"$ref": "#/components/schemas/FavouriteRequest"}}}
+response 200 {"application/json": {"schema": {"additionalProperties": true, "type": "object"}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## GET /api/settings/last-dir
+operationId: get_last_dir_api_settings_last_dir_get
+response 200 {"application/json": {"schema": {"additionalProperties": true, "type": "object"}}}
+## PUT /api/settings/last-dir
+operationId: put_last_dir_api_settings_last_dir_put
+body {"application/json": {"schema": {"$ref": "#/components/schemas/LastDirRequest"}}}
+response 200 {"application/json": {"schema": {"additionalProperties": true, "type": "object"}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## GET /api/settings/upload-dir
+operationId: get_upload_dir_api_settings_upload_dir_get
+response 200 {"application/json": {"schema": {"additionalProperties": true, "type": "object"}}}
+## POST /api/settings/upload-dir
+operationId: set_upload_dir_api_settings_upload_dir_post
+body {"application/json": {"schema": {"$ref": "#/components/schemas/UploadDirRequest"}}}
+response 200 {"application/json": {"schema": {"additionalProperties": true, "type": "object"}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/strings/table
+operationId: strings_table_api_strings_table_post
+body {"application/json": {"schema": {"$ref": "#/components/schemas/TableRequest"}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/structures/create
+operationId: create_structure_api_structures_create_post
+body {"application/json": {"schema": {"$ref": "#/components/schemas/StructureCreateRequest"}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/structures/import-ksy
+operationId: import_ksy_api_structures_import_ksy_post
+body {"multipart/form-data": {"schema": {"$ref": "#/components/schemas/Body_import_ksy_api_structures_import_ksy_post"}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## GET /api/structures/list
+operationId: list_structures_api_structures_list_get
+response 200 {"application/json": {"schema": {}}}
+## DELETE /api/structures/{name}
+operationId: delete_structure_api_structures__name__delete
+param {"in": "path", "name": "name", "required": true, "schema": {"type": "string"}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## GET /api/structures/{name}
+operationId: get_structure_api_structures__name__get
+param {"in": "path", "name": "name", "required": true, "schema": {"type": "string"}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## GET /api/structures/{name}/export
+operationId: export_structure_api_structures__name__export_get
+param {"in": "path", "name": "name", "required": true, "schema": {"type": "string"}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## GET /api/tasks/
+operationId: list_tasks_api_tasks__get
+response 200 {"application/json": {"schema": {}}}
+## DELETE /api/tasks/{task_id}
+operationId: cancel_task_api_tasks__task_id__delete
+param {"in": "path", "name": "task_id", "required": true, "schema": {"type": "string"}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## GET /api/tasks/{task_id}
+operationId: get_task_api_tasks__task_id__get
+param {"in": "path", "name": "task_id", "required": true, "schema": {"type": "string"}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## GET /api/tasks/{task_id}/events
+operationId: http_task_events_api_tasks__task_id__events_get
+param {"in": "path", "name": "task_id", "required": true, "schema": {"type": "string"}}
+param {"in": "query", "name": "since", "required": false, "schema": {"default": 0, "type": "integer"}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## GET /api/tasks/{task_id}/result
+operationId: get_task_result_api_tasks__task_id__result_get
+param {"in": "path", "name": "task_id", "required": true, "schema": {"type": "string"}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/vol3/annotate
+operationId: annotate_run_api_vol3_annotate_post
+body {"application/json": {"schema": {"$ref": "#/components/schemas/AnnotateRequest"}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/vol3/check
+operationId: check_plugin_api_vol3_check_post
+body {"application/json": {"schema": {"$ref": "#/components/schemas/memdiver__api__routers__vol3__CheckRequest"}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/vol3/describe
+operationId: describe_plugin_api_vol3_describe_post
+body {"application/json": {"schema": {"$ref": "#/components/schemas/DescribeRequest"}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/vol3/discover
+operationId: discover_keys_api_vol3_discover_post
+body {"application/json": {"schema": {"$ref": "#/components/schemas/DiscoverRequest"}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/vol3/exec
+operationId: exec_plugin_api_vol3_exec_post
+body {"application/json": {"schema": {"$ref": "#/components/schemas/ExecRequest"}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## GET /api/vol3/fixtures
+operationId: list_fixtures_api_vol3_fixtures_get
+param {"in": "query", "name": "case_dir", "required": true, "schema": {"type": "string"}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## PUT /api/vol3/fixtures/{name}
+operationId: put_fixture_api_vol3_fixtures__name__put
+param {"in": "path", "name": "name", "required": true, "schema": {"type": "string"}}
+body {"application/json": {"schema": {"$ref": "#/components/schemas/FixturePutRequest"}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/vol3/fixtures/{name}/run
+operationId: run_fixture_api_vol3_fixtures__name__run_post
+param {"in": "path", "name": "name", "required": true, "schema": {"type": "string"}}
+body {"application/json": {"schema": {"$ref": "#/components/schemas/FixtureRunRequest"}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/vol3/import
+operationId: import_table_api_vol3_import_post
+body {"application/json": {"schema": {"$ref": "#/components/schemas/memdiver__api__routers__vol3__ImportRequest"}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## GET /api/vol3/plugin-dir
+operationId: plugin_dir_api_vol3_plugin_dir_get
+response 200 {"application/json": {"schema": {}}}
+## GET /api/vol3/plugins
+operationId: list_plugins_api_vol3_plugins_get
+param {"in": "query", "name": "os_family", "required": false, "schema": {"default": "linux", "type": "string"}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/vol3/query
+operationId: query_case_api_vol3_query_post
+body {"application/json": {"schema": {"$ref": "#/components/schemas/memdiver__api__routers__vol3__QueryRequest"}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/vol3/referee
+operationId: referee_plugin_api_vol3_referee_post
+body {"application/json": {"schema": {"$ref": "#/components/schemas/RefereeRequest"}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/vol3/run
+operationId: run_plugin_api_vol3_run_post
+body {"application/json": {"schema": {"$ref": "#/components/schemas/memdiver__api__routers__vol3__RunRequest"}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/vol3/scaffold
+operationId: scaffold_plugin_api_vol3_scaffold_post
+body {"application/json": {"schema": {"$ref": "#/components/schemas/ScaffoldRequest"}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## GET /api/vol3/sources
+operationId: list_sources_api_vol3_sources_get
+param {"in": "query", "name": "case_dir", "required": true, "schema": {"type": "string"}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## GET /api/vol3/sources/{name}
+operationId: get_source_api_vol3_sources__name__get
+param {"in": "path", "name": "name", "required": true, "schema": {"type": "string"}}
+param {"in": "query", "name": "case_dir", "required": true, "schema": {"type": "string"}}
+param {"in": "query", "name": "origin", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## PUT /api/vol3/sources/{name}
+operationId: put_source_api_vol3_sources__name__put
+param {"in": "path", "name": "name", "required": true, "schema": {"type": "string"}}
+body {"application/json": {"schema": {"$ref": "#/components/schemas/SourcePutRequest"}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/vol3/synthesize
+operationId: synthesize_plugin_api_vol3_synthesize_post
+body {"application/json": {"schema": {"$ref": "#/components/schemas/SynthesizeRequest"}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/vol3/write-config
+operationId: write_config_api_vol3_write_config_post
+body {"application/json": {"schema": {"$ref": "#/components/schemas/WriteConfigRequest"}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/yara/check
+operationId: check_rule_api_yara_check_post
+body {"application/json": {"schema": {"$ref": "#/components/schemas/memdiver__api__routers__yara__CheckRequest"}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## GET /api/yara/rules
+operationId: list_rules_api_yara_rules_get
+param {"in": "query", "name": "case_dir", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## DELETE /api/yara/rules/{name}
+operationId: delete_rule_api_yara_rules__name__delete
+param {"in": "path", "name": "name", "required": true, "schema": {"type": "string"}}
+param {"in": "query", "name": "case_dir", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+param {"in": "query", "name": "scope", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## GET /api/yara/rules/{name}
+operationId: get_rule_api_yara_rules__name__get
+param {"in": "path", "name": "name", "required": true, "schema": {"type": "string"}}
+param {"in": "query", "name": "case_dir", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+param {"in": "query", "name": "scope", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## PUT /api/yara/rules/{name}
+operationId: put_rule_api_yara_rules__name__put
+param {"in": "path", "name": "name", "required": true, "schema": {"type": "string"}}
+body {"application/json": {"schema": {"$ref": "#/components/schemas/RulePutRequest"}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/yara/scan
+operationId: scan_dump_api_yara_scan_post
+body {"application/json": {"schema": {"$ref": "#/components/schemas/memdiver__api__routers__yara__ScanRequest"}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## GET /health
+operationId: health_health_get
+response 200 {"application/json": {"schema": {"additionalProperties": true, "type": "object"}}}
+## schema AddFormatOracleRequest
+required: []
+prop description: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop oracle_sample_path: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop params: {"anyOf": [{"additionalProperties": true, "type": "object"}, {"type": "null"}]}
+prop sample_b64: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+## schema AddPathRequest
+required: ["path"]
+prop label: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop path: {"type": "string"}
+## schema AddResponse
+required: ["live_stats", "num_dumps", "session_id"]
+prop live_stats: {"additionalProperties": true, "type": "object"}
+prop num_dumps: {"type": "integer"}
+prop session_id: {"type": "string"}
+## schema AlignedWindowKey
+required: ["dump_path"]
+prop dump_path: {"type": "string"}
+prop kem_key_hex: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop key_hex: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop passphrase: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+## schema AlignedWindowRequest
+required: []
+prop allocator: {"default": "auto", "type": "string"}
+prop anchor: {"default": "dump", "enum": ["dump", "slab"], "type": "string"}
+prop anchor_path: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop classify: {"default": true, "type": "boolean"}
+prop consensus_id: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop dump_paths: {"anyOf": [{"items": {"type": "string"}, "type": "array"}, {"type": "null"}]}
+prop dumps: {"anyOf": [{"items": {"anyOf": [{"type": "string"}, {"type": "integer"}]}, "type": "array"}, {"type": "null"}]}
+prop force_memory: {"default": false, "type": "boolean"}
+prop include_bytes: {"default": true, "type": "boolean"}
+prop keys: {"items": {"$ref": "#/components/schemas/AlignedWindowKey"}, "type": "array"}
+prop length: {"default": 1024, "type": "integer"}
+prop mixed_ok: {"default": false, "type": "boolean"}
+prop normalize: {"default": false, "type": "boolean"}
+prop offset: {"default": 0, "type": "integer"}
+prop region_filter: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop session_name: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop slab_offset: {"anyOf": [{"type": "integer"}, {"type": "null"}]}
+prop view: {"default": "va", "enum": ["va", "vas", "raw"], "type": "string"}
+## schema AnalysisCandidatesRequest
+required: ["dump_paths"]
+prop align_by: {"default": "auto", "type": "string"}
+prop alignment: {"default": 8, "type": "integer"}
+prop allocator: {"default": "auto", "type": "string"}
+prop block_size: {"default": 32, "type": "integer"}
+prop classes: {"anyOf": [{"items": {"type": "string"}, "type": "array"}, {"type": "null"}]}
+prop density_threshold: {"default": 0.5, "type": "number"}
+prop dump_paths: {"items": {"type": "string"}, "type": "array"}
+prop entropy_from: {"default": "first", "type": "string"}
+prop entropy_threshold: {"default": 4.5, "type": "number"}
+prop entropy_window: {"default": 32, "type": "integer"}
+prop force_memory: {"default": false, "type": "boolean"}
+prop frames: {"default": "all", "type": "string"}
+prop heap_policy: {"default": "annotate", "type": "string"}
+prop kem_key_hex: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop key_hex: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop max_region: {"default": 0, "type": "integer"}
+prop max_returned: {"default": 200, "type": "integer"}
+prop min_region: {"default": 16, "type": "integer"}
+prop min_variance: {"anyOf": [{"type": "number"}, {"type": "null"}]}
+prop normalize: {"default": false, "type": "boolean"}
+prop order: {"default": "rank", "type": "string"}
+prop passphrase: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop project_id: {"default": "", "type": "string"}
+prop propagate: {"default": false, "type": "boolean"}
+prop region_filter: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop session_name: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+## schema AnalysisRunResponse
+required: ["status", "task_id"]
+prop status: {"type": "string"}
+prop task_id: {"type": "string"}
+## schema AnalyzeFileRequest
+required: ["dump_path"]
+prop algorithms: {"default": ["entropy_scan", "pattern_match", "structure_scan"], "items": {"type": "string"}, "type": "array"}
+prop custom_patterns: {"anyOf": [{"items": {"additionalProperties": true, "type": "object"}, "type": "array"}, {"type": "null"}]}
+prop dump_path: {"type": "string"}
+prop kem_key_hex: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop key_hex: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop passphrase: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop user_regex: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+## schema AnalyzeRequestAPI
+required: ["library_dirs", "phase", "protocol_version"]
+prop algorithms: {"anyOf": [{"items": {"type": "string"}, "type": "array"}, {"type": "null"}]}
+prop expand_keys: {"default": true, "type": "boolean"}
+prop force_memory: {"default": false, "type": "boolean"}
+prop keylog_filename: {"default": "keylog.csv", "type": "string"}
+prop library_dirs: {"items": {"type": "string"}, "type": "array"}
+prop max_runs: {"default": 10, "type": "integer"}
+prop normalize: {"default": false, "type": "boolean"}
+prop phase: {"type": "string"}
+prop protocol_version: {"type": "string"}
+prop template_name: {"default": "Auto-detect", "type": "string"}
+## schema AnchorConsensusRequest
+required: []
+prop anchor_label: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop anchors: {"anyOf": [{"items": {"additionalProperties": true, "type": "object"}, "type": "array"}, {"type": "null"}]}
+prop delta_start: {"default": -256, "type": "integer"}
+prop dump_paths: {"anyOf": [{"items": {"type": "string"}, "type": "array"}, {"type": "null"}]}
+prop include_bytes: {"default": false, "type": "boolean"}
+prop keylog: {"anyOf": [{"additionalProperties": true, "type": "object"}, {"type": "null"}]}
+prop length: {"default": 768, "minimum": 1.0, "type": "integer"}
+prop min_instances: {"anyOf": [{"type": "integer"}, {"type": "null"}]}
+prop mixed_ok: {"default": false, "type": "boolean"}
+prop needles: {"anyOf": [{"additionalProperties": {"type": "string"}, "type": "object"}, {"type": "null"}]}
+prop occurrence: {"default": 0, "minimum": 0.0, "type": "integer"}
+prop related_labels: {"anyOf": [{"items": {"type": "string"}, "type": "array"}, {"type": "null"}]}
+## schema AnnotateRequest
+required: ["case_dir", "column", "run_id", "table"]
+prop author: {"default": "tool:vol3", "type": "string"}
+prop case_dir: {"type": "string"}
+prop column: {"type": "string"}
+prop label_column: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop rows: {"anyOf": [{"items": {"type": "integer"}, "type": "array"}, {"type": "null"}]}
+prop run_id: {"type": "string"}
+prop table: {"type": "string"}
+## schema ArmRequest
+required: ["sha256"]
+prop config: {"anyOf": [{"additionalProperties": true, "type": "object"}, {"type": "null"}]}
+prop sha256: {"maxLength": 64, "minLength": 64, "type": "string"}
+## schema AutoExportRequest
+required: ["dump_paths"]
+prop align: {"default": true, "type": "boolean"}
+prop context: {"default": 32, "type": "integer"}
+prop dump_paths: {"items": {"type": "string"}, "type": "array"}
+prop force_memory: {"default": false, "type": "boolean"}
+prop format: {"default": "volatility3", "type": "string"}
+prop kem_key_hex: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop key_hex: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop name: {"default": "memdiver_pattern", "type": "string"}
+prop passphrase: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+## schema AutoFloorRunRequest
+required: ["num_dumps", "oracle_id", "reference_dump", "variance_path"]
+prop correspondence: {"anyOf": [{"type": "number"}, {"type": "null"}]}
+prop coverage: {"anyOf": [{"type": "number"}, {"type": "null"}]}
+prop filter_recall: {"anyOf": [{"type": "number"}, {"type": "null"}]}
+prop kem_key_hex: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop key_hex: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop key_sizes: {"items": {"type": "integer"}, "type": "array"}
+prop min_coverage: {"default": 0.8, "type": "number"}
+prop num_dumps: {"minimum": 1.0, "type": "integer"}
+prop oracle_id: {"type": "string"}
+prop p_min: {"default": 0.35, "type": "number"}
+prop passphrase: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop phi0_method: {"default": "pmin", "type": "string"}
+prop positive_control_hex: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop reduce: {"$ref": "#/components/schemas/ReduceParams"}
+prop reference_dump: {"type": "string"}
+prop stride: {"default": 1, "type": "integer"}
+prop variance_path: {"type": "string"}
+## schema BatchJobDTO
+required: ["library_dirs", "phase", "protocol_version"]
+prop algorithms: {"anyOf": [{"items": {"type": "string"}, "type": "array"}, {"type": "null"}]}
+prop expand_keys: {"default": true, "type": "boolean"}
+prop keylog_filename: {"default": "keylog.csv", "type": "string"}
+prop library_dirs: {"items": {"type": "string"}, "minItems": 1, "type": "array"}
+prop max_runs: {"default": 10, "minimum": 1.0, "type": "integer"}
+prop normalize: {"default": false, "type": "boolean"}
+prop phase: {"minLength": 1, "type": "string"}
+prop protocol_version: {"minLength": 1, "type": "string"}
+prop template_name: {"default": "Auto-detect", "type": "string"}
+## schema BatchRunRequest
+required: ["jobs"]
+prop jobs: {"items": {"$ref": "#/components/schemas/BatchJobDTO"}, "minItems": 1, "type": "array"}
+prop output_format: {"default": "json", "type": "string"}
+prop workers: {"default": 1, "maximum": 32.0, "minimum": 1.0, "type": "integer"}
+## schema BatchRunResponse
+required: ["status", "task_id"]
+prop status: {"type": "string"}
+prop task_id: {"type": "string"}
+## schema BeginRequest
+required: ["size"]
+prop force: {"default": false, "type": "boolean"}
+prop force_memory: {"default": false, "type": "boolean"}
+prop region_filter: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop session_name: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop size: {"exclusiveMinimum": 0.0, "maximum": 4294967296.0, "type": "integer"}
+## schema BeginResponse
+required: ["session_id", "size"]
+prop region_filter: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop session_id: {"type": "string"}
+prop size: {"type": "integer"}
+## schema Body_add_upload_api_consensus__session_id__add_upload_post
+required: ["file"]
+prop file: {"contentMediaType": "application/octet-stream", "type": "string"}
+prop label: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+## schema Body_import_ksy_api_structures_import_ksy_post
+required: ["file"]
+prop file: {"contentMediaType": "application/octet-stream", "type": "string"}
+## schema Body_upload_dump_api_dumps_upload_post
+required: ["file"]
+prop decrypt_output: {"default": false, "type": "boolean"}
+prop exclude_regions: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop file: {"contentMediaType": "application/octet-stream", "type": "string"}
+prop kem_key_hex: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop key_hex: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop maps: {"anyOf": [{"contentMediaType": "application/octet-stream", "type": "string"}, {"type": "null"}]}
+prop materialize: {"default": false, "type": "boolean"}
+prop passphrase: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop regions: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+## schema Body_upload_oracle_api_oracles_upload_post
+required: ["file"]
+prop description: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop file: {"contentMediaType": "application/octet-stream", "type": "string"}
+## schema Body_upload_pcap_api_pcaps_upload_post
+required: ["file"]
+prop file: {"contentMediaType": "application/octet-stream", "type": "string"}
+## schema BruteForceParams
+required: []
+prop exhaustive: {"default": true, "type": "boolean"}
+prop jobs: {"default": 0, "type": "integer"}
+prop key_sizes: {"items": {"type": "integer"}, "type": "array"}
+prop stride: {"default": 1, "type": "integer"}
+prop top_k: {"default": 10, "type": "integer"}
+## schema CaptureRequest
+required: ["target"]
+prop device: {"default": "local", "type": "string"}
+prop include_large_readonly: {"default": false, "type": "boolean"}
+prop max_region_size: {"anyOf": [{"minimum": 1.0, "type": "integer"}, {"type": "null"}]}
+prop output: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop target: {"type": "string"}
+prop timeout: {"anyOf": [{"exclusiveMinimum": 0.0, "type": "number"}, {"type": "null"}]}
+prop tool: {"default": "memslicer", "type": "string"}
+## schema ChatRequest
+required: []
+prop case_dir: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop dump_paths: {"items": {"type": "string"}, "type": "array"}
+## schema CheckStaticRequest
+required: ["dump_paths", "length", "offset"]
+prop dump_paths: {"items": {"type": "string"}, "type": "array"}
+prop kem_key_hex: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop key_hex: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop length: {"type": "integer"}
+prop offset: {"type": "integer"}
+prop passphrase: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+## schema CodeEvidenceRequest
+required: ["function", "image_path"]
+prop arch: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop async: {"default": false, "type": "boolean"}
+prop base: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop function: {"type": "string"}
+prop image_path: {"type": "string"}
+prop isf: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop max_bytes: {"default": 4096, "type": "integer"}
+## schema ConsensusReferenceCheckRequest
+required: ["build_id", "byte_offset", "source_row", "target_row"]
+prop align_by: {"default": "auto", "type": "string"}
+prop allocator: {"default": "auto", "type": "string"}
+prop build_id: {"type": "string"}
+prop byte_offset: {"type": "integer"}
+prop consensus_id: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop dump_paths: {"anyOf": [{"items": {"type": "string"}, "type": "array"}, {"type": "null"}]}
+prop force_memory: {"default": false, "type": "boolean"}
+prop frames: {"default": "all", "type": "string"}
+prop keys: {"items": {"$ref": "#/components/schemas/AlignedWindowKey"}, "type": "array"}
+prop mixed_ok: {"default": false, "type": "boolean"}
+prop normalize: {"default": false, "type": "boolean"}
+prop propagate: {"default": false, "type": "boolean"}
+prop region_filter: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop session_name: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop source_row: {"type": "integer"}
+prop target_row: {"type": "integer"}
+## schema ConsensusReferenceCheckResponse
+required: ["build_id", "byte_offset", "members", "observed_members", "source_row", "target_row", "total_members"]
+prop build_id: {"type": "string"}
+prop byte_offset: {"type": "integer"}
+prop members: {"items": {"$ref": "#/components/schemas/ConsensusReferenceObservation"}, "type": "array"}
+prop observed_members: {"type": "integer"}
+prop source_row: {"type": "integer"}
+prop target_row: {"type": "integer"}
+prop total_members: {"type": "integer"}
+## schema ConsensusReferenceLocation
+required: ["dump_path", "offset", "va", "view"]
+prop dump_path: {"type": "string"}
+prop offset: {"anyOf": [{"type": "integer"}, {"type": "null"}]}
+prop va: {"type": "string"}
+prop view: {"enum": ["raw", "vas", "va"], "type": "string"}
+## schema ConsensusReferenceObservation
+required: ["dump_index", "expected_target", "source", "status", "target_offset"]
+prop dump_index: {"type": "integer"}
+prop expected_target: {"$ref": "#/components/schemas/ConsensusReferenceLocation"}
+prop source: {"$ref": "#/components/schemas/ConsensusReferenceLocation"}
+prop status: {"enum": ["same_target_and_offset", "different_offset", "points_elsewhere", "null", "unobserved", "expected_target_offset_unavailable"], "type": "string"}
+prop target_offset: {"anyOf": [{"type": "integer"}, {"type": "null"}]}
+## schema ConsensusReferenceRow
+required: ["label", "length", "members", "slab_offset", "state"]
+prop label: {"type": "string"}
+prop length: {"type": "integer"}
+prop members: {"items": {"$ref": "#/components/schemas/ConsensusReferenceLocation"}, "type": "array"}
+prop slab_offset: {"type": "integer"}
+prop state: {"type": "string"}
+## schema ConsensusReferenceRowsRequest
+required: []
+prop after: {"default": -1, "type": "integer"}
+prop align_by: {"default": "auto", "type": "string"}
+prop allocator: {"default": "auto", "type": "string"}
+prop consensus_id: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop dump_paths: {"anyOf": [{"items": {"type": "string"}, "type": "array"}, {"type": "null"}]}
+prop force_memory: {"default": false, "type": "boolean"}
+prop frames: {"default": "all", "type": "string"}
+prop keys: {"items": {"$ref": "#/components/schemas/AlignedWindowKey"}, "type": "array"}
+prop limit: {"default": 100, "type": "integer"}
+prop mixed_ok: {"default": false, "type": "boolean"}
+prop normalize: {"default": false, "type": "boolean"}
+prop propagate: {"default": false, "type": "boolean"}
+prop region_filter: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop session_name: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+## schema ConsensusReferenceRowsResponse
+required: ["build_id", "next_after", "rows", "total"]
+prop build_id: {"type": "string"}
+prop next_after: {"anyOf": [{"type": "integer"}, {"type": "null"}]}
+prop rows: {"items": {"$ref": "#/components/schemas/ConsensusReferenceRow"}, "type": "array"}
+prop total: {"type": "integer"}
+## schema ConsensusRegionsRequest
+required: []
+prop after: {"default": -1, "type": "integer"}
+prop allocator: {"default": "auto", "type": "string"}
+prop anchor_path: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop anchor_view: {"default": "va", "enum": ["va", "vas", "raw"], "type": "string"}
+prop classes: {"anyOf": [{"items": {"type": "string"}, "type": "array"}, {"type": "null"}]}
+prop consensus_id: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop dump_paths: {"anyOf": [{"items": {"type": "string"}, "type": "array"}, {"type": "null"}]}
+prop force_memory: {"default": false, "type": "boolean"}
+prop include_anchor_offsets: {"default": true, "type": "boolean"}
+prop keys: {"items": {"$ref": "#/components/schemas/AlignedWindowKey"}, "type": "array"}
+prop limit: {"default": 200, "maximum": 500.0, "minimum": 1.0, "type": "integer"}
+prop max_length: {"default": 0, "type": "integer"}
+prop min_length: {"default": 8, "type": "integer"}
+prop mixed_ok: {"default": false, "type": "boolean"}
+prop normalize: {"default": false, "type": "boolean"}
+prop region_filter: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop session_name: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop sort: {"default": "offset", "enum": ["offset", "length_desc", "length_asc"], "type": "string"}
+## schema ConsensusRequest
+required: ["dump_paths"]
+prop align_by: {"default": "auto", "type": "string"}
+prop allocator: {"default": "auto", "type": "string"}
+prop dump_paths: {"items": {"type": "string"}, "type": "array"}
+prop force_memory: {"default": false, "type": "boolean"}
+prop frames: {"default": "all", "type": "string"}
+prop kem_key_hex: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop key_hex: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop mixed_ok: {"default": false, "type": "boolean"}
+prop normalize: {"default": false, "type": "boolean"}
+prop passphrase: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop propagate: {"default": false, "type": "boolean"}
+prop region_filter: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop session_name: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+## schema ContextAtRequest
+required: ["case_dir", "location"]
+prop case_dir: {"type": "string"}
+prop dump_path: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop length: {"default": 1, "type": "integer"}
+prop location: {"additionalProperties": true, "type": "object"}
+prop tables: {"anyOf": [{"items": {"type": "string"}, "type": "array"}, {"type": "null"}]}
+## schema ConvergenceRequest
+required: ["dump_paths"]
+prop dump_paths: {"items": {"type": "string"}, "type": "array"}
+prop force_memory: {"default": false, "type": "boolean"}
+prop max_fp: {"default": 0, "type": "integer"}
+prop n_values: {"anyOf": [{"items": {"type": "integer"}, "type": "array"}, {"type": "null"}]}
+prop normalize: {"default": false, "type": "boolean"}
+## schema CreateRequest
+required: ["arch", "capture_id", "case_dir", "name"]
+prop arch: {"type": "string"}
+prop author: {"default": "human", "type": "string"}
+prop banner: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop base_metadata: {"anyOf": [{"additionalProperties": true, "type": "object"}, {"type": "null"}]}
+prop capture_id: {"type": "string"}
+prop case_dir: {"type": "string"}
+prop name: {"type": "string"}
+## schema DescribeRequest
+required: []
+prop case_dir: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop plugin: {"default": "", "type": "string"}
+prop source: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop source_name: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+## schema DiffRequest
+required: ["capture_id", "case_dir"]
+prop against_isf: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop against_version: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop capture_id: {"type": "string"}
+prop case_dir: {"type": "string"}
+prop limit: {"default": 200, "type": "integer"}
+prop only: {"anyOf": [{"additionalProperties": {"items": {"type": "string"}, "type": "array"}, "type": "object"}, {"type": "null"}]}
+## schema DisasmRequest
+required: ["address", "dump_path", "length"]
+prop address: {"type": "integer"}
+prop arch: {"default": "auto", "type": "string"}
+prop case_dir: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop dump_path: {"type": "string"}
+prop length: {"type": "integer"}
+prop max_insns: {"default": 2000, "type": "integer"}
+prop mode: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop view: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+## schema DiscoverRequest
+required: []
+prop align_by: {"default": "auto", "type": "string"}
+prop budget_s: {"anyOf": [{"type": "number"}, {"type": "null"}], "default": 120.0}
+prop case_dir: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop comm: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop dump_paths: {"anyOf": [{"items": {"type": "string"}, "type": "array"}, {"type": "null"}]}
+prop group: {"anyOf": [{"type": "integer"}, {"type": "null"}]}
+prop hold_out: {"anyOf": [{"type": "integer"}, {"type": "null"}]}
+prop image_path: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop image_sample: {"anyOf": [{"type": "boolean"}, {"type": "null"}]}
+prop include_parent: {"default": false, "type": "boolean"}
+prop isf: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop lengths: {"anyOf": [{"items": {"type": "integer"}, "type": "array"}, {"type": "null"}]}
+prop max_regions: {"anyOf": [{"type": "integer"}, {"type": "null"}]}
+prop oracle_kind: {"default": "", "type": "string"}
+prop oracle_params: {"anyOf": [{"additionalProperties": true, "type": "object"}, {"type": "null"}]}
+prop oracle_sample_path: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop pids: {"anyOf": [{"items": {"type": "integer"}, "type": "array"}, {"type": "null"}]}
+prop propagate: {"default": true, "type": "boolean"}
+prop residue: {"anyOf": [{"type": "boolean"}, {"type": "null"}]}
+prop sources: {"items": {"type": "string"}, "type": "array"}
+prop synth_name: {"default": "memdiver_discovered", "type": "string"}
+prop synth_options: {"anyOf": [{"additionalProperties": true, "type": "object"}, {"type": "null"}]}
+prop synthesize: {"default": false, "type": "boolean"}
+prop top: {"default": 1000, "type": "integer"}
+prop unaligned: {"default": false, "type": "boolean"}
+## schema DryRunRequest
+required: ["samples_b64"]
+prop samples_b64: {"items": {"type": "string"}, "maxItems": 64, "type": "array"}
+## schema DumpSummary
+required: ["format", "path", "size", "view"]
+prop format: {"type": "string"}
+prop path: {"type": "string"}
+prop size: {"type": "integer"}
+prop view: {"type": "string"}
+## schema EmitParams
+required: []
+prop description: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop hit_index: {"default": 0, "type": "integer"}
+prop min_static_ratio: {"default": 0.3, "type": "number"}
+prop name: {"default": "memdiver_plugin", "type": "string"}
+prop template: {"default": "anchor", "enum": ["anchor", "proven"], "type": "string"}
+prop variance_threshold: {"anyOf": [{"type": "number"}, {"type": "null"}]}
+## schema EnableRequest
+required: []
+prop path: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+## schema ExecRequest
+required: ["image_path", "plugin"]
+prop args: {"items": {"type": "string"}, "type": "array"}
+prop image_path: {"type": "string"}
+prop include_memdiver_plugins: {"default": true, "type": "boolean"}
+prop max_rows: {"default": 1000, "type": "integer"}
+prop out_dir: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop plugin: {"type": "string"}
+prop plugin_dirs: {"items": {"type": "string"}, "type": "array"}
+prop symbol_dirs: {"items": {"type": "string"}, "type": "array"}
+prop timeout_s: {"default": 900, "maximum": 900.0, "minimum": 1.0, "type": "integer"}
+prop vol_bin: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop vol_python: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+## schema ExperimentRunRequest
+required: ["target"]
+prop export_format: {"default": "volatility3", "type": "string"}
+prop force_memory: {"default": false, "type": "boolean"}
+prop num_runs: {"default": 10, "maximum": 200.0, "minimum": 1.0, "type": "integer"}
+prop oracle_id: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop phase: {"default": "pre_abort", "type": "string"}
+prop protocol_version: {"default": "TLS13", "type": "string"}
+prop target: {"type": "string"}
+prop tools: {"anyOf": [{"items": {"type": "string"}, "type": "array"}, {"type": "null"}]}
+## schema ExperimentRunResponse
+required: ["status", "task_id"]
+prop status: {"type": "string"}
+prop task_id: {"type": "string"}
+## schema ExportKeylogRequest
+required: ["secrets"]
+prop output_path: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop secrets: {"items": {"additionalProperties": true, "type": "object"}, "type": "array"}
+## schema ExtractRequest
+required: ["out_path", "view_path"]
+prop out_path: {"type": "string"}
+prop view_path: {"type": "string"}
+## schema FavouriteRequest
+required: ["path"]
+prop label: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop path: {"type": "string"}
+## schema FinalizeResponse
+required: ["classification_counts", "num_dumps", "session_id", "size", "variance_summary"]
+prop classification_counts: {"additionalProperties": {"type": "integer"}, "type": "object"}
+prop num_dumps: {"type": "integer"}
+prop region_filter: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop session_id: {"type": "string"}
+prop size: {"type": "integer"}
+prop variance_summary: {"additionalProperties": {"type": "number"}, "type": "object"}
+## schema FixturePutRequest
+required: ["case_dir", "expect", "view_path"]
+prop args: {"additionalProperties": true, "type": "object"}
+prop case_dir: {"type": "string"}
+prop expect: {"items": {"additionalProperties": true, "type": "object"}, "type": "array"}
+prop plugin: {"default": "", "type": "string"}
+prop source_name: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop view_path: {"type": "string"}
+## schema FixtureRunRequest
+required: ["case_dir"]
+prop case_dir: {"type": "string"}
+prop limit: {"default": 100000, "type": "integer"}
+prop register_run: {"default": false, "type": "boolean"}
+prop timeout_s: {"default": 300.0, "type": "number"}
+prop view_path: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+## schema GeneratePatternRequest
+required: ["reference_hex", "static_mask"]
+prop min_static_ratio: {"default": 0.3, "type": "number"}
+prop name: {"default": "unnamed", "type": "string"}
+prop reference_hex: {"type": "string"}
+prop static_mask: {"items": {"type": "boolean"}, "type": "array"}
+## schema HTTPValidationError
+required: []
+prop detail: {"items": {"$ref": "#/components/schemas/ValidationError"}, "type": "array"}
+## schema ImportPathRequest
+required: ["path"]
+prop decrypt_output: {"default": false, "type": "boolean"}
+prop exclude_regions: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop kem_key_hex: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop key_hex: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop maps_path: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop materialize: {"default": false, "type": "boolean"}
+prop output_dir: {"default": "", "type": "string"}
+prop passphrase: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop path: {"type": "string"}
+prop pid: {"default": 0, "type": "integer"}
+prop regions: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+## schema ImportProvenanceRecord
+required: ["import_time_ns", "note", "orig_file_size", "source_format", "source_format_name", "source_hash", "tool_name"]
+prop base_note: {"default": "", "type": "string"}
+prop dropped_key_hints: {"anyOf": [{"type": "integer"}, {"type": "null"}]}
+prop excluded_bytes: {"anyOf": [{"type": "integer"}, {"type": "null"}]}
+prop excluded_regions: {"anyOf": [{"type": "integer"}, {"type": "null"}]}
+prop fallback_all: {"default": false, "type": "boolean"}
+prop import_time_ns: {"type": "integer"}
+prop materialized: {"default": false, "type": "boolean"}
+prop module_globs: {"items": {"type": "string"}, "type": "array"}
+prop note: {"type": "string"}
+prop orig_eoc_hash: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop orig_file_size: {"type": "integer"}
+prop region_names: {"default": false, "type": "boolean"}
+prop selected_categories: {"anyOf": [{"items": {"type": "string"}, "type": "array"}, {"type": "null"}]}
+prop selection_all: {"default": false, "type": "boolean"}
+prop source_format: {"type": "integer"}
+prop source_format_name: {"type": "string"}
+prop source_hash: {"type": "string"}
+prop tool_name: {"type": "string"}
+prop writable_only: {"default": false, "type": "boolean"}
+## schema ImportProvenanceResponse
+required: []
+prop provenance: {"items": {"$ref": "#/components/schemas/ImportProvenanceRecord"}, "type": "array"}
+## schema InferFieldsRequest
+required: ["length", "neighborhood_start", "neighborhood_variance", "offset"]
+prop length: {"type": "integer"}
+prop neighborhood_start: {"type": "integer"}
+prop neighborhood_variance: {"items": {"type": "number"}, "type": "array"}
+prop offset: {"type": "integer"}
+prop variance_threshold: {"anyOf": [{"type": "number"}, {"type": "null"}]}
+## schema InitRequest
+required: ["case"]
+prop case: {"type": "string"}
+## schema InspectCaptureRequest
+required: ["pcap_path"]
+prop decode_as: {"default": "", "maxLength": 24, "type": "string"}
+prop pcap_path: {"type": "string"}
+prop protocol: {"default": "", "maxLength": 64, "type": "string"}
+## schema KeyPatternRequest
+required: ["dump_paths"]
+prop context: {"default": 64, "type": "integer"}
+prop dump_paths: {"items": {"type": "string"}, "type": "array"}
+prop format: {"default": "yara", "type": "string"}
+prop include_window_hex: {"default": true, "type": "boolean"}
+prop kem_key_hex: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop key_hex: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop keylog_line: {"default": "", "type": "string"}
+prop max_offsets: {"default": 64, "type": "integer"}
+prop min_static_ratio: {"default": 0.3, "type": "number"}
+prop name: {"default": "memdiver_key_pattern", "type": "string"}
+prop output_dir: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop passphrase: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop secret: {"anyOf": [{"additionalProperties": true, "type": "object"}, {"type": "null"}]}
+prop secret_hex: {"default": "", "type": "string"}
+prop view: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+## schema LastDirRequest
+required: ["path"]
+prop path: {"type": "string"}
+## schema LoadExampleRequest
+required: []
+prop config: {"anyOf": [{"additionalProperties": true, "type": "object"}, {"type": "null"}]}
+prop description: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+## schema LocateFieldPairsRequest
+required: []
+prop dump_paths: {"anyOf": [{"items": {"type": "string"}, "type": "array"}, {"type": "null"}]}
+prop field_id: {"default": "client_random", "type": "string"}
+prop max_offsets: {"default": 64, "minimum": 1.0, "type": "integer"}
+prop pairs: {"anyOf": [{"items": {"additionalProperties": {"type": "string"}, "type": "object"}, "type": "array"}, {"type": "null"}]}
+prop pcap_max_challenges: {"anyOf": [{"minimum": 1.0, "type": "integer"}, {"type": "null"}]}
+prop pcap_max_records: {"anyOf": [{"minimum": 1.0, "type": "integer"}, {"type": "null"}]}
+prop view: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+## schema LocateKeyRequest
+required: ["dump_paths"]
+prop allocator: {"default": "auto", "type": "string"}
+prop dump_paths: {"items": {"type": "string"}, "type": "array"}
+prop kem_key_hex: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop key_hex: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop keylog_line: {"default": "", "type": "string"}
+prop max_offsets: {"default": 64, "type": "integer"}
+prop passphrase: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop pcap_field: {"anyOf": [{"additionalProperties": {"type": "string"}, "type": "object"}, {"type": "null"}]}
+prop secret: {"anyOf": [{"additionalProperties": true, "type": "object"}, {"type": "null"}]}
+prop secret_hex: {"default": "", "type": "string"}
+prop view: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+## schema ManualExportRequest
+required: ["dump_paths", "length", "offset"]
+prop dump_paths: {"items": {"type": "string"}, "type": "array"}
+prop format: {"default": "volatility3", "type": "string"}
+prop kem_key_hex: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop key_hex: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop length: {"type": "integer"}
+prop min_static_ratio: {"default": 0.3, "type": "number"}
+prop name: {"default": "memdiver_pattern", "type": "string"}
+prop offset: {"type": "integer"}
+prop passphrase: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+## schema ModelBuildRequest
+required: ["name", "out_path"]
+prop anchor_label: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop anchor_length: {"anyOf": [{"minimum": 1.0, "type": "integer"}, {"type": "null"}]}
+prop anchors: {"anyOf": [{"items": {"additionalProperties": true, "type": "object"}, "type": "array"}, {"type": "null"}]}
+prop applicability: {"anyOf": [{"additionalProperties": true, "type": "object"}, {"type": "null"}]}
+prop author: {"default": "tool:propose_layout", "type": "string"}
+prop case_dir: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop delta_start: {"default": -2048, "type": "integer"}
+prop detail: {"default": "summary", "type": "string"}
+prop dump_paths: {"anyOf": [{"items": {"type": "string"}, "type": "array"}, {"type": "null"}]}
+prop heap: {"default": true, "type": "boolean"}
+prop keylog: {"anyOf": [{"additionalProperties": true, "type": "object"}, {"type": "null"}]}
+prop length: {"default": 6144, "minimum": 1.0, "type": "integer"}
+prop meanings: {"items": {"additionalProperties": true, "type": "object"}, "type": "array"}
+prop mixed_ok: {"default": false, "type": "boolean"}
+prop name: {"type": "string"}
+prop needles: {"anyOf": [{"additionalProperties": {"type": "string"}, "type": "object"}, {"type": "null"}]}
+prop occurrence: {"default": 0, "minimum": 0.0, "type": "integer"}
+prop out_path: {"type": "string"}
+prop pointer_quorum: {"anyOf": [{"minimum": 1.0, "type": "integer"}, {"type": "null"}]}
+prop prefilter_length: {"default": 64, "minimum": 1.0, "type": "integer"}
+prop related: {"anyOf": [{"additionalProperties": {"additionalProperties": {"type": "string"}, "type": "object"}, "type": "object"}, {"type": "null"}]}
+prop related_labels: {"anyOf": [{"items": {"type": "string"}, "type": "array"}, {"type": "null"}]}
+prop relationships: {"items": {"additionalProperties": true, "type": "object"}, "type": "array"}
+## schema ModelExportRequest
+required: ["model_path", "out_path"]
+prop model_path: {"type": "string"}
+prop out_path: {"type": "string"}
+prop plugin_name: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+## schema ModelValidateRequest
+required: ["held_out", "model_path"]
+prop held_out: {"items": {"additionalProperties": true, "type": "object"}, "type": "array"}
+prop keylog: {"anyOf": [{"additionalProperties": true, "type": "object"}, {"type": "null"}]}
+prop labels: {"anyOf": [{"items": {"type": "string"}, "type": "array"}, {"type": "null"}]}
+prop min_run: {"default": 64, "minimum": 1.0, "type": "integer"}
+prop model_path: {"type": "string"}
+prop out_path: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop plugin_path: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+## schema NSweepParams
+required: ["n_values"]
+prop exhaustive: {"default": true, "type": "boolean"}
+prop key_sizes: {"items": {"type": "integer"}, "type": "array"}
+prop n_values: {"items": {"type": "integer"}, "type": "array"}
+prop reduce_kwargs: {"anyOf": [{"$ref": "#/components/schemas/ReduceParams"}, {"type": "null"}]}
+prop stride: {"default": 1, "type": "integer"}
+## schema NegativeSummary
+required: ["accepted", "count", "errors", "key_size", "low_entropy_included", "offsets", "rejected"]
+prop accepted: {"type": "integer"}
+prop count: {"type": "integer"}
+prop errors: {"type": "integer"}
+prop key_size: {"type": "integer"}
+prop low_entropy_included: {"type": "integer"}
+prop offsets: {"items": {"type": "integer"}, "type": "array"}
+prop rejected: {"type": "integer"}
+## schema OpenViewRequest
+required: ["view"]
+prop case_dir: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop draft: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop draft_version: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop image_path: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop isf: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop no_profile: {"default": false, "type": "boolean"}
+prop out_path: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop paging: {"anyOf": [{"additionalProperties": true, "type": "object"}, {"type": "null"}]}
+prop pid: {"anyOf": [{"type": "integer"}, {"type": "null"}]}
+prop view: {"type": "string"}
+prop view_path: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+## schema PipelineRunRequest
+required: ["source_paths"]
+prop brute_force: {"$ref": "#/components/schemas/BruteForceParams"}
+prop emit: {"anyOf": [{"$ref": "#/components/schemas/EmitParams"}, {"type": "null"}]}
+prop escalate: {"default": false, "type": "boolean"}
+prop escalate_oracle_budget: {"anyOf": [{"type": "integer"}, {"type": "null"}]}
+prop force_memory: {"default": false, "type": "boolean"}
+prop mixed_ok: {"default": false, "type": "boolean"}
+prop nsweep: {"anyOf": [{"$ref": "#/components/schemas/NSweepParams"}, {"type": "null"}]}
+prop oracle_id: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop pcap_max_challenges: {"anyOf": [{"minimum": 1.0, "type": "integer"}, {"type": "null"}]}
+prop pcap_max_records: {"anyOf": [{"minimum": 1.0, "type": "integer"}, {"type": "null"}]}
+prop pcap_path: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop reduce: {"$ref": "#/components/schemas/ReduceParams"}
+prop region_filter: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop scudo: {"anyOf": [{"$ref": "#/components/schemas/ScudoParams"}, {"type": "null"}]}
+prop session_name: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop source_paths: {"items": {"type": "string"}, "minItems": 1, "type": "array"}
+prop tls_client_random: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+## schema PipelineRunResponse
+required: ["status", "task_id"]
+prop oracle_sha256: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop status: {"type": "string"}
+prop task_id: {"type": "string"}
+## schema PositiveControlModel
+required: ["present"]
+prop error: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop index: {"anyOf": [{"type": "integer"}, {"type": "null"}]}
+prop ok: {"anyOf": [{"type": "boolean"}, {"type": "null"}]}
+prop present: {"type": "boolean"}
+prop provenance_label: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop reason: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop source: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+## schema PreviewRequest
+required: ["path"]
+prop exclude_regions: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop kem_key_hex: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop key_hex: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop maps_path: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop passphrase: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop path: {"type": "string"}
+prop regions: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+## schema ProbeRequest
+required: ["image_path", "probe"]
+prop arch: {"default": "auto", "type": "string"}
+prop async: {"default": false, "type": "boolean"}
+prop author: {"default": "tool:pakunoda", "type": "string"}
+prop case_dir: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop draft: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop image_path: {"type": "string"}
+prop params: {"anyOf": [{"additionalProperties": true, "type": "object"}, {"type": "null"}]}
+prop probe: {"type": "string"}
+## schema ProfileRequest
+required: ["image_path"]
+prop allow_pakunoda: {"default": true, "type": "boolean"}
+prop image_path: {"type": "string"}
+prop isf: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+## schema ProposeLayoutRequest
+required: []
+prop anchor_label: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop anchor_length: {"anyOf": [{"minimum": 1.0, "type": "integer"}, {"type": "null"}]}
+prop anchors: {"anyOf": [{"items": {"additionalProperties": true, "type": "object"}, "type": "array"}, {"type": "null"}]}
+prop author: {"default": "tool:propose_layout", "type": "string"}
+prop case_dir: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop delta_start: {"default": -2048, "type": "integer"}
+prop detail: {"default": "summary", "type": "string"}
+prop dump_paths: {"anyOf": [{"items": {"type": "string"}, "type": "array"}, {"type": "null"}]}
+prop heap: {"default": true, "type": "boolean"}
+prop keylog: {"anyOf": [{"additionalProperties": true, "type": "object"}, {"type": "null"}]}
+prop length: {"default": 6144, "minimum": 1.0, "type": "integer"}
+prop mixed_ok: {"default": false, "type": "boolean"}
+prop needles: {"anyOf": [{"additionalProperties": {"type": "string"}, "type": "object"}, {"type": "null"}]}
+prop occurrence: {"default": 0, "minimum": 0.0, "type": "integer"}
+prop pointer_quorum: {"anyOf": [{"minimum": 1.0, "type": "integer"}, {"type": "null"}]}
+prop related: {"anyOf": [{"additionalProperties": {"additionalProperties": {"type": "string"}, "type": "object"}, "type": "object"}, {"type": "null"}]}
+prop related_labels: {"anyOf": [{"items": {"type": "string"}, "type": "array"}, {"type": "null"}]}
+## schema ReduceParams
+required: []
+prop alignment: {"default": 8, "type": "integer"}
+prop block_size: {"default": 32, "type": "integer"}
+prop density_threshold: {"default": 0.5, "type": "number"}
+prop entropy_threshold: {"default": 4.5, "type": "number"}
+prop entropy_window: {"default": 32, "type": "integer"}
+prop heap_policy: {"default": "annotate", "enum": ["annotate", "mask", "off", "user_data"], "type": "string"}
+prop min_region: {"default": 16, "type": "integer"}
+prop min_variance: {"default": 3000.0, "type": "number"}
+## schema RefereeRequest
+required: ["corpus", "plugin"]
+prop capture_filter: {"items": {"type": "string"}, "type": "array"}
+prop corpus: {"type": "string"}
+prop pid_filter: {"items": {"type": "integer"}, "type": "array"}
+prop plugin: {"type": "string"}
+prop spec: {"anyOf": [{"type": "string"}, {"additionalProperties": true, "type": "object"}, {"type": "null"}]}
+prop timeout_s: {"default": 900, "maximum": 900.0, "minimum": 1.0, "type": "integer"}
+## schema RefineRequest
+required: ["additional_paths"]
+prop additional_paths: {"items": {"type": "string"}, "minItems": 1, "type": "array"}
+prop neighborhood_pad: {"default": 64, "minimum": 0.0, "type": "integer"}
+## schema RefineResponse
+required: ["dynamic_count", "hit_neighborhoods", "num_dumps", "static_count", "variance_threshold"]
+prop dynamic_count: {"type": "integer"}
+prop hit_neighborhoods: {"items": {"additionalProperties": true, "type": "object"}, "type": "array"}
+prop num_dumps: {"type": "integer"}
+prop static_count: {"type": "integer"}
+prop variance_threshold: {"type": "number"}
+## schema RenderRequest
+required: []
+prop args: {"additionalProperties": true, "type": "object"}
+## schema RetractRequest
+required: ["capture_id", "case_dir", "entry_id"]
+prop author: {"default": "human", "type": "string"}
+prop capture_id: {"type": "string"}
+prop case_dir: {"type": "string"}
+prop entry_id: {"type": "string"}
+prop reason: {"default": "", "type": "string"}
+## schema RulePutRequest
+required: ["rule_source"]
+prop case_dir: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop rule_source: {"type": "string"}
+prop scope: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+## schema ScaffoldRequest
+required: ["name"]
+prop description: {"default": "", "type": "string"}
+prop name: {"type": "string"}
+prop os_family: {"default": "linux", "type": "string"}
+prop per_process: {"default": true, "type": "boolean"}
+## schema ScanYaraRequest
+required: ["dump_paths"]
+prop dump_paths: {"items": {"type": "string"}, "type": "array"}
+prop include_matches: {"default": true, "type": "boolean"}
+prop max_matches: {"anyOf": [{"type": "integer"}, {"type": "null"}], "default": 10000}
+prop overlap_bytes: {"default": 0, "type": "integer"}
+prop rule_paths: {"anyOf": [{"items": {"type": "string"}, "type": "array"}, {"type": "null"}]}
+prop rule_source: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop timeout_s: {"default": 60, "type": "integer"}
+prop view: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+## schema ScoreDetectorRequest
+required: []
+prop detector: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop dump: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop matches: {"anyOf": [{"items": {"additionalProperties": true, "type": "object"}, "type": "array"}, {"type": "null"}]}
+prop rows: {"anyOf": [{"items": {"additionalProperties": true, "type": "object"}, "type": "array"}, {"type": "null"}]}
+prop tolerance_bytes: {"default": 16, "type": "integer"}
+prop truth_sources: {"anyOf": [{"items": {"type": "string"}, "type": "array"}, {"type": "null"}]}
+prop truths: {"anyOf": [{"items": {"additionalProperties": true, "type": "object"}, "type": "array"}, {"type": "null"}]}
+## schema ScudoParams
+required: []
+prop allocator: {"default": "auto", "enum": ["scudo", "auto"], "type": "string"}
+## schema SessionDumpEntry
+required: []
+prop format: {"default": "", "type": "string"}
+prop name: {"default": "", "type": "string"}
+prop path: {"default": "", "type": "string"}
+prop size: {"default": 0, "type": "integer"}
+## schema SessionPayload
+required: []
+prop active_dump_path: {"default": "", "type": "string"}
+prop algorithm: {"default": "", "type": "string"}
+prop analysis_result: {"anyOf": [{"additionalProperties": true, "type": "object"}, {"type": "null"}]}
+prop aslr_normalize: {"default": false, "type": "boolean"}
+prop bookmarks: {"default": [], "items": {"additionalProperties": true, "type": "object"}, "type": "array"}
+prop collapsed_dump_paths: {"default": [], "items": {"type": "string"}, "type": "array"}
+prop dataset_root: {"default": "", "type": "string"}
+prop dump_weights: {"additionalProperties": {"type": "number"}, "default": {}, "type": "object"}
+prop dumps: {"default": [], "items": {"$ref": "#/components/schemas/SessionDumpEntry"}, "type": "array"}
+prop excluded_dump_paths: {"default": [], "items": {"type": "string"}, "type": "array"}
+prop ground_truth_mode: {"default": "auto", "type": "string"}
+prop input_mode: {"default": "", "type": "string"}
+prop input_path: {"default": "", "type": "string"}
+prop investigation_offset: {"anyOf": [{"type": "integer"}, {"type": "null"}]}
+prop keylog_filename: {"default": "", "type": "string"}
+prop main_view: {"default": "single", "type": "string"}
+prop max_runs: {"default": 10, "type": "integer"}
+prop mode: {"default": "verification", "type": "string"}
+prop normalize_phases: {"default": false, "type": "boolean"}
+prop origin_dump_path: {"default": "", "type": "string"}
+prop protocol_name: {"default": "", "type": "string"}
+prop protocol_version: {"default": "", "type": "string"}
+prop rail_collapsed: {"default": false, "type": "boolean"}
+prop region_filter: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop scenario: {"default": "", "type": "string"}
+prop schema_version: {"anyOf": [{"type": "integer"}, {"type": "null"}]}
+prop selected_algorithms: {"default": [], "items": {"type": "string"}, "type": "array"}
+prop selected_dump_paths: {"default": [], "items": {"type": "string"}, "type": "array"}
+prop selected_libraries: {"default": [], "items": {"type": "string"}, "type": "array"}
+prop selected_phase: {"default": "", "type": "string"}
+prop session_name: {"default": "", "type": "string"}
+prop single_file_format: {"default": "", "type": "string"}
+prop solo_dump_path: {"default": "", "type": "string"}
+prop template_name: {"default": "", "type": "string"}
+## schema SessionStatusResponse
+required: ["dump_labels", "finalized", "live_stats", "num_dumps", "session_id", "size"]
+prop dump_labels: {"items": {"type": "string"}, "type": "array"}
+prop finalized: {"type": "boolean"}
+prop live_stats: {"additionalProperties": true, "type": "object"}
+prop num_dumps: {"type": "integer"}
+prop session_id: {"type": "string"}
+prop size: {"type": "integer"}
+## schema SetRequest
+required: ["capture_id", "case_dir", "op"]
+prop args: {"additionalProperties": true, "type": "object"}
+prop author: {"default": "human", "type": "string"}
+prop capture_id: {"type": "string"}
+prop case_dir: {"type": "string"}
+prop evidence: {"items": {"type": "string"}, "type": "array"}
+prop op: {"type": "string"}
+prop source: {"default": "manual", "type": "string"}
+prop tier: {"default": "manual", "type": "string"}
+prop witnesses: {"default": 1, "type": "integer"}
+## schema SiblingDiffRequest
+required: ["image_path"]
+prop align_by: {"default": "auto", "type": "string"}
+prop case_dir: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop comm: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop frames: {"default": "private", "type": "string"}
+prop group: {"anyOf": [{"type": "integer"}, {"type": "null"}]}
+prop image_path: {"type": "string"}
+prop include_parent: {"default": false, "type": "boolean"}
+prop isf: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop pids: {"anyOf": [{"items": {"type": "integer"}, "type": "array"}, {"type": "null"}]}
+prop propagate: {"default": true, "type": "boolean"}
+prop top: {"default": 50, "type": "integer"}
+## schema SiblingsRequest
+required: ["image_path"]
+prop accounting: {"default": true, "type": "boolean"}
+prop case_dir: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop comm: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop image_path: {"type": "string"}
+prop include_parent: {"default": false, "type": "boolean"}
+prop isf: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop min_members: {"default": 1, "type": "integer"}
+prop open_views: {"default": false, "type": "boolean"}
+prop split_families: {"default": true, "type": "boolean"}
+## schema SmokeTestRequest
+required: ["source_paths"]
+prop include_positive_control: {"default": true, "type": "boolean"}
+prop key_size: {"default": 32, "maximum": 512.0, "minimum": 1.0, "type": "integer"}
+prop negatives: {"default": 15, "maximum": 63.0, "minimum": 1.0, "type": "integer"}
+prop seed: {"anyOf": [{"type": "integer"}, {"type": "null"}]}
+prop source_paths: {"items": {"type": "string"}, "maxItems": 64, "minItems": 1, "type": "array"}
+## schema SmokeTestResponse
+required: ["caveats", "dump", "errors", "fails", "negatives", "oracle_id", "passes", "per_call_us_avg", "positive", "results", "samples", "verdict"]
+prop caveats: {"items": {"type": "string"}, "type": "array"}
+prop dump: {"anyOf": [{"$ref": "#/components/schemas/DumpSummary"}, {"type": "null"}]}
+prop errors: {"type": "integer"}
+prop fails: {"type": "integer"}
+prop negatives: {"$ref": "#/components/schemas/NegativeSummary"}
+prop oracle_id: {"type": "string"}
+prop passes: {"type": "integer"}
+prop per_call_us_avg: {"type": "number"}
+prop positive: {"$ref": "#/components/schemas/PositiveControlModel"}
+prop results: {"items": {"additionalProperties": true, "type": "object"}, "type": "array"}
+prop samples: {"type": "integer"}
+prop verdict: {"enum": ["discriminates", "never_accepts", "accepts_noise", "no_positive_control", "inconclusive"], "type": "string"}
+## schema SourcePutRequest
+required: ["case_dir", "source"]
+prop case_dir: {"type": "string"}
+prop source: {"type": "string"}
+prop view_path: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+## schema StructureCreateRequest
+required: ["name", "total_size"]
+prop description: {"default": "", "type": "string"}
+prop fields: {"default": [], "items": {"additionalProperties": true, "type": "object"}, "type": "array"}
+prop name: {"type": "string"}
+prop protocol: {"default": "", "type": "string"}
+prop tags: {"default": [], "items": {"type": "string"}, "type": "array"}
+prop total_size: {"type": "integer"}
+## schema SuggestConfigRequest
+required: []
+prop source_paths: {"items": {"type": "string"}, "type": "array"}
+## schema SuggestFormatOracleRequest
+required: ["dump_path"]
+prop dump_path: {"minLength": 1, "type": "string"}
+## schema SupersedeRequest
+required: ["capture_id", "case_dir", "entry_id"]
+prop author: {"default": "human", "type": "string"}
+prop capture_id: {"type": "string"}
+prop case_dir: {"type": "string"}
+prop entry_id: {"type": "string"}
+prop kind: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop label: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop length: {"anyOf": [{"type": "integer"}, {"type": "null"}]}
+prop locations: {"anyOf": [{"items": {"additionalProperties": true, "type": "object"}, "type": "array"}, {"type": "null"}]}
+prop payload: {"anyOf": [{"additionalProperties": true, "type": "object"}, {"type": "null"}]}
+prop support: {"anyOf": [{"items": {"additionalProperties": {"type": "string"}, "type": "object"}, "type": "array"}, {"type": "null"}]}
+## schema SynthesizeRequest
+required: ["dump_paths", "name"]
+prop allow_high_entropy_context: {"default": false, "type": "boolean"}
+prop async: {"default": false, "type": "boolean"}
+prop case_dir: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop context: {"default": 64, "type": "integer"}
+prop dump_paths: {"items": {"type": "string"}, "maxItems": 16, "minItems": 1, "type": "array"}
+prop full_image: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop full_image_sample: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop full_image_secret_hex: {"default": "", "type": "string"}
+prop hit: {"anyOf": [{"additionalProperties": true, "type": "object"}, {"type": "null"}]}
+prop kem_key_hex: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop key_hex: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop key_label: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop keys: {"anyOf": [{"items": {"additionalProperties": true, "type": "object"}, "type": "array"}, {"type": "null"}]}
+prop keys_kind: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop locator: {"default": "auto", "type": "string"}
+prop name: {"type": "string"}
+prop oracle_kind: {"default": "", "type": "string"}
+prop oracle_params: {"anyOf": [{"additionalProperties": true, "type": "object"}, {"type": "null"}]}
+prop oracle_sample_path: {"anyOf": [{"type": "string"}, {"items": {"anyOf": [{"type": "string"}, {"type": "null"}]}, "type": "array"}, {"type": "null"}]}
+prop passphrase: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop pid: {"anyOf": [{"type": "integer"}, {"type": "null"}]}
+prop prove_pids: {"items": {"type": "integer"}, "type": "array"}
+prop secret_hex: {"anyOf": [{"type": "string"}, {"items": {"type": "string"}, "type": "array"}], "default": ""}
+prop symbol_dirs: {"items": {"type": "string"}, "type": "array"}
+prop verify_on: {"items": {"type": "string"}, "type": "array"}
+prop vol_bin: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop vol_python: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+## schema TableRequest
+required: ["dump_path"]
+prop async: {"default": false, "type": "boolean"}
+prop case_dir: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop dump_path: {"type": "string"}
+prop encodings: {"items": {"type": "string"}, "type": "array"}
+prop length: {"anyOf": [{"type": "integer"}, {"type": "null"}]}
+prop limit: {"default": 50000, "type": "integer"}
+prop min_len: {"default": 4, "type": "integer"}
+prop offset: {"anyOf": [{"type": "integer"}, {"type": "null"}]}
+prop view: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+## schema TagStatusUnlockRequest
+required: ["msl_path"]
+prop kem_key_hex: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop key_hex: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop msl_path: {"type": "string"}
+prop passphrase: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+## schema TryRequest
+required: ["image_path"]
+prop async: {"default": false, "type": "boolean"}
+prop author: {"default": "agent", "type": "string"}
+prop case_dir: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop draft: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop ground_truth: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop image_path: {"type": "string"}
+prop isf_path: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop min_precision: {"default": 0.95, "type": "number"}
+prop min_recall: {"default": 0.95, "type": "number"}
+prop plugin: {"default": "linux.pslist", "type": "string"}
+prop timeout_s: {"default": 120.0, "type": "number"}
+prop version: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+## schema UploadDirRequest
+required: ["path"]
+prop migrate_legacy: {"default": false, "type": "boolean"}
+prop path: {"type": "string"}
+## schema ValidatePcapRequest
+required: ["pcap_path"]
+prop detect_protocols: {"default": false, "type": "boolean"}
+prop include_fields: {"default": false, "type": "boolean"}
+prop pcap_max_challenges: {"anyOf": [{"minimum": 1.0, "type": "integer"}, {"type": "null"}]}
+prop pcap_max_records: {"anyOf": [{"minimum": 1.0, "type": "integer"}, {"type": "null"}]}
+prop pcap_path: {"type": "string"}
+## schema ValidateRequest
+required: ["capture_id", "case_dir"]
+prop capture_id: {"type": "string"}
+prop case_dir: {"type": "string"}
+prop check_schema: {"default": false, "type": "boolean"}
+prop limit: {"default": 200, "type": "integer"}
+## schema ValidationError
+required: ["loc", "msg", "type"]
+prop ctx: {"type": "object"}
+prop input: {}
+prop loc: {"items": {"anyOf": [{"type": "string"}, {"type": "integer"}]}, "type": "array"}
+prop msg: {"type": "string"}
+prop type: {"type": "string"}
+## schema VerifyCaptureRequest
+required: ["candidate_hex", "key_type", "pcap_path"]
+prop candidate_hex: {"format": "password", "type": "string", "writeOnly": true}
+prop decode_as: {"default": "", "maxLength": 24, "type": "string"}
+prop frames: {"items": {"maximum": 4294967295.0, "minimum": 1.0, "type": "integer"}, "maxItems": 256, "type": "array"}
+prop key_type: {"maxLength": 64, "type": "string"}
+prop metadata: {"additionalProperties": true, "type": "object"}
+prop pcap_path: {"type": "string"}
+prop protocol: {"default": "", "maxLength": 64, "type": "string"}
+prop resource_type: {"default": "", "maxLength": 128, "type": "string"}
+prop use_tshark: {"default": false, "type": "boolean"}
+## schema VerifyKeyRequest
+required: ["ciphertext_hex", "dump_path", "offset"]
+prop aad_hex: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop cipher: {"default": "AES-256-CBC", "type": "string"}
+prop ciphertext_hex: {"type": "string"}
+prop dump_path: {"type": "string"}
+prop iv_hex: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop kem_key_hex: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop key_hex: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop length: {"default": 32, "type": "integer"}
+prop nonce_hex: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop offset: {"type": "integer"}
+prop passphrase: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop tag_hex: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop view: {"anyOf": [{"enum": ["raw", "vas", "va"], "type": "string"}, {"type": "null"}]}
+## schema VerifyPluginRequest
+required: ["dump_paths"]
+prop dump_paths: {"items": {"type": "string"}, "type": "array"}
+prop expected_offset: {"anyOf": [{"type": "integer"}, {"type": "null"}]}
+prop include_hits: {"default": true, "type": "boolean"}
+prop key_hex: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop max_hits: {"default": 50000, "type": "integer"}
+prop mode: {"default": "auto", "type": "string"}
+prop pid: {"anyOf": [{"type": "integer"}, {"type": "null"}]}
+prop plugin_path: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop plugin_source: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop timeout_s: {"default": 900, "type": "integer"}
+prop view: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop vol_bin: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop vol_python: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+## schema WriteConfigRequest
+required: ["out_path", "view_path"]
+prop case_dir: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop out_path: {"type": "string"}
+prop plugin: {"default": "linux.pslist.PsList", "type": "string"}
+prop source: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop source_name: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop view_path: {"type": "string"}
+## schema XrefPointersRequest
+required: ["dump_path", "target_va"]
+prop alignment: {"default": 8, "minimum": 1.0, "type": "integer"}
+prop dump_path: {"type": "string"}
+prop exclude_target: {"default": false, "type": "boolean"}
+prop max_refs: {"default": 1000, "minimum": 1.0, "type": "integer"}
+prop span_after: {"default": 1, "minimum": 1.0, "type": "integer"}
+prop span_before: {"default": 0, "minimum": 0.0, "type": "integer"}
+prop target_va: {"type": "integer"}
+prop word_size: {"default": 8, "type": "integer"}
+## schema memdiver__api__models__ScanRequest
+required: ["root"]
+prop keylog_filename: {"default": "keylog.csv", "type": "string"}
+prop protocols: {"anyOf": [{"items": {"type": "string"}, "type": "array"}, {"type": "null"}]}
+prop root: {"type": "string"}
+## schema memdiver__api__routers__annotations__AddRequest
+required: ["capture_id", "case_dir"]
+prop author: {"default": "human", "type": "string"}
+prop capture_id: {"type": "string"}
+prop case_dir: {"type": "string"}
+prop kind: {"default": "annotation", "type": "string"}
+prop label: {"default": "", "type": "string"}
+prop length: {"anyOf": [{"type": "integer"}, {"type": "null"}]}
+prop locations: {"items": {"additionalProperties": true, "type": "object"}, "type": "array"}
+prop payload: {"additionalProperties": true, "type": "object"}
+prop support: {"items": {"additionalProperties": {"type": "string"}, "type": "object"}, "type": "array"}
+## schema memdiver__api__routers__architect__ExportRequest
+required: ["pattern"]
+prop description: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop format: {"default": "yara", "type": "string"}
+prop pattern: {"additionalProperties": true, "type": "object"}
+prop rule_name: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+## schema memdiver__api__routers__case__ExportRequest
+required: ["case_dir", "dump_path"]
+prop case_dir: {"type": "string"}
+prop dump_path: {"type": "string"}
+prop run_id: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop what: {"items": {"type": "string"}, "type": "array"}
+## schema memdiver__api__routers__case__QueryRequest
+required: ["case_dir", "sql"]
+prop case_dir: {"type": "string"}
+prop limit: {"default": 1000, "type": "integer"}
+prop params: {"items": {}, "type": "array"}
+prop sql: {"type": "string"}
+## schema memdiver__api__routers__detector_fixtures__AddRequest
+required: ["artifact", "artifact_kind", "case_dir", "expect", "sample"]
+prop artifact: {"type": "string"}
+prop artifact_kind: {"type": "string"}
+prop case_dir: {"type": "string"}
+prop expect: {"additionalProperties": true, "type": "object"}
+prop params: {"additionalProperties": true, "type": "object"}
+prop sample: {"additionalProperties": true, "type": "object"}
+## schema memdiver__api__routers__detector_fixtures__RunRequest
+required: ["artifact", "artifact_kind"]
+prop artifact: {"type": "string"}
+prop artifact_kind: {"type": "string"}
+prop case_dir: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop fixtures: {"anyOf": [{"items": {"additionalProperties": true, "type": "object"}, "type": "array"}, {"type": "null"}]}
+prop params: {"additionalProperties": true, "type": "object"}
+## schema memdiver__api__routers__isf__ExportRequest
+required: ["capture_id", "case_dir"]
+prop capture_id: {"type": "string"}
+prop case_dir: {"type": "string"}
+prop out_path: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop version: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+## schema memdiver__api__routers__isf__ImportRequest
+required: ["capture_id", "case_dir", "isf_path"]
+prop author: {"default": "human", "type": "string"}
+prop capture_id: {"type": "string"}
+prop case_dir: {"type": "string"}
+prop evidence: {"items": {"type": "string"}, "type": "array"}
+prop isf_path: {"type": "string"}
+prop only: {"anyOf": [{"additionalProperties": {"items": {"type": "string"}, "type": "array"}, "type": "object"}, {"type": "null"}]}
+prop source: {"default": "isf_import", "type": "string"}
+prop tier: {"default": "imported", "type": "string"}
+## schema memdiver__api__routers__keyfinders__ScanRequest
+required: ["dump_path"]
+prop annotate: {"default": true, "type": "boolean"}
+prop async: {"default": false, "type": "boolean"}
+prop candidates_out: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop case_dir: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop dump_path: {"type": "string"}
+prop finders: {"items": {"type": "string"}, "type": "array"}
+prop heap_policy: {"default": "annotate", "type": "string"}
+prop length: {"anyOf": [{"type": "integer"}, {"type": "null"}]}
+prop limit: {"default": 10000, "type": "integer"}
+prop offset: {"anyOf": [{"type": "integer"}, {"type": "null"}]}
+prop params: {"additionalProperties": true, "type": "object"}
+prop view: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+## schema memdiver__api__routers__vol3__CheckRequest
+required: []
+prop case_dir: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop source: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop source_name: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop view_path: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+## schema memdiver__api__routers__vol3__ImportRequest
+required: ["capture_id", "case_dir", "path", "table"]
+prop capture_id: {"type": "string"}
+prop case_dir: {"type": "string"}
+prop format: {"default": "auto", "type": "string"}
+prop image_sha256: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop locations: {"anyOf": [{"additionalProperties": {"type": "string"}, "type": "object"}, {"type": "null"}]}
+prop path: {"type": "string"}
+prop table: {"type": "string"}
+## schema memdiver__api__routers__vol3__QueryRequest
+required: ["case_dir"]
+prop case_dir: {"type": "string"}
+prop limit: {"default": 1000, "type": "integer"}
+prop params: {"items": {}, "type": "array"}
+prop saved: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop sql: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+## schema memdiver__api__routers__vol3__RunRequest
+required: ["view_path"]
+prop args: {"additionalProperties": true, "type": "object"}
+prop async: {"default": false, "type": "boolean"}
+prop case_dir: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop column_map: {"anyOf": [{"additionalProperties": {"anyOf": [{"type": "string"}, {"type": "null"}]}, "type": "object"}, {"type": "null"}]}
+prop limit: {"default": 10000, "type": "integer"}
+prop max_rows: {"default": 1000, "type": "integer"}
+prop out_dir: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop plugin: {"default": "", "type": "string"}
+prop source: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop source_name: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop timeout_s: {"default": 30.0, "type": "number"}
+prop view_path: {"type": "string"}
+## schema memdiver__api__routers__yara__CheckRequest
+required: []
+prop case_dir: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop rule_name: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop rule_source: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+## schema memdiver__api__routers__yara__ScanRequest
+required: ["dump_path"]
+prop async: {"default": false, "type": "boolean"}
+prop case_dir: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop dump_path: {"type": "string"}
+prop length: {"anyOf": [{"type": "integer"}, {"type": "null"}]}
+prop limit: {"default": 1000, "type": "integer"}
+prop offset: {"anyOf": [{"type": "integer"}, {"type": "null"}]}
+prop rule_name: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop rule_source: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop timeout_s: {"default": 30, "type": "integer"}
+prop view: {"anyOf": [{"type": "string"}, {"type": "null"}]}

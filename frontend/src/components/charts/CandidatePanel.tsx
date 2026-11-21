@@ -20,6 +20,7 @@ import { CLASSIFICATION_BASIS_MIXED, mergeDiagnostics } from "@/api/diagnostics"
 import { CandidateFilters } from "./CandidateFilters";
 import { CandidateTable } from "./CandidateTable";
 import { CandidateHeapSummary } from "./CandidateHeapSummary";
+import { CandidateOracleCheck } from "./CandidateOracleCheck";
 
 /**
  * The exploratory differential workflow, made visible.
@@ -132,6 +133,8 @@ export function CandidatePanel() {
               </span>
             )}
           </div>
+
+          <CandidateOracleCheck dumpPaths={dumpPaths} />
 
           {error && (
             <p className="md-text-error" data-testid="candidate-error">

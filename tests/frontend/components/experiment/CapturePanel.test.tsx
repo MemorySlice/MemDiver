@@ -93,3 +93,16 @@ describe("CapturePanel", () => {
     expect(checkbox).toBeEnabled();
   });
 });
+
+it("warns when capture tools are missing and preserves the form", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(
+    { code: "capture.extra_required" }, { status: 412 },
+  )));
+  render(<CapturePanel />);
+  fillAndSubmit();
+  expect(await screen.findByRole("dialog", { name: "Capture tools required" })).toBeInTheDocument();
+  expect(screen.getByText("python -m pip install 'memdiver[capture]'")).toBeInTheDocument();
+  fireEvent.keyDown(document, { key: "Escape" });
+  expect(screen.queryByTestId("capture-install-warning")).not.toBeInTheDocument();
+  expect(screen.getByTestId("capture-target")).toHaveValue("com.example.app");
+});

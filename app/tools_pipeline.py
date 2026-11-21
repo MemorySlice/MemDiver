@@ -334,7 +334,8 @@ def search_reduce(
     consensus heap roles the consensus stage wrote beside ``variance_path``
     (``heap_roles.npz``; see ``engine.candidate_heap``). Without that file
     "annotate" behaves exactly as "off"; "mask" / "user_data" then raise
-    PRECONDITION ("user_data" also for a non-ptmalloc2 heap).
+    PRECONDITION ("user_data" also for a heap outside
+    ``USER_DATA_ALLOCATORS``: ptmalloc2, cpython, segment_heap, nt_heap).
 
     ``region_filter``: the region view filter the reference is read through.
     ``None`` reuses the one the consensus stage recorded beside
@@ -848,7 +849,7 @@ def analyze_candidates(
     consensus heap roles (built with ``allocator``; see
     ``engine.candidate_heap``). "annotate" adds a ``heap`` dict per region and
     changes nothing else; "user_data" keeps only chunk user data (freed slots
-    flagged; ptmalloc2 only); "mask" drops allocator metadata and adjusts
+    flagged; ptmalloc2, cpython, segment_heap, nt_heap heaps only); "mask" drops allocator metadata and adjusts
     scores; both raise
     PRECONDITION when no usable heap annotation exists; "off" skips the heap
     analysis entirely. ``heap_status`` reports the annotation's status (absent

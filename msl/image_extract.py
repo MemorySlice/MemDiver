@@ -8,6 +8,10 @@ When the caller hands over the process's classified frames (:class:`MemberFrameC
 ``core.image.page_sharing``), each region's per-page share class is appended as the
 ``memdiver.shareclass/1`` block in an extension segment (:mod:`memdiver.msl.share_classes`);
 the capture segment is the same either way.
+
+When the caller hands over the process's threads (:class:`ImportedThread` values, from
+``core.image.thread_regs``), one Thread Context block per thread (spec §5.7) precedes the
+first memory region; without them no Thread Context block is written.
 """
 
 from __future__ import annotations
@@ -21,6 +25,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 from memdiver.msl.enums import (
     ArchType, OSType, PageState, Protection, RegionType, SourceFormat, VasNameSource,
 )
+from memdiver.msl.import_threads import ImportedThread, add_thread_contexts
 from memdiver.msl.importer import _looks_like_image
 from memdiver.msl.share_classes import (  # noqa: F401 - MemberFrameClasses re-exported
     MemberFrameClasses, RegionShareClasses, ShareClassMap, runs_from_pages)
@@ -49,6 +54,8 @@ class ExtractResult:
     skipped_vmas: int = 0
     #: Regions described by the share-class block (0 = no block written).
     share_class_regions: int = 0
+    #: Thread Context blocks written (0 = none).
+    thread_contexts: int = 0
 
 
 def extract_process_to_msl(
@@ -58,10 +65,12 @@ def extract_process_to_msl(
     note_fields: Dict[str, str],
     physical_ranges: Optional[Sequence[PhysicalRange]] = None,
     frame_classes: Optional[MemberFrameClasses] = None,
+    threads: Optional[Sequence[ImportedThread]] = None,
 ) -> ExtractResult:
     """Write the process behind *source* (an open process view) to *output_path*.
 
     With *frame_classes*, the share-class block is appended in an extension segment.
+    With *threads*, one Thread Context block per thread precedes the first region.
     """
     output_path = Path(output_path)
     layer = source.metadata().get("layer", {})
@@ -74,6 +83,8 @@ def extract_process_to_msl(
     modules = _module_specs(vmas)
     if modules:
         writer.add_module_list_index(modules)
+    # Thread contexts precede the first Memory Region (spec §5.7).
+    thread_count = add_thread_contexts(writer, threads) if threads else 0
 
     totals = {name: 0 for name in _STATE_FOR_RUN}
     vas_entries: List[MslVasEntry] = []
@@ -116,7 +127,8 @@ def extract_process_to_msl(
         output_path=output_path, pid=pid, regions_written=written,
         captured_bytes=totals["captured"], state_bytes=totals,
         physical_ranges=len(physical_ranges or ()), modules_written=len(modules),
-        skipped_vmas=skipped, share_class_regions=share_regions)
+        skipped_vmas=skipped, share_class_regions=share_regions,
+        thread_contexts=thread_count)
 
 
 # -- share classes ----------------------------------------------------------------

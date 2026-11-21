@@ -19,6 +19,7 @@ from __future__ import annotations
 import itertools
 import logging
 import os
+import threading
 from dataclasses import dataclass, field
 from fnmatch import fnmatch
 from functools import cached_property
@@ -158,6 +159,11 @@ class _RegistryEntry:
 _ALLOCATOR_REGISTRY: Dict[AllocatorKind, _RegistryEntry] = {}
 _registration_counter = itertools.count()
 _LOADED = False
+#: Held while the built-ins load: a second thread (the web heap panel fires
+#: detect + summary in parallel) waits for the full registry instead of seeing
+#: ``_LOADED`` already set over an empty one. Re-entrant, so registration code
+#: that reaches the registry from the loading thread still returns early.
+_LOAD_LOCK = threading.RLock()
 
 
 def register_allocator(desc: AllocatorDescriptor, *, replace: bool = True) -> None:
@@ -216,11 +222,12 @@ def run_detector(desc: AllocatorDescriptor, ctx: DetectContext) -> DetectScore:
 def _ensure_loaded() -> None:
     """Register built-ins, then out-of-tree plugins, exactly once."""
     global _LOADED  # noqa: PLW0603
-    if _LOADED:
-        return
-    _LOADED = True
-    from memdiver.core.plugin_discovery import load_entry_point_registrations
-    from memdiver.heap.builtin import register_builtin_allocators
+    with _LOAD_LOCK:
+        if _LOADED:
+            return
+        _LOADED = True
+        from memdiver.core.plugin_discovery import load_entry_point_registrations
+        from memdiver.heap.builtin import register_builtin_allocators
 
-    register_builtin_allocators()
-    load_entry_point_registrations(ALLOCATOR_ENTRY_POINT_GROUP)
+        register_builtin_allocators()
+        load_entry_point_registrations(ALLOCATOR_ENTRY_POINT_GROUP)

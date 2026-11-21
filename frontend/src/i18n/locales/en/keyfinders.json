@@ -19,6 +19,18 @@
       "label": "RSA factor",
       "desc": "Prime factors of a known RSA modulus found as raw big-integer bytes."
     },
+    "chacha20_state": {
+      "label": "ChaCha20 state",
+      "desc": "Finds ChaCha20 contexts and proves a key when its cached key-stream block re-computes from it (proof class D, live key, role unknown)."
+    },
+    "chacha_state": {
+      "label": "ChaCha20 state",
+      "desc": "Finds ChaCha20 contexts and proves a key when its cached key-stream block re-computes from it (proof class D, live key, role unknown)."
+    },
+    "openssh_shielded_key": {
+      "label": "OpenSSH shielded key",
+      "desc": "Decrypts an OpenSSH private key that is shielded in memory (16 KiB prekey, SHA-512 to AES-256-CTR) and proves it by re-deriving the public key."
+    },
     "pem_scan": {
       "label": "PEM blocks",
       "desc": "PEM-armoured keys and certificates (BEGIN/END markers)."
@@ -46,7 +58,7 @@
       "off": "Do not look up the allocator chunk of a hit.",
       "annotate": "Show the heap chunk holding each hit.",
       "mask": "Keep only hits that sit inside one chunk's user data.",
-      "user_data": "Keep hits inside one chunk's live or freed user data, freed ones flagged (ptmalloc2 and CPython heaps only)."
+      "user_data": "Keep hits inside one chunk's live or freed user data, freed ones flagged (ptmalloc2, CPython and Windows segment / NT heaps only)."
     },
     "role": {
       "none": "none",
@@ -85,10 +97,21 @@
     "address": "Address",
     "length": "Length",
     "confidence": "Confidence",
+    "proof": "Proof",
     "key": "Key",
     "heap": "Heap",
     "region": "Perms",
     "actions": "Actions"
+  },
+  "proof": {
+    "status": {
+      "proven": "Proven",
+      "unverified": "Unverified",
+      "test-vector": "Test vector"
+    },
+    "class": "Proof class {{cls}}",
+    "notChecked": "not checked",
+    "notCheckedHint": "This finder does not report proof metadata for this hit"
   },
   "row": {
     "copy": "Copy",

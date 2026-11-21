@@ -20,6 +20,9 @@
     "aes_schedule": "AES Key Schedule",
     "rsa_der": "RSA Key (DER)",
     "rsa_factor": "RSA Factor",
+    "chacha20_state": "ChaCha20 state",
+    "chacha_state": "ChaCha20 state",
+    "openssh_shielded_key": "OpenSSH shielded key",
     "pem_scan": "PEM Scan",
     "entropy_window": "Entropy Window"
   },
@@ -35,6 +38,9 @@
     "aes_schedule": "Expanded AES round keys recognised by their structure",
     "rsa_der": "ASN.1 RSA private key structures",
     "rsa_factor": "Prime factors of an RSA modulus",
+    "chacha20_state": "Finds ChaCha20 contexts and proves a key when its cached key-stream block re-computes from it (proof class D, live key, role unknown).",
+    "chacha_state": "Finds ChaCha20 contexts and proves a key when its cached key-stream block re-computes from it (proof class D, live key, role unknown).",
+    "openssh_shielded_key": "Decrypts an OpenSSH private key that is shielded in memory (16 KiB prekey, SHA-512 to AES-256-CTR) and proves it by re-deriving the public key.",
     "pem_scan": "PEM-armoured keys and certificates",
     "entropy_window": "High-entropy byte windows"
   },

@@ -107,6 +107,17 @@ export function useImageJob<T>(
     }
   }, []);
 
+  /** Follow an already submitted job again (the task WebSocket replays what was missed). */
+  const attach = useCallback((attachTaskId: string) => {
+    cancelled.current = false;
+    setStageAnchor(null);
+    const t0 = Date.now();
+    setStartedAt(t0);
+    setNow(t0);
+    setTaskId(attachTaskId);
+    setState({ ...IDLE, status: "running" });
+  }, []);
+
   const cancel = useCallback(async () => {
     if (!taskId) return;
     cancelled.current = true;
@@ -119,7 +130,7 @@ export function useImageJob<T>(
     setState({ ...IDLE, status: "cancelled" });
   }, [taskId]);
 
-  return { state: withLiveClocks(state, stageAnchor, startedAt, now), start, cancel, taskId };
+  return { state: withLiveClocks(state, stageAnchor, startedAt, now), start, attach, cancel, taskId };
 }
 
 /** Extrapolate the reported stage seconds and the job total to `now` while running. */

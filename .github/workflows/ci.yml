@@ -207,6 +207,7 @@ jobs:
           python -m venv /tmp/wheelenv
           /tmp/wheelenv/bin/python -m pip install --upgrade pip
           /tmp/wheelenv/bin/python -m pip install dist/*.whl
+          /tmp/wheelenv/bin/python -m pip check
       # Run from /tmp so the checked-out repo root is NOT on sys.path — imports
       # must resolve from the installed package in site-packages.
       - name: Lean-core smoke from the installed wheel (no extras)
@@ -227,9 +228,10 @@ jobs:
           # would turn this assertion into a multi-minute native build.
           /tmp/wheelenv/bin/python -c "
           import importlib.util as u
-          need = ('fastapi', 'uvicorn', 'mcp', 'dpkt', 'multipart', 'frida', 'frida_tools', 'memslicer', 'oqs')
+          need = ('fastapi', 'uvicorn', 'mcp', 'dpkt', 'multipart', 'oqs')
           missing = [m for m in need if u.find_spec(m) is None]
           assert not missing, ('default install is missing: ' + repr(missing))
+          assert u.find_spec('frida_tools') is None and u.find_spec('memslicer') is None
           assert u.find_spec('marimo') is None, 'marimo must stay an opt-in extra'
           assert u.find_spec('volatility3') is None, 'volatility3 must stay an opt-in extra'
           print('full default install ok:', len(need), 'stacks present, marimo + volatility3 absent')
@@ -305,6 +307,20 @@ jobs:
           grep -qi marimo /tmp/full-dryrun.txt || {
             echo 'ERROR: memdiver[full] did not resolve through all -> marimo'; exit 1; }
           echo 'memdiver[full] alias resolves (marimo seen in the dry run, not downloaded)'
+
+      - name: Verify notebook and capture wheel profiles
+        run: |
+          WHEEL=$(ls "$PWD"/dist/*.whl)
+          python -m venv /tmp/notebookenv
+          /tmp/notebookenv/bin/python -m pip install "${WHEEL}[all]"
+          /tmp/notebookenv/bin/python -m pip check
+          (cd /tmp && /tmp/notebookenv/bin/python -c "from memdiver.api.main import create_app; assert any(getattr(r, 'path', None) == '/notebook' for r in create_app().routes)")
+          python -m venv /tmp/captureenv
+          /tmp/captureenv/bin/python -m pip install "${WHEEL}[capture]" pytest
+          /tmp/captureenv/bin/python -m pip check
+          export PATH="/tmp/captureenv/bin:$PATH"
+          (cd /tmp && python -c "from memdiver.core.dump_driver import DumpOrchestrator; assert DumpOrchestrator(tools=['memslicer']).available_tools")
+          python -m pytest -q tests/test_dump_driver.py tests/test_capture_backends.py tests/test_msl_chain_interop.py
 
   # Exercises the post-quantum KEM paths (ML-KEM / hybrid) which are gated
   # behind the optional [crypto] extra and skipped in the main `test` job.

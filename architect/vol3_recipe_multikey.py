@@ -23,6 +23,22 @@ objects and goroutine stacks), then to a labelled ANCHOR (the bytes around the
 key, ``vol3_recipe.learn_anchor``). A label is refused only when all three fail,
 with every reason; the recipe only when no label has any locator.
 
+On Windows minidump ``.msl`` sources whose segment / NT heap parses, two stages
+run first, over the heap's real blocks: a heap-bounded module-rooted path, then a
+heap-bounded value-rooted path (a static-data anchor such as OpenSSH's
+``sshenc.cipher`` -> ssh.exe's cipher table); only then the window paths above.
+The kept label records its ``root_kind`` (``module`` / ``value`` /
+``module_window``) in the provenance and the extra ``label_roots``. Every other
+input runs the chain exactly as before and records nothing new.
+
+Thread-rooted paths (``engine.thread_paths``: a live thread-stack slot named by a frame
+record's return address, else by its offset from the SP) come after the value-rooted ones
+and before the window / the anchor: on Windows as the third heap-bounded stage, elsewhere
+between the value path and the anchor -- and there only when EVERY source carries thread
+registers (MSL Thread Context blocks); without any, the chain is exactly as before. A label
+found that way is ``thread_path`` with ``root_kind`` ``thread`` (frame-anchored) or
+``thread_sp`` (SP-relative only, fragile: a warning diagnostic says so).
+
 The recipe's ``oracle`` is the first kept label's first oracle: it judges
 candidates without a label (the entropy fallback the in-process self-test
 uses) and is what ``--oracle-sample`` / ``--oracle-param`` override.
@@ -37,6 +53,7 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from .vol3_recipe import (
     DEFAULT_MAX_ENTROPY_CANDIDATES,
+    thread_root_diagnostics,
     Decoder,
     Locator,
     NoPointerPathError,
@@ -62,6 +79,10 @@ REFUSED_LABEL_CODE = "vol3_recipe.pointer_path_label_refused"
 FALLBACK_LABEL_CODE = "vol3_recipe.label_locator_fallback"
 #: How a kept label is found (``fallbacks=True``), in the order they are tried.
 LABEL_POINTER_PATH, LABEL_VALUE_PATH, LABEL_ANCHOR = "pointer_path", "value_path", "anchor"
+#: A label found by thread-rooted pointer paths (``engine.thread_paths``).
+LABEL_THREAD_PATH = "thread_path"
+#: The Windows heap-bounded stages (one stage of the precedence; never a label's locator).
+LABEL_HEAP_BOUNDED = "heap-bounded"
 
 
 @dataclass(frozen=True)
@@ -99,6 +120,9 @@ class _LearnedLabel:
     how: str = LABEL_POINTER_PATH
     anchor: Optional[Dict[str, Any]] = None
     anchor_diagnostics: Tuple[Dict[str, Any], ...] = ()
+    #: Windows heap-bounded precedence only: the paths' root kind
+    #: (``engine.pointer_paths.ROOT_*``); ``None`` (and unrecorded) everywhere else.
+    root: Optional[str] = None
 
 
 def recipe_from_labelled_pointer_paths(
@@ -195,6 +219,9 @@ class _IndexedSources:
         self._opener, self._is_cancelled = opener, is_cancelled
         self._indexed: Optional[List[Any]] = None
         self._error: Optional[NoPointerPathError] = None
+        self._sources: List[Any] = []
+        self._bounded: Optional[List[Any]] = None
+        self._bounded_built = False
 
     def learn(self, keys: Sequence[bytes]) -> Any:
         """``engine.pointer_paths.learn_paths_from_indexed`` for one label's *keys*."""
@@ -208,6 +235,53 @@ class _IndexedSources:
 
         return learn_value_paths_from_indexed(self._built(), keys,
                                               is_cancelled=self._is_cancelled)
+
+    def learn_bounded(self, keys: Sequence[bytes]) -> Optional[Any]:
+        """``engine.pointer_paths.learn_windows_bounded_paths`` for one label's *keys*;
+        ``None`` unless every source is a Windows minidump whose heap parses."""
+        from memdiver.engine.pointer_paths import learn_windows_bounded_paths
+
+        bounded = self.bounded()
+        if bounded is None:
+            return None
+        return learn_windows_bounded_paths(bounded, keys, is_cancelled=self._is_cancelled)
+
+    def bounded(self) -> Optional[List[Any]]:
+        """The sources' heap-bounded Windows members (built once, sharing the default
+        members' pointer indexes and threads), or ``None``."""
+        from memdiver.engine.pointer_paths import windows_bounded_members
+
+        if not self._bounded_built:
+            default = self._built()
+            self._bounded = windows_bounded_members(self._sources, default)
+            self._bounded_built = True
+        return self._bounded
+
+    def stages(self, sources: int) -> List[Any]:
+        """The root precedence (``engine.pointer_paths.pointer_precedence``) of one label:
+        heap-bounded (Windows), module-rooted, value-rooted, thread-rooted (not on Windows,
+        and only when some source carries thread registers)."""
+        from memdiver.engine.pointer_paths import StageNames, pointer_precedence
+
+        try:
+            bounded = self.bounded()
+        except NoPointerPathError:
+            bounded = None      # the module stage reports the same error
+        names = StageNames(bounded=LABEL_HEAP_BOUNDED, module=LABEL_POINTER_PATH,
+                           value=LABEL_VALUE_PATH, thread=LABEL_THREAD_PATH)
+        return pointer_precedence(
+            self._built, bounded, names, value=True, is_cancelled=self._is_cancelled,
+            learners={"bounded": self.learn_bounded,
+                      "module": _stage_learner(self.learn, sources),
+                      "value": _stage_learner(self.learn_value, sources)},
+            thread_when=self._has_threads)
+
+    def _has_threads(self) -> bool:
+        """Whether any source carries thread registers (``False`` when none opens)."""
+        try:
+            return any(source.threads is not None for source in self._built())
+        except NoPointerPathError:
+            return False
 
     def _built(self) -> List[Any]:
         if self._error is not None:
@@ -230,8 +304,23 @@ class _IndexedSources:
                                             self._opener):
             if self._is_cancelled is not None and self._is_cancelled():
                 raise Cancelled()
-            built.append(IndexedMember.of(member_from_source(source)))
+            built.append(IndexedMember.of_source(member_from_source(source), source))
+            self._sources.append(source)
         return built
+
+
+def _stage_learner(learn: Callable[[Sequence[bytes]], Any],
+                   sources: int) -> Callable[[Sequence[bytes]], Any]:
+    """*learn* with the multi-key chain's reason: ``no path is identical in all N sources``."""
+    def run(keys: Sequence[bytes]) -> Any:
+        from memdiver.engine.pointer_paths import LearnedPaths
+
+        learned = learn(keys)
+        if learned.paths:
+            return learned
+        return LearnedPaths([], list(getattr(learned, "per_source", None) or []),
+                            f"no path is identical in all {sources} sources: {learned.reason}")
+    return run
 
 
 def _learn_each_label(paths: Sequence[str], labelled: Sequence[LabelledKey],
@@ -344,6 +433,7 @@ def _recipe_with_fallbacks(paths: Sequence[str], labelled: Sequence[LabelledKey]
         raise NoPointerPathError(f"no label has a pointer path identical in all {len(paths)} "
                                  f"sources or an anchor: " + _reasons(refused))
     diagnostics = _fallback_diagnostics(kept, refused, len(paths))
+    diagnostics.extend(thread_root_diagnostics({k.item.label: k.root for k in kept}))
     first = kept[0]
     key_length = len(first.keys[0])
     label_oracles = {k.item.label: _label_specs(k, diagnostics) for k in kept}
@@ -351,6 +441,8 @@ def _recipe_with_fallbacks(paths: Sequence[str], labelled: Sequence[LabelledKey]
     provenance = _multikey_provenance(paths, kept, refused, view)
     for k in kept:
         provenance["labels"][k.item.label]["locator"] = k.how
+        if k.root is not None:
+            provenance["labels"][k.item.label]["root_kind"] = k.root
     recipe = PluginRecipe(
         name=name, class_name=class_name or _class_name_for(name),
         description=description or "Secrets reached by pointer paths or anchors: "
@@ -364,7 +456,14 @@ def _recipe_with_fallbacks(paths: Sequence[str], labelled: Sequence[LabelledKey]
                     "diagnostics": diagnostics, "refused_labels": dict(refused),
                     "pointer_paths": {k.item.label: [p.describe() for p in k.paths]
                                       for k in kept},
-                    "label_locators": how}
+                    "label_locators": how,
+                    **_label_roots(kept)}
+
+
+def _label_roots(kept: Sequence[_LearnedLabel]) -> Dict[str, Any]:
+    """``{"label_roots": {label: root kind}}`` when the Windows precedence ran, else ``{}``."""
+    roots = {k.item.label: k.root for k in kept if k.root is not None}
+    return {"label_roots": roots} if roots else {}
 
 
 def _learn_label_with_fallbacks(paths: Sequence[str], item: LabelledKey, name: str,
@@ -372,25 +471,28 @@ def _learn_label_with_fallbacks(paths: Sequence[str], item: LabelledKey, name: s
                                 is_cancelled: Optional[Callable[[], bool]],
                                 opener: Optional[Callable[..., Any]], indexed: _IndexedSources
                                 ) -> Tuple[Optional[_LearnedLabel], str]:
-    """``(learned, "")``: module path, else value-rooted path, else anchor; or ``(None, why)``."""
+    """``(learned, "")``: the label by the root precedence (:meth:`_IndexedSources.stages`),
+    else by its anchor; or ``(None, why)`` naming every stage that ran.
+
+    On Windows minidumps whose heaps parse, the heap-bounded module-rooted, value-rooted and
+    thread-rooted paths come first and a window module path is recorded as
+    ``module_window``; elsewhere the thread-rooted paths come between the value-rooted path
+    and the anchor."""
+    from memdiver.engine.pointer_paths import learn_by_precedence
+
     keys = _keys_per_dump(paths, item.key_hex)
     try:
         occurrences = locate_occurrences(paths, keys, view=view, key_material=key_material,
                                          is_cancelled=is_cancelled, opener=opener)
     except RecipeError as exc:  # the key is in none of the sources: nothing can find it
         return None, str(exc)
-    reasons = []
-    for how, learn in ((LABEL_POINTER_PATH, indexed.learn),
-                       (LABEL_VALUE_PATH, indexed.learn_value)):
-        try:
-            learned = learn(keys)
-        except NoPointerPathError as exc:
-            reasons.append(f"{how}: {exc}")
-            continue
-        if learned.paths:
-            return _LearnedLabel(item, keys, occurrences, list(learned.paths), how), ""
-        reasons.append(f"{how}: no path is identical in all {len(paths)} sources: "
-                       f"{learned.reason}")
+    result = learn_by_precedence(indexed.stages(len(paths)), keys,
+                                 tolerate=(NoPointerPathError,))
+    if result.found is not None and result.stage is not None:
+        return _LearnedLabel(item, keys, occurrences, list(result.found.paths),
+                             _how(result.stage.name, result.root_kind),
+                             root=result.root_kind), ""
+    reasons = [f.stage.describe(f.learned) for f in result.failed]
     try:
         params, diagnostics = _label_anchor(occurrences, keys, item.label, name, view,
                                             key_material, opener)
@@ -398,6 +500,17 @@ def _learn_label_with_fallbacks(paths: Sequence[str], item: LabelledKey, name: s
         return None, "; ".join(reasons + [f"{LABEL_ANCHOR}: {exc}"])
     return _LearnedLabel(item, keys, occurrences, [], LABEL_ANCHOR, params,
                          tuple(diagnostics)), ""
+
+
+def _how(stage: str, root_kind: Optional[str]) -> str:
+    """The label's locator: the stage's own name, or for the heap-bounded stages the one
+    their root kind names (module -> pointer_path, value -> value_path, else thread_path)."""
+    from memdiver.engine.pointer_paths import ROOT_MODULE, ROOT_VALUE
+
+    if stage != LABEL_HEAP_BOUNDED:
+        return stage
+    return {ROOT_MODULE: LABEL_POINTER_PATH, ROOT_VALUE: LABEL_VALUE_PATH}.get(
+        root_kind or "", LABEL_THREAD_PATH)
 
 
 def _label_anchor(occurrences: Sequence[Any], keys: Sequence[bytes], label: str, name: str,

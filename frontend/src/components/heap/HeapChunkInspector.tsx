@@ -11,7 +11,9 @@ import { useShallow } from "zustand/react/shallow";
 
 import { useHeapFreeListData } from "@/hooks/useHeapData";
 import { selectHeapDump, useHeapStore } from "@/stores/heap-store";
-import { decodeChunkFlags, orderedExtraFields } from "./chunk-fields";
+import {
+  chunkAllocator, decodeChunkFlags, extraValueLabelKey, fieldLabelKeys, orderedExtraFields,
+} from "./chunk-fields";
 import { confidencePercent, formatAddress, formatFieldValue, formatFlags } from "./heap-format";
 import { jumpHexToVa, jumpHexToViewOffset } from "./heap-navigation";
 
@@ -40,8 +42,13 @@ export function HeapChunkInspector({ dumpPath }: Props) {
     && list.chunk_vas.includes(chunk.va)) : undefined;
   const next = linked?.chunk_vas[linked.chunk_vas.indexOf(chunk.va) + 1];
 
-  const flags = formatFlags(decodeChunkFlags(allocator, chunk.flags));
+  const owner = chunkAllocator(allocator, chunk);
+  const flags = formatFlags(decodeChunkFlags(owner, chunk.flags));
   const extra = orderedExtraFields(allocator, chunk);
+  const extraValue = (key: string, value: unknown) => {
+    const labelKey = extraValueLabelKey(owner, key, value);
+    return labelKey ? t(labelKey) : formatFieldValue(key, value);
+  };
   const row = (label: string, value: string, testId?: string) => (
     <>
       <dt className="md-text-muted">{label}</dt>
@@ -72,8 +79,8 @@ export function HeapChunkInspector({ dumpPath }: Props) {
           <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5" data-testid="heap-inspector-extra">
             {extra.map(([key, value]) => (
               <div key={key} className="contents" data-field={key}>
-                <dt className="font-mono md-text-muted">{t(`inspector.fieldLabels.${key}`, { defaultValue: key })}</dt>
-                <dd className="font-mono break-all">{formatFieldValue(key, value)}</dd>
+                <dt className="font-mono md-text-muted">{t(fieldLabelKeys(owner, key), { defaultValue: key })}</dt>
+                <dd className="font-mono break-all">{extraValue(key, value)}</dd>
               </div>
             ))}
           </dl>

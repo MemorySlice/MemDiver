@@ -12,6 +12,7 @@ from memdiver.app.tools_consensus import (
 )
 from memdiver.app.tools_pipeline import DEFAULT_MAX_RETURNED_REGIONS
 from memdiver.core.input_schemas import OUTPUT_FORMATS
+from memdiver.engine.consensus_reference import ReferenceStatus
 from memdiver.engine.key_location import (
     DEFAULT_KEY_CONTEXT,
     DEFAULT_MAX_KEY_OFFSETS,
@@ -128,8 +129,9 @@ class HeapAllocatorFields(BaseModel):
         default="auto",
         description=(
             "Allocator for the non-destructive heap-role annotation: auto, "
-            "ptmalloc2, dlmalloc, scudo, mallocng, jemalloc, golang, cpython, generic, or off "
-            "(no heap analysis)."
+            "ptmalloc2, dlmalloc, scudo, mallocng, jemalloc, golang, cpython, generic, "
+            "segment_heap (Windows segment heap), nt_heap (Windows NT heap), "
+            "or off (no heap analysis)."
         ),
     )
 
@@ -163,8 +165,14 @@ class MixedCohortFields(BaseModel):
     )
 
 
+class ConsensusBuildOptions(BaseModel):
+    align_by: str = "auto"
+    frames: str = "all"
+    propagate: bool = False
+
+
 class ConsensusRequest(KeyMaterialFields, RegionFilterFields, MemoryOverrideFields,
-                       HeapAllocatorFields, MixedCohortFields):
+                       HeapAllocatorFields, MixedCohortFields, ConsensusBuildOptions):
     """Request body for consensus matrix computation."""
 
     dump_paths: list[str]
@@ -312,6 +320,66 @@ class ConsensusRegionsRequest(RegionFilterFields, MemoryOverrideFields, HeapAllo
     include_anchor_offsets: bool = True
     normalize: bool = False
     keys: list[AlignedWindowKey] = Field(default_factory=list)
+
+
+class ConsensusReferenceRequest(RegionFilterFields, MemoryOverrideFields, HeapAllocatorFields,
+                                MixedCohortFields, ConsensusBuildOptions):
+    consensus_id: str | None = None
+    dump_paths: list[str] | None = None
+    normalize: bool = False
+    keys: list[AlignedWindowKey] = Field(default_factory=list)
+
+
+class ConsensusReferenceRowsRequest(ConsensusReferenceRequest):
+    after: int = -1
+    limit: int = 100
+
+
+class ConsensusReferenceCheckRequest(ConsensusReferenceRequest):
+    build_id: str
+    source_row: int
+    byte_offset: int
+    target_row: int
+
+
+class ConsensusReferenceLocation(BaseModel):
+    dump_path: str
+    view: Literal["raw", "vas", "va"]
+    va: str
+    offset: int | None
+
+
+class ConsensusReferenceRow(BaseModel):
+    slab_offset: int
+    length: int
+    label: str
+    state: str
+    members: list[ConsensusReferenceLocation]
+
+
+class ConsensusReferenceRowsResponse(BaseModel):
+    build_id: str
+    total: int
+    next_after: int | None
+    rows: list[ConsensusReferenceRow]
+
+
+class ConsensusReferenceObservation(BaseModel):
+    dump_index: int
+    status: ReferenceStatus
+    target_offset: int | None
+    source: ConsensusReferenceLocation
+    expected_target: ConsensusReferenceLocation
+
+
+class ConsensusReferenceCheckResponse(BaseModel):
+    build_id: str
+    source_row: int
+    byte_offset: int
+    target_row: int
+    observed_members: int
+    total_members: int
+    members: list[ConsensusReferenceObservation]
 
 
 class AnalysisCandidatesRequest(KeyMaterialFields, RegionFilterFields, MemoryOverrideFields,

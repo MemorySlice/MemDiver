@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useDumpStore } from "../../stores/dump-store";
 import { useConsensusRun, useConsensusStore } from "../../stores/consensus-store";
@@ -63,6 +64,7 @@ export function DumpList() {
   const toggleAslrNormalize = useDumpStore((s) => s.toggleAslrNormalize);
   const getSelectedDumpPaths = useDumpStore((s) => s.getSelectedDumpPaths);
 
+  const [propagate, setPropagate] = useState(false);
   const consensusLoading = useConsensusStore((s) => s.loading);
   const consensusError = useConsensusStore((s) => s.error);
   const consensusAvailable = useConsensusStore((s) => s.available);
@@ -108,7 +110,7 @@ export function DumpList() {
   const handleRunConsensus = () => {
     // Honours the selection instead of silently sweeping every loaded dump —
     // with nine imported, the old behaviour was a correctness surprise.
-    run(getSelectedDumpPaths(), aslrNormalize);
+    run(getSelectedDumpPaths(), aslrNormalize, propagate || undefined);
   };
 
   return (
@@ -304,6 +306,11 @@ export function DumpList() {
                 {t("consensus.aslrHint")}
               </p>
             )}
+
+            <label className="flex items-center gap-2">
+              <input type="checkbox" checked={propagate} onChange={(e) => setPropagate(e.target.checked)} />
+              {t("consensus.reference.enable")}
+            </label>
 
             <button
               onClick={handleRunConsensus}

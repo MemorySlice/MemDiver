@@ -68,9 +68,14 @@ def add_discover_parser(actions, key_value, pid_list) -> None:
     d.add_argument("--include-keys", action="store_true", dest="include_keys",
                    help="Add key_hex to the proven rows (secrets: off by default)")
     d.add_argument("--synthesize", metavar="NAME", dest="synth_name",
-                   help="Also emit plugin NAME from the proven keys")
-    d.add_argument("--hold-out", type=int, dest="hold_out", metavar="PID",
-                   help="Member that proves the plugin without teaching it (default: last)")
+                   help="Also emit plugin NAME from the proven keys; it is written to a "
+                        "temp dir (path printed) unless --synth-case is given -- move it "
+                        "out of the temp dir when it was derived from private data")
+    d.add_argument("--hold-out", type=int, dest="hold_out", metavar="MEMBER",
+                   help="Member that proves the plugin without teaching it (default: "
+                        "last): its member id -- the dump index (0-based) with N dumps, "
+                        "the pid with --image -- or else the process pid of exactly one "
+                        "member (.mdview/.msl)")
     d.add_argument("--synth-case", dest="synth_case", help="Existing case to store the plugin in")
     d.add_argument("-s", "--symbol-dir", action="append", dest="symbol_dirs", default=[],
                    metavar="DIR", help="ISF directory for the plugin's image proof (repeatable)")
@@ -115,6 +120,17 @@ def discover_kwargs(args: argparse.Namespace) -> Dict[str, Any]:
     return kwargs
 
 
+def _print_plugin_path(synthesis: Dict[str, Any]) -> None:
+    """The emitted plugin's full path on stderr, and a move hint when it is in a temp dir."""
+    path = synthesis.get("plugin_path")
+    if not path:
+        return
+    print(f"memdiver: plugin written to {path}", file=sys.stderr)
+    if not (synthesis.get("result") or {}).get("stored"):
+        print("memdiver: that is a temp dir; move the plugin out of it (or pass --synth-case) "
+              "when it was derived from private data", file=sys.stderr)
+
+
 def cmd_vol3_discover(args: argparse.Namespace) -> int:
     from memdiver.app.tools_discover import discover_keys_result
     payload = dict(discover_keys_result(**discover_kwargs(args)).payload)
@@ -123,5 +139,11 @@ def cmd_vol3_discover(args: argparse.Namespace) -> int:
         print(f"memdiver: verdict={payload['verdict']} proven_rows={keys} "
               f"slots={len(payload['key_slots'])} ({payload['verdict_reason']})",
               file=sys.stderr)
+        synthesis = payload.get("synthesis") or {}
+        if synthesis:
+            print(f"memdiver: synthesis={synthesis.get('status')} "
+                  f"{synthesis.get('code') or 'pairing=%s' % synthesis.get('pairing')} "
+                  f"labels={len(synthesis.get('labels') or [])}", file=sys.stderr)
+            _print_plugin_path(synthesis)
     emit(args, payload)
     return 0 if payload["verdict"] == "recovered" else EXIT_NOT_RECOVERED

@@ -75,6 +75,33 @@ def refusal(code: str, message: str, **details: Any) -> Dict[str, Any]:
     return {"code": code, "message": message, **details}
 
 
+def not_format_oracle_refusal() -> Dict[str, Any]:
+    """The named refusal for ``template="proven"`` with a non-format oracle."""
+    return refusal(
+        REFUSAL_NOT_FORMAT_ORACLE,
+        "template='proven' needs a first-party format oracle (memdiver.oracles, "
+        "armed as format:<KIND>); this run's oracle cannot prove a key inside a "
+        "plugin. Use template='anchor' or arm a format oracle.")
+
+
+def proven_template_precheck(emit_params: Optional[Mapping[str, Any]],
+                             oracle_path: Optional[Path],
+                             oracle_config: Optional[Mapping[str, Any]]) -> Optional[Dict[str, Any]]:
+    """The ``summary["emit"]`` refusal record a run can know at start, else ``None``.
+
+    ``None`` unless the run asked for ``template="proven"`` with an oracle that is
+    not a first-party format oracle. The pipeline records it up front so the
+    refusal is reported even when brute-force finds no hit and the emit stage
+    never reaches the template; a run that does hit re-derives the same record.
+    """
+    if not emit_params or emit_params.get("template", TEMPLATE_ANCHOR) != TEMPLATE_PROVEN:
+        return None
+    if first_party_format_kind(oracle_path, oracle_config) is not None:
+        return None
+    return {"template": TEMPLATE_PROVEN, "plugin_path": None,
+            "refusal": not_format_oracle_refusal()}
+
+
 def emit_proven_plugin(
     hit: Mapping[str, Any],
     emit_params: Mapping[str, Any],
@@ -95,11 +122,7 @@ def emit_proven_plugin(
     emit("stage_start", stage=_STAGE, pct=0.0, msg=f"template={TEMPLATE_PROVEN}")
     kind = first_party_format_kind(inputs.oracle_path, inputs.oracle_config)
     if kind is None:
-        return _refused(emit, refusal(
-            REFUSAL_NOT_FORMAT_ORACLE,
-            "template='proven' needs a first-party format oracle (memdiver.oracles, "
-            "armed as format:<KIND>); this run's oracle cannot prove a key inside a "
-            "plugin. Use template='anchor' or arm a format oracle."))
+        return _refused(emit, not_format_oracle_refusal())
     output_dir.mkdir(parents=True, exist_ok=True)
     name = str(emit_params.get("name", "memdiver_plugin"))
     result = _synthesize(hit, name, kind, inputs, emit, is_cancelled, output_dir)

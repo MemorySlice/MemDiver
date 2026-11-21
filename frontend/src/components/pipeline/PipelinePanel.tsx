@@ -21,6 +21,8 @@ import { cancelPipelineRun, getPipelineRun } from "@/api/pipeline";
 import { useFtueStore } from "@/ftue/store";
 import { useTaskProgress } from "@/hooks/useTaskProgress";
 import { FunnelChart } from "@/components/pipeline/run/FunnelChart";
+import { EmitRefusalNotice } from "@/components/pipeline/run/EmitRefusalNotice";
+import { EscalationVerdict } from "@/components/pipeline/run/EscalationVerdict";
 import { HitsList, PipelineRunDashboard, RunDiagnostics } from "@/components/pipeline/run/PipelineRunDashboard";
 import { ArtifactsTabs } from "@/components/pipeline/results/ArtifactsTabs";
 import { RefinePanel } from "@/components/pipeline/results/RefinePanel";
@@ -216,6 +218,8 @@ function ResultsView() {
        * warning such as `brute_force.partial_coverage`.
        */}
       <RunDiagnostics />
+      <EscalationVerdict />
+      <EmitRefusalNotice />
       <SurvivorCurve />
       <RefinePanel />
       <ArtifactsTabs />

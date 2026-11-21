@@ -11,7 +11,7 @@ FastAPI backend. Serves the built React bundle at `/` and the Marimo notebook at
 | `/api/inspect` | Hex, entropy, strings, structure overlay, VAS, module / process / connection / handle tables. |
 | `/api/heap` | Heap allocator analysis: allocator detection (`/detect`), whole-heap overview (`/summary`), paged/filtered chunk table (`/chunks`), chunk containing a VA or offset (`/chunk-at`), walked free lists (`/free-lists`), byte-role runs of a view window (`/roles`). Errors use the global `{error, code, category}` contract. |
 | `/api/sessions` | `.memdiver` session CRUD. |
-| `/api/tasks` | Background-task status + cancellation. |
+| `/api/tasks` | Background-task status + cancellation. A pipeline task record (`GET /api/tasks/{id}`, `GET /api/tasks/`, `GET /api/pipeline/runs/{id}`) carries an optional `run_summary`: `{"escalation"?: {verdict, hit_tier, inconclusive_reason, assumptions, offset, phi_star, phi0, coverage}, "emit"?: {template, refusal: {code, message}}}`, never key bytes. It is omitted when the run had neither an escalation nor an emit refusal, so default records are unchanged; the web UI rehydrates the escalation verdict and the emit refusal from it after a page reload. |
 | `/api/dumps` | Multipart upload → MSL convert. |
 | `/api/pcaps` | Packet-capture upload (`upload_dir/pcaps/`, 512 MiB cap), `validate` (arm) and `locate-field`. See [](../oracle/pcap_oracle.md). |
 | `/api/path` | File-browser — detects single-file / run-dir / dataset mode. |
@@ -25,7 +25,7 @@ FastAPI backend. Serves the built React bundle at `/` and the Marimo notebook at
 | `/api/scan` | Run an emitted YARA rule over dumps (`/yara`), score its firings against known key intervals (`/score`), and run an emitted Volatility3 plugin (`/verify-plugin`). |
 | `/api/settings` | User-chosen server settings persisted in `<memdiver home>/config.json`: `upload-dir` (GET/POST), file-browser `favourites` (GET/POST/DELETE) and `last-dir` (GET/PUT). |
 | `/api/docs` | Serves the repo's `docs/*.md` to the SPA's in-app help links. |
-| `/ws/tasks/{id}` | WebSocket progress stream (ring buffer + HTTP fallback). |
+| `/ws/tasks/{id}` | WebSocket progress stream (ring buffer + HTTP fallback). The terminal frame for a task that ended in an earlier server life carries the record's `run_summary` as `extra`. |
 | `/api/tasks/{id}/events` | HTTP backfill endpoint registered by the same WS router; returns buffered events when the WebSocket ring has rolled past a client's last-seen sequence. |
 | `/api/notebook/status` | Top-level status probe reporting whether the Marimo notebook mount at `/notebook` is available. |
 

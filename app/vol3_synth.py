@@ -939,6 +939,8 @@ def _synth_multikey(recipe: Any, extras: Dict[str, Any], labelled: _SynthLabelle
                "refused": dict(extras.get("refused_labels") or {})}
     if extras.get("label_locators"):  # {label: pointer_path | value_path | anchor}
         summary["locators"] = dict(extras["label_locators"])
+    if extras.get("label_roots"):  # Windows heap-bounded precedence: {label: root kind}
+        summary["roots"] = dict(extras["label_roots"])
     return _SynthMultiKey(LabelJudge(chains), keys, image_keys, summary)
 
 

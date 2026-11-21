@@ -40,6 +40,9 @@ view) or from an image-EXTRACTED ``.msl``'s effective VAS map (which
 from __future__ import annotations
 
 import bisect
+import ntpath
+import posixpath
+import re
 from dataclasses import dataclass
 from typing import (Any, Collection, Dict, FrozenSet, List, NamedTuple, Optional, Sequence,
                     Tuple)
@@ -78,8 +81,13 @@ class AlignmentVma:
 
     @property
     def is_module(self) -> bool:
-        """A file mapping with a real path (``<unresolved>`` names never key)."""
-        return self.file_backed and self.name.startswith("/")
+        """A file mapping with a real path (``<unresolved>`` names never key).
+
+        A Windows path (``C:\\...`` / ``\\\\server\\...``, a minidump's module
+        list) is as real as a POSIX one.
+        """
+        return self.file_backed and (self.name.startswith("/")
+                                     or is_windows_path(self.name))
 
     @property
     def is_va_keyable_anon(self) -> bool:
@@ -95,6 +103,27 @@ class AlignmentVma:
                 and not self.vm_flags & VM_SHARED)
 
 
+# -- module names ------------------------------------------------------------------
+
+_WINDOWS_PATH = re.compile(r"^(?:[A-Za-z]:[\\/]|\\\\)")
+
+
+def is_windows_path(name: str) -> bool:
+    """``C:\\dir\\x.dll`` / ``c:/dir/x.dll`` / ``\\\\server\\share\\x.dll``."""
+    return bool(_WINDOWS_PATH.match(name or ""))
+
+
+def module_basename(path: str) -> str:
+    """The file name of a module path: POSIX as before, Windows split on ``\\`` too.
+
+    A POSIX path keeps :func:`posixpath.basename` exactly (a ``\\`` is a legal
+    character in a Linux file name), so Linux recipes are unchanged.
+    """
+    if is_windows_path(path):
+        return ntpath.basename(path)
+    return posixpath.basename(path)
+
+
 # -- VMA listings ------------------------------------------------------------------
 
 def alignment_vmas(source: Any) -> Optional[List[AlignmentVma]]:
@@ -104,7 +133,7 @@ def alignment_vmas(source: Any) -> Optional[List[AlignmentVma]]:
     image-extracted ``.msl`` -- they keep the alignment they always had.
     """
     if getattr(source, "format_name", "") == "msl":
-        return _extracted_msl_vmas(source)
+        return _extracted_msl_vmas(source) or _minidump_msl_vmas(source)
     listing = getattr(source, "vmas", None)
     if not (callable(listing) and getattr(source, "supports_va_alignment", False)):
         return None
@@ -142,14 +171,67 @@ def _extracted_msl_vmas(source: Any) -> Optional[List[AlignmentVma]]:
     return vmas or None
 
 
-def _rwx_from_protection_bits(bits: int) -> str:
+def is_minidump_module_msl(source: Any) -> bool:
+    """An ``.msl`` imported from a Windows minidump that carries a module list.
+
+    Such a slice holds every committed region at its real VA and names each
+    image by the module list, so it is VA / module-relative alignable. A
+    minidump ``.msl`` written before the ModuleListStream was imported has no
+    module entries and keeps its flat file-offset fallback.
+    """
+    if getattr(source, "format_name", "") != "msl":
+        return False
+    from memdiver.msl.source_format import reader_is_minidump_import
+    reader = source.get_reader()
+    return reader_is_minidump_import(reader) and bool(reader.collect_modules())
+
+
+def _minidump_msl_vmas(source: Any) -> Optional[List[AlignmentVma]]:
+    """One :class:`AlignmentVma` per committed region of a minidump ``.msl``.
+
+    A region inside a module's ``[base, base + size)`` takes the module path; a
+    STACK region is named ``[stack]`` (never a pointer target, never keyed);
+    copy-on-write counts as writable (an image's not-yet-written ``.data``
+    pages are ``PAGE_WRITECOPY``).
+    """
+    if not is_minidump_module_msl(source):
+        return None
+    from memdiver.msl.enums import RegionType
+    reader = source.get_reader()
+    modules = sorted((int(m.base_addr), int(m.base_addr) + int(m.module_size), str(m.path))
+                     for m in reader.collect_modules())
+    starts = [m[0] for m in modules]
+    file_types = {int(RegionType.IMAGE), int(RegionType.MAPPED_FILE)}
+    vmas = []
+    for region in reader.collect_regions():
+        base, rtype = int(region.base_addr), int(region.region_type)
+        name = "[stack]" if rtype == int(RegionType.STACK) else \
+            _module_path_at(base, starts, modules)
+        vmas.append(AlignmentVma(base, base + int(region.region_size), name,
+                                 rtype in file_types, False,
+                                 _rwx_from_protection_bits(int(region.protection),
+                                                           cow_writable=True)))
+    return vmas or None
+
+
+def _module_path_at(va: int, starts: Sequence[int],
+                    modules: Sequence[Tuple[int, int, str]]) -> str:
+    """Path of the module whose image holds *va*, else ``""``."""
+    i = bisect.bisect_right(starts, va) - 1
+    if i >= 0 and va < modules[i][1]:
+        return modules[i][2]
+    return ""
+
+
+def _rwx_from_protection_bits(bits: int, *, cow_writable: bool = False) -> str:
     """``"rw-"``-style string of an MSL ``Protection`` bit set (guard has none)."""
     from memdiver.msl.enums import Protection
     if bits & int(Protection.GUARD):
         return "---"
-    return "".join(flag if bits & int(bit) else "-" for flag, bit in
-                   (("r", Protection.READ), ("w", Protection.WRITE),
-                    ("x", Protection.EXECUTE)))
+    write = int(Protection.WRITE) | (int(Protection.COW) if cow_writable else 0)
+    return "".join(flag if bits & bit else "-" for flag, bit in
+                   (("r", int(Protection.READ)), ("w", write),
+                    ("x", int(Protection.EXECUTE))))
 
 
 # -- layout comparison -------------------------------------------------------------

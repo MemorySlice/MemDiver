@@ -51,20 +51,32 @@ from memdiver.core.module_relative import (MODULE_KEY_PREFIX, AlignmentVma,
 from memdiver.core.region_align import AlignedSlice
 
 __all__ = [
-    "DEFAULT_MAX_DEPTH", "DEFAULT_MAX_PAIRS", "DEFAULT_WINDOW",
+    "DEFAULT_MAX_DEPTH", "DEFAULT_MAX_PAIRS", "DEFAULT_WINDOW", "UNPARSED_HEAP_WINDOW",
+    "WINDOWS_HEAP_KINDS",
     "EXTENT_ALLOCATOR", "EXTENT_WINDOW",
     "ObjectExtent", "ObjectProvider", "MemoryReader", "HeapLayoutObjects",
     "GoHeapObjects", "go_slot_state", "CPythonHeapObjects",
-    "PrivateRanges", "Member", "member_from_source", "SlotRun",
+    "PrivateRanges", "Member", "member_from_source", "windows_heap_bounded_member",
+    "pointer_window_of", "SlotRun",
     "module_slot_runs", "PairedObject", "PropagationResult", "propagate",
     "paired_slices",
 ]
 
-WORD = 8
+POINTER_DTYPE = np.dtype("<u8")
+WORD = POINTER_DTYPE.itemsize
 PAGE = 0x1000
 DEFAULT_MAX_DEPTH = 4
 DEFAULT_MAX_PAIRS = 20_000
 DEFAULT_WINDOW = 128
+#: Pointer window of a member whose heap no parser bounds (a Windows minidump:
+#: the NT heap encodes its chunk headers). OpenSSH's ``session_state`` holds
+#: ``newkeys[]`` ~0x400 bytes in, beyond the 64-byte default; a wider window
+#: admits more coincidental paths, which ``learn_common_paths`` (identical in
+#: every learner) and the held-out proof then have to reject.
+UNPARSED_HEAP_WINDOW = 0x800
+#: Allocators (:class:`~memdiver.heap.model.AllocatorKind` values) whose parsed
+#: layout bounds a Windows minidump member's objects instead of that window.
+WINDOWS_HEAP_KINDS = frozenset({"segment_heap", "nt_heap"})
 EXTENT_ALLOCATOR = "allocator"
 EXTENT_WINDOW = "window"
 STATE_IN_USE = "in_use"
@@ -176,6 +188,10 @@ class Member:
     vmas: Sequence[AlignmentVma]
     keyer: ModuleRelativeKeyer = field(init=False)
     private: PrivateRanges = field(init=False)
+    #: Bytes before a target a pointer may enter when no allocator bounds the
+    #: object (``None``: the caller's window). Set for a Windows minidump member
+    #: whose NT / segment heap does not parse (:data:`UNPARSED_HEAP_WINDOW`).
+    pointer_window: Optional[int] = None
 
     def __post_init__(self) -> None:
         self.keyer = ModuleRelativeKeyer(self.vmas)
@@ -256,14 +272,79 @@ def member_from_source(source: Any, allocator: str = "auto") -> Member:
     chunks on glibc processes, the validated ``mspan`` slots
     (:class:`GoHeapObjects`) on Go processes; a source whose allocator is
     unknown pairs by window only. ``"cpython"`` (auto-detected on a Python process) pairs
-    Python objects at their exact extent (:class:`CPythonHeapObjects`).
+    Python objects at their exact extent (:class:`CPythonHeapObjects`). A Windows
+    minidump ``.msl`` pairs by an :data:`UNPARSED_HEAP_WINDOW` window
+    (:func:`_unparsed_heap_member`); the blocks of its parsed segment / NT heap bound
+    it only in the synthesis precedence (:func:`windows_heap_bounded_member`): on the
+    real Windows OpenSSH sessions every module-rooted path to the session keys crosses
+    a heap-block boundary, so block bounds alone find no module path there.
     """
+    from memdiver.core.module_relative import is_minidump_module_msl
     from memdiver.heap.analyze import analyze_heap_in_context
     from memdiver.heap.memory import VaMemory
 
+    if allocator == "auto" and is_minidump_module_msl(source):
+        return _unparsed_heap_member(source)
     layout, ctx = analyze_heap_in_context(source, allocator)
     return Member(memory=VaMemory(source), objects=_objects_of(source, layout, ctx),
                   vmas=alignment_vmas(source) or [])
+
+
+def windows_heap_bounded_member(source: Any) -> Optional[Member]:
+    """A Windows minidump ``.msl``'s member bounded by its parsed heap's blocks, else ``None``.
+
+    The segment heap (with the NT heap's chunks composed in, tagged
+    ``extra["allocator"]``) or the NT heap gives every block its user-data extent and
+    state, read like any other layout (:class:`HeapLayoutObjects`): busy blocks pair at
+    their size and are followed, freed blocks are stale copies, allocator metadata is a
+    non-followable header; a target outside every parsed block is unknown to the
+    allocator, as on glibc. ``None`` for any other source and for a minidump whose
+    segment / NT heap parses no blocks (``windows_heap_bounded_member(s) or
+    _unparsed_heap_member(s)`` is the window fallback). The synthesis precedence
+    (``engine.pointer_paths.learn_windows_bounded_paths``) runs only when EVERY source has
+    one, so a path it records as heap-bounded never crossed a window-guessed object.
+    """
+    from memdiver.core.module_relative import is_minidump_module_msl
+
+    if not is_minidump_module_msl(source):
+        return None
+    layout = _windows_heap_layout(source)
+    return None if layout is None else _minidump_member(source, HeapLayoutObjects(layout))
+
+
+def _windows_heap_layout(source: Any) -> Optional[Any]:
+    """The source's auto-detected Windows heap layout, ``None`` unless it has chunks."""
+    from memdiver.heap.analyze import analyze_heap_in_context
+
+    layout, _ctx = analyze_heap_in_context(source, "auto")
+    kind = getattr(layout.allocator, "value", layout.allocator)
+    return layout if kind in WINDOWS_HEAP_KINDS and layout.chunks else None
+
+
+def _unparsed_heap_member(source: Any) -> Member:
+    """A Windows minidump member: window pairing only, :data:`UNPARSED_HEAP_WINDOW` wide.
+
+    The default for a minidump (and the fallback when no NT / segment heap parses); the
+    generic boundary-tag heuristic would read the XOR-encoded ``_HEAP_ENTRY``
+    headers as size chains of unknown state, which marks every target not
+    followable.
+    """
+    return _minidump_member(source, _NoObjects(), UNPARSED_HEAP_WINDOW)
+
+
+def _minidump_member(source: Any, objects: ObjectProvider,
+                     pointer_window: Optional[int] = None) -> Member:
+    """A Windows minidump member over *objects* (the VAs and modules of the source)."""
+    from memdiver.heap.memory import VaMemory
+
+    return Member(memory=VaMemory(source), objects=objects, vmas=alignment_vmas(source) or [],
+                  pointer_window=pointer_window)
+
+
+def pointer_window_of(member: Any) -> int:
+    """The bytes before a target a pointer may enter that *member* itself declares
+    (:attr:`Member.pointer_window`; 0 when it declares none or is no :class:`Member`)."""
+    return getattr(member, "pointer_window", None) or 0
 
 
 def _objects_of(source: Any, layout: Any, ctx: Any = None) -> ObjectProvider:
@@ -353,6 +434,7 @@ class PairedObject:
     extent_source: str
     state: str = STATE_IN_USE
     entry_offset: int = 0
+    member_lengths: Tuple[int, ...] = ()
 
     def to_dict(self) -> Dict[str, Any]:
         return {"length": self.length, "member_vas": [hex(v) for v in self.member_vas],
@@ -380,7 +462,7 @@ def _read_words(memory: MemoryReader, va: int, n_words: int) -> Tuple[np.ndarray
         data = memory.read(pos, stop - pos)
         if data is not None:
             i, n = (pos - va) // WORD, (stop - pos) // WORD
-            words[i:i + n] = np.frombuffer(data[:n * WORD], dtype="<u8")
+            words[i:i + n] = np.frombuffer(data[:n * WORD], dtype=POINTER_DTYPE)
             valid[i:i + n] = True
         pos = stop
     return words, valid
@@ -440,7 +522,10 @@ class _Propagator:
                  already_aligned: Optional[AlignedPredicate] = None) -> None:
         self.members = members
         self.already_aligned = already_aligned
-        self.max_depth, self.max_pairs, self.window = max_depth, max_pairs, window
+        self.max_depth, self.max_pairs = max_depth, max_pairs
+        # Members that declare a wider window (no allocator bounds their objects)
+        # widen it for the whole group; the default stays the caller's window.
+        self.window = max([window] + [pointer_window_of(m) for m in members])
         self.paired: Dict[Tuple[int, ...], PairedObject] = {}
         self.stale: Dict[Tuple[int, ...], PairedObject] = {}
         self.claims: List[Dict[int, Tuple[int, ...]]] = [{} for _ in members]
@@ -518,7 +603,7 @@ class _Propagator:
         if not all(self._captured(m, e.start, size) for m, e in zip(self.members, found)):
             self.counts["uncaptured"] += 1
             return None
-        return [ObjectExtent(e.start, size, e.state) for e in found]
+        return found
 
     def _common_size(self, found: List[ObjectExtent]) -> Optional[int]:
         """The paired length: the smallest size, if all agree within the slack."""
@@ -640,8 +725,9 @@ def _paired_object(cand: _Candidate) -> PairedObject:
     first = cand.extents[0]
     source = EXTENT_WINDOW if first.state == STATE_UNKNOWN else EXTENT_ALLOCATOR
     stale = sorted({e.state for e in cand.extents if e.state in STALE_STATES})
-    return PairedObject(first.size, cand.starts, cand.path, cand.depth, source,
-                        stale[0] if stale else first.state, cand.entry)
+    lengths = tuple(e.size for e in cand.extents)
+    return PairedObject(min(lengths), cand.starts, cand.path, cand.depth, source,
+                        stale[0] if stale else first.state, cand.entry, lengths)
 
 
 def _report(prop: _Propagator, seconds: float) -> Dict[str, Any]:

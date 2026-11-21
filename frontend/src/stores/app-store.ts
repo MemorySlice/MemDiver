@@ -6,17 +6,25 @@ import { useAnalysisStore } from "@/stores/analysis-store";
 import { useResultsStore } from "@/stores/results-store";
 import { useDumpStore } from "@/stores/dump-store";
 import { useDumpRailStore } from "@/stores/dump-rail-store";
-import { useHexStore } from "@/stores/hex-store";
+import { useHexStore, type HexViewMode } from "@/stores/hex-store";
 import { useStringsStore } from "@/stores/strings-store";
 import { useMultiHexStore } from "@/stores/multi-hex-store";
 import { useConsensusStore } from "@/stores/consensus-store";
 import { useConsensusIncrementalStore } from "@/stores/consensus-incremental-store";
 import { useVarianceRegionsStore } from "@/stores/variance-regions-store";
+import { useDiscoverJobStore } from "@/stores/discover-job-store";
 import { useVerificationStore } from "@/stores/verification-store";
 import { useOverlayRenderStore } from "@/stores/overlay-render-store";
 import { useOverlayDetailStore } from "@/stores/overlay-detail-store";
 import { useRegionSelectionStore } from "@/stores/region-selection-store";
 import { specToCategories } from "@/components/import/region-categories";
+
+interface HexFocus {
+  offset: number;
+  length: number;
+  dumpPath?: string;
+  view?: HexViewMode;
+}
 
 /** All algorithms that can run on a single dump file. */
 export const SINGLE_FILE_ALGORITHMS = [
@@ -106,7 +114,7 @@ interface AppState {
   selectedAlgorithms: AlgorithmName[];
 
   // Hex viewer focus
-  hexFocus: { offset: number; length: number } | null;
+  hexFocus: HexFocus | null;
   hasCandidateKeys: boolean;
   fullWidthHex: boolean;
 
@@ -150,7 +158,7 @@ interface AppState {
    */
   restoreSession: (snap: SessionSnapshot) => Promise<void>;
   setLastSavedDigest: (digest: string | null) => void;
-  setHexFocus: (focus: { offset: number; length: number } | null) => void;
+  setHexFocus: (focus: HexFocus | null) => void;
   setHasCandidateKeys: (has: boolean) => void;
   toggleFullWidthHex: () => void;
 }
@@ -384,6 +392,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     useDumpStore.getState().clearAll();
     useHexStore.getState().reset();
     useStringsStore.getState().clear();
+    useDiscoverJobStore.getState().reset();
     // The overlay/consensus family. These were omitted when the list above was
     // written, so a new session used to open holding the PREVIOUS session's
     // consensus, panes, variance regions, rail weights and -- worst of the set

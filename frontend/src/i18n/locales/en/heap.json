@@ -14,6 +14,8 @@
     "jemalloc": "jemalloc",
     "golang": "Go runtime (mheap)",
     "cpython": "CPython (pymalloc + malloc)",
+    "segment_heap": "Windows segment heap",
+    "nt_heap": "Windows NT heap",
     "generic": "Generic (heuristic)",
     "unknown": "Unknown allocator"
   },
@@ -161,7 +163,53 @@
       "refcnt": "Reference count",
       "residue": "Freed-object residue",
       "pool_va": "pymalloc pool",
-      "szidx": "Size class index"
+      "szidx": "Size class index",
+      "component": "Heap component",
+      "block_size": "Block size",
+      "unused_bytes": "Unused bytes",
+      "unused_bytes_raw": "Unused bytes (raw header byte)",
+      "heap_va": "Heap",
+      "heap_role": "Heap role",
+      "subsegment_va": "Subsegment",
+      "page_offset_ok": "Page offset check",
+      "range_flags": "Page range flags",
+      "opaque": "Undecoded (opaque)",
+      "unverified": "Unverified layout",
+      "meta": "Allocator metadata",
+      "stop_reason": "Walk stopped because",
+      "segment_va": "Heap segment",
+      "entry_va": "Heap entry",
+      "segment_offset": "Segment offset",
+      "user_blocks_va": "UserBlocks",
+      "reserve_size": "Reserved size",
+      "header_flags": "Header flags",
+      "header_size_field": "Header size field",
+      "profile": "Layout profile",
+      "context": "Segment context",
+      "complete": "Walked to end",
+      "block_count": "Block count",
+      "free_count": "Free count",
+      "bitmap_layout": "Bitmap layout",
+      "node_va": "Tree node"
+    },
+    "allocatorFieldLabels": {
+      "segment_heap": {
+        "allocator": "Heap allocator",
+        "index": "Block index in subsegment",
+        "residue": "Freed-block residue"
+      },
+      "nt_heap": {
+        "allocator": "Heap allocator",
+        "index": "Block index in subsegment",
+        "residue": "Freed-block residue"
+      }
+    },
+    "windowsComponents": {
+      "lfh": "LFH (low-fragmentation heap)",
+      "vs": "VS (variable size)",
+      "backend": "Backend",
+      "large": "Large allocation",
+      "meta": "Heap metadata"
     },
     "previous": "Previous chunk",
     "next": "Next chunk",
@@ -232,7 +280,7 @@
       "off": "Off",
       "offHint": "Ignore heap roles entirely.",
       "user_data": "User data only",
-      "user_dataHint": "Keep only chunk user data (live and freed payload, freed flagged); ptmalloc2 and CPython heaps only."
+      "user_dataHint": "Keep only chunk user data (live and freed payload, freed flagged); ptmalloc2, CPython and Windows segment / NT heaps only."
     }
   },
   "locate": {

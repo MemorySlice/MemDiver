@@ -43,6 +43,8 @@ import { ConnectionList } from "@/components/msl/ConnectionList";
 import { HandleList } from "@/components/msl/HandleList";
 import { ReservedBlocksList } from "@/components/msl/ReservedBlocksList";
 import { useKeyboardShortcuts } from "@/hooks/useKeyboardShortcuts";
+import { ConsensusReferenceCheck } from "@/components/analysis/ConsensusReferenceCheck";
+import { HexFocusBridge } from "@/components/hex/HexFocusBridge";
 import { HexViewer } from "@/components/hex/HexViewer";
 import { MultiHexViewer } from "@/components/hex/MultiHexViewer";
 import { HexOverlayPane } from "@/components/hex/HexOverlayPane";
@@ -378,21 +380,6 @@ function Sidebar({ context, onAgent, openVol3, vol3Target, imageSettingsRequest,
 function HeapModeBridge() {
   const activeDump = useActiveDump();
   useHeapModeLayer(activeDump?.path ?? null);
-  return null;
-}
-
-function HexFocusBridge() {
-  const hexFocus = useAppStore((s) => s.hexFocus);
-  const setHexFocus = useAppStore((s) => s.setHexFocus);
-  const scrollToOffset = useHexStore((s) => s.scrollToOffset);
-
-  useEffect(() => {
-    if (hexFocus) {
-      scrollToOffset(hexFocus.offset);
-      setHexFocus(null);
-    }
-  }, [hexFocus, scrollToOffset, setHexFocus]);
-
   return null;
 }
 
@@ -1069,6 +1056,7 @@ function BottomTabs({ context, vol3TargetRef, vol3RunRequest }: {
         {activeTab === "consensus" && (
           <div className="space-y-2">
             <ConsensusChart onNavigate={setTab} />
+            <ConsensusReferenceCheck />
             {/* The ranked candidate list belongs under the histogram it
                 explains, not behind a new tab: the analyst who just ran a
                 consensus is already here. */}

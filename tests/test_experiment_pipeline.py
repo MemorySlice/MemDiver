@@ -241,7 +241,7 @@ def test_experiment_result_no_tools_raises_missing_backend(monkeypatch,
             output_dir=str(tmp_path / "out"),
         )
     assert exc.value.category == ErrorCategory.PRECONDITION
-    assert exc.value.code == "missing_backend"
+    assert exc.value.code == "capture.extra_required"
 
 
 def test_experiment_result_cancelled_raises(monkeypatch, target_file, tmp_path):

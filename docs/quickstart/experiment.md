@@ -29,7 +29,7 @@ sudo dnf install lldb
 
 ## First experiment
 
-1. `pip install memdiver` — `frida-tools` + `memslicer` are part of the default install. Optionally `brew install --cask` Xcode CLT or `apt install lldb` for the LLDB backend.
+1. Run `python -m pip install 'memdiver[capture]'` in the environment that starts MemDiver. Use a separate environment if you also use Marimo. Install Fridump separately if you select that backend. For LLDB, run `xcode-select --install` on macOS or `apt install lldb` on Debian or Ubuntu.
 2. Write a target script that prints `MEMDIVER_PID=<pid>`, `MEMDIVER_KEY=<hex>`, `MEMDIVER_IV=<hex>`, `MEMDIVER_READY=1` on stdout, then idles with the key in memory.
 3. Run:
 

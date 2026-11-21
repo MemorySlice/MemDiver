@@ -258,7 +258,7 @@ memdiver locate-key dumps/ --key-hex '<hex>' --allocator ptmalloc2 -o loc.json
 The JSON payload carries the heap data as it is. On stderr, `consensus`
 prints a `heap status=...` line, and `analyze-candidates` and `locate-key`
 print one line per chunk-resident candidate or hit, with hits in freed chunks
-marked `residual`. `search-reduce` takes `--allocator {auto,ptmalloc2,off}`
+marked `residual`. `search-reduce` takes `--allocator {auto,cpython,ptmalloc2,segment_heap,off}`
 (default `auto`): it uses the heap projections a session begun with
 `consensus-begin --size N --allocator auto` recorded, else the
 `--reference-dump` alone, and `--allocator off` keeps the historical payload.

@@ -53,6 +53,44 @@ export interface EmitParams {
   hit_index?: number;
   min_static_ratio?: number;
   variance_threshold?: number | null;
+  /**
+   * ``"anchor"`` (the backend default) or ``"proven"``. The form leaves this
+   * unset for the default so an unchanged request body is byte-identical.
+   */
+  template?: EmitTemplate;
+}
+
+/** Mirrors ``EmitParams.template`` in api/routers/pipeline.py. */
+export type EmitTemplate = "anchor" | "proven";
+
+/**
+ * Mirrors the verdict constants in engine/auto_floor.py. Kept as a closed union
+ * with an open ``string`` escape on the wire type so a newer backend verdict
+ * degrades to its raw name instead of crashing the view.
+ */
+export type EscalationVerdictName =
+  | "RECOVERED"
+  | "FLOOR_WAS_TOO_HIGH"
+  | "ABSENT"
+  | "INCONCLUSIVE";
+
+/** ``summary["escalation"]`` from the run's ``done`` event (``escalation_verdict``). */
+export interface EscalationVerdict {
+  verdict: EscalationVerdictName | string;
+  key_hex?: string | null;
+  offset?: number | null;
+  phi_star?: number | null;
+  phi0?: number | null;
+  coverage?: number | null;
+  hit_tier?: string | null;
+  inconclusive_reason?: string | null;
+  assumptions?: string[];
+}
+
+/** ``summary["emit"].refusal`` when ``template="proven"`` was refused. */
+export interface EmitRefusal {
+  code: string;
+  message?: string;
 }
 
 export interface ScudoParams {
@@ -78,6 +116,8 @@ export interface PipelineRunRequest {
   brute_force?: BruteForceParams;
   nsweep?: NSweepParams | null;
   emit?: EmitParams | null;
+  /** Opt-in floor-free fall-through; produces ``summary["escalation"]``. */
+  escalate?: boolean;
   // The server refuses this together with `reduce` thresholds, `nsweep` or
   // `emit`, which all need a positional consensus.
   scudo?: ScudoParams;
@@ -549,6 +589,18 @@ export interface TaskRecord {
   /** Structured failure, e.g. `{code: "memory_budget_exceeded", estimate_bytes, budget_bytes, details}`. */
   error_info?: Record<string, unknown> | null;
   schema_version: number;
+  /**
+   * The persisted, non-secret run summary (no key bytes): the escalation
+   * verdict and the emit refusal, so a reload can repaint them. Absent on a
+   * run that had neither, and on every record written before the field existed.
+   */
+  run_summary?: RunSummary | null;
+}
+
+/** ``TaskRecord.run_summary`` -- the slice of ``done.extra`` a reload keeps. */
+export interface RunSummary {
+  escalation?: EscalationVerdict | null;
+  emit?: { template?: string | null; refusal?: EmitRefusal | null } | null;
 }
 
 // ---- endpoints ----

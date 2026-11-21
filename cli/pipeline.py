@@ -109,7 +109,7 @@ def _search_reduce_generic(args: argparse.Namespace, allocator: str) -> int:
     also driven by hand-built ``argparse.Namespace`` objects that predate the
     flags; an omitted flag reproduces the pre-flag reduction exactly.
 
-    ``--allocator`` (auto | ptmalloc2 | off) makes the reduction heap-aware:
+    ``--allocator`` (auto | a reduce-ready allocator | off) makes the reduction heap-aware:
     the session's merged heap projections (or the reference dump's, for a
     session without them) are written as ``heap_roles.npz`` beside the scratch
     variance, and the payload gains a compact ``heap`` block. A Namespace

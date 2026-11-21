@@ -315,6 +315,27 @@ def test_recipe_from_pointer_paths_refuses_flat_dumps(tmp_path):
         vr.recipe_from_pointer_paths([str(dump)], KEY.hex(), oracle_kind="derived-state")
 
 
+def test_the_flat_refusal_names_every_qualifying_input_and_a_moduleless_minidump(
+        tmp_path, monkeypatch):
+    """Minidump ``.msl`` with a module list qualify (refusal text says so); one imported
+    without a module list is named as such."""
+    import contextlib
+
+    from memdiver.core import module_relative
+    from memdiver.msl import source_format
+
+    flat = SimpleNamespace(format_name="msl", get_reader=lambda: "reader")
+    monkeypatch.setattr(module_relative, "alignment_vmas", lambda source: None)
+    monkeypatch.setattr(source_format, "reader_is_minidump_import", lambda reader: True)
+    with pytest.raises(vr.NoPointerPathError) as info:
+        with contextlib.ExitStack() as stack:
+            vr._open_pointer_sources(stack, [str(tmp_path / "old.msl")], None,
+                                     lambda path, **_kw: contextlib.nullcontext(flat))
+    text = str(info.value)
+    assert "minidump .msl with a module list" in text and "image-extracted .msl" in text
+    assert "old.msl (a minidump .msl without a module list)" in text
+
+
 def test_proven_full_image_rows_carry_the_path_label():
     from memdiver.app.vol3_synth import _synth_rows_proven
 

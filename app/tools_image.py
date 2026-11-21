@@ -513,11 +513,14 @@ def _extract_payload(result: Any, view_path: Path, ranges: Sequence[Any]) -> Dic
 
 
 def image_extract_process_result(view_path: str, out_path: str,
-                                 share_pids: Optional[Sequence[int]] = None) -> "ServiceResult":
+                                 share_pids: Optional[Sequence[int]] = None,
+                                 threads: bool = False) -> "ServiceResult":
     """Extract the process of a process view into an ``.msl`` at ``out_path``.
 
     With a kernel profile the page share classes are appended as the ``.msl`` share-class
     block, relative to the process alone or to ``share_pids`` (its sibling group).
+    With ``threads`` each thread's saved user registers are written as Thread Context
+    blocks and the payload gains ``thread_contexts`` (their count).
     """
     from memdiver.core.dump_source import open_dump
     path, descriptor = _read_descriptor(view_path)
@@ -538,12 +541,23 @@ def image_extract_process_result(view_path: str, out_path: str,
     ranges = list(_physical_ranges(image_ctx) or ())
     with open_dump(path) as source:
         extra = _frame_classes_kwarg(image_ctx, source, descriptor.pid, share_pids)
+        extra.update(_threads_kwarg(image_ctx, descriptor.pid, threads))
         result = extract(source, target,
                          note_fields=_note_fields(descriptor, source.metadata(), image_ctx),
                          physical_ranges=ranges, **extra)
     payload = _extract_payload(result, path, ranges)
     payload["share_classes"] = _share_class_summary(result, extra)
+    if threads:
+        payload["thread_contexts"] = getattr(result, "thread_contexts", 0)
     return ServiceResult.ok(payload)
+
+
+def _threads_kwarg(image_ctx: ImageContext, pid: int, threads: bool) -> Dict[str, Any]:
+    """``{"threads": [...]}`` (leader first) when asked for, else ``{}`` (default call)."""
+    if not threads:
+        return {}
+    from memdiver.core.image.thread_regs import process_thread_contexts
+    return {"threads": process_thread_contexts(image_ctx, int(pid))}
 
 
 def _frame_classes_kwarg(image_ctx: ImageContext, source: Any, pid: int,

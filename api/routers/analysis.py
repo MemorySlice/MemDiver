@@ -23,6 +23,10 @@ from memdiver.api.models import (
     AutoExportRequest,
     BatchRunRequest,
     BatchRunResponse,
+    ConsensusReferenceCheckRequest,
+    ConsensusReferenceCheckResponse,
+    ConsensusReferenceRowsRequest,
+    ConsensusReferenceRowsResponse,
     ConsensusRegionsRequest,
     ConsensusRequest,
     ConvergenceRequest,
@@ -118,7 +122,8 @@ def run_consensus(
     region_filter = request_region_filter(req)
     cm = build_consensus(req.dump_paths, normalize=req.normalize, key_material=km,
                          region_filter=region_filter, force=req.force_memory,
-                         allocator=req.allocator)
+                         allocator=req.allocator, alignment=req.align_by,
+                         frames=req.frames, propagate=req.propagate)
 
     # Register the build under its own id so range queries are isolated per
     # client — no shared mutable state on a process-wide singleton.
@@ -770,6 +775,46 @@ def consensus_regions(
         ).payload
     payload["consensus_id"] = consensus_id
     return payload
+
+
+def _reference_options(req, manager):
+    consensus, _ = _consensus_source(req, manager)
+    return {
+        "consensus": consensus,
+        "dump_paths": req.dump_paths,
+        "normalize": req.normalize,
+        "region_filter": request_region_filter(req) if consensus is None else None,
+        "key_material_by_path": _per_dump_key_material(req),
+        "force": req.force_memory,
+        "allocator": req.allocator,
+        "mixed_ok": req.mixed_ok,
+        "align_by": req.align_by,
+        "frames": req.frames,
+        "propagate": req.propagate,
+    }
+
+
+@router.post("/consensus/reference/rows", response_model=ConsensusReferenceRowsResponse)
+def consensus_reference_rows(
+    req: ConsensusReferenceRowsRequest,
+    manager: ConsensusSessionManager = Depends(get_consensus_manager),
+):
+    from memdiver.app.tools_consensus_reference import reference_rows_result
+
+    return reference_rows_result(after=req.after, limit=req.limit, **_reference_options(req, manager))
+
+
+@router.post("/consensus/reference/check", response_model=ConsensusReferenceCheckResponse)
+def consensus_reference_check(
+    req: ConsensusReferenceCheckRequest,
+    manager: ConsensusSessionManager = Depends(get_consensus_manager),
+):
+    from memdiver.app.tools_consensus_reference import reference_check_result
+
+    return reference_check_result(
+        build_id=req.build_id, source_row=req.source_row, byte_offset=req.byte_offset,
+        target_row=req.target_row, **_reference_options(req, manager),
+    )
 
 
 @router.post("/consensus/anchor")

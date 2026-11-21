@@ -14,7 +14,7 @@ import { useJobRun, type JobRunState } from "@/hooks/useJobRun";
 import { useDumpStore } from "@/stores/dump-store";
 import { SynthesizeResult } from "./SynthesizeResult";
 import {
-  buildSynthRequest, defaultPluginName, maskSecret, multiKey, validateDraft, type SynthDraft, type SynthDumpDraft, type SynthKeyDraft,
+  buildSynthRequest, defaultPluginName, initialDumpDrafts, maskSecret, multiKey, validateDraft, type SynthDraft, type SynthDumpDraft, type SynthKeyDraft,
 } from "./synth-utils";
 import { buttonClass, inputClass } from "./styles";
 
@@ -26,6 +26,15 @@ export interface SynthesizeDialogProps {
    * rendered in full, never put in a URL or browser storage.
    */
   initialSecretHex?: string;
+  /**
+   * One located key per entry of `initialDumps` (each run of a program holds its own
+   * key); takes precedence over `initialSecretHex`. Same handling: state only.
+   */
+  initialSecretsHex?: readonly string[];
+  /** The oracle that proved the key (kind + its chain / protocol); kept over a suggestion. */
+  initialOracle?: { kind: string; chain?: string; protocol?: string };
+  /** A plugin name to start from (else the oracle kind's default). */
+  initialName?: string;
   initialCaseDir?: string;
   onClose: () => void;
   /** Called with a result whose plugin was stored (e.g. to refresh a source list). */
@@ -51,15 +60,14 @@ function ParamSelect({ ns, testId, value, options, onChange }: {
 }
 
 function initialDraft(p: SynthesizeDialogProps): SynthDraft {
-  const dumps = p.initialDumps.length > 0
-    ? p.initialDumps.map((path, i) => emptyDump(path, i === 0 ? p.initialSecretHex ?? "" : ""))
-    : [emptyDump("", p.initialSecretHex ?? "")];
-  const oracleKind = KNOWN_ORACLE_KINDS[0];
+  const dumps = initialDumpDrafts(p.initialDumps, p.initialSecretsHex, p.initialSecretHex ?? "");
+  const oracleKind = p.initialOracle?.kind ?? KNOWN_ORACLE_KINDS[0];
   return {
-    dumps, name: defaultPluginName(oracleKind), oracleKind, caseDir: p.initialCaseDir ?? "",
+    dumps, name: p.initialName ?? defaultPluginName(oracleKind), oracleKind, caseDir: p.initialCaseDir ?? "",
     context: "64", verifyOnMsl: true, allowHighEntropy: false,
     fullImage: "", pid: "", fullImageSample: "", fullImageSecretHex: "", symbolDirs: "",
-    oracleChain: DERIVED_STATE_CHAINS[0], oracleProtocol: PACKET_RESIDUE_PROTOCOLS[0],
+    oracleChain: p.initialOracle?.chain ?? DERIVED_STATE_CHAINS[0],
+    oracleProtocol: p.initialOracle?.protocol ?? PACKET_RESIDUE_PROTOCOLS[0],
     keysKind: "", keys: [{ label: "enc_c2s", secretHex: "" }],
   };
 }
@@ -256,7 +264,8 @@ export function SynthesizeDialog(props: SynthesizeDialogProps) {
   const job = useSynthJob(onSynthesized);
   const busy = job.phase !== null;
   const kinds = useOracleKinds();
-  const kindTouched = useRef(false);
+  // An oracle handed in (the one that proved the key) counts as chosen: a suggestion never replaces it.
+  const kindTouched = useRef(props.initialOracle !== undefined);
   // The sample path the LAST suggestion filled in: a later suggestion (the first
   // dump changed) may replace it, but never a path the user typed. Each run has
   // its own key, so a sample left over from another dump would prove nothing.
@@ -313,6 +322,9 @@ export function SynthesizeDialog(props: SynthesizeDialogProps) {
         <p className="md-text-muted">{t("synth.intro")}</p>
         <fieldset className="space-y-1" data-testid="synth-dumps">
           <legend className="md-text-secondary">{t("synth.dumps.legend")}</legend>
+          {props.initialSecretsHex && props.initialSecretsHex.length > 1 && (
+            <p className="md-text-muted" data-testid="synth-per-dump-prefilled">{t("synth.dumps.perDumpPrefilled")}</p>
+          )}
           {draft.dumps.map((d, i) => (
             <div key={i} className="space-y-0.5 p-1 rounded border border-[var(--md-border)]" data-testid="synth-dump">
               <input type="text" className={`${inputClass} font-mono`} value={d.path}

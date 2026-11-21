@@ -189,10 +189,19 @@
         "nValues": "N values",
         "nValuesHelp": "Comma-separated dump counts to sweep, e.g. 1,3,5,10. Each N re-folds a fresh consensus over that many dumps, so the list length multiplies the run time. The default ladder is clamped to the number of dumps you selected.",
         "nsweepStride": "sweep stride",
-        "nsweepStrideHelp": "Candidate iteration step for the sweep only, independent of the brute-force stride above. 1 walks every offset for full coverage; raising it is faster but only tests offsets that are multiples of the stride, so an unaligned secret can never be found. The published gocryptfs run used 8."
+        "nsweepStrideHelp": "Candidate iteration step for the sweep only, independent of the brute-force stride above. 1 walks every offset for full coverage; raising it is faster but only tests offsets that are multiples of the stride, so an unaligned secret can never be found. The published gocryptfs run used 8.",
+        "emitTemplate": "Plugin template",
+        "emitTemplateHelp": "Anchor writes the default variance-anchor plugin. Proven writes a plugin that carries the run's format oracle and proves the key on every dump."
       },
       "chainSweep": " → sweep",
-      "chainEmit": " → emit"
+      "chainEmit": " → emit",
+      "emitTemplateAnchor": "Anchor plugin (default)",
+      "emitTemplateProven": "Proven plugin (carries the oracle)",
+      "emitTemplateAnchorHint": "Matches the key's variance anchor on every dump. Fast and works with any oracle, but it does not prove the key itself.",
+      "emitTemplateProvenHint": "Inlines the run's first-party format oracle into the plugin so it proves the key on every dump. Needs a built-in format oracle; any other oracle is refused, never silently downgraded to the anchor plugin.",
+      "escalate": "Escalation",
+      "escalateEnableLabel": "Escalate when brute-force finds no hit",
+      "escalateHint": "Falls through to a floor-free sweep that tests candidates best-first with the same oracle, and reports one verdict on the results screen. Needs an uploaded oracle file."
     }
   },
   "oracle": {
@@ -405,6 +414,35 @@
       "warningTitle": "Coverage warning",
       "scudoWarningTitle": "Scudo scan warning",
       "scudoNoteTitle": "Scudo scan note"
+    },
+    "escalation": {
+      "title": "Escalation verdict",
+      "verdictLabel": {
+        "RECOVERED": "Recovered",
+        "FLOOR_WAS_TOO_HIGH": "Floor too high",
+        "ABSENT": "Absent",
+        "INCONCLUSIVE": "Inconclusive"
+      },
+      "verdictHint": {
+        "RECOVERED": "The oracle accepted a key found at the default variance floor.",
+        "FLOOR_WAS_TOO_HIGH": "The oracle accepted a key, but only below the default variance floor, so the default floor would have missed it.",
+        "ABSENT": "No candidate was accepted by the oracle. This holds only under the listed reachability assumptions; it does not prove the key is not in memory.",
+        "INCONCLUSIVE": "The sweep could not decide, so neither a hit nor an absence is claimed."
+      },
+      "unknownHint": "The backend returned a verdict this view does not know. The raw value is shown.",
+      "reason": "Reason: {{reason}}",
+      "reasonOracle": "the oracle failed its own health check",
+      "reasonCoverage": "search coverage was too low to judge",
+      "tier": "Hit tier: {{tier}}",
+      "assumptionsTitle": "Assumptions this verdict depends on"
+    },
+    "emitRefusal": {
+      "title": "Plugin not emitted",
+      "codes": {
+        "pipeline.emit.proven_needs_format_oracle": "A proven plugin needs a built-in format oracle, and this run uses a different oracle. No plugin was written. Switch the template to Anchor, or use a first-party format oracle.",
+        "pipeline.emit.proven_synthesis_refused": "The proven plugin could not be synthesized for this hit. No plugin was written."
+      },
+      "unknown": "The plugin was refused ({{code}}): {{message}}"
     }
   },
   "scudo": {

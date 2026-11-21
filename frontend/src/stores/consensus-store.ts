@@ -123,6 +123,7 @@ interface ConsensusState {
   // Server-assigned id of the most recent consensus build. Range queries are
   // scoped to this id so concurrent clients can't read each other's results.
   consensusId: string | null;
+  propagationEnabled: boolean;
   /**
    * The dump paths THIS build was made over, as the server echoed them.
    *
@@ -144,7 +145,7 @@ interface ConsensusState {
   vaClassifications: Map<number, number[]>;
   vaOverview: VaOverview | null;
 
-  runConsensus: (dumpPaths: string[], normalize: boolean) => Promise<void>;
+  runConsensus: (dumpPaths: string[], normalize: boolean, propagate?: boolean) => Promise<void>;
   /**
    * Adopt a FINALIZED incremental session as the consensus the rest of the app
    * reads.
@@ -210,13 +211,14 @@ export const useConsensusStore = create<ConsensusState>((set, get) => ({
   diagnostics: [],
   overlayEnabled: false,
   consensusId: null,
+  propagationEnabled: false,
   builtFrom: [],
   builtNormalized: false,
   pageClassifications: new Map(),
   vaClassifications: new Map(),
   vaOverview: null,
 
-  runConsensus: async (dumpPaths, normalize) => {
+  runConsensus: async (dumpPaths, normalize, propagate) => {
     // Claimed BEFORE the request goes out, compared after it lands: a run that
     // is no longer the newest writes nothing at all — not the build, not the
     // error, and not `loading`, which belongs to whichever run is still going.
@@ -229,7 +231,9 @@ export const useConsensusStore = create<ConsensusState>((set, get) => ({
           headers: { "Content-Type": "application/json" },
           // Session region filter (wizard Regions step), when one is set.
           body: JSON.stringify(
-            withForceMemory(withSessionRegionFilter({ dump_paths: dumpPaths, normalize }), force),
+            withForceMemory(withSessionRegionFilter({
+              dump_paths: dumpPaths, normalize, ...(propagate ? { propagate: true, align_by: "module_relative" } : {}),
+            }), force),
           ),
         });
         if (!res.ok) {
@@ -255,6 +259,7 @@ export const useConsensusStore = create<ConsensusState>((set, get) => ({
         volatileRegions: json.volatile_regions ?? [],
         diagnostics: mergeDiagnostics(json.diagnostics, json.alignment?.diagnostics),
         consensusId: json.consensus_id ?? null,
+        propagationEnabled: json.alignment?.propagation != null,
         // The server echoes the set it built over; fall back to the paths we
         // asked for rather than to `[]`, so an older backend that does not
         // echo still yields a checkable build.
@@ -312,6 +317,7 @@ export const useConsensusStore = create<ConsensusState>((set, get) => ({
       // A flat fold applies no region filter, so it reports no diagnostics.
       diagnostics: [],
       consensusId,
+      propagationEnabled: false,
       // An incremental session CANNOT be selection-checked: it folds BYTES,
       // not files — `add-upload` hands it an uploaded blob that has no server
       // path at all — so `consensus-incremental-store` never learns a dump
@@ -442,6 +448,7 @@ export const useConsensusStore = create<ConsensusState>((set, get) => ({
       diagnostics: [],
       overlayEnabled: false,
       consensusId: null,
+      propagationEnabled: false,
       builtFrom: [],
       builtNormalized: false,
       pageClassifications: new Map(),
@@ -456,7 +463,7 @@ export interface ConsensusRun {
   /** A build is in flight; every affordance disables itself on this. */
   running: boolean;
   /** Rebuild over `paths` in the given coordinate. A no-op while `running`. */
-  run: (paths: string[], normalize: boolean) => void;
+  run: (paths: string[], normalize: boolean, propagate?: boolean) => void;
 }
 
 /**
@@ -481,13 +488,14 @@ export function useConsensusRun(): ConsensusRun {
   const toggleAslrNormalize = useDumpStore((s) => s.toggleAslrNormalize);
 
   const run = useCallback(
-    (paths: string[], normalize: boolean) => {
+    (paths: string[], normalize: boolean, propagate?: boolean) => {
       // Read live rather than through the subscribed value: two clicks inside
       // one render pass would both see the stale `false`.
       if (useConsensusStore.getState().runInFlight) return;
       if (aslrNormalize !== normalize) toggleAslrNormalize();
       useConsensusStore.setState({ runInFlight: true });
-      void runConsensus(paths, normalize).finally(() =>
+      const pending = propagate ? runConsensus(paths, normalize, true) : runConsensus(paths, normalize);
+      void pending.finally(() =>
         useConsensusStore.setState({ runInFlight: false }),
       );
     },

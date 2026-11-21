@@ -931,7 +931,7 @@ class @@CLASS_NAME@@(interfaces.plugins.PluginInterface):
 
     def _path_roots(self, layer_name, layer, maps, path, stats):
         """Where the path's ``root_offset`` is added: each module base, or (``root: value``)
-        each occurrence of the tag ``module base + value_offset`` in anonymous memory."""
+        each occurrence of the tag ``module base + value_offset`` in anonymous memory."""@@THREAD_DISPATCH@@
         bases = self._path_bases(layer, maps, path, stats)
         if path.get("root", "module") != "value":
             return bases
@@ -1597,4 +1597,4 @@ def locator_name(locator):
     return "anchor" if locator["kind"] == "anchor_regex" else locator["kind"]
 
 
-@@BUNDLE@@
+@@THREAD_RUNTIME@@@@BUNDLE@@

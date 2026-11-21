@@ -52,6 +52,12 @@ class AllocatorKind(str, Enum):
     #: :mod:`memdiver.heap.allocators.cpython`). Appended last so every
     #: existing member keeps its position.
     CPYTHON = "cpython"
+    #: The Windows segment heap (``_SEGMENT_HEAP``; see
+    #: :mod:`memdiver.heap.allocators.segheap`). Appended last, like CPYTHON.
+    SEGMENT_HEAP = "segment_heap"
+    #: The Windows NT heap (``_HEAP`` backend + LFH + VirtualAllocdBlocks; see
+    #: :mod:`memdiver.heap.allocators.ntheap`). Appended last, like SEGMENT_HEAP.
+    NTHEAP = "nt_heap"
 
 
 class ChunkState(str, Enum):

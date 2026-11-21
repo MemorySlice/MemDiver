@@ -48,7 +48,10 @@ def _record_terminal_frame(record: TaskRecord, since: int) -> dict:
     drops a frame without them as malformed.
     """
     if record.status is TaskStatus.SUCCEEDED:
-        event = Event(task_id=record.task_id, type="done", msg="task succeeded")
+        # The persisted run summary (escalation verdict / emit refusal) rides
+        # on ``extra`` like the live ``done`` did; ``None`` is dropped.
+        event = Event(task_id=record.task_id, type="done", msg="task succeeded",
+                      extra=record.run_summary or None)
     else:
         error = "cancelled" if record.status is TaskStatus.CANCELLED else (
             record.error or record.status.value)

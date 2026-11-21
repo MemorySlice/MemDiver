@@ -40,6 +40,8 @@ allocator, **L2** chunk walk, **L3** free-list walk.
 | `jemalloc` | FreeBSD, Firefox, Redis, pre-11 Android bionic | `libjemalloc*` mapped, `jemalloc`-named regions, `[anon:libc_malloc]` on Android when no scudo regions exist | L0–L1 (+ slot inference) | Region attribution, plus one slot stride per mapping inferred from the jemalloc 5.x small size-class table. Slots are headerless, in state `unknown`, with confidence ≤ 0.6. | **partial** |
 | `generic` | anything else with in-band size words | weak fallback whenever a memory map exists | L0–L1 | Boundary-tag size chains of at least 4 links. State is always `unknown` and confidence is capped at 0.3. | **heuristic** |
 | `cpython` | CPython 3.8–3.13 processes (64-bit) | CPython interpreter mapped (`python3.X` / `libpython3.X`) AND validated pymalloc pools (content probe); a confirmed arena scores 1.0 and outranks ptmalloc2 (priority 55 vs 50); no pools scores 0, so the process falls back to its malloc allocator | L0–L3 | pymalloc pools found by their self-consistent headers, blocks live / freed / virgin from the pool free lists, Python objects typed through `ob_type -> tp_name`, `bytes` / `int` decoded; plus the malloc allocator's chunks (ptmalloc2 on glibc). See [CPython (pymalloc)](#cpython-pymalloc). | — |
+| `segment_heap` | Windows 10 19H1+ / Windows 11 processes (64-bit) | `ntdll.dll` mapped or a `windows` platform (else 0 without reading memory) AND a `0xDDEEDDEE` header whose layout-profile self-pointers hold; 1.0 when the PEB's process heap is one (or no PEB is reachable), 0.5 when the PEB names another heap | L0–L2 | Every segment heap of the process (signature scan + PEB), page segments and range descriptors, VS chunks (encoded headers), LFH blocks (headerless, encoded offsets, block bitmap), backend blocks, free page ranges, large allocations (unverified). Keys derived without symbols. See [Windows segment heap](#windows-segment-heap). | — |
+| `nt_heap` | Windows processes (64-bit) with NT heaps (`_HEAP`) | `ntdll.dll` mapped or a `windows` platform (else 0 without reading memory) AND a `0xFFEEFFEE` / `0xEEFFEEFF` header whose self-pointers hold; with a readable PEB, 1.0 only when it is `PEB.ProcessHeap`, else 0.5; without a PEB, 1.0 for a heap with an active LFH or >= 256 KiB committed (it then ties a segment heap, which wins by priority 50 vs 45), else 0.5 | L0–L3 | Every NT heap of the process (signature scan + PEB), backend `_HEAP_ENTRY` walk over the segments (uncommitted ranges skipped), free lists, LFH blocks (`UserBlocks` + `BusyBitmap`), `VirtualAllocdBlocks` large blocks. LFH and large blocks are verified on synthetic fixtures only. See [Windows NT heap](#windows-nt-heap). | **partial** |
 
 **partial** means only part of the allocator's structures are parsed, so chunks
 outside them are not listed. **heuristic** means chunk boundaries are inferred,
@@ -84,7 +86,10 @@ a diagnostic instead of a guess.
 - **jemalloc.** The rtree and the `edata_t` extent metadata are not walked. A
   mapping whose stride cannot be inferred is reported as a region only.
 - **generic.** Nothing about allocation state, free lists or metadata is inferred.
-- Windows NT / segment heap and macOS libmalloc are not supported.
+- Windows NT heaps (`_HEAP`) and macOS libmalloc are not supported; the
+  Windows segment heap is (see [Windows segment heap](#windows-segment-heap)).
+- Since 2026-11-20 the Windows NT heap is supported as well (`nt_heap`, see
+  [Windows NT heap](#windows-nt-heap)); macOS libmalloc is still not.
 
 ### Fallback
 
@@ -322,6 +327,328 @@ run forced to `--allocator ptmalloc2` (the old auto verdict) dropped 48 of the
   every block and fill freed memory; `PYTHONMALLOC=malloc` disables pymalloc
   entirely (then everything is glibc).
 
+## Windows segment heap
+
+Since Windows 10 19H1 the default heap of a modern process is a **segment
+heap** (`_SEGMENT_HEAP`); on Windows 11 build 26200 every process heap we have
+examined is one. `--allocator segment_heap` forces it, and `auto` selects it on
+a Windows process (`ntdll.dll` mapped or a `windows` platform) that holds a
+validated segment heap. The parser is `heap/allocators/segheap*.py`. The pieces
+it shares with a future NT heap parser (gating, page-cached reads, signature
+scan, PEB walk) are in `heap/allocators/winheap_common.py`.
+
+```bash
+memdiver heap summary ssh.msl                          # auto: segment_heap
+memdiver heap summary ssh.msl --allocator segment_heap --json
+memdiver heap at ssh.msl 0x20000123c0                  # component / block of a key VA
+```
+
+### Structures
+
+- **Discovery.** A page-granular scan for `Signature == 0xDDEEDDEE` at `+0x10`
+  is the primary path, because a minidump-derived `.msl` keeps no PEB. When a
+  stored thread register with the TLS role (`x18` on ARM64, `gs_base` on amd64)
+  leads to a TEB, `TEB+0x60 -> PEB.ProcessHeaps` is read as well. A header
+  becomes a heap only when one **layout profile's self-pointers** all hold:
+  both `SegContexts[i].Heap` point back at it, `SegContexts[0].LfhContext` and
+  `.VsContext` point at the heap's own members, and `LfhContext.BackendCtx`
+  points at `SegContexts[0]`. The build number is never used to pick a profile.
+
+  | Profile | Builds | `_SEGMENT_HEAP` | SegContexts / VsContext / LfhContext | LFH bitmap | Verified |
+  |---|---|---|---|---|---|
+  | `seg_26100plus` | Win11 24H2 / 25H2 | 0xa00 | 0x140 / 0x2c0 / 0x340 | +0x40, one u64 per 32 blocks | ntdll.pdb ARM64 26200 + real 26200 dumps |
+  | `seg_19h1_22h2` | Win10 1903 .. 22H2 | 0x800 | 0x100 / 0x280 / 0x340 | +0x30, 2 bits per block | public x64 type listings only |
+
+- **Heap roles.** A heap listed in `PEB.ProcessHeaps` is `process`. A heap with
+  `GlobalFlags == 0x2400000` is the heap manager's `metadata` heap, and every
+  byte of it is `ALLOCATOR_META`, never user data. A heap the PEB does not list
+  is `unlisted`; with no PEB reachable the role is `unknown`. Chunks of
+  `unlisted` and `unknown` heaps carry confidence 0.8.
+- **Page segments.** Each of the two segment contexts chains its page segments
+  (1 MiB of 4 KiB units in context 0, 16 MiB of 64 KiB units in context 1).
+  The 256 page-range descriptors are walked from `FirstDescriptorIndex`. The
+  range head flags are `0x0f` VS subsegment, `0x0b` LFH subsegment, `0x03`
+  backend block and `0x02` free range.
+- **VS chunks.** `_HEAP_VS_SUBSEGMENT` is checked with
+  `(Signature & 0x7fff) ^ Size == 0x2BED`. Each 16-byte chunk header decodes as
+  `u64 ^ chunk_va ^ HeapKey` into `UnsafeSize`, `UnsafePrevSize` and
+  `Allocated`. The walk checks allocated ∈ {0, 1}, a zero top byte, the
+  previous size chain and the area bounds, and it must consume the area
+  exactly. On a failed check the walk stops; it never resyncs. The remainder of
+  the area becomes one `unknown` chunk (`bin = seg_vs_unwalked`). A busy
+  chunk's `UnusedBytes` tail is `SLACK`. A free chunk's `[8, 0x20)` is its
+  red-black node (`FREE_LINK`).
+- **LFH blocks** are headerless: block `i` is
+  `sub + FirstBlockOffset + i * BlockSize` and its user data starts at the
+  block. `BlockOffsets` decodes as `Encoded ^ LfhKey32 ^ (u32)(sub >> 12)`.
+  Block states come from the bitmap. The bitmap layout is chosen by a
+  self-check: `BlockCount - busy == FreeCount` on every subsegment except
+  active ones whose `FreeCount` is 0. If no layout fits, block states are
+  `unknown`. Freed LFH blocks are `free` with `extra.residue = true`: their
+  bytes are the previous allocation's.
+- **Backend blocks** (`0x03`): user data at the range start; the descriptor's
+  `UnusedBytes` is `SLACK`. **Free ranges** (`0x02`) are `free` residue.
+- **Large allocations** come from the `LargeAllocMetadata` red-black tree. They
+  are implemented per the spec but **unverified**: no large allocation occurred
+  in the data, so the node-pointer encoding is a reading, not a measurement. Each
+  carries `extra.unverified = true`. The parser refuses the whole tree on a
+  cycle, an unreadable node or a VA that is not a mapping base.
+- **Chunk fields.** `extra.component` (`lfh` / `vs` / `backend` / `large` /
+  `meta`), `heap_va`, `heap_role`, `block_size`, plus `subsegment_va` and
+  `index` for LFH blocks and `unused_bytes` where the allocator records it.
+  `bin` is `seg_lfh_<size>`, `seg_vs`, `seg_backend`, `seg_free_range`,
+  `seg_large`, or a `seg_*_header` meta chunk. Arenas are the heaps
+  (`arena_id` = heap VA).
+
+### Symbol-free keys
+
+Both process-global keys are derived from known plaintext, without
+ntdll symbols. The census reports only the outcome of the derivation, never a
+key value.
+
+- **HeapKey.** Every page segment stores `Signature = segment ^ &SegContext ^
+  HeapKey`; on 26200 user mode there is no additional constant. The kernel and
+  older builds are documented with an extra `^ 0xA2E64EADA2E64EAD`. Both
+  variants give one candidate on every segment, so consistency alone cannot
+  choose. The variant under which the VS chunk headers decode wins. The
+  candidate must be identical over every page segment of every segment heap
+  of the process.
+- **LfhKey** (low 32 bits). For each LFH subsegment, every `(BlockSize, FBO)`
+  that packs the range *tightly* (FBO 16-aligned and past the bitmap,
+  `FBO + BlockCount * BlockSize <= R`, tail `< BlockSize`) gives a candidate key.
+  The parser keeps the one key under which every subsegment of the process
+  packs tightly, and accepts it only when it is unique. One or two subsegments
+  can leave several survivors; the key is then refused.
+
+### What is verified where
+
+On Win11 25H2 (26200.9711) ARM64, six OpenSSH `ssh.exe` slices and one Notepad
+dump, `memdiver heap summary` (auto) reproduces the reference probe of the
+WINHEAP spec exactly:
+
+| Dumps | Heaps | Page segments | HeapKey | LfhKey | VS chunks (walked to end) | LFH subsegments / blocks | Backend / free ranges | Large |
+|---|---|---|---|---|---|---|---|---|
+| ssh × 6 | 3 (1 process, 1 metadata, 1 unlisted) | 4 | plain variant, 1 candidate | unique | 361–376 (7/7) | 34–35 / 3081–3407 | 1 / 4–5 | 0 |
+| Notepad | 6 (1 process, 1 metadata, 4 unlisted) | 26 | plain variant, 1 candidate | unique | 1860 (68/68) | 528 / 99204 | 6 / 22 | 0 |
+
+The FreeCount self-check fails only on active subsegments with `FreeCount == 0`
+(1–6 per ssh dump, 8 in Notepad). Notepad also has one context-1 (16 MiB,
+64 KiB-unit) page segment with 2 backend blocks and 1 free range. The heaps explain 60.9 % (Notepad) and
+66–68 % (ssh) of the captured private memory; the rest is thread stacks,
+TEB/PEB and VirtualAlloc regions. All 12 OpenSSH session keys (c2s/s2c × 6
+dumps) sit at offset 0 of a busy LFH block of exactly the key's length (64
+bytes ChaCha20-Poly1305, 32 bytes AES-256-CTR). The parser therefore gives
+exact object bounds where a window search has none.
+
+Not verified on data: the `seg_19h1_22h2` profile and its pairwise bitmap,
+the legacy-constant HeapKey variant, large allocations,
+x64 user mode (ARM64 26200 matches the x64 25H2 type listings field for field)
+and builds 21H2–23H2. Synthetic tests (`tests/test_heap_segheap_*.py`) cover
+each of them byte-exactly.
+
+### Refusals
+
+A refusal yields an empty or opaque result with a named diagnostic, never a
+misparse:
+
+- pointer size ≠ 8 or big endian; no `ntdll.dll` and a platform that is not
+  `windows` (score 0, no memory read);
+- a `0xDDEEDDEE` header no profile's self-pointers accept (or several do):
+  that candidate is listed in `coverage.segment_heap.refused_candidates` and
+  the other heaps continue;
+- HeapKey candidates differ across page segments, there is no VS subsegment to
+  pick the variant, or VS headers decode under neither (or both) variants: VS
+  and backend ranges become opaque `unknown` chunks at confidence 0.3;
+- no unique LfhKey: LFH ranges become opaque `unknown` chunks
+  (`bin = seg_lfh_range`), with no blocks;
+- a bitmap no layout fits: LFH block states are `unknown`;
+- an uncaptured header or descriptor page, a cycle in a list or tree, or an
+  exhausted budget: the walk stops and the diagnostic names it.
+
+Not done yet: `segment_heap` is not in `USER_DATA_ALLOCATORS`
+(`app/_pipeline_heap.py`) or `reduce_ready`, and a process that also holds NT
+heaps reports only its segment heaps.
+
+Update (2026-11-20): both items are done. `segment_heap` and `nt_heap` are in
+`USER_DATA_ALLOCATORS` (see
+[user_data on a Windows heap](#user_data-on-a-windows-heap)), and a process
+that also holds NT heaps reports them in the same layout (see
+[Windows NT heap](#windows-nt-heap)). Neither is `reduce_ready`.
+
+Update (2026-11-21): `segment_heap` is `reduce_ready`, so the incremental
+session reduce picks it automatically (see
+[Session reduce on a Windows heap](#session-reduce-on-a-windows-heap)).
+`nt_heap` is still not `reduce_ready`.
+
+## Windows NT heap
+
+The classic Windows heap (`_HEAP`, "NT heap") still backs the private heaps of
+a process whose process heap is a segment heap, and the process heap of
+processes that do not opt in to the segment heap. `--allocator nt_heap` forces
+it (`AllocatorKind.NTHEAP`, value `nt_heap`); the parser is
+`heap/allocators/ntheap*.py`, and it shares gating, reads, signature scan and
+PEB walk with the segment heap (`winheap_common.py`). Levels L0–L3, priority
+45 (below `segment_heap` at 50), flagged **partial**, not `reduce_ready`: no
+real process whose process heap is an NT heap has been checked yet (the real
+NT heaps seen so far are the few private heaps beside a segment process heap),
+so a session reduce never resolves to it. `user_data` alone accepts it.
+
+```bash
+memdiver heap summary notepad.msl                      # auto: usually segment_heap + NT chunks
+memdiver heap summary notepad.msl --allocator nt_heap --json
+```
+
+### Detection
+
+- **Gate.** Off Windows (no `ntdll.dll` mapped and a platform that is not
+  `windows`) the score is 0 without reading memory, exactly as for the segment
+  heap.
+- **Discovery.** Every 64 KiB-aligned captured base with `0xFFEEFFEE` at
+  `+0x10` and `0xEEFFEEFF` at `+0x98` is a candidate, plus the
+  `PEB.ProcessHeaps` entries when a TEB is stored. A candidate becomes a heap
+  only when its self-pointers hold; a refused one is named in
+  `coverage.ntheap.refused` and contributes no chunk.
+- **Score.** When the PEB is readable it alone decides: an NT heap scores 1.0
+  only if it is `PEB.ProcessHeap`, else 0.5. Without a readable PEB (a
+  minidump-derived `.msl` keeps none), a heap with an active LFH or at least
+  256 KiB committed scores 1.0. It then ties a segment heap, and the segment
+  heap wins by priority. Smaller NT heaps score 0.5.
+
+### Chunks
+
+`extra.component` is `backend`, `lfh` or `large`:
+
+- **Backend entries.** `_HEAP_ENTRY` headers are decoded with `_HEAP.Encoding`
+  (when `EncodeFlagMask` asks for it) and checked by the `SmallTagIndex`
+  checksum; a failed checksum stops that segment (no resync). The chunk spans
+  `[entry + 8, entry + 8 + Size * 16)`, because the first 8 bytes of a header
+  belong to the previous block; user data starts at `entry + 0x10`.
+  `user_len` is an upper bound (the raw `UnusedBytes` is in
+  `extra.unused_bytes_raw`). Free entries carry their free-list links as
+  `FREE_LINK` and `extra.residue = true`. Uncommitted ranges are skipped.
+- **LFH blocks** (`FrontEndHeapType == 2`): block `i` is
+  `UserBlocks + FirstAllocationOffset + i * stride`, its state is bit `i` of
+  `BusyBitmap`; the `UserBlocks` header and bitmap are `ALLOCATOR_META`. The
+  `RtlpLFHKey` part of the encoded offsets is recovered by known plaintext,
+  without symbols.
+- **Large blocks** (`VirtualAllocdBlocks`): a 0x40 header, user data after it.
+
+LFH and VirtualAlloc'd blocks are verified on synthetic fixtures only: no NT
+heap in the available Windows dumps had an active LFH or a large block.
+
+### One layout per process
+
+Whichever Windows heap kind wins detection, its layout also carries the other
+kind's chunks (`heap/allocators/winheap_composite.py`). A foreign chunk is
+tagged `extra.allocator` with its own kind (`segment_heap` / `nt_heap`); one
+that overlaps a chunk of the winning layout is dropped. The foreign census
+keeps its own coverage key (`segment_heap` / `ntheap`), and the composition
+is recorded in `coverage.windows_heaps`. `memdiver heap summary` prints the NT
+heap census (heaps, role, front end, segments, entries, busy, LFH blocks,
+large blocks, committed bytes) and a `Windows heaps (composed)` block (the
+primary kind, the number of secondary chunks, the dropped overlaps).
+
+On Windows 11 dumps: six `ssh.exe` client dumps give a `segment_heap` verdict
+with about 3.5k–3.8k segment-heap chunks plus 3 NT heap chunks; a Notepad dump
+gives about 101.7k segment-heap chunks plus 154 NT heap chunks.
+
+In the web UI the allocator lists and badges read "Windows segment heap" and
+"Windows NT heap". The chunk inspector shows the Windows fields of both kinds
+(component, block size, unused bytes, heap role, residue, subsegment, entry /
+segment, NT flags), and an NT chunk inside a segment-heap layout is labelled by
+its own tag (`frontend/src/components/heap/chunk-fields.ts`).
+
+### user_data on a Windows heap
+
+`heap_policy="user_data"` is accepted for `segment_heap` and `nt_heap` since
+2026-11-20 (`USER_DATA_ALLOCATORS` in `app/_pipeline_heap.py`). One composite
+layout carries both kinds, so the policy applies to both:
+
+- kept: busy block payloads (LFH, VS, backend, large) as `user_data`; freed
+  LFH / VS blocks and free page ranges as `free_data`, flagged `freed`;
+- dropped: the segment heap header, page-segment descriptors, VS / LFH
+  subsegment headers, the whole metadata heap, VS chunk headers and free-tree
+  links, the NT `_HEAP` and segment headers, `HEAP_ENTRY` headers, NT free-list
+  links, LFH `UserBlocks` headers and slack.
+
+Validated on six Windows 11 `ssh.exe` client dumps: every one of the 12 proven
+session keys lies in kept user data, and no metadata byte is kept. A reduce
+over 3-dump sets with `--align-by file_offset` cut the variance survivors by
+about 96 % (for example about 23.3 MB to 0.88 MB) and the regions from about
+1.8k–2.0k to 10–12 at the default thresholds. With `min_variance=1` and
+`entropy_from=all` it went from about 46 MB to 1.6 MB with the same key hits
+as `heap_policy="off"`.
+
+`virtual_address` alignment does not apply across distinct Windows processes:
+their heap addresses differ, so the policy's precondition fails with "no user
+data mapped". Because neither kind is `reduce_ready`, the automatic session
+reduce (`auto`) does not select them; an explicit `user_data` works. Go heaps
+(`golang`) are still refused.
+
+### Session reduce on a Windows heap
+
+Since 2026-11-21 `segment_heap` is `reduce_ready`. An incremental session
+(`consensus-begin --size N --allocator auto`, then `consensus-add`) over
+Windows `.msl` dumps records a segment-heap projection per dump instead of
+`unsupported_allocator`, and `search-reduce` merges them under every
+`--heap-policy`. `--allocator segment_heap` forces it and gives the same
+result. A process whose layout also carries NT heap chunks keeps them: the
+segment-heap layout is the composite one (see
+[One layout per process](#one-layout-per-process)).
+
+```bash
+memdiver consensus-begin --state s.json --size 52506624 --allocator auto
+for d in ssh_session{1,2,3}.msl; do memdiver consensus-add --state s.json "$d"; done
+memdiver search-reduce --state s.json --reference-dump ssh_session1.msl \
+    --heap-policy user_data -o candidates.json
+```
+
+Measured on the two three-dump Windows 11 `ssh.exe` sets used above (AES-CTR
+and ChaCha20-Poly1305): every dump resolved to `segment_heap` (confidence 1.0,
+about 3.5k–3.8k chunks), and every session number equals the batch
+`--align-by file_offset` number: each stage count, the region count, the
+region bytes and the key hits, under `off`, `annotate`, `mask` and
+`user_data`, at the default thresholds and at `--min-variance 1`. The merged
+session map keeps the same user-data bytes (about 2.9 MB / 2.0 MB), and all six
+key spans of each set lie inside them. At the defaults `user_data` cuts the
+regions from 1,795 to 10 (AES) and 1,982 to 12 (ChaCha). At `--min-variance 1`
+it cuts them from about 236k to 149 / 129 with the reference dump's keys hit
+exactly as under `off`.
+
+The session is flat-view only: it compares the dumps at the same flat offset,
+with no ASLR correction. That is the batch `file_offset` regime. The batch
+`virtual_address` alignment has no session equivalent, and on these distinct
+processes it leaves the key addresses outside the compared bytes anyway. A
+session begun with `--allocator off` falls back to the reference dump's heap
+(`fallback_reason` in the report); that map lacks the other dumps' roles, so
+its counts can differ slightly from the merged map (ChaCha `user_data` at
+`--min-variance 1`: 130 regions instead of 129, same key hits).
+
+`nt_heap` stays out of the session reduce. `--allocator nt_heap` is not a
+`consensus-begin` / `search-reduce` choice (the library refuses it with
+"cannot feed a candidate reduction"), and `auto` on a process whose detected
+heap is `nt_heap` records `unsupported_allocator`, so `--heap-policy mask` /
+`user_data` fail with that status. The reason is the missing real data: the
+NT-heap user-data map was checked only on the private NT heaps of segment-heap
+processes and on synthetic fixtures, never on a process whose process heap is
+an NT heap.
+
+### Pointer paths on minidump .msl
+
+`member_from_source(source)` (`engine/pointer_alignment.py`) keeps its default
+on a minidump-derived `.msl`: pointer hops are searched in a fixed 0x800-byte
+window. `windows_heap_bounded_member(source)` (same module) instead bounds the
+hops by the real Windows heap blocks of the parsed segment / NT heaps, and
+returns `None` when the source is not a minidump `.msl` with a parsed heap.
+Synthesis uses it for its heap-bounded stages (module, static-data anchor,
+thread root) before falling back to the window.
+
+On real Windows OpenSSH dumps the bounded search finds no module-rooted path:
+the object chain above each key is referenced only from thread stacks. The
+window paths that do prove there are adjacency paths, which rely on the same
+allocation order in every session. The bounded search therefore stays opt-in,
+and plugin synthesis for Windows processes keeps the window default.
+
 ## Roles and states
 
 ### Chunk states
@@ -364,6 +691,8 @@ Bytes outside every chunk have role `none` and are left out of role runs.
 `--allocator {auto,ptmalloc2,dlmalloc,scudo,mallocng,jemalloc,generic}`,
 `--base-va` (for flat raw dumps), `--json`, `-o FILE`, and the usual key-material
 flags for encrypted `.msl` files.
+The Windows heaps are selected the same way: `--allocator segment_heap` or
+`--allocator nt_heap`.
 
 ```bash
 # Which allocator is this? Ranked candidates with their evidence.
@@ -501,6 +830,10 @@ memdiver analyze-candidates snapshots/*.msl --heap-policy mask -o candidates.jso
 
 New `--heap-policy user_data` (CLI, MCP, REST, key finders) uses the heap as a filter: it keeps only bytes inside heap chunk user data; freed slots are kept and flagged `heap.freed`; each candidate lists its overlapping chunks in `heap.chunks[]`; the removed bytes are counted in `stages.heap_outside_user_data`. ptmalloc2 and (since 2026-11-20) cpython; other allocators and empty heap maps are refused. Measured 2026-11-20 on the in-repo samples (single dumps, entropy-only): wolfSSH client 3,504 → 1,888 candidate bytes (-46 %), libssh client 9,560 → 9,392, with the same known keys covered as under `annotate`. Go heaps are not enabled (no real-data proof yet). The Web UI policy selectors (candidate filters, pipeline thresholds, key finders) offer it since 2026-11-20.
 
+Since 2026-11-20 `user_data` is also accepted for the Windows `segment_heap` and `nt_heap` (see [user_data on a Windows heap](#user_data-on-a-windows-heap)); they are not `reduce_ready`, so the automatic session reduce does not pick them, and `golang` is still refused.
+
+Update (2026-11-21): `segment_heap` is `reduce_ready`, so the automatic session reduce picks it (see [Session reduce on a Windows heap](#session-reduce-on-a-windows-heap)); `nt_heap` is still not.
+
 `consensus` (MCP / library) and `memdiver consensus` (CLI) accept `align_by`/`--align-by`, `frames`/`--frames private` and `propagate`/`--propagate`, the same options as `analyze-candidates`. Non-default values are echoed in the result and in `consensus.json`, and the slab-to-VA layout is written to `slab_layout.json` (`slab_layout_path`, null for a flat build); `memdiver.engine.slab_layout.slab_offset_to_va` turns a hit offset back into its VA. These options need the batch path and are refused together with `persist_welford` (code `consensus.options_need_batch`). The web runner is unchanged.
 
 `--heap-policy` (CLI), `heap_policy` (web candidates request, MCP
@@ -517,9 +850,12 @@ masked.
 ### Allocator-aware search-reduce
 
 `search-reduce` reduces the variance of an incremental (Welford) session
-(`consensus-begin` / `consensus-add`). It takes `--allocator {auto,ptmalloc2,off}`
-(default `auto`) next to `--heap-policy`. Only ptmalloc2 (glibc) heap roles feed
-the reduction; another detected allocator reports `unsupported_allocator`.
+(`consensus-begin` / `consensus-add`). It takes
+`--allocator {auto,cpython,ptmalloc2,segment_heap,off}` (default `auto`) next to
+`--heap-policy`. Only the reduce-ready allocators feed the reduction: ptmalloc2
+(glibc), cpython (since 2026-11-20) and the Windows segment heap (since
+2026-11-21); another detected allocator (for example `nt_heap`, `scudo`,
+`golang`) reports `unsupported_allocator`.
 
 Android Scudo dumps taken across cold boots use a different method, because
 Scudo re-places every chunk each run and byte positions do not line up. That
@@ -529,7 +865,8 @@ heap roles; see
 
 The heap roles come from one of two sources:
 
-- **session** (preferred): `consensus-begin --allocator auto|ptmalloc2` makes
+- **session** (preferred): `consensus-begin --allocator auto` (or a
+  reduce-ready name: `cpython`, `ptmalloc2`, `segment_heap`) makes
   every `consensus-add` project that dump's heap onto the session slab and store
   it as `<state stem>.heap/<index>.npz`. `search-reduce` merges the stored
   projections the same way the batch consensus does, so `agree` counts the
@@ -550,8 +887,8 @@ them in `missing_projections` and stderr adds a warning.
 
 | `--allocator` | `annotate` (default) | `mask` | `off` |
 |---|---|---|---|
-| `auto` / `ptmalloc2`, heap `ok` | regions get `heap` blocks; payload gains `heap`, `heap_status`, `thresholds.allocator` | metadata bytes removed (`stages.heap_masked`) | historical payload |
-| `auto` / `ptmalloc2`, heap unavailable (raw dumps, other allocator, error) | stderr warning, regions unannotated, `heap.status` says why | precondition error naming the status, exit 2 | historical payload |
+| `auto` / a reduce-ready name, heap `ok` | regions get `heap` blocks; payload gains `heap`, `heap_status`, `thresholds.allocator` | metadata bytes removed (`stages.heap_masked`) | historical payload |
+| `auto` / a reduce-ready name, heap unavailable (raw dumps, other allocator, error) | stderr warning, regions unannotated, `heap.status` says why | precondition error naming the status, exit 2 | historical payload |
 | `off` | historical payload (no `heap` key) | argument error, exit 2 | historical payload |
 
 The payload's `heap` block holds the status, the merge report (`allocator`,

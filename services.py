@@ -135,6 +135,8 @@ from memdiver.app.tools_consensus import (
     anchor_consensus_result,
 )
 
+from memdiver.app.tools_consensus_reference import (reference_check_result, reference_rows_result)
+
 # --- frontend-serving producers (field inference / algorithm availability) --
 from memdiver.app.tools_algorithms import algorithm_availability
 from memdiver.app.tools_fields import infer_fields_result
@@ -327,6 +329,8 @@ __all__ = [
     # all N dumps", this answers "where are all the offsets worth looking at",
     # and each row carries the navigable offset to go there.
     "class_regions_result",
+    "reference_rows_result",
+    "reference_check_result",
     "anchor_consensus_result",
     "xref_pointers_result",
     "propose_layout_result",

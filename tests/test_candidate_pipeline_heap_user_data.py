@@ -195,7 +195,10 @@ def _heap(per_dump, status="ok", runs=_USER_RUNS):
 
 def test_user_data_allocators_are_ptmalloc2_and_cpython():
     # Was ("ptmalloc2",): cpython validated on capture v2b's Paramiko processes.
-    assert _pipeline_heap.USER_DATA_ALLOCATORS == ("ptmalloc2", "cpython")
+    # Was ("ptmalloc2", "cpython"): segment_heap and nt_heap validated on Windows
+    # ssh client processes (every key inside kept user data, metadata dropped).
+    assert _pipeline_heap.USER_DATA_ALLOCATORS == ("ptmalloc2", "cpython",
+                                                   "segment_heap", "nt_heap")
 
 
 def test_user_data_accepts_a_cpython_heap():

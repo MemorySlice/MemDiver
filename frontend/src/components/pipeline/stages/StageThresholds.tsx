@@ -24,7 +24,12 @@
 import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import type { EmitParams, NSweepParams, PipelineRunRequest } from "@/api/pipeline";
+import type {
+  EmitParams,
+  EmitTemplate,
+  NSweepParams,
+  PipelineRunRequest,
+} from "@/api/pipeline";
 import { readableFailure } from "@/api/client";
 import { runPipeline } from "@/api/pipeline";
 import { withMemoryBudgetOverride, withForceMemory } from "@/api/memory-budget";
@@ -169,6 +174,12 @@ export function StageThresholds({ onAdvance }: Props) {
   const patchEmit = (patch: Partial<EmitParams>): void => {
     updateForm({ emit: { ...DEFAULT_EMIT, ...form.emit, ...patch } });
   };
+  // "anchor" is the backend default, so choosing it REMOVES the key and the
+  // request body stays byte-identical to what it was before this control existed.
+  const setEmitTemplate = (template: EmitTemplate): void => {
+    const { template: _previous, ...rest } = { ...DEFAULT_EMIT, ...form.emit };
+    updateForm({ emit: template === "anchor" ? rest : { ...rest, template } });
+  };
   const toggleEmit = (on: boolean): void => {
     updateForm({ emit: on ? { ...DEFAULT_EMIT, ...form.emit } : null });
   };
@@ -232,6 +243,8 @@ export function StageThresholds({ onAdvance }: Props) {
         // Opt-in tail stages: the key is absent (not null) while the box is
         // off, so an unchanged form posts exactly the body it always did.
         ...(form.emit ? { emit: form.emit } : {}),
+        // Opt-in escalation: absent while off, like emit/nsweep above.
+        ...(form.escalate ? { escalate: true } : {}),
         // nsweep runs on either oracle source; the worker picks up the same
         // pcap_path / tls_client_random the brute-force stage uses.
         ...(form.nsweep ? { nsweep: form.nsweep } : {}),
@@ -433,8 +446,46 @@ export function StageThresholds({ onAdvance }: Props) {
               testId="emit-min-static-ratio"
               onChange={(v) => patchEmit({ min_static_ratio: v })}
             />
+            <label className="block col-span-2 md:col-span-3">
+              <FieldLabel
+                label={t("stages.thresholds.fields.emitTemplate")}
+                help={t("stages.thresholds.fields.emitTemplateHelp")}
+              />
+              <select
+                data-testid="emit-template"
+                value={form.emit?.template ?? "anchor"}
+                onChange={(e) => setEmitTemplate(e.target.value as EmitTemplate)}
+                className={FIELD_INPUT_CLASS}
+              >
+                <option value="anchor">{t("stages.thresholds.emitTemplateAnchor")}</option>
+                <option value="proven">{t("stages.thresholds.emitTemplateProven")}</option>
+              </select>
+              <p className="text-[10px] md-text-muted mt-1" data-testid="emit-template-hint">
+                {form.emit?.template === "proven"
+                  ? t("stages.thresholds.emitTemplateProvenHint")
+                  : t("stages.thresholds.emitTemplateAnchorHint")}
+              </p>
+            </label>
           </div>
         )}
+      </div>
+
+      <div className="md-panel p-3 space-y-3">
+        <div className="md-text-accent font-semibold text-xs uppercase tracking-wide">
+          {t("stages.thresholds.escalate")}
+        </div>
+        <label className="flex items-center gap-2 text-xs">
+          <input
+            type="checkbox"
+            data-testid="escalate-enable"
+            checked={form.escalate === true}
+            onChange={(e) => updateForm({ escalate: e.target.checked })}
+          />
+          <span className="md-text-secondary">
+            {t("stages.thresholds.escalateEnableLabel")}
+          </span>
+        </label>
+        <p className="text-[10px] md-text-muted">{t("stages.thresholds.escalateHint")}</p>
       </div>
 
       <div className="md-panel p-3 space-y-3">

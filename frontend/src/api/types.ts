@@ -755,6 +755,8 @@ export type HeapAllocatorKind =
   | "jemalloc"
   | "golang"
   | "cpython"
+  | "segment_heap"
+  | "nt_heap"
   | "generic"
   | "unknown";
 

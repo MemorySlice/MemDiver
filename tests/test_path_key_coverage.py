@@ -29,7 +29,8 @@ NOT_A_PATH = {
     # modes / flags / numbers / enums / hashes
     "view": "view mode (raw|vas|...)", "anchor_view": "view mode",
     "main_view": "UI view mode", "anchor": "anchor mode literal (dump|slab)",
-    "all_files": "flag", "include_hits": "flag", "no_profile": "flag",
+    "all_files": "flag", "memory_files": "directory listing filter flag",
+    "include_hits": "flag", "no_profile": "flag",
     "persist_ground_truth": "flag", "has_keylog": "flag",
     "max_hits": "count", "oracle_budget": "number",
     "escalate_oracle_budget": "number", "pcap_max_challenges": "number",
@@ -40,6 +41,8 @@ NOT_A_PATH = {
     "oracle_sha256": "hash", "source_hash": "hash",
     "reference_hex": "hex bytes, not a file", "pcap_field": "field id",
     "dump_weights": "{label: float} UI state",
+    "source_row": "numeric slab offset scoped to a consensus build",
+    "dump_index": "numeric position in the ordered consensus members",
     # inline text / labels (the text itself is supplied, nothing is opened)
     "plugin_source": "plugin TEXT (plugin_path is the READ key)",
     "rule_source": "rule TEXT (rule_paths is the READ key)",

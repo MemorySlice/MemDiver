@@ -28,7 +28,7 @@ def _layout(*chunks):
 def test_enum_values_are_stable():
     assert [k.value for k in AllocatorKind] == [
         "ptmalloc2", "dlmalloc", "scudo", "mallocng", "jemalloc", "golang", "generic",
-        "unknown", "cpython"]
+        "unknown", "cpython", "segment_heap", "nt_heap"]
     assert [s.value for s in ChunkState] == [
         "in_use", "free", "cached", "quarantined", "unknown"]
     assert {r.name: int(r) for r in HeapRole} == {

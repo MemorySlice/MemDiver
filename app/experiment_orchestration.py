@@ -339,6 +339,7 @@ def experiment_result(
             f"DumpOrchestrator unavailable: {exc}",
             category=ErrorCategory.PRECONDITION, code="missing_backend",
         ) from exc
+    require_capture_extra(tools_list, orch.available_tools)
     if not orch.available_tools:
         raise CapabilityError(
             CAPTURE_BACKEND_HINT,
@@ -384,6 +385,15 @@ def _experiment_capture_warnings(metadata: Any) -> list:
 CAPTURE_TOOLS = ("memslicer", "lldb", "fridump")
 
 
+def require_capture_extra(tools: Sequence[str] | None, available_tools: Sequence[Any]) -> None:
+    """Report the install remedy only when no requested backend is usable."""
+    if not available_tools and set(tools or CAPTURE_TOOLS) & {"memslicer", "fridump"}:
+        raise CapabilityError(
+            CAPTURE_BACKEND_HINT, category=ErrorCategory.PRECONDITION,
+            status=412, code="capture.extra_required",
+        )
+
+
 def capture_result(
     target: Any,
     output: str,
@@ -403,7 +413,7 @@ def capture_result(
     :class:`core.capture_manifest.CaptureReport` as a dict -- every region
     that was not captured is listed under ``skipped`` (base/size/reason) and
     digested in ``summary_warnings``. A backend that is not installed raises
-    ``CapabilityError`` ``code="missing_backend"``; a backend that cannot
+    ``CapabilityError`` with an installation hint. A backend that cannot
     reach the target/device fails with ``ok: false`` and ``error``.
     """
     from memdiver.core.capture_target import parse_target
@@ -422,6 +432,7 @@ def capture_result(
         raise CapabilityError(f"Invalid input: {exc}",
                               category=ErrorCategory.INVALID_INPUT) from exc
     orch = DumpOrchestrator(tools=[tool])
+    require_capture_extra([tool], orch.available_tools)
     if not orch.available_tools:
         raise CapabilityError(
             f"dump tool {tool!r} is not available. {CAPTURE_BACKEND_HINT}",

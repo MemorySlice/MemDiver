@@ -14,7 +14,9 @@ classified against the process alone, which cannot separate private from shared 
 within a group. ``--group`` classifies it against every selected process instead (the
 ``share_pids`` that ``memdiver.sibling_diff --export-msl`` passes), so the written files
 support ``frames=private`` on their own; it needs at least two selected processes
-(refusal ``group_needs_two``).
+(refusal ``group_needs_two``). ``--threads`` also writes each thread's registers (one MSL
+Thread Context block per thread, leader first, from the user registers saved on its kernel
+stack), so a reader of the slice gets every thread's SP/FP/PC.
 
 Selection: ``--pid`` and/or ``--comm`` (a union); nothing selected is refused (the plugin
 never extracts "everything"). ``--out FILE`` takes exactly one process; ``--out-dir DIR``
@@ -101,8 +103,14 @@ def group_share_pids(members: List[Dict[str, Any]],
 
 
 def extract_member(extract: Any, view_path: str, target: str,
-                   share_pids: Optional[List[int]]) -> Dict[str, Any]:
-    """One extraction; ``share_pids`` is passed only under ``--group`` (default call unchanged)."""
+                   share_pids: Optional[List[int]], threads: bool = False) -> Dict[str, Any]:
+    """One extraction; ``share_pids`` is passed only under ``--group`` and ``threads`` only
+    under ``--threads`` (default call unchanged)."""
+    if threads:
+        kwargs: Dict[str, Any] = {"threads": True}
+        if share_pids:
+            kwargs["share_pids"] = share_pids
+        return extract(view_path, target, **kwargs).payload
     if share_pids:
         return extract(view_path, target, share_pids=share_pids).payload
     return extract(view_path, target).payload
@@ -128,6 +136,10 @@ class Extract(interfaces.plugins.PluginInterface):
                 name="group", optional=True, default=False,
                 description="Classify the share-class block against all selected processes "
                             "(a sibling group), so the files support frames=private"),
+            requirements.BooleanRequirement(
+                name="threads", optional=True, default=False,
+                description="Also write each thread's registers (Thread Context blocks, "
+                            "from the kernel stack's saved user registers)"),
         ]
 
     def _members(self) -> Tuple[List[Dict[str, Any]], List[Tuple]]:
@@ -163,7 +175,8 @@ class Extract(interfaces.plugins.PluginInterface):
 
     def _write_all(self, image: str, isf: Optional[str],
                    planned: List[Tuple[Dict[str, Any], str]],
-                   share_pids: Optional[List[int]] = None) -> List[Tuple]:
+                   share_pids: Optional[List[int]] = None,
+                   threads: bool = False) -> List[Tuple]:
         from memdiver.app.tools_image import (image_extract_process_result,
                                               image_open_view_result)
         from memdiver.core.service_errors import CapabilityError
@@ -178,7 +191,8 @@ class Extract(interfaces.plugins.PluginInterface):
                     parent = os.path.dirname(os.path.abspath(target))
                     os.makedirs(parent, exist_ok=True)
                     out = extract_member(image_extract_process_result,
-                                         view.payload["view_path"], target, share_pids)
+                                         view.payload["view_path"], target, share_pids,
+                                         threads)
                 except CapabilityError as err:
                     rows.append(refusal_row(getattr(err, "code", None) or "capability_error",
                                             str(err), member["pid"], member["comm"], target))
@@ -204,7 +218,8 @@ class Extract(interfaces.plugins.PluginInterface):
             return rows + [group_refusal]
         if planned:
             try:
-                rows += self._write_all(image, isf, planned, share_pids)
+                rows += self._write_all(image, isf, planned, share_pids,
+                                        bool(self.config.get("threads", False)))
             except ImportError as err:
                 return rows + [refusal_row(MEMDIVER_MISSING, "MemDiver is not installed (%s): "
                                            "pip install memdiver" % err)]

@@ -75,6 +75,7 @@ class PropagatedRow:
     depth: int
     state: str
     extent_source: str
+    member_lengths: Tuple[int, ...] = ()
 
     def describe(self, start: int, end: int) -> Dict[str, Any]:
         """The row as seen by the region ``[start, end)`` that overlaps it."""
@@ -148,7 +149,7 @@ def _append_rows(cm: Any, objects: Sequence[Any],
     pairs = list(_readable_pairs(objects, members))
     segments = append_object_rows(cm, [slc for _obj, slc in pairs])
     return [PropagatedRow(seg.slab_offset, seg.length, obj.path, obj.depth,
-                          obj.state, obj.extent_source)
+                          obj.state, obj.extent_source, obj.member_lengths)
             for (obj, _slc), seg in zip(pairs, segments)]
 
 

@@ -58,7 +58,8 @@ def add_force_memory_argument(parser: argparse.ArgumentParser) -> None:
 #: Mirrors ``memdiver.heap.analyze.parse_allocator_hint``; spelled out here
 #: because this module depends only on ``core`` (parity is test-guarded).
 ALLOCATOR_CHOICES = ("auto", "ptmalloc2", "dlmalloc", "scudo",
-                     "mallocng", "jemalloc", "golang", "generic", "cpython")
+                     "mallocng", "jemalloc", "golang", "generic", "cpython",
+                     "segment_heap", "nt_heap")
 
 #: ``--allocator`` choices on the consensus-backed commands: ``off`` skips the
 #: heap analysis entirely.
@@ -68,7 +69,8 @@ PIPELINE_ALLOCATOR_CHOICES = ALLOCATOR_CHOICES + ("off",)
 #: whose heap projections feed ``search-reduce``. The concrete names must equal
 #: ``memdiver.heap.registry.reduce_ready_kinds()`` (parity is test-guarded;
 #: this module depends only on ``core`` so it cannot import ``heap``).
-SEARCH_REDUCE_ALLOCATOR_CHOICES = ("auto", "cpython", "ptmalloc2", "off")
+SEARCH_REDUCE_ALLOCATOR_CHOICES = ("auto", "cpython", "ptmalloc2", "segment_heap",
+                                   "off")
 
 #: ``--allocator`` choices on ``consensus-begin``. A ``--size`` session takes the
 #: reduce-ready names above; ``scudo`` (or ``auto`` without ``--size``) selects
@@ -154,8 +156,8 @@ def add_heap_policy_argument(parser: argparse.ArgumentParser) -> None:
              "heap chunk; mask: remove allocator metadata from the candidates "
              "(counted in stages.heap_masked); user_data: keep only bytes "
              "inside chunk user data, freed slots kept and flagged (counted in "
-             "stages.heap_outside_user_data; ptmalloc2 only); off: no heap "
-             "analysis")
+             "stages.heap_outside_user_data; ptmalloc2, cpython, segment_heap "
+             "and nt_heap only); off: no heap analysis")
 
 
 def force_memory_requested(args: argparse.Namespace) -> bool:

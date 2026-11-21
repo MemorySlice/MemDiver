@@ -1,0 +1,128 @@
+# ------------------------------------------------------------------ thread roots
+# Inlined only into plugins whose recipe has a thread-rooted pointer path (``root: thread``,
+# memdiver.engine.thread_paths). Such a path starts on a thread's LIVE stack, at
+# ``record + slot_offset`` of the frame record whose return address is
+# ``frame_module + frame_return`` (``anchor: frame``), or at ``sp + slot_offset``
+# (``anchor: sp``, fragile: it holds only while the thread blocks in the same place). The
+# frame walk above (thread_registers ... thread_anchor_slots) is MemDiver's learner code and
+# the pt_regs walk above it (linux_is_x86_64 ... linux_thread_pt_regs) its extractor's code,
+# both inlined verbatim. Threads come from the ``.msl`` slice's Thread Context blocks or, for
+# ``--pid`` on a Linux x86_64 image, from the user registers saved at the top of each
+# thread's kernel stack (``pt_regs``). Any other target has no thread registers: its thread
+# paths are skipped (``thread_skipped`` in the locator's stats); a stack is never scanned.
+# ``thread: main`` follows only the thread marked main (the slice's ``Current`` block; with
+# ``--pid`` the thread-group leader) and is skipped by name when that thread has no usable
+# registers: another thread is never promoted to main.
+
+THREAD_NO_CONTEXT = "thread.no_thread_context"
+THREAD_NO_MAIN = "thread.no_main_thread"
+
+
+def linux_task_registers(plugin, task):
+    """``[(sp, fp, "x86_64") | None, main]`` of every thread of *task* (main: the leader)
+    from its saved ``pt_regs``; ``None`` off a Linux x86_64 kernel."""
+    kernel = plugin._kernel_module()
+    if kernel is None:
+        return None
+    kernel_layer = plugin.context.layers[kernel.layer_name]
+    if not linux_is_x86_64(kernel_layer):
+        return None
+
+    def read_kernel(address, length):
+        return plugin._read_exact(kernel_layer, address, length)
+    walk = linux_thread_pt_regs(read_kernel, getattr(kernel_layer, "address_mask", None), task,
+                                vollog.debug)
+    return [(None if regs is None else (linux_pt_reg(regs, "rsp"), linux_pt_reg(regs, "rbp"),
+                                        "x86_64"), thread is task)
+            for thread, regs in walk]
+
+
+def target_thread_registers(plugin, layer_name, layer):
+    """``([((sp, fp, arch) | None, main) per thread], reason)`` of a scan target."""
+    reader = getattr(layer, "reader", None)
+    if reader is not None and hasattr(reader, "collect_thread_contexts"):
+        try:
+            contexts = reader.collect_thread_contexts()
+        except Exception as err:  # a malformed capture: no thread registers, never a crash
+            return None, "%s: unreadable Thread Context blocks (%s)" % (THREAD_NO_CONTEXT, err)
+        entries = thread_context_entries(contexts)
+        if not entries:
+            return None, "%s: the .msl slice has no Thread Context blocks" % THREAD_NO_CONTEXT
+        return entries, None
+    task = getattr(plugin, "_layer_tasks", {}).get(layer_name)
+    registers = None if task is None else linux_task_registers(plugin, task)
+    if registers is None:
+        return None, ("%s: the target has no thread registers (a .msl slice with Thread "
+                      "Context blocks, or --pid on a Linux x86_64 image)" % THREAD_NO_CONTEXT)
+    return registers, None
+
+
+def _thread_cache(plugin):
+    cache = getattr(plugin, "_thread_cache", None)
+    if cache is None:
+        cache = plugin._thread_cache = {}
+    return cache
+
+
+def target_threads(plugin, layer_name, layer, maps):
+    """``([(index, sp, stack_start, stack_end, arch, frame records, main)], reason)`` of a target
+    (cached): the learner's own ``threads_from_registers``."""
+    cache = _thread_cache(plugin)
+    if layer_name not in cache:
+        registers, reason = target_thread_registers(plugin, layer_name, layer)
+        spans = [(start, end) for start, end, _name, _file_backed in maps]
+        read_record = record_reader(lambda address, length: plugin._read_exact(layer, address,
+                                                                              length))
+        threads = threads_from_registers(registers or (), spans, read_record)
+        if registers is not None and not threads:
+            reason = ("%s: no thread has readable registers and a mapped stack pointer"
+                      % THREAD_NO_CONTEXT)
+        cache[layer_name] = (threads, reason)
+    return cache[layer_name]
+
+
+def thread_roots(plugin, layer_name, layer, maps, path, stats):
+    """The live stack slots where the ``root: thread`` *path* starts (its root_offset is 0)."""
+    threads, reason = target_threads(plugin, layer_name, layer, maps)
+    if not threads:
+        stats["thread_skipped"] = reason
+        return []
+    if path.get("thread") == "main":
+        threads = [thread for thread in threads if thread[6]]
+        if not threads:
+            stats["thread_skipped"] = ("%s: the main thread has no readable registers and "
+                                       "mapped stack pointer" % THREAD_NO_MAIN)
+            return []
+    return_vas = set()
+    if path.get("anchor") == "frame":
+        return_vas = set(base + int(path["frame_return"])
+                         for base in frame_module_bases(plugin, layer_name, layer, maps, path,
+                                                        stats))
+    slots = []
+    for _index, sp, _stack_start, stack_end, arch, records, _main in threads:
+        if arch != path.get("arch"):
+            continue
+        slots.extend(thread_anchor_slots(records, sp, stack_end, arch, path["anchor"],
+                                         int(path["slot_offset"]), return_vas))
+    if not slots:
+        stats["anchor_not_on_stack"] = stats.get("anchor_not_on_stack", 0) + 1
+    stats["thread_roots"] = stats.get("thread_roots", 0) + len(slots)
+    return slots
+
+
+def frame_module_bases(plugin, layer_name, layer, maps, path, stats):
+    """The bases of a frame path's module (``_path_bases``), looked up once per target and
+    module; a repeat adds the first lookup's ``build_id_mismatch`` count to *stats* again,
+    as a fresh lookup would."""
+    cache = _thread_cache(plugin)
+    key = ("frame_bases", layer_name, path["frame_module"], path.get("frame_build_id"))
+    if key not in cache:
+        before = stats.get("build_id_mismatch", 0)
+        frame_module = {"module": path["frame_module"], "build_id": path.get("frame_build_id")}
+        bases = plugin._path_bases(layer, maps, frame_module, stats)
+        cache[key] = (bases, stats.get("build_id_mismatch", 0) - before)
+        return bases
+    bases, mismatches = cache[key]
+    if mismatches:
+        stats["build_id_mismatch"] = stats.get("build_id_mismatch", 0) + mismatches
+    return bases

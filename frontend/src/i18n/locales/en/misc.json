@@ -299,6 +299,10 @@
     "failed": "experiment failed"
   },
   "capture": {
+    "installTitle": "Capture tools required",
+    "installIntro": "Install the capture extra to enable MemSlicer.",
+    "installEnvironment": "Run this command in the Python environment used to start MemDiver. If that environment has Marimo installed, create a separate capture environment and start MemDiver from there.",
+    "installFridump": "If you selected Fridump, install Fridump separately or switch to MemSlicer.",
     "heading": "Capture a running process",
     "target": "Target process",
     "targetPlaceholder": "PID, process name or Android package",

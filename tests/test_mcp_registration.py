@@ -49,6 +49,8 @@ EXPECTED_TOOLS = {
     # the change that introduced it, for the same reason -- a surface without
     # it re-derives the slab -> VA -> offset arithmetic of its own.
     "consensus_regions",
+    "consensus_reference_rows",
+    "consensus_reference_check",
     "anchor_consensus",
     "xref_pointers",
     "propose_layout",
@@ -159,7 +161,7 @@ EXPECTED_TOOLS = {
 
 #: The exact registered-tool count, pinned on its own so the docs' "N tools"
 #: claims have one number to agree with.
-EXPECTED_TOOL_COUNT = 131
+EXPECTED_TOOL_COUNT = 133
 
 
 def _registered_tool_names(server) -> set:

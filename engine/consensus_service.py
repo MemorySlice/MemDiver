@@ -95,6 +95,18 @@ def open_consensus_sources(
         yield sources
 
 
+def capture_versions(paths: Sequence[PathLike]) -> tuple[tuple[int, ...], ...]:
+    """File identities for binding reference row selectors to a capture version."""
+    versions = []
+    for path in paths:
+        try:
+            st = Path(path).stat()
+        except FileNotFoundError as exc:
+            raise FileNotFoundServiceError(f"File not found: {path}") from exc
+        versions.append((st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns))
+    return tuple(versions)
+
+
 def build_consensus(
     dump_paths: Sequence[PathLike],
     *,
@@ -166,6 +178,7 @@ def build_consensus(
     _validate_allocator(allocator)
     validate_alignment_choice(alignment)
     validate_frames_choice(frames)
+    versions = capture_versions(dump_paths) if propagate else None
     with open_consensus_sources(
         dump_paths, key_material=key_material, region_filter=region_filter,
     ) as sources:
@@ -177,6 +190,11 @@ def build_consensus(
                               force=force, budget=budget, alignment=alignment,
                               frames=frames, propagate=propagate,
                               drop_heap_keys=drop_heap_keys)
+        if propagate:
+            cm.reference_capture_versions = versions
+            cm.reference_build_options = (
+                normalize, alignment, frames, drop_heap_keys, allocator, cm.region_filter,
+            )
         if member_slabs:
             from memdiver.engine.member_slab import member_slab_bytes
             cm.member_slabs = member_slab_bytes(cm, sources)

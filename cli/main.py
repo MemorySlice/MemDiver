@@ -98,6 +98,7 @@ from .consensus import (
     _cmd_consensus_anchor,
     _cmd_consensus_begin,
     _cmd_consensus_finalize,
+    _cmd_consensus_reference,
     _cmd_consensus_regions,
     _cmd_consensus_window,
     add_region_filter_arguments,
@@ -259,7 +260,8 @@ def _build_parser() -> argparse.ArgumentParser:
     add_allocator_argument(
         cb, choices=CONSENSUS_BEGIN_ALLOCATOR_CHOICES, default=None,
         help_text="With --size: heap allocator whose per-dump projections feed "
-                  "search-reduce (auto, ptmalloc2 or off; default auto). "
+                  f"search-reduce ({', '.join(SEARCH_REDUCE_ALLOCATOR_CHOICES)}; "
+                  "default auto). "
                   "Without --size: selects the Android Scudo pipeline, where "
                   "'scudo' forces it and 'auto' defers to memdiver's allocator "
                   "detection on the reference dump at search-reduce time and "
@@ -314,6 +316,26 @@ def _build_parser() -> argparse.ArgumentParser:
     add_force_memory_argument(cw)
     add_allocator_argument(cw)
     add_mixed_ok_argument(cw)
+    reference = sub.add_parser("consensus-reference", help="Check references across paired objects")
+    reference_sub = reference.add_subparsers(dest="reference_command", required=True)
+    for operation in ("rows", "check"):
+        command = reference_sub.add_parser(operation, parents=[_decrypt_parent_parser()])
+        command.add_argument("dumps", nargs="+", help="Dump paths in reference-first order")
+        command.add_argument("--normalize", action="store_true")
+        command.add_argument("-o", "--output", help="Output JSON file")
+        add_consensus_build_arguments(command)
+        add_region_filter_arguments(command)
+        add_force_memory_argument(command)
+        add_allocator_argument(command)
+        add_mixed_ok_argument(command)
+        if operation == "rows":
+            command.add_argument("--after", type=lambda x: int(x, 0), default=-1)
+            command.add_argument("--limit", type=int, default=100)
+        else:
+            command.add_argument("--build-id", required=True)
+            for flag in ("--source-row", "--byte-offset", "--target-row"):
+                command.add_argument(flag, type=lambda x: int(x, 0), required=True)
+
     # consensus-regions — EVERY occurrence of a class, paginated and jumpable
     cr = sub.add_parser(
         "consensus-regions",
@@ -503,14 +525,16 @@ def _build_parser() -> argparse.ArgumentParser:
     sr.add_argument("-o", "--output", required=True, help="Output candidates.json")
     sr.add_argument("-v", "--verbose", action="store_true")
     # Heap roles come from the --state session's per-dump projections
-    # (consensus-begin --size N --allocator auto|ptmalloc2), else from the
+    # (consensus-begin --size N --allocator auto|<reduce-ready>), else from the
     # reference dump alone; --allocator off keeps the historical payload.
+    reduce_ready = ", ".join(c for c in SEARCH_REDUCE_ALLOCATOR_CHOICES
+                             if c not in ("auto", "off"))
     add_allocator_argument(
         sr, choices=SEARCH_REDUCE_ALLOCATOR_CHOICES,
         help_text="Heap allocator for heap-aware reduction (default: auto). "
                   "Uses the session's merged heap projections when "
                   "consensus-begin recorded them, else analyses the "
-                  "--reference-dump alone; ptmalloc2 only. 'off' disables "
+                  f"--reference-dump alone; {reduce_ready} only. 'off' disables "
                   "heap analysis (and is refused with --heap-policy mask). "
                   "Ignored for an Android Scudo session, whose state fixes "
                   "the allocator.")
@@ -1476,6 +1500,7 @@ def main():
         "consensus-finalize": _cmd_consensus_finalize,
         "consensus-window": _cmd_consensus_window,
         "consensus-regions": _cmd_consensus_regions,
+        "consensus-reference": _cmd_consensus_reference,
         "consensus-anchor": _cmd_consensus_anchor,
         "xref-pointers": _cmd_xref_pointers,
         "propose-layout": _cmd_propose_layout,

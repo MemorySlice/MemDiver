@@ -14,7 +14,7 @@ import logging
 from typing import Callable, Dict, FrozenSet, List, NamedTuple, Optional, Tuple
 
 from memdiver.heap.allocators import (cpython, generic, golang, jemalloc,
-                                      mallocng, ptmalloc2, scudo)
+                                      mallocng, ntheap, ptmalloc2, scudo, segheap)
 from memdiver.heap.detect import evidence_score, name_signals
 from memdiver.heap.model import AllocatorKind, Evidence
 from memdiver.heap.registry import (AllocatorDescriptor, DetectContext,
@@ -78,7 +78,8 @@ class BuiltinSpec(NamedTuple):
 def _parser_overrides() -> Dict[AllocatorKind, Tuple[ProbeFn, ParseFn]]:
     """Collect ``(probe, parse)`` pairs from every allocator parser module."""
     overrides: Dict[AllocatorKind, Tuple[ProbeFn, ParseFn]] = {}
-    for module in (ptmalloc2, scudo, mallocng, jemalloc, golang, generic, cpython):
+    for module in (ptmalloc2, scudo, mallocng, jemalloc, golang, generic, cpython,
+                   segheap, ntheap):
         overrides.update(module.DESCRIPTOR_OVERRIDES)
     return overrides
 
@@ -114,6 +115,24 @@ BUILTIN_SPECS: List[BuiltinSpec] = [
     # on capture v2b's Paramiko processes (app/_pipeline_heap.py).
     _spec(AllocatorKind.CPYTHON, 55, _levels("L0", "L1", "L2", "L3"),
           reduce_ready=True),
+    # Windows segment heap: probe_segment_heap scores 0 without ntdll.dll / a
+    # windows platform (no memory read) and without a self-pointer-validated
+    # _SEGMENT_HEAP header, so no Linux / Android verdict can change.
+    # reduce_ready: a session reduce ("auto") on a Windows process resolves to
+    # the segment heap instead of turning unsupported; its user_data map was
+    # checked on real ssh.exe dumps (app/_pipeline_heap.py) and the session
+    # path re-measured on the same three-dump sets.
+    _spec(AllocatorKind.SEGMENT_HEAP, 50, _levels("L0", "L1", "L2"),
+          reduce_ready=True),
+    # Windows NT heap. L3 = FreeLists cross-check. partial: LFH and VirtualAlloc'd
+    # blocks are verified on synthetic fixtures only (no real NT heap had them).
+    # Below the segment heap: probe_ntheap only scores 1.0 when PEB.ProcessHeap is
+    # an NT heap, or (PEB unreachable) on an LFH / >= 256 KiB heap -- in that last
+    # case a validated segment heap also scores 1.0 and wins the tie, as the
+    # default heap of every modern Windows process. Not reduce_ready until
+    # user_data is validated on a process whose process heap is an NT heap
+    # (no real NT-primary process dump exists yet).
+    _spec(AllocatorKind.NTHEAP, 45, _levels("L0", "L1", "L2", "L3"), partial=True),
     _spec(AllocatorKind.GENERIC, 0, _levels("L0", "L1"), heuristic=True),
 ]
 

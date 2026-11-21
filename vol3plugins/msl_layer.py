@@ -275,12 +275,33 @@ class MslSlice:
                 for e in vas_map.entries
             ]
         else:
+            name_of = self._minidump_module_namer()
             rows = [
                 MslRegion(r.base_addr, r.base_addr + r.region_size, r.protection,
-                          r.region_type, "")
+                          r.region_type, name_of(r.base_addr))
                 for r in self.reader.collect_regions()
             ]
         return sorted(rows)
+
+    def _minidump_module_namer(self) -> Callable[[int], str]:
+        """VA -> module path for a minidump import (``""`` otherwise / outside modules).
+
+        A minidump ``.msl`` has no VAS map; its module list names the images.
+        The path is written with ``/`` so ``os.path.basename`` yields the file
+        name on any host (a synthesized plugin matches modules by basename).
+        Every other ``.msl`` keeps its unnamed regions.
+        """
+        if not _is_minidump_import(self.reader):
+            return lambda _va: ""
+        modules = sorted((m.base_addr, m.base_addr + m.module_size,
+                          str(m.path).replace("\\", "/"))
+                         for m in self.reader.collect_modules())
+        starts = [m[0] for m in modules]
+
+        def name_of(va: int) -> str:
+            i = bisect.bisect_right(starts, va) - 1
+            return modules[i][2] if i >= 0 and va < modules[i][1] else ""
+        return name_of
 
     def close(self) -> None:
         self.closed = True
@@ -288,6 +309,18 @@ class MslSlice:
             self._blocks.clear()
             self._block_bytes = 0
         self.source.close()
+
+
+#: IMPORT_PROVENANCE ``source_format`` of a Windows minidump (spec Table 40).
+_SOURCE_FORMAT_MINIDUMP = 0x0003
+
+
+def _is_minidump_import(reader: Any) -> bool:
+    """An imported ``.msl`` whose provenance names a Windows minidump."""
+    if not reader.file_header.imported:
+        return False
+    return any(int(p.source_format) == _SOURCE_FORMAT_MINIDUMP
+               for p in reader.collect_import_provenance())
 
 
 def _header_enums() -> Tuple[Any, Any]:

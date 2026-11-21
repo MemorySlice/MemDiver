@@ -6,6 +6,81 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- Synthesis / discover: **Windows static-data anchors before the 0x800 window.** When every
+  learned source is a Windows minidump `.msl` whose segment / NT heap parses, a label (and the
+  discover pointer pairing) now tries a heap-bounded module-rooted path, then a heap-bounded
+  value-rooted path, and only then the window module paths (`engine.pointer_paths.
+  learn_windows_bounded_paths`, `windows_bounded_members`; `pointer_alignment.
+  windows_heap_bounded_member`; `discover_pairing.windows_bounded_pairing`). The root kind used
+  (`module` / `value` / `module_window`) is recorded in the recipe provenance, the synthesis
+  extras (`label_roots`, `keys.roots`) and the pairing summary (`root_kind`). On the six real
+  Windows 11 OpenSSH sessions the plugins now follow `[ssh.exe+X]@T+0x18 -> key+0x0`
+  (`sshenc.cipher` into ssh.exe's static cipher table; `key` 0x18 further in the same busy block)
+  instead of 4–5-hop bcrypt-rooted window paths that depend on the allocation order. A static
+  anchor reaching both directions' keys alike is one label (`keys_per_learner`); unequal counts
+  are refused with `discover.ambiguous_static_anchor` and fall back to the window. Linux, Go
+  and Python inputs are learned and paired exactly as before.
+- Heap: the Windows **segment heap** (`--allocator segment_heap`, auto-detected on a process with
+  `ntdll.dll` mapped or a `windows` platform; `heap/allocators/segheap*.py` + the shared
+  `winheap_common.py`). It finds every segment heap by signature scan plus the PEB, picks the layout
+  profile by self-pointer checks (never by build number) and derives HeapKey (both variants,
+  chosen by VS decoding) and LfhKey without symbols. It walks VS chunks, headerless LFH blocks
+  (bitmap layout chosen by a FreeCount self-check), backend blocks and free ranges; large
+  allocations are implemented but unverified. The metadata heap is `ALLOCATOR_META` and freed LFH
+  blocks are residue. Every failed check refuses with a named diagnostic. On six Win11 26200 ARM64
+  `ssh.exe` slices and Notepad, the counts equal the WINHEAP reference probe exactly, and all 12
+  session keys are at offset 0 of a busy LFH block of the key's length. Not yet in
+  `USER_DATA_ALLOCATORS` / `reduce_ready`; Linux and Android detection is unchanged (score 0, no
+  memory read).
+- Heap: the Windows **NT heap** (`_HEAP`; `--allocator nt_heap`, `AllocatorKind.NTHEAP`,
+  `heap/allocators/ntheap*.py`), levels L0–L3, priority 45 (below `segment_heap` at 50), flagged
+  partial, not `reduce_ready`. It walks backend `_HEAP_ENTRY` blocks (decoded and checksummed),
+  free lists, LFH blocks and `VirtualAllocdBlocks` large blocks; LFH and large blocks are verified
+  on synthetic fixtures only. Detection scores 0 off Windows; a readable PEB alone decides (1.0
+  only for `PEB.ProcessHeap`, else 0.5); without one, a large or LFH NT heap ties a segment heap
+  and the segment heap wins by priority. Whichever Windows heap wins, its layout also carries the
+  other kind's chunks, tagged `extra.allocator` (`heap/allocators/winheap_composite.py`,
+  `coverage.windows_heaps`); `memdiver heap summary` prints an NT heap census and a
+  `Windows heaps (composed)` block. On six Windows 11 ssh client dumps the verdict stays
+  `segment_heap` with about 3.5k–3.8k segment chunks plus 3 NT chunks; a Notepad dump gives about
+  101.7k segment plus 154 NT chunks. Web UI: allocator options and badges "Windows segment heap" /
+  "Windows NT heap", chunk-inspector fields for both kinds, and an NT chunk inside a segment
+  layout is labelled by its own tag.
+- `heap_policy="user_data"` accepts `segment_heap` and `nt_heap`. Kept: busy and freed block
+  payloads (freed flagged); dropped: segment heap header, page-segment descriptors, VS / LFH
+  subsegment headers, the metadata heap, VS chunk headers and free links, the NT `_HEAP` header,
+  `HEAP_ENTRY` headers, free links and slack. On six Windows 11 ssh client dumps all 12 keys lie
+  in kept user data with no metadata byte kept; a 3-dump `file_offset` reduce cut variance
+  survivors by about 96 % and regions from about 1.8k–2.0k to 10–12 at the defaults, with the
+  same key hits as `off`. `virtual_address` alignment does not apply across distinct processes
+  (precondition "no user data mapped"). Neither kind is `reduce_ready`, so the automatic session
+  reduce does not select them; `golang` is still refused.
+- The Windows **segment heap** is `reduce_ready`: an incremental session
+  (`consensus-begin --size N --allocator auto` / `consensus-add` / `search-reduce`) over Windows
+  `.msl` dumps records segment-heap projections instead of `unsupported_allocator`, and
+  `--allocator segment_heap` is a new `consensus-begin` / `search-reduce` choice. On the two
+  three-dump Windows 11 ssh client sets (AES-CTR, ChaCha20-Poly1305) every dump resolved to
+  `segment_heap`, and every session number (stage counts, regions, region bytes, key hits under
+  `off` / `annotate` / `mask` / `user_data`, at the defaults and at `--min-variance 1`) equals the
+  batch `--align-by file_offset` number; all six key spans per set stay inside the merged
+  user-data map. `nt_heap` stays out of the session reduce (no real process whose process heap is
+  an NT heap has been checked): it is not an `--allocator` choice there, and `auto` on an NT-heap
+  process still records `unsupported_allocator`.
+- `windows_heap_bounded_member(source)` (`engine/pointer_alignment.py`, library only): a
+  pointer-path member on a minidump `.msl` bounded by real Windows heap blocks (`None` otherwise).
+  `member_from_source` keeps the 0x800 window. On real Windows OpenSSH dumps the bounded search
+  finds no module-rooted path (the key's object chain is referenced only from thread stacks), so
+  synthesis uses the bounded member for its static-anchor and thread-root stages.
+- `memdiver vol3 discover` / `memdiver.discover` (CLI, REST, MCP, library): when no rank slot is
+  proven in every learner (or the recipe builder refuses the rank slots' keys:
+  `synthesis.rank_refused`), synthesis pairs the learners' proven keys by a shared module-rooted
+  pointer path (`app/discover_pairing.py`; an AES key and its word-swapped form are one key; a
+  member with two keys no common path separates is refused `discover.ambiguous_pointer_path`).
+  `synthesis.pairing` is `rank` or `pointer_path` (additive; a rank-paired input gives the same
+  result as before). keyscan's unverified OpenSSH `chacha_ctx` halves (OpenSSH's own ChaCha20,
+  e.g. OpenSSH for Windows) become the 64-byte `chacha20-poly1305@openssh.com` key when the
+  memory-only packet-residue oracle proves the pair (`app/discover_chachapoly.py`; not with
+  `residue=False`; keyscan's own rows and the `memdiver.keyscan` plugin are unchanged).
 - `memdiver.ssh.SSHKeys`: a Dropbear SERVER's AES-CTR keys now carry their direction and its MAC keys
   from the process's own memory: an AES schedule inside a `key_context` half (`ses.keys` points
   0x140 bytes before it; `trans` is 4616 = 0x1208 bytes after `recv`; libtomcrypt CTR header)
@@ -183,8 +258,34 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   block, never private key bytes. On the extracted v2b sshd `.msl` slices it finds the same 3
   proven keys as the plugin, in the `va` and `vas` views. The struct, its pre-key and its blob
   must lie in one page-aligned, VA-contiguous window.
+- Synthesis: **thread-rooted pointer paths** (`root: "thread"`; `engine/thread_paths.py`,
+  `engine/thread_frames.py`). A key whose only stable referrer chain starts on a thread stack is
+  reached from a frame record of the thread (`thread[<module>+<return>]@F±<offset> -> hops ->
+  key`: the record whose return address is `module + frame_return` owns the slot; x86_64 `rbp`
+  and arm64 `x29` chains), else from an offset to the thread's SP (`root_kind` `thread_sp`,
+  flagged fragile by `vol3_recipe.thread_sp_only`). Learned only when the earlier stages give no
+  common path: on Windows minidumps as the third heap-bounded stage (module, value, thread) before
+  the 0x800 window; elsewhere after the module-rooted (single key) / value-rooted (multi-key)
+  path and before the anchor, and only when every source carries thread registers. Refusals are
+  named: `thread.no_thread_context`, dead stack below SP (never a root), frame-module build-id
+  mismatch, and `ambiguous` (the path also reaches another plausible key in some thread). The
+  plugin reads threads from `.msl` Thread Context blocks or, with `--pid` on a Linux x86_64
+  image, from each thread's `pt_regs`; other targets skip the paths by name. The frame walk is
+  inlined verbatim from the learner's module and rendered only for recipes with a thread path:
+  every other plugin is byte-identical. Recipe validation accepts `root: "thread"`; the kept
+  label records `root_kind` `thread` / `thread_sp` and `keys.locators` `thread_path`.
+- `memdiver.extract --threads` / `image_extract_process_result(..., threads=True)` /
+  `extract_process_to_msl(..., threads=...)`: opt-in MSL Thread Context blocks (one per thread,
+  main thread first, from the saved `pt_regs` plus `task->thread` TLS bases;
+  `core/image/thread_regs.py`); off by default, so existing slices are unchanged.
 
 ### Changed
+- `memdiver vol3 discover --hold-out` takes a member id (the 0-based dump index over N dumps, the
+  PID with `--image`) or a process PID that matches exactly one member (the index wins on a
+  conflict). `--synthesize` results carry `synthesis.plugin_path` and the CLI prints that path on
+  stderr; without `--synth-case` the plugin is written to a system temp directory, so move it out
+  when it was derived from private data. The `memdiver.discover` plugin's `hold_out` description
+  is corrected to match.
 - Heap allocator `cpython` is now auto-detected, reduce-ready and enabled for
   `heap_policy="user_data"` (it was opt-in, ptmalloc2-only for `user_data`; the `Added` entry
   below describes the original opt-in release). A Python process with a confirmed pymalloc
@@ -205,8 +306,22 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   about 60x faster.
 - Synthesized plugins judge only candidates found in the current scan target, and derived-state
   checks large passes in one memory sweep (Dropbear multi-key on v2c: 494 s to 25 s).
+- Pipeline task records (`GET /api/tasks/{id}`, `GET /api/tasks/`, `GET /api/pipeline/runs/{id}`)
+  carry an optional `run_summary` (escalation verdict fields and the emit template/refusal, never
+  key bytes), omitted when a run had neither, so default records are unchanged; the web UI
+  rehydrates the escalation verdict and emit refusal from it after a reload, and a WebSocket
+  terminal frame for a task from an earlier server life carries it as `extra`.
+  `emit.template="proven"` with a non-format oracle (BYO script, pcap) now records the refusal
+  `pipeline.emit.proven_needs_format_oracle` in `summary["emit"]` at run start, so it also shows
+  when brute force finds no hit (the emit stage used to skip silently); the run is not failed and
+  the default `template="anchor"` is unchanged.
 
 ### Fixed
+- The `scudo` content probe scores 0 on a Windows process (`ntdll.dll` mapped or a `windows`
+  platform); it used to give a false 0.87 on a Windows ssh dump.
+- Heap registry lazy load is now guarded by a lock (`heap/registry.py`): a concurrent first use,
+  such as the web heap panel's parallel detect and summary, could see an empty registry and cache
+  "Unknown allocator, 0 chunks".
 - `linux.dmcrypt` rejected every cipher string in the kernel-API form
   `capi:<chain>(<cipher>)-<iv>`, AES included; such strings are now accepted.
 - `openssh_newkeys_lines` assigns `MODE IN`/`OUT` by role for the sshd keylog export (an sshd

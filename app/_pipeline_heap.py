@@ -35,7 +35,21 @@ HEAP_REQUIRED_POLICIES: Tuple[str, ...] = ("mask", "user_data")
 #: (only a freed block's first word, the pool free-list link, and the pool
 #: headers are dropped). Validated by a reduce run on capture v2b's Paramiko
 #: processes: every sidecar key location stayed inside the kept bytes.
-USER_DATA_ALLOCATORS: Tuple[str, ...] = ("ptmalloc2", "cpython")
+#: segment_heap / nt_heap (Windows; one composite layout carries both kinds):
+#: busy LFH / VS / backend / large blocks are USER_DATA, freed LFH / VS blocks
+#: and free page ranges FREE_DATA (flagged ``freed``); dropped are the segment
+#: heap header, page-segment headers (page-range descriptors), VS / LFH
+#: subsegment headers, VS chunk headers and free-tree links, the whole metadata
+#: heap, the NT ``_HEAP`` / segment headers, HEAP_ENTRY headers, NT free-list
+#: links and LFH UserBlocks headers. Validated on six real ssh.exe client dumps
+#: (segment process heap plus NT heaps): all twelve proven session keys lay
+#: fully inside the kept bytes with no metadata byte kept, and a 3-dump
+#: file_offset reduce kept the same key bytes as ``off`` while dropping ~96%
+#: of the variance survivors; an NT-heap-rich GUI process confirmed the
+#: metadata drop. NT LFH UserBlocks and NT-primary processes were exercised
+#: on synthetic fixtures only.
+USER_DATA_ALLOCATORS: Tuple[str, ...] = ("ptmalloc2", "cpython",
+                                         "segment_heap", "nt_heap")
 
 
 def checked_heap_policy(heap_policy: str) -> str:

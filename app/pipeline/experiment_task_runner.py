@@ -422,7 +422,7 @@ def run_experiment(params: Dict[str, Any], ctx) -> Dict[str, Any]:
         # renders a friendly notice); cancellation stays the RuntimeError the
         # TaskManager already treats as an aborted task; everything else is a
         # genuine failure and propagates.
-        if exc.code == "missing_backend":
+        if exc.code in {"missing_backend", "capture.extra_required"}:
             return _missing_backend(ctx, exc.message)
         if exc.code == "cancelled":
             raise RuntimeError("experiment cancelled") from exc

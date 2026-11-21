@@ -99,6 +99,39 @@ describe("StageThresholds request body", () => {
     expect("nsweep" in body).toBe(false);
   });
 
+  it("leaves the default template out of the body (byte-identical to before)", async () => {
+    await renderStage();
+    fireEvent.click(screen.getByTestId("emit-enable"));
+    expect(screen.getByTestId("emit-template")).toHaveValue("anchor");
+    const body = await submit();
+
+    expect("template" in (body.emit ?? {})).toBe(false);
+    expect("escalate" in body).toBe(false);
+  });
+
+  it("sends template=proven when the proven plugin is chosen, and drops it again for anchor", async () => {
+    await renderStage();
+    fireEvent.click(screen.getByTestId("emit-enable"));
+    fireEvent.change(screen.getByTestId("emit-template"), { target: { value: "proven" } });
+    expect(screen.getByTestId("emit-template-hint")).toHaveTextContent(/first-party format oracle/);
+    const body = await submit();
+    expect(body.emit).toEqual({
+      name: "memdiver_plugin",
+      min_static_ratio: 0.3,
+      template: "proven",
+    });
+
+    fireEvent.change(screen.getByTestId("emit-template"), { target: { value: "anchor" } });
+    expect("template" in (usePipelineStore.getState().form.emit ?? {})).toBe(false);
+  });
+
+  it("sends escalate=true only once the box is checked", async () => {
+    await renderStage();
+    fireEvent.click(screen.getByTestId("escalate-enable"));
+    const body = await submit();
+    expect(body.escalate).toBe(true);
+  });
+
   it("round-trips the plugin-name field into emit.name", async () => {
     await renderStage();
     fireEvent.click(screen.getByTestId("emit-enable"));

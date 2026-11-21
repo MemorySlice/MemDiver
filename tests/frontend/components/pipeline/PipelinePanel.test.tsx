@@ -169,3 +169,63 @@ describe("PipelinePanel results of an Android Scudo run", { timeout: 20_000 }, (
     expect(screen.queryByTestId("pipeline-scudo-funnel")).toBeNull();
   });
 });
+
+/**
+ * The escalation verdict and the emit refusal survive a reload: the live
+ * ``done`` event that carried them is gone, so the persisted record's
+ * ``run_summary`` repaints both. The store starts with neither, so only
+ * ``hydrateFromRecord`` reading ``run_summary`` can make them appear.
+ */
+describe("PipelinePanel after a reload of a finished run", { timeout: 20_000 }, () => {
+  const PRISTINE = usePipelineStore.getState();
+  const RELOADED_RECORD: TaskRecord = {
+    ...RUNNING_RECORD,
+    status: "succeeded",
+    ended_at: 1010,
+    run_summary: {
+      escalation: { verdict: "ABSENT", hit_tier: null, assumptions: ["key materialized"] },
+      emit: {
+        template: "proven",
+        refusal: { code: "pipeline.emit.proven_needs_format_oracle", message: "needs a format oracle" },
+      },
+    },
+  };
+
+  beforeEach(() => {
+    getPipelineRunMock.mockReset();
+    getPipelineRunMock.mockResolvedValue(RELOADED_RECORD);
+    usePipelineStore.setState({
+      ...PRISTINE,
+      stage: "results",
+      taskId: "task-42",
+      status: "pending",
+      escalation: null,
+      emitRefusal: null,
+    });
+  });
+
+  afterEach(() => {
+    usePipelineStore.setState(PRISTINE, true);
+  });
+
+  it("shows the verdict and the refusal from the record", async () => {
+    const { default: PipelinePanel } = await import("@/components/pipeline/PipelinePanel");
+    render(<PipelinePanel />);
+    const verdict = await screen.findByTestId("pipeline-escalation");
+    expect(verdict).toHaveAttribute("data-verdict", "ABSENT");
+    expect(screen.getByTestId("pipeline-escalation-label")).toHaveTextContent("Absent");
+    expect(screen.getByTestId("pipeline-emit-refusal")).toHaveAttribute(
+      "data-code",
+      "pipeline.emit.proven_needs_format_oracle",
+    );
+  });
+
+  it("shows neither for a record without a run summary", async () => {
+    getPipelineRunMock.mockResolvedValue({ ...RELOADED_RECORD, run_summary: undefined });
+    const { default: PipelinePanel } = await import("@/components/pipeline/PipelinePanel");
+    render(<PipelinePanel />);
+    await waitFor(() => expect(usePipelineStore.getState().status).toBe("succeeded"));
+    expect(screen.queryByTestId("pipeline-escalation")).toBeNull();
+    expect(screen.queryByTestId("pipeline-emit-refusal")).toBeNull();
+  });
+});

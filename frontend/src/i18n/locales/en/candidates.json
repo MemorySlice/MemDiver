@@ -70,5 +70,17 @@
       "pointer": "Pointer — medium variance; addresses moving with the heap.",
       "key_candidate": "Key Candidate — high variance; the band random key bytes fall in."
     }
+  },
+  "oracle": {
+    "action": "Verify with oracle",
+    "hint": "Ranks these dumps' differential and proves key-sized windows with a memory-only oracle (no ground truth). Runs as a background job.",
+    "caption": "Keys proven by an oracle",
+    "col": {
+      "rank": "Rank",
+      "kind": "Kind",
+      "length": "Length",
+      "oracle": "Oracle",
+      "where": "Dump and VA"
+    }
   }
 }

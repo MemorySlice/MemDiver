@@ -9,7 +9,9 @@ One call from a sibling group of an image (or N dumps) to keys PROVEN without gr
 2. **Candidates** from ``differential`` (key-sized windows of the ranked regions,
    :func:`memdiver.engine.candidate_oracle.candidate_sweep`) and/or ``keyscan`` (block K:
    ``vol3plugins/linux/secrets/keyscan.scan`` over each member's memory, the AES / ChaCha20
-   keys whose own stored state re-computes from them). Default: both.
+   keys whose own stored state re-computes from them; its unverified OpenSSH ``chacha_ctx``
+   halves become 64-byte ``chacha20-poly1305`` keys when packet residue proves the pair,
+   :mod:`memdiver.app.discover_chachapoly`, unless ``residue=False``). Default: both.
 3. **Oracle.** An explicit ``oracle_kind`` / ``oracle_params`` (``derived-state`` -> that
    chain; ``packet-residue`` -> the default derived-state chains plus residue; any other
    format -> that one oracle, with its sample), else
@@ -29,8 +31,14 @@ One call from a sibling group of an image (or N dumps) to keys PROVEN without gr
    out]`` and ``locator="auto"``. Labels need no ground truth: the kind from the proving
    chain (``aes`` -> ``enc``, ``hmac`` -> ``mac``, 64-byte ChaCha -> ``enc``; residue's own
    ``enc``/``mac`` role) numbered in rank order (``enc_1``, ``mac_1``, ...; no structure or
-   residue mode here names a direction). Fewer than two learners, or no slot proven in
-   every learner, is a named refusal in ``synthesis`` (the discovery is kept).
+   residue mode here names a direction). When no rank slot is proven in every learner, the
+   learners' keys are paired by a shared module-rooted pointer path instead
+   (:mod:`memdiver.app.discover_pairing`; ``synthesis["pairing"]`` is ``rank`` or
+   ``pointer_path``); so are they, once, when the recipe builder refuses the rank slots'
+   keys (:data:`RANK_RECIPE_REFUSALS`, ``synthesis["rank_refused"]``; the rank error stands
+   if that try fails). A synthesis from rank slots is otherwise exactly as before. Fewer
+   than two learners, or no slot proven in every learner, is a named refusal in
+   ``synthesis`` (the discovery is kept).
 
 Key bytes never leave this module unless asked (``include_keys``): rows carry ``key_id``
 (sha256 prefix) and ``fingerprint`` (first 4 bytes + length).
@@ -43,6 +51,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
+from memdiver.app.discover_pairing import PAIRING_POINTER_PATH, PAIRING_RANK
 from memdiver.core.service_errors import CapabilityError, ErrorCategory
 from memdiver.core.service_result import ServiceResult
 from memdiver.engine import candidate_oracle as co
@@ -57,7 +66,9 @@ KIND_ENC, KIND_MAC, KIND_KEY = co.KIND_ENC, co.KIND_MAC, co.KIND_KEY
 #: The vault daemons whose page-cache sample ``suggest_format_oracle`` can recover.
 VAULT_DAEMONS = frozenset({"gocryptfs"})
 _KEYSCAN_ORACLE = {"aes": ("derived-state", {"chain": "aes"}),
-                   "chacha20": ("derived-state", {"chain": "chacha20-keystream"})}
+                   "chacha20": ("derived-state", {"chain": "chacha20-keystream"}),
+                   # app/discover_chachapoly: two OpenSSH chacha_ctx halves, proven by residue
+                   "chacha20-poly1305": (co.PACKET_RESIDUE, co.DEFAULT_RESIDUE_PARAMS)}
 
 Progress = Optional[Callable[[float, str], None]]
 
@@ -273,14 +284,45 @@ def _keyscan_row(hit: Mapping[str, Any], pid: int,
 
 
 def _keyscan_member(runs: Sequence[Tuple[int, bytes]], pid: int,
-                    candidates: Sequence[Mapping[str, Any]],
-                    budget_s: Optional[float]) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
-    deadline = None if budget_s is None else time.monotonic() + budget_s
+                    candidates: Sequence[Mapping[str, Any]], run: "_Run"
+                    ) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
+    """keyscan's proven keys within ``run.budget_s``; with ``run.chachapoly`` also its
+    unverified OpenSSH ChaCha halves paired and proven by packet residue
+    (``summary["chachapoly"]``, only when a pair exists)."""
+    deadline = None if run.budget_s is None else time.monotonic() + run.budget_s
     hits, stats = _keyscan(runs, deadline)
     live = [h for h in hits if h["proof"] == "proven" and not h["test_vector"]]
     summary = {k: stats.get(k) for k in ("bytes_scanned", "bytes_total", "seconds",
                                          "complete", "stopped", "keys", "skipped")}
-    return [_keyscan_row(h, pid, candidates) for h in live], summary
+    rows = [_keyscan_row(h, pid, candidates) for h in live]
+    if run.chachapoly:
+        rows += _chachapoly_rows(runs, hits, pid, candidates, deadline, summary)
+    return rows, summary
+
+
+def _chachapoly_rows(runs: Sequence[Tuple[int, bytes]], hits: Sequence[Mapping[str, Any]],
+                     pid: int, candidates: Sequence[Mapping[str, Any]],
+                     deadline: Optional[float], summary: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """The 64-byte keys of keyscan's OpenSSH ``chacha_ctx`` half pairs that packet residue
+    proves (:mod:`memdiver.app.discover_chachapoly`); the report joins *summary*."""
+    from memdiver.app import discover_chachapoly as cp
+    pairs = cp.half_pairs(hits)
+    if not pairs:
+        return []
+    proven, summary["chachapoly"] = cp.prove_pairs(runs, pairs, deadline)
+    return [_chachapoly_row(runs, pair, verdict, pid, candidates) for pair, verdict in proven]
+
+
+def _chachapoly_row(runs: Sequence[Tuple[int, bytes]], pair: Any, verdict: Any, pid: int,
+                    candidates: Sequence[Mapping[str, Any]]) -> Dict[str, Any]:
+    """A proven pair as a keyscan row at the key's first contiguous copy (else its main half)."""
+    from memdiver.app.discover_chachapoly import ALGORITHM, OPENSSH_CHACHA_LAYOUT
+    from memdiver.engine.oracle_memory import find_in_runs
+    hit = {"va": next(iter(find_in_runs(runs, pair.key, 1)), pair.main_va), "key": pair.key,
+           "algorithm": ALGORITHM, "encoding": "natural", "proof": "proven",
+           "detail": "%s halves at %#x / %#x; %s" % (OPENSSH_CHACHA_LAYOUT, pair.main_va,
+                                                    pair.header_va, verdict.verdict.detail)}
+    return dict(_keyscan_row(hit, pid, candidates), outcome=verdict.outcome)
 
 
 # --------------------------------------------------------------------------- per member
@@ -380,7 +422,8 @@ def group_verdict(members: Sequence[Mapping[str, Any]]) -> Tuple[str, str]:
         return VERDICT_RECOVERED, "a key was proven by an oracle from memory alone"
     short = [str(m["pid"]) for m in members if m.get("budget_exhausted")
              or isinstance(m.get("skipped"), str)   # "no memory" (a count dict otherwise)
-             or (m.get("keyscan") or {}).get("complete") is False]
+             or (m.get("keyscan") or {}).get("complete") is False
+             or ((m.get("keyscan") or {}).get("chachapoly") or {}).get("budget_exhausted")]
     if short:
         return VERDICT_INCONCLUSIVE, ("nothing proven, and the budget ran out or memory was "
                                       "missing for member(s) %s" % ", ".join(short))
@@ -413,12 +456,40 @@ def _learners(members: Sequence[Mapping[str, Any]],
 
 
 def _held_out(members: Sequence[Mapping[str, Any]], hold_out: Optional[int]) -> Mapping[str, Any]:
+    """The held-out member: by member id first (dump index over N dumps, the pid over an
+    image), else the ONE member whose process pid (``.mdview`` view / ``.msl`` header) it is."""
     if hold_out is None:
         return members[-1]
-    found = next((m for m in members if hold_out in (m["pid"], m.get("process_pid"))), None)
-    if found is None:
-        raise _invalid(f"hold_out {hold_out} is not a member", "discover.invalid_hold_out")
-    return found
+    by_id = next((m for m in members if m["pid"] == hold_out), None)
+    if by_id is not None:
+        return by_id
+    by_pid = [m for m in members if _member_process_pid(m) == hold_out]
+    if len(by_pid) == 1:
+        return by_pid[0]
+    ids = [m["pid"] for m in members]
+    why = "matches several members' process pid" if by_pid else "is not a member"
+    raise _invalid(f"hold_out {hold_out} {why}; pass a member id {ids} (the dump index "
+                   f"over N dumps, the process pid over an image)", "discover.invalid_hold_out")
+
+
+def _member_process_pid(member: Mapping[str, Any]) -> Optional[int]:
+    """The member's process pid: its ``.mdview`` view's, else its ``.msl`` header's."""
+    if member.get("process_pid") is not None:
+        return int(member["process_pid"])
+    return _msl_header_pid(member.get("path"))
+
+
+def _msl_header_pid(path: Any) -> Optional[int]:
+    """The pid in a ``.msl`` file header (unencrypted; 0 = none recorded), else None."""
+    if not path or Path(path).suffix != ".msl":
+        return None
+    from memdiver.msl.reader import MslReader
+    try:
+        with MslReader(Path(path)) as reader:  # no key given: the header is read, not decrypted
+            pid = reader.file_header.pid
+    except (OSError, ValueError):
+        return None
+    return int(pid) or None
 
 
 def _entry_oracle(row: Mapping[str, Any], choice: OracleChoice) -> Dict[str, Any]:
@@ -432,23 +503,59 @@ def _entry_oracle(row: Mapping[str, Any], choice: OracleChoice) -> Dict[str, Any
     return spec
 
 
+def _row_oracle(row: Mapping[str, Any], choice: OracleChoice) -> Optional[Dict[str, Any]]:
+    """:func:`_entry_oracle` of a proven row, ``None`` for a chain the choice does not hold."""
+    try:
+        return _entry_oracle(row, choice)
+    except (KeyError, StopIteration):
+        return None
+
+
+def _wire_labels_and_oracles(members: Sequence[Dict[str, Any]], slots: Sequence[Dict[str, Any]],
+                             choice: OracleChoice) -> None:
+    """Additive wire fields, by the synthesis' own rules, so no surface recomputes them: each
+    proven row's ``oracle`` (``{kind, params[, sample_path]}``, the spec that re-proves it)
+    and each key slot's role ``label`` (per kind in slot order) and ``oracle`` (its first
+    member's row's)."""
+    for member in members:
+        for row in member["proven"]:
+            row["oracle"] = _row_oracle(row, choice)
+    label = _Labeller()
+    for slot in slots:
+        slot["label"] = label(slot["key_kind"])
+        first = next((row for member in members for row in _keys_of(member)
+                      if _slot(row) == _slot_of(slot)), None)
+        slot["oracle"] = None if first is None else first["oracle"]
+
+
 def _residue_chains(choice: OracleChoice) -> List[co.Chain]:
     return [co.residue_chain(choice.residue)] if choice.residue is not None else []
+
+
+class _Labeller:
+    """Role labels in order per key kind: ``enc_1``, ``mac_1``, ``enc_2`` ... (no structure or
+    residue mode here names a direction)."""
+
+    def __init__(self) -> None:
+        self._counts: Dict[str, int] = {}
+
+    def __call__(self, kind: str) -> str:
+        self._counts[kind] = self._counts.get(kind, 0) + 1
+        return "%s_%d" % (kind, self._counts[kind])
 
 
 def synthesis_entries(learners: Sequence[Mapping[str, Any]], slots: Sequence[Dict[str, Any]],
                       choice: OracleChoice) -> Tuple[List[Dict[str, Any]], List[str]]:
     """One labelled entry per slot proven in EVERY learner (low-entropy slots left out)."""
-    entries, left_out, counters = [], [], {KIND_ENC: 0, KIND_MAC: 0, KIND_KEY: 0}
+    entries, left_out, label = [], [], _Labeller()
     pids = {int(m["pid"]) for m in learners}
     for slot in slots:
         if not pids <= set(slot["pids"]) or slot["low_entropy"]:
             left_out.append(slot["slot"])
             continue
         rows = [next(r for r in _keys_of(m) if _slot(r) == _slot_of(slot)) for m in learners]
-        counters[slot["key_kind"]] += 1
-        entries.append({"label": "%s_%d" % (slot["key_kind"], counters[slot["key_kind"]]),
-                        "slot": slot["slot"], "_keys": [r["_key"].hex() for r in rows],
+        entries.append({"label": label(slot["key_kind"]), "slot": slot["slot"],
+                        "_keys": [r["_key"].hex() for r in rows],
                         "oracle": _entry_oracle(rows[0], choice)})
     return entries, left_out
 
@@ -458,13 +565,17 @@ def _slot_of(slot: Mapping[str, Any]) -> Tuple[int, int, int, str]:
 
 
 def _synth_call(entries: Sequence[Dict[str, Any]], learners: Sequence[Mapping[str, Any]],
-                held_out: Mapping[str, Any], name: str, options: Mapping[str, Any]) -> Any:
+                held_out: Mapping[str, Any], name: str, options: Mapping[str, Any],
+                labelled: bool = False) -> Any:
+    """``synthesize_vol3_plugin`` for *entries*: one entry as a single key unless *labelled*
+    (a heap-bounded pairing's entries always go as labelled keys, so the recipe runs the
+    Windows precedence per label)."""
     from memdiver.app import vol3_synth
     kwargs: Dict[str, Any] = dict(options, dump_paths=[m["path"] for m in learners],
                                   name=name, locator=vol3_synth.LOCATOR_AUTO)
     if held_out.get("process_pid") is not None:
         kwargs["prove_pids"] = [held_out["process_pid"]]
-    if len(entries) == 1:
+    if len(entries) == 1 and not labelled:
         oracle = entries[0]["oracle"]
         kwargs.update(key_hex=list(entries[0]["_keys"]), key_label=entries[0]["label"],
                       oracle_kind=oracle["kind"], oracle_params=oracle["params"])
@@ -487,16 +598,137 @@ def _synthesize(members: Sequence[Mapping[str, Any]], slots: Sequence[Dict[str, 
                         f"have a proven key; synthesis needs >= {MIN_LEARNERS}",
                         held_out=held["pid"], learners=[m["pid"] for m in learners])
     entries, left_out = synthesis_entries(learners, slots, choice)
-    if not entries:
-        return _refusal("discover.no_common_key", "no key slot is proven in every learner",
-                        held_out=held["pid"], learners=[m["pid"] for m in learners],
-                        left_out=left_out)
-    result = _synth_call(entries, learners, held, name, options)
-    return {"status": "done", "held_out": held["pid"],
-            "learners": [m["pid"] for m in learners], "left_out": left_out,
-            "labels": [{"label": e["label"], "slot": e["slot"], "oracle": e["oracle"]}
-                       for e in entries],
-            "result": {k: v for k, v in dict(result).items() if k != "source"}}
+    run = _SynthRun(learners, held, name, options, left_out)
+    if entries:
+        try:
+            return run.done(entries, PAIRING_RANK)
+        except CapabilityError as exc:
+            return _after_rank_refusal(run, choice, entries, exc)
+    # rank pairing names no slot: pair by shared pointer paths instead
+    pointer = _pointer_path_entries(learners, choice, options.get("is_cancelled"))
+    if not pointer.entries:
+        return _no_slot_refusal(held, learners, left_out, pointer.summary)
+    return run.done(pointer.entries, PAIRING_POINTER_PATH, labelled=pointer.labelled,
+                    pointer_path=pointer.summary)
+
+
+#: The recipe builder's refusals of a rank-paired synthesis (no locator reaches the slot's
+#: keys alike in every learner) after which the pointer-path pairing is tried.
+RANK_RECIPE_REFUSALS = frozenset({"synth.vol3_plugin.recipe",
+                                  "synth.vol3_plugin.degenerate_anchor",
+                                  "synth.vol3_plugin.high_entropy_context"})
+
+
+@dataclass
+class _SynthRun:
+    """One synthesis' fixed inputs; :meth:`done` synthesizes *entries* and reports them."""
+
+    learners: Sequence[Mapping[str, Any]]
+    held: Mapping[str, Any]
+    name: str
+    options: Mapping[str, Any]
+    left_out: List[str]
+
+    def done(self, entries: Sequence[Dict[str, Any]], pairing: str, labelled: bool = False,
+             **extra: Any) -> Dict[str, Any]:
+        result = _synth_call(entries, self.learners, self.held, self.name, self.options,
+                             labelled)
+        path = _plugin_path(result)
+        return {"status": "done", "held_out": self.held["pid"],
+                **({"plugin_path": path} if path else {}),
+                "learners": [m["pid"] for m in self.learners], "left_out": self.left_out,
+                "labels": [{"label": e["label"], "slot": e["slot"], "oracle": e["oracle"]}
+                           for e in entries],
+                "result": {k: v for k, v in dict(result).items() if k != "source"},
+                "pairing": pairing, **extra}
+
+
+def _plugin_path(result: Mapping[str, Any]) -> Optional[str]:
+    """The emitted plugin ``.py``: in the case when stored, else in the kept temp dir."""
+    stored = result.get("stored") or {}
+    if stored.get("path"):
+        return str(stored["path"])
+    return next((str(p) for p in result.get("export_files") or () if str(p).endswith(".py")),
+                None)
+
+
+def _after_rank_refusal(run: _SynthRun, choice: OracleChoice,
+                        rank_entries: Sequence[Dict[str, Any]],
+                        exc: CapabilityError) -> Dict[str, Any]:
+    """The rank slots' synthesis raised: when the recipe builder refused them, the
+    pointer-path pairing's slots (other keys or forms) get one try; otherwise -- or when
+    that pairing names the same keys, nothing, or fails too -- *exc* stands, as before."""
+    if exc.code not in RANK_RECIPE_REFUSALS:
+        raise exc
+    pointer = _pointer_path_entries(run.learners, choice, run.options.get("is_cancelled"))
+    entries = pointer.entries
+    same = {tuple(e["_keys"]) for e in entries} <= {tuple(e["_keys"]) for e in rank_entries}
+    if not entries or same:
+        raise exc
+    try:
+        return run.done(entries, PAIRING_POINTER_PATH, labelled=pointer.labelled,
+                        pointer_path=pointer.summary,
+                        rank_refused={"code": exc.code, "reason": str(exc),
+                                      "slots": [e["slot"] for e in rank_entries]})
+    except CapabilityError:
+        raise exc from None
+
+
+@dataclass
+class _PointerEntries:
+    """The pointer-path pairing's synthesis entries, its summary, and whether they must
+    synthesize as labelled keys (a heap-bounded pairing)."""
+
+    entries: List[Dict[str, Any]]
+    summary: Dict[str, Any]
+    labelled: bool
+
+
+def _pointer_path_entries(learners: Sequence[Mapping[str, Any]], choice: OracleChoice,
+                         is_cancelled: Optional[Callable[[], bool]] = None) -> _PointerEntries:
+    """One labelled entry per pointer-path slot (:mod:`memdiver.app.discover_pairing`: keys
+    of different learners sharing a module-rooted path), labelled as rank slots are, in the
+    slots' path order; and the pairing's summary."""
+    pairing, bounded = _pointer_pairing(learners, is_cancelled)
+    label = _Labeller()
+    entries = [{"label": label(slot.kind), "slot": slot.name,
+                "_keys": [key.hex() for key in slot.keys],
+                "oracle": _entry_oracle(slot.nodes[0].row, choice)} for slot in pairing.slots]
+    return _PointerEntries(entries, pairing.summary(), bounded)
+
+
+def _pointer_pairing(learners: Sequence[Mapping[str, Any]],
+                     is_cancelled: Optional[Callable[[], bool]]) -> Tuple[Any, bool]:
+    """``(pairing, heap_bounded)``. Windows minidump learners whose heaps parse pair first by
+    heap-bounded module-rooted, then value-rooted (static-anchor) paths; the window paths of
+    :func:`~memdiver.app.discover_pairing.pointer_pairing` are their fallback (summary
+    ``root_kind`` ``module_window``, the bounded stages' reason under ``heap_bounded``). Any
+    other input pairs exactly as before (no ``root_kind``). A heap-bounded pairing's entries
+    always synthesize as labelled keys, so the recipe runs the same precedence per label."""
+    from memdiver.app.discover_pairing import pointer_pairing, windows_bounded_pairing
+    from memdiver.engine.pointer_paths import ROOT_MODULE_WINDOW
+    bounded = windows_bounded_pairing(learners, _keys_of, is_cancelled=is_cancelled)
+    if bounded is not None and bounded.slots:
+        return bounded, True
+    pairing = pointer_pairing(learners, _keys_of, is_cancelled=is_cancelled)
+    if bounded is not None:
+        if pairing.slots:
+            pairing.info["root_kind"] = ROOT_MODULE_WINDOW
+        pairing.info["heap_bounded"] = bounded.summary()
+    return pairing, False
+
+
+def _no_slot_refusal(held: Mapping[str, Any], learners: Sequence[Mapping[str, Any]],
+                     left_out: List[str], pointer: Mapping[str, Any]) -> Dict[str, Any]:
+    """No rank slot and no pointer-path slot: ``no_common_key`` (rank's refusal, with the
+    pointer-path summary), or the pointer pairing's named ambiguity when it refused one."""
+    from memdiver.app.discover_pairing import AMBIGUOUS
+    code, reason = "discover.no_common_key", "no key slot is proven in every learner"
+    if pointer.get("refused"):
+        code, reason = AMBIGUOUS, "%s; pointer-path pairing: %s" % (
+            reason, pointer["refused"][0]["reason"])
+    return _refusal(code, reason, held_out=held["pid"], learners=[m["pid"] for m in learners],
+                    left_out=left_out, pointer_path=dict(pointer))
 
 
 # --------------------------------------------------------------------------- entry point
@@ -513,14 +745,14 @@ def _report(on_progress: Progress, fraction: float, message: str) -> None:
         on_progress(max(0.0, min(1.0, fraction)), message)
 
 
-def _sweep_one(member: Member, diff: Differential, plan: Optional[co.SweepPlan],
-               want_keyscan: bool, budget_s: Optional[float]) -> Dict[str, Any]:
+def _sweep_one(member: Member, run: "_Run") -> Dict[str, Any]:
     runs = _member_runs(member.path)
-    one = {"candidates": diff.rows["candidates"], "members": [{"pid": member.pid}]}
-    swept = (co.candidate_sweep(one, {member.pid: runs}, plan)["members"][0] if plan
+    candidates = run.diff.rows["candidates"]
+    one = {"candidates": candidates, "members": [{"pid": member.pid}]}
+    swept = (co.candidate_sweep(one, {member.pid: runs}, run.plan)["members"][0] if run.plan
              else {"pid": member.pid, "proven": []})
-    scanned, stats = (_keyscan_member(runs, member.pid, diff.rows["candidates"], budget_s)
-                      if want_keyscan else (None, None))
+    scanned, stats = (_keyscan_member(runs, member.pid, candidates, run)
+                      if SOURCE_KEYSCAN in run.sources else (None, None))
     return _member_report(member, swept, scanned, stats)
 
 
@@ -542,6 +774,8 @@ class _Run:
     plan: Optional[co.SweepPlan]
     sources: Tuple[str, ...]
     budget_s: Optional[float]
+    #: keyscan's OpenSSH ChaCha halves proven by packet residue (off only with residue=False).
+    chachapoly: bool = True
 
 
 def _resolve(diff: Differential, sources: Tuple[str, ...], oracle: Dict[str, Any],
@@ -556,7 +790,8 @@ def _resolve(diff: Differential, sources: Tuple[str, ...], oracle: Dict[str, Any
                          residue_params=choice.residue, include_keys=True, **sweep)
             if SOURCE_DIFFERENTIAL in sources else None)
     choice.info.update(chains=[c.label for c in choice.chains + _residue_chains(choice)])
-    return _Run(diff, choice, plan, sources, _budget(sweep["budget_s"]))
+    return _Run(diff, choice, plan, sources, _budget(sweep["budget_s"]),
+                chachapoly=oracle["residue"] is not False)
 
 
 def _budget(budget_s: Optional[float]) -> Optional[float]:
@@ -571,8 +806,7 @@ def _execute(run: _Run, on_progress: Progress,
         _check_cancel(is_cancelled)
         _report(on_progress, 0.1 + 0.8 * index / max(total, 1),
                 f"member {index + 1}/{total} (pid {member.pid})")
-        members.append(_sweep_one(member, run.diff, run.plan,
-                                  SOURCE_KEYSCAN in run.sources, run.budget_s))
+        members.append(_sweep_one(member, run))
     return members
 
 
@@ -645,7 +879,10 @@ def discover_keys_result(
     None = as suggested. Sweep: *unaligned*, *lengths*, *budget_s* (seconds per member, also
     keyscan's; None / <= 0 = unlimited), *max_regions*. *include_keys* adds ``key_hex``.
     *synthesize*: plugin *synth_name* from the proven keys of every member but the held-out
-    one (*hold_out*: a member pid, default the last member); *synth_options* go to
+    one (*hold_out*: a member id -- the dump index over N dumps, the pid over an image --
+    or, when no member has that id, the process pid of exactly one member; default the
+    last member; ``synthesis["plugin_path"]`` names the emitted plugin, kept in a temp
+    dir unless ``synth_options["case_dir"]`` stores it in a case); *synth_options* go to
     ``synthesize_vol3_plugin`` (``case_dir``, ``vol_bin``, ``symbol_dirs``, ``verify_on``,
     ...). *on_progress(fraction, message)* / *is_cancelled()* for a job (``Cancelled``).
     """
@@ -667,6 +904,7 @@ def discover_keys_result(
     members = _execute(run, on_progress, is_cancelled)
     agreement = _differential_agreement(members)
     slots = key_slots(members)
+    _wire_labels_and_oracles(members, slots, run.choice)
     verdict, why = group_verdict(members)
     synthesis = None
     if synthesize:

@@ -411,7 +411,8 @@ class _Emitter:
             self.counts["claimed_by_pointer"] += 1
             return None
         return PairedObject(min(size for _start, size in extents), starts, path, 0,
-                            EXTENT_GO_SPAN, _slot_state(objs))
+                            EXTENT_GO_SPAN, _slot_state(objs),
+                            member_lengths=tuple(size for _start, size in extents))
 
 
 def _claimed(objects: Iterable[PairedObject], n: int) -> List[Set[int]]:

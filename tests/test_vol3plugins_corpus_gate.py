@@ -269,7 +269,7 @@ C-SSH7     Both ends. ``memdiver.ssh.SSHKeys --comm sshd dropbear ssh python3 --
            acquisition sshd) all 23 give proven rows: v2b 9 by KDF, 13 memory-only, 1
            peer-bound; v2c 10 / 13 / 0. Checked against guest ground truth (the sidecar).
 C-PKT1     Packets exported by ``--dump-packets DIR`` / ``--dump-pcap FILE`` of             capture
-           ``memdiver.ssh`` (v2b 36, v2c 37 packets) and ``linux.wireguard`` (v2b 9, v2c 7,
+           ``memdiver.ssh`` (v2b 48, v2c 49 packets) and ``linux.wireguard`` (v2b 9, v2c 7,
            each with 2 key labels) re-verify from the written files alone: the Poly1305 (or
            AEAD / HMAC-SHA256) tag is recomputed from ``<n>.wire.bin`` with ``cryptography``
            and the keys of the plugin's own ``--export`` of the same run; no key bytes (raw,
@@ -4332,9 +4332,15 @@ def test_C_SSH4_aes_and_hmac_keys_of_the_sibling_sessions_equal_the_ground_truth
     counts = {(r["Process"], r["Kind"]): 0 for r in wanted}
     for r in wanted:
         counts[(r["Process"], r["Kind"])] += 1
-    print("C-SSH4 %s %s %d AES/HMAC rows %s, %d derived-state and equal to the ground truth, %.1fs" % (
+    wrong_ids = {id(r) for r in wanted
+                 if r["Proven"] not in _ssh4_oracles(r) or not _ssh4_row_matches_truth(r, truth_keys)}
+    by_oracle: dict = {}
+    for r in wanted:
+        if id(r) not in wrong_ids:
+            by_oracle[r["Proven"]] = by_oracle.get(r["Proven"], 0) + 1
+    print("C-SSH4 %s %s %d AES/HMAC rows %s, %d proven from memory %s and equal to the ground truth, %.1fs" % (
         _case_id(stem), tree, len(wanted), sorted(counts.items()), len(wanted) - len(wrong),
-        time.monotonic() - started))
+        sorted(by_oracle.items()), time.monotonic() - started))
     assert not wrong, wrong
     assert counts == {("dropbear", "key"): 8, ("dropbear", "mac"): 8, ("sshd", "key"): 8, ("sshd", "mac"): 8}, counts
 
@@ -4498,8 +4504,8 @@ class Pkt1Case(NamedTuple):
 
 
 PKT1_CASES = (
-    Pkt1Case("ssh", STEM_V2B, SSH_PLUGIN, "json", 36, 0),
-    Pkt1Case("ssh", STEM_V2C, SSH_PLUGIN, "json", 37, 0),
+    Pkt1Case("ssh", STEM_V2B, SSH_PLUGIN, "json", 48, 0),   # 36 + 12 Dropbear sibling-server MAC packets (DBSRV)
+    Pkt1Case("ssh", STEM_V2C, SSH_PLUGIN, "json", 49, 0),   # 37 + 12 likewise
     Pkt1Case("wireguard", STEM_V2B, PKT1_WG_PLUGIN, "keylog", 9, 2),
     Pkt1Case("wireguard", STEM_V2C, PKT1_WG_PLUGIN, "keylog", 7, 2),
 )

@@ -25,8 +25,9 @@ Rows (one table, ``Row`` says which kind):
 * ``verdict``: one per group: ``Status`` ``recovered`` / ``none_proven`` / ``inconclusive``
   and the producer's reason.
 * ``plugin``: ``--synthesize-dir DIR`` writes the plugin synthesized from the proven keys
-  (every member but the held-out one learns; ``--hold-out PID``, default the last member,
-  proves it) into DIR, never overwriting; the row reports the file and whether it proved.
+  (every member but the held-out one learns; ``--hold-out MEMBER`` -- a PID, or for .msl
+  peers the 0-based dump index or the dump's PID; default the last member -- proves it)
+  into DIR, never overwriting; the row reports the file and whether it proved.
 * ``refused``: a named reason, never a traceback: ``memdiver_not_installed``,
   ``no_selection``, ``no_kernel``, ``image_not_a_file``, ``too_few_dumps``,
   ``peer_not_found``, ``peer_needs_msl``, ``output_exists``, ``synthesize_needs_one_group``,
@@ -168,6 +169,8 @@ def synthesis_row(payload: Dict[str, Any], directory: str, name: str) -> Tuple:
     detail = "labels %s; learners %s; held out %s; held_out_proven %s" % (
         labels, synthesis.get("learners"), synthesis.get("held_out"),
         result.get("held_out_proven"))
+    if synthesis.get("pairing"):                    # rank / pointer_path (producer field)
+        detail += "; pairing %s" % synthesis["pairing"]
     return plugin_row(group, "written", target, bool(result.get("proven")), detail)
 
 
@@ -211,7 +214,8 @@ class Discover(interfaces.plugins.PluginInterface):
                 description="Name of the synthesized plugin (default %s)" % DEFAULT_SYNTH_NAME),
             requirements.IntRequirement(
                 name="hold_out", optional=True,
-                description="Member pid that proves the plugin without teaching it"),
+                description="Member that proves the plugin without teaching it: a process PID "
+                            "(image), or the 0-based dump index / the dump's PID (.msl peers)"),
         ]
 
     # -- inputs

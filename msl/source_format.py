@@ -122,3 +122,17 @@ def reader_is_image_extracted(reader) -> bool:
     return any(_is_memdiver(p.tool_name)
                and IMAGE_EXTRACT_NOTE_MARKER in (p.note or "")
                for p in reader.collect_import_provenance())
+
+
+def reader_is_minidump_import(reader) -> bool:
+    """True for an imported ``.msl`` whose provenance names a Windows minidump.
+
+    Such a file keeps each committed VirtualQuery region at its real VA; with
+    the module list ``memdiver import`` writes since the ModuleListStream is
+    parsed, it can be keyed per module like a process view.
+    """
+    if not reader.file_header.imported:
+        return False
+    return any(effective_source_format(p.source_format, p.tool_name, p.note or "")
+               == SourceFormat.MINIDUMP
+               for p in reader.collect_import_provenance())

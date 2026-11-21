@@ -42,6 +42,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 
+from memdiver.heap.allocators.winheap_common import is_windows_target
 from memdiver.heap.memory import VaMemory
 from memdiver.heap.model import (AllocatorKind, ChunkState, Evidence,
                                  HeapChunk, HeapLayout, HeapRegion)
@@ -58,6 +59,8 @@ _MIN_ANCHORS = 2
 _MIN_HIT_RATE = 0.5
 _UNKNOWN_BELOW = 0.6
 _GARBAGE_SCORE = 0.1
+_WINDOWS_REFUSAL = ("Windows process (ntdll.dll mapped or platform windows): "
+                    "scudo is not a Windows allocator")
 _PROBE_BYTES = 0x10000
 _PROBE_MAX_REGIONS = 32
 _PROBE_MIN_ANCHORS = 4
@@ -453,13 +456,22 @@ def probe_scudo(ctx: DetectContext) -> DetectScore:
 
     Looks at the first :data:`_PROBE_BYTES` of each ``[anon:scudo:primary]``
     region (or, without such names, each anonymous writable region).
+    A Windows process (``ntdll.dll`` mapped or platform ``windows``) scores 0
+    without reading memory: its private heap bytes only resemble scudo
+    headers by chance.
     """
+    if is_windows_target(ctx):
+        return _windows_refusal()
     regions = (_named(ctx, _PRIMARY) or _fallback_regions(ctx))
     anchors = slots = 0
     for region in regions[:_PROBE_MAX_REGIONS]:
         for run in _class_runs(_read_image(ctx.memory, region, _PROBE_BYTES)):
             anchors, slots = anchors + run.anchors, slots + run.slots
     return _probe_score(anchors, slots)
+
+
+def _windows_refusal() -> DetectScore:
+    return DetectScore(0.0, [Evidence("os", _WINDOWS_REFUSAL, 0.0)])
 
 
 def _probe_score(anchors: int, slots: int) -> DetectScore:

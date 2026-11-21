@@ -48,11 +48,14 @@ It combines known-key search, entropy scanning, change-point detection, structur
 ```bash
 pip install memdiver                 # everything: CLI, library, web UI, MCP server,
                                      # pcap oracle, dump collection, post-quantum KEM
-pip install "memdiver[marimo]"       # + Marimo notebook UI (memdiver ui) -- the one opt-in interface
+pip install "memdiver[capture]"      # + MemSlicer and Frida Tools for live capture
+pip install "memdiver[marimo]"       # + Marimo notebook UI (memdiver ui) -- the opt-in notebook interface
 pip install "memdiver[all]"          # every interface (= the default install + marimo)
 pip install "memdiver[docs]"         # + Sphinx toolchain for building the docs site
 pip install "memdiver[dev]"          # + pytest and contributor tooling
 ```
+
+Install the capture and Marimo extras in separate Python environments because they require incompatible WebSocket dependencies. Fridump and LLDB have separate installation requirements.
 
 The default install is the **complete product**: `memdiver web`, `memdiver mcp` and
 the pcap verification oracle all work with no extras. Only the Marimo notebook UI is

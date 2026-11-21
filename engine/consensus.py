@@ -454,6 +454,8 @@ class ConsensusVector:
         # slab/VA correspondence.
         self.msl_layout: Union[List[Tuple[int, int, List[int]]], None] = None
         self.dump_paths: List[str] = []
+        self.reference_capture_versions: Optional[Tuple[Tuple[int, ...], ...]] = None
+        self.reference_build_options: Optional[Tuple[Any, ...]] = None
         self._va_index_cache: Dict[int, List[Tuple[int, int, int]]] = {}
         # Ascending va_start per _va_index_for row — the bisect key for the
         # VA->slab direction, one list per dump. Same derivation and same
@@ -1671,8 +1673,9 @@ def choose_alignment(sources, alignment: str = ALIGNMENT_AUTO) -> str:
 
 #: Why an explicit regime was refused (appended to the error message).
 _UNAVAILABLE_HINTS = {
-    ALIGNMENT_MODULE_RELATIVE: (": every dump must be a process image view or an "
-                                "image-extracted .msl"),
+    ALIGNMENT_MODULE_RELATIVE: (": every dump must be a process image view, an "
+                                "image-extracted .msl or a minidump-imported .msl "
+                                "with a module list"),
     ALIGNMENT_MODULE_OFFSET: ": every dump must be a native .msl",
 }
 
@@ -1735,12 +1738,16 @@ def _va_capable(source) -> bool:
     The extracted ``.msl`` carries the view's VAS map and captured-run table
     (``core.region_align._aligns_by_run_table`` reads it through ``"vas"``),
     so it aligns by address on its own too -- without this it fell to the
-    flat file-offset fallback whenever no image view sat beside it.
+    flat file-offset fallback whenever no image view sat beside it. A
+    minidump-imported ``.msl`` that carries the module list is VA-capable
+    the same way (its regions sit at their real VAs, its modules are named);
+    one without a module list keeps the file-offset fallback.
     """
     if supports_va_alignment(source):
         return True
-    from memdiver.core.module_relative import is_image_extracted_msl
-    return is_image_extracted_msl(source)
+    from memdiver.core.module_relative import (is_image_extracted_msl,
+                                               is_minidump_module_msl)
+    return is_image_extracted_msl(source) or is_minidump_module_msl(source)
 
 
 def _is_msl(source) -> bool:

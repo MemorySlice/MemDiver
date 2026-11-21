@@ -49,6 +49,8 @@ class ImportedThread(NamedTuple):
     thread_id: int
     registers: List[MslThreadRegister]
     flags: int
+    #: Thread name (ThreadName); "" writes NameLen 0, as for the core / minidump importers.
+    name: str = ""
 
 
 # Candidate thread before flag assignment: (tid, decoded registers, crashed).
@@ -67,7 +69,7 @@ def add_thread_contexts(writer: MslWriter,
     """
     for thread in threads:
         writer.add_thread_context(thread.thread_id, thread.registers,
-                                  flags=thread.flags)
+                                  flags=thread.flags, name=thread.name)
     return len(threads)
 
 

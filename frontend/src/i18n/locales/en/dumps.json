@@ -19,7 +19,30 @@
     "computing": "Computing consensus...",
     "overlayLabel": "Show overlay in hex view",
     "runScoped_one": "Run consensus on {{count}} dump",
-    "runScoped_other": "Run consensus on {{count}} dumps"
+    "runScoped_other": "Run consensus on {{count}} dumps",
+    "reference": {
+      "enable": "Pair objects by following pointers",
+      "check": "Check reference",
+      "loading": "Loading reference diagnostics…",
+      "empty": "This consensus has no allocator-backed rows.",
+      "stale": "The consensus build changed. List rows again.",
+      "source": "Source row",
+      "offset": "Field byte offset",
+      "target": "Expected target row",
+      "select": "Select a row",
+      "more": "Load more rows",
+      "coverage": "{{observed}} of {{total}} fields observed",
+      "jumpField": "Jump to field",
+      "jumpTarget": "Jump to expected target",
+      "status": {
+        "same_target_and_offset": "Same target and offset",
+        "different_offset": "Different offset in expected target",
+        "points_elsewhere": "Points elsewhere",
+        "null": "Null reference",
+        "unobserved": "Field unobserved",
+        "expected_target_offset_unavailable": "Reference member’s target offset unavailable"
+      }
+    }
   },
   "tagStatus": {
     "valid": {

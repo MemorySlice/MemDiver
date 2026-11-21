@@ -410,6 +410,9 @@ class DiscoverRequest(StrictModel):
     max_regions: Optional[int] = None
     synthesize: bool = False
     synth_name: str = "memdiver_discovered"
+    #: Member id (the dump index with ``dump_paths``, the pid with ``image_path``), else the
+    #: process pid of exactly one member; default the last member. The result's
+    #: ``synthesis.plugin_path`` names the plugin (a temp dir unless ``synth_options.case_dir``).
     hold_out: Optional[int] = None
     synth_options: Optional[Dict[str, Any]] = None
 

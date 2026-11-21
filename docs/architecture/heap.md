@@ -108,7 +108,7 @@ class AllocatorDescriptor:
 - `reduce_ready` opts an allocator in to heap-aware candidate reduction
   (`search-reduce`, `consensus-begin --allocator`). It defaults to `False`;
   `reduce_ready_kinds()` lists the opted-in kinds in priority order (today:
-  `ptmalloc2`). `cli/_shared.SEARCH_REDUCE_ALLOCATOR_CHOICES` must name the
+  `cpython`, `ptmalloc2`, `segment_heap`; `nt_heap` is not reduce-ready). `cli/_shared.SEARCH_REDUCE_ALLOCATOR_CHOICES` must name the
   same set, which `tests/test_cli_heap_policy.py` checks.
 - A parser returns one `HeapLayout`. Besides chunks, regions and free lists it
   may fill `HeapLayout.arenas` (a tuple of `HeapArena`: `arena_id`, `kind`,

@@ -73,8 +73,8 @@ describe("HeapOverview", () => {
       fireEvent.change(screen.getByTestId("heap-allocator-select"), { target: { value: "scudo" } });
     });
     expect(useHeapStore.getState().dumps[DUMP].allocator).toBe("scudo");
-    // Eight concrete parsers (cpython since 2026-11-20; was seven) plus auto.
-    expect(screen.getByTestId("heap-allocator-select").querySelectorAll("option")).toHaveLength(9);
+    // Ten concrete parsers (segment_heap + nt_heap since 2026-11-20; cpython before them) plus auto.
+    expect(screen.getByTestId("heap-allocator-select").querySelectorAll("option")).toHaveLength(11);
   });
 
   it("a region click translates its VA and scrolls the hex viewer", async () => {

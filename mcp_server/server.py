@@ -677,7 +677,7 @@ def create_server():
         A structure straddling a capture gap is never found in invented zeros.
         ``heap_policy``: ``off`` | ``annotate`` (chunk context) | ``mask`` (keep only
         hits inside one chunk's user data) | ``user_data`` (like ``mask`` but freed
-        slots kept and flagged ``heap.freed``; ptmalloc2 only). Every row has ``addr`` + ``space`` +
+        slots kept and flagged ``heap.freed``; ptmalloc2, cpython, segment_heap, nt_heap only). Every row has ``addr`` + ``space`` +
         ``location``; ``coverage`` says what was scanned and ``truncated`` whether
         ``limit`` cut the rows. ``candidates`` feeds verify/brute_force. With
         ``case_dir`` the hits become the ``key_hits`` case table (joinable to
@@ -1386,8 +1386,12 @@ def create_server():
         ``proven`` rows (VA, chain, role) and ``key_slots`` (the same key across members).
         Rows carry ``key_id`` / ``fingerprint``; ``include_keys`` adds the key bytes.
         ``synthesize`` also emits plugin ``synth_name`` from the proven keys of every member
-        but ``hold_out`` (``synth_options``: ``case_dir``, ``symbol_dirs``, ``verify_on``,
-        ``context`` only). Writes one ``.mdview`` per member; seconds to minutes.
+        but ``hold_out`` (a member id: the dump index with ``dump_paths``, the pid with
+        ``image_path``; else the process pid of exactly one member; default the last)
+        (``synth_options``: ``case_dir``, ``symbol_dirs``, ``verify_on``, ``context``
+        only). ``synthesis.plugin_path`` is the emitted plugin: in a temp dir unless
+        ``synth_options.case_dir`` stores it. Writes one ``.mdview`` per member; seconds to
+        minutes.
         """
         from memdiver.app.discover_surface import check_discover_dumps, checked_synth_options
         check_discover_dumps(dump_paths)
@@ -1744,7 +1748,7 @@ def create_server():
         ``stages.heap_masked``; "user_data" keeps ONLY bytes inside chunk user
         data (freed slots kept, flagged ``heap.freed``, overlapping chunks in
         ``heap.chunks``; cost under ``stages.heap_outside_user_data``;
-        ptmalloc2 only); "off" disables heap analysis entirely.
+        ptmalloc2, cpython, segment_heap, nt_heap only); "off" disables heap analysis entirely.
         ``allocator`` ("auto", "ptmalloc2", "dlmalloc", "scudo", "mallocng",
         "jemalloc", "generic" or "off") picks the heap parser; "auto" detects.
 
@@ -1827,7 +1831,8 @@ def create_server():
         their heap chunk; "mask" removes allocator metadata from the
         candidates (count under ``stages.heap_masked``); "user_data" keeps only
         chunk user-data bytes, freed slots flagged (count under
-        ``stages.heap_outside_user_data``; ptmalloc2 only); "off" disables it.
+        ``stages.heap_outside_user_data``; ptmalloc2, cpython, segment_heap and
+        nt_heap only); "off" disables it.
         """
         return json.dumps(tools_pipeline.search_reduce(
             variance_path=variance_path,
@@ -2373,6 +2378,78 @@ def create_server():
             key_material_by_path=_resolve_key_material_by_path(key_material_by_path),
             force=force_memory, allocator=allocator, mixed_ok=mixed_ok,
         ).payload)
+
+    @mcp.tool()
+    def consensus_reference_rows(
+        dump_paths: List[str],
+        after: int = -1,
+        limit: int = 100,
+        normalize: bool = False,
+        region_filter: Optional[str] = None,
+        key_material_by_path: Optional[dict] = None,
+        force_memory: bool = False,
+        allocator: str = "auto",
+        mixed_ok: bool = False,
+        align_by: str = "auto",
+        frames: str = "all",
+        propagate: bool = False,
+    ) -> dict:
+        """List allocator-backed rows and the build_id for consensus_reference_check.
+
+        Enable propagate with a VA alignment such as module_relative and keep
+        the dumps in reference-first order. Select the
+        source and expected target by slab_offset from these rows, then pass the
+        build_id, selectors, field byte offset, same ordered dumps and build
+        options to consensus_reference_check. Page with next_after until null.
+        Coordinates identify where each paired object can be inspected.
+        """
+        from memdiver.app.tools_consensus_reference import reference_rows_result
+
+        return reference_rows_result(
+            dump_paths=dump_paths, after=after, limit=limit,
+            normalize=normalize, region_filter=_session_region_filter(region_filter),
+            key_material_by_path=_resolve_key_material_by_path(key_material_by_path),
+            force=force_memory, allocator=allocator, mixed_ok=mixed_ok,
+            align_by=align_by, frames=frames, propagate=propagate,
+        )
+
+    @mcp.tool()
+    def consensus_reference_check(
+        dump_paths: List[str],
+        build_id: str,
+        source_row: int,
+        byte_offset: int,
+        target_row: int,
+        normalize: bool = False,
+        region_filter: Optional[str] = None,
+        key_material_by_path: Optional[dict] = None,
+        force_memory: bool = False,
+        allocator: str = "auto",
+        mixed_ok: bool = False,
+        align_by: str = "auto",
+        frames: str = "all",
+        propagate: bool = False,
+    ) -> dict:
+        """Check an 8-byte little-endian reference using selectors from consensus_reference_rows, treating gaps as unobserved.
+
+        Use the build_id and row slab offsets from consensus_reference_rows and
+        repeat the ordered dump list and build options. Interior offsets are
+        compared against the first member. Cite the per-member status and
+        observed/total coverage. Unobserved means the entire field could not be
+        read. A readable reference into the expected row can still have
+        expected_target_offset_unavailable when the first member did not
+        establish that offset. These cases leave offset agreement unresolved.
+        """
+        from memdiver.app.tools_consensus_reference import reference_check_result
+
+        return reference_check_result(
+            dump_paths=dump_paths, build_id=build_id, source_row=source_row, byte_offset=byte_offset,
+            target_row=target_row,
+            normalize=normalize, region_filter=_session_region_filter(region_filter),
+            key_material_by_path=_resolve_key_material_by_path(key_material_by_path),
+            force=force_memory, allocator=allocator, mixed_ok=mixed_ok,
+            align_by=align_by, frames=frames, propagate=propagate,
+        )
 
     @mcp.tool()
     def anchor_consensus(

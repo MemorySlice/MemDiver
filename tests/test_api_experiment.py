@@ -54,7 +54,7 @@ def client(tmp_env):
 # ------------------------------------------------------------------
 
 
-def test_experiment_happy_path(client):
+def test_experiment_happy_path(client, monkeypatch):
     """POST a minimal experiment request and confirm task_id + early status.
 
     We do not wait for completion: spawning a real target is heavy and
@@ -62,9 +62,14 @@ def test_experiment_happy_path(client):
     task_id and a non-terminal status". The bad target makes the worker
     fail fast, which is the documented behaviour of the endpoint.
     """
+    from memdiver.core.dump_driver import DumpOrchestrator, DumpToolInfo
+
+    monkeypatch.setattr(DumpOrchestrator, "_detect_tools", staticmethod(
+        lambda: [DumpToolInfo("lldb", True, "dump")],
+    ))
     r = client.post(
         "/api/experiment/run",
-        json={"target": "/nonexistent/target", "num_runs": 1},
+        json={"target": "/nonexistent/target", "num_runs": 1, "tools": ["memslicer", "lldb"]},
     )
     assert r.status_code == 200, r.text
     body = r.json()
@@ -112,3 +117,47 @@ def test_experiment_validation_num_runs_too_high(client):
         json={"target": "/x", "num_runs": 201},
     )
     assert r.status_code == 422
+
+
+@pytest.mark.parametrize(
+    ("operation", "selection"),
+    [("capture", {"tool": "memslicer"}), ("run", {"tools": ["memslicer"]})],
+)
+def test_missing_capture_extra(tmp_env, monkeypatch, operation, selection):
+    from types import SimpleNamespace
+    from memdiver.api.routers import experiment
+
+    def unexpected_submit(**kwargs):
+        pytest.fail("A missing backend must be reported before task submission")
+
+    manager = SimpleNamespace(artifact_store=SimpleNamespace(root=tmp_env),
+                              submit=unexpected_submit)
+    monkeypatch.setattr(experiment, "_task_manager_or_503", lambda: manager)
+    monkeypatch.setattr("memdiver.core.dump_driver.shutil.which", lambda _: None)
+    response = TestClient(create_app()).post(
+        f"/api/experiment/{operation}", json={"target": "1234", **selection},
+    )
+    assert response.status_code == 412, response.text
+    assert response.json()["code"] == "capture.extra_required"
+    assert "memdiver[capture]" in response.json()["error"]
+    assert not (tmp_env / "captures").exists()
+
+
+def test_experiment_submits_when_selected_lldb_is_available(tmp_env, monkeypatch):
+    from types import SimpleNamespace
+    from memdiver.api.routers import experiment
+    from memdiver.core.dump_driver import DumpOrchestrator, DumpToolInfo
+
+    monkeypatch.setattr(DumpOrchestrator, "_detect_tools", staticmethod(
+        lambda: [DumpToolInfo("memslicer", False, "msl"), DumpToolInfo("lldb", True, "dump")],
+    ))
+    manager = SimpleNamespace(
+        artifact_store=SimpleNamespace(root=tmp_env),
+        submit=lambda **_: SimpleNamespace(task_id="example", status=SimpleNamespace(value="pending")),
+    )
+    monkeypatch.setattr(experiment, "_task_manager_or_503", lambda: manager)
+    response = TestClient(create_app()).post(
+        "/api/experiment/run", json={"target": "/target", "tools": ["memslicer", "lldb"]},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json() == {"task_id": "example", "status": "pending"}

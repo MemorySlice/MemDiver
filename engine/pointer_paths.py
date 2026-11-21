@@ -34,22 +34,30 @@ build-ids do not contradict each other.
 
 from __future__ import annotations
 
-import posixpath
 from dataclasses import dataclass, field, replace
-from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Set, Tuple, cast
+from typing import (Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Set, Type,
+                    Tuple, TypeVar, Union, cast)
 
 import numpy as np
 
-from memdiver.core.module_relative import BSS_KEY_MARK, MODULE_KEY_PREFIX, parse_key
+from memdiver.core.module_relative import BSS_KEY_MARK, MODULE_KEY_PREFIX, module_basename, parse_key
 from memdiver.engine.pointer_alignment import (
-    PAGE, STALE_STATES, STATE_IN_USE, WORD, Member, MemoryReader, member_from_source)
+    PAGE, STALE_STATES, STATE_IN_USE, WORD, Member, MemoryReader, member_from_source,
+    pointer_window_of)
 
 __all__ = [
     "DEFAULT_MAX_DEPTH", "DEFAULT_MAX_FANOUT", "DEFAULT_WINDOW", "DEFAULT_MAX_KEPT",
     "PointerPath", "SourcePaths", "LearnedPaths", "paths_to_key", "learn_common_paths",
     "learn_paths_from_sources", "DEFAULT_TAG_WINDOW", "DEFAULT_MAX_TAGS", "ValueRootedPath",
     "value_rooted_paths_to_key", "learn_value_paths_from_indexed",
+    "ROOT_MODULE", "ROOT_VALUE", "ROOT_MODULE_WINDOW", "windows_bounded_members",
+    "learn_windows_bounded_paths", "ROOT_THREAD", "ROOT_THREAD_SP", "path_rank",
+    "RootStage", "StageFailure", "PrecedenceResult", "learn_by_precedence",
+    "module_stage", "value_stage", "thread_stage", "windows_bounded_stages",
+    "pointer_precedence", "StageNames", "any_threads", "search_each_source",
 ]
+
+T = TypeVar("T")
 
 #: Dereferences from the root to the key (R0c: every OpenSSH kind at depth 4).
 DEFAULT_MAX_DEPTH = 5
@@ -119,10 +127,16 @@ class LearnedPaths:
     paths: List[PointerPath]
     per_source: List[Dict[str, Any]]
     reason: Optional[str] = None
+    #: How the paths are rooted (:data:`ROOT_MODULE` ...), set only by the Windows
+    #: heap-bounded precedence (:func:`learn_windows_bounded_paths`); ``None`` elsewhere.
+    root_kind: Optional[str] = None
 
     def summary(self) -> Dict[str, Any]:
-        return {"paths": [p.describe() for p in self.paths], "per_source": self.per_source,
-                "reason": self.reason}
+        summary = {"paths": [p.describe() for p in self.paths], "per_source": self.per_source,
+                   "reason": self.reason}
+        if self.root_kind is not None:
+            summary["root_kind"] = self.root_kind
+        return summary
 
 
 # -- one source ---------------------------------------------------------------------
@@ -158,6 +172,8 @@ class _Index:
         merged_s = np.concatenate(slots) if slots else np.zeros(0, dtype=np.uint64)
         order = np.argsort(merged_v, kind="stable")
         self.values, self.slots = merged_v[order], merged_s[order]
+        #: :meth:`find`'s answers per needle (every stage and key form asks again).
+        self._found: Dict[bytes, List[int]] = {}
 
     @staticmethod
     def _private_words(member: Member, va: int, data: bytes) -> Tuple[np.ndarray, np.ndarray]:
@@ -174,19 +190,24 @@ class _Index:
         """``(slot, value)`` with ``lo <= value <= hi``, closest to *hi* first, at most *limit*."""
         a = int(np.searchsorted(self.values, np.uint64(lo), side="left"))
         b = int(np.searchsorted(self.values, np.uint64(hi), side="right"))
+        if 0 < limit < b - a:   # only the top *limit* values (and their ties) can be kept
+            a = int(np.searchsorted(self.values, self.values[b - limit], side="left"))
         found = [(int(self.slots[i]), int(self.values[i])) for i in range(a, b)]
         found.sort(key=lambda sv: (-sv[1], sv[0]))
         return found[:limit]
 
     def find(self, needle: bytes) -> List[int]:
         """Every VA of *needle* in the indexed (writable) memory."""
+        if needle in self._found:
+            return list(self._found[needle])
         hits = []
         for va, data in self.runs:
             pos = data.find(needle)
             while pos != -1:
                 hits.append(va + pos)
                 pos = data.find(needle, pos + 1)
-        return sorted(set(hits))
+        self._found[needle] = sorted(set(hits))
+        return list(self._found[needle])
 
 
 @dataclass(frozen=True)
@@ -204,7 +225,8 @@ class _ReverseSearch:
     def __init__(self, member: Member, index: _Index, key_length: int, *, max_depth: int,
                  max_fanout: int, window: int) -> None:
         self.member, self.index, self.key_length = member, index, key_length
-        self.max_depth, self.max_fanout, self.window = max_depth, max_fanout, window
+        self.max_depth, self.max_fanout = max_depth, max_fanout
+        self.window = max(window, pointer_window_of(member))
         self.has_allocator = getattr(member.objects, "size_slack", None) is not None
         self.bases = _module_bases(member)
         self.counts: Dict[str, int] = {}
@@ -227,13 +249,19 @@ class _ReverseSearch:
                 continue
             for slot, value in self.index.referrers(lo, partial.target, self.max_fanout):
                 tail = (partial.target - value,) + partial.tail
-                root = self._root(slot, tail)
-                if root is not None:
+                roots, expand = self._roots_at(slot, tail)
+                for root in roots:
                     found.setdefault(root.signature, root)
-                elif slot not in partial.seen:
+                if expand and slot not in partial.seen:
                     nxt.append(_Partial(slot, tail, partial.seen | {slot}))
         self._count("expanded", len(level))
         return nxt
+
+    def _roots_at(self, slot: int, tail: Tuple[int, ...]) -> Tuple[List[Any], bool]:
+        """``(roots, expand)`` of referrer *slot*: the paths it completes, and whether the
+        search continues through it (here: a module slot is a root, anything else expands)."""
+        root = self._root(slot, tail)
+        return ([], True) if root is None else ([root], False)
 
     def _lowest_entry(self, target: int, is_key: bool) -> Optional[int]:
         """The lowest pointer value that may lead to *target* (same object), or ``None``."""
@@ -256,7 +284,7 @@ class _ReverseSearch:
         base = self.bases.get(path)
         if base is None:
             return None
-        return PointerPath(posixpath.basename(path), slot - base, tail[:-1], tail[-1],
+        return PointerPath(module_basename(path), slot - base, tail[:-1], tail[-1],
                            self.key_length)
 
     def _count(self, what: str, n: int = 1) -> None:
@@ -278,6 +306,10 @@ def _path_rank(path: PointerPath) -> Tuple:
     return (path.depth, path.module, path.root_offset, path.hops, path.final_offset)
 
 
+#: Shortest first: the order of learned paths (public name of :func:`_path_rank`).
+path_rank = _path_rank
+
+
 def _build_id(member: Member, path_name: str, base: int) -> Optional[str]:
     """The module's GNU build-id from its captured ELF header, or ``None``."""
     from memdiver.core.image.siblings import parse_build_id
@@ -297,14 +329,18 @@ def _build_id(member: Member, path_name: str, base: int) -> Optional[str]:
         return None
 
 
-def _with_build_ids(member: Member, paths: Sequence[PointerPath]) -> List[PointerPath]:
-    """*paths* with the build-id of their root module (read once per module)."""
+def _with_build_ids(member: Member, paths: Sequence[PointerPath],
+                    module_of: Callable[[Any], Optional[str]] = lambda p: p.module
+                    ) -> List[PointerPath]:
+    """*paths* with the build-id of their root module (read once per module); *module_of*
+    names the module whose build-id a path records (a thread path: its frame's module)."""
     by_name: Dict[str, Optional[str]] = {}
+    wanted = {module_of(p) for p in paths}
     for name, base in _module_bases(member).items():
-        short = posixpath.basename(name)
-        if short in {p.module for p in paths} and by_name.get(short) is None:
+        short = module_basename(name)
+        if short in wanted and by_name.get(short) is None:
             by_name[short] = _build_id(member, name, base)
-    return [replace(p, build_id=by_name.get(p.module)) for p in paths]
+    return [replace(p, build_id=by_name.get(module_of(p) or "")) for p in paths]
 
 
 def paths_to_key(member: Member, key: bytes, *, max_depth: int = DEFAULT_MAX_DEPTH,
@@ -376,10 +412,40 @@ class IndexedMember:
 
     member: Member
     index: _Index
+    #: The source's threads (``engine.thread_paths.ThreadFacts``) for thread-rooted paths;
+    #: ``None`` when the source carries no thread registers (or was not asked).
+    threads: Optional[Any] = None
 
     @classmethod
     def of(cls, member: Member) -> "IndexedMember":
         return cls(member, _Index(member))
+
+    @classmethod
+    def of_source(cls, member: Member, source: Any) -> "IndexedMember":
+        """:meth:`of`, plus the threads *source* records (``engine.thread_paths.thread_facts``)."""
+        from memdiver.engine.thread_paths import thread_facts
+
+        return cls(member, _Index(member), thread_facts(source, member))
+
+    def rebound(self, member: Member) -> "IndexedMember":
+        """*member* (another object model of the SAME source: same VAs and memory) with
+        this index and these threads, which depend on nothing else."""
+        return replace(self, member=member)
+
+
+def search_each_source(items: Sequence[T], keys: Sequence[bytes],
+                       search: Callable[[T, bytes], SourcePaths],
+                       is_cancelled: Optional[Callable[[], bool]] = None) -> List[SourcePaths]:
+    """*search(item, key)* for every source *item* with its own key, in order; checks
+    *is_cancelled* before each (``engine.progress.Cancelled``)."""
+    from memdiver.engine.progress import Cancelled
+
+    found = []
+    for item, key in zip(items, keys):
+        if is_cancelled is not None and is_cancelled():
+            raise Cancelled()
+        found.append(search(item, key))
+    return found
 
 
 def learn_paths_from_indexed(indexed: Sequence[IndexedMember], keys: Sequence[bytes], *,
@@ -485,21 +551,10 @@ class _ValueRootSearch(_ReverseSearch):
         self.tag_window = tag_window
         self.read_only = _read_only_segments(member)
 
-    def _step(self, level: Sequence[_Partial], is_key: bool,
-              found: Dict[Tuple, Any]) -> List[_Partial]:
-        nxt = []
-        for partial in level:
-            lo = self._lowest_entry(partial.target, is_key)
-            if lo is None:
-                continue
-            for slot, value in self.index.referrers(lo, partial.target, self.max_fanout):
-                tail = (partial.target - value,) + partial.tail
-                for root in self._value_roots(slot, tail):
-                    found.setdefault(root.signature, root)
-                if self._root(slot, tail) is None and slot not in partial.seen:
-                    nxt.append(_Partial(slot, tail, partial.seen | {slot}))
-        self._count("expanded", len(level))
-        return nxt
+    def _roots_at(self, slot: int, tail: Tuple[int, ...]) -> Tuple[List[Any], bool]:
+        """Every type tag near *slot* is a root; the search goes on unless *slot* is a
+        module slot (a module root is the module-rooted search's, never recorded here)."""
+        return self._value_roots(slot, tail), self._root(slot, tail) is None
 
     def _value_roots(self, slot: int, tail: Tuple[int, ...]) -> List[ValueRootedPath]:
         """A root per tag within ``tag_window`` of *slot* in the same live object."""
@@ -513,7 +568,7 @@ class _ValueRootSearch(_ReverseSearch):
             found = None if at == slot else self._tag_at(at)
             if found is not None:
                 name, value_offset = found
-                roots.append(ValueRootedPath(posixpath.basename(name), value_offset, slot - at,
+                roots.append(ValueRootedPath(module_basename(name), value_offset, slot - at,
                                              tail[:-1], tail[-1], self.key_length))
         return roots
 
@@ -541,7 +596,7 @@ def _tag_occurrences(index: _Index, tag: int, cap: int) -> int:
 def _within_tag_cap(member: Member, index: _Index, paths: Sequence[ValueRootedPath],
                     cap: int, counts: Dict[str, int]) -> List[ValueRootedPath]:
     """*paths* whose tag occurs at most *cap* times (a plugin could not follow more)."""
-    bases = {posixpath.basename(name): base for name, base in _module_bases(member).items()}
+    bases = {module_basename(name): base for name, base in _module_bases(member).items()}
     occurrences: Dict[Tuple[str, int], int] = {}
     kept = []
     for path in paths:
@@ -593,3 +648,272 @@ def learn_value_paths_from_indexed(indexed: Sequence[IndexedMember], keys: Seque
         per_source.append(value_rooted_paths_to_key(source.member, key, index=source.index,
                                                     **search))
     return learn_common_paths(per_source, max_kept=max_kept, kind="value-rooted")
+
+
+# -- Windows: static-data anchors before the window -----------------------------------
+#
+# A Windows minidump member pairs by a 0x800 window by default (``UNPARSED_HEAP_WINDOW``):
+# on the real OpenSSH-for-Windows sessions every module-rooted path to a session key
+# crosses heap blocks by fixed offsets from bcrypt / rpcrt4 / ntdll globals, so it holds
+# only while the allocation order repeats. With the parsed segment / NT heap's real
+# blocks a module-rooted path seldom exists, but a VALUE-rooted one often does: OpenSSH's
+# ``struct sshenc`` holds ``cipher`` (+0x08, a pointer into ssh.exe's static cipher table
+# in ``.rdata``) and ``key`` (+0x20) in one busy block, so ``[ssh.exe+X]@T+0x18 -> key``
+# is one dereference inside two real blocks, the same in every process of the build and
+# independent of where the allocator put them. The precedence, per label / key:
+# heap-bounded module-rooted, heap-bounded value-rooted (a static-data anchor), and only
+# then today's window paths -- see :func:`learn_windows_bounded_paths`.
+
+#: Root kinds a recipe / pairing records (Windows heap-bounded precedence only).
+ROOT_MODULE = "module"
+ROOT_VALUE = "value"
+ROOT_MODULE_WINDOW = "module_window"
+#: Thread-rooted paths (``engine.thread_paths``): frame-anchored, else SP-relative only.
+ROOT_THREAD = "thread"
+ROOT_THREAD_SP = "thread_sp"
+
+
+def windows_bounded_members(sources: Sequence[Any],
+                            default: Optional[Sequence[IndexedMember]] = None
+                            ) -> Optional[List[IndexedMember]]:
+    """Every source's heap-bounded Windows member, indexed; ``None`` unless EVERY source is a
+    Windows minidump ``.msl`` whose heap parses (``pointer_alignment.windows_heap_bounded_member``).
+
+    Every source is checked to be a minidump before any heap is parsed. *default* -- the
+    sources' :meth:`IndexedMember.of_source` members, in order -- lends each bounded member
+    its pointer index and threads (same VAs and memory, so the same index), which saves
+    building them again."""
+    from memdiver.core.module_relative import is_minidump_module_msl
+    from memdiver.engine.pointer_alignment import windows_heap_bounded_member
+
+    if not sources or not all(is_minidump_module_msl(source) for source in sources):
+        return None
+    built = []
+    for i, source in enumerate(sources):
+        member = windows_heap_bounded_member(source)
+        if member is None:
+            return None
+        built.append(IndexedMember.of_source(member, source) if default is None
+                     else default[i].rebound(member))
+    return built
+
+
+# -- root precedence: one mechanism for every caller ------------------------------------
+#
+# A caller tries root kinds in a fixed order and keeps the first that gives a common path:
+# the Windows heap-bounded stages (module -> value -> thread), then the window / default
+# module stage, then (multi-key only) the value stage, then -- only off the Windows
+# precedence -- the thread stage. :func:`pointer_precedence` builds that list,
+# :func:`learn_by_precedence` runs it; callers name the stages for their own reasons.
+
+Members = Union[Sequence[IndexedMember], Callable[[], Sequence[IndexedMember]]]
+
+
+def _members_of(members: Members) -> Sequence[IndexedMember]:
+    return members() if callable(members) else members
+
+
+def _always() -> bool:
+    return True
+
+
+@dataclass(frozen=True)
+class RootStage:
+    """One root kind tried by a precedence: *learn(keys)* gives its common paths.
+
+    *root_kind* is recorded on the paths it finds unless the stage records its own (the
+    thread stage: ``thread`` / ``thread_sp``); *applies()* false skips the stage; *name*
+    prefixes the stage's reason when it finds nothing."""
+
+    name: str
+    learn: Callable[[Sequence[bytes]], LearnedPaths]
+    root_kind: Optional[str] = None
+    applies: Callable[[], bool] = _always
+
+    def describe(self, learned: LearnedPaths) -> str:
+        return f"{self.name}: {learned.reason}" if self.name else str(learned.reason)
+
+
+@dataclass(frozen=True)
+class StageFailure:
+    """A stage that ran without a common path: its result, or the error it raised."""
+
+    stage: RootStage
+    learned: LearnedPaths
+    error: Optional[Exception] = None
+
+
+@dataclass
+class PrecedenceResult:
+    """The first stage that found paths (``found``, as its learner returned them) or why
+    every stage failed (``failed``, in stage order)."""
+
+    found: Optional[LearnedPaths]
+    stage: Optional[RootStage]
+    failed: List[StageFailure]
+
+    @property
+    def ran(self) -> bool:
+        """Whether any stage applied at all."""
+        return self.found is not None or bool(self.failed)
+
+    @property
+    def root_kind(self) -> Optional[str]:
+        """The found paths' root kind: their own, else the stage's (``None`` unrecorded)."""
+        if self.found is None or self.stage is None:
+            return None
+        return getattr(self.found, "root_kind", None) or self.stage.root_kind
+
+    @property
+    def learned(self) -> Optional[LearnedPaths]:
+        """The found paths with their root kind recorded, ``None`` without any."""
+        if self.found is None or getattr(self.found, "root_kind", None) == self.root_kind:
+            return self.found
+        return replace(self.found, root_kind=self.root_kind)
+
+    def failure_of(self, name: str) -> Optional[StageFailure]:
+        return next((f for f in self.failed if f.stage.name == name), None)
+
+    def joined_reason(self) -> str:
+        """Every failed stage's reason, in stage order."""
+        return "; ".join(f.stage.describe(f.learned) for f in self.failed)
+
+    def explained(self, primary: str) -> LearnedPaths:
+        """The *primary* stage's result, every other failed stage's reason appended."""
+        base = self.failure_of(primary)
+        if base is None:
+            raise ValueError(f"stage {primary!r} did not run")
+        rest = [f.stage.describe(f.learned) for f in self.failed if f is not base]
+        if not rest:
+            return base.learned
+        return replace(base.learned, reason="; ".join([str(base.learned.reason)] + rest))
+
+
+def learn_by_precedence(stages: Sequence[RootStage], keys: Sequence[bytes], *,
+                        tolerate: Tuple[Type[Exception], ...] = ()) -> PrecedenceResult:
+    """Run *stages* in order until one finds a common path. An exception of a *tolerate*
+    type fails its stage (recorded with the error) instead of ending the run; raised while
+    asking whether a stage applies, it skips the stage."""
+    failed: List[StageFailure] = []
+    for stage in stages:
+        try:
+            if not stage.applies():
+                continue
+        except tolerate:
+            continue
+        try:
+            learned = stage.learn(keys)
+        except tolerate as exc:
+            failed.append(StageFailure(stage, LearnedPaths([], [], str(exc)), exc))
+            continue
+        if learned.paths:
+            return PrecedenceResult(learned, stage, failed)
+        failed.append(StageFailure(stage, learned))
+    return PrecedenceResult(None, None, failed)
+
+
+def module_stage(members: Members, name: str, *, root_kind: Optional[str] = None,
+                 is_cancelled: Optional[Callable[[], bool]] = None, **search: Any) -> RootStage:
+    """Module-rooted paths over *members* (:func:`learn_paths_from_indexed`)."""
+    return RootStage(name, lambda keys: learn_paths_from_indexed(
+        _members_of(members), keys, is_cancelled=is_cancelled, **dict(search)), root_kind)
+
+
+def value_stage(members: Members, name: str, *, root_kind: Optional[str] = None,
+                is_cancelled: Optional[Callable[[], bool]] = None, **search: Any) -> RootStage:
+    """Value-rooted (type-tag) paths over *members* (:func:`learn_value_paths_from_indexed`)."""
+    return RootStage(name, lambda keys: learn_value_paths_from_indexed(
+        _members_of(members), keys, is_cancelled=is_cancelled, **dict(search)), root_kind)
+
+
+def thread_stage(members: Members, name: str, *, when: Callable[[], bool] = _always,
+                 is_cancelled: Optional[Callable[[], bool]] = None, **search: Any) -> RootStage:
+    """Thread-rooted paths over *members* (``engine.thread_paths``; root kind ``thread`` /
+    ``thread_sp`` by what it finds). Paths are learned only when EVERY member carries thread
+    registers; otherwise the stage fails with the named refusal ``thread.no_thread_context``."""
+    def learn(keys: Sequence[bytes]) -> LearnedPaths:
+        from memdiver.engine.thread_paths import learn_thread_paths_from_indexed
+
+        return learn_thread_paths_from_indexed(_members_of(members), keys,
+                                               is_cancelled=is_cancelled, **dict(search))
+    return RootStage(name, learn, applies=when)
+
+
+def any_threads(members: Members) -> Callable[[], bool]:
+    """``applies`` of an optional thread stage: some member carries thread registers."""
+    return lambda: any(m.threads is not None for m in _members_of(members))
+
+
+def windows_bounded_stages(bounded: Members, *, is_cancelled: Optional[Callable[[], bool]] = None,
+                           **search: Any) -> List[RootStage]:
+    """The Windows heap-bounded precedence: module-rooted, value-rooted (a static-data
+    anchor), thread-rooted -- each over the parsed heap's real blocks."""
+    return [module_stage(bounded, "heap-bounded module-rooted", root_kind=ROOT_MODULE,
+                         is_cancelled=is_cancelled, **search),
+            value_stage(bounded, "heap-bounded value-rooted", root_kind=ROOT_VALUE,
+                        is_cancelled=is_cancelled, **search),
+            thread_stage(bounded, "heap-bounded thread-rooted", is_cancelled=is_cancelled,
+                         **search)]
+
+
+def learn_windows_bounded_paths(bounded: Sequence[IndexedMember], keys: Sequence[bytes], *,
+                                is_cancelled: Optional[Callable[[], bool]] = None,
+                                **search: Any) -> LearnedPaths:
+    """The heap-bounded module-rooted paths common to every source, else the heap-bounded
+    value-rooted ones, else the heap-bounded thread-rooted ones (frame-anchored, else
+    SP-relative; ``root_kind`` names which); without any, an empty result whose reason
+    names every search (the caller then falls back to the window)."""
+    result = learn_by_precedence(windows_bounded_stages(bounded, is_cancelled=is_cancelled,
+                                                        **search), keys)
+    if result.learned is not None:
+        return result.learned
+    value = result.failure_of("heap-bounded value-rooted")
+    return replace(value.learned if value is not None else LearnedPaths([], []),
+                   reason=result.joined_reason())
+
+
+@dataclass(frozen=True)
+class StageNames:
+    """What a caller calls each stage of :func:`pointer_precedence` (its reasons use them)."""
+
+    bounded: str
+    module: str
+    value: str
+    thread: str
+
+
+Learner = Callable[[Sequence[bytes]], LearnedPaths]
+
+
+def pointer_precedence(default: Members, bounded: Optional[Sequence[IndexedMember]],
+                       names: StageNames, *, value: bool,
+                       is_cancelled: Optional[Callable[[], bool]] = None,
+                       learners: Optional[Mapping[str, Learner]] = None,
+                       thread_when: Optional[Callable[[], bool]] = None) -> List[RootStage]:
+    """THE root precedence over a set of sources, as ordered stages.
+
+    With *bounded* (every source a Windows minidump whose heap parses): the heap-bounded
+    stages as one (:func:`learn_windows_bounded_paths`; root kind by what it finds), then the
+    window module stage over *default* (root kind ``module_window``), then -- with *value* --
+    the value stage over *default*. Without: the module stage (no root kind recorded),
+    [the value stage], then the thread stage, which applies only when some source carries
+    thread registers (and learns only when every source does). The Windows window members
+    get no thread stage: the bounded stages already tried thread roots there.
+
+    *learners* replaces a stage's learner by the :class:`StageNames` field it is under
+    (``bounded`` / ``module`` / ``value`` / ``thread``), *thread_when* the thread stage's
+    ``applies``; the order and the root kinds stay this function's."""
+    stages = []
+    if bounded is not None:
+        stages.append(RootStage(names.bounded, lambda keys: learn_windows_bounded_paths(
+            bounded, keys, is_cancelled=is_cancelled)))
+    stages.append(module_stage(default, names.module, is_cancelled=is_cancelled,
+                               root_kind=ROOT_MODULE_WINDOW if bounded is not None else None))
+    if value:
+        stages.append(value_stage(default, names.value, is_cancelled=is_cancelled))
+    if bounded is None:
+        stages.append(thread_stage(default, names.thread, is_cancelled=is_cancelled,
+                                   when=thread_when or any_threads(default)))
+    overrides = {getattr(names, field): learn for field, learn in (learners or {}).items()}
+    return [replace(stage, learn=overrides[stage.name]) if stage.name in overrides else stage
+            for stage in stages]

@@ -16,12 +16,17 @@ from typing import Any, Dict, Optional
 from memdiver.core.service_errors import CapabilityError, ErrorCategory
 from memdiver.engine.consensus_service import ALLOCATOR_OFF
 
-from ._shared import _key_material_from_args
+from ._shared import SEARCH_REDUCE_ALLOCATOR_CHOICES, _key_material_from_args
 from .heap_report import report_reduce_heap
 
 def heap_policy_of(args: argparse.Namespace) -> str:
     """``--heap-policy`` (hand-built Namespaces default to ``annotate``)."""
     return getattr(args, "heap_policy", "annotate")
+
+
+#: The ``--allocator`` values that give heap roles (every choice but ``off``).
+_HEAP_ALLOCATOR_HINT = "|".join(c for c in SEARCH_REDUCE_ALLOCATOR_CHOICES
+                                if c != ALLOCATOR_OFF)
 
 
 def effective_allocator(args: argparse.Namespace) -> str:
@@ -37,7 +42,7 @@ def effective_allocator(args: argparse.Namespace) -> str:
     if allocator == ALLOCATOR_OFF and policy in ("mask", "user_data"):
         raise CapabilityError(
             f"--heap-policy {policy} needs heap roles, but --allocator off disables "
-            "heap analysis; use --allocator auto|ptmalloc2 or --heap-policy "
+            f"heap analysis; use --allocator {_HEAP_ALLOCATOR_HINT} or --heap-policy "
             "annotate|off",
             category=ErrorCategory.INVALID_INPUT)
     return allocator_for_policy(allocator, policy)

@@ -250,7 +250,7 @@ function chunkAlignedOffset(offset: number): number {
   return Math.floor(offset / CHUNK_SIZE) * CHUNK_SIZE;
 }
 
-async function fetchChunkData(
+export async function fetchChunkData(
   dumpPath: string,
   offset: number,
   length: number,

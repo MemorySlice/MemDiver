@@ -112,6 +112,26 @@ export const pcapFixtureAvailable =
   existsSync(pcapCapturePath) &&
   existsSync(pcapManifestPath);
 
+// Committed escalation-verdict fixture (see tests/e2e/fixtures/escalation/generate.py
+// and tests/_escalation_verdict_fixtures.py): one directory per verdict, each with
+// four 1 KiB raw dumps and the oracle that makes a real run end with that verdict.
+export const ESCALATION_CASES = [
+  "recovered",
+  "floor_too_high",
+  "absent",
+  "inconclusive",
+] as const;
+export type EscalationCase = (typeof ESCALATION_CASES)[number];
+export const escalationDumpPaths = (name: EscalationCase): string[] =>
+  [0, 1, 2, 3].map((i) => path.join(__dirname, "escalation", name, `dump_${i}.bin`));
+export const escalationOraclePath = (name: EscalationCase): string =>
+  path.join(__dirname, "escalation", name, "oracle.py");
+export const escalationFixtureAvailable = ESCALATION_CASES.every(
+  (name) =>
+    existsSync(escalationOraclePath(name)) &&
+    escalationDumpPaths(name).every((p) => existsSync(p)),
+);
+
 // --- The phase-series TLS corpus (A6 candidate-table spec) ---
 //
 // A run directory of same-size `.dump` files captured from ONE process at

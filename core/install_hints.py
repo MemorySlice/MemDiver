@@ -28,7 +28,7 @@ from __future__ import annotations
 #: ``pip install "memdiver[<extra>]"`` form instead of degrading to the
 #: base-reinstall wording -- so a new opt-in extra must be added here, and must
 #: NOT be added to :data:`NO_OP_EXTRAS`.
-OPTIONAL_EXTRAS = frozenset({"marimo", "vol", "image", "disasm", "agent", "dev", "docs"})
+OPTIONAL_EXTRAS = frozenset({"capture", "marimo", "vol", "image", "disasm", "agent", "dev", "docs"})
 
 #: Extra names kept only so already-published commands ("pip install
 #: memdiver[api]") keep RESOLVING; their contents moved into the base install,
@@ -84,7 +84,7 @@ NATIVE_RUNTIMES: dict[str, str] = {
         f"itself is gone is `{BASE_INSTALL_HINT}` the fix."
     ),
     "frida": (
-        "frida-tools is already part of the base install, but attaching needs "
+        "Frida attaching needs "
         "a live target this platform lets Frida instrument. Start the target "
         "process first; on macOS also run `DevToolsSecurity -enable` once and "
         "re-run as root, and on Linux allow ptrace "
@@ -97,16 +97,12 @@ NATIVE_RUNTIMES: dict[str, str] = {
     ),
 }
 
-#: The remedy for "this machine can capture nothing", spelled out per tool
-#: because the three backends fail for three different reasons: the pip halves
-#: (frida-tools, memslicer) ship in the base install, LLDB is an OS package,
-#: and Frida additionally needs a target it is allowed to instrument.
+CAPTURE_INSTALL_COMMAND = "python -m pip install 'memdiver[capture]'"
 CAPTURE_BACKEND_HINT = (
-    "no memory-capture tool is usable on this machine. frida-tools and "
-    "memslicer are part of the base install — if they are gone, run "
-    f"`{BASE_INSTALL_HINT}`. LLDB is an OS package: `xcode-select --install` "
-    "(macOS) or `apt install lldb` (Debian/Ubuntu). Frida also needs a live "
-    "target it is permitted to attach to."
+    f"Install MemSlicer and Frida Tools with `{CAPTURE_INSTALL_COMMAND}` in the "
+    "MemDiver environment. Use a separate capture environment if Marimo is installed. "
+    "Install Fridump separately to use that backend. LLDB is an OS package: "
+    "`xcode-select --install` (macOS) or `apt install lldb` (Debian/Ubuntu)."
 )
 
 

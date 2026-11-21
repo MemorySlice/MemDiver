@@ -36,20 +36,12 @@ classifiers = [
 # the analysis/CLI stack, AND every primary interface -- HTTP API + web UI, MCP
 # server, and the pcap verification oracle.
 #
-# This reverses the pre-0.6 "O-4" split. Rationale: the three interfaces cost
-# only ~37 MB on top of the core, and someone who types `memdiver web` should
-# not first have to discover an extra. Marimo is the sole exception and stays
-# opt-in -- it alone costs ~164 MB, more than four times every other interface
-# combined, and `memdiver ui` is the least-central surface.
+# Marimo remains opt-in because of its install size. Live capture uses a
+# separate extra because Frida Tools and Marimo require incompatible versions
+# of websockets. Frida still needs an attachable target, and LLDB is an OS tool.
 #
-# Dump collection (frida-tools + memslicer) and the post-quantum KEM paths
-# (liboqs-python) are in base too. Note what that does and does NOT buy: pip
-# resolves all three fine, but each needs a NATIVE runtime piece that pip cannot
-# provide -- liboqs-python DOWNLOADS AND CMAKE-BUILDS the liboqs C library into
-# ~/_oqs on first `import oqs` (so it needs cmake + a compiler), frida needs an
-# attachable target, and the LLDB backend comes from the OS. Those paths
-# therefore report a NATIVE-dependency error, never a `pip install ...[extra]`
-# hint -- see msl/crypto.py and app/experiment_orchestration.py.
+# liboqs-python remains part of the base install. Its first import can build
+# the native liboqs library in ~/_oqs using CMake and a compiler.
 #
 # The lazy imports and "install the X extra" hints throughout the codebase are
 # retained on purpose: they still fire correctly for [marimo]/[crypto]/
@@ -112,11 +104,6 @@ dependencies = [
     # `tests/test_libyara_scan_limit.py`. When a fixed release does land, the
     # probe self-corrects and no floor change is needed for correctness.
     "yara-python>=4.5.4",
-    # --- Dump collection (`memdiver experiment`). Needs a live, attachable
-    #     target at runtime; the LLDB backend is installed via the OS (Xcode
-    #     Command Line Tools on macOS, `apt install lldb` on Debian/Ubuntu). ---
-    "frida-tools>=12.0",
-    "memslicer",
     # --- Post-quantum KEM for MSL encryption (spec 10.4: ML-KEM-768/1024 and
     #     the X25519+ML-KEM-768 hybrid). liboqs-python builds the liboqs C
     #     library into ~/_oqs on FIRST IMPORT, which needs cmake + a compiler --
@@ -141,8 +128,8 @@ mcp = []
 pcap = []
 experiment = []
 crypto = []
-# The one interface that is still opt-in: Marimo pulls ~164 MB, more than four
-# times every other interface combined.
+# Live capture and Marimo need separate environments.
+capture = ["frida-tools>=12.0", "memslicer"]
 marimo = ["marimo>=0.23.9", "pymdown-extensions>=11.0.1"]
 # Volatility3, for running (not merely emitting) the plugins the architect
 # layer generates -- engine/vol3_verify.py loads an emitted plugin and executes
@@ -564,6 +551,23 @@ files = [
     "heap/allocators/generic.py",
     # CPython pymalloc (opt-in allocator; layout core in vol3plugins/linux/secrets).
     "heap/allocators/cpython.py",
+    # Windows segment heap (shared Windows helpers + the segheap_* split).
+    "heap/allocators/winheap_common.py",
+    "heap/allocators/segheap.py",
+    "heap/allocators/segheap_layouts.py",
+    "heap/allocators/segheap_keys.py",
+    "heap/allocators/segheap_backend.py",
+    "heap/allocators/segheap_vs.py",
+    "heap/allocators/segheap_lfh.py",
+    "heap/allocators/segheap_walk.py",
+    "heap/allocators/segheap_census.py",
+    # Windows NT heap (_HEAP backend + LFH + VirtualAllocdBlocks).
+    "heap/allocators/ntheap.py",
+    "heap/allocators/ntheap_layouts.py",
+    "heap/allocators/ntheap_backend.py",
+    "heap/allocators/ntheap_lfh.py",
+    # A Windows process's segment heap + NT heaps composed into one layout.
+    "heap/allocators/winheap_composite.py",
     "app/tools_heap.py",
     # Heap roles projected onto the consensus slab (VA -> slab interval math).
     "engine/consensus_heap.py",
@@ -582,6 +586,12 @@ files = [
     "app/tools_keyfinders.py",
     # J3 blind run producer (differential -> memory-only oracle -> proven keys).
     "app/tools_discover.py",
+    # WINPAIR: its pointer-path pairing fallback and OpenSSH ChaCha half pairs.
+    "app/discover_pairing.py",
+    "app/discover_chachapoly.py",
+    # THREADIMPL: thread-rooted pointer paths (learner + the frame walk plugins inline).
+    "engine/thread_paths.py",
+    "engine/thread_frames.py",
 
 ]
 

@@ -54,7 +54,9 @@ from memdiver.app.pipeline.emit_proven import (
     TEMPLATE_PROVEN,
     ProvenEmitInputs,
     emit_proven_plugin,
+    proven_template_precheck,
 )
+from memdiver.app.pipeline.run_summary import record_summary
 
 from memdiver.core.artifact_util import register_artifact, sha256_streamed
 
@@ -1421,6 +1423,14 @@ def run_pipeline(params: Dict[str, Any], ctx) -> Dict[str, Any]:
         escalate=escalate,
         escalate_oracle_budget=escalate_oracle_budget,
     )
+    # ``template="proven"`` with a non-format oracle is known to be refused
+    # before any stage runs. Record it now so the refusal is reported even when
+    # brute-force finds no hit and the emit stage skips before the template is
+    # consulted; a run that does hit re-derives the identical record. ``None``
+    # (anchor, or a format oracle) leaves the summary untouched.
+    _emit_precheck = proven_template_precheck(emit_params, oracle_path, oracle_config)
+    if _emit_precheck is not None:
+        state.summary["emit"] = _emit_precheck
     # A per-run reference-bytes cache so the reading stages (search_reduce /
     # brute_force / emit_plugin) share one read of the immutable consensus
     # ``reference.bin`` instead of re-opening it each. The scope drops the blob
@@ -1439,4 +1449,11 @@ def run_pipeline(params: Dict[str, Any], ctx) -> Dict[str, Any]:
         ctx.emit("error", error="cancelled")
         raise RuntimeError("pipeline cancelled")
 
-    return {"artifacts": state.artifacts, "summary": state.summary}
+    result: Dict[str, Any] = {"artifacts": state.artifacts, "summary": state.summary}
+    # The non-secret slice of the summary the TaskManager persists on the task
+    # record (escalation verdict / emit refusal) so a reload can repaint it.
+    # Absent for a run that has neither, so the default result is unchanged.
+    persisted = record_summary(state.summary)
+    if persisted is not None:
+        result["record_summary"] = persisted
+    return result

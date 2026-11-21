@@ -45,6 +45,19 @@ export interface SynthDumpDraft {
   samplePath: string;
 }
 
+/**
+ * The dialog's dump rows for `paths`: dump i gets `perDump[i]` when one secret per dump
+ * is given (several runs of one program, each with its own key), else the first dump
+ * gets `first` and the others stay blank (= reuse the first dump's key).
+ */
+export function initialDumpDrafts(
+  paths: readonly string[], perDump?: readonly string[], first = "",
+): SynthDumpDraft[] {
+  const secretOf = (i: number) => (perDump ? perDump[i] ?? "" : i === 0 ? first : "");
+  const list = paths.length > 0 ? paths : [""];
+  return list.map((path, i) => ({ path, secretHex: secretOf(i), samplePath: "" }));
+}
+
 /** One labelled key of a multi-key (`keys_kind`) synthesis. */
 export interface SynthKeyDraft {
   label: string;

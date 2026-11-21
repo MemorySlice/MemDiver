@@ -73,6 +73,8 @@ logger = logging.getLogger("memdiver.architect.vol3_recipe")
 
 SCHEMA_ID = "memdiver-vol3-recipe/2"
 TEMPLATE_PATH = Path(__file__).resolve().parent / "templates" / "vol3_plugin_v2.py.tmpl"
+#: Inlined (with ``engine.thread_frames``' runtime block) only for recipes with a thread path.
+THREAD_TEMPLATE_PATH = TEMPLATE_PATH.parent / "vol3_thread_roots.py.tmpl"
 
 IMPLEMENTED_LOCATORS = ("anchor_regex", "entropy", "pointer_path")
 RESERVED_LOCATORS = ("yara", "artifact_window", "aes_schedule", "pubkey_adjacency",
@@ -465,8 +467,19 @@ def _check_renderable(recipe: PluginRecipe) -> None:
 
 
 _POINTER_PATH_INT_FIELDS = ("root_offset", "final_offset")
-#: Where a pointer path starts: a module slot, or (``value``) a type tag's occurrences.
-POINTER_PATH_ROOTS = ("module", "value")
+#: Where a pointer path starts: a module slot, (``value``) a type tag's occurrences, or
+#: (``thread``) a live thread-stack slot named by a frame record or the SP.
+POINTER_PATH_ROOTS = ("module", "value", "thread")
+
+
+def _thread_path_vocabulary() -> Tuple[Tuple[str, ...], Tuple[str, ...], Tuple[str, ...]]:
+    """``(anchors, arches, threads)`` a ``root: thread`` path may name, from the engine that
+    learns them (``engine.thread_paths`` / ``engine.thread_frames``, imported lazily)."""
+    from memdiver.engine.thread_frames import THREAD_FP_ARCH
+    from memdiver.engine.thread_paths import ANCHOR_FRAME, ANCHOR_SP, THREAD_ANY, THREAD_MAIN
+
+    return ((ANCHOR_FRAME, ANCHOR_SP), tuple(sorted(set(THREAD_FP_ARCH.values()))),
+            (THREAD_ANY, THREAD_MAIN))
 
 
 def _is_int(value: Any) -> bool:
@@ -478,7 +491,12 @@ def _check_pointer_paths(locator: Locator) -> None:
     paths = locator.params.get("paths")
     if not isinstance(paths, list) or not paths:
         raise RecipeError("pointer_path locator needs a non-empty 'paths' list")
+    from memdiver.engine.pointer_paths import ROOT_THREAD
+
     for index, path in enumerate(paths):
+        if isinstance(path, dict) and path.get("root") == ROOT_THREAD:
+            _check_thread_path(index, path)
+            continue
         if not isinstance(path, dict) or not path.get("module") or not path.get("label"):
             raise RecipeError(f"pointer path {index} needs 'module' and 'label'")
         values = [path.get(k) for k in _POINTER_PATH_INT_FIELDS] + list(path.get("hops") or [])
@@ -492,6 +510,35 @@ def _check_pointer_paths(locator: Locator) -> None:
         if path.get("root") == "value" and not _is_int(path.get("value_offset")):
             raise RecipeError(f"pointer path {index}: a value root needs an integer "
                               f"value_offset")
+
+
+def _check_thread_path(index: int, path: Mapping[str, Any]) -> None:
+    """A ``root: thread`` path: a label, an anchor, integer offsets (``root_offset`` 0: the
+    slot itself is the root), an architecture; a ``frame`` anchor also names its module and
+    a non-negative return offset."""
+    anchors, arches, threads = _thread_path_vocabulary()
+    where = f"pointer path {index} (thread root)"
+    if not path.get("label"):
+        raise RecipeError(f"{where} needs a 'label'")
+    if path.get("anchor") not in anchors:
+        raise RecipeError(f"{where}: anchor must be one of {anchors}")
+    values = [path.get(k) for k in ("slot_offset", "root_offset", "final_offset")]
+    if not all(_is_int(v) for v in values + list(path.get("hops") or [])):
+        raise RecipeError(f"{where}: slot_offset, root_offset, hops and final_offset must "
+                          f"be integers")
+    if path["root_offset"] != 0:
+        raise RecipeError(f"{where}: root_offset must be 0 (the stack slot is the root)")
+    if path.get("anchor") == anchors[0] and not (
+            isinstance(path.get("frame_module"), str) and path["frame_module"]
+            and _is_int(path.get("frame_return")) and path["frame_return"] >= 0):
+        raise RecipeError(f"{where}: a frame anchor needs 'frame_module' and a non-negative "
+                          f"integer 'frame_return'")
+    if path.get("arch") not in arches:
+        raise RecipeError(f"{where}: arch must be one of {arches}")
+    if path.get("thread", threads[0]) not in threads:
+        raise RecipeError(f"{where}: thread must be one of {threads}")
+    if "key_length" in path and not (_is_int(path["key_length"]) and path["key_length"] > 0):
+        raise RecipeError(f"{where}: key_length must be a positive integer")
 
 
 def _check_anchor_tokens(locator: Locator, decoder: Decoder) -> None:
@@ -589,11 +636,47 @@ def render(recipe: PluginRecipe, *, bundle: Optional[str] = None) -> str:
         "YARA_RULE": _raw_literal_safe(_yara_rule(recipe), "YARA rule"),
         "RECIPE_JSON": _raw_literal_safe(recipe.to_json(), "recipe JSON"),
         "BUNDLE": oracle_bundle(recipe) if bundle is None else bundle,
+        "THREAD_RUNTIME": thread_runtime_source(recipe),
+        "THREAD_DISPATCH": _THREAD_DISPATCH if has_thread_paths(recipe) else "",
     }
     template = TEMPLATE_PATH.read_text(encoding="utf-8")
     source = _PLACEHOLDER.sub(lambda m: values[m.group(1)], template)
     compile(source, f"<vol3 recipe {recipe.name}>", "exec")
     return source
+
+
+#: ``_path_roots``' branch for a ``root: thread`` path (rendered only when a recipe has one).
+_THREAD_DISPATCH = ('\n        if path.get("root") == "thread":'
+                    '\n            return thread_roots(self, layer_name, layer, maps, path, stats)')
+
+
+def has_thread_paths(recipe: PluginRecipe) -> bool:
+    """Whether any ``pointer_path`` locator of *recipe* holds a ``root: thread`` path."""
+    from memdiver.engine.pointer_paths import ROOT_THREAD
+
+    return any(path.get("root") == ROOT_THREAD for locator in recipe.locators
+               if locator.kind == "pointer_path" for path in locator.params.get("paths") or ())
+
+
+def thread_runtime_source(recipe: PluginRecipe) -> str:
+    """The module-level thread-root code a plugin inlines, ``""`` without a thread path.
+
+    ``engine.thread_frames``' runtime block (the learner's own frame walk, verbatim),
+    ``core.image.thread_regs``' pt_regs block (the extractor's own ``--pid`` register walk,
+    verbatim) and the template's thread-root fragment; every other recipe renders exactly
+    as before."""
+    if not has_thread_paths(recipe):
+        return ""
+    from memdiver.core.image import thread_regs
+    from memdiver.engine.thread_frames import marked_block, runtime_source
+
+    pt_regs = marked_block(thread_regs.__file__, thread_regs.PT_REGS_RUNTIME_BEGIN,
+                           thread_regs.PT_REGS_RUNTIME_END)
+    fragment = THREAD_TEMPLATE_PATH.read_text(encoding="utf-8")
+    return (f"# --- inlined from memdiver.engine.thread_frames (the learner's frame walk) ---\n"
+            f"{runtime_source().rstrip()}\n\n\n"
+            f"# --- inlined from memdiver.core.image.thread_regs (the extractor's pt_regs walk) "
+            f"---\n{pt_regs.rstrip()}\n\n\n{fragment.rstrip()}\n\n\n")
 
 
 # --------------------------------------------------------------------------
@@ -1128,6 +1211,9 @@ def recipe_from_pointer_paths(
     provenance = _provenance(paths, keys, occurrences, 0, 0, (), view)
     provenance.update(generator="memdiver.architect.vol3_recipe.recipe_from_pointer_paths",
                       pointer_paths=[p.describe() for p in learned.paths])
+    if learned.root_kind is not None:   # Windows heap-bounded precedence / thread stage
+        provenance["root_kind"] = learned.root_kind
+    diagnostics.extend(thread_root_diagnostics({key_label or "path": learned.root_kind}))
     recipe = PluginRecipe(
         name=name, class_name=class_name or _class_name_for(name),
         description=description or f"Secret reached by a pointer path ({key_length}-byte key)",
@@ -1136,6 +1222,21 @@ def recipe_from_pointer_paths(
                                            opener=opener)
     return recipe, {"reference_data": reference, "expected_offset": expected,
                     "diagnostics": diagnostics, "pointer_paths": learned.summary()}
+
+
+#: Diagnostic of a label found only by SP-relative thread paths (fragile).
+THREAD_SP_ONLY_CODE = "vol3_recipe.thread_sp_only"
+
+
+def thread_root_diagnostics(roots: Mapping[str, Optional[str]]) -> List[Dict[str, Any]]:
+    """A warning per label whose paths are SP-relative thread paths only (``thread_sp``)."""
+    from memdiver.engine.pointer_paths import ROOT_THREAD_SP
+
+    return [{"code": THREAD_SP_ONLY_CODE, "severity": "warning",
+             "message": f"{label} is reached only from an offset to a thread's stack pointer: "
+                        f"fragile, it holds only while the thread blocks in the same place",
+             "details": {"label": label, "root_kind": root}}
+            for label, root in roots.items() if root == ROOT_THREAD_SP]
 
 
 def pointer_path_labels(count: int, key_label: Optional[str]) -> List[str]:
@@ -1147,14 +1248,53 @@ def _learn_pointer_paths(paths: Sequence[str], keys: Sequence[bytes],
                          key_material: Optional[Dict[str, Any]],
                          opener: Optional[Callable[..., Any]],
                          is_cancelled: Optional[Callable[[], bool]]) -> Any:
-    """``engine.pointer_paths.learn_paths_from_sources`` over the opened *paths*."""
+    """The common pointer paths of the opened *paths* by the root precedence
+    (``engine.pointer_paths.pointer_precedence``, no value stage).
+
+    Windows minidump sources whose heaps parse first try the heap-bounded module-rooted,
+    then value-rooted, then thread-rooted paths (``learn_windows_bounded_paths``); the
+    window paths are the fallback there, recorded as ``root_kind`` ``module_window``. Every
+    other input is learned exactly as before (``root_kind`` stays ``None``); only when no
+    module-rooted path is common and some source carries thread registers are the
+    thread-rooted paths tried (learned only when EVERY source carries them, else the
+    refusal is named; ``root_kind`` ``thread`` / ``thread_sp``). Without a path, the
+    module-rooted result carries every other stage's reason."""
     from contextlib import ExitStack
 
-    from memdiver.engine.pointer_paths import learn_paths_from_sources
+    from memdiver.engine.pointer_paths import (StageNames, learn_by_precedence,
+                                               pointer_precedence)
 
+    # The window / default module stage's reason leads; the bounded stages' combined reason
+    # needs no prefix, the thread stage's is "thread-rooted: ...".
+    names = StageNames(bounded="", module="module-rooted", value="value-rooted",
+                       thread="thread-rooted")
     with ExitStack() as stack:
         sources = _open_pointer_sources(stack, paths, key_material, opener)
-        return learn_paths_from_sources(sources, keys, is_cancelled=is_cancelled)
+        default, bounded = _indexed_pointer_sources(sources, is_cancelled)
+        result = learn_by_precedence(pointer_precedence(default, bounded, names, value=False,
+                                                        is_cancelled=is_cancelled), keys)
+        if result.learned is not None:
+            return result.learned
+        return result.explained(names.module)
+
+
+def _indexed_pointer_sources(sources: Sequence[Any],
+                             is_cancelled: Optional[Callable[[], bool]]
+                             ) -> Tuple[List[Any], Optional[List[Any]]]:
+    """``(default, bounded)``: every source's member (``member_from_source``) with its
+    pointer index and threads, built once; and its heap-bounded Windows member sharing that
+    index (``engine.pointer_paths.windows_bounded_members``), ``None`` unless every source
+    is a Windows minidump whose heap parses."""
+    from memdiver.engine.pointer_alignment import member_from_source
+    from memdiver.engine.pointer_paths import IndexedMember, windows_bounded_members
+    from memdiver.engine.progress import Cancelled
+
+    default = []
+    for source in sources:
+        if is_cancelled is not None and is_cancelled():
+            raise Cancelled()
+        default.append(IndexedMember.of_source(member_from_source(source), source))
+    return default, windows_bounded_members(sources, default)
 
 
 def _open_pointer_sources(stack: Any, paths: Sequence[str],
@@ -1166,11 +1306,23 @@ def _open_pointer_sources(stack: Any, paths: Sequence[str],
 
     sources = [stack.enter_context((opener or open_dump)(Path(p), **(key_material or {})))
                for p in paths]
-    flat = [Path(p).name for p, s in zip(paths, sources) if not alignment_vmas(s)]
+    flat = [_no_vma_listing(Path(p).name, s) for p, s in zip(paths, sources)
+            if not alignment_vmas(s)]
     if flat:
         raise NoPointerPathError(f"pointer paths need process memory with a VMA listing "
-                                 f"(.mdview views or image-extracted .msl): {flat}")
+                                 f"(.mdview process image views, image-extracted .msl, or "
+                                 f"minidump .msl with a module list): {flat}")
     return sources
+
+
+def _no_vma_listing(name: str, source: Any) -> str:
+    """*name*, with the reason when it is a minidump ``.msl`` imported without a module list."""
+    from memdiver.msl.source_format import reader_is_minidump_import
+
+    if getattr(source, "format_name", "") == "msl" and \
+            reader_is_minidump_import(source.get_reader()):
+        return f"{name} (a minidump .msl without a module list)"
+    return name
 
 
 def _oracle_spec(kind: Optional[str], sample_path: Optional[Union[str, Path]],

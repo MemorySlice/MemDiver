@@ -38,3 +38,49 @@ The region filter bar above the list narrows it to the sizes key material comes 
 - **Sort**: **Offset** (default), **Longest first**, **Shortest first**. Sorting and filtering happen server-side over the whole list, not just the loaded page, so **Longest first** really returns the longest candidates.
 
 Lengths are the aligned length compared across dumps; a row marked *spans a page boundary* can list a different size. Backed by `POST /api/analysis/consensus/regions` and `POST /api/analysis/consensus/aligned-window`.
+
+## Check a reference across captures
+
+In the Dumps panel, enable **Pair objects by following pointers** and run
+consensus. In the **Consensus** tab, open **Check reference**. Select the
+paired source row, enter the byte offset of its reference field, and select
+the expected target row. The member results include coverage and links to
+inspect the field and the expected object in each capture.
+
+The diagnostic reads an eight-byte little-endian field. Each member's value
+is compared against the extent of its own copy of the target. The first
+member establishes the interior offset for agreement. A reference into that
+target can have an unresolved offset if the first member yielded no usable
+interior offset. An incomplete field read is reported as unobserved and
+excluded from the observed count. The row list draws from allocator-backed
+rows admitted by the propagation build, which requires captured object
+bytes when it constructs the slab.
+
+This command lists rows for two image-extracted MSL captures.
+
+```sh
+memdiver consensus-reference rows --propagate --align-by module_relative first.msl second.msl
+```
+
+Use the response's `build_id` and the two rows' `slab_offset` values
+with `consensus-reference check`. Keep the ordered dumps and build options
+identical. Pass `next_after` as `--after` to continue listing rows. MCP
+offers the same workflow through `consensus_reference_rows` and
+`consensus_reference_check`.
+
+### Ground-truth evaluation
+
+CI exercises two independent synthetic capture families, ptmalloc2 and Go.
+Each uses separate module roots to pair the order record and its target.
+The checked field was outside the propagation scan's aligned slots and
+established neither pairing. In each family the aligned byte diff flagged
+all four peer fields as changed. The diagnostic distinguished one relocation,
+one switch to a byte-identical object, one changed interior offset, and one
+null. Across the eight peer comparisons there were zero false stability
+claims. A sparse MSL page boundary and a truncated raw field also left
+agreement unresolved.
+
+A local run over the already-built vectors took about 3 ms for the ptmalloc2
+row list and check and 12 ms for Go. Four pairwise byte-diff reads took about
+2 ms for each family. The pytest evaluation can record both timings
+in a JUnit report. CI asserts the structural results without a timing threshold.

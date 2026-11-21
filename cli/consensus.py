@@ -639,6 +639,37 @@ def _cmd_consensus_window(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_consensus_reference(args: argparse.Namespace) -> int:
+    from memdiver.app.composition import has_key_material
+    from memdiver.app.tools_consensus_reference import reference_check_result, reference_rows_result
+    from memdiver.cli._consensus_options import consensus_build_options
+
+    paths = [str(p) for p in _resolve_dump_paths(args.dumps)]
+    ok, region_filter = _region_filter_or_exit(args)
+    if not ok:
+        return 2
+    material = _key_material_from_args(args)
+    options = {
+        "dump_paths": paths,
+        "normalize": args.normalize,
+        "region_filter": region_filter,
+        "key_material_by_path": {path: material for path in paths} if has_key_material(material) else None,
+        "force": force_memory_requested(args),
+        "allocator": args.allocator,
+        "mixed_ok": args.mixed_ok,
+        **consensus_build_options(args),
+    }
+    if args.reference_command == "rows":
+        payload = reference_rows_result(after=args.after, limit=args.limit, **options)
+    else:
+        payload = reference_check_result(
+            build_id=args.build_id, source_row=args.source_row, byte_offset=args.byte_offset,
+            target_row=args.target_row, **options,
+        )
+    _write_output(payload, args.output)
+    return 0
+
+
 def _cmd_consensus_regions(args: argparse.Namespace) -> int:
     """List EVERY occurrence of a consensus class, paginated and jumpable.
 
