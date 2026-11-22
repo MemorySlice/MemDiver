@@ -8,7 +8,7 @@ The experiment harness spawns a target process, lets it reach a known state, and
 |---|---|---|
 | `memslicer` | `.msl` | ships in the default `pip install memdiver` |
 | `lldb` | `.dump` | OS package (see below) |
-| `fridump` | `.dump` | the `fridump` module/script itself must be installed separately (`frida` ships in the default install); needs an attachable target |
+| `fridump` | `.dump` | the `fridump` module/script itself must be installed separately (`frida` comes with the `capture` extra: `pip install 'memdiver[capture]'`); needs an attachable target |
 
 ### LLDB install per OS
 

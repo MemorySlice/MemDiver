@@ -255,3 +255,52 @@ describe("Vol3Panel", () => {
     expect(await screen.findByTestId("vol3-error")).toHaveTextContent("volatility3 is not installed");
   });
 });
+
+describe("Vol3Panel external plugin requests", () => {
+  const LSMOD = "linux.lsmod.Lsmod";
+  const activate = (path = VIEW) => {
+    useAppStore.setState({ inputMode: "file" });
+    const id = useDumpStore.getState().addDump({ path, name: path.split("/").pop()!, size: 10, format: "raw" });
+    useDumpStore.getState().setActiveDump(id);
+    client.previewImport.mockResolvedValue({ view_kind: "kernel" });
+  };
+  const pressed = () => screen.getAllByTestId("plugin-option")
+    .filter((b) => b.getAttribute("aria-pressed") === "true").map((b) => b.textContent);
+
+  it("selects the requested plugin in Run mode and describes it once per request", async () => {
+    activate();
+    const view = render(<Vol3Panel requestedPlugin={LSMOD} requestId={1} />);
+    await screen.findAllByTestId("plugin-option");
+    await waitFor(() => expect(api.describeVol3Plugin).toHaveBeenCalledWith(LSMOD));
+    expect(pressed().join()).toContain(LSMOD);
+    expect(screen.getByTestId("vol3-mode-run")).toHaveAttribute("aria-selected", "true");
+
+    fireEvent.click(screen.getByTestId("vol3-mode-query"));
+    view.rerender(<Vol3Panel requestedPlugin={LSMOD} requestId={1} />);
+    expect(screen.getByTestId("vol3-mode-query")).toHaveAttribute("aria-selected", "true");
+    expect(api.describeVol3Plugin).toHaveBeenCalledTimes(1);
+
+    view.rerender(<Vol3Panel requestedPlugin={LSMOD} requestId={2} />);
+    expect(screen.getByTestId("vol3-mode-run")).toHaveAttribute("aria-selected", "true");
+    await waitFor(() => expect(api.describeVol3Plugin).toHaveBeenCalledTimes(2));
+  });
+
+  it("a user's own pick after a request replaces it, and the next request wins again", async () => {
+    activate();
+    const view = render(<Vol3Panel requestedPlugin={LSMOD} requestId={1} />);
+    await waitFor(() => expect(api.describeVol3Plugin).toHaveBeenCalledWith(LSMOD));
+    fireEvent.click((await screen.findAllByTestId("plugin-option")).find((b) => b.textContent?.includes(PSLIST))!);
+    await waitFor(() => expect(api.describeVol3Plugin).toHaveBeenLastCalledWith(PSLIST));
+    expect(pressed().join()).toContain(PSLIST);
+    view.rerender(<Vol3Panel requestedPlugin={LSMOD} requestId={3} />);
+    expect(pressed().join()).toContain(LSMOD);
+    await waitFor(() => expect(api.describeVol3Plugin).toHaveBeenLastCalledWith(LSMOD));
+  });
+
+  it("ignores a request while a .msl is active", async () => {
+    activate("/case/capture.msl");
+    render(<Vol3Panel requestedPlugin={LSMOD} requestId={1} />);
+    await act(async () => { await Promise.resolve(); });
+    expect(api.describeVol3Plugin).not.toHaveBeenCalled();
+  });
+});

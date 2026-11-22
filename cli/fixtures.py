@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 from typing import Callable, Dict, Optional
 
-from ._shared import _write_output, output_parent_parser
+from ._shared import _write_output, output_parent_parser, VIEW_CHOICES
 from .vol3 import _json_object
 
 # B105: "pass" is a fixture verdict name, not a credential.
@@ -47,7 +47,7 @@ def add_fixtures_parser(sub) -> None:
                         help="A capture range: also give --offset and --length")
     add.add_argument("--offset", type=int)
     add.add_argument("--length", type=int)
-    add.add_argument("--view", choices=("va", "vas", "raw"))
+    add.add_argument("--view", choices=VIEW_CHOICES)
     add.add_argument("--expect", type=_json_object, required=True,
                      help='{"matches": [{"offset": N, ...}]} or {"no_match": true}')
     add.add_argument("--params", type=_json_object)

@@ -183,7 +183,7 @@ def test_runner_cancel_is_the_task_cancel_event(monkeypatch, tmp_path):
     def fake(**kwargs):
         kwargs["on_progress"](0.1, "member 1/3")
         seen.append(kwargs["is_cancelled"]())
-        T._check_cancel(kwargs["is_cancelled"])
+        T.raise_if_cancelled(kwargs["is_cancelled"])
         raise AssertionError("not cancelled")
     monkeypatch.setattr(T, "discover_keys_result", fake)
     ctx = _Ctx(cancel_after=1)

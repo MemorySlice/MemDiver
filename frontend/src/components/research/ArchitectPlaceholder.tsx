@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useHexStore } from "@/stores/hex-store";
+import { HIGHLIGHT_LAYERS } from "@/utils/highlight-types";
 import { useDumpStore } from "@/stores/dump-store";
 import {
   checkStatic,
@@ -75,10 +76,7 @@ export function ArchitectPlaceholder() {
           type: (isStatic ? "pattern" : "differential") as HLType,
           label: isStatic ? t("research.staticByte") : t("research.volatileByte"),
         }));
-        store.setHighlightedRegions([
-          ...store.highlightedRegions.filter((r) => r.type !== "pattern" && r.type !== "differential"),
-          ...regions,
-        ]);
+        store.replaceHighlightsOfKind(HIGHLIGHT_LAYERS.architect, regions);
       }
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : t("research.staticCheckFailed"));
@@ -140,8 +138,7 @@ export function ArchitectPlaceholder() {
       });
       setAutoResult(data);
       const store = useHexStore.getState();
-      store.setHighlightedRegions([
-        ...store.highlightedRegions.filter((r) => r.type !== "pattern"),
+      store.replaceHighlightsOfKind(HIGHLIGHT_LAYERS.architect, [
         {
           offset: data.region.offset,
           length: data.region.length,

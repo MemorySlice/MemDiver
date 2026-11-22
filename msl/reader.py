@@ -4,7 +4,7 @@ import logging
 import mmap
 import struct
 from pathlib import Path
-from typing import Iterator, List, NamedTuple, Optional, Tuple
+from typing import Dict, Iterator, List, NamedTuple, Optional, Tuple
 from uuid import UUID
 
 from .block_iter import merge_continuations as _merge_cont
@@ -96,17 +96,19 @@ class CapturedRunIndex(NamedTuple):
 def _captured_page_runs(region) -> List[Tuple[int, int]]:
     """``[(start_page, page_count)]`` for the CAPTURED runs of one region.
 
-    Accepts either representation a decoded region can carry — the per-page
-    ``page_states`` list or the run-length ``page_intervals`` — because both
-    are produced from the same PageStateMap and callers construct regions
-    either way. ``page_states`` is consulted first: it is the input
-    ``MslDumpSource.iter_ranges`` has always used, so the runs derived here are
-    the same runs by construction rather than by coincidence.
+    Accepts either representation a decoded region can carry — the run-length
+    ``page_intervals`` or the per-page ``page_states`` list — because callers
+    construct regions either way. ``page_intervals`` is consulted first: a
+    decoded region's ``page_states`` is expanded FROM its intervals
+    (:func:`~.decoders.decode_memory_region`), so both give the same runs by
+    construction, and the intervals give them in O(runs) instead of a Python
+    pass over every page. A region built with the per-page list only is
+    walked page by page, as before.
     """
     from .page_map import PageInterval, PageState
 
-    states = getattr(region, "page_states", None) or getattr(
-        region, "page_intervals", None,
+    states = getattr(region, "page_intervals", None) or getattr(
+        region, "page_states", None,
     )
     if not states:
         return []
@@ -229,6 +231,12 @@ class MslReader:
         # held at a time. Both reset with the other caches.
         self._decompressed_lengths: dict = {}
         self._payload_cache: Optional[Tuple[int, bytes]] = None
+        # Decoded MEMORY_REGIONs by block file offset, shared by
+        # collect_regions() and iter_region_headers(), so each region's
+        # PageStateMap is decoded once per reader instead of on every
+        # iteration. Header + page states only, never page data; reset with
+        # the other caches.
+        self._decoded_regions: Dict[int, MslMemoryRegion] = {}
         for attr in self._CACHE_ATTRS:
             setattr(self, attr, None)
         # Extension segments (spec 4.6): header-only framing and the
@@ -335,6 +343,7 @@ class MslReader:
         self._sealed_cache = None
         self._decompressed_lengths = {}
         self._payload_cache = None
+        self._decoded_regions = {}
         if isinstance(self._plaintext, DecryptedView):
             self._plaintext.close()  # releases its mmap view before the close
         self._plaintext = None
@@ -1109,21 +1118,38 @@ class MslReader:
         Uncompressed blocks are read with two bounded views (fixed header,
         then header + PageStateMap); page data is never touched. A compressed
         block has no random access, so its payload is decompressed one block
-        at a time and dropped after decoding (never cached). Continuation
-        blocks are skipped: the fixed header and page map live in the parent.
-        Malformed blocks are skipped with a warning, as in ``_collect``.
-        Yields nothing for an encrypted file opened without key material.
+        at a time and dropped after decoding (never cached). The DECODED
+        region is cached (:meth:`_decoded_region`, shared with
+        :meth:`collect_regions`), so a second iteration re-reads and
+        re-decodes nothing. Continuation blocks are skipped: the fixed header
+        and page map live in the parent. Malformed blocks are skipped with a
+        warning, as in ``_collect``. Yields nothing for an encrypted file
+        opened without key material.
         """
         for hdr in self._iter_raw_block_headers():
             if (hdr.block_type != BlockType.MEMORY_REGION
                     or hdr.flags & BlockFlag.CONTINUATION):
                 continue
             try:
-                yield decode_memory_region(
-                    hdr, self._region_head(hdr), self._byte_order)
+                yield self._decoded_region(hdr)
             except (MslParseError, struct.error, IndexError, OverflowError) as exc:
                 logger.warning("Skipping malformed MEMORY_REGION block at "
                                "0x%X: %s", hdr.file_offset, exc)
+
+    def _decoded_region(self, hdr: MslBlockHeader) -> MslMemoryRegion:
+        """The MEMORY_REGION at *hdr*, decoded from its head (cached per block).
+
+        A malformed block raises and is not cached, so every caller sees and
+        reports it exactly as it did when each walk decoded afresh.
+        """
+        region = self._decoded_regions.get(hdr.file_offset)
+        if region is None:
+            head = self._region_head(hdr)
+            if hdr.compressed:  # head is the whole decompressed payload
+                self._decompressed_lengths[hdr.file_offset] = len(head)
+            region = decode_memory_region(hdr, head, self._byte_order)
+            self._decoded_regions[hdr.file_offset] = region
+        return region
 
     def _region_head(self, hdr: MslBlockHeader) -> bytes:
         """The fixed region header plus its padded page-state map."""
@@ -1183,11 +1209,7 @@ class MslReader:
             cached = []
             for hdr in self._region_heads_in_merge_order():
                 try:
-                    head = self._region_head(hdr)
-                    if hdr.compressed:  # head is the whole decompressed payload
-                        self._decompressed_lengths[hdr.file_offset] = len(head)
-                    cached.append(decode_memory_region(
-                        hdr, head, self._byte_order))
+                    cached.append(self._decoded_region(hdr))
                 except (MslParseError, struct.error, IndexError, OverflowError) as exc:
                     logger.warning("Skipping malformed MEMORY_REGION block at "
                                    "0x%X: %s", hdr.file_offset, exc)
@@ -1247,7 +1269,7 @@ class MslReader:
         cached = self._captured_runs_cache
         if cached is not None:
             return cached
-        from .page_map import count_captured_pages
+        from .page_map import count_region_captured_pages
 
         buf_len = self.buffer_length
         runs: List[CapturedRun] = []
@@ -1269,7 +1291,7 @@ class MslReader:
                 held = self._decompressed_length(hdr) - base
             region_avail = max(
                 0,
-                min(count_captured_pages(region.page_states) * page_size, held),
+                min(count_region_captured_pages(region) * page_size, held),
             )
             data_offset = 0
             for start_page, page_count in _captured_page_runs(region):

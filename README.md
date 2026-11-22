@@ -221,13 +221,14 @@ All 35 subcommands exposed by [`cli/`](cli/):
 
 | Detection &amp; analysis | Consensus (Welford) | Pipeline (Phase-25) | Known secret &amp; detectors | Format conversion | Runtime shells |
 |---|---|---|---|---|---|
-| `analyze` · `scan` · `batch` · `verify` · `inspect` · `inspect-pcap` · `heap` · `annotations` · `case` | `consensus` · `consensus-begin` · `consensus-add` · `consensus-finalize` · `consensus-window` · `consensus-regions` | `search-reduce` · `analyze-candidates` · `brute-force` · `n-sweep` · `auto-floor` · `emit-plugin` | `locate-key` · `locate-field-pairs` · `export-key-pattern` · `scan-yara` · `verify-plugin` · `score-detector` | `export` · `export-keylog` · `gen-kem-key` · `import` · `import-dir` | `web` · `ui` · `notebook` · `mcp` · `experiment` · `capture` |
+| `analyze` · `scan` · `batch` · `verify` · `inspect` · `inspect-pcap` · `heap` · `annotations` · `case` | `consensus` · `consensus-begin` · `consensus-add` · `consensus-finalize` · `consensus-window` · `consensus-regions` · `consensus-reference` | `search-reduce` · `analyze-candidates` · `brute-force` · `n-sweep` · `auto-floor` · `emit-plugin` | `locate-key` · `locate-field-pairs` · `export-key-pattern` · `scan-yara` · `verify-plugin` · `score-detector` | `export` · `export-keylog` · `gen-kem-key` · `import` · `import-dir` | `web` · `ui` · `notebook` · `mcp` · `experiment` · `capture` |
 
 Newer subcommands at a glance:
 
 - `search-reduce` — besides a Welford `--state` session, also reduces Android Scudo heap dumps across cold boots: begin a collect session with `consensus-begin --allocator scudo` (or `auto`), feed the runs with `consensus-add`, then `search-reduce --state …` pairs heap chunks across the runs → `candidates.json` (same CLI, same contract). The web pipeline offers the same method up to brute-force
 - `consensus-window` — read one window in every dump at the address the consensus aligned
 - `consensus-regions` — list every occurrence of a consensus class, with jump offsets
+- `consensus-reference` — compare one declared reference across allocator-backed consensus rows: `rows` lists the paired-object rows, `check` tests one pointer (`--source-row` + `--byte-offset` → `--target-row`) in every dump
 - `analyze-candidates` — rank candidate regions across N dumps (no oracle needed)
 - `propose-layout` / `model-build` — propose field boundaries around a verified anchor across N dumps, and build the validated artifact model (written to a new `.json`)
 - `consensus-anchor` — anchor-relative consensus across N dumps around a verified value

@@ -29,7 +29,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-from memdiver.core.service_errors import CapabilityError, ErrorCategory
+from memdiver.core.service_errors import invalid_input, CapabilityError, ErrorCategory
 from memdiver.core.service_result import ServiceResult
 from memdiver.engine import vol3_subproc
 from memdiver.engine.vol3_referee import (
@@ -48,10 +48,6 @@ DEFAULT_TIMEOUT_S = 900
 STOCK_ENV = "MEMDIVER_VOL3_VOL"
 ALT_ENV = "MEMDIVER_VOL3_ALT_VOL_PY"
 _PACKAGE_ROOT = Path(__file__).resolve().parents[1]
-
-
-def _invalid(message: str, code: str) -> CapabilityError:
-    return CapabilityError(message, category=ErrorCategory.INVALID_INPUT, code=code)
 
 
 def _not_found(what: str, path: Any) -> CapabilityError:
@@ -73,7 +69,7 @@ def _plugin_file_target(path: Path, extra_dirs: Sequence[Path]) -> PluginTarget:
     try:
         name = _plugin_vol_name(path)
     except (OSError, ValueError) as exc:
-        raise _invalid(str(exc), "vol3.referee.bad_plugin") from exc
+        raise invalid_input(str(exc), "vol3.referee.bad_plugin") from exc
     return PluginTarget(name, (path.parent.resolve(), *extra_dirs))
 
 
@@ -95,14 +91,14 @@ def _resolve_target(plugin: str, plugin_dirs: Sequence[str], allow_files: bool) 
     from memdiver.app.vol3_synth import vol3_plugin_dir
 
     if not plugin or not str(plugin).strip():
-        raise _invalid("plugin is required (a vol plugin name or a plugin file)",
+        raise invalid_input("plugin is required (a vol plugin name or a plugin file)",
                        "vol3.referee.plugin_required")
     memdiver_dir = Path(vol3_plugin_dir()["path"])
     extras = [Path(d).expanduser().resolve() for d in plugin_dirs or ()]
     as_path = Path(plugin).expanduser()
     if plugin.endswith(".py") or as_path.is_file():
         if not allow_files:
-            raise _invalid("a plugin FILE is imported and run by vol; this surface takes plugin "
+            raise invalid_input("a plugin FILE is imported and run by vol; this surface takes plugin "
                            "NAMES only (use the CLI for a file)", "vol3.referee.plugin_file")
         return _plugin_file_target(as_path, [memdiver_dir, *extras])
     builtin_file = _builtin_plugin_file(lookup_builtin_spec(plugin))
@@ -127,14 +123,14 @@ def _resolve_spec(spec: Any, target: PluginTarget, plugin: str) -> RefereeSpec:
         if spec is None:
             raw = lookup_builtin_spec(plugin) or lookup_builtin_spec(target.name)
             if raw is None:
-                raise _invalid(f"no built-in referee spec for {plugin!r}; pass a spec "
+                raise invalid_input(f"no built-in referee spec for {plugin!r}; pass a spec "
                                "(a column spec dict, a .json/.toml file, or a built-in name)",
                                "vol3.referee.no_spec")
         else:
             raw = spec if isinstance(spec, dict) else _spec_from_text(str(spec))
         return parse_spec(raw)
     except RefereeInputError as exc:
-        raise _invalid(str(exc), "vol3.referee.bad_spec") from exc
+        raise invalid_input(str(exc), "vol3.referee.bad_spec") from exc
 
 
 # -- vol trees ---------------------------------------------------------------------
@@ -227,7 +223,7 @@ def referee_result(plugin: str, corpus: str, spec: Any = None,
     :class:`CapabilityError` for a bad spec / plugin / corpus and for no launcher.
     """
     if timeout is None or timeout <= 0:
-        raise _invalid("timeout must be positive", "vol3.referee.timeout")
+        raise invalid_input("timeout must be positive", "vol3.referee.timeout")
     target = _resolve_target(plugin, plugin_dirs or (), allow_plugin_files)
     resolved = _resolve_spec(spec, target, plugin)
     trees = _resolve_trees(vol_trees, alt_vol, vol_python)
@@ -239,7 +235,7 @@ def referee_result(plugin: str, corpus: str, spec: Any = None,
                 pid_filter=list(pid_filter or ()), capture_filter=list(capture_filter or ()),
                 timeout=timeout, max_captures=max_captures, workers=workers)
     except RefereeInputError as exc:
-        raise _invalid(str(exc), "vol3.referee.bad_request") from exc
+        raise invalid_input(str(exc), "vol3.referee.bad_request") from exc
     payload.update(
         ok=all(r["ok"] for r in payload["captures"]), claims=[c.name for c in resolved.claims],
         launchers={t.name: t.launcher.describe() for t in trees},

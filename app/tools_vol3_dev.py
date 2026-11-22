@@ -28,7 +28,7 @@ from pathlib import Path
 from string import Template
 from typing import Any, Dict, List, Optional, Tuple
 
-from memdiver.core.service_errors import CapabilityError, ErrorCategory
+from memdiver.core.service_errors import invalid_input, CapabilityError, ErrorCategory
 from memdiver.core.service_result import ServiceResult
 
 from .composition import refuse_compressed_capture
@@ -41,10 +41,6 @@ SHIM_FILE = "memdiver_layers.py"
 _PLUGIN_SOURCE_NAME = "<emitted:"
 _IMPORT_FORMATS = ("parquet", "csv", "jsonl", "json")
 _CHILDREN_KEY = "__children"
-
-
-def _invalid(message: str, code: str) -> CapabilityError:
-    return CapabilityError(message, category=ErrorCategory.INVALID_INPUT, code=code)
 
 
 # -- scaffold ---------------------------------------------------------------------
@@ -113,11 +109,19 @@ _KERNEL_ONLY_BODY = '''
 
 
 def _scaffold_class_name(name: str) -> str:
-    from memdiver.architect.volatility3_exporter import _sanitize_class_name
     stripped = (name or "").strip()
     if stripped.isidentifier():
         return stripped[0].upper() + stripped[1:]
-    return _sanitize_class_name(stripped)
+    return _camel_class_name(stripped)
+
+
+def _camel_class_name(name: str) -> str:
+    """CamelCase class name from free text (the rule the deprecated v1 generator's
+    ``_sanitize_class_name`` applied, kept here so scaffolds do not depend on v1)."""
+    sanitized = "".join(c if c.isalnum() else "_" for c in name)
+    if sanitized and sanitized[0].isdigit():
+        sanitized = "Scan" + sanitized
+    return "".join(w.capitalize() for w in sanitized.split("_") if w)
 
 
 def _scaffold_description(description: str, class_name: str) -> str:
@@ -129,11 +133,11 @@ def vol3_scaffold_result(name: str, *, os_family: str = "linux", description: st
                          per_process: bool = True) -> "ServiceResult":
     """Source text of a new plugin: kernel module, optional ``pid`` filter, one TreeGrid."""
     if os_family != "linux":
-        raise _invalid(f"scaffolds exist for os_family 'linux' only, not {os_family!r}",
+        raise invalid_input(f"scaffolds exist for os_family 'linux' only, not {os_family!r}",
                        "vol3.scaffold_os_unsupported")
     class_name = _scaffold_class_name(name)
     if not class_name.isidentifier():
-        raise _invalid(f"cannot derive a class name from {name!r}", "vol3.scaffold_bad_name")
+        raise invalid_input(f"cannot derive a class name from {name!r}", "vol3.scaffold_bad_name")
     header = _SCAFFOLD_HEADER.substitute(
         description=_scaffold_description(description, class_name),
         class_name=class_name,
@@ -167,7 +171,7 @@ def _load_for_check(source: str) -> Tuple[Optional[Any], Optional[Dict[str, Any]
     from memdiver.app.tools_vol3 import _log_user_source
     from memdiver.engine.vol3_runner import plugin_from_source
     if not source or not str(source).strip():
-        raise _invalid("source is required", "vol3.source_required")
+        raise invalid_input("source is required", "vol3.source_required")
     _log_user_source(source)
     try:
         return plugin_from_source(source), None
@@ -282,7 +286,7 @@ def vol3_write_config_result(view_path: str, out_path: str,
     from memdiver.app.tools_image import _context_for, _read_descriptor
     path, descriptor = _read_descriptor(view_path)
     if not out_path or not str(out_path).strip():
-        raise _invalid("out_path is required", "out_path_required")
+        raise invalid_input("out_path is required", "out_path_required")
     out = Path(out_path).expanduser().resolve()
     image_ctx = _context_for(descriptor, path)
     config, info = _built_configuration(image_ctx, plugin, resolved)
@@ -317,14 +321,14 @@ def _config_note(layer_class: Optional[str], needs_shim: bool) -> str:
 def _detect_format(path: Path, requested: str) -> str:
     if requested != "auto":
         if requested not in _IMPORT_FORMATS:
-            raise _invalid(f"format must be auto or one of {', '.join(_IMPORT_FORMATS)}",
+            raise invalid_input(f"format must be auto or one of {', '.join(_IMPORT_FORMATS)}",
                            "vol3.bad_format")
         return requested
     suffix = path.suffix.lower()
     table = {".parquet": "parquet", ".pq": "parquet", ".csv": "csv",
              ".jsonl": "jsonl", ".ndjson": "jsonl", ".json": "json"}
     if suffix not in table:
-        raise _invalid(f"cannot detect the format of {path.name}; pass format=",
+        raise invalid_input(f"cannot detect the format of {path.name}; pass format=",
                        "vol3.format_undetected")
     return table[suffix]
 
@@ -348,7 +352,7 @@ def _read_json_records(path: Path, fmt: str) -> List[Dict[str, Any]]:
             return data if isinstance(data, list) else [data]
         return [json.loads(line) for line in text.splitlines() if line.strip()]
     except ValueError as exc:
-        raise _invalid(f"{path.name} is not valid {fmt}: {exc}", "vol3.bad_file") from exc
+        raise invalid_input(f"{path.name} is not valid {fmt}: {exc}", "vol3.bad_file") from exc
 
 
 def _arrow_column(values: List[Any]) -> Any:
@@ -388,7 +392,7 @@ def _read_table(path: Path, fmt: str) -> Any:
     except CapabilityError:
         raise
     except (OSError, ValueError) as exc:     # pyarrow's ArrowInvalid is a ValueError
-        raise _invalid(f"cannot read {path.name} as {fmt}: {exc}", "vol3.bad_file") from exc
+        raise invalid_input(f"cannot read {path.name} as {fmt}: {exc}", "vol3.bad_file") from exc
 
 
 def _guess_locations(table: Any) -> Dict[str, str]:
@@ -428,11 +432,11 @@ def _validate_locations(table: Any, locations: Dict[str, str]) -> None:
     valid = [m.value for m in AddressSpace]
     for column, space in locations.items():
         if space not in valid:
-            raise _invalid(f"location space {space!r} for column {column!r} is not valid; "
+            raise invalid_input(f"location space {space!r} for column {column!r} is not valid; "
                            f"valid: {', '.join(valid)}", "vol3.bad_location_space")
         if column in table.column_names and not pa.types.is_integer(
                 table.schema.field(column).type):
-            raise _invalid(f"located column {column!r} must be integer-typed, got "
+            raise invalid_input(f"located column {column!r} must be integer-typed, got "
                            f"{table.schema.field(column).type}", "vol3.location_column_type")
 
 
@@ -443,10 +447,10 @@ def vol3_import_parquet_result(case_dir: str, path: str, *, table: str, capture_
     """Register an external vol3 output file as one run of the case table ``table``."""
     from memdiver.app.tools_case import _open
     if not str(table or "").startswith("vol3__"):
-        raise _invalid("table must start with 'vol3__' (e.g. 'vol3__linux_pslist')",
+        raise invalid_input("table must start with 'vol3__' (e.g. 'vol3__linux_pslist')",
                        "vol3.bad_table_name")
     if not capture_id:
-        raise _invalid("capture_id is required", "capture_id_required")
+        raise invalid_input("capture_id is required", "capture_id_required")
     source = Path(path).expanduser()
     if not source.is_file():
         raise CapabilityError(f"file not found: {source}", category=ErrorCategory.NOT_FOUND,
@@ -521,7 +525,7 @@ def _holds_history(directory: Path) -> bool:
             continue
         visited.add((stat.st_dev, stat.st_ino))
         if len(visited) > HISTORY_WALK_MAX_DIRS or len(here.parts) - base_depth > HISTORY_WALK_MAX_DEPTH:
-            raise _invalid(f"plugin directory {directory} is too large to check for a "
+            raise invalid_input(f"plugin directory {directory} is too large to check for a "
                            f"vol3/history archive (> {HISTORY_WALK_MAX_DIRS} directories or "
                            f"> {HISTORY_WALK_MAX_DEPTH} levels); pass a narrower directory",
                            "vol3.exec.plugin_dir_too_large")
@@ -539,12 +543,12 @@ def _exec_dirs(values: Any, what: str, *, plugin_dirs: bool) -> List[Path]:
     for item in items:
         directory = Path(item).expanduser().resolve()
         if semicolon_paths([directory]):
-            raise _invalid(f"{what} may not contain ';' (vol separates -p / -s "
+            raise invalid_input(f"{what} may not contain ';' (vol separates -p / -s "
                            f"directories with it): {directory}", "vol3.exec.semicolon_in_path")
         if not directory.is_dir():
             raise _not_found(what, directory)
         if plugin_dirs and _holds_history(directory):
-            raise _invalid(f"{what} {directory} is or contains a vol3/history archive of "
+            raise invalid_input(f"{what} {directory} is or contains a vol3/history archive of "
                            "replaced plugins; pass <case>/vol3/plugins instead",
                            "vol3.exec.history_dir")
         dirs.append(directory)
@@ -572,13 +576,13 @@ def _exec_args(args: Any) -> List[str]:
     if args is None:
         return []
     if isinstance(args, str) or not all(isinstance(a, (str, int, float)) for a in args):
-        raise _invalid("args must be a list of strings (vol plugin arguments)",
+        raise invalid_input("args must be a list of strings (vol plugin arguments)",
                        "vol3.exec.bad_args")
     values = [str(a) for a in args]
     try:
         refuse_global_options(values)
     except ValueError as exc:
-        raise _invalid(str(exc), "vol3.exec.global_option") from exc
+        raise invalid_input(str(exc), "vol3.exec.global_option") from exc
     return values
 
 
@@ -618,7 +622,7 @@ def _exec_run(launcher: Any, plugin: str, image: Path, *, out_dir: Path,
                               category=ErrorCategory.PRECONDITION,
                               code="vol3.exec.timeout") from exc
     except (RuntimeError, ValueError) as exc:  # bad name, ';', output cap, bad JSON
-        raise _invalid(f"vol3 exec {plugin}: {exc}", "vol3.exec.failed") from exc
+        raise invalid_input(f"vol3 exec {plugin}: {exc}", "vol3.exec.failed") from exc
 
 
 def _exec_command(plugin: str, image: Path, dirs: List[Path],
@@ -674,7 +678,7 @@ def vol3_exec_result(plugin: str, image_path: str, *, plugin_dirs: Any = (),
     import tempfile
 
     if not plugin or not str(plugin).strip():
-        raise _invalid("plugin is required (a vol plugin name, e.g. msl.info)",
+        raise invalid_input("plugin is required (a vol plugin name, e.g. msl.info)",
                        "vol3.exec.plugin_required")
     image = Path(image_path).expanduser().resolve()
     if not image.is_file():

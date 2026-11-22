@@ -244,6 +244,31 @@ def test_experiment_result_no_tools_raises_missing_backend(monkeypatch,
     assert exc.value.code == "capture.extra_required"
 
 
+class _ExplodingOrchestrator:
+    """A DumpOrchestrator whose backend probe raises (e.g. a broken frida)."""
+
+    def __init__(self, tools=None) -> None:
+        raise RuntimeError("frida native module failed to load")
+
+
+@pytest.mark.parametrize("call", [
+    lambda target, out: tp.experiment_result(target=target, output_dir=out),
+    lambda target, out: tp.capture_result("1234", out + "/a.msl", tool="memslicer"),
+], ids=["experiment_result", "capture_result"])
+def test_orchestrator_construction_failure_is_capture_extra_required(
+        monkeypatch, target_file, tmp_path, call):
+    """Both producers map a raising probe onto the one capture-extra contract."""
+    monkeypatch.setattr(
+        "memdiver.core.dump_driver.DumpOrchestrator", _ExplodingOrchestrator
+    )
+    with pytest.raises(CapabilityError) as exc:
+        call(str(target_file), str(tmp_path / "out"))
+    assert exc.value.code == "capture.extra_required"
+    assert exc.value.status == 412
+    assert "memdiver[capture]" in exc.value.message
+    assert "RuntimeError: frida native module failed to load" in exc.value.message
+
+
 def test_experiment_result_cancelled_raises(monkeypatch, target_file, tmp_path):
     """``is_cancelled`` true at the first boundary aborts with a cancel error
     (covers ``_experiment_check_cancelled``)."""
@@ -314,16 +339,19 @@ def test_render_plugin_omits_key_locator_when_unknown():
 
 def test_render_plugin_vol3_embeds_key_locator_metas():
     """The volatility3 branch builds its rule inline -- it must forward too."""
+    from tests._emit_pins import embedded_recipe
+
     pattern = dict(_static_pattern(), key_offset=48, key_length=16)
     source = tp._experiment_render_plugin(pattern, "volatility3")
     assert source is not None
     meta = _embedded_yara_meta(source)
     assert meta["key_offset"] == 48
     assert meta["key_length"] == 16
-    # The rule meta and the plugin's own constants must agree -- one file may
-    # not state two different key regions.
-    assert "KEY_OFFSET = 48" in source
-    assert "KEY_LENGTH = 16" in source
+    # The rule meta and the plugin's own key locator must agree -- one file may
+    # not state two different key regions. H13 re-pin: a recipe-v2 plugin states
+    # it as its recipe decoder (v1 had KEY_OFFSET/KEY_LENGTH constants).
+    decoder = embedded_recipe(source)["decoder"]
+    assert (decoder["key_offset"], decoder["key_length"]) == (48, 16)
 
 
 def test_emit_plugin_helper_derives_key_locator_from_volatile_region(tmp_path):

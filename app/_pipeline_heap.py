@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
 from memdiver.core.service_errors import CapabilityError, ErrorCategory
+from memdiver.heap.registry import user_data_kinds
 
 #: Artifact the consensus stage writes beside ``variance.npy``.
 HEAP_ROLES_FILENAME = "heap_roles.npz"
@@ -48,8 +49,10 @@ HEAP_REQUIRED_POLICIES: Tuple[str, ...] = ("mask", "user_data")
 #: of the variance survivors; an NT-heap-rich GUI process confirmed the
 #: metadata drop. NT LFH UserBlocks and NT-primary processes were exercised
 #: on synthetic fixtures only.
-USER_DATA_ALLOCATORS: Tuple[str, ...] = ("ptmalloc2", "cpython",
-                                         "segment_heap", "nt_heap")
+#: Derived from the ``user_data_ready`` descriptor flag (heap/builtin.py), in
+#: :class:`~memdiver.heap.model.AllocatorKind` order:
+#: ``("ptmalloc2", "cpython", "segment_heap", "nt_heap")``.
+USER_DATA_ALLOCATORS: Tuple[str, ...] = user_data_kinds()
 
 
 def checked_heap_policy(heap_policy: str) -> str:

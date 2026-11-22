@@ -2,6 +2,7 @@ import { request } from "@/api/client";
 import { keyMaterialWire } from "@/api/key-material-wire";
 import type { ImportSelectionOptions, ImportSelectionResult } from "@/api/types";
 import { useDumpStore } from "@/stores/dump-store";
+import { baseName } from "@/utils/path";
 
 /**
  * Shape returned by `POST /api/dumps/upload` and `POST /api/dumps/import-path`.
@@ -95,7 +96,7 @@ function registerImported(data: DumpUploadResult): ImportedDump {
   // tool (both literally named `memslicer.msl`) then produced two panes with
   // identical labels. The old bug was the opposite extreme — an unrecognisable
   // `tmpvqb05sie.msl` — and the server-side rename is what fixed that.
-  const name = data.output.split(/[\\/]/).pop() || data.output;
+  const name = baseName(data.output);
   const id = useDumpStore.getState().addDump({
     path: data.output,
     name,

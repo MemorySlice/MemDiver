@@ -15,6 +15,7 @@ import {
   selectionCounts,
   regionBandColor,
 } from "./region-categories";
+import { baseName } from "@/utils/path";
 
 export interface RegionSelectStepProps {
   /** Dumps the selection applies to. Only the first is previewed; empty = no preview. */
@@ -313,7 +314,7 @@ function offersMapsFile(state: PreviewState, mapsPath: string | null): boolean {
 
 function ScopeNote({ firstPath, count }: { firstPath?: string; count: number | null }) {
   const { t } = useTranslation("import");
-  const name = firstPath ? firstPath.split(/[\\/]/).pop() ?? firstPath : null;
+  const name = firstPath ? baseName(firstPath) : null;
   return (
     <p className="text-xs md-text-muted" data-testid="region-scope-note">
       {name && `${t("step.previewing", { name })} `}

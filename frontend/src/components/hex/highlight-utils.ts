@@ -1,4 +1,5 @@
 import type { HexViewMode, HighlightRegion } from "@/stores/hex-store";
+import { HIGHLIGHT_KIND_META, isKnownHighlightKind, kindFamilyOf } from "@/utils/highlight-types";
 
 /** Sorted region index for binary search lookup */
 export interface RegionIndex {
@@ -91,35 +92,17 @@ export function highlightClass(type: HighlightRegion["type"]): string {
 export const KIND_SLOT_COUNT = 8;
 
 /**
- * Fixed slots for the analysis-record kinds the workbench itself produces, so
- * the ones that appear together (a key hit inside a vol3 task_struct row, a
- * heap chunk under an annotation) never share a colour. A pure hash put
- * `key_hit`, `table_rule` and every `vol3:*` kind on the same slot.
- */
-const KNOWN_KIND_SLOTS: Readonly<Record<string, number>> = {
-  annotation: 0,
-  key_hit: 1,
-  plugin_row: 2,
-  structure_proposal: 3,
-  heap_chunk: 4,
-  yara_hit: 5,
-  isf_draft: 6,
-  table_rule: 7,
-};
-
-/** Every `vol3:<plugin or type>` kind paints like a plugin row. */
-const VOL3_KIND_PREFIX = "vol3:";
-
-/**
  * Stable palette slot (0..7) for a highlight kind. Known workbench kinds get
- * their fixed slot; any other kind falls back to FNV-1a 32-bit over the UTF-16
- * code units, modulo 8. Pure function of the string, so the same kind gets the
- * same colour in every pane and across reloads.
+ * their fixed slot from the highlight registry (HIGHLIGHT_KIND_META), and a
+ * kind family member (`vol3:<plugin>`) the slot of its family's kind; any other
+ * kind falls back to FNV-1a 32-bit over the UTF-16 code units, modulo 8. Pure
+ * function of the string, so the same kind gets the same colour in every pane
+ * and across reloads.
  */
 export function kindSlot(kind: string): number {
-  const known = KNOWN_KIND_SLOTS[kind];
-  if (known !== undefined) return known;
-  if (kind.startsWith(VOL3_KIND_PREFIX)) return KNOWN_KIND_SLOTS.plugin_row;
+  if (isKnownHighlightKind(kind)) return HIGHLIGHT_KIND_META[kind].slot;
+  const family = kindFamilyOf(kind);
+  if (family) return HIGHLIGHT_KIND_META[family.slotKind].slot;
   return hashSlot(kind);
 }
 

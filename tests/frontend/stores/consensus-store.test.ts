@@ -365,3 +365,36 @@ describe("consensusCoversSelection", () => {
     expect(consensusCoversSelection([], [A])).toBe(true);
   });
 });
+
+describe("consensus-store runConsensus pointer pairing", () => {
+  /**
+   * The build used to force `align_by: "module_relative"` whenever pairing was
+   * on, so a selection that could only align by module+offset or file offset
+   * was refused outright and NO consensus was built. The server's auto choice
+   * is the one that knows which VA regime the dumps can supply.
+   */
+  it("asks for propagation without overriding the server's alignment choice", async () => {
+    const fetchMock = vi.fn(async () => okResponse({ consensus_id: "p1", alignment: { propagation: {} } }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await useConsensusStore.getState().runConsensus([A, B], false, true);
+
+    const calls = fetchMock.mock.calls as unknown as [string, RequestInit][];
+    const body = JSON.parse(String(calls[0][1].body));
+    expect(body).toMatchObject({ dump_paths: [A, B], propagate: true });
+    expect(body).not.toHaveProperty("align_by");
+    expect(useConsensusStore.getState().propagationEnabled).toBe(true);
+  });
+
+  it("sends neither flag when pairing is off", async () => {
+    const fetchMock = vi.fn(async () => okResponse({ consensus_id: "p2" }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await useConsensusStore.getState().runConsensus([A, B], false);
+
+    const calls = fetchMock.mock.calls as unknown as [string, RequestInit][];
+    const body = JSON.parse(String(calls[0][1].body));
+    expect(body).not.toHaveProperty("propagate");
+    expect(body).not.toHaveProperty("align_by");
+  });
+});

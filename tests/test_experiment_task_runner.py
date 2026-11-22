@@ -64,6 +64,7 @@ def test_run_experiment_missing_backend_returns_graceful_summary(tmp_path):
 
     assert ret["artifacts"] == []
     assert ret["summary"]["status"] == "missing_backend"
+    assert ret["summary"]["code"] == "missing_backend"
     assert ret["summary"]["message"] == "frida not installed"
     assert ret["summary"]["tool_results"] == {}
     # The graceful notice is emitted on the capture stage.
@@ -71,6 +72,26 @@ def test_run_experiment_missing_backend_returns_graceful_summary(tmp_path):
         e["type"] == "progress" and e.get("extra", {}).get("missing_backend")
         for e in ctx.events
     )
+
+
+def test_run_experiment_broken_capture_probe_carries_the_route_code(tmp_path, monkeypatch):
+    """Worker path, real producer: a raising backend probe is the same
+    ``capture.extra_required`` + ``memdiver[capture]`` remedy REST answers with."""
+    from memdiver.core.dump_driver import DumpOrchestrator
+
+    def exploding_probe():
+        raise OSError("_frida native module failed to load")
+
+    monkeypatch.setattr(DumpOrchestrator, "_detect_tools", staticmethod(exploding_probe))
+    params = _params(tmp_path, tools=["fridump"])
+    Path(params["target"]).write_bytes(b"target")
+
+    summary = run_experiment(params, _FakeCtx())["summary"]
+
+    assert summary["status"] == "missing_backend"
+    assert summary["code"] == "capture.extra_required"
+    assert "memdiver[capture]" in summary["message"]
+    assert "OSError: _frida native module failed to load" in summary["message"]
 
 
 # ------------------------------------------------------------------

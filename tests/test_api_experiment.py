@@ -143,6 +143,70 @@ def test_missing_capture_extra(tmp_env, monkeypatch, operation, selection):
     assert not (tmp_env / "captures").exists()
 
 
+def _post_without_submission(tmp_env, monkeypatch, operation, selection):
+    """POST to an experiment route whose task manager must never be reached."""
+    from types import SimpleNamespace
+    from memdiver.api.routers import experiment
+
+    def unexpected_submit(**kwargs):
+        pytest.fail("A capture-backend failure must be reported before task submission")
+
+    manager = SimpleNamespace(artifact_store=SimpleNamespace(root=tmp_env),
+                              submit=unexpected_submit)
+    monkeypatch.setattr(experiment, "_task_manager_or_503", lambda: manager)
+    return TestClient(create_app(), raise_server_exceptions=False).post(
+        f"/api/experiment/{operation}", json={"target": "1234", **selection},
+    )
+
+
+def _assert_capture_extra_contract(response) -> None:
+    assert response.status_code == 412, response.text
+    body = response.json()
+    assert body["code"] == "capture.extra_required"
+    assert "memdiver[capture]" in body["error"]
+
+
+_OPERATIONS = pytest.mark.parametrize(
+    ("operation", "selection"),
+    [("capture", {"tool": "fridump"}), ("run", {"tools": ["fridump"]})],
+)
+
+
+@_OPERATIONS
+def test_backend_detection_failure_is_the_capture_extra_contract(
+        tmp_env, monkeypatch, operation, selection):
+    """A DumpOrchestrator whose construction raises is a 412 remedy, not a 500."""
+    from memdiver.core.dump_driver import DumpOrchestrator
+
+    def exploding_probe():
+        raise RuntimeError("probe exploded")
+
+    monkeypatch.setattr(DumpOrchestrator, "_detect_tools", staticmethod(exploding_probe))
+    response = _post_without_submission(tmp_env, monkeypatch, operation, selection)
+    _assert_capture_extra_contract(response)
+    assert "RuntimeError: probe exploded" in response.json()["error"]
+
+
+@_OPERATIONS
+@pytest.mark.parametrize("import_error", [OSError, RuntimeError])
+def test_broken_frida_import_is_the_capture_extra_contract(
+        tmp_env, monkeypatch, operation, selection, import_error):
+    """A frida native module that raises at import reads as 'backend unusable'."""
+    import importlib
+
+    real_import_module = importlib.import_module
+
+    def import_module(name, *args, **kwargs):
+        if name == "fridump":
+            raise import_error("_frida native module failed to load")
+        return real_import_module(name, *args, **kwargs)
+
+    monkeypatch.setattr("memdiver.core.dump_driver.shutil.which", lambda _: None)
+    monkeypatch.setattr(importlib, "import_module", import_module)
+    response = _post_without_submission(tmp_env, monkeypatch, operation, selection)
+    _assert_capture_extra_contract(response)
+
+
 def test_experiment_submits_when_selected_lldb_is_available(tmp_env, monkeypatch):
     from types import SimpleNamespace
     from memdiver.api.routers import experiment

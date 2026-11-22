@@ -340,7 +340,7 @@ Detection &amp; analysis
 : `analyze`, `scan`, `batch`, `verify`, `inspect`, `inspect-pcap`, `heap`
 
 Consensus (incremental Welford)
-: `consensus`, `consensus-begin`, `consensus-add`, `consensus-finalize`, `consensus-window`, `consensus-regions`
+: `consensus`, `consensus-begin`, `consensus-add`, `consensus-finalize`, `consensus-window`, `consensus-regions`, `consensus-reference`
 
 Pipeline (Phase-25 orchestration)
 : `search-reduce`, `analyze-candidates`, `brute-force`, `n-sweep`, `auto-floor`, `emit-plugin`, and `pipeline` (`memdiver pipeline run`: all stages in one call, with one verdict)

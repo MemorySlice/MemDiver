@@ -11,7 +11,7 @@ import argparse
 import sys
 from typing import Callable, Dict, Optional
 
-from ._shared import _write_output
+from ._shared import _write_output, VIEW_CHOICES
 
 
 def add_strings_parser(sub) -> None:
@@ -27,7 +27,7 @@ def add_strings_parser(sub) -> None:
         "table", help="Extract the strings of the captured bytes of a dump "
                       "(.msl / .mdview / raw)")
     table.add_argument("dump", help="Dump file")
-    table.add_argument("--view", choices=("va", "vas", "raw"),
+    table.add_argument("--view", choices=VIEW_CHOICES,
                        help="Coordinates (default: va for .msl/.mdview, raw for a flat file)")
     table.add_argument("--offset", type=lambda x: int(x, 0),
                       help="Window start, in --view coordinates (decimal or 0x hex)")

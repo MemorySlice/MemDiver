@@ -58,6 +58,7 @@ router's routes must be accounted for individually.
 from __future__ import annotations
 
 import ast
+import importlib
 import sys
 from pathlib import Path
 from typing import Dict, FrozenSet, List, Tuple
@@ -370,6 +371,14 @@ EXEMPT_ROUTES: FrozenSet[Tuple[str, str]] = frozenset({
         "already records that this route is not the origination producer.",
     ),
     (
+        "analysis:POST /consensus/propagation-support",
+        "The web UI's preflight for POST /consensus's propagate flag (itself "
+        "exempt above): opens the selection and asks engine.consensus_"
+        "propagation.propagation_refusal, the check the build itself runs. No "
+        "compute and no producer; CLI/MCP callers get the same refusal from the "
+        "build.",
+    ),
+    (
         "analysis:GET /consensus/range",
         "Range query against an existing consensus_id registered by POST "
         "/consensus — reads session state, runs no producer.",
@@ -618,8 +627,23 @@ def discover_routes() -> Dict[str, FrozenSet[str]]:
     return routes
 
 
+def _defining_path(producer: str) -> str:
+    """The dotted path of the module that DEFINES ``producer``.
+
+    A registry path may name a re-export facade (``app.tools_pipeline``
+    re-exports the producers that the H12 move-only split moved into one
+    ``app/tools_<family>.py`` module each). The AST scan sees the defining
+    module, so a registered facade path is resolved to where the function
+    object actually lives.
+    """
+    module, _, name = producer.rpartition(".")
+    obj = getattr(importlib.import_module(module), name)
+    return f"{obj.__module__}.{obj.__name__}"
+
+
 def _registered_producers() -> FrozenSet[str]:
-    return frozenset(cap.producer for cap in CAPABILITIES)
+    registered = frozenset(cap.producer for cap in CAPABILITIES)
+    return registered | frozenset(_defining_path(p) for p in registered)
 
 
 def _registered_leaf_names() -> FrozenSet[str]:
@@ -651,7 +675,7 @@ def test_discovery_is_not_vacuous():
     # Landmarks: one registered producer, one exempt producer, one covered
     # route, one exempt route.
     assert "memdiver.app.tools_inspect.read_hex_result" in producers
-    assert "memdiver.app.tools_pipeline.manual_export_pattern" in producers
+    assert "memdiver.app.tools_export_pattern.manual_export_pattern" in producers
     assert "inspect:GET /hex" in routes
     assert "architect:POST /check-static" in routes
 

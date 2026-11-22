@@ -20,6 +20,7 @@ copy-pasted third instance is how a pin quietly stops pinning:
 from __future__ import annotations
 
 import ast
+import json
 import re
 from typing import Dict, List, Tuple
 
@@ -32,6 +33,18 @@ def strip_timestamp(text: str) -> str:
     """Neutralize the UTC timestamp the vol3 exporter embeds so two runs of
     ``emit_plugin`` are byte-comparable."""
     return re.sub(r"Generated: \S+", "Generated: X", text)
+
+
+def embedded_recipe(plugin_source: str) -> dict:
+    """A recipe-v2 plugin's ``RECIPE_JSON`` (its ``decoder`` is the key locator),
+    read via the AST."""
+    for node in ast.parse(plugin_source).body:
+        if not isinstance(node, ast.Assign):
+            continue
+        targets = [t.id for t in node.targets if isinstance(t, ast.Name)]
+        if "RECIPE_JSON" in targets and isinstance(node.value, ast.Constant):
+            return json.loads(node.value.value)
+    raise AssertionError("generated plugin has no RECIPE_JSON string assignment")
 
 
 def synth_hit(

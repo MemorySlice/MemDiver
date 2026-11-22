@@ -280,6 +280,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `core/image/thread_regs.py`); off by default, so existing slices are unchanged.
 
 ### Changed
+- Convergence sweep (`engine.convergence.run_convergence_sweep`; CLI `consensus --convergence`,
+  REST `POST /api/analysis/convergence`, `experiment --convergence`) is now **incremental**: one
+  consensus grows over ascending N and each dump is read once (`max(N)` instead of `sum(N)` dump
+  reads, 13.6 vs 44.0 GiB on the 95-dump gocryptfs corpus). Variances come from exact integer byte
+  moments and can differ from the old two-pass float32 build in the last float32 digits; this moves
+  only bytes whose true variance sits on a class bound (variance-only KEY_CANDIDATE counts -3 at
+  N=25 and -2 at N=75 on that corpus; combined/aligned metrics and milestones unchanged).
+  `exact=True` reproduces the previous results bit for bit.
 - `memdiver vol3 discover --hold-out` takes a member id (the 0-based dump index over N dumps, the
   PID with `--image`) or a process PID that matches exactly one member (the index wins on a
   conflict). `--synthesize` results carry `synthesis.plugin_path` and the CLI prints that path on

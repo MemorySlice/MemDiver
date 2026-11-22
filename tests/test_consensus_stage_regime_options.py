@@ -142,7 +142,8 @@ def test_group_by_threads_the_options(tmp_path, group_msl, monkeypatch):
     def spy(**kw):
         seen.append({k: kw.get(k) for k in ("align_by", "frames", "propagate")})
         return real(**kw)
-    monkeypatch.setattr(tools_pipeline, "consensus", spy)
+    # ``_consensus_by_cohort`` looks ``consensus`` up in the module it was moved to.
+    monkeypatch.setattr("memdiver.app.tools_consensus_stage.consensus", spy)
     result = real(dump_paths=group_msl, output_dir=str(tmp_path / "g"),
                   group_by="cohort", allocator="off", frames="private")
     assert seen == [{"align_by": "auto", "frames": "private", "propagate": False}]

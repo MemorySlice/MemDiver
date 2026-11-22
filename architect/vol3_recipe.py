@@ -76,9 +76,8 @@ TEMPLATE_PATH = Path(__file__).resolve().parent / "templates" / "vol3_plugin_v2.
 #: Inlined (with ``engine.thread_frames``' runtime block) only for recipes with a thread path.
 THREAD_TEMPLATE_PATH = TEMPLATE_PATH.parent / "vol3_thread_roots.py.tmpl"
 
-IMPLEMENTED_LOCATORS = ("anchor_regex", "entropy", "pointer_path")
-RESERVED_LOCATORS = ("yara", "artifact_window", "aes_schedule", "pubkey_adjacency",
-                     "kernel_struct")
+# IMPLEMENTED_LOCATORS / RESERVED_LOCATORS are derived from LOCATOR_SPECS (below the
+# validators it names); POINTER_PATH_ROOTS from POINTER_PATH_ROOT_CHECKS.
 CANDIDATE_LAYOUTS = ("single",)
 SAMPLE_INLINE_MAX = 8 * 1024
 
@@ -143,14 +142,14 @@ class Locator:
     params: Mapping[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
-        if self.kind not in IMPLEMENTED_LOCATORS + RESERVED_LOCATORS:
+        if self.kind not in LOCATOR_SPECS:
             raise RecipeError(f"unknown locator kind {self.kind!r}; known: "
                               f"{IMPLEMENTED_LOCATORS + RESERVED_LOCATORS}")
         object.__setattr__(self, "params", dict(self.params))
 
     @property
     def implemented(self) -> bool:
-        return self.kind in IMPLEMENTED_LOCATORS
+        return LOCATOR_SPECS[self.kind].implemented
 
     def to_dict(self) -> dict:
         return {"kind": self.kind, "params": dict(self.params)}
@@ -369,7 +368,7 @@ class PluginRecipe:
         return cls.from_dict(json.loads(text))
 
     def anchor_locators(self) -> List[Locator]:
-        return [loc for loc in self.locators if loc.kind == "anchor_regex"]
+        return [loc for loc in self.locators if LOCATOR_SPECS[loc.kind].anchor]
 
     def oracle_specs(self) -> List[OracleSpec]:
         """Every oracle spec of the plugin: the single-key one, then each label's chain."""
@@ -459,17 +458,16 @@ def _check_renderable(recipe: PluginRecipe) -> None:
             raise UnimplementedLocatorError(
                 f"locator kind {locator.kind!r} is reserved but not implemented by the "
                 f"v2 template yet; implemented: {IMPLEMENTED_LOCATORS}")
-    for locator in recipe.anchor_locators():
-        _check_anchor_tokens(locator, recipe.decoder)
-    for locator in recipe.locators:
-        if locator.kind == "pointer_path":
-            _check_pointer_paths(locator)
+    # Table order, kind by kind: every anchor is checked before any pointer path.
+    for kind, spec in LOCATOR_SPECS.items():
+        if spec.check is None:
+            continue
+        for locator in recipe.locators:
+            if locator.kind == kind:
+                spec.check(locator, recipe.decoder)
 
 
 _POINTER_PATH_INT_FIELDS = ("root_offset", "final_offset")
-#: Where a pointer path starts: a module slot, (``value``) a type tag's occurrences, or
-#: (``thread``) a live thread-stack slot named by a frame record or the SP.
-POINTER_PATH_ROOTS = ("module", "value", "thread")
 
 
 def _thread_path_vocabulary() -> Tuple[Tuple[str, ...], Tuple[str, ...], Tuple[str, ...]]:
@@ -487,29 +485,39 @@ def _is_int(value: Any) -> bool:
 
 
 def _check_pointer_paths(locator: Locator) -> None:
-    """A ``pointer_path`` locator holds >= 1 path: module, integer offsets, a label."""
+    """A ``pointer_path`` locator holds >= 1 path, each checked by its root's entry in
+    :data:`POINTER_PATH_ROOT_CHECKS` (an unknown root fails the module checks first,
+    then names the known roots)."""
     paths = locator.params.get("paths")
     if not isinstance(paths, list) or not paths:
         raise RecipeError("pointer_path locator needs a non-empty 'paths' list")
-    from memdiver.engine.pointer_paths import ROOT_THREAD
-
     for index, path in enumerate(paths):
-        if isinstance(path, dict) and path.get("root") == ROOT_THREAD:
-            _check_thread_path(index, path)
-            continue
-        if not isinstance(path, dict) or not path.get("module") or not path.get("label"):
-            raise RecipeError(f"pointer path {index} needs 'module' and 'label'")
-        values = [path.get(k) for k in _POINTER_PATH_INT_FIELDS] + list(path.get("hops") or [])
-        if not all(_is_int(v) for v in values):
-            raise RecipeError(f"pointer path {index}: root_offset, hops and final_offset "
-                              f"must be integers")
-        if "key_length" in path and not (_is_int(path["key_length"]) and path["key_length"] > 0):
-            raise RecipeError(f"pointer path {index}: key_length must be a positive integer")
-        if path.get("root", "module") not in POINTER_PATH_ROOTS:
+        root = path.get("root", "module") if isinstance(path, dict) else "module"
+        check = POINTER_PATH_ROOT_CHECKS.get(root)
+        if check is None:
+            _check_module_path(index, path)
             raise RecipeError(f"pointer path {index}: root must be one of {POINTER_PATH_ROOTS}")
-        if path.get("root") == "value" and not _is_int(path.get("value_offset")):
-            raise RecipeError(f"pointer path {index}: a value root needs an integer "
-                              f"value_offset")
+        check(index, path)
+
+
+def _check_module_path(index: int, path: Any) -> None:
+    """A module-rooted path: module, label, integer offsets, optional key length."""
+    if not isinstance(path, dict) or not path.get("module") or not path.get("label"):
+        raise RecipeError(f"pointer path {index} needs 'module' and 'label'")
+    values = [path.get(k) for k in _POINTER_PATH_INT_FIELDS] + list(path.get("hops") or [])
+    if not all(_is_int(v) for v in values):
+        raise RecipeError(f"pointer path {index}: root_offset, hops and final_offset "
+                          f"must be integers")
+    if "key_length" in path and not (_is_int(path["key_length"]) and path["key_length"] > 0):
+        raise RecipeError(f"pointer path {index}: key_length must be a positive integer")
+
+
+def _check_value_path(index: int, path: Mapping[str, Any]) -> None:
+    """A ``root: value`` path: a module path whose tag sits at an integer value_offset."""
+    _check_module_path(index, path)
+    if not _is_int(path.get("value_offset")):
+        raise RecipeError(f"pointer path {index}: a value root needs an integer "
+                          f"value_offset")
 
 
 def _check_thread_path(index: int, path: Mapping[str, Any]) -> None:
@@ -554,6 +562,76 @@ def _check_anchor_tokens(locator: Locator, decoder: Decoder) -> None:
     if key_offset + key_length > len(tokens):
         raise RecipeError(f"key [{key_offset}, +{key_length}) lies outside the "
                           f"{len(tokens)}-byte anchor pattern")
+
+
+# --------------------------------------------------------------------------
+# Locator / pointer-root tables: the one place a kind is declared
+# --------------------------------------------------------------------------
+
+def _anchor_key_lengths(locator: Locator, default: int) -> Tuple[int, ...]:
+    length = locator.params.get("key_length")
+    return (int(length),) if length else ()
+
+
+def _pointer_path_key_lengths(locator: Locator, default: int) -> Tuple[int, ...]:
+    return tuple(int(path.get("key_length") or default)
+                 for path in locator.params.get("paths") or ())
+
+
+def _check_pointer_path_locator(locator: Locator, decoder: Decoder) -> None:
+    _check_pointer_paths(locator)
+
+
+@dataclass(frozen=True)
+class LocatorSpec:
+    """One locator kind of the recipe vocabulary.
+
+    ``params``: the ``Locator.params`` keys the v2 template reads; ``check``: render-time
+    validation (``None``: nothing to check); ``key_lengths``: candidate key lengths the
+    kind adds beyond the decoder's (sizes the inlined oracles); ``anchor``: its pattern
+    feeds the YARA rule and ``PATTERN_LENGTH``; ``implemented``: False for a reserved
+    kind (parsed, refused at render)."""
+
+    params: Tuple[str, ...] = ()
+    check: Optional[Callable[[Locator, Decoder], None]] = None
+    key_lengths: Optional[Callable[[Locator, int], Tuple[int, ...]]] = None
+    anchor: bool = False
+    implemented: bool = True
+
+
+_RESERVED = LocatorSpec(implemented=False)
+
+#: Every locator kind, implemented ones first (the template's own
+#: ``IMPLEMENTED_LOCATORS`` must list the same kinds: tests/test_vol3_recipe_locator_specs.py).
+LOCATOR_SPECS: Dict[str, LocatorSpec] = {
+    "anchor_regex": LocatorSpec(
+        params=("pattern", "key_offset", "key_length", "labels", "alignment", "max_hits",
+                "static_ratio"),
+        check=_check_anchor_tokens, key_lengths=_anchor_key_lengths, anchor=True),
+    "entropy": LocatorSpec(
+        params=("mode", "step", "window", "threshold", "block", "block_min_distinct",
+                "max_candidates")),
+    "pointer_path": LocatorSpec(
+        params=("paths",), check=_check_pointer_path_locator,
+        key_lengths=_pointer_path_key_lengths),
+    "yara": _RESERVED,
+    "artifact_window": _RESERVED,
+    "aes_schedule": _RESERVED,
+    "pubkey_adjacency": _RESERVED,
+    "kernel_struct": _RESERVED,
+}
+IMPLEMENTED_LOCATORS = tuple(kind for kind, spec in LOCATOR_SPECS.items() if spec.implemented)
+RESERVED_LOCATORS = tuple(kind for kind, spec in LOCATOR_SPECS.items() if not spec.implemented)
+
+#: Where a pointer path starts, with its validator: a module slot, (``value``) a type
+#: tag's occurrences, or (``thread``) a live thread-stack slot named by a frame record or
+#: the SP. The template dispatches the same roots (``_path_roots`` + ``_THREAD_DISPATCH``).
+POINTER_PATH_ROOT_CHECKS: Dict[str, Callable[[int, Mapping[str, Any]], None]] = {
+    "module": _check_module_path,
+    "value": _check_value_path,
+    "thread": _check_thread_path,
+}
+POINTER_PATH_ROOTS = tuple(POINTER_PATH_ROOT_CHECKS)
 
 
 def _docstring_safe(text: str) -> str:
@@ -607,11 +685,9 @@ def _candidate_key_lengths(recipe: PluginRecipe) -> Tuple[int, ...]:
     """Every key length a candidate of ``recipe`` can have (decoder + pointer paths)."""
     lengths = {recipe.decoder.key_length}
     for locator in recipe.locators:
-        if locator.kind == "pointer_path":
-            lengths.update(int(path.get("key_length") or recipe.decoder.key_length)
-                           for path in locator.params.get("paths") or ())
-        elif locator.kind == "anchor_regex" and locator.params.get("key_length"):
-            lengths.add(int(locator.params["key_length"]))
+        key_lengths = LOCATOR_SPECS[locator.kind].key_lengths
+        if key_lengths is not None:
+            lengths.update(key_lengths(locator, recipe.decoder.key_length))
     return tuple(sorted(lengths))
 
 
@@ -1016,6 +1092,52 @@ def _class_name_for(name: str) -> str:
     words = [w for w in re.split(r"[^A-Za-z0-9]+", name) if w]
     words = [w for w in words if w.lower() != "memdiver"] or ["Secret"]
     return "MemDiverSynth" + "".join(w[:1].upper() + w[1:] for w in words)
+
+
+def recipe_name_for(text: Optional[str]) -> str:
+    """A recipe ``name`` (a Python identifier) from a free-form pattern/rule name."""
+    name = re.sub(r"\W", "_", str(text or "").strip()) or "memdiver_pattern"
+    return name if _IDENT.match(name) else "p_" + name
+
+
+def recipe_from_pattern(pattern: Mapping[str, Any], *, name: str,
+                        class_name: Optional[str] = None,
+                        description: Optional[str] = None,
+                        key_offset: Optional[int] = None, key_length: Optional[int] = None,
+                        oracle: Optional[OracleSpec] = None,
+                        provenance: Optional[Mapping[str, Any]] = None) -> PluginRecipe:
+    """A recipe from a ``PatternGenerator`` pattern dict (the v2 successor of the
+    deprecated ``Volatility3Exporter.export``).
+
+    The pattern's ``wildcard_pattern`` is the anchor; the key is cut at ``key_offset`` /
+    ``key_length`` (default: the pattern's own, else 0 and the whole pattern, exactly what
+    the v1 generator assumed); an entropy locator follows as the fallback the template
+    runs only with an oracle (or ``--exhaustive``). ``class_name`` is used when it is an
+    identifier, else derived from it (or from ``name``)."""
+    tokens = str(pattern.get("wildcard_pattern") or "")
+    if not tokens.split():
+        raise RecipeError("pattern has no wildcard_pattern to anchor on")
+    if key_offset is None:
+        key_offset = int(pattern.get("key_offset", 0))
+    if key_length is None:
+        key_length = int(pattern.get("key_length", pattern.get("length") or len(tokens.split())))
+    if not (class_name and _IDENT.match(class_name)):
+        class_name = _class_name_for(class_name or name)
+    return PluginRecipe(
+        name=name, class_name=class_name,
+        description=description or f"MemDiver pattern {name}",
+        locators=(
+            Locator("anchor_regex", {
+                "pattern": tokens, "static_ratio": pattern.get("static_ratio", 0.0),
+                "max_hits": DEFAULT_MAX_ANCHOR_HITS, "alignment": 1}),
+            Locator("entropy", {
+                "threshold": entropy_threshold_for(key_length), "mode": "fallback",
+                "max_candidates": DEFAULT_MAX_ENTROPY_CANDIDATES}),
+        ),
+        decoder=Decoder(key_offset, key_length),
+        oracle=oracle,
+        provenance=dict(provenance or {}),
+    )
 
 
 def recipe_from_located_key(

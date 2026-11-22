@@ -13,7 +13,6 @@
 import { appendKey, request } from "./client";
 import type {
   HeapAllocatorChoice,
-  HeapAllocatorKind,
   HeapChunkAtResponse,
   HeapChunkState,
   HeapChunksResponse,
@@ -38,7 +37,7 @@ export const HEAP_ALLOCATORS = [
   "nt_heap",
   "generic",
   "unknown",
-] as const satisfies readonly HeapAllocatorKind[];
+] as const;
 
 export const HEAP_CHUNK_STATES = [
   "in_use",

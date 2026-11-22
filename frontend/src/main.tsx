@@ -7,6 +7,7 @@ import App from "./App";
 import { usePipelineStore } from "@/stores/pipeline-store";
 import { useConsensusStore } from "@/stores/consensus-store";
 import { useHexStore } from "@/stores/hex-store";
+import { useImageStore } from "@/stores/image-store";
 
 // Dev-only store hooks for Playwright / browser-console experiments.
 // Gated on import.meta.env.DEV so these globals never leak into a
@@ -20,6 +21,8 @@ if (import.meta.env.DEV) {
   (window as any).__useConsensusStore = useConsensusStore;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   (window as any).__useHexStore = useHexStore;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  (window as any).__useImageStore = useImageStore;
 }
 
 createRoot(document.getElementById("root")!).render(

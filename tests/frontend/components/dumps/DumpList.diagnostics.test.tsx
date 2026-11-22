@@ -13,6 +13,8 @@ vi.mock("@/api/client", () => ({
   getPathInfo: vi.fn(() => new Promise(() => {})),
   getTagStatus: vi.fn(() => new Promise(() => {})),
   probeTagStatusWithKey: vi.fn(() => new Promise(() => {})),
+  // The pointer-pairing preflight DumpList asks once two dumps take part.
+  request: vi.fn(() => new Promise(() => {})),
 }));
 
 const { DumpList } = await import("@/components/dumps/DumpList");

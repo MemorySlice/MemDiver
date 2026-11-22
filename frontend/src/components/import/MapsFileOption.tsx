@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { FileBrowser } from "@/components/wizard/FileBrowser";
+import { baseName } from "@/utils/path";
 
 export interface MapsFileOptionProps {
   /** Memory map the current preview used (`null` = the dump has no layout). */
@@ -11,10 +12,6 @@ export interface MapsFileOptionProps {
   initialPath?: string;
   /** Re-preview the dump with this memory map. */
   onApply: (mapsPath: string) => void;
-}
-
-function baseName(path: string): string {
-  return path.split(/[\\/]/).pop() || path;
 }
 
 /**

@@ -82,6 +82,14 @@ class DumpOrchestrator:
                 fridump_ok = True
             except ImportError:
                 pass
+            except Exception as exc:
+                # A broken frida native module raises OSError/RuntimeError at
+                # import. This is a probe: report the backend unavailable
+                # (the caller's capture-extra contract supplies the remedy)
+                # instead of letting detection itself crash the caller.
+                logger.warning("fridump is installed but failed to import "
+                               "(%s: %s); treating it as unavailable",
+                               type(exc).__name__, exc)
         tools.append(DumpToolInfo("fridump", fridump_ok, "dump"))
         return tools
 

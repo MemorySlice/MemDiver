@@ -61,7 +61,15 @@ flowchart LR
    its parser's content probe as independent evidence:
    `1 − (1 − names) · (1 − probe)`. `run_detector` clamps scores to `[0, 1]`
    and turns a raising detector into a 0 score with a `detector_error`
-   evidence line, so one bad plugin cannot break detection.
+   evidence line, so one bad plugin cannot break detection. It is also the
+   one OS gate: a descriptor whose `os_family` (`linux`, `windows`, `any`)
+   does not match the source scores 0 without its detector being called (no
+   memory read). The source is Windows when `ntdll.dll` is mapped or the
+   platform says `windows` (`DetectContext.is_windows`), else `linux`. On a
+   Windows process the Linux allocators (ptmalloc2, dlmalloc, scudo,
+   mallocng, jemalloc) get one `os` evidence line; off Windows the Windows
+   heaps (segment_heap, nt_heap) get the `winheap` line `ntdll.dll absent and
+   platform is not windows`. golang, cpython and generic are `any`.
 3. **Parse with fallback.** `analyze_heap` tries the hinted allocator, or else
    every candidate with a positive score in rank order, and always `generic`
    last. The first layout that has chunks wins. If none has chunks, the first
@@ -88,6 +96,11 @@ class AllocatorDescriptor:
     partial: bool = False
     heuristic: bool = False
     reduce_ready: bool = False
+    opt_in: bool = False
+    os_family: str = "any"            # "linux" / "windows" / "any"
+    user_data_ready: bool = False
+    object_provider: Optional[Callable[[HeapLayout, DetectContext], Optional[ObjectProvider]]] = None
+    census_blocks: Tuple[Callable[[Mapping[str, Any]], Optional[CensusBlock]], ...] = ()
 ```
 
 - The registry is keyed by `AllocatorKind`. Registering a kind that is already
@@ -108,8 +121,37 @@ class AllocatorDescriptor:
 - `reduce_ready` opts an allocator in to heap-aware candidate reduction
   (`search-reduce`, `consensus-begin --allocator`). It defaults to `False`;
   `reduce_ready_kinds()` lists the opted-in kinds in priority order (today:
-  `cpython`, `ptmalloc2`, `segment_heap`; `nt_heap` is not reduce-ready). `cli/_shared.SEARCH_REDUCE_ALLOCATOR_CHOICES` must name the
-  same set, which `tests/test_cli_heap_policy.py` checks.
+  `cpython`, `ptmalloc2`, `segment_heap`; `nt_heap` is not reduce-ready).
+  `cli/_shared.SEARCH_REDUCE_ALLOCATOR_CHOICES` is derived from it.
+- `user_data_ready` opts an allocator in to the `user_data` heap policy;
+  `user_data_kinds()` lists them in `AllocatorKind` order (today: `ptmalloc2`,
+  `cpython`, `segment_heap`, `nt_heap`), and `USER_DATA_ALLOCATORS`
+  (`app/_pipeline_heap.py`) is that value. `os_family` (default `any`) is the
+  OS gate above; `windows_heap_kinds()` (the `windows` ones) is
+  `engine/pointer_alignment.WINDOWS_HEAP_KINDS`.
+- `object_provider` is the allocator's object view for sibling pointer
+  alignment: `engine/pointer_alignment._objects_of` looks it up with
+  `object_provider_hook(layout.allocator)` and never names an allocator. A hook
+  returning `None` (or none registered) means the layout's chunks bound the
+  objects (`HeapLayoutObjects`). Registered today: `golang`
+  (`GoHeapObjects` over the validated mspan slots of the context's cached Go
+  heap) and `cpython` (`CPythonHeapObjects`). `windows_heap_bounded_member`
+  resolves its provider the same way; which layouts count as a Windows heap is
+  `windows_heap_kinds()`, asked per call.
+- `census_blocks` turn `HeapLayout.coverage` entries into `CensusBlock`s
+  (`heap/model.py`: title, `(label, value)` facts, `CensusTable`s) for the
+  `memdiver heap summary` text report; `census_builders()` lists them in
+  `AllocatorKind` order and `cli/heap.render_census_block` is the one renderer.
+  Built-ins: `cpython.census_block`, `segheap_census.census_block`,
+  `ntheap.census_block`, `winheap_composite.census_block` (on `nt_heap`). The
+  JSON payload is the coverage dict itself, so web and MCP are unaffected.
+  In-tree parser modules export both hooks as `OBJECT_PROVIDERS` /
+  `CENSUS_BLOCKS` maps beside `DESCRIPTOR_OVERRIDES`.
+- The user-facing allocator lists derive from the registry too:
+  `registered_kinds()` (enum order) gives the CLI `--allocator` choices, and
+  `describe_allocators()` the lists in the MCP tool descriptions and API help
+  text. Only the frontend lists are hand-written, pinned by
+  `tests/test_heap_allocator_vocab_parity.py`.
 - A parser returns one `HeapLayout`. Besides chunks, regions and free lists it
   may fill `HeapLayout.arenas` (a tuple of `HeapArena`: `arena_id`, `kind`,
   `va` of the control structure, `top_va` = address of the arena's `top`

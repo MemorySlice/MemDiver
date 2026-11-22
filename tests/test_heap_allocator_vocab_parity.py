@@ -43,33 +43,9 @@ ALL_KINDS = {k.value for k in AllocatorKind}
 CONCRETE_KINDS = ALL_KINDS - {"unknown"}
 
 #: (surface, kind) pairs that are missing today. Each reason is the audit fact.
-KNOWN_GAPS = {
-    # MCP tool descriptions list the allocators in prose and were never updated
-    # when golang / cpython / segment_heap / nt_heap were added (S4 in the audit).
-    ("mcp:heap_detect", "golang"): "prose list stale",
-    ("mcp:heap_detect", "cpython"): "prose list stale",
-    ("mcp:heap_detect", "segment_heap"): "prose list stale",
-    ("mcp:heap_detect", "nt_heap"): "prose list stale",
-    ("mcp:heap_summary", "golang"): "prose list stale",
-    ("mcp:heap_summary", "segment_heap"): "prose list stale",
-    ("mcp:heap_summary", "nt_heap"): "prose list stale",
-    ("mcp:analyze_candidates", "golang"): "prose list stale",
-    ("mcp:consensus", "golang"): "prose list stale",
-    ("mcp:consensus", "cpython"): "prose list stale",
-    ("mcp:consensus", "segment_heap"): "prose list stale",
-    ("mcp:consensus", "nt_heap"): "prose list stale",
-    ("mcp:aligned_window", "golang"): "prose list stale",
-    ("mcp:aligned_window", "cpython"): "prose list stale",
-    ("mcp:aligned_window", "segment_heap"): "prose list stale",
-    ("mcp:aligned_window", "nt_heap"): "prose list stale",
-    ("mcp:consensus_regions", "golang"): "prose list stale",
-    ("mcp:consensus_regions", "cpython"): "prose list stale",
-    ("mcp:consensus_regions", "segment_heap"): "prose list stale",
-    ("mcp:consensus_regions", "nt_heap"): "prose list stale",
-    ("mcp:locate_key", "golang"): "prose list stale",
-    ("mcp:locate_key", "cpython"): "prose list stale",
-    ("mcp:locate_key", "segment_heap"): "prose list stale",
-    ("mcp:locate_key", "nt_heap"): "prose list stale",
+KNOWN_GAPS: dict = {
+    # Empty: the MCP allocator prose (S4 in the audit) is now generated from the
+    # allocator registry (mcp_server/server.py fill_allocator_prose).
 }
 
 #: The per-kind decision table: is the kind user_data-capable (heap_policy
@@ -145,7 +121,7 @@ def _api_allocator_descriptions():
     schemas = create_app().openapi()["components"]["schemas"]
     for name, schema in schemas.items():
         prop = schema.get("properties", {}).get("allocator")
-        if prop and "description" in prop and "enum" not in prop:
+        if prop and "description" in prop:
             yield f"api:{name}", prop["description"]
 
 
@@ -156,6 +132,45 @@ def test_api_allocator_prose_names_every_kind():
               for k in CONCRETE_KINDS - _names(text, CONCRETE_KINDS)}
     assert_gaps(actual, {g for g in KNOWN_GAPS if g[0].startswith("api:")},
                 "API allocator prose")
+
+
+#: Allocator enums that are deliberately NOT the full vocabulary: the pipeline's
+#: Scudo method selector (``ScudoParams.allocator``: ``auto`` | ``scudo``).
+_SUBSET_ALLOCATOR_ENUMS = {frozenset({"auto", "scudo"})}
+_SENTINELS = {"auto", "off"}
+
+
+def _openapi_allocator_enums():
+    from memdiver.api.main import create_app
+
+    spec = create_app().openapi()
+    for name, schema in spec["components"]["schemas"].items():
+        prop = schema.get("properties", {}).get("allocator") or {}
+        if "enum" in prop:
+            yield f"schema:{name}", prop["enum"]
+    for path, ops in spec["paths"].items():
+        for method, op in ops.items():
+            for param in op.get("parameters", []):
+                if param.get("name") == "allocator" and "enum" in param.get("schema", {}):
+                    yield f"{method.upper()} {path}", param["schema"]["enum"]
+
+
+def test_api_allocator_enums_equal_vocabulary():
+    enums = list(_openapi_allocator_enums())
+    assert enums, "no allocator enum in the OpenAPI document; the probe is blind"
+    bad = {where: e for where, e in enums
+           if frozenset(e) not in _SUBSET_ALLOCATOR_ENUMS
+           and (set(e) - _SENTINELS != CONCRETE_KINDS or "auto" not in e)}
+    assert bad == {}
+
+
+def test_mcp_allocator_enums_equal_vocabulary():
+    pytest.importorskip("mcp")
+    enums = {t.name: t.parameters["properties"]["allocator"].get("enum")
+             for t in mcp_tools() if "allocator" in (t.parameters or {}).get("properties", {})}
+    assert enums, "no MCP tool takes allocator; the probe is blind"
+    assert {n: e for n, e in enums.items()
+            if not e or set(e) - _SENTINELS != CONCRETE_KINDS} == {}
 
 
 def _mcp_allocator_prose_gaps():
@@ -200,12 +215,14 @@ def test_frontend_heap_allocators_tuple_equals_enum():
     )
 
 
-def test_frontend_allocator_union_equals_enum():
-    tokens = ts_declaration_tokens(FRONTEND_SRC / "api" / "types.ts",
-                                   r"export type HeapAllocatorKind\s*=")
-    assert tokens == ALL_KINDS, (
-        f"only in TS: {sorted(tokens - ALL_KINDS)}; only in backend: {sorted(ALL_KINDS - tokens)}"
-    )
+def test_frontend_allocator_union_is_derived_from_the_tuple():
+    # `HeapAllocatorKind` is `(typeof HEAP_ALLOCATORS)[number]`, so it cannot
+    # drift from the tuple (which `test_frontend_heap_allocators_tuple_equals_enum`
+    # pins to the backend enum). A hand-listed union would be a second copy.
+    source = read_text(FRONTEND_SRC / "api" / "types.ts")
+    assert re.search(
+        r"export type HeapAllocatorKind\s*=\s*\(typeof HEAP_ALLOCATORS\)\[number\]\s*;", source
+    ), "HeapAllocatorKind must be derived from the HEAP_ALLOCATORS tuple"
 
 
 def test_frontend_chunk_field_tables_only_name_real_allocators():

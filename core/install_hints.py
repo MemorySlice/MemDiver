@@ -4,17 +4,21 @@ and what pip cannot provide at all.
 Three distinct conditions reach a user as a "missing dependency" message, and
 each needs a *different* action:
 
-1. A genuinely-optional extra is absent. ``marimo`` and ``vol``
-   (Volatility3, for running the emitted plugins) plus the tooling-only
-   ``dev``/``docs`` groups are what is left in this class.
+1. A genuinely-optional extra is absent -- one of :data:`OPTIONAL_EXTRAS`:
+   ``capture`` (``frida-tools`` + ``memslicer``, the live-capture backends;
+   NOT in the base install, because Frida Tools and Marimo need incompatible
+   ``websockets`` versions), ``marimo``, ``vol`` (Volatility3, for running the
+   emitted plugins), ``image``, ``disasm``, ``agent``, and the tooling-only
+   ``dev``/``docs`` groups.
 2. A BASE package is absent -- a force-uninstall or an otherwise broken
    environment. A ``memdiver[<extra>]`` hint is actively misleading here,
    because since 0.6 those extras are empty back-compat aliases that install
    nothing; the fix is a reinstall.
 3. The Python package IS installed but a NATIVE runtime piece is not: the
-   liboqs C library behind liboqs-python, an attachable target for frida, or
-   LLDB, which ships with the operating system. No pip command can fix any of
-   these, so the message must name the OS-level action instead.
+   liboqs C library behind liboqs-python, an attachable target for frida
+   (once the ``capture`` extra is installed), or LLDB, which ships with the
+   operating system. No pip command can fix any of these, so the message must
+   name the OS-level action instead.
 
 Every user-facing install hint is built from this module so the contract moves
 in one edit when ``pyproject.toml`` changes, instead of drifting across the
@@ -84,7 +88,8 @@ NATIVE_RUNTIMES: dict[str, str] = {
         f"itself is gone is `{BASE_INSTALL_HINT}` the fix."
     ),
     "frida": (
-        "Frida attaching needs "
+        "Frida Tools comes from the optional `capture` extra, not the base "
+        "install; once it is installed, attaching needs "
         "a live target this platform lets Frida instrument. Start the target "
         "process first; on macOS also run `DevToolsSecurity -enable` once and "
         "re-run as root, and on Linux allow ptrace "

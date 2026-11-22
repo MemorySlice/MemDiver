@@ -24,6 +24,7 @@
 
 import { useEffect, useState } from "react";
 
+import { fetchHexRawJson } from "@/api/inspect";
 import { useHexStore, type HexViewMode } from "@/stores/hex-store";
 
 const KNOWN_VIEWS: readonly HexViewMode[] = ["raw", "vas", "va"];
@@ -41,24 +42,24 @@ interface ProbeAnswer {
   distinct_views?: unknown;
 }
 
-const probe = (base: string, view: HexViewMode): Promise<ProbeAnswer> =>
-  fetch(`${base}&view=${view}`).then((r) => r.json());
+const probe = (dumpPath: string, view: HexViewMode): Promise<ProbeAnswer> =>
+  fetchHexRawJson<ProbeAnswer>(dumpPath, 0, 1, view);
 
 /**
  * Any dump that is not a `.msl` by extension may still have several views
  * (a gcore ELF core, a gdb_raw/lldb_raw `.bin`): ask the backend, and only
  * when it reports more than one, learn each view's size.
  */
-async function probeDetectedViews(base: string): Promise<{
+async function probeDetectedViews(dumpPath: string): Promise<{
   views: HexViewMode[];
   format: string;
   sizes: Partial<Record<HexViewMode, number>>;
 }> {
-  const raw = await probe(base, "raw");
+  const raw = await probe(dumpPath, "raw");
   const views = parseDistinctViews(raw.distinct_views, ["raw"]);
   const sizes: Partial<Record<HexViewMode, number>> = { raw: raw.file_size ?? 0 };
   const others = views.filter((v) => v !== "raw");
-  const answers = await Promise.all(others.map((v) => probe(base, v)));
+  const answers = await Promise.all(others.map((v) => probe(dumpPath, v)));
   others.forEach((v, i) => {
     sizes[v] = answers[i].file_size ?? 0;
   });
@@ -85,13 +86,12 @@ export function useMslViewSizes(dumpPath: string | null, format: string): boolea
   useEffect(() => {
     if (!dumpPath || format !== "msl") return;
     let cancelled = false;
-    const base = `/api/inspect/hex-raw?dump_path=${encodeURIComponent(dumpPath)}&offset=0&length=1`;
     (async () => {
       try {
         const [rawJson, vasJson, vaJson] = await Promise.all([
-          fetch(`${base}&view=raw`).then((r) => r.json()),
-          fetch(`${base}&view=vas`).then((r) => r.json()),
-          fetch(`${base}&view=va`).then((r) => r.json()),
+          probe(dumpPath, "raw"),
+          probe(dumpPath, "vas"),
+          probe(dumpPath, "va"),
         ]);
         if (cancelled) return;
         setViewSizes(rawJson.file_size ?? 0, vasJson.file_size ?? 0, vaJson.file_size ?? 0);
@@ -118,8 +118,7 @@ export function useMslViewSizes(dumpPath: string | null, format: string): boolea
   useEffect(() => {
     if (!dumpPath || format === "msl") return;
     let cancelled = false;
-    const base = `/api/inspect/hex-raw?dump_path=${encodeURIComponent(dumpPath)}&offset=0&length=1`;
-    probeDetectedViews(base)
+    probeDetectedViews(dumpPath)
       .then(({ views, format: detected, sizes }) => {
         if (cancelled) return;
         if (views.length > 1) {

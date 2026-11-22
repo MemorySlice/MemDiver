@@ -20,7 +20,9 @@ Error contract: this router is new, so it uses the MODERN contract (as
 200-with-error-dict: there is no ``try``/``except`` below, so a producer's
 ``CapabilityError`` reaches the global handler in ``api/main.py`` and is
 rendered as ``{error, code, category}`` with the category's own status
-(bad allocator/view/state/window → 400, missing dump → 404, …).
+(bad view/state/window → 400, missing dump → 404, …). ``allocator`` is a
+schema enum (``app.vocabulary``), so an unknown name is a 422 before any
+producer runs.
 """
 
 from __future__ import annotations
@@ -35,6 +37,7 @@ from memdiver.api.services.key_material import decode_key_material
 from memdiver.app import tools_heap
 from memdiver.app.composition import key_material_scope
 from memdiver.app.session import ToolSession
+from memdiver.app.vocabulary import AllocatorName
 
 logger = logging.getLogger("memdiver.api.routers.heap")
 
@@ -55,7 +58,7 @@ def _keyed_payload(passphrase: Optional[str], key_hex: Optional[str],
 @router.get("/detect")
 def heap_detect(
     dump_path: str,
-    allocator: str = "auto",
+    allocator: AllocatorName = "auto",
     base_va: Optional[int] = Query(None, ge=0),
     passphrase: Optional[str] = None,
     key_hex: Optional[str] = None,
@@ -75,7 +78,7 @@ def heap_detect(
 @router.get("/summary")
 def heap_summary(
     dump_path: str,
-    allocator: str = "auto",
+    allocator: AllocatorName = "auto",
     base_va: Optional[int] = Query(None, ge=0),
     max_chunks: int = Query(tools_heap.DEFAULT_MAX_CHUNKS, ge=1),
     regions: Optional[List[str]] = Query(None),
@@ -95,7 +98,7 @@ def heap_summary(
 @router.get("/chunks")
 def heap_chunks(
     dump_path: str,
-    allocator: str = "auto",
+    allocator: AllocatorName = "auto",
     state: Optional[str] = None,
     min_size: Optional[int] = Query(None, ge=0),
     max_size: Optional[int] = Query(None, ge=0),
@@ -133,7 +136,7 @@ def heap_chunks(
 @router.get("/chunk-at")
 def heap_chunk_at(
     dump_path: str,
-    allocator: str = "auto",
+    allocator: AllocatorName = "auto",
     va: Optional[int] = Query(None, ge=0),
     offset: Optional[int] = Query(None, ge=0),
     view: str = "vas",
@@ -157,7 +160,7 @@ def heap_chunk_at(
 @router.get("/free-lists")
 def heap_free_lists(
     dump_path: str,
-    allocator: str = "auto",
+    allocator: AllocatorName = "auto",
     kind: Optional[str] = None,
     base_va: Optional[int] = Query(None, ge=0),
     max_chunks: int = Query(tools_heap.DEFAULT_MAX_CHUNKS, ge=1),
@@ -179,7 +182,7 @@ def heap_free_lists(
 @router.get("/roles")
 def heap_roles(
     dump_path: str,
-    allocator: str = "auto",
+    allocator: AllocatorName = "auto",
     view: str = "vas",
     offset: int = 0,
     length: int = tools_heap.DEFAULT_ROLES_LENGTH,

@@ -13,10 +13,13 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
+import { BOTTOM_TAB_DEFS, SIDE_TAB_DEFS } from "@/components/layout/workspace-tabs";
 import { HEAP_ALLOCATORS, HEAP_CHUNK_STATES, HEAP_ROLES } from "@/api/heap";
 import { APP_MODES } from "@/stores/app-store";
 import { OVERLAY_RENDER_MODES } from "@/stores/overlay-render-store";
-import { HIGHLIGHT_TYPES } from "@/utils/highlight-types";
+import {
+  HIGHLIGHT_KIND_FAMILIES, HIGHLIGHT_KIND_META, HIGHLIGHT_META, HIGHLIGHT_TYPES, UNREGISTERED_KIND_LABEL_KEY,
+} from "@/utils/highlight-types";
 import { VARIANCE_META } from "@/utils/variance-classes";
 
 const FRONTEND = resolve(__dirname, "../../../frontend/src");
@@ -56,64 +59,31 @@ function expectGaps(actual: string[], known: Record<string, string>): void {
     .toEqual([]);
 }
 
-/** Members of a `type X = "a" | "b" ...;` union declared in a source file. */
-function unionMembers(file: string, typeName: string): string[] {
-  const source = readFileSync(resolve(FRONTEND, file), "utf8");
-  const match = new RegExp(`type ${typeName} =([^;]*);`).exec(source);
-  if (!match) throw new Error(`type ${typeName} not found in ${file}`);
-  return [...match[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]);
-}
-
 const KNOWN_GAPS: Record<string, string> = {
-  // Workspace.tsx renders `translate("bottomTabs.<id>", { defaultValue: id })`; only 4 of the
-  // 15 bottom tabs have an entry, so the other 11 show their raw id (audit B3).
-  "layout:bottomTabs.analysis": "bottom tab label not localised",
-  "layout:bottomTabs.results": "bottom tab label not localised",
-  "layout:bottomTabs.strings": "bottom tab label not localised",
-  "layout:bottomTabs.entropy": "bottom tab label not localised",
-  "layout:bottomTabs.consensus": "bottom tab label not localised",
-  "layout:bottomTabs.live-consensus": "bottom tab label not localised",
-  "layout:bottomTabs.architect": "bottom tab label not localised",
-  "layout:bottomTabs.experiment": "bottom tab label not localised",
-  "layout:bottomTabs.convergence": "bottom tab label not localised",
-  "layout:bottomTabs.verify-key": "bottom tab label not localised",
-  "layout:bottomTabs.pipeline": "bottom tab label not localised",
-  // utils/highlight-types.ts HIGHLIGHT_META carries hard-coded English labels, so no
-  // highlight kind has an en key (audit B5; "neighborhood" is also not a HIGHLIGHT_TYPE).
-  "hex:legend.highlight.exact-match": "HIGHLIGHT_META label is hard-coded English",
-  "hex:legend.highlight.entropy": "HIGHLIGHT_META label is hard-coded English",
-  "hex:legend.highlight.change-point": "HIGHLIGHT_META label is hard-coded English",
-  "hex:legend.highlight.pattern": "HIGHLIGHT_META label is hard-coded English",
-  "hex:legend.highlight.structure": "HIGHLIGHT_META label is hard-coded English",
-  "hex:legend.highlight.search": "HIGHLIGHT_META label is hard-coded English",
-  "hex:legend.highlight.differential": "HIGHLIGHT_META label is hard-coded English",
-  "hex:legend.highlight.constraint": "HIGHLIGHT_META label is hard-coded English",
-  "hex:legend.highlight.strings": "HIGHLIGHT_META label is hard-coded English",
 };
 
-/** A highlight kind counts as localised under any en key `...highlight|legend...<kind>`. */
-function highlightKeyExists(kind: string): boolean {
-  const found = (node: Json | string, path: string[]): boolean => {
-    if (typeof node === "string") {
-      const joined = path.join(".").toLowerCase();
-      return path[path.length - 1] === kind && (joined.includes("highlight") || joined.includes("legend"));
-    }
-    return Object.entries(node).some(([k, v]) => found(v, [...path, k]));
-  };
-  return found(ns("hex"), []) || found(ns("misc"), []);
+/** Every i18n key the highlight registry names (types, known kinds, kind families). */
+function highlightRegistryKeys(): string[] {
+  return [
+    ...Object.values(HIGHLIGHT_META).map((m) => m.labelKey),
+    ...Object.values(HIGHLIGHT_KIND_META).map((m) => m.labelKey),
+    ...HIGHLIGHT_KIND_FAMILIES.flatMap((f) => [f.labelKey, ...Object.values(f.memberLabelKeys)]),
+    UNREGISTERED_KIND_LABEL_KEY,
+  ];
 }
 
 function allMissingKeys(): string[] {
-  const side = unionMembers("components/layout/Workspace.tsx", "SideTab");
-  const bottom = unionMembers("components/layout/Workspace.tsx", "BottomTab");
+  // Every tab's label comes from its registry entry's labelKey (layout namespace).
+  const side = SIDE_TAB_DEFS.map((def) => def.labelKey);
+  const bottom = BOTTOM_TAB_DEFS.map((def) => def.labelKey);
   // A blind probe would pass vacuously: pin that each registry was actually read.
   expect(side.length).toBeGreaterThan(10);
   expect(bottom.length).toBeGreaterThan(10);
   expect(HIGHLIGHT_TYPES.length).toBeGreaterThan(5);
   const out = [
-    ...missing("layout", side, (id) => `tabs.${id}`),
-    ...missing("layout", bottom, (id) => `bottomTabs.${id}`),
-    ...HIGHLIGHT_TYPES.filter((k) => !highlightKeyExists(k)).map((k) => `hex:legend.highlight.${k}`),
+    ...missing("layout", side, (key) => key),
+    ...missing("layout", bottom, (key) => key),
+    ...highlightRegistryKeys().filter((k) => !exists("hex", k)).map((k) => `hex:${k}`),
     ...missing("analysis", APP_MODES, (m) => `modeBanner.${m}Name`),
     ...missing("hex", OVERLAY_RENDER_MODES, (m) => `renderMode.${m}`),
     ...missing("heap", ["auto", ...HEAP_ALLOCATORS], (a) => `allocators.${a}`),

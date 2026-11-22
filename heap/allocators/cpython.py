@@ -42,13 +42,13 @@ import bisect
 import math
 import os
 from dataclasses import dataclass, replace
-from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple
+from typing import Any, Dict, Iterator, List, Mapping, Optional, Sequence, Tuple
 
 from memdiver.heap.allocators.golang import captured_runs
 from memdiver.heap.memory import VaMemory
-from memdiver.heap.model import (AllocatorKind, ChunkState, Evidence, FreeList,
-                                 HeapArena, HeapChunk, HeapLayout, HeapRegion,
-                                 HeapRole)
+from memdiver.heap.model import (AllocatorKind, CensusBlock, CensusTable, ChunkState,
+                                 Evidence, FreeList, HeapArena, HeapChunk, HeapLayout,
+                                 HeapRegion, HeapRole, census_fraction)
 from memdiver.heap.platform import MappedRegion, TargetPlatform
 from memdiver.heap.registry import (DetectContext, DetectFn, DetectScore,
                                     ParseFn, ParseOptions, get_allocator)
@@ -528,6 +528,35 @@ def cpython_census(heap: CPythonHeap, malloc_chunks: Sequence[HeapChunk] = ()) -
     return stats
 
 
+#: Rows of each "top types" table in the census block.
+CENSUS_TOP_TYPES = 8
+_TOP_TYPE_TABLES = (("live", "Top live types"), ("free", "Top freed types (residue)"))
+
+
+def census_block(coverage: Mapping[str, Any]) -> Optional[CensusBlock]:
+    """The ``coverage["cpython"]`` census as a report block (``None`` without one)."""
+    census = coverage.get("cpython")
+    if not isinstance(census, dict):
+        return None
+    blocks = census.get("blocks", {})
+    version = ".".join(str(v) for v in census.get("version") or []) or "unknown"
+    facts = (
+        ("Version", f"{version} ({census.get('version_source') or 'not found'})"),
+        ("Arenas", f"{census.get('arenas')}  pools: {census.get('pools')} "
+                   f"({census.get('pool_bytes')} bytes)"),
+        ("Blocks", f"live {blocks.get('live', 0)}  freed {blocks.get('free', 0)}  "
+                   f"virgin {blocks.get('virgin', 0)}  unknown {blocks.get('unknown', 0)}"),
+        ("Explained", f"{census_fraction(census.get('explained_fraction'))} of "
+                      f"{census.get('anonymous_bytes')} captured anonymous bytes"))
+    tables = tuple(
+        CensusTable(("TYPE", "COUNT", "BYTES"), tuple(
+            (r["type"], r["count"], r["bytes"])
+            for r in census.get("top_types", {}).get(state, [])[:CENSUS_TOP_TYPES]),
+            title=label)
+        for state, label in _TOP_TYPE_TABLES)
+    return CensusBlock("CPython (pymalloc)", facts, tables)
+
+
 # -- registry entry points -------------------------------------------------------------
 
 
@@ -578,8 +607,10 @@ def probe_cpython(ctx: DetectContext) -> DetectScore:
 
 
 __all__ = [
-    "CPYTHON_ALLOCATOR_KIND", "CPythonHeap", "DESCRIPTOR_OVERRIDES", "NO_POOLS_DIAGNOSTIC",
-    "UNSUPPORTED_DIAGNOSTIC", "captured_segments", "covered_bytes", "cpython_census",
+    "CENSUS_BLOCKS", "CENSUS_TOP_TYPES", "CPYTHON_ALLOCATOR_KIND", "CPythonHeap",
+    "DESCRIPTOR_OVERRIDES", "NO_POOLS_DIAGNOSTIC", "OBJECT_PROVIDERS",
+    "UNSUPPORTED_DIAGNOSTIC", "captured_segments", "census_block", "covered_bytes",
+    "cpython_census", "cpython_object_provider",
     "cpython_heap_in_context", "find_python_version", "interpreter_regions",
     "object_fields", "parse_cpython", "parse_cpython_heap", "probe_cpython", "scan_regions",
 ]
@@ -588,3 +619,18 @@ __all__ = [
 DESCRIPTOR_OVERRIDES: Dict[AllocatorKind, Tuple[DetectFn, ParseFn]] = {
     CPYTHON_ALLOCATOR_KIND: (probe_cpython, parse_cpython),
 }
+
+
+def cpython_object_provider(layout: HeapLayout, ctx: DetectContext) -> Optional[Any]:
+    """Pointer-alignment objects of a CPython layout: each typed ``PyObject``'s extent.
+
+    The ``object_provider`` hook: a
+    :class:`~memdiver.engine.pointer_alignment.CPythonHeapObjects` over *layout*
+    (``None``, the generic chunk view, when it has no chunks).
+    """
+    from memdiver.engine.pointer_alignment import CPythonHeapObjects  # engine builds on heap
+    return CPythonHeapObjects(layout) if layout.chunks else None
+
+
+OBJECT_PROVIDERS = {CPYTHON_ALLOCATOR_KIND: cpython_object_provider}
+CENSUS_BLOCKS = {CPYTHON_ALLOCATOR_KIND: (census_block,)}

@@ -6,7 +6,7 @@ import { cellToBigInt } from "./vol3-address";
 import { resolveOffset, type AddressRef, type NavResolution, type ViewContext } from "./vol3-navigation";
 
 /** The highlight kind of a plugin's rows: one palette slot per plugin. */
-export const highlightKind = (plugin: string) => `vol3:${plugin}`;
+export const highlightKind = (plugin: string): `vol3:${string}` => `vol3:${plugin}`;
 
 const columnIndex = (result: Vol3RunResult, name: string) =>
   result.columns.findIndex((c) => c.name === name);
@@ -89,9 +89,7 @@ export function planColumnHighlights(
 
 /** Paint `regions`, replacing this plugin's earlier highlights and keeping all others. */
 export function paintPluginHighlights(plugin: string, regions: HighlightRegion[]): void {
-  const hex = useHexStore.getState();
-  const kind = highlightKind(plugin);
-  hex.setHighlightedRegions([...hex.highlightedRegions.filter((r) => r.kind !== kind), ...regions]);
+  useHexStore.getState().replaceHighlightsOfKind(highlightKind(plugin), regions);
 }
 
 /** The highlight kind of "Send rows to highlights" from the query box. */

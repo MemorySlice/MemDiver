@@ -449,6 +449,20 @@ def test_the_resource_type_table_covers_every_detectable_protocol():
     assert PROTOCOL_RESOURCE_TYPES["tls"] == DEFAULT_RESOURCE_TYPE
 
 
+def test_detection_names_come_from_the_capture_adapter_table():
+    """One entry per protocol: the adapter that verifies a protocol also names it here."""
+    from memdiver.engine.resources import protocol_detect
+    from memdiver.engine.resources.pcap_adapters import ADAPTERS
+
+    for adapter in ADAPTERS.values():
+        assert PROTOCOL_RESOURCE_TYPES[adapter.protocol] == adapter.resource_type
+        assert protocol_detect._PROTOCOL_DETAILS[adapter.protocol] == adapter.detection
+        assert "{n}" in adapter.detection
+    undecryptable = set(PROTOCOL_RESOURCE_TYPES) - set(ADAPTERS)
+    assert undecryptable == {"http", "tcp", "udp"}
+    assert all(PROTOCOL_RESOURCE_TYPES[name] == "" for name in undecryptable)
+
+
 def test_a_candidate_describes_itself_for_an_error_message():
     decryptable = ProtocolCandidate(
         protocol="tls", resource_type="tls-pcap", decryptable=True,

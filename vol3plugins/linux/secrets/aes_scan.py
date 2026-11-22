@@ -4,6 +4,9 @@ Used by ``linux.dmcrypt --nosymbols``: when the device-mapper structures cannot 
 volume keys are still in physical memory as the ``key_enc`` schedules of the cipher transforms
 (``struct crypto_aes_ctx``).  This module does the symbol-free part:
 
+* ``confirmed_schedules`` -- ``candidate_offsets`` + the full-schedule confirmation
+  (``schedule_key_at``) with the caller's ``aes`` module; the one AES key-schedule search
+  behind ``linux.dmcrypt`` (ctx scan) and ``memdiver.ssh`` (process memory).
 * ``candidate_offsets`` -- a stdlib-only, chunk-at-a-time prefilter for schedule starts.  The
   first derived schedule word obeys ``w[Nk] = w[0] ^ SubWord(RotWord(w[Nk-1])) ^ Rcon[1]``;
   bytes 0..2 of that relation are evaluated for EVERY offset at once as one big-integer XOR of
@@ -28,12 +31,14 @@ or relative import, no ``__file__``; ``backend()`` is always ``"pure-python"`` (
 accelerator lives in the plugin, which imports MemDiver lazily).
 """
 
+import array
 import hashlib
 import re
 from dataclasses import dataclass, field
-from typing import Dict, Iterable, List, NamedTuple, Sequence, Tuple
+from typing import Dict, Iterable, List, NamedTuple, Optional, Sequence, Tuple
 
 AES_KEY_LENGTHS = (32, 24, 16)  # longest first: the caller's confirmation prefers it
+_WORD_TYPECODE = "I" if array.array("I").itemsize == 4 else "L"
 ESSIV_HASHES = ("sha256",)  # the IV key is the digest, so it must be a valid AES key length
 _AESSCAN_PATTERN = re.compile(b"\x01\x00\x00")
 
@@ -75,6 +80,57 @@ def candidate_offsets(image: bytes, sbox: bytes, key_lengths: Sequence[int] = AE
 def _aesscan_byte3_ok(data: bytes, sbox: bytes, offset: int, key_len: int) -> bool:
     """Byte 3 of the first derived word: ``w0[3] ^ S[w(Nk-1)[0]] == w(Nk)[3]``."""
     return data[offset + 3] ^ sbox[data[offset + key_len - 4]] == data[offset + key_len + 3]
+
+
+def first_word_ok(image: bytes, sbox: bytes, offset: int, key_len: int) -> bool:
+    """The prefilter of ``candidate_offsets`` at ONE offset (for offsets another finder proposed)."""
+    if offset < 0 or offset + key_len + 4 > len(image):
+        return False
+    last = offset + key_len - 4
+    nxt = offset + key_len
+    return (image[offset] ^ sbox[image[last + 1]] ^ 1 == image[nxt]
+            and image[offset + 1] ^ sbox[image[last + 2]] == image[nxt + 1]
+            and image[offset + 2] ^ sbox[image[last + 3]] == image[nxt + 2]
+            and _aesscan_byte3_ok(image, sbox, offset, key_len))
+
+
+# --------------------------------------------------------------------------- confirmation
+#
+# The AES primitives are the CALLER's ``aes`` module (``expand_key`` + ``SBOX``), passed in the
+# way ``keyscan.scan(aes=...)`` receives it: this module imports no sibling.
+
+
+def schedule_key_at(image: bytes, offset: int, key_len: int, aes) -> Optional[bytes]:
+    """The ``key_len``-byte key at ``offset`` when ``image`` holds its whole expanded schedule
+    there (``aes.expand_key(key)`` byte for byte), else None."""
+    key = image[offset:offset + key_len]
+    if len(key) != key_len:
+        return None
+    schedule = aes.expand_key(key)
+    return key if image[offset:offset + len(schedule)] == schedule else None
+
+
+def confirmed_schedules(image: bytes, aes, key_lengths: Sequence[int] = AES_KEY_LENGTHS,
+                        stride: int = 4) -> List[Tuple[int, bytes]]:
+    """``(offset, key)`` of every schedule in ``image`` (the little-endian word image): each
+    ``candidate_offsets`` hit confirmed by the full schedule.  Ascending offset; at one offset,
+    the keys in ``key_lengths`` order.  Overlapping schedules are all reported: a caller that
+    consumes a schedule's bytes skips the offsets it covers itself."""
+    found = []
+    for offset, key_len in sorted(candidate_offsets(image, aes.SBOX, key_lengths, stride),
+                                  key=lambda hit: (hit[0], key_lengths.index(hit[1]))):
+        key = schedule_key_at(image, offset, key_len, aes)
+        if key is not None:
+            found.append((offset, key))
+    return found
+
+
+def swap_words(data: bytes) -> bytes:
+    """``data``'s u32 words with their bytes reversed (a big-endian schedule image to the
+    little-endian one); a trailing partial word is dropped."""
+    words = array.array(_WORD_TYPECODE, data[:len(data) - len(data) % 4])
+    words.byteswap()
+    return words.tobytes()
 
 
 # --------------------------------------------------------------------------- pairing

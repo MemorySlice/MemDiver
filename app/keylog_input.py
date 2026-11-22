@@ -24,15 +24,11 @@ from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence
 
 from memdiver.core.service_errors import (
-    CapabilityError, ErrorCategory, FileNotFoundServiceError)
+    invalid_input, CapabilityError, ErrorCategory, FileNotFoundServiceError)
 from memdiver.engine import keylog_anchors as ka
 
 _MAX_KEYLOG_FILE_BYTES = ka.MAX_KEYLOG_FILE_BYTES
 _SPEC_KEYS = ("path", "text", "per_dump")
-
-
-def _invalid(message: str, code: str) -> CapabilityError:
-    return CapabilityError(message, category=ErrorCategory.INVALID_INPUT, code=code)
 
 
 def _read_text(path: Any) -> str:
@@ -40,12 +36,12 @@ def _read_text(path: Any) -> str:
     if not target.is_file():
         raise FileNotFoundServiceError(f"File not found: {path}")
     if target.stat().st_size > _MAX_KEYLOG_FILE_BYTES:
-        raise _invalid(f"key log {path} exceeds {_MAX_KEYLOG_FILE_BYTES} bytes",
+        raise invalid_input(f"key log {path} exceeds {_MAX_KEYLOG_FILE_BYTES} bytes",
                        "keylog.too_large")
     try:
         return target.read_text(encoding="utf-8-sig")
     except UnicodeDecodeError as exc:
-        raise _invalid(f"key log {path} is not UTF-8 text (binary file?): {exc.reason}",
+        raise invalid_input(f"key log {path} is not UTF-8 text (binary file?): {exc.reason}",
                        "keylog.not_text") from exc
 
 
@@ -59,7 +55,7 @@ def _parse_text(text: str, extra_labels: Sequence[str] = (), *,
     limit = ka.MAX_KEYLOG_FILE_BYTES if from_file else ka.MAX_KEYLOG_BYTES
     if len(text.encode("utf-8")) > limit:
         what = "key log file" if from_file else "inline key log text"
-        raise _invalid(f"{what} exceeds its {limit}-byte limit "
+        raise invalid_input(f"{what} exceeds its {limit}-byte limit "
                        f"(inline text: {ka.MAX_KEYLOG_BYTES}, file: {ka.MAX_KEYLOG_FILE_BYTES})",
                        "keylog.too_large")
     return ka.parse_keylog_text(text, extra_labels)
@@ -67,11 +63,11 @@ def _parse_text(text: str, extra_labels: Sequence[str] = (), *,
 
 def _validated_spec(spec: Any) -> Mapping[str, Any]:
     if not isinstance(spec, Mapping):
-        raise _invalid("keylog must be an object: {path} | {text} | {per_dump}", "keylog.spec")
+        raise invalid_input("keylog must be an object: {path} | {text} | {per_dump}", "keylog.spec")
     unknown = sorted(set(spec) - set(_SPEC_KEYS))
     given = [k for k in _SPEC_KEYS if spec.get(k) not in (None, "", {})]
     if unknown or len(given) != 1:
-        raise _invalid(f"keylog needs exactly one of {list(_SPEC_KEYS)} "
+        raise invalid_input(f"keylog needs exactly one of {list(_SPEC_KEYS)} "
                        f"(got {given}, unknown {unknown})", "keylog.spec")
     return spec
 
@@ -87,7 +83,7 @@ def load_keylogs(spec: Any, dump_paths: Sequence[str], extra_labels: Sequence[st
     spec = _validated_spec(spec)
     if "per_dump" in spec:
         if not isinstance(spec["per_dump"], Mapping):
-            raise _invalid("keylog.per_dump must be an object {dump path: key log path}",
+            raise invalid_input("keylog.per_dump must be an object {dump path: key log path}",
                            "keylog.spec")
         by_dump = {_resolved(str(k)): str(v) for k, v in spec["per_dump"].items()}
         parsed = {p: _parse_text(_read_text(by_dump[_resolved(p)]), extra_labels, from_file=True)
@@ -100,7 +96,7 @@ def load_keylogs(spec: Any, dump_paths: Sequence[str], extra_labels: Sequence[st
         origin = {"path": str(spec["path"])}
     else:
         if not isinstance(spec["text"], str):
-            raise _invalid("keylog.text must be a string", "keylog.spec")
+            raise invalid_input("keylog.text must be a string", "keylog.spec")
         shared, origin = _parse_text(spec["text"], extra_labels), {"text": "<uploaded>"}
     return ({p: shared.sessions for p in dump_paths}, [{**origin, **shared.to_dict()}])
 

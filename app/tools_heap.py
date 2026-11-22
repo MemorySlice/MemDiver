@@ -38,13 +38,16 @@ from memdiver.heap.registry import get_allocator
 from .key_material import key_material_kwargs, open_dump_source
 from .session import ToolSession
 from .tools_inspect import _finalize_inspect, _require_supported_view
+from .vocabulary import VIEW_MODES
 
 if TYPE_CHECKING:
     from memdiver.core.service_result import ServiceResult
 
 MAX_CHUNK_PAGE_SIZE = 2000
 DEFAULT_CHUNK_PAGE_SIZE = 200
-HEAP_VIEWS = ("vas", "raw", "va")
+#: Byte views a heap window may be given in (``app.vocabulary.VIEW_MODES``
+#: order, so ``memdiver heap ... --view`` lists them like every other command).
+HEAP_VIEWS = VIEW_MODES
 DEFAULT_ROLES_LENGTH = 65536
 MAX_ROLES_LENGTH = 1 << 20  # 1 MiB
 _METADATA_ROLES = ("chunk_header", "allocator_meta")

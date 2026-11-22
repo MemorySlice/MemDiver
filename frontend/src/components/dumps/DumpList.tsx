@@ -6,6 +6,7 @@ import { useAppStore } from "@/stores/app-store";
 import { AddDumpButton } from "./AddDumpButton";
 import { TagStatusBadge } from "./TagStatusBadge";
 import { TagStatusUnlock } from "./TagStatusUnlock";
+import { usePropagationSupport } from "./usePropagationSupport";
 import { ClassificationBasisBanner } from "@/components/analysis/ClassificationBasisBanner";
 
 const SIZE_UNITS = ["B", "KB", "MB", "GB", "TB"] as const;
@@ -86,6 +87,10 @@ export function DumpList() {
   const enoughSelected = selectedCount >= 2;
   const canRunConsensus = enoughSelected && !consensusLoading && !consensusRunning;
   const allRaw = dumps.length > 0 && dumps.every((d) => d.format === "raw");
+  // Pointer pairing needs a VMA listing on every dump; a native .msl or a raw
+  // dump has none, and asking for it there makes the whole build fail.
+  const propagationSupport = usePropagationSupport(enoughSelected ? getSelectedDumpPaths() : []);
+  const propagationUnavailable = propagationSupport === "unavailable";
 
   /*
    * "Only focused" is the meaningful inverse of "Select all" here, because the
@@ -110,7 +115,7 @@ export function DumpList() {
   const handleRunConsensus = () => {
     // Honours the selection instead of silently sweeping every loaded dump —
     // with nine imported, the old behaviour was a correctness surprise.
-    run(getSelectedDumpPaths(), aslrNormalize, propagate || undefined);
+    run(getSelectedDumpPaths(), aslrNormalize, (propagate && !propagationUnavailable) || undefined);
   };
 
   return (
@@ -307,10 +312,24 @@ export function DumpList() {
               </p>
             )}
 
-            <label className="flex items-center gap-2">
-              <input type="checkbox" checked={propagate} onChange={(e) => setPropagate(e.target.checked)} />
+            <label
+              className={`flex items-center gap-2 ${propagationUnavailable ? "opacity-50 cursor-not-allowed" : "cursor-pointer"}`}
+              title={propagationUnavailable ? t("consensus.reference.unavailableTitle") : undefined}
+            >
+              <input
+                type="checkbox"
+                checked={propagate && !propagationUnavailable}
+                onChange={(e) => setPropagate(e.target.checked)}
+                disabled={propagationUnavailable}
+                data-testid="dump-propagate"
+              />
               {t("consensus.reference.enable")}
             </label>
+            {propagationUnavailable && (
+              <p className="text-[10px] md-text-muted ml-5" data-testid="dump-propagate-hint">
+                {t("consensus.reference.unavailableHint")}
+              </p>
+            )}
 
             <button
               onClick={handleRunConsensus}

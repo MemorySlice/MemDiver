@@ -40,7 +40,7 @@ from memdiver.analysis.detector_fixture_store import (
     validated_fixture,
 )
 from memdiver.analysis.detector_fixtures_bundled import bundled_fixtures
-from memdiver.core.service_errors import CapabilityError, ErrorCategory
+from memdiver.core.service_errors import invalid_input, CapabilityError, ErrorCategory
 from memdiver.core.service_result import ServiceResult
 
 PASS, FAIL, INDETERMINATE = "pass", "fail", "indeterminate"
@@ -58,10 +58,6 @@ class _Unevaluable(Exception):
         self.code = code
 
 
-def _invalid(message: str, code: str) -> CapabilityError:
-    return CapabilityError(message, category=ErrorCategory.INVALID_INPUT, code=code)
-
-
 def _store(case_dir: str) -> DetectorFixtureStore:
     from memdiver.app.tools_case import _open
     return DetectorFixtureStore(_open(case_dir).dir)
@@ -69,7 +65,7 @@ def _store(case_dir: str) -> DetectorFixtureStore:
 
 def _check_kind(artifact_kind: str) -> None:
     if artifact_kind not in ARTIFACT_KINDS:
-        raise _invalid(f"artifact_kind must be one of {', '.join(ARTIFACT_KINDS)}",
+        raise invalid_input(f"artifact_kind must be one of {', '.join(ARTIFACT_KINDS)}",
                        "detector_fixture.bad_kind")
 
 
@@ -233,7 +229,7 @@ def _inline(fixtures: Sequence[Dict[str, Any]], artifact_kind: str,
     out = []
     for index, item in enumerate(fixtures):
         if not isinstance(item, dict):
-            raise _invalid(f"fixtures[{index}] must be an object", "detector_fixture.bad_fixture")
+            raise invalid_input(f"fixtures[{index}] must be an object", "detector_fixture.bad_fixture")
         merged = {"name": f"inline_{index}", "artifact_kind": artifact_kind,
                   "artifact": default_artifact, **item}
         out.append({**validated_fixture(
@@ -307,7 +303,7 @@ def detector_fixtures_run_result(
     """
     _check_kind(artifact_kind)
     if not isinstance(artifact, str) or not artifact.strip():
-        raise _invalid("artifact is required (a finder name or YARA rule source)",
+        raise invalid_input("artifact is required (a finder name or YARA rule source)",
                        "detector_fixture.bad_artifact")
     case = _store(case_dir) if case_dir else None
     if artifact_kind == "keyfinder":
@@ -335,7 +331,7 @@ def _run_keyfinder(finder: str, fixtures: Optional[List[Dict[str, Any]]],
                    ) -> List[Dict[str, Any]]:
     from memdiver.app.tools_keyfinders import _finders
     if finder not in _finders():
-        raise _invalid(f"unknown key finder {finder!r}; choose one of: "
+        raise invalid_input(f"unknown key finder {finder!r}; choose one of: "
                        f"{', '.join(sorted(_finders()))}", "keyfinders.unknown_finder")
     selected = (_inline(fixtures, "keyfinder", finder) if fixtures is not None
                 else _applicable("keyfinder", [finder], case))
@@ -376,7 +372,7 @@ def detector_fixtures_add_result(
     """
     fixture = validated_fixture(name, artifact_kind, artifact, sample, expect, params)
     if any(b["name"] == name for b in bundled_fixtures("keyfinder", "aes_schedule")):
-        raise _invalid(f"{name!r} is the name of a bundled fixture; choose another",
+        raise invalid_input(f"{name!r} is the name of a bundled fixture; choose another",
                        "detector_fixture.name_reserved")
     return ServiceResult.ok(_store(case_dir).put(fixture))
 

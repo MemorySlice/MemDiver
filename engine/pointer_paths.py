@@ -438,12 +438,11 @@ def search_each_source(items: Sequence[T], keys: Sequence[bytes],
                        is_cancelled: Optional[Callable[[], bool]] = None) -> List[SourcePaths]:
     """*search(item, key)* for every source *item* with its own key, in order; checks
     *is_cancelled* before each (``engine.progress.Cancelled``)."""
-    from memdiver.engine.progress import Cancelled
+    from memdiver.engine.progress import raise_if_cancelled
 
     found = []
     for item, key in zip(items, keys):
-        if is_cancelled is not None and is_cancelled():
-            raise Cancelled()
+        raise_if_cancelled(is_cancelled)
         found.append(search(item, key))
     return found
 
@@ -452,13 +451,12 @@ def learn_paths_from_indexed(indexed: Sequence[IndexedMember], keys: Sequence[by
                              is_cancelled: Optional[Callable[[], bool]] = None,
                              **search: Any) -> LearnedPaths:
     """:func:`learn_paths_from_sources` over sources already indexed (one key each)."""
-    from memdiver.engine.progress import Cancelled
+    from memdiver.engine.progress import raise_if_cancelled
 
     max_kept = int(search.pop("max_kept", DEFAULT_MAX_KEPT))
     per_source = []
     for source, key in zip(indexed, keys):
-        if is_cancelled is not None and is_cancelled():
-            raise Cancelled()
+        raise_if_cancelled(is_cancelled)
         per_source.append(paths_to_key(source.member, key, index=source.index, **search))
     return learn_common_paths(per_source, max_kept=max_kept)
 
@@ -473,13 +471,12 @@ def learn_paths_from_sources(sources: Sequence[Any], keys: Sequence[bytes], *,
     :func:`~memdiver.engine.pointer_alignment.member_from_source`); *search*
     goes to :func:`paths_to_key` (``max_depth`` ...) except ``max_kept``.
     """
-    from memdiver.engine.progress import Cancelled
+    from memdiver.engine.progress import raise_if_cancelled
 
     max_kept = int(search.pop("max_kept", DEFAULT_MAX_KEPT))
     per_source = []
     for source, key in zip(sources, keys):
-        if is_cancelled is not None and is_cancelled():
-            raise Cancelled()
+        raise_if_cancelled(is_cancelled)
         per_source.append(paths_to_key((member_factory or member_from_source)(source),
                                        key, **search))
     return learn_common_paths(per_source, max_kept=max_kept)
@@ -638,13 +635,12 @@ def learn_value_paths_from_indexed(indexed: Sequence[IndexedMember], keys: Seque
                                    is_cancelled: Optional[Callable[[], bool]] = None,
                                    **search: Any) -> LearnedPaths:
     """:func:`learn_paths_from_indexed` for value-rooted paths (``max_kept`` as there)."""
-    from memdiver.engine.progress import Cancelled
+    from memdiver.engine.progress import raise_if_cancelled
 
     max_kept = int(search.pop("max_kept", DEFAULT_MAX_KEPT))
     per_source = []
     for source, key in zip(indexed, keys):
-        if is_cancelled is not None and is_cancelled():
-            raise Cancelled()
+        raise_if_cancelled(is_cancelled)
         per_source.append(value_rooted_paths_to_key(source.member, key, index=source.index,
                                                     **search))
     return learn_common_paths(per_source, max_kept=max_kept, kind="value-rooted")

@@ -7,7 +7,7 @@ import pytest
 import yara
 
 from memdiver.engine.vol3_emit import emit_plugin_for_hit, emit_plugin_from_hits_file
-from tests._emit_pins import emitted_requirements, synth_hit
+from tests._emit_pins import embedded_recipe, emitted_requirements, synth_hit
 
 
 def _embedded_yara_meta(plugin_source: str) -> dict:
@@ -49,12 +49,18 @@ def test_emit_for_hit_writes_parseable_plugin(tmp_path):
 
 
 def test_emit_includes_key_offset_and_length(tmp_path):
-    """Generated plugin must contain KEY_OFFSET and KEY_LENGTH attributes."""
+    """The plugin carries the key locator: v2 in its recipe decoder, v1 as constants.
+
+    H13 re-pin: the default (recipe v2) plugin has no ``KEY_OFFSET``/``KEY_LENGTH``
+    constants; the decoder of its embedded recipe is the locator. The v1 constants
+    stay pinned through the explicit ``template="v1"``."""
     ref, hit, _ = _synth_hit()
     out = emit_plugin_for_hit(hit, ref, "TestKey", tmp_path / "plugin.py")
-    src = out.read_text()
-    assert "KEY_OFFSET = 64" in src
-    assert "KEY_LENGTH = 32" in src
+    decoder = embedded_recipe(out.read_text())["decoder"]
+    assert (decoder["key_offset"], decoder["key_length"]) == (64, 32)
+    v1 = emit_plugin_for_hit(hit, ref, "TestKey", tmp_path / "v1.py", template="v1")
+    assert "KEY_OFFSET = 64" in v1.read_text()
+    assert "KEY_LENGTH = 32" in v1.read_text()
 
 
 def test_emit_yara_rule_carries_key_locator_metas(tmp_path):
@@ -76,22 +82,34 @@ def test_emit_yara_rule_carries_key_locator_metas(tmp_path):
 
 
 def test_emit_yara_key_locator_agrees_with_plugin_constants(tmp_path):
-    """The YARA metas and the plugin's KEY_OFFSET/KEY_LENGTH must not diverge."""
+    """The YARA metas and the plugin's key locator must not diverge (H13: the v2
+    locator is the recipe decoder; v1 still states it as KEY_OFFSET/KEY_LENGTH)."""
     ref, hit, _ = _synth_hit(key_offset=512, key_length=16)
-    out = emit_plugin_for_hit(hit, ref, "TestKey", tmp_path / "plugin.py")
-    src = out.read_text()
+    src = emit_plugin_for_hit(hit, ref, "TestKey", tmp_path / "plugin.py").read_text()
     meta = _embedded_yara_meta(src)
-    assert f"KEY_OFFSET = {meta['key_offset']}" in src
-    assert f"KEY_LENGTH = {meta['key_length']}" in src
+    decoder = embedded_recipe(src)["decoder"]
+    assert (decoder["key_offset"], decoder["key_length"]) == (
+        meta["key_offset"], meta["key_length"])
+    v1 = emit_plugin_for_hit(hit, ref, "TestKey", tmp_path / "v1.py",
+                             template="v1").read_text()
+    meta = _embedded_yara_meta(v1)
+    assert f"KEY_OFFSET = {meta['key_offset']}" in v1
+    assert f"KEY_LENGTH = {meta['key_length']}" in v1
 
 
 def test_emit_includes_vtypes(tmp_path):
-    """Generated plugin must embed a VTYPES dict with at least a key field."""
+    """The v1 plugin embeds a VTYPES dict with at least a key field.
+
+    H13: VTYPES is a v1-only feature (recipe v2 has no field model; the
+    inferred fields ship as the producer's ``<name>_fields.json``), so this pin
+    now names ``template="v1"`` explicitly and asserts the v2 default omits it."""
     ref, hit, _ = _synth_hit()
-    out = emit_plugin_for_hit(hit, ref, "TestKey", tmp_path / "plugin.py")
+    out = emit_plugin_for_hit(hit, ref, "TestKey", tmp_path / "plugin.py", template="v1")
     src = out.read_text()
     assert "VTYPES = " in src
     assert "'key'" in src
+    v2 = emit_plugin_for_hit(hit, ref, "TestKey", tmp_path / "v2.py").read_text()
+    assert "VTYPES = " not in v2
 
 
 def test_emit_pid_is_an_optional_int_requirement(tmp_path):
@@ -111,9 +129,11 @@ def test_emit_pid_is_an_optional_int_requirement(tmp_path):
     ``primary``.
     """
     ref, hit, _ = _synth_hit()
-    out = emit_plugin_for_hit(hit, ref, "TestKey", tmp_path / "plugin.py")
+    out = emit_plugin_for_hit(hit, ref, "TestKey", tmp_path / "plugin.py", template="v1")
     reqs = emitted_requirements(out.read_text())
 
+    # H13: pinned on the explicit v1 template (the v2 default's ``--pid`` is an
+    # optional LIST, pinned in test_emit_requirement_map_is_pinned).
     assert "pid" in reqs, sorted(reqs)
     assert reqs["pid"]["kind"] == "Int"
     assert reqs["pid"]["optional"] is True
@@ -143,9 +163,12 @@ def test_emit_requirement_map_is_pinned(tmp_path):
 
     Pinning the whole map rather than spot-checking one entry is what makes the
     next change a deliberate edit instead of unobserved drift.
+
+    H13: the map above is the v1 plugin's (explicit ``template="v1"``); the v2
+    default's map is pinned whole at the end.
     """
     ref, hit, _ = _synth_hit()
-    out = emit_plugin_for_hit(hit, ref, "TestKey", tmp_path / "plugin.py")
+    out = emit_plugin_for_hit(hit, ref, "TestKey", tmp_path / "plugin.py", template="v1")
     reqs = emitted_requirements(out.read_text())
 
     assert list(reqs) == [
@@ -176,6 +199,22 @@ def test_emit_requirement_map_is_pinned(tmp_path):
             "kind": "Boolean", "optional": True,
             "has_default": True, "default": False,
         },
+    }
+    v2 = emitted_requirements(
+        emit_plugin_for_hit(hit, ref, "TestKey", tmp_path / "v2.py").read_text())
+    optional_list = {"kind": "List", "optional": True, "has_default": False, "default": None}
+    optional_string = {"kind": "String", "optional": True, "has_default": False,
+                       "default": None}
+    off = {"kind": "Boolean", "optional": True, "has_default": True, "default": False}
+    assert v2 == {
+        "kernel": {"kind": "Module", "optional": True, "has_default": False, "default": None},
+        "primary": {"kind": "PrimaryOrKernelLayer", "optional": None,
+                    "has_default": False, "default": None},
+        "pid": optional_list, "comm": optional_list,
+        "oracle_sample": optional_string, "oracle_param": optional_list,
+        "oracle_budget": optional_string,
+        "exhaustive": off, "show_unverified": off, "export": off,
+        "export_path": optional_string,
     }
 
 

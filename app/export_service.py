@@ -584,28 +584,28 @@ def _render_content(
         sig = JsonExporter.export(pattern)
         return JsonExporter.to_string(sig)
     if fmt in ("volatility3", "vol3"):
-        from memdiver.architect.volatility3_exporter import Volatility3Exporter
-        from memdiver.architect.yara_exporter import YaraExporter
-
-        yara_rule = YaraExporter.export(
-            pattern, key_offset=key_offset, key_length=key_length,
-        )
-        # Volatility3Exporter takes no key_offset/key_length parameters -- it
-        # reads them off the pattern dict, defaulting to 0 and to the FULL
-        # pattern length. Passing them only to YaraExporter (as this branch did)
-        # emitted a plugin whose embedded YARA rule said `key_offset = 256`
-        # while its own KEY_OFFSET/KEY_LENGTH constants said 0 and 560, so
-        # `vol` reported the entire window as the key: KeyOffset == PatternOffset,
-        # KeyHex the whole padded window, and KeyEntropy diluted by the padding.
-        # ``engine.vol3_emit.emit_plugin_for_hit`` already enriches the dict for
-        # exactly this reason; do the same here, on a COPY so the caller's
-        # ``pattern`` (which is returned in the payload) is not mutated.
-        vol3_pattern = dict(pattern)
-        if key_offset is not None:
-            vol3_pattern["key_offset"] = key_offset
-        if key_length is not None:
-            vol3_pattern["key_length"] = key_length
-        return Volatility3Exporter.export(vol3_pattern, yara_rule=yara_rule)
+        return _render_vol3_plugin(pattern, key_offset, key_length)
     # Should be unreachable because of the earlier format check, but keep
     # the safety net here so the dispatch is self-contained.
     raise UnknownFormatError(fmt)
+
+
+def _render_vol3_plugin(pattern: Dict[str, Any], key_offset: Optional[int],
+                        key_length: Optional[int]) -> str:
+    """The recipe-v2 plugin for *pattern* (``architect.vol3_recipe.recipe_from_pattern``).
+
+    ``key_offset``/``key_length`` become the recipe's decoder, so the plugin, its
+    embedded YARA rule and its ``.recipe`` agree on which slice of a hit is the key
+    (the v1 generator once reported the whole padded window as the key). Absent, the
+    pattern's own locator is used, else offset 0 and the whole pattern. A pattern the
+    recipe refuses (no anchor, key outside the pattern) is an INVALID_INPUT."""
+    from memdiver.architect import vol3_recipe
+
+    try:
+        recipe = vol3_recipe.recipe_from_pattern(
+            pattern, name=vol3_recipe.recipe_name_for(pattern.get("name")),
+            key_offset=key_offset, key_length=key_length,
+            provenance={"generator": "memdiver.app.export_service"})
+        return vol3_recipe.render(recipe)
+    except vol3_recipe.RecipeError as exc:
+        raise AnalysisServiceError(str(exc), code="export.vol3_recipe") from exc

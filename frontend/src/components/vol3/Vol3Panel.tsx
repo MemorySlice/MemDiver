@@ -138,14 +138,18 @@ export function Vol3Panel({ resultsTarget, onRunStarted, requestedPlugin = "", r
     return () => { current = false; };
   }, [mslPath]);
 
-  const describeRequest = useRef(0);
-  const choose = useCallback((name: string) => {
-    const request = ++describeRequest.current;
+  /** Clear the previous plugin's form for *name* (state only; safe while rendering). */
+  const resetSelection = useCallback((name: string) => {
     setSelected(name);
     setLoadError(null);
     setDescription(null);
     setOverrides({});
     setErrors({});
+  }, []);
+  const describeRequest = useRef(0);
+  /** Fetch *name*'s requirements; only the latest request may fill the form. */
+  const describe = useCallback((name: string) => {
+    const request = ++describeRequest.current;
     describeVol3Plugin(name)
       .then((d) => {
         if (request !== describeRequest.current) return;
@@ -154,13 +158,27 @@ export function Vol3Panel({ resultsTarget, onRunStarted, requestedPlugin = "", r
       })
       .catch((e) => { if (request === describeRequest.current) setLoadError(readableFailure(e)); });
   }, []);
+  const choose = useCallback((name: string) => {
+    resetSelection(name);
+    describe(name);
+  }, [describe, resetSelection]);
 
-  useEffect(() => {
-    if (requestedPlugin && !mslPath) {
+  // An external "run this plugin" request (a new requestId, even for the same plugin)
+  // switches to Run and selects it: the state reset happens while rendering (like
+  // seenResult above), only the describe fetch is an effect. A `.msl` ignores requests;
+  // leaving it re-applies the pending one.
+  const requestKey = requestedPlugin && !mslPath ? `${requestId}\u0000${requestedPlugin}` : null;
+  const [handledRequest, setHandledRequest] = useState<string | null>(null);
+  if (requestKey !== handledRequest) {
+    setHandledRequest(requestKey);
+    if (requestKey !== null) {
       setMode("run");
-      choose(requestedPlugin);
+      resetSelection(requestedPlugin);
     }
-  }, [choose, mslPath, requestedPlugin, requestId]);
+  }
+  useEffect(() => {
+    if (requestKey !== null) describe(requestedPlugin);
+  }, [describe, requestKey, requestedPlugin]);
 
   const loadProcessTree = () => {
     onRunStarted?.();

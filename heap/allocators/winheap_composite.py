@@ -23,11 +23,11 @@ composing, so no Linux / Android layout changes.
 from __future__ import annotations
 
 from dataclasses import replace
-from typing import Any, Callable, Dict, List
+from typing import Any, Callable, Dict, List, Mapping, Optional
 
-from memdiver.heap.allocators.segheap_census import explained
+from memdiver.heap.allocators.segheap_census import explained, explained_fact
 from memdiver.heap.allocators.winheap_common import overlaps_any, union_spans
-from memdiver.heap.model import HeapChunk, HeapLayout
+from memdiver.heap.model import CensusBlock, HeapChunk, HeapLayout
 from memdiver.heap.registry import DetectContext, ParseOptions
 
 #: ``coverage[COVERAGE_KEY]``: what the composition added, dropped and explains.
@@ -129,4 +129,17 @@ def _coverage(primary: HeapLayout, secondary: HeapLayout,
     return coverage
 
 
-__all__ = ["COVERAGE_KEY", "compose", "with_nt_heap_chunks", "with_segment_heap_chunks"]
+def census_block(coverage: Mapping[str, Any]) -> Optional[CensusBlock]:
+    """``coverage[COVERAGE_KEY]`` as a report block: the other heap kind composed in."""
+    summary = coverage.get(COVERAGE_KEY)
+    if not isinstance(summary, dict):
+        return None
+    added = (f"{summary.get('primary')} + {summary.get('secondary_chunks')} "
+             f"{summary.get('secondary')} chunks "
+             f"(overlaps dropped: {summary.get('overlaps_dropped')})")
+    return CensusBlock("Windows heaps (composed)",
+                       (("", added), explained_fact(summary.get("explained"))))
+
+
+__all__ = ["COVERAGE_KEY", "census_block", "compose", "with_nt_heap_chunks",
+           "with_segment_heap_chunks"]

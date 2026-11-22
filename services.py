@@ -81,6 +81,12 @@ from memdiver.app.tools_xref import (
     identify_structure_result,
 )
 
+# --- explicit capture inventory / one-candidate verification --------------
+from memdiver.app.tools_pcap_capture import (
+    capture_protocols_result,
+    capture_verify_result,
+)
+
 # --- pipeline stages + verify / experiment ----------------------------------
 from memdiver.app.experiment_orchestration import capture_result, experiment_result
 from memdiver.app.tools_pipeline import (
@@ -319,6 +325,11 @@ __all__ = [
     "vol3_plugin_dir",
     "keylog_result",
     "inspect_pcap",
+    # pcap.protocols / pcap.verify_candidate -- the capture-adapter table
+    # (engine.resources.pcap_adapters): what a capture holds, and ONE selected
+    # candidate verified against it with frame evidence.
+    "capture_protocols_result",
+    "capture_verify_result",
     # consensus — one window, read in every dump at the address the consensus
     # aligned. ``aligned_window_from_vector`` is the same compute over a vector
     # the caller already has (no rebuild); ``aligned_window_result`` builds one.

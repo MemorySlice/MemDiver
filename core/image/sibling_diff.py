@@ -37,7 +37,7 @@ ALIGN_BY_CHOICES = (ALIGN_BY_AUTO, ALIGNMENT_VIRTUAL_ADDRESS, ALIGNMENT_MODULE_R
 #: Roles analysed by default: sessions / workers / independent daemons.
 DEFAULT_MEMBER_ROLES = frozenset({rule.ROLE_CHILD, rule.ROLE_STANDALONE})
 
-TAXONOMY_SESSION_SECRET = "session_secret_candidate"
+TAXONOMY_SESSION_SECRET = "session_secret_candidate"  # nosec B105 -- taxonomy label, not a credential
 TAXONOMY_LONG_TERM = "per_process_long_term"
 TAXONOMY_GROUP_TIER = "group_tier"
 TAXONOMY_UNCLASSIFIED = "unclassified"

@@ -72,6 +72,11 @@ operationId: consensus_anchor_api_analysis_consensus_anchor_post
 body {"application/json": {"schema": {"$ref": "#/components/schemas/AnchorConsensusRequest"}}}
 response 200 {"application/json": {"schema": {}}}
 response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/analysis/consensus/propagation-support
+operationId: consensus_propagation_support_api_analysis_consensus_propagation_support_post
+body {"application/json": {"schema": {"$ref": "#/components/schemas/ConsensusPropagationSupportRequest"}}}
+response 200 {"application/json": {"schema": {"$ref": "#/components/schemas/ConsensusPropagationSupportResponse"}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
 ## GET /api/analysis/consensus/range
 operationId: consensus_range_api_analysis_consensus_range_get
 param {"in": "query", "name": "consensus_id", "required": true, "schema": {"type": "string"}}
@@ -340,7 +345,7 @@ response 200 {"application/json": {"schema": {"$ref": "#/components/schemas/Expe
 response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
 ## GET /api/heap/chunk-at
 operationId: heap_chunk_at_api_heap_chunk_at_get
-param {"in": "query", "name": "allocator", "required": false, "schema": {"default": "auto", "type": "string"}}
+param {"in": "query", "name": "allocator", "required": false, "schema": {"default": "auto", "enum": ["auto", "ptmalloc2", "dlmalloc", "scudo", "mallocng", "jemalloc", "golang", "generic", "cpython", "segment_heap", "nt_heap"], "type": "string"}}
 param {"in": "query", "name": "base_va", "required": false, "schema": {"anyOf": [{"minimum": 0, "type": "integer"}, {"type": "null"}]}}
 param {"in": "query", "name": "dump_path", "required": true, "schema": {"type": "string"}}
 param {"in": "query", "name": "kem_key_hex", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
@@ -355,7 +360,7 @@ response 200 {"application/json": {"schema": {}}}
 response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
 ## GET /api/heap/chunks
 operationId: heap_chunks_api_heap_chunks_get
-param {"in": "query", "name": "allocator", "required": false, "schema": {"default": "auto", "type": "string"}}
+param {"in": "query", "name": "allocator", "required": false, "schema": {"default": "auto", "enum": ["auto", "ptmalloc2", "dlmalloc", "scudo", "mallocng", "jemalloc", "golang", "generic", "cpython", "segment_heap", "nt_heap"], "type": "string"}}
 param {"in": "query", "name": "base_va", "required": false, "schema": {"anyOf": [{"minimum": 0, "type": "integer"}, {"type": "null"}]}}
 param {"in": "query", "name": "dump_path", "required": true, "schema": {"type": "string"}}
 param {"in": "query", "name": "kem_key_hex", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
@@ -377,7 +382,7 @@ response 200 {"application/json": {"schema": {}}}
 response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
 ## GET /api/heap/detect
 operationId: heap_detect_api_heap_detect_get
-param {"in": "query", "name": "allocator", "required": false, "schema": {"default": "auto", "type": "string"}}
+param {"in": "query", "name": "allocator", "required": false, "schema": {"default": "auto", "enum": ["auto", "ptmalloc2", "dlmalloc", "scudo", "mallocng", "jemalloc", "golang", "generic", "cpython", "segment_heap", "nt_heap"], "type": "string"}}
 param {"in": "query", "name": "base_va", "required": false, "schema": {"anyOf": [{"minimum": 0, "type": "integer"}, {"type": "null"}]}}
 param {"in": "query", "name": "dump_path", "required": true, "schema": {"type": "string"}}
 param {"in": "query", "name": "kem_key_hex", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
@@ -387,7 +392,7 @@ response 200 {"application/json": {"schema": {}}}
 response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
 ## GET /api/heap/free-lists
 operationId: heap_free_lists_api_heap_free_lists_get
-param {"in": "query", "name": "allocator", "required": false, "schema": {"default": "auto", "type": "string"}}
+param {"in": "query", "name": "allocator", "required": false, "schema": {"default": "auto", "enum": ["auto", "ptmalloc2", "dlmalloc", "scudo", "mallocng", "jemalloc", "golang", "generic", "cpython", "segment_heap", "nt_heap"], "type": "string"}}
 param {"in": "query", "name": "base_va", "required": false, "schema": {"anyOf": [{"minimum": 0, "type": "integer"}, {"type": "null"}]}}
 param {"in": "query", "name": "dump_path", "required": true, "schema": {"type": "string"}}
 param {"in": "query", "name": "kem_key_hex", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
@@ -400,7 +405,7 @@ response 200 {"application/json": {"schema": {}}}
 response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
 ## GET /api/heap/roles
 operationId: heap_roles_api_heap_roles_get
-param {"in": "query", "name": "allocator", "required": false, "schema": {"default": "auto", "type": "string"}}
+param {"in": "query", "name": "allocator", "required": false, "schema": {"default": "auto", "enum": ["auto", "ptmalloc2", "dlmalloc", "scudo", "mallocng", "jemalloc", "golang", "generic", "cpython", "segment_heap", "nt_heap"], "type": "string"}}
 param {"in": "query", "name": "base_va", "required": false, "schema": {"anyOf": [{"minimum": 0, "type": "integer"}, {"type": "null"}]}}
 param {"in": "query", "name": "dump_path", "required": true, "schema": {"type": "string"}}
 param {"in": "query", "name": "kem_key_hex", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
@@ -415,7 +420,7 @@ response 200 {"application/json": {"schema": {}}}
 response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
 ## GET /api/heap/summary
 operationId: heap_summary_api_heap_summary_get
-param {"in": "query", "name": "allocator", "required": false, "schema": {"default": "auto", "type": "string"}}
+param {"in": "query", "name": "allocator", "required": false, "schema": {"default": "auto", "enum": ["auto", "ptmalloc2", "dlmalloc", "scudo", "mallocng", "jemalloc", "golang", "generic", "cpython", "segment_heap", "nt_heap"], "type": "string"}}
 param {"in": "query", "name": "base_va", "required": false, "schema": {"anyOf": [{"minimum": 0, "type": "integer"}, {"type": "null"}]}}
 param {"in": "query", "name": "dump_path", "required": true, "schema": {"type": "string"}}
 param {"in": "query", "name": "kem_key_hex", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
@@ -1282,7 +1287,7 @@ prop key_hex: {"anyOf": [{"type": "string"}, {"type": "null"}]}
 prop passphrase: {"anyOf": [{"type": "string"}, {"type": "null"}]}
 ## schema AlignedWindowRequest
 required: []
-prop allocator: {"default": "auto", "type": "string"}
+prop allocator: {"default": "auto", "enum": ["auto", "ptmalloc2", "dlmalloc", "scudo", "mallocng", "jemalloc", "golang", "generic", "cpython", "segment_heap", "nt_heap", "off"], "type": "string"}
 prop anchor: {"default": "dump", "enum": ["dump", "slab"], "type": "string"}
 prop anchor_path: {"anyOf": [{"type": "string"}, {"type": "null"}]}
 prop classify: {"default": true, "type": "boolean"}
@@ -1304,7 +1309,7 @@ prop view: {"default": "va", "enum": ["va", "vas", "raw"], "type": "string"}
 required: ["dump_paths"]
 prop align_by: {"default": "auto", "type": "string"}
 prop alignment: {"default": 8, "type": "integer"}
-prop allocator: {"default": "auto", "type": "string"}
+prop allocator: {"default": "auto", "enum": ["auto", "ptmalloc2", "dlmalloc", "scudo", "mallocng", "jemalloc", "golang", "generic", "cpython", "segment_heap", "nt_heap", "off"], "type": "string"}
 prop block_size: {"default": 32, "type": "integer"}
 prop classes: {"anyOf": [{"items": {"type": "string"}, "type": "array"}, {"type": "null"}]}
 prop density_threshold: {"default": 0.5, "type": "number"}
@@ -1314,7 +1319,7 @@ prop entropy_threshold: {"default": 4.5, "type": "number"}
 prop entropy_window: {"default": 32, "type": "integer"}
 prop force_memory: {"default": false, "type": "boolean"}
 prop frames: {"default": "all", "type": "string"}
-prop heap_policy: {"default": "annotate", "type": "string"}
+prop heap_policy: {"default": "annotate", "enum": ["off", "annotate", "mask", "user_data"], "type": "string"}
 prop kem_key_hex: {"anyOf": [{"type": "string"}, {"type": "null"}]}
 prop key_hex: {"anyOf": [{"type": "string"}, {"type": "null"}]}
 prop max_region: {"default": 0, "type": "integer"}
@@ -1504,10 +1509,23 @@ prop function: {"type": "string"}
 prop image_path: {"type": "string"}
 prop isf: {"anyOf": [{"type": "string"}, {"type": "null"}]}
 prop max_bytes: {"default": 4096, "type": "integer"}
+## schema ConsensusPropagationSupportRequest
+required: ["dump_paths"]
+prop dump_paths: {"items": {"type": "string"}, "type": "array"}
+prop kem_key_hex: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop key_hex: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop passphrase: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop region_filter: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop session_name: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+## schema ConsensusPropagationSupportResponse
+required: ["available"]
+prop available: {"type": "boolean"}
+prop code: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop message: {"anyOf": [{"type": "string"}, {"type": "null"}]}
 ## schema ConsensusReferenceCheckRequest
 required: ["build_id", "byte_offset", "source_row", "target_row"]
 prop align_by: {"default": "auto", "type": "string"}
-prop allocator: {"default": "auto", "type": "string"}
+prop allocator: {"default": "auto", "enum": ["auto", "ptmalloc2", "dlmalloc", "scudo", "mallocng", "jemalloc", "golang", "generic", "cpython", "segment_heap", "nt_heap", "off"], "type": "string"}
 prop build_id: {"type": "string"}
 prop byte_offset: {"type": "integer"}
 prop consensus_id: {"anyOf": [{"type": "string"}, {"type": "null"}]}
@@ -1544,6 +1562,11 @@ prop expected_target: {"$ref": "#/components/schemas/ConsensusReferenceLocation"
 prop source: {"$ref": "#/components/schemas/ConsensusReferenceLocation"}
 prop status: {"enum": ["same_target_and_offset", "different_offset", "points_elsewhere", "null", "unobserved", "expected_target_offset_unavailable"], "type": "string"}
 prop target_offset: {"anyOf": [{"type": "integer"}, {"type": "null"}]}
+## schema ConsensusReferenceReason
+required: ["code", "message"]
+prop code: {"type": "string"}
+prop details: {"additionalProperties": {"type": "integer"}, "type": "object"}
+prop message: {"type": "string"}
 ## schema ConsensusReferenceRow
 required: ["label", "length", "members", "slab_offset", "state"]
 prop label: {"type": "string"}
@@ -1555,7 +1578,7 @@ prop state: {"type": "string"}
 required: []
 prop after: {"default": -1, "type": "integer"}
 prop align_by: {"default": "auto", "type": "string"}
-prop allocator: {"default": "auto", "type": "string"}
+prop allocator: {"default": "auto", "enum": ["auto", "ptmalloc2", "dlmalloc", "scudo", "mallocng", "jemalloc", "golang", "generic", "cpython", "segment_heap", "nt_heap", "off"], "type": "string"}
 prop consensus_id: {"anyOf": [{"type": "string"}, {"type": "null"}]}
 prop dump_paths: {"anyOf": [{"items": {"type": "string"}, "type": "array"}, {"type": "null"}]}
 prop force_memory: {"default": false, "type": "boolean"}
@@ -1571,12 +1594,13 @@ prop session_name: {"anyOf": [{"type": "string"}, {"type": "null"}]}
 required: ["build_id", "next_after", "rows", "total"]
 prop build_id: {"type": "string"}
 prop next_after: {"anyOf": [{"type": "integer"}, {"type": "null"}]}
+prop reason: {"anyOf": [{"$ref": "#/components/schemas/ConsensusReferenceReason"}, {"type": "null"}]}
 prop rows: {"items": {"$ref": "#/components/schemas/ConsensusReferenceRow"}, "type": "array"}
 prop total: {"type": "integer"}
 ## schema ConsensusRegionsRequest
 required: []
 prop after: {"default": -1, "type": "integer"}
-prop allocator: {"default": "auto", "type": "string"}
+prop allocator: {"default": "auto", "enum": ["auto", "ptmalloc2", "dlmalloc", "scudo", "mallocng", "jemalloc", "golang", "generic", "cpython", "segment_heap", "nt_heap", "off"], "type": "string"}
 prop anchor_path: {"anyOf": [{"type": "string"}, {"type": "null"}]}
 prop anchor_view: {"default": "va", "enum": ["va", "vas", "raw"], "type": "string"}
 prop classes: {"anyOf": [{"items": {"type": "string"}, "type": "array"}, {"type": "null"}]}
@@ -1596,7 +1620,7 @@ prop sort: {"default": "offset", "enum": ["offset", "length_desc", "length_asc"]
 ## schema ConsensusRequest
 required: ["dump_paths"]
 prop align_by: {"default": "auto", "type": "string"}
-prop allocator: {"default": "auto", "type": "string"}
+prop allocator: {"default": "auto", "enum": ["auto", "ptmalloc2", "dlmalloc", "scudo", "mallocng", "jemalloc", "golang", "generic", "cpython", "segment_heap", "nt_heap", "off"], "type": "string"}
 prop dump_paths: {"items": {"type": "string"}, "type": "array"}
 prop force_memory: {"default": false, "type": "boolean"}
 prop frames: {"default": "all", "type": "string"}
@@ -1860,7 +1884,7 @@ prop pcap_max_records: {"anyOf": [{"minimum": 1.0, "type": "integer"}, {"type": 
 prop view: {"anyOf": [{"type": "string"}, {"type": "null"}]}
 ## schema LocateKeyRequest
 required: ["dump_paths"]
-prop allocator: {"default": "auto", "type": "string"}
+prop allocator: {"default": "auto", "enum": ["auto", "ptmalloc2", "dlmalloc", "scudo", "mallocng", "jemalloc", "golang", "generic", "cpython", "segment_heap", "nt_heap", "off"], "type": "string"}
 prop dump_paths: {"items": {"type": "string"}, "type": "array"}
 prop kem_key_hex: {"anyOf": [{"type": "string"}, {"type": "null"}]}
 prop key_hex: {"anyOf": [{"type": "string"}, {"type": "null"}]}
@@ -2033,7 +2057,7 @@ prop block_size: {"default": 32, "type": "integer"}
 prop density_threshold: {"default": 0.5, "type": "number"}
 prop entropy_threshold: {"default": 4.5, "type": "number"}
 prop entropy_window: {"default": 32, "type": "integer"}
-prop heap_policy: {"default": "annotate", "enum": ["annotate", "mask", "off", "user_data"], "type": "string"}
+prop heap_policy: {"default": "annotate", "enum": ["off", "annotate", "mask", "user_data"], "type": "string"}
 prop min_region: {"default": 16, "type": "integer"}
 prop min_variance: {"default": 3000.0, "type": "number"}
 ## schema RefereeRequest
@@ -2451,7 +2475,7 @@ prop candidates_out: {"anyOf": [{"type": "string"}, {"type": "null"}]}
 prop case_dir: {"anyOf": [{"type": "string"}, {"type": "null"}]}
 prop dump_path: {"type": "string"}
 prop finders: {"items": {"type": "string"}, "type": "array"}
-prop heap_policy: {"default": "annotate", "type": "string"}
+prop heap_policy: {"default": "annotate", "enum": ["off", "annotate", "mask", "user_data"], "type": "string"}
 prop length: {"anyOf": [{"type": "integer"}, {"type": "null"}]}
 prop limit: {"default": 10000, "type": "integer"}
 prop offset: {"anyOf": [{"type": "integer"}, {"type": "null"}]}

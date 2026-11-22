@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { mslInspectUrl, useFetchJson } from "@/hooks/useFetchJson";
 import { useHexStore } from "../../stores/hex-store";
+import { baseName } from "@/utils/path";
 
 interface Module {
   path: string;
@@ -43,7 +44,7 @@ export function ModuleList({ mslPath }: Props) {
     setNotice(null);
     const result = await resolveVa(mslPath, m.base_addr);
     if (!result) {
-      setNotice(t("modules.resolveFailed", { name: m.path.split("/").pop() }));
+      setNotice(t("modules.resolveFailed", { name: baseName(m.path) }));
       return;
     }
     const viewMode = useHexStore.getState().viewMode;

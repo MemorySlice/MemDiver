@@ -186,3 +186,8 @@ class EncryptedDumpLockedError(CapabilityError):
         kwargs.setdefault("category", ErrorCategory.PRECONDITION)
         kwargs.setdefault("code", "encrypted_dump_locked")
         super().__init__(message, **kwargs)
+
+
+def invalid_input(message: str, code: Optional[str] = None) -> CapabilityError:
+    """Build (not raise) an ``INVALID_INPUT`` :class:`CapabilityError`."""
+    return CapabilityError(message, category=ErrorCategory.INVALID_INPUT, code=code)

@@ -13,7 +13,7 @@ import sys
 from pathlib import Path
 from typing import Callable, Dict, Optional
 
-from ._shared import _write_output, output_parent_parser
+from ._shared import _write_output, output_parent_parser, VIEW_CHOICES
 
 
 def _common_parser() -> argparse.ArgumentParser:
@@ -56,7 +56,7 @@ def add_yara_parser(sub) -> None:
         "scan", parents=[_common_parser()],
         help="Scan the captured bytes of one dump (.msl / .mdview / raw) with a rule")
     scan.add_argument("dump", nargs="?", help="Dump file")
-    scan.add_argument("--view", choices=("va", "vas", "raw"),
+    scan.add_argument("--view", choices=VIEW_CHOICES,
                       help="Coordinates (default: va for .msl/.mdview, raw for a flat file)")
     scan.add_argument("--offset", type=lambda x: int(x, 0),
                       help="Window start, in --view coordinates (decimal or 0x hex)")

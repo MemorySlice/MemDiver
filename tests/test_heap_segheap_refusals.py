@@ -162,3 +162,20 @@ def test_32_bit_target_is_refused():
     assert score.score == 0.0
     assert "64-bit little-endian" in score.evidence[0].detail
     assert layout.chunks == () and "64-bit" in layout.diagnostics[0]
+
+
+def test_lfh_subsegment_without_a_solved_key_is_reported_opaque_not_decoded():
+    """The LFH walk decodes only under a solved key; a placed subsegment whose process
+    key is absent falls through to the opaque range (explicit guard, no assert)."""
+    mem = F.SparseMemory()
+    heap = F.standard_heap(mem)
+    ctx = F.context(mem)
+    process = segheap.walk_process(ctx)
+    assert process.lfh_key is not None and any(h.lfh for h in process.heaps)
+    process.lfh_key = None
+    layout = segheap.build_layout(process, ctx, ParseOptions())
+    sub, _size, _count, _fbo = heap.placed.lfh[0]
+    chunk = layout.chunk_at(sub + 0x100)
+    assert chunk.bin == "seg_lfh_range" and chunk.state is ChunkState.UNKNOWN
+    assert not [c for c in layout.chunks if c.extra.get("component") == "lfh"
+                and c.bin.startswith("seg_lfh_") and c.bin != "seg_lfh_range"]

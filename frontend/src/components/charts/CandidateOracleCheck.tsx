@@ -5,6 +5,7 @@ import { DiscoverJobResult } from "@/components/image/DiscoverJobResult";
 import { provenSlots } from "@/components/image/discover-slots";
 import { useDiscoverJob } from "@/components/image/useDiscoverJob";
 import { discoverJobKey } from "@/stores/discover-job-store";
+import { baseName } from "@/utils/path";
 
 const buttonClass =
   "px-3 py-1 font-medium rounded border border-[var(--md-border)] hover:bg-[var(--md-bg-hover)] disabled:opacity-40";
@@ -13,7 +14,7 @@ const buttonClass =
 function ProvenKeyList({ result, dumpPaths }: { result: DiscoverResult; dumpPaths: readonly string[] }) {
   const { t } = useTranslation("candidates");
   const slots = provenSlots(result);
-  const nameOf = (index: number) => dumpPaths[index]?.split("/").pop() ?? String(index);
+  const nameOf = (index: number) => dumpPaths[index] ? baseName(dumpPaths[index]) : String(index);
   if (slots.length === 0) return null;
   return (
     <table className="w-full text-[11px] border-collapse" data-testid="candidate-oracle-table">

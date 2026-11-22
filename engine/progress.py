@@ -90,6 +90,17 @@ def check_cancel(cancel_event: Optional[Any]) -> None:
         raise Cancelled()
 
 
+def raise_if_cancelled(is_cancelled: Optional[Callable[[], bool]]) -> None:
+    """Raise :class:`Cancelled` if the ``is_cancelled()`` callable reports True.
+
+    Companion to :func:`check_cancel` for callers holding a predicate rather
+    than an event object. ``None`` means "not cancellable".
+    """
+
+    if is_cancelled is not None and is_cancelled():
+        raise Cancelled()
+
+
 def safe_emit(progress: Optional[ProgressFn], event: ProgressEvent) -> None:
     """Invoke ``progress`` with ``event``, swallowing any exception.
 

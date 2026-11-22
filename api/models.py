@@ -11,12 +11,14 @@ from memdiver.app.tools_consensus import (
     MAX_REGIONS_PER_PAGE,
 )
 from memdiver.app.tools_pipeline import DEFAULT_MAX_RETURNED_REGIONS
+from memdiver.app.vocabulary import HeapPolicyName, PipelineAllocatorName
 from memdiver.core.input_schemas import OUTPUT_FORMATS
 from memdiver.engine.consensus_reference import ReferenceStatus
 from memdiver.engine.key_location import (
     DEFAULT_KEY_CONTEXT,
     DEFAULT_MAX_KEY_OFFSETS,
 )
+from memdiver.heap.registry import describe_allocators
 
 
 class ScanRequest(BaseModel):
@@ -121,17 +123,18 @@ class MemoryOverrideFields(BaseModel):
 class HeapAllocatorFields(BaseModel):
     """Mixin: the heap allocator a consensus build annotates heap roles with.
 
-    A plain ``str``, not a ``Literal``: the producer validates the name, so a
-    typo is the same 400 (INVALID_INPUT) on every surface instead of a 422.
+    The name is an enum in the JSON schema (``app.vocabulary``, derived from
+    the allocator registry): ``auto``, every registered kind, or ``off``. An
+    unknown name is a 422 (request validation) before the producer runs; the
+    producer still validates for the CLI and library callers.
     """
 
-    allocator: str = Field(
+    allocator: PipelineAllocatorName = Field(
         default="auto",
+        # The list is the allocator registry's, so it never misses a kind.
         description=(
             "Allocator for the non-destructive heap-role annotation: auto, "
-            "ptmalloc2, dlmalloc, scudo, mallocng, jemalloc, golang, cpython, generic, "
-            "segment_heap (Windows segment heap), nt_heap (Windows NT heap), "
-            "or off (no heap analysis)."
+            f"{describe_allocators()}, or off (no heap analysis)."
         ),
     )
 
@@ -177,6 +180,20 @@ class ConsensusRequest(KeyMaterialFields, RegionFilterFields, MemoryOverrideFiel
 
     dump_paths: list[str]
     normalize: bool = False
+
+
+class ConsensusPropagationSupportRequest(KeyMaterialFields, RegionFilterFields):
+    """Would ``POST /consensus`` accept ``propagate=True`` (``align_by=auto``) here?"""
+
+    dump_paths: list[str]
+
+
+class ConsensusPropagationSupportResponse(BaseModel):
+    """``available`` plus, when it is False, the refusal the build would raise."""
+
+    available: bool
+    code: str | None = None
+    message: str | None = None
 
 
 class AlignedWindowKey(KeyMaterialFields):
@@ -357,11 +374,20 @@ class ConsensusReferenceRow(BaseModel):
     members: list[ConsensusReferenceLocation]
 
 
+class ConsensusReferenceReason(BaseModel):
+    """Why a propagated build lists no reference rows (e.g. all window-bounded)."""
+
+    code: str
+    message: str
+    details: dict[str, int] = Field(default_factory=dict)
+
+
 class ConsensusReferenceRowsResponse(BaseModel):
     build_id: str
     total: int
     next_after: int | None
     rows: list[ConsensusReferenceRow]
+    reason: ConsensusReferenceReason | None = None
 
 
 class ConsensusReferenceObservation(BaseModel):
@@ -411,8 +437,8 @@ class AnalysisCandidatesRequest(KeyMaterialFields, RegionFilterFields, MemoryOve
     #: "annotate" (default, non-destructive: each region gains ``heap``),
     #: "mask" (allocator metadata removed, ``stages.heap_masked``),
     #: "user_data" (only chunk user data kept, freed flagged,
-    #: ``stages.heap_outside_user_data``) or "off".
-    heap_policy: str = "annotate"
+    #: ``stages.heap_outside_user_data``) or "off" (``app.vocabulary``).
+    heap_policy: HeapPolicyName = "annotate"
     #: Consensus regime (NOT ``alignment``, the integer byte alignment): auto |
     #: virtual_address | module_relative | module_offset | file_offset.
     align_by: str = "auto"

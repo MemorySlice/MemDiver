@@ -895,7 +895,10 @@ def test_emitted_vol3_plugin_has_a_loadable_yar_sibling(tmp_path):
     # The load that was impossible before: rule text off disk, through the
     # scanner's own file intake (namespaced compile + content-addressed cache).
     rules = compile_rules(paths=[rule_path])
-    assert rule_names(rules) == ("SiblingProbe",)
+    # H13 re-pin: the recipe-v2 rule is named after the plugin module (its recipe
+    # name, ``<stem>``); the v1 rule took the ``name`` argument. Through the
+    # producer both are ``<name>`` (it writes ``<name>.py``).
+    assert rule_names(rules) == (plugin_path.stem,)
     # And it is the GOOD rule: the exact locator survived to the sidecar, so an
     # overlap can be sized from it and a hit can be scored for containment.
     assert max_pattern_length(rules) == len(hit["neighborhood_variance"])
@@ -935,6 +938,10 @@ def test_the_sibling_never_overwrites_the_plugin(tmp_path):
     ``Path.with_suffix`` would collapse onto the plugin itself; the plugin is
     the primary artifact and its bytes are what every caller returns, so the
     sidecar appends instead of replacing in that one case.
+
+    H13: the recipe-v2 default treats a non-``.py`` output path as a DIRECTORY
+    (``vol`` only imports ``.py`` modules) and writes ``<name>.py`` + ``<name>.yar``
+    inside it; the v1 ``.yar.yar`` append is pinned via ``template="v1"``.
     """
     from memdiver.engine.vol3_emit import emit_plugin_for_hit
     from tests._emit_pins import synth_hit
@@ -944,9 +951,16 @@ def test_the_sibling_never_overwrites_the_plugin(tmp_path):
         hit, reference, "OddSuffix", tmp_path / "oddly_named.yar",
     )
     assert "volatility3" in plugin_path.read_text()
-    sidecar = tmp_path / "oddly_named.yar.yar"
-    assert sidecar.is_file()
+    sidecar = plugin_path.with_suffix(".yar")
+    assert sidecar != plugin_path and sidecar.is_file()
     assert rule_names(compile_rules(paths=[sidecar])) == ("OddSuffix",)
+    v1_plugin = emit_plugin_for_hit(
+        hit, reference, "OddSuffix", tmp_path / "v1" / "oddly_named.yar", template="v1",
+    )
+    assert "volatility3" in v1_plugin.read_text()
+    v1_sidecar = tmp_path / "v1" / "oddly_named.yar.yar"
+    assert v1_sidecar.is_file()
+    assert rule_names(compile_rules(paths=[v1_sidecar])) == ("OddSuffix",)
 
 
 # ---------------------------------------------------------------------------

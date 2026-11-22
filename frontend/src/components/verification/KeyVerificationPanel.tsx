@@ -21,6 +21,7 @@ import {
 import { useHexStore } from "@/stores/hex-store";
 import type { HexViewMode } from "@/stores/hex-store";
 import { resolveRequestView, VIEW_LABEL_KEYS } from "./request-view";
+import { VERIFY_CIPHERS } from "./verify-ciphers";
 import { useDumpStore } from "@/stores/dump-store";
 import { usePipelineStore } from "@/stores/pipeline-store";
 import { useActiveDump } from "@/hooks/useActiveDump";
@@ -351,11 +352,9 @@ export function KeyVerificationPanel() {
             onChange={(e) => setCipher(e.target.value)}
             data-testid="verify-cipher-select"
           >
-            <option value="AES-128-CBC">AES-128-CBC</option>
-            <option value="AES-256-CBC">AES-256-CBC</option>
-            <option value="AES-128-GCM">AES-128-GCM</option>
-            <option value="AES-256-GCM">AES-256-GCM</option>
-            <option value="CHACHA20-POLY1305">CHACHA20-POLY1305</option>
+            {VERIFY_CIPHERS.map((name) => (
+              <option key={name} value={name}>{name}</option>
+            ))}
           </select>
         </label>
       </div>

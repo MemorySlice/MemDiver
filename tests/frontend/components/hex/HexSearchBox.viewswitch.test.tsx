@@ -23,8 +23,9 @@ describe("HexSearchBox view switch", () => {
     act(() => useHexStore.setState({
       searchOffsets: [4, 8],
       highlightedRegions: [
-        { offset: 4, length: 1, type: "search", label: "hit" },
-        { offset: 0, length: 1, type: "key_hit", label: "k" },
+        // Stamped the way the producers stamp them (replaceHighlightsOfKind).
+        { offset: 4, length: 1, type: "search", label: "hit", layer: "search" },
+        { offset: 0, length: 1, type: "key_hit", label: "k", layer: "key_hit" },
       ] as never,
     }));
     active.path = "/b.mdview";

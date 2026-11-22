@@ -5,10 +5,10 @@ import {
   KEYLOG_LABELS, MAX_KEYLOG_BYTES, countKeylogLines,
   type KeylogDraft, type KeylogSource,
 } from "./keylog-helpers";
+import { baseName } from "@/utils/path";
 
 const inputClass =
   "w-full px-1 py-0.5 text-xs rounded border border-[var(--md-border)] bg-[var(--md-bg-secondary)]";
-const baseName = (p: string) => p.split("/").pop() || p;
 
 export interface LoadedKeylog { name: string; text: string; lines: number }
 

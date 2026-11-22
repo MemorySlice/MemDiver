@@ -257,6 +257,28 @@ describe("chunkError", () => {
     );
     await failThenClear(() => useHexStore.getState().reset());
   });
+
+  it("ignores a failure that belongs to a previous dump or view", async () => {
+    for (const leave of [
+      () => useHexStore.getState().setDumpPath(DUMP_B, FILE_SIZE, "msl"),
+      () => useHexStore.getState().setViewMode("vas"),
+    ]) {
+      useHexStore.getState().reset();
+      useHexStore.setState({ viewMode: "raw" });
+      let fail!: (error: Error) => void;
+      fetchMock.mockReturnValueOnce(new Promise((_, reject) => { fail = reject; }));
+      useHexStore.getState().setDumpPath(DUMP_A, FILE_SIZE, "msl");
+      useHexStore.getState().ensureChunksLoaded(0, 10);
+
+      leave();
+      fail(new Error("A's raw fetch failed"));
+      await flush();
+
+      // The viewer is no longer on A's raw bytes, so A's failure is not its state.
+      expect(useHexStore.getState().chunkError).toBeNull();
+      expect(useHexStore.getState().pendingFetches.has(0)).toBe(false);
+    }
+  });
 });
 
 describe("HexViewer chunk-fetch effect dependencies", () => {

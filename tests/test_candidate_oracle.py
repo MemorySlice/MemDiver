@@ -238,6 +238,23 @@ def test_entropy_bits():
     assert co.entropy_bits(bytes(range(16))) == 4.0
 
 
+def test_entropy_bits_is_core_shannon_entropy_up_to_summation_order():
+    """The same quantity as ``core.entropy.shannon_entropy`` (edge + random inputs), within
+    float rounding; not bit-identical (summation order), which is why it does not delegate."""
+    import random
+
+    from memdiver.core.entropy import shannon_entropy
+
+    rng = random.Random(5)
+    inputs = [b"", b"\x00", b"\xff", bytes(64), b"A" * 4096, bytes(range(256))]
+    inputs += [rng.randbytes(size) for size in (16, 32, 64, 4096) for _ in range(50)]
+    inputs += [bytes(rng.choice(b"\x00\x01\x02") for _ in range(32)) for _ in range(50)]
+    for data in inputs:
+        assert co.entropy_bits(data) == pytest.approx(shannon_entropy(data), abs=1e-12)
+    for data in inputs[:6]:  # empty, one byte, all-same: exact
+        assert co.entropy_bits(data) == shannon_entropy(data)
+
+
 def test_prefilter_rejects_only_on_a_reason_and_a_broken_one_rejects_nothing():
     def broken(_key):
         raise RuntimeError("boom")

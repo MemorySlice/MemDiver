@@ -2,11 +2,13 @@ import { useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { readableFailure } from "@/api/client";
 import {
-  checkReference, fetchReferenceRows, type ReferenceCheck, type ReferenceJump, type ReferenceRow,
+  checkReference, fetchReferenceRows, type ReferenceCheck, type ReferenceEmptyReason,
+  type ReferenceJump, type ReferenceRow,
 } from "@/api/consensus-reference";
 import { useAppStore } from "@/stores/app-store";
 import { useConsensusStore } from "@/stores/consensus-store";
 import { useDumpStore } from "@/stores/dump-store";
+import { baseName } from "@/utils/path";
 
 function JumpButton({ location, label }: { location: ReferenceJump; label: string }) {
   const dump = useDumpStore((s) => s.dumps.find((entry) => entry.path === location.dump_path));
@@ -24,10 +26,26 @@ function JumpButton({ location, label }: { location: ReferenceJump; label: strin
   );
 }
 
+/** The server's reason codes this panel can say in the user's language. */
+const NO_HEAP_BOUNDED_ROWS = "consensus.reference_no_heap_bounded_rows";
+
+function EmptyRows({ reason }: { reason: ReferenceEmptyReason | null }) {
+  const { t } = useTranslation("dumps", { keyPrefix: "consensus.reference" });
+  if (reason?.code === NO_HEAP_BOUNDED_ROWS) {
+    return (
+      <p role="status" data-testid="reference-empty-reason" data-reason={reason.code}>
+        {t("noHeapBoundedRows", { count: reason.details.window_rows ?? 0 })}
+      </p>
+    );
+  }
+  return <p>{t("empty")}</p>;
+}
+
 function ReferenceForm({ consensusId, paths }: { consensusId: string; paths: string[] }) {
   const { t } = useTranslation("dumps", { keyPrefix: "consensus.reference" });
   const [buildId, setBuildId] = useState("");
   const [rows, setRows] = useState<ReferenceRow[]>([]);
+  const [reason, setReason] = useState<ReferenceEmptyReason | null>(null);
   const [next, setNext] = useState<number | null>(null);
   const [source, setSource] = useState("");
   const [target, setTarget] = useState("");
@@ -53,6 +71,7 @@ function ReferenceForm({ consensusId, paths }: { consensusId: string; paths: str
         return;
       }
       setRows((previous) => after === -1 ? page.rows : [...previous, ...page.rows]);
+      setReason(page.reason ?? null);
       setBuildId(page.build_id);
       setNext(page.next_after);
     } catch (err) {
@@ -95,7 +114,7 @@ function ReferenceForm({ consensusId, paths }: { consensusId: string; paths: str
       )}
       {busy && <p role="status">{t("loading")}</p>}
       {error && <p role="alert">{error}</p>}
-      {buildId && rows.length === 0 && <p>{t("empty")}</p>}
+      {buildId && rows.length === 0 && <EmptyRows reason={reason} />}
       {rows.length > 0 && (
         <form onSubmit={submit} className="space-y-2">
           <fieldset disabled={busy} className="space-y-2">
@@ -138,7 +157,7 @@ function ReferenceForm({ consensusId, paths }: { consensusId: string; paths: str
             {result.members.map((member) => (
               <li key={member.dump_index}>
                 <p className="truncate font-medium" title={member.source.dump_path}>
-                  {member.source.dump_path.split("/").pop()}
+                  {baseName(member.source.dump_path)}
                 </p>
                 <p>
                   {t(`status.${member.status}`)}

@@ -81,7 +81,10 @@ STAGE_ALIGNED, STAGE_UNALIGNED, STAGE_RESIDUE = "aligned", "unaligned", "residue
 STAGE_COMPLETION = "completion"
 #: What a proof says a key is: a cipher key, a MAC key, or neither / unknown.
 KIND_ENC, KIND_MAC, KIND_KEY = "enc", "mac", "key"
-#: A residue proof names its role in its detail (``...; mac key; ...``).
+#: A residue proof's role: its verdict's structured ``derived["role"]``, carried on the
+#: proof row as ``verdict_role``. A row without one (written before the field existed, or
+#: built by hand) falls back to the role its detail names (``...; mac key; ...``).
+VERDICT_ROLE = "verdict_role"
 _RESIDUE_ROLE = re.compile(r";\s*(enc|mac) key\b")
 _CHAIN_KIND = {"aes": KIND_ENC, "hmac": KIND_MAC, "chacha20": KIND_ENC}
 #: The residue oracle's role param: ``auto`` plays every role.
@@ -208,7 +211,12 @@ def prefilter_reason(oracle: Any, key: bytes) -> Optional[str]:
 
 
 def entropy_bits(data: bytes) -> float:
-    """Shannon entropy in bits per byte."""
+    """Shannon entropy in bits per byte.
+
+    The quantity :func:`memdiver.core.entropy.shannon_entropy` computes, but summed in
+    first-occurrence order: the two differ in the last bit on about a fifth of key-sized
+    inputs, and this value is pinned by every proof row's ``entropy`` / ``low_entropy``, so it
+    does not delegate (``tests/test_candidate_oracle.py``)."""
     if not data:
         return 0.0
     total = len(data)
@@ -223,11 +231,21 @@ def proof_kind(row: Mapping[str, Any]) -> str:
     """``enc`` / ``mac`` / ``key`` from a proof's chain (a residue proof: its own role)."""
     chain = str(row["chain"])
     if chain.startswith("pr:"):
-        found = _RESIDUE_ROLE.search(str(row.get("detail") or ""))
-        return found.group(1) if found else KIND_KEY
+        return residue_role(row)
     name = chain.split(":", 1)[1] if ":" in chain else chain
     return next((kind for prefix, kind in _CHAIN_KIND.items() if name.startswith(prefix)),
                 KIND_KEY)
+
+
+def residue_role(row: Mapping[str, Any]) -> str:
+    """A residue proof's own role: the verdict's ``verdict_role`` when the row carries one,
+    else the role its ``detail`` names; ``key`` when neither names one (ssh mode P,
+    wireguard: a key proven alone)."""
+    role = row.get(VERDICT_ROLE)
+    if role in (KIND_ENC, KIND_MAC, KIND_KEY):
+        return str(role)
+    found = _RESIDUE_ROLE.search(str(row.get("detail") or ""))
+    return found.group(1) if found else KIND_KEY
 
 
 def completion_roles(chain: Chain, oracle: Any
@@ -565,13 +583,17 @@ def _add(total: Optional[float], value: Optional[float]) -> Optional[float]:
 
 def _proof_row(chain: Chain, window: Window, result: MemoryVerdict) -> Dict[str, Any]:
     entropy = entropy_bits(window.key)
-    return {"rank": window.rank, "offset": window.offset, "va": window.va,
-            "va_hex": hex(window.va), "length": window.length, "chain": chain.label,
-            "kind": chain.kind, "stage": window.stage, "outcome": result.outcome,
-            "detail": result.verdict.detail,
-            "role": "%s@r%d+%d/%d" % (chain.label, window.rank, window.offset, window.length),
-            "key_id": key_id(window.key), "entropy": round(entropy, 3),
-            "low_entropy": entropy < LOW_ENTROPY_BITS, "_key": window.key}
+    row = {"rank": window.rank, "offset": window.offset, "va": window.va,
+           "va_hex": hex(window.va), "length": window.length, "chain": chain.label,
+           "kind": chain.kind, "stage": window.stage, "outcome": result.outcome,
+           "detail": result.verdict.detail,
+           "role": "%s@r%d+%d/%d" % (chain.label, window.rank, window.offset, window.length),
+           "key_id": key_id(window.key), "entropy": round(entropy, 3),
+           "low_entropy": entropy < LOW_ENTROPY_BITS, "_key": window.key}
+    role = result.verdict.derived.get("role") if chain.kind == PACKET_RESIDUE else None
+    if role is not None:  # additive: ssh modes A / C name the role; mode P, wireguard do not
+        row[VERDICT_ROLE] = str(role)
+    return row
 
 
 # --------------------------------------------------------------------------- group
@@ -660,6 +682,6 @@ __all__: Tuple[str, ...] = (
     "Chain", "DEFAULT_ALIGNMENT", "DEFAULT_BUDGET_S", "DEFAULT_CHAINS", "KIND_ENC", "KIND_KEY",
     "KIND_MAC", "LOW_ENTROPY_BITS", "OPT_IN_CHAINS", "RESIDUE_ALIGNMENT", "SweepPlan",
     "candidate_sweep", "cipher_state", "completion_roles", "derived_chain", "entropy_bits", "make_plan",
-    "proof_kind", "residue_chain", "role_lengths", "slot_agreement", "verify_built",
-    "word_order_canonical",
+    "VERDICT_ROLE", "proof_kind", "residue_chain", "residue_role", "role_lengths",
+    "slot_agreement", "verify_built", "word_order_canonical",
 )

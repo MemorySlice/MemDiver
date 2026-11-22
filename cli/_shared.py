@@ -3,8 +3,9 @@
 Leaf utilities used by the command handlers (``cli.dataset`` / ``cli.pipeline``
 / ``cli.consensus`` / ``cli.experiment`` / ``cli.inspect``) and by the parser
 construction in ``cli.main``. Extracted from the monolithic ``cli`` module
-(P3.1); depends only on ``memdiver.core`` and stdlib, never on the command
-modules, so it sits at the bottom of the CLI package's import graph.
+(P3.1); depends on ``memdiver.core``, the shared choice vocabularies
+(``memdiver.app.vocabulary``) and stdlib, never on the command modules, so it
+sits at the bottom of the CLI package's import graph.
 """
 
 import argparse
@@ -17,6 +18,7 @@ from pathlib import Path
 from memdiver.core.install_hints import (missing_package_message,
                                         native_runtime_message)
 from memdiver.core.service_errors import CapabilityError, ErrorCategory
+from memdiver.app import vocabulary
 
 logger = logging.getLogger("memdiver.cli")
 
@@ -54,32 +56,32 @@ def add_force_memory_argument(parser: argparse.ArgumentParser) -> None:
                         action="store_true", help=_FORCE_MEMORY_HELP)
 
 
-#: Allocators the heap parser understands (``auto`` lets the detector pick).
-#: Mirrors ``memdiver.heap.analyze.parse_allocator_hint``; spelled out here
-#: because this module depends only on ``core`` (parity is test-guarded).
-ALLOCATOR_CHOICES = ("auto", "ptmalloc2", "dlmalloc", "scudo",
-                     "mallocng", "jemalloc", "golang", "generic", "cpython",
-                     "segment_heap", "nt_heap")
-
-#: ``--allocator`` choices on the consensus-backed commands: ``off`` skips the
-#: heap analysis entirely.
-PIPELINE_ALLOCATOR_CHOICES = ALLOCATOR_CHOICES + ("off",)
-
-#: ``--allocator`` choices on the incremental session (``consensus-begin``)
-#: whose heap projections feed ``search-reduce``. The concrete names must equal
-#: ``memdiver.heap.registry.reduce_ready_kinds()`` (parity is test-guarded;
-#: this module depends only on ``core`` so it cannot import ``heap``).
-SEARCH_REDUCE_ALLOCATOR_CHOICES = ("auto", "cpython", "ptmalloc2", "segment_heap",
-                                   "off")
-
-#: ``--allocator`` choices on ``consensus-begin``. A ``--size`` session takes the
-#: reduce-ready names above; ``scudo`` (or ``auto`` without ``--size``) selects
-#: the Android Scudo collect session. ``scudo`` stays out of the set above: that
-#: pipeline pairs whole chunks and does not use heap-role reduction.
-CONSENSUS_BEGIN_ALLOCATOR_CHOICES = SEARCH_REDUCE_ALLOCATOR_CHOICES + ("scudo",)
-
-#: ``--heap-policy`` choices (``engine.candidate_pipeline.HEAP_POLICIES``).
-HEAP_POLICY_CHOICES = ("off", "annotate", "mask", "user_data")
+#: The CLI names for the shared choice vocabularies (``memdiver.app.vocabulary``,
+#: derived from their owners), so a new allocator / policy / view is a choice
+#: on every command without an edit here:
+#:
+#: * ``ALLOCATOR_CHOICES`` -- ``auto`` + every registered kind in
+#:   ``AllocatorKind`` declaration order (``ptmalloc2`` ... ``nt_heap``);
+#: * ``PIPELINE_ALLOCATOR_CHOICES`` -- the consensus-backed commands: ``off``
+#:   skips the heap analysis entirely;
+#: * ``SEARCH_REDUCE_ALLOCATOR_CHOICES`` -- the incremental session
+#:   (``consensus-begin``) whose heap projections feed ``search-reduce``: the
+#:   ``reduce_ready_kinds()`` (priority order) between ``auto`` and ``off``;
+#: * ``CONSENSUS_BEGIN_ALLOCATOR_CHOICES`` -- ``consensus-begin``: a ``--size``
+#:   session takes the reduce-ready names above; ``scudo`` (or ``auto`` without
+#:   ``--size``) selects the Android Scudo collect session, which pairs whole
+#:   chunks and does not use heap-role reduction;
+#: * ``HEAP_POLICY_CHOICES`` -- ``--heap-policy``
+#:   (``engine.candidate_pipeline.HEAP_POLICIES``);
+#: * ``VIEW_CHOICES`` -- ``--view`` byte views in ``ViewMode`` order
+#:   (``raw``, ``vas``, ``va``); ``VA_VIEW_CHOICES`` the VA-addressed subset.
+ALLOCATOR_CHOICES = vocabulary.ALLOCATOR_CHOICES
+PIPELINE_ALLOCATOR_CHOICES = vocabulary.PIPELINE_ALLOCATOR_CHOICES
+SEARCH_REDUCE_ALLOCATOR_CHOICES = vocabulary.SEARCH_REDUCE_ALLOCATOR_CHOICES
+CONSENSUS_BEGIN_ALLOCATOR_CHOICES = vocabulary.CONSENSUS_BEGIN_ALLOCATOR_CHOICES
+HEAP_POLICY_CHOICES = vocabulary.HEAP_POLICIES
+VIEW_CHOICES = vocabulary.VIEW_MODES
+VA_VIEW_CHOICES = vocabulary.VA_VIEW_MODES
 
 
 _ALLOCATOR_HELP = ("Heap allocator for the non-destructive heap-role annotation "

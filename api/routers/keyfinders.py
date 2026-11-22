@@ -23,6 +23,7 @@ from memdiver.api.dependencies import task_manager_or_503
 from memdiver.api.routers._common import SYNC_MAX_BYTES, StrictModel, submit_job
 from memdiver.api.routers.image import _case_target, _contained
 from memdiver.app import scan_plan, tools_keyfinders
+from memdiver.app.vocabulary import HeapPolicyName
 
 router = APIRouter()
 
@@ -35,7 +36,7 @@ class ScanRequest(StrictModel):
     view: Optional[str] = None
     offset: Optional[int] = None
     length: Optional[int] = None
-    heap_policy: str = "annotate"
+    heap_policy: HeapPolicyName = "annotate"
     params: Dict[str, Any] = Field(default_factory=dict)
     case_dir: Optional[str] = None
     limit: int = tools_keyfinders.DEFAULT_LIMIT

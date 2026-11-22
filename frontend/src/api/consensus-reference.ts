@@ -1,5 +1,6 @@
 import { keysForPaths } from "@/api/aligned-window";
 import { request } from "@/api/client";
+import { withSessionRegionFilter } from "@/stores/region-selection-store";
 import type { HexViewMode } from "@/stores/hex-store";
 
 export interface ReferenceJump {
@@ -17,11 +18,27 @@ export interface ReferenceRow {
   members: ReferenceJump[];
 }
 
+/** Why a propagated build lists no rows, when the server knows. */
+export interface ReferenceEmptyReason {
+  code: string;
+  message: string;
+  details: Record<string, number>;
+}
+
 interface ReferencePage {
   build_id: string;
   total: number;
   next_after: number | null;
   rows: ReferenceRow[];
+  /** Set when `total` is 0 for a known reason (e.g. window-bounded rows). */
+  reason?: ReferenceEmptyReason | null;
+}
+
+/** Would `POST /consensus` accept `propagate` (auto alignment) for these dumps? */
+export interface PropagationSupport {
+  available: boolean;
+  code: string | null;
+  message: string | null;
 }
 
 interface ReferenceSelection {
@@ -62,5 +79,13 @@ export function checkReference(consensusId: string, paths: string[], selection: 
   return request<ReferenceCheck>("/api/analysis/consensus/reference/check", {
     method: "POST",
     body: JSON.stringify({ consensus_id: consensusId, keys: keysForPaths(paths), ...selection }),
+  });
+}
+
+/** Preflight for the build's pointer-pairing option; nothing is built. */
+export function fetchPropagationSupport(paths: string[]) {
+  return request<PropagationSupport>("/api/analysis/consensus/propagation-support", {
+    method: "POST",
+    body: JSON.stringify(withSessionRegionFilter({ dump_paths: paths })),
   });
 }

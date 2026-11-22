@@ -57,8 +57,10 @@ def test_refuse_compressed_capture_passes_plain_and_unreadable_files(tmp_path):
 
 def test_emit_entropy_threshold_follows_key_length():
     from memdiver.architect.vol3_recipe import entropy_threshold_for
-    from memdiver.engine import vol3_emit
-    assert "entropy_threshold_for(key_length)" in inspect.getsource(vol3_emit)
+    from memdiver.architect import vol3_recipe
+    # H13: vol3_emit builds its recipe through the shared recipe_from_pattern.
+    assert "entropy_threshold_for(key_length)" in inspect.getsource(
+        vol3_recipe.recipe_from_pattern)
     assert entropy_threshold_for(16) < entropy_threshold_for(32)
 
 
@@ -67,7 +69,7 @@ def test_siblings_surfaces_default_to_one_member():
 
     from memdiver.api.routers import image as router
     from memdiver.cli.image import _add_siblings_parser
-    from memdiver.mcp_server import server
+    from memdiver.mcp_server.tool_families import image as server  # H12: tools moved here
 
     assert router.SiblingsRequest.model_fields["min_members"].default == 1
     assert inspect.signature(router.image_siblings_get).parameters["min_members"].default == 1 \

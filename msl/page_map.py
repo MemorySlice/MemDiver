@@ -26,35 +26,68 @@ class PageInterval:
         return self.start_page + self.count
 
 
+#: The 2-bit map value -> its PageState, without an enum call per page.
+_STATE_OF_BITS = tuple(PageState(bits) for bits in range(4))
+
+
 def decode_page_intervals(data: bytes, num_pages: int) -> List[PageInterval]:
-    """Decode PageStateMap into RLE intervals. O(pages) time, O(runs) space.
+    """Decode PageStateMap into RLE intervals. O(map bytes) time, O(runs) space.
 
     Fast path: if all bytes are zero (all CAPTURED), returns a single interval.
+    Pages past the end of ``data`` are FAILED.
     """
     if num_pages == 0:
         return []
-    needed_bytes = (num_pages + 3) // 4
-    if len(data) >= needed_bytes and all(data[i] == 0 for i in range(needed_bytes)):
+    needed_bytes = max(0, (num_pages + 3) // 4)
+    if len(data) >= needed_bytes and not any(data[:needed_bytes]):
         return [PageInterval(0, num_pages, PageState.CAPTURED)]
+    return _decode_runs(data, num_pages)
+
+
+def _decode_runs(data: bytes, num_pages: int) -> List[PageInterval]:
+    """The byte-skip decode behind :func:`decode_page_intervals`.
+
+    Works a map byte (four pages, MSB first) at a time: a byte whose four
+    pages all continue the current run (``state * 0x55``: 0x00, 0x55, 0xAA,
+    0xFF) is skipped without decoding its slots, and the pages the map does
+    not cover are one FAILED step, so a huge ``num_pages`` cannot stall it.
+    Same loop as the stdlib reader's in ``vol3plugins/msl_slim.py``.
+    """
     intervals: List[PageInterval] = []
-    current_state = None
-    run_start = 0
-    for i in range(num_pages):
-        byte_idx = i // 4
-        shift = 6 - 2 * (i % 4)
-        if byte_idx < len(data):
-            bits = (data[byte_idx] >> shift) & 0x03
-            state = PageState(bits)
-        else:
-            state = PageState.FAILED
-        if state != current_state:
-            if current_state is not None:
-                intervals.append(PageInterval(run_start, i - run_start, current_state))
-            current_state = state
-            run_start = i
-    if current_state is not None:
-        intervals.append(PageInterval(run_start, num_pages - run_start, current_state))
+    state, start = -1, 0
+    covered = min(num_pages, len(data) * 4)
+    for page in range(0, covered, 4):
+        byte = data[page >> 2]
+        if byte == state * 0x55:
+            continue
+        for slot in range(min(4, covered - page)):
+            bits = (byte >> (6 - 2 * slot)) & 0x03
+            if bits != state:
+                if state >= 0:
+                    intervals.append(PageInterval(
+                        start, page + slot - start, _STATE_OF_BITS[state]))
+                state, start = bits, page + slot
+    if covered < num_pages and state != PageState.FAILED:
+        if state >= 0:
+            intervals.append(PageInterval(
+                start, covered - start, _STATE_OF_BITS[state]))
+        state, start = PageState.FAILED, covered
+    if state >= 0:
+        intervals.append(PageInterval(
+            start, num_pages - start, _STATE_OF_BITS[state]))
     return intervals
+
+
+def expand_page_intervals(intervals: List[PageInterval]) -> List[PageState]:
+    """The per-page state list the *intervals* describe (one entry per page).
+
+    How a region's ``page_states`` is derived from its already-decoded
+    ``page_intervals`` instead of decoding the PageStateMap a second time.
+    """
+    states: List[PageState] = []
+    for interval in intervals:
+        states += [interval.state] * interval.count
+    return states
 
 
 def decode_page_state_map(data: bytes, num_pages: int) -> List[PageState]:
@@ -62,11 +95,7 @@ def decode_page_state_map(data: bytes, num_pages: int) -> List[PageState]:
 
     Prefer decode_page_intervals() for new code.
     """
-    return [
-        interval.state
-        for interval in decode_page_intervals(data, num_pages)
-        for _ in range(interval.count)
-    ]
+    return expand_page_intervals(decode_page_intervals(data, num_pages))
 
 
 def iter_captured_ranges(
@@ -132,7 +161,20 @@ def count_captured_pages(page_states_or_intervals) -> int:
             iv.count for iv in page_states_or_intervals
             if iv.state == PageState.CAPTURED
         )
+    if isinstance(page_states_or_intervals, (list, tuple)):
+        return page_states_or_intervals.count(PageState.CAPTURED)  # C-speed
     return sum(1 for s in page_states_or_intervals if s == PageState.CAPTURED)
+
+
+def count_region_captured_pages(region) -> int:
+    """CAPTURED page count of one region, from its intervals when it has them.
+
+    O(runs) for a decoded region, whose ``page_states`` is expanded from its
+    ``page_intervals`` (both describe the same PageStateMap); a region built
+    with the per-page list only is counted from that list.
+    """
+    intervals = getattr(region, "page_intervals", None)
+    return count_captured_pages(intervals or region.page_states)
 
 
 def get_region_page_data(reader, region) -> bytes:
@@ -145,6 +187,6 @@ def get_region_page_data(reader, region) -> bytes:
     payload = reader.read_block_payload(region.block_header)
     map_bytes = ((region.num_pages + 3) // 4 + 7) & ~7
     data_start = 0x20 + map_bytes
-    num_captured = count_captured_pages(region.page_states)
+    num_captured = count_region_captured_pages(region)
     end = data_start + num_captured * region.page_size
     return payload[data_start:end]

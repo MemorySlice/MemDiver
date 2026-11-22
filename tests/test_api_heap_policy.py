@@ -102,10 +102,26 @@ def test_defaults_match_the_producers(client, spy, two_dumps):
     assert captured["allocator"] == "auto"
 
 
-def test_unknown_heap_policy_is_a_400(client, two_dumps):
+def test_unknown_heap_policy_is_a_422_naming_the_policies(client, two_dumps):
+    # heap_policy is a schema enum (app.vocabulary.HeapPolicyName): request
+    # validation rejects it before the producer runs, listing the valid words.
     resp = client.post("/api/analysis/candidates", json={
         "dump_paths": two_dumps, "heap_policy": "drop"})
-    assert resp.status_code == 400, resp.text
+    assert resp.status_code == 422, resp.text
+    (error,) = resp.json()["detail"]
+    assert error["loc"] == ["body", "heap_policy"]
+    assert all(p in error["msg"] for p in ("off", "annotate", "mask", "user_data"))
+
+
+def test_unknown_allocator_is_a_422_naming_every_kind(client, two_dumps):
+    from memdiver.app.vocabulary import PIPELINE_ALLOCATOR_CHOICES
+
+    resp = client.post("/api/analysis/candidates", json={
+        "dump_paths": two_dumps, "allocator": "ptmaloc2"})
+    assert resp.status_code == 422, resp.text
+    (error,) = resp.json()["detail"]
+    assert error["loc"] == ["body", "allocator"]
+    assert all(f"'{name}'" in error["msg"] for name in PIPELINE_ALLOCATOR_CHOICES)
 
 
 @pytest.fixture

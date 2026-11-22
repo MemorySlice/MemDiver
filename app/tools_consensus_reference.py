@@ -1,10 +1,14 @@
 """Shared wire contract for the cross-capture reference diagnostic."""
 
+import bisect
 import hashlib
 import json
+import threading
+from collections import OrderedDict
 from contextlib import ExitStack
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from pathlib import Path
+from typing import Any
 
 from memdiver.app.tools_consensus import (
     _effective_region_filter,
@@ -16,27 +20,94 @@ from memdiver.app.tools_consensus import (
 from memdiver.core.service_errors import CapabilityError, ErrorCategory
 from memdiver.engine.consensus import ConsensusVector
 from memdiver.engine.consensus_reference import (
-    compare_reference, eligible_rows, require_reference_propagation, select_reference,
+    ReferenceRow, compare_reference, eligible_rows, empty_reason,
+    require_reference_propagation, select_reference,
 )
-from memdiver.engine.consensus_service import build_consensus, open_consensus_sources
+from memdiver.engine.consensus_service import (
+    build_consensus, capture_versions, open_consensus_sources,
+)
 from memdiver.heap.memory import VaMemory
+
+#: Reference indexes kept for the dump_paths surfaces (MCP, web without a
+#: consensus_id). Each holds rows and VAs only -- never the slab -- so the bound
+#: is on how many selections stay warm, not on memory per entry.
+_INDEX_CACHE_SIZE = 8
+_index_cache: "OrderedDict[tuple, _ReferenceIndex]" = OrderedDict()
+_index_cache_lock = threading.Lock()
+
+
+@dataclass(frozen=True)
+class _ReferenceIndex:
+    """What a rows page or a check needs from a propagated build."""
+
+    dump_paths: tuple[str, ...]
+    region_filter: str | None
+    capture_versions: Any
+    rows: dict[int, ReferenceRow]
+    #: ``rows``' slab offsets, ascending: the bisect key a page starts from.
+    offsets: tuple[int, ...]
+    build_id: str
+    reason: dict[str, Any] | None
+
+
+def _index_of(consensus: ConsensusVector) -> _ReferenceIndex:
+    """The build's reference index, derived once and kept on the build."""
+    if consensus.reference_index is None:
+        rows = eligible_rows(consensus)
+        consensus.reference_index = _ReferenceIndex(
+            tuple(consensus.dump_paths), consensus.region_filter,
+            consensus.reference_capture_versions, rows, tuple(sorted(rows)),
+            _build_id(consensus, rows), empty_reason(consensus, rows),
+        )
+    return consensus.reference_index
+
+
+def _key_material_digest(key_material) -> str | None:
+    """A cache-key stand-in for the build's key material (never the key itself)."""
+    if not key_material:
+        return None
+    return hashlib.sha256(repr(sorted(key_material.items())).encode()).hexdigest()
 
 
 def _reference_build(
     dump_paths=None, *, normalize=False, region_filter=None, key_material_by_path=None,
     force=False, allocator="auto", mixed_ok=False, align_by="auto", frames="all",
     propagate=False,
-):
+) -> _ReferenceIndex:
+    """Build (or reuse) the propagated consensus over *dump_paths*.
+
+    Every rows page and every check names its dumps again, so without the cache
+    each call rebuilt the whole propagated consensus. The key carries each
+    capture's file identity, so a rewritten dump is a miss, not a stale hit.
+    """
     paths = [str(Path(path).expanduser()) for path in dump_paths or []]
     if len(paths) < 2:
         raise CapabilityError("Need at least 2 dumps to build a consensus")
     require_reference_propagation(propagate)
     _single_cohort(paths, mixed_ok)
-    return build_consensus(
-        paths, normalize=normalize, region_filter=_effective_region_filter(None, region_filter),
-        key_material=_shared_key_material(paths, key_material_by_path),
+    region = _effective_region_filter(None, region_filter)
+    key_material = _shared_key_material(paths, key_material_by_path)
+    key = (tuple(paths), normalize, region, allocator, align_by, frames,
+           _key_material_digest(key_material), capture_versions(paths))
+    with _index_cache_lock:
+        if key in _index_cache:
+            _index_cache.move_to_end(key)
+            return _index_cache[key]
+    index = _index_of(build_consensus(
+        paths, normalize=normalize, region_filter=region, key_material=key_material,
         force=force, allocator=allocator, alignment=align_by, frames=frames, propagate=propagate,
-    )
+    ))
+    with _index_cache_lock:
+        _index_cache[key] = index
+        while len(_index_cache) > _INDEX_CACHE_SIZE:
+            _index_cache.popitem(last=False)
+    return index
+
+
+def _resolve_index(consensus, key_material_by_path, build_options) -> _ReferenceIndex:
+    if consensus is not None:
+        return _index_of(consensus)
+    return _reference_build(key_material_by_path=key_material_by_path, **build_options)
 
 
 def _build_id(consensus: ConsensusVector, rows) -> str:
@@ -55,19 +126,17 @@ def _stale_build() -> CapabilityError:
     )
 
 
-def _require_current_captures(consensus: ConsensusVector) -> None:
-    from memdiver.engine.consensus_service import capture_versions
-
-    if consensus.reference_capture_versions != capture_versions(consensus.dump_paths):
+def _require_current_captures(index: _ReferenceIndex) -> None:
+    if index.capture_versions != capture_versions(index.dump_paths):
         raise _stale_build()
 
 
-def _open_members(stack, consensus, key_material_by_path):
+def _open_members(stack, index: _ReferenceIndex, key_material_by_path):
     sources = []
-    for path in consensus.dump_paths:
+    for path in index.dump_paths:
         sources.extend(stack.enter_context(open_consensus_sources(
             [path], key_material=_key_material_for(key_material_by_path, path),
-            region_filter=consensus.region_filter,
+            region_filter=index.region_filter,
         )))
     return sources
 
@@ -91,25 +160,26 @@ def reference_rows_result(
             "Use after >= -1 and a row limit between 1 and 500",
             code="consensus.reference_invalid_page",
         )
-    if consensus is None:
-        consensus = _reference_build(key_material_by_path=key_material_by_path, **build_options)
-    rows = eligible_rows(consensus)
-    _require_current_captures(consensus)
-    page = [row for offset, row in rows.items() if offset > after][:limit + 1]
+    index = _resolve_index(consensus, key_material_by_path, build_options)
+    _require_current_captures(index)
+    start = bisect.bisect_right(index.offsets, after)
+    page = [index.rows[offset] for offset in index.offsets[start:start + limit + 1]]
     with ExitStack() as stack:
-        members = _locators(_open_members(stack, consensus, key_material_by_path)) if page else []
+        members = _locators(_open_members(stack, index, key_material_by_path)) if page else []
         items = [
             {"slab_offset": row.slab_offset, "length": row.length, "label": row.label,
              "state": row.state, "members": [_jump(member, va)
                                              for member, va in zip(members, row.vas)]}
             for row in page[:limit]
         ]
-    _require_current_captures(consensus)
+    _require_current_captures(index)
     return {
-        "build_id": _build_id(consensus, rows),
-        "total": len(rows),
+        "build_id": index.build_id,
+        "total": len(index.rows),
         "next_after": page[limit - 1].slab_offset if len(page) > limit else None,
         "rows": items,
+        # Why ``total`` is 0 when the build knows (e.g. window-bounded rows).
+        "reason": index.reason,
     }
 
 
@@ -118,15 +188,13 @@ def reference_check_result(
     consensus: ConsensusVector | None = None,
     key_material_by_path=None, **build_options,
 ):
-    if consensus is None:
-        consensus = _reference_build(key_material_by_path=key_material_by_path, **build_options)
-    rows = eligible_rows(consensus)
-    if build_id != _build_id(consensus, rows):
+    index = _resolve_index(consensus, key_material_by_path, build_options)
+    if build_id != index.build_id:
         raise _stale_build()
-    source, target = select_reference(rows, source_row, byte_offset, target_row)
-    _require_current_captures(consensus)
+    source, target = select_reference(index.rows, source_row, byte_offset, target_row)
+    _require_current_captures(index)
     with ExitStack() as stack:
-        members = _locators(_open_members(stack, consensus, key_material_by_path))
+        members = _locators(_open_members(stack, index, key_material_by_path))
         statuses = compare_reference(source, byte_offset, target, [m[2] for m in members])
         results = [
             {"dump_index": index, "status": status, "target_offset": delta,
@@ -134,7 +202,7 @@ def reference_check_result(
              "expected_target": _jump(member, target.vas[index])}
             for index, (member, (status, delta)) in enumerate(zip(members, statuses))
         ]
-    _require_current_captures(consensus)
+    _require_current_captures(index)
     return {
         "build_id": build_id, "source_row": source_row, "byte_offset": byte_offset,
         "target_row": target_row, "members": results,

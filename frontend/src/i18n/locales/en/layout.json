@@ -30,6 +30,17 @@
     "agent": "agent"
   },
   "bottomTabs": {
+    "analysis": "analysis",
+    "results": "results",
+    "strings": "strings",
+    "verify-key": "verify key",
+    "pipeline": "pipeline",
+    "entropy": "entropy",
+    "consensus": "consensus",
+    "live-consensus": "live consensus",
+    "architect": "architect",
+    "experiment": "experiment",
+    "convergence": "convergence",
     "vol3-runs": "Results",
     "variance": "variance",
     "vas": "vas",

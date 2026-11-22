@@ -1,4 +1,11 @@
-"""Explicit offline capture verification and protocol adapter registration."""
+"""Explicit offline capture verification and protocol adapter registration.
+
+One :class:`CaptureAdapter` per protocol (:data:`ADAPTERS`): :func:`verify_capture`,
+:func:`inspect_capture` and protocol detection (``protocol_detect``) all read it, so a
+protocol is one :func:`register_capture_adapter` entry. Where a protocol leaves the generic
+path (native frames for its native key type, else TShark) it says so in its
+:class:`VerifyHooks` / :class:`InspectHooks`, never in a ``protocol == ...`` branch here.
+"""
 
 from __future__ import annotations
 
@@ -8,16 +15,14 @@ import os
 import re
 import shutil
 import struct
-import subprocess
+import subprocess  # nosec B404 -- runs only the resolved tshark binary, argv list, no shell
 from functools import cached_property
 from itertools import islice
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Thread
 from typing import Callable
-
-import dpkt
 
 from memdiver.engine.resources.challenge import DecryptionChallenge
 from memdiver.engine.resources.oracle import ResourceOracle
@@ -49,7 +54,54 @@ class TsharkRule:
 
 
 @dataclass(frozen=True)
+class CaptureRequest:
+    """One explicit verification request, as :func:`verify_capture` received it."""
+
+    path: Path
+    protocol: str
+    key_type: str
+    candidate: bytes
+    frames: set[int] | None
+    metadata: dict
+    decode_as: str
+    use_tshark: bool
+
+
+@dataclass(frozen=True)
+class VerifyHooks:
+    """Where one protocol's verification leaves the generic path; every hook is optional."""
+
+    #: The whole verification by MemDiver's own session parser, before out-of-tree oracles
+    #: load (TLS).
+    sessions: Callable[[CaptureRequest], CaptureResult] | None = None
+    #: A native check tried before TShark; ``None`` falls through to TShark (DTLS 1.2).
+    before_tshark: Callable[[CaptureRequest], CaptureResult | None] | None = None
+    #: A display filter narrowing the protected frames to the candidate's (QUIC: one
+    #: direction of one connection).
+    tshark_scope: Callable[[Tshark, CaptureRequest, str], str] | None = None
+    #: Key-log lines for ``metadata["auxiliary_keys"]`` (WireGuard); ``None`` refuses them.
+    auxiliary_keys: Callable[[CaptureAdapter, str, dict, dict], str] | None = None
+    #: Key-log lines TShark needs beside the candidate's and never scores (QUIC).
+    companion_keys: Callable[[CaptureRequest], str] | None = None
+
+
+@dataclass(frozen=True)
+class InspectHooks:
+    """What one protocol adds to the capture inventory; every hook is optional."""
+
+    #: Protected-frame filters beyond the TShark rules' own ``protected`` filters.
+    protected: tuple[str, ...] = ()
+    #: Prerequisites no capture carries, so every session lacks them (OpenVPN).
+    missing: tuple[str, ...] = ()
+    #: Sessions found natively when TShark is unavailable, for an inventory naming this
+    #: protocol or none (DTLS).
+    fallback: Callable[[CaptureAdapter, Path, str], list[dict]] | None = None
+
+
+@dataclass(frozen=True)
 class CaptureAdapter:
+    """One protocol: verification, inventory and detection all read this entry."""
+
     protocol: str
     dissector: str
     versions: tuple[str, ...]
@@ -58,6 +110,15 @@ class CaptureAdapter:
     native: Callable[[bytes, dict], DecryptionChallenge | None] | None = None
     native_key_type: str | None = None
     session_identifier: tuple[str, str, str] | None = None
+    verify: VerifyHooks = field(default_factory=VerifyHooks)
+    inspect: InspectHooks = field(default_factory=InspectHooks)
+    #: Protocol detection's one-line report of a capture carrying it (``{n}``: the count).
+    detection: str = ""
+
+    @property
+    def resource_type(self) -> str:
+        """The ``resource_type`` a verification resource for this protocol registers under."""
+        return f"{self.protocol}-pcap"
 
 
 ADAPTERS: dict[str, CaptureAdapter] = {}
@@ -92,14 +153,16 @@ class Tshark:
         limit = 8 * 1024 * 1024
         output = bytearray()
         try:
-            with subprocess.Popen(
+            with subprocess.Popen(  # nosec B603 -- absolute resolved tshark, fixed argv, scrubbed env, no shell
                 [self.executable, "-n", *args], env=self.env,
                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL, cwd=self.root,
             ) as process:
                 def drain() -> None:
-                    assert process.stdout is not None
-                    while chunk := process.stdout.read(65536):
+                    stdout = process.stdout
+                    if stdout is None:  # stdout=PIPE always opens one; nothing to drain otherwise
+                        return
+                    while chunk := stdout.read(65536):
                         output.extend(chunk)
                         if len(output) > limit:
                             process.kill()
@@ -130,8 +193,8 @@ class Tshark:
             args.extend(["-d", decode_as])
         if display:
             args.extend(["-Y", display])
-        for field in fields:
-            args.extend(["-e", field])
+        for name in fields:
+            args.extend(["-e", name])
         return [line.split("\t") for line in self.run(args).splitlines()]
 
     @cached_property
@@ -147,6 +210,13 @@ def _identifier(metadata: dict, name: str, size: int) -> str:
     if not isinstance(value, str) or not re.fullmatch(rf"[a-fA-F0-9]{{{size * 2}}}", value):
         raise CaptureUnavailable(f"session metadata requires {name} ({size} bytes in hex)")
     return value.lower()
+
+
+def _optional_client_random(metadata: dict) -> bytes | None:
+    """The session's ``client_random`` when the metadata names one (validated), else None."""
+    if not metadata.get("client_random"):
+        return None
+    return bytes.fromhex(_identifier(metadata, "client_random", 32))
 
 
 def _tls_line(key: bytes, label: str, metadata: dict) -> str:
@@ -196,10 +266,122 @@ def _openvpn(payload: bytes, metadata: dict) -> DecryptionChallenge | None:
     )
 
 
+# --------------------------------------------------------------------------- protocol hooks
+
+
+def _verify_tls_sessions(request: CaptureRequest) -> CaptureResult:
+    """TLS: the parsed sessions' records, natively; never TShark, never selected frames."""
+    from memdiver.engine.resources.tls_pcap import PcapParseError, TlsPcapResource
+
+    if request.decode_as or request.frames:
+        raise CaptureUnavailable("native TLS verification uses parsed sessions")
+    try:
+        random = _optional_client_random(request.metadata)
+        oracle = ResourceOracle(TlsPcapResource(request.path, client_random=random))
+    except PcapParseError as exc:
+        raise CaptureUnavailable("capture has no eligible TLS records or is unreadable") from exc
+    if not len(oracle):
+        raise CaptureUnavailable("no eligible TLS records")
+    if oracle.verify(request.candidate):
+        return CaptureResult("key_verified", request.protocol, evidence="native_tls_record")
+    return CaptureResult(NO_MATCH, request.protocol)
+
+
+def _verify_dtls_client_random(request: CaptureRequest) -> CaptureResult | None:
+    """DTLS 1.2: a ``CLIENT_RANDOM`` master secret against a native record (unless
+    ``use_tshark``); None when there is no supported record, so TShark decides."""
+    if request.key_type != "CLIENT_RANDOM" or request.use_tshark:
+        return None
+    from memdiver.engine.resources.dtls_pcap import DtlsPcapResource
+
+    random = _optional_client_random(request.metadata)
+    try:
+        oracle = ResourceOracle(DtlsPcapResource(request.path, random, request.frames, request.decode_as))
+    except ValueError as exc:
+        raise CaptureUnavailable(str(exc)) from exc
+    if not len(oracle):
+        return None
+    record = oracle.matching_tls12_record(request.candidate)
+    if record:
+        return CaptureResult("key_verified", request.protocol, record.frame, "aead_tag")
+    return CaptureResult(NO_MATCH, request.protocol)
+
+
+def _quic_scope(tshark: Tshark, request: CaptureRequest, decode: str) -> str:
+    """QUIC: the frames of the selected ClientHello's connection in the key's direction."""
+    random = _identifier(request.metadata, "client_random", 32)
+    fields = ("udp.stream", "udp.srcport", "ip.src", "ipv6.src")
+    hello = f"quic && tls.handshake.type == 1 && tls.handshake.random == {':'.join(random[i:i+2] for i in range(0, 64, 2))}"
+    rows = {tuple(row) for row in tshark.fields(request.path, fields, hello, decode)}
+    if len(rows) != 1:
+        raise CaptureUnavailable("QUIC requires an unambiguous ClientHello for the selected client_random")
+    stream, port, ipv4, ipv6 = rows.pop()
+    try:
+        address = ipaddress.ip_address(ipv4 or ipv6)
+        endpoint = f"ip{'' if address.version == 4 else 'v6'}.src == {address} && udp.srcport == {int(port)}"
+        stream_filter = f"udp.stream == {int(stream)}"
+    except ValueError as exc:
+        raise CaptureUnavailable("could not identify the QUIC client endpoint") from exc
+    direction = f"({endpoint})" if request.key_type.startswith("CLIENT") else f"!({endpoint})"
+    return f"{stream_filter} && {direction}"
+
+
+def _quic_companion_keys(request: CaptureRequest) -> str:
+    """TShark initializes both 1-RTT directions together: a placeholder for the opposite
+    direction, never scored."""
+    opposite = "SERVER" if request.key_type.startswith("CLIENT") else "CLIENT"
+    return _tls_line(bytes(len(request.candidate)), f"{opposite}_TRAFFIC_SECRET_0", request.metadata) + "\n"
+
+
+def _wireguard_auxiliary_lines(
+    adapter: CaptureAdapter, candidate_type: str, auxiliary: dict, metadata: dict,
+) -> str:
+    """WireGuard: up to 16 keys per supported type other than the candidate's."""
+    lines = []
+    for label, encoded in auxiliary.items():
+        if label not in adapter.tshark or label == candidate_type:
+            raise CaptureUnavailable("auxiliary WireGuard key types must be supported and distinct from the candidate type")
+        values = encoded if isinstance(encoded, list) else [encoded]
+        if len(values) > 16:
+            raise CaptureUnavailable("too many auxiliary WireGuard keys")
+        for value in values:
+            key = bytes.fromhex(_identifier({label: value}, label, 32))
+            lines.append(_wg_line(key, label, metadata) + "\n")
+    return "".join(lines)
+
+
+def _dtls_inventory(adapter: CaptureAdapter, path: Path, decode_as: str) -> list[dict]:
+    """DTLS sessions by ``client_random`` from the native parser (no TShark)."""
+    from memdiver.engine.resources.dtls_pcap import DtlsPcapResource
+
+    sessions: dict[str, set[int]] = {}
+    try:
+        for record in DtlsPcapResource(path, decode_as=decode_as).challenges():
+            if record.frame is not None and record.derivation and record.derivation.client_random:
+                random = record.derivation.client_random.hex()
+                sessions.setdefault(random, set()).add(record.frame)
+    except ValueError:
+        pass
+    return [{
+        "protocol": adapter.protocol, "stream": random,
+        "protected_frames": sorted(frames)[:256],
+        "protected_frame_count": len(frames),
+        "missing_prerequisites": [],
+        "unsupported_key_types": [key for key in adapter.tshark if key != "CLIENT_RANDOM"],
+        "session_identifiers": {"client_random": [random]},
+    } for random, frames in sessions.items()]
+
+
+# --------------------------------------------------------------------------- the protocol table
+
+
 register_capture_adapter(CaptureAdapter(
     "tls", "tls", ("1.2", "1.3"), ("handshake and authenticated records",), {},
     native_key_type="master_or_traffic_secret",
     session_identifier=("client_random", "tls.handshake.random", "tls.handshake.type == 1"),
+    verify=VerifyHooks(sessions=_verify_tls_sessions),
+    inspect=InspectHooks(protected=("tls.record.content_type == 23 || tls.record.opaque_type == 23",)),
+    detection="TLS record layer on {n} connection(s)",
 ))
 register_capture_adapter(CaptureAdapter(
     "dtls", "dtls", ("1.2", "1.3"),
@@ -215,6 +397,9 @@ register_capture_adapter(CaptureAdapter(
                       "CLIENT_TRAFFIC_SECRET_0", "SERVER_TRAFFIC_SECRET_0")
     },
     session_identifier=("client_random", "dtls.handshake.random", "dtls.handshake.type == 1"),
+    verify=VerifyHooks(before_tshark=_verify_dtls_client_random),
+    inspect=InspectHooks(fallback=_dtls_inventory),
+    detection="DTLS record layer on {n} UDP association(s)",
 ))
 register_capture_adapter(CaptureAdapter(
     "quic", "quic", ("v1", "v2"),
@@ -228,6 +413,8 @@ register_capture_adapter(CaptureAdapter(
         for label in ("CLIENT_TRAFFIC_SECRET_0", "SERVER_TRAFFIC_SECRET_0")
     },
     session_identifier=("client_random", "tls.handshake.random", "tls.handshake.type == 1"),
+    verify=VerifyHooks(tshark_scope=_quic_scope, companion_keys=_quic_companion_keys),
+    detection="QUIC long-header packets on {n} UDP association(s)",
 ))
 register_capture_adapter(CaptureAdapter(
     "ssh", "ssh", ("2",), ("key exchange and authenticated encrypted packets", "cookie"),
@@ -239,6 +426,7 @@ register_capture_adapter(CaptureAdapter(
         for label in ("SHARED_SECRET", "PRIVATE_KEY")
     },
     session_identifier=("cookie", "ssh.cookie", "ssh.cookie"),
+    detection="SSH transport banner on {n} connection(s)",
 ))
 register_capture_adapter(CaptureAdapter(
     "wireguard", "wg", ("1",),
@@ -252,49 +440,31 @@ register_capture_adapter(CaptureAdapter(
                       "LOCAL_EPHEMERAL_PRIVATE_KEY", "PRESHARED_KEY")
     },
     _wireguard, "transport_key",
+    verify=VerifyHooks(auxiliary_keys=_wireguard_auxiliary_lines),
+    inspect=InspectHooks(protected=("wg.type == 4",)),
+    detection="WireGuard transport on {n} UDP association(s)",
 ))
 register_capture_adapter(CaptureAdapter(
     "openvpn", "openvpn", ("legacy AEAD data channel",),
     ("selected UDP data frames", "cipher", "framing", "implicit_iv"),
     {}, _openvpn, "data_key",
+    inspect=InspectHooks(protected=("udp && (openvpn.opcode == 6 || openvpn.opcode == 9)",),
+                         missing=("cipher", "framing", "implicit_iv")),
+    detection="OpenVPN on {n} association(s)",
 ))
 
 
-def _quic_scope(tshark: Tshark, path: Path, decode: str, key_type: str, metadata: dict) -> str:
-    random = _identifier(metadata, "client_random", 32)
-    fields = ("udp.stream", "udp.srcport", "ip.src", "ipv6.src")
-    hello = f"quic && tls.handshake.type == 1 && tls.handshake.random == {':'.join(random[i:i+2] for i in range(0, 64, 2))}"
-    rows = {tuple(row) for row in tshark.fields(path, fields, hello, decode)}
-    if len(rows) != 1:
-        raise CaptureUnavailable("QUIC requires an unambiguous ClientHello for the selected client_random")
-    stream, port, ipv4, ipv6 = rows.pop()
-    try:
-        address = ipaddress.ip_address(ipv4 or ipv6)
-        endpoint = f"ip{'' if address.version == 4 else 'v6'}.src == {address} && udp.srcport == {int(port)}"
-        stream_filter = f"udp.stream == {int(stream)}"
-    except ValueError as exc:
-        raise CaptureUnavailable("could not identify the QUIC client endpoint") from exc
-    direction = f"({endpoint})" if key_type.startswith("CLIENT") else f"!({endpoint})"
-    return f"{stream_filter} && {direction}"
+# --------------------------------------------------------------------------- shared machinery
 
 
-def _auxiliary_wireguard_lines(adapter: CaptureAdapter, candidate_type: str, metadata: dict) -> str:
+def _auxiliary_lines(adapter: CaptureAdapter, candidate_type: str, metadata: dict) -> str:
+    """Key-log lines for ``metadata["auxiliary_keys"]``; only an adapter with the hook takes any."""
     auxiliary = metadata.get("auxiliary_keys", {})
     if not auxiliary:
         return ""
-    if adapter.protocol != "wireguard" or not isinstance(auxiliary, dict):
+    if adapter.verify.auxiliary_keys is None or not isinstance(auxiliary, dict):
         raise CaptureUnavailable("auxiliary keys are supported only for WireGuard")
-    lines = []
-    for label, encoded in auxiliary.items():
-        if label not in adapter.tshark or label == candidate_type:
-            raise CaptureUnavailable("auxiliary WireGuard key types must be supported and distinct from the candidate type")
-        values = encoded if isinstance(encoded, list) else [encoded]
-        if len(values) > 16:
-            raise CaptureUnavailable("too many auxiliary WireGuard keys")
-        for value in values:
-            key = bytes.fromhex(_identifier({label: value}, label, 32))
-            lines.append(_wg_line(key, label, metadata) + "\n")
-    return "".join(lines)
+    return adapter.verify.auxiliary_keys(adapter, candidate_type, auxiliary, metadata)
 
 
 def _decode_argument(adapter: CaptureAdapter, decode_as: str) -> str:
@@ -307,6 +477,8 @@ def _decode_argument(adapter: CaptureAdapter, decode_as: str) -> str:
 
 
 def _udp_packets(path: Path):
+    import dpkt
+
     from memdiver.engine.resources.protocol_detect import _extract_udp
     from memdiver.engine.resources.tls_pcap import _open_reader
 
@@ -325,7 +497,8 @@ class NativeCaptureResource:
     def __init__(self, adapter: CaptureAdapter, path: Path, frames: set[int], metadata: dict) -> None:
         self.protocol = adapter.protocol
         self.records: dict[int, DecryptionChallenge] = {}
-        assert adapter.native is not None
+        if adapter.native is None:
+            raise CaptureUnavailable(f"{adapter.protocol} has no native frame verifier")
         if not frames:
             raise CaptureUnavailable("native verification requires selected UDP frames")
         for frame, payload in _udp_packets(path):
@@ -351,137 +524,154 @@ def native_capture_resource(protocol: str, config: dict) -> NativeCaptureResourc
         raise ValueError(str(exc)) from exc
 
 
+# --------------------------------------------------------------------------- verification
+
+
 def verify_capture(
     path: Path, protocol: str, key_type: str, candidate: bytes, *,
     frames: set[int] | None = None, metadata: dict | None = None, decode_as: str = "",
     resource_type: str = "", use_tshark: bool = False,
 ) -> CaptureResult:
     """Verify one explicitly selected candidate. Return only frame evidence."""
-    from memdiver.engine.resources.builtin_oracle import build_oracle, registered_resource_types
-    from memdiver.engine.resources.tls_pcap import PcapParseError, TlsPcapResource
-
-    path = path.resolve()
-    metadata = metadata or {}
+    request = CaptureRequest(path.resolve(), protocol, key_type, candidate, frames,
+                             metadata or {}, decode_as, use_tshark)
     try:
-        if not path.is_file():
+        if not request.path.is_file():
             raise CaptureUnavailable("capture not found")
         if resource_type:
-            if not frames:
-                raise CaptureUnavailable("custom resource verification requires selected frames")
-            try:
-                oracle = build_oracle({
-                    "resource_type": resource_type, "pcap": str(path),
-                    "frames": sorted(frames), "metadata": metadata,
-                    "max_challenges": len(frames),
-                })
-                if isinstance(oracle, ResourceOracle) and not len(oracle):
-                    raise CaptureUnavailable("custom resource returned no challenges")
-                verified = oracle.verify(candidate) is True
-            except CaptureUnavailable:
-                raise
-            except Exception as exc:
-                raise CaptureUnavailable("custom resource could not verify the selected frames") from exc
-            return CaptureResult(
-                "key_verified" if verified else NO_MATCH, resource_type,
-                evidence="custom_resource" if verified else None,
-            )
-        if protocol == "tls":
-            if decode_as or frames:
-                raise CaptureUnavailable("native TLS verification uses parsed sessions")
-            try:
-                random = bytes.fromhex(_identifier(metadata, "client_random", 32)) if metadata.get("client_random") else None
-                oracle = ResourceOracle(TlsPcapResource(path, client_random=random))
-            except PcapParseError as exc:
-                raise CaptureUnavailable("capture has no eligible TLS records or is unreadable") from exc
-            if not len(oracle):
-                raise CaptureUnavailable("no eligible TLS records")
-            if oracle.verify(candidate):
-                return CaptureResult("key_verified", protocol, evidence="native_tls_record")
-            return CaptureResult(NO_MATCH, protocol)
-
-        registered_resource_types()
-        adapter = ADAPTERS.get(protocol)
-        if adapter is None:
-            raise CaptureUnavailable("no registered capture adapter")
-        if key_type == adapter.native_key_type:
-            resource = NativeCaptureResource(adapter, path, frames or set(), metadata)
-            oracle = ResourceOracle(resource)
-            frame = next(
-                (frame for frame, record in resource.records.items() if oracle._verify_raw(candidate, record)),
-                None,
-            )
-            if frame is not None:
-                return CaptureResult("key_verified", protocol, frame, "aead_tag")
-            return CaptureResult(NO_MATCH, protocol)
-
-        if protocol == "dtls" and key_type == "CLIENT_RANDOM" and not use_tshark:
-            from memdiver.engine.resources.dtls_pcap import DtlsPcapResource
-
-            random = bytes.fromhex(_identifier(metadata, "client_random", 32)) if metadata.get("client_random") else None
-            try:
-                oracle = ResourceOracle(DtlsPcapResource(path, random, frames, decode_as))
-            except ValueError as exc:
-                raise CaptureUnavailable(str(exc)) from exc
-            if len(oracle):
-                record = oracle.matching_tls12_record(candidate)
-                if record:
-                    return CaptureResult("key_verified", protocol, record.frame, "aead_tag")
-                return CaptureResult(NO_MATCH, protocol)
-
-        rule = adapter.tshark.get(key_type)
-        if rule is None:
-            raise CaptureUnavailable("candidate key type is unsupported by this adapter")
-        if not candidate or len(candidate) > 16384:
-            return CaptureResult(NO_MATCH, protocol)
-        try:
-            line = rule.key_line(candidate, key_type, metadata)
-        except ValueError:
-            return CaptureResult(NO_MATCH, protocol)
-        decode = _decode_argument(adapter, decode_as)
-        with TemporaryDirectory(prefix="memdiver-tshark-") as directory:
-            tshark = Tshark(Path(directory))
-            if not tshark.supports(rule.preference):
-                raise CaptureUnavailable("installed TShark does not expose the required key input")
-            initial_stat = path.stat()
-            scope = f"({rule.protected}) && frame.cap_len == frame.len"
-            if protocol == "quic":
-                scope = f"({scope}) && ({_quic_scope(tshark, path, decode, key_type, metadata)})"
-            if frames:
-                selected = " ".join(str(number) for number in sorted(frames))
-                scope = f"({scope}) && frame.number in {{{selected}}}"
-            eligible = {int(row[0]) for row in tshark.fields(path, ("frame.number",), scope, decode)}
-            if not eligible:
-                raise CaptureUnavailable("no eligible protected frames found")
-            evidence_filter = f"({scope}) && ({rule.evidence})"
-            keyfile = tshark.root / "candidate.keys"
-            keyfile.touch(mode=0o600)
-            auxiliary = _auxiliary_wireguard_lines(adapter, key_type, metadata)
-            if protocol == "quic":
-                # TShark initializes both 1-RTT directions together. Supply a
-                # placeholder for the opposite direction and never score it.
-                opposite = "SERVER" if key_type.startswith("CLIENT") else "CLIENT"
-                auxiliary = _tls_line(bytes(len(candidate)), f"{opposite}_TRAFFIC_SECRET_0", metadata) + "\n"
-            keyfile.write_text(auxiliary, encoding="ascii")
-            (tshark.root / "preferences").write_text(
-                f"{rule.preference}: {keyfile.name}\n", encoding="ascii",
-            )
-            baseline = {int(row[0]) for row in tshark.fields(path, ("frame.number",), evidence_filter, decode)}
-            keyfile.write_text(auxiliary + line + "\n", encoding="ascii")
-            observed = {int(row[0]) for row in tshark.fields(path, ("frame.number",), evidence_filter, decode)}
-            last_stat = path.stat()
-            if (
-                initial_stat.st_ino, initial_stat.st_size, initial_stat.st_mtime_ns,
-            ) != (last_stat.st_ino, last_stat.st_size, last_stat.st_mtime_ns):
-                raise CaptureUnavailable("capture changed during verification")
-            if gained := (observed & eligible) - baseline:
-                return CaptureResult("decryption_observed", protocol, min(gained), rule.evidence_type)
-            if eligible <= baseline:
-                raise CaptureUnavailable("eligible frames already show decryption without the candidate")
+            return _verify_custom_resource(request, resource_type)
+        return _verify_with_adapter(request)
     except OSError:
         return CaptureResult(UNAVAILABLE, protocol, reason="capture or temporary key file is inaccessible")
     except CaptureUnavailable as exc:
         return CaptureResult(UNAVAILABLE, protocol, reason=str(exc))
-    return CaptureResult(NO_MATCH, protocol)
+
+
+def _verify_custom_resource(request: CaptureRequest, resource_type: str) -> CaptureResult:
+    """An installed resource factory over the selected frames; a boolean verdict only."""
+    from memdiver.engine.resources.builtin_oracle import build_oracle
+
+    if not request.frames:
+        raise CaptureUnavailable("custom resource verification requires selected frames")
+    try:
+        oracle = build_oracle({
+            "resource_type": resource_type, "pcap": str(request.path),
+            "frames": sorted(request.frames), "metadata": request.metadata,
+            "max_challenges": len(request.frames),
+        })
+        if isinstance(oracle, ResourceOracle) and not len(oracle):
+            raise CaptureUnavailable("custom resource returned no challenges")
+        verified = oracle.verify(request.candidate) is True
+    except CaptureUnavailable:
+        raise
+    except Exception as exc:
+        raise CaptureUnavailable("custom resource could not verify the selected frames") from exc
+    return CaptureResult(
+        "key_verified" if verified else NO_MATCH, resource_type,
+        evidence="custom_resource" if verified else None,
+    )
+
+
+def _verify_with_adapter(request: CaptureRequest) -> CaptureResult:
+    """The protocol's adapter: its session parser, else native frames for its native key
+    type, else its native check, else TShark. Out-of-tree adapters load first, except for a
+    built-in protocol whose sessions MemDiver parses itself."""
+    from memdiver.engine.resources.builtin_oracle import registered_resource_types
+
+    adapter = ADAPTERS.get(request.protocol)
+    if adapter is None or adapter.verify.sessions is None:
+        registered_resource_types()
+        adapter = ADAPTERS.get(request.protocol)
+    if adapter is None:
+        raise CaptureUnavailable("no registered capture adapter")
+    if adapter.verify.sessions is not None:
+        return adapter.verify.sessions(request)
+    if request.key_type == adapter.native_key_type:
+        return _verify_native_frames(adapter, request)
+    if adapter.verify.before_tshark is not None:
+        result = adapter.verify.before_tshark(request)
+        if result is not None:
+            return result
+    return _verify_with_tshark(adapter, request)
+
+
+def _verify_native_frames(adapter: CaptureAdapter, request: CaptureRequest) -> CaptureResult:
+    """The first selected frame whose AEAD tag the candidate authenticates."""
+    resource = NativeCaptureResource(adapter, request.path, request.frames or set(), request.metadata)
+    oracle = ResourceOracle(resource)
+    frame = next(
+        (frame for frame, record in resource.records.items() if oracle._verify_raw(request.candidate, record)),
+        None,
+    )
+    if frame is not None:
+        return CaptureResult("key_verified", request.protocol, frame, "aead_tag")
+    return CaptureResult(NO_MATCH, request.protocol)
+
+
+def _verify_with_tshark(adapter: CaptureAdapter, request: CaptureRequest) -> CaptureResult:
+    """A key-log line for the candidate: a frame TShark decrypts with it but not without."""
+    rule = adapter.tshark.get(request.key_type)
+    if rule is None:
+        raise CaptureUnavailable("candidate key type is unsupported by this adapter")
+    if not request.candidate or len(request.candidate) > 16384:
+        return CaptureResult(NO_MATCH, request.protocol)
+    try:
+        line = rule.key_line(request.candidate, request.key_type, request.metadata)
+    except ValueError:
+        return CaptureResult(NO_MATCH, request.protocol)
+    decode = _decode_argument(adapter, request.decode_as)
+    with TemporaryDirectory(prefix="memdiver-tshark-") as directory:
+        tshark = Tshark(Path(directory))
+        if not tshark.supports(rule.preference):
+            raise CaptureUnavailable("installed TShark does not expose the required key input")
+        gained = _decryption_gained(tshark, adapter, rule, request, line, decode)
+    if gained:
+        return CaptureResult("decryption_observed", request.protocol, min(gained), rule.evidence_type)
+    return CaptureResult(NO_MATCH, request.protocol)
+
+
+def _decryption_gained(
+    tshark: Tshark, adapter: CaptureAdapter, rule: TsharkRule, request: CaptureRequest,
+    line: str, decode: str,
+) -> set[int]:
+    """Eligible frames showing the evidence with the candidate's line but not without it."""
+    path = request.path
+    initial_stat = path.stat()
+    scope = f"({rule.protected}) && frame.cap_len == frame.len"
+    if adapter.verify.tshark_scope is not None:
+        scope = f"({scope}) && ({adapter.verify.tshark_scope(tshark, request, decode)})"
+    if request.frames:
+        selected = " ".join(str(number) for number in sorted(request.frames))
+        scope = f"({scope}) && frame.number in {{{selected}}}"
+    eligible = {int(row[0]) for row in tshark.fields(path, ("frame.number",), scope, decode)}
+    if not eligible:
+        raise CaptureUnavailable("no eligible protected frames found")
+    evidence_filter = f"({scope}) && ({rule.evidence})"
+    keyfile = tshark.root / "candidate.keys"
+    keyfile.touch(mode=0o600)
+    auxiliary = _auxiliary_lines(adapter, request.key_type, request.metadata)
+    if adapter.verify.companion_keys is not None:
+        auxiliary += adapter.verify.companion_keys(request)
+    keyfile.write_text(auxiliary, encoding="ascii")
+    (tshark.root / "preferences").write_text(
+        f"{rule.preference}: {keyfile.name}\n", encoding="ascii",
+    )
+    baseline = {int(row[0]) for row in tshark.fields(path, ("frame.number",), evidence_filter, decode)}
+    keyfile.write_text(auxiliary + line + "\n", encoding="ascii")
+    observed = {int(row[0]) for row in tshark.fields(path, ("frame.number",), evidence_filter, decode)}
+    last_stat = path.stat()
+    if (
+        initial_stat.st_ino, initial_stat.st_size, initial_stat.st_mtime_ns,
+    ) != (last_stat.st_ino, last_stat.st_size, last_stat.st_mtime_ns):
+        raise CaptureUnavailable("capture changed during verification")
+    if gained := (observed & eligible) - baseline:
+        return gained
+    if eligible <= baseline:
+        raise CaptureUnavailable("eligible frames already show decryption without the candidate")
+    return set()
+
+
+# --------------------------------------------------------------------------- inventory
 
 
 def inspect_capture(path: Path, protocol: str = "", decode_as: str = "") -> dict:
@@ -493,15 +683,7 @@ def inspect_capture(path: Path, protocol: str = "", decode_as: str = "") -> dict
         "protocols": [],
         "sessions": [],
         "sessions_truncated": False,
-        "adapters": [
-            {
-                "protocol": adapter.protocol,
-                "versions": adapter.versions,
-                "key_types": [*adapter.tshark, *([adapter.native_key_type] if adapter.native_key_type else [])],
-                "prerequisites": adapter.prerequisites,
-            }
-            for adapter in ADAPTERS.values()
-        ],
+        "adapters": [_adapter_summary(adapter) for adapter in ADAPTERS.values()],
     }
     try:
         adapter = ADAPTERS.get(protocol)
@@ -521,81 +703,86 @@ def inspect_capture(path: Path, protocol: str = "", decode_as: str = "") -> dict
                     continue
                 if current.dissector not in result["protocols"]:
                     continue
-                rules = list(current.tshark.values())
-                filters = {rule.protected for rule in rules}
-                if current.protocol == "tls":
-                    filters.add("tls.record.content_type == 23 || tls.record.opaque_type == 23")
-                if current.protocol == "wireguard":
-                    filters.add("wg.type == 4")
-                if current.protocol == "openvpn":
-                    filters.add("udp && (openvpn.opcode == 6 || openvpn.opcode == 9)")
-                protected = " || ".join(f"({item})" for item in sorted(filters))
-                fields = ("frame.number", "tcp.stream", "udp.stream")
-                streams: dict[str, list[int]] = {}
-                for frame, tcp, udp in tshark.fields(path.resolve(), fields, current.dissector, decode):
-                    stream = f"tcp:{tcp}" if tcp else f"udp:{udp}"
-                    streams.setdefault(stream, [])
-                display = f"({current.dissector}) && ({protected}) && frame.cap_len == frame.len"
-                for frame, tcp, udp in tshark.fields(path.resolve(), fields, display, decode):
-                    stream = f"tcp:{tcp}" if tcp else f"udp:{udp}"
-                    streams.setdefault(stream, []).append(int(frame))
-                unsupported = {
-                    rule.preference for rule in rules if not tshark.supports(rule.preference)
-                }
-                missing_tool = [
-                    key_type for key_type, rule in current.tshark.items()
-                    if rule.preference in unsupported
-                ]
-                identifiers: dict[str, set[str]] = {}
-                identifier = current.session_identifier
-                if identifier:
-                    name, field, condition = identifier
-                    display = f"({current.dissector}) && ({condition})"
-                    for tcp, udp, value in tshark.fields(path, ("tcp.stream", "udp.stream", field), display, decode):
-                        stream = f"tcp:{tcp}" if tcp else f"udp:{udp}"
-                        identifiers.setdefault(stream, set()).update(value.replace(":", "").split(","))
-
-                result["sessions_truncated"] |= len(streams) > 256
-                for stream, frames in islice(streams.items(), 256):
-                    missing = [] if frames else ["protected frames"]
-                    session_identifiers = {}
-                    if identifier:
-                        values = sorted(identifiers.get(stream, set()) - {""})
-                        session_identifiers[name] = values
-                        if not values:
-                            missing.append(f"handshake with {name}")
-                    if current.protocol == "openvpn":
-                        missing.extend(("cipher", "framing", "implicit_iv"))
-                    result["sessions"].append({
-                        "protocol": current.protocol,
-                        "stream": stream,
-                        "protected_frames": frames[:256],
-                        "protected_frame_count": len(frames),
-                        "missing_prerequisites": missing,
-                        "session_identifiers": session_identifiers,
-                        "unsupported_key_types": missing_tool,
-                    })
+                _inventory_sessions(tshark, path, current, decode, result)
     except CaptureUnavailable as exc:
         result["reason"] = str(exc)
-        if protocol in ("", "dtls"):
-            from memdiver.engine.resources.dtls_pcap import DtlsPcapResource
-
-            sessions: dict[str, set[int]] = {}
-            try:
-                for record in DtlsPcapResource(path, decode_as=decode_as).challenges():
-                    if record.frame is not None and record.derivation and record.derivation.client_random:
-                        random = record.derivation.client_random.hex()
-                        sessions.setdefault(random, set()).add(record.frame)
-            except ValueError:
-                pass
-            if sessions and "dtls" not in result["protocols"]:
-                result["protocols"].append("dtls")
-            result["sessions"].extend({
-                "protocol": "dtls", "stream": random,
-                "protected_frames": sorted(frames)[:256],
-                "protected_frame_count": len(frames),
-                "missing_prerequisites": [],
-                "unsupported_key_types": [key for key in ADAPTERS["dtls"].tshark if key != "CLIENT_RANDOM"],
-                "session_identifiers": {"client_random": [random]},
-            } for random, frames in sessions.items())
+        _native_inventory(path, protocol, decode_as, result)
     return result
+
+
+def _adapter_summary(adapter: CaptureAdapter) -> dict:
+    return {
+        "protocol": adapter.protocol,
+        "versions": adapter.versions,
+        "key_types": [*adapter.tshark, *([adapter.native_key_type] if adapter.native_key_type else [])],
+        "prerequisites": adapter.prerequisites,
+    }
+
+
+def _inventory_sessions(tshark: Tshark, path: Path, current: CaptureAdapter, decode: str, result: dict) -> None:
+    """One session per stream of *current*'s dissector, with its protected frames."""
+    rules = list(current.tshark.values())
+    filters = {rule.protected for rule in rules} | set(current.inspect.protected)
+    protected = " || ".join(f"({item})" for item in sorted(filters))
+    fields = ("frame.number", "tcp.stream", "udp.stream")
+    streams: dict[str, list[int]] = {}
+    for frame, tcp, udp in tshark.fields(path.resolve(), fields, current.dissector, decode):
+        stream = f"tcp:{tcp}" if tcp else f"udp:{udp}"
+        streams.setdefault(stream, [])
+    display = f"({current.dissector}) && ({protected}) && frame.cap_len == frame.len"
+    for frame, tcp, udp in tshark.fields(path.resolve(), fields, display, decode):
+        stream = f"tcp:{tcp}" if tcp else f"udp:{udp}"
+        streams.setdefault(stream, []).append(int(frame))
+    unsupported = {
+        rule.preference for rule in rules if not tshark.supports(rule.preference)
+    }
+    missing_tool = [
+        key_type for key_type, rule in current.tshark.items()
+        if rule.preference in unsupported
+    ]
+    identifiers = _session_identifiers(tshark, path, current, decode)
+    result["sessions_truncated"] |= len(streams) > 256
+    for stream, frames in islice(streams.items(), 256):
+        missing = [] if frames else ["protected frames"]
+        session_identifiers = {}
+        if current.session_identifier:
+            name = current.session_identifier[0]
+            values = sorted(identifiers.get(stream, set()) - {""})
+            session_identifiers[name] = values
+            if not values:
+                missing.append(f"handshake with {name}")
+        missing.extend(current.inspect.missing)
+        result["sessions"].append({
+            "protocol": current.protocol,
+            "stream": stream,
+            "protected_frames": frames[:256],
+            "protected_frame_count": len(frames),
+            "missing_prerequisites": missing,
+            "session_identifiers": session_identifiers,
+            "unsupported_key_types": missing_tool,
+        })
+
+
+def _session_identifiers(tshark: Tshark, path: Path, current: CaptureAdapter, decode: str) -> dict[str, set[str]]:
+    """Per stream, the values of *current*'s session identifier field (none without one)."""
+    identifiers: dict[str, set[str]] = {}
+    if not current.session_identifier:
+        return identifiers
+    _name, field_name, condition = current.session_identifier
+    display = f"({current.dissector}) && ({condition})"
+    for tcp, udp, value in tshark.fields(path, ("tcp.stream", "udp.stream", field_name), display, decode):
+        stream = f"tcp:{tcp}" if tcp else f"udp:{udp}"
+        identifiers.setdefault(stream, set()).update(value.replace(":", "").split(","))
+    return identifiers
+
+
+def _native_inventory(path: Path, protocol: str, decode_as: str, result: dict) -> None:
+    """Without TShark: the sessions of every adapter with a native inventory that the
+    request names (or every one, when it names none)."""
+    for adapter in ADAPTERS.values():
+        if adapter.inspect.fallback is None or protocol not in ("", adapter.protocol):
+            continue
+        sessions = adapter.inspect.fallback(adapter, path, decode_as)
+        if sessions and adapter.protocol not in result["protocols"]:
+            result["protocols"].append(adapter.protocol)
+        result["sessions"].extend(sessions)

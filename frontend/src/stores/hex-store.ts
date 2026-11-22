@@ -1,9 +1,9 @@
 import { create } from "zustand";
-import i18n from "@/i18n";
-import { decodeBase64 } from "@/utils/hex-codec";
 import { getPageStates } from "@/api/client";
+import { fetchChunkData as fetchHexChunk } from "@/api/inspect";
 import type { PageState } from "@/api/types";
 import { useDumpStore } from "@/stores/dump-store";
+import { HIGHLIGHT_LAYERS, type HighlightLayerId, type HighlightType } from "@/utils/highlight-types";
 
 const CHUNK_SIZE = 8192; // 512 rows of 16 bytes
 const MAX_CHUNKS = 12;
@@ -18,7 +18,7 @@ interface HexChunk {
 export interface HighlightRegion {
   offset: number;
   length: number;
-  type: "exact-match" | "entropy" | "change-point" | "pattern" | "structure" | "neighborhood" | "search" | "differential" | "constraint" | "strings";
+  type: HighlightType;
   label: string;
   colorIndex?: number;
   /**
@@ -40,6 +40,13 @@ export interface HighlightRegion {
    * does not paint it. Unset = every pane (the historical contract).
    */
   dumpPath?: string;
+  /**
+   * The producer that owns this region (see HIGHLIGHT_LAYERS). Stamped by
+   * `replaceHighlightsOfKind`; a producer replaces or clears only its own
+   * layer, never another tool's. Ownership only: colour comes from `kind` /
+   * `type`.
+   */
+  layer?: HighlightLayerId;
 }
 
 export interface Bookmark {
@@ -217,6 +224,13 @@ interface HexState {
   setWindowStart: (row: number) => void;
 
   setHighlightedRegions: (regions: HighlightRegion[]) => void;
+  /**
+   * Replace every region of `layer` with `regions` (stamped with that layer),
+   * keeping all other layers. The one way a highlight producer paints.
+   */
+  replaceHighlightsOfKind: (layer: HighlightLayerId, regions: readonly HighlightRegion[]) => void;
+  /** Drop every region of `layer`; a no-op (no store update) when it has none. */
+  clearHighlightsOfKind: (layer: HighlightLayerId) => void;
   setSearchOffsets: (offsets: number[]) => void;
 
   addBookmark: (b: Bookmark) => void;
@@ -250,31 +264,14 @@ function chunkAlignedOffset(offset: number): number {
   return Math.floor(offset / CHUNK_SIZE) * CHUNK_SIZE;
 }
 
-export async function fetchChunkData(
+/** Thin wrapper over the one `hex-raw` client (`@/api/inspect`); other modules import it from here. */
+export function fetchChunkData(
   dumpPath: string,
   offset: number,
   length: number,
   view: HexViewMode,
 ): Promise<Uint8Array> {
-  const qs = new URLSearchParams({
-    dump_path: dumpPath,
-    offset: String(offset),
-    length: String(length),
-    view,
-  });
-  const key = useDumpStore.getState().getKeyMaterialByPath(dumpPath);
-  if (key?.passphrase) qs.set("passphrase", key.passphrase);
-  if (key?.key_hex) qs.set("key_hex", key.key_hex);
-  if (key?.kem_key_hex) qs.set("kem_key_hex", key.kem_key_hex);
-  const res = await fetch(`/api/inspect/hex-raw?${qs.toString()}`);
-  if (!res.ok) {
-    throw new Error(i18n.t("hex:fetchErrors.hex", { status: res.status }));
-  }
-  const json = await res.json();
-  if (json.error) {
-    throw new Error(json.error);
-  }
-  return decodeBase64(json.bytes);
+  return fetchHexChunk(dumpPath, offset, length, view);
 }
 
 /** The backend `format_name` of an `.mdview` image view (a process / kernel / physical layer). */
@@ -670,6 +667,13 @@ export const useHexStore = create<HexState>((set, get) => ({
           set((prev) => {
             const pending = new Set(prev.pendingFetches);
             pending.delete(chunkOffset);
+            // Same staleness guard as the success path: a failure for a
+            // previous dump or view is not the current one's. Recording it
+            // would show A's error under B, and HexFocusBridge would read it
+            // as B failing and drop a jump that is waiting for B.
+            if (prev.viewMode !== view || prev.dumpPath !== dumpPath) {
+              return { pendingFetches: pending };
+            }
             return { pendingFetches: pending, chunkError: message };
           });
         });
@@ -734,6 +738,19 @@ export const useHexStore = create<HexState>((set, get) => ({
   setWindowStart: (row) => set({ windowStartRow: row }),
 
   setHighlightedRegions: (regions) => set({ highlightedRegions: regions }),
+  replaceHighlightsOfKind: (layer, regions) =>
+    set((state) => ({
+      highlightedRegions: [
+        ...state.highlightedRegions.filter((r) => r.layer !== layer),
+        ...regions.map((r) => ({ ...r, layer })),
+      ],
+    })),
+  clearHighlightsOfKind: (layer) =>
+    set((state) =>
+      state.highlightedRegions.some((r) => r.layer === layer)
+        ? { highlightedRegions: state.highlightedRegions.filter((r) => r.layer !== layer) }
+        : {},
+    ),
 
   setSearchOffsets: (offsets) => set({ searchOffsets: offsets }),
 
@@ -788,10 +805,8 @@ export const useHexStore = create<HexState>((set, get) => ({
 
   setActiveStructureOverlay: (overlay) =>
     set((state) => {
-      // Remove old structure highlights, add new ones
-      const nonStructure = state.highlightedRegions.filter(
-        (r) => r.type !== "structure",
-      );
+      // Replace only the structure layer's highlights (never another tool's).
+      const nonStructure = withoutLayer(state.highlightedRegions, HIGHLIGHT_LAYERS.structure);
       if (!overlay) {
         return {
           activeStructureOverlay: null,
@@ -805,6 +820,7 @@ export const useHexStore = create<HexState>((set, get) => ({
         label: f.display || f.name,
         colorIndex: i,
         ...(overlay.view ? { view: overlay.view } : {}),
+        layer: HIGHLIGHT_LAYERS.structure,
       }));
       return {
         activeStructureOverlay: overlay,
@@ -815,10 +831,8 @@ export const useHexStore = create<HexState>((set, get) => ({
 
   setActiveNeighborhoodOverlay: (overlay) =>
     set((state) => {
-      // Remove old neighborhood highlights
-      const withoutNeighborhood = state.highlightedRegions.filter(
-        (r) => r.type !== "neighborhood",
-      );
+      // Replace only the neighborhood layer's highlights.
+      const withoutNeighborhood = withoutLayer(state.highlightedRegions, HIGHLIGHT_LAYERS.neighborhood);
       if (!overlay) {
         return {
           activeNeighborhoodOverlay: null,
@@ -838,6 +852,7 @@ export const useHexStore = create<HexState>((set, get) => ({
         type: "neighborhood" as const,
         label: `${f.label} (${f.type})`,
         colorIndex: i,
+        layer: HIGHLIGHT_LAYERS.neighborhood,
       }));
       return {
         activeNeighborhoodOverlay: overlay,
@@ -850,6 +865,10 @@ export const useHexStore = create<HexState>((set, get) => ({
   setActiveFieldOffset: (offset) =>
     set((state) => (state.activeFieldOffset === offset ? {} : { activeFieldOffset: offset })),
 }));
+
+function withoutLayer(regions: HighlightRegion[], layer: HighlightLayerId): HighlightRegion[] {
+  return regions.filter((r) => r.layer !== layer);
+}
 
 // Shared by setViewMode (user choice, persisted) and the data-driven
 // switches (showView / setAvailableViews), which must not overwrite the

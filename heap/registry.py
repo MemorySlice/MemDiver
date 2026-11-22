@@ -18,21 +18,34 @@ from __future__ import annotations
 
 import itertools
 import logging
+import ntpath
 import os
 import threading
 from dataclasses import dataclass, field
 from fnmatch import fnmatch
 from functools import cached_property
-from typing import Any, Callable, Dict, FrozenSet, List, Optional, Tuple
+from typing import Any, Callable, Dict, FrozenSet, List, Mapping, Optional, Tuple
 
 from memdiver.heap.memory import VaMemory
-from memdiver.heap.model import AllocatorKind, Evidence, HeapLayout
+from memdiver.heap.model import AllocatorKind, CensusBlock, Evidence, HeapLayout
 from memdiver.heap.platform import (MappedRegion, TargetPlatform,
                                     memory_map_of, module_paths, platform_of)
 
 logger = logging.getLogger("memdiver.heap.registry")
 
 ALLOCATOR_ENTRY_POINT_GROUP = "memdiver.allocators"
+
+#: ``AllocatorDescriptor.os_family`` values. ``linux`` covers Android too (and
+#: any non-Windows target); ``any`` runs everywhere.
+OS_ANY = "any"
+OS_LINUX = "linux"
+OS_WINDOWS = "windows"
+OS_FAMILIES = (OS_ANY, OS_LINUX, OS_WINDOWS)
+NTDLL_BASENAME = "ntdll.dll"
+#: Detail of the refusal a Windows-only allocator gets on a non-Windows source
+#: (``Evidence.source`` ``winheap``, the gate the Windows parsers always used).
+NOT_WINDOWS_REASON = "ntdll.dll absent and platform is not windows"
+WINHEAP_EVIDENCE_SOURCE = "winheap"
 
 
 def name_matches(name: str, pattern: str) -> bool:
@@ -94,6 +107,26 @@ class DetectContext:
         return [name for name in self.module_basenames
                 if any(fnmatch(name, p) for p in patterns)]
 
+    @cached_property
+    def ntdll_mapped(self) -> bool:
+        """A module named ``ntdll.dll`` is mapped (any case, either separator).
+
+        :func:`ntpath.basename` splits ``C:\\Windows\\System32\\ntdll.dll`` on a
+        posix host too, where :attr:`module_basenames` does not.
+        """
+        paths = self.modules + [r.module_path for r in self.regions if r.module_path]
+        return any(ntpath.basename(p).lower() == NTDLL_BASENAME for p in paths)
+
+    @cached_property
+    def is_windows(self) -> bool:
+        """``ntdll.dll`` is mapped or the platform says ``windows`` (no memory read)."""
+        return self.platform.os == OS_WINDOWS or self.ntdll_mapped
+
+    @property
+    def os_family(self) -> str:
+        """The source's :data:`OS_FAMILIES` member: ``windows`` or ``linux``."""
+        return OS_WINDOWS if self.is_windows else OS_LINUX
+
 
 @dataclass(frozen=True)
 class DetectScore:
@@ -123,6 +156,15 @@ class ParseOptions:
 
 DetectFn = Callable[[DetectContext], DetectScore]
 ParseFn = Callable[[VaMemory, DetectContext, ParseOptions], HeapLayout]
+#: ``(layout, ctx) -> provider``: the pointer-alignment object provider of a
+#: layout this allocator parsed (an
+#: :class:`~memdiver.engine.pointer_alignment.ObjectProvider`), or ``None`` for
+#: the generic one (:class:`~memdiver.engine.pointer_alignment.HeapLayoutObjects`
+#: over the layout's chunks). *ctx* is the context the layout was analysed in.
+ObjectProviderFn = Callable[[HeapLayout, DetectContext], Optional[Any]]
+#: ``coverage -> block``: the text-report block of one ``HeapLayout.coverage``
+#: entry (the JSON ``coverage`` dict of a summary), ``None`` when absent.
+CensusFn = Callable[[Mapping[str, Any]], Optional[CensusBlock]]
 
 
 @dataclass(frozen=True)
@@ -137,6 +179,18 @@ class AllocatorDescriptor:
     reduction: set it only once the parser is validated for that use.
     ``opt_in`` keeps the allocator out of auto-detection (it is neither
     ranked nor tried under ``"auto"``); only an explicit hint selects it.
+    ``os_family`` (:data:`OS_FAMILIES`) is the OS the allocator runs on:
+    :func:`run_detector` scores a source of another OS 0 without calling
+    ``detect``. ``user_data_ready`` opts the allocator in to the ``user_data``
+    heap policy: set it only once its user-data roles were checked to keep the
+    known keys on real dumps.
+
+    Two optional hooks let callers use an allocator without naming it.
+    ``object_provider`` (:data:`ObjectProviderFn`) gives pointer alignment the
+    allocator's own object view (Go slots, CPython objects); without it, or when
+    it returns ``None``, a layout's chunks bound the objects. ``census_blocks``
+    (:data:`CensusFn`, in print order) turn the allocator's ``coverage`` entries
+    into the text blocks ``memdiver heap summary`` prints (:func:`census_builders`).
     """
 
     kind: AllocatorKind
@@ -148,6 +202,15 @@ class AllocatorDescriptor:
     heuristic: bool = False
     reduce_ready: bool = False
     opt_in: bool = False
+    os_family: str = OS_ANY
+    user_data_ready: bool = False
+    object_provider: Optional[ObjectProviderFn] = None
+    census_blocks: Tuple[CensusFn, ...] = ()
+
+    def __post_init__(self) -> None:
+        if self.os_family not in OS_FAMILIES:
+            raise ValueError(f"{self.kind!r}: os_family {self.os_family!r} is not "
+                             f"one of {OS_FAMILIES}")
 
 
 @dataclass(frozen=True)
@@ -205,9 +268,99 @@ def reduce_ready_kinds() -> Tuple[AllocatorKind, ...]:
                  if desc.reduce_ready)
 
 
-def run_detector(desc: AllocatorDescriptor, ctx: DetectContext) -> DetectScore:
-    """``desc.detect(ctx)`` clamped to ``[0, 1]``; failures score 0."""
+def registered_kinds(predicate: Optional[Callable[[AllocatorDescriptor], bool]] = None,
+                     ) -> Tuple[AllocatorKind, ...]:
+    """Registered kinds in :class:`AllocatorKind` declaration order.
+
+    That order (not the priority order) is the one every user-facing list
+    shows: CLI choices, the ``user_data`` allocator list, tool prose.
+    *predicate* keeps only the descriptors it accepts.
+    """
+    _ensure_loaded()
+    return tuple(kind for kind in AllocatorKind
+                 if (entry := _ALLOCATOR_REGISTRY.get(kind)) is not None
+                 and (predicate is None or predicate(entry.descriptor)))
+
+
+def user_data_kinds() -> Tuple[str, ...]:
+    """Kind values whose descriptor is ``user_data_ready`` (declaration order)."""
+    return tuple(k.value for k in registered_kinds(lambda d: d.user_data_ready))
+
+
+def windows_heap_kinds() -> FrozenSet[str]:
+    """Kind values of the Windows-only allocators (``os_family`` ``windows``)."""
+    return frozenset(k.value for k in registered_kinds(
+        lambda d: d.os_family == OS_WINDOWS))
+
+
+def object_provider_hook(kind: Any) -> Optional[ObjectProviderFn]:
+    """The ``object_provider`` hook registered for *kind* (a kind or its value).
+
+    ``None`` when *kind* is no registered allocator (``unknown``, a foreign
+    string) or its descriptor declares no hook.
+    """
     try:
+        desc = get_allocator(kind)
+    except ValueError:
+        return None
+    return desc.object_provider if desc is not None else None
+
+
+def census_builders() -> Tuple[CensusFn, ...]:
+    """Every registered ``census_blocks`` hook, in :class:`AllocatorKind` order."""
+    return tuple(build for kind in registered_kinds()
+                 if (desc := get_allocator(kind)) is not None
+                 for build in desc.census_blocks)
+
+
+def describe_allocators() -> str:
+    """Every registered kind with its descriptor flags, for tool help prose.
+
+    E.g. ``"ptmalloc2, scudo (partial), generic (heuristic), nt_heap (partial,
+    Windows)"``: generated so a new allocator can never be missing from it.
+    """
+    return ", ".join(_described(desc) for desc in
+                     (get_allocator(kind) for kind in registered_kinds())
+                     if desc is not None)
+
+
+def _described(desc: AllocatorDescriptor) -> str:
+    flags = [name for name, on in (("partial", desc.partial),
+                                   ("heuristic", desc.heuristic),
+                                   ("Windows", desc.os_family == OS_WINDOWS)) if on]
+    return f"{desc.kind.value} ({', '.join(flags)})" if flags else desc.kind.value
+
+
+def os_refusal(desc: AllocatorDescriptor, ctx: DetectContext) -> Optional[DetectScore]:
+    """The 0-score verdict of an allocator that does not run on *ctx*'s OS.
+
+    Decided from module names and the platform only (no memory read), as the
+    Windows heap gate always was. ``None`` when *desc* may run on the source.
+    """
+    if desc.os_family == OS_ANY or desc.os_family == ctx.os_family:
+        return None
+    if desc.os_family == OS_WINDOWS:
+        return DetectScore(0.0, [Evidence(WINHEAP_EVIDENCE_SOURCE,
+                                          NOT_WINDOWS_REASON, 0.0)])
+    return DetectScore(0.0, [Evidence("os", windows_refusal_detail(desc.kind), 0.0)])
+
+
+def windows_refusal_detail(kind: AllocatorKind) -> str:
+    """Why a non-Windows allocator *kind* scores 0 on a Windows process."""
+    return ("Windows process (ntdll.dll mapped or platform windows): "
+            f"{kind.value} is not a Windows allocator")
+
+
+def run_detector(desc: AllocatorDescriptor, ctx: DetectContext) -> DetectScore:
+    """``desc.detect(ctx)`` clamped to ``[0, 1]``; failures score 0.
+
+    An allocator whose ``os_family`` does not match the source's OS scores 0
+    (:func:`os_refusal`) and its ``detect`` is never called.
+    """
+    try:
+        refused = os_refusal(desc, ctx)
+        if refused is not None:
+            return refused
         result = desc.detect(ctx)
         score = float(result.score)
         evidence = list(result.evidence)

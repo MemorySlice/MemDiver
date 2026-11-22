@@ -77,6 +77,26 @@ class TestDetectTools:
         for t in tools:
             assert t.available is False
 
+    @pytest.mark.parametrize("import_error", [OSError, RuntimeError])
+    def test_broken_fridump_import_is_unavailable_not_a_crash(
+            self, monkeypatch, caplog, import_error):
+        """A frida native module raising at import must not escape the probe."""
+        import importlib
+
+        real_import_module = importlib.import_module
+
+        def import_module(name, *args, **kwargs):
+            if name == "fridump":
+                raise import_error("_frida native module failed to load")
+            return real_import_module(name, *args, **kwargs)
+
+        monkeypatch.setattr("memdiver.core.dump_driver.shutil.which", lambda _: None)
+        monkeypatch.setattr(importlib, "import_module", import_module)
+        with caplog.at_level("WARNING", logger="memdiver.core.dump_driver"):
+            tools = {t.name: t for t in DumpOrchestrator._detect_tools()}
+        assert tools["fridump"].available is False
+        assert import_error.__name__ in caplog.text
+
 
 class TestOrchestratorInit:
     @patch("memdiver.core.dump_driver.shutil.which", return_value=None)

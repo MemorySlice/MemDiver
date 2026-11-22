@@ -61,10 +61,15 @@ PIN_DESCRIPTION = "golden pin — synthetic hit at the default neighborhood pad"
 
 
 def _emit_pin(tmp_path: Path, **synth_kwargs) -> str:
-    """Emit the pinned plugin from the synthetic hit and return its source."""
+    """Emit the pinned plugin from the synthetic hit and return its source.
+
+    ``template="v1"``: the golden pins the deprecated v1 generator's output, which
+    stays reachable by that explicit opt-in (H13 moved the default to recipe v2,
+    whose rendering is pinned by ``v2_gocryptfs_plugin.py.golden`` instead)."""
     ref, hit, _ = synth_hit(**synth_kwargs)
     out = emit_plugin_for_hit(
         hit, ref, PIN_NAME, tmp_path / "plugin.py", description=PIN_DESCRIPTION,
+        template="v1",
     )
     return out.read_text()
 

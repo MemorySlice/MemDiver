@@ -1,6 +1,7 @@
 import { getPathInfo } from "@/api/client";
 import { useAppStore } from "@/stores/app-store";
 import { useDumpStore } from "@/stores/dump-store";
+import { baseName } from "@/utils/path";
 
 /**
  * Open a `.mdview` descriptor in the hex workspace the way a dump is opened:
@@ -16,7 +17,7 @@ export async function openViewInWorkspace(viewPath: string): Promise<void> {
     store.setActiveDump(existing.id);
     return;
   }
-  const name = viewPath.split("/").pop() ?? viewPath;
+  const name = baseName(viewPath);
   let size = 0;
   try {
     size = (await getPathInfo(viewPath)).file_size ?? 0;

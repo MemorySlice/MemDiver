@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useHexStore } from "@/stores/hex-store";
+import { HIGHLIGHT_LAYERS } from "@/utils/highlight-types";
 import { useDumpStore } from "@/stores/dump-store";
 import { detectFormat, importKsy } from "@/api/client";
 import type { FormatSuggestion } from "@/api/types";
@@ -62,8 +63,7 @@ function NodeRow({ node, depth }: { node: NavNode; depth: number }) {
     if (matchesField) {
       store.setActiveFieldOffset(clickedNode.offset);
     } else {
-      store.setHighlightedRegions([
-        ...store.highlightedRegions.filter((r) => r.type !== "structure"),
+      store.replaceHighlightsOfKind(HIGHLIGHT_LAYERS.structure, [
         {
           offset: clickedNode.offset,
           length: clickedNode.size,

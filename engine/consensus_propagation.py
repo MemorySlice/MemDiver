@@ -48,6 +48,7 @@ from memdiver.core.service_errors import CapabilityError, ErrorCategory
 __all__ = [
     "DEFAULT_PROPAGATION_DEPTH", "DEFAULT_DROP_HEAP_KEYS",
     "PROPAGATION_UNAVAILABLE", "PropagatedRow", "require_propagation_regime",
+    "propagation_refusal",
     "ObjectPairing", "pair_objects", "give_objects_precedence", "append_pairing",
     "propagate_into", "ObjectRowIndex",
 ]
@@ -86,20 +87,66 @@ class PropagatedRow:
 
 
 def require_propagation_regime(method: str, sources: Sequence[Any]) -> None:
-    """Raise unless *method* is a VA regime and every source lists its VMAs."""
+    """Raise unless every source lists its VMAs and *method* is a VA regime.
+
+    The listing is checked first: it is what a source LACKS (a native ``.msl``
+    under ``auto`` would otherwise be refused for the ``module_offset`` regime
+    it was given, which names no fix).
+    """
     from memdiver.core.module_relative import alignment_vmas
     from memdiver.core.region_align import (ALIGNMENT_MODULE_RELATIVE,
                                             ALIGNMENT_VIRTUAL_ADDRESS)
+    unlisted = [s for s in sources if not alignment_vmas(s)]
+    if unlisted:
+        raise CapabilityError(
+            "propagate=True needs a VMA listing on every dump (a process image "
+            "view, an image-extracted .msl or a minidump-imported .msl with a "
+            "module list); missing on " + _missing_listings(unlisted),
+            category=ErrorCategory.UNSUPPORTED, code=PROPAGATION_UNAVAILABLE)
     if method not in (ALIGNMENT_VIRTUAL_ADDRESS, ALIGNMENT_MODULE_RELATIVE):
         raise CapabilityError(
             f"propagate=True needs the virtual_address or module_relative "
             f"regime, not {method!r}", category=ErrorCategory.UNSUPPORTED,
             code=PROPAGATION_UNAVAILABLE)
-    if not all(alignment_vmas(s) for s in sources):
-        raise CapabilityError(
-            "propagate=True needs a VMA listing on every dump (process image "
-            "views or image-extracted .msl)", category=ErrorCategory.UNSUPPORTED,
-            code=PROPAGATION_UNAVAILABLE)
+
+
+def propagation_refusal(sources: Sequence[Any],
+                        alignment: str = "auto") -> Optional[CapabilityError]:
+    """The refusal a ``propagate=True`` build over *sources* would raise, else ``None``.
+
+    The same two checks the build runs (:func:`~memdiver.engine.consensus.
+    choose_alignment`, then :func:`require_propagation_regime`), so a preflight
+    cannot drift from the build it predicts.
+    """
+    from memdiver.engine.consensus import choose_alignment
+    try:
+        require_propagation_regime(choose_alignment(sources, alignment), sources)
+    except CapabilityError as refusal:
+        return refusal
+    return None
+
+
+def _missing_listings(sources: Sequence[Any], shown: int = 3) -> str:
+    """``"a.msl (why), b.bin (why)"`` for the first *shown* unlisted sources."""
+    named = [_why_unlisted(s) for s in sources[:shown]]
+    more = len(sources) - shown
+    return ", ".join(named) + (f" and {more} more" if more > 0 else "")
+
+
+def _why_unlisted(source: Any) -> str:
+    """One source's name and what its missing VMA listing comes down to."""
+    from pathlib import Path
+    name = Path(str(getattr(source, "path", "") or "?")).name
+    if getattr(source, "format_name", "") != "msl":
+        return f"{name} (no process image view)"
+    from memdiver.msl.source_format import reader_is_minidump_import
+    reader = source.get_reader()
+    if reader_is_minidump_import(reader):
+        return (f"{name} (minidump .msl without a module list: re-import the "
+                f"minidump so its ModuleListStream is captured)")
+    if not reader.file_header.imported:
+        return f"{name} (native .msl: it aligns by module+offset, not by VA)"
+    return f"{name} (imported .msl without a VAS map or module list)"
 
 
 # -- roots and the already-aligned guard ------------------------------------------

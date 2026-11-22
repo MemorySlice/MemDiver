@@ -8,7 +8,8 @@ Layering: ``mcp_server`` is a presentation surface, so it may import ``core``
 (path sandbox keys) and its own registry; nothing below it imports this module.
 
 The verdict is derived from each tool's JSON-schema parameters, then widened by
-two explicit, reviewed sets. Unknown/new tools default to WRITE (fail closed).
+two explicit, reviewed sets. READ is an explicit allow-list (READ_TOOLS):
+unknown/new tools default to WRITE (fail closed).
 """
 
 from __future__ import annotations
@@ -65,6 +66,93 @@ WRITE_TOOLS_EXTRA: Dict[str, str] = {
     ),
 }
 
+#: Tools reviewed as READ: no write-path, case or code-exec parameter and no
+#: side effect beyond the benign caches noted above. A tool is READ only when it
+#: is listed here AND nothing in its parameters says otherwise; an unlisted
+#: tool with no write signal is WRITE (fail closed), so a new tool needs a
+#: per-call approval in the agent chat panel until someone reviews it and adds
+#: it here (tests/test_mcp_tool_policy.py pins both directions).
+READ_TOOLS = frozenset({
+    "aligned_window",
+    "analyze_library",
+    "analyze_region",
+    "anchor_consensus",
+    "annotations_list",
+    "case_manifest",
+    "case_query",
+    "case_schema",
+    "case_status",
+    "code_evidence",
+    "consensus_reference_check",
+    "consensus_reference_rows",
+    "consensus_regions",
+    "context_at",
+    "detect_format",
+    "detector_fixtures_list",
+    "extract_strings",
+    "format_oracle_spec",
+    "format_oracles",
+    "get_blocks",
+    "get_connections",
+    "get_cross_references",
+    "get_entropy",
+    "get_handles",
+    "get_import_provenance",
+    "get_module_index",
+    "get_modules",
+    "get_page_states",
+    "get_processes",
+    "get_region_filter",
+    "get_session_info",
+    "heap_chunk_at",
+    "heap_chunks",
+    "heap_detect",
+    "heap_free_lists",
+    "heap_roles",
+    "heap_summary",
+    "identify_structure",
+    "image_probe",
+    "image_processes",
+    "inspect_pcap",
+    "isf_draft_diff",
+    "isf_draft_get",
+    "isf_draft_list",
+    "isf_draft_versions",
+    "keyfinders_list",
+    "list_phases",
+    "list_protocols",
+    "locate_field_across_pairs",
+    "locate_key",
+    "preview_import",
+    "read_hex",
+    "read_hex_raw",
+    "resolve_va",
+    "scan_dataset",
+    "score_detector_matches",
+    "search_bytes",
+    "set_region_filter",
+    "suggest_format_oracle",
+    "vas_regions",
+    "verify",
+    "vol3_fixture_list",
+    "vol3_plugin_dir",
+    "vol3_plugins",
+    "vol3_query",
+    "vol3_referee",
+    "vol3_scaffold",
+    "vol3_source_get",
+    "vol3_source_list",
+    "xref_pointers",
+    "yara_rule_get",
+    "yara_rule_list",
+})
+
+#: Reason recorded for an unreviewed tool that carries no other write signal.
+UNREVIEWED_REASON = (
+    "not in the reviewed READ_TOOLS list: unknown/new tools default to WRITE "
+    "(fail closed)"
+)
+
 #: Tools too dangerous to hand to an agent even with per-call approval.
 NEVER_AUTO: Dict[str, str] = {
     "capture_dump": (
@@ -97,8 +185,10 @@ def _classify(name: str, params: set) -> ToolClass:
         reasons.append(WRITE_TOOLS_EXTRA[name])
     if name in NEVER_AUTO:
         reasons.append(NEVER_AUTO[name])
-    if not reasons:
+    if not reasons and name in READ_TOOLS:
         return ToolClass(READ)
+    if not reasons:
+        reasons.append(UNREVIEWED_REASON)
     once_only = bool(params & CODE_EXEC_KEYS)
     scopes = [SCOPE_ONCE] if once_only else [SCOPE_ONCE, SCOPE_CHAT]
     return ToolClass(WRITE, reasons, name in NEVER_AUTO, scopes)

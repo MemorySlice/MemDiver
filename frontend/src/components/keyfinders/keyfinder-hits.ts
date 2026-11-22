@@ -1,12 +1,19 @@
 import type { KeyHitRow } from "@/api/keyfinders";
-import { placeRow, wireIntOffset, wireIntToBigInt, type HexPlace, type WireInt } from "@/api/lossless-json";
-import { applyAnnotations, type AnnotationEntry } from "@/utils/apply-hits";
-import { useHexStore, type HexViewMode, type HighlightRegion } from "@/stores/hex-store";
+import { wireIntOffset, wireIntToBigInt, type WireInt } from "@/api/lossless-json";
+import {
+  goToHitRow, paintHitLayer, placeHit, planHitHighlights, scanAddressOf, type HitLayerSpec,
+} from "@/components/hex/scan-hit-layer";
+import { useHexStore, type HighlightRegion } from "@/stores/hex-store";
 import { useKeyFinderStore } from "@/stores/keyfinder-store";
 import { useVerificationStore } from "@/stores/verification-store";
+import { HIGHLIGHT_LAYERS } from "@/utils/highlight-types";
 
 /** The highlight kind of every key-finder hit (an existing workbench kind with its own colour slot). */
-export const KEY_HIT_KIND = "key_hit";
+export const KEY_HIT_KIND = HIGHLIGHT_LAYERS.keyHits;
+
+const KEY_HIT_LAYER: HitLayerSpec<KeyHitRow> = {
+  kind: KEY_HIT_KIND, idPrefix: "keyfinder", label: (row) => `${row.finder}: ${row.label}`,
+};
 
 const isOffset = (n: number) => Number.isSafeInteger(n) && n >= 0;
 
@@ -20,59 +27,24 @@ export function hexOffsetOf(addr: WireInt, scanView: string, vaSpanStart: number
 }
 
 /** A viewer offset as a scan-request address (the inverse of {@link hexOffsetOf}). */
-export function scanAddressOf(offset: number, scanView: string, vaSpanStart: number): number | null {
-  const addr = scanView === "va" ? offset + vaSpanStart : offset;
-  return isOffset(addr) ? addr : null;
-}
-
-/** Where `row` lands in the viewer (see {@link placeRow}), or `null` when it is not exact. */
-const placeOf = (row: KeyHitRow, scanView: string): HexPlace | null => {
-  const hex = useHexStore.getState();
-  return placeRow(row, scanView, hex.vaSpanStart, hex.availableViews);
-};
-
-const asView = (view: string): HexViewMode | undefined =>
-  view === "raw" || view === "vas" || view === "va" ? view : undefined;
+export { scanAddressOf };
 
 /** Every placeable hit as a `key_hit` highlight region spanning the whole hit. */
 export function planKeyHitHighlights(
   rows: readonly KeyHitRow[], scanView: string, vaSpanStart: number, dumpPath: string,
 ): { regions: HighlightRegion[]; skipped: number } {
-  const regions: HighlightRegion[] = [];
-  rows.forEach((row, n) => {
-    const place = placeRow(row, scanView, vaSpanStart, useHexStore.getState().availableViews);
-    if (place === null) return;
-    const entry: AnnotationEntry = {
-      id: `keyfinder:${n}`, kind: KEY_HIT_KIND, label: `${row.finder}: ${row.label}`,
-      length: row.length,
-      locations: [{ space: row.space, value: Number(row.addr), offset: place.offset }],
-    };
-    regions.push(...applyAnnotations([entry], {
-      space: row.space, toOffset: (loc) => loc.offset as number,
-      dumpPath, view: asView(place.view) as HexViewMode,
-    }));
-  });
-  return { regions, skipped: rows.length - regions.length };
+  return planHitHighlights(rows, scanView, vaSpanStart, dumpPath, KEY_HIT_LAYER);
 }
 
 /** Paint `regions`, replacing this panel's earlier highlights and keeping all others. */
 export function paintKeyHits(regions: HighlightRegion[]): void {
-  const hex = useHexStore.getState();
-  const store = useKeyFinderStore.getState();
-  const mine = new Set(store.painted);
-  hex.setHighlightedRegions([...hex.highlightedRegions.filter((r) => !mine.has(r)), ...regions]);
-  store.setPainted(regions);
+  paintHitLayer(KEY_HIT_KIND, regions);
+  useKeyFinderStore.getState().setPainted(regions);
 }
 
 /** Put the viewer on a hit: its view, the cursor, and the hit bytes selected. */
 export function goToHit(row: KeyHitRow, scanView: string): boolean {
-  const hex = useHexStore.getState();
-  const place = placeOf(row, scanView);
-  if (place === null) return false;
-  if (place.view !== hex.viewMode) hex.showView(place.view);
-  hex.scrollToOffset(place.offset);
-  hex.selectRange(place.offset, place.offset + Math.max(row.length, 1) - 1);
-  return true;
+  return goToHitRow(row, scanView);
 }
 
 const CIPHER_OF_BITS: Record<number, string> = { 128: "AES-128-CBC", 256: "AES-256-CBC" };
@@ -95,7 +67,7 @@ export function keySpanOf(row: KeyHitRow): { addr: WireInt; length: number } {
 export function handOffToVerification(row: KeyHitRow, scanView: string): boolean {
   const span = keySpanOf(row);
   const hex = useHexStore.getState();
-  const place = placeOf(row, scanView);
+  const place = placeHit(row, scanView);
   const hitAddr = wireIntToBigInt(row.addr);
   const keyAddr = wireIntToBigInt(span.addr);
   if (place === null || hitAddr === null || keyAddr === null) return false;

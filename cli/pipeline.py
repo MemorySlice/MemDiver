@@ -549,6 +549,9 @@ def _cmd_emit_plugin(args: argparse.Namespace) -> int:
         out.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(result["plugin_path"], out)
     print(f"wrote vol3 plugin {out}", file=sys.stderr)
+    for diagnostic in result.get("diagnostics") or ():
+        print(f"warning [{diagnostic.get('code')}]: {diagnostic.get('message')}",
+              file=sys.stderr)
     return 0
 
 

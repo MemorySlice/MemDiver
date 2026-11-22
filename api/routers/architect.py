@@ -16,7 +16,7 @@ from memdiver.app.composition import open_dump, raise_if_locked
 from memdiver.architect.json_exporter import JsonExporter
 from memdiver.architect.pattern_generator import PatternGenerator
 from memdiver.architect.static_checker import StaticChecker
-from memdiver.architect.volatility3_exporter import Volatility3Exporter
+from memdiver.architect import vol3_recipe
 from memdiver.architect.yara_exporter import (
     YaraExporter,
     key_locator_from_pattern,
@@ -256,14 +256,12 @@ def _render_export(req: "ExportRequest", fmt: str,
         )
         content = JsonExporter.to_string(sig)
     elif fmt in ("volatility3", "vol3"):
-        yara_rule = YaraExporter.export(
-            req.pattern, rule_name=req.rule_name, description=req.description,
+        # Recipe-v2 plugin; a RecipeError is a ValueError (-> INVALID_INPUT).
+        content = vol3_recipe.render(vol3_recipe.recipe_from_pattern(
+            req.pattern, name=vol3_recipe.recipe_name_for(req.pattern.get("name")),
+            class_name=req.rule_name, description=req.description,
             key_offset=key_offset, key_length=key_length,
-        )
-        content = Volatility3Exporter.export(
-            req.pattern, plugin_name=req.rule_name,
-            description=req.description, yara_rule=yara_rule,
-        )
+            provenance={"generator": "memdiver.api.routers.architect"}))
     else:
         raise UnsupportedFormatError(
             f"Unknown format: {req.format}. Use 'yara', 'json', or 'volatility3'.",

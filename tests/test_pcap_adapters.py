@@ -236,3 +236,106 @@ def test_native_dtls_fragmented_hellos_and_reordered_records(tmp_path, monkeypat
     assert list(DtlsPcapResource(incomplete).challenges()) == []
     truncated = capture(tmp_path / "truncated.pcap", first, reply, last, app[:-8])
     assert list(DtlsPcapResource(truncated).challenges()) == []
+
+
+# -- the protocol table: one entry per protocol, read by verification, inventory, detection --
+
+
+def test_a_new_protocol_is_one_adapter_entry(tmp_path, monkeypatch):
+    """Register one CaptureAdapter: verification, the inventory and its hooks pick it up."""
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+    monkeypatch.setattr(pcap_adapters, "ADAPTERS", dict(pcap_adapters.ADAPTERS))
+    nonce = bytes(12)
+
+    def framer(payload, metadata):
+        return DecryptionChallenge("AES-256-GCM", payload[:-16], nonce=nonce, tag=payload[-16:])
+
+    seen = []
+
+    def before_tshark(request):
+        seen.append(request.key_type)
+        return pcap_adapters.CaptureResult("key_verified", request.protocol, evidence="fixture")
+
+    pcap_adapters.register_capture_adapter(pcap_adapters.CaptureAdapter(
+        "fixtureproto", "fixtureproto", ("1",), ("selected UDP frames",), {}, framer, "fixture_key",
+        verify=pcap_adapters.VerifyHooks(before_tshark=before_tshark),
+        inspect=pcap_adapters.InspectHooks(missing=("fixture metadata",)),
+        detection="fixture protocol on {n} association(s)",
+    ))
+    path = capture(tmp_path / "fixture.pcap", udp(AESGCM(KEY).encrypt(nonce, b"fixture", None), 7777))
+    result = verify_capture(path, "fixtureproto", "fixture_key", KEY, frames={1})
+    assert (result.status, result.frame, result.evidence) == ("key_verified", 1, "aead_tag")
+    assert verify_capture(path, "fixtureproto", "fixture_key", bytes(32), frames={1}).status == NO_MATCH
+    assert verify_capture(path, "fixtureproto", "other", KEY).evidence == "fixture" and seen == ["other"]
+    adapters = {a["protocol"]: a for a in inspect_capture(path, "fixtureproto")["adapters"]}
+    assert adapters["fixtureproto"]["key_types"] == ["fixture_key"]
+    assert pcap_adapters.ADAPTERS["fixtureproto"].resource_type == "fixtureproto-pcap"
+    with pytest.raises(ValueError, match="already registered"):
+        pcap_adapters.register_capture_adapter(pcap_adapters.ADAPTERS["fixtureproto"])
+
+
+def test_tls_never_loads_out_of_tree_oracles_and_others_load_them_first(tmp_path, monkeypatch):
+    """The order of checks: TLS is parsed natively before any out-of-tree oracle loads; every
+    other protocol loads them before its adapter is looked up (so a plugin's adapter is found)."""
+    monkeypatch.setattr(pcap_adapters, "ADAPTERS", dict(pcap_adapters.ADAPTERS))
+    loads = []
+
+    def registered_resource_types():
+        loads.append(1)
+        if "late" not in pcap_adapters.ADAPTERS:
+            pcap_adapters.register_capture_adapter(pcap_adapters.CaptureAdapter(
+                "late", "late", ("1",), (), {}, verify=pcap_adapters.VerifyHooks(
+                    sessions=lambda request: pcap_adapters.CaptureResult(NO_MATCH, request.protocol))))
+        return ()
+
+    monkeypatch.setattr(builtin_oracle, "registered_resource_types", registered_resource_types)
+    path = capture(tmp_path / "opaque.pcap", udp(b"opaque", 5556))
+    tls = verify_capture(path, "tls", "master_or_traffic_secret", KEY)
+    assert tls.status == UNAVAILABLE and "TLS" in tls.reason and loads == []
+    assert verify_capture(path, "tls", "master_or_traffic_secret", KEY, frames={1}).reason == (
+        "native TLS verification uses parsed sessions")
+    assert verify_capture(path, "late", "any", KEY) == pcap_adapters.CaptureResult(NO_MATCH, "late")
+    assert verify_capture(path, "bogus", "any", KEY).reason == "no registered capture adapter"
+    assert len(loads) == 2
+
+
+def test_auxiliary_keys_only_where_the_adapter_takes_them():
+    lines = pcap_adapters._auxiliary_lines
+    ssh, wireguard = pcap_adapters.ADAPTERS["ssh"], pcap_adapters.ADAPTERS["wireguard"]
+    assert lines(ssh, "SHARED_SECRET", {}) == "" and lines(wireguard, "PRESHARED_KEY", {}) == ""
+    with pytest.raises(pcap_adapters.CaptureUnavailable, match="supported only for WireGuard"):
+        lines(ssh, "SHARED_SECRET", {"auxiliary_keys": {"PRESHARED_KEY": KEY.hex()}})
+    with pytest.raises(pcap_adapters.CaptureUnavailable, match="supported only for WireGuard"):
+        lines(wireguard, "PRESHARED_KEY", {"auxiliary_keys": [KEY.hex()]})
+    with pytest.raises(pcap_adapters.CaptureUnavailable, match="distinct from the candidate type"):
+        lines(wireguard, "PRESHARED_KEY", {"auxiliary_keys": {"PRESHARED_KEY": KEY.hex()}})
+    with pytest.raises(pcap_adapters.CaptureUnavailable, match="too many auxiliary"):
+        lines(wireguard, "PRESHARED_KEY", {"auxiliary_keys": {"LOCAL_STATIC_PRIVATE_KEY": [KEY.hex()] * 17}})
+    line = lines(wireguard, "PRESHARED_KEY", {"auxiliary_keys": {"LOCAL_STATIC_PRIVATE_KEY": KEY.hex()}})
+    assert line == "LOCAL_STATIC_PRIVATE_KEY = %s\n" % base64.b64encode(KEY).decode()
+
+
+def test_inventory_without_tshark_falls_back_to_native_dtls_only_when_asked(tmp_path, monkeypatch):
+    """No TShark: the reason is kept; DTLS sessions come from the native parser for a request
+    naming dtls or no protocol, never for another protocol."""
+    monkeypatch.setattr(pcap_adapters.shutil, "which", lambda name: None)
+    path = FIXTURES / "dtls.pcapng"
+    for protocol in ("", "dtls"):
+        result = inspect_capture(path, protocol)
+        assert result["reason"] == "TShark is not installed"
+        assert result["protocols"] == ["dtls"] and result["sessions"]
+        session = result["sessions"][0]
+        assert session["protocol"] == "dtls" and set(session["session_identifiers"]) == {"client_random"}
+        assert "CLIENT_RANDOM" not in session["unsupported_key_types"]
+    other = inspect_capture(path, "ssh")
+    assert other["reason"] == "TShark is not installed" and other["sessions"] == []
+
+
+def test_native_resource_for_an_adapter_without_a_native_verifier_is_a_value_error(tmp_path):
+    """An explicit check (not an assert, stripped under -O) refuses a protocol with no
+    native frame verifier, through the resource factory's ValueError contract."""
+    no_native = next(p for p, a in pcap_adapters.ADAPTERS.items() if a.native is None)
+    path = capture(tmp_path / "x.pcap", udp(b"opaque", 5556))
+    with pytest.raises(ValueError, match="no native frame verifier"):
+        pcap_adapters.native_capture_resource(no_native, {"pcap": str(path), "frames": [1]})

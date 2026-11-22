@@ -6,14 +6,11 @@ results. The built-in detectors (:mod:`.builtin`) score the cheap name /
 module / OS signals defined here — each one an :class:`Evidence` with a
 weight — and later combine them with a content probe of the heap bytes.
 
-Signals (weights add up, capped at 1.0):
-
-* ptmalloc2 — glibc mapped (``libc.so.6``, ``libc-2.*.so``), ``[heap]``;
-* scudo — ``[anon:scudo:*]`` regions, ``libscudo*``, Android OS prior;
-* jemalloc — ``libjemalloc*``, ``jemalloc`` region names, and Android's
-  ``[anon:libc_malloc]`` (pre-11 bionic) when no scudo names are present;
-* mallocng — the musl loader / libc (``ld-musl-*.so.1``, ``libc.musl-*``);
-* generic — a weak fallback whenever a memory map exists at all.
+The set of allocators is open: the authoritative list is whatever the registry
+holds (:func:`memdiver.heap.registry.registered_allocators`, or
+:func:`~memdiver.heap.registry.registered_kinds`), and each allocator's own
+detector documents the name / module / OS signals it scores (weights add up,
+capped at 1.0).
 
 No signal at all (a flat raw dump) yields :attr:`AllocatorKind.UNKNOWN`.
 """

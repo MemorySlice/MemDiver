@@ -16,16 +16,12 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from memdiver.core.service_errors import CapabilityError, ErrorCategory
+from memdiver.core.service_errors import invalid_input, CapabilityError, ErrorCategory
 from memdiver.core.service_result import ServiceResult
 
 LIBRARY = "library"
 CASE = "case"
 SCOPES = (LIBRARY, CASE)
-
-
-def _invalid(message: str, code: str) -> CapabilityError:
-    return CapabilityError(message, category=ErrorCategory.INVALID_INPUT, code=code)
 
 
 def _library_store() -> Any:
@@ -38,7 +34,7 @@ def _case_store(case_dir: Optional[str]) -> Any:
     from memdiver.analysis.case import case_path
     from memdiver.analysis.yara_rule_store import YaraRuleStore
     if not case_dir or not str(case_dir).strip():
-        raise _invalid("scope 'case' needs case_dir (the case that stores the rule)",
+        raise invalid_input("scope 'case' needs case_dir (the case that stores the rule)",
                        "yara_rule.case_required")
     root = case_path(case_dir)
     if not root.is_dir():
@@ -49,7 +45,7 @@ def _case_store(case_dir: Optional[str]) -> Any:
 
 def _store(scope: str, case_dir: Optional[str]) -> Any:
     if scope not in SCOPES:
-        raise _invalid(f"scope must be one of {list(SCOPES)}, got {scope!r}",
+        raise invalid_input(f"scope must be one of {list(SCOPES)}, got {scope!r}",
                        "yara_rule.bad_scope")
     return _library_store() if scope == LIBRARY else _case_store(case_dir)
 
@@ -76,7 +72,7 @@ def _lookup(name: str, case_dir: Optional[str],
     """
     scope = scope or AUTO
     if scope not in (AUTO, *SCOPES):
-        raise _invalid(f"scope must be one of {[AUTO, *SCOPES]}, got {scope!r}",
+        raise invalid_input(f"scope must be one of {[AUTO, *SCOPES]}, got {scope!r}",
                        "yara_rule.bad_scope")
     if scope in (CASE, LIBRARY):
         return {**_store(scope, case_dir).get(name), "scope": scope}
@@ -99,7 +95,7 @@ def resolve_rule_source(rule_source: Optional[str], rule_name: Optional[str],
     if rule_name is None or rule_name == "":
         return rule_source, None
     if rule_source:
-        raise _invalid("give rule_source or rule_name, not both", "yara_rule.source_ambiguous")
+        raise invalid_input("give rule_source or rule_name, not both", "yara_rule.source_ambiguous")
     found = _lookup(rule_name, case_dir)
     return str(found["source"]), {"rule_name": rule_name, "scope": found["scope"]}
 

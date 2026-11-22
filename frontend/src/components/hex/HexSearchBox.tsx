@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { useHexStore } from "@/stores/hex-store";
+import { HIGHLIGHT_LAYERS } from "@/utils/highlight-types";
 import { useActiveDump } from "@/hooks/useActiveDump";
 import { useHexSearch } from "@/hooks/useHexSearch";
 import {
@@ -49,7 +50,8 @@ export function HexSearchBox() {
   const dumpPath = useHexStore((s) => s.dumpPath);
   const viewMode = useHexStore((s) => s.viewMode);
   const setSearchOffsets = useHexStore((s) => s.setSearchOffsets);
-  const setHighlightedRegions = useHexStore((s) => s.setHighlightedRegions);
+  const replaceHighlightsOfKind = useHexStore((s) => s.replaceHighlightsOfKind);
+  const clearHighlightsOfKind = useHexStore((s) => s.clearHighlightsOfKind);
 
   const [patternInput, setPatternInput] = useState("");
   const [format, setFormat] = useState<NeedleFormat>("auto");
@@ -105,18 +107,13 @@ export function HexSearchBox() {
     if (isSearching) return;
     if (offsets.length === 0) return;
     setSearchOffsets(offsets);
-    const existing = useHexStore.getState().highlightedRegions;
-    const nonSearch = existing.filter((r) => r.type !== "search");
-    setHighlightedRegions([
-      ...nonSearch,
-      ...offsets.map((offset) => ({
-        offset,
-        length: Math.max(1, patternLen),
-        type: "search" as const,
-        label: t("toolbar.searchHitLabel"),
-      })),
-    ]);
-  }, [offsets, patternLen, isSearching, setSearchOffsets, setHighlightedRegions, t]);
+    replaceHighlightsOfKind(HIGHLIGHT_LAYERS.search, offsets.map((offset) => ({
+      offset,
+      length: Math.max(1, patternLen),
+      type: "search" as const,
+      label: t("toolbar.searchHitLabel"),
+    })));
+  }, [offsets, patternLen, isSearching, setSearchOffsets, replaceHighlightsOfKind, t]);
 
   // Hits belong to the view they were found in: switching views (even to one that
   // fails to load) drops the input, the hits and the search highlights.
@@ -130,10 +127,7 @@ export function HexSearchBox() {
     clearRef.current();
     searchedMode.current = null;
     useHexStore.getState().setSearchOffsets([]);
-    const existing = useHexStore.getState().highlightedRegions;
-    if (existing.some((r) => r.type === "search")) {
-      useHexStore.getState().setHighlightedRegions(existing.filter((r) => r.type !== "search"));
-    }
+    useHexStore.getState().clearHighlightsOfKind(HIGHLIGHT_LAYERS.search);
   }, [dumpPath, activePath]);
 
   // Switching the view MODE of the same dump re-runs the search in the new mode (the
@@ -143,8 +137,7 @@ export function HexSearchBox() {
   useEffect(() => {
     if (searchedMode.current === null || searchedMode.current === viewMode) return;
     useHexStore.getState().setSearchOffsets([]);
-    const existing = useHexStore.getState().highlightedRegions;
-    useHexStore.getState().setHighlightedRegions(existing.filter((r) => r.type !== "search"));
+    useHexStore.getState().clearHighlightsOfKind(HIGHLIGHT_LAYERS.search);
     findRef.current();
   }, [viewMode]);
 
@@ -153,9 +146,8 @@ export function HexSearchBox() {
     setPatternInput("");
     clear();
     setSearchOffsets([]);
-    const existing = useHexStore.getState().highlightedRegions;
-    setHighlightedRegions(existing.filter((r) => r.type !== "search"));
-  }, [clear, setSearchOffsets, setHighlightedRegions]);
+    clearHighlightsOfKind(HIGHLIGHT_LAYERS.search);
+  }, [clear, setSearchOffsets, clearHighlightsOfKind]);
 
   const formatLabel = (f: NeedleFormat) => t(`toolbar.format_${f}`);
   const isShort =

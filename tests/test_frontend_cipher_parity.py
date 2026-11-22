@@ -1,7 +1,8 @@
 """Drift guard: the cipher names the UI offers vs the backend verifier registry.
 
 Owner: ``memdiver.engine.verification.VERIFIER_REGISTRY``. The Verify Key
-panel hand-writes its ``<option>`` list; the other cipher literals (store
+panel renders its ``<option>`` list from the exported ``VERIFY_CIPHERS`` tuple
+(components/verification/verify-ciphers.ts); the other cipher literals (store
 default, CLI default, request-model default, key-finder hand-off) must at least
 name a registered verifier.
 """
@@ -17,18 +18,27 @@ from tests._drift_guard import FRONTEND_SRC, assert_gaps, iter_cli_actions, read
 REGISTRY = set(VERIFIER_REGISTRY)
 
 #: Registered backend ciphers the Verify Key dropdown cannot select today.
-KNOWN_GAPS = {
-    "AES-128-CCM-8": "KeyVerificationPanel.tsx <option> list predates the CCM-8 verifiers (audit B4)",
-    "AES-256-CCM-8": "KeyVerificationPanel.tsx <option> list predates the CCM-8 verifiers (audit B4)",
-}
+KNOWN_GAPS: dict = {}
 
 
 def _ui_options() -> set:
-    source = read_text(FRONTEND_SRC / "components" / "verification" / "KeyVerificationPanel.tsx")
-    select = re.search(r'data-testid="verify-cipher-select"\s*>(.*?)</select>',
-                       source, re.DOTALL)
+    verification = FRONTEND_SRC / "components" / "verification"
+    table = re.search(r"VERIFY_CIPHERS\s*=\s*\[(.*?)\]\s*as const",
+                      read_text(verification / "verify-ciphers.ts"), re.DOTALL)
+    assert table, "VERIFY_CIPHERS tuple not found"
+    panel = read_text(verification / "KeyVerificationPanel.tsx")
+    select = re.search(r'data-testid="verify-cipher-select"\s*>(.*?)</select>', panel, re.DOTALL)
     assert select, "verify-cipher-select <select> not found"
-    return set(re.findall(r'<option value="([^"]+)"', select.group(1)))
+    # The dropdown must render the table, not a second hand-written list.
+    assert "VERIFY_CIPHERS.map" in select.group(1)
+    assert "<option value=\"" not in select.group(1)
+    return set(re.findall(r'"([^"]+)"', table.group(1)))
+
+
+def test_ui_cipher_order_matches_the_registry():
+    table = re.search(r"VERIFY_CIPHERS\s*=\s*\[(.*?)\]",
+                      read_text(FRONTEND_SRC / "components" / "verification" / "verify-ciphers.ts"), re.DOTALL)
+    assert re.findall(r'"([^"]+)"', table.group(1)) == list(VERIFIER_REGISTRY)
 
 
 def test_ui_offers_no_cipher_the_backend_lacks():

@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useState, type ReactElement } from "react";
 import { useTranslation } from "react-i18next";
-import { decodeBase64, byteToHex, byteToAscii } from "@/utils/hex-codec";
+import { fetchHexRawPage } from "@/api/inspect";
+import { byteToHex, byteToAscii } from "@/utils/hex-codec";
 import "../../styles/hex.css";
+import { baseName } from "@/utils/path";
 
 interface OverlayProps {
   pathA: string;
@@ -10,27 +12,6 @@ interface OverlayProps {
 
 const PAGE_SIZE = 512;
 const BYTES_PER_ROW = 16;
-
-interface RawPage {
-  bytes: Uint8Array;
-  fileSize: number;
-}
-
-async function fetchRawPage(path: string, off: number): Promise<RawPage> {
-  const url = `/api/inspect/hex-raw?dump_path=${encodeURIComponent(path)}&offset=${off}&length=${PAGE_SIZE}`;
-  const res = await fetch(url);
-  if (!res.ok) return { bytes: new Uint8Array(0), fileSize: 0 };
-  const json = await res.json();
-  return {
-    bytes: decodeBase64(json.bytes ?? json.data ?? ""),
-    fileSize: json.file_size ?? 0,
-  };
-}
-
-function nameFromPath(p: string): string {
-  const parts = p.replace(/\\/g, "/").split("/");
-  return parts[parts.length - 1] || p;
-}
 
 export function HexOverlay({ pathA, pathB }: OverlayProps) {
   const { t } = useTranslation("hex");
@@ -44,7 +25,7 @@ export function HexOverlay({ pathA, pathB }: OverlayProps) {
   const fetchPage = useCallback(
     (off: number) => {
       const fetchRaw = (path: string): Promise<Uint8Array> =>
-        fetchRawPage(path, off).then((page) => {
+        fetchHexRawPage(path, off, PAGE_SIZE).then((page) => {
           setFileSize((prev) => Math.max(prev, page.fileSize));
           return page.bytes;
         });
@@ -146,7 +127,7 @@ export function HexOverlay({ pathA, pathB }: OverlayProps) {
     <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "4px 8px", borderBottom: "1px solid var(--md-border)", fontSize: 12 }}>
         <span style={{ color: "var(--md-text-secondary)" }}>
-          A: <strong>{nameFromPath(pathA)}</strong> | B: <strong>{nameFromPath(pathB)}</strong>
+          A: <strong>{baseName(pathA)}</strong> | B: <strong>{baseName(pathB)}</strong>
         </span>
         <span
           data-testid="overlay-file-offset-label"

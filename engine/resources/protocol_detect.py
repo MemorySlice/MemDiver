@@ -52,6 +52,7 @@ import logging
 from dataclasses import dataclass
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
+from memdiver.engine.resources.pcap_adapters import ADAPTERS
 from memdiver.engine.resources.tls_pcap import (
     HAS_PCAP,
     PcapParseError,
@@ -79,41 +80,34 @@ __all__ = [
     "detect_protocols",
 ]
 
-#: Protocol name -> the ``resource_type`` a verification resource for it would
-#: register under. This is a NAMING CONVENTION, not a capability claim: whether
-#: any of these can be built is answered by the registry at report time. Only
-#: ``"tls-pcap"`` ships in-tree today; the rest are the names an out-of-tree
-#: oracle should choose so that detection can point a user at it.
-#:
-#: An empty string means "no resource type could name this" — a cleartext or
-#: unidentified protocol. Those are always non-decryptable, and saying so with
-#: ``""`` rather than inventing ``"http-pcap"`` keeps the report from implying
-#: that a decryptor for cleartext HTTP would make sense.
-PROTOCOL_RESOURCE_TYPES: Dict[str, str] = {
-    "tls": "tls-pcap",
-    "dtls": "dtls-pcap",
-    "quic": "quic-pcap",
-    "ssh": "ssh-pcap",
-    "wireguard": "wireguard-pcap",
-    "openvpn": "openvpn-pcap",
-    "http": "",
-    "tcp": "",
-    "udp": "",
-}
-
-#: One-line description per protocol, taking the connection count. Kept beside
-#: the resource-type table so a new protocol cannot be added to one and
-#: forgotten in the other.
-_PROTOCOL_DETAILS: Dict[str, str] = {
-    "tls": "TLS record layer on {n} connection(s)",
-    "dtls": "DTLS record layer on {n} UDP association(s)",
-    "quic": "QUIC long-header packets on {n} UDP association(s)",
-    "ssh": "SSH transport banner on {n} connection(s)",
-    "wireguard": "WireGuard transport on {n} UDP association(s)",
-    "openvpn": "OpenVPN on {n} association(s)",
+#: Cleartext or unidentified protocols: always non-decryptable, so no resource type
+#: names them. Saying so with ``""`` rather than inventing ``"http-pcap"`` keeps the
+#: report from implying that a decryptor for cleartext HTTP would make sense.
+_UNDECRYPTABLE_DETAILS: Dict[str, str] = {
     "http": "cleartext HTTP on {n} connection(s) — there is nothing to decrypt",
     "tcp": "{n} TCP connection(s) carrying no protocol MemDiver recognises",
     "udp": "{n} UDP association(s) carrying no protocol MemDiver recognises",
+}
+
+#: Protocol name -> the ``resource_type`` a verification resource for it would
+#: register under, read from the capture-adapter table
+#: (:data:`~memdiver.engine.resources.pcap_adapters.ADAPTERS`), so a protocol is one
+#: entry there. This is a NAMING CONVENTION, not a capability claim: whether any of
+#: these can be built is answered by the registry at report time. Only ``"tls-pcap"``
+#: ships in-tree as a resource of its own; the rest are the names an out-of-tree
+#: oracle should choose so that detection can point a user at it. ``""``: a cleartext
+#: or unidentified protocol.
+PROTOCOL_RESOURCE_TYPES: Dict[str, str] = {
+    **{adapter.protocol: adapter.resource_type for adapter in ADAPTERS.values()},
+    **{protocol: "" for protocol in _UNDECRYPTABLE_DETAILS},
+}
+
+#: One-line description per protocol, taking the connection count: the adapter's
+#: ``detection`` line, so a protocol cannot be added to the resource-type table and
+#: forgotten here.
+_PROTOCOL_DETAILS: Dict[str, str] = {
+    **{adapter.protocol: adapter.detection for adapter in ADAPTERS.values()},
+    **_UNDECRYPTABLE_DETAILS,
 }
 
 #: How many per-connection evidence lines a candidate carries. Bounded because

@@ -11,7 +11,7 @@ import type { HexViewMode, HighlightRegion } from "@/stores/hex-store";
 import { useResultsStore } from "@/stores/results-store";
 import { useHexStore } from "@/stores/hex-store";
 import { useAppStore } from "@/stores/app-store";
-import { secretTypeToHighlight } from "@/utils/highlight-types";
+import { HIGHLIGHT_LAYERS, secretTypeToHighlight } from "@/utils/highlight-types";
 
 interface AnalysisResultLike {
   libraries: Array<{ hits: SecretHit[]; metadata?: Record<string, unknown> }>;
@@ -73,7 +73,9 @@ export function applyHitsToStores(
       }));
     });
     const hex = useHexStore.getState();
-    hex.setHighlightedRegions(regions);
+    // Replace only the analysis layer: key-finder, YARA, vol3, strings, search
+    // and structure highlights belong to other tools and survive a new run.
+    hex.replaceHighlightsOfKind(HIGHLIGHT_LAYERS.analysis, regions);
     // Put the viewer in the view the offsets were computed in, so the
     // highlights land on the hit bytes (no-op on a single-view dump).
     const hitView = regions.find((r) => r.view)?.view;

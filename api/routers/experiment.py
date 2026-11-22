@@ -85,10 +85,12 @@ def run_experiment_endpoint(request: ExperimentRunRequest):
             status_code=400, detail="target must be a non-empty path",
         )
 
-    from memdiver.app.experiment_orchestration import require_capture_extra
-    from memdiver.core.dump_driver import DumpOrchestrator
+    from memdiver.app.experiment_orchestration import _capture_orchestrator
 
-    require_capture_extra(request.tools, DumpOrchestrator(tools=request.tools).available_tools)
+    # The worker's own capture-backend preflight, run before submission so an
+    # absent or broken capture extra is the same 412 the SPA renders as its
+    # install notice (CapabilityError -> app-level handler), never a 500.
+    _capture_orchestrator(request.tools)
     params = request.model_dump()
     # Hand the worker the same task_root pipeline_runner uses so it can
     # derive ``<task_root>/<task_id>`` itself from ctx.task_id.

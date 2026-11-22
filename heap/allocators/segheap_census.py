@@ -4,20 +4,22 @@ Key-free by construction: the HeapKey / LfhKey appear only as derivation
 outcomes (derived or refused, variant, how many segments / subsegments agree),
 never as values. ``explained`` relates the bytes the chunks cover to the
 captured *private* memory of the process (mappings without a module or file
-behind them: heaps, stacks, TEB/PEB, VirtualAlloc regions).
+behind them: heaps, stacks, TEB/PEB, VirtualAlloc regions). :func:`census_block`
+is the report form ``memdiver heap summary`` prints.
 """
 
 from __future__ import annotations
 
 from collections import Counter
-from typing import Any, Dict, List, Sequence, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from memdiver.heap.allocators.segheap_lfh import busy_count
 from memdiver.heap.allocators.segheap_walk import SegmentHeap, SegmentHeapProcess
 from memdiver.heap.allocators.winheap_common import (captured_runs, context_cache,
                                                      intersect_spans, overlap_bytes,
                                                      private_spans, union_spans)
-from memdiver.heap.model import ChunkState, HeapChunk
+from memdiver.heap.model import (CensusBlock, CensusTable, ChunkState, HeapChunk,
+                                 census_fraction, census_hex)
 from memdiver.heap.registry import DetectContext
 
 _Span = Tuple[int, int]
@@ -134,4 +136,46 @@ def confidence(process: SegmentHeapProcess, payload: Dict[str, Any]) -> float:
     return score
 
 
-__all__ = ["census", "confidence", "explained", "heap_census", "private_runs"]
+def explained_fact(summary: Optional[Mapping[str, Any]]) -> Tuple[str, str]:
+    """The ``Explained`` census fact of an :func:`explained` *summary* (both Windows blocks)."""
+    summary = summary or {}
+    return ("Explained", f"{census_fraction(summary.get('explained_fraction'))} of "
+                         f"{summary.get('private_captured_bytes')} captured private bytes")
+
+
+_HEAP_COLUMNS = ("HEAP", "ROLE", "PROFILE", "SEGMENTS", "VS CHUNKS", "LFH SUBSEGS",
+                 "LFH BLOCKS", "BACKEND", "LARGE")
+
+
+def census_block(coverage: Mapping[str, Any]) -> Optional[CensusBlock]:
+    """The ``coverage["segment_heap"]`` census as a report block (``None`` without one)."""
+    census = coverage.get("segment_heap")
+    if not isinstance(census, dict):
+        return None
+    heap_key, lfh_key = census.get("heap_key") or {}, census.get("lfh_key") or {}
+    key_text = (f"derived ({heap_key.get('variant')}, {heap_key.get('page_segments')} "
+                f"page segments)" if heap_key.get("derived")
+                else f"refused ({heap_key.get('refusal')})")
+    lfh_text = (f"derived ({lfh_key.get('subsegments')} subsegments agree)"
+                if lfh_key.get("derived") else
+                f"refused ({lfh_key.get('survivors')} candidates)")
+    facts = (("Heaps", f"{census.get('heap_count')} "
+                       f"(refused candidates: {len(census.get('refused_candidates') or [])})"),
+             ("HeapKey", key_text), ("LfhKey", lfh_text),
+             explained_fact(census.get("explained")))
+    rows = tuple(_heap_row(heap) for heap in census.get("heaps", []))
+    return CensusBlock("Windows segment heap", facts, (CensusTable(_HEAP_COLUMNS, rows),))
+
+
+def _heap_row(heap: Mapping[str, Any]) -> Tuple[Any, ...]:
+    vs, lfh = heap.get("vs") or {}, heap.get("lfh") or {}
+    return (census_hex(heap.get("va")), heap.get("role"), heap.get("profile"),
+            heap.get("page_segments"),
+            f"{vs.get('chunks')} ({vs.get('busy')} busy)",
+            f"{lfh.get('decoded')}/{lfh.get('subsegments')}",
+            f"{lfh.get('blocks')} ({lfh.get('busy')} busy)",
+            heap.get("backend_blocks"), heap.get("large_allocations"))
+
+
+__all__ = ["census", "census_block", "confidence", "explained", "explained_fact",
+           "heap_census", "private_runs"]

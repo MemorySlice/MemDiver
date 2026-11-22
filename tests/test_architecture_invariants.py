@@ -87,6 +87,7 @@ def _name_or_attr_usages(dirs, target_name: str):
 _PRODUCTION_SURFACE_FILES = [
     *sorted((ROOT / "cli").rglob("*.py")),
     ROOT / "mcp_server" / "server.py",
+    *sorted((ROOT / "mcp_server" / "tool_families").rglob("*.py")),
     ROOT / "mcp_server" / "presenters.py",
     ROOT / "api" / "main.py",
     *sorted((ROOT / "api" / "routers").rglob("*.py")),
@@ -343,6 +344,7 @@ def test_legacy_error_dict_functions_unreachable_from_production():
     production_files = [
         *sorted((ROOT / "cli").rglob("*.py")),
         ROOT / "mcp_server" / "server.py",
+        *sorted((ROOT / "mcp_server" / "tool_families").rglob("*.py")),
         ROOT / "mcp_server" / "presenters.py",
         *sorted((ROOT / "api" / "routers").rglob("*.py")),
     ]
@@ -610,6 +612,7 @@ def _production_surface_files():
     return [
         *sorted((ROOT / "cli").rglob("*.py")),
         ROOT / "mcp_server" / "server.py",
+        *sorted((ROOT / "mcp_server" / "tool_families").rglob("*.py")),
         ROOT / "mcp_server" / "presenters.py",
         ROOT / "api" / "main.py",
         *sorted((ROOT / "api" / "routers").rglob("*.py")),

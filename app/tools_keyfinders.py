@@ -43,14 +43,15 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, cast
 
-from memdiver.app import scan_plan
+from memdiver.app import scan_plan, vocabulary
 from memdiver.app.scan_plan import Plan, Regions, Segment
 from memdiver.core.location import Location
 from memdiver.core.service_result import ServiceResult
 
 FINDERS_PACKAGE = "memdiver.algorithms.keyfinders"
 DEFAULT_FINDERS: Tuple[str, ...] = ("aes_schedule",)
-HEAP_POLICIES: Tuple[str, ...] = ("off", "annotate", "mask", "user_data")
+#: Heap policies a scan accepts (owner: ``engine.candidate_pipeline.HEAP_POLICIES``).
+HEAP_POLICIES: Tuple[str, ...] = vocabulary.HEAP_POLICIES
 #: Hit roles each filtering policy keeps (a stale payload is user data, freed).
 _KEPT_ROLES: Dict[str, Tuple[str, ...]] = {
     "mask": ("user_data",), "user_data": ("user_data", "free_data")}

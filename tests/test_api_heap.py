@@ -172,8 +172,6 @@ def test_free_lists(client, glibc):
 
 
 @pytest.mark.parametrize("route,params", [
-    ("detect", {"allocator": "bogus"}),
-    ("summary", {"allocator": "bogus"}),
     ("chunks", {"state": "bogus"}),
     ("chunks", {"view": "bogus"}),
     ("chunks", {"page_size": 0}),
@@ -202,6 +200,23 @@ def test_malformed_query_is_422(client, glibc, route, params):
     resp = client.get(f"/api/heap/{route}",
                       params={"dump_path": glibc[0], **params})
     assert resp.status_code == 422
+
+
+@pytest.mark.parametrize("route", ["detect", "summary", "chunks",
+                                   "chunk-at", "free-lists", "roles"])
+@pytest.mark.parametrize("allocator", ["bogus", "off", "unknown"])
+def test_unknown_allocator_is_a_422_naming_the_choices(client, glibc, route, allocator):
+    # ``allocator`` is a schema enum (app.vocabulary.AllocatorName: auto + every
+    # registered kind, no "off" on the heap routes): request validation rejects
+    # it before the producer runs, and the message lists the valid names.
+    from memdiver.app.vocabulary import ALLOCATOR_CHOICES
+
+    resp = client.get(f"/api/heap/{route}",
+                      params={"dump_path": glibc[0], "allocator": allocator, "va": 0})
+    assert resp.status_code == 422, resp.text
+    (error,) = resp.json()["detail"]
+    assert error["loc"] == ["query", "allocator"]
+    assert all(f"'{name}'" in error["msg"] for name in ALLOCATOR_CHOICES)
 
 
 @pytest.mark.parametrize("route", ["detect", "summary", "chunks",

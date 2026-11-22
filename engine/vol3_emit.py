@@ -2,8 +2,9 @@
 
 Takes a hit + its neighborhood variance (the window around a successful
 candidate that ``brute-force`` already sliced from the Welford state) and
-produces a Python Volatility3 plugin via the existing
-architect.Volatility3Exporter.
+produces a Python Volatility3 plugin: by default a recipe-v2 plugin
+(``architect.vol3_recipe.recipe_from_pattern``); ``template="v1"`` keeps the
+deprecated ``architect.Volatility3Exporter``.
 
 The window is ``pad + key_length + pad`` where ``pad`` is
 ``engine.brute_force.DEFAULT_NEIGHBORHOOD_PAD`` (64) unless the caller passed
@@ -168,17 +169,23 @@ def emit_plugin_for_hit(
     min_static_ratio: float = 0.3,
     variance_threshold: Optional[float] = None,
     progress_callback: ProgressFn = noop_progress,
-    template: str = "v1",
+    template: str = "v2",
     oracle: Optional[Union[Mapping[str, Any], Any]] = None,
+    diagnostics: Optional[List[dict]] = None,
 ) -> Path:
     """Emit a vol3 plugin anchored on the neighborhood around a brute-force hit.
 
-    ``template="v2"`` (opt-in; ``"v1"`` is the default and unchanged) renders a
-    recipe-v2 plugin (``architect.vol3_recipe``) instead: same anchor, plus an
+    ``template="v2"`` (the default) renders a recipe-v2 plugin
+    (``architect.vol3_recipe.recipe_from_pattern``): the neighbourhood anchor, an
     entropy locator and, when ``oracle`` is given (an ``OracleSpec`` or its
     dict form), a source-inlined format oracle that PROVES each candidate.
-    With an oracle a degenerate anchor is only a diagnostic (the oracle is the
-    filter); without one it is refused. The ``.yar`` sidecar is written too.
+    A degenerate anchor (filler such as zero padding) is never refused here --
+    the v1 generator emitted it too -- but reported as the named diagnostic
+    ``vol3_recipe.degenerate_anchor`` (severity ``warning``), appended to
+    *diagnostics* when the caller passes a list and carried in the
+    ``emit_plugin:write`` progress extra. The ``.yar`` sidecar and the
+    ``.recipe.json`` are written too. ``template="v1"`` keeps the deprecated
+    ``architect.volatility3_exporter`` plugin (no oracle; ``VTYPES`` embedded).
 
     Writes TWO files and returns the first: ``output_path`` (the Volatility 3
     plugin) and a sibling ``<stem>.yar`` holding the same YARA rule the plugin
@@ -200,7 +207,7 @@ def emit_plugin_for_hit(
             hit, reference_data, name, output_path,
             description=description, min_static_ratio=min_static_ratio,
             variance_threshold=variance_threshold, oracle=oracle,
-            progress_callback=progress_callback,
+            progress_callback=progress_callback, diagnostics=diagnostics,
         )
     nb_start, nb_end, nb_variance, thresh, static_mask = _neighborhood(
         hit, reference_data, variance_threshold)
@@ -316,6 +323,7 @@ def _emit_v2_plugin_for_hit(
     variance_threshold: Optional[float],
     oracle: Optional[Union[Mapping[str, Any], Any]],
     progress_callback: ProgressFn,
+    diagnostics: Optional[List[dict]] = None,
 ) -> Path:
     """The ``template="v2"`` branch of :func:`emit_plugin_for_hit`."""
     from memdiver.architect import vol3_recipe
@@ -338,32 +346,30 @@ def _emit_v2_plugin_for_hit(
     if oracle is not None and not isinstance(oracle, vol3_recipe.OracleSpec):
         oracle = vol3_recipe.OracleSpec.from_dict(oracle)
     output_path = Path(output_path)
-    recipe = vol3_recipe.PluginRecipe(
-        name=output_path.stem if output_path.suffix == ".py" else name,
-        class_name=vol3_recipe._class_name_for(name),
+    recipe = vol3_recipe.recipe_from_pattern(
+        pattern,
+        name=vol3_recipe.recipe_name_for(output_path.stem if output_path.suffix == ".py" else name),
+        class_name=name,  # the caller's --name addresses the plugin, as under v1
         description=description or f"MemDiver brute-force hit {name}",
-        locators=(
-            vol3_recipe.Locator("anchor_regex", {
-                "pattern": pattern["wildcard_pattern"],
-                "static_ratio": pattern["static_ratio"],
-                "max_hits": vol3_recipe.DEFAULT_MAX_ANCHOR_HITS, "alignment": 1}),
-            vol3_recipe.Locator("entropy", {
-                "threshold": vol3_recipe.entropy_threshold_for(key_length), "mode": "fallback",
-                "max_candidates": vol3_recipe.DEFAULT_MAX_ENTROPY_CANDIDATES}),
-        ),
-        decoder=vol3_recipe.Decoder(key_offset, key_length),
-        oracle=oracle,
+        key_offset=key_offset, key_length=key_length, oracle=oracle,
         provenance={"generator": "memdiver.engine.vol3_emit.emit_plugin_for_hit",
                     "hit_offset": int(hit["offset"]), "neighborhood_start": nb_start},
     )
-    result = vol3_recipe.emit(recipe, None, output_path, strict_anchors=oracle is None)
+    safe_emit(
+        progress_callback,
+        ProgressEvent(stage="emit_plugin:render", pct=0.5,
+                      msg=f"window={nb_end - nb_start} static={sum(static_mask)}"),
+    )
+    result = vol3_recipe.emit(recipe, None, output_path, strict_anchors=False)
+    if diagnostics is not None:
+        diagnostics.extend(result.diagnostics)
     safe_emit(
         progress_callback,
         ProgressEvent(
             stage="emit_plugin:write", pct=1.0, msg=f"wrote {result.path.name}",
             extra={"path": str(result.path), "size": len(result.source),
                    "yara_rule_path": str(result.yara_path) if result.yara_path else None,
-                   "template": "v2"},
+                   "template": "v2", "diagnostics": list(result.diagnostics)},
         ),
     )
     return result.path
@@ -400,8 +406,10 @@ def emit_plugin_from_hits_file(
     hit_index: int = 0,
     description: Optional[str] = None,
     variance_threshold: Optional[float] = None,
+    diagnostics: Optional[List[dict]] = None,
 ) -> Path:
-    """Load hits.json, pick one hit, emit its vol3 plugin."""
+    """Load hits.json, pick one hit, emit its vol3 plugin (*diagnostics*: see
+    :func:`emit_plugin_for_hit`)."""
     payload = json.loads(Path(hits_path).read_text())
     hits = payload.get("hits", [])
     if not hits:
@@ -415,4 +423,5 @@ def emit_plugin_from_hits_file(
         hits[hit_index], reference_data, name, output_path,
         description=description,
         variance_threshold=variance_threshold,
+        diagnostics=diagnostics,
     )

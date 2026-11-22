@@ -492,7 +492,9 @@ def test_cli_text_summary_shows_the_census(python_dump, capsys):
 
 
 def test_cli_text_summary_without_cpython_is_unchanged():
-    from memdiver.cli.heap import _cpython_census_lines
+    from memdiver.cli.heap import _census_lines
+    from memdiver.heap.allocators.cpython import census_block
 
-    assert _cpython_census_lines({"coverage": {"analysis": {}}}) == []
-    assert _cpython_census_lines({}) == []
+    assert census_block({"analysis": {}}) is None and census_block({}) is None
+    assert _census_lines({"coverage": {"analysis": {}}}) == []
+    assert _census_lines({}) == []

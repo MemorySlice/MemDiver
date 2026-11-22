@@ -71,6 +71,7 @@ import hashlib
 import itertools
 import json
 import logging
+import math
 import re
 import struct
 import time
@@ -86,7 +87,7 @@ from . import btf_layouts
 from .kernel_common import (IsfLayout, SafeReader, align_up, arch_of, find_module, isf_offset, isf_size,
                             iter_rb_nodes as _iter_rb, kernel_reader, kernel_release, module_symbol, nonzero,
                             symbol_address)
-from .secrets import aes, blockmodes, btf_memory, fsmagic, luks, pagecache, serpent, twofish
+from .secrets import aes, aes_scan, blockmodes, btf_memory, fsmagic, luks, pagecache, serpent, twofish
 from .secrets import offsets as dm_offsets
 
 vollog = logging.getLogger(__name__)
@@ -105,6 +106,7 @@ CTX_SCAN_LIMIT = 2048  # bytes of a transform context searched for key schedules
 CTX_POINTER_SLOTS = 8  # leading pointer-sized words of a context followed to inner transforms
 MAX_TFM_DEPTH = 5
 AES_CTX_SIZE = 484  # struct crypto_aes_ctx
+AES128_SCHEDULE_SIZE = 176  # the shortest key_enc: the walk stops this far from the end
 LUKS2_JSON_START = b'{"keyslots":{'
 LUKS_SCAN_NEEDLES = (luks.LUKS_MAGIC, luks.LUKS2_SECONDARY_MAGIC, LUKS2_JSON_START)
 MAX_LUKS_CANDIDATES = 256
@@ -226,24 +228,11 @@ def _named_enum(btf: Any, name: str, prefix: str) -> Dict[str, int]:
 # --------------------------------------------------------------------------- AES schedule oracle
 
 
-def _first_expansion_word_ok(buf: bytes, offset: int, key_len: int) -> bool:
-    """Cheap prefilter: schedule word ``Nk`` = word0 ^ SubWord(RotWord(word Nk-1)) ^ Rcon1."""
-    box = aes.SBOX
-    last = buf[offset + key_len - 4:offset + key_len]
-    nxt = buf[offset + key_len:offset + key_len + 4]
-    first = buf[offset:offset + 4]
-    if len(nxt) < 4:
-        return False
-    return (first[0] ^ box[last[1]] ^ 1 == nxt[0] and first[1] ^ box[last[2]] == nxt[1]
-            and first[2] ^ box[last[3]] == nxt[2] and first[3] ^ box[last[0]] == nxt[3])
-
-
 def _le_words(buf: bytes, byteorder: str) -> bytes:
     """Big-endian kernels store each schedule word swapped; normalise to the LE byte image."""
     if byteorder == "little":
         return buf
-    usable = len(buf) - len(buf) % 4
-    return b"".join(buf[i:i + 4][::-1] for i in range(0, usable, 4))
+    return aes_scan.swap_words(buf)
 
 
 def o1_ctx_matches(ctx_bytes: Optional[bytes], key: bytes, byteorder: str = "little") -> bool:
@@ -274,31 +263,39 @@ class Schedule:
 
 def find_aes_schedules(buf: bytes, base: int = 0, byteorder: str = "little",
                        step: int = 4) -> List[Schedule]:
-    """Every AES key schedule (``key_enc`` start) in ``buf``; longest key size wins."""
+    """Every AES key schedule (``key_enc`` start) in ``buf``; longest key size wins.
+
+    A walk up the buffer in ``step``s over the hits of ``aes_scan.confirmed_schedules``: a
+    schedule's bytes (its whole ``crypto_aes_ctx`` when O1 holds) are consumed, and the walk
+    resumes right after them, so no second schedule starts inside a found one.
+    """
     image = _le_words(buf, byteorder)
     found: List[Schedule] = []
-    offset = 0
-    while offset + 176 <= len(image):
-        hit = _schedule_at(buf, image, offset, byteorder)
-        if hit is None:
-            offset += step
+    resume = 0  # the walk visits resume, resume + step, ...
+    grid = math.gcd(step, 4)  # every offset the walk can visit (schedule spans are 4-multiples)
+    for offset, key in aes_scan.confirmed_schedules(image, aes, aes_scan.AES_KEY_LENGTHS, grid):
+        if offset < resume or (offset - resume) % step or offset + AES128_SCHEDULE_SIZE > len(image):
             continue
+        hit = _schedule(buf, key, offset, byteorder)
         hit.address = base + offset
         found.append(hit)
-        offset += AES_CTX_SIZE if hit.full_ctx else len(aes.expand_key(hit.key))
+        resume = offset + (AES_CTX_SIZE if hit.full_ctx else len(aes.expand_key(key)))
     return found
 
 
+def _schedule(buf: bytes, key: bytes, offset: int, byteorder: str) -> Schedule:
+    return Schedule(key=key, address=offset,
+                    full_ctx=o1_ctx_matches(buf[offset:offset + AES_CTX_SIZE], key, byteorder))
+
+
 def _schedule_at(buf: bytes, image: bytes, offset: int, byteorder: str) -> Optional[Schedule]:
-    for key_len in (32, 24, 16):
-        if not _first_expansion_word_ok(image, offset, key_len):
+    """The schedule at ONE offset (longest key size first), for offsets another finder proposed."""
+    for key_len in aes_scan.AES_KEY_LENGTHS:
+        if not aes_scan.first_word_ok(image, aes.SBOX, offset, key_len):
             continue
-        key = image[offset:offset + key_len]
-        schedule = aes.expand_key(key)
-        if image[offset:offset + len(schedule)] != schedule:
-            continue
-        return Schedule(key=key, address=offset,
-                        full_ctx=o1_ctx_matches(buf[offset:offset + AES_CTX_SIZE], key, byteorder))
+        key = aes_scan.schedule_key_at(image, offset, key_len, aes)
+        if key is not None:
+            return _schedule(buf, key, offset, byteorder)
     return None
 
 

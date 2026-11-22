@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Sequence
 
 from memdiver.core.location import Location
-from memdiver.core.service_errors import CapabilityError, ErrorCategory, require_file
+from memdiver.core.service_errors import invalid_input, CapabilityError, ErrorCategory, require_file
 from memdiver.core.service_result import ServiceResult
 
 if TYPE_CHECKING:  # DuckDB/Arrow load lazily: ``import memdiver`` reaches this module
@@ -27,15 +27,11 @@ DEFAULT_CONTEXT_LIMIT = 200
 DEFAULT_QUERY_LIMIT = 1000
 
 
-def _invalid(message: str, code: str) -> CapabilityError:
-    return CapabilityError(message, category=ErrorCategory.INVALID_INPUT, code=code)
-
-
 def _open(case_dir: str) -> "Case":
     from memdiver.analysis.case import Case
 
     if not case_dir or not str(case_dir).strip():
-        raise _invalid("case_dir is required", "case_dir_required")
+        raise invalid_input("case_dir is required", "case_dir_required")
     return Case.open(Path(case_dir).expanduser())
 
 
@@ -46,7 +42,7 @@ def _case_info(case: "Case") -> Dict[str, Any]:
 def case_init_result(case: str) -> "ServiceResult":
     """Create (or re-open) a case; a bare name means ``~/.memdiver/cases/<name>``."""
     if not case or not str(case).strip():
-        raise _invalid("case is required", "case_required")
+        raise invalid_input("case is required", "case_required")
     from memdiver.analysis.case import Case
 
     return ServiceResult.ok(_case_info(Case.init(case)))
@@ -77,9 +73,9 @@ def case_query_result(case_dir: str, sql: str, limit: int = DEFAULT_QUERY_LIMIT,
                       params: Optional[Sequence[Any]] = None) -> "ServiceResult":
     """Run one read-only SELECT over the case tables; rows capped at ``limit``."""
     if not sql or not str(sql).strip():
-        raise _invalid("sql is required", "sql_required")
+        raise invalid_input("sql is required", "sql_required")
     if limit < 1:
-        raise _invalid("limit must be >= 1", "invalid_limit")
+        raise invalid_input("limit must be >= 1", "invalid_limit")
     result = _open(case_dir).query(sql, limit=limit, params=params)
     return ServiceResult.ok({**result.to_dict(), "row_count": result.table.num_rows,
                              "limit": limit, "elapsed_s": result.elapsed_s})
@@ -89,7 +85,7 @@ def _parse_location(location: Dict[str, Any]) -> Location:
     try:
         return Location.from_dict(dict(location))
     except (KeyError, TypeError, ValueError) as exc:
-        raise _invalid(f"invalid location: {exc!r}", "invalid_location") from exc
+        raise invalid_input(f"invalid location: {exc!r}", "invalid_location") from exc
 
 
 def context_at_result(case_dir: str, location: Dict[str, Any], length: int = 1,
@@ -106,7 +102,7 @@ def context_at_result(case_dir: str, location: Dict[str, Any], length: int = 1,
 
     case, loc = _open(case_dir), _parse_location(location)
     if length < 1:
-        raise _invalid("length must be >= 1", "invalid_length")
+        raise invalid_input("length must be >= 1", "invalid_length")
     if not dump_path:
         return ServiceResult.ok(locate_context(case, loc, length=length, tables=tables,
                                                limit=limit).to_dict())
@@ -144,16 +140,16 @@ def _resolve_exports(what: Sequence[str], format_name: str) -> List[str]:
     for item in (what or ("auto",)):
         names = _AUTO_EXPORTS.get(format_name) if item == "auto" else (item,)
         if names is None:
-            raise _invalid(f"nothing to export from a {format_name!r} dump "
+            raise invalid_input(f"nothing to export from a {format_name!r} dump "
                            "(expected an .mdview image view or an .msl)",
                            "export_not_applicable")
         wanted.extend(n for n in names if n not in wanted)
     for name in wanted:
         if name not in EXPORT_APPLIES_TO:
-            raise _invalid(f"unknown export {name!r}; expected auto or one of: "
+            raise invalid_input(f"unknown export {name!r}; expected auto or one of: "
                            + ", ".join(EXPORT_APPLIES_TO), "unknown_export")
         if format_name not in EXPORT_APPLIES_TO[name]:
-            raise _invalid(f"export {name!r} does not apply to a {format_name!r} dump",
+            raise invalid_input(f"export {name!r} does not apply to a {format_name!r} dump",
                            "export_not_applicable")
     return wanted
 

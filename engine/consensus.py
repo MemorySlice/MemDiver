@@ -456,6 +456,9 @@ class ConsensusVector:
         self.dump_paths: List[str] = []
         self.reference_capture_versions: Optional[Tuple[Tuple[int, ...], ...]] = None
         self.reference_build_options: Optional[Tuple[Any, ...]] = None
+        # The reference-check rows, their sort order and the build id, derived
+        # once per build by ``app.tools_consensus_reference`` (None = not yet).
+        self.reference_index: Optional[Any] = None
         self._va_index_cache: Dict[int, List[Tuple[int, int, int]]] = {}
         # Ascending va_start per _va_index_for row — the bisect key for the
         # VA->slab direction, one list per dump. Same derivation and same

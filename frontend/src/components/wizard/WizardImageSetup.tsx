@@ -12,6 +12,11 @@ import { useImageJob } from "@/components/image/useImageJob";
 import { useAppStore } from "@/stores/app-store";
 import { useImageStore } from "@/stores/image-store";
 
+type ProbeOutcome = { key: string; probe: ImageProbe | null; error: string };
+
+/** The identity of one probe request: the image, the applied ISF and banner scanning. */
+const probeKey = (path: string, isf: string, banners: boolean) => JSON.stringify([path, isf, banners]);
+
 const action = "rounded border border-[var(--md-border)] px-3 py-2 hover:bg-[var(--md-bg-hover)] disabled:opacity-40";
 
 export function WizardImageSetup({ path, step }: { path: string; step: string }) {
@@ -20,8 +25,13 @@ export function WizardImageSetup({ path, step }: { path: string; step: string })
   const [appliedIsf, setAppliedIsf] = useState("");
   const [caseDir, setCaseDir] = useState("");
   const [banners, setBanners] = useState(false);
-  const [probe, setProbe] = useState<ImageProbe | null>(null);
-  const [error, setError] = useState("");
+  // The probe outcome remembers which inputs it answers, so new inputs show no stale
+  // card or error while their probe runs (derived here, never reset in the effect).
+  const [outcome, setOutcome] = useState<ProbeOutcome | null>(null);
+  const currentProbeKey = probeKey(path, appliedIsf, banners);
+  const settled = outcome?.key === currentProbeKey ? outcome : null;
+  const probe = settled?.probe ?? null;
+  const error = settled?.error ?? "";
   const [dismissed, setDismissed] = useState(false);
   const [view, setView] = useState<"kernel" | "walk" | "physical">("physical");
   const profile = useImageJob<ProfileResult>();
@@ -43,12 +53,11 @@ export function WizardImageSetup({ path, step }: { path: string; step: string })
 
   useEffect(() => {
     let current = true;
-    setError("");
-    setProbe(null);
+    const key = probeKey(path, appliedIsf, banners);
     void probeImage(path, banners, appliedIsf || undefined).then((result) => {
-      if (current) setProbe(result);
+      if (current) setOutcome({ key, probe: result, error: "" });
     }).catch((failure) => {
-      if (current) setError(readableFailure(failure));
+      if (current) setOutcome({ key, probe: null, error: readableFailure(failure) });
     });
     return () => { current = false; };
   }, [path, appliedIsf, banners]);

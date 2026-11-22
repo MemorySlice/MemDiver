@@ -361,7 +361,7 @@ def test_brute_force_withholds_oracle_trusted_from_an_entry_point_resource(adver
         raise RuntimeError("stop once the oracle kwargs are captured")
 
     with patch("memdiver.engine.brute_force.run_brute_force", _capture), \
-            patch.object(tp, "_read_reference_bytes", return_value=b""):
+            patch("memdiver.app.tools_brute_force._read_reference_bytes", return_value=b""):
         with pytest.raises(RuntimeError):
             tp.brute_force(
                 candidates_path="/c/candidates.json",
@@ -385,7 +385,7 @@ def test_brute_force_keeps_oracle_trusted_for_the_builtin_resource(advertise):
         raise RuntimeError("stop once the oracle kwargs are captured")
 
     with patch("memdiver.engine.brute_force.run_brute_force", _capture), \
-            patch.object(tp, "_read_reference_bytes", return_value=b""):
+            patch("memdiver.app.tools_brute_force._read_reference_bytes", return_value=b""):
         with pytest.raises(RuntimeError):
             tp.brute_force(
                 candidates_path="/c/candidates.json",

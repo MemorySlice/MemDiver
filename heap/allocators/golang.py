@@ -734,7 +734,8 @@ def probe_golang(ctx: DetectContext) -> DetectScore:
 
 __all__ = [
     "DESCRIPTOR_OVERRIDES", "GO_ALLOCATOR_KIND", "GoHeap", "GoObject", "GoSpan", "captured_runs",
-    "find_go_version", "go_heap_in_context", "parse_go_heap", "parse_golang", "probe_golang",
+    "OBJECT_PROVIDERS", "find_go_version", "go_heap_in_context", "go_object_provider",
+    "parse_go_heap", "parse_golang", "probe_golang",
     "NO_ARENA_DIAGNOSTIC", "UNSUPPORTED_POINTER_DIAGNOSTIC",
     "UNHINTED_ARENA_MIN_SPANS", "MIN_TABLE_VOTES",
 ]
@@ -743,3 +744,19 @@ __all__ = [
 DESCRIPTOR_OVERRIDES: Dict[AllocatorKind, Tuple[DetectFn, ParseFn]] = {
     GO_ALLOCATOR_KIND: (probe_golang, parse_golang),
 }
+
+
+def go_object_provider(layout: HeapLayout, ctx: DetectContext) -> Optional[Any]:
+    """Pointer-alignment objects of a Go process: its validated ``mspan`` slots.
+
+    The ``object_provider`` hook (:class:`~memdiver.heap.registry.AllocatorDescriptor`):
+    a :class:`~memdiver.engine.pointer_alignment.GoHeapObjects` over the heap parsed
+    in *ctx* (cached, not parsed again); ``None`` (the layout's chunks) without
+    validated spans.
+    """
+    from memdiver.engine.pointer_alignment import GoHeapObjects  # engine builds on heap
+    heap = go_heap_in_context(ctx)
+    return GoHeapObjects(heap) if heap.spans else None
+
+
+OBJECT_PROVIDERS = {GO_ALLOCATOR_KIND: go_object_provider}

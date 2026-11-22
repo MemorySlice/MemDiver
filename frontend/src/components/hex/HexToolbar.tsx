@@ -5,6 +5,7 @@ import { HexSearchBox } from "@/components/hex/HexSearchBox";
 import { SegmentedControl } from "@/components/common/SegmentedControl";
 import { HeapLayerToggle } from "@/components/hex/HeapLayerToggle";
 import type { HexViewMode } from "@/stores/hex-store";
+import { baseName } from "@/utils/path";
 
 const ALL_VIEWS: HexViewMode[] = ["raw", "vas", "va"];
 
@@ -33,7 +34,7 @@ export function HexToolbar() {
     }
   }, [offsetInput, fileSize, scrollToOffset]);
 
-  const fileName = dumpPath?.split(/[\\/]/).pop() ?? "";
+  const fileName = dumpPath ? baseName(dumpPath) : "";
   const sizeKB = (fileSize / 1024).toFixed(1);
   const isMsl = format === "msl";
   // Offered for ANY dump the backend reports several distinct views for

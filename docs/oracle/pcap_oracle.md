@@ -461,3 +461,32 @@ Set `use_tshark: true` on an explicit verification request to select the
 TShark check. To scan DTLS 1.2 candidates through the shared oracle pipeline,
 set `resource_type = "dtls-pcap"` and provide `pcap` in the oracle config.
 TShark is optional for native capture verification.
+
+### Adding a capture protocol: one `CaptureAdapter` entry
+
+Verification, the capture inventory and protocol detection all read the same
+`CaptureAdapter` entry in `memdiver.engine.resources.pcap_adapters`; no code
+path branches on a protocol name. Besides the dissector, versions,
+prerequisites and TShark rules, an adapter carries three optional groups of
+hooks, so a new protocol is one `register_capture_adapter(...)` call:
+
+| Field | Hook | Used by the built-in adapters for |
+| --- | --- | --- |
+| `verify` (`VerifyHooks`) | `sessions` — the whole verification by MemDiver's own session parser | TLS |
+| | `before_tshark` — a native check tried first; `None` falls through to TShark | DTLS 1.2 |
+| | `tshark_scope` — a display filter narrowing the protected frames to the candidate's | QUIC (one direction of one connection) |
+| | `auxiliary_keys` — key-log lines for `metadata.auxiliary_keys`; without it they are refused | WireGuard |
+| | `companion_keys` — key-log lines TShark needs beside the candidate and never scores | QUIC |
+| `inspect` (`InspectHooks`) | `protected` — protected-frame filters beyond the TShark rules' own | TLS, WireGuard, OpenVPN |
+| | `missing` — prerequisites no capture carries, reported for every session | OpenVPN |
+| | `fallback` — sessions found natively when TShark is unavailable | DTLS |
+| `detection` | the one-line report protocol detection prints for a capture carrying the protocol (`{n}` is the count) | every adapter |
+
+Every hook is optional: an adapter without hooks verifies and inventories
+through the generic TShark path. Protocol detection takes its per-protocol
+report line from `detection` and the suggested resource type
+(`<protocol>-pcap`) from the adapter, so neither can drift from the
+verification table. Each hook receives a `CaptureRequest` (path,
+protocol, key type, candidate, frames, metadata, Decode As selector and
+whether TShark was requested) or the adapter itself, and returns a
+`CaptureResult`, a filter string or key-log lines.

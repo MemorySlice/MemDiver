@@ -1,7 +1,7 @@
 """Compare one declared reference across allocator-backed consensus rows."""
 
 from dataclasses import dataclass
-from typing import Literal, Sequence
+from typing import Any, Literal, Sequence
 
 import numpy as np
 
@@ -40,19 +40,63 @@ def require_reference_propagation(enabled: bool) -> None:
         )
 
 
+#: Extents an allocator chunk or a Go span bounds -- the only rows whose
+#: interior offsets mean the same thing in every member.
+HEAP_BOUNDED_EXTENTS = frozenset({EXTENT_ALLOCATOR, EXTENT_GO_SPAN})
+#: Reason code: the build propagated rows, but none of them is heap-bounded.
+NO_HEAP_BOUNDED_ROWS = "consensus.reference_no_heap_bounded_rows"
+
+
 def eligible_rows(consensus: ConsensusVector) -> dict[int, ReferenceRow]:
     require_reference_propagation(consensus.alignment_report.propagation is not None)
-    if not consensus.object_rows:
-        return {}
-    # Propagation appends its object rows after the positional slab.
-    layout = (consensus.msl_layout or [])[-len(consensus.object_rows):]
     return {
         row.slab_offset: ReferenceRow(
-            row.slab_offset, row.length, row.path, row.state, tuple(vas),
+            row.slab_offset, row.length, row.path, row.state, vas,
             row.member_lengths or (row.length,) * consensus.num_dumps,
         )
-        for row, (_, _, vas) in zip(consensus.object_rows, layout)
-        if row.extent_source in {EXTENT_ALLOCATOR, EXTENT_GO_SPAN}
+        for row in consensus.object_rows
+        if row.extent_source in HEAP_BOUNDED_EXTENTS
+        and (vas := _row_vas(consensus, row.slab_offset)) is not None
+    }
+
+
+def _row_vas(consensus: ConsensusVector, slab_offset: int) -> tuple[int, ...] | None:
+    """The member VAs of the layout row that STARTS at *slab_offset*, else ``None``.
+
+    Keyed on the slab offset, never on position: a layout row appended after
+    the object rows, or an object row filtered out, must not shift every VA
+    onto its neighbour's row.
+    """
+    index = consensus._layout_row_for_slab(slab_offset)
+    if index < 0:
+        return None
+    row_slab, _length, vas = (consensus.msl_layout or [])[index]
+    return tuple(int(va) for va in vas) if int(row_slab) == slab_offset else None
+
+
+def empty_reason(
+    consensus: ConsensusVector, rows: dict[int, ReferenceRow],
+) -> dict[str, Any] | None:
+    """Why a propagated build offers no reference rows, when the answer is known.
+
+    A Windows minidump pairs its heap by a fixed window (no NT / segment heap
+    block bounds the objects), so every propagated row is window-bounded and
+    none is reference-checked. An empty list with no reason would read as "no
+    objects were paired", which is not what happened.
+    """
+    object_rows = consensus.object_rows
+    if rows or not object_rows or any(
+            row.extent_source in HEAP_BOUNDED_EXTENTS for row in object_rows):
+        return None
+    window_rows = len(object_rows)
+    return {
+        "code": NO_HEAP_BOUNDED_ROWS,
+        "message": (
+            f"All {window_rows} propagated rows are window-bounded: no allocator "
+            "chunk or Go span bounds their objects, so they are not "
+            "reference-checked. Windows minidump heap rows are window-bounded."
+        ),
+        "details": {"window_rows": window_rows},
     }
 
 

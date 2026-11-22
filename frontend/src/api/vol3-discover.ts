@@ -16,7 +16,7 @@ the hex store's own fetch, so a dump's passphrase / key material is sent like ev
 import { compact, getPageStates, postJson } from "./client";
 import type { ImageJobTicket } from "./image";
 import i18n from "@/i18n";
-import { fetchChunkData } from "@/stores/hex-store";
+import { fetchChunkData } from "@/api/inspect";
 import { useDumpStore } from "@/stores/dump-store";
 import { byteToHex } from "@/utils/hex-codec";
 

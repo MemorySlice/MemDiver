@@ -34,6 +34,7 @@ from typing import Any, Callable, Iterator, List, Mapping, Optional, Sequence, U
 from memdiver.core.dump_source import DumpSource, open_dump
 from memdiver.core.image.private_frames import validate_frames_choice
 from memdiver.core.service_errors import FileNotFoundServiceError
+from memdiver.engine.heap_hits import validate_allocator
 from memdiver.engine.consensus import (
     ALIGNMENT_AUTO,
     ConsensusVector,
@@ -175,7 +176,7 @@ def build_consensus(
         ``False``: ``cm.member_slabs`` stays ``None``.
     :returns: The built :class:`~memdiver.engine.consensus.ConsensusVector`.
     """
-    _validate_allocator(allocator)
+    validate_allocator(allocator)
     validate_alignment_choice(alignment)
     validate_frames_choice(frames)
     versions = capture_versions(dump_paths) if propagate else None
@@ -201,15 +202,6 @@ def build_consensus(
         if allocator != ALLOCATOR_OFF:
             cm.heap = _annotate_heap(cm, sources, allocator)
     return cm
-
-
-def _validate_allocator(allocator: str) -> None:
-    """Reject an unknown allocator name up front (a typo is not a soft error)."""
-    if allocator == ALLOCATOR_OFF:
-        return
-    from memdiver.heap.analyze import parse_allocator_hint
-
-    parse_allocator_hint(allocator)
 
 
 def _annotate_heap(cm: ConsensusVector, sources: Sequence[DumpSource],

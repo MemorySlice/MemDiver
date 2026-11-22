@@ -1,52 +1,39 @@
-import { test, expect } from "@playwright/test";
-import { tab } from "../fixtures/selectors";
+import { test, expect, type Page } from "@playwright/test";
+import { tab, testId } from "../fixtures/selectors";
 import { syntheticMslPath, syntheticMslAvailable } from "../fixtures/dataset";
 import {
   enterWorkspaceWithMsl,
   installErrorGuards,
+  switchToExplorationMode,
 } from "../fixtures/workspace";
 
-type SideTab =
-  | "bookmarks"
-  | "dumps"
-  | "format"
-  | "structures"
-  | "sessions"
-  | "import";
+/**
+ * The tab ids come from the rendered DOM, not from a copy of the registry
+ * (frontend/src/components/layout/workspace-tabs.ts): a tab added there is
+ * smoked here automatically in every mode it appears in.
+ */
+const SIDE_TABS = '[data-tour-id="workspace-sidebar"] nav [data-testid^="tab-"]';
+const BOTTOM_TABS = '[data-tour-id="workspace-bottom"] [data-testid^="tab-"]';
+// The agent tab swaps the whole workspace for the chat; agent-chat.spec covers it.
+const ACTION_TABS = new Set(["tab-agent"]);
 
-type BottomTab =
-  | "analysis"
-  | "results"
-  | "strings"
-  | "entropy"
-  | "consensus"
-  | "live-consensus"
-  | "architect"
-  | "experiment"
-  | "convergence"
-  | "verify-key"
-  | "pipeline";
+async function renderedTabIds(page: Page, selector: string): Promise<string[]> {
+  const ids = await page.locator(selector).evaluateAll((els) => els.map((el) => el.getAttribute("data-testid") ?? ""));
+  return ids.filter((id) => !ACTION_TABS.has(id));
+}
 
-const SIDE_TABS: readonly SideTab[] = [
-  "bookmarks",
-  "dumps",
-  "format",
-  "structures",
-  "sessions",
-  "import",
-] as const;
-
-// Note: in "verification" mode only a subset of bottom tabs is
-// rendered. The store boots with mode="verification" so only these
-// show up in the UI. The remaining bottom tabs are covered by
-// separate exploration-mode specs (future scope).
-const BOTTOM_TABS_VERIFICATION: readonly BottomTab[] = [
-  "analysis",
-  "results",
-  "strings",
-  "verify-key",
-  "pipeline",
-] as const;
+/** Clicks every tab and checks its pane area then holds something visible. */
+async function smokeTabs(page: Page, selector: string, paneTestId: string): Promise<string[]> {
+  const ids = await renderedTabIds(page, selector);
+  for (const id of ids) {
+    const button = page.locator(testId(id)).first();
+    await button.click();
+    await expect(button).toBeVisible();
+    await expect(page.locator(`${testId(paneTestId)} > :not([hidden])`).first(), `${id} pane is empty`)
+      .toBeAttached();
+  }
+  return ids;
+}
 
 test.describe("workspace tab smoke", { tag: "@smoke" }, () => {
   test.skip(
@@ -61,20 +48,20 @@ test.describe("workspace tab smoke", { tag: "@smoke" }, () => {
     await enterWorkspaceWithMsl(page, syntheticMslPath);
 
     // If a tab returns a 5xx on the minimal synthetic MSL (e.g. it needs
-    // richer data than the fixture provides), narrow it out of the
-    // SIDE_TABS / BOTTOM_TABS_VERIFICATION lists below rather than
-    // re-adding a dataset gate — the smoke spec must stay dataset-free.
-    for (const name of SIDE_TABS) {
-      const selector = tab(name);
-      await page.locator(selector).first().click();
-      await expect(page.locator(selector).first()).toBeVisible();
-    }
+    // richer data than the fixture provides), fix the tab or skip it here by
+    // id with a reason, rather than re-adding a dataset gate — the smoke spec
+    // must stay dataset-free.
+    const side = await smokeTabs(page, SIDE_TABS, "workspace-side-pane");
+    const bottom = await smokeTabs(page, BOTTOM_TABS, "workspace-bottom-pane");
+    // A blind selector would pass vacuously.
+    expect(side.length).toBeGreaterThan(5);
+    expect(bottom).toContain("tab-analysis");
 
-    for (const name of BOTTOM_TABS_VERIFICATION) {
-      const selector = tab(name);
-      await page.locator(selector).first().click();
-      await expect(page.locator(selector).first()).toBeVisible();
-    }
+    // Exploration mode offers the explore tools as well; smoke the ones it adds.
+    await switchToExplorationMode(page);
+    const explore = (await renderedTabIds(page, BOTTOM_TABS)).filter((id) => !bottom.includes(id));
+    expect(explore.length).toBeGreaterThan(0);
+    await smokeTabs(page, BOTTOM_TABS, "workspace-bottom-pane");
 
     guards.assertClean();
   });

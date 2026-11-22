@@ -22,9 +22,13 @@
     "runScoped_other": "Run consensus on {{count}} dumps",
     "reference": {
       "enable": "Pair objects by following pointers",
+      "unavailableTitle": "Pointer pairing needs a VMA listing on every selected dump",
+      "unavailableHint": "Needs a process image view, an image-extracted .msl or a minidump .msl with a module list for every selected dump. Native .msl captures and raw dumps cannot be paired by pointers.",
       "check": "Check reference",
       "loading": "Loading reference diagnostics…",
       "empty": "This consensus has no allocator-backed rows.",
+      "noHeapBoundedRows_one": "The {{count}} propagated row is window-bounded: no allocator chunk or Go span bounds its object, so it is not reference-checked. Windows minidump heap rows are window-bounded.",
+      "noHeapBoundedRows_other": "All {{count}} propagated rows are window-bounded: no allocator chunk or Go span bounds their objects, so they are not reference-checked. Windows minidump heap rows are window-bounded.",
       "stale": "The consensus build changed. List rows again.",
       "source": "Source row",
       "offset": "Field byte offset",

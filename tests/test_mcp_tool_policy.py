@@ -10,7 +10,8 @@ CLS = tp.classify_tools()
 
 # Snapshot of reviewed tool names. A tool added to the server but absent here
 # fails test_no_unreviewed_tools: add it here AFTER deciding its class (path
-# params derive it; otherwise tool_policy.WRITE_TOOLS_EXTRA / NEVER_AUTO).
+# params derive it; otherwise tool_policy.WRITE_TOOLS_EXTRA / NEVER_AUTO; a READ
+# tool must also be listed in tool_policy.READ_TOOLS, else it is WRITE).
 REVIEWED = frozenset({
     "aligned_window",
     "analyze_candidates",
@@ -230,12 +231,28 @@ def test_capture_is_never_auto():
     assert not any(c.never_auto for n, c in CLS.items() if n not in tp.NEVER_AUTO)
 
 
-def test_unknown_params_fail_closed_to_read_only_when_no_signal():
-    # No write/case/code param and not listed -> read; listing in the extras forces write.
-    assert tp._classify("x", {"dump_path"}).access == tp.READ
+def test_unknown_tool_fails_closed_to_write_even_without_a_signal():
+    # An unreviewed tool (not in READ_TOOLS) is WRITE although no param says so;
+    # the module docstring's "unknown/new tools default to WRITE" contract.
+    unknown = tp._classify("x", {"dump_path"})
+    assert unknown.access == tp.WRITE
+    assert unknown.reasons == [tp.UNREVIEWED_REASON]
+    assert unknown.scopes == ["once", "chat"] and not unknown.never_auto
     assert tp._classify("x", {"out_path"}).access == tp.WRITE
     assert tp._classify("x", {"case_dir"}).access == tp.WRITE
     assert tp._classify("case_query", {"case_dir"}).access == tp.READ
+
+
+def test_reviewed_read_tool_stays_read_but_a_write_param_still_wins():
+    assert tp._classify("case_query", {"dump_path"}).access == tp.READ
+    assert tp._classify("case_query", {"out_path"}).access == tp.WRITE
+
+
+def test_read_allow_list_names_only_registered_read_tools():
+    # A stale READ_TOOLS entry (renamed/removed tool, or one that gained a write
+    # param) would silently pre-approve a future tool of that name.
+    reads = {n for n, c in CLS.items() if c.access == tp.READ}
+    assert reads == set(tp.READ_TOOLS)
 
 
 def test_allowed_tool_names_are_read_only_and_prefixed():

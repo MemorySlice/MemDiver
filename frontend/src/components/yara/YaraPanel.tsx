@@ -6,9 +6,9 @@ import {
   checkYaraRule, type RuleScope, type YaraCheckResult, type YaraError, type YaraScanResult,
 } from "@/api/yara";
 import { DetectorFixtureBadge } from "@/components/detectors/DetectorFixtureBadge";
-import { scanAddressOf } from "@/components/keyfinders/keyfinder-hits";
 import { SourceEditor } from "@/components/vol3/SourceEditor";
 import { useActiveDump } from "@/hooks/useActiveDump";
+import { useRepaintOnVaSpan, useScanRegion } from "@/hooks/useScanRegion";
 import { useHexStore } from "@/stores/hex-store";
 import { useImageStore } from "@/stores/image-store";
 import type { ImportReport } from "./import-local-rules";
@@ -22,8 +22,6 @@ const inputClass =
   "w-full px-2 py-1 text-xs rounded border border-[var(--md-border)] bg-[var(--md-bg-secondary)]";
 const buttonClass =
   "px-2 py-1 text-xs rounded border border-[var(--md-border)] hover:bg-[var(--md-bg-hover)] disabled:opacity-40";
-
-type Region = "view" | "selection";
 
 /** A check answer is keyed by the source it describes, so an edit retires it by derivation. */
 interface Checked { source: string; result: YaraCheckResult }
@@ -44,15 +42,11 @@ export function YaraPanel() {
   const dumpPath = useActiveDump()?.path ?? "";
   const caseDir = useImageStore((s) => s.caseDir);
   const setCaseDir = useImageStore((s) => s.setCaseDir);
-  const selection = useHexStore((s) => s.selection);
-  const viewMode = useHexStore((s) => s.viewMode);
-  const multiView = useHexStore((s) => s.availableViews.length > 1);
-  const vaSpanStart = useHexStore((s) => s.vaSpanStart);
-  const pageStatesLoaded = useHexStore((s) => s.pageStatesLoaded);
+  const scanRegion = useScanRegion();
+  const { viewMode, vaSpanStart } = scanRegion;
   const [source, setSource] = useState(() => t("editor.starter"));
   const [name, setName] = useState("");
   const [checked, setChecked] = useState<Checked | null>(null);
-  const [region, setRegion] = useState<Region>("view");
   const [answer, setAnswer] = useState<{ scan: YaraScanResult; context: string } | null>(null);
   const context = `${dumpPath}\u0000${viewMode}`;
   // A result belongs to the dump and view it was scanned in; it simply stops existing in another.
@@ -72,8 +66,6 @@ export function YaraPanel() {
   const check = checked && checked.source === source ? checked.result : null;
   const errorLine = check && !check.valid ? markedLine(check.errors[0]) : null;
   const hasSource = source.trim() !== "";
-  const hasSelection = selection !== null;
-  const effectiveRegion: Region = hasSelection ? region : "view";
 
   const paint = useCallback((scan: YaraScanResult) => {
     paintYaraHits(planYaraHighlights(
@@ -90,11 +82,7 @@ export function YaraPanel() {
   const running = job.state.status === "running";
   const busy = checking || running;
 
-  // The `va` view's span start arrives with the page states; hits placed before then were
-  // rebased by 0. Re-paint them once it is known.
-  useEffect(() => {
-    if (result?.view === "va" && vaSpanStart !== 0) paint(result);
-  }, [vaSpanStart]); // eslint-disable-line react-hooks/exhaustive-deps
+  useRepaintOnVaSpan(result, vaSpanStart, paint);
 
   // A result is placed against ONE dump and view: when either changes its rows would navigate
   // to the wrong bytes, and a scan still in flight must not land in the new context.
@@ -126,21 +114,12 @@ export function YaraPanel() {
   });
 
   const scanRequest = () => {
-    // A packed dump's "raw" file view is not a scannable address space: omit the view so the
-    // backend scans the captured bytes (its default, "va").
-    const rawOfPacked = multiView && viewMode === "raw";
-    const view = multiView && !rawOfPacked ? viewMode : undefined;
-    const span = effectiveRegion === "selection" && selection
-      ? { start: Math.min(selection.anchor, selection.active),
-          length: Math.abs(selection.active - selection.anchor) + 1 }
-      : null;
-    const offset = span && !rawOfPacked ? scanAddressOf(span.start, view ?? "raw", vaSpanStart) : null;
-    if (span && offset === null) return null;
+    const target = scanRegion.scanTarget();
+    if (target === null) return null;
     const rule = byName && loaded
       ? { rule_name: loaded.name, ...(loaded.scope === "case" ? { case_dir: caseDir.trim() } : {}) }
       : { rule_source: source };
-    return { dump_path: dumpPath, ...rule, ...(view ? { view } : {}),
-      ...(span && offset !== null ? { offset, length: span.length } : {}) };
+    return { dump_path: dumpPath, ...rule, ...target };
   };
 
   const run = () => guarded(async () => {
@@ -191,7 +170,7 @@ export function YaraPanel() {
 
   const scopeNeedsCase = scope === "case" && !hasCase;
 
-  const notReady = result?.view === "va" && !pageStatesLoaded;
+  const notReady = scanRegion.notReadyFor(result?.view);
   const click = (i: number) => {
     if (!result) return;
     if (notReady) { useHexStore.getState().fetchPageStates(); setNote(t("results.notReady")); return; }
@@ -240,8 +219,8 @@ export function YaraPanel() {
         <legend className="md-text-secondary">{t("region.legend")}</legend>
         {(["view", "selection"] as const).map((r) => (
           <label key={r} className="flex items-center gap-1.5">
-            <input type="radio" name="yara-region" checked={effectiveRegion === r}
-              disabled={r === "selection" && !hasSelection} onChange={() => setRegion(r)}
+            <input type="radio" name="yara-region" checked={scanRegion.region === r}
+              disabled={r === "selection" && !scanRegion.hasSelection} onChange={() => scanRegion.setRegion(r)}
               data-testid={`yara-region-${r}`} />
             <span>{t(`region.${r}`)}</span>
           </label>

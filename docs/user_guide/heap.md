@@ -43,6 +43,11 @@ allocator, **L2** chunk walk, **L3** free-list walk.
 | `segment_heap` | Windows 10 19H1+ / Windows 11 processes (64-bit) | `ntdll.dll` mapped or a `windows` platform (else 0 without reading memory) AND a `0xDDEEDDEE` header whose layout-profile self-pointers hold; 1.0 when the PEB's process heap is one (or no PEB is reachable), 0.5 when the PEB names another heap | L0–L2 | Every segment heap of the process (signature scan + PEB), page segments and range descriptors, VS chunks (encoded headers), LFH blocks (headerless, encoded offsets, block bitmap), backend blocks, free page ranges, large allocations (unverified). Keys derived without symbols. See [Windows segment heap](#windows-segment-heap). | — |
 | `nt_heap` | Windows processes (64-bit) with NT heaps (`_HEAP`) | `ntdll.dll` mapped or a `windows` platform (else 0 without reading memory) AND a `0xFFEEFFEE` / `0xEEFFEEFF` header whose self-pointers hold; with a readable PEB, 1.0 only when it is `PEB.ProcessHeap`, else 0.5; without a PEB, 1.0 for a heap with an active LFH or >= 256 KiB committed (it then ties a segment heap, which wins by priority 50 vs 45), else 0.5 | L0–L3 | Every NT heap of the process (signature scan + PEB), backend `_HEAP_ENTRY` walk over the segments (uncommitted ranges skipped), free lists, LFH blocks (`UserBlocks` + `BusyBitmap`), `VirtualAllocdBlocks` large blocks. LFH and large blocks are verified on synthetic fixtures only. See [Windows NT heap](#windows-nt-heap). | **partial** |
 
+On a Windows process (`ntdll.dll` mapped or a `windows` platform) the Linux
+allocators (`ptmalloc2`, `dlmalloc`, `scudo`, `mallocng`, `jemalloc`) score 0
+with one `os` evidence line, without reading memory; `golang`, `cpython` and
+`generic` run on every OS.
+
 **partial** means only part of the allocator's structures are parsed, so chunks
 outside them are not listed. **heuristic** means chunk boundaries are inferred,
 not read from allocator metadata. Both flags are reported in every summary
@@ -465,11 +470,7 @@ misparse:
 - an uncaptured header or descriptor page, a cycle in a list or tree, or an
   exhausted budget: the walk stops and the diagnostic names it.
 
-Not done yet: `segment_heap` is not in `USER_DATA_ALLOCATORS`
-(`app/_pipeline_heap.py`) or `reduce_ready`, and a process that also holds NT
-heaps reports only its segment heaps.
-
-Update (2026-11-20): both items are done. `segment_heap` and `nt_heap` are in
+Update (2026-11-20): `segment_heap` and `nt_heap` are in
 `USER_DATA_ALLOCATORS` (see
 [user_data on a Windows heap](#user_data-on-a-windows-heap)), and a process
 that also holds NT heaps reports them in the same layout (see

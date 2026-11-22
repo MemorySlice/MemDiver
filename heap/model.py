@@ -12,7 +12,10 @@ mode — never need to know which allocator a dump used:
   regions and chunks point back to through their ``arena_id``;
 * :class:`HeapLayout` — the whole result, with VA lookups
   (:meth:`HeapLayout.chunk_at`) and a per-byte role projection
-  (:meth:`HeapLayout.role_runs`).
+  (:meth:`HeapLayout.role_runs`);
+* :class:`CensusBlock` — one allocator's coverage census as a text-report
+  block (title, labelled facts, tables), built by the allocator's
+  ``census_blocks`` hook and printed by one generic renderer.
 
 ROLES. A byte of a chunk has exactly one :class:`HeapRole`. The default is
 derived from the chunk's shape (header bytes, user bytes, slack after the
@@ -395,9 +398,47 @@ def _json_safe(value: Any) -> Any:
     return value
 
 
+@dataclass(frozen=True)
+class CensusTable:
+    """A census table: ``columns`` headers over ``rows`` (cells are ``str()``-ed).
+
+    A table without rows is not printed; ``title`` (if any) is printed above it.
+    """
+
+    columns: Tuple[str, ...]
+    rows: Tuple[Tuple[Any, ...], ...]
+    title: Optional[str] = None
+
+
+@dataclass(frozen=True)
+class CensusBlock:
+    """One allocator's ``coverage`` census in report form (``memdiver heap summary``).
+
+    ``facts`` are ``(label, value)`` lines under ``title``; an empty label prints
+    the value alone. Built from the JSON ``coverage`` entry by the allocator's
+    ``census_blocks`` hook (:class:`~memdiver.heap.registry.AllocatorDescriptor`),
+    so every surface keeps the same payload and only the text report reads it.
+    """
+
+    title: str
+    facts: Tuple[Tuple[str, str], ...]
+    tables: Tuple[CensusTable, ...] = ()
+
+
+def census_hex(value: Optional[int]) -> str:
+    """A census cell address: ``0x…``, or ``-`` when unknown."""
+    return "-" if value is None else f"{value:#x}"
+
+
+def census_fraction(fraction: Optional[float]) -> str:
+    """A census percentage (``67.8%``), or ``-`` when unknown."""
+    return "-" if fraction is None else f"{fraction:.1%}"
+
+
 __all__ = [
     "AllocatorKind", "ChunkState", "HeapRole", "HeapChunk", "HeapRegion",
     "FreeList", "Evidence", "HeapLayout", "HeapArena",
+    "CensusBlock", "CensusTable", "census_fraction", "census_hex",
     "ARENA_MAIN", "ARENA_THREAD", "ARENA_MMAP", "ARENA_KIND_CODES", "arena_entry",
     "REGION_MAIN_HEAP", "REGION_THREAD_HEAP", "REGION_MMAPPED_CHUNK",
 ]

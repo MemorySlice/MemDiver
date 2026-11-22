@@ -9,7 +9,7 @@ from typing import Callable, Dict, Optional
 from uuid import UUID
 
 from .enums import BlockType, ConnRowType
-from .page_map import decode_page_intervals, decode_page_state_map
+from .page_map import decode_page_intervals, expand_page_intervals
 from .types import (
     MslBlockHeader,
     MslConnArpEntry,
@@ -83,8 +83,10 @@ def decode_memory_region(
     num_pages = region_size // page_size if page_size > 0 else 0
     map_bytes = _pad8((num_pages + 3) // 4)
     map_data = payload[0x20:0x20 + map_bytes]
+    # Decoded ONCE: the per-page list is expanded from the intervals rather
+    # than re-decoding the PageStateMap into it.
     intervals = decode_page_intervals(map_data, num_pages)
-    page_states = decode_page_state_map(map_data, num_pages)
+    page_states = expand_page_intervals(intervals)
     return MslMemoryRegion(
         block_header=hdr, base_addr=base_addr,
         region_size=region_size, protection=protection,

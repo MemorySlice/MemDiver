@@ -329,10 +329,15 @@ def test_search_reduce_hint_lists_every_heap_allocator_choice():
 
 
 def test_explained_line_is_shared_by_both_windows_renderers():
-    from memdiver.cli.heap import _explained_line
-    assert _explained_line({"explained_fraction": 0.678, "private_captured_bytes": 10}) == (
-        "  Explained: 67.8% of 10 captured private bytes")
-    assert _explained_line(None) == "  Explained: - of None captured private bytes"
+    from memdiver.cli.heap import render_census_block
+    from memdiver.heap.allocators import segheap_census, winheap_composite
+    from memdiver.heap.allocators.segheap_census import explained_fact
+    from memdiver.heap.model import CensusBlock
+    assert explained_fact({"explained_fraction": 0.678, "private_captured_bytes": 10}) == (
+        "Explained", "67.8% of 10 captured private bytes")
+    assert render_census_block(CensusBlock("T", (explained_fact(None),)))[-1] == (
+        "  Explained: - of None captured private bytes")
+    assert winheap_composite.explained_fact is segheap_census.explained_fact
 
 
 def test_bitmap_words_unpack_little_endian():

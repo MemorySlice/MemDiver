@@ -232,7 +232,10 @@ export const useConsensusStore = create<ConsensusState>((set, get) => ({
           // Session region filter (wizard Regions step), when one is set.
           body: JSON.stringify(
             withForceMemory(withSessionRegionFilter({
-              dump_paths: dumpPaths, normalize, ...(propagate ? { propagate: true, align_by: "module_relative" } : {}),
+              // No `align_by`: the server's auto choice already picks the VA
+              // regime propagation needs wherever the dumps can supply it;
+              // forcing module_relative refused every other selection.
+              dump_paths: dumpPaths, normalize, ...(propagate ? { propagate: true } : {}),
             }), force),
           ),
         });

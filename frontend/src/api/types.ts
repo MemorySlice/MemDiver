@@ -2,6 +2,7 @@
 // a type-only import (erased at compile time), so the charts/types <-> api/types
 // pairing stays a pure compile-time cycle with no runtime dependency.
 import type { VasEntry } from "@/components/charts/types";
+import type { HEAP_ALLOCATORS } from "./heap";
 
 // Key material carried on inspect/analysis requests for encrypted dumps.
 export interface KeyMaterial {
@@ -742,23 +743,16 @@ export interface ImportSelectionResult {
 // ---------------------------------------------------------------------------
 // Heap analysis (`/api/heap/*`). Shapes mirror the backend `heap/` package's
 // `to_dict` payloads 1:1; the closed vocabularies (allocator kinds, chunk
-// states, roles) live as const tuples in `./heap`, and their unions are
-// re-derived here so a backend rename breaks `tsc -b` in one place.
+// states, roles) live as const tuples in `./heap`, and the allocator union is
+// derived here so a backend rename breaks `tsc -b` in one place.
 // ---------------------------------------------------------------------------
 
-/** Allocator families the backend can parse (`heap.model.AllocatorKind`). */
-export type HeapAllocatorKind =
-  | "ptmalloc2"
-  | "dlmalloc"
-  | "scudo"
-  | "mallocng"
-  | "jemalloc"
-  | "golang"
-  | "cpython"
-  | "segment_heap"
-  | "nt_heap"
-  | "generic"
-  | "unknown";
+/**
+ * Allocator families the backend can parse (`heap.model.AllocatorKind`).
+ * Derived from the `HEAP_ALLOCATORS` tuple (which already lists `generic` and
+ * `unknown`), so the vocabulary is spelled once.
+ */
+export type HeapAllocatorKind = (typeof HEAP_ALLOCATORS)[number];
 
 /** What a caller may ASK for: a concrete allocator, or detection. */
 export type HeapAllocatorChoice = HeapAllocatorKind | "auto";

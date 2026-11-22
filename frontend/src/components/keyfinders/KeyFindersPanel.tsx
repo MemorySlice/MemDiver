@@ -7,11 +7,12 @@ import {
 } from "@/api/keyfinders";
 import { DetectorFixtureBadge } from "@/components/detectors/DetectorFixtureBadge";
 import { useActiveDump } from "@/hooks/useActiveDump";
+import { useRepaintOnVaSpan, useScanRegion } from "@/hooks/useScanRegion";
 import { useHexStore } from "@/stores/hex-store";
 import { useImageStore } from "@/stores/image-store";
 import { KeyHitsTable } from "./KeyHitsTable";
 import {
-  goToHit, handOffToVerification, paintKeyHits, planKeyHitHighlights, scanAddressOf,
+  goToHit, handOffToVerification, paintKeyHits, planKeyHitHighlights,
 } from "./keyfinder-hits";
 import { useKeyFinderScan } from "./useKeyFinderScan";
 
@@ -19,23 +20,17 @@ const HEAP_POLICIES: readonly HeapPolicy[] = ["off", "annotate", "mask", "user_d
 const buttonClass =
   "px-2 py-1 text-xs rounded border border-[var(--md-border)] hover:bg-[var(--md-bg-hover)] disabled:opacity-40";
 
-type Region = "view" | "selection";
-
 /** Recognise key material by structure (AES schedules, RSA keys, PEM, entropy) in the open dump. */
 export function KeyFindersPanel() {
   const { t } = useTranslation("keyfinders");
   const dumpPath = useActiveDump()?.path ?? "";
   const caseDir = useImageStore((s) => s.caseDir);
-  const selection = useHexStore((s) => s.selection);
-  const viewMode = useHexStore((s) => s.viewMode);
-  const multiView = useHexStore((s) => s.availableViews.length > 1);
-  const vaSpanStart = useHexStore((s) => s.vaSpanStart);
-  const pageStatesLoaded = useHexStore((s) => s.pageStatesLoaded);
+  const scanRegion = useScanRegion();
+  const { vaSpanStart } = scanRegion;
   const [finders, setFinders] = useState<KeyFinderInfo[]>([]);
   const [checked, setChecked] = useState<Set<string>>(new Set());
   const [loadError, setLoadError] = useState<string | null>(null);
   const [heapPolicy, setHeapPolicy] = useState<HeapPolicy>("annotate");
-  const [region, setRegion] = useState<Region>("view");
   const [note, setNote] = useState<string | null>(null);
   const [active, setActive] = useState<number | null>(null);
 
@@ -51,11 +46,7 @@ export function KeyFindersPanel() {
   const { state, run, cancel } = useKeyFinderScan(showResult);
   const result = state.result;
 
-  // The `va` view's span start arrives with the page states; hits placed before then were
-  // rebased by 0. Re-paint them once it is known (the highlight store is external state).
-  useEffect(() => {
-    if (result?.view === "va" && vaSpanStart !== 0) paintResult(result);
-  }, [vaSpanStart]); // eslint-disable-line react-hooks/exhaustive-deps
+  useRepaintOnVaSpan(result, vaSpanStart, paintResult);
 
   // Derived, so it follows the span start instead of keeping the count of the first placement.
   const skippedNote = useMemo(() => {
@@ -74,8 +65,6 @@ export function KeyFindersPanel() {
       .catch((e) => setLoadError(readableFailure(e)));
   }, []);
 
-  const hasSelection = selection !== null;
-  const effectiveRegion: Region = hasSelection ? region : "view";
   const running = state.status === "running";
   const canRun = dumpPath !== "" && checked.size > 0 && !running;
 
@@ -86,30 +75,20 @@ export function KeyFindersPanel() {
   });
 
   const start = () => {
-    // A packed dump's "raw" file view is not a scannable address space: omit the view so the
-    // backend scans the captured bytes (its default, "va").
-    const rawOfPacked = multiView && viewMode === "raw";
-    const scanView = multiView && !rawOfPacked ? viewMode : undefined;
-    const span = effectiveRegion === "selection" && selection
-      ? { start: Math.min(selection.anchor, selection.active),
-          length: Math.abs(selection.active - selection.anchor) + 1 }
-      : null;
-    const offset = span && !rawOfPacked
-      ? scanAddressOf(span.start, scanView ?? "raw", useHexStore.getState().vaSpanStart) : null;
-    if (span && offset === null) { setNote(t("region.unsafe")); return; }
+    const target = scanRegion.scanTarget();
+    if (target === null) { setNote(t("region.unsafe")); return; }
     setNote(null);
     // The `va` view's address map is only fetched on demand; hits cannot be placed without it.
     useHexStore.getState().fetchPageStates();
     void run({
       dump_path: dumpPath, finders: [...checked], heap_policy: heapPolicy,
-      ...(scanView ? { view: scanView } : {}),
-      ...(span && offset !== null ? { offset, length: span.length } : {}),
+      ...target,
       case_dir: caseDir.trim() || undefined,
     });
   };
 
   const rows = useMemo(() => result?.rows ?? [], [result]);
-  const notReady = result?.view === "va" && !pageStatesLoaded;
+  const notReady = scanRegion.notReadyFor(result?.view);
   const click = (i: number) => {
     if (!result) return;
     if (notReady) { useHexStore.getState().fetchPageStates(); setNote(t("results.notReady")); return; }
@@ -157,8 +136,8 @@ export function KeyFindersPanel() {
         <legend className="md-text-secondary">{t("region.legend")}</legend>
         {(["view", "selection"] as const).map((r) => (
           <label key={r} className="flex items-center gap-1.5">
-            <input type="radio" name="keyfinders-region" checked={effectiveRegion === r}
-              disabled={r === "selection" && !hasSelection} onChange={() => setRegion(r)}
+            <input type="radio" name="keyfinders-region" checked={scanRegion.region === r}
+              disabled={r === "selection" && !scanRegion.hasSelection} onChange={() => scanRegion.setRegion(r)}
               data-testid={`keyfinders-region-${r}`} />
             <span>{t(`region.${r}`)}</span>
           </label>

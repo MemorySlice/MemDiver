@@ -52,7 +52,8 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from memdiver.app.discover_pairing import PAIRING_POINTER_PATH, PAIRING_RANK
-from memdiver.core.service_errors import CapabilityError, ErrorCategory
+from memdiver.engine.progress import raise_if_cancelled
+from memdiver.core.service_errors import invalid_input, CapabilityError, ErrorCategory
 from memdiver.core.service_result import ServiceResult
 from memdiver.engine import candidate_oracle as co
 
@@ -71,10 +72,6 @@ _KEYSCAN_ORACLE = {"aes": ("derived-state", {"chain": "aes"}),
                    "chacha20-poly1305": (co.PACKET_RESIDUE, co.DEFAULT_RESIDUE_PARAMS)}
 
 Progress = Optional[Callable[[float, str], None]]
-
-
-def _invalid(message: str, code: str) -> CapabilityError:
-    return CapabilityError(message, category=ErrorCategory.INVALID_INPUT, code=code)
 
 
 # --------------------------------------------------------------------------- inputs
@@ -102,7 +99,7 @@ def _checked_sources(sources: Sequence[str]) -> Tuple[str, ...]:
     chosen = tuple(dict.fromkeys(str(s) for s in sources))
     unknown = [s for s in chosen if s not in SOURCES]
     if not chosen or unknown:
-        raise _invalid(f"sources must be a non-empty subset of {list(SOURCES)}; got "
+        raise invalid_input(f"sources must be a non-empty subset of {list(SOURCES)}; got "
                        f"{list(sources)}", "discover.invalid_sources")
     return chosen
 
@@ -188,7 +185,7 @@ def _sample_chain(kind: str, params: Mapping[str, Any], sample_path: Optional[st
         try:
             sample = load_format_sample(kind, sample_path)
         except ValueError as exc:
-            raise _invalid(str(exc), "discover.bad_oracle_sample") from None
+            raise invalid_input(str(exc), "discover.bad_oracle_sample") from None
     return co.Chain(kind, kind, dict(params), sample)
 
 
@@ -468,7 +465,7 @@ def _held_out(members: Sequence[Mapping[str, Any]], hold_out: Optional[int]) -> 
         return by_pid[0]
     ids = [m["pid"] for m in members]
     why = "matches several members' process pid" if by_pid else "is not a member"
-    raise _invalid(f"hold_out {hold_out} {why}; pass a member id {ids} (the dump index "
+    raise invalid_input(f"hold_out {hold_out} {why}; pass a member id {ids} (the dump index "
                    f"over N dumps, the process pid over an image)", "discover.invalid_hold_out")
 
 
@@ -734,12 +731,6 @@ def _no_slot_refusal(held: Mapping[str, Any], learners: Sequence[Mapping[str, An
 # --------------------------------------------------------------------------- entry point
 
 
-def _check_cancel(is_cancelled: Optional[Callable[[], bool]]) -> None:
-    if is_cancelled is not None and is_cancelled():
-        from memdiver.engine.progress import Cancelled
-        raise Cancelled()
-
-
 def _report(on_progress: Progress, fraction: float, message: str) -> None:
     if on_progress is not None:
         on_progress(max(0.0, min(1.0, fraction)), message)
@@ -803,7 +794,7 @@ def _execute(run: _Run, on_progress: Progress,
              is_cancelled: Optional[Callable[[], bool]]) -> List[Dict[str, Any]]:
     members, total = [], len(run.diff.members)
     for index, member in enumerate(run.diff.members):
-        _check_cancel(is_cancelled)
+        raise_if_cancelled(is_cancelled)
         _report(on_progress, 0.1 + 0.8 * index / max(total, 1),
                 f"member {index + 1}/{total} (pid {member.pid})")
         members.append(_sweep_one(member, run))
@@ -820,12 +811,12 @@ def _discover_differential(image_path: Optional[str], dump_paths: Optional[Seque
                            selector: Dict[str, Any], diff_options: Dict[str, Any]
                            ) -> Differential:
     if bool(image_path) == bool(dump_paths):
-        raise _invalid("give exactly one of image_path (+ a group selector) or dump_paths",
+        raise invalid_input("give exactly one of image_path (+ a group selector) or dump_paths",
                        "discover.input_form")
     if image_path:
         return _image_differential(image_path, selector, diff_options)
     if len(dump_paths or ()) < 2:
-        raise _invalid("a differential needs >= 2 dumps", "discover.too_few_dumps")
+        raise invalid_input("a differential needs >= 2 dumps", "discover.too_few_dumps")
     return _dumps_differential(list(dump_paths or ()), diff_options["align_by"],
                                diff_options["propagate"], diff_options["top"])
 
@@ -894,7 +885,7 @@ def discover_keys_result(
         {"isf": isf, "comm": comm, "pids": pids, "group": group,
          "include_parent": include_parent},
         {"top": top, "align_by": align_by, "propagate": propagate, "case_dir": case_dir})
-    _check_cancel(is_cancelled)
+    raise_if_cancelled(is_cancelled)
     run = _resolve(diff, chosen, {
         "kind": oracle_kind, "params": oracle_params, "sample_path": oracle_sample_path,
         "residue": residue, "image_sample": _auto_image_sample(image_sample, diff),
@@ -908,7 +899,7 @@ def discover_keys_result(
     verdict, why = group_verdict(members)
     synthesis = None
     if synthesize:
-        _check_cancel(is_cancelled)
+        raise_if_cancelled(is_cancelled)
         _report(on_progress, 0.9, "synthesis")
         synthesis = _synthesize(members, slots, run.choice, synth_name, hold_out,
                                 dict(synth_options or {}, is_cancelled=is_cancelled))

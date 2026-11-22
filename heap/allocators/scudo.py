@@ -48,7 +48,8 @@ from memdiver.heap.model import (AllocatorKind, ChunkState, Evidence,
                                  HeapChunk, HeapLayout, HeapRegion)
 from memdiver.heap.platform import MappedRegion
 from memdiver.heap.registry import (DetectContext, DetectFn, DetectScore,
-                                    ParseFn, ParseOptions, name_matches)
+                                    ParseFn, ParseOptions, name_matches,
+                                    windows_refusal_detail)
 
 HEADER_LEN = 16
 _ALIGN = 16
@@ -59,8 +60,9 @@ _MIN_ANCHORS = 2
 _MIN_HIT_RATE = 0.5
 _UNKNOWN_BELOW = 0.6
 _GARBAGE_SCORE = 0.1
-_WINDOWS_REFUSAL = ("Windows process (ntdll.dll mapped or platform windows): "
-                    "scudo is not a Windows allocator")
+#: The registry's OS gate (``os_family="linux"``) already refuses a Windows
+#: source in detection; this copy keeps a direct :func:`probe_scudo` call safe.
+_WINDOWS_REFUSAL = windows_refusal_detail(AllocatorKind.SCUDO)
 _PROBE_BYTES = 0x10000
 _PROBE_MAX_REGIONS = 32
 _PROBE_MIN_ANCHORS = 4

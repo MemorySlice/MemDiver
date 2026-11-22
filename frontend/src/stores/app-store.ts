@@ -7,6 +7,7 @@ import { useResultsStore } from "@/stores/results-store";
 import { useDumpStore } from "@/stores/dump-store";
 import { useDumpRailStore } from "@/stores/dump-rail-store";
 import { useHexStore, type HexViewMode } from "@/stores/hex-store";
+import { useImageStore } from "@/stores/image-store";
 import { useStringsStore } from "@/stores/strings-store";
 import { useMultiHexStore } from "@/stores/multi-hex-store";
 import { useConsensusStore } from "@/stores/consensus-store";
@@ -18,6 +19,7 @@ import { useOverlayRenderStore } from "@/stores/overlay-render-store";
 import { useOverlayDetailStore } from "@/stores/overlay-detail-store";
 import { useRegionSelectionStore } from "@/stores/region-selection-store";
 import { specToCategories } from "@/components/import/region-categories";
+import { baseName } from "@/utils/path";
 
 interface HexFocus {
   offset: number;
@@ -233,7 +235,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       // so nothing in this function sits behind a bare return.
       const alreadyLoaded = store.dumps.some((d) => d.path === inputPath);
       if (!alreadyLoaded) {
-        const name = inputPath.split("/").pop() ?? inputPath;
+        const name = baseName(inputPath);
         // Extension-based detection, case-insensitive — kept consistent
         // with AddDumpButton (name.toLowerCase().endsWith(".msl")).
         const format = name.toLowerCase().endsWith(".msl") ? "msl" : "raw";
@@ -303,7 +305,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       });
     } else if (resolvedMode === "file" && snap.input_path) {
       const filePath = snap.input_path;
-      const name = filePath.split("/").pop() ?? filePath;
+      const name = baseName(filePath);
       // Extension-based detection, case-insensitive — kept consistent
       // with AddDumpButton (name.toLowerCase().endsWith(".msl")).
       const format = name.toLowerCase().endsWith(".msl") ? "msl" : "raw";
@@ -407,5 +409,9 @@ export const useAppStore = create<AppState>((set, get) => ({
     useVerificationStore.getState().reset();
     useOverlayRenderStore.getState().reset();
     useOverlayDetailStore.getState().reset();
+    // The memory-image session (image path, ISF, case dir, kernel view). It
+    // was never reset, so a New Session after an image session kept the old
+    // `imagePath` and the next workspace could open in the full-image layout.
+    useImageStore.getState().reset();
   },
 }));

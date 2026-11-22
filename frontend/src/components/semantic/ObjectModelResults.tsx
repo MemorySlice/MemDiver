@@ -7,10 +7,10 @@ import type {
 } from "@/api/semantic";
 import { resolutionStatus } from "./keylog-helpers";
 import { classColorVar, signedHex } from "./object-model-helpers";
+import { baseName } from "@/utils/path";
 
 export type OnGoto = (instance: AnchorInstance, delta: number) => void;
 
-const baseName = (p: string) => p.split("/").pop() || p;
 const cell = "px-1 py-0.5 text-left align-top";
 
 export function ClassBadge({ cls }: { cls: string }) {

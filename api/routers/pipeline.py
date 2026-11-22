@@ -42,6 +42,7 @@ from memdiver.api.models import MemoryOverrideFields, MixedCohortFields, RegionF
 from memdiver.api.region_filter_resolution import request_region_filter
 from memdiver.api.services.task_manager import TERMINAL_STATUSES
 from memdiver.app.pipeline.pipeline_runner import get_pipeline_stages
+from memdiver.app.vocabulary import HeapPolicyName
 from memdiver.core.service_errors import CapabilityError, ErrorCategory
 from memdiver.engine.brute_force import DEFAULT_NEIGHBORHOOD_PAD
 
@@ -68,7 +69,7 @@ class ReduceParams(BaseModel):
     #: ``tools_pipeline.search_reduce``; "mask" without heap roles fails the
     #: run with a PRECONDITION error. The nsweep / escalate / auto-floor reduce
     #: paths have no heap roles and drop it (``pipeline_runner``).
-    heap_policy: Literal["annotate", "mask", "off", "user_data"] = "annotate"
+    heap_policy: HeapPolicyName = "annotate"
 
 
 class BruteForceParams(BaseModel):

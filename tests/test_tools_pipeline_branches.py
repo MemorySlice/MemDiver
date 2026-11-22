@@ -851,7 +851,7 @@ def test_manual_export_pattern_with_key_material_dict(
             "key_material dict is supplied"
         )
 
-    monkeypatch.setattr(tp, "key_material_kwargs", _boom)
+    monkeypatch.setattr("memdiver.app.tools_export_pattern.key_material_kwargs", _boom)
     result = tp.manual_export_pattern(
         dump_paths=source_paths, offset=0, length=64,
         fmt="json", name="manual_pat", key_material={},
@@ -1023,7 +1023,7 @@ def test_brute_force_prefers_the_config_dict_and_grants_no_trust(
         raise RuntimeError("stop once the oracle kwargs are built")
 
     monkeypatch.setattr("memdiver.engine.brute_force.run_brute_force", _capture)
-    monkeypatch.setattr(tp, "_read_reference_bytes", lambda *a, **k: b"")
+    monkeypatch.setattr("memdiver.app.tools_brute_force._read_reference_bytes", lambda *a, **k: b"")
 
     config = {"sample_ciphertext": str(tmp_path / "vault" / "ct")}
     with pytest.raises(RuntimeError):
@@ -1059,7 +1059,7 @@ def test_brute_force_without_a_config_dict_is_unchanged(
         raise RuntimeError("stop once the oracle kwargs are built")
 
     monkeypatch.setattr("memdiver.engine.brute_force.run_brute_force", _capture)
-    monkeypatch.setattr(tp, "_read_reference_bytes", lambda *a, **k: b"")
+    monkeypatch.setattr("memdiver.app.tools_brute_force._read_reference_bytes", lambda *a, **k: b"")
 
     with pytest.raises(RuntimeError):
         tp.brute_force(

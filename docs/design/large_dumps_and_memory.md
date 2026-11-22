@@ -142,9 +142,22 @@ is unreachable below 182-byte windows.
 
 `engine/convergence.py` uses boolean masks (1 B/position) and sorted offset
 arrays instead of Python `set`s of offsets, computes the step-1 entropy
-profile in `ENTROPY_SLAB_POSITIONS` slabs, and builds each N with the
-slab-streamed `ConsensusVector.build`. One upfront `_check_sweep_budget` for
-the largest N (`force` / `budget` parameters) is wired to CLI
+profile in `ENTROPY_SLAB_POSITIONS` slabs, and by default grows one consensus
+over ascending N: each dump is folded once (memory-mapped) into exact integer
+per-position sums (`sum x` uint16 + `sum x^2` uint32, 6 B/position), and the
+variance at each N is `(n*S2 - S1^2)/n^2` evaluated exactly in float64 and
+then rounded to float32. Dump reads drop from `sum(N)` to `max(N)` (3.4x
+fewer with the default N list). The variance can differ from the two-pass
+float32 estimator in the last float32 digits (about 4e-6 relative at most at
+N=75 on the gocryptfs `gdb_raw.bin` corpus, 95 dumps, default N list). That
+moved 9 of ~192 M positions across N=25/50/75 to another class; every one has
+a true variance exactly on a class bound (200 or 3000) or 0.0016 above it,
+which the two-pass estimator misrounded across the bound. Variance-only
+KEY_CANDIDATE counts drop by 3 (N=25) and 2 (N=75); combined/aligned metrics
+and every first-N milestone are unchanged. `exact=True` keeps the historical per-N `ConsensusVector.build`, bit-identical
+to earlier releases. One upfront budget check for the largest N
+(`incremental_sweep_estimate`, or `_check_sweep_budget` with `exact=True`;
+`force` / `budget` parameters) is wired to CLI
 `consensus --convergence --force-memory`, REST `POST /api/analysis/convergence`
 (`force_memory`, 507), and the experiment flow
 (`app/experiment_orchestration.py`, CLI/MCP/REST `experiment`).

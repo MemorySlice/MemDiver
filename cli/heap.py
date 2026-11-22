@@ -12,13 +12,14 @@ mode and as the usual ``{"error": …}`` JSON in ``--json`` mode.
 
 import argparse
 import sys
-from typing import Callable, Iterable, List, Optional, Sequence
+from typing import Callable, Iterable, List, Sequence
 
 # Parser defaults come from the producer module so the CLI cannot drift.
 from memdiver.app.tools_heap import (DEFAULT_CHUNK_PAGE_SIZE,
                                      DEFAULT_ROLES_LENGTH, HEAP_VIEWS,
                                      MAX_CHUNK_PAGE_SIZE, MAX_ROLES_LENGTH)
-from memdiver.heap.model import ChunkState
+from memdiver.heap.model import CensusBlock, ChunkState
+from memdiver.heap.registry import census_builders
 
 from ._shared import ALLOCATOR_CHOICES, _auto_int, _decrypt_parent_parser
 from .inspect import (_emit_inspect, _inspect_key_kwargs, _new_tool_session,
@@ -206,112 +207,40 @@ def render_summary(payload: dict) -> List[str]:
     lines += ["", "Chunks by state:"] + _table(("STATE", "COUNT", "BYTES"),
                                                state_rows)
     lines += ["", "Size histogram:"] + _table(("SIZE", "COUNT"), histogram_rows)
-    lines += _cpython_census_lines(payload)
-    lines += _segment_heap_census_lines(payload)
-    lines += _nt_heap_census_lines(payload)
-    lines += _windows_heaps_lines(payload)
+    lines += _census_lines(payload)
     lines += ["", "Evidence:"] + _evidence_lines(payload.get("evidence", []))
     return lines + _diagnostic_lines(payload)
 
 
-_CENSUS_TOP_TYPES = 8
+def _census_lines(payload: dict) -> List[str]:
+    """Every allocator census in the payload's ``coverage``, as its registered block.
 
-
-def _cpython_census_lines(payload: dict) -> List[str]:
-    """The ``coverage.cpython`` census of an ``--allocator cpython`` summary (else nothing)."""
-    census = (payload.get("coverage") or {}).get("cpython")
-    if not isinstance(census, dict):
-        return []
-    blocks = census.get("blocks", {})
-    version = ".".join(str(v) for v in census.get("version") or []) or "unknown"
-    fraction = census.get("explained_fraction")
-    lines = ["", "CPython (pymalloc):",
-             f"  Version:  {version} ({census.get('version_source') or 'not found'})",
-             f"  Arenas:   {census.get('arenas')}  pools: {census.get('pools')} "
-             f"({census.get('pool_bytes')} bytes)",
-             f"  Blocks:   live {blocks.get('live', 0)}  freed {blocks.get('free', 0)}  "
-             f"virgin {blocks.get('virgin', 0)}  unknown {blocks.get('unknown', 0)}",
-             f"  Explained: {'-' if fraction is None else f'{fraction:.1%}'} of "
-             f"{census.get('anonymous_bytes')} captured anonymous bytes"]
-    for state, label in (("live", "Top live types"), ("free", "Top freed types (residue)")):
-        rows = [[r["type"], r["count"], r["bytes"]]
-                for r in census.get("top_types", {}).get(state, [])[:_CENSUS_TOP_TYPES]]
-        if rows:
-            lines += ["", f"{label}:"] + _table(("TYPE", "COUNT", "BYTES"), rows)
+    The blocks come from the allocators' ``census_blocks`` hooks
+    (:func:`memdiver.heap.registry.census_builders`), so no allocator is named here.
+    """
+    coverage = payload.get("coverage") or {}
+    lines: List[str] = []
+    for build in census_builders():
+        block = build(coverage)
+        if block is not None:
+            lines += render_census_block(block)
     return lines
 
 
-def _segment_heap_census_lines(payload: dict) -> List[str]:
-    """The ``coverage.segment_heap`` census of a Windows segment-heap summary (else nothing)."""
-    census = (payload.get("coverage") or {}).get("segment_heap")
-    if not isinstance(census, dict):
-        return []
-    heap_key, lfh_key = census.get("heap_key") or {}, census.get("lfh_key") or {}
-    key_text = (f"derived ({heap_key.get('variant')}, {heap_key.get('page_segments')} "
-                f"page segments)" if heap_key.get("derived")
-                else f"refused ({heap_key.get('refusal')})")
-    lfh_text = (f"derived ({lfh_key.get('subsegments')} subsegments agree)"
-                if lfh_key.get("derived") else
-                f"refused ({lfh_key.get('survivors')} candidates)")
-    lines = ["", "Windows segment heap:",
-             f"  Heaps:    {census.get('heap_count')} "
-             f"(refused candidates: {len(census.get('refused_candidates') or [])})",
-             f"  HeapKey:  {key_text}",
-             f"  LfhKey:   {lfh_text}",
-             _explained_line(census.get("explained"))]
-    rows = []
-    for heap in census.get("heaps", []):
-        vs, lfh = heap.get("vs") or {}, heap.get("lfh") or {}
-        rows.append([_hex(heap.get("va")), heap.get("role"), heap.get("profile"),
-                     heap.get("page_segments"),
-                     f"{vs.get('chunks')} ({vs.get('busy')} busy)",
-                     f"{lfh.get('decoded')}/{lfh.get('subsegments')}",
-                     f"{lfh.get('blocks')} ({lfh.get('busy')} busy)",
-                     heap.get("backend_blocks"), heap.get("large_allocations")])
-    if rows:
-        lines += [""] + _table(("HEAP", "ROLE", "PROFILE", "SEGMENTS", "VS CHUNKS",
-                                "LFH SUBSEGS", "LFH BLOCKS", "BACKEND", "LARGE"), rows)
+#: Width of a census fact label with its colon (``"Explained:"`` fits; shorter pad).
+_FACT_LABEL_WIDTH = 9
+
+
+def render_census_block(block: CensusBlock) -> List[str]:
+    """``Title:``, one indented line per fact, then each table that has rows."""
+    lines = ["", f"{block.title}:"]
+    lines += [f"  {label + ':':<{_FACT_LABEL_WIDTH}} {value}" if label else f"  {value}"
+              for label, value in block.facts]
+    for table in block.tables:
+        if table.rows:
+            lines += [""] + ([f"{table.title}:"] if table.title else [])
+            lines += _table(table.columns, table.rows)
     return lines
-
-
-def _nt_heap_census_lines(payload: dict) -> List[str]:
-    """The ``coverage.ntheap`` census of a Windows NT-heap (or composed) summary."""
-    census = (payload.get("coverage") or {}).get("ntheap")
-    if not isinstance(census, dict):
-        return []
-    lines = ["", "Windows NT heap:",
-             f"  Heaps:    {census.get('heaps_valid')} valid "
-             f"(refused candidates: {census.get('heaps_refused')})",
-             f"  Explained: {census.get('explained_bytes')} of "
-             f"{census.get('owned_committed_bytes')} committed heap bytes"]
-    rows = [[_hex(h.get("heap_va")), "process" if h.get("process_heap") else "private",
-             h.get("frontend_type"), h.get("segments"), h.get("entries"), h.get("busy"),
-             (h.get("lfh") or {}).get("blocks", "-"), h.get("large_blocks"),
-             h.get("committed_bytes")] for h in census.get("heaps", [])]
-    if rows:
-        lines += [""] + _table(("HEAP", "ROLE", "FRONTEND", "SEGMENTS", "ENTRIES", "BUSY",
-                                "LFH BLOCKS", "LARGE", "COMMITTED"), rows)
-    return lines
-
-
-def _windows_heaps_lines(payload: dict) -> List[str]:
-    """``coverage.windows_heaps``: the other Windows heap kind composed into the layout."""
-    summary = (payload.get("coverage") or {}).get("windows_heaps")
-    if not isinstance(summary, dict):
-        return []
-    return ["", "Windows heaps (composed):",
-            f"  {summary.get('primary')} + {summary.get('secondary_chunks')} "
-            f"{summary.get('secondary')} chunks "
-            f"(overlaps dropped: {summary.get('overlaps_dropped')})",
-            _explained_line(summary.get("explained"))]
-
-
-def _explained_line(explained: Optional[dict]) -> str:
-    """``Explained: x% of N captured private bytes`` of a Windows heap census."""
-    explained = explained or {}
-    fraction = explained.get("explained_fraction")
-    return (f"  Explained: {'-' if fraction is None else f'{fraction:.1%}'} of "
-            f"{explained.get('private_captured_bytes')} captured private bytes")
 
 
 def render_chunks(payload: dict) -> List[str]:

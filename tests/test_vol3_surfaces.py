@@ -393,6 +393,6 @@ def test_source_get_origin_on_rest_cli_and_mcp(client, capsys, tmp_path):
     assert rc == 0 and json.loads(out)["origin"] == "synthesized"
     import inspect
 
-    from memdiver.mcp_server import server
+    from memdiver.mcp_server.tool_families import vol3 as server  # H12: tools moved here
     assert ("def vol3_source_get(case_dir: str, name: str, origin: Optional[str] = None)"
             in inspect.getsource(server))

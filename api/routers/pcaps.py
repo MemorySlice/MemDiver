@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import logging
 import os
-from dataclasses import asdict
 from pathlib import Path
 from typing import Annotated, Dict, List, Optional
 from uuid import uuid4
@@ -277,9 +276,10 @@ class InspectCaptureRequest(BaseModel):
 
 @router.post("/inspect-protocols")
 def inspect_protocols(body: InspectCaptureRequest):
-    from memdiver.engine.resources.pcap_adapters import inspect_capture
+    """Protocol/session inventory of a capture (the ``pcap.protocols`` capability)."""
+    from memdiver.app.tools_pcap_capture import capture_protocols_result
 
-    return inspect_capture(Path(body.pcap_path).expanduser(), body.protocol, body.decode_as)
+    return capture_protocols_result(body.pcap_path, body.protocol, body.decode_as).payload
 
 
 class VerifyCaptureRequest(InspectCaptureRequest):
@@ -293,19 +293,11 @@ class VerifyCaptureRequest(InspectCaptureRequest):
 
 @router.post("/verify")
 def verify_pcap(body: VerifyCaptureRequest):
-    from memdiver.engine.resources.pcap_adapters import CaptureResult, UNAVAILABLE, verify_capture
+    """Verify one selected candidate against a capture (``pcap.verify_candidate``)."""
+    from memdiver.app.tools_pcap_capture import capture_verify_result
 
-    try:
-        encoded = body.candidate_hex.get_secret_value()
-        if not 2 <= len(encoded) <= 32768:
-            raise ValueError("invalid candidate length")
-        candidate = bytes.fromhex(encoded)
-        if not candidate:
-            raise ValueError("empty candidate")
-    except ValueError:
-        return asdict(CaptureResult(UNAVAILABLE, body.protocol, reason="candidate must be hexadecimal"))
-    return asdict(verify_capture(
-        Path(body.pcap_path).expanduser(), body.protocol, body.key_type, candidate,
-        frames=set(body.frames), metadata=body.metadata, decode_as=body.decode_as, resource_type=body.resource_type,
-        use_tshark=body.use_tshark,
-    ))
+    return capture_verify_result(
+        body.pcap_path, body.protocol, body.key_type, body.candidate_hex.get_secret_value(),
+        frames=body.frames, metadata=body.metadata, decode_as=body.decode_as,
+        resource_type=body.resource_type, use_tshark=body.use_tshark,
+    ).payload

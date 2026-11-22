@@ -17,7 +17,7 @@ from memdiver.app.tools_consensus import aligned_window_from_vector
 from memdiver.app.tools_consensus_reference import reference_check_result, reference_rows_result
 from memdiver.core.dump_source import open_dump
 from memdiver.core.service_errors import CapabilityError
-from memdiver.engine.consensus_reference import ReferenceRow, compare_reference
+from memdiver.engine.consensus_reference import ReferenceRow, compare_reference, eligible_rows
 from memdiver.engine.consensus_service import build_consensus
 from memdiver.heap.memory import VaMemory
 from memdiver.msl.enums import ArchType, OSType, PageState, RegionType, SourceFormat
@@ -326,3 +326,159 @@ def test_reference_rows_require_propagation(tmp_path):
     with pytest.raises(CapabilityError) as unsupported:
         reference_rows_result(dump_paths=paths, allocator="off")
     assert unsupported.value.code == "consensus.reference_unavailable"
+
+
+# -- CONSFIX: slab-keyed VAs, build reuse, the empty reason, the preflight ------------
+
+
+def _propagated(paths):
+    return build_consensus(paths, propagate=True, alignment="module_relative", allocator="off")
+
+
+def test_row_vas_are_keyed_on_slab_offset_not_position(tmp_path):
+    captures = [_ptmalloc_capture(tmp_path / f"keyed-{i}.msl", i) for i in range(2)]
+    cm = _propagated([c[0] for c in captures])
+    before = eligible_rows(cm)
+    assert len(before) >= 2
+    # A layout row appended AFTER the object rows used to shift every VA by one row.
+    cm.msl_layout.append((cm.size, 16, [0xDEAD0000, 0xBEEF0000]))
+    cm._slab_starts_cache = None
+    assert eligible_rows(cm) == before
+    # So did an object row that is no longer listed.
+    *kept, dropped = cm.object_rows
+    cm.object_rows = kept
+    assert eligible_rows(cm) == {k: v for k, v in before.items() if k != dropped.slab_offset}
+
+
+def test_dump_paths_surfaces_reuse_one_build_per_selection(tmp_path, monkeypatch):
+    import memdiver.app.tools_consensus_reference as tools
+
+    captures = [_ptmalloc_capture(tmp_path / f"reuse-{i}.msl", i) for i in range(2)]
+    paths, sources, targets = zip(*captures)
+    builds = []
+    real_build = tools.build_consensus
+    monkeypatch.setattr(tools, "build_consensus",
+                        lambda *a, **k: builds.append(1) or real_build(*a, **k))
+    monkeypatch.setattr(tools, "_index_cache", type(tools._index_cache)())
+    options = {"dump_paths": list(paths), **OPTIONS}
+    full = reference_rows_result(**options)
+    first = reference_rows_result(**options, limit=1)
+    rest = reference_rows_result(**options, after=first["next_after"], limit=500)
+    reference_check_result(**options, **_selection(full, sources[0], targets[0]))
+    assert len(builds) == 1
+    assert first["rows"] + rest["rows"] == full["rows"]
+    assert rest["next_after"] is None and full["total"] == len(full["rows"])
+    # A rewritten capture is a different selection, not a stale hit.
+    with Path(paths[1]).open("ab") as capture:
+        capture.write(b"changed")
+    reference_rows_result(**options)
+    assert len(builds) == 2
+
+
+def test_build_id_is_derived_once_and_kept_on_the_build(tmp_path, monkeypatch):
+    import memdiver.app.tools_consensus_reference as tools
+
+    captures = [_ptmalloc_capture(tmp_path / f"memo-{i}.msl", i) for i in range(2)]
+    cm = _propagated([c[0] for c in captures])
+    derived = []
+    real = tools._build_id
+    monkeypatch.setattr(tools, "_build_id", lambda *a: derived.append(1) or real(*a))
+    page = reference_rows_result(consensus=cm)
+    reference_rows_result(consensus=cm, after=page["rows"][0]["slab_offset"])
+    assert len(derived) == 1 and cm.reference_index.build_id == page["build_id"]
+
+
+def _window_bounded(cm):
+    from dataclasses import replace
+    cm.object_rows = [replace(row, extent_source="window") for row in cm.object_rows]
+    return cm
+
+
+def test_window_bounded_build_names_why_it_lists_no_rows(tmp_path, monkeypatch, capsys):
+    pytest.importorskip("mcp")
+    import memdiver.app.tools_consensus_reference as tools
+    from memdiver.api.services.consensus_session import get_consensus_manager
+    from memdiver.mcp_server.server import create_server
+
+    captures = [_ptmalloc_capture(tmp_path / f"window-{i}.msl", i) for i in range(2)]
+    paths = [c[0] for c in captures]
+    cm = _window_bounded(_propagated(paths))
+    page = reference_rows_result(consensus=cm)
+    assert page["total"] == 0 and page["rows"] == []
+    assert page["reason"]["code"] == "consensus.reference_no_heap_bounded_rows"
+    assert "Windows minidump" in page["reason"]["message"]
+    assert page["reason"]["details"]["window_rows"] == len(cm.object_rows)
+
+    app = create_app()
+    consensus_id = get_consensus_manager().register(cm).session_id
+    rest = TestClient(app).post("/api/analysis/consensus/reference/rows",
+                                json={"consensus_id": consensus_id})
+    assert rest.status_code == 200, rest.text
+    assert rest.json() == page
+
+    real_build = tools.build_consensus
+    monkeypatch.setattr(tools, "build_consensus",
+                        lambda *a, **k: _window_bounded(real_build(*a, **k)))
+    monkeypatch.setattr(tools, "_index_cache", type(tools._index_cache)())
+    mcp_tools = {t.name: t.fn for t in create_server()._tool_manager.list_tools()}
+    assert json.loads(mcp_tools["consensus_reference_rows"](dump_paths=paths, **OPTIONS)) == page
+
+    cli_main = importlib.import_module("memdiver.cli.main")
+    monkeypatch.setattr(cli_main, "_setup_logging", lambda verbose: None)
+    monkeypatch.setattr(sys, "argv", ["memdiver", "consensus-reference", "rows", *paths,
+                                      "--propagate", "--align-by", "module_relative",
+                                      "--allocator", "off"])
+    with pytest.raises(SystemExit) as exc:
+        cli_main.main()
+    assert exc.value.code == 0
+    assert json.loads(capsys.readouterr().out) == page
+
+
+def test_heap_bounded_builds_carry_no_reason(family):
+    paths, _, _ = family
+    assert reference_rows_result(consensus=_propagated(paths))["reason"] is None
+
+
+def _native_msl(path):
+    writer = MslWriter(path, os_type=OSType.LINUX, arch_type=ArchType.X86_64, imported=False)
+    writer.add_memory_region(0x10000, bytes(PAGE))
+    writer.write()
+    return str(path)
+
+
+def _minidump_msl_without_modules(path):
+    writer = MslWriter(path, os_type=OSType.WINDOWS, arch_type=ArchType.X86_64, imported=True)
+    writer.add_import_provenance(source_format=SourceFormat.MINIDUMP, tool_name="memdiver",
+                                 note="", orig_file_size=0)
+    writer.add_memory_region(0x10000, bytes(PAGE))
+    writer.write()
+    return str(path)
+
+
+def test_propagation_preflight_matches_the_build(tmp_path, family):
+    client = TestClient(create_app())
+    url = "/api/analysis/consensus/propagation-support"
+    paths, _, _ = family
+    supported = client.post(url, json={"dump_paths": list(paths)})
+    assert supported.status_code == 200, supported.text
+    assert supported.json() == {"available": True, "code": None, "message": None}
+
+    raw = [tmp_path / f"flat-{i}.bin" for i in range(2)]
+    for i, path in enumerate(raw):
+        path.write_bytes(bytes([i]) * PAGE)
+    native = [_native_msl(tmp_path / f"native-{i}.msl") for i in range(2)]
+    minidump = [_minidump_msl_without_modules(tmp_path / f"mdmp-{i}.msl") for i in range(2)]
+    for selection, why in [([str(p) for p in raw], "no process image view"),
+                           (native, "native .msl"),
+                           (minidump, "minidump .msl without a module list")]:
+        answer = client.post(url, json={"dump_paths": selection}).json()
+        assert answer["available"] is False
+        assert answer["code"] == "consensus.propagation_unavailable"
+        assert "minidump-imported .msl with a module list" in answer["message"]
+        assert why in answer["message"]
+        with pytest.raises(CapabilityError) as refused:
+            build_consensus(selection, propagate=True)
+        assert refused.value.message == answer["message"]
+        # ...and without propagation the same selection still builds.
+        assert build_consensus(selection).num_dumps == 2
+    assert client.post(url, json={"dump_paths": [paths[0]]}).status_code == 400

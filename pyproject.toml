@@ -284,7 +284,9 @@ packages = [
     "memdiver.app.pipeline",
     "memdiver.app.agent_chat",
     "memdiver.cli",
+    "memdiver.cli._parsers",
     "memdiver.mcp_server",
+    "memdiver.mcp_server.tool_families",
     "memdiver.api",
     "memdiver.api.routers",
     "memdiver.api.ws",
@@ -466,6 +468,16 @@ files = [
     # The durable on-disk contract: the largest module in the change set
     # and the only one whose bugs survive the process that wrote them.
     "engine/project_db.py",
+    "engine/_project_db_vocab.py",
+    "engine/_project_db_schema.py",
+    "engine/_project_db_statements.py",
+    "engine/_project_db_rows.py",
+    "engine/_project_db_migration.py",
+    "engine/_project_db_core.py",
+    "engine/_project_db_ground_truth.py",
+    "engine/_project_db_survival.py",
+    "engine/_project_db_consensus.py",
+    "engine/_project_db_sweeps.py",
     # Wave 6 -- B0 upload-dir funnel. Typed from the start; upload_dir.py is a
     # security boundary (path validation + a privileged move), so a silent
     # Optional/str-vs-Path slip there is exactly what types are for.

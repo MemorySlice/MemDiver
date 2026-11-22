@@ -124,10 +124,11 @@ class _HeapChunks:
 
     def _range(self, page_range: PageRange, vs: Dict[int, VsSubsegment]) -> None:
         kind = page_range.kind
+        lfh_key = self.process.lfh_key
         if kind == RANGE_KIND_VS and page_range.va in vs:
             self._vs(vs[page_range.va])
-        elif kind == RANGE_KIND_LFH and page_range.va in self.heap.lfh:
-            self._lfh(self.heap.lfh[page_range.va])
+        elif kind == RANGE_KIND_LFH and lfh_key is not None and page_range.va in self.heap.lfh:
+            self._lfh(self.heap.lfh[page_range.va], lfh_key)
         elif kind == RANGE_KIND_BACKEND:
             confidence = None if self.process.heap_key.key is not None else OPAQUE_CONFIDENCE
             self._add(page_range.va, page_range.size, ChunkState.IN_USE,
@@ -182,9 +183,7 @@ class _HeapChunks:
 
     # -- LFH ------------------------------------------------------------------------------
 
-    def _lfh(self, sub: LfhSubsegment) -> None:
-        key = self.process.lfh_key
-        assert key is not None
+    def _lfh(self, sub: LfhSubsegment, key: int) -> None:
         size, first = sub.decode(key)
         layout = self.process.bitmap_layouts.get(self.heap.profile.name)
         words = self.heap.bitmaps.get(sub.va) if layout is not None else None
@@ -332,7 +331,8 @@ def probe_segment_heap(ctx: DetectContext) -> DetectScore:
 
 __all__ = [
     "COMPONENT_BACKEND", "COMPONENT_LARGE", "COMPONENT_LFH", "COMPONENT_META",
-    "COMPONENT_VS", "DESCRIPTOR_OVERRIDES", "NO_HEAP_DIAGNOSTIC", "SEGMENT_HEAP_KIND",
+    "CENSUS_BLOCKS", "COMPONENT_VS", "DESCRIPTOR_OVERRIDES", "NO_HEAP_DIAGNOSTIC",
+    "SEGMENT_HEAP_KIND",
     "build_layout", "parse_segment_heap", "probe_segment_heap",
 ]
 
@@ -340,3 +340,6 @@ __all__ = [
 DESCRIPTOR_OVERRIDES: Dict[AllocatorKind, Tuple[DetectFn, ParseFn]] = {
     SEGMENT_HEAP_KIND: (probe_segment_heap, parse_segment_heap),
 }
+#: Report block of ``coverage["segment_heap"]``. No ``OBJECT_PROVIDERS`` entry:
+#: the generic chunk view (``HeapLayoutObjects``) bounds its blocks.
+CENSUS_BLOCKS = {SEGMENT_HEAP_KIND: (segheap_census.census_block,)}

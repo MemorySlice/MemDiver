@@ -22,8 +22,9 @@ promoting another one. ``Suspended`` is always set (a memory image is a stopped 
 
 The pt_regs layout, the THREAD_SIZE probe, the user-mode test, the stack-base masking and the
 thread-group walk live between the two ``memdiver-linux-pt-regs-runtime`` markers below;
-that block is inlined verbatim into every synthesized plugin with a thread path (its ``--pid``
-mode), so the extractor and the plugin read the same registers of the same threads. It is
+that block is inlined verbatim into every synthesized plugin with a thread path (its mode
+that targets one process of a memory image), so the extractor and the plugin read the same
+registers of the same threads. It is
 import-free and Python 3.8 safe.
 """
 

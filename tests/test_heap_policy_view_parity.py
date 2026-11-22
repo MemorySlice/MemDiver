@@ -33,14 +33,10 @@ POLICIES = set(HEAP_POLICIES)
 VIEWS = set(typing.get_args(ViewMode))
 
 #: ``--view`` options on the byte-view commands that are free-form strings
-#: today: argparse accepts any word, so a typo only fails deep inside the producer.
-KNOWN_GAPS = {
-    "cli --view free-form: locate-key",
-    "cli --view free-form: locate-field-pairs",
-    "cli --view free-form: scan-yara",
-    "cli --view free-form: verify-plugin",
-    "cli --view free-form: export-key-pattern",
-}
+#: (argparse would accept any word, so a typo only failed deep inside the
+#: producer). Empty: locate-key, locate-field-pairs, scan-yara, verify-plugin and
+#: export-key-pattern now take ``app.vocabulary.VIEW_MODES`` as choices.
+KNOWN_GAPS: set = set()
 
 #: ``--view`` options that are NOT the raw/vas/va byte view (different meaning).
 OTHER_MEANING = {
@@ -90,10 +86,21 @@ def test_mcp_heap_policy_prose_names_every_policy():
 def test_openapi_heap_policy_enums_equal_owner():
     from memdiver.api.main import create_app
 
-    for name, schema in create_app().openapi()["components"]["schemas"].items():
-        prop = schema.get("properties", {}).get("heap_policy")
-        if prop and "enum" in prop:
-            assert set(prop["enum"]) == POLICIES, name
+    props = {name: schema["properties"]["heap_policy"]
+             for name, schema in create_app().openapi()["components"]["schemas"].items()
+             if "heap_policy" in schema.get("properties", {})}
+    assert props, "no heap_policy property in the OpenAPI document; the probe is blind"
+    # Every heap_policy is a schema enum (app.vocabulary.HeapPolicyName), in owner order.
+    assert {n: p.get("enum") for n, p in props.items()
+            if p.get("enum") != list(HEAP_POLICIES)} == {}
+
+
+def test_mcp_heap_policy_enums_equal_owner():
+    pytest.importorskip("mcp")
+    enums = {t.name: t.parameters["properties"]["heap_policy"].get("enum")
+             for t in mcp_tools() if "heap_policy" in (t.parameters or {}).get("properties", {})}
+    assert enums, "no MCP tool takes heap_policy; the probe is blind"
+    assert {n: e for n, e in enums.items() if e != list(HEAP_POLICIES)} == {}
 
 
 def test_frontend_policy_copies_equal_owner():
@@ -123,6 +130,10 @@ def test_backend_view_copies_equal_owner():
     assert set(tools_consensus.NAVIGABLE_VIEWS) == VIEWS
 
 
+def _in_owner_order(views) -> list:
+    return [v for v in typing.get_args(ViewMode) if v in views]
+
+
 def test_cli_view_options_equal_owner():
     from memdiver.cli.main import build_parser
 
@@ -133,8 +144,10 @@ def test_cli_view_options_equal_owner():
             continue
         if action.choices is None:
             actual_gaps.add(f"cli --view free-form: {cmd}")
-        elif set(action.choices) != SUBSET_VIEWS.get(cmd, VIEWS):
-            wrong[cmd] = sorted(action.choices)
+        elif list(action.choices) != _in_owner_order(SUBSET_VIEWS.get(cmd, VIEWS)):
+            # One order everywhere (ViewMode declaration order), so every
+            # command's --help lists the views the same way.
+            wrong[cmd] = list(action.choices)
     assert wrong == {}
     assert_gaps(actual_gaps, KNOWN_GAPS, "CLI --view choices")
 

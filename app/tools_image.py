@@ -50,7 +50,7 @@ from memdiver.core.image.view_descriptor import (
     ViewKind,
 )
 from memdiver.core.path_sandbox import admit
-from memdiver.core.service_errors import CapabilityError, ErrorCategory, require_file
+from memdiver.core.service_errors import invalid_input, CapabilityError, ErrorCategory, require_file
 from memdiver.core.service_result import ServiceResult
 
 #: Banners a probe reports at most (``banners=True`` only).
@@ -61,10 +61,6 @@ PHYSICAL_RANGE_LABEL = "System RAM"
 
 #: Result of ``pslist`` rows beyond this are cut (a Linux box rarely has more).
 DEFAULT_PROCESS_LIMIT = 100_000
-
-
-def _invalid(message: str, code: str) -> CapabilityError:
-    return CapabilityError(message, category=ErrorCategory.INVALID_INPUT, code=code)
 
 
 def _image_file(image_path: str) -> Path:
@@ -186,12 +182,12 @@ def _view_kind(view: str, pid: Optional[int]) -> ViewKind:
         kind = ViewKind(view)
     except ValueError:
         choices = ", ".join(k.value for k in ViewKind)
-        raise _invalid(f"unknown view {view!r}; choose one of: {choices}",
+        raise invalid_input(f"unknown view {view!r}; choose one of: {choices}",
                        "invalid_view") from None
     if kind is ViewKind.PROCESS and pid is None:
-        raise _invalid("a process view requires pid", "pid_required")
+        raise invalid_input("a process view requires pid", "pid_required")
     if kind is not ViewKind.PROCESS and pid is not None:
-        raise _invalid(f"a {kind.value} view takes no pid", "pid_not_allowed")
+        raise invalid_input(f"a {kind.value} view takes no pid", "pid_not_allowed")
     return kind
 
 
@@ -253,12 +249,12 @@ def _view_target(image: Path, kind: ViewKind, pid: Optional[int],
     if out_path:
         target = Path(out_path).expanduser()
         if not target.name.endswith(SUFFIX) or target.name == SUFFIX:
-            raise _invalid(f"out_path must end in {SUFFIX}: {target}", "view_out_target")
+            raise invalid_input(f"out_path must end in {SUFFIX}: {target}", "view_out_target")
         if "annotations" in target.resolve(strict=False).parts:
-            raise _invalid("out_path must not lie inside a case's annotations/",
+            raise invalid_input("out_path must not lie inside a case's annotations/",
                            "view_out_target")
         if target.exists() or target.is_symlink():
-            raise _invalid(f"out_path already exists (views never overwrite): {target}",
+            raise invalid_input(f"out_path already exists (views never overwrite): {target}",
                            "view_out_exists")
         target.parent.mkdir(parents=True, exist_ok=True)
         return target
@@ -279,7 +275,7 @@ def _discovered_paging(image: Path, paging: Optional[Dict[str, Any]]) -> PagingS
     given = dict(paging or {})
     if given.get("pgd_phys") is not None:
         if not given.get("arch") and not given.get("format"):
-            raise _invalid("paging needs 'arch' (or an explicit 'format') with pgd_phys",
+            raise invalid_input("paging needs 'arch' (or an explicit 'format') with pgd_phys",
                            "paging_arch_required")
         spec = PagingSpec.from_dict(given)
         require_va_bits(spec)
@@ -316,13 +312,13 @@ def _profile_choice(image: Path, sha: str, kind: ViewKind, isf: Optional[Path],
         return None
     if draft:
         if isf is not None:
-            raise _invalid("pass either isf or draft, not both", "profile_conflict")
+            raise invalid_input("pass either isf or draft, not both", "profile_conflict")
         if not case_dir:
-            raise _invalid("a draft profile needs case_dir", "draft_case_required")
+            raise invalid_input("a draft profile needs case_dir", "draft_case_required")
         provider = DraftProvider(case_path(case_dir), draft, draft_version)
         hit = provider.resolve(image, sha)
         if hit is None:
-            raise _invalid(f"draft {draft!r} was not usable: {provider.last_reason}",
+            raise invalid_input(f"draft {draft!r} was not usable: {provider.last_reason}",
                            "draft_unusable")
         if draft_tag is not None:
             draft_tag["tag"] = f"{draft}-{str(hit.details.get('state_id', ''))[:8]}"
@@ -348,33 +344,33 @@ def image_open_view_result(image_path: Optional[str], view: str, pid: Optional[i
     """
     kind = _view_kind(view, pid)
     if no_profile and kind is not ViewKind.KERNEL:
-        raise _invalid("no_profile applies to the kernel view only", "no_profile_view")
+        raise invalid_input("no_profile applies to the kernel view only", "no_profile_view")
     if no_profile and (isf or draft):
-        raise _invalid("no_profile excludes isf and draft", "no_profile_conflict")
+        raise invalid_input("no_profile excludes isf and draft", "no_profile_conflict")
     draft_tag: Dict[str, str] = {}
     if view_path:
         if kind is not ViewKind.PROCESS or any((image_path, isf, no_profile, paging, draft, draft_version)):
-            raise _invalid("view_path opens a process view using the source descriptor's capture and profile",
+            raise invalid_input("view_path opens a process view using the source descriptor's capture and profile",
                            "view_source_conflict")
         roots = [Path(path) for path in source_read_roots or ()]
         source_path, source = _read_descriptor(str(admit(view_path, roots)))
         if source.view is not ViewKind.KERNEL or source.profile is None:
-            raise _invalid("the source must be a profiled kernel view", "kernel_view_required")
+            raise invalid_input("the source must be a profiled kernel view", "kernel_view_required")
         image = _image_file(str(admit(source.image_path(source_path), roots)))
         sha = file_sha256(image)
         if sha != source.image_sha256:
-            raise _invalid("the source descriptor's capture has changed", "view_capture_mismatch")
+            raise invalid_input("the source descriptor's capture has changed", "view_capture_mismatch")
         stored_isf = source.isf_path(source_path)
         source_isf = _isf_file(str(admit(stored_isf, roots))) if stored_isf else None
         if source_isf is None:
-            raise _invalid("the source kernel view has no ISF", "kernel_view_required")
+            raise invalid_input("the source kernel view has no ISF", "kernel_view_required")
         if source.profile.sha256 and file_sha256(source_isf) != source.profile.sha256:
-            raise _invalid("the source descriptor's profile has changed", "view_profile_mismatch")
+            raise invalid_input("the source descriptor's profile has changed", "view_profile_mismatch")
         profile = replace(source.profile, isf=str(source_isf))
         spec = source.paging
     else:
         if not image_path:
-            raise _invalid("an image_path or source view_path is required", "image_path_required")
+            raise invalid_input("an image_path or source view_path is required", "image_path_required")
         image = _image_file(image_path)
         isf_file = _isf_file(isf)
         sha = file_sha256(image)
@@ -397,7 +393,7 @@ def _read_descriptor(view_path: str) -> "tuple[Path, ViewDescriptor]":
     try:
         return path, ViewDescriptor.read(path)
     except (ValueError, KeyError, TypeError) as exc:
-        raise _invalid(f"not a valid .mdview descriptor: {path} ({exc})",
+        raise invalid_input(f"not a valid .mdview descriptor: {path} ({exc})",
                        "invalid_view_descriptor") from exc
 
 
@@ -441,10 +437,10 @@ def image_processes_result(view_path: str,
     """The task list of a kernel or process view (``pslist``); never silently empty."""
     path, descriptor = _read_descriptor(view_path)
     if descriptor.view is ViewKind.PHYSICAL or descriptor.profile is None:
-        raise _invalid("listing processes needs a kernel or process view with a profile",
+        raise invalid_input("listing processes needs a kernel or process view with a profile",
                        "kernel_view_required")
     if limit < 1:
-        raise _invalid("limit must be >= 1", "invalid_limit")
+        raise invalid_input("limit must be >= 1", "invalid_limit")
     rows = _list_tasks(_context_for(descriptor, path), descriptor.capture_id, limit)
     if not rows:
         raise CapabilityError("pslist returned no tasks — wrong profile or paging depth",
@@ -525,16 +521,16 @@ def image_extract_process_result(view_path: str, out_path: str,
     from memdiver.core.dump_source import open_dump
     path, descriptor = _read_descriptor(view_path)
     if descriptor.view is not ViewKind.PROCESS:
-        raise _invalid("extraction needs a process view (use `image open --view process --pid N`)",
+        raise invalid_input("extraction needs a process view (use `image open --view process --pid N`)",
                        "process_view_required")
     if not out_path or not str(out_path).strip():
-        raise _invalid("out_path is required", "out_path_required")
+        raise invalid_input("out_path is required", "out_path_required")
     extract = _extractor()
     target = Path(out_path).expanduser()
     if not target.name.endswith(".msl") or target.name == ".msl":
-        raise _invalid(f"out_path must end in .msl: {target}", "out_path_target")
+        raise invalid_input(f"out_path must end in .msl: {target}", "out_path_target")
     if target.exists() or target.is_symlink():
-        raise _invalid(f"out_path already exists (extraction never overwrites): {target}",
+        raise invalid_input(f"out_path already exists (extraction never overwrites): {target}",
                        "out_path_exists")
     target.parent.mkdir(parents=True, exist_ok=True)
     image_ctx = _context_for(descriptor, path)
@@ -681,7 +677,7 @@ def image_siblings_result(image_path: str, isf: Optional[str] = None,
     """
     from memdiver.core.image.siblings import discover_siblings
     if min_members < 1:
-        raise _invalid("min_members must be >= 1", "invalid_min_members")
+        raise invalid_input("min_members must be >= 1", "invalid_min_members")
     image = _image_file(image_path)
     image_ctx, profile = _profiled_context(image, isf)
     found = discover_siblings(image_ctx, comm=comm or None, min_members=min_members,

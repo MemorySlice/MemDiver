@@ -619,8 +619,12 @@ class TestDefaultJobsIsAuto:
         assert BruteForceParams.model_fields["jobs"].default == 0
 
     def test_mcp_tool_defaults_to_auto(self) -> None:
+        # The MCP tools live in mcp_server/tool_families/ (H12 split); scan
+        # every family module so no tool can reintroduce a jobs=1 default.
         import memdiver.mcp_server.server as server
+        from memdiver.mcp_server import tool_families
 
-        src = inspect.getsource(server)
+        src = "".join(inspect.getsource(m)
+                      for m in (server, *tool_families.FAMILIES))
         assert "jobs: int = 0" in src
         assert "jobs: int = 1" not in src

@@ -11,7 +11,7 @@ import argparse
 import sys
 from typing import Callable, Dict, Optional
 
-from ._shared import _write_output, output_parent_parser
+from ._shared import _write_output, output_parent_parser, VIEW_CHOICES
 from .vol3 import _json_object
 
 
@@ -30,7 +30,7 @@ def add_keys_parser(sub) -> None:
     scan.add_argument("dump", help="Dump file")
     scan.add_argument("--finder", action="append", dest="finders", metavar="NAME",
                       help=f"Finder to run (repeatable; default: {', '.join(DEFAULT_FINDERS)})")
-    scan.add_argument("--view", choices=("va", "vas", "raw"),
+    scan.add_argument("--view", choices=VIEW_CHOICES,
                       help="Coordinates (default: va for .msl/.mdview, raw for a flat file)")
     scan.add_argument("--offset", type=lambda x: int(x, 0),
                       help="Window start, in --view coordinates (decimal or 0x hex)")

@@ -15,12 +15,12 @@ import {
   emptyKeylogDraft, keylogSpec, relatedLabelsFor, type KeylogDraft,
 } from "./keylog-helpers";
 import { goToAnchorDelta, normalizeHex } from "./object-model-helpers";
+import { baseName } from "@/utils/path";
 
 const inputClass =
   "w-full px-1 py-0.5 text-xs rounded border border-[var(--md-border)] bg-[var(--md-bg-secondary)]";
 const buttonClass =
   "px-2 py-1 text-xs rounded border border-[var(--md-border)] hover:bg-[var(--md-bg-hover)] disabled:opacity-40";
-const baseName = (p: string) => p.split("/").pop() || p;
 
 interface RelatedRow { id: number; name: string; hex: Record<string, string> }
 type Outcome =

@@ -298,7 +298,7 @@ def test_producer_omits_absent_caps_from_the_pcap_oracle_config():
         ),
     ):
         with patch("memdiver.engine.brute_force.run_brute_force", _capture_config), \
-                patch.object(tools_pipeline, "_read_reference_bytes", return_value=b""):
+                patch("memdiver.app.tools_brute_force._read_reference_bytes", return_value=b""):
             with pytest.raises(RuntimeError):
                 tools_pipeline.brute_force(
                     candidates_path="/c/candidates.json",
@@ -427,8 +427,8 @@ def _run_producer_capturing_ledger_call(tmp_path, reference_path):
 
     with patch("memdiver.engine.brute_force.run_brute_force",
                return_value=_FakeBruteForceResult()), \
-            patch.object(tools_pipeline, "_read_reference_bytes", return_value=b""), \
-            patch.object(tools_pipeline, "_persist_ground_truth_hits", _fake_persist):
+            patch("memdiver.app.tools_brute_force._read_reference_bytes", return_value=b""), \
+            patch("memdiver.app.tools_brute_force._persist_ground_truth_hits", _fake_persist):
         result = tools_pipeline.brute_force(
             candidates_path=str(tmp_path / "candidates.json"),
             reference_path=reference_path,
@@ -481,8 +481,8 @@ def test_producer_skips_the_ledger_when_the_opt_in_is_off(tmp_path):
 
     with patch("memdiver.engine.brute_force.run_brute_force",
                return_value=_FakeBruteForceResult()), \
-            patch.object(tools_pipeline, "_read_reference_bytes", return_value=b""), \
-            patch.object(tools_pipeline, "_persist_ground_truth_hits",
+            patch("memdiver.app.tools_brute_force._read_reference_bytes", return_value=b""), \
+            patch("memdiver.app.tools_brute_force._persist_ground_truth_hits",
                          lambda *a, **k: calls.append(k)):
         result = tools_pipeline.brute_force(
             candidates_path=str(tmp_path / "candidates.json"),

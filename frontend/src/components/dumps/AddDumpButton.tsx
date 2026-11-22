@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useDumpStore } from "../../stores/dump-store";
 import { getPathInfo } from "@/api/client";
+import { baseName } from "@/utils/path";
 
 export function AddDumpButton() {
   const { t } = useTranslation("dumps");
@@ -13,7 +14,7 @@ export function AddDumpButton() {
   const handleAdd = async () => {
     const trimmed = path.trim();
     if (!trimmed) return;
-    const name = trimmed.split("/").pop() ?? trimmed;
+    const name = baseName(trimmed);
     // Format detection is extension-based only (case-insensitive .msl).
     // A misnamed/extensionless MSL file is treated as "raw" and its
     // tag-status fetch is skipped; reliable detection would require

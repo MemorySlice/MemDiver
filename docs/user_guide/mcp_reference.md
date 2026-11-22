@@ -294,4 +294,4 @@ Four read-only resource templates serve case state as JSON. URL-encode the case 
 | `memdiver://case/{case_dir}/annotations/{capture}` | Current annotations of one capture. |
 | `memdiver://case/{case_dir}/isf/{capture}/{draft}` | Materialized summary of one ISF draft. |
 
-See each tool's input schema via the MCP client's tool picker, or read the implementations in `mcp_server/server.py` (registrations) and `mcp_server/tools.py` / `mcp_server/tools_inspect.py` / `mcp_server/tools_pipeline.py` / `mcp_server/tools_xref.py`.
+See each tool's input schema via the MCP client's tool picker, or read the implementations in `mcp_server/tool_families/` (one `register(mcp, ctx)` module per tool family, called in order from `mcp_server/server.py`) and `mcp_server/tools.py` / `mcp_server/tools_inspect.py` / `mcp_server/tools_pipeline.py` / `mcp_server/tools_xref.py`.

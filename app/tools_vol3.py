@@ -22,7 +22,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence
 from memdiver.app.tools_case import DEFAULT_QUERY_LIMIT, case_query_result
 from memdiver.app.tools_image import _context_for, _read_descriptor, _tool_versions
 from memdiver.core.location import AddressSpace, Location
-from memdiver.core.service_errors import CapabilityError, ErrorCategory
+from memdiver.core.service_errors import invalid_input, CapabilityError, ErrorCategory
 from memdiver.core.service_result import ServiceResult
 
 #: Plugins whose empty result means a wrong profile or paging, never "no processes".
@@ -34,10 +34,6 @@ DEFAULT_RUN_TIMEOUT_S = 300.0
 DEFAULT_MAX_ROWS = 1000
 _ID_REPORT_CAP = 1000
 logger = logging.getLogger("memdiver.app.tools_vol3")
-
-
-def _invalid(message: str, code: str) -> CapabilityError:
-    return CapabilityError(message, category=ErrorCategory.INVALID_INPUT, code=code)
 
 
 def _runner() -> Any:
@@ -301,7 +297,7 @@ def _selected_rows(all_rows: List[Dict[str, Any]], rows: Optional[Sequence[int]]
         return list(range(len(all_rows)))
     bad = [i for i in rows if not 0 <= i < len(all_rows)]
     if bad:
-        raise _invalid(f"row index out of range: {bad[:5]} (table has {len(all_rows)} rows)",
+        raise invalid_input(f"row index out of range: {bad[:5]} (table has {len(all_rows)} rows)",
                        "vol3.bad_row")
     return list(rows)
 
@@ -318,7 +314,7 @@ def vol3_annotate_result(case_dir: str, table: str, run_id: str, column: str, *,
     case = _open(case_dir)
     ref = _run_ref(case, table, run_id)
     if column not in ref.locations:
-        raise _invalid(f"column {column!r} is not a location column of {table}; "
+        raise invalid_input(f"column {column!r} is not a location column of {table}; "
                        f"choose one of: {', '.join(ref.locations) or 'none'}", "vol3.bad_column")
     data = pq.read_table(ref.path).to_pylist()
     plugin, record = _plugin_of(ref.path), AnalysisRecord(case.dir)
@@ -356,7 +352,7 @@ def vol3_query_result(case_dir: str, sql: Optional[str] = None, saved: Optional[
                       limit: int = DEFAULT_QUERY_LIMIT) -> "ServiceResult":
     """Run raw SQL or a built-in saved query; with neither, list the saved queries."""
     if sql and saved:
-        raise _invalid("give exactly one of sql or saved (or neither to list "
+        raise invalid_input("give exactly one of sql or saved (or neither to list "
                        "the saved queries)", "vol3.query_source")
     if not sql and not saved:
         from memdiver.analysis.queries import saved_queries

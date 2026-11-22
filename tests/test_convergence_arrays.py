@@ -142,11 +142,17 @@ def _assert_identical(new, ref):
         json.dumps(serialize_convergence_result(ref), sort_keys=True)
 
 
+# ``exact=True`` is the bit-identical two-pass path. The default incremental
+# path (exact integer byte moments) can differ from it in the last float32
+# digit of a variance, which only shows up here if a position sits exactly on
+# the 3000.0 KEY_CANDIDATE boundary -- none does in these fixtures, so both
+# paths must reproduce the reference outputs exactly.
+@pytest.mark.parametrize("exact", [False, True])
 @pytest.mark.parametrize("n_values", [None, [2], [2, 3, 5], [3, 7, 9]])
-def test_sweep_matches_reference(tmp_path, n_values):
+def test_sweep_matches_reference(tmp_path, n_values, exact):
     paths, truth = _make_dumps(tmp_path, 9)
     kwargs = dict(ground_truth=truth, n_values=n_values)
-    _assert_identical(run_convergence_sweep(paths, **kwargs),
+    _assert_identical(run_convergence_sweep(paths, exact=exact, **kwargs),
                       _ref_run_convergence_sweep(paths, **kwargs))
 
 

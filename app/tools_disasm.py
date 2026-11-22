@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from memdiver.core.location import AddressSpace, Location
-from memdiver.core.service_errors import CapabilityError, ErrorCategory, require_file
+from memdiver.core.service_errors import invalid_input, CapabilityError, ErrorCategory, require_file
 from memdiver.core.service_result import ServiceResult
 
 ARCHES: Tuple[str, ...] = ("x86_64", "x86", "aarch64", "arm", "mips", "mipsel")
@@ -36,10 +36,6 @@ _ALIASES = {"amd64": "x86_64", "x64": "x86_64", "i386": "x86", "x86_32": "x86",
             "arm64": "aarch64", "arm32": "arm", "thumb": "arm"}
 #: Bytes skipped past an undecodable position, per architecture / mode.
 _SKIP = {"x86_64": 1, "x86": 1, "aarch64": 4, "arm": 4, "mips": 4, "mipsel": 4}
-
-
-def _invalid(message: str, code: str) -> CapabilityError:
-    return CapabilityError(message, category=ErrorCategory.INVALID_INPUT, code=code)
 
 
 # -- capstone --------------------------------------------------------------------
@@ -74,13 +70,13 @@ def _engine(cs: Any, arch: str, mode: Optional[str]) -> Any:
 
 def _validated(address: int, length: int, max_insns: int, mode: Optional[str]) -> None:
     if address < 0:
-        raise _invalid("address must be >= 0", "disasm.bad_address")
+        raise invalid_input("address must be >= 0", "disasm.bad_address")
     if not 1 <= length <= MAX_LENGTH:
-        raise _invalid(f"length must be between 1 and {MAX_LENGTH}", "disasm.bad_length")
+        raise invalid_input(f"length must be between 1 and {MAX_LENGTH}", "disasm.bad_length")
     if max_insns < 1:
-        raise _invalid("max_insns must be >= 1", "disasm.bad_max_insns")
+        raise invalid_input("max_insns must be >= 1", "disasm.bad_max_insns")
     if mode is not None and mode not in ARM_MODES:
-        raise _invalid(f"unknown mode {mode!r}; mode applies to arm only: "
+        raise invalid_input(f"unknown mode {mode!r}; mode applies to arm only: "
                        f"{', '.join(ARM_MODES)}", "disasm.bad_mode")
 
 
@@ -101,7 +97,7 @@ def _arch_of_profiled_view(source: Any) -> str:
     for needle, arch in _LAYER_ARCH:
         if needle in layer.lower():
             return arch
-    raise _invalid("cannot establish the architecture of this profiled view (paging layer "
+    raise invalid_input("cannot establish the architecture of this profiled view (paging layer "
                    f"{layer or 'unavailable'!r}); pass arch= one of: {', '.join(ARCHES)}",
                    "disasm.arch_undetected")
 
@@ -131,14 +127,14 @@ def resolve_arch(source: Any, arch: str, mode: Optional[str]) -> Tuple[str, Opti
     if name == "auto":
         name = (_detected_arch(source) or "").lower()
         if not name:
-            raise _invalid("cannot detect the architecture of this dump; pass arch= one "
+            raise invalid_input("cannot detect the architecture of this dump; pass arch= one "
                            f"of: {', '.join(ARCHES)}", "disasm.unknown_arch")
     name = _ALIASES.get(name, name)
     if name not in ARCHES:
-        raise _invalid(f"unsupported architecture {arch!r}; choose one of: "
+        raise invalid_input(f"unsupported architecture {arch!r}; choose one of: "
                        f"{', '.join(ARCHES)}", "disasm.unknown_arch")
     if mode is not None and name != "arm":
-        raise _invalid("mode applies to arm only", "disasm.bad_mode")
+        raise invalid_input("mode applies to arm only", "disasm.bad_mode")
     return name, ("thumb" if thumb else mode)
 
 
@@ -158,7 +154,7 @@ def _read(source: Any, path: Path, address: int, length: int) -> Tuple[Any, Any,
         meta = source.metadata()
         span = int(meta["va_span_start"])
         if address < span:
-            raise _invalid(f"address {address:#x} is below the capture's first VA {span:#x}",
+            raise invalid_input(f"address {address:#x} is below the capture's first VA {span:#x}",
                            "disasm.bad_address")
         data, runs = source.read_range_valid(address - span, length, "va")
         stretches = [(address + s, data[s:s + n]) for s, n in runs]

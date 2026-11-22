@@ -49,6 +49,7 @@ from memdiver.core.image.adapters import VM_SHARED
 from memdiver.core.module_relative import (MODULE_KEY_PREFIX, AlignmentVma,
                                            ModuleRelativeKeyer, alignment_vmas, parse_key)
 from memdiver.core.region_align import AlignedSlice
+from memdiver.heap.registry import object_provider_hook, windows_heap_kinds
 
 __all__ = [
     "DEFAULT_MAX_DEPTH", "DEFAULT_MAX_PAIRS", "DEFAULT_WINDOW", "UNPARSED_HEAP_WINDOW",
@@ -75,8 +76,9 @@ DEFAULT_WINDOW = 128
 #: every learner) and the held-out proof then have to reject.
 UNPARSED_HEAP_WINDOW = 0x800
 #: Allocators (:class:`~memdiver.heap.model.AllocatorKind` values) whose parsed
-#: layout bounds a Windows minidump member's objects instead of that window.
-WINDOWS_HEAP_KINDS = frozenset({"segment_heap", "nt_heap"})
+#: layout bounds a Windows minidump member's objects instead of that window:
+#: the ``os_family="windows"`` descriptors (``segment_heap``, ``nt_heap``).
+WINDOWS_HEAP_KINDS = windows_heap_kinds()
 EXTENT_ALLOCATOR = "allocator"
 EXTENT_WINDOW = "window"
 STATE_IN_USE = "in_use"
@@ -268,7 +270,8 @@ class _NoObjects:
 def member_from_source(source: Any, allocator: str = "auto") -> Member:
     """A :class:`Member` of an open process view / extracted ``.msl``.
 
-    Objects come from :func:`memdiver.heap.analyze.analyze_heap`: ptmalloc2
+    Objects come from :func:`memdiver.heap.analyze.analyze_heap` and the layout's
+    allocator (:func:`_objects_of`): ptmalloc2
     chunks on glibc processes, the validated ``mspan`` slots
     (:class:`GoHeapObjects`) on Go processes; a source whose allocator is
     unknown pairs by window only. ``"cpython"`` (auto-detected on a Python process) pairs
@@ -308,17 +311,24 @@ def windows_heap_bounded_member(source: Any) -> Optional[Member]:
 
     if not is_minidump_module_msl(source):
         return None
-    layout = _windows_heap_layout(source)
-    return None if layout is None else _minidump_member(source, HeapLayoutObjects(layout))
+    found = _windows_heap_layout(source)
+    if found is None:
+        return None
+    layout, ctx = found
+    return _minidump_member(source, _objects_of(source, layout, ctx))
 
 
-def _windows_heap_layout(source: Any) -> Optional[Any]:
-    """The source's auto-detected Windows heap layout, ``None`` unless it has chunks."""
+def _windows_heap_layout(source: Any) -> Optional[Tuple[Any, Any]]:
+    """The source's auto-detected Windows heap ``(layout, ctx)``, ``None`` unless it has chunks.
+
+    A Windows heap is any ``os_family="windows"`` allocator (asked of the registry
+    on each call, so a plugin-registered one counts too).
+    """
     from memdiver.heap.analyze import analyze_heap_in_context
 
-    layout, _ctx = analyze_heap_in_context(source, "auto")
+    layout, ctx = analyze_heap_in_context(source, "auto")
     kind = getattr(layout.allocator, "value", layout.allocator)
-    return layout if kind in WINDOWS_HEAP_KINDS and layout.chunks else None
+    return (layout, ctx) if kind in windows_heap_kinds() and layout.chunks else None
 
 
 def _unparsed_heap_member(source: Any) -> Member:
@@ -348,25 +358,28 @@ def pointer_window_of(member: Any) -> int:
 
 
 def _objects_of(source: Any, layout: Any, ctx: Any = None) -> ObjectProvider:
-    from memdiver.heap.model import AllocatorKind
-    if layout.allocator == AllocatorKind.GOLANG:
-        heap = _go_heap(source, ctx)
-        if heap.spans:
-            return GoHeapObjects(heap)
-    if layout.allocator == AllocatorKind.CPYTHON and layout.chunks:
-        return CPythonHeapObjects(layout)
+    """The :class:`ObjectProvider` of *layout*: its allocator's, else its chunks'.
+
+    The allocator's descriptor may register an ``object_provider`` hook
+    (:class:`~memdiver.heap.registry.AllocatorDescriptor`; today golang ->
+    :class:`GoHeapObjects`, cpython -> :class:`CPythonHeapObjects`). Without one,
+    or when it returns ``None``, the chunks bound the objects
+    (:class:`HeapLayoutObjects`) and a layout without chunks knows no object.
+    *ctx* is the :class:`~memdiver.heap.registry.DetectContext` the layout was
+    analysed in (its cached parses are reused); ``None`` opens a fresh one.
+    """
+    provider = _registered_objects(source, layout, ctx)
+    if provider is not None:
+        return provider
     return HeapLayoutObjects(layout) if layout.chunks else _NoObjects()
 
 
-def _go_heap(source: Any, ctx: Any = None) -> Any:
-    """The source's :class:`~memdiver.heap.allocators.golang.GoHeap` (spans + states).
-
-    *ctx* is the :class:`~memdiver.heap.registry.DetectContext` the layout was
-    analysed in; its cached parse is reused instead of parsing the heap again.
-    """
-    from memdiver.heap.allocators.golang import go_heap_in_context
+def _registered_objects(source: Any, layout: Any, ctx: Any) -> Optional[ObjectProvider]:
+    hook = object_provider_hook(layout.allocator)
+    if hook is None:
+        return None
     from memdiver.heap.registry import DetectContext
-    return go_heap_in_context(ctx if ctx is not None else DetectContext(source))
+    return hook(layout, ctx if ctx is not None else DetectContext(source))
 
 
 # -- roots ----------------------------------------------------------------------------

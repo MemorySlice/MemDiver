@@ -12,16 +12,22 @@ the coordinate rules there are the contract.
 ## 1. Pick a kind
 
 The registry is keyed by `memdiver.heap.AllocatorKind`, a closed `str` enum
-(`ptmalloc2`, `dlmalloc`, `scudo`, `mallocng`, `jemalloc`, `generic`, `unknown`).
+(`ptmalloc2`, `dlmalloc`, `scudo`, `mallocng`, `jemalloc`, `golang`, `generic`,
+`unknown`, `cpython`, `segment_heap`, `nt_heap`).
 
 - **Replacing a built-in.** An out-of-tree package can do this. Reuse its kind,
   because registering an existing kind replaces the descriptor. A typical case
   is a full jemalloc parser that walks the rtree.
 - **A new allocator family.** This needs a new `AllocatorKind` member in
   `heap/model.py`, and so an in-tree change. `AllocatorKind("foo")` raises for
-  an unknown value. Add the member, its `heap.json` label in
-  `frontend/src/i18n/locales/en/heap.json` (`allocators.<kind>`), and the CLI
-  choice in `HEAP_ALLOCATOR_CHOICES` (`cli/heap.py`).
+  an unknown value. Add the member and its `heap.json` label in
+  `frontend/src/i18n/locales/en/heap.json` (`allocators.<kind>`), plus the
+  frontend lists in `frontend/src/api/heap.ts` / `api/types.ts`
+  (`tests/test_heap_allocator_vocab_parity.py` fails until every hand-written
+  copy names it). The backend lists derive from the registry: the CLI
+  `--allocator` choices (`cli/_shared.ALLOCATOR_CHOICES`, enum order), the
+  allocator lists in the MCP tool and API help prose, `USER_DATA_ALLOCATORS`
+  and `WINDOWS_HEAP_KINDS` need no edit.
 
 The examples below use a fictional `FOO` member. Substitute your kind.
 
@@ -59,6 +65,16 @@ Rules:
 - **Never raise on purpose.** `run_detector` catches exceptions and scores them
   0 with a `detector_error` line. A crash costs your allocator the detection
   but does not break the others.
+- **Declare the OS, do not test it.** Set the descriptor's `os_family`
+  (`"linux"` — Android included —, `"windows"` or the default `"any"`).
+  `run_detector` scores a source of the other OS 0 with one `os` evidence line
+  (a Windows-only allocator off Windows: the `winheap` line `ntdll.dll absent
+  and platform is not windows`) and never calls your detector, so it reads no
+  memory. The source is Windows when `ntdll.dll` is mapped or the platform says
+  `windows` (`ctx.is_windows`); anything else counts as `linux`. A parser that
+  can also be reached by an explicit `--allocator` hint (no detection runs
+  then) must still refuse a foreign OS itself, as the Windows parsers do with
+  `winheap_common.gate_refusal`.
 
 ## 3. Write a parser
 
@@ -296,12 +312,82 @@ the key you are looking for. The flag defaults to `False`. Opt in only when:
       `heap/builtin.py` (`_spec(..., reduce_ready=True)`) for in-tree
       allocators, or in `AllocatorDescriptor(..., reduce_ready=True)` for
       plugins;
-- [ ] the name is added to `cli/_shared.SEARCH_REDUCE_ALLOCATOR_CHOICES`. Its
-      concrete names (everything except `auto` and `off`) must equal
-      `memdiver.heap.registry.reduce_ready_kinds()`, and
-      `test_search_reduce_allocator_choices_match_reduce_ready_kinds` in
-      `tests/test_cli_heap_policy.py` enforces it
+- [ ] nothing else: `cli/_shared.SEARCH_REDUCE_ALLOCATOR_CHOICES` is
+      `auto` + `memdiver.heap.registry.reduce_ready_kinds()` + `off`
       (`tests/test_heap_registry.py` pins the built-in set).
 
-ptmalloc2 (`heap/allocators/ptmalloc2*.py`) is currently the only
-`reduce_ready` allocator and the reference to follow.
+`ptmalloc2`, `cpython` and `segment_heap` are `reduce_ready` today; ptmalloc2
+(`heap/allocators/ptmalloc2*.py`) is the reference to follow.
+
+The `user_data` heap policy (keep only chunk user data) has its own opt-in,
+`user_data_ready=True` on the descriptor (`_spec(..., user_data_ready=True)`).
+Set it only after a real-dump run showed every known key inside the kept
+bytes, record that run on `USER_DATA_ALLOCATORS` (`app/_pipeline_heap.py`, now
+derived from the flag), and flip the kind's row in `USER_DATA_DECISION`
+(`tests/test_heap_allocator_vocab_parity.py`). Today: ptmalloc2, cpython,
+segment_heap, nt_heap.
+
+## 8. (Optional) pointer-alignment objects and a summary census
+
+Two more descriptor hooks let the rest of MemDiver use your allocator without
+naming it. Both default to "nothing special".
+
+**`object_provider`** — sibling alignment (`engine/pointer_alignment.py`)
+pairs pointer targets by the object that holds them. By default a layout's
+chunks are the objects (`HeapLayoutObjects`: user-data extent and state, a
+16-byte size slack for malloc rounding; a layout without chunks knows no
+object). Register a hook when your allocator knows better, e.g. exact size
+classes or objects that start past a pre-header:
+
+```python
+class FooObjects:
+    def __init__(self, layout):
+        self._layout = layout
+
+    def object_at(self, va):           # -> ObjectExtent | None (None: unknown to Foo)
+        from memdiver.engine.pointer_alignment import ObjectExtent  # engine builds on heap
+        chunk = self._layout.chunk_at(va)
+        return None if chunk is None else ObjectExtent(chunk.user_va, chunk.user_len,
+                                                      chunk.state.value)
+
+
+def foo_object_provider(layout: HeapLayout, ctx: DetectContext):
+    return FooObjects(layout) if layout.chunks else None   # None = the default
+```
+
+*ctx* is the `DetectContext` the layout was analysed in, so a structure your
+parser cached there (`context_cache`) is reused instead of parsed again.
+In-tree, export `OBJECT_PROVIDERS = {AllocatorKind.FOO: foo_object_provider}`
+from the parser module (`heap/builtin.py` picks it up); a plugin passes
+`AllocatorDescriptor(..., object_provider=foo_object_provider)`. References:
+`golang.go_object_provider` (validated `mspan` slots, exact size classes) and
+`cpython.cpython_object_provider` (the `PyObject` extent past the GC header).
+The Windows heaps register none: their blocks are ordinary chunks.
+
+**`census_blocks`** — `memdiver heap summary` prints allocator-specific
+coverage after the size histogram. The JSON payload carries your
+`layout.coverage["foo"]` unchanged; for the text report, add a function that
+turns it into a `CensusBlock` and returns `None` when the key is absent:
+
+```python
+from memdiver.heap.model import CensusBlock, CensusTable, census_hex
+
+def census_block(coverage) -> Optional[CensusBlock]:
+    census = coverage.get("foo")
+    if not isinstance(census, dict):
+        return None
+    facts = (("Arenas", f"{census.get('arenas')}"),      # "  Arenas:   3"
+             ("", f"{census.get('note')}"))               # unlabelled line
+    rows = tuple((census_hex(a.get("va")), a.get("chunks"))
+                 for a in census.get("arena_list", []))
+    return CensusBlock("Foo heap", facts, (CensusTable(("ARENA", "CHUNKS"), rows),))
+```
+
+One generic renderer (`cli/heap.render_census_block`) prints the title, each
+fact as `  Label:   value` (labels padded to `Explained:`), and every table
+that has rows (an optional `title=` goes above it). Export
+`CENSUS_BLOCKS = {AllocatorKind.FOO: (census_block,)}` in-tree, or pass
+`census_blocks=(census_block,)` on the descriptor; blocks print in
+`AllocatorKind` order, a descriptor's own in tuple order (`nt_heap` lists its
+census, then the composed `windows_heaps` block). Keep the facts free of key
+material, as every existing census is.

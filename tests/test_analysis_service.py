@@ -197,8 +197,12 @@ def test_vol3_plugin_constants_agree_with_its_embedded_yara_rule():
         pattern, "volatility3", key_offset=key_offset, key_length=key_length
     )
 
-    assert f"KEY_OFFSET = {key_offset}" in content
-    assert f"KEY_LENGTH = {key_length}" in content
+    # H13 re-pin: the recipe-v2 plugin states the locator as its recipe decoder
+    # (the v1 generator used KEY_OFFSET/KEY_LENGTH constants).
+    from tests._emit_pins import embedded_recipe
+
+    decoder = embedded_recipe(content)["decoder"]
+    assert (decoder["key_offset"], decoder["key_length"]) == (key_offset, key_length)
     assert f"PATTERN_LENGTH = {total}" in content
     # The embedded rule's meta must say the same thing as the constants.
     assert f"key_offset = {key_offset}" in content

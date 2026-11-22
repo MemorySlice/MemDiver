@@ -9,6 +9,7 @@ MCP ``experiment`` tool.
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional, Sequence
 
@@ -23,6 +24,8 @@ from memdiver.core.service_errors import (
 )
 
 from ._progress import _emit, _experiment_check_cancelled
+
+logger = logging.getLogger(__name__)
 
 
 def _experiment_capture(
@@ -138,7 +141,9 @@ def _experiment_render_plugin(pattern: Any, export_format: str) -> Optional[str]
     :func:`_experiment_emit_plugin`) becomes a YARA meta on the emitted rule,
     so a detector emitted by ``experiment`` locates its key exactly like one
     emitted by ``emit-plugin`` or ``export``. A pattern without them yields a
-    rule without them -- never an invented locator.
+    rule without them -- never an invented locator. ``volatility3``/``vol3`` is a
+    recipe-v2 plugin (``vol3_recipe.recipe_from_pattern``, decoder at that locator);
+    ``None`` (logged) when the recipe refuses the pattern.
     """
     from memdiver.architect.yara_exporter import (
         YaraExporter,
@@ -147,13 +152,15 @@ def _experiment_render_plugin(pattern: Any, export_format: str) -> Optional[str]
 
     key_offset, key_length = key_locator_from_pattern(pattern)
     if export_format in ("volatility3", "vol3"):
-        from memdiver.architect.volatility3_exporter import Volatility3Exporter
-        return Volatility3Exporter.export(
-            pattern,
-            yara_rule=YaraExporter.export(
-                pattern, key_offset=key_offset, key_length=key_length,
-            ),
-        )
+        from memdiver.architect import vol3_recipe
+        try:
+            return vol3_recipe.render(vol3_recipe.recipe_from_pattern(
+                pattern, name=vol3_recipe.recipe_name_for(pattern.get("name")),
+                key_offset=key_offset, key_length=key_length,
+                provenance={"generator": "memdiver.app.experiment_orchestration"}))
+        except vol3_recipe.RecipeError as exc:  # no plugin, the experiment goes on
+            logger.warning("experiment: no vol3 plugin for %s: %s", pattern.get("name"), exc)
+            return None
     if export_format == "yara":
         return YaraExporter.export(
             pattern, key_offset=key_offset, key_length=key_length,
@@ -297,9 +304,11 @@ def experiment_result(
 
     Progress streams through the optional ``on_progress(event, **fields)`` sink
     (the API passes ``ctx.emit``); ``is_cancelled`` is polled between stages.
-    A missing/unusable backend raises ``CapabilityError`` with
-    ``code="missing_backend"`` so a surface can degrade gracefully; a missing
-    target raises ``FileNotFoundServiceError``.
+    A missing/unusable backend raises ``CapabilityError`` so a surface can
+    degrade gracefully -- ``code="capture.extra_required"`` when the remedy is
+    the ``capture`` extra, ``code="missing_backend"`` otherwise (see
+    :func:`_capture_orchestrator`); a missing target raises
+    ``FileNotFoundServiceError``.
 
     ``region_filter`` (``"heap,stack"`` / ``to_note()``; ``.msl`` only) is the
     analysis-time region view filter for the consensus phase. When set, the
@@ -317,29 +326,13 @@ def experiment_result(
         raise CapabilityError(
             f"Invalid input: {exc}", category=ErrorCategory.INVALID_INPUT,
         ) from exc
-    try:
-        from memdiver.core.dump_driver import DumpOrchestrator
-    except ImportError as exc:  # pragma: no cover - environmental
-        raise CapabilityError(
-            f"experiment backend unavailable: {exc}. "
-            + missing_package_message("The dump-driver backend"),
-            category=ErrorCategory.UNSUPPORTED, code="missing_backend",
-        ) from exc
 
     target_path = Path(target).expanduser()
     if not target_path.is_file():
         _emit(on_progress, "error", error=f"target not found: {target_path}")
         raise FileNotFoundServiceError(f"target not found: {target_path}")
 
-    tools_list = list(tools) if tools else None
-    try:
-        orch = DumpOrchestrator(tools=tools_list)
-    except Exception as exc:  # pragma: no cover - defensive
-        raise CapabilityError(
-            f"DumpOrchestrator unavailable: {exc}",
-            category=ErrorCategory.PRECONDITION, code="missing_backend",
-        ) from exc
-    require_capture_extra(tools_list, orch.available_tools)
+    orch = _capture_orchestrator(tools)
     if not orch.available_tools:
         raise CapabilityError(
             CAPTURE_BACKEND_HINT,
@@ -385,13 +378,53 @@ def _experiment_capture_warnings(metadata: Any) -> list:
 CAPTURE_TOOLS = ("memslicer", "lldb", "fridump")
 
 
-def require_capture_extra(tools: Sequence[str] | None, available_tools: Sequence[Any]) -> None:
+def _capture_extra_required(message: str = CAPTURE_BACKEND_HINT) -> CapabilityError:
+    """The class-1 (optional ``capture`` extra) error of :mod:`core.install_hints`."""
+    return CapabilityError(
+        message, category=ErrorCategory.PRECONDITION,
+        status=412, code="capture.extra_required",
+    )
+
+
+def _require_capture_extra(tools: Sequence[str] | None, available_tools: Sequence[Any]) -> None:
     """Report the install remedy only when no requested backend is usable."""
     if not available_tools and set(tools or CAPTURE_TOOLS) & {"memslicer", "fridump"}:
+        raise _capture_extra_required()
+
+
+def _import_dump_orchestrator() -> Any:
+    """``DumpOrchestrator``, or the class-2 (broken base install) error."""
+    try:
+        from memdiver.core.dump_driver import DumpOrchestrator
+    except ImportError as exc:  # pragma: no cover - environmental
         raise CapabilityError(
-            CAPTURE_BACKEND_HINT, category=ErrorCategory.PRECONDITION,
-            status=412, code="capture.extra_required",
-        )
+            f"experiment backend unavailable: {exc}. "
+            + missing_package_message("The dump-driver backend"),
+            category=ErrorCategory.UNSUPPORTED, code="missing_backend",
+        ) from exc
+    return DumpOrchestrator
+
+
+def _capture_orchestrator(tools: Sequence[str] | None) -> Any:
+    """Build the ``DumpOrchestrator`` for *tools* under the capture install contract.
+
+    The one capture-backend preflight shared by :func:`experiment_result`,
+    :func:`capture_result` and REST ``POST /api/experiment/run`` (which runs it
+    before submitting the background task, so the SPA gets the same 412 the
+    worker would fold into its missing-backend summary). Construction only
+    probes for the backends, so a probe that raises means the ``capture``
+    extra's pieces are unusable: the same ``capture.extra_required`` remedy as
+    when they are absent, with the cause prepended.
+    """
+    orchestrator_cls = _import_dump_orchestrator()
+    try:
+        orch = orchestrator_cls(tools=list(tools) if tools else None)
+    except Exception as exc:
+        raise _capture_extra_required(
+            f"Capture backend detection failed ({type(exc).__name__}: {exc}). "
+            f"{CAPTURE_BACKEND_HINT}") from exc
+    _require_capture_extra(tools, orch.available_tools)
+    return orch
 
 
 def capture_result(
@@ -417,7 +450,7 @@ def capture_result(
     reach the target/device fails with ``ok: false`` and ``error``.
     """
     from memdiver.core.capture_target import parse_target
-    from memdiver.core.dump_driver import CaptureOptions, DumpOrchestrator
+    from memdiver.core.dump_driver import CaptureOptions
 
     try:
         if tool not in CAPTURE_TOOLS:
@@ -431,8 +464,7 @@ def capture_result(
     except ValueError as exc:
         raise CapabilityError(f"Invalid input: {exc}",
                               category=ErrorCategory.INVALID_INPUT) from exc
-    orch = DumpOrchestrator(tools=[tool])
-    require_capture_extra([tool], orch.available_tools)
+    orch = _capture_orchestrator([tool])
     if not orch.available_tools:
         raise CapabilityError(
             f"dump tool {tool!r} is not available. {CAPTURE_BACKEND_HINT}",

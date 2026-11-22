@@ -173,6 +173,46 @@ def test_proof_kind_names_the_role_of_every_chain():
     assert co.proof_kind({"chain": "gocryptfs-gcm"}) == co.KIND_KEY
 
 
+def test_proof_kind_reads_the_verdict_role_before_the_detail():
+    row = {"chain": "pr:ssh", "detail": "packet-residue:C:seq=1; the MAC half of a pair"}
+    assert co.proof_kind(row) == co.KIND_KEY  # no role in the reworded text: the fallback
+    assert co.proof_kind(dict(row, verdict_role="mac")) == co.KIND_MAC
+    assert co.proof_kind(dict(row, verdict_role="enc")) == co.KIND_ENC
+    # the structured role wins over the text; an unknown value falls back to the text
+    assert co.proof_kind({"chain": "pr:ssh", "detail": "x; enc key", "verdict_role": "mac"}) == "mac"
+    assert co.proof_kind({"chain": "pr:ssh", "detail": "x; enc key", "verdict_role": "?"}) == "enc"
+    # only a residue chain reads it: a derived-state chain keeps its chain's kind
+    assert co.proof_kind({"chain": "ds:aes", "verdict_role": "mac"}) == co.KIND_ENC
+
+
+def test_a_residue_proof_row_carries_its_verdicts_role():
+    member = _sweep()
+    (mac,) = _mac_proofs(member)
+    assert mac[co.VERDICT_ROLE] == co.KIND_MAC
+    assert all(co.VERDICT_ROLE not in p for p in member["proven"] if p["kind"] != co.PACKET_RESIDUE)
+    # the oracle's own verdict: the structured role and the detail's text name the same role
+    search = pr.residue_proof.ResidueSearch(pr._aes(), dict(pr.DEFAULTS)).bind(_memory())
+    found = search.mode_c_as_mac(MAC_KEY, [ENC_KEY])
+    detail, derived = pr.residue_proof.residue_detail(found)
+    assert derived["role"] == "mac" and "; mac key;" in detail
+
+
+def test_completion_survives_a_reworded_residue_detail(monkeypatch):
+    """The completion counts MAC keys by role: a reworded detail must not lose the MAC key."""
+    original = pr.residue_proof.residue_detail
+
+    def reworded(found, protocol="ssh"):
+        detail, derived = original(found, protocol)
+        return detail.replace("; mac key;", "; authenticates the packet;"), derived
+
+    monkeypatch.setattr(pr.residue_proof, "residue_detail", reworded)
+    member = _sweep()
+    (mac,) = _mac_proofs(member)
+    assert "mac key" not in mac["detail"] and mac["stage"] == co.STAGE_COMPLETION
+    assert mac["key_id"] == co.key_id(MAC_KEY)
+    assert member["residue_completion"]["missing_mac_after"] == 0
+
+
 def test_a_key_and_its_word_swapped_form_are_one_cipher_key():
     swapped = b"".join(ENC_KEY[at:at + 4][::-1] for at in range(0, 32, 4))
     assert co.word_order_canonical(ENC_KEY) == co.word_order_canonical(swapped)

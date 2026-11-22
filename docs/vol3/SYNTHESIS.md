@@ -24,6 +24,8 @@ Synthesis turns a key that is already known in one or more captures into a stand
 
 The command is `memdiver vol3 synthesize` ([options](USAGE.md#command-memdiver-vol3-synthesize)). The same operation exists as a library call, `synthesize_vol3_plugin`, in `memdiver.app.vol3_synth`.
 
+Recipe v2 is also the generator behind the other plugin-emitting paths: `memdiver export --format volatility3`, `export-key-pattern`, `POST /api/architect/export`, the experiment runner and `emit-plugin` / the pipeline's anchor emit. Each builds its recipe from the exported pattern with `vol3_recipe.recipe_from_pattern`: the pattern is the `anchor_regex` locator, the key locator becomes the decoder, and an entropy fallback follows. Without an oracle every candidate stays `unverified`; pass `--show-unverified` to list all of them. On `emit-plugin` a degenerate anchor (filler such as zero padding) is emitted, not refused, and reported as the warning `vol3_recipe.degenerate_anchor`. The v1 generator (`architect.volatility3_exporter`) is deprecated. It is kept only for artifact-model structure plugins and for `emit_plugin_for_hit(template="v1")`. Unlike v1, a v2 plugin has no `--virtual` or `--full-scan` flag: it scans the physical layer, the `.msl` slice, or the `--pid` / `--comm` process layers.
+
 ## The design rule
 
 > The anchor only proposes candidates. The oracle alone decides `Proven`.

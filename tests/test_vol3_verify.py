@@ -103,8 +103,13 @@ def emit_for(
     pad: int,
     out_dir: Path,
     name: str,
+    template: str = "v2",
 ) -> str:
     """Emit a plugin anchored on ``pad`` static bytes either side of the key.
+
+    ``template``: the recipe-v2 default, or ``"v1"`` for the tests that pin the
+    deprecated v1 plugin's own runtime contract (``--virtual``, the lowest-layer
+    default, the ``list_tasks`` argument shape), still reachable by that opt-in.
 
     The variance profile is synthesised rather than measured because pad width,
     not variance, is the variable under test: static preamble, volatile key,
@@ -117,7 +122,8 @@ def emit_for(
         "neighborhood_start": key_offset - pad,
         "neighborhood_variance": [100.0] * pad + [15000.0] * key_length + [50.0] * pad,
     }
-    path = emit_plugin_for_hit(hit, reference, name, out_dir / f"{name}.py")
+    path = emit_plugin_for_hit(hit, reference, name, out_dir / f"{name}.py",
+                               template=template)
     return path.read_text()
 
 
@@ -487,8 +493,10 @@ def test_pid_that_cannot_be_honoured_is_LOUD_not_silent(tmp_path, caplog):
     ]
     assert any("could NOT be honoured" in message for message in warnings), warnings
     assert any("4242" in message for message in warnings), warnings
+    # H13 re-pin: the v2 default words its fallback "scanning the whole physical
+    # layer instead" (v1: "not restricted to that process").
     assert any(
-        "not restricted to that process" in message for message in warnings
+        "scanning the whole physical layer instead" in message for message in warnings
     ), warnings
 
 
@@ -550,7 +558,7 @@ def test_pid_scan_passes_a_module_name_and_a_callable_filter(tmp_path, monkeypat
     monkeypatch.setitem(sys.modules, "volatility3.plugins.linux.pslist", stub)
 
     ref, _hit, _ = synth_hit()
-    source = emit_for(ref, 256, 32, 64, tmp_path, "PidShape")
+    source = emit_for(ref, 256, 32, 64, tmp_path, "PidShape", template="v1")
     report = run_over_buffer(
         source, ref, expected_offset=256,
         extra_config={"pid": 4242, "full_scan": False, "kernel": "kernel"},
@@ -690,7 +698,7 @@ def test_default_scan_target_is_the_lowest_layer(tmp_path):
     """
     ref, _hit, _ = synth_hit(ref_size=_STACK_SIZE, key_offset=_STACK_KEY_OFFSET)
     source = emit_for(
-        ref, _STACK_KEY_OFFSET, 32, 64, tmp_path, "LowestLayer",
+        ref, _STACK_KEY_OFFSET, 32, 64, tmp_path, "LowestLayer", template="v1",
     )
     found = _run_in_context(
         source, _stacked_context(ref, _STACK_EXPOSED), "memdiver_test_lowest_layer",
@@ -709,7 +717,7 @@ def test_virtual_opts_back_into_the_translation_layer(tmp_path):
     """
     ref, _hit, _ = synth_hit(ref_size=_STACK_SIZE, key_offset=_STACK_KEY_OFFSET)
     source = emit_for(
-        ref, _STACK_KEY_OFFSET, 32, 64, tmp_path, "VirtualLayer",
+        ref, _STACK_KEY_OFFSET, 32, 64, tmp_path, "VirtualLayer", template="v1",
     )
     found = _run_in_context(
         source, _stacked_context(ref, _STACK_EXPOSED),

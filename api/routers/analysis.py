@@ -23,6 +23,8 @@ from memdiver.api.models import (
     AutoExportRequest,
     BatchRunRequest,
     BatchRunResponse,
+    ConsensusPropagationSupportRequest,
+    ConsensusPropagationSupportResponse,
     ConsensusReferenceCheckRequest,
     ConsensusReferenceCheckResponse,
     ConsensusReferenceRowsRequest,
@@ -792,6 +794,31 @@ def _reference_options(req, manager):
         "frames": req.frames,
         "propagate": req.propagate,
     }
+
+
+@router.post("/consensus/propagation-support",
+             response_model=ConsensusPropagationSupportResponse)
+def consensus_propagation_support(req: ConsensusPropagationSupportRequest):
+    """Preflight for ``POST /consensus``'s ``propagate`` flag under ``align_by=auto``.
+
+    Opens the dumps exactly as the build does and asks
+    ``engine.consensus_propagation.propagation_refusal`` -- the same checks the
+    build runs -- so the UI can disable and explain the option for a selection
+    it cannot support (native ``.msl``, raw dumps) instead of letting the build
+    fail. Nothing is built.
+    """
+    from memdiver.engine.consensus_propagation import propagation_refusal
+    from memdiver.engine.consensus_service import open_consensus_sources
+
+    if len(req.dump_paths) < 2:
+        raise HTTPException(status_code=400, detail="Need at least 2 dumps")
+    km = decode_key_material(req.passphrase, req.key_hex, req.kem_key_hex) or {}
+    with open_consensus_sources(req.dump_paths, key_material=km,
+                                region_filter=request_region_filter(req)) as sources:
+        refusal = propagation_refusal(sources)
+    if refusal is None:
+        return {"available": True}
+    return {"available": False, "code": refusal.code, "message": refusal.message}
 
 
 @router.post("/consensus/reference/rows", response_model=ConsensusReferenceRowsResponse)

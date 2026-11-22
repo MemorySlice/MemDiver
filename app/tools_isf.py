@@ -41,7 +41,7 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from memdiver.core.image.context import file_sha256, require_pakunoda
 from memdiver.core.location import AddressSpace, Location
-from memdiver.core.service_errors import CapabilityError, ErrorCategory, require_file
+from memdiver.core.service_errors import invalid_input, CapabilityError, ErrorCategory, require_file
 from memdiver.core.service_result import ServiceResult
 from memdiver.isf.draft import SECTIONS, IsfDraft, IsfDraftStore, Provenance
 
@@ -64,10 +64,6 @@ _OP_ARGS: Dict[str, Tuple[str, ...]] = {
 
 # -- errors / small helpers ---------------------------------------------------
 
-def _invalid(message: str, code: str) -> CapabilityError:
-    return CapabilityError(message, category=ErrorCategory.INVALID_INPUT, code=code)
-
-
 def _image_file(image_path: str) -> Path:
     return require_file(image_path, param="image_path", label="memory image",
                         code="image_not_found", resolve=True)
@@ -80,7 +76,7 @@ def _capture(capture_id: str) -> str:
         return text
     if text and Path(text).expanduser().is_file():
         return file_sha256(Path(text).expanduser())
-    raise _invalid("capture_id must be an image sha256 (64 hex) or the path of the image",
+    raise invalid_input("capture_id must be an image sha256 (64 hex) or the path of the image",
                    "capture_id_invalid")
 
 
@@ -110,7 +106,7 @@ def _loc(space: AddressSpace, value: int, capture: str) -> Dict[str, Any]:
 def _limit(params: Optional[Mapping[str, Any]]) -> int:
     value = (params or {}).get("limit", DEFAULT_LIMIT)
     if isinstance(value, bool) or not isinstance(value, int) or value < 0:
-        raise _invalid(f"limit must be a non-negative integer, got {value!r}", "invalid_limit")
+        raise invalid_input(f"limit must be a non-negative integer, got {value!r}", "invalid_limit")
     return value
 
 
@@ -665,12 +661,12 @@ def isf_probe_result(image_path: str, probe: str, *, arch: str = "auto",
     elapsed_s)`` is called as each timed stage starts and ends.
     """
     if probe not in PROBES:
-        raise _invalid(f"unknown probe {probe!r}; choose one of: {', '.join(PROBES)}",
+        raise invalid_input(f"unknown probe {probe!r}; choose one of: {', '.join(PROBES)}",
                        "isf.unknown_probe")
     if bool(case_dir) != bool(draft):
-        raise _invalid("case_dir and draft must be given together", "isf.draft_target_incomplete")
+        raise invalid_input("case_dir and draft must be given together", "isf.draft_target_incomplete")
     if draft and probe not in _FEEDABLE:
-        raise _invalid(f"probe {probe!r} produces nothing a draft imports "
+        raise invalid_input(f"probe {probe!r} produces nothing a draft imports "
                        f"(feedable: {', '.join(sorted(_FEEDABLE))})", "isf.probe_not_feedable")
     params = dict(params or {})
     limit = _limit(params)
@@ -761,7 +757,7 @@ def _case_root(case_dir: str, *, create: bool = False) -> Path:
     """
     from memdiver.analysis.case import MANIFEST, Case, case_path
     if not case_dir or not str(case_dir).strip():
-        raise _invalid("case_dir is required", "case_dir_required")
+        raise invalid_input("case_dir is required", "case_dir_required")
     if create:
         return Case.init(case_dir).dir
     root = case_path(case_dir)
@@ -882,16 +878,16 @@ def isf_draft_get_result(case_dir: str, capture_id: str, name: str, *,
     provenance: {source, tier, evidence, author, witnesses}}`` (field rows add ``untyped``).
     """
     if offset < 0:
-        raise _invalid(f"offset must be >= 0, got {offset}", "isf_offset_invalid")
+        raise invalid_input(f"offset must be >= 0, got {offset}", "isf_offset_invalid")
     if limit < 1:
-        raise _invalid(f"limit must be >= 1, got {limit}", "isf_limit_invalid")
+        raise invalid_input(f"limit must be >= 1, got {limit}", "isf_limit_invalid")
     capture = _capture(capture_id)
     draft = _store(case_dir).materialize(capture, name, upto=version)
     payload: Dict[str, Any] = _materialized_summary(draft)
     if only is not None:
         for section in only:
             if section not in SECTIONS:
-                raise _invalid(f"unknown ISF section {section!r}; expected one of {list(SECTIONS)}",
+                raise invalid_input(f"unknown ISF section {section!r}; expected one of {list(SECTIONS)}",
                                "isf_unknown_section")
         untyped = set(draft.untyped_fields())
         sections = {section: _section_page(draft, section, names, search, offset, limit,
@@ -907,14 +903,14 @@ def _address(value: Any) -> int:
         try:
             return int(value, 0)
         except ValueError as exc:
-            raise _invalid(f"address is not a number: {value!r}", "isf_address_invalid") from exc
+            raise invalid_input(f"address is not a number: {value!r}", "isf_address_invalid") from exc
     return value
 
 
 def _require_args(op: str, args: Mapping[str, Any]) -> None:
     missing = [a for a in _OP_ARGS[op] if a not in args]
     if missing:
-        raise _invalid(f"op {op!r} needs {list(_OP_ARGS[op])}; missing {missing}",
+        raise invalid_input(f"op {op!r} needs {list(_OP_ARGS[op])}; missing {missing}",
                        "isf_missing_args")
 
 
@@ -945,7 +941,7 @@ def isf_draft_set_result(case_dir: str, capture_id: str, name: str, op: str,
                          author: str = "human", witnesses: int = 1) -> ServiceResult:
     """One draft operation. ``op`` in symbol|struct|field|base_type|enum|remove."""
     if op not in _OP_ARGS:
-        raise _invalid(f"unknown op {op!r}; choose one of: {', '.join(_OP_ARGS)}", "isf_unknown_op")
+        raise invalid_input(f"unknown op {op!r}; choose one of: {', '.join(_OP_ARGS)}", "isf_unknown_op")
     _require_args(op, args)
     capture = _capture(capture_id)
     prov = Provenance(source, tier, tuple(evidence), author, witnesses)
@@ -968,9 +964,9 @@ def _load_isf_file(path: str) -> Tuple[Dict[str, Any], bytes]:
         raw = target.read_bytes()
         data = json.loads(raw.decode("utf-8"))
     except (OSError, ValueError) as exc:
-        raise _invalid(f"not a readable ISF JSON file: {target} ({exc})", "isf_unreadable") from exc
+        raise invalid_input(f"not a readable ISF JSON file: {target} ({exc})", "isf_unreadable") from exc
     if not isinstance(data, dict):
-        raise _invalid(f"not an ISF document: {target}", "isf_unreadable")
+        raise invalid_input(f"not an ISF document: {target}", "isf_unreadable")
     return data, raw
 
 
@@ -1012,7 +1008,7 @@ def isf_draft_diff_result(case_dir: str, capture_id: str, name: str, *,
     """Draft (current) vs the draft at ``against_version`` or vs an ISF file; direction
     is ``against -> draft`` (``added`` = only in the draft)."""
     if bool(against_version) == bool(against_isf):
-        raise _invalid("give exactly one of against_version or against_isf",
+        raise invalid_input("give exactly one of against_version or against_isf",
                        "isf_diff_target")
     capture, store = _capture(capture_id), _store(case_dir)
     current = store.materialize(capture, name)
@@ -1120,15 +1116,15 @@ def isf_try_result(image_path: str, *, case_dir: Optional[str] = None,
     from memdiver.analysis.record_store import AnalysisRecord
     image = _image_file(image_path)
     if (draft is None) == (isf_path is None):
-        raise _invalid("pass exactly one of draft (with case_dir) or isf_path",
+        raise invalid_input("pass exactly one of draft (with case_dir) or isf_path",
                        "isf.try_target")
     capture = file_sha256(image)
     truth = Path(ground_truth).expanduser() if ground_truth else None
     if truth is not None and not truth.is_file():
-        raise _invalid(f"ground truth {truth} is not a file", "isf.ground_truth_missing")
+        raise invalid_input(f"ground truth {truth} is not a file", "isf.ground_truth_missing")
     if draft is not None:
         if not case_dir:
-            raise _invalid("a draft try needs case_dir", "isf.try_target")
+            raise invalid_input("a draft try needs case_dir", "isf.try_target")
         store = _store(case_dir)
         state = store.materialize(capture, draft, upto=version)
         target = store.export_draft(state)  # the SAME materialized state is exported + recorded

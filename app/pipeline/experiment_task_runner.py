@@ -34,11 +34,13 @@ from memdiver.core.artifact_util import sha256_streamed
 logger = logging.getLogger("memdiver.app.pipeline.experiment_task_runner")
 
 
-def _missing_backend(ctx, message: str) -> Dict[str, Any]:
+def _missing_backend(ctx, message: str, code: str | None = "missing_backend") -> Dict[str, Any]:
     """Emit a non-fatal terminal summary when optional deps are unavailable.
 
     The TaskManager treats a returned dict as success so the SPA can
-    render a friendly notice instead of a stack trace.
+    render a friendly notice instead of a stack trace. ``code`` is the
+    producer's ``CapabilityError.code``, so the summary carries the same
+    error-code contract the REST route answers with.
     """
     ctx.emit(
         "progress",
@@ -51,6 +53,7 @@ def _missing_backend(ctx, message: str) -> Dict[str, Any]:
         "artifacts": [],
         "summary": {
             "status": "missing_backend",
+            "code": code,
             "message": message,
             "tool_results": {},
         },
@@ -423,7 +426,7 @@ def run_experiment(params: Dict[str, Any], ctx) -> Dict[str, Any]:
         # TaskManager already treats as an aborted task; everything else is a
         # genuine failure and propagates.
         if exc.code in {"missing_backend", "capture.extra_required"}:
-            return _missing_backend(ctx, exc.message)
+            return _missing_backend(ctx, exc.message, exc.code)
         if exc.code == "cancelled":
             raise RuntimeError("experiment cancelled") from exc
         raise

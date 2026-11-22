@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Dict, List, Optional
 from uuid import UUID
 
 from .enums import ArchType, MslKeyType, OSType, RegionType
-from .page_map import count_captured_pages
+from .page_map import count_region_captured_pages
 from .types import (
     MslModuleEntry,
     MslProcessIdentity,
@@ -96,9 +96,7 @@ def extract_session_report(
     vas_map = reader.effective_vas_map()  # last one wins (spec 5.8)
 
     total_region_size = sum(r.region_size for r in regions)
-    captured_pages = sum(
-        count_captured_pages(r.page_states) for r in regions
-    )
+    captured_pages = sum(count_region_captured_pages(r) for r in regions)
 
     vas_entries: List[MslVasEntry] = (
         list(vas_map.entries) if vas_map is not None else [])

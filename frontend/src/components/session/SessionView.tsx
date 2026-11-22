@@ -14,6 +14,7 @@ interface SessionData {
 
 import { memo } from "react";
 import { useTranslation } from "react-i18next";
+import { baseName } from "@/utils/path";
 
 interface Props {
   data: SessionData;
@@ -57,7 +58,7 @@ export const SessionView = memo(function SessionView({ data, coverage }: Props) 
           <div className="max-h-32 overflow-auto space-y-0.5">
             {data.modules.map((m, i) => (
               <div key={i} className="font-mono md-text-muted truncate" title={m.path}>
-                0x{m.base_addr.toString(16)} ({formatSize(m.size)}) {m.path.split(/[\\/]/).pop()}
+                0x{m.base_addr.toString(16)} ({formatSize(m.size)}) {baseName(m.path)}
               </div>
             ))}
           </div>

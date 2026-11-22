@@ -1,6 +1,14 @@
-"""Volatility3Exporter - generate self-contained Volatility3 plugins from patterns."""
+"""Volatility3Exporter - generate self-contained Volatility3 plugins from patterns.
+
+DEPRECATED (v1 generator): pattern plugins are now recipe-v2 plugins
+(``architect.vol3_recipe.recipe_from_pattern`` + ``render``). Kept for artifact-model
+STRUCTURE plugins (``app.tools_semantic``), which v2 cannot express yet, and for the
+explicit ``emit_plugin_for_hit(template="v1")``. The public entry points emit a
+``DeprecationWarning`` so remaining callers surface.
+"""
 
 import logging
+import warnings
 from datetime import datetime, timezone
 from pathlib import Path
 from string import Template
@@ -935,6 +943,12 @@ def _export_structure(model: ArtifactModel, plugin_name: Optional[str],
     return source
 
 
+def _warn_deprecated(entry: str, successor: str) -> None:
+    """Surface remaining callers of the v1 generator (H13: superseded by recipe v2)."""
+    warnings.warn(f"{entry} (v1 vol3 plugin generator) is deprecated; use {successor}",
+                  DeprecationWarning, stacklevel=3)
+
+
 class Volatility3Exporter:
     """Export byte patterns as self-contained Volatility3 Python plugins."""
 
@@ -961,6 +975,8 @@ class Volatility3Exporter:
         Returns:
             Complete Python source code for a Volatility3 plugin.
         """
+        _warn_deprecated("Volatility3Exporter.export",
+                         "memdiver.architect.vol3_recipe.recipe_from_pattern + render")
         raw_name = pattern.get("name", "memdiver_pattern")
         class_name = plugin_name or ("MemDiverScan" + _sanitize_class_name(raw_name))
         desc = description or f"Scan for MemDiver pattern: {raw_name}"
@@ -1021,6 +1037,8 @@ class Volatility3Exporter:
         around each prefilter hit (see ``_STRUCTURE_TEMPLATE``). An
         inconsistent model raises ``ValueError`` listing every problem.
         """
+        _warn_deprecated("Volatility3Exporter.export_model",
+                         "no v2 equivalent for structure models yet")
         problems = model.check()
         if problems:
             raise ValueError("inconsistent artifact model: " + "; ".join(problems))

@@ -579,10 +579,14 @@ def plugin_module_name(plugin_path: Path) -> str:
     ``volatility3.plugins.__path__`` (``volatility3/cli/__init__.py``), so a
     file ``pad128.py`` holding ``class Pad128`` becomes ``pad128.Pad128``. The
     class name is read out of the source rather than guessed from the filename,
-    because the emitter derives them independently.
+    because the emitter derives them independently. The class whose base is
+    ``interfaces.plugins.PluginInterface`` wins (a recipe-v2 plugin defines helper
+    classes such as ``EntropyCapReached`` first); else the first class.
     """
     source = plugin_path.read_text()
-    match = re.search(r"^class\s+(\w+)\s*\(", source, re.M)
+    match = (re.search(r"^class\s+(\w+)\s*\(\s*interfaces\.plugins\.PluginInterface\s*\)",
+                       source, re.M)
+             or re.search(r"^class\s+(\w+)\s*\(", source, re.M))
     if match is None:
         raise ValueError(f"no plugin class found in {plugin_path}")
     return f"{plugin_path.stem}.{match.group(1)}"

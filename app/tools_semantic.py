@@ -28,7 +28,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
-from memdiver.core.service_errors import CapabilityError, ErrorCategory
+from memdiver.core.service_errors import invalid_input, CapabilityError, ErrorCategory
 from memdiver.core.service_result import Resolution, ServiceResult, StatusBlock
 
 from .session import ToolSession
@@ -38,10 +38,6 @@ logger = logging.getLogger("memdiver.app.tools_semantic")
 DEFAULT_AUTHOR = "tool:propose_layout"
 _MODEL_SUFFIX = ".json"
 _APPLICABILITY_KEYS = ("library", "library_version", "arch", "os", "states", "cohorts")
-
-
-def _invalid(message: str, code: str) -> CapabilityError:
-    return CapabilityError(message, category=ErrorCategory.INVALID_INPUT, code=code)
 
 
 @dataclass
@@ -76,14 +72,14 @@ def _resolve_anchor_length(anchor_length: Optional[int],
     """The anchor's byte length: explicit, else the (single) needle length."""
     if anchor_length is not None:
         if int(anchor_length) <= 0:
-            raise _invalid("anchor_length must be >= 1", "semantic.anchor_length")
+            raise invalid_input("anchor_length must be >= 1", "semantic.anchor_length")
         return int(anchor_length)
     if not needles:
-        raise _invalid("anchor_length is required when anchoring with explicit anchors",
+        raise invalid_input("anchor_length is required when anchoring with explicit anchors",
                        "semantic.anchor_length")
     lengths = {len(h) // 2 for h in needles.values()}
     if len(lengths) != 1:
-        raise _invalid(f"needles differ in length {sorted(lengths)}; pass anchor_length",
+        raise invalid_input(f"needles differ in length {sorted(lengths)}; pass anchor_length",
                        "semantic.anchor_length")
     return lengths.pop()
 
@@ -96,7 +92,7 @@ def _related_needles(related: Optional[Mapping[str, Mapping[str, str]]],
         try:
             parsed = {str(p): bytes.fromhex(h) for p, h in by_path.items()}
         except (ValueError, AttributeError) as exc:
-            raise _invalid(f"related {name!r} is not {{dump_path: hex}}: {exc}",
+            raise invalid_input(f"related {name!r} is not {{dump_path: hex}}: {exc}",
                            "semantic.related") from exc
         out[str(name)] = [parsed.get(a.dump_path) for a in chosen]
     return out
@@ -190,7 +186,7 @@ def _learn(stack: ExitStack, *, dump_paths, needles, anchors, occurrence, delta_
             chunk_of=_chunk_provider(sources, chosen) if heap else None,
             pointer_quorum=pointer_quorum)
     except ValueError as exc:
-        raise _invalid(str(exc), "semantic.layout_window") from exc
+        raise invalid_input(str(exc), "semantic.layout_window") from exc
     return _Learned(cohort, chosen, unanchored, alternatives, consensus, proposal,
                     size, int(occurrence), anchoring)
 
@@ -231,7 +227,7 @@ _FIELD_SCALARS = ("name", "kind", "delta", "length")
 
 def _checked_detail(detail: Any) -> str:
     if detail not in DETAIL_LEVELS:
-        raise _invalid(f"detail must be one of {list(DETAIL_LEVELS)}, got {detail!r}",
+        raise invalid_input(f"detail must be one of {list(DETAIL_LEVELS)}, got {detail!r}",
                        "semantic.detail")
     return detail
 
@@ -316,7 +312,7 @@ def _record_entries(case_dir: str, learned: _Learned, proposal_dict: Dict[str, A
                 support=(Support("observation", f"anchor_consensus {n} instances"),
                          Support("observation", anchor.basis or "anchor")))
         except ValueError as exc:
-            raise _invalid(str(exc), "semantic.record_entry") from exc
+            raise invalid_input(str(exc), "semantic.record_entry") from exc
         ids.append(record.append(entry).id)
     return ids
 
@@ -388,14 +384,14 @@ def propose_layout_result(
 def _checked_model_target(out_path: Optional[str]) -> Path:
     """A fresh ``*.json`` target outside any case record; never overwrites."""
     if not out_path or not str(out_path).strip():
-        raise _invalid("out_path is required", "out_path_required")
+        raise invalid_input("out_path is required", "out_path_required")
     target = Path(out_path).expanduser()
     if not target.name.endswith(_MODEL_SUFFIX) or target.name == _MODEL_SUFFIX:
-        raise _invalid(f"out_path must end in {_MODEL_SUFFIX}: {target}", "model_out_target")
+        raise invalid_input(f"out_path must end in {_MODEL_SUFFIX}: {target}", "model_out_target")
     if "annotations" in target.resolve(strict=False).parts:
-        raise _invalid("out_path must not lie inside a case's annotations/", "model_out_target")
+        raise invalid_input("out_path must not lie inside a case's annotations/", "model_out_target")
     if target.exists() or target.is_symlink():
-        raise _invalid(f"out_path already exists (models never overwrite): {target}",
+        raise invalid_input(f"out_path already exists (models never overwrite): {target}",
                        "model_out_exists")
     return target
 
@@ -406,7 +402,7 @@ def _evidence(items: Any) -> tuple:
     try:
         return tuple(Evidence(str(e["kind"]), str(e["ref"])) for e in items or ())
     except (KeyError, TypeError) as exc:
-        raise _invalid(f"support items need 'kind' and 'ref': {exc!r}",
+        raise invalid_input(f"support items need 'kind' and 'ref': {exc!r}",
                        "semantic.meanings") from exc
 
 
@@ -417,7 +413,7 @@ def _field_meanings(meanings: Sequence[Mapping[str, Any]]) -> List[Any]:
         return [FieldMeaning(str(m["field"]), str(m["meaning"]), str(m.get("label", "")),
                              _evidence(m.get("support"))) for m in meanings]
     except (KeyError, TypeError) as exc:
-        raise _invalid(f"each meaning needs 'field' and 'meaning': {exc!r}",
+        raise invalid_input(f"each meaning needs 'field' and 'meaning': {exc!r}",
                        "semantic.meanings") from exc
 
 
@@ -425,7 +421,7 @@ def _relationship_tuples(relationships: Sequence[Mapping[str, Any]]) -> List[Tup
     try:
         return [(str(r["kind"]), str(r["source"]), str(r["target"])) for r in relationships]
     except (KeyError, TypeError) as exc:
-        raise _invalid(f"each relationship needs 'kind', 'source', 'target': {exc!r}",
+        raise invalid_input(f"each relationship needs 'kind', 'source', 'target': {exc!r}",
                        "semantic.relationships") from exc
 
 
@@ -435,7 +431,7 @@ def _applicability(spec: Optional[Mapping[str, Any]]) -> Any:
     spec = dict(spec or {})
     unknown = sorted(set(spec) - set(_APPLICABILITY_KEYS))
     if unknown:
-        raise _invalid(f"unknown applicability keys {unknown}; allowed {list(_APPLICABILITY_KEYS)}",
+        raise invalid_input(f"unknown applicability keys {unknown}; allowed {list(_APPLICABILITY_KEYS)}",
                        "semantic.applicability")
     for key in ("states", "cohorts"):
         if key in spec:
@@ -449,7 +445,7 @@ def _write_model(target: Path, text: str) -> None:
         with open(target, "x", encoding="utf-8") as handle:
             handle.write(text)
     except FileExistsError as exc:
-        raise _invalid(f"out_path already exists (models never overwrite): {target}",
+        raise invalid_input(f"out_path already exists (models never overwrite): {target}",
                        "model_out_exists") from exc
 
 
@@ -525,7 +521,7 @@ def artifact_model_build_result(
 
     detail = _checked_detail(detail)
     if not name or not str(name).strip():
-        raise _invalid("name is required", "semantic.name")
+        raise invalid_input("name is required", "semantic.name")
     target = _checked_model_target(out_path)
     parsed = (_field_meanings(meanings), _relationship_tuples(relationships),
               _applicability(applicability))
@@ -545,7 +541,7 @@ def artifact_model_build_result(
             relationships=relationships_, applicability=parsed[2],
             prefilter_length=int(prefilter_length))
     except ValueError as exc:
-        raise _invalid(str(exc), "semantic.model_invalid") from exc
+        raise invalid_input(str(exc), "semantic.model_invalid") from exc
     import json
 
     text = json.dumps(model.to_dict(), indent=1)
@@ -573,14 +569,14 @@ _PLUGIN_CLASS = re.compile(r"^class (\w+)\(interfaces\.plugins\.PluginInterface\
 def _checked_new_target(out_path: Optional[str], suffix: str, code: str) -> Path:
     """A fresh ``*<suffix>`` target outside any case record; never overwrites."""
     if not out_path or not str(out_path).strip():
-        raise _invalid("out_path is required", "out_path_required")
+        raise invalid_input("out_path is required", "out_path_required")
     target = Path(out_path).expanduser()
     if not target.name.endswith(suffix) or target.name == suffix:
-        raise _invalid(f"out_path must end in {suffix}: {target}", code)
+        raise invalid_input(f"out_path must end in {suffix}: {target}", code)
     if "annotations" in target.resolve(strict=False).parts:
-        raise _invalid("out_path must not lie inside a case's annotations/", code)
+        raise invalid_input("out_path must not lie inside a case's annotations/", code)
     if target.exists() or target.is_symlink():
-        raise _invalid(f"out_path already exists (never overwritten): {target}",
+        raise invalid_input(f"out_path already exists (never overwritten): {target}",
                        "model_out_exists")
     return target
 
@@ -598,10 +594,10 @@ def _load_model(model_path: str) -> Any:
     try:
         model = ArtifactModel.from_dict(json.loads(path.read_text(encoding="utf-8")))
     except (ValueError, KeyError, TypeError, AttributeError) as exc:
-        raise _invalid(f"not an artifact model: {exc!r}", "semantic.model_invalid") from exc
+        raise invalid_input(f"not an artifact model: {exc!r}", "semantic.model_invalid") from exc
     problems = model.check()
     if problems:
-        raise _invalid("inconsistent artifact model: " + "; ".join(problems),
+        raise invalid_input("inconsistent artifact model: " + "; ".join(problems),
                        "semantic.model_invalid")
     return model
 
@@ -612,7 +608,7 @@ def _export_plugin(model: Any, plugin_name: Optional[str]) -> str:
     try:
         return Volatility3Exporter.export_model(model, plugin_name)
     except ValueError as exc:
-        raise _invalid(str(exc), "semantic.model_invalid") from exc
+        raise invalid_input(str(exc), "semantic.model_invalid") from exc
 
 
 def artifact_model_export_result(
@@ -725,7 +721,7 @@ def _expected_triples(capture: Mapping[str, Any], labels: Sequence[str],
     if shared is not None and not keylog and not expected:
         return _shared_expected(shared, opened, labels, not_in_memory)
     if bool(keylog) == bool(expected):
-        raise _invalid("each held_out capture needs exactly one of keylog_path / expected",
+        raise invalid_input("each held_out capture needs exactly one of keylog_path / expected",
                        "semantic.held_out")
     if keylog:
         from memdiver.app.keylog_input import read_keylog_file
@@ -735,7 +731,7 @@ def _expected_triples(capture: Mapping[str, Any], labels: Sequence[str],
         return {(str(e["label"]), str(e["owner_hex"]).lower(), str(e["value_hex"]).lower())
                 for e in expected or () if str(e["label"]) in labels}
     except (KeyError, TypeError) as exc:
-        raise _invalid(f"expected items need label/owner_hex/value_hex: {exc!r}",
+        raise invalid_input(f"expected items need label/owner_hex/value_hex: {exc!r}",
                        "semantic.held_out") from exc
 
 
@@ -749,7 +745,7 @@ def _refuse_learned(dump_path: str, learned_on: Sequence[str]) -> None:
 
     identity = capture_identity(dump_path)
     if identity in {capture_identity(p) for p in learned_on}:
-        err = _invalid(f"held-out dump was used for learning: {dump_path}",
+        err = invalid_input(f"held-out dump was used for learning: {dump_path}",
                        "semantic.held_out_leak")
         err.details = {**(err.details or {}), "capture_identity": list(identity)}
         raise err
@@ -816,7 +812,7 @@ def _shared_sessions(keylog: Optional[Mapping[str, Any]],
     from memdiver.app.keylog_input import load_keylogs
 
     if "per_dump" in keylog:
-        raise _invalid("held-out 'keylog' is a shared {path} | {text}; use per-capture "
+        raise invalid_input("held-out 'keylog' is a shared {path} | {text}; use per-capture "
                        "keylog_path for one key log per dump", "keylog.spec")
     return load_keylogs(keylog, ["shared"], labels)[0]["shared"]
 
@@ -831,7 +827,7 @@ def _shared_keylog(keylog: Optional[Mapping[str, Any]], labels: Sequence[str] = 
     from memdiver.app.keylog_input import load_keylogs
 
     if "per_dump" in keylog:
-        raise _invalid("held-out 'keylog' is a shared {path} | {text}; use per-capture "
+        raise invalid_input("held-out 'keylog' is a shared {path} | {text}; use per-capture "
                        "keylog_path for one key log per dump", "keylog.spec")
     sessions, summary = load_keylogs(keylog, ["shared"], labels)
     return sessions["shared"], list(summary)
@@ -874,10 +870,10 @@ def artifact_model_validate_result(
 
     model = _load_model(model_path)
     if not held_out:
-        raise _invalid("held_out must list at least one capture", "semantic.held_out")
+        raise invalid_input("held_out must list at least one capture", "semantic.held_out")
     use_labels = tuple(labels) if labels else tuple(sorted({a.label for a in model.assertions if a.label}))
     if not use_labels:
-        raise _invalid("no labels: the model has no labelled assertions; pass labels",
+        raise invalid_input("no labels: the model has no labelled assertions; pass labels",
                        "semantic.labels")
     target = _checked_new_target(out_path, _MODEL_SUFFIX, "model_out_target") if out_path else None
     for capture in held_out:
@@ -898,7 +894,7 @@ def artifact_model_validate_result(
     try:
         record = validation_record(model.validation.learned_on, results, scanned)
     except ValueError as exc:
-        raise _invalid(str(exc), "semantic.held_out_leak") from exc
+        raise invalid_input(str(exc), "semantic.held_out_leak") from exc
     payload = _validation_payload(results, record, use_labels, plugin_sha,
                                   round(time.monotonic() - started, 3), scanned,
                                   not_in_memory, window_hits, model.warnings)

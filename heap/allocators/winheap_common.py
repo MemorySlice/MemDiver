@@ -46,18 +46,20 @@ from memdiver.heap.memory import VaMemory
 from memdiver.heap.model import AllocatorKind, Evidence, HeapLayout
 from memdiver.msl.enums import REG_ROLE_TLS, RegionType
 from memdiver.heap.platform import MappedRegion, TargetPlatform
-from memdiver.heap.registry import DetectContext, DetectScore
+from memdiver.heap.registry import (NOT_WINDOWS_REASON, NTDLL_BASENAME, OS_WINDOWS,
+                                    WINHEAP_EVIDENCE_SOURCE, DetectContext, DetectScore)
 
-NTDLL_BASENAME = "ntdll.dll"
-WINDOWS_OS = "windows"
+WINDOWS_OS = OS_WINDOWS
 PAGE_SIZE = 0x1000
 #: ``RtlCreateHeap`` reserves NT heaps on the allocation granularity.
 ALLOCATION_GRANULARITY = 0x10000
 POINTER_SIZE = 8
 
 #: ``Evidence.source`` of every Windows-heap gating / refusal signal.
-EVIDENCE_SOURCE = "winheap"
-NO_NTDLL_REASON = "ntdll.dll absent and platform is not windows"
+EVIDENCE_SOURCE = WINHEAP_EVIDENCE_SOURCE
+#: The registry's OS gate (:func:`memdiver.heap.registry.os_refusal`) refuses a
+#: non-Windows source with this same detail before a Windows probe runs.
+NO_NTDLL_REASON = NOT_WINDOWS_REASON
 UNSUPPORTED_REASON = "only 64-bit little-endian Windows heaps are supported"
 
 #: TEB -> PEB, and the PEB's heap list (64-bit, identical 1507..25H2).
@@ -99,20 +101,14 @@ def win_module_key(path: str) -> str:
     return ntpath.basename(path).lower()
 
 
-def _module_paths(ctx: DetectContext) -> List[str]:
-    paths = list(ctx.modules)
-    paths += [r.module_path for r in ctx.regions if r.module_path]
-    return paths
-
-
 def ntdll_present(ctx: DetectContext) -> bool:
     """True when a module named ``ntdll.dll`` (any case, any separator) is mapped."""
-    return any(win_module_key(p) == NTDLL_BASENAME for p in _module_paths(ctx))
+    return ctx.ntdll_mapped
 
 
 def is_windows_target(ctx: DetectContext) -> bool:
-    """``ntdll.dll`` is mapped or the platform says ``windows``."""
-    return ctx.platform.os == WINDOWS_OS or ntdll_present(ctx)
+    """``ntdll.dll`` is mapped or the platform says ``windows`` (the registry's OS test)."""
+    return ctx.is_windows
 
 
 def ntdll_regions(regions: Sequence[MappedRegion]) -> List[MappedRegion]:
@@ -478,9 +474,8 @@ def read_peb_heaps(reader: WinReader, peb: int) -> Optional[PebHeaps]:
     count = reader.u32(peb + PEB_NUMBER_OF_HEAPS)
     maximum = reader.u32(peb + PEB_MAXIMUM_NUMBER_OF_HEAPS)
     array = reader.u64(peb + PEB_PROCESS_HEAPS)
-    if None in (process_heap, count, maximum, array) or not count:
+    if process_heap is None or maximum is None or array is None or not count:
         return None
-    assert count is not None and maximum is not None and array is not None
     if count > maximum or maximum > MAX_PEB_HEAPS:
         return None
     raw = reader.read(array, count * POINTER_SIZE)
@@ -489,7 +484,6 @@ def read_peb_heaps(reader: WinReader, peb: int) -> Optional[PebHeaps]:
     heaps = struct.unpack(f"<{count}Q", raw)
     if process_heap not in heaps:
         return None
-    assert process_heap is not None
     return PebHeaps(peb, process_heap, tuple(heaps))
 
 

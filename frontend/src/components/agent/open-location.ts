@@ -1,6 +1,7 @@
 import { goToAnchorDelta } from "@/components/semantic/object-model-helpers";
 import { useDumpStore } from "@/stores/dump-store";
 import type { ChatLocation } from "@/stores/agent-reducer";
+import { baseName } from "@/utils/path";
 
 export function isDumpOpen(dumpPath: string): boolean {
   return useDumpStore.getState().dumps.some((d) => d.path === dumpPath);
@@ -33,5 +34,5 @@ export function openLocationInHex(loc: ChatLocation): boolean {
 
 export function describeLocation(loc: ChatLocation): string {
   const where = loc.offset !== undefined ? `0x${loc.offset.toString(16)}` : `va 0x${(loc.va ?? 0).toString(16)}`;
-  return `${loc.dump_path.split("/").pop() ?? loc.dump_path} @ ${where}`;
+  return `${baseName(loc.dump_path)} @ ${where}`;
 }

@@ -6,6 +6,7 @@ import { useResultsStore } from "@/stores/results-store";
 import { useDumpStore } from "@/stores/dump-store";
 import { useDumpRailStore } from "@/stores/dump-rail-store";
 import { useHexStore } from "@/stores/hex-store";
+import { useImageStore } from "@/stores/image-store";
 import { useStringsStore } from "@/stores/strings-store";
 import { useMultiHexStore } from "@/stores/multi-hex-store";
 import { useConsensusStore } from "@/stores/consensus-store";
@@ -25,6 +26,13 @@ import { useOverlayDetailStore } from "@/stores/overlay-detail-store";
  * before/after and not a tautology about a store that was already empty.
  */
 function seedEveryStore(): void {
+  useImageStore.setState({
+    imagePath: "/images/previous.lime",
+    isfPath: "/images/previous.isf.json",
+    caseDir: "/images/case",
+    kernelViewPath: "/images/previous.mdview",
+    wizardImageMode: true,
+  });
   useAppStore.setState({
     inputPath: "/dumps/target.raw",
     datasetRoot: "/data/runs",
@@ -213,6 +221,20 @@ describe("app-store resetWizard", () => {
       numDumps: 0,
       status: "idle",
       error: null,
+    });
+  });
+
+  it("clears the memory-image session so the next workspace is not an image layout", () => {
+    seedEveryStore();
+
+    useAppStore.getState().resetWizard();
+
+    expect(useImageStore.getState()).toMatchObject({
+      imagePath: "",
+      isfPath: "",
+      caseDir: "",
+      kernelViewPath: "",
+      wizardImageMode: false,
     });
   });
 

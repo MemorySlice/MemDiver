@@ -2,10 +2,31 @@
   "legend": {
     "show": "Show legend",
     "hide": "Hide legend",
-    "vol3Rows": "Vol3 rows: {{plugin}}",
+    "vol3Rows": "Vol3 rows: {{member}}",
     "vol3Query": "Vol3 query rows",
-    "keyHit": "Key finder hits",
-    "yaraHit": "YARA rule hits"
+    "highlight": {
+      "exact-match": "Exact Match",
+      "entropy": "Entropy Scan",
+      "change-point": "Change Point",
+      "pattern": "Pattern Match",
+      "structure": "Structure Scan",
+      "neighborhood": "Neighborhood",
+      "search": "User Regex",
+      "differential": "Differential",
+      "constraint": "Constraint",
+      "strings": "Strings"
+    },
+    "kind": {
+      "key_hit": "Key finder hits",
+      "yara_hit": "YARA rule hits",
+      "annotation": "Annotations",
+      "plugin_row": "Plugin rows",
+      "structure_proposal": "Structure proposals",
+      "heap_chunk": "Heap chunks",
+      "isf_draft": "ISF draft",
+      "table_rule": "Table rules",
+      "other": "Highlights: {{kind}}"
+    }
   },
   "comparison": {
     "loadError": "Failed to load comparison data",

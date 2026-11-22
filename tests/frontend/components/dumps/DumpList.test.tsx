@@ -1,5 +1,5 @@
 import { beforeEach, describe, it, expect, vi } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 // See ErrorBoundary.test.tsx: needed so `tsc -b` sees jest-dom's augmentation.
 import "@testing-library/jest-dom/vitest";
 import "@/i18n";
@@ -14,9 +14,12 @@ vi.mock("@/api/client", () => ({
   getPathInfo: vi.fn(() => new Promise(() => {})),
   getTagStatus: vi.fn(() => new Promise(() => {})),
   probeTagStatusWithKey: vi.fn(() => new Promise(() => {})),
+  // The pointer-pairing preflight; pending (= "unknown") unless a test answers it.
+  request: vi.fn(() => new Promise(() => {})),
 }));
 
 const { DumpList } = await import("@/components/dumps/DumpList");
+const client = await import("@/api/client");
 
 function entry(id: string, over: Partial<DumpEntry> = {}): DumpEntry {
   return {
@@ -295,3 +298,74 @@ describe("DumpList no longer renders the dead 'Same' checkbox", () => {
     expect(typeof useDumpStore.getState().toggleSameProcess).toBe("function");
   });
 });
+
+describe("DumpList pointer pairing", () => {
+  beforeEach(() => {
+    useAppStore.setState({ mode: "exploration" });
+    vi.mocked(client.request).mockReset();
+  });
+
+  it("is disabled and explained when the build could not pair these dumps", async () => {
+    vi.mocked(client.request).mockResolvedValue({
+      available: false, code: "consensus.propagation_unavailable", message: "server text",
+    });
+    const runConsensus = vi.fn(() => Promise.resolve());
+    useConsensusStore.setState({ runConsensus });
+    seed(2);
+    render(<DumpList />);
+
+    expect(await screen.findByTestId("dump-propagate-hint")).toHaveTextContent(
+      "Native .msl captures and raw dumps cannot be paired by pointers.",
+    );
+    const box = screen.getByTestId("dump-propagate");
+    expect(box).toBeDisabled();
+    expect(box.closest("label")).toHaveAttribute(
+      "title", "Pointer pairing needs a VMA listing on every selected dump",
+    );
+    expect(vi.mocked(client.request)).toHaveBeenCalledWith(
+      "/api/analysis/consensus/propagation-support",
+      expect.objectContaining({ method: "POST" }),
+    );
+    const body = JSON.parse(String(vi.mocked(client.request).mock.calls[0][1]?.body));
+    expect(body.dump_paths).toEqual(["/dumps/d0.msl", "/dumps/d1.msl"]);
+
+    // The consensus itself still builds -- just without pairing.
+    fireEvent.click(screen.getByTestId("dump-run-consensus"));
+    expect(runConsensus).toHaveBeenCalledWith(["/dumps/d0.msl", "/dumps/d1.msl"], false);
+  });
+
+  it("stays available and is sent when the selection supports it", async () => {
+    vi.mocked(client.request).mockResolvedValue({ available: true, code: null, message: null });
+    const runConsensus = vi.fn(() => Promise.resolve());
+    useConsensusStore.setState({ runConsensus });
+    seed(2);
+    render(<DumpList />);
+
+    await waitFor(() => expect(vi.mocked(client.request)).toHaveBeenCalled());
+    const box = screen.getByTestId("dump-propagate");
+    expect(box).toBeEnabled();
+    fireEvent.click(box);
+    fireEvent.click(screen.getByTestId("dump-run-consensus"));
+    expect(runConsensus).toHaveBeenCalledWith(["/dumps/d0.msl", "/dumps/d1.msl"], false, true);
+    expect(screen.queryByTestId("dump-propagate-hint")).not.toBeInTheDocument();
+  });
+
+  it("does not ask the server about fewer than two dumps", () => {
+    seed(3, { selectedDumpIds: ["d1"], activeDumpId: "d1" });
+    render(<DumpList />);
+
+    expect(vi.mocked(client.request)).not.toHaveBeenCalled();
+    expect(screen.getByTestId("dump-propagate")).toBeEnabled();
+  });
+
+  it("leaves the option enabled when the preflight itself fails", async () => {
+    vi.mocked(client.request).mockRejectedValue(new Error("offline"));
+    seed(2);
+    render(<DumpList />);
+
+    await waitFor(() => expect(vi.mocked(client.request)).toHaveBeenCalled());
+    expect(screen.getByTestId("dump-propagate")).toBeEnabled();
+    expect(screen.queryByTestId("dump-propagate-hint")).not.toBeInTheDocument();
+  });
+});
+

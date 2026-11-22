@@ -79,3 +79,33 @@ describe("applyHitsToStores view alignment", () => {
     expect(useHexStore.getState().viewMode).toBe("vas");
   });
 });
+
+describe("applyHitsToStores keeps other tools' layers (B1)", () => {
+  const lib = (offset: number) => ({ hits: [hit(offset)], metadata: {} });
+
+  it("replaces only the analysis layer: key / YARA / vol3 / strings / search / structure survive", () => {
+    const hex = useHexStore.getState();
+    hex.replaceHighlightsOfKind("key_hit", [{ offset: 1, length: 1, type: "pattern", label: "k", kind: "key_hit" }]);
+    hex.replaceHighlightsOfKind("yara_hit", [{ offset: 2, length: 1, type: "pattern", label: "y", kind: "yara_hit" }]);
+    hex.replaceHighlightsOfKind("vol3:linux.pslist.PsList",
+      [{ offset: 3, length: 1, type: "pattern", label: "v", kind: "vol3:linux.pslist.PsList" }]);
+    hex.replaceHighlightsOfKind("strings", [{ offset: 4, length: 1, type: "strings", label: "s" }]);
+    hex.replaceHighlightsOfKind("search", [{ offset: 5, length: 1, type: "search", label: "q" }]);
+    hex.replaceHighlightsOfKind("structure", [{ offset: 6, length: 1, type: "structure", label: "f" }]);
+
+    applyHitsToStores({ libraries: [lib(100)] });
+    applyHitsToStores({ libraries: [lib(200)] });
+
+    const layers = useHexStore.getState().highlightedRegions.map((r) => [r.layer, r.offset]);
+    expect(layers).toEqual([
+      ["key_hit", 1], ["yara_hit", 2], ["vol3:linux.pslist.PsList", 3],
+      ["strings", 4], ["search", 5], ["structure", 6], ["analysis", 200],
+    ]);
+  });
+
+  it("an analysis hit of type search is not cleared by the find box clearing its own layer", () => {
+    applyHitsToStores({ libraries: [lib(100)] });
+    useHexStore.getState().clearHighlightsOfKind("search");
+    expect(useHexStore.getState().highlightedRegions.map((r) => [r.type, r.layer])).toEqual([["search", "analysis"]]);
+  });
+});

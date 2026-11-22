@@ -40,7 +40,7 @@
     "ivLabel": "IV (hex, optional)",
     "ivPlaceholder": "default 000102...0f",
     "ivInvalid": "Invalid hex.",
-    "aeadHint": "AEAD only (GCM, ChaCha20-Poly1305) — leave blank for CBC ciphers.",
+    "aeadHint": "AEAD only (GCM, CCM-8, ChaCha20-Poly1305) — leave blank for CBC ciphers.",
     "nonceLabel": "Nonce (hex)",
     "noncePlaceholder": "AEAD nonce",
     "nonceInvalid": "Invalid hex.",

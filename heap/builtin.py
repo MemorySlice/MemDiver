@@ -5,21 +5,29 @@ Every descriptor detects by the name / module / OS signals of
 ``heap/allocators/``. Each parser module exports ``DESCRIPTOR_OVERRIDES``,
 a ``{kind: (probe, parse)}`` map that :data:`BUILTIN_SPECS` draws from.
 ``levels`` lists the analysis levels each parser reaches (L0 detection,
-L1 region attribution, L2 chunk walk, L3 free-list walk).
+L1 region attribution, L2 chunk walk, L3 free-list walk). ``os_family`` and
+``user_data_ready`` are the descriptor flags of the same name: the lists that
+used to be spelled out by hand (``USER_DATA_ALLOCATORS``,
+``WINDOWS_HEAP_KINDS``, the CLI choices, the tool prose) derive from them.
+A parser module may also export ``OBJECT_PROVIDERS`` (``{kind:
+object_provider}``) and ``CENSUS_BLOCKS`` (``{kind: (census_block, ...)}``),
+the descriptor hooks of the same names; a module without them gets none.
 """
 
 from __future__ import annotations
 
 import logging
-from typing import Callable, Dict, FrozenSet, List, NamedTuple, Optional, Tuple
+from types import ModuleType
+from typing import Any, Callable, Dict, FrozenSet, List, NamedTuple, Optional, Tuple
 
 from memdiver.heap.allocators import (cpython, generic, golang, jemalloc,
                                       mallocng, ntheap, ptmalloc2, scudo, segheap)
 from memdiver.heap.detect import evidence_score, name_signals
 from memdiver.heap.model import AllocatorKind, Evidence
-from memdiver.heap.registry import (AllocatorDescriptor, DetectContext,
-                                    DetectFn, DetectScore, ParseFn,
-                                    register_allocator)
+from memdiver.heap.registry import (OS_ANY, OS_LINUX, OS_WINDOWS,
+                                    AllocatorDescriptor, CensusFn, DetectContext,
+                                    DetectFn, DetectScore, ObjectProviderFn,
+                                    ParseFn, register_allocator)
 
 ProbeFn = Callable[[DetectContext], DetectScore]
 
@@ -73,39 +81,69 @@ class BuiltinSpec(NamedTuple):
     probe: Optional[ProbeFn] = None
     reduce_ready: bool = False
     opt_in: bool = False
+    os_family: str = OS_ANY
+    user_data_ready: bool = False
+    object_provider: Optional[ObjectProviderFn] = None
+    census_blocks: Tuple[CensusFn, ...] = ()
+
+
+_PARSER_MODULES: Tuple[ModuleType, ...] = (ptmalloc2, scudo, mallocng, jemalloc, golang,
+                                           generic, cpython, segheap, ntheap)
 
 
 def _parser_overrides() -> Dict[AllocatorKind, Tuple[ProbeFn, ParseFn]]:
     """Collect ``(probe, parse)`` pairs from every allocator parser module."""
     overrides: Dict[AllocatorKind, Tuple[ProbeFn, ParseFn]] = {}
-    for module in (ptmalloc2, scudo, mallocng, jemalloc, golang, generic, cpython,
-                   segheap, ntheap):
+    for module in _PARSER_MODULES:
         overrides.update(module.DESCRIPTOR_OVERRIDES)
     return overrides
 
 
+def _module_hooks(name: str) -> Dict[AllocatorKind, Any]:
+    """The optional ``{kind: hook}`` map *name* of every allocator parser module."""
+    hooks: Dict[AllocatorKind, Any] = {}
+    for module in _PARSER_MODULES:
+        hooks.update(getattr(module, name, {}))
+    return hooks
+
+
 _OVERRIDES = _parser_overrides()
+_OBJECT_PROVIDERS = _module_hooks("OBJECT_PROVIDERS")
+_CENSUS_BLOCKS = _module_hooks("CENSUS_BLOCKS")
 
 
 def _spec(kind: AllocatorKind, priority: int, levels: FrozenSet[str],
-          *, partial: bool = False, heuristic: bool = False,
-          reduce_ready: bool = False, opt_in: bool = False) -> BuiltinSpec:
+          *, os_family: str, partial: bool = False, heuristic: bool = False,
+          reduce_ready: bool = False, opt_in: bool = False,
+          user_data_ready: bool = False) -> BuiltinSpec:
     probe, parse = _OVERRIDES[kind]
     return BuiltinSpec(kind, priority, levels, partial, heuristic,
                        parse=parse, probe=probe, reduce_ready=reduce_ready,
-                       opt_in=opt_in)
+                       opt_in=opt_in, os_family=os_family,
+                       user_data_ready=user_data_ready,
+                       object_provider=_OBJECT_PROVIDERS.get(kind),
+                       census_blocks=_CENSUS_BLOCKS.get(kind, ()))
 
 
+#: ``os_family``: glibc / scudo / musl / dlmalloc / jemalloc are parsed with
+#: their Linux / Android layouts and score 0 on a Windows process (a Windows
+#: private heap only resembles their headers by chance); Go and CPython run on
+#: Windows too, and ``generic`` is OS-agnostic. ``user_data_ready``: the
+#: validation record of each ``True`` lives on ``USER_DATA_ALLOCATORS``
+#: (app/_pipeline_heap.py); golang stays out until a real-data run proves it.
 BUILTIN_SPECS: List[BuiltinSpec] = [
     _spec(AllocatorKind.PTMALLOC2, 50, _levels("L0", "L1", "L2", "L3"),
-          reduce_ready=True),
-    _spec(AllocatorKind.SCUDO, 50, _levels("L0", "L1", "L2"), partial=True),
-    _spec(AllocatorKind.MALLOCNG, 50, _levels("L0", "L1", "L2")),
-    _spec(AllocatorKind.DLMALLOC, 40, _levels("L0", "L1", "L2")),
-    _spec(AllocatorKind.JEMALLOC, 30, _levels("L0", "L1"), partial=True),
+          os_family=OS_LINUX, reduce_ready=True, user_data_ready=True),
+    _spec(AllocatorKind.SCUDO, 50, _levels("L0", "L1", "L2"), os_family=OS_LINUX,
+          partial=True),
+    _spec(AllocatorKind.MALLOCNG, 50, _levels("L0", "L1", "L2"), os_family=OS_LINUX),
+    _spec(AllocatorKind.DLMALLOC, 40, _levels("L0", "L1", "L2"), os_family=OS_LINUX),
+    _spec(AllocatorKind.JEMALLOC, 30, _levels("L0", "L1"), os_family=OS_LINUX,
+          partial=True),
     # Above ptmalloc2: a cgo binary maps glibc too, but its validated Go heap
     # (probe_golang scores 1.0 only on validated mspans) is the primary allocator.
-    _spec(AllocatorKind.GOLANG, 60, _levels("L0", "L1", "L2"), partial=True),
+    _spec(AllocatorKind.GOLANG, 60, _levels("L0", "L1", "L2"), os_family=OS_ANY,
+          partial=True),
     # Above ptmalloc2: a CPython process is also a glibc process, but its
     # layout is the composite pymalloc + malloc heap (the ptmalloc2 chunks
     # outside pymalloc pools stay in it). probe_cpython scores 0 without
@@ -114,7 +152,7 @@ BUILTIN_SPECS: List[BuiltinSpec] = [
     # turn unsupported now that it detects as cpython; user_data was checked
     # on capture v2b's Paramiko processes (app/_pipeline_heap.py).
     _spec(AllocatorKind.CPYTHON, 55, _levels("L0", "L1", "L2", "L3"),
-          reduce_ready=True),
+          os_family=OS_ANY, reduce_ready=True, user_data_ready=True),
     # Windows segment heap: probe_segment_heap scores 0 without ntdll.dll / a
     # windows platform (no memory read) and without a self-pointer-validated
     # _SEGMENT_HEAP header, so no Linux / Android verdict can change.
@@ -123,7 +161,7 @@ BUILTIN_SPECS: List[BuiltinSpec] = [
     # checked on real ssh.exe dumps (app/_pipeline_heap.py) and the session
     # path re-measured on the same three-dump sets.
     _spec(AllocatorKind.SEGMENT_HEAP, 50, _levels("L0", "L1", "L2"),
-          reduce_ready=True),
+          os_family=OS_WINDOWS, reduce_ready=True, user_data_ready=True),
     # Windows NT heap. L3 = FreeLists cross-check. partial: LFH and VirtualAlloc'd
     # blocks are verified on synthetic fixtures only (no real NT heap had them).
     # Below the segment heap: probe_ntheap only scores 1.0 when PEB.ProcessHeap is
@@ -132,8 +170,10 @@ BUILTIN_SPECS: List[BuiltinSpec] = [
     # default heap of every modern Windows process. Not reduce_ready until
     # user_data is validated on a process whose process heap is an NT heap
     # (no real NT-primary process dump exists yet).
-    _spec(AllocatorKind.NTHEAP, 45, _levels("L0", "L1", "L2", "L3"), partial=True),
-    _spec(AllocatorKind.GENERIC, 0, _levels("L0", "L1"), heuristic=True),
+    _spec(AllocatorKind.NTHEAP, 45, _levels("L0", "L1", "L2", "L3"),
+          os_family=OS_WINDOWS, partial=True, user_data_ready=True),
+    _spec(AllocatorKind.GENERIC, 0, _levels("L0", "L1"), os_family=OS_ANY,
+          heuristic=True),
 ]
 
 
@@ -143,6 +183,8 @@ def builtin_descriptor(spec: BuiltinSpec) -> AllocatorDescriptor:
         parse=spec.parse, priority=spec.priority, levels=spec.levels,
         partial=spec.partial, heuristic=spec.heuristic,
         reduce_ready=spec.reduce_ready, opt_in=spec.opt_in,
+        os_family=spec.os_family, user_data_ready=spec.user_data_ready,
+        object_provider=spec.object_provider, census_blocks=spec.census_blocks,
     )
 
 

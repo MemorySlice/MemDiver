@@ -36,7 +36,7 @@ The layout also carries the process's segment heap chunks (tagged
 from __future__ import annotations
 
 import math
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from memdiver.heap.allocators import ntheap_layouts as L
 from memdiver.heap.allocators import winheap_common as W
@@ -45,8 +45,9 @@ from memdiver.heap.allocators.ntheap_backend import (HeapEntry, NtHeap, SegmentW
                                                     parse_nt_heap)
 from memdiver.heap.allocators.ntheap_lfh import LfhSubsegment, LfhWalk, walk_lfh
 from memdiver.heap.memory import VaMemory
-from memdiver.heap.model import (AllocatorKind, ChunkState, Evidence, FreeList,
-                                 HeapArena, HeapChunk, HeapLayout, HeapRegion, HeapRole)
+from memdiver.heap.model import (AllocatorKind, CensusBlock, CensusTable, ChunkState,
+                                 Evidence, FreeList, HeapArena, HeapChunk, HeapLayout,
+                                 HeapRegion, HeapRole, census_hex)
 from memdiver.heap.registry import (DetectContext, DetectFn, DetectScore, ParseFn,
                                     ParseOptions)
 
@@ -342,6 +343,26 @@ def _coverage(scan: NtHeapScan, heaps: Sequence[NtHeap], owned: int,
             "owned_committed_bytes": owned, "explained_bytes": explained}
 
 
+_HEAP_COLUMNS = ("HEAP", "ROLE", "FRONTEND", "SEGMENTS", "ENTRIES", "BUSY", "LFH BLOCKS",
+                 "LARGE", "COMMITTED")
+
+
+def census_block(coverage: Mapping[str, Any]) -> Optional[CensusBlock]:
+    """The ``coverage["ntheap"]`` census as a report block (``None`` without one)."""
+    census = coverage.get("ntheap")
+    if not isinstance(census, dict):
+        return None
+    facts = (("Heaps", f"{census.get('heaps_valid')} valid "
+                       f"(refused candidates: {census.get('heaps_refused')})"),
+             ("Explained", f"{census.get('explained_bytes')} of "
+                           f"{census.get('owned_committed_bytes')} committed heap bytes"))
+    rows = tuple((census_hex(h.get("heap_va")), "process" if h.get("process_heap") else "private",
+                  h.get("frontend_type"), h.get("segments"), h.get("entries"), h.get("busy"),
+                  (h.get("lfh") or {}).get("blocks", "-"), h.get("large_blocks"),
+                  h.get("committed_bytes")) for h in census.get("heaps", []))
+    return CensusBlock("Windows NT heap", facts, (CensusTable(_HEAP_COLUMNS, rows),))
+
+
 # -- detection ------------------------------------------------------------------------------
 
 
@@ -394,9 +415,14 @@ def parse_ntheap(memory: VaMemory, ctx: DetectContext, options: ParseOptions) ->
 DESCRIPTOR_OVERRIDES: Dict[AllocatorKind, Tuple[DetectFn, ParseFn]] = {
     NTHEAP_ALLOCATOR_KIND: (probe_ntheap, parse_ntheap),
 }
+#: Report blocks: ``coverage["ntheap"]``, then the composition of both Windows heap
+#: kinds (``coverage["windows_heaps"]``, whichever kind won), printed after both
+#: censuses. No ``OBJECT_PROVIDERS`` entry: the generic chunk view bounds its blocks.
+CENSUS_BLOCKS = {NTHEAP_ALLOCATOR_KIND: (census_block, winheap_composite.census_block)}
 
 __all__ = [
-    "ARENA_KIND", "DESCRIPTOR_OVERRIDES", "NO_HEAP_DIAGNOSTIC", "NTHEAP_ALLOCATOR_KIND",
-    "NtHeapScan", "build_layout", "committed_bytes", "heap_chunks", "nt_heaps_in_context",
+    "ARENA_KIND", "CENSUS_BLOCKS", "DESCRIPTOR_OVERRIDES", "NO_HEAP_DIAGNOSTIC",
+    "NTHEAP_ALLOCATOR_KIND", "NtHeapScan", "build_layout", "census_block", "committed_bytes",
+    "heap_chunks", "nt_heaps_in_context",
     "parse_ntheap", "probe_ntheap", "scan_nt_heaps",
 ]

@@ -241,7 +241,7 @@ def test_a_decanonicalized_task_stack_is_masked_to_the_kernel_layer(monkeypatch)
     from tests import test_vol3_plugin_v2_thread_roots as T
 
     segments, maps = T._memory()
-    kernel = T._ProcLayer({0xFFFF_1000_0000 + 0x4000 - 168: T._pt_regs(T.SP, T.RECORD)})
+    kernel = T._KernelLayer({0xFFFF_1000_0000 + 0x4000 - 168: T._pt_regs(T.SP, T.RECORD)})
     kernel.address_mask = (1 << 48) - 1
     task = SimpleNamespace(pid=10, stack=0xFFFF_FFFF_1000_0000, get_threads=lambda: [])
     plugin, _module = T._plugin(T._recipe([T._thread_path()]), T._ProcLayer(segments), maps)

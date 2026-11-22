@@ -60,12 +60,14 @@ key that another process of the same run proves by Tier A -- C/D as cipher state
 ChaCha20 blocks) or an unbound Tier C row, E/F as bytes, only for a session whose C or D is bound.
 The row gets the peer key's letter and direction; it stays Tier C, never a KDF proof here.
 """
+import array
 import hashlib
 import re
 import struct
+import sys
 from bisect import bisect_right
 
-from ..linux.secrets import aes, cpython_heap, ssh_kdf
+from ..linux.secrets import aes, aes_scan, cpython_heap, ssh_kdf
 from . import ssh_memproof
 
 ORACLE_KIND = "ssh-kdf-consistency"
@@ -167,6 +169,8 @@ class Memory(object):
         """Every VA where ``needle`` starts (at most ``limit``)."""
         hits = []
         for start, data in self.segments:
+            if len(hits) >= limit:
+                break
             position = data.find(needle)
             while position >= 0 and len(hits) < limit:
                 hits.append(start + position)
@@ -913,6 +917,29 @@ def _aligned_pointers(memory, va, limit=16):
             if slot % 8 == 0]
 
 
+def _aligned_pointers_of(memory, vas, limit=16):
+    """``{va: _aligned_pointers(memory, va, limit)}`` for many *vas* in one pass over memory.
+
+    One pass per segment over its 8-aligned qwords finds which *vas* have an aligned slot at
+    all; :func:`_aligned_pointers` (whose *limit* also counts unaligned hits) then runs only
+    for those (and for a va no qword can hold, which it rejects as before). A va without an
+    aligned slot gets ``[]``, as it would from the search itself.
+    """
+    wanted = {va for va in vas if 0 <= va < 1 << 64}
+    present = set()
+    for start, data in memory.segments:
+        if not wanted - present:
+            break
+        skew = (-start) % 8
+        words = array.array("Q")
+        words.frombytes(memoryview(data)[skew:len(data) - (len(data) - skew) % 8])
+        if sys.byteorder != "little":
+            words.byteswap()
+        present.update(wanted.intersection(words))
+    return {va: _aligned_pointers(memory, va, limit) if va in present or va not in wanted else []
+            for va in vas}
+
+
 def newkeys_slots(memory, encs):
     """``{sshenc va: [aligned slots pointing to it]}`` -- the ``newkeys[MODE_MAX]``
     candidates that :func:`openssh_modes` and :func:`openssh_structure_role` both read."""
@@ -1069,71 +1096,52 @@ def find_chacha_pairs(memory):
     return out
 
 
-_AES_ZERO_PATTERNS = {
-    # Z = d[j+20] ^ d[j+16] ^ d[j+4]: w5..w7 zero, w8 not, ... up to w43 (AES-128)
-    4: re.compile(rb"(?s)(?=(?:\x00{12}(?!\x00{4}).{4}){9}\x00{12})"),
-    # Z = d[j+24] ^ d[j+20] ^ d[j]: w6 not zero, w7..w11 zero, ... (AES-192)
-    6: re.compile(rb"(?s)(?=(?:(?!\x00{4}).{4}\x00{20}){7})"),
-    # Z = d[j+32] ^ d[j+28] ^ d[j]: w8 not zero, w9..w11 zero, w12 not, ... (AES-256)
-    8: re.compile(rb"(?s)(?=(?:(?!\x00{4}).{4}\x00{12}){6})"),
-}
-
-
-def _aes_relation(number, nk):
-    """Byte j of the result is zero where word ``w[j/4 + k]`` obeys the linear rule."""
-    if nk == 4:
-        return (number >> 160) ^ (number >> 128) ^ (number >> 32)
-    return (number >> (32 * nk)) ^ (number >> (32 * (nk - 1))) ^ number
-
-
 AES_WINDOW = 16 << 20
 AES_WINDOW_OVERLAP = 240     # the longest schedule (AES-256): every hit is checked in-window
+AES_SCAN_KEY_LENGTHS = (16, 24, 32)
 
 
-def _aes_zero_hits(data, nk):
-    """Offsets in ``data`` where the ``nk`` zero pattern of :func:`_aes_relation` starts.
+def _aes_window_hits(image):
+    """``{key length: {offset: key}}`` of the schedules in the little-endian word ``image``
+    (``aes_scan.confirmed_schedules``, offsets a multiple of 4).
 
     Worked in ``AES_WINDOW`` slices that overlap by ``AES_WINDOW_OVERLAP`` bytes (a whole
     segment as one big integer costs several times its size in memory). A hit is kept only
-    in its own window's first ``AES_WINDOW`` bytes, where every byte the pattern reads is
-    real data, so the offsets are exactly those of the whole-segment computation.
+    in its own window's first ``AES_WINDOW`` bytes, where its whole schedule is in the window,
+    so the offsets are exactly those of the whole-segment computation.
     """
-    for base in range(0, len(data), AES_WINDOW):
-        window = data[base:base + AES_WINDOW + AES_WINDOW_OVERLAP]
-        number = int.from_bytes(window, "little")
-        zbytes = _aes_relation(number, nk).to_bytes(len(window), "little")
-        for m in _AES_ZERO_PATTERNS[nk].finditer(zbytes):
-            if m.start() >= AES_WINDOW:
-                break
-            yield base + m.start()
+    found = {key_len: {} for key_len in AES_SCAN_KEY_LENGTHS}
+    for base in range(0, len(image), AES_WINDOW):
+        window = image[base:base + AES_WINDOW + AES_WINDOW_OVERLAP]
+        for offset, key in aes_scan.confirmed_schedules(window, aes, AES_SCAN_KEY_LENGTHS, 4):
+            if offset < AES_WINDOW:
+                found[len(key)][base + offset] = key
+    return found
 
 
 def find_aes_schedules(memory, limit=256):
     """``[(va, key, byteorder)]``: AES encryption key schedules that re-expand exactly.
 
-    Prefilter: the linear words of a schedule satisfy ``w[i] = w[i-Nk] ^ w[i-1]``, which is
-    byte-wise, so it holds in either word byte order. XOR-ing the memory with two shifted
-    copies of itself turns every schedule into a fixed zero pattern a regex finds at C
-    speed; each hit is then re-expanded with ``aes.expand_key`` and compared byte for byte.
+    The search is ``aes_scan.confirmed_schedules`` (the first derived word as a prefilter, then
+    the whole schedule byte for byte) over each segment's 4-aligned words, read little-endian
+    and word-swapped (a big-endian ``u32`` schedule). Order: segment, key length (AES-128
+    first), address, little before big; one row per distinct high-entropy key, at most
+    ``limit`` (checked per address).
     """
     out, seen = [], set()
     for start, data in memory.segments:
-        for nk in (4, 6, 8):
-            key_len = 4 * nk
-            for pos in _aes_zero_hits(data, nk):
-                if (start + pos) % 4:
-                    continue
+        skew = (-start) % 4
+        by_order = {"little": _aes_window_hits(data[skew:]),
+                    "big": _aes_window_hits(aes_scan.swap_words(data[skew:]))}
+        for key_len in AES_SCAN_KEY_LENGTHS:
+            hits = {order: found[key_len] for order, found in by_order.items()}
+            for offset in sorted(set(hits["little"]) | set(hits["big"])):
                 for byteorder in ("little", "big"):
-                    key = data[pos:pos + key_len]
-                    if byteorder == "big":
-                        key = ssh_kdf.swap_words(key)
-                    if len(key) != key_len or key in seen or not high_entropy(key):
+                    key = hits[byteorder].get(offset)
+                    if key is None or key in seen or not high_entropy(key):
                         continue
-                    schedule = aes.expand_key(key)
-                    stored = schedule if byteorder == "little" else ssh_kdf.swap_words(schedule)
-                    if data[pos:pos + len(stored)] == stored:
-                        seen.add(key)
-                        out.append((start + pos, key, byteorder))
+                    seen.add(key)
+                    out.append((start + skew + offset, key, byteorder))
                 if len(out) >= limit:
                     return out
     return out
@@ -1199,12 +1207,11 @@ def dropbear_keys_modes(memory, pairs):
     ``keys + 40 + 4616`` is ``trans``. A pair that both readings claim is left out. The
     second dict keeps, per ``recv`` pair, the aligned slots holding ``ses.keys``."""
     modes, recv_slots = {}, {}
-    for va, _key, layout in pairs:
-        if layout != "libtomcrypt":
-            continue
-        slots = {mode: _aligned_pointers(memory, va - back)
-                 for mode, back in (("recv", DROPBEAR_CIPHER_STATE),
-                                    ("trans", DROPBEAR_CIPHER_STATE + DROPBEAR_DIRECTIONAL))}
+    backs = (("recv", DROPBEAR_CIPHER_STATE), ("trans", DROPBEAR_CIPHER_STATE + DROPBEAR_DIRECTIONAL))
+    tomcrypt = [va for va, _key, layout in pairs if layout == "libtomcrypt"]
+    pointers = _aligned_pointers_of(memory, [va - back for va in tomcrypt for _mode, back in backs])
+    for va in tomcrypt:
+        slots = {mode: pointers[va - back] for mode, back in backs}
         claims = [mode for mode, found in slots.items() if found]
         if len(claims) == 1:
             modes[va] = claims[0]
@@ -1230,10 +1237,12 @@ def dropbear_ctr_halves(memory, schedules):
     ``schedule - 0x140 - 4616`` ``trans``; exactly one of the two, and the half's cipher state
     must carry a CTR header. *schedules* is :func:`find_aes_schedules`' list."""
     found = {}
-    for va, _key, _byteorder in schedules:
-        half = va - DROPBEAR_CTR_SCHEDULE
+    halves = [va - DROPBEAR_CTR_SCHEDULE for va, _key, _byteorder in schedules]
+    pointers = _aligned_pointers_of(memory, [keys for half in halves
+                                             for keys in (half, half - DROPBEAR_DIRECTIONAL)])
+    for va, half in zip((va for va, _key, _byteorder in schedules), halves):
         claims = [mode for mode, keys in (("recv", half), ("trans", half - DROPBEAR_DIRECTIONAL))
-                  if _aligned_pointers(memory, keys)]
+                  if pointers[keys]]
         if len(claims) == 1 and _dropbear_ctr_header(memory, half):
             found[va] = (claims[0], half)
     return found

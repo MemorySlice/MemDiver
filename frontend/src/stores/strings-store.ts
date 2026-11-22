@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { extractStrings } from "@/api/client";
 import type { StringMatch } from "@/api/types";
 import { useHexStore } from "@/stores/hex-store";
+import { HIGHLIGHT_LAYERS } from "@/utils/highlight-types";
 import { useDumpStore } from "@/stores/dump-store";
 import type { HighlightRegion } from "@/stores/hex-store";
 
@@ -75,16 +76,11 @@ function buildHighlightPayload(
 }
 
 function stripStringHighlights(): void {
-  const hex = useHexStore.getState();
-  const nonString = hex.highlightedRegions.filter((r) => r.type !== "strings");
-  if (nonString.length === hex.highlightedRegions.length) return;
-  hex.setHighlightedRegions(nonString);
+  useHexStore.getState().clearHighlightsOfKind(HIGHLIGHT_LAYERS.strings);
 }
 
 function pushHighlights(regions: HighlightRegion[]): void {
-  const hex = useHexStore.getState();
-  const nonString = hex.highlightedRegions.filter((r) => r.type !== "strings");
-  hex.setHighlightedRegions([...nonString, ...regions]);
+  useHexStore.getState().replaceHighlightsOfKind(HIGHLIGHT_LAYERS.strings, regions);
 }
 
 let highlightTimer: ReturnType<typeof setTimeout> | null = null;
