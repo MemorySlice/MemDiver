@@ -53,6 +53,20 @@ describe("WizardImageSetup probe card", () => {
     expect(screen.queryByTestId("image-probe-card")).not.toBeInTheDocument();
   });
 
+  it("waits for a fresh result when returning to an earlier image", async () => {
+    const view = render(<WizardImageSetup path="/a.lime" step="Kernel profile" />);
+    await settle(0, probe("/a.lime", 4096));
+    expect(screen.getByTestId("probe-size")).toHaveTextContent("4");
+    view.rerender(<WizardImageSetup path="/b.lime" step="Kernel profile" />);
+    view.rerender(<WizardImageSetup path="/a.lime" step="Kernel profile" />);
+    expect(screen.queryByTestId("image-probe-card")).not.toBeInTheDocument();
+
+    await settle(1, probe("/b.lime", 8192));
+    expect(screen.queryByTestId("image-probe-card")).not.toBeInTheDocument();
+    await settle(2, probe("/a.lime", 16384));
+    expect(screen.getByTestId("probe-size")).toHaveTextContent("16");
+  });
+
   it("re-probes with banners on request and replaces the card with the banner answer", async () => {
     render(<WizardImageSetup path="/a.lime" step="Kernel profile" />);
     await settle(0, probe("/a.lime", 4096));

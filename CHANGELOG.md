@@ -6,338 +6,49 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
-- Synthesis / discover: **Windows static-data anchors before the 0x800 window.** When every
-  learned source is a Windows minidump `.msl` whose segment / NT heap parses, a label (and the
-  discover pointer pairing) now tries a heap-bounded module-rooted path, then a heap-bounded
-  value-rooted path, and only then the window module paths (`engine.pointer_paths.
-  learn_windows_bounded_paths`, `windows_bounded_members`; `pointer_alignment.
-  windows_heap_bounded_member`; `discover_pairing.windows_bounded_pairing`). The root kind used
-  (`module` / `value` / `module_window`) is recorded in the recipe provenance, the synthesis
-  extras (`label_roots`, `keys.roots`) and the pairing summary (`root_kind`). On the six real
-  Windows 11 OpenSSH sessions the plugins now follow `[ssh.exe+X]@T+0x18 -> key+0x0`
-  (`sshenc.cipher` into ssh.exe's static cipher table; `key` 0x18 further in the same busy block)
-  instead of 4–5-hop bcrypt-rooted window paths that depend on the allocation order. A static
-  anchor reaching both directions' keys alike is one label (`keys_per_learner`); unequal counts
-  are refused with `discover.ambiguous_static_anchor` and fall back to the window. Linux, Go
-  and Python inputs are learned and paired exactly as before.
-- Heap: the Windows **segment heap** (`--allocator segment_heap`, auto-detected on a process with
-  `ntdll.dll` mapped or a `windows` platform; `heap/allocators/segheap*.py` + the shared
-  `winheap_common.py`). It finds every segment heap by signature scan plus the PEB, picks the layout
-  profile by self-pointer checks (never by build number) and derives HeapKey (both variants,
-  chosen by VS decoding) and LfhKey without symbols. It walks VS chunks, headerless LFH blocks
-  (bitmap layout chosen by a FreeCount self-check), backend blocks and free ranges; large
-  allocations are implemented but unverified. The metadata heap is `ALLOCATOR_META` and freed LFH
-  blocks are residue. Every failed check refuses with a named diagnostic. On six Win11 26200 ARM64
-  `ssh.exe` slices and Notepad, the counts equal the WINHEAP reference probe exactly, and all 12
-  session keys are at offset 0 of a busy LFH block of the key's length. Not yet in
-  `USER_DATA_ALLOCATORS` / `reduce_ready`; Linux and Android detection is unchanged (score 0, no
-  memory read).
-- Heap: the Windows **NT heap** (`_HEAP`; `--allocator nt_heap`, `AllocatorKind.NTHEAP`,
-  `heap/allocators/ntheap*.py`), levels L0–L3, priority 45 (below `segment_heap` at 50), flagged
-  partial, not `reduce_ready`. It walks backend `_HEAP_ENTRY` blocks (decoded and checksummed),
-  free lists, LFH blocks and `VirtualAllocdBlocks` large blocks; LFH and large blocks are verified
-  on synthetic fixtures only. Detection scores 0 off Windows; a readable PEB alone decides (1.0
-  only for `PEB.ProcessHeap`, else 0.5); without one, a large or LFH NT heap ties a segment heap
-  and the segment heap wins by priority. Whichever Windows heap wins, its layout also carries the
-  other kind's chunks, tagged `extra.allocator` (`heap/allocators/winheap_composite.py`,
-  `coverage.windows_heaps`); `memdiver heap summary` prints an NT heap census and a
-  `Windows heaps (composed)` block. On six Windows 11 ssh client dumps the verdict stays
-  `segment_heap` with about 3.5k–3.8k segment chunks plus 3 NT chunks; a Notepad dump gives about
-  101.7k segment plus 154 NT chunks. Web UI: allocator options and badges "Windows segment heap" /
-  "Windows NT heap", chunk-inspector fields for both kinds, and an NT chunk inside a segment
-  layout is labelled by its own tag.
-- `heap_policy="user_data"` accepts `segment_heap` and `nt_heap`. Kept: busy and freed block
-  payloads (freed flagged); dropped: segment heap header, page-segment descriptors, VS / LFH
-  subsegment headers, the metadata heap, VS chunk headers and free links, the NT `_HEAP` header,
-  `HEAP_ENTRY` headers, free links and slack. On six Windows 11 ssh client dumps all 12 keys lie
-  in kept user data with no metadata byte kept; a 3-dump `file_offset` reduce cut variance
-  survivors by about 96 % and regions from about 1.8k–2.0k to 10–12 at the defaults, with the
-  same key hits as `off`. `virtual_address` alignment does not apply across distinct processes
-  (precondition "no user data mapped"). Neither kind is `reduce_ready`, so the automatic session
-  reduce does not select them; `golang` is still refused.
-- The Windows **segment heap** is `reduce_ready`: an incremental session
-  (`consensus-begin --size N --allocator auto` / `consensus-add` / `search-reduce`) over Windows
-  `.msl` dumps records segment-heap projections instead of `unsupported_allocator`, and
-  `--allocator segment_heap` is a new `consensus-begin` / `search-reduce` choice. On the two
-  three-dump Windows 11 ssh client sets (AES-CTR, ChaCha20-Poly1305) every dump resolved to
-  `segment_heap`, and every session number (stage counts, regions, region bytes, key hits under
-  `off` / `annotate` / `mask` / `user_data`, at the defaults and at `--min-variance 1`) equals the
-  batch `--align-by file_offset` number; all six key spans per set stay inside the merged
-  user-data map. `nt_heap` stays out of the session reduce (no real process whose process heap is
-  an NT heap has been checked): it is not an `--allocator` choice there, and `auto` on an NT-heap
-  process still records `unsupported_allocator`.
-- `windows_heap_bounded_member(source)` (`engine/pointer_alignment.py`, library only): a
-  pointer-path member on a minidump `.msl` bounded by real Windows heap blocks (`None` otherwise).
-  `member_from_source` keeps the 0x800 window. On real Windows OpenSSH dumps the bounded search
-  finds no module-rooted path (the key's object chain is referenced only from thread stacks), so
-  synthesis uses the bounded member for its static-anchor and thread-root stages.
-- `memdiver vol3 discover` / `memdiver.discover` (CLI, REST, MCP, library): when no rank slot is
-  proven in every learner (or the recipe builder refuses the rank slots' keys:
-  `synthesis.rank_refused`), synthesis pairs the learners' proven keys by a shared module-rooted
-  pointer path (`app/discover_pairing.py`; an AES key and its word-swapped form are one key; a
-  member with two keys no common path separates is refused `discover.ambiguous_pointer_path`).
-  `synthesis.pairing` is `rank` or `pointer_path` (additive; a rank-paired input gives the same
-  result as before). keyscan's unverified OpenSSH `chacha_ctx` halves (OpenSSH's own ChaCha20,
-  e.g. OpenSSH for Windows) become the 64-byte `chacha20-poly1305@openssh.com` key when the
-  memory-only packet-residue oracle proves the pair (`app/discover_chachapoly.py`; not with
-  `residue=False`; keyscan's own rows and the `memdiver.keyscan` plugin are unchanged).
-- `memdiver.ssh.SSHKeys`: a Dropbear SERVER's AES-CTR keys now carry their direction and its MAC keys
-  from the process's own memory: an AES schedule inside a `key_context` half (`ses.keys` points
-  0x140 bytes before it; `trans` is 4616 = 0x1208 bytes after `recv`; libtomcrypt CTR header)
-  gives an `aes*-ctr` row with c2s/s2c and a MAC-key row from the half's `mackey` (schedule +
-  0x10a0, hmac-sha1 / hmac-sha2-256 by its zero tail), both proven memory-only (AES
-  `oracle:derived-state`, MAC `oracle:packet-residue` on v2b/v2c). On v2b and v2c all 4 Dropbear
-  sibling servers per image give enc + MAC per direction equal to the sidecar (8/8 keys, 8/8 MAC
-  keys per image)
-  without peer binding (C-SSH4: 32 rows; C-SSH7: v2b 9/13/1, v2c 10/13/0). The IV is not
-  recoverable (only the live CTR counter is kept). `dbclient`, `.msl` slices without a process
-  name and every other implementation are unchanged; the default output changes only for
-  Dropbear server processes.
-- Heap allocator `cpython` (opt-in): CPython's pymalloc next to the existing allocators. Pools are found without symbols by their self-consistent `pool_header` (4 KiB and 16 KiB pools, 256 KiB and 1 MiB arenas, Python 3.8–3.13 on 64-bit), blocks are live / freed / virgin from the pool free lists, objects are typed through `ob_type -> tp_name` (GC and managed-dict pre-headers checked against the type's flags), and `bytes` / `int` (`ob_size` and 3.12+ `lv_tag`) are decoded, live or freed. Freed blocks are flagged `residue` (only their first word is overwritten). One layout holds the pymalloc blocks and the glibc chunks; `coverage.cpython` carries the census (arenas, pools per size class, block states, top types, explained bytes). The version comes from `Py_Version` or the interpreter's file name. Never auto-detected: ask with `--allocator cpython` (CLI heap and consensus commands), `?allocator=cpython` (REST), `allocator="cpython"` (MCP, library); auto-detection output is unchanged. `heap_policy="user_data"` stays ptmalloc2-only. Pointer alignment pairs Python objects at their object extent (`member_from_source(source, "cpython")`). Layout core: `vol3plugins/linux/secrets/cpython_heap.py` (stdlib only). On capture v2b's nine Paramiko processes every Python-side SSH key copy is a live, typed `bytes` object; pools plus glibc chunks explain 96 % of the captured anonymous memory.
-- `memdiver.ssh.SSHKeys --export wireshark` writes `ssh_keys.wireshark.log` (0600) for
-  Wireshark's `ssh.keylog_file`: `<KEXINIT cookie> SHARED_SECRET <K>` for every K a Tier A
-  proof (`oracle:ssh-kdf-consistency`) stands on whose KEXINIT cookie is located in the same
-  process (libssh `ssh_kex_struct`, Paramiko kex-init bytes objects). K is written as
-  packet-ssh.c re-encodes it, so Wireshark hashes exactly the proven K; the cookie is only a
-  lookup key. Go/wolfSSH (no cookie after the KEX) and OpenSSH/Dropbear (no K) get no line and
-  are counted in the new `wireshark-secret` / `wireshark-export` rows, which carry K
-  fingerprints, never K. Default off; without it the output is unchanged. C-SSH2 checks it on
-  capture v2b (K equal to the sidecar's, cookies read back from the process's own slice).
-- `memdiver.ssh.SSHKeys` proves Paramiko after NEWKEYS. Paramiko sets `Transport.K = None`, but
-  the encoded K of its exchange-hash input stays resident; encoded K x live `H` bytes objects
-  are now tried FIRST (exchange-hash tails first), ahead of the int x bytes tuples that used to
-  fill the 50,000-tuple cap. On v2b and v2c all 16 Paramiko sibling clients and v2c's Paramiko
-  server prove A-F, equal to the sidecar (about 7-8 s per Python process); their Wireshark
-  cookie comes from a live KEXINIT referenced next to `H`, so `--export wireshark` writes their
-  `SHARED_SECRET` lines too. The Paramiko server slice of the SSH corpus proves A-F (its client
-  slice has no K left). New `--comm NAME...` selects processes by name (a union with `--pid`;
-  default off, the default ssh/sshd/dropbear selection is unchanged): Paramiko runs as
-  `python3`, libssh programs under their own name. Within one run, a process with no K of its
-  own gets the keys another process proves by Tier A as `peer-bound:<pid>` tier C rows (C/D as
-  resident cipher state or an unbound row, E/F when their bytes are present, freed CPython
-  `bytes` objects recognised through `cpython_heap`), never a KDF proof: the v2b Paramiko
-  server and the Dropbear sibling servers (whose MAC keys were not located before; superseded
-  for Dropbear servers by the self-proven rows above). Default
-  output is unchanged (byte-identical on v2b, v2c and the traffic demo image). New claim
-  C-SSH7: both ends of all 9 in-image connections hold the same keys, equal to the sidecar,
-  and all 23 in-image SSH ends give proven rows on v2b and v2c.
-- `consensus` (MCP / library) and `memdiver consensus` accept `align_by`/`--align-by`, `frames`/`--frames private` and `propagate`/`--propagate` like `analyze-candidates`; non-default values are echoed in the result and `consensus.json`, and the slab-to-VA layout goes to `slab_layout.json` (`slab_layout_path`). Refused with `persist_welford` (`consensus.options_need_batch`). Web runner unchanged.
-- `--heap-policy user_data` (CLI, MCP, REST, key finders): keeps only bytes inside ptmalloc2 heap chunk user data, flags freed slots `heap.freed`, lists `heap.chunks[]`, counts removals in `stages.heap_outside_user_data`. wolfSSH client 3,504 → 1,888 candidate bytes. Go heaps not enabled; the Web UI selector does not offer it yet.
-- Image-extracted `.msl` files now support `frames=private` without the image:
-  `memdiver.extract --group` and `memdiver image extract --share-pids` classify the share-class
-  block against the whole group, and when every input carries a block no image is reopened.
-  Raw or mixed inputs still refuse with `frames_unavailable`; a set of self-only blocks refuses
-  with a hint to re-extract the members together.
-- `memdiver pipeline run` and MCP `pipeline_run` run the whole pipeline in one call and return
-  its verdict (Recovered / Floor too high / Absent / Inconclusive). Pipeline emit
-  `template="proven"` produces a self-proving plugin when the oracle is a first-party format
-  oracle, and otherwise records a named refusal; the `anchor` default is unchanged.
-- Blind run, keys proven from memory alone: producer `discover_keys_result` (capability
-  `analysis.discover`), CLI `memdiver vol3 discover`, REST job `POST /api/vol3/discover`, MCP
-  `vol3_discover` (WRITE) and Volatility plugin `memdiver.discover`. Differential and keyscan
-  candidates go through memory-only oracles (derived-state `aes`, `hmac-sha256`,
-  `hkdf-sha256`; `--residue` adds SSH packet residue) to proven keys with a role label, plus a
-  verdict per group; `--synthesize-dir` writes a plugin learned from N-1 members and proven on
-  the held-out one. Measured on capture v2b (Dropbear, 4 sessions): `recovered`, 16 keys.
-- AES-192-XTS (48-byte dm-crypt keys): `linux.dmcrypt` (O3 page-cache proof) and the
-  `xts-fsmagic` oracle now decrypt it. OpenSSL has no AES-192-XTS mode, so XTS is built from
-  AES-192 ECB; Linux and cryptsetup accept such volumes (LUKS2 needs `--keyslot-key-size 512`).
-  New claim C-DM5 proves a LUKS2 and a plain AES-192-XTS volume on the new capture v2d.
-- dm-crypt IV modes `plain64be` (XTS and CBC) and ESSIV for XTS (`aes-xts-essiv:sha256`).
-- 48 dm-crypt test vectors written by a real Linux kernel
-  (`tests/fixtures/dmcrypt_kernel_vectors/`, regenerated in Docker by `make_vectors.py`).
-- Capture rig: `--patched-code` (inline hook, ptrace breakpoint and an untouched control, with
-  page-level ground truth) and `--dm-aes192`; capture v2d joins the published data package.
-- Serpent and Twofish dm-crypt keys: `linux.dmcrypt` proves them in XTS and CBC mode (IV modes
-  `plain64`, `plain`, `plain64be`, `essiv:<hash>`), also when LUKS2 keeps the key in the kernel
-  keyring (rebuilt from `serpent_ctx` / `twofish_ctx`). New pure-Python, stdlib-only primitives
-  `serpent`, `twofish` and `blockmodes` in `vol3plugins/linux/secrets/`.
-- VeraCrypt cascades (for example AES-Twofish-Serpent): the stacked dm-crypt layers are linked
-  and proven as one chain through the page cache (`O1+O3:<evidence>:cascade(<n>)`).
-- `linux.dmcrypt --nosymbols` also scans for Serpent and Twofish contexts and proves LUKS keys
-  through the resident header digest (`O1+O2:luks-digest`).
-- The `xts-fsmagic` oracle takes `serpent-` and `twofish-` specs (XTS and CBC); per-cipher costs
-  in `COST_US_BY_CIPHER`. Cascades are not supported by the oracle.
-- 66 Serpent/Twofish dm-crypt test vectors from a real Linux 6.12 kernel (114 in total), plus
-  NESSIE, Twofish reference and Linux testmgr known-answer tests.
-- Capture rig: `--dm-ciphers`; capture v2e (Serpent, Twofish and a VeraCrypt cascade) joins the
-  published data package as its sixth capture. New claim C-DM6 proves all 9 dm-crypt devices of
-  v2e with the ground-truth keys.
-
-- WireGuard transport keys can now be proven from memory alone (`O_pkt`, claim C-WG4): a
-  WireGuard data message still in RAM (type 4, receiver index, counter) whose ChaCha20-Poly1305
-  tag the key reproduces, in the `plaintext`, `ciphertext` or `keepalive` layout. `linux.wireguard`
-  scans the memory layer once for the receiver indices (about 2 s on a 4 GiB image), shows the
-  evidence in `Detail` and in `wireguard.wg-transport.json` (`send_status`/`recv_status`,
-  `*_evidence`; key bytes only for proven directions), and takes `--no-packet-residue` to opt
-  out. The `packet-residue` oracle accepts `protocol="wireguard"` (one 32-byte key, `role=auto`),
-  which also covers wireguard-go keys in synthesized plugins. The hand-written
-  `memdiver.wireguard_go` plugin proves its transport keys the same way (needle
-  `04 00 00 00 || receiver_index` from the keypair's own indices, index-free fallback; verdict
-  `oracle:packet-residue`; same `--no-packet-residue` and `wg-transport.json` fields; about 0.2 s
-  per slice). Absence of residue is never
-  evidence against a key. Also observed outside the gate: on one AArch64 capture (AArch64-capable
-  vol fork) the current keypair is proven, and on one lone-host capture (peer outside the VM) the
-  current `send` key is proven by outgoing packets left encrypted in place.
-- Capture rig: `acquire_dump.sh --wg-lone-host` adds a kernel WireGuard interface (`gtwgL`) whose
-  peer is a Docker container on the capture host (auto-detected, free UDP port, no extra
-  arguments; host `wg-quick` fallback). `secrets_stage.sh` sets it up only when the peer file is
-  present, so other captures are unchanged; helper `tools/vol3_capture/wg_lone_host_peer.sh`.
-- `memdiver.extract` Volatility plugin: `vol -p vol3plugins -f image memdiver.extract --pid N
-  --out x.msl` (or `--comm NAME --out-dir DIR`) writes a per-process `.msl` from a full image,
-  with the image sha256 and pid in its provenance note; one row per file, named refusal rows,
-  never overwrites. Needs MemDiver; no share-class block (C-EXT1).
-- In-image sibling differential: `analysis.sibling_diff` (CLI `memdiver image sibling-diff`,
-  REST job, MCP `image_sibling_diff`) compares N sibling processes of one image as N captures and
-  ranks the non-invariant private regions; the vol plugin `memdiver.sibling_diff` is its front end
-  (needs MemDiver; refuses with a named row without it). Ranks on the ground-truth keys are gated
-  (C-SIB3, C-SIB5); learn on some siblings, prove on an unseen one (C-SIB4).
-- `memdiver.page_sharing`: which processes share which frames, with kernel-pagemap ground truth
-  (C-SIB1, C-SIB2); `--patched-code` lists code pages changed in memory (inline hook, ptrace
-  breakpoint) with PssKB per process (C-PATCH1).
-- `.msl` share-class block (type 0x1F5C, written as an extension segment, spec unchanged): the
-  per-page share classification round-trips losslessly and the slim reader still reads the
-  file (C-MSL5).
-- Robustness matrix `scripts/vol3_matrix.py`: every MemDiver plugin on every public capture under
-  each vol tree, each cell a pass or a named refusal; `--extra` adds columns for `sibling_diff`
-  and `extract` (C-ROB1).
-- Referee for plugins (`memdiver vol3 referee`, REST, MCP `vol3_referee`): scores a plugin's
-  rows against a capture's sidecar ground truth (recall, false rows), with positive and negative
-  controls (C-REF1).
-- Memory-only oracles (proof class D, never `rejected`): `derived-state` (chains `aes`,
-  `hmac-sha256`, `hmac-sha512`, `hkdf-sha256`, `chacha20-keystream`) and `packet-residue` (SSH
-  modes A, C and P, WireGuard mode W).
-- `memdiver.ssh` proves `chacha20-poly1305@openssh.com` keys from memory alone, through a cached
-  key stream or leftover packets (C-SSH3); the role comes from the session structure, and the
-  AES and HMAC-SHA2 sibling-session keys get the same memory-only proofs (C-SSH4).
-- Packet export of tag-verified in-memory packets (`--dump-packets`, `--dump-pcap`) on
-  linux.wireguard, memdiver.ssh, memdiver.wireguard_go; raw + JSON index, optional pcapng with
-  synthetic framing and timestamps, labelled; no pcap is read by any plugin (C-PKT1).
-- Multi-key synthesis (`keys=[...]`, `--keys-file`, `--keys-kind ssh`) writes one plugin for
-  several keys, with a `pointer_path` locator learned from sibling views and a held-out proof
-  on an unseen sibling (C-SIB4).
-- Per-use primitive inlining: a synthesized plugin carries only the primitives its oracles use,
-  so it is smaller (see the trade-off in `docs/vol3/SYNTHESIS.md`).
-- Symbol-free Go heap parser (`AllocatorKind.GOLANG`), with layouts generated from toolchain
-  DWARF.
-- Web UI: a Siblings section in the ImagePanel (find groups, open one in the workspace, run the
-  sibling differential with a per-member table).
-- `scripts/time_to_plugin.py` measures the time from sample to proven plugin.
-- Matrix status `P` for `memdiver.ssh` rows proven in the live acquisition SSH session on the
-  image corpus.
-- `memdiver.keyscan` Volatility 3 plugin and its stdlib scan core
-  `vol3plugins/linux/secrets/keyscan.py`: finds AES-128/192/256 key schedules (natural and
-  word-swapped) and ChaCha20 contexts in a `.msl` slice or in selected processes of an image,
-  with no MemDiver install. Proof is memory-only class D ("live key, role unknown"); test-vector
-  keys are never shown as live. Options `--pid`, `--comm`, `--all-regions`, `--max-mb`,
-  `--max-seconds`, `--export json`, `--export-file`, `--export-unverified` (claim C-SCAN1).
-- `engine/oracle_memory.py` (a memory-only oracle context outside a generated plugin) and
-  `engine/candidate_oracle.py` (a candidate sweep over a sibling differential, default chains
-  aes / hmac-sha256 / hkdf-sha256). Not yet on a surface: the planned discover producer wires them.
-- `memdiver.ssh_hostkeys` Volatility 3 plugin and its stdlib core
-  `vol3plugins/linux/secrets/openssh_shield.py` (with the pure-Python `ed25519.py` and
-  `nist_ec.py` and the new AES-CTR `aes.ctr_crypt`): unshields OpenSSH (>= 8.1) private keys
-  (sshd host keys, `ssh-agent` identities) with the 16 KiB pre-key held in the same process and
-  proves each from the image alone: the serialisation parses with its `01 02 03 ...` padding and
-  the private part re-derives the public key (Ed25519 seed, also against the struct's own
-  `ed25519_pk`; ECDSA `d * G == Q` on the curve; RSA `n == p * q`, `e * d`, `iqmp`). DSA, XMSS,
-  certificate and FIDO `sk-` keys are `unverified` rows; a failed check is `rejected`. Rows carry
-  the `SHA256:` fingerprint as `ssh-keygen -l` prints it, never private bytes. Default scope:
-  every `sshd`, `sshd-session`, `sshd-auth`, `ssh-agent` and `ssh` process (a `.msl` slice is
-  one process); options `--pid`, `--comm`, `--all`, `--all-regions`, `--max-mb`, `--export-dir`
-  (unencrypted OpenSSH private key files, 0600, loadable by `ssh-keygen -y -f`, plus `.pub` and
-  `fingerprints.json`; never overwrites). Needs neither MemDiver nor a crypto library. On
-  captures v2b and v2c: 24 proven rows each (3 host keys x 8 key-holding sshd), the Ed25519
-  fingerprint equal to the host key the capture's OpenSSH client logged (claim C-SSH6). Opt-in
-  `--extra` column of `scripts/vol3_matrix.py` with feature `ssh`; the C-ROB1 default columns are
-  unchanged.
-- Key finder `openssh_shielded_key` (`memdiver keys scan <dump> --finder openssh_shielded_key`;
-  REST and MCP through the same key-finder producer): the `memdiver.ssh_hostkeys` engine on a
-  dump window. Hits carry `key_type`, `key_size`, `verdict`, `checks`, `fingerprint`,
-  `public_key`, `detail`, `prekey_offset`, `shielded_offset`, `shielded_len` and the `proof`
-  block, never private key bytes. On the extracted v2b sshd `.msl` slices it finds the same 3
-  proven keys as the plugin, in the `va` and `vas` views. The struct, its pre-key and its blob
-  must lie in one page-aligned, VA-contiguous window.
-- Synthesis: **thread-rooted pointer paths** (`root: "thread"`; `engine/thread_paths.py`,
-  `engine/thread_frames.py`). A key whose only stable referrer chain starts on a thread stack is
-  reached from a frame record of the thread (`thread[<module>+<return>]@F±<offset> -> hops ->
-  key`: the record whose return address is `module + frame_return` owns the slot; x86_64 `rbp`
-  and arm64 `x29` chains), else from an offset to the thread's SP (`root_kind` `thread_sp`,
-  flagged fragile by `vol3_recipe.thread_sp_only`). Learned only when the earlier stages give no
-  common path: on Windows minidumps as the third heap-bounded stage (module, value, thread) before
-  the 0x800 window; elsewhere after the module-rooted (single key) / value-rooted (multi-key)
-  path and before the anchor, and only when every source carries thread registers. Refusals are
-  named: `thread.no_thread_context`, dead stack below SP (never a root), frame-module build-id
-  mismatch, and `ambiguous` (the path also reaches another plausible key in some thread). The
-  plugin reads threads from `.msl` Thread Context blocks or, with `--pid` on a Linux x86_64
-  image, from each thread's `pt_regs`; other targets skip the paths by name. The frame walk is
-  inlined verbatim from the learner's module and rendered only for recipes with a thread path:
-  every other plugin is byte-identical. Recipe validation accepts `root: "thread"`; the kept
-  label records `root_kind` `thread` / `thread_sp` and `keys.locators` `thread_path`.
-- `memdiver.extract --threads` / `image_extract_process_result(..., threads=True)` /
-  `extract_process_to_msl(..., threads=...)`: opt-in MSL Thread Context blocks (one per thread,
-  main thread first, from the saved `pt_regs` plus `task->thread` TLS bases;
-  `core/image/thread_regs.py`); off by default, so existing slices are unchanged.
+- Added a CPython heap parser with typed objects and support for freed blocks.
+- Added memory-only SSH key discovery and host-key scanning, including Paramiko proof and Wireshark export.
+- Added private-frame analysis for extracted slices and alignment options for consensus.
+- Added an all-in-one pipeline command for CLI and MCP, and a heap filter for glibc user data.
 
 ### Changed
-- Convergence sweep (`engine.convergence.run_convergence_sweep`; CLI `consensus --convergence`,
-  REST `POST /api/analysis/convergence`, `experiment --convergence`) is now **incremental**: one
-  consensus grows over ascending N and each dump is read once (`max(N)` instead of `sum(N)` dump
-  reads, 13.6 vs 44.0 GiB on the 95-dump gocryptfs corpus). Variances come from exact integer byte
-  moments and can differ from the old two-pass float32 build in the last float32 digits; this moves
-  only bytes whose true variance sits on a class bound (variance-only KEY_CANDIDATE counts -3 at
-  N=25 and -2 at N=75 on that corpus; combined/aligned metrics and milestones unchanged).
-  `exact=True` reproduces the previous results bit for bit.
-- `memdiver vol3 discover --hold-out` takes a member id (the 0-based dump index over N dumps, the
-  PID with `--image`) or a process PID that matches exactly one member (the index wins on a
-  conflict). `--synthesize` results carry `synthesis.plugin_path` and the CLI prints that path on
-  stderr; without `--synth-case` the plugin is written to a system temp directory, so move it out
-  when it was derived from private data. The `memdiver.discover` plugin's `hold_out` description
-  is corrected to match.
-- Heap allocator `cpython` is now auto-detected, reduce-ready and enabled for
-  `heap_policy="user_data"` (it was opt-in, ptmalloc2-only for `user_data`; the `Added` entry
-  below describes the original opt-in release). A Python process with a confirmed pymalloc
-  arena detects as `cpython` (ties glibc at 1.0, priority 55 > 50); without validated pools
-  the probe scores 0 and the process stays `ptmalloc2`; non-Python processes are unchanged
-  (same verdict and chunks on real OpenSSH sshd, Dropbear, gocryptfs, wireguard-go, libssh and
-  wolfSSH slices). `search-reduce` / `consensus-begin` accept `--allocator cpython`, and
-  `member_from_source(source)` pairs Python objects at their object extent under `auto`.
-  `user_data` keeps live pymalloc objects and malloc payload, and keeps freed blocks
-  (`residue`), freed malloc chunks and the never-carved pool tail as flagged `free_data`; it
-  drops pool headers and a freed block's first word. On capture v2b all 108 ground-truth SSH
-  key hits of the nine Paramiko processes stay in kept bytes (a ptmalloc2 layout drops the
-  pymalloc-held ones); an `analyze-candidates --align-by file_offset` run over the eight
-  clients cut regions 23,053 -> 7,393 with every key hit kept. Web UI: the heap panel lists
-  `cpython` with its label and the CPython object fields first in the chunk inspector; the
-  candidate / pipeline / key-finder heap-policy selectors offer `user_data`.
-- XTS keys with equal halves (refused by OpenSSL) no longer fall back to pure Python:
-  about 60x faster.
-- Synthesized plugins judge only candidates found in the current scan target, and derived-state
-  checks large passes in one memory sweep (Dropbear multi-key on v2c: 494 s to 25 s).
-- Pipeline task records (`GET /api/tasks/{id}`, `GET /api/tasks/`, `GET /api/pipeline/runs/{id}`)
-  carry an optional `run_summary` (escalation verdict fields and the emit template/refusal, never
-  key bytes), omitted when a run had neither, so default records are unchanged; the web UI
-  rehydrates the escalation verdict and emit refusal from it after a reload, and a WebSocket
-  terminal frame for a task from an earlier server life carries it as `extra`.
-  `emit.template="proven"` with a non-format oracle (BYO script, pcap) now records the refusal
-  `pipeline.emit.proven_needs_format_oracle` in `summary["emit"]` at run start, so it also shows
-  when brute force finds no hit (the emit stage used to skip silently); the run is not failed and
-  the default `template="anchor"` is unchanged.
+- Enabled CPython heap auto-detection, incremental reduction, and user-data filtering.
+
+## [1.2.7] — 2026-11-22
+
+### Added
+- Added Windows segment and NT heap support and user-data filtering. Incremental reduction supports the segment heap.
+- Added Windows static anchors, thread-rooted Volatility synthesis, and opt-in thread context in extracted slices.
+- Added `memdiver --version`.
+
+### Changed
+- Improved the workspace tabs, hex highlights, and Volatility plugin forms.
+- Made convergence sweeps read each dump once. Use `exact=True` to reproduce the previous results.
+- Improved how Volatility Discover pairs keys across dumps and reports the generated plugin path.
+- Split up the pipeline, CLI parsers, and MCP tools, and simplified heap and Volatility integration.
+- Kept escalation verdicts and plugin synthesis refusals visible after reloading a run.
 
 ### Fixed
-- The `scudo` content probe scores 0 on a Windows process (`ntdll.dll` mapped or a `windows`
-  platform); it used to give a false 0.87 on a Windows ssh dump.
-- Heap registry lazy load is now guarded by a lock (`heap/registry.py`): a concurrent first use,
-  such as the web heap panel's parallel detect and summary, could see an empty registry and cache
-  "Unknown allocator, 0 chunks".
-- `linux.dmcrypt` rejected every cipher string in the kernel-API form
-  `capi:<chain>(<cipher>)-<iv>`, AES included; such strings are now accepted.
-- `openssh_newkeys_lines` assigns `MODE IN`/`OUT` by role for the sshd keylog export (an sshd
-  client-to-server key is `IN`).
-- A libmagic race crashed the web backend when ISF probes overlapped; a process-wide lock now
-  guards vol3's magic detection.
-- Opening a second image in one process failed (`_stack_physical` picked an Intel32e layer
-  as the physical one); only Volatility's format stackers are used now.
+- Stopped Scudo from misidentifying Windows heaps and fixed a race during heap detection.
+
+## [1.2.6] — 2026-11-19
+
+### Added
+- Added Serpent, Twofish, VeraCrypt cascades, and more dm-crypt IV modes and kernel test vectors.
+- Added memory-only proof for WireGuard and OpenSSH keys, plus export of verified packets.
+- Added process extraction, sibling comparison, and page-sharing analysis for Volatility images.
+- Added a share-class block to `.msl` and a symbol-free Go heap parser.
+- Added multi-key Volatility synthesis, a plugin referee, and more capture and validation tools.
+- Added ChaCha20 scanning and more PCAP oracles.
+
+### Changed
+- Inlined only the crypto primitives each generated plugin uses.
+- Sped up derived-state checks by scanning memory once.
+- Rejected XTS keys with equal halves instead of falling back to pure Python.
+
+### Fixed
+- Fixed kernel-style dm-crypt cipher names and sshd key direction in exports.
+- Fixed overlapping ISF probes and opening a second image in the same process.
 
 ## [1.2.5] — 2026-11-13
 

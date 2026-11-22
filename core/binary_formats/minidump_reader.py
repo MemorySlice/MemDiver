@@ -575,7 +575,8 @@ class MinidumpReader:
         and file, and an entry whose name cannot be read is skipped (logged).
         """
         buf = self._mmap
-        assert buf is not None
+        if buf is None:
+            raise RuntimeError("Minidump is not mapped")
         file_len = len(buf)
         if rva < 0 or data_size < 4 or rva + 4 > file_len:
             logger.warning("Skipping malformed module list at rva=%d", rva)
@@ -592,7 +593,7 @@ class MinidumpReader:
         for i in range(count):
             image_base, image_size, _checksum, _stamp, name_rva = (
                 _MODULE_PREFIX.unpack_from(buf, base + i * _MODULE_SIZE))
-            name = self._read_minidump_string(name_rva)
+            name = self._read_minidump_string(buf, name_rva)
             if name is None:
                 logger.warning("Skipping module %d: unreadable name at rva=%d",
                                i, name_rva)
@@ -600,10 +601,9 @@ class MinidumpReader:
             info.modules.append(MinidumpModule(
                 base=image_base, size=image_size, name=name))
 
-    def _read_minidump_string(self, rva: int) -> Optional[str]:
+    @staticmethod
+    def _read_minidump_string(buf: mmap.mmap, rva: int) -> Optional[str]:
         """Decode a MINIDUMP_STRING (u32 byte length + UTF-16LE), else None."""
-        buf = self._mmap
-        assert buf is not None
         if rva <= 0 or rva + 4 > len(buf):
             return None
         length = struct.unpack_from("<I", buf, rva)[0]

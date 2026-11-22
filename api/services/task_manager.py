@@ -564,7 +564,8 @@ class TaskManager:
         fails the task).
         """
         pool = self._pool
-        assert pool is not None
+        if pool is None:
+            raise RuntimeError("Task manager process pool is unavailable")
         try:
             return pool.submit(*args)
         except BrokenProcessPool:

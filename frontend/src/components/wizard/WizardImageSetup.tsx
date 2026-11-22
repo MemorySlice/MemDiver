@@ -12,7 +12,7 @@ import { useImageJob } from "@/components/image/useImageJob";
 import { useAppStore } from "@/stores/app-store";
 import { useImageStore } from "@/stores/image-store";
 
-type ProbeOutcome = { key: string; probe: ImageProbe | null; error: string };
+type ProbeOutcome = { probe: ImageProbe | null; error: string };
 
 /** The identity of one probe request: the image, the applied ISF and banner scanning. */
 const probeKey = (path: string, isf: string, banners: boolean) => JSON.stringify([path, isf, banners]);
@@ -25,13 +25,16 @@ export function WizardImageSetup({ path, step }: { path: string; step: string })
   const [appliedIsf, setAppliedIsf] = useState("");
   const [caseDir, setCaseDir] = useState("");
   const [banners, setBanners] = useState(false);
-  // The probe outcome remembers which inputs it answers, so new inputs show no stale
-  // card or error while their probe runs (derived here, never reset in the effect).
-  const [outcome, setOutcome] = useState<ProbeOutcome | null>(null);
   const currentProbeKey = probeKey(path, appliedIsf, banners);
-  const settled = outcome?.key === currentProbeKey ? outcome : null;
-  const probe = settled?.probe ?? null;
-  const error = settled?.error ?? "";
+  const [previousProbeKey, setPreviousProbeKey] = useState(currentProbeKey);
+  const [outcome, setOutcome] = useState<ProbeOutcome | null>(null);
+  // Clear the result for every input transition, including a return to earlier inputs.
+  if (previousProbeKey !== currentProbeKey) {
+    setPreviousProbeKey(currentProbeKey);
+    setOutcome(null);
+  }
+  const probe = outcome?.probe ?? null;
+  const error = outcome?.error ?? "";
   const [dismissed, setDismissed] = useState(false);
   const [view, setView] = useState<"kernel" | "walk" | "physical">("physical");
   const profile = useImageJob<ProfileResult>();
@@ -53,11 +56,10 @@ export function WizardImageSetup({ path, step }: { path: string; step: string })
 
   useEffect(() => {
     let current = true;
-    const key = probeKey(path, appliedIsf, banners);
     void probeImage(path, banners, appliedIsf || undefined).then((result) => {
-      if (current) setOutcome({ key, probe: result, error: "" });
+      if (current) setOutcome({ probe: result, error: "" });
     }).catch((failure) => {
-      if (current) setOutcome({ key, probe: null, error: readableFailure(failure) });
+      if (current) setOutcome({ probe: null, error: readableFailure(failure) });
     });
     return () => { current = false; };
   }, [path, appliedIsf, banners]);

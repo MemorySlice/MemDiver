@@ -56,6 +56,7 @@ subcommand strings: "Strings as a table: one row per string with address, region
 subcommand oracle: "Format oracles (gocryptfs, LUKS, ...) as a BYO-oracle source: list, suggest for a dump, build a spec"
 subcommand inspect: "Low-level dump / structured-MSL inspection views (hex, entropy, region, strings, byte-search, page-states, session-info, vas, processes, modules, handles, xref, structure)"
 {"action": "_HelpAction", "choices": null, "default": null, "dest": "help", "help": "show this help message and exit", "metavar": null, "nargs": 0, "options": ["-h", "--help"], "required": false, "type": null}
+{"action": "_VersionAction", "choices": null, "default": null, "dest": "version", "help": "show program's version number and exit", "metavar": null, "nargs": 0, "options": ["--version"], "required": false, "type": null}
 ## ui
 description: null
 {"action": "_HelpAction", "choices": null, "default": null, "dest": "help", "help": "show this help message and exit", "metavar": null, "nargs": 0, "options": ["-h", "--help"], "required": false, "type": null}

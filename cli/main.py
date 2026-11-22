@@ -4,6 +4,7 @@ import argparse
 import logging
 import sys
 
+from memdiver import __version__
 from memdiver.core.service_errors import CapabilityError
 
 from ._shared import _setup_logging, to_cli_exit
@@ -96,6 +97,7 @@ def _build_parser() -> argparse.ArgumentParser:
     subcommand order of ``memdiver --help``.
     """
     parser = argparse.ArgumentParser(prog="memdiver", description="MemDiver — Memory dump analysis platform")
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     sub = parser.add_subparsers(dest="command")
     add_dataset_parsers(sub)
     add_consensus_parsers(sub)
