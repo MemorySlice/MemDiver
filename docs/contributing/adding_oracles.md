@@ -22,7 +22,7 @@ stateful interface above. Its configuration selects a *verification resource*
 by name.
 
 ```toml
-resource_type = "tls-pcap"        # the only built-in type
+resource_type = "tls-pcap"        # the only built-in type (TLS over TCP + QUIC)
 pcap = "/path/to/session.pcap"
 ```
 

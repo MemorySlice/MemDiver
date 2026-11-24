@@ -4,9 +4,10 @@ Implements the engine ``Oracle`` shape (``verify(bytes) -> bool``) so it plugs
 straight into the existing brute-force loop, but instead of running
 user-supplied Python it runs first-party, data-driven logic: for each challenge
 a resource yields, derive the concrete record key from the raw candidate (TLS
-1.2 via ``derive_tls12_keys``, TLS 1.3 via ``derive_tls13_record_keys``) and
-confirm it against the captured record — an AEAD tag check through the C1
-verifiers, or an HMAC+padding check for the older TLS 1.2 CBC suites.
+1.2 via ``derive_tls12_keys``, TLS 1.3 via ``derive_tls13_record_keys``, TLS 1.3
+over QUIC via ``derive_quic_packet_keys``) and confirm it against the captured
+record or packet — an AEAD tag check through the C1 verifiers, or an HMAC+padding
+check for the older TLS 1.2 CBC suites.
 
 Extensibility: a challenge whose ``derivation`` is ``None`` treats the candidate
 as the raw key and judges via its ``success`` strategy (the seam a future
@@ -20,6 +21,17 @@ import hmac
 import logging
 from typing import Dict, List, Optional
 
+from memdiver.core.kdf_quic import (
+    MIN_PROTECTED_LEN,
+    HP_SAMPLE_LEN,
+    HP_SAMPLE_OFFSET,
+    QuicPacketKeys,
+    candidate_packet_numbers,
+    derive_quic_packet_keys,
+    header_protector,
+    packet_nonce,
+    remove_header_protection,
+)
 from memdiver.core.kdf_tls import (
     Tls12SuiteParams,
     derive_tls12_keys,
@@ -72,6 +84,9 @@ class ResourceOracle:
         self._raw: List[DecryptionChallenge] = []
         self._tls12_groups: Dict[tuple, List[DecryptionChallenge]] = {}
         self._tls13_groups: Dict[object, List[DecryptionChallenge]] = {}
+        # QUIC packets: one group per (QUIC version, suite) -- the packet keys
+        # depend on both (RFC 9369 changed the labels), nothing else.
+        self._quic_groups: Dict[tuple, List[DecryptionChallenge]] = {}
         for ch in challenges:
             d = ch.derivation
             if d is None:
@@ -81,6 +96,9 @@ class ResourceOracle:
                 self._tls12_groups.setdefault(sig, []).append(ch)
             elif d.protocol == "TLS" and d.version == "13":
                 self._tls13_groups.setdefault(d.cipher_suite, []).append(ch)
+            elif d.protocol == "QUIC":
+                sig = (d.version, d.cipher_suite)
+                self._quic_groups.setdefault(sig, []).append(ch)
         self._count = len(challenges)
         if not self._count:
             logger.warning("ResourceOracle built with zero challenges — will never confirm")
@@ -108,6 +126,13 @@ class ResourceOracle:
             for suite, records in self._tls13_groups.items():
                 rk = self._derive_tls13(candidate, suite)
                 if rk is not None and any(self._check_tls13(rk, ch) for ch in records):
+                    return True
+            for (quic_version, suite), packets in self._quic_groups.items():
+                qk = self._derive_quic(candidate, suite, quic_version)
+                if qk is None:
+                    continue
+                mask_of = header_protector(qk)
+                if any(self._check_quic(qk, mask_of, ch) for ch in packets):
                     return True
         return False
 
@@ -245,3 +270,52 @@ class ResourceOracle:
         """Confirm one TLS 1.3 record against already-derived record keys *rk*."""
         nonce = _xor_iv_seq(rk.iv, ch.derivation.seq_num)
         return self._aead_confirms(rk.suite.verifier, rk.key, nonce, ch)
+
+    # -- TLS 1.3 over QUIC ------------------------------------------------- #
+
+    @staticmethod
+    def _derive_quic(candidate, suite, quic_version) -> Optional[QuicPacketKeys]:
+        try:
+            return derive_quic_packet_keys(candidate, suite, quic_version)
+        except Exception:
+            return None
+
+    @staticmethod
+    def _check_quic(qk: QuicPacketKeys, mask_of, ch: DecryptionChallenge) -> bool:
+        """Confirm one QUIC packet against already-derived packet keys *qk*.
+
+        The challenge carries the packet split at the packet-number field
+        (``ch.aad`` = header with its first byte still protected,
+        ``ch.ciphertext`` = protected packet number + payload + tag) and the
+        packet's position in its packet-number space as ``seq_num``. Header
+        protection depends on the candidate (``hp`` is derived from it), so it is
+        removed here, per candidate: the reserved bits -- and, for 1-RTT, the
+        key-phase bit, since the resource only emits packets from before any key
+        update -- must come out zero, which discards most wrong candidates
+        before the AEAD. The packet number is then recovered from the position
+        (``candidate_packet_numbers``) and the payload's tag decides, through the
+        same C1 verifier the TLS paths use.
+        """
+        protected = ch.ciphertext
+        if len(protected) < MIN_PROTECTED_LEN or not ch.aad:
+            return False
+        sample = protected[HP_SAMPLE_OFFSET : HP_SAMPLE_OFFSET + HP_SAMPLE_LEN]
+        try:
+            header = remove_header_protection(
+                ch.aad, protected, mask_of(sample), require_key_phase_zero=True
+            )
+        except Exception:
+            return False
+        if header is None:
+            return False
+        verifier = VERIFIER_REGISTRY.get(qk.suite.verifier)
+        if verifier is None:
+            return False
+        body = protected[header.pn_length :]
+        for pn in candidate_packet_numbers(ch.derivation.seq_num, header):
+            if verifier.verify(
+                qk.key, body, b"", None,
+                nonce=packet_nonce(qk.iv, pn), aad=header.aad, tag=None,
+            ) is True:
+                return True
+        return False

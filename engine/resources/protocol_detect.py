@@ -57,11 +57,15 @@ _UNDECRYPTABLE_DETAILS: Dict[str, str] = {
 #: (:data:`~memdiver.engine.resources.pcap_adapters.ADAPTERS`), so a protocol is one
 #: entry there. This is a NAMING CONVENTION, not a capability claim: whether any of
 #: these can be built is answered by the registry at report time. Only ``"tls-pcap"``
-#: ships in-tree as a resource of its own; the rest are the names an out-of-tree
-#: oracle should choose so that detection can point a user at it. ``""``: a cleartext
-#: or unidentified protocol.
+#: ships in-tree as a resource of its own, and it covers QUIC too (QUIC carries TLS
+#: 1.3, and the resource reads it from UDP), so ``"quic"`` names it instead of the
+#: adapter's ``quic-pcap``; the rest are the names an out-of-tree oracle should
+#: choose so that detection can point a user at it. Two protocols may name the same
+#: type -- a caller that compares candidates must compare their resource types, not
+#: count protocols. ``""``: a cleartext or unidentified protocol.
 PROTOCOL_RESOURCE_TYPES: Dict[str, str] = {
     **{adapter.protocol: adapter.resource_type for adapter in ADAPTERS.values()},
+    "quic": "tls-pcap",
     **{protocol: "" for protocol in _UNDECRYPTABLE_DETAILS},
 }
 

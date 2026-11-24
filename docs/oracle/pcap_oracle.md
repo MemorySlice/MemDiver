@@ -2,9 +2,11 @@
 
 The built-in pcap oracle checks a candidate against captured TLS records. It
 derives the record keys and tests whether they authenticate and decrypt the
-records. It supports TLS 1.3, TLS 1.2 GCM, and TLS 1.2 CBC. MemDiver parses the
-capture as data and runs the built-in oracle outside the sandbox used for
-[user-supplied Python oracles](interface.md).
+records. It supports TLS 1.3, TLS 1.2 GCM, and TLS 1.2 CBC over TCP. It also
+supports TLS 1.3 inside QUIC (v1 and v2) over UDP, see
+[TLS 1.3 over QUIC](#tls-13-over-quic).
+MemDiver parses the capture as data and runs the built-in oracle outside the
+sandbox used for [user-supplied Python oracles](interface.md).
 
 :::{note}
 The pcap oracle's `dpkt` parser ships in the default `pip install memdiver`, so no
@@ -281,6 +283,57 @@ memdiver brute-force … --pcap traffic.pcap --key-sizes 32 --stride 1 -o hits.j
 One deliberate exception: the **Replicate gocryptfs IMF** recipe in the web
 UI still pins `stride 8`. The published result used that setting, and the
 recipe exists to reproduce it.
+
+## TLS 1.3 over QUIC
+
+Browsers and Cronet-based apps send much of their HTTPS over QUIC (HTTP/3).
+QUIC carries a TLS 1.3 handshake. Thus its traffic secrets are the same as in a
+TLS session over TCP: `CLIENT_/SERVER_HANDSHAKE_TRAFFIC_SECRET`,
+`CLIENT_/SERVER_TRAFFIC_SECRET_0` and `CLIENT_EARLY_TRAFFIC_SECRET`. The pcap
+oracle verifies them against the QUIC connections of a capture with the same
+`resource_type = "tls-pcap"`. It does this in the same run as the TCP sessions,
+and you do not have to turn it on. The arm step lists the QUIC sessions next to
+the TCP sessions, with `"transport": "quic"` on each session.
+
+How the oracle reads and verifies a QUIC session:
+
+- **Handshake facts.** Anyone can derive the keys of the QUIC Initial packets
+  from the first Destination Connection ID of the client (RFC 9001 §5.2). The
+  parser opens these packets and reassembles their CRYPTO frames. This also
+  works when a client splits a large ClientHello over several Initial packets
+  and sends them out of order. The parser reads the ClientHello random, the
+  ServerHello random and the cipher suite. It follows a Retry and a
+  HelloRetryRequest.
+- **Challenges.** Each Handshake, 0-RTT and 1-RTT packet is one challenge.
+  There is no sequence window: the packet type names the key epoch, and the
+  packet carries its packet number. For a QUIC session, `--pcap-max-records`
+  counts *packets* in each direction.
+- **Verification.** For each candidate, the oracle expands the QUIC packet keys
+  (`"quic key"`, `"quic iv"` and `"quic hp"`, or `"quicv2 …"` for QUIC v2). It
+  removes the header protection with the header-protection key of the
+  candidate. The reserved bits must then be zero, and for 1-RTT also the
+  key-phase bit. The oracle recovers the packet number from the position of the
+  packet in its packet-number space. It accepts the candidate when the AEAD tag
+  is valid.
+
+These cases are not covered:
+
+- QUIC versions other than v1 and v2. The oracle reports them as skipped with
+  `reason: "unsupported_quic_version"`.
+- Connection migration to a new 4-tuple.
+- Packets after a key update.
+
+Raw packet keys (a 16- or 32-byte AES key instead of a traffic secret) cannot be
+verified against QUIC. To remove the header protection, the oracle needs the
+separate `hp` key. Only the secret gives that key.
+
+To verify only TLS over TCP, set `quic = false` in an oracle config:
+
+```toml
+resource_type = "tls-pcap"
+pcap = "/abs/path/to/traffic.pcap"
+quic = false
+```
 
 ## Restricting to one session
 

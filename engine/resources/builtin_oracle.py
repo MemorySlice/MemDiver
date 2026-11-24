@@ -2,7 +2,10 @@
 
 Built-in capture resources include TLS, DTLS, WireGuard, and OpenVPN.
 A capture config names the resource type and the capture path. TLS
-also accepts a client random and caps on records and challenges.
+also accepts a client random and caps on records and challenges, and
+reads TLS 1.3 carried over QUIC on UDP as well (``quic``, on by default;
+``quic = false`` keeps the parse to TLS over TCP). For a QUIC session the
+record cap counts packets.
 
 Discover third-party factories from the ``memdiver.oracles`` entry-point
 group on first use. Keep the factory provenance for the oracle loader.
@@ -204,6 +207,14 @@ def _tls_pcap_factory(config: dict) -> Any:
     # resource stores it for reporting and never applies it when emitting.
     if config.get("max_challenges") is not None:
         kwargs["max_challenges"] = int(config["max_challenges"])
+    # A TOML/JSON boolean only: ``bool("false")`` is True, so a quoted string
+    # would silently do the opposite of what it says.
+    if config.get("quic") is not None:
+        if not isinstance(config["quic"], bool):
+            raise ValueError(
+                f"quic must be true or false (got {config['quic']!r})"
+            )
+        kwargs["include_quic"] = config["quic"]
     return TlsPcapResource(pcap, client_random=client_random, **kwargs)
 
 

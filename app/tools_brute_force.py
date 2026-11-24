@@ -67,11 +67,12 @@ def _validate_pcap_caps(
 
 
 #: The verification resource every pcap run uses unless told otherwise -- the
-#: first-party TLS-over-TCP one. Named here, once, because it is now the default
-#: of four things that must agree: :func:`_pcap_oracle_config`,
-#: :func:`brute_force`, :func:`n_sweep`, and the MCP/CLI spellings of the last
-#: two. (``builtin_oracle.build_resource`` keeps its own identical default for
-#: the config-file path, which never passes through a producer.)
+#: first-party one for TLS over TCP and TLS 1.3 over QUIC. Named here, once,
+#: because it is now the default of four things that must agree:
+#: :func:`_pcap_oracle_config`, :func:`brute_force`, :func:`n_sweep`, and the
+#: MCP/CLI spellings of the last two. (``builtin_oracle.build_resource`` keeps
+#: its own identical default for the config-file path, which never passes
+#: through a producer.)
 DEFAULT_RESOURCE_TYPE = "tls-pcap"
 
 
@@ -215,18 +216,22 @@ def _pcap_protocol_refusal(
     candidates = detect_protocols(pcap_path)
     decryptable = tuple(c for c in candidates if c.decryptable)
     registered = list(registered_resource_types())
+    # The choice is between RESOURCE TYPES, not protocols: ``tls-pcap`` reads
+    # both TLS-over-TCP and QUIC, so a capture holding the two offers one type,
+    # and demanding a pick between identical names would be a dead end.
+    offered = list(dict.fromkeys(c.resource_type for c in decryptable))
 
-    if len(decryptable) > 1:
+    if len(offered) > 1:
         return CapabilityError(
-            f"capture {pcap_path!r} carries {len(decryptable)} protocols this "
+            f"capture {pcap_path!r} carries {len(offered)} protocols this "
             f"build can decrypt; name one with "
-            f"resource_type ({[c.resource_type for c in decryptable]}). There "
+            f"resource_type ({offered}). There "
             f"is no default on purpose: verifying a key against the wrong "
             f"protocol's records reports a real key as unconfirmed. Found: "
             f"{'; '.join(c.describe() for c in decryptable)}.",
             category=ErrorCategory.PRECONDITION,
         )
-    if len(decryptable) == 1 and decryptable[0].resource_type != resource_type:
+    if len(offered) == 1 and offered[0] != resource_type:
         only = decryptable[0]
         return CapabilityError(
             f"capture {pcap_path!r} holds no {resource_type!r} session, but it "

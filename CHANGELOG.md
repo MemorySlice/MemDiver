@@ -7,6 +7,28 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 - `memdiver.ssh.SSHKeys --fast`: an opt-in, not exhaustive Tier A proof (`oracle:ssh-kdf-consistency`) for triage. It drops `(K, H, session_id)` candidates whose `H` or `session_id` length matches no known kex hash, tries `session_id == H` first, screens each candidate with only the first hash block of each key A–F (6 hashes instead of the full expansion; searched aligned, normal and word-swapped, and in the window around its struct), fully derives only candidates with a hit and checks them with the default pipeline, and skips further tuples of an exchange already proven. Accepted losses: a key found only as its second 32-byte half (e.g. a lone `chacha20-poly1305` K1 copy), extra rows from duplicate tuples of a settled exchange, and a rekey tuple whose `session_id` came from an earlier kex with a different hash size. On the v2f traffic image (`--export wireshark`, all 69 processes, 32 analysed) 80.1 s default vs 66.7 s with `--fast`, with `-r json` output and `ssh_keys.wireshark.log` byte-identical. The default (no flag) proof is unchanged and exhaustive; use it for evidence and validation.
+- The first-party pcap oracle (`resource_type = "tls-pcap"`) verifies TLS 1.3
+  carried over QUIC (v1, RFC 9000/9001, and v2, RFC 9369) alongside TLS over TCP,
+  in one run. `engine/resources/quic_pcap.py` reads UDP associations, opens the
+  Initial packets with the public Initial keys and takes ClientHello.random,
+  ServerHello.random and the cipher suite from the reassembled CRYPTO frames
+  (Retry and HelloRetryRequest included); every Handshake, 0-RTT and 1-RTT packet
+  becomes one challenge (`DerivationContext(protocol="QUIC")`, no sequence
+  window). `ResourceOracle` expands a candidate into QUIC packet keys, removes
+  header protection per candidate (reserved / key-phase bits as a pre-filter) and
+  confirms through the existing AEAD verifiers. The arithmetic lives in
+  `core/kdf_quic.py` and is pinned to the RFC 9001 / RFC 9369 test vectors.
+  `describe_capture` session dicts gain `transport` (`"tcp"` / `"quic"`);
+  `describe_sessions` keeps its frozen key set (a QUIC session fills it with
+  `version: "13"` and protected-packet counts); `flow_count` adds the UDP flows of
+  QUIC associations; new skip reason `unsupported_quic_version`. On by default;
+  oracle config `quic = false` (or `TlsPcapResource(include_quic=False)`)
+  restores the TCP-only parse. Protocol detection now names `tls-pcap` for QUIC,
+  and the multi-protocol refusal compares resource types, so a capture holding
+  TLS and QUIC no longer asks to choose between two spellings of the same type.
+  Fixtures: `tests/fixtures/pcap_quic/` (aioquic connections over the version /
+  suite / Retry / 0-RTT matrix, and a headless-Chromium HTTP/3 connection, each
+  with the secrets that must verify; generators included).
 
 ### Changed
 - `memdiver.ssh.SSHKeys` default output is a session overview. Under the `vol` command line with the default renderer it prints a text overview: processes read, analysed and with recovered material; one line per SSH session (the keys that both ends of a connection hold are joined, e.g. a Paramiko client and its Dropbear server) with its processes, cipher, best check, unverified count and key-log status; the material records per kind; the verification legend; the Wireshark export; and the files written. `--details` adds one block per session with its key records (PID, process, direction, material, value fingerprint, address, verification such as `KDF match`, `Peer KDF (PID n)`, `Structure`), a legend, the provenance per process and the export status. `--full-keys` prints the full key hex there. The text mode also writes `ssh_keys.report.txt` to the `-o` directory: the overview, then per session, process and key the full key hex (ChaCha20 as `K2`/`K1` lines), every address, the copy count, each full `Proven` verdict and `Detail` once per process, an `Exports` section and a `Legend`. `--no-report` skips the file. `--view` is removed: with a machine renderer (`-r json`, `-r csv`, `-r pretty`, `-r none`) and in library use the plugin always gives the flat 14-column rows with full hex and `Detail`, unchanged; passing `--view` is now an argument error. MemDiver no longer adds `--view rows` to its runs (`engine.vol3_subproc.with_flat_view` and `FLAT_VIEW_ARGS` are removed); its runs use `-r json` and get the flat rows. Each key row (and each `--export json` row) gains a `context` field naming the per-process locator its keys came from. New option `--summary {auto,always,never}`: with a machine renderer it prints the overview on stderr after the rows (stdout stays clean for `-r json` / `-r csv`); `auto` (the default) only when run from the `vol` command line with stderr on a terminal, `always` also for e.g. `&> run.log`. MemDiver's web UI and tools run `vol` with stderr piped and get no overview. The flat output was hard to read: long `Detail`, 128-hex-digit keys, and one session split across processes.

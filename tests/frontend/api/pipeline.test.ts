@@ -117,7 +117,8 @@ describe("PcapValidateResult accounting fields", () => {
  * The skip reasons are a CLOSED union, so a literal that does not exist on the
  * backend is a compile error rather than a row the UI silently cannot label.
  * These are the exact strings ``TlsPcapResource._note_skipped`` is called with
- * (engine/resources/tls_pcap.py) -- pinned here because a wrong literal in a
+ * (engine/resources/tls_pcap.py, and engine/resources/quic_pcap.py for the
+ * QUIC half) -- pinned here because a wrong literal in a
  * closed union is worse than no union at all: it type-checks and then never
  * matches a real response.
  */
@@ -130,10 +131,11 @@ describe("PcapSkipReason", () => {
     "unsupported_cipher_suite",
     "no_change_cipher_spec",
     "client_random_mismatch",
+    "unsupported_quic_version",
   ];
 
   it("covers every reason the parser can emit", () => {
-    expect(reasons).toHaveLength(7);
+    expect(reasons).toHaveLength(8);
     expect(new Set(reasons).size).toBe(reasons.length);
   });
 

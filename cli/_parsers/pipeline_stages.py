@@ -183,8 +183,9 @@ def add_pipeline_stage_parsers(sub) -> None:
                     "verification work, so it is set explicitly, never by default")
     bf.add_argument("--resource-type", default=DEFAULT_RESOURCE_TYPE,
                     help="Registered verification resource the capture is read "
-                    "through (default: tls-pcap, the first-party TLS-over-TCP "
-                    "one). Only change it when the capture holds a protocol "
+                    "through (default: tls-pcap, the first-party one for TLS "
+                    "over TCP and TLS 1.3 over QUIC). Only change it when the "
+                    "capture holds a protocol "
                     "another installed resource handles: "
                     "'inspect-pcap --protocols' lists what a capture holds and "
                     "which resource_type can decrypt each")
@@ -240,8 +241,9 @@ def add_pipeline_stage_parsers(sub) -> None:
                     "all sessions (default: uncapped)")
     ns.add_argument("--resource-type", default=DEFAULT_RESOURCE_TYPE,
                     help="Registered verification resource the capture is read "
-                    "through (default: tls-pcap, the first-party TLS-over-TCP "
-                    "one). Only change it when the capture holds a protocol "
+                    "through (default: tls-pcap, the first-party one for TLS "
+                    "over TCP and TLS 1.3 over QUIC). Only change it when the "
+                    "capture holds a protocol "
                     "another installed resource handles: "
                     "'inspect-pcap --protocols' lists what a capture holds and "
                     "which resource_type can decrypt each")

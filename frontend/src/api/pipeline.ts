@@ -466,6 +466,11 @@ export interface PcapSession {
   // so a later session can legitimately report 0 here.
   challenges_available?: number;
   challenges_returned?: number;
+  // Which transport the session was read from: ``"tcp"`` (TLS records in a
+  // reassembled TCP stream) or ``"quic"`` (TLS 1.3 inside a QUIC connection on
+  // UDP; the app-record counts are then protected packets, one challenge each).
+  // Added by ``describe_capture``; optional for the same reason as above.
+  transport?: "tcp" | "quic";
   // The C2 byte-addressed view: which bytes of this handshake could be hunted
   // for in a memory dump, and where on the wire each came from. Present ONLY
   // when the request asked for it (``validatePcap(path, {includeFields: true})``
@@ -587,6 +592,10 @@ export interface PcapFieldIndexEntry {
  * ``client_random_mismatch`` requires a pinned resource, which the arm producer
  * does not do, so expect it from a run rather than from this response.
  *
+ * ``unsupported_quic_version`` comes from the QUIC half of the parser: an
+ * association that speaks QUIC, but only in versions (drafts, grease) without
+ * known packet protection. QUIC entries carry ``transport: "quic"``.
+ *
  * ``no_cipher_suite`` and ``short_random`` are defensive guards the bundled
  * dpkt cannot actually produce (it always yields a 32-byte random and an int
  * suite code, and a short random surfaces as ``no_server_hello``). They stay
@@ -600,7 +609,8 @@ export type PcapSkipReason =
   | "short_random"
   | "unsupported_cipher_suite"
   | "no_change_cipher_spec"
-  | "client_random_mismatch";
+  | "client_random_mismatch"
+  | "unsupported_quic_version";
 
 /**
  * One piece of work the parser saw but could not use. ``flow`` is the

@@ -6,7 +6,9 @@ retains the same fields and values when the caller requests detection.
 Use synthetic captures and a committed TLS 1.3 capture to check protocol
 names and flow counts. The resource registry determines which protocols
 have a verifier. If several protocols have verifiers, the verification
-tools ask the caller to select one with ``resource_type``.
+tools ask the caller to select one with ``resource_type``. QUIC is
+decryptable by ``tls-pcap``, which reads TLS 1.3 over QUIC; SSH has no
+in-tree resource and is the unregistered protocol in these tests.
 """
 
 from __future__ import annotations
@@ -106,6 +108,9 @@ _DTLS_RECORD = b"\x16\xfe\xfd" + b"\x00" * 10
 #: Bytes that are not any protocol we sniff for: no TLS record version, no
 #: HTTP start line, no SSH banner, and neither QUIC nor DTLS bits.
 _OPAQUE = b"\x00\x01\x02\x03" * 16
+#: An SSH identification string: detected as ``ssh``, whose ``ssh-pcap`` resource
+#: nothing in-tree registers -- the stand-in for "a protocol no oracle decrypts".
+_SSH_BANNER = b"SSH-2.0-OpenSSH_9.6\r\n"
 
 
 @pytest.fixture
@@ -259,10 +264,10 @@ def test_quic_is_recognised_from_its_long_header(tmp_path):
     ])
     candidates = detect_protocols(path)
     assert [c.protocol for c in candidates] == ["quic"]
-    assert candidates[0].resource_type == "quic-pcap"
-    # Nothing in-tree decrypts QUIC, and the report says so rather than
-    # advertising a resource that does not exist.
-    assert candidates[0].decryptable is False
+    # QUIC carries TLS 1.3, and the first-party pcap resource reads it from
+    # UDP, so detection points at the same type it uses for TLS over TCP.
+    assert candidates[0].resource_type == "tls-pcap"
+    assert candidates[0].decryptable is True
     assert "version 0x00000001" in candidates[0].evidence[0]
 
 
@@ -282,10 +287,10 @@ def test_a_mixed_capture_reports_every_protocol_decryptable_first(tmp_path):
         *_tcp_exchange(_TLS_RECORD, _TLS_RECORD),
         *_tcp_exchange(_OPAQUE, _OPAQUE, client_port=CLIENT_PORT + 1),
         *_tcp_exchange(_OPAQUE, _OPAQUE, client_port=CLIENT_PORT + 2),
-        _udp_frame(CLIENT_IP, SERVER_IP, CLIENT_PORT, 443, _QUIC_INITIAL),
+        *_tcp_exchange(_SSH_BANNER, _SSH_BANNER, client_port=CLIENT_PORT + 3),
     ])
     candidates = detect_protocols(path)
-    assert [c.protocol for c in candidates] == ["tls", "tcp", "quic"]
+    assert [c.protocol for c in candidates] == ["tls", "tcp", "ssh"]
     assert [c.flows for c in candidates] == [1, 2, 1]
     assert [c.decryptable for c in candidates] == [True, False, False]
 
@@ -355,18 +360,17 @@ def test_a_newly_registered_resource_type_makes_its_protocol_decryptable(
     tmp_path, extra_resource_type,
 ):
     """Mark a recognized protocol decryptable after its resource type is registered."""
-    path = _write_pcap(tmp_path / "quic.pcap", [
-        _udp_frame(CLIENT_IP, SERVER_IP, CLIENT_PORT, 443, _QUIC_INITIAL),
-    ])
+    path = _write_pcap(tmp_path / "ssh.pcap",
+                       _tcp_exchange(_SSH_BANNER, _SSH_BANNER, client_port=CLIENT_PORT + 3))
     assert detect_protocols(path)[0].decryptable is False
 
-    extra_resource_type("quic-pcap")
+    extra_resource_type("ssh-pcap")
     only = detect_protocols(path)[0]
-    assert only.protocol == "quic"
+    assert only.protocol == "ssh"
     assert only.decryptable is True
     # Decryptable, but NOT trusted: an out-of-tree factory keeps the load
     # sandbox (the provenance rule C4b established).
-    assert builtin_oracle.is_first_party_resource_type("quic-pcap") is False
+    assert builtin_oracle.is_first_party_resource_type("ssh-pcap") is False
 
 
 def test_the_resource_type_table_covers_every_detectable_protocol():
@@ -378,12 +382,19 @@ def test_the_resource_type_table_covers_every_detectable_protocol():
 
 
 def test_detection_names_come_from_the_capture_adapter_table():
-    """One entry per protocol: the adapter that verifies a protocol also names it here."""
+    """One entry per protocol: the adapter that verifies a protocol also names it here.
+
+    The one deliberate exception is QUIC: its secrets are verified by the
+    first-party ``tls-pcap`` resource (TLS 1.3 over QUIC), so detection names
+    that type rather than the adapter's ``quic-pcap``.
+    """
     from memdiver.engine.resources import protocol_detect
     from memdiver.engine.resources.pcap_adapters import ADAPTERS
 
+    overridden = {"quic": "tls-pcap"}
     for adapter in ADAPTERS.values():
-        assert PROTOCOL_RESOURCE_TYPES[adapter.protocol] == adapter.resource_type
+        expected = overridden.get(adapter.protocol, adapter.resource_type)
+        assert PROTOCOL_RESOURCE_TYPES[adapter.protocol] == expected
         assert protocol_detect._PROTOCOL_DETAILS[adapter.protocol] == adapter.detection
         assert "{n}" in adapter.detection
     undecryptable = set(PROTOCOL_RESOURCE_TYPES) - set(ADAPTERS)
@@ -463,17 +474,17 @@ def test_brute_force_points_at_the_one_resource_type_that_could_work(
 
     Report a precondition error so the caller can change the selection.
     """
-    extra_resource_type("quic-pcap")
-    path = _write_pcap(tmp_path / "quic.pcap", [
-        _udp_frame(CLIENT_IP, SERVER_IP, CLIENT_PORT, 443, _QUIC_INITIAL),
+    extra_resource_type("dtls-pcap")
+    path = _write_pcap(tmp_path / "dtls.pcap", [
+        _udp_frame(CLIENT_IP, SERVER_IP, CLIENT_PORT, 4433, _DTLS_RECORD),
     ])
     with pytest.raises(CapabilityError) as excinfo:
         _run_brute_force(tmp_path, path)
 
     message = str(excinfo.value)
     assert excinfo.value.category is ErrorCategory.PRECONDITION
-    assert "resource_type='quic-pcap'" in message
-    assert "quic" in message
+    assert "resource_type='dtls-pcap'" in message
+    assert "dtls" in message
 
 
 def test_brute_force_refuses_to_pick_between_two_decryptable_protocols(
@@ -483,7 +494,30 @@ def test_brute_force_refuses_to_pick_between_two_decryptable_protocols(
 
     The diagnostic lists both supported protocol resources.
     """
-    extra_resource_type("quic-pcap")
+    extra_resource_type("dtls-pcap")
+    path = _write_pcap(tmp_path / "mixed.pcap", [
+        *_tcp_exchange(_TLS_RECORD, _TLS_RECORD),
+        _udp_frame(CLIENT_IP, SERVER_IP, CLIENT_PORT, 4433, _DTLS_RECORD),
+    ])
+    with pytest.raises(CapabilityError) as excinfo:
+        _run_brute_force(tmp_path, path)
+
+    message = str(excinfo.value)
+    assert excinfo.value.category is ErrorCategory.PRECONDITION
+    assert "2 protocols" in message
+    assert "tls-pcap" in message and "dtls-pcap" in message
+    assert "no default on purpose" in message
+
+
+def test_tls_and_quic_share_one_resource_type_so_the_refusal_does_not_ask(tmp_path):
+    """Two protocols, ONE resource type: there is nothing to choose between.
+
+    ``tls-pcap`` reads TLS over TCP and over QUIC, so a capture holding both
+    (and no minable handshake in either) already went through the only type
+    that could help. Demanding a pick between ``['tls-pcap', 'tls-pcap']``
+    would be a dead end; the refusal instead reports what is there, as for any
+    capture the resource that was used cannot read.
+    """
     path = _write_pcap(tmp_path / "mixed.pcap", [
         *_tcp_exchange(_TLS_RECORD, _TLS_RECORD),
         _udp_frame(CLIENT_IP, SERVER_IP, CLIENT_PORT, 443, _QUIC_INITIAL),
@@ -492,22 +526,23 @@ def test_brute_force_refuses_to_pick_between_two_decryptable_protocols(
         _run_brute_force(tmp_path, path)
 
     message = str(excinfo.value)
-    assert excinfo.value.category is ErrorCategory.PRECONDITION
-    assert "2 protocols" in message
-    assert "tls-pcap" in message and "quic-pcap" in message
-    assert "no default on purpose" in message
+    assert excinfo.value.category is ErrorCategory.INVALID_INPUT
+    assert "no complete TLS handshake found" in message
+    assert "QUIC connection" in message
+    assert "quic" in message and "tls" in message
+    assert "protocols this build can decrypt" not in message
 
 
 def test_the_refusal_is_shared_by_n_sweep(tmp_path, extra_resource_type):
     """One helper, two producers: a sweep and a brute force must not describe
     the same capture differently — a user comparing the two errors would
     reasonably conclude one of them is broken."""
-    extra_resource_type("quic-pcap")
+    extra_resource_type("dtls-pcap")
     dump = tmp_path / "dump.bin"
     dump.write_bytes(b"\x00" * 4096)
     path = _write_pcap(tmp_path / "mixed.pcap", [
         *_tcp_exchange(_TLS_RECORD, _TLS_RECORD),
-        _udp_frame(CLIENT_IP, SERVER_IP, CLIENT_PORT, 443, _QUIC_INITIAL),
+        _udp_frame(CLIENT_IP, SERVER_IP, CLIENT_PORT, 4433, _DTLS_RECORD),
     ])
     with pytest.raises(CapabilityError) as excinfo:
         tools_pipeline.n_sweep(
@@ -550,9 +585,9 @@ def test_the_producers_accept_the_resource_type_the_refusal_demands():
 def test_the_resource_type_reaches_the_oracle_config():
     """Check that the selected resource type reaches the shared oracle configuration."""
     config = tools_pipeline._pcap_oracle_config(
-        "/c/session.pcap", None, None, None, "quic-pcap"
+        "/c/session.pcap", None, None, None, "ssh-pcap"
     )
-    assert config["resource_type"] == "quic-pcap"
+    assert config["resource_type"] == "ssh-pcap"
     # And the trusted-load exemption is NOT inherited by it.
     assert tools_pipeline._pcap_oracle_trusted(config) is False
 
@@ -579,10 +614,10 @@ def test_the_up_front_check_gates_on_the_registry_not_a_name_list(
     """
     assert tools_pipeline._validate_resource_type(DEFAULT_RESOURCE_TYPE) is None
     with pytest.raises(CapabilityError):
-        tools_pipeline._validate_resource_type("quic-pcap")
+        tools_pipeline._validate_resource_type("ssh-pcap")
 
-    extra_resource_type("quic-pcap")
-    assert tools_pipeline._validate_resource_type("quic-pcap") is None
+    extra_resource_type("ssh-pcap")
+    assert tools_pipeline._validate_resource_type("ssh-pcap") is None
 
 
 def test_n_sweep_applies_the_same_up_front_check(tmp_path):
@@ -647,14 +682,14 @@ def test_cli_exposes_all_three_spellings():
     assert args.resource_type == DEFAULT_RESOURCE_TYPE
     args = parser.parse_args([
         "brute-force", "--candidates", "c.json", "--dump", "d", "-o", "o.json",
-        "--resource-type", "quic-pcap",
+        "--resource-type", "dtls-pcap",
     ])
-    assert args.resource_type == "quic-pcap"
+    assert args.resource_type == "dtls-pcap"
 
     args = parser.parse_args(
         ["n-sweep", "--runs-dir", "r", "--output-dir", "o",
-         "--resource-type", "quic-pcap"])
-    assert args.resource_type == "quic-pcap"
+         "--resource-type", "dtls-pcap"])
+    assert args.resource_type == "dtls-pcap"
 
 
 def test_cli_inspect_pcap_writes_the_protocols(tmp_path, fixture_pcap):

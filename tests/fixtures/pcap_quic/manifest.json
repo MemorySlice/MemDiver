@@ -1,0 +1,90 @@
+{
+  "server": "10.0.0.2:443",
+  "connections": [
+    {
+      "client_port": 50001,
+      "quic_version": 1,
+      "cipher_suite": 4865,
+      "retry": false,
+      "early_data": false,
+      "secrets": {
+        "SERVER_HANDSHAKE_TRAFFIC_SECRET": "77d459c6ce438efbb9f5e0a2e1103bafe4ca7e456892e515689879171297a4b1",
+        "client_random": "d451d017875dbc9ae3271123ed8c573271d539aa18dc0b7ec9ea4edaab9282f0",
+        "CLIENT_HANDSHAKE_TRAFFIC_SECRET": "0768c2b75b00b53cc524373e1c9eafbac3f6aabf610c767b1e542438ef2868ba",
+        "SERVER_TRAFFIC_SECRET_0": "5e8b19fb44d88d2ae65e989aa98b445c2f06db2a0f1b29cc3aba43e68e0ae021",
+        "CLIENT_TRAFFIC_SECRET_0": "5792755519e87e2bd79204a3d1f2b39254a4074f6dfd3d922b046c9909ee6dc3"
+      }
+    },
+    {
+      "client_port": 50002,
+      "quic_version": 1,
+      "cipher_suite": 4866,
+      "retry": false,
+      "early_data": false,
+      "secrets": {
+        "SERVER_HANDSHAKE_TRAFFIC_SECRET": "03b1ede3c86fef257c1dba7dfa4529724d14166a6f421e74afd4344abab09d4403a2b617166435461b0c0dc373e4a04c",
+        "client_random": "9e0c329effadb61fbe28851f56dea4f80618dbea247bfce507504298574036be",
+        "CLIENT_HANDSHAKE_TRAFFIC_SECRET": "ea11e268ab24a32760538abef783e7baab8f5c12d3a1bf5ba9d157361e474e3f06c61b2d02890d70a585437c082a3b78",
+        "SERVER_TRAFFIC_SECRET_0": "f4f417d748887bc8fb6674c3b516aaae284f188cd6e069cb3851c98df7867ade832876f2c62e9f398d84d42a7634787b",
+        "CLIENT_TRAFFIC_SECRET_0": "961887eeaa8916b57b4d0a5a009d98eaaea51e7207bf6c64400482b66182b2d6658c82a31385d4d49a56fe50a8027480"
+      }
+    },
+    {
+      "client_port": 50003,
+      "quic_version": 1,
+      "cipher_suite": 4867,
+      "retry": false,
+      "early_data": false,
+      "secrets": {
+        "SERVER_HANDSHAKE_TRAFFIC_SECRET": "7e0899cb3454f0fbe5f41b267f2827d57c6dd9f523671edf2e58927145cfba9d",
+        "client_random": "a22462eff407fa86f8f0a3241f5c1d283e6351f123a7dc2bd638d6e460823ef2",
+        "CLIENT_HANDSHAKE_TRAFFIC_SECRET": "b5edb4ca9061eea978e7642913b8ab02a68371cff2a3b30b85305ff025bee244",
+        "SERVER_TRAFFIC_SECRET_0": "9080f937f331b843662b656da5cbb84ed6f76a10ad683a809e954771256d9715",
+        "CLIENT_TRAFFIC_SECRET_0": "3471137b113448db829f9114f51842f45017132fe2578ed41fdd1b7d65621207"
+      }
+    },
+    {
+      "client_port": 50004,
+      "quic_version": 1798521807,
+      "cipher_suite": 4865,
+      "retry": false,
+      "early_data": false,
+      "secrets": {
+        "SERVER_HANDSHAKE_TRAFFIC_SECRET": "474ed7cf9a7c0bc5c64438d3273cd37c6f757b00898911d4e91483401a0018ed",
+        "client_random": "77c806ca3dce7c0dd60616fe71b3305ad9e12d66eb86c1e128acf263093e11f4",
+        "CLIENT_HANDSHAKE_TRAFFIC_SECRET": "64fc34c81543db91b8d113e101339d936579a41eaeebe3cafaf2e5ff39a8ceab",
+        "SERVER_TRAFFIC_SECRET_0": "f3b4728dbd7fc46d7d2890fe1b76cef42310e20d7a6a1933727adfb1bcb13c19",
+        "CLIENT_TRAFFIC_SECRET_0": "af559c5ffcdcb8bb30554616032118a83597893bc0d434a07470adf1a360fa73"
+      }
+    },
+    {
+      "client_port": 50005,
+      "quic_version": 1,
+      "cipher_suite": 4865,
+      "retry": true,
+      "early_data": false,
+      "secrets": {
+        "SERVER_HANDSHAKE_TRAFFIC_SECRET": "0b7fc55b922890106e3a7781033949f05e0b4bcfed86d7fae075e6404055dff8",
+        "client_random": "a2ecdcf4bc5d3a03ac76a844a5c5d33e9b57ff453e62a846de920af481a252e5",
+        "CLIENT_HANDSHAKE_TRAFFIC_SECRET": "72680e60d878da34e76cbf310e685d27af3bd39cc355fd6874b102f1b3189aee",
+        "SERVER_TRAFFIC_SECRET_0": "4850f0ce25e71c1da9340ae3733167890c08019d641b0d0cd8805f5f860ffa16",
+        "CLIENT_TRAFFIC_SECRET_0": "cee4394ced5408bc989ed32e2d792b8ee54039ea4af0157c5d7283b3849ba7b4"
+      }
+    },
+    {
+      "client_port": 50006,
+      "quic_version": 1,
+      "cipher_suite": 4865,
+      "retry": false,
+      "early_data": true,
+      "secrets": {
+        "CLIENT_EARLY_TRAFFIC_SECRET": "c96c29ce646f79b0bf46ee9500e41e276ff581591800462c334ed498190104f4",
+        "client_random": "6d34686623f580dd3652d3bd71074d415932d5abae63cdd4777524f72f461e39",
+        "SERVER_HANDSHAKE_TRAFFIC_SECRET": "722f6d9c57713afc1c768d74d9fb014aa5c25e6ce097835118ce4a22ce8a2d8f",
+        "CLIENT_HANDSHAKE_TRAFFIC_SECRET": "2ab5756052df2f7800b2396e209923726b3001e83dd1ec51706d2f72191ae970",
+        "SERVER_TRAFFIC_SECRET_0": "da54977be0161d030620f7ab6fe3c890143f5f1b0c196bfb8abce56f7444cb93",
+        "CLIENT_TRAFFIC_SECRET_0": "7d61326db7a5fc5f81aad8a155e990d637ff30b1f3d569345236dbc8f2cfbf28"
+      }
+    }
+  ]
+}

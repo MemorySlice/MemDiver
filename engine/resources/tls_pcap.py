@@ -16,6 +16,16 @@ application keys is encrypted. The parser numbers outer application-data
 records in capture order, then tries sequence values from
 ``max(0, index - _TLS13_SEQ_WINDOW)`` through ``index`` for each record.
 
+The same resource also reads TLS 1.3 carried inside QUIC on UDP
+(``include_quic``, on by default) through ``quic_pcap.py``. A QUIC session
+is reported like any other session, with ``transport: "quic"`` in
+:meth:`TlsPcapResource.describe_capture`, and yields one challenge per
+protected Handshake, 0-RTT or 1-RTT packet. QUIC needs no sequence window:
+the packet type names the key epoch, and the packet number travels in the
+packet behind header protection, which the oracle removes per candidate. A
+capture that mixes both transports, as a browser or a Cronet app produces,
+is verified in one pass under one ``resource_type``.
+
 Parsing requires ``dpkt``, which is a base dependency. If it is missing,
 :meth:`TlsPcapResource.challenges` raises :class:`PcapParseError`.
 """
@@ -205,6 +215,7 @@ class TlsPcapResource:
         client_random: Optional[bytes] = None,
         max_records_per_direction: int = 16,
         max_challenges: Optional[int] = None,
+        include_quic: bool = True,
     ) -> None:
         # Imported inside the constructor so the import edge stays one-way: the
         # parser must not pull the oracle loader (and, through it,
@@ -235,6 +246,10 @@ class TlsPcapResource:
         # validated by the same helper where it is enforced (``build_oracle``),
         # not here, so this stays a pure reporting copy.
         self.max_challenges = max_challenges
+        # TLS 1.3 over QUIC (UDP) alongside TLS over TCP. On by default so a
+        # capture's QUIC connections are verified without the caller having to
+        # know they exist; ``False`` restores the TCP-only parse exactly.
+        self.include_quic = bool(include_quic)
         # Parse-time accounting, refreshed on every ``_parse_sessions`` call and
         # reported by ``describe_capture``. Without it a session the parser has
         # to drop vanishes silently, so any corpus-wide number computed over
@@ -255,11 +270,17 @@ class TlsPcapResource:
         """
         if not HAS_PCAP:
             raise PcapParseError(_PCAP_MISSING)
-        sessions = self._parse_sessions()
+        sessions = self._parse_all()
         if not sessions:
+            where = (
+                "on one TCP connection, or in the Initial packets of one QUIC "
+                "connection"
+                if self.include_quic
+                else "on one TCP connection"
+            )
             raise PcapParseError(
                 f"no complete TLS handshake found in {self.pcap_path!r} "
-                "(need a ClientHello + ServerHello on one TCP connection)"
+                f"(need a ClientHello + ServerHello {where})"
             )
         emitted = False
         matched = False
@@ -267,7 +288,7 @@ class TlsPcapResource:
             if self._excluded_by_filter(session):
                 continue
             matched = True
-            for challenge in self._session_challenges(session):
+            for challenge in self._any_session_challenges(session):
                 emitted = True
                 yield challenge
         if not emitted and self.client_random is not None:
@@ -294,7 +315,7 @@ class TlsPcapResource:
         """
         if not HAS_PCAP:
             raise PcapParseError(_PCAP_MISSING)
-        return [_summarise_session(s) for s in self._parse_sessions()]
+        return [_summarise_any_session(s) for s in self._parse_all()]
 
     def describe_capture(self) -> dict:
         """Report the whole capture: the sessions kept AND the work dropped.
@@ -324,14 +345,16 @@ class TlsPcapResource:
         "caps": {...}, "records_truncated": bool, "challenges_available": int,
         "challenges_returned": int, "challenges_truncated": bool}``:
 
-        * ``sessions`` — each :meth:`describe_sessions` dict plus four additive
-          accounting keys: ``app_records_seen`` (application-data records the
-          parser saw across both directions), ``records_returned`` (how many of
-          those the challenge stream actually covers, after the record cap, the
-          TLS 1.2 ChangeCipherSpec gate, and whatever is left of the
-          challenge budget), ``challenges_available`` (challenges this session
-          would contribute uncapped — more than one per record for TLS 1.3,
-          which probes a small sequence window) and ``challenges_returned``.
+        * ``sessions`` — each :meth:`describe_sessions` dict plus five additive
+          keys: ``app_records_seen`` (application-data records the parser saw
+          across both directions; for a QUIC session, protected packets),
+          ``records_returned`` (how many of those the challenge stream actually
+          covers, after the record cap, the TLS 1.2 ChangeCipherSpec gate, and
+          whatever is left of the challenge budget), ``challenges_available``
+          (challenges this session would contribute uncapped — more than one per
+          record for TLS 1.3 over TCP, which probes a small sequence window;
+          exactly one per packet for QUIC), ``challenges_returned`` and
+          ``transport`` (``"tcp"`` or ``"quic"``).
         * ``skipped`` — one dict per piece of work the parser could not use,
           carrying a machine-readable ``reason``, the ``flow`` it was seen on,
           and any reason-specific context. Reachable reasons:
@@ -348,7 +371,11 @@ class TlsPcapResource:
           surfaces as ``"no_server_hello"``); they are kept as defence against
           another dpkt version, so a caller should tolerate them but must not
           expect them.
-        * ``flow_count`` — directional TCP flows the capture yielded.
+          QUIC adds ``"unsupported_quic_version"`` (an association that speaks
+          only QUIC versions without known packet protection); every QUIC entry
+          carries ``transport: "quic"``.
+        * ``flow_count`` — directional TCP flows the capture yielded, plus the
+          directional UDP flows of associations recognised as QUIC.
         * ``caps`` — the caps in force: ``max_records_per_direction`` (int) and
           ``max_challenges`` (int, or ``None`` for no cap).
         * ``records_truncated`` — True whenever some session returns fewer
@@ -364,14 +391,14 @@ class TlsPcapResource:
         """
         if not HAS_PCAP:
             raise PcapParseError(_PCAP_MISSING)
-        parsed = self._parse_sessions()
+        parsed = self._parse_all()
         remaining = self.max_challenges
         sessions: List[dict] = []
         challenges_available = 0
         challenges_returned = 0
         records_truncated = False
         for session in parsed:
-            summary = _summarise_session(session)
+            summary = _summarise_any_session(session)
             bursts = self._challenge_bursts(session)
             available = sum(bursts)
             covered, returned, remaining = _spend_challenge_budget(bursts, remaining)
@@ -386,6 +413,7 @@ class TlsPcapResource:
                     "records_returned": covered,
                     "challenges_available": available,
                     "challenges_returned": returned,
+                    "transport": _transport(session),
                 }
             )
         return {
@@ -427,6 +455,12 @@ class TlsPcapResource:
         ``notes`` explains every field a caller might reasonably expect and not
         find -- most importantly that TLS 1.3 encrypts the Certificate message,
         so its absence is by design and not a parse failure.
+
+        TCP sessions only: every field carries WIRE provenance (record offsets
+        in the reassembled stream), and a QUIC handshake has none to give -- its
+        hellos travel inside encrypted Initial packets. A QUIC session is
+        therefore absent here, and ``inspect_pcap(include_fields=True)`` gives
+        it an empty ``fields`` list.
         """
         if not HAS_PCAP:
             raise PcapParseError(_PCAP_MISSING)
@@ -491,6 +525,13 @@ class TlsPcapResource:
         """
         if self._excluded_by_filter(session):
             return []  # the stream skips this session entirely
+        if _transport(session) == "quic":
+            # One challenge per protected packet -- no sequence window.
+            return [
+                1
+                for _direction, packets in _quic_directions(session)
+                for _gated in self._quic_gated(packets)
+            ]
         bursts: List[int] = []
         for _direction, records in _directions(session):
             if session.version == "12":
@@ -556,6 +597,51 @@ class TlsPcapResource:
         this way and it carries the instance's path.
         """
         return read_flows(self.pcap_path)
+
+    def _parse_all(self) -> list:
+        """Every session of the capture: TLS over TCP first, then over QUIC.
+
+        THE session list behind :meth:`challenges`, :meth:`describe_sessions`
+        and :meth:`describe_capture`, so the stream and both reports always see
+        the same sessions in the same order. The TCP half is
+        :meth:`_parse_sessions`, unchanged (it resets the drop log, which the
+        QUIC half then appends to -- so the order of the two calls matters).
+        """
+        sessions: list = list(self._parse_sessions())
+        sessions.extend(self._parse_quic_sessions())
+        return sessions
+
+    def _parse_quic_sessions(self) -> list:
+        """The TLS 1.3 sessions carried over QUIC; see ``quic_pcap.py``.
+
+        Only ever called through :meth:`_parse_all`, after the TCP parse has
+        reset ``_skipped`` / ``_flow_count``: QUIC drops are appended to the same
+        log and QUIC flows added to the same count. Without ``cryptography``
+        (needed to open Initial packets) the QUIC half is skipped, not failed --
+        the oracle could not verify a QUIC packet without it either.
+        """
+        if not self.include_quic:
+            return []
+        from memdiver.core.kdf_quic import HAS_CRYPTO as _HAS_QUIC_CRYPTO
+        from memdiver.engine.resources import quic_pcap
+
+        if not _HAS_QUIC_CRYPTO:
+            logger.info("cryptography unavailable — QUIC sessions not parsed")
+            return []
+        associations = quic_pcap.read_udp_associations(self.pcap_path)
+        sessions, flow_count = quic_pcap.parse_quic_sessions(
+            associations, self._note_skipped
+        )
+        self._flow_count += flow_count
+        for session in sessions:
+            if self._excluded_by_filter(session):
+                self._note_skipped(
+                    "client_random_mismatch",
+                    session.client_key,
+                    transport="quic",
+                    client_random=session.client_random.hex(),
+                )
+        return sessions
 
     # -- TCP stream -> TLS session ---------------------------------------- #
 
@@ -685,6 +771,50 @@ class TlsPcapResource:
             )
 
     # -- TLS session -> challenges ---------------------------------------- #
+
+    def _any_session_challenges(self, session) -> Iterator[DecryptionChallenge]:
+        """Dispatch a session of either transport to its emitter."""
+        if _transport(session) == "quic":
+            yield from self._quic_session_challenges(session)
+        else:
+            yield from self._session_challenges(session)
+
+    def _quic_session_challenges(self, session) -> Iterator[DecryptionChallenge]:
+        """One challenge per protected QUIC packet the gate lets through."""
+        suite = TLS13_CIPHER_SUITES[session.cipher_code]
+        for direction, packets in _quic_directions(session):
+            for packet, number in self._quic_gated(packets):
+                yield DecryptionChallenge(
+                    cipher=suite.verifier,
+                    # Split at the packet-number field: the oracle removes header
+                    # protection (keyed by the candidate) from both halves.
+                    ciphertext=packet.protected,
+                    aad=packet.header,
+                    tag=None,
+                    derivation=DerivationContext(
+                        protocol="QUIC",
+                        version=session.quic_version.name,
+                        cipher_suite=session.cipher_code,
+                        seq_num=packet.expected_pn,
+                    ),
+                    label=(
+                        f"quic v{session.quic_version.name} {suite.name} "
+                        f"{direction} {packet.kind} pkt#{number}"
+                    ),
+                )
+
+    def _quic_gated(self, packets: list) -> Iterator[Tuple[Any, int]]:
+        """Yield ``(packet, packet_index)`` for every coverable QUIC packet.
+
+        THE QUIC gate, shared by :meth:`_quic_session_challenges` and
+        :meth:`_challenge_bursts` exactly as the TLS gates are. Every protected
+        packet is coverable, so the only condition is the per-direction cap
+        (``max_records_per_direction`` counts packets here). The first packets of
+        a direction are the ones that matter: they include the Handshake and
+        0-RTT packets and the first 1-RTT packets, all before any key update.
+        """
+        for index, packet in enumerate(packets[: self.max_records_per_direction]):
+            yield packet, index
 
     def _session_challenges(self, session: _TlsSession) -> Iterator[DecryptionChallenge]:
         directions = _directions(session)
@@ -1250,6 +1380,41 @@ def _has_change_cipher_spec(records: list) -> bool:
 def _directions(session: _TlsSession) -> Tuple[Tuple[str, list], Tuple[str, list]]:
     """The session's two directions in the exact order challenges are emitted."""
     return (("client", session.client_records), ("server", session.server_records))
+
+
+def _transport(session: Any) -> str:
+    """``"quic"`` for a QUIC session, ``"tcp"`` for a ``_TlsSession``."""
+    return getattr(session, "transport", "tcp")
+
+
+def _quic_directions(session: Any) -> Tuple[Tuple[str, list], Tuple[str, list]]:
+    """A QUIC session's two directions, in emission order (as ``_directions``)."""
+    return (("client", session.client_packets), ("server", session.server_packets))
+
+
+def _summarise_any_session(session: Any) -> dict:
+    """The frozen ``describe_sessions`` dict for a session of either transport.
+
+    A QUIC session fills the very same eight keys: ``version`` is ``"13"`` (QUIC
+    carries nothing else), and the per-direction counts are protected packets
+    (Handshake, 0-RTT, 1-RTT) -- the QUIC counterpart of TLS 1.3's encrypted
+    records. The transport itself is reported by ``describe_capture``, whose
+    session dicts may grow; this one may not.
+    """
+    if _transport(session) != "quic":
+        return _summarise_session(session)
+    client_packets = len(session.client_packets)
+    server_packets = len(session.server_packets)
+    return {
+        "client_random": session.client_random.hex(),
+        "server_random": session.server_random.hex(),
+        "version": session.version,
+        "cipher_suite": session.cipher_code,
+        "cipher_name": _cipher_name(session.cipher_code, session.version),
+        "client_app_records": client_packets,
+        "server_app_records": server_packets,
+        "has_app_records": bool(client_packets + server_packets > 0),
+    }
 
 
 def _tls13_seq_window(index: int) -> range:
