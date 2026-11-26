@@ -19,7 +19,7 @@ function toNumber(raw: string, fallback: number): number {
 }
 
 /**
- * The four filter controls of the candidate query.
+ * Display the candidate query's filters and report changes to the parent.
  *
  * The class control is a checkbox group rather than a `<select multiple>`:
  * every option then carries its own label and its own checked state, which is

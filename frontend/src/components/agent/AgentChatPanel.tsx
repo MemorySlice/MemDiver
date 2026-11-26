@@ -14,7 +14,7 @@ import { chatScope, useAgentChat } from "./useAgentChat";
 
 const btn = "px-2 py-1 rounded border border-[var(--md-border)] hover:bg-[var(--md-bg-hover)] disabled:opacity-50 text-xs";
 
-function PlaybookMenu({ onText }: { onText: (text: string) => void }) {
+function PlaybookMenu({ onText, suggested = false }: { onText: (text: string) => void; suggested?: boolean }) {
   const { t } = useTranslation("agent");
   const [books, setBooks] = useState<Playbook[]>([]);
   const [name, setName] = useState("");
@@ -27,17 +27,25 @@ function PlaybookMenu({ onText }: { onText: (text: string) => void }) {
     catch (e) { setError(t("playbooks.failed", { error: readableFailure(e) })); }
   };
   if (books.length === 0) return null;
+  const choose = (value: string) => { setName(value); setArgs({}); };
   return (
     <div className="space-y-1 text-xs">
-      <label className="block">
+      {suggested ? <fieldset className="space-y-2">
+        <legend className="mb-2 text-xs font-semibold">{t("playbooks.suggested")}</legend>
+        {books.map((b) => <button key={b.name} type="button" onClick={() => choose(b.name)} aria-pressed={name === b.name}
+          className="md-panel w-full rounded-lg px-3 py-2 text-left hover:bg-[var(--md-bg-hover)] aria-pressed:bg-[var(--md-bg-selected)]">
+          <strong className="block">{b.name}</strong>
+          <span className="md-text-secondary">{b.summary}</span>
+        </button>)}
+      </fieldset> : <label className="block">
         <span>{t("playbooks.label")}</span>
-        <select value={name} onChange={(e) => { setName(e.target.value); setArgs({}); }}
+        <select value={name} onChange={(e) => choose(e.target.value)}
           className="w-full px-1 py-0.5 rounded border border-[var(--md-border)] bg-[var(--md-bg-primary)]">
           <option value="">{t("playbooks.choose")}</option>
           {books.map((b) => <option key={b.name} value={b.name} title={b.summary}>{b.name}</option>)}
         </select>
-      </label>
-      {book && <p className="md-text-muted">{book.summary}</p>}
+      </label>}
+      {book && !suggested && <p className="md-text-muted">{book.summary}</p>}
       {book?.params.map((p) => (
         <input key={p} aria-label={t("playbooks.param", { name: p })} placeholder={p} value={args[p] ?? ""}
           onChange={(e) => setArgs((a) => ({ ...a, [p]: e.target.value }))}
@@ -75,10 +83,24 @@ const Bubble = memo(function Bubble({ item, onDecide, onOpenEvidence }: { item: 
   }
 });
 
-export function AgentChatPanel({ workspace = false, onOpenEvidence }: { workspace?: boolean; onOpenEvidence?: () => void }) {
+export function AgentChatPanel({ workspace = false, docked = false, onOpenEvidence, suggestedDraft, contextPrompts = [] }: {
+  workspace?: boolean;
+  docked?: boolean;
+  onOpenEvidence?: () => void;
+  suggestedDraft?: { text: string };
+  contextPrompts?: { label: string; text: string }[];
+}) {
   const { t } = useTranslation("agent");
   const chat = useAgentChat();
   const [draft, setDraft] = useState("");
+  const [lastSuggestion, setLastSuggestion] = useState<typeof suggestedDraft>();
+  if (suggestedDraft !== lastSuggestion) {
+    setLastSuggestion(suggestedDraft);
+    if (suggestedDraft && !draft.includes(suggestedDraft.text)) {
+      setDraft(draft.trim() ? `${draft}\n\n${suggestedDraft.text}` : suggestedDraft.text);
+    }
+  }
+  const queuedMessage = useRef<string | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
   useEffect(() => { endRef.current?.scrollIntoView?.({ block: "end" }); }, [chat.items]);
 
@@ -87,14 +109,33 @@ export function AgentChatPanel({ workspace = false, onOpenEvidence }: { workspac
   const model = chat.bundle?.settings.model;
   const canStart = !!chat.status?.available && chat.state !== "starting";
   const scope = chatScope();
-  const send = () => { if (chat.sendMessage(draft)) setDraft(""); };
+  const canCompose = live || (docked && canStart);
+  const setup = docked && chat.status?.available === false && !live && chat.items.length === 0;
+  const sendMessage = chat.sendMessage;
+  useEffect(() => {
+    const text = queuedMessage.current;
+    if (chat.state !== "ready" || text === null) return;
+    if (sendMessage(text)) {
+      queuedMessage.current = null;
+      queueMicrotask(() => setDraft((current) => current === text ? "" : current));
+    }
+  }, [chat.state, sendMessage]);
+  const send = () => {
+    if (!draft.trim()) return;
+    if (live && sendMessage(draft)) {
+      setDraft("");
+    } else if (!live && docked && canStart) {
+      queuedMessage.current = draft;
+      void chat.start();
+    }
+  };
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(); }
   };
 
   const controls = (
-    <div className={`flex min-h-0 flex-col gap-2 ${workspace ? "overflow-auto lg:gap-4" : "shrink-0"}`}>
-      <AgentStatusBanner status={chat.status} error={chat.statusError} />
+    <div className={`flex min-h-0 flex-col gap-2 ${workspace ? "overflow-auto lg:gap-4" : setup ? "overflow-auto" : "shrink-0"}`}>
+      <AgentStatusBanner status={chat.status} error={chat.statusError} onRefresh={docked ? chat.loadStatus : undefined} />
       {workspace && provider && <p className="text-sm font-medium">
         {t("workspace.model", { provider, model: model || "—" })}
       </p>}
@@ -107,11 +148,11 @@ export function AgentChatPanel({ workspace = false, onOpenEvidence }: { workspac
         )}
       </details>
       <div className="flex items-center gap-2 flex-wrap shrink-0">
-        {!live ? (
+        {!live ? (!docked && (
           <button type="button" className={btn} disabled={!canStart} onClick={() => void chat.start()}>
             {chat.state === "starting" ? t("chat.starting") : t("chat.start")}
           </button>
-        ) : (
+        )) : (
           <button type="button" className={btn} onClick={() => void chat.endChat()}>{t("chat.end")}</button>
         )}
         <span className="text-[11px] md-text-muted" aria-live="polite">{t(`chat.state.${chat.state}`)}</span>
@@ -128,21 +169,30 @@ export function AgentChatPanel({ workspace = false, onOpenEvidence }: { workspac
     </div>
   );
   const conversation = (
-    <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden">
+    <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden">
+      {docked && canStart && chat.items.length === 0 && <div className="max-h-[60%] shrink-0 overflow-y-auto">
+        <PlaybookMenu onText={setDraft} suggested />
+      </div>}
       <div role="log" aria-label={t("chat.transcriptAria")} aria-live="polite"
-        className={`flex min-h-0 flex-1 flex-col gap-2 overflow-auto ${workspace ? "rounded-lg bg-[var(--md-bg-secondary)] p-4" : ""}`}>
+        className={`flex min-h-0 flex-1 flex-col gap-3 overflow-auto ${workspace ? "rounded-lg bg-[var(--md-bg-secondary)] p-4" : ""}`}>
         {chat.items.map((item, i) => <Bubble key={i} item={item} onDecide={chat.sendApproval} onOpenEvidence={onOpenEvidence} />)}
         {chat.state === "closed" && <p className="text-xs md-text-muted">{t("chat.closedNotice")}</p>}
         <div ref={endRef} />
       </div>
-      <PlaybookMenu onText={setDraft} />
+      {contextPrompts.length > 0 && canCompose && <div className="flex flex-wrap gap-1">
+        {contextPrompts.map((prompt) => <button type="button" key={prompt.label} className={btn}
+          onClick={() => setDraft((current) => current.trim() ? `${current}\n\n${prompt.text}` : prompt.text)}>
+          {prompt.label}
+        </button>)}
+      </div>}
+      {(!docked || chat.items.length > 0) && <PlaybookMenu onText={setDraft} />}
       <div className="flex flex-col gap-1 shrink-0">
         <label className="text-xs" htmlFor="agent-composer">{t("composer.label")}</label>
-        <textarea id="agent-composer" rows={3} value={draft} disabled={!live} onKeyDown={onKey}
+        <textarea id="agent-composer" rows={3} value={draft} disabled={!canCompose} onKeyDown={onKey}
           onChange={(e) => setDraft(e.target.value)} placeholder={t("composer.placeholder")}
-          className="w-full px-1 py-0.5 rounded border border-[var(--md-border)] bg-[var(--md-bg-primary)] text-xs" />
+          className="w-full rounded-lg border border-[var(--md-border)] bg-[var(--md-bg-primary)] px-3 py-2 text-xs" />
         <div className="flex gap-2">
-          <button type="button" className={btn} disabled={!live || !draft.trim()} onClick={send}>{t("composer.send")}</button>
+          <button type="button" className={btn} disabled={!canCompose || !draft.trim()} onClick={send}>{t("composer.send")}</button>
           {chat.state === "running" && (
             <button type="button" className={btn} onClick={() => chat.interrupt()}>{t("composer.interrupt")}</button>
           )}
@@ -163,7 +213,7 @@ export function AgentChatPanel({ workspace = false, onOpenEvidence }: { workspac
           </aside>
           <div className="md-panel flex min-h-0 flex-1 flex-col rounded-xl p-4 sm:p-5">{conversation}</div>
         </>
-      ) : <>{controls}{conversation}</>}
+      ) : <>{controls}{!setup && conversation}</>}
     </section>
   );
 }

@@ -51,7 +51,7 @@ def pt_regs(**values):
 
 
 class FakeKernelLayer:
-    """Exact-chunk reads of a few pt_regs blocks; anything else is unmapped."""
+    """Read only the configured pt_regs blocks. Treat other addresses as unmapped."""
     metadata = {"architecture": "Intel64"}
     address_mask = (1 << 48) - 1
 

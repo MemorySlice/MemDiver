@@ -1,4 +1,4 @@
-"""Drift guard: the heap-policy word list and the view-mode list, every copy.
+"""Compare heap policy and view names across interfaces.
 
 * ``heap_policy`` (off / annotate / mask / user_data): owner
   ``engine.candidate_pipeline.HEAP_POLICIES``.

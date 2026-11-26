@@ -48,9 +48,32 @@ vi.stubGlobal("ResizeObserver", NoopObserver);
 vi.stubGlobal("IntersectionObserver", NoopObserver);
 
 beforeEach(() => {
-  useAppStore.setState({ inputPath: "/d/host.kernel.mdview", inputMode: "file", mode: "verification" });
+  useAppStore.setState({ inputPath: "/d/host.kernel.mdview", inputMode: "file", mode: "verification", captureFolder: null });
   useDumpStore.setState({ dumps: [], activeDumpId: null, selectedDumpIds: [], mainView: "single", viewMode: "single", comparisonDumpIds: null });
   useImageStore.setState({ imagePath: "/d/host.lime" });
+});
+
+it("shows the selected captures in the viewer for a saved folder session", () => {
+  const firstPath = "/d/run_1/memory.msl";
+  const secondPath = "/d/run_2/memory.msl";
+  useAppStore.setState({
+    inputPath: "/d", inputMode: "directory",
+    captureFolder: { kind: "process-dumps", path: "/d", last_view: "compare", captures: [] },
+  });
+  const store = useDumpStore.getState();
+  const first = store.addDump({ name: "run_1", path: firstPath, size: 1000, format: "msl" });
+  const second = store.addDump({ name: "run_2", path: secondPath, size: 1000, format: "msl" });
+  store.setActiveDump(first);
+  store.setSelectedDumps([first, second]);
+  store.setMainView("sideBySide");
+
+  render(<ThemeProvider><Workspace /></ThemeProvider>);
+  expect(screen.getByTestId("split-hex-test")).toBeInTheDocument();
+  expect(screen.getByTestId("main-area-dump-bar")).toBeInTheDocument();
+  expect(screen.queryByTestId("dataset-overview")).toBeNull();
+
+  act(() => { store.setMainView("single"); });
+  expect(screen.getByTestId("single-hex-test")).toHaveTextContent(firstPath);
 });
 
 it("switches tools with the active capture instead of a previously opened image", () => {
@@ -60,7 +83,7 @@ it("switches tools with the active capture instead of a previously opened image"
   expect(screen.getByTestId("tab-vol3")).toBeInTheDocument();
   expect(screen.getByTestId("tab-isf")).toBeInTheDocument();
   expect(screen.queryByTestId("tab-import")).toBeNull();
-  expect(screen.queryByTestId("tab-pipeline")).toBeNull();
+  expect(screen.getByTestId("tab-pipeline")).toBeInTheDocument();
 
   act(() => { useAppStore.setState({ inputPath: "/d/host.process.813.mdview" }); });
   expect(screen.queryByTestId("tab-image")).toBeNull();

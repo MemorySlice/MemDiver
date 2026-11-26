@@ -1,8 +1,4 @@
-"""MCP tools: structure, xref and format tools.
-
-Moved verbatim out of ``create_server`` (H12 move-only split); ``register``
-defines them in the order ``create_server`` always used.
-"""
+"""Expose container records, format inspection, and structure matching through MCP."""
 
 from typing import Optional
 
@@ -11,7 +7,7 @@ from ._context import ToolContext
 
 
 def register(mcp, ctx: ToolContext) -> None:
-    """Register the MCP tools for: structure, xref and format tools."""
+    """Register container record and structure inspection tools."""
     _session = ctx.session
 
     # The case_schema resource moved to mcp_server/resources.py (T6.1): resources

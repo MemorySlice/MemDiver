@@ -12,23 +12,10 @@ import {
 export type { FavouriteDir };
 
 /**
- * The file browser's saved directories, and where it should reopen.
- *
- * ── Why this store has no `persist` ──────────────────────────────────────────
- * It used to. The list lived in `localStorage` under `memdiver-browser`, which
- * looked like persistence and mostly behaved like it — until the origin
- * changed. `localStorage` is keyed by scheme+host+port, so running
- * `memdiver web` on a different `--port`, clearing site data, or opening the
- * UI in a second browser each produced a silently empty list with no error and
- * nothing to recover. A forensic workspace's directories outlive all three, so
- * the server owns them now (`memdiver_home()/config.json`, via
- * `api/favourites.py`) and this store is the view of it.
- *
- * Every mutation adopts the full list the server answers with rather than
- * patching the local copy, so two tabs cannot drift apart.
+ * Legacy localStorage key for browser favourites. Current favourites and
+ * the last directory come from the server. Mutations use the server's
+ * full returned list.
  */
-
-/** The `localStorage` key the favourites used to live under. */
 const LEGACY_KEY = "memdiver-browser";
 
 export function normalizePath(path: string): string {
@@ -53,12 +40,8 @@ export function defaultLabel(path: string): string {
 }
 
 /**
- * Any favourites still sitting in the old `localStorage` store, newest last.
- *
- * Tolerant to the point of paranoia: this reads a zustand-`persist` envelope
- * written by an older build, so every layer of it is untrusted. Anything
- * unreadable yields `[]` — a failed import must cost the user nothing they
- * still have.
+ * Read saved favourites from legacy browser storage in their stored order.
+ * Return an empty list if the storage or its contents cannot be read.
  */
 function readLegacyFavourites(): { path: string; label: string }[] {
   if (typeof localStorage === "undefined") return [];

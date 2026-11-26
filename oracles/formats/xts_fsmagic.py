@@ -21,7 +21,7 @@ Verdicts:
   not know, or a wrong ``fs`` / geometry), or ``unrecognized-fs-unknown`` (random-looking
   plaintext, but with ``fs="unknown"`` the sample cannot say that the key is wrong).
 
-All-zero ciphertext units never count either way.
+Exclude all-zero ciphertext units from the evidence.
 
 Geometry (as in the dm table ``<start> <len> crypt <spec> <key> <iv_offset> <dev>
 <offset> [sector_size:N] [iv_large_sectors]``): ``spec`` is ``<cipher>-<chain>-<iv>`` with

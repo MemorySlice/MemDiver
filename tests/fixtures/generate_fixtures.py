@@ -36,11 +36,10 @@ TLS13_IDENTIFIER = bytes([0x50] * 32)
 
 
 def _xor_secret(base, run_num):
-    """Derive per-run unique secret with high inter-run variance.
+    """Vary the synthetic secret by run parity and byte position.
 
-    Uses addition with run_num*128 to guarantee byte differences of 128
-    between runs (variance ~4096, well above key_candidate threshold of 3000).
-    Positional offset j*3 ensures non-uniform output to prevent cross-secret collisions.
+    The run term changes a byte by 128 between odd and even runs.
+    The position term makes repeated input bytes vary within a secret.
     """
     return bytes([(b + run_num * 128 + j * 3) & 0xFF for j, b in enumerate(base)])
 

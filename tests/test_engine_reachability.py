@@ -1,105 +1,15 @@
-"""Reachability guard for ``engine/``: no analysis module may be an orphan.
+"""Check that the application can reach each engine module through imports.
 
-Why this module exists
-======================
-Five ``engine/`` modules — ~2,850 lines — were built, tested and shipped as one
-Phase-2 wave and then wired to NO surface at all:
+Build an import graph from the Python syntax tree. Start at the app-layer
+entry points and follow dependencies transitively. Include function-local
+imports and ancestor packages. Dynamic imports through strings are outside
+this check.
 
-===============================  =====  ==================================
-module                           lines  status
-===============================  =====  ==================================
-``engine/yara_scan.py``            892  wired later (``analysis.yara_scan``)
-``engine/detector_metrics.py``     472  wired later (``analysis.score_detector``)
-``engine/vol3_verify.py``          484  wired later (``analysis.verify_plugin``)
-``engine/vol3_subproc.py``         389  wired later (same, subprocess mode)
-``engine/survival_scan.py``        792  still unwired — DELIBERATELY (below)
-===============================  =====  ==================================
-
-Nothing noticed for months. The reason is structural, not human: the sibling
-guard ``tests/test_capability_completeness.py`` scans only the modules named by
-its ``PRODUCER_MODULE_PATTERNS`` (``app/tools*.py`` and
-``app/experiment_orchestration.py``), so an ``engine/`` module can sit
-unreachable forever without tripping anything. There was no ratchet whose field
-of view included it.
-
-This module is that ratchet. It is deliberately SEPARATE from the
-capability-completeness guard rather than an extension of it: that guard is
-about *producers*, and an engine module is not a producer — it is the compute an
-app-layer producer calls. Widening ``PRODUCER_MODULE_PATTERNS`` to ``engine/``
-would ask the wrong question (``is every public engine function a capability?``
-— no, and it must not be). The complementary question this module asks is
-narrow and answerable: **can the app layer get here at all?**
-
-What "reachable" means here — and why
-=====================================
-Reachability is **transitive from the app layer**, not "has an app-layer
-import". That distinction is the whole design.
-
-Most ``engine/`` modules are legitimately internal: ``engine/candidate_grid.py``
-is called by ``engine/candidate_pipeline.py``, which ``app/tools_pipeline.py``
-calls. A naive "is this module referenced from ``app/``?" check would flag
-dozens of perfectly correct helpers, every one of them would be exempted within
-a day, and the guard would be meaningless by the end of the week. So:
-
-1. build the module import graph over the whole in-tree package (pure AST);
-2. seed it with the app-layer entry points (:data:`SEED_PACKAGES` /
-   :data:`SEED_MODULES`);
-3. walk transitively;
-4. report the ``engine/`` modules the walk never reaches.
-
-Three properties of the walk are load-bearing:
-
-**Imports are collected at ANY nesting depth.** The repo idiom for engine
-imports inside producers is *function-local* — ``app/tools_pipeline.py`` has
-~40 ``from memdiver.engine... import ...`` statements inside producer bodies
-(deferred so that importing the app layer does not drag in numpy/yara/
-volatility3). A module-level-only scan would report 15 correctly-wired engine
-modules as orphans, so :func:`_import_targets` walks the whole tree, not
-``tree.body``. :func:`test_walk_catches_function_local_imports` pins that.
-
-**Importing ``a.b.c`` reaches ``a`` and ``a.b``.** Python executes every
-ancestor package's ``__init__.py`` on the way down, so ``engine/resources/
-__init__.py`` is reached by any import of ``engine/resources/tls_pcap.py`` even
-though nothing names the package itself. Without this, two ``__init__``-shaped
-false positives appear immediately.
-
-**The whole app layer is a seed, not just its producers.** An engine module
-imported by any ``app/`` module counts as reached. That is intentional
-division of labour: whether the *app* module itself is reachable from a surface
-is exactly what ``test_capability_completeness.py`` already ratchets (every
-public app-layer producer is registered in ``CAPABILITIES`` or exempted). This
-guard is not a second opinion on that; it closes the layer below it.
-
-Limits, stated plainly
-======================
-Only ``import``/``from ... import`` are edges. A module reached ONLY through a
-dotted string handed to a runner (the ``runner_dotted`` indirection
-``test_capability_completeness.py`` exempts routes for) or through
-``importlib.import_module`` would read as unreached and would need an
-exemption saying so. No such engine module exists today — there is not one
-``"memdiver.engine..."`` string literal in ``app/``, ``api/``, ``cli/`` or
-``mcp_server/`` — and if one appears, an honest exemption is the right answer,
-because a string hand-off IS harder to see than an import.
-
-``run.py`` is NOT a seed: it is a generated Marimo notebook whose cross-cell
-name resolution defeats static analysis (which is why ``[tool.ruff]``
-``extend-exclude`` and the coverage ``omit`` list drop it too). Neither are
-``ui/``, ``harvester/`` or ``architect/`` — ``architect/`` is reached through
-``api/routers/architect.py`` like any other layer, and none of the modules this
-guard currently reports is imported by any of the three (checked).
-
-The exemption list
-==================
-:data:`EXEMPT_ENGINE_MODULES` follows exactly the idiom of
-``EXEMPT_PRODUCERS`` / ``EXEMPT_ROUTES`` / ``EXEMPT_ROUTERS``: an
-``(identifier, reason)`` pair, a 30-character minimum on the reason so nothing
-can be annotated "wip", and — critically — it is **shrink-only in both
-directions**. An exemption for a module that later becomes reachable FAILS
-(:func:`test_no_exempt_engine_module_is_reachable`), and an exemption naming a
-module that no longer exists FAILS (:func:`test_exempt_engine_modules_exist`).
-The list cannot rot into a permanent amnesty.
-
-The point of the whole file is to convert "we forgot" into "we decided".
+The capability completeness tests check whether producers are registered
+on their public surfaces. These tests check the engine dependencies
+below those producers. Every engine module must be reachable or have
+an exemption with a reason. A reachable or removed module makes its
+exemption obsolete.
 """
 
 from __future__ import annotations
@@ -271,14 +181,10 @@ def _resolve_relative(node: ast.ImportFrom, dotted: str, is_package: bool) -> st
 
 
 def _candidate_names(path: Path, dotted: str) -> Set[str]:
-    """Every dotted name any import in ``path`` could refer to, at ANY depth.
+    """Return import candidates from every nesting level in the syntax tree.
 
-    ``ast.walk`` rather than ``tree.body`` is deliberate and load-bearing —
-    see the module docstring: the repo's engine imports inside producers are
-    function-local. Both halves of ``from pkg import name`` are emitted
-    (``pkg`` and ``pkg.name``), because ``from memdiver.engine import
-    floor_policy`` names a MODULE through the ``names`` list, not the
-    ``module`` field.
+    For a from-import, include the source package and each qualified
+    imported name. A name in the import list can name an engine module.
     """
     tree = ast.parse(path.read_text(), filename=str(path))
     is_package = path.name == "__init__.py"
@@ -383,13 +289,10 @@ def unreached_engine_modules() -> List[str]:
 
 
 def test_discovery_is_not_vacuous():
-    """The graph must actually find things, and find the known landmarks.
+    """Check that graph discovery reaches a substantial set of modules.
 
-    Modelled on ``test_capability_completeness.py::test_discovery_is_not_
-    vacuous``: a scan that silently found nothing would turn this whole file
-    green forever. The landmark pair is the sharpest available — one module
-    wired this week that MUST be reached, one deliberately-parked module that
-    MUST NOT be.
+    Check known results independently of the counts. The YARA scanner and
+    candidate grid are reachable. The exempt survival scan is unreachable.
     """
     modules = discover_modules()
     graph = build_import_graph(modules)
@@ -419,20 +322,10 @@ def test_discovery_is_not_vacuous():
 
 
 def test_walk_catches_function_local_imports():
-    """The AST walk must see imports at ANY nesting depth, not just module level.
+    """Check that function-local imports affect engine reachability.
 
-    This is the trap that would have made the guard useless: the repo's engine
-    imports inside app-layer producers are deliberately function-local (lazy,
-    so importing the app layer does not pull in numpy/yara/volatility3). A
-    ``tree.body``-only scan reports every one of those engine modules as an
-    orphan.
-
-    The proof is a differential: walk the same seeds over a graph built from
-    MODULE-LEVEL imports only, and assert a large set of engine modules —
-    including a named landmark that is only ever imported inside a function
-    body — flips from reached to unreached. If someone "simplifies"
-    :func:`_candidate_names` to ``tree.body``, this fails loudly instead of
-    the guard quietly reporting a dozen false orphans.
+    Build a second graph from module-level imports only. It must miss at
+    least eight modules that the full graph reaches, including verification.
     """
     modules = discover_modules()
     seeds = seed_modules(modules)
@@ -487,11 +380,7 @@ def test_walk_catches_function_local_imports():
 
 
 def test_every_exemption_carries_a_reason():
-    """No entry may be added without a real justification.
-
-    Same 30-character floor as ``test_capability_completeness.py``: it is what
-    stops the list degrading into ``("...", "wip")``.
-    """
+    """Require each exemption reason to contain at least 30 characters."""
     bad = [
         f"engine module {identifier}: reason too short"
         for identifier, reason in EXEMPT_ENGINE_MODULES
@@ -516,19 +405,7 @@ def test_exemption_identifiers_are_unique():
 
 
 def test_every_engine_module_is_reachable_or_exempt():
-    """RATCHET: no ``engine/`` module may be an invisible orphan.
-
-    Forward check. An engine module the app layer cannot transitively reach,
-    and which is not on :data:`EXEMPT_ENGINE_MODULES`, fails. That is the
-    blind spot this file exists to close — five modules and ~2,850 lines sat
-    fully built, fully tested and reachable from nothing, for months, because
-    no guard's field of view included ``engine/``.
-
-    Two honest ways to fix a failure. Wire the module to a surface (an
-    app-layer producer registered in ``CAPABILITIES``, which then also brings
-    it under the parity ratchet), or exempt it with the reason it stays
-    parked. Both are decisions; neither is silence.
-    """
+    """Require every engine module to be reachable or explicitly exempt."""
     unaccounted = sorted(
         set(unreached_engine_modules()) - _ids(EXEMPT_ENGINE_MODULES)
     )
@@ -540,15 +417,7 @@ def test_every_engine_module_is_reachable_or_exempt():
 
 
 def test_no_exempt_engine_module_is_reachable():
-    """STALENESS: an exempted module that got wired must be un-exempted.
-
-    The shrink-only direction, mirroring
-    ``test_capability_completeness.py::test_no_exempt_producer_is_registered``.
-    Without it the list rots: a module could be wired to all four surfaces
-    while an entry here still claimed it was deliberately parked, and the next
-    reader would believe the stale note. A ratchet that only tightens one way
-    is not a ratchet.
-    """
+    """Detect stale exemptions for modules the application can reach."""
     stale = sorted(_ids(EXEMPT_ENGINE_MODULES) & reachable_modules())
     assert stale == [], (
         "EXEMPT_ENGINE_MODULES entr(ies) are now reachable from the app layer "
@@ -573,14 +442,10 @@ def test_exempt_engine_modules_exist():
 
 
 def test_guard_would_have_caught_the_five_orphans():
-    """REGRESSION PROOF: the guard really does detect this week's failure mode.
+    """Detect the four engine modules whose incoming imports the test removes.
 
-    Counterfactual over the live graph. Cut every edge into the four modules
-    that were wired this week — i.e. rebuild the world as it was while they
-    were orphans — and assert all five (the four plus the still-parked
-    ``survival_scan``) come out unreachable. If they did not, this whole file
-    would be theatre: green today only because the modules happen to be wired
-    now, with no evidence it would have fired back then.
+    The test also checks that the historically separate survival scan module
+    is present in the module inventory.
     """
     orphaned_this_week = frozenset({
         "memdiver.engine.yara_scan",

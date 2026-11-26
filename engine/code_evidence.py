@@ -1,19 +1,8 @@
-"""Code evidence: which struct fields a kernel function body touches.
+"""Report decoded field accesses in kernel function bytes.
 
-A *seam* between "a proposed layout / ISF draft says offset X is a field" and
-"the code of a function that uses the object actually reads offset X through
-this base". One provider ships (pakunoda's field-access decoder); others plug in
-by satisfying :class:`CodeEvidenceProvider`.
-
-Honesty rules:
-
-* A decoder that declines (no decoder for the arch, short body) yields a
-  :class:`CodeEvidence` with no accesses and ``coverage["declined"]`` set, so
-  "could not decode" is never confused with "touches nothing".
-* ``coverage`` states how many bytes were decoded, whether the decode reached a
-  function end (``complete``) and why it stopped.
-* Bases are symbolic (``current``, ``arg0``, ``static(sym)``,
-  ``deref(arg0+0x10)``); the decoder never guesses a type.
+An access gives a symbolic base and an offset. The result also gives
+coverage and the stop reason. Check whether the provider declined
+or the decode was incomplete before using an empty access list.
 """
 
 from __future__ import annotations
@@ -85,10 +74,10 @@ def _kind_of(raw: Any) -> str:
 
 
 class PakunodaFieldAccessProvider:
-    """Wraps pakunoda's ``ArchDefinition.decode_field_accesses``.
+    """Decode field accesses through Pakunoda's architecture provider.
 
-    ``context``: ``current_task_vas`` (VAs of the arch's ``current_task_symbols``
-    in this image; x86_64 needs them to recognise ``current``).
+    For x86-64, pass ``current_task_vas`` to recognize references to
+    the current task.
     """
 
     name = "pakunoda"
@@ -149,13 +138,16 @@ _PROVIDERS: Tuple[CodeEvidenceProvider, ...] = (PakunodaFieldAccessProvider(),)
 
 
 def providers() -> List[CodeEvidenceProvider]:
-    """The registered providers (importable ones only are *usable*; see ``supports``)."""
+    """List registered providers. Use their support checks before decoding."""
     return list(_PROVIDERS)
 
 
 def evidence_for(code: bytes, target: CodeTarget, provider: Optional[str] = None,
                  **context: Any) -> CodeEvidence:
-    """Run the named provider, or the first that supports ``target.arch``."""
+    """Run the named provider or select the first one that supports the target architecture.
+
+    If no provider matches, return a declined result with a reason.
+    """
     for candidate in _PROVIDERS:
         if provider is not None and candidate.name != provider:
             continue
@@ -171,11 +163,11 @@ def evidence_for(code: bytes, target: CodeTarget, provider: Optional[str] = None
 def support_for_fields(evidence: CodeEvidence, base: str,
                        offsets_sizes: Mapping[int, Optional[int]] | Iterable[Tuple[int, Optional[int]]]
                        ) -> Dict[int, List[FieldAccess]]:
-    """For each proposed ``offset -> size``, the accesses through ``base`` that land in it.
+    """Collect accesses whose starting offset falls within a proposed field.
 
-    An access supports a field when its offset lies in ``[offset, offset+size)``
-    (just ``offset`` when size is unknown). Every proposed offset is a key; an
-    empty list means this function did not touch it.
+    Filter by symbolic base. When field size is unknown, match the exact
+    offset. Include an empty list for an offset with no matching access
+    in the available evidence.
     """
     pairs: Sequence[Tuple[int, Optional[int]]] = (
         list(offsets_sizes.items()) if isinstance(offsets_sizes, Mapping) else list(offsets_sizes))

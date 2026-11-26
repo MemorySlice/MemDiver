@@ -102,11 +102,16 @@ CI asserts that exactly one copy of `react` exists.
   `frontend/tsconfig.test.json` via `make fe-typecheck` — deliberately a
   *separate* TS project from `tsconfig.app.json`, which is what `vite build`
   compiles and must stay test-free.
-- **TypeScript browser E2E / a11y (Playwright)** — `tests/e2e/specs/*.spec.ts`,
-  34 files / 127 tests. Run with `scripts/test-e2e.sh` or `npm run e2e`; the
-  `a11y-*` subset is asserted on every frontend-touching PR.
+- **Browser and accessibility tests (Playwright)**. Run
+  `scripts/test-e2e.sh` or `npm run e2e`. The specifications are in
+  `tests/e2e/specs/`. CI runs the `a11y-*` subset for frontend changes.
 
 ## Docs build
+
+Use short sentences and the same term for the same concept. Start each
+procedure step with a direct instruction. Keep exact command names, flags,
+API fields, and UI labels. For a measured result, record the capture set
+and options. Describe a limitation where it affects the reader's next step.
 
 ```bash
 pip install -e ".[docs]"

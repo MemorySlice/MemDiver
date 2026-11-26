@@ -1,23 +1,13 @@
-"""Addresses that carry their coordinate system, and reads that carry coverage.
+"""Describe addresses and report capture coverage for memory reads.
 
-Two rules of the semantic workbench (``docs/dev/semantic_workbench_plan.md``)
-live here:
+A :class:`Location` identifies the address space and its qualifiers.
+For example, a process virtual address needs the process ID. A
+module-relative offset needs the module name.
 
-* **P2 — every address carries its coordinate system.** A bare ``int`` says
-  nothing about whether it is a physical offset, a kernel VA, a VA inside one
-  process, an offset inside a ``.msl`` file, ... A :class:`Location` says which
-  :class:`AddressSpace` it belongs to and carries the qualifiers that space
-  needs (``pid`` for a process VA, ``module`` for a module-relative offset, ...).
-* **P3 — every read returns coverage.** A :class:`Coverage` states how many of
-  the requested bytes were captured and, for every byte that was not, *why*
-  (:class:`GapReason`). A failed page never silently becomes zeros:
-  :meth:`ReadResult.to_dict` emits only captured segments, so filler bytes
-  never cross a transport boundary.
-
-Only NEW producers use these types; existing integer offsets stay as they are.
-Stdlib only and picklable (frozen dataclasses + enums), like
-:mod:`memdiver.core.service_result`. ``to_dict()`` key order is hand-written
-and stable; :func:`dataclasses.asdict` is intentionally avoided.
+A :class:`Coverage` record counts the captured bytes and gives a
+:class:`GapReason` for each missing range. A :class:`ReadResult` can
+contain padding for a gap. Its serialized form includes only captured
+segments and coverage metadata.
 """
 
 from __future__ import annotations
@@ -50,12 +40,13 @@ _REQUIRED_QUALIFIER: Dict[AddressSpace, str] = {
 
 @dataclass(frozen=True)
 class Location:
-    """An address together with the coordinate system it lives in.
+    """Associate a nonnegative address or offset with its coordinates.
 
-    ``capture_id`` names the capture that owns the address space (an image's
-    sha256 or a ``.msl`` integrity hash). It may be ``None`` only where the
-    enclosing request is already scoped to one capture. ``view`` optionally
-    names the interpretation (a ``.mdview`` descriptor, a profile hash).
+    Include a PID for a process virtual address, a module for a
+    module-relative offset, or an object ID for a field offset.
+    Use *capture_id* to identify the capture when it is not known
+    from the enclosing request. *view* can identify a descriptor or
+    profile used to interpret the address.
     """
 
     space: AddressSpace
@@ -78,10 +69,11 @@ class Location:
             raise ValueError(f"a {self.space.value} Location requires '{required}'")
 
     def shifted(self, delta: int) -> "Location":
-        """The same coordinate system, ``delta`` bytes further on."""
+        """Return the location shifted by *delta* bytes in the same address space."""
         return _replace_value(self, self.value + delta)
 
     def to_dict(self) -> Dict[str, Any]:
+        """Serialize the address space, value, and supplied qualifiers."""
         out: Dict[str, Any] = {"space": self.space.value, "value": self.value}
         for name in ("capture_id", "pid", "module", "object_id", "view"):
             if getattr(self, name) is not None:
@@ -90,6 +82,7 @@ class Location:
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "Location":
+        """Read a location and validate its value and required qualifiers."""
         return cls(
             space=AddressSpace(data["space"]),
             value=int(data["value"]),
@@ -107,12 +100,12 @@ def _replace_value(loc: Location, value: int) -> Location:
 
 
 class GapReason(Enum):
-    """Why bytes inside a requested range are not available.
+    """Describe why part of the requested range is unavailable.
 
-    Mirrors the page-state model: ``FAILED`` = mapped but unreadable,
-    ``NOT_RESIDENT`` = mapped but never backed (no translation / swapped),
-    ``UNMAPPED`` = not mapped at all, ``NOT_CAPTURED`` = outside what the
-    capture stored (e.g. a region excluded from a ``.msl``).
+    ``FAILED`` means the mapped range could not be read.
+    ``NOT_RESIDENT`` means the mapping had no resident page.
+    ``UNMAPPED`` means no mapping covered the range.
+    ``NOT_CAPTURED`` means the capture did not store the range.
     """
 
     FAILED = "failed"
@@ -131,23 +124,27 @@ class CoverageGap:
 
     @property
     def end(self) -> int:
+        """Return the exclusive end address of the gap."""
         return self.start + self.length
 
     def to_dict(self) -> Dict[str, Any]:
+        """Serialize the gap start, length, and reason."""
         return {"start": self.start, "length": self.length, "reason": self.reason.value}
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "CoverageGap":
+        """Read the gap start and length as integers and decode the reason."""
         return cls(int(data["start"]), int(data["length"]), GapReason(data["reason"]))
 
 
 @dataclass(frozen=True)
 class Coverage:
-    """How much of ``[start, start + requested)`` was captured, and why not the rest.
+    """Report coverage of the half-open range from start to start plus requested.
 
-    Invariant (checked): gaps are sorted, non-empty, non-overlapping, inside the
-    requested range, and ``captured == requested - sum(gap lengths)``. Build one
-    with :meth:`from_gaps`, which sorts and merges adjacent same-reason gaps.
+    Gaps must have positive lengths and lie in the requested range.
+    They must be ordered and cannot overlap. Captured bytes equal
+    requested bytes minus the sum of gap lengths. Use :meth:`from_gaps`
+    to sort gaps and merge adjacent gaps with the same reason.
     """
 
     start: int
@@ -167,25 +164,28 @@ class Coverage:
 
     @classmethod
     def full(cls, start: int, requested: int) -> "Coverage":
+        """Represent a requested range with all bytes captured."""
         return cls(start, requested, requested)
 
     @classmethod
     def from_gaps(cls, start: int, requested: int,
                   gaps: Iterable[CoverageGap]) -> "Coverage":
+        """Build coverage from positive-length gaps and merge adjacent equal reasons."""
         merged = _merge_gaps(g for g in gaps if g.length > 0)
         return cls(start, requested, requested - sum(g.length for g in merged), merged)
 
     @property
     def complete(self) -> bool:
+        """Return true when all requested bytes were captured."""
         return self.captured == self.requested
 
     @property
     def failed_ranges(self) -> Tuple[Tuple[int, int], ...]:
-        """``(start, length)`` of every gap, whatever its reason."""
+        """Return the start and length of each gap, for all gap reasons."""
         return tuple((g.start, g.length) for g in self.gaps)
 
     def captured_ranges(self) -> Iterator[Tuple[int, int]]:
-        """``(start, length)`` of every captured stretch, in order."""
+        """Yield captured range starts and byte lengths in ascending order."""
         cursor, end = self.start, self.start + self.requested
         for gap in self.gaps:
             if gap.start > cursor:
@@ -195,11 +195,13 @@ class Coverage:
             yield cursor, end - cursor
 
     def to_dict(self) -> Dict[str, Any]:
+        """Serialize the requested and captured byte counts and their gaps."""
         return {"start": self.start, "requested": self.requested,
                 "captured": self.captured, "gaps": [g.to_dict() for g in self.gaps]}
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "Coverage":
+        """Read and validate a serialized coverage result."""
         gaps = tuple(CoverageGap.from_dict(g) for g in data.get("gaps", ()))
         return cls(int(data["start"]), int(data["requested"]), int(data["captured"]), gaps)
 
@@ -228,11 +230,12 @@ def _merge_gaps(gaps: Iterable[CoverageGap]) -> Tuple[CoverageGap, ...]:
 
 @dataclass(frozen=True)
 class ReadResult:
-    """Bytes read at ``location`` plus the :class:`Coverage` of that read.
+    """Associate a memory read with its location and coverage.
 
-    ``data`` is ``coverage.requested`` bytes long so callers can index it, but
-    bytes inside a gap are FILLER, not memory. Use :meth:`segments` to get only
-    real bytes; :meth:`to_dict` serializes only those, never the filler.
+    The data has the requested length so callers can index it directly.
+    Use :meth:`segments` to inspect only captured bytes. Serialized
+    results omit the padding and include the coverage needed to locate
+    gaps.
     """
 
     location: Location
@@ -247,12 +250,13 @@ class ReadResult:
             raise ValueError("location.value must equal coverage.start")
 
     def segments(self) -> Iterator[Tuple[int, bytes]]:
-        """``(absolute offset, bytes)`` for every captured stretch."""
+        """Yield each captured segment's address and bytes in location coordinates."""
         base = self.coverage.start
         for start, length in self.coverage.captured_ranges():
             yield start, self.data[start - base:start - base + length]
 
     def to_dict(self) -> Dict[str, Any]:
+        """Serialize the location, coverage, and hex bytes for captured segments."""
         return {"location": self.location.to_dict(),
                 "coverage": self.coverage.to_dict(),
                 "segments": [{"start": s, "hex": b.hex()} for s, b in self.segments()]}

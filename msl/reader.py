@@ -168,7 +168,16 @@ def _iter_find_windowed(read, needle: bytes, start: int, end: int,
 
 
 class MslReader:
-    """Memory-mapped MSL file reader (context manager)."""
+    """Read blocks and captured memory from a mapped MSL file.
+
+    Use the reader as a context manager to open and close the file. For an
+    encrypted capture, supply the applicable key material at construction
+    and inspect :attr:`tag_status` before reading blocks.
+
+    Block collectors cache decoded capture records in file order. They skip
+    malformed records with a warning. Use the extension methods to inspect
+    blocks written after End of Capture.
+    """
 
     _CACHE_ATTRS = ("_regions_cache", "_hints_cache", "_modules_cache",
                     "_process_identity_cache", "_vas_cache",
@@ -249,6 +258,11 @@ class MslReader:
         self._sealed_cache = None
 
     def open(self) -> None:
+        """Map the file and set its key status.
+
+        For an encrypted capture with key material, verify the authentication
+        tag before opening the decrypted stream.
+        """
         self._map_file()
         if self._file_header.encrypted:
             self._setup_decryption()  # sets tag_status, _plaintext, _buf
@@ -267,24 +281,16 @@ class MslReader:
         self._file_header = self._parse_file_header()
 
     def probe_key(self) -> TagStatus:
-        """Check the supplied key material WITHOUT the whole-file tag pass.
+        """Check key material against the first block without authenticating the file.
 
-        For a caller that must refuse a missing or wrong key up front and
-        cheaply (the preflight of a background job). Same header checks and
-        key derivation as :meth:`open`, then only the first cipher bytes are
-        decrypted and compared with :data:`BLOCK_MAGIC` (block 0 starts the
-        plaintext). Returns the :class:`TagStatus` :meth:`open` would set,
-        within these LIMITS: nothing is authenticated, so a container
-        tampered anywhere but block 0's magic -- ciphertext or header (the
-        AAD) -- is NOT detected (``VALID`` here, ``CORRUPTED`` on a full
-        open), and a wrong key passes with a ~2^-32 chance. Header errors
-        raise exactly as :meth:`open` raises them.
+        An open reader returns its existing :attr:`tag_status`. For a closed
+        reader, parse the header, derive the content key, and check the first
+        block's magic. The reader closes before returning.
 
-        Never builds a :class:`DecryptedView` and never calls
-        ``verify_tag_streaming``; its ``bytearray`` copy of the content key is wiped
-        afterwards (the derived ``bytes`` object, as in :meth:`open`, lives until GC). Run it
-        on an unopened reader, which it leaves closed; an opened reader
-        already holds the full answer, its :attr:`tag_status`.
+        In this preflight, ``VALID`` means only that the magic matched.
+        An incorrect key can match by chance. Changes outside those bytes can go
+        undetected. Use :meth:`open` for full tag verification. Header errors
+        propagate to the caller.
         """
         if self._mmap is not None:
             return self.tag_status
@@ -335,6 +341,10 @@ class MslReader:
             cek[:] = bytes(len(cek))
 
     def close(self) -> None:
+        """Release cached data, the memory map, and the file handle.
+
+        Release any outstanding memoryviews from this reader before closing.
+        """
         for attr in self._CACHE_ATTRS:
             setattr(self, attr, None)
         self._captured_runs_cache = None
@@ -916,7 +926,11 @@ class MslReader:
 
     @property
     def trailing_bytes(self) -> int:
-        """Bytes after the last verified segment (0 when none), spec rule 14."""
+        """Count unverified bytes after End of Capture within the block buffer.
+
+        Use :attr:`sealed_trailing_bytes` for data after the primary
+        encryption tag.
+        """
         if self._buf is None:
             return 0
         if self._extension_start() is None:
@@ -964,11 +978,11 @@ class MslReader:
         return 0 if self._buf is None else len(self._buf)
 
     def read_view(self, offset: int, length: int) -> memoryview:
-        """:meth:`read_bytes` without the copy.
+        """Return a view of a byte range in the reader's buffer coordinates.
 
-        Returns a memoryview over the same bytes and with the same clamping.
-        A window read that used to copy a whole region to slice a page out of
-        it can slice first and copy only what it returns.
+        A mapped plaintext file uses a view without copying. The lazy
+        encrypted reader returns a view of the decrypted copy.
+        Release the view before closing the reader.
         """
         if self._buf is None:
             return memoryview(b"")
@@ -1017,12 +1031,10 @@ class MslReader:
         return size
 
     def decompressed_payload(self, hdr: MslBlockHeader) -> bytes:
-        """:meth:`read_block_payload`, keeping the LAST result only.
+        """Read one block's payload and keep it as the most recent cache entry.
 
-        Run reads on a compressed region hit the same block many times in a
-        row (hex-viewer windows, a search walking its runs), so the most
-        recent decompressed payload is kept — one block at a time, bounded by
-        the writer's region block cap (1 GiB), released on ``close()``.
+        A subsequent request for the same block can reuse the bytes.
+        Reading a different payload replaces the cache.
         """
         cached = self._payload_cache
         if cached is not None and cached[0] == hdr.file_offset:
@@ -1194,15 +1206,12 @@ class MslReader:
         return cached
 
     def collect_regions(self) -> List[MslMemoryRegion]:
-        """Every MEMORY_REGION, decoded from its header + page map (cached).
+        """Decode and cache Memory Region metadata in merged block order.
 
-        Decoded from :meth:`_region_head` rather than the full payload: a
-        region's decoded form never contains page data, so copying every
-        payload (up to 1 GiB per block) just to read its first few KiB was
-        pure waste — and on a 4 GiB container it was most of the anonymous
-        memory a first search allocated. Order is the order the old
-        ``iter_blocks()`` walk produced (see :meth:`_region_heads_in_merge_order`),
-        so callers that zip this list against another walk keep lining up.
+        The result contains headers and page maps. Uncompressed blocks
+        require only the metadata bytes. A compressed block can require
+        decompression of the full payload. Skip malformed regions with a
+        warning.
         """
         cached = self._regions_cache
         if cached is None:
@@ -1242,29 +1251,16 @@ class MslReader:
         return [h for h in out if h.block_type == BlockType.MEMORY_REGION]
 
     def captured_run_index(self) -> CapturedRunIndex:
-        """Every CAPTURED run in the container, indexed for lookup (cached).
+        """Index captured runs by virtual address and packed stream offset.
 
-        The read path's map. Without it, answering "give me the 4 KiB at this
-        virtual address" meant restarting a walk over the region table from
-        region 0 and COPYING every region's page data on the way past — a
-        measured 846 MB copied to deliver 16 KiB. With it, a read is a bisect
-        plus one slice.
+        Visit regions in base-address order and pages in their original
+        order. This gives each run the same packed offset as the dump
+        source's ``vas`` view. Record the available bytes separately from
+        the extent claimed by the page map.
 
-        Ordering is region base address, then page order within a region, which
-        is exactly the order :meth:`MslDumpSource.iter_ranges` yields in — so
-        ``vas_offset`` is the run's offset in the flat ``"vas"`` stream, not a
-        second opinion about it.
-
-        Built from :meth:`collect_regions`, which decodes each region from its
-        header + page map only (:meth:`_region_head`), so building the index
-        never copies page data.
-
-        Buffer offsets are computed the same way the old per-region read
-        computed them (payload start, past the 0x20 header and the 8-byte
-        padded PageStateMap), so an index lookup and a region read land on the
-        same byte. Cached on the READER, which the dump-source pool keeps
-        alive, rather than on a per-request source view that would rebuild it
-        every request; :data:`_CACHE_ATTRS` drops it on ``close()``.
+        Use region metadata to build the index. Compressed blocks can
+        require decompression to determine payload lengths. The reader
+        caches the index until it closes.
         """
         cached = self._captured_runs_cache
         if cached is not None:
@@ -1317,12 +1313,15 @@ class MslReader:
         return index
 
     def collect_key_hints(self) -> List[MslKeyHint]:
+        """Return the key hints stored in the capture segment."""
         return self._collect(BlockType.KEY_HINT, decode_key_hint, "_hints_cache")
 
     def collect_modules(self) -> List[MslModuleEntry]:
+        """Return decoded module entries in file order."""
         return self._collect(BlockType.MODULE_ENTRY, decode_module_entry, "_modules_cache")
 
     def collect_process_identity(self) -> List[MslProcessIdentity]:
+        """Return the process identity records stored in the capture."""
         return self._collect(BlockType.PROCESS_IDENTITY, decode_process_identity, "_process_identity_cache")
 
     def collect_vas_map(self) -> List[MslVasMap]:
@@ -1340,6 +1339,7 @@ class MslReader:
         return self._collect(BlockType.END_OF_CAPTURE, decode_end_of_capture, "_end_of_capture_cache")
 
     def collect_import_provenance(self) -> List[MslImportProvenance]:
+        """Return the recorded source and importer details for the capture."""
         return self._collect(BlockType.IMPORT_PROVENANCE, decode_import_provenance, "_import_provenance_cache")
 
     # -- New spec-defined table block collectors --
@@ -1348,12 +1348,15 @@ class MslReader:
         return self._collect(BlockType.MODULE_LIST_INDEX, decode_module_list_index, "_module_list_index_cache")
 
     def collect_processes(self) -> List[MslProcessTable]:
+        """Return the captured system process tables."""
         return self._collect(BlockType.PROCESS_TABLE, decode_process_table, "_processes_cache")
 
     def collect_connections(self) -> List[MslConnectionTable]:
+        """Return the captured process connection tables."""
         return self._collect(BlockType.CONNECTION_TABLE, decode_connection_table, "_connections_cache")
 
     def collect_handles(self) -> List[MslHandleTable]:
+        """Return the captured process handle tables."""
         return self._collect(BlockType.HANDLE_TABLE, decode_handle_table, "_handles_cache")
 
     def collect_connectivity_tables(self) -> List[MslConnectivityTable]:

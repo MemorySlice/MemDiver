@@ -170,8 +170,10 @@ def read_prefix(reader: SafeReader, address: int, length: int) -> bytes:
 
 
 def read_cstring(reader: SafeReader, address: Optional[int], limit: int = 256) -> Optional[bytes]:
-    """Raw bytes of a NUL-terminated string (page-wise, so one ending just before an
-    unreadable page still reads); None without a terminator inside ``limit``."""
+    """Read a NUL-terminated string in page-sized pieces.
+
+    Return None if no terminator is readable within the limit.
+    """
     data = read_prefix(reader, address, limit) if address else b""
     if b"\0" not in data:
         return None
@@ -476,7 +478,7 @@ def _when(seconds: int) -> Any:
 
 
 class Keyring(interfaces.plugins.PluginInterface):
-    """Lists every key in the kernel key serial tree and decodes its payload."""
+    """List keys from the kernel key serial tree and decode supported payload types."""
 
     _required_framework_version = (2, 0, 0)
     _version = (1, 0, 0)
@@ -695,8 +697,7 @@ HOLDER_SLOTS = ("cred.thread_keyring", "cred.process_keyring", "cred.session_key
 
 
 def attribute_holders(reader: SafeReader, kl: KeyLayout, records: List[KeyRecord], tasks: Any) -> int:
-    """Name each keyring after the tasks whose cred points at it; a smeared task is skipped,
-    never fatal.  Returns the number of tasks skipped."""
+    """Record the tasks whose credentials reference each keyring and count skipped tasks."""
     by_address = {r.address: r for r in records}
     skipped = 0
     for task in tasks:

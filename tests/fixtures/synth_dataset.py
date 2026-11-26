@@ -1,22 +1,9 @@
-"""Synthetic realistic-dataset orchestrator.
+"""Build synthetic fixtures that use the same layout as the test corpus.
 
-The ``requires_dataset`` tests were originally gated behind the private
-``mempdumps`` tree (real gcore cores, gdb/lldb raw region dumps, boringssl
-TLS 1.3 ``.dump`` trees). To make the suite run in full on any machine and in
-CI, this module materialises *synthetic equivalents* of those captures under
-``tests/fixtures/``, reusing the same on-disk layout the tests expect.
-
-Resolution is hybrid (see :func:`tests._paths.dataset_file`): a real capture is
-used where present, and these synthetic artifacts fill the gaps. Every builder
-is idempotent — it returns immediately if its output already exists — so this
-is safe to call from both ``pytest_configure`` and lazily per resource.
-
-The concrete builders live in sibling modules so the three artifact families
-(ELF cores, raw region dumps, boringssl trees) stay independently testable:
-
-* :mod:`tests.fixtures.synth_elf_core`     -> ``gcore.core`` + ``meta.json``
-* :mod:`tests.fixtures.synth_raw_regions`  -> ``gdb_raw`` / ``lldb_raw`` pairs
-* :mod:`tests.fixtures.synth_boringssl`    -> TLS 1.3 boringssl ``.dump`` trees
+The fixture builders create ELF cores, debugger raw-region exports, and
+BoringSSL TLS 1.3 dump trees. The dataset resolver uses these fixtures
+when a resource is absent from the real corpus. The builders reuse
+existing outputs so callers can invoke them during setup or on demand.
 """
 from __future__ import annotations
 

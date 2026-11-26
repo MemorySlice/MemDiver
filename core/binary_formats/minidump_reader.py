@@ -20,11 +20,10 @@ extraction and region enumeration:
   size, UTF-16 name). Optional enrichment like the thread list: a malformed
   stream or entry is logged and skipped rather than raising.
 
-The reader never slurps the whole file: all I/O goes through a single
-``mmap`` view opened in :meth:`MinidumpReader.open`. Minidumps are
-always little-endian; unknown stream types are skipped and optional
-streams may be absent. Any Rva/DataSize that overruns the file raises
-``ValueError`` rather than silently mis-parsing.
+The reader uses one memory mapping and decodes little-endian fields.
+It skips unknown streams. Out-of-range memory descriptors raise
+``ValueError``. Optional thread, exception, and module streams can
+be skipped or truncated when malformed.
 """
 
 from __future__ import annotations
@@ -502,7 +501,7 @@ class MinidumpReader:
     def _parse_misc_info(
         self, rva: int, data_size: int, info: MinidumpInfo,
     ) -> None:
-        """Parse the ProcessId out of MINIDUMP_MISC_INFO (if flagged valid)."""
+        """Read the PID and process creation time when their flags permit it."""
         buf = self._mmap
         assert buf is not None
         self._check_range(rva, _MISC_INFO_SIZE, "misc info")

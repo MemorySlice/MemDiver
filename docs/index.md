@@ -15,12 +15,21 @@ myst:
 **Interactive platform for identifying and analyzing data structures in memory dumps.**
 
 :::{note}
-MemDiver is an interactive memory-dump structure-analysis platform built for forensic researchers and analysts. The accompanying study analyzed ~30K memory dumps across 13 TLS libraries (TLS 1.2 and 1.3) to answer a concrete forensic question: *which TLS secrets survive in process memory, and for how long?*
+Which TLS secrets remain in process memory, and for how long? The
+accompanying study examined approximately 30,000 memory dumps from 13 TLS
+libraries that use TLS 1.2 or TLS 1.3.
 :::
 
 ## What it does
 
-MemDiver is a browser-based workbench for exploring binary memory dumps. A FastAPI backend drives a React IDA-Pro-style dockable workspace; an optional Marimo sandbox hosts deeper research workflows; an MCP server exposes the same analysis engine to AI assistants. It combines known-key search, entropy scanning, change-point detection, structural parsing, and cross-run differential analysis to locate and classify data structures in memory.
+Use MemDiver to inspect a memory dump or compare captures from multiple
+runs. Search for known bytes, measure entropy, or compare regions for
+changes. Use structure definitions and heap analysis to put a match in
+context.
+
+The browser workspace displays the bytes and the evidence from each analysis.
+Use the optional Marimo sandbox for notebook workflows. The MCP server gives
+tool clients access to the same analysis engine.
 
 ## Get started
 
@@ -124,6 +133,7 @@ architecture/index
 :hidden:
 
 design/large_dumps_and_memory
+design/capture-workflow-visual-review
 ```
 
 ```{toctree}

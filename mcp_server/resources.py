@@ -1,13 +1,8 @@
-"""MCP resources: read-only case state (P6 T6.1), behind the read sandbox.
+"""Expose read-only case state as MCP resources.
 
-``MCPServer`` resources are not tools, so ``path_guard.guard_tool`` never sees
-them (the original ``case_schema`` resource bypassed the sandbox). Every
-resource here runs :func:`path_guard.denial_for` on its arguments first and
-returns the SAME structured JSON error a denied tool call would.
-
-URIs (URL-encode the case directory):
-``memdiver://case/{case_dir}/manifest``, ``.../schema``,
-``.../annotations/{capture}``, ``.../isf/{capture}/{draft}``.
+Check resource arguments against the configured read roots.
+Use a URL-encoded case directory in the resource URI. Available
+resources include the manifest, schema, annotations, and ISF drafts.
 """
 
 from __future__ import annotations

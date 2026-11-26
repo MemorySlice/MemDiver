@@ -55,7 +55,7 @@ class LfhSubsegment:
         return plain & 0xFFFF, plain >> 16
 
     def tight(self, block_size: int, first_offset: int) -> bool:
-        """The tight-packing invariant for a decoded ``(BlockSize, FBO)``."""
+        """Check that decoded blocks fit after the bitmap with less than one block of slack."""
         span = first_offset + self.block_count * block_size
         return (block_size > 0 and block_size % 16 == 0 and first_offset % 16 == 0
                 and first_offset >= self.bitmap_offset + _MIN_BITMAP_BYTES
@@ -161,7 +161,7 @@ def freecount_consistent(sub: LfhSubsegment, words: Sequence[int], layout: str) 
 
 def select_bitmap_layout(bitmaps: Dict[int, Tuple[LfhSubsegment, List[int]]],
                          preferred: str) -> Optional[str]:
-    """The bitmap layout every subsegment agrees with (*preferred* first), else ``None``."""
+    """Return the first layout that fits the supplied bitmaps, trying *preferred* first."""
     order = [preferred] + [x for x in (L.BITMAP_U64_PER_32, L.BITMAP_PAIRWISE)
                            if x != preferred]
     for layout in order:

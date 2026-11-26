@@ -1,9 +1,7 @@
-"""Inlining format oracles verbatim into single-file plugins.
+"""Check that a generated plugin can load its inlined format oracle.
 
-The decisive tests run the inlined code the way a generated plugin will: in a
-fresh ``python -I`` subprocess, from a temporary directory, with ``memdiver``
-poisoned in ``sys.modules`` so any hidden dependency on the repository fails
-loudly instead of being satisfied by the editable install.
+Run the inlined code in a fresh isolated Python process with the
+MemDiver package unavailable.
 """
 
 from __future__ import annotations

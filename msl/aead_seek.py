@@ -1,7 +1,8 @@
-"""Verify-once + random-access decryption of an MSL AEAD container (spec §10).
+"""Verify an encrypted MSL stream before serving random-access reads.
 
-The on-disk format is unchanged: ONE AEAD over the whole block stream,
-``[Header 128B | KEM ct | ciphertext | Tag 16B]`` with AAD = header + KEM ct.
+The primary AEAD covers the whole block stream. Its associated data
+contains the header with CipherLen set to zero, followed by the KEM
+ciphertext. A sealed extension has its own authentication tag.
 Instead of decrypting it one-shot into a heap buffer (≈1-2× file size of RAM),
 the reader:
 
@@ -77,6 +78,8 @@ class MslSourceChangedError(MslAuthError):
 # ---------------------------------------------------------------- identity
 
 class FileIdentity(NamedTuple):
+    """Identify the open file and record its size and nanosecond timestamps."""
+
     dev: int
     ino: int
     size: int
@@ -91,7 +94,7 @@ class FileIdentity(NamedTuple):
 
 
 class FileGuard:
-    """Rejects reads once the file behind *fd* differs from the verified one."""
+    """Reject reads if the open file has changed since verification."""
 
     def __init__(self, fd: int, identity: FileIdentity, path: object = None):
         self._fd = fd
@@ -99,6 +102,7 @@ class FileGuard:
         self._path = path
 
     def check(self) -> None:
+        """Raise :class:`MslSourceChangedError` if file metadata differs or is unavailable."""
         try:
             now = FileIdentity.of_fd(self._fd)
         except OSError as exc:

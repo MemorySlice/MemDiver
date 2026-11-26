@@ -193,12 +193,7 @@ class _BrokenKDF(BaseKDF):
 
 
 def test_broken_kdf_does_not_abort_discovery(monkeypatch):
-    """A KDF whose __init__ raises must be skipped, not abort discovery.
-
-    Injects a broken KDF into the registry's flat ``core/kdf_*.py`` glob (the
-    real discovery path). Before the failure-isolation fix, the unguarded
-    ``attr()`` call would raise and abort discovery of every KDF.
-    """
+    """Continue KDF discovery after a constructor fails and retain the built-in KDF."""
     fake_stem = "kdf_zzz_broken_fake"
     fake_mod_name = f"memdiver.core.{fake_stem}"
     fake_path = Path(kdf_registry.__file__).parent / f"{fake_stem}.py"

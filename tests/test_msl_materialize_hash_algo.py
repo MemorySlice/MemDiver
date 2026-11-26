@@ -1,4 +1,4 @@
-"""Materialize keeps the source ``.msl``'s integrity HashAlgo (spec Table 12).
+"""Preserve the source capture hash algorithm during materialization.
 
 Before, the copy was written with the writer default (BLAKE3 when the
 ``blake3`` package is importable), so a SHA-256-chained source came out

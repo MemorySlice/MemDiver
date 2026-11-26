@@ -1,7 +1,7 @@
-"""vol3plugins/memdiver/extract.py (``memdiver.extract.Extract``), unit level.
+"""Check process extraction and group selection through the Volatility plugin.
 
-A fake vol context and fake MemDiver producers stand in for the image; the real-image runs
-are recorded in the H1 report.
+Use a synthetic Volatility context and stub the MemDiver extraction
+producers. The H1 report records the runs against acquired images.
 """
 import hashlib
 import sys

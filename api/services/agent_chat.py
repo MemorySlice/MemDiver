@@ -1,9 +1,8 @@
-"""API-side assembly of the in-UI agent chat (the chat is a CLIENT of the MCP server).
+"""Configure and manage web agent chat sessions.
 
-``app/agent_chat`` holds the framework-free chat (gate, session, backends); this module
-wires it to the web deployment: server-side credentials check, per-user settings, the
-sandboxed ``memdiver mcp`` child it spawns, the registry of open chats and the outbound
-event queues the WebSocket drains. Design: ``docs/dev/agent_chat_panel_design.md``.
+Resolve server-side settings and credentials. Start the MemDiver MCP
+child from the selected case scope and forward events through the
+session queue.
 """
 
 from __future__ import annotations
@@ -77,13 +76,13 @@ def _env_flag(name: str) -> bool:
 
 
 def has_credentials() -> bool:
-    """True when the SERVER env carries something the Claude runtime can authenticate with."""
+    """Check for configured Claude credentials or a cloud-provider flag."""
     return any(os.environ.get(v) for v in CREDENTIAL_VARS) or any(
         _env_flag(v) for v in CLOUD_PROVIDER_FLAGS)
 
 
 def _provider_credentials(preset: ProviderPreset) -> bool:
-    """Whether ``preset`` has what it needs to authenticate (a key, or none required)."""
+    """Check whether ``preset`` has what it needs to authenticate (a key, or none required)."""
     if preset.kind == KIND_CLAUDE_SDK:
         return has_credentials()
     return bool((os.environ.get(preset.key_env) or "").strip()) if preset.key_env \
@@ -96,9 +95,10 @@ def _selected_settings() -> c.AgentSettings:
 
 
 def prices_missing_reason(settings: c.AgentSettings) -> Optional[str]:
-    """Why ``settings`` cannot enforce ``max_budget_usd``: a non-local OpenAI-compatible
-    provider whose effective prices are both 0 (e.g. ``custom`` left at its defaults).
-    ``None`` when the budget can be enforced (or there is nothing to pay)."""
+    """Explain when a remote provider needs configured prices.
+
+    Return ``None`` for the SDK, local providers, or any positive price.
+    """
     preset = get_preset(settings.provider)
     if preset.kind == KIND_CLAUDE_SDK or preset.local:
         return None
@@ -136,10 +136,10 @@ def _check_sdk_backend(status: Dict[str, Any], settings: c.AgentSettings) -> Non
 
 
 def agent_status() -> Dict[str, Any]:
-    """``{available, backend, credentials, provider, providers, reason?, install_hint?}``.
+    """Report the selected backend and provider availability.
 
-    ``credentials`` and the availability concern the SELECTED provider (``sdk`` backend);
-    the scripted backends need no model and no key. Never carries any secret value.
+    The SDK path checks credentials and dependencies. Scripted paths
+    check their script or runtime requirements. Omit credential values.
     """
     backend = os.environ.get(BACKEND_ENV, "").strip().lower() or "sdk"
     settings = _selected_settings()
@@ -175,16 +175,12 @@ def _tool_classes() -> Dict[str, str]:
 
 
 def tool_access_map() -> Dict[str, str]:
-    """Bare tool name -> ``read|write|write_once|never`` (``mcp_server.tool_policy``).
-
-    ``write_once``: tools that run caller-supplied code or pick an executable — the
-    gate never lets an approval of them cover the rest of the chat.
-    """
+    """Return the approval mode for each tool by its bare name."""
     return dict(_tool_classes())
 
 
 def tool_names_by_access(access: Dict[str, str]) -> Tuple[List[str], List[str]]:
-    """``(read_tools, write_tools)``; ``never`` tools are offered to nobody."""
+    """Group available tools into sorted read and write lists."""
     read = sorted(n for n, a in access.items() if a == "read")
     write = sorted(n for n, a in access.items() if a in ("write", "write_once"))
     return read, write
@@ -268,9 +264,9 @@ def _child_env(roots: List[str]) -> Dict[str, str]:
 def build_spec(case_dir: Optional[str], dump_paths: List[str],
                access: Dict[str, str],
                settings: Optional[c.AgentSettings] = None) -> c.ChatSpec:
-    """The :class:`ChatSpec` of one chat; ``ValueError`` for a missing path.
+    """Build a chat specification from validated case and dump inputs.
 
-    ``settings`` defaults to the stored per-user settings.
+    Use saved settings if no settings are supplied.
     """
     case = _validated_case_dir(case_dir) if case_dir else None
     dumps = [_validated_dump(p) for p in dump_paths]
@@ -337,10 +333,10 @@ def _expire_if_unattached(chat_id: str) -> None:
 
 
 async def create_chat(case_dir: Optional[str], dump_paths: List[str]) -> Dict[str, Any]:
-    """Create (not yet start) a chat; the WebSocket attach starts it.
+    """Register a chat and return its connection details and tool permissions.
 
-    ``CapabilityError`` (503) when the agent runtime is unavailable, ``ValueError`` for a
-    bad path, ``RuntimeError`` when too many chats are open.
+    The WebSocket starts the backend. Report a disabled provider,
+    invalid scope, or registry capacity as an error.
     """
     settings = _selected_settings()
     status = agent_status()
@@ -388,7 +384,7 @@ async def close_chat(chat_id: str) -> bool:
 
 
 async def close_all_chats() -> None:
-    """Shutdown hook: close every open chat, bounded so shutdown can never hang."""
+    """Close registered chats during shutdown, with a bounded wait."""
     _handles.clear()
     try:
         await asyncio.wait_for(_registry.close_all(), CLOSE_ALL_TIMEOUT_SECONDS)

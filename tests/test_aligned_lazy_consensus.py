@@ -1,21 +1,9 @@
-"""Lazy, slab-streamed aligned consensus is bit-identical to the eager build.
+"""Compare slab-streamed consensus with the reference eager implementation.
 
-The ``.msl`` (module+offset) and VA (virtual-address) consensus paths used to
-copy every captured page of every dump into RAM before computing anything.
-They now hold page REFERENCES and stream position slabs. These tests pin the
-new paths to the PRE-CHANGE algorithm, reproduced verbatim below as
-``_ref_*`` functions, on:
-
-* writer-built native ``.msl`` dumps with ASLR-shifted modules/anon regions,
-  FAILED-page gaps that differ per dump, heap/stack/anon types;
-* ELF cores with ASLR-shifted PT_LOADs imported through ``import_dump``;
-* the ``generate_msl_fixtures`` single-page and compressed fixtures;
-* zstd/lz4-compressed regions and AEAD-encrypted containers;
-* region view filters (heap, stack, heap+stack);
-* tiny forced slab widths;
-* the VA path over gcore sources (including short tail pages).
-
-plus a tracemalloc comparison for 4 dumps x 32 MiB captured.
+Check module-offset and virtual-address alignment with shifted
+mappings, failed pages, and short tails. Exercise compression,
+encryption, region filters, and small slab widths. The memory test
+compares the approaches on four 32 MiB dumps.
 """
 
 from __future__ import annotations

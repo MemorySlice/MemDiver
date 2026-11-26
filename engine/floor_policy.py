@@ -1,20 +1,9 @@
-"""Online floor-policy helpers shared across the reduce / auto-floor surfaces.
+"""Estimate advisory variance floors and enumerate candidate windows.
 
-Low-level and dependency-light on purpose: top-level imports are ``numpy`` plus
-the N<3 variance-reliability constant only. The data-driven floor math
-(:func:`compute_phi0`) is imported *lazily* inside :func:`recommended_floor` to
-break the ``auto_floor`` <-> ``floor_policy`` module-load cycle (the same idiom
-used at ``auto_floor.py`` / ``candidate_stats.py``): ``auto_floor`` imports this
-module at load time for :func:`window_variance` / :func:`enumerate_maximal`, so
-this module must not import ``auto_floor`` at load time in return.
-
-The variance floor only *orders* oracle tests, so every recommendation degrades
-to latency, never a miss -- hence the never-miss ``0.0`` return on low-N or a
-no-signal (no crypto component) sample.
-
-``kneedle_descending`` / ``floor_ladder`` in :mod:`engine.candidate_stats`
-remain the OFFLINE validators (ground-truth experiments) and are intentionally
-NOT used here.
+Auto-floor uses the advisory threshold to order oracle tests. With too few
+dumps or no detectable variance signal, the recommendation is zero.
+:func:`enumerate_maximal` builds the candidate grid for a requested floor
+and can return mean window variance for ranking.
 """
 from __future__ import annotations
 
@@ -139,18 +128,11 @@ def enumerate_candidates(
 
 
 class PairMembership:
-    """Memory-lean ``(offset, size) in ...`` test over a candidate grid.
+    """Check candidate-pair membership with a sorted array of integer keys.
 
-    Drop-in for the ``set`` of ``(offset, size)`` tuples ``auto_floor`` used to
-    build for the default-floor candidate set: same ``in`` / ``len()`` /
-    iteration semantics, ~16x less memory (measured at 700k pairs: ~90 MB of
-    Python tuples/ints vs one sorted 5.6 MB int64 array).
-
-    Pairs are encoded losslessly as ``offset * (max_size + 1) + size``, which is
-    injective for ``0 <= size <= max_size`` -- so membership answers are
-    BIT-IDENTICAL to the set's, not approximate. Nothing is hashed and nothing
-    is bounded: a false negative here would silently downgrade a RECOVERED
-    verdict to FLOOR_WAS_TOO_HIGH.
+    Each pair uses ``offset * (max_size + 1) + size``. Use nonnegative sizes
+    and candidate ranges whose encoded keys fit in an ``int64``.
+    Length and iteration include duplicate pairs if the input has them.
     """
 
     __slots__ = ("_keys", "_scale")

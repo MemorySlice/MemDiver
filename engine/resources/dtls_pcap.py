@@ -1,4 +1,4 @@
-"""Native authentication of DTLS 1.2 records with a master secret."""
+"""Read evidence from a DTLS 1.2 packet capture for master secret validation."""
 
 from collections import defaultdict
 from dataclasses import dataclass

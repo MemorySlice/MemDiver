@@ -1,16 +1,8 @@
-"""Characterization tests pinning the CLI inspect surface's CURRENT behavior.
+"""Check the CLI inspection outcome for an encrypted MSL without a key.
 
-PHASE 0 (additive, test-only): these lock the observable contract of the
-``inspect`` CLI handlers at the CLI boundary so a later refactor cannot
-silently change it.
-
-Each ``_cmd_inspect_*`` handler is invoked in-process with a hand-built
-``argparse.Namespace`` (mirroring tests/test_cli.py's
-``test_inspect_encrypted_msl_without_key_errors``) and its stdout/stderr are
-captured via ``capsys``. On an encrypted .msl opened with NO key the current
-contract is: rc == 1, the stdout machine payload carries
-``tag_status == "missing_key"`` (and an ``error``), and stderr carries an
-``encrypted``/"supply a key" style diagnostic.
+Invoke the handler in process. Check exit status 1, structured
+``missing_key`` status on standard output, and a diagnostic on standard
+error.
 """
 
 import argparse

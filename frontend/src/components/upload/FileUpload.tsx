@@ -89,20 +89,10 @@ function doneItem(dump: ImportedDump, filterAtAnalysis: boolean): Partial<QueueI
 }
 
 /**
- * Import one or more dumps, and make the multi-dump workflow reachable from
- * here rather than only from the Dumps tab.
+ * Import one or more dumps in order.
  *
- * Two rules this component exists to keep:
- *
- *   1. SEQUENTIAL, never parallel. `/api/dumps/upload` converts raw captures to
- *      `.msl` server-side; firing eight at once degrades every response instead
- *      of finishing any of them sooner, and the per-file progress becomes
- *      meaningless.
- *   2. NO FOCUS THEFT. `addDump` already claims focus only when the store was
- *      empty; this component used to override that with an unconditional
- *      `setActiveDump`, so importing a second dump yanked the analyst out of
- *      the pane they were reading. `hadActiveDump` is sampled BEFORE the batch
- *      so a dump added mid-batch cannot make the answer drift.
+ * Send uploads sequentially and update progress per file. Preserve the
+ * focused dump when the workspace was already open.
  */
 export function FileUpload() {
   const { t } = useTranslation("misc");

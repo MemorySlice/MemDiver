@@ -1,29 +1,17 @@
-"""Heap-role awareness for the search-space reduction (``heap_policy``).
+"""Apply heap roles during candidate reduction.
 
-:func:`memdiver.engine.candidate_pipeline.reduce_search_space` takes the
-consensus heap annotation (:mod:`memdiver.engine.consensus_heap`) as two
-optional inputs — merged role runs and the anchor's chunk index, both in slab
-coordinates — and a ``heap_policy``:
+Use consensus roles and an optional chunk index in slab coordinates.
 
-``"off"``
-    Ignore them; the reduction is exactly what it was before heap roles.
-``"annotate"`` (default)
-    Every region gets a :func:`region_heap_annotation` dict. The candidate set
-    and every score are untouched.
-``"mask"``
-    Additionally drop bytes whose consensus role is allocator metadata
-    (:data:`METADATA_ROLES`) before the reduction, and adjust each region's
-    score by :func:`heap_score_adjustment`.
-``"user_data"``
-    Heap as a FILTER: keep only bytes whose consensus role is chunk user data
-    (:data:`USER_DATA_ROLES` -- live payload, a freed slot's stale payload, or
-    a byte the dumps disagree on) and drop everything else: metadata, slack
-    and every byte outside the heap. Freed slots are kept and FLAGGED: each
-    region's annotation gains ``chunks`` (every anchor chunk it overlaps, via
-    :meth:`HeapChunkIndex.chunks_in`) and ``freed``. Scores are untouched.
-
-Kept out of ``candidate_pipeline`` so the reduction itself never imports the
-heap layer unless a caller hands it heap runs.
+``off``
+    Ignore heap roles.
+``annotate`` (default)
+    Add role counts and chunk evidence. Keep candidates and scores.
+``mask``
+    Mask allocator metadata and adjust region scores by heap role.
+``user_data``
+    Keep live payload, freed payload, and mixed roles. Drop each other
+    role, including bytes outside the heap. Report overlapping chunks
+    and freed evidence. Keep scores.
 """
 
 from __future__ import annotations
@@ -72,7 +60,7 @@ def metadata_mask(runs: HeapRoleRuns, size: int) -> np.ndarray:
 
 
 def user_data_mask(runs: HeapRoleRuns, size: int) -> np.ndarray:
-    """Bool mask of length *size*: True on chunk user-data bytes."""
+    """Return a mask for live user data, freed user data, and mixed roles."""
     return runs.mask(USER_DATA_ROLES, size)
 
 
@@ -111,10 +99,10 @@ def _chunk_dict(chunks: Optional[HeapChunkIndex],
 def region_heap_annotation(runs: HeapRoleRuns,
                            chunks: Optional[HeapChunkIndex],
                            start: int, length: int) -> Dict[str, Any]:
-    """The ``CandidateRegion.heap`` dict for one region.
+    """Report role counts, chunk evidence, and minimum role agreement.
 
-    ``residual`` is True when the region starts in a freed chunk (free,
-    cached or quarantined): bytes there are stale, not live state.
+    Set ``residual`` when the region starts in an anchor chunk marked as
+    free, cached, or quarantined.
     """
     chunk = _chunk_dict(chunks, start)
     return {
@@ -138,11 +126,10 @@ def heap_score_adjustment(annotation: Dict[str, Any], length: int) -> float:
 def user_data_annotation(runs: HeapRoleRuns,
                          chunks: Optional[HeapChunkIndex],
                          start: int, length: int) -> Dict[str, Any]:
-    """The ``"user_data"`` annotation: the base one plus ``chunks`` / ``freed``.
+    """Add overlapping anchor chunks and freed evidence to the region annotation.
 
-    ``chunks`` lists every anchor chunk overlapping the region (a range lookup,
-    not just the chunk at its first byte); ``freed`` is True when any of them
-    is freed or the region holds stale ``free_data`` bytes.
+    Set ``freed`` when an overlapping chunk is freed or the region contains
+    bytes with the ``free_data`` role.
     """
     annotation = region_heap_annotation(runs, chunks, start, length)
     overlapping = chunks.chunks_in(start, length) if chunks is not None else []

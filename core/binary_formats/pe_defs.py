@@ -1,4 +1,4 @@
-"""PE binary format structure definitions."""
+"""Define overlays for the DOS and COFF headers of a PE file."""
 from memdiver.core.structure_defs import StructureDef, FieldDef, FieldType
 
 DOS_HEADER = StructureDef(

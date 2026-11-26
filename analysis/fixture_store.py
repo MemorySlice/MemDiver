@@ -1,11 +1,8 @@
-"""Case-scoped store of vol3 plugin fixtures (plan T2.8, D13).
+"""Store versioned Volatility fixture definitions in a case.
 
-A fixture is ``{name, plugin | source_name, view_path, args, expect}`` stored at
-``<case>/fixtures/vol3/<name>.json``. ``plugin`` is a bundled plugin name and
-``source_name`` a plugin stored by :mod:`memdiver.analysis.plugin_store`;
-exactly one is set. ``expect`` is a non-empty list of declarative predicates
-(:mod:`memdiver.analysis.fixture_predicates`). Overwriting a name archives the
-previous definition under ``fixtures/vol3/history/``; nothing is deleted.
+A fixture specifies a plugin name or stored source, a view, call
+arguments, and the expected predicates. Replacing a definition
+keeps the previous version in history.
 """
 
 from __future__ import annotations

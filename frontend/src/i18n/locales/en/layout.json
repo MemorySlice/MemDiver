@@ -1,4 +1,31 @@
 {
+  "captureIssues": {
+    "title": "Capture files needing attention",
+    "missing": "{{name}} is unavailable",
+    "changed": "{{name}} has changed since this session was saved",
+    "recheck": "Recheck {{name}}"
+  },
+  "explorationPanelCount_one": "+{{count}} panel in Exploration",
+  "explorationPanelCount_other": "+{{count}} panels in Exploration",
+  "newPanel": "New panel",
+  "huntHit": "Key hunt finding",
+  "backToHunt": "Back to Key hunt",
+  "keyHunt": "Key hunt",
+  "askAssistant": "Ask the assistant about it",
+  "askAssistantFinding": "What evidence supports the {{length}}-byte Key Hunt finding from {{capture}} at {{coordinate}} {{address}}?",
+  "findingCoordinate": { "virtual": "virtual address", "aligned": "aligned hunt offset" },
+  "askAssistantSelected": "What evidence supports the selected Key Hunt finding?",
+  "memoryView": "Memory view",
+  "openHunt": "Open Key hunt",
+  "noHuntRuns": "No runs yet",
+  "huntStatus": {
+    "idle": "Ready",
+    "pending": "Queued",
+    "running": "Running",
+    "succeeded": "Complete",
+    "failed": "Failed",
+    "cancelled": "Cancelled"
+  },
   "openNotebook": "Open Notebook",
   "openNotebookTitle": "Open Marimo research notebook in new tab",
   "newSession": "New Session",
@@ -27,14 +54,14 @@
     "yara": "yara",
     "isf": "isf",
     "object": "object model",
-    "agent": "agent"
+    "agent": "Assistant"
   },
   "bottomTabs": {
     "analysis": "analysis",
     "results": "results",
     "strings": "strings",
     "verify-key": "verify key",
-    "pipeline": "pipeline",
+    "pipeline": "Key hunt runs",
     "entropy": "entropy",
     "consensus": "consensus",
     "live-consensus": "live consensus",

@@ -15,14 +15,14 @@ pieces, kept here so they cannot drift:
 * **signature scans** -- :func:`scan_signature` finds every granule-aligned base
   whose u32 at a fixed offset equals a heap signature, in bulk reads; a hit is
   only a candidate until the caller's self-pointer ``validate`` accepts it.
-  :func:`heap_signature_hits` scans once per process for both Windows heap
+  :func:`heap_signature_hits` scans once per detection context for both Windows heap
   signatures (segment heap and NT heap share the ``+0x10`` offset);
 * **intervals** -- :func:`union_spans`, :func:`overlaps_any`,
   :func:`overlap_bytes`, :func:`intersect_spans` over VA-sorted ``(lo, hi)``;
 * **PEB** -- :func:`peb_process_heaps` follows a thread's TEB (``x18`` on ARM64,
   ``gs_base`` on amd64, both stored with the TLS register role) to the PEB's
   ``ProcessHeaps`` array; signature scanning stays the primary discovery path;
-* **per-process caches** -- :func:`context_cache` keeps one parse / one derived
+* **context caches** -- :func:`context_cache` keeps one parse / one derived
   key per :class:`DetectContext` (the keys are process-global).
 
 Nothing here is allocator-specific; no key bytes or key values are logged.
@@ -93,7 +93,7 @@ T = TypeVar("T")
 
 
 def win_module_key(path: str) -> str:
-    """Lower-cased basename of a Windows *or* posix module path.
+    """Return a lowercase basename from a Windows or POSIX module path.
 
     Unlike :func:`memdiver.core.module_relative.module_basename` it always
     splits on both separators (:mod:`ntpath`) and folds case.
@@ -124,7 +124,7 @@ def ntdll_base(ctx: DetectContext) -> Optional[int]:
 
 
 def unsupported_platform_reason(platform: TargetPlatform) -> Optional[str]:
-    """Why a Windows heap parser must refuse *platform*, else ``None``."""
+    """Check pointer width and byte order. Return a refusal reason or ``None``."""
     if platform.pointer_size != POINTER_SIZE or platform.endianness != "little":
         return UNSUPPORTED_REASON
     return None
@@ -144,7 +144,7 @@ def refused_layout(kind: AllocatorKind, ctx: DetectContext,
 
 
 def gate_refusal(ctx: DetectContext) -> Optional[DetectScore]:
-    """A 0-score verdict when *ctx* is not a supported Windows target, else ``None``.
+    """Return a zero-score refusal for an unsupported target, or ``None``.
 
     Reads no memory: the gate is module names and platform only, so a Linux /
     Android dump never pays for a Windows signature scan.
@@ -268,7 +268,7 @@ class _Window(FieldReader):
 
 
 def reader_in_context(ctx: DetectContext) -> WinReader:
-    """The shared :class:`WinReader` of *ctx* (one page cache per process)."""
+    """Return the :class:`WinReader` cached in this detection context."""
     return context_cache(ctx, "reader", lambda: WinReader(ctx.memory))
 
 
@@ -356,7 +356,7 @@ def heap_signature_hits(ctx: DetectContext, signature: int, granularity: int) ->
 
 
 def validated_bases(candidates: Sequence[int], validate: Callable[[int], bool]) -> List[int]:
-    """The sorted, de-duplicated *candidates* that *validate* accepts."""
+    """Validate each distinct candidate once and return accepted addresses in order."""
     return [va for va in sorted(set(candidates)) if validate(va)]
 
 
@@ -488,7 +488,7 @@ def read_peb_heaps(reader: WinReader, peb: int) -> Optional[PebHeaps]:
 
 
 def peb_process_heaps(ctx: DetectContext) -> Optional[PebHeaps]:
-    """The PEB heap list reached through a stored TEB, else ``None`` (cached)."""
+    """Cache the first valid PEB heap list read through a captured TEB."""
 
     def find() -> Optional[PebHeaps]:
         reader = reader_in_context(ctx)

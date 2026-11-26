@@ -1,40 +1,12 @@
-"""Phase 25 end-to-end pipeline orchestrator.
+"""Run the analysis pipeline in a task worker.
 
-Runs ``consensus → search-reduce → brute-force → n-sweep → emit-plugin``
-inside a worker process dispatched by :class:`api.services.task_manager.TaskManager`.
-The entry point :func:`run_pipeline` is deliberately top-level so it
-pickles cleanly under ``mp_context="spawn"`` (closures, lambdas, and
-instance methods do not).
+The default stages build consensus, reduce candidates, and verify
+them. Optional stages run escalation, an N-sweep, and plugin export.
+Android Scudo builds chunk consensus in candidate reduction.
 
-Contract:
-
-* ``params`` is a JSON-friendly dict built from the Pydantic
-  ``PipelineRunRequest`` in ``api/routers/pipeline.py``. The router is
-  the only authoritative place parameters are validated.
-* ``ctx`` is the :class:`api.services.task_manager.WorkerContext`
-  passed in by ``_worker_entry``; it exposes ``emit`` (put a dict on
-  the progress mp.Queue) and ``is_cancelled`` (read the Manager
-  cancel Event).
-* Every stage is wrapped in ``stage_start`` / ``stage_end`` emits so
-  the TaskManager can maintain per-stage records. Engine functions
-  themselves emit fine-grained progress via the ``progress_callback``
-  bridge installed here.
-
-Artifacts written per stage (relative to ``artifact_dir``):
-
-    consensus/variance.npy
-    consensus/reference.bin
-    search_reduce/candidates.json
-    brute_force/hits.json
-    nsweep/report.json
-    nsweep/report.html
-    nsweep/report.md
-    emit_plugin/<name>.py
-
-The orchestrator never touches ``task_manager`` or ``progress_bus``
-directly — it only emits dicts onto ``ctx.progress_queue`` and relies
-on the drain task in the parent process to translate them into bus
-events. This keeps the worker stdlib-only beyond engine/.
+Stages emit progress and register output files through the worker
+context. Each run returns its artifact list and stage summaries.
+Entry-point plugins can register additional stages.
 """
 
 from __future__ import annotations
@@ -488,20 +460,11 @@ def _run_brute_force(
     artifact_dir: Path,
     artifacts: List[Dict[str, Any]],
 ) -> Path:
-    """Run the BYO oracle against surviving candidates and persist hits.json.
+    """Verify surviving candidates and register the hits JSON artifact.
 
-    Delegates to :func:`memdiver.app.tools_pipeline.brute_force`; the producer
-    emits the identical ``brute_force`` stage stream + stage_end extra
-    (``verified_count`` / ``total_candidates`` / ``hits[]`` with each hit's
-    ``offset`` / ``size`` / ``region_index`` / ``key_hex`` /
-    ``neighborhood_start`` / ``neighborhood_variance``) and writes the same
-    ``hits.json`` (``BruteForceResult.to_dict()``). This wrapper wires the
-    ``state_path`` (so the Welford ``neighborhood_variance`` slice is attached to
-    each hit), registers the artifact, and translates cancellation.
-
-    ``oracle_config`` is the armed BYO oracle's already-parsed configuration; it
-    is threaded as a dict (no temporary TOML) and the producer prefers it over
-    ``oracle_config_path``. ``None`` for a pcap run or an oracle needing none.
+    Use the configured oracle file or the capture-based oracle. If Welford
+    state is available, the producer can include neighborhood variance in
+    each hit. Pass parsed oracle configuration through to the producer.
     """
     from memdiver.app import tools_pipeline
 
@@ -627,24 +590,11 @@ def _run_emit_plugin(
     artifacts: List[Dict[str, Any]],
     proven: Optional["ProvenEmitInputs"] = None,
 ) -> Optional[Path]:
-    """Emit a Vol3 plugin from the first hit, or return None if hits empty.
+    """Emit and register a Volatility plugin for the selected hit.
 
-    The empty-hits graceful skip (emit a ``skipped`` stage_end and return
-    ``None`` WITHOUT running the generator) and the ``hit_index`` clamp stay in
-    this wrapper — the path-taking producer would instead RAISE on an empty /
-    out-of-range hits file, which would fail the whole run. For a non-empty hits
-    file the compute + stage bracketing + the ``inferred_fields`` artifact are
-    delegated to :func:`memdiver.app.tools_pipeline.emit_plugin`
-    (``write_fields=True``): it emits the identical ``emit_plugin`` stage stream
-    + stage_end extra (``plugin_path`` / ``fields`` / ``variance_threshold``),
-    writes ``<name>.py`` + ``<name>_fields.json``, and the generated plugin is
-    byte-identical to the previous inline path. This wrapper keeps the artifact
-    registration + cancel translation.
-
-    ``emit_params["template"] == "proven"`` (with *proven*, the run's sources and
-    oracle) branches, after the same empty-hits skip and clamp, to
-    :func:`_run_emit_proven`. Any other template -- ``"anchor"``, the default --
-    takes the unchanged anchor path below.
+    Skip the stage when there are no hits. Clamp the index to the range of
+    available hits. The anchor template can also write inferred fields.
+    Use the proven template path when requested.
     """
     from memdiver.app import tools_pipeline
 
@@ -1296,60 +1246,29 @@ def _execute_stages(state: "PipelineState", stages: Sequence[Stage]) -> None:
 
 
 def run_pipeline(params: Dict[str, Any], ctx) -> Dict[str, Any]:
-    """Top-level worker entry point.
+    """Run the registered pipeline stages and return artifacts and summaries.
 
-    ``params`` keys:
+    Provide ``source_paths`` and either a ``task_root`` or an explicit
+    ``artifact_dir``. Pass reduction and verification settings in
+    ``reduce_kwargs`` and ``brute_force``. Select a file-based oracle with
+    ``oracle_path``, or a capture-based oracle with ``pcap_path``.
+    ``oracle_config`` supplies parsed file-oracle settings to all stages.
+    A legacy ``brute_force.oracle_config`` supplies the fallback.
 
-    * ``artifact_dir`` (str, required): per-task directory the
-      TaskManager has already created for us.
-    * ``source_paths`` (list[str], required): dump files to fold.
-    * ``reduce_kwargs`` (dict): passed straight to
-      :func:`engine.candidate_pipeline.reduce_search_space`.
-    * ``oracle_path`` (str, optional): absolute path to the armed oracle
-      file. ``None`` when ``pcap_path`` is supplied instead.
-    * ``oracle_config`` (dict, optional): the armed oracle's already-parsed
-      configuration, threaded as a dict (never a temporary TOML file). It sits
-      at the top level, not inside ``brute_force``/``nsweep``, because it
-      belongs to the oracle and all three oracle-loading stages (brute_force,
-      nsweep, escalate) must run it with the SAME config. ``None`` for a pcap
-      run or for an oracle that needs no configuration. A copy found under
-      ``brute_force`` is lifted here for backward compatibility.
-    * ``pcap_path`` (str, optional): pcap/pcapng of the same TLS session;
-      routes the brute_force stage through the first-party trusted pcap
-      oracle. Mutually exclusive with ``oracle_path``. ``tls_client_random``
-      (hex) optionally restricts pcap matching to one session. The ``nsweep``
-      stage runs on a pcap run too (same pcap oracle at every N); only
-      ``escalate`` still needs an oracle FILE and stays off.
-    * ``pcap_max_records`` / ``pcap_max_challenges`` (int, optional): pcap-oracle
-      work caps (records per direction / total challenges). ``None`` keeps the
-      defaults; both are silent truncations of coverage when set.
-    * ``brute_force`` (dict): ``key_sizes``, ``stride``, ``jobs``,
-      ``exhaustive``, ``top_k``. Splatted straight into the producer, so any
-      other ``tools_pipeline.brute_force`` keyword is accepted here too.
-    * ``nsweep`` (dict, optional): if present, runs the N-sweep harness
-      with ``n_values``, ``reduce_kwargs``, ``key_sizes``, ``stride``,
-      ``exhaustive``. The oracle config is NOT read from here — see the
-      top-level ``oracle_config`` above.
-    * ``emit`` (dict, optional): ``name``, ``description``, ``hit_index``,
-      ``min_static_ratio``, ``template`` (``"anchor"`` default, or ``"proven"``:
-      a self-proving plugin for a first-party format oracle, else a named
-      refusal in ``summary["emit"]``).
-    * ``force_memory`` (bool, default False): bypass the consensus
-      memory-budget guard (forwarded to the consensus stage as ``force=``).
-      Without it an over-budget fold raises ``CapabilityError``
-      ``code="memory_budget_exceeded"``, which propagates unchanged.
-    * ``scudo`` (dict, optional): ``allocator`` (``"scudo"`` or ``"auto"``)
-      selects the Android Scudo method instead of the positional consensus.
+    For capture verification, ``tls_client_random`` limits the session.
+    ``pcap_max_records`` and ``pcap_max_challenges`` limit records per
+    direction and total challenges. The optional ``nsweep`` stage supports
+    both oracle sources. Escalation requires a file-based oracle and a
+    prior consensus result.
 
-    Returns a dict with:
+    Set ``scudo`` to use Android chunk alignment. Positional consensus
+    accepts a ``region_filter``, ``mixed_ok``, and ``force_memory``.
+    Set ``emit`` to use the anchor or proven plugin template. The proven
+    template reports a reason when its requirements are unavailable.
 
-        {
-          "artifacts": [<ArtifactSpec dicts>],
-          "summary": { ... per-stage summary for the UI ... }
-        }
-
-    which the TaskManager reads in ``_on_success`` to publish the
-    terminal ``done`` event and register artifacts onto the task record.
+    The returned dictionary contains ``artifacts`` and ``summary``. It
+    can also carry ``record_summary`` with information the task manager
+    retains after completion.
     """
     # The TaskManager mints a task_id inside submit() and cannot pass
     # the final artifact_dir back to the caller. The router therefore

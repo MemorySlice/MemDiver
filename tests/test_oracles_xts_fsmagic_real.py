@@ -88,7 +88,7 @@ def test_ground_truth_key_is_proven_naming_the_filesystem(real, label):
 
 
 def test_cbc_essiv_volume_is_supported_by_the_oracle(real):
-    """LUKS1 is aes-cbc-essiv:sha256, a supported spec: 32-byte candidates only."""
+    """Accept 16-, 24-, and 32-byte AES candidates for the LUKS1 CBC-ESSIV volume."""
     oracle = _oracle(real["volumes"]["luks1"])
     assert oracle.candidate_lengths == (16, 24, 32)
     assert oracle.spec == "aes-cbc-essiv:sha256"

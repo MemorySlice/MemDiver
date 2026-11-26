@@ -812,8 +812,10 @@ describe("the differs category", () => {
   });
 
   /**
-   * The client fallback, for a response that carried no `differs` field at all.
-   * Same runs, same class, same coordinates as the server-mask path above.
+   * Compare loaded bytes when the response omits variant counts.
+   *
+   * The resulting runs use the same window coordinates and classes
+   * as the server-count path.
    */
   it("derives the same runs from the bytes when the server sent no mask", async () => {
     seedWorkspace("raw");

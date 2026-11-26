@@ -4,7 +4,7 @@ Copy this file, edit the three module-level constants, point
 ``memdiver brute-force --oracle generic_aes_gcm.py`` at it.
 
 The verification strategy: AEAD-decrypt a known ciphertext with the
-candidate as the key. If the tag verifies, we have the right key.
+candidate as the key. A matching tag verifies the candidate against that sample.
 Wrong-length candidates are rejected in O(1).
 """
 

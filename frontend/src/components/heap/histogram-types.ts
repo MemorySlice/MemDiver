@@ -1,6 +1,7 @@
 import type { HeapSizeBucket } from "@/api/types";
 
 export interface HeapSizeHistogramProps {
+  units?: string;
   buckets: HeapSizeBucket[];
 }
 

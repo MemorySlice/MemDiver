@@ -1,15 +1,7 @@
-"""HTTP surface for the SPA experiment runner.
+"""Submit capture experiments and run single captures over HTTP.
 
-A single ``POST /api/experiment/run`` endpoint lifts the orchestration
-that ``cli.py:_cmd_experiment`` performs (spawn target, dump with each
-tool, build per-tool consensus, verify, optionally emit a Volatility3
-plugin) onto the TaskManager's worker pool. Progress streams over the
-existing ``/ws/tasks/{task_id}`` WebSocket; the request returns
-immediately with a ``task_id``.
-
-Like :mod:`api.routers.pipeline`, the request body is the only place
-parameters are validated; the worker entry point in
-:mod:`app.pipeline.experiment_task_runner` consumes a plain dict.
+An experiment returns a task ID. Follow its progress on the task
+WebSocket. A single capture returns the capture report directly.
 """
 
 from __future__ import annotations
@@ -30,12 +22,7 @@ router = APIRouter()
 
 
 class ExperimentRunRequest(MemoryOverrideFields):
-    """Request body for ``POST /api/experiment/run``.
-
-    Only ``target`` is required; the other fields surface knobs the CLI
-    ``experiment`` subcommand exposes so the SPA can stay parity-feature
-    with ``memdiver experiment ...``.
-    """
+    """Specify a target and options for a background capture experiment."""
 
     target: str = Field(..., description="Path to target binary or script.")
     num_runs: int = Field(default=10, ge=1, le=200,
@@ -69,12 +56,9 @@ class ExperimentRunResponse(BaseModel):
 
 @router.post("/run", response_model=ExperimentRunResponse)
 def run_experiment_endpoint(request: ExperimentRunRequest):
-    """Submit an experiment run and return a streaming task_id.
+    """Check the capture backend and return the submitted task ID and status.
 
-    The endpoint accepts a non-existent target so the worker can fail
-    fast with a clear error event over the WebSocket — that keeps the
-    error surface symmetric with the CLI which logs to stderr but does
-    not validate the path before dispatch.
+    The target must be nonempty. The worker handles target execution.
     """
     manager = _task_manager_or_503()
 
@@ -140,7 +124,7 @@ def _default_capture_output(request: CaptureRequest) -> str:
 
 
 def _confine_capture_output(output: str) -> None:
-    """Sandbox ON: a client-chosen dump path must lie in the write roots (OFF: as before)."""
+    """Check a client-selected output against write roots when the sandbox is active."""
     from memdiver.api.read_roots import sandbox_roots, write_roots
     from memdiver.core import path_sandbox
 
@@ -153,12 +137,11 @@ def _confine_capture_output(output: str) -> None:
 
 @router.post("/capture")
 def capture_endpoint(request: CaptureRequest) -> dict:
-    """Capture one dump synchronously and return the capture report.
+    """Capture one dump and return its report.
 
-    The report lists every region that was not captured under ``skipped``
-    (base / size / reason) plus ``summary_warnings``; ``ok`` false carries
-    ``error``. Invalid input / a missing backend propagate as
-    ``CapabilityError`` (400 / 412 via the app-level handler).
+    The report lists recorded skipped spans and summary warnings. If the
+    backend reports capture failure, ``ok`` is false and ``error`` gives the
+    reason. Invalid request inputs and unavailable backends raise errors.
     """
     from memdiver.app.experiment_orchestration import capture_result
 

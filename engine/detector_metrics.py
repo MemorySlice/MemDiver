@@ -1,53 +1,12 @@
-"""Interval-based detection metrics for emitted detectors (YARA / patterns).
+"""Score detector match windows against known target intervals.
 
-Scores a detector's *match windows* against known-true key *intervals*
-(:class:`engine.truth_labels.TruthInterval`). Pure compute: no file IO, no
-database, and no dependency on the scanner that produced the matches.
+Use interval containment, the predicted key offset with a tolerance,
+or an exact predicted key offset. Each related match contributes once
+to precision. Each covered truth interval contributes once to recall.
+Report the maximum number of related truths per match and matches
+per truth to show fan-out and duplicate detections.
 
-Why a new metric type instead of :class:`engine.convergence.DetectionMetrics`?
-``engine/convergence.py`` is deliberately left untouched, because reusing it
-here would be wrong on three separate counts:
-
-1. **Wrong relation.** :func:`engine.convergence._compute_metrics` is an exact
-   set intersection over individual *byte offsets*. But
-   :meth:`architect.pattern_generator` builds ``wildcard_pattern`` as one flat
-   wildcarded byte string spanning a whole region, so ``yara.match`` reports the
-   start of the *window that contains* the key, not the key offset. An exact
-   intersection therefore scores ``tp=0`` on every genuine match — a detector
-   that works perfectly would report zero precision and zero recall.
-2. **Wrong quantity.** Byte-set semantics makes a 96-byte match "cover" 96
-   truth offsets, so precision becomes a property of how much padding the
-   emitted window carries rather than of whether the detector found the key.
-   Intervals are the unit the rule actually claims.
-3. **Wrong shape.** ``DetectionMetrics`` has no ``fn``, no notion of tolerance,
-   and is frozen into :class:`engine.convergence.ConvergencePoint`, which the
-   web surface reads — widening it would be a breaking change to a published
-   payload.
-
-Precision and recall are indexed on **different sets**
---------------------------------------------------------
-The match/truth relation here is genuinely many-to-many: one wildcarded window
-can contain several keys (fan-out), and several overlapping rules can each fire
-on the same key (fan-in). Rather than force an arbitrary one-to-one assignment,
-the two error types are counted on the set each one is actually about:
-
-* ``precision = tp_matches / matches`` is **match-indexed** — the fraction of
-  the detector's own firings that landed on at least one real key.
-* ``recall = covered_truths / truths`` is **truth-indexed** — the fraction of
-  real keys that at least one firing landed on.
-
-This is the standard construction for fuzzy-matched detection, and it makes
-both rates bounded by ``1.0`` *by construction*: each numerator counts distinct
-members of its own denominator's set. It also means the two are not two views
-of one confusion matrix — you cannot recombine them into a single ``tp``.
-
-Because that hides the many-to-one structure, :attr:`~IntervalDetectionMetrics.max_matches_per_truth`
-(fan-in) and :attr:`~IntervalDetectionMetrics.max_truths_per_match` (fan-out)
-are published alongside the headline numbers **precisely so that structure stays
-visible** rather than being laundered into a single flattering score: a
-``recall`` of 1.0 reached by one enormous window that swallows every key shows
-up as ``max_truths_per_match == truths``, and duplicate detections of one key
-show up as ``max_matches_per_truth > 1``.
+Scoring uses the supplied intervals and needs no dump or database.
 """
 
 from __future__ import annotations

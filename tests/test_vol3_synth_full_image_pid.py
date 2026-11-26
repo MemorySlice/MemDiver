@@ -1,19 +1,11 @@
-"""``synthesize_vol3_plugin(full_image=..., pid=...)`` on an image of ANOTHER session.
+"""Check PID-scoped plugin verification in an independent memory image.
 
-A plugin synthesized from the gocryptfs ``.msl`` corpus is run under stock
-``vol`` over a full kernel image narrowed with ``--pid``. The image's gocryptfs
-daemon has its own key and vault, so the producer takes the image's own oracle
-sample (``full_image_sample``), the ISF directory (``symbol_dirs`` ->
-``-s ... --offline``) and reports whether ``--pid`` was honoured.
-
-Unit tests cover the helpers; a synthetic test runs stock ``vol`` on a third
-``.msl`` session; the corpus test (``MEMDIVER_SECRETS_CORPUS`` = absolute path
-of the acquired-secrets capture dir, plus the gocryptfs ``.msl`` corpus) does
-the real thing: the vault is recovered from the image's PAGE CACHE with
-``linux.pagecache.Files`` / ``InodePages --dump``, checked against the
-sidecar key, then the synthesized plugin must prove the sidecar key inside
-the daemon's address space. Set ``MEMDIVER_VOL3_ALT_VOL_PY`` to a second
-``vol.py`` (e.g. vol 2.28.2) to re-run the returned ``vol_command`` under it.
+Learn a gocryptfs plugin from MSL captures. Verify on another session
+using its own vault sample, and check that Volatility reports the
+requested process scope. The corpus test obtains the independent
+vault sample from the full image. Set ``MEMDIVER_SECRETS_CORPUS``
+for the capture tests. ``MEMDIVER_VOL3_ALT_VOL_PY`` enables a second
+launcher check.
 """
 
 from __future__ import annotations
@@ -336,8 +328,7 @@ def test_image_of_another_session_is_proven_by_its_own_sample(sessions, tmp_path
 
 @pytest.mark.skipif(shutil.which("vol") is None, reason="stock `vol` not on PATH")
 def test_wrong_expected_image_key_is_not_proven(sessions, tmp_path):
-    """The image IS learning session a, but the expected key is another: the corpus
-    fallback (which would prove a's own key) must not turn that into proven."""
+    """Reject a full-image verification result when it proves a different key."""
     pytest.importorskip("cryptography")
     sessions[2]["msl"] = sessions[0]["msl"]
     result = _synth_on_image(sessions, tmp_path, full_image_key_hex=THIRD_MASTER.hex())
@@ -401,11 +392,10 @@ def test_semicolon_in_case_dir_is_refused(sessions, tmp_path):
 
 @pytest.mark.skipif(shutil.which("vol") is None, reason="stock `vol` not on PATH")
 def test_unhonoured_pid_is_reported_not_hidden(sessions, tmp_path):
-    """A raw image without a kernel: the plugin scans the physical layer and warns.
+    """Report when a requested PID restriction could not be applied.
 
-    The key is still proven (physical offsets), but the ``--pid`` narrowing
-    did not happen -> ``pid_honoured`` False + a warning diagnostic. (A
-    ``.msl`` is not this case: a slice IS the process, so it is scanned as is.)
+    The plugin may prove the key in a physical scan. The verdict
+    must also report that the PID restriction was not honored.
     """
     pytest.importorskip("cryptography")
     raw = tmp_path / "image.raw"

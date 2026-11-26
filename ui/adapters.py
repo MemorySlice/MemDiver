@@ -19,7 +19,7 @@ except ImportError:
 
 
 def render_html(html_content: str, framework: str = "auto"):
-    """Render an HTML string in the active UI framework."""
+    """Wrap HTML for Marimo or return the original string."""
     fw = _resolve(framework)
     if fw == "marimo":
         return _mo.Html(html_content)
@@ -27,7 +27,7 @@ def render_html(html_content: str, framework: str = "auto"):
 
 
 def render_plotly(fig, framework: str = "auto"):
-    """Render a Plotly figure in the active UI framework."""
+    """Wrap the figure for Marimo or return the original figure."""
     fw = _resolve(framework)
     if fw == "marimo":
         return _mo.ui.plotly(fig)

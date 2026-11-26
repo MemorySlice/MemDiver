@@ -1,4 +1,4 @@
-"""Unit tests for the P1.5 run-scoped artifact cache + variance mmap.
+"""Check variance mapping and cleanup in the run artifact cache.
 
 Covers memdiver.app.artifact_cache (mmapped_variance / reference_cache_scope /
 cache_reference_bytes) and the two bypass rules in

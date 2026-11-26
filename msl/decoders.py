@@ -1,7 +1,7 @@
 """Block payload decoders for MSL block types.
 
-Stateless functions that parse raw payload bytes into typed dataclasses.
-Separated from reader.py to keep each file under 200 lines.
+Convert block payload bytes to typed records. The reader supplies the
+header and byte order.
 """
 
 import struct
@@ -470,7 +470,7 @@ def _read_conn_str(payload: bytes, offset: int, ctx: str) -> tuple:
 
 
 def _check_row_fits(cur: int, row_end: int, row_name: str) -> None:
-    """Assert the row-decoder cursor did not advance past the declared RowLen."""
+    """Raise ``MslParseError`` when a row decoder advances past ``RowLen``."""
     if cur > row_end:
         raise MslParseError(f"{row_name} overruns RowLen")
 
@@ -629,7 +629,8 @@ def decode_physical_memory_map(
 ) -> MslPhysicalMemoryMap:
     """Decode Physical Memory Map payload (type 0x0059, spec 5.9 Table 25).
 
-    Rows are packed back to back; the walk advances by ``LabelLen``.
+    Rows are packed back to back. Each row has a fixed header and
+    ``LabelLen`` bytes of label data.
     """
     bo = byte_order
     _require(payload, 8, "PHYSICAL_MEMORY_MAP header")

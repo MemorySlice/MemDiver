@@ -1,16 +1,4 @@
-"""TaskManager worker entry for a long ``vol3.run``.
-
-A plugin run over a multi-GB view (psscan, a full-image scan) outlives a sensible
-HTTP request, so REST submits it as a job when the caller asks for a long budget
-(``timeout_s`` > 30, ``limit`` > 10000) or sets ``async``. The worker reuses the
-shared producer :func:`memdiver.app.tools_vol3.vol3_run_result`, forwards the
-plugin's progress callback as ``progress`` events, writes the producer payload as
-the ``vol3_result`` artifact (``vol3/result.json``) and sends it as the terminal
-``summary``.
-
-The function stays top-level and imports lazily so the spawn worker can pickle it
-and an import problem surfaces as a reported task failure.
-"""
+"""Run a Volatility plugin in a background task."""
 
 from __future__ import annotations
 
@@ -23,8 +11,7 @@ STAGE = "vol3"
 
 
 def run_vol3_job(params: Dict[str, Any], ctx) -> Dict[str, Any]:
-    """Worker entry. ``params``: ``args`` (``vol3_run_result`` kwargs), ``task_root`` /
-    ``artifact_dir``. Returns ``{"artifacts": [...], "summary": {...}}``."""
+    """Run a Volatility plugin and return the result artifact and summary."""
     from memdiver.app.tools_vol3 import vol3_run_result
     from memdiver.core.service_errors import CapabilityError
     args = dict(params.get("args", {}))

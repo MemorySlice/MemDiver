@@ -172,16 +172,10 @@ except ImportError:
 
 
 def check_deps() -> Dict[str, object]:
-    """Check which optional dependencies are available.
+    """Return availability flags and installed versions for DuckDB and Ibis.
 
-    Reuses the module-level :data:`HAS_DUCKDB` probe (both ``duckdb`` and
-    ``ibis`` are imported together there) rather than re-importing.
-
-    The return type is ``Dict[str, object]``, not ``Dict[str, bool]``: the
-    ``*_version`` entries are VERSION STRINGS. The annotation used to claim
-    ``bool`` while the local was already declared ``object`` — a caller reading
-    the signature and doing ``if deps["duckdb_version"]:`` on a bool would have
-    been type-checked against a lie.
+    The probe requires both imports to succeed. When both are available,
+    the result includes ``duckdb_version`` and ``ibis_version`` strings.
     """
     deps: Dict[str, object] = {"duckdb": HAS_DUCKDB, "ibis": HAS_DUCKDB}
     if HAS_DUCKDB:
@@ -191,7 +185,7 @@ def check_deps() -> Dict[str, object]:
     return deps
 
 def default_db_path() -> Path:
-    """Return default DB path (~/.memdiver/project.duckdb)."""
+    """Return ``project.duckdb`` in the configured MemDiver data directory."""
     from memdiver.core.constants import memdiver_home
     return memdiver_home() / "project.duckdb"
 
@@ -206,21 +200,11 @@ def install_hint() -> str:
 
 class ProjectDB(_GroundTruthMixin, _SurvivalMixin, _ConsensusMixin,
                 _SweepMixin):
-    """DuckDB-backed project database with Ibis query interface.
+    """Store project results in DuckDB and query them with Ibis.
 
-    APPEND-ONLY FOR THE FINDINGS TABLES — ``projects``, ``dumps``,
-    ``analysis_runs``, ``findings``, ``ground_truth``, ``expected_secrets`` and
-    ``survival``. Among those, only ``finish_run`` performs an UPDATE. That rule
-    is what makes a persisted result reproducible: nothing rewrites an
-    observation after the fact.
-
-    The v3 CONTROL-PLANE tables ``sweeps`` and ``sweep_units`` are the explicit
-    and only exception — a unit row is UPDATEd in place as it moves through
-    pending -> running -> done/failed, which is the whole point of a resume
-    watermark. Do not read that exception as a general loosening; it does not
-    extend to any other table.
-
-    If DuckDB is not installed, all operations degrade gracefully to no-ops.
+    Findings append to the database. Sweep state and selected ledgers
+    update existing rows on a repeat run. An unavailable DuckDB or Ibis
+    import disables the database connection.
     """
 
     def __init__(self, db_path: Path):

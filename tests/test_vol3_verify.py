@@ -1,34 +1,9 @@
-"""Proof harness for the emitted Volatility3 plugin: load it and RUN it.
+"""Check that generated Volatility plugins load and scan with a real framework.
 
-Everything MemDiver knew about its emitted vol3 plugins before B5.0 came from
-``ast.parse`` plus substring assertions over the ~7 KB generated file. That
-proves the text is syntactically Python. It does not prove the plugin *imports*
-against a real framework, that its requirement block validates, that its
-scanner fires, or that the row it emits points at the key -- and in fact the
-template as shipped before B5.1 could not even be imported into a fresh
-interpreter (see
-:func:`test_emitted_plugin_module_level_format_hints_is_a_bug`).
-
-This file is the instrument for the fixes that follow. Two of its tests are
-therefore deliberately *not* green-by-construction:
-
-* the bug-(a) guard WAS ``xfail(strict=True)``. B5.1 fixed the template and
-  removed the marker; that red->green transition (observed:
-  ``AttributeError: ... has no attribute 'format_hints'`` -> clean load) is what
-  proves the guard actually guards. Its control test,
-  ``test_bug_a_guard_would_be_vacuous_without_the_delattr``, stays.
-* ``test_emitted_plugin_is_NOT_selective_at_the_default_pad`` asserts the *bad*
-  number, on purpose. See its docstring.
-
-**What B5.2 could NOT prove here, stated plainly.** The ``--pid`` fix is covered
-for its declared requirements, for surviving a dump with no kernel module, for
-the loudness of its failure, and for the argument SHAPE it hands
-``list_tasks``/``list_processes``. It is NOT covered end to end:
-``proc.add_process_layer()`` and the process-layer scan that follows it need a
-real kernel memory image plus a matching ISF, and neither this repository nor the
-machine these tests were written on has one. PID *narrowing* therefore remains
-unproven -- see ``CHANGELOG.md``. Nothing in the bug-(b) block below should be
-read as end-to-end PID coverage.
+Test plugin imports, requirements, match offsets, and the reported bytes.
+A corpus fixture also measures how anchor size affects selectivity.
+The PID tests check the argument contract and the diagnostic when the
+kernel module is unavailable. They use stubs for process enumeration.
 """
 
 from __future__ import annotations
@@ -132,14 +107,9 @@ def emit_for(
 # --------------------------------------------------------------------------- #
 
 def test_vol3hit_exposes_the_attributes_detector_metrics_ducktypes():
-    """``offset`` / ``length`` / ``key_offset`` are a cross-module CONTRACT.
+    """Check that Vol3Hit provides the fields shared with detector scoring.
 
-    ``engine.detector_metrics`` deliberately does not import any scanner's match
-    class; its ``_match_start`` / ``_match_length`` / ``_match_key_offset``
-    helpers read those three attributes with ``getattr(match, name, None)``. A
-    rename to something more descriptive (``pattern_offset``, say) would break
-    nothing loudly: every containment pair would simply disappear and every
-    metric would read 0.0 on a detector that works. This test is the tripwire.
+    The scorer uses the match offset, match length, and key offset.
     """
     hit = Vol3Hit(
         offset=1000, length=176, key_offset=64, key_length=48,
@@ -165,11 +135,7 @@ def test_vol3hit_exposes_the_attributes_detector_metrics_ducktypes():
 
 
 def test_report_carries_match_count_as_a_field():
-    """``match_count`` is a real field, not ``len(hits)``.
-
-    ``hits`` is capped, so a selectivity claim has to be able to read the honest
-    total even when the retained sample is smaller.
-    """
+    """Keep the full match count when the retained hit list is capped."""
     report = Vol3VerifyReport(
         framework_version=(2, 27, 0), plugin_class_name="X", layer_scanned="flat",
         layer_bytes=1024, match_count=5311, hits=(), expected_offset=None,
@@ -182,15 +148,7 @@ def test_report_carries_match_count_as_a_field():
 
 
 def test_missing_extra_message_uses_the_extra_install_hint():
-    """The absence of ``volatility3`` is a class-1 error, not a broken install.
-
-    ``core.install_hints`` splits "you forgot an extra" from "your base install
-    is broken", and the whole point of probing softly here is to land in the
-    first class. That requires ``"vol"`` in ``OPTIONAL_EXTRAS`` and NOT in
-    ``NO_OP_EXTRAS``; if either changes this message silently degrades to the
-    force-reinstall wording, which would send the user down a road that cannot
-    end in a fix.
-    """
+    """Name the Volatility extra when the optional runtime is unavailable."""
     assert 'pip install "memdiver[vol]"' in VOL3_MISSING
     assert "force-reinstall" not in VOL3_MISSING
 
@@ -225,39 +183,11 @@ def test_anchor_stats_on_a_real_emission(tmp_path):
 
 @requires_vol3_import
 def test_emitted_plugin_module_level_format_hints_is_a_bug(tmp_path, monkeypatch):
-    """The emitted plugin must import with NOTHING having pre-bound format_hints.
+    """Check that an emitted plugin imports its own Volatility format hints.
 
-    **FIXED in B5.1** -- this test was ``xfail(strict=True)`` and is now green;
-    the marker had to come off, because with ``strict=True`` an XPASS is itself a
-    failure. Observed transition: ``AttributeError: module
-    'volatility3.framework.renderers' has no attribute 'format_hints'`` at the
-    emitted module's ``_COLUMNS`` line before the fix, clean load after it. The
-    template now does ``from volatility3.framework.renderers import
-    format_hints`` explicitly, so the name resolves regardless of what else has
-    been imported in the process.
-
-    The template USED TO do ``from volatility3.framework import interfaces,
-    renderers`` and then, at module level, build ``_COLUMNS`` out of
-    ``renderers.format_hints.Hex``. ``renderers`` is a package; importing it
-    does not bind its ``format_hints`` submodule, so a bare import raised
-    ``AttributeError: module 'volatility3.framework.renderers' has no attribute
-    'format_hints'``.
-
-    It only ever worked by accident: 111 files under
-    ``volatility3/framework/plugins/`` do ``from
-    volatility3.framework.renderers import format_hints``, and any one of them
-    executing binds the submodule on the parent for the rest of the process. So
-    once Volatility3's own ``import_files`` plugin walk has run -- which is
-    exactly what happens when a user runs ``vol`` -- the emitted plugin loads
-    fine, and the bug is invisible.
-
-    **The ``monkeypatch.delattr`` is what makes this test non-vacuous, and it
-    must stay.** ``engine/vol3_verify.py`` itself imports ``format_hints`` (it
-    needs it, and the import is documented there), and so does any earlier test
-    in the session that touched the plugin walk. Without deleting the attribute
-    first, this test would exec the plugin in a process where the name already
-    resolves and would pass while the bug is still there -- which is precisely
-    how the bug survived this long.
+    Delete the submodule attribute from the parent renderer package before
+    loading the plugin. Earlier imports can set this attribute and conceal a
+    missing import in the plugin template.
     """
     from volatility3.framework import renderers as vol3_renderers
 
@@ -269,13 +199,10 @@ def test_emitted_plugin_module_level_format_hints_is_a_bug(tmp_path, monkeypatch
 
 @requires_vol3_import
 def test_bug_a_guard_would_be_vacuous_without_the_delattr(tmp_path):
-    """Prove the guard above measures something: WITHOUT the delattr it passes.
+    """Load the emitted plugin with format hints already bound on the renderer package.
 
-    This is the control. ``engine.vol3_verify`` binds ``format_hints`` on the
-    parent package at import time, so with the attribute left in place the very
-    same source loads without complaint. If this test ever fails, the guard
-    above has stopped being a statement about ``format_hints`` and has started
-    failing for some other reason.
+    This control confirms that the test setup can load the plugin before the
+    companion test removes the prebound attribute.
     """
     from volatility3.framework import renderers as vol3_renderers
 
@@ -305,13 +232,7 @@ def test_framework_version_is_a_supported_major():
 
 @requires_vol3_import
 def test_run_over_buffer_finds_the_key_in_its_own_reference(tmp_path):
-    """The plugin, executed for real, reports the key it was emitted from.
-
-    Constructing the plugin runs Volatility3's own ``unsatisfied()`` requirement
-    gate and ``require_interface_version``; ``run()`` drives the real
-    ``RegExScanner`` over a real layer; the row comes back through a real
-    ``TreeGrid``. None of that was exercised by any test before B5.0.
-    """
+    """Run the generated plugin and check the key offset and bytes."""
     ref, _hit, _ = synth_hit()
     source = emit_for(ref, 256, 32, 64, tmp_path, "BufferRun")
     report = run_over_buffer(source, ref, expected_offset=256)
@@ -340,12 +261,7 @@ def test_verify_key_recovered_is_true_for_the_real_key_bytes(tmp_path):
 
 @requires_vol3_import
 def test_expected_offset_membership_is_exact_not_fuzzy(tmp_path):
-    """One byte off is a MISS, deliberately.
-
-    The failure mode this instrument exists to catch is "reported a hit 64 bytes
-    from the real key". A tolerance would score that as a near-miss and let the
-    harness report success for a plugin that points at the wrong bytes.
-    """
+    """Require an exact match for the expected key offset."""
     ref, _hit, _ = synth_hit()
     source = emit_for(ref, 256, 32, 64, tmp_path, "ExactMembership")
     assert run_over_buffer(source, ref, expected_offset=256).expected_offset_reported
@@ -408,27 +324,12 @@ def test_capability_error_when_the_extra_is_absent(monkeypatch):
 
 @requires_vol3_import
 def test_kernel_module_automagic_does_not_skip_optional_requirements():
-    """Why ``optional=True`` on the ``kernel`` ModuleRequirement still gets FILLED.
+    """Check the Volatility code paths for an optional kernel module requirement.
 
-    The template declares ``kernel`` optional because a MANDATORY
-    ``ModuleRequirement`` would make ``PluginInterface.__init__`` fail its
-    requirement gate on exactly the flat process dumps this plugin exists to
-    scan: ``ConfigurableInterface.unsatisfied`` skips optional requirements, so
-    optional is the only way the plugin loads at all without a kernel image.
-
-    The obvious worry is that optional therefore means "never filled". It does
-    not, and this is a source-level pin on the reason:
-    ``framework/automagic/module.py``'s ``KernelModule.__call__`` calls
-    ``requirement.unsatisfied(...)`` on the ModuleRequirement DIRECTLY, and never
-    consults ``requirement.optional`` -- the optional-skip lives in
-    ``unsatisfied_children`` / ``ConfigurableInterface.unsatisfied``, which the
-    automagic does not go through. So when a kernel image plus symbols exist the
-    automagic fills it; otherwise ``requirements.ModuleRequirement``'s
-    ``default=False`` leaves it falsy and ``_pid_scan`` returns ``None``.
-
-    Asserted against Volatility3's own source rather than end-to-end because
-    filling it for real requires a kernel memory image and a matching ISF, which
-    this repository does not have.
+    The plugin can load a flat dump without kernel symbols. On a suitable image,
+    Volatility's kernel automagic can supply the optional requirement. Inspect
+    the automagic's direct requirement check and the requirement's false default.
+    This test operates on the installed source and signature.
     """
     import inspect
 
@@ -472,13 +373,7 @@ def test_plugin_validates_and_scans_with_no_kernel_module(tmp_path):
 
 @requires_vol3_import
 def test_pid_that_cannot_be_honoured_is_LOUD_not_silent(tmp_path, caplog):
-    """The entire difference between "silently wrong" and "wrong but told you".
-
-    Before B5.2 ``--pid`` was dead code wrapped in ``except Exception: continue``
-    and a whole-layer scan was reported as if it were PID-restricted. The scan
-    still falls back -- that degrade is deliberate -- but it now says so at
-    WARNING, which ``vol`` surfaces on stderr by default.
-    """
+    """Warn when PID selection falls back to scanning the full layer."""
     import logging
 
     ref, _hit, _ = synth_hit()
@@ -502,29 +397,11 @@ def test_pid_that_cannot_be_honoured_is_LOUD_not_silent(tmp_path, caplog):
 
 @requires_vol3_import
 def test_pid_scan_passes_a_module_name_and_a_callable_filter(tmp_path, monkeypatch):
-    """The ARGUMENT SHAPE, provable with no kernel image at all.
+    """Check the arguments the generated plugin passes to Linux PsList.
 
-    Volatility3 2.27.x wants::
-
-        linux   PsList.list_tasks(context, vmlinux_module_name, filter_func, ...)
-        windows PsList.list_processes(context, kernel_module_name, filter_func)
-
-    The pre-B5.2 template called them as ``(self.context, layer_name, stab)``:
-    argument 2 was a TRANSLATION-LAYER name, which raises
-    ``KeyError: 'primary'`` inside ``context.modules[...]``, and argument 3 was a
-    symbol-table *string* landing in ``filter_func``, which raises ``TypeError:
-    'str' object is not callable``. Both were swallowed by ``except Exception:
-    continue``, so ``--pid`` silently scanned everything.
-
-    Injecting a stub ``pslist`` module lets the call be observed without a kernel
-    image: the recorded second argument must be the MODULE name from
-    ``config["kernel"]``, and the third must be the CALLABLE that the PsList's
-    own ``create_pid_filter`` factory returned for exactly this PID. A regression
-    to the old form fails this test rather than degrading in the field.
-
-    (The stub's ``list_tasks`` yields nothing, so the windows branch is tried
-    next and legitimately raises ``KeyError`` on the absent module -- which also
-    exercises the narrowed swallow.)
+    The stub records the configured kernel module name and a callable from
+    the PID-filter factory. It also records the PID supplied to that factory.
+    This checks the integration without a kernel image.
     """
     import sys
     import types as pytypes
@@ -595,21 +472,10 @@ def test_pid_scan_passes_a_module_name_and_a_callable_filter(tmp_path, monkeypat
 # --------------------------------------------------------------------------- #
 
 def _stacked_context(data: bytes, exposed: int):
-    """A two-layer stack reproducing the ``Elf64Layer`` failure mode.
+    """Build a full base layer and a translation layer over its prefix.
 
-    ``base_layer`` is a complete ``BufferDataLayer`` over *data*; ``primary`` is
-    a translation layer that maps only the first *exposed* bytes of it. That is
-    the measured shape ``LayerStacker`` produces for a MemDiver dump: layers come
-    out ``['base_layer', 'primary']`` where ``base_layer`` is a ``FileLayer`` over
-    the full 11,223,040 bytes and ``primary`` is an ``Elf64Layer`` exposing about
-    6 KB (``max 0x232b``) -- because MemDiver's raw dumps begin with
-    ``7f 45 4c 46`` and have ``e_type = ET_DYN``, so they LOOK like an ELF while
-    carrying no PT_LOAD table covering the dump.
-
-    Modelled with a hand-written translation layer rather than a real
-    ``Elf64Layer`` so the proof runs in CI with no corpus. The out-of-process
-    twin of this test, against the real ``vol`` and the real ELF-headed dump,
-    lives in ``tests/test_vol3_subproc.py``.
+    This models the limited coverage of an ELF layer over a flat
+    capture. The test can exercise the layer walk without a corpus.
     """
     from volatility3.framework import contexts as vol3_contexts
     from volatility3.framework import exceptions as vol3_exceptions
@@ -674,27 +540,11 @@ _STACK_KEY_OFFSET = 4096
 
 @requires_vol3_import
 def test_default_scan_target_is_the_lowest_layer(tmp_path):
-    """Bug (c): the default scan target is now the LOWEST layer, not ``primary``.
+    """Check that the v1 plugin scans the lowest layer by default.
 
-    Measured before the fix, two independent ways:
-
-    1. In-process through ``automagic``, ``primary`` binds to an ``Elf64Layer``
-       exposing ~6 KB (``max 0x232b``) of an 11,223,040-byte dump, so the plugin
-       scanned ~6 KB of 11 MB.
-    2. Out-of-process, the real ``vol`` printed "Scan Failure: Sections have no
-       size, nothing to scan" and the pad-128 plugin that finds the key in 0.02 s
-       in-process returned ``[]``.
-
-    Walking ``layer.dependencies`` to the bottom fixes both; the out-of-process
-    half is now proved for real in
-    ``tests/test_vol3_subproc.py::test_run_plugin_over_the_real_dump_finds_the_key_through_real_vol``.
-    This test is the CI-runnable model of the in-process half: the key sits at
-    4,096, beyond the 1,024-byte window the translation layer exposes, so only a
-    scan of the lowest layer can find it.
-
-    Flipping the default is the right call: nobody can be relying on the old
-    behaviour, because the old behaviour was zero hits where the key
-    demonstrably is.
+    The synthetic translation layer exposes the first 1,024 bytes. The expected
+    match starts at offset 4,096 in the file layer. The Volatility subprocess
+    suite separately checks the default against a real dump.
     """
     ref, _hit, _ = synth_hit(ref_size=_STACK_SIZE, key_offset=_STACK_KEY_OFFSET)
     source = emit_for(
@@ -760,12 +610,7 @@ def test_a_single_flat_layer_is_unaffected_by_the_walk(tmp_path):
 @pytest.mark.requires_dataset
 @requires_vol3_import
 def test_the_real_key_sits_inside_a_long_zero_run(tmp_path):
-    """The measured premise the two selectivity tests rest on.
-
-    If this fails, the corpus is not the one the numbers below were measured
-    against and those numbers mean nothing -- so it is asserted separately
-    rather than assumed.
-    """
+    """Check the dump size and the boundaries of the zero run around the key."""
     dump = real_dump()
     assert dump.stat().st_size == REAL_DUMP_BYTES
     data = dump.read_bytes()
@@ -813,20 +658,10 @@ def test_emitted_plugin_is_selective_at_a_widened_pad(tmp_path):
 @pytest.mark.requires_dataset
 @requires_vol3_import
 def test_emitted_plugin_is_NOT_selective_at_the_default_pad(tmp_path):
-    """CHARACTERIZATION: at the default pad 64 the emitted plugin is unusable.
+    """Pin the recorded selectivity of the narrow plugin fixture.
 
-    The key's enclosing all-zero run is only 71 bytes long on the leading side,
-    so at pad 64 the entire 176-byte window lies inside it: the regex degenerates
-    to ``\\x00{64}.{48}\\x00{64}`` and matches on a stride-176 lattice wherever a
-    long zero run exists. Measured on this 11 MB dump: 5,311 matches, one of
-    which is the key.
-
-    **Asserting the bad number is the point.** A skip or an xfail here would
-    leave "about five thousand" as folklore; an assertion makes 5,311 a tracked
-    baseline that can neither drift upward unnoticed nor improve unnoticed.
-
-    If this test starts FAILING, the emitter got better. Delete it deliberately,
-    with a CHANGELOG entry recording the before/after -- do not relax the bound.
+    The 64-byte padding leaves a zero-only anchor. On the fixture,
+    the rule reports 5,311 matches, including the expected key offset.
     """
     dump = real_dump()
     data = dump.read_bytes()
@@ -858,12 +693,10 @@ def test_emitted_plugin_is_NOT_selective_at_the_default_pad(tmp_path):
 @pytest.mark.requires_dataset
 @requires_vol3_import
 def test_static_ratio_alone_does_not_predict_selectivity(tmp_path):
-    """Why ``anchor_distinct_bytes`` is a reported field.
+    """Check that static ratio and distinct anchor bytes measure different properties.
 
-    Pad 64 has a static ratio of 0.727 -- comfortably above the emitter's 0.3
-    floor -- and 5,311 matches. Pad 512 has a similar *kind* of ratio and one
-    match. The ratio says how much of the window is pinned; only the number of
-    distinct anchor values says whether pinning it means anything.
+    The narrow rule has a high static ratio and many matches.
+    The wider rule contains more distinct values and matches once.
     """
     dump = real_dump()
     data = dump.read_bytes()

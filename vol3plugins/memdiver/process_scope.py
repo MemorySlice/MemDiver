@@ -1,13 +1,11 @@
-"""Which process memory a ``memdiver.*`` process plugin reads, and how.
+"""Select process targets and read their mapped memory in Volatility 3.
 
-Shared Volatility 3 plumbing for the process-centric plugins (``memdiver.ssh``,
-``memdiver.wireguard_go``): a ``.msl`` process slice stacked by
-``memdiver_stackers.MslStacker`` is one target, a Linux memory image gives one target per
-selected task (``--pid`` or a process-name filter). Only writable mappings are read unless the
-caller asks for all regions (secrets never live in read-only file mappings), at most
-``budget`` bytes per process.
+A stacked MSL file supplies one target. For a Linux memory image, select
+tasks by PID or process name. The default region filter selects writable
+mappings. Enable ``all_regions`` to include other mappings. A byte limit
+bounds each process read, and unmapped or unreadable ranges can leave gaps.
 
-Import rule of this directory: standard library, ``volatility3`` and sibling modules only.
+Use only the standard library, Volatility 3, and sibling modules here.
 """
 import logging
 import re
@@ -156,6 +154,7 @@ def process_targets(context, kernel, pids, wanted, all_regions) -> List[Target]:
 
 
 def comm(task) -> str:
+    """Read the task name, or return an empty string if unavailable."""
     try:
         return task.comm.cast("string", max_length=16, errors="replace")
     except (exceptions.InvalidAddressException, AttributeError):
@@ -163,6 +162,11 @@ def comm(task) -> str:
 
 
 def vma_sections(task, all_regions) -> Optional[List[Tuple[int, int]]]:
+    """Return the selected mappings as virtual addresses and byte lengths.
+
+    Return None when the VMAs cannot be enumerated. An empty list means
+    that enumeration succeeded but selected no mappings.
+    """
     sections = []
     try:
         for vma in task.mm.get_vma_iter():
@@ -184,7 +188,11 @@ def target_segments(context, config, target: Target) -> List[Tuple[int, bytes]]:
 
 
 def read_segments(layer, sections, budget: int, pid=None) -> List[Tuple[int, bytes]]:
-    """``(va, bytes)`` of the readable parts of ``sections``, at most ``budget`` bytes."""
+    """Return readable runs as virtual addresses and bytes within the budget.
+
+    A None value for *sections* requests the bounds of the layer. The
+    result can end early when the byte budget is exhausted.
+    """
     if sections is None:
         sections = [(layer.minimum_address, layer.maximum_address - layer.minimum_address)]
     pieces = []

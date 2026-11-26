@@ -1,17 +1,8 @@
-"""Choice vocabularies shared by every surface (CLI, web API, MCP).
+"""Publish allowed allocator, heap policy, and byte-view names.
 
-Each tuple is DERIVED from the code that owns the words, never re-typed:
-
-* allocator kinds -- the heap allocator registry
-  (:func:`memdiver.heap.registry.registered_kinds`, ``AllocatorKind``
-  declaration order), plus the ``"auto"`` / ``"off"`` sentinels;
-* heap policies -- :data:`memdiver.engine.candidate_pipeline.HEAP_POLICIES`;
-* byte views -- :data:`memdiver.core.dump_source.ViewMode` (declaration order).
-
-The ``*Name`` aliases are ``Literal`` types built from those tuples, so a web
-request model or an MCP tool parameter annotated with one publishes the list as
-a JSON-schema ``enum`` (and rejects anything else before the producer runs).
-Type checkers see plain ``str``: the members are only known at import time.
+The choices come from the core registries and enums. REST request
+models and MCP tool parameters can use the literal aliases to publish
+the allowed values in their schemas.
 """
 
 from __future__ import annotations

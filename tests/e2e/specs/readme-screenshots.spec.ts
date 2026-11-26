@@ -66,11 +66,11 @@ test.describe("README screenshots", { tag: "@requires-dataset" }, () => {
     await page.goto("/");
     await page.waitForLoadState("networkidle");
     await page.getByRole("button", { name: /New Session/i }).first().click();
-    // Wizard StepSelectData: click the "Open" button to surface FileBrowser.
+    // Wizard StepSelectData: click the "Browse…" button to surface FileBrowser.
     await expect(
       page.getByPlaceholder("Enter path to file or directory"),
     ).toBeVisible({ timeout: 15_000 });
-    await page.getByRole("button", { name: /^Open$/ }).click();
+    await page.getByRole("button", { name: /^Browse…$/ }).click();
     // FileBrowser is a modal; wait for its visible markers.
     await expect(
       page.getByRole("button", { name: /Cancel|Select/i }).first(),

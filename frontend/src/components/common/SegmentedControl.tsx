@@ -1,22 +1,10 @@
 import type { ReactNode } from "react";
 
 /**
- * The one segmented radio-style group this app draws.
+ * Define a segment in the shared segmented control.
  *
- * Four copies of this markup had grown side by side — the overlay's `Align`
- * switch, its `Class | Variants | Glyph` switch, the `Single | Side by side |
- * Overlay` layout switch and the toolbar's `Raw file | Memory (VAS) | VA`
- * group — with a BYTE-IDENTICAL container class string, the same
- * `tablist`/`tab`/`aria-selected` semantics, the same `px-2 py-0.5` and the
- * same divider-on-all-but-first rule. Four copies is four chances for one of
- * them to teach a screen-reader user that it is a different kind of control,
- * which is exactly what each of their doc comments says must not happen.
- *
- * ── What is deliberately NOT here ───────────────────────────────────────────
- * Arrow-key roving tabindex. None of the four had it, adding it would change
- * how every one of them behaves, and that is a separate, deliberate change
- * rather than a side effect of removing duplication. It is the obvious next
- * improvement to make HERE, once, instead of four times.
+ * The group uses tablist and tab semantics. The selected segment
+ * reports its state through aria-selected.
  */
 export interface SegmentedOption {
   /** Stable identity; also what `onSelect` receives. */

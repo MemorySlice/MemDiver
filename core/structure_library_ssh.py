@@ -1,7 +1,7 @@
-"""Built-in SSH-2 structure definitions.
+"""Define built-in SSH-2 session ID and exchange hash overlays.
 
-Polymorphic session_id and exchange_hash structures. Probes hash sizes
-(SHA-512, SHA-256, SHA-1) via FieldDef.size_choices.
+Each field can use a 64-, 32-, or 20-byte hash output. Field size
+alone does not establish which hash algorithm produced the bytes.
 """
 
 from typing import List

@@ -6,8 +6,7 @@ shared secret found in the SAME structure (WireGuard keeps both per peer:
 ``noise_handshake.remote_static`` + ``precomputed_static_static`` in the kernel):
 
 * ``proven``   -- ``X25519(candidate, remote_public) == shared``. Binds the private key AND the
-  peer public key to the same handshake: the shared secret is 256 bits of a one-way function
-  output sitting in memory, so it cannot match by chance.
+  peer public key to the same handshake: the shared value in memory supplies separate consistency evidence.
 * ``rejected`` -- the computed shared secret is a different one: the candidate is not the
   private key of this (peer, shared secret) pair.
 * ``error``    -- nothing to decide on: malformed input, an all-zero candidate or shared

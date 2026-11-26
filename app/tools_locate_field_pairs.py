@@ -1,10 +1,4 @@
-"""``locate_field_across_pairs`` ((dump, pcap) pairing).
-
-Moved verbatim out of :mod:`memdiver.app.tools_pipeline` (move-only split, H12).
-Still importable from ``memdiver.app.tools_pipeline``, which re-exports every
-name defined here. A test that patches a name THIS module looks up must patch
-``memdiver.app.tools_locate_field_pairs``, not the facade.
-"""
+"""Search paired memory dumps and packet captures for handshake field bytes."""
 
 from __future__ import annotations
 
@@ -151,21 +145,7 @@ def _normalise_explicit_pairs(
 
 
 def _discover_pcap_pairs(dump_paths: Sequence[str]) -> List[_PcapPair]:
-    """Let each dump find its OWN capture, via the run-discovery walker.
-
-    The pairing this producer exists for: N dumps go in, and each comes back
-    matched to the capture of the run it belongs to — not to one capture chosen
-    for all of them. The probe is
-    :meth:`core.discovery.RunDiscovery.find_capture_for`, i.e. the SAME
-    ``_find_capture`` the dataset scanner uses, so a dump and its run can never
-    disagree about which capture is theirs.
-
-    A dump with no capture becomes a ``"unpaired"`` record rather than being
-    dropped. ``capture_status`` carries the walker's own three-state verdict, so
-    ``"absent"`` (there is no capture here) stays distinguishable from
-    ``"unreadable"`` (there is one and we could not use it) — a zero-byte
-    ``traffic.pcap`` is a corpus defect, not a corpus fact.
-    """
+    """Resolve each dump to the packet capture of its run."""
     # Function-local, matching every other engine/core import in this module.
     from memdiver.core.discovery import RunDiscovery
 
@@ -294,13 +274,7 @@ def _locate_field_pairs_diagnostics(
     captures: Sequence[str],
     first_offsets: Sequence[int],
 ) -> List[Diagnostic]:
-    """The honest qualifications on one paired-field search.
-
-    Every one is a QUALIFICATION, not an error, exactly as in
-    :func:`_locate_key_diagnostics`: the census is already computed and the
-    caller is entitled to it. What these encode is the gap between the verdict
-    and what the pairing actually supports.
-    """
+    """Report pairing and scan limits that qualify the search verdict."""
     diagnostics: List[Diagnostic] = []
     total = len(rows)
 

@@ -34,7 +34,7 @@ npm run dev      # Vite dev server, proxies to backend on :8080
 Frontend commands, all from the repo root:
 
 ```bash
-make fe-test        # vitest -> 32 files / 305 tests under tests/frontend/
+make fe-test        # run the frontend unit tests
 make fe-typecheck   # tsc -b frontend (app + node + test projects)
 make fe-lint        # eslint (advisory)
 npm run build       # -> frontend/dist, the bundle the backend serves
@@ -48,9 +48,8 @@ npm run build       # -> frontend/dist, the bundle the backend serves
   — to add a detection algorithm.
 - [`docs/contributing/adding_oracles.md`](docs/contributing/adding_oracles.md)
   — to add a decryption oracle for the brute-force pipeline.
-- [`docs/file_formats/msl_v1_0_0.md`](docs/file_formats/msl_v1_0_0.md) — the
-  Memory Slice Specification v1.0.0 reference, including the spec-conformance
-  expectations new MSL changes must satisfy.
+- [Memory Slice Specification v1.1.0](docs/file_formats/msl_v1_1_0.md) for
+  on-disk format requirements.
 - [`CHANGELOG.md`](CHANGELOG.md) — what landed in `[Unreleased]` so far.
 
 ## Ground rules

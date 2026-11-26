@@ -1,20 +1,13 @@
-"""R4d real-data gate: ONE plugin carrying all four SSH session keys (captures v2b/v2c).
+"""Check one generated plugin with four SSH key labels.
 
-``MEMDIVER_SECRETS_CORPUS`` = the acquired-secrets capture dir (unset -> skipped); stock
-``vol`` must be installed. ``synthesize_vol3_plugin(keys=[4 labels], keys_kind="ssh")``
-learns one pointer path per label from three sibling sessions of v2b and proves the
-held-out fourth with ``--pid`` in the full image. Each label's oracle list is the ssh
-preset: enc -> derived-state ``aes``, then ``packet-residue``; mac -> derived-state
-``hmac-sha256``, then ``packet-residue``. The candidates of all labels share one pass,
-so ``packet-residue`` mode C can pair an enc and a mac candidate.
+Train on three v2b sessions and check the held-out session.
+Run the same plugin on v2c to check the labels and proof
+types with different addresses and keys. The OpenSSH result
+uses derived-state checks. The dropbear result uses derived
+state for encryption and packet evidence for its MAC keys.
 
-* **dropbear** (libtomcrypt keeps only ``rk[]``, the word-swapped key, so the enc keys are
-  given word-swapped): enc keys proven by derived-state from the swapped candidate; the MAC
-  keys have no HMAC midstates, so the list falls through to packet-residue (mode A for
-  c2s, mode C for s2c).
-* **OpenSSH**: every key proven by derived-state (AES schedule / HMAC midstates).
-* **Cross-image:** the SAME plugins prove all four sessions of each group on v2c (LA57,
-  other ASLR, other keys), each key under its own label.
+Set ``MEMDIVER_SECRETS_CORPUS`` and install stock Volatility to
+run the capture tests.
 """
 
 from __future__ import annotations

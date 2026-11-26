@@ -146,7 +146,7 @@ def test_parallel_basic(tmp_path):
 
 
 def test_parallel_failure_isolation(tmp_path):
-    """In parallel mode, one job failing doesn't affect others."""
+    """In parallel mode, one job failing does not affect others."""
     dirs = _make_job_dirs(tmp_path, 3)
     jobs = [
         AnalyzeRequest(library_dirs=[d], phase="pre_abort", protocol_version="12")
@@ -318,26 +318,12 @@ def test_unavailable_project_db_warns_on_silent_skip(tmp_path, caplog):
 
 
 def test_process_pool_dispatch_does_not_pickle_batchrunner(tmp_path):
-    """Regression: ProcessPool path must not require BatchRunner to be picklable.
+    """Check that process-worker dispatch can be serialized independently of the runner.
 
-    Before the fix, BatchRunner.run(use_processes=True) submitted the bound
-    method `self._execute_job` to ProcessPoolExecutor. Pickle serializes a
-    bound method by pickling its __self__, which pulls in every attribute
-    of the BatchRunner instance — including `_project_db`. In production
-    `_project_db` is a DuckDB connection (not picklable), so the FIRST real
-    call to `runner.run(use_processes=True, project_db=real_db)` would
-    raise `TypeError: cannot pickle '_thread.lock' object` (or similar)
-    before any worker started.
-
-    This test uses a threading.Lock as a stand-in for any non-picklable
-    attribute. It asserts two things:
-
-    1. Pickling the BatchRunner instance (or its bound method) still fails
-       — that confirms the premise that the old dispatch would have
-       crashed in production.
-    2. Pickling the module-level `_execute_batch_job` together with the
-       plain-value args the new dispatch submits DOES succeed — that
-       confirms the fix closes the bug.
+    Attach a thread lock as a stand-in for an unpicklable database
+    connection. Pickling the runner or its bound method must fail.
+    The module-level worker function and its plain arguments can
+    be pickled together.
     """
     import pickle
 

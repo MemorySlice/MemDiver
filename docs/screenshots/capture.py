@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regenerate documentation screenshots via Playwright against a running MemDiver stack.
+"""Start MemDiver with fixture data and capture documentation screenshots.
 
 Run locally:
     pip install "memdiver[docs]" playwright

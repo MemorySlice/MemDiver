@@ -1,15 +1,9 @@
-"""Kernel paging for Linux x86_64 images: 4-level vs LA57, decided by self-test.
+"""Select the paging depth for a Linux x86-64 kernel image.
 
-Measured on the pakunoda corpus (``docs/dev/semantic_workbench_progress.md``):
-10 of 20 x86_64 images run 5-level paging (LA57). Volatility 3 (2.27 and
-2.28) has no 5-level Intel layer, so its automagic stacks a 4-level layer over
-the right DTB and every plugin silently returns nothing. This module adds the
-missing layer class and picks the depth by *reading known kernel bytes back*
-(``linux_banner`` and ``init_task.comm``) through each candidate — the two
-depths are mutually exclusive on every measured image, and a read-back check
-cannot be fooled by a stale hint.
-
-Imports Volatility 3; only :mod:`memdiver.core.image.context` imports this.
+Add a five-level translation layer and test it alongside the existing
+four-level layer. Verify translation by reading the kernel banner and,
+if the profile supplies the required symbols and types, the initial
+task name.
 """
 
 from __future__ import annotations
@@ -39,7 +33,7 @@ LAYER_BY_VA_BITS: Dict[int, Type[intel.Intel]] = {48: intel.LinuxIntel32e, 57: L
 
 @dataclass(frozen=True)
 class KernelPaging:
-    """What the self-test established about the kernel's address space."""
+    """Record the selected paging layer, shifts, and results of rejected checks."""
 
     layer_name: str
     va_bits: int
@@ -79,11 +73,11 @@ def choose_kernel_layer(ctx: interfaces.context.ContextInterface, physical: str,
                         table_name: str, kaslr_shift: int, aslr_shift: int,
                         dtb: Optional[int] = None,
                         va_bits_hint: Optional[int] = None) -> KernelPaging:
-    """Stack the kernel layer whose depth reads the banner and init_task back.
+    """Add the first kernel layer that passes the read-back check.
 
-    ``va_bits_hint`` (e.g. from a ``.mdview`` paging spec) is tried first but
-    still has to pass the read-back test. Raises ``ValueError`` when no depth
-    passes — never returns a layer that silently translates nothing.
+    Try a supported *va_bits_hint* first. Check the banner and, when the
+    profile provides its layout, the initial task name. If no depth
+    passes, raise ``ValueError``.
     """
     table = ctx.symbol_space[table_name]
     dtb = kernel_dtb(table, kaslr_shift) if dtb is None else dtb
@@ -119,7 +113,7 @@ def _add_layer(ctx: interfaces.context.ContextInterface, physical: str,
 
 def _self_test(ctx: interfaces.context.ContextInterface, layer_name: str,
                table: Any, aslr_shift: int) -> Optional[str]:
-    """``None`` when the layer reads known kernel bytes back, else why not."""
+    """Return the first failed read-back check, or ``None`` if all pass."""
     layer = ctx.layers[layer_name]
     checks = [("linux_banner", 0, b"Linux version")]
     if "init_task" in table.symbols and "task_struct" in table.types:

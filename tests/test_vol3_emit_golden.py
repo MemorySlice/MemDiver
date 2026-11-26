@@ -1,37 +1,12 @@
-"""Golden pin for the artifacts ``engine.vol3_emit`` emits at the DEFAULT pad.
+"""Compare generated Volatility 3 and YARA artifacts with the stored references.
 
-Why this file exists
---------------------
-``DEFAULT_NEIGHBORHOOD_PAD`` (64 bytes per side) flows into every byte MemDiver
-emits::
+The references pin the legacy generator with the default 64-byte pad on
+each side of the key. The synthetic input keeps the comparison independent
+of the corpus. The test also checks how an explicit non-default pad
+changes the generated offsets and lengths.
 
-    _load_neighborhood_variance -> Hit.neighborhood_start/.neighborhood_variance
-      -> vol3_emit: window = reference_data[nb_start:nb_end]
-      -> static_mask -> infer_fields -> _build_vtypes
-      -> PatternGenerator.generate -> YaraExporter.export
-      -> Volatility3Exporter.export
-
-Move the pad and ``PATTERN_LENGTH``, ``KEY_OFFSET``, the whole
-``hex_pattern``/``wildcard_pattern``, ``static_ratio``, ``VTYPES``,
-``NEEDLE``/``NEEDLE_OFFSET`` and the YARA ``$key`` string all move with it.
-Before this module nothing pinned any of that: ``test_vol3_emit`` asserted
-``PATTERN_LENGTH = 160`` / ``KEY_OFFSET = 64``, but its synthetic hit
-hand-built the neighborhood from a *local* ``64`` literal, so a pad change
-moved both sides together and the suite stayed green.
-
-**Read this before regenerating anything:**
-
-    This golden file is a **review artifact** for template changes, not a
-    certificate that the pinned signature is any good. It is emitted from the
-    synthetic hit at the default pad, whose anchor is healthy by construction.
-    On real key material the default pad is frequently degenerate. Signature
-    *quality* is asserted elsewhere. Do not regenerate this file to make the
-    suite green — a diff here means the emitted plugin changed for every user
-    who re-emits, and the commit that changes it must say why.
-
-The pin runs off the synthetic hit deliberately: CI has no corpus, and a pin
-that skips in CI is not a pin. Emitting from a construction that is healthy by
-design also stops the golden from being misread as a quality bar.
+Review any reference changes as changes to the emitted template. The
+corpus tests measure signature quality separately.
 """
 
 from __future__ import annotations
@@ -101,16 +76,9 @@ def _plugin_int(plugin_source: str, name: str) -> int:
 
 
 def test_default_pad_plugin_matches_golden(tmp_path):
-    """The emitted vol3 plugin is byte-for-byte the checked-in golden.
+    """Compare the generated v1 plugin with its committed reference.
 
-    Only the exporter's ``Generated:`` UTC line is normalised out (see
-    ``architect.volatility3_exporter``, its single source of nondeterminism);
-    everything else — ``PATTERN_LENGTH``, ``KEY_OFFSET``, the hex/wildcard
-    patterns, ``static_ratio``, ``VTYPES``, ``NEEDLE``, ``NEEDLE_OFFSET`` and
-    the embedded YARA rule — is pinned exactly.
-
-    A diff here is not a test failure to be papered over: it means every user
-    who re-emits a plugin now gets different bytes. See this module's docstring.
+    Remove the generated timestamp before the byte comparison.
     """
     got = strip_timestamp(_emit_pin(tmp_path))
     assert PLUGIN_GOLDEN.exists(), (
@@ -140,13 +108,7 @@ def test_default_pad_yara_rule_matches_golden(tmp_path):
 
 
 def test_yara_and_vol3_exporters_have_no_nondeterminism():
-    """Guard the assumption the goldens rest on.
-
-    The vol3 exporter's ``Generated:`` timestamp is the ONE tolerated source of
-    nondeterminism (hence ``strip_timestamp``). If a clock / uuid / RNG appears
-    in ``YaraExporter`` — or a second one in the vol3 exporter — the pins above
-    start flapping, and this test says so before they do.
-    """
+    """Check that YARA and Volatility export are deterministic after timestamp normalization."""
     import inspect
 
     from memdiver.architect import volatility3_exporter, yara_exporter
@@ -170,13 +132,7 @@ def test_yara_and_vol3_exporters_have_no_nondeterminism():
 
 
 def test_explicit_default_pad_is_byte_identical(tmp_path):
-    """Passing the default explicitly must change nothing.
-
-    ``synth_hit()`` (parameter unspecified) and
-    ``synth_hit(neighborhood_pad=DEFAULT_NEIGHBORHOOD_PAD)`` must emit
-    byte-identical plugins — the whole point of making the pad configurable
-    "both ways" is that naming today's value is a no-op.
-    """
+    """Check that specifying the default padding gives the same plugin as omitting it."""
     implicit = strip_timestamp(_emit_pin(tmp_path / "implicit"))
     explicit = strip_timestamp(
         _emit_pin(tmp_path / "explicit", neighborhood_pad=DEFAULT_NEIGHBORHOOD_PAD)

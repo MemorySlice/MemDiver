@@ -1,11 +1,8 @@
 """Per-run ``meta.json`` ingestion for MemDiver dataset scans.
 
-Each run directory in the *dataset_memory_slice* corpus carries a
-``meta.json`` describing the cipher, the plaintext password, the
-master-key (hex), the recorded ASLR base, the target PID, and the
-paths+sizes of every produced dump flavour. This module parses that
-file into a strongly-typed :class:`DatasetMeta` consumed by
-:mod:`core.discovery` and the ``/api/dataset/runs`` endpoint.
+When present, ``meta.json`` can record the cipher, key and password, load
+address, PID, dump paths, and experiment labels. Discovery and the
+``/api/dataset/runs`` endpoint read the parsed :class:`DatasetMeta`.
 
 Unknown fields are ignored so the format can evolve without breaking
 downstream callers. ``load_run_meta`` returns ``None`` when no
@@ -149,21 +146,11 @@ def load_run_meta(run_dir: Path) -> Optional[DatasetMeta]:
 def resolve_declared_subpath(
     base_dir: Path, declaration: Optional[str], *, kind: str
 ) -> Optional[Path]:
-    """Resolve a ``meta.json`` declaration against the run dir, or ``None``.
+    """Join a relative metadata declaration to the supplied base directory.
 
-    The declaration is corpus-authored data, so an absolute path or one
-    escaping the run directory is rejected (logged, then ignored) instead of
-    letting a meta.json point the scanner at an arbitrary location. ``kind``
-    names the offending key so the warning says which one was ignored.
-
-    Lives here rather than beside its first caller
-    (:meth:`core.discovery.RunDiscovery._declared_capture_path`) so every key
-    that carries a path -- ``capture``, ``vault_cipher_dir`` -- shares ONE
-    guard and cannot drift apart from it.
-
-    Existence is deliberately not checked: ``capture`` needs a missing file to
-    reach its three-state classifier, so only the caller knows what absence
-    means.
+    Return ``None`` for an empty declaration. Log and reject absolute paths
+    and paths with a ``..`` component. The join leaves existence and symlink
+    checks to the caller.
     """
     if not declaration:
         return None
@@ -306,7 +293,11 @@ def _infer_dataset_root(run_dir: Path) -> Path:
 
 
 def _resolve_dump_path(rel: str, run_dir: Path, dataset_root: Path) -> Path:
-    """Resolve a ``meta.json`` dump path against the run + dataset directories."""
+    """Use an absolute path as supplied or try the metadata path under the dataset.
+
+    If the dataset-relative path is absent, use its basename under the run.
+    An empty declaration returns the run directory.
+    """
     if not rel:
         return run_dir
     candidate = Path(rel)

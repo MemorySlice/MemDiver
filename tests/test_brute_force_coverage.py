@@ -1,13 +1,8 @@
-"""Stride-coverage instrumentation for the brute-force stage.
+"""Check coverage counts for the absolute candidate grid.
 
-The candidate grid is *absolute*: at ``--stride N`` only offsets that are
-multiples of N are ever handed to the oracle, so a secret at an unaligned
-offset is never tested and the run still ends "succeeded" with zero hits.
-The default is therefore ``--stride 1`` (full coverage); raising it is an
-opt-in speed tradeoff. These tests pin that default, the numbers that make
-partial coverage visible (``candidates_tested`` / ``candidates_possible`` /
-``stride`` / ``coverage_fraction``) and the ``brute_force.partial_coverage``
-warning that explains a zero-hit partial run.
+Stride one visits every eligible offset within the supplied windows.
+A greater stride can skip an unaligned key. Check the tested and
+possible counts, the coverage fraction, and the partial-coverage warning.
 """
 
 from __future__ import annotations
@@ -103,14 +98,7 @@ _MULTI_REGION = [
 
 @pytest.mark.parametrize("stride", [1, 2, 3, 8, 64])
 def test_count_candidate_slices_matches_real_iteration(stride):
-    """Guards the numerator/denominator drift the closed-form count could cause.
-
-    ``count_candidate_slices`` no longer walks the grid — it sums a closed form
-    — while the run itself still walks ``iter_candidate_slices``. If the two
-    ever disagree, every progress bar and every ``coverage_fraction`` in the
-    product silently reports a total the run will not reach (or overshoot).
-    Only an exhaustive same-input comparison catches that.
-    """
+    """Compare the closed-form slice count with exhaustive iteration on the same inputs."""
     reference = b"\x00" * 4096
     key_sizes = (16, 32, 48)
     expected = len(list(iter_candidate_slices(
@@ -123,15 +111,7 @@ def test_count_candidate_slices_matches_real_iteration(stride):
 
 @pytest.mark.parametrize("stride", [0, -1, -8])
 def test_non_positive_stride_is_rejected_by_both_count_and_iteration(stride):
-    """Guards the one input where the closed form and the real grid disagree.
-
-    ``count_region_grid`` and ``iter_region_grid`` are equivalent for every
-    valid input but diverge for a negative stride (``range`` yields nothing;
-    the closed form does not know that). The counting path is only safe to
-    delegate while this guard holds, and it must stay symmetric with the
-    iterating path — a stride the counter rejects but the iterator accepts (or
-    the reverse) would mean a run whose progress total was never computed.
-    """
+    """Check that the counter and iterator both reject a non-positive stride."""
     reference = b"\x00" * 1024
     regions = [{"offset": 0, "length": 256}]
 
@@ -454,13 +434,9 @@ class TestSmallerStrideHint:
 
 
 class TestDefaultStrideIsFullCoverage:
-    """Every surface must default to ``stride=1``.
+    """Check that every tested interface defaults to stride one.
 
-    The grid is absolute, so any default > 1 silently makes unaligned secrets
-    unreachable while the run still reports "succeeded". A real corpus dump
-    holds its TLS traffic secret at offset 585148 (``585148 % 8 == 4``), which
-    the old default of 8 could never test. These assertions pin the corrected
-    default so a surface cannot drift back on its own.
+    The planted unaligned key must remain reachable with the default.
     """
 
     @staticmethod
@@ -515,12 +491,7 @@ class TestDefaultStrideIsFullCoverage:
 
 
 class TestResolveJobs:
-    """``jobs=0`` (auto) must pick a safe worker count, never a surprising one.
-
-    Auto is deliberately conservative: it only reaches for a pool when the
-    sweep is both large enough to amortise process spawn and exhaustive, so
-    the emitted ``hits.json`` stays reproducible.
-    """
+    """Check auto worker selection by candidate count and sweep type."""
 
     def test_explicit_positive_is_honoured_verbatim(self) -> None:
         """A user who names a worker count gets exactly that count."""
@@ -581,14 +552,7 @@ class TestResolveJobs:
 
 
 class TestDefaultJobsIsAuto:
-    """Every surface must default ``jobs`` to ``0`` (auto).
-
-    Measured on a ~700k-candidate exhaustive sweep with an oracle priced like
-    the first-party pcap oracle, the chunked pool runs 3.5x faster than the
-    serial loop (``tools/bench_brute_force_parallel.py``). A surface left at 1
-    silently opts its users out of that, so these assertions pin the default.
-    ``StageRecipe`` is exempt: it is a pinned paper-reproduction recipe.
-    """
+    """Check the auto worker default across the interactive interfaces."""
 
     @staticmethod
     def _default_jobs(func) -> int:

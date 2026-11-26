@@ -1,13 +1,8 @@
-"""Page-sharing classification of sibling processes in one full image (plan S1).
+"""Classify frame sharing across process address spaces in one image.
 
-MemDiver-side facade over :mod:`memdiver.vol3plugins.memdiver.frames`, the one
-implementation that a stock-vol3 plugin also runs. This module only adds the
-ImageContext plumbing: process adapters (whose ``page_frames()`` walk is cached),
-the zero-page lookup through the loaded kernel profile, address-space dedup and
-walk timing.
-
-A shared frame is labelled, never dropped: it cannot hold a per-instance value but can
-hold a group secret (e.g. a key loaded before ``fork()``).
+Use the same frame classification logic as the Volatility plugin.
+Track which task IDs share one address space. Preserve shared
+frames in the classification so callers can inspect group data.
 """
 
 from __future__ import annotations
@@ -51,7 +46,7 @@ class SiblingFrames:
         return self.classification.accounting
 
     def reduction(self, pid: int) -> float:
-        """Private bytes / RSS of ``pid``: the share of its memory a per-instance secret can be in."""
+        """Return the fraction of the process resident bytes classified as private."""
         return private_ratio(self.accounting[pid])
 
 

@@ -1,4 +1,4 @@
-"""E2E test: full session save → reload → load cycle.
+"""Save, reload, and open a session through the API and browser.
 
 Tests the complete flow:
 1. Save a session via API with analysis results
@@ -68,7 +68,7 @@ def suppress_ftue_tours(page):
 
 
 def api_request(method, path, data=None, timeout=30):
-    """Simple API helper."""
+    """Send an API request and decode the JSON response."""
     url = f"{BASE_URL}{path}"
     req_data = json.dumps(data).encode() if data else None
     req = urllib.request.Request(

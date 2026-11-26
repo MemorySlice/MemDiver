@@ -5,7 +5,7 @@ import { readableFailure } from "@/api/client";
 import {
   listImageProcesses, probeImage, startExtractProcessJob, startOpenViewJob, startProfileJob,
   type ExtractResult, type ImageProbe, type ImageViewKind, type OpenViewResult,
-  type OpenViewArgs, type ProcessRow, type ProfileResult,
+  type OpenViewArgs, type ProcessList, type ProcessRow, type ProcessSource, type ProfileResult,
 } from "@/api/image";
 import { useActiveDump } from "@/hooks/useActiveDump";
 import { useDebounced } from "@/hooks/useDebounced";
@@ -18,6 +18,8 @@ import { JobStatus } from "./JobStatus";
 import { ProbeCard } from "./ProbeCard";
 import { failureCode } from "./failure-details";
 import { ProcessTable } from "./ProcessTable";
+import { ProcessCrossCheck } from "./ProcessCrossCheck";
+import type { SiblingsResult } from "@/api/image-siblings";
 import { isMdview, openViewInWorkspace } from "./open-view-in-workspace";
 import { processListGate } from "./process-list-gate";
 import { SiblingsSection } from "./SiblingsSection";
@@ -35,10 +37,11 @@ const buttonClass =
   "px-2 py-1 text-xs rounded border border-[var(--md-border)] hover:bg-[var(--md-bg-hover)] disabled:opacity-40";
 
 /** Probe, profile and view actions for a full memory image, plus its process list. */
-export function ImagePanel({ section = "all", sourcePath = "", onProcessPlugin }: {
+export function ImagePanel({ section = "all", sourcePath = "", onProcessPlugin, onCrossCheck }: {
   section?: "all" | "image" | "processes";
   sourcePath?: string;
   onProcessPlugin?: (plugin: string) => void;
+  onCrossCheck?: (viewPath: string) => void;
 } = {}) {
   const { t } = useTranslation("image");
   const configuredImagePath = useImageStore((s) => s.imagePath);
@@ -55,8 +58,31 @@ export function ImagePanel({ section = "all", sourcePath = "", onProcessPlugin }
   const probe: ImageProbe | null = useImageStore((s) => s.probes[imagePath.trim()]) ?? null;
   const [probing, setProbing] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [processList, setProcessList] = useState<{ viewPath: string; rows: ProcessRow[] } | null>(null);
-  const rows = processList?.viewPath === kernelView ? processList.rows : [];
+  const [source, setSource] = useState<ProcessSource>("pslist");
+  const [processList, setProcessList] = useState<ProcessList | null>(null);
+  const [baseline, setBaseline] = useState<ProcessList | null>(null);
+  const [processError, setProcessError] = useState<string | null>(null);
+  const [retry, setRetry] = useState(0);
+  const [dismissedCheck, setDismissedCheck] = useState("");
+  const [crossCheckView, setCrossCheckView] = useState("");
+  const [siblings, setSiblings] = useState<{ path: string; result: SiblingsResult } | null>(null);
+  const [useSiblings, setUseSiblings] = useState(false);
+  const group = siblings?.path === imagePath && selectedPid !== null
+    ? siblings.result.groups.find(({ members }) => members.some(({ pid }) => pid === selectedPid))
+    : undefined;
+  const siblingPids = group?.members.map(({ pid }) => pid);
+  const launchProcessPlugin = (plugin: string) => {
+    useSelectionStore.getState().setPluginPids(useSiblings && siblingPids?.length ? siblingPids : null);
+    onProcessPlugin?.(plugin);
+  };
+  const inventory = processList?.view_path === kernelView && processList.row_source === source ? processList : null;
+  const rows = inventory?.processes ?? [];
+  const comparison = baseline?.view_path === kernelView && inventory && source !== "pslist" ? baseline : null;
+  const currentPids = new Set(rows.map(({ pid }) => pid));
+  const baselinePids = new Set(comparison?.processes.map(({ pid }) => pid));
+  const missing = comparison?.processes.filter(({ pid }) => !currentPids.has(pid)) ?? [];
+  const extra = comparison ? rows.filter(({ pid }) => !baselinePids.has(pid)) : [];
+  const checkKey = `${kernelView}:${source}`;
   const [isfDraft, setIsfDraft] = useState(isfPath);
   const intent = useRef<Intent>({ kind: "open" });
   const latestProbe = useRef(0);
@@ -128,22 +154,35 @@ export function ImagePanel({ section = "all", sourcePath = "", onProcessPlugin }
   const gate = processListGate(kernelView, facts, primedProfile);
   useEffect(() => {
     setNeedsProfile(false);
-    if (section === "image" || gate !== "list") { setProcessList(null); return; }
+    setProcessError(null);
+    setProcessList(null);
+    if (section === "image" || gate !== "list") return;
     let cancelled = false;
-    listImageProcesses(kernelView)
+    (source === "pslist" ? listImageProcesses(kernelView) : listImageProcesses(kernelView, undefined, source))
       .then((list) => {
         if (cancelled) return;
         if (list.capture_id) useSelectionStore.getState().setCaptureId(list.capture_id);
-        setProcessList({ viewPath: kernelView, rows: list.processes });
+        const inventory = { ...list, view_path: kernelView, row_source: source };
+        setProcessList(inventory);
+        if (source === "pslist") setBaseline(inventory);
       })
       .catch((err) => {
         if (cancelled) return;
         setProcessList(null);
         if (failureCode(err) === "kernel_view_required") setNeedsProfile(true);
-        else setError(readableFailure(err));
+        else setProcessError(readableFailure(err));
       });
     return () => { cancelled = true; };
-  }, [kernelView, gate, section]);
+  }, [kernelView, gate, section, source, retry]);
+
+  useEffect(() => {
+    if (section === "image" || gate !== "list" || source === "pslist" || baseline?.view_path === kernelView) return;
+    let cancelled = false;
+    void listImageProcesses(kernelView).then((list) => {
+      if (!cancelled) setBaseline({ ...list, view_path: kernelView, row_source: "pslist" });
+    }).catch(() => { /* The alternate inventory can still be used on its own. */ });
+    return () => { cancelled = true; };
+  }, [kernelView, gate, section, source, baseline]);
 
   const openView = (view: ImageViewKind, next: Intent, pid?: number, extra: Partial<OpenViewArgs> = {}) => {
     intent.current = next;
@@ -246,29 +285,73 @@ export function ImagePanel({ section = "all", sourcePath = "", onProcessPlugin }
       {section !== "image" && <>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h4 className="font-semibold md-text-secondary">{t("processes.title")}</h4>
-        {onProcessPlugin && <button type="button" onClick={() => onProcessPlugin("")} className={buttonClass}>{t("processes.openVol3")}</button>}
+        {gate === "list" && !needsProfile &&
+          <button type="button" onClick={() => onCrossCheck ? onCrossCheck(kernelView) : setCrossCheckView(kernelView)} className={buttonClass}>
+            {t("processes.crossCheckTitle")}
+          </button>}
+        {onProcessPlugin && <button type="button" onClick={() => launchProcessPlugin("")} className={buttonClass}>{t("processes.openVol3")}</button>}
       </div>
+      {crossCheckView && crossCheckView === kernelView &&
+        <ProcessCrossCheck key={crossCheckView} viewPath={crossCheckView} onClose={() => setCrossCheckView("")} />}
       {gate === "wait" && <p role="status" className="md-text-muted">{t("processes.loading")}</p>}
       {(gate === "needProfile" || (gate === "list" && needsProfile)) &&
         <p className="md-text-muted" data-testid="processes-need-profile">{t("processes.needProfile")}</p>}
       {gate === "list" && !needsProfile &&
-        <ProcessTable rows={rows} onOpen={rowOpen} onExtract={rowExtract} busy={busy}
-          selectedPid={selectedPid} onSelect={(row) => useSelectionStore.getState().setPid(row.pid)} />}
+        <div className="space-y-2">
+          <label className="flex items-center justify-between gap-2 text-xs md-text-secondary">
+            {t("processes.source")}
+            <select value={source} onChange={(event) => setSource(event.target.value as ProcessSource)}
+              className="rounded-md border border-[var(--md-border)] md-bg-secondary px-2 py-1 font-mono">
+              {(["pslist", "pstree", "psscan", "pidhashtable"] satisfies ProcessSource[]).map((id) =>
+                <option value={id} key={id}>linux.{id}</option>)}
+            </select>
+          </label>
+          {processError ? <div role="alert" className="rounded-md border border-[var(--md-border)] p-2">
+            <p>{processError}</p>
+            <button className={buttonClass} onClick={() => setRetry((value) => value + 1)}>{t("processes.retry")}</button>
+          </div> : !inventory ? <p role="status" className="md-text-muted">{t("processes.loading")}</p> :
+            <ProcessTable key={source} rows={rows} onOpen={rowOpen} onExtract={rowExtract} busy={busy}
+              defaultArrangement={source === "pstree" ? "tree" : "flat"}
+              selectedPid={selectedPid} onSelect={(row) => {
+                setUseSiblings(false);
+                useSelectionStore.getState().setPid(row.pid);
+              }} />}
+          {inventory?.truncated && <p role="status" className="md-text-muted">{t("processes.partial")}</p>}
+          {dismissedCheck !== checkKey && (missing.length > 0 || extra.length > 0) &&
+            <div role="status" className="rounded-md border border-[var(--md-border)] md-bg-tertiary p-2">
+              <details>
+                <summary>{t("processes.crossCheck", { missing: missing.length, extra: extra.length })}</summary>
+                <p>{t("processes.pslistOnly")} <span className="font-mono">{missing.map(({ pid }) => pid).join(", ") || "—"}</span></p>
+                <p>{t("processes.sourceOnly", { source })} <span className="font-mono">{extra.map(({ pid }) => pid).join(", ") || "—"}</span></p>
+              </details>
+              <button type="button" className={buttonClass} onClick={() => setDismissedCheck(checkKey)}>{t("processes.dismiss")}</button>
+            </div>}
+        </div>}
       {(gate === "none" || gate === "physical") &&
         <p className="md-text-muted" data-testid="processes-need-kernel-view">{t("processes.needKernelView")}</p>}
       {selectedPid !== null && !needsProfile && gate === "list" && onProcessPlugin && (
         <section className="rounded-md border border-[var(--md-border)] p-2">
           <h5 className="mb-2 text-xs font-semibold">{t("processes.vol3ForPid", { pid: selectedPid })}</h5>
+          {siblingPids && siblingPids.length > 1 && <label className="mb-2 flex items-center gap-2">
+            {t("processes.scope")}
+            <select value={useSiblings ? "siblings" : "process"} onChange={(event) => setUseSiblings(event.target.value === "siblings")}
+              className="rounded-md border border-[var(--md-border)] md-bg-secondary px-2 py-1">
+              <option value="process">{t("processes.scopeProcess")}</option>
+              <option value="siblings">{t("processes.scopeSiblings", { count: siblingPids.length })}</option>
+            </select>
+          </label>}
           <div className="flex flex-wrap gap-1">
             {["linux.proc.Maps", "linux.elfs.Elfs", "linux.lsof.Lsof"].map((plugin) => (
-              <button type="button" key={plugin} className={buttonClass} onClick={() => onProcessPlugin(plugin)}>
+              <button type="button" key={plugin} className={buttonClass} onClick={() => launchProcessPlugin(plugin)}>
                 {plugin.replace(/^linux\./, "").replace(/\.(Elfs|Lsof)$/, "")}
               </button>
             ))}
+            <button type="button" className={buttonClass} onClick={() => launchProcessPlugin("")}>{t("processes.showMore")}</button>
           </div>
         </section>
       )}
-      {hasImage && (!sourcePath || configuredImagePath === sourcePath) && <SiblingsSection />}
+      {hasImage && (!sourcePath || configuredImagePath === sourcePath) &&
+        <SiblingsSection key={imagePath} onFound={(result) => setSiblings({ path: imagePath, result })} />}
       </>}
     </div>
   );

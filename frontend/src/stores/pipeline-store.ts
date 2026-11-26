@@ -121,17 +121,11 @@ export interface NSweepPoint {
 }
 
 /**
- * How much of the brute-force search space the run actually examined.
+ * Coverage of eligible candidate offsets in the brute-force stage.
  *
- * The stage tests candidate offsets on an absolute ``stride`` grid: at
- * stride=N only offsets that are multiples of N are ever handed to the
- * oracle. A secret sitting at an unaligned offset is therefore invisible to
- * the run -- and a zero-hit result is indistinguishable from "the key is not
- * in this dump" unless the coverage is surfaced. The default is stride=1
- * (full coverage) precisely so that never happens silently, but the user can
- * raise the stride to trade coverage for speed. Reported on every run, not
- * just failing ones: "1 hit" out of a 16%-covered space is a very different
- * forensic claim from "1 hit" out of an exhaustive one.
+ * The stride applies to absolute offsets. Stride one can reach every
+ * eligible offset. Larger strides can skip unaligned candidates.
+ * Use the reported coverage to interpret a run with zero matches.
  */
 export interface BruteForceCoverage {
   /** Windows actually tested (same number the backend calls total_candidates). */
@@ -189,17 +183,15 @@ export interface HitRecord {
 }
 
 /**
- * The union of the two wire shapes that carry a hit: brute-force
- * ``stage_end`` payloads and ``oracle_hit`` extras. They overlap on
- * everything except the size key (``length`` vs. ``size``), so one
- * intersection type covers both call sites.
+ * Shared input to hit normalization. Brute-force results use `length`
+ * and oracle-hit events can use `size`.
  */
 type WireHitPayload = BruteForceHitPayload & OracleHitExtra;
 
 /**
  * Normalize one wire hit payload into a ``HitRecord``. Pure; shared by
  * the brute-force ``stage_end`` and ``oracle_hit`` branches of the
- * reducer so the two mappings can't drift apart.
+ * reducer so the two mappings cannot drift apart.
  */
 export function toHitRecord(h: WireHitPayload): HitRecord {
   return {
@@ -254,7 +246,15 @@ export interface PipelineFormValues {
   scudo: ScudoParams | null;
 }
 
+export type HuntPhase = "localize" | "signature" | "plugin";
+
 export interface PipelineState {
+  huntPhase: HuntPhase;
+  selectedHit: number;
+  signatureThreshold: number;
+  setSignatureThreshold: (threshold: number) => void;
+  setHuntPhase: (phase: HuntPhase) => void;
+  setSelectedHit: (index: number) => void;
   // persisted
   stage: WizardStage;
   form: PipelineFormValues;
@@ -274,12 +274,16 @@ export interface PipelineState {
    * ``force_memory: true`` when the run fails on the server memory guard.
    */
   lastRunRequest: PipelineRunRequest | null;
+  imageExtraction: PipelineRunRequest["image_extraction"];
+  sweepEnabled: boolean;
+  verifyProgress: { tested: number; total?: number } | null;
 
   // ephemeral (rebuilt from the WS replay on reconnect)
   status: TaskStatus | "idle";
   funnel: FunnelCounts;
   nsweepPoints: NSweepPoint[];
   timings: StageTimings;
+  timingStarts: Partial<Record<keyof StageTimings, number>>;
   hits: HitRecord[];
   /**
    * Search-space coverage reported by the brute_force stage, or ``null``
@@ -355,6 +359,7 @@ const DEFAULT_FORM: PipelineFormValues = {
     block_size: 32,
     density_threshold: 0.5,
     min_variance: 3000.0,
+    order: "variance",
     entropy_window: 32,
     entropy_threshold: 4.5,
     min_region: 16,
@@ -394,9 +399,13 @@ const DEFAULT_TIMINGS: StageTimings = {
 function baseRunState(): Pick<
   PipelineState,
   | "status"
+  | "huntPhase"
+  | "selectedHit"
+  | "signatureThreshold"
   | "funnel"
   | "nsweepPoints"
   | "timings"
+  | "timingStarts"
   | "hits"
   | "coverage"
   | "throughput"
@@ -406,6 +415,9 @@ function baseRunState(): Pick<
   | "escalation"
   | "emitRefusal"
   | "artifacts"
+  | "imageExtraction"
+  | "sweepEnabled"
+  | "verifyProgress"
   | "activeStage"
   | "activeStagePct"
   | "activeStageMsg"
@@ -416,9 +428,13 @@ function baseRunState(): Pick<
 > {
   return {
     status: "idle",
+    huntPhase: "localize",
+    selectedHit: 0,
+    signatureThreshold: 2000,
     funnel: { ...DEFAULT_FUNNEL },
     nsweepPoints: [],
     timings: { ...DEFAULT_TIMINGS },
+    timingStarts: {},
     hits: [],
     coverage: null,
     throughput: null,
@@ -428,6 +444,9 @@ function baseRunState(): Pick<
     escalation: null,
     emitRefusal: null,
     artifacts: [],
+    imageExtraction: undefined,
+    sweepEnabled: false,
+    verifyProgress: null,
     activeStage: null,
     activeStagePct: 0,
     activeStageMsg: "",
@@ -504,16 +523,11 @@ export function runSummaryPatch(
 const THROUGHPUT_SMOOTHING = 0.2;
 
 /**
- * Fold one ``brute_force:progress`` sample into the running throughput
- * estimate, or return ``null`` when the sample carries no usable delta.
+ * Update the throughput estimate from one server progress sample.
  *
- * The first sample of a stage only seeds the baseline: there is nothing to
- * divide by yet, so it reports ``perSec: 0`` rather than inventing a rate.
- * A later sample is only usable when BOTH clocks moved forward. A replayed
- * ring burst arrives with identical ``ts`` values (dt === 0) and a rewound
- * ``tried`` can arrive out of order (dTried <= 0); either would divide by
- * zero or go negative, so such a sample is dropped and the caller keeps the
- * previous estimate untouched.
+ * The first sample establishes the baseline and reports a zero rate.
+ * A later sample needs a positive time delta and a greater candidate
+ * count. If either value fails that check, retain the prior estimate.
  */
 function nextThroughput(
   prev: Throughput | null,
@@ -567,6 +581,8 @@ export function reducePipelineEvent(
       if (event.stage) {
         patch.activeStage = event.stage;
         patch.activeStagePct = 0;
+        const slot = RECORD_STAGE_TO_TIMING[event.stage];
+        if (slot) patch.timingStarts = { ...state.timingStarts, [slot]: event.ts };
         patch.activeStageMsg = event.msg ?? "";
       }
       break;
@@ -605,6 +621,10 @@ export function reducePipelineEvent(
         extra &&
         typeof extra.tried === "number"
       ) {
+        patch.verifyProgress = {
+          tested: extra.tried,
+          ...(typeof extra.total === "number" ? { total: extra.total } : {}),
+        };
         const throughput = nextThroughput(
           state.throughput,
           extra.tried,
@@ -623,6 +643,11 @@ export function reducePipelineEvent(
       if (event.stage) {
         patch.activeStage = event.stage;
         patch.activeStagePct = 1;
+        const slot = RECORD_STAGE_TO_TIMING[event.stage];
+        const started = slot ? state.timingStarts[slot] : undefined;
+        if (slot && started !== undefined && event.ts >= started) {
+          patch.timings = { ...state.timings, [slot]: (event.ts - started) * 1000 };
+        }
         patch.activeStageMsg = event.msg ?? "";
       }
       if (isScudoReduceStageEnd(event)) {
@@ -836,7 +861,7 @@ export function migratePipelineState(
     form: {
       ...DEFAULT_FORM,
       ...form,
-      reduce: { ...DEFAULT_FORM.reduce, ...(form.reduce ?? {}) },
+      reduce: { ...DEFAULT_FORM.reduce, order: "offset", ...(form.reduce ?? {}) },
       bruteForce,
     },
   };
@@ -854,6 +879,9 @@ export const usePipelineStore = create<PipelineState>()(
       ...baseRunState(),
 
       setStage: (stage) => set({ stage }),
+      setHuntPhase: (huntPhase) => set({ huntPhase }),
+      setSelectedHit: (selectedHit) => set({ selectedHit }),
+      setSignatureThreshold: (signatureThreshold) => set({ signatureThreshold }),
       updateForm: (patch) =>
         set((prev) => ({ form: { ...prev.form, ...patch } })),
       setPcapSessions: (sessions) => set({ pcapSessions: sessions }),
@@ -893,7 +921,16 @@ export const usePipelineStore = create<PipelineState>()(
       hydrateFromRecord: (record) => {
         const stages = record.stages ?? [];
         const active = pickActiveStage(stages);
+        const timingStarts = { ...get().timingStarts };
+        for (const stage of stages) {
+          const slot = RECORD_STAGE_TO_TIMING[stage.name];
+          if (slot && stage.started_at != null) timingStarts[slot] ??= stage.started_at;
+        }
         set({
+          timingStarts,
+          imageExtraction: Array.isArray(record.params?.image_extraction)
+            ? record.params.image_extraction as PipelineRunRequest["image_extraction"] : undefined,
+          sweepEnabled: stages.some((stage) => stage.name === "nsweep"),
           status: record.status,
           error: record.error ?? null,
           artifacts: record.artifacts ?? [],
@@ -918,7 +955,7 @@ export const usePipelineStore = create<PipelineState>()(
           convergenceHistory: [...s.convergenceHistory, point],
         })),
       setRefineLoading: (loading) => set({ refineLoading: loading }),
-      setLastRunRequest: (body) => set({ lastRunRequest: body }),
+      setLastRunRequest: (body) => set({ lastRunRequest: body, imageExtraction: body?.image_extraction, sweepEnabled: !!body?.nsweep }),
       offerForcedRerun: async (source) => {
         const { taskId, lastRunRequest } = get();
         if (!taskId || !lastRunRequest) return;
@@ -938,6 +975,9 @@ export const usePipelineStore = create<PipelineState>()(
       version: PIPELINE_STORE_VERSION,
       partialize: (state) => ({
         stage: state.stage,
+        huntPhase: state.huntPhase,
+        selectedHit: state.selectedHit,
+        signatureThreshold: state.signatureThreshold,
         form: state.form,
         taskId: state.taskId,
         lastSeq: state.lastSeq,
@@ -980,7 +1020,9 @@ export const usePipelineStore = create<PipelineState>()(
           form: {
             ...current.form,
             ...form,
-            reduce: { ...current.form.reduce, ...(form.reduce ?? {}) },
+            reduce: form.reduce
+              ? { ...current.form.reduce, order: "offset", ...form.reduce }
+              : current.form.reduce,
             bruteForce: {
               ...current.form.bruteForce,
               ...(form.bruteForce ?? {}),

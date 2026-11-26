@@ -67,7 +67,7 @@ def test_file_with_block_opens_with_existing_paths(tmp_path):
 
 
 def test_unknown_block_type_is_skipped_by_reader_paths(tmp_path):
-    """An old reader sees 0x0059 as an unknown block: iter_blocks still walks it."""
+    """Keep the Physical Memory Map visible during generic block iteration."""
     out = tmp_path / "u.msl"
     _write(out, [PhysicalRange(0, 1, "x")])
     with MslReader(out) as r:

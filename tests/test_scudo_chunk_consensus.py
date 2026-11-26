@@ -1,24 +1,14 @@
-"""engine.scudo_chunk_consensus: Scudo geometry, chunk extraction, pairing.
+"""Check Scudo primary chunk extraction and alignment.
 
-The Scudo reduction is only as good as the correspondence this engine hands its
-consumers, so the engine's three claims are pinned here
-on their own, below any surface:
+Validate the Android 17 header and size classes. Extract only the
+captured user bytes. A unique signature pairs directly across all
+dumps. Tests also check missing signatures and content pairing of
+duplicates, including cases with ambiguous residual chunks.
 
-**C1 -- a chunk is what the allocator says it is.** A header is judged by the
-AOSP ``android-17.0.0_r1`` bit layout and size-class map, and a chunk's bytes
-are exactly the user bytes the dump CAPTURED behind that header -- never the
-header, never the padding, never bytes from some other page.
-
-**C2 -- pairing is by signature, exactly once in every dump.** A signature
-that occurs once per dump is aligned; one that occurs in every dump but more
-than once somewhere is ambiguous; one absent from some dump is missing. Every
-signature the extraction saw is reported -- the skips are the method's honest
-limits, so a silent drop is a lie by omission.
-
-**C3 -- the synthetic vector is an ordinary aligned vector.** One
-``msl_layout`` row per aligned chunk, variance measured over the paired chunk
-bytes exactly as the positional builders measure it, and a coverage report
-whose prose is true.
+Verify that the synthetic slab has one layout row for each paired
+chunk and that its variance and coverage account for the paired bytes.
+Check named primary mappings, writable-region fallback, and VAS
+information in encrypted captures.
 """
 
 from __future__ import annotations
@@ -134,16 +124,7 @@ def _decode(word: bytes):
 
 
 def test_size_class_map_passes_scudos_own_map_validation():
-    """The port of ``TableSizeClassMap::getClassIdBySize`` is exact.
-
-    These are the properties scudo's own size-class-map test validates for
-    every map it ships: each class's block size maps to that class, one byte
-    less still does, one byte more is the next class -- and, exhaustively for
-    every request up to the largest block, the chosen class is the SMALLEST
-    one that fits. An off-by-one in ``_scaled_log2`` or in the table walk
-    would make real headers fail the size-fits-class test and be dropped
-    without a trace, so the whole range is swept rather than sampled.
-    """
+    """Check every Android Scudo request size against the smallest fitting class."""
     n = len(CLASSES)
     boundary = []
     for class_id in range(1, n + 1):
@@ -163,12 +144,9 @@ def test_size_class_map_passes_scudos_own_map_validation():
 
 
 def test_a_header_observed_on_the_device_decodes_and_round_trips():
-    """A REAL header word is the ground truth the bit layout is checked by.
+    """Check header decoding and re-encoding against a device header.
 
-    The fixture packer and the decoder were written together, so they could
-    agree on a wrong layout and every synthetic test would still pass. The
-    device's own word cannot be wrong that way: it must decode to class 2,
-    allocated, 32 bytes, and the fixture packer must reproduce it bit for bit.
+    The observed word records an allocated 32-byte chunk in class 2.
     """
     assert _decode(DEVICE_HEADER) == (True, 2, 32)
     assert scudo_header(2, 32, checksum=0x7F27) == DEVICE_HEADER
@@ -304,15 +282,10 @@ def test_a_chunk_running_off_the_captured_pages_is_skipped(tmp_path):
 
 
 def test_a_chunk_spanning_an_uncaptured_page_is_never_spliced(tmp_path):
-    """C1 across a hole: bytes the dump did not capture are not chunk bytes.
+    """Skip a chunk that crosses into an uncaptured page.
 
-    Pages are [CAPTURED, FAILED, CAPTURED]. The straddling chunk's last 80
-    bytes live in the FAILED page, so the dump simply does not have them. A
-    reader that joins the CAPTURED pages it finds and slices the result shifts
-    page 2 (0xEE) into the hole: the chunk comes back the right LENGTH with
-    bytes from the wrong ADDRESS, and its variance is then measured over
-    fiction. The only honest outcome is the one the run-off-the-end case
-    already gets: the chunk is skipped. The control chunk must survive.
+    The fixture has a captured page on each side of the gap. Data from
+    the later page must not complete the chunk. The control chunk survives.
     """
     page0 = _straddling_page()
     page2 = b"\xEE" * PAGE_SIZE
@@ -336,13 +309,10 @@ def _chunk(sig: str, va: int) -> ScudoChunk:
 
 
 def test_exactly_once_in_every_dump_is_the_pairing_rule():
-    """One input per rule, so each bucket has exactly one way to be right.
+    """Check the unique, ambiguous, and missing signature categories.
 
-    ``A`` is once everywhere (aligned). ``B`` is once in two dumps and twice
-    in the third -- the copies there cannot be told apart, so it is ambiguous,
-    NOT aligned on the dumps where it happens to be unique. ``C`` is twice in
-    dump 0 and absent from dump 1 -- missing wins over ambiguous. ``D`` exists
-    in one dump only.
+    A unique signature occurs exactly once in every dump. The missing
+    category takes precedence if an entry is absent from any dump.
     """
     a, b, c, d = (f"scudo:c3:o0:s{s}" for s in (33, 34, 35, 36))
     per_dump = [
@@ -359,14 +329,10 @@ def test_exactly_once_in_every_dump_is_the_pairing_rule():
 
 
 def test_every_signature_seen_is_accounted_for(tmp_path):
-    """C2's second half: a skip is reported, never silent.
+    """Account for each extracted signature in exactly one outcome category.
 
-    ``malloc(0)`` is a live chunk with a plausible header (class 1, size 0),
-    unique in both dumps here -- but it has no bytes to compare. Whatever the
-    engine decides to do with it, the provenance must still name it somewhere;
-    dropping it from aligned, ambiguous AND missing at once makes the report
-    claim a signature the extraction saw never existed. Also pins that the
-    reported buckets are disjoint.
+    A live zero-size allocation has no user bytes to compare and gets
+    its own outcome.
     """
     paths = []
     for run in range(2):
@@ -512,16 +478,7 @@ def test_coverage_reconciles_and_counts_chunk_bytes(tmp_path):
 @pytest.mark.parametrize("with_aligned_secret", [True, False],
                          ids=["secret-aligned", "nothing-aligned"])
 def test_coverage_warning_never_calls_an_ambiguous_chunk_absent(tmp_path, with_aligned_secret):
-    """The reused positional warnings describe positional losses.
-
-    Positionally, a discarded byte is one some dump did not capture, hence
-    "present in some dumps but not all" / "no bytes common to all N dumps".
-    Here every discarded byte belongs to the AMBIGUOUS filler signature, which
-    is present in EVERY dump -- it is skipped because its two copies cannot be
-    told apart, which is a different finding with a different remedy. Nothing
-    is missing (non-vacuous: and bytes WERE discarded), so a warning that
-    says otherwise misdirects the operator.
-    """
+    """Report skipped duplicate chunks as ambiguous when every dump has them."""
     paths = []
     for run in range(3):
         page = bytearray(PAGE_SIZE)
@@ -586,12 +543,7 @@ def _primary_and_decoy(tmp_path, name, *, with_vas):
 
 
 def test_vas_scope_scans_only_the_named_primary_region(tmp_path):
-    """The decoy's chunk is absent, the primary's chunks are whole, scope=vas.
-
-    The decoy region holds a real-looking class-3 header; that it does NOT
-    appear proves the scope excluded the region before the header grid ran,
-    not that the header failed to decode.
-    """
+    """Check that named primary scope excludes a writable decoy with a plausible header."""
     regions, chunks, scope = _extract_full(_primary_and_decoy(
         tmp_path, "vas.msl", with_vas=True))
 
@@ -604,10 +556,9 @@ def test_vas_scope_scans_only_the_named_primary_region(tmp_path):
 
 
 def test_without_a_vas_map_the_scan_falls_back_to_every_rw_region(tmp_path, caplog):
-    """No map -> every RW region: the decoy IS extracted, and a warning says so.
+    """Check that a missing VAS map enables the writable-region fallback.
 
-    Non-vacuous against the test above: the only change is the missing VAS map,
-    and it flips the decoy from absent to present.
+    The fallback extracts the decoy and reports a warning.
     """
     with caplog.at_level(logging.WARNING, logger="memdiver.engine.scudo_chunk_consensus"):
         regions, chunks, scope = _extract_full(_primary_and_decoy(
@@ -621,12 +572,7 @@ def test_without_a_vas_map_the_scan_falls_back_to_every_rw_region(tmp_path, capl
 
 
 def test_a_vas_map_without_a_primary_name_falls_back_not_to_zero(tmp_path, caplog):
-    """A map that never says ``primary`` must not silence the scan.
-
-    The heap region is really a Scudo primary, but the map mislabels it; the
-    only safe move is the fallback, so the secret is still found -- never
-    "0 chunks because no name matched".
-    """
+    """Use the writable-region fallback if the map has no primary name."""
     primary = bytearray(PAGE_SIZE)
     place_chunk_at(primary, 2 * BLOCK_C3, 3, SECRET_SIZE, secret_value(0))
     path = str(write_scudo_msl(
@@ -642,13 +588,10 @@ def test_a_vas_map_without_a_primary_name_falls_back_not_to_zero(tmp_path, caplo
 
 
 def test_primary_reserve_and_secondary_are_not_the_primary_scope(tmp_path):
-    """The prefix trap: ``primary`` is a prefix of ``primary_reserve``.
+    """Match the exact Scudo primary region name.
 
-    Three RW regions carry a chunk each; only the one named EXACTLY
-    ``[anon:scudo:primary]`` is scanned. A ``startswith`` match would wrongly
-    pull in ``primary_reserve``; a name-agnostic scan would pull in both it and
-    ``secondary``. All three are RW with real chunks, so only the name can tell
-    them apart.
+    The fixture has valid chunks in primary, primary-reserve, and
+    secondary mappings. Scan only the primary mapping.
     """
     regions = []
     vas = []
@@ -669,13 +612,7 @@ def test_primary_reserve_and_secondary_are_not_the_primary_scope(tmp_path):
 
 
 def test_a_region_base_inside_a_primary_entry_is_in_scope(tmp_path):
-    """Containment, not base equality: the region sits INSIDE a primary entry.
-
-    The VAS entry spans a range that begins 0x4000 before the region's base, so
-    a scope that compared region base == entry base would miss it. memslicer
-    page-aligns both, but a primary mapping can be larger than one region
-    block, so the index must answer by containment.
-    """
+    """Include regions whose base falls inside a named primary range."""
     primary = bytearray(PAGE_SIZE)
     place_chunk_at(primary, 0, 3, SECRET_SIZE, secret_value(0))
     span_base = BASE - 0x4000
@@ -832,11 +769,7 @@ def test_mask_zeroes_only_words_that_point_into_a_range():
 
 
 def test_mask_is_end_inclusive_for_one_past_end_pointers():
-    """A pointer one past the end of a mapping is still into the mapping.
-
-    0x200000 is the exclusive end of range 0 (and below range 1's start), so a
-    naive half-open test would miss it; the mask must zero it.
-    """
+    """Mask the first address past a mapping as a possible one-past-end pointer."""
     out, offs = _mask([0x200000, 0x1FFFFF, 0x200001])
     assert out == [0, 0, 0x200001]      # end and last-byte masked; the gap kept
     assert offs == (0, 8)
@@ -908,11 +841,10 @@ def _content(paths, **kw):
 
 
 def test_static_chunk_with_an_aslr_pointer_pairs_as_content_invariant(tmp_path):
-    """Same allocation every run, only its heap pointer shifts -> one row.
+    """Pair a duplicate signature when the masked content agrees across dumps.
 
-    The chunk is ambiguous by signature (two per run) but its MASKED bytes are
-    identical across runs, so it pairs; the variance is confined to the pointer
-    word, and ``masked_word_offsets`` names that word.
+    The pointer word varies with ASLR. The paired row records that
+    word's offset and confines the variance to that word.
     """
     scc = _content(write_content_runs(tmp_path, 3, statics=1, dynamics=1))
     inv = [r for r in scc.signatures if r.content_class == CONTENT_INVARIANT]
@@ -978,11 +910,10 @@ def test_a_constant_secret_in_an_overfull_signature_pairs_as_invariant(tmp_path)
 
 
 def test_repeated_invariant_content_is_counted_not_paired(tmp_path):
-    """Content present in EVERY dump more than once (m>1) is counted (G3).
+    """Report identical repeated content as ambiguous.
 
-    Two identical constant chunks per dump cannot be told apart, so pairing them
-    would invent a correspondence; the group is counted, the signature stays
-    ambiguous.
+    The fixture has two identical chunks in each dump and neither
+    pair has unique evidence.
     """
     scc = _content(write_content_runs(tmp_path, 3, statics=0, dynamics=0, repeated=2))
     info = scc.content.per_signature[SECRET_SIG]
@@ -1017,10 +948,10 @@ def test_partial_content_present_in_some_but_not_all_dumps_is_counted(tmp_path):
 
 
 def test_content_alignment_off_pairs_by_signature_alone(tmp_path):
-    """``content_alignment=False`` pairs by signature alone: the signature is skipped.
+    """Check signature-only pairing with content alignment disabled.
 
-    No content rows, the signature stays ambiguous, and the provenance marks
-    content alignment disabled. This is the regression guard for the flag.
+    The duplicate signature remains ambiguous and the provenance
+    reports that content pairing is disabled.
     """
     paths = [str(p) for p in write_content_runs(tmp_path, 3, statics=1, dynamics=1)]
     off = build_chunk_consensus(paths, content_alignment=False)
@@ -1059,12 +990,10 @@ def test_parse_signature_drops_a_content_suffix():
 
 
 def test_pointer_word_variance_classification_is_recorded(tmp_path):
-    """Document how pointer bytes classify in a content-invariant row.
+    """Check how a masked pointer word appears in the resulting variance.
 
-    The plan asks whether a pointer word -- which varies across runs -- shows up
-    as a key candidate. It does carry nonzero variance, so this pins the
-    observed classification rather than asserting a preferred one; the row's
-    ``masked_word_offsets`` is how a consumer tells it from real variance.
+    The row records the offset of the masked word so consumers
+    can interpret its nonzero variance.
     """
     scc = _content(write_content_runs(tmp_path, 3, statics=1, dynamics=1))
     row = next(r for r in scc.signatures if r.content_class == CONTENT_INVARIANT)

@@ -1,4 +1,4 @@
-"""Layer adapters: the run table + captured-byte reads behind each image view (plan T1.2/T1.3).
+"""Read captured bytes and classify ranges for physical, kernel, and process views.
 
 One adapter per :class:`~memdiver.core.image.view_descriptor.ViewKind`, all
 over an :class:`~memdiver.core.image.context.ImageContext`:
@@ -7,9 +7,10 @@ over an :class:`~memdiver.core.image.context.ImageContext`:
   whole file for a raw image); everything it knows is CAPTURED.
 * kernel — the kernel image (``_text`` .. ``_end``) and the direct map of every
   physical segment, classified through the kernel page tables.
-* process — every VMA of one task, classified through its page tables; pages
-  inside a VMA without a translation are NOT_RESIDENT (user decision
-  2026-10-25), translated pages whose frame is not in the image are FAILED.
+* process — each virtual memory area of one task. Translations whose frames
+  are unavailable are FAILED. A gap in a file mapping is also FAILED.
+  A gap in an anonymous mapping is NOT_RESIDENT when its page-table entry
+  is empty. Other anonymous gaps are FAILED.
 
 Imports Volatility 3 lazily through the context; never pickled.
 """
@@ -41,10 +42,10 @@ GapPolicy = Union[RunState, Callable[[Any, int, int], Iterator[LayerRun]], None]
 
 def classify(layer: Any, start: int, length: int,
              missing: GapPolicy = RunState.NOT_RESIDENT) -> Iterator[LayerRun]:
-    """Runs covering ``[start, start+length)`` of a translation ``layer``.
+    """Classify translated ranges and apply the gap policy.
 
-    Translated and backed by the image -> CAPTURED; translated but the target
-    frame is not readable -> FAILED; no translation -> per ``missing``.
+    A translated range is CAPTURED if the next layer reports it valid.
+    Otherwise, it is FAILED. If ``missing`` is ``None``, omit gaps.
     """
     cursor, end = start, start + length
     for offset, size, mapped, mapped_size, below in layer.mapping(start, length,
@@ -207,6 +208,23 @@ class ProcessAdapter(_LayerReader):
         self._vmas: Optional[List[Vma]] = None
         self._frames: Optional[List[Tuple[Vma, Any]]] = None
 
+    def physical_address(self, address: int, length: int) -> Optional[int]:
+        """Return the physical start if the whole virtual range maps contiguously."""
+        start = None
+        covered = 0
+        with self._ctx.lock:
+            for offset, size, mapped, mapped_size, below in self._layer.mapping(
+                    address, length, ignore_errors=True):
+                if (offset != address + covered or size <= 0 or size != mapped_size
+                        or below != self._ctx.physical_layer):
+                    return None
+                if start is None:
+                    start = mapped
+                if mapped != start + covered:
+                    return None
+                covered += size
+        return start if covered == length else None
+
     def vmas(self) -> List[Vma]:
         with self._ctx.lock:
             if self._vmas is None:
@@ -279,7 +297,7 @@ def _is_file_backed(vma: Any) -> bool:
 
 
 def _vma_name(image_ctx: ImageContext, vma: Any, task: Any) -> str:
-    """vol3's VMA name; a smashed dentry/mount in a real image must not kill the view."""
+    """Read the VMA name, or return the unresolved label if the walk fails."""
     try:
         return vma.get_name(image_ctx.context, task) or ""
     except Exception:  # noqa: BLE001 - any vol3 walk failure means "name unknown"

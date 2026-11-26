@@ -2,8 +2,10 @@
 
 export interface ChatLocation { dump_path: string; va?: number; offset?: number; view?: string }
 
+export interface CaseDraft { name: string; case_dir: string; capture_id: string; version: string }
+
 export interface ToolResult {
-  ok: boolean; summary: string; bytes: number; truncated: boolean; locations: ChatLocation[];
+  ok: boolean; summary: string; bytes: number; truncated: boolean; locations: ChatLocation[]; caseDraft?: CaseDraft;
 }
 
 export type TranscriptItem =
@@ -56,6 +58,14 @@ function parseLocations(raw: unknown): ChatLocation[] {
   });
 }
 
+function parseCaseDraft(raw: unknown): CaseDraft | undefined {
+  const { name, case_dir, capture_id, version } = asRecord(raw);
+  if (typeof name === "string" && name && typeof case_dir === "string" && case_dir &&
+      typeof capture_id === "string" && capture_id && typeof version === "string" && version)
+    return { name, case_dir, capture_id, version };
+  return undefined;
+}
+
 const mapItem = (items: TranscriptItem[], match: (i: TranscriptItem) => boolean,
   change: (i: TranscriptItem) => TranscriptItem): TranscriptItem[] =>
   items.map((i) => (match(i) ? change(i) : i));
@@ -87,9 +97,11 @@ export function reduceChatEvent(view: ChatView, raw: unknown): ChatView {
         result: null,
       }] };
     case "tool_result": {
+      const caseDraft = ev.ok === true ? parseCaseDraft(ev.case_draft) : undefined;
       const result: ToolResult = {
         ok: ev.ok === true, summary: str(ev.summary), bytes: num(ev.bytes),
         truncated: ev.truncated === true, locations: parseLocations(ev.locations),
+        ...(caseDraft ? { caseDraft } : {}),
       };
       return { ...view, items: mapItem(items, (i) => i.kind === "tool" && i.id === ev.id,
         (i) => ({ ...(i as Extract<TranscriptItem, { kind: "tool" }>), result })) };

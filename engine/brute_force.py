@@ -1,17 +1,8 @@
-"""Candidate brute-force loop against a user-supplied decryption oracle.
+"""Verify candidates from a reduced set of dump regions.
 
-Drives the ``memdiver brute-force`` CLI. Takes a candidates.json emitted
-by ``search-reduce``, iterates every (offset, key_size) slice through the
-oracle, and reports hits. On first hit it materializes the neighborhood
-variance slice from the stored Welford state so ``emit-plugin`` can
-build a vol3 anchor without re-reading the consensus matrix.
-
-Parallelism: when the resolved job count is > 1 this dispatches via a
-spawn-based ProcessPoolExecutor, batching ``_CHUNK`` candidates per
-submission. Workers re-import the user oracle from its absolute path because
-importlib spec modules don't survive pickling. Serial mode (``jobs=1``) keeps
-the oracle in-process so tracebacks are readable. ``jobs=0`` means auto — see
-:func:`resolve_jobs`, which stays serial for small or first-hit sweeps.
+Generate candidates by offset and key length. Verify them in the
+current process or in batches sent to a worker pool. When requested,
+read the hit neighborhood from Welford state for plugin export.
 """
 
 from __future__ import annotations

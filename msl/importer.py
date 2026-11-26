@@ -1,4 +1,8 @@
-"""Raw-to-MSL import: convert .dump files to .msl format."""
+"""Import process captures into Memory Slice files.
+
+Preserve the source metadata and the page states that the importer can
+establish. A filtered rewrite records which regions it excluded.
+"""
 
 import functools
 import logging
@@ -73,7 +77,11 @@ def _reject_malformed_dump(fn):
 
 @dataclass
 class ImportResult:
-    """Result of importing a single raw dump to MSL format."""
+    """Describe the output from importing or rewriting one process capture.
+
+    Report region and key-hint counts along with selection warnings. A
+    materialized result also reports changes to the output's encryption.
+    """
 
     source_path: Path
     output_path: Path
@@ -332,10 +340,9 @@ def _page_size_log2_for_segment(seg: PtLoadSegment, info,
     """Pick a page_size_log2 for one PT_LOAD segment (spec §5.1 range).
 
     Precedence: explicit caller override, then an NT_FILE page_size or a
-    segment p_align if the reader happens to expose one (current reader
-    exposes neither), then the 4096-byte default. Any candidate outside
-    the legal [10, 40] range is discarded with a warning and falls back
-    to the default.
+    segment p_align when available, then the 4 KiB default. An invalid
+    explicit override logs a warning and selects the default. Invalid
+    source hints are skipped.
     """
     if override is not None:
         if _MIN_PAGE_SIZE_LOG2 <= override <= _MAX_PAGE_SIZE_LOG2:
@@ -434,7 +441,7 @@ def _add_segment_region(writer: MslWriter, reader: ElfCoreReader,
 
 @dataclass(frozen=True)
 class _SegmentPagePlan:
-    """Three-state page layout of one PT_LOAD segment (see below)."""
+    """Count the captured and failed pages of one PT_LOAD segment."""
 
     page_size_log2: int
     captured_pages: int
@@ -447,12 +454,12 @@ class _SegmentPagePlan:
 
 def _plan_segment_pages(seg: PtLoadSegment, info, page_size_log2: Optional[int],
                         actual: int) -> _SegmentPagePlan:
-    """Decide CAPTURED/FAILED pages for a segment with *actual* stored bytes.
+    """Assign the captured and failed pages of a load segment.
 
-    Pages backed by stored bytes are CAPTURED; the [filesz, memsz) tail
-    (e.g. .bss) is FAILED. On a *truncated* core (``actual < filesz``) the
-    pages past the last fully-read page are also FAILED rather than
-    fabricated as captured zero-fill.
+    If all claimed file bytes are present, store them and pad the last
+    captured page to its boundary. Mark the remaining virtual pages
+    failed. If the file is truncated, count only fully available pages
+    as captured.
     """
     log2 = _page_size_log2_for_segment(seg, info, page_size_log2)
     page_size = 1 << log2
@@ -598,17 +605,16 @@ def import_elf_core(
     page_size_log2: Optional[int] = None,
     selection: Optional[RegionSelection] = None,
 ) -> ImportResult:
-    """Convert an ELF ET_CORE dump into an .msl memory slice.
+    """Convert an ELF process core into a Memory Slice capture.
 
-    Emits ONE MSL memory region per PT_LOAD segment (never a spanning
-    region across gaps), each with a real three-state page map: pages
-    backed by stored bytes are CAPTURED, the [filesz, memsz) tail (e.g.
-    .bss) is FAILED. NT_FILE mappings become a best-effort Module List
-    Index. Provenance and End-of-Capture mirror import_raw_dump().
+    Keep separate regions for the load segments that the selection
+    includes. A region can span more than one block if it exceeds the
+    writer's block cap. Record stored pages as captured and remaining
+    virtual pages as failed. Use available NT_FILE mappings to build
+    the module index.
 
-    With a *selection*, only segments it includes are written; the
-    selection goes into provenance. The full layout (with NT_FILE names) is
-    always written as a VAS_MAP block, marked ``region_names=1``.
+    Record the full layout and available mapping names in the VAS map,
+    including regions that the selection excludes.
     """
     elf_path = Path(elf_path)
     orig_size = elf_path.stat().st_size
@@ -1165,18 +1171,16 @@ def import_minidump(
     page_size_log2: int = 12,
     selection: Optional[RegionSelection] = None,
 ) -> ImportResult:
-    """Convert a Windows Minidump (.dmp) into an .msl memory slice.
+    """Convert a Windows minidump to Memory Slice.
 
-    *selection* (optional) keeps only the regions it includes; see
-    :func:`import_elf_core`.
+    Use the committed memory ranges when the minidump contains a memory
+    information list. A page with bytes in a memory descriptor is
+    ``CAPTURED``. A mapped page without bytes is ``FAILED``. When no memory
+    information list is present, use the descriptors as captured regions.
 
-    Emits one MSL memory region per committed VirtualQuery region with a
-    two-state page map (CAPTURED where a descriptor span backs the page,
-    FAILED otherwise — mapped but not stored). Reserved/free ranges are left
-    absent; UNMAPPED (a TOCTOU race) is never synthesized on import. When no
-    MemoryInfoList is present the reader's memory descriptors become
-    all-CAPTURED regions. Provenance and End-of-Capture mirror the other
-    importers, and the file is flagged CapBit.PAGE_STATES_INFERRED.
+    Pass *selection* to retain only the included regions. The output
+    records the page states as inferred and preserves available module
+    and thread metadata.
     """
     dmp_path = Path(dmp_path)
     orig_size = dmp_path.stat().st_size
@@ -1453,33 +1457,21 @@ def import_msl_passthrough(
     key_material: Optional[dict] = None,
     decrypt_output: bool = False,
 ) -> ImportResult:
-    """Stage an already-MSL container unchanged (or, opt-in, region-filtered).
+    """Stage an MSL file or write a region-filtered copy.
 
-    A ``.msl`` source needs no conversion: it is already the target format.
-    Routing it through :func:`import_raw_dump` (which is what happened before
-    this branch existed) wrapped the whole container as ONE opaque region at
-    VA 0 — a nested MSL blob, not a memory image, and useless for comparison.
+    The default checks the source header and copies the file byte for byte.
+    A locked container can be staged, with region and key-hint counts
+    unavailable. If a selection accompanies a verbatim copy, the result
+    records the selection and warns that the file still holds all regions.
 
-    The source is validated by parsing it, then copied byte-for-byte. An
-    encrypted container opened without key material is still a *valid* ``.msl``,
-    so it is staged too; only its region walk is skipped (see below).
+    Set *materialize* with a selection that excludes regions to write a
+    filtered file. The writer preserves capture identity, rebuilds the
+    virtual address map, and remaps or drops key hints. An encrypted
+    source needs valid *key_material* for this operation.
 
-    Without *materialize*, a *selection* is not applied (the copy stays
-    byte-identical); it is recorded on the result with a warning pointing at
-    analysis-time filtering / materialize.
-
-    With *materialize* and a selection that excludes something, the output is
-    a rewritten copy holding only the selected regions (see
-    :mod:`memdiver.msl.materialize`: same ``dump_uuid`` and header flags,
-    non-region blocks preserved, key hints remapped or dropped, fresh VAS_MAP,
-    provenance appended). An encrypted source needs *key_material*
-    (``core.key_material`` dict; request-scoped, never cached or logged) and
-    raises ``ValueError`` without it or on a wrong key (nothing is written).
-    Its copy is re-encrypted with the same content key / key wrapping and a
-    fresh nonce, unless *decrypt_output* opts into a plaintext copy (a warning
-    is added to the result).
-    *materialize* with no selection, ``all``, a selection that excludes
-    nothing, or a zero-byte fallback still copies verbatim.
+    The encrypted copy uses the same key wrapping with a fresh nonce.
+    Set *decrypt_output* to write plaintext. A verbatim copy retains
+    its original encryption and reports that the flag was ignored.
     """
     from .enums import TagStatus
     from .reader import MslReader
@@ -1749,26 +1741,19 @@ def import_dump(
     maps_path: Optional[Path] = None,
     **kwargs,
 ) -> ImportResult:
-    """Import any supported dump into .msl, dispatching on detected format.
+    """Detect the source format and import a process capture into MSL.
 
-    Routes already-MSL containers to :func:`import_msl_passthrough` (a
-    validated byte-for-byte copy — no conversion), minidumps to
-    :func:`import_minidump`, ELF ET_CORE files to :func:`import_elf_core`
-    (falling back to raw if the ELF is not a parseable core), and everything
-    else to :func:`import_raw_dump`. The raw path is preserved unchanged so
-    plain .dump imports are a no-op regression.
+    Convert Windows minidumps and ELF process cores directly. An ELF core
+    that cannot be parsed falls back to raw import. For raw bytes, supply
+    *maps_path* or place a matching ``.maps`` file next to the dump to
+    preserve its region boundaries. Formats with their own layout ignore
+    the supplied map and report a warning.
 
-    *selection* (``None`` = import everything, byte-identical to before)
-    restricts conversion imports to the regions it includes. For ``.msl``
-    input it is only applied when *materialize* is True (otherwise the copy
-    stays verbatim); other formats ignore *materialize*. *key_material* and
-    *decrypt_output* only apply to encrypted ``.msl`` input.
-
-    A raw input with a memory map — *maps_path*, or else an auto-detected
-    ``.maps`` sidecar (``foo.gdb_raw.bin`` -> ``foo.gdb_raw.maps``, else
-    ``foo.maps``) — goes to :func:`import_regioned_raw` and is split into
-    real regions. Formats with their own layout ignore *maps_path* (with a
-    warning on the result).
+    Pass *selection* to restrict a conversion to included regions. An MSL
+    source is copied byte for byte by default. Set *materialize* to write
+    a selected copy. For encrypted MSL input, supply the applicable
+    *key_material*. Use *decrypt_output* to write a materialized copy
+    as plaintext.
     """
     src_path = Path(src_path)
     with open(src_path, "rb") as fh:

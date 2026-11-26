@@ -12,15 +12,11 @@ def setup_logging(
     log_file: Optional[str] = None,
     config_path: Optional[Path] = None,
 ) -> logging.Logger:
-    """Configure the memdiver logger hierarchy.
+    """Configure and return the shared MemDiver logger.
 
-    Args:
-        level: Logging level string (DEBUG, INFO, WARNING, ERROR).
-        log_file: Optional path to a log file.
-        config_path: Optional path to config.json to read settings from.
-
-    Returns:
-        The root 'memdiver' logger.
+    An existing config file can override the level or file path from its
+    logging section. Set the level on each call. Install the console and
+    optional file handlers when the logger has no handlers.
     """
     if config_path and config_path.exists():
         with open(config_path) as f:

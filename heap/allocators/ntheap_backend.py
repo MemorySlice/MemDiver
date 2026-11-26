@@ -150,7 +150,7 @@ class NtHeap:
 
 
 def validate_heap(reader: WinReader, va: int) -> List[str]:
-    """Named self-check failures of the ``_HEAP`` at *va* (empty = valid)."""
+    """List the failed header and segment-list checks for the heap at *va*."""
     failures = []
     if reader.u32(va + L.H_SEGMENT_SIGNATURE) != L.SEGMENT_SIGNATURE:
         failures.append("SegmentSignature != 0xFFEEFFEE")
@@ -211,7 +211,11 @@ def heap_segments(reader: WinReader, heap: int) -> Tuple[List[int], bool]:
 
 
 def uncommitted_ranges(reader: WinReader, segment: int) -> Tuple[List[_Range], bool]:
-    """``(address, size)`` of each ``_HEAP_UCR_DESCRIPTOR`` of *segment*."""
+    """Return uncommitted ranges and whether the list was read in full.
+
+    Ranges contain a virtual address and byte count. A read failure can
+    return a partial list.
+    """
     nodes, complete = list_walk(reader, segment + L.H_UCR_SEGMENT_LIST, MAX_LIST_NODES)
     ranges: List[_Range] = []
     for node in nodes:
@@ -225,7 +229,7 @@ def uncommitted_ranges(reader: WinReader, segment: int) -> Tuple[List[_Range], b
 
 
 def walk_segment(reader: WinReader, heap: int, segment: int, mask: bytes) -> SegmentWalk:
-    """Walk one segment entry by entry; stop (and say why) on the first bad entry."""
+    """Walk committed entries in one segment. Record where and why the walk stops."""
     first = reader.u64(segment + L.H_FIRST_ENTRY)
     last = reader.u64(segment + L.H_LAST_VALID_ENTRY)
     if segment != heap and reader.u32(segment + L.H_SEGMENT_SIGNATURE) != L.SEGMENT_SIGNATURE:
@@ -289,7 +293,7 @@ def check_free_list(reader: WinReader, heap: int,
 
 def virtual_alloc_blocks(reader: WinReader, heap: int,
                          mask: bytes) -> Tuple[List[LargeBlock], List[str]]:
-    """Validated ``VirtualAllocdBlocks``; a block failing a check is skipped by name."""
+    """Return validated large blocks and diagnostics from the list walk."""
     nodes, complete = list_walk(reader, heap + L.H_VIRTUAL_ALLOCD_BLOCKS, MAX_LIST_NODES)
     blocks, notes = [], [] if complete else ["VirtualAllocdBlocks list unreadable or cyclic"]
     for va in nodes:
@@ -319,7 +323,7 @@ def _large_block(reader: WinReader, va: int,
 
 
 def parse_nt_heap(reader: WinReader, va: int) -> NtHeap:
-    """Validate and walk the NT heap at *va* (backend + large blocks + free-list xcheck)."""
+    """Validate an NT heap, walk its backend and large blocks, and check the free list."""
     failures = validate_heap(reader, va)
     if failures:
         return NtHeap(va, failures=tuple(failures))

@@ -1,81 +1,31 @@
-"""Chunk-anchored consensus for Android Scudo primary heaps.
+"""Align Android Scudo primary heap chunks across dumps.
 
-The problem this engine exists to remove
-----------------------------------------
-:mod:`engine.consensus_msl` aligns ``.msl`` dumps by ``anon:<type>:<size>:
-<ordinal>`` and then intersects pages by position. On Android's Scudo that
-pairs the WRONG regions and the WRONG bytes, because the allocator randomises
-its layout on three levels that a positional overlay cannot see through:
+Scudo can change region order, region offsets, and block order between
+runs. This builder groups live chunks by their header signature, which
+contains the size class, allocation origin, and requested size. It pairs
+a signature directly when each dump has exactly one matching chunk. By
+default, it tries to resolve duplicate signatures using pointer-masked
+content and can pair a single remaining chunk per dump.
 
-* the size-class -> region map is a per-init permutation (region shuffle);
-* every region begins behind a random 1..16-page offset;
-* each refill window of fresh blocks is shuffled before it enters the freelist.
+Each pair contributes its user bytes to a
+:class:`~memdiver.engine.consensus.ConsensusVector`. The synthetic slab
+uses one layout row per pair, with the slab offset, user length, and
+user virtual address in each dump. The regular consensus window can
+report variance and project those bytes back to the input dumps.
 
-So two dumps of the same program put the same allocation at a different region,
-a different slot, and a different virtual address every run. ``consensus-window``
-(VA / module-offset alignment) therefore cannot recover a value that moved: a
-randomly generated heap secret is lost.
+The scanner uses the 64-bit Android size-class table in
+``config/custom_scudo_config.h`` and the header layout in
+``standalone/chunk.h``. Both come from AOSP
+``platform/external/scudo`` at ``android-17.0.0_r1``. Scudo's class
+lookup is specified in ``standalone/size_class_map.h``. A different
+size-class table can cause valid headers to fail the scanner's checks.
+The scanner checks header structure. It has no process checksum cookie.
 
-What this engine does instead
------------------------------
-It aligns by the allocator's OWN bookkeeping rather than by address. Every
-allocated primary chunk is keyed by the signature in its 8-byte header
-(class, origin, requested size), and the user bytes behind the header are what
-gets compared across dumps. Address plays no role, so Scudo's randomisation
-drops out: the same allocation carries the same signature in every run even
-though it sits at a different slot and VA each time.
-
-The result is expressed as an ordinary
-:class:`~memdiver.engine.consensus.ConsensusVector`. The chunk correspondence
-is encoded into the vector's ``msl_layout`` exactly the way the aligned MSL/VA
-builders encode their page correspondence: one layout row per aligned chunk,
-``(slab_offset, user_len, [user_va_per_dump])``, with ``variance`` /
-``classifications`` indexed by the synthetic slab. That is deliberate — the
-alignment differs only in HOW correspondence is established; once it exists it
-is the same slab, so the whole windowing machinery
-(:func:`memdiver.app.tools_consensus.aligned_window_from_vector`) serves a
-chunk-aligned window with no second, differently-wrong copy of the slab -> VA
-arithmetic. ``search-reduce`` consumes it through
-:mod:`memdiver.engine.scudo_candidates`.
-
-Why this does not build on :mod:`memdiver.heap.allocators.scudo`
------------------------------------------------------------------
-Both read the same ``UnpackedHeader``, for different jobs. ``parse_scudo`` maps
-a heap without knowing the Android release: it infers each class's stride from
-where headers repeat, so a class needs at least two headers, and a
-low-confidence slot falls back to ``user_len = stride - header``. A signature
-here needs the exact requested size of every allocated chunk, even in a class
-with a single live chunk, across whole regions. So the headers are tested in one
-vectorised pass against Scudo's own size-class table, without the parser's
-``max_chunks`` budget (200,000 by default).
-
-Scudo facts are taken from AOSP ``platform/external/scudo`` @
-``android-17.0.0_r1``:
-
-* ``config/custom_scudo_config.h`` -- ``AndroidNormalSizeClassConfig`` (64-bit);
-* ``standalone/chunk.h`` -- ``UnpackedHeader`` bit layout, ``getHeaderSize``;
-* ``standalone/size_class_map.h`` -- ``TableSizeClassMap::getClassIdBySize``.
-
-LIMITATIONS (honest, and the point of the measurement):
-
-* clean pairing is only possible for a signature present EXACTLY ONCE in every
-  dump; thousands of same-class/same-size chunks in a real app collapse to one
-  ambiguous signature and are skipped (reported in :attr:`ambiguous`);
-* a signature missing from some dump is skipped (:attr:`missing`);
-* a pairable signature with no user bytes (``malloc(0)``) has nothing to
-  compare and is skipped (:attr:`empty`);
-* a chunk any of whose bytes lie in an uncaptured page is not extracted --
-  the dump does not hold it, so it is not compared;
-* the header scan is restricted to the regions the dump's VAS map names
-  ``[anon:scudo:primary]`` (:class:`ScudoScanScope`); a dump with no VAS map, or
-  one that names no primary region, falls back to every RW region and
-  can then mistake a header-shaped word in ``dalvik-*`` / ``boot*.art`` / a
-  thread stack for a chunk; secondary (large) allocations are never covered;
-* the header checksum is a per-process nonce a dump reader never has, so headers
-  are judged on structure, not on their checksum;
-* the size-class table is pinned to ``android-17.0.0_r1`` (64-bit). On a release
-  with a different ``AndroidNormalSizeClassConfig``, valid chunks fail the
-  size-fits-class test and are not extracted.
+The scanner needs every byte of a chunk's user payload. The result
+counts zero-size, missing, and unresolved signatures separately.
+Secondary allocations are outside this scan. If the dump has no named
+Scudo primary ranges, the scan uses all writable regions and can
+mistake unrelated bytes for a valid chunk header.
 """
 
 from __future__ import annotations
@@ -304,17 +254,12 @@ class ScudoRegion:
 
 @dataclass(frozen=True)
 class ScudoScanScope:
-    """Which RW regions one dump's header scan looked at, and why.
+    """Record which writable regions the header scan used.
 
-    The scan covers the regions a memslicer VAS map names
-    :data:`PRIMARY_MAPPING_NAME`. The VAS map (block
-    ``0x1001``) is written on every capture, encrypted or not, and covers even
-    unreadable and skipped ranges, so the scope is available from the ``.msl``
-    alone -- the device's ``.maps`` file is never needed. When the dump carries
-    no VAS map, or one that names no primary region, the scan falls back to
-    every RW region: a header-shaped word in ``dalvik-*``, ``boot*.art`` or a
-    thread stack can then still be mistaken for a chunk, which is exactly the
-    false-positive the VAS scope removes.
+    When the dump's VAS map names :data:`PRIMARY_MAPPING_NAME` ranges,
+    the scan uses those ranges. If the map is absent or has no matching
+    range, the scan uses every writable region. A header-shaped word
+    in a stack or unrelated mapping can pass the fallback scan.
     """
 
     kind: str
@@ -814,14 +759,12 @@ def _union_offsets(members: Sequence[_MaskedChunk]) -> Tuple[int, ...]:
 
 @dataclass(frozen=True)
 class SignatureRow:
-    """One aligned signature's place in the synthetic slab.
+    """Map one aligned chunk signature to a row in the synthetic slab.
 
-    ``sig`` is a bare header signature for a signature-unique row, or a
-    content-suffixed key (``<sig>#content:<hex>`` / ``<sig>#dynamic>``) for a row
-    paired by content. ``content_class`` says which, and ``masked_word_offsets``
-    are the chunk-relative offsets of the 8-byte words a pointer mask zeroed when
-    deciding the pairing -- so a consumer can tell pointer variance (those words)
-    from real disagreement.
+    A unique header signature uses the bare key. Content pairing adds
+    ``#content:<hex>`` or ``#dynamic``. The ``content_class`` records the
+    type of pairing. ``masked_word_offsets`` gives the chunk-relative
+    offsets of the 8-byte words masked during pairing.
     """
 
     sig: str

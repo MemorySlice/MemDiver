@@ -1,9 +1,8 @@
-"""Built-in saved queries over the standard case tables (plan T2.2).
+"""Define read-only case queries and check their required tables.
 
-A :class:`SavedQuery` is a plain SQL string plus the case tables it reads and
-the vol3 plugin that produces each table, so a missing table yields a message
-that names the plugin to run. Queries are read-only SELECTs and go through
-``Case.query`` like any other SQL.
+Each query identifies the plugins that populate its inputs.
+Check required tables and relevant run coverage before interpreting
+the query's results.
 """
 
 from __future__ import annotations
@@ -36,7 +35,7 @@ def saved_queries() -> Dict[str, SavedQuery]:
 
 
 def get_saved_query(name: str) -> SavedQuery:
-    """The query called ``name``; an unknown name lists the known ones."""
+    """Look up the query by name. The error for an unknown name lists the known names."""
     found = saved_queries()
     if name not in found:
         raise CapabilityError(

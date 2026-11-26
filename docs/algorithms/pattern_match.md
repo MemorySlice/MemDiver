@@ -2,7 +2,10 @@
 
 **Mode:** `unknown_key` &nbsp;·&nbsp; **File:** `algorithms/unknown_key/pattern_match.py`
 
-Structural pattern matcher. Loads every JSON under `algorithms/patterns/` and applies the ones whose `applicable_to.libraries` + `applicable_to.protocol_versions` match the context. Internally re-invokes `EntropyScanAlgorithm` to seed candidate windows.
+Match a structural pattern around a candidate window. MemDiver loads JSON
+definitions from `algorithms/patterns/`. It applies a definition when its
+library and protocol selectors match the context. The entropy scanner
+provides the candidate windows.
 
 ## JSON pattern schema
 

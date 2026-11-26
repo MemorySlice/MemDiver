@@ -39,11 +39,10 @@ const NO_FAILURES = "";
 const KEY_SEP = "\u0000";
 
 /**
- * A value that changes exactly when the failed-chunk SET changes.
+ * Build a signature from the failed chunk keys in iteration order.
  *
- * Takes the map rather than the store so it is a pure function of the one field
- * it reads, and can be called from a zustand selector without pulling the rest
- * of the state into the subscription.
+ * The signature changes when a failure is added or resolved and can
+ * also change if the keys are reordered.
  */
 export function chunkErrorSignature(chunkErrors: ReadonlyMap<string, unknown>): string {
   if (chunkErrors.size === 0) return NO_FAILURES;

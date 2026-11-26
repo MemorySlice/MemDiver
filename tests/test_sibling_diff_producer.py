@@ -1,10 +1,7 @@
-"""``analysis.sibling_diff`` producer + its four surfaces, with fakes (plan R3).
+"""Check sibling differential results across the four public surfaces.
 
-The image, the sibling discovery, the ``.mdview`` writer, the consensus build and the
-frame classifier are faked; the ranking (``reduce_search_space``) and the taxonomy run
-for real over a synthetic consensus: one 64-byte region that differs between the members
-(a session secret), one 64-byte high-entropy region identical in all members (per-process
-long-term), and a low-entropy background.
+Use synthetic process views and frame classifications. Run real
+candidate ranking and region classification on the resulting slab.
 """
 
 import json

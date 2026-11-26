@@ -1,11 +1,8 @@
-"""Thread stacks survive ELF-core / minidump conversion as ``RegionType.STACK``.
+"""Check how ELF-core and minidump import preserve thread stack regions.
 
-The importers classify a region as STACK from side information (a thread's
-saved SP / the minidump ThreadList) that a ``.msl`` does not carry, so the
-written MEMORY_REGION records it as ``region_type=STACK``. Alignment keys
-fold such importer-derived STACK regions back into the ANONYMOUS key class,
-so a ``.msl`` imported before stacks were recorded (stack stored ANONYMOUS)
-aligns key-for-key with one imported now.
+The imported regions store the stack type. Alignment normalizes
+these keys so an older import with anonymous stack regions can
+align with the current import.
 """
 
 from __future__ import annotations

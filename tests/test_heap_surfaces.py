@@ -1,29 +1,9 @@
-"""The ``heap.*`` capabilities on all four surfaces, one payload each.
+"""Compare heap payloads from the library, CLI, web API, and MCP.
 
-Modelled on ``tests/test_yara_scan_surfaces.py``. Every heap capability
-(detect, summary, chunks, chunk_at, free_lists, roles) is called with
-IDENTICAL arguments through:
-
-* the library -- the producer exported from ``memdiver`` / ``memdiver.services``
-  (asserted to be the very ``app.tools_heap`` function the registry names);
-* the CLI -- ``memdiver heap <action> ... --json`` through the real parser;
-* the web API -- ``GET /api/heap/<route>`` through a FastAPI ``TestClient``;
-* the MCP server -- the registered ``heap_*`` tool's function,
-
-on one synthetic glibc dump, and the four payloads must be equal.
-
-Normalisation: every surface emits the producer's ``ServiceResult.payload``
-and nothing else (the CLI and the web drop the status block, MCP presents
-the payload alone), so the only transformation applied is a JSON round trip
-of the library payload: the library hands back Python objects (tuples, ints)
-where the other three surfaces hand back parsed JSON (lists). No field is
-dropped or rewritten -- if a surface ever adds, loses or reshapes a field,
-these tests fail.
-
-``tests/test_architecture_invariants.py`` only checks that the registry
-DECLARES a surface; :func:`test_every_declared_surface_actually_exists` checks
-that each one is really wired (CLI handler, HTTP route, MCP tool, library
-export).
+Use the same synthetic glibc dump and arguments for detection, summary,
+chunk queries, free lists, and roles. Convert library tuples to lists
+with a JSON round trip and compare the complete payloads. Also check
+that every declared surface has a working registration.
 """
 
 from __future__ import annotations
@@ -133,7 +113,7 @@ def mcp_tools():
 
 
 def _library(case: SurfaceCase, dump_path: str) -> dict:
-    """The library export; JSON round trip only (tuples -> lists)."""
+    """Call the library producer and convert its tuples to JSON arrays."""
     producer = getattr(memdiver, case.producer.__name__)
     payload = producer(ToolSession(), dump_path, **case.kwargs).payload
     return json.loads(json.dumps(payload))
@@ -173,7 +153,7 @@ def test_all_four_surfaces_return_the_same_payload(case, dump, client,
 
 @pytest.mark.parametrize("case", CASES, ids=_IDS)
 def test_payloads_are_not_trivially_empty(case, dump):
-    """Guards the parity test against agreeing on an empty answer."""
+    """Require a nonempty result field for each heap capability."""
     library = _library(case, dump)
     allocator = library.get("best", library.get("allocator"))
     assert allocator == "ptmalloc2"
@@ -186,7 +166,7 @@ def test_payloads_are_not_trivially_empty(case, dump):
 @pytest.mark.parametrize("case", CASES, ids=_IDS)
 def test_all_four_surfaces_agree_on_a_missing_dump(case, tmp_path, client,
                                                    mcp_tools, capsys):
-    """Errors: CLI and MCP carry the same ``error`` body; the web answers 404."""
+    """Compare the CLI and MCP errors and require HTTP 404 for a missing dump."""
     missing = str(tmp_path / "absent.bin")
     cli = _cli_error(case, missing, capsys)
     mcp = _mcp(case, missing, mcp_tools)

@@ -32,26 +32,10 @@ import { useAlignedGutterAddressing } from "@/hooks/useGutterAddressing";
 import { BYTES_PER_ROW, clampWindowStart, windowCount } from "./window-utils";
 
 /**
- * N dumps, one row grid: the side-by-side layout.
+ * Render all side-by-side panes with one virtual row grid.
  *
- * ── Why ONE virtualizer ──────────────────────────────────────────────────────
- * There is exactly one scroll container and exactly one `useVirtualizer`, and
- * each virtual row renders N columns. Byte alignment is then a STRUCTURAL
- * property of the DOM: every pane's row for a given virtual index literally IS
- * the same `<div>`, so no amount of scrolling, momentum or reflow can slide one
- * pane a row out of step with another.
- *
- * The alternative — a virtualizer per pane with mirrored `scrollTop`, which is
- * what `HexComparison.tsx` does for the pairwise case — needs a re-entrancy
- * guard to stop the mirror feeding itself, and still visibly jitters under
- * momentum scrolling because each pane applies the mirrored offset a frame
- * late. Alignment you can only assert at runtime is alignment you cannot trust.
- *
- * The virtualizer config (`estimateSize: () => 20`, `overscan: 10`) is the same
- * as `HexViewer`'s, and `windowStartRow` is read from the SHARED `hex-store`, so
- * switching Single <-> Side-by-side preserves the scroll position and every
- * existing `scrollToOffset` caller (bookmarks, search, `CandidatePanel`) keeps
- * working through `useHexScrollTarget`.
+ * Each grid row contains all visible panes at matching offsets.
+ * Use the shared hex scroll position and target handling.
  */
 /** One pane's byte reader and the reason its reads come back empty. */
 interface PaneReaders {

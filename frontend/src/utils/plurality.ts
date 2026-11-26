@@ -1,32 +1,11 @@
 /**
- * The weighted-plurality reducer: N dumps' bytes at one offset → ONE byte.
+ * Choose a byte from the present votes at one aligned offset.
  *
- * This is the arithmetic behind the `Σ Overlay` layer. It is deliberately a
- * pure function over votes rather than a method on a store, because two very
- * different surfaces have to agree about it to the last byte:
- *
- *   - the hex grid, which PAINTS the winner, and
- *   - the status footer, which reports `Agreement: k/N` about that same winner.
- *
- * A footer computing its own notion of agreement would eventually disagree with
- * the grid, and a byte the analyst reads with a disagreeing caption is worse
- * than no caption at all.
- *
- * ── Why this is client-side ──────────────────────────────────────────────────
- * `AlignedWindowResponse.variants` is weight-INDEPENDENT by design (it counts
- * distinct values, which no weight can change). The plurality is not: it must
- * answer the moment the user cycles a dump's weight, and a round trip per click
- * would make the control feel like a query rather than a lens. The client
- * already holds every dump's bytes for the visible window, so the tally is a
- * few hundred additions over data that is already in memory.
- *
- * ── The honest caveat, stated here and in the UI ─────────────────────────────
- * Where the dumps AGREE the winner is that agreed byte, which is exactly what
- * the overlay painted before this layer existed. Where they DISAGREE the winner
- * is a byte that may exist in no single dump at this offset — it is a computed
- * reading, not a read from a file. `DumpRail` says so in words next to the
- * `Σ Overlay` chip, and `OverlayByteInspector` remains the ground-truth surface
- * that shows every dump's true value unreduced.
+ * Add the weights of dumps with the same value. The grid paints the
+ * winning value and the status footer reports its agreement count.
+ * A tied weight selects the lowest byte value. The displayed winner
+ * is a summary of the selected dumps at that offset. Use the byte
+ * inspector to read each dump's value separately.
  */
 
 /** One dump's contribution to a tally. */
@@ -184,29 +163,10 @@ function reduceVotes(votes: readonly ByteVote[]): PluralityResult {
 }
 
 /**
- * The weighted plurality over `votes`.
+ * Return the highest-weight byte and its agreement counts.
  *
- * ── The tie-break: LOWEST BYTE VALUE ─────────────────────────────────────────
- * Chosen over the two obvious alternatives on purpose.
- *
- *   - "the first voter wins" makes the painted byte depend on the ORDER the
- *     dumps happen to sit in the selection. Re-ordering the rail would silently
- *     repaint the grid, and the byte would be a fact about the UI rather than
- *     about memory.
- *   - "the anchor wins" reintroduces the anchor bias this layer exists to
- *     remove, and would make an excluded anchor's byte win a tie it is not
- *     voting in.
- *
- * The lowest value is arbitrary but TOTAL, stable and independent of both the
- * selection order and the weights, so the same set of dumps always paints the
- * same grid. A tie is in any case a disagreement, which the variance ramp, the
- * `differs` ring and the footer's `k/N` all report independently.
- *
- * ── Floating point ───────────────────────────────────────────────────────────
- * The three legal weights — 0.5, 1.0, 1.5 — are exact binary fractions, so
- * sums of them are exact and `>` compares them without an epsilon. That is a
- * property of the weight vocabulary, not of arithmetic in general; a weight
- * like 1/3 would need a tolerance here.
+ * Break equal totals by choosing the lowest byte. The supported
+ * rail weights are exact binary fractions.
  */
 export function weightedPlurality(votes: Iterable<ByteVote>): PluralityResult {
   // An array is already re-iterable, which is what both reducers need; only a

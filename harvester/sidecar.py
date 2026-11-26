@@ -1,4 +1,4 @@
-"""SidecarParser - parse JSON/YAML metadata sidecars."""
+"""Read JSON and plain-text metadata sidecars."""
 
 import json
 import logging
@@ -20,7 +20,11 @@ class SidecarParser:
 
     @staticmethod
     def find_sidecar(run_dir: Path) -> Optional[Path]:
-        """Find a sidecar metadata file in a run directory."""
+        """Return the first sidecar found, preferring JSON to plain text.
+
+        Skip names that start with ``keylog`` or ``timing``.
+        Return ``None`` if there is no eligible file.
+        """
         for ext in SidecarParser.SIDECAR_EXTENSIONS:
             candidates = list(run_dir.glob(f"*{ext}"))
             # Skip keylog and timing files
@@ -35,7 +39,11 @@ class SidecarParser:
 
     @staticmethod
     def parse(sidecar_path: Path) -> Dict[str, Any]:
-        """Parse a sidecar file and return its contents as a dict."""
+        """Read a JSON object or a plain-text file of key-value pairs.
+
+        Return an empty dictionary if the file is missing, unsupported,
+        or unreadable. A JSON file must contain an object.
+        """
         if not sidecar_path.exists():
             logger.warning("Sidecar not found: %s", sidecar_path)
             return {}

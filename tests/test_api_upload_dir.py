@@ -1,32 +1,13 @@
-"""Tests for the configure-on-first-use upload directory (B0).
+"""Check the initial upload settings and directory requirements.
 
-``upload_dir`` used to default to a hardcoded, world-writable
-``/tmp/memdiver_uploads`` — the repo's only MEDIUM bandit finding (B108). It is
-now unconfigured by default, which must fail **closed**: it is not merely where
-uploads land, it is the containment root ``api.path_safety.ensure_within``
-measures every write path against, so a permissive fallback would silently widen
-those checks instead of failing.
+Verify settings reads and updates, consumer routes that require an
+upload directory, and the validation rules. Check directory mode
+``0o700``, legacy migration, symlink handling, and the absence of a
+hardcoded temporary directory in the default configuration.
 
-These tests pin, in order:
-
-* the ``GET``/``POST`` settings endpoints;
-* that the three consumer routers fail closed (409) exactly where they need the
-  directory and keep working where they do not;
-* the validation matrix, one test per rule;
-* the 0o700 posture and the legacy ``/tmp`` migration's anti-symlink rules;
-* and ``test_config_has_no_hardcoded_tmp_path``, the durable B108 guard.
-
-Two seams are monkeypatched throughout, both load-bearing:
-
-``upload_dir_mod.legacy_dir``
-    so tests never read, move, or delete the developer's real
-    ``/tmp/memdiver_uploads``.
-``upload_dir_mod._temp_roots``
-    because pytest's ``tmp_path`` lives *inside* ``tempfile.gettempdir()``, and
-    validation rule 3 rejects temp directories. Without this seam a happy-path
-    test could not name a directory validation accepts. One test
-    (:func:`test_reject_real_gettempdir`) deliberately does NOT patch it,
-    so the real rule stays covered.
+Redirect the legacy path to test data. Most happy-path tests also
+replace the list of temporary roots so they can use pytest's temporary
+directory. A separate test uses the system temporary root unchanged.
 """
 
 from __future__ import annotations
@@ -140,11 +121,9 @@ def test_get_upload_dir_unconfigured(client):
 
 
 def test_startup_does_not_create_any_upload_dir(client, unconfigured_env):
-    """create_app()/lifespan must not materialise a directory any more.
+    """Keep storage unconfigured at startup.
 
-    The deleted ``settings.upload_dir.mkdir()`` in api/main.py's lifespan is
-    what used to create world-writable ``/tmp/memdiver_uploads`` on every app
-    build, including every test collection.
+    Check that startup leaves the legacy upload directory absent.
     """
     assert get_settings().upload_dir is None
     assert not (unconfigured_env / "legacy_uploads").exists()
@@ -341,7 +320,7 @@ def test_env_pinned_is_reported_and_post_is_409(unconfigured_env, monkeypatch):
 
 
 def test_empty_env_var_is_treated_as_unconfigured(unconfigured_env, monkeypatch):
-    """MEMDIVER_UPLOAD_DIR="" parses to Path(".") — the server CWD — not a dir."""
+    """Leave the upload directory unconfigured when ``MEMDIVER_UPLOAD_DIR`` is empty."""
     monkeypatch.setenv("MEMDIVER_UPLOAD_DIR", "")
     get_settings.cache_clear()
     with TestClient(create_app()) as c:
@@ -389,7 +368,7 @@ def test_reject_slash_tmp(client):
 
 
 def test_reject_inside_sys_prefix(client, allow_tmp_path):
-    """A write into site-packages is a ``.pth`` import-hijack primitive."""
+    """Reject an upload directory under the Python installation."""
     _expect_400(client, Path(sys.prefix) / "memdiver-uploads", "python installation")
 
 

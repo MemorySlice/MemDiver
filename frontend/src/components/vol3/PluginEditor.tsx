@@ -1,10 +1,11 @@
+import { PluginVersionHistory } from "./PluginVersionHistory";
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { readableFailure } from "@/api/client";
 import {
-  checkVol3Source, getVol3Source, listVol3Sources, putVol3Source, scaffoldVol3Plugin,
-  type Vol3CheckOutcome, type Vol3RunRequest, type Vol3SourceMeta, type Vol3SourceOrigin,
+  checkVol3Source, getVol3Source, listVol3Sources, putVol3Source, removeRegisteredVol3Source, scaffoldVol3Plugin,
+  type RegisteredVol3Target, type Vol3CheckOutcome, type Vol3RunRequest, type Vol3SourceMeta, type Vol3SourceOrigin,
 } from "@/api/vol3";
 import { CheckResultView } from "./CheckResultView";
 import { ExportPluginButton } from "./ExportPluginButton";
@@ -32,10 +33,12 @@ const parseOptionValue = (value: string) => {
  * Write, check, save and run a user plugin (T2.5), and keep fixtures for it (T2.8).
  * Runs go through `onRun` so the Vol3 panel shows them in its one results table.
  */
-export function PluginEditor({ viewPath, caseDir, running, onRun }: {
+export function PluginEditor({ viewPath, caseDir, running, onRun, target, requestId }: {
   viewPath: string;
   caseDir: string;
   running: boolean;
+  target?: RegisteredVol3Target;
+  requestId?: number;
   onRun: (req: Vol3RunRequest) => void;
 }) {
   const { t } = useTranslation("vol3");
@@ -44,6 +47,7 @@ export function PluginEditor({ viewPath, caseDir, running, onRun }: {
   const [source, setSource] = useState("");
   /** Name, text and origin as last stored in the case; null while the source was never saved. */
   const [saved, setSaved] = useState<{ name: string; source: string; origin: Vol3SourceOrigin } | null>(null);
+  const [removing, setRemoving] = useState(false);
   const [storedAll, setStored] = useState<Vol3SourceMeta[]>([]);
   const [outcome, setOutcome] = useState<Vol3CheckOutcome | null>(null);
   const [external, setExternal] = useState(false);
@@ -63,6 +67,26 @@ export function PluginEditor({ viewPath, caseDir, running, onRun }: {
     try { await work(); } catch (e) { setError(readableFailure(e)); }
   };
 
+  useEffect(() => {
+    if (!target || target.caseDir !== case_) return;
+    let current = true;
+    void getVol3Source(case_, target.name, "synthesized").then((doc) => {
+      if (!current) return;
+      if (doc.modified_externally || doc.sha256 !== target.sha256 || doc.version !== target.version) {
+        setError(t("synth.registeredChanged"));
+        return;
+      }
+      setName(doc.name);
+      setSource(doc.source);
+      setSaved({ name: doc.name, source: doc.source, origin: "synthesized" });
+      setExternal(false);
+      setRemoving(false);
+      setOutcome(null);
+      setError(null);
+    }).catch((failure) => { if (current) setError(readableFailure(failure)); });
+    return () => { current = false; };
+  }, [case_, requestId, t, target]);
+
   const scaffold = guarded(async () => {
     const made = await scaffoldVol3Plugin(name.trim(), perProcess);
     setSource(made.source);
@@ -74,6 +98,7 @@ export function PluginEditor({ viewPath, caseDir, running, onRun }: {
   const load = (optionValue: string) => guarded(async () => {
     const { origin, name: storedName } = parseOptionValue(optionValue);
     const doc = await getVol3Source(case_, storedName, origin);
+    setRemoving(false);
     setName(doc.name);
     setSource(doc.source);
     setSaved({ name: doc.name, source: doc.source, origin: doc.origin ?? origin });
@@ -101,15 +126,25 @@ export function PluginEditor({ viewPath, caseDir, running, onRun }: {
   const byName = saved !== null && !dirty && !shadowed;
   const run = () => {
     // A stored, unchanged source runs by name; anything else runs as raw text.
-    if (saved && byName) onRun({ view_path: viewPath, source_name: saved.name, case_dir: case_ });
+    if (saved && byName && saved.origin !== "synthesized") onRun({ view_path: viewPath, source_name: saved.name, case_dir: case_ });
     else onRun({ view_path: viewPath, source, case_dir: case_ || undefined });
   };
 
+  const registered = saved?.origin === "synthesized" ? stored.find((entry) =>
+    entry.origin === "synthesized" && entry.name === saved.name && entry.proof) : undefined;
+  const remove = guarded(async () => {
+    if (!registered?.proof) return;
+    await removeRegisteredVol3Source(case_, registered.name, registered.sha256, registered.proof.version);
+    setRemoving(false);
+    setSaved(null);
+    refreshStored();
+  });
   const hasSource = source.trim() !== "";
   return (
     <div className="space-y-2" data-testid="plugin-editor">
       <p role="note" data-testid="editor-warning" className="font-medium"
         style={{ color: "var(--md-accent-orange)" }}>{t("editor.warning")}</p>
+      {registered && <PluginVersionHistory caseDir={case_} name={registered.name} version={registered.version} />}
       {external && (
         <p role="status" data-testid="external-edit-notice" style={{ color: "var(--md-accent-orange)" }}>
           {t("editor.externalEdit")}</p>
@@ -148,6 +183,13 @@ export function PluginEditor({ viewPath, caseDir, running, onRun }: {
           disabled={!viewPath || !hasSource || running} onClick={run}>{t("editor.run")}</button>
         <ExportPluginButton caseDir={caseDir} onSynthesized={refreshStored} testId="editor-export-plugin" />
       </div>
+      {registered && <div className="flex items-center gap-2">
+        <span>{t("synth.registered", { version: registered.version })}</span>
+        <button type="button" className={buttonClass} onClick={() => removing ? void remove() : setRemoving(true)}>
+          {t(removing ? "synth.confirmRemove" : "synth.remove")}
+        </button>
+        {removing && <button type="button" className={buttonClass} onClick={() => setRemoving(false)}>{t("common:cancel")}</button>}
+      </div>}
       {!hasCase && <p className="md-text-muted" data-testid="editor-needs-case">{t("editor.needCase")}</p>}
       {!viewPath && <p className="md-text-muted" data-testid="editor-needs-view">{t("run.needView")}</p>}
       {saved && dirty && hasSource && <p className="md-text-muted" data-testid="editor-unsaved">{t("editor.unsaved")}</p>}

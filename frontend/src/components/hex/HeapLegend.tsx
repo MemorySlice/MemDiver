@@ -1,3 +1,4 @@
+import { heapUnit, useHeapAllocator } from "@/components/heap/heap-vocabulary";
 import { useTranslation } from "react-i18next";
 
 import { HEAP_ROLES } from "@/api/heap";
@@ -17,6 +18,7 @@ interface Props {
  */
 export function HeapLegend({ dumpPath }: Props) {
   const { t } = useTranslation("heap");
+  const unit = heapUnit(useHeapAllocator(dumpPath));
   const layerError = useHeapStore((s) => selectHeapDump(dumpPath)(s).layerError);
 
   return (
@@ -25,12 +27,12 @@ export function HeapLegend({ dumpPath }: Props) {
       {HEAP_ROLES.map((role) => (
         <span key={role} className="flex items-center gap-1" data-heap-role={role}>
           <span className={`md-variance-swatch ${ROLE_SWATCH[role]}`} aria-hidden="true" />
-          <span>{t(`roles.${role}`)}</span>
+          <span>{role === "chunk_header" ? t("vocabulary.header", { unit: t(`vocabulary.units.${unit}.title`) }) : t(`roles.${role}`)}</span>
         </span>
       ))}
       <span className="flex items-center gap-1">
         <span className="md-variance-swatch heap-swatch-chunk-start" aria-hidden="true" />
-        <span>{t("legend.chunkStart")}</span>
+        <span>{t("vocabulary.start", { unit: t(`vocabulary.units.${unit}.title`) })}</span>
       </span>
       {layerError && (
         <span className="md-text-error" role="status" title={layerError}>

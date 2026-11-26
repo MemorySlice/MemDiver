@@ -1,6 +1,8 @@
 # Python API reference
 
-Auto-generated from the public MemDiver packages. Internal orchestration modules (`api.*`, `app.pipeline.pipeline_runner`, `cli/` internals, `ui/*`) are omitted — they are not part of the external contract.
+Sphinx builds these pages from docstrings in the selected packages.
+For the supported top-level API and service entry points, start with the
+[Library quickstart](../quickstart/library.md).
 
 ```{toctree}
 :maxdepth: 1

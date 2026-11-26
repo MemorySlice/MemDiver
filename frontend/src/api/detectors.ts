@@ -24,14 +24,14 @@ export interface DetectorFixtureRun {
   artifact_kind: DetectorKind;
   verdict: Vol3Verdict;
   reason: string | null;
-  /** `no_fixtures` when nothing applied: indeterminate, never a pass. */
+  /** `no_fixtures` identifies an indeterminate run with no applicable fixtures. */
   reason_code: string | null;
   counts: { pass: number; fail: number; indeterminate: number; total: number };
   results: DetectorFixtureResult[];
   recorded: boolean;
 }
 
-/** `artifact` is a key-finder name, or the YARA rule SOURCE for `yara`. */
+/** Pass a key-finder name for `keyfinder` or the rule source for `yara`. */
 export const runDetectorFixtures = (
   artifactKind: DetectorKind, artifact: string, opts: { caseDir?: string; params?: Record<string, unknown> } = {},
 ) => request<DetectorFixtureRun>("/api/detector-fixtures/run", {

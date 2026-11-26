@@ -12,22 +12,15 @@ logger = logging.getLogger("memdiver.msl.block_iter")
 def merge_continuations(
     blocks: Iterator[Tuple[MslBlockHeader, bytes]],
 ) -> Iterator[Tuple[MslBlockHeader, bytes]]:
-    """Merge continuation blocks with their parent.
+    """Join each continuation payload to its parent's payload.
 
-    Continuation blocks (CONTINUATION flag) have their payload appended
-    to the parent block (identified by parent_uuid). The merged result
-    is yielded under the parent's header.
+    A parent with ``HAS_CHILDREN`` stays pending until the end of the stream.
+    Unrelated blocks can pass through while the parent waits. A repeated
+    parent UUID emits the prior pending parent. An orphan continuation
+    passes through after a warning.
 
-    Non-continuation blocks are yielded immediately if they have no
-    pending continuations.
-
-    The MSL framing carries no explicit "last continuation" marker, so a
-    parent stays pending until end-of-stream rather than being flushed the
-    moment an unrelated block arrives. This means a parent whose
-    continuation stream is interrupted by an unrelated block (non-contiguous
-    producers) still has its trailing continuations merged correctly instead
-    of being split off as orphans. ``pending`` preserves insertion order, so
-    parents are emitted in their original arrival order at end-of-stream.
+    Pending parents retain their arrival order when emitted at the end.
+    The returned header is the original parent header.
     """
     pending = {}  # parent_uuid -> (parent_hdr, [payloads])
 

@@ -1,4 +1,4 @@
-"""Alignment provenance on ``ConsensusVector`` (plan item A1).
+"""Check reported alignment methods and provenance for consensus results.
 
 Every consensus now says HOW its N dumps were put into correspondence, and
 warns exactly when that correspondence is questionable. The three methods and
@@ -167,7 +167,7 @@ def test_the_vocabulary_is_exactly_four_methods_strongest_first():
 
 
 def test_the_report_is_frozen():
-    """Provenance a caller can edit after the fact is not provenance."""
+    """Reject changes to an alignment report after construction."""
     with pytest.raises(FrozenInstanceError):
         ConsensusVector().alignment_report.method = "nonsense"
 

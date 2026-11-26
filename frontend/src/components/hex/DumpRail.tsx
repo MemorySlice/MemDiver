@@ -10,35 +10,10 @@ import { useMultiHexStore } from "@/stores/multi-hex-store";
 import { discardedFraction } from "./alignment-stats";
 
 /**
- * The dump rail: WHOSE bytes the overlay is reading, and how much each counts.
+ * Show which dumps contribute to the overlay and their weights.
  *
- * Until this existed the aligned overlay painted the ANCHOR's byte stream and
- * decorated it with what the other dumps contributed. That is a defensible
- * default and a bad one to be stuck with: the anchor is whichever dump happens
- * to be focused, so the bytes on screen were a fact about the UI's focus rather
- * than about the set. The rail replaces it with a stated, adjustable layer —
- * a weighted plurality of the dumps the analyst has included — and, crucially,
- * with the ability to step OUT of it onto one real dump at a time.
- *
- * ── The two states a chip can be in, and why they are not the same control ───
- * SOLO (clicking the chip) is a VIEW: it changes which bytes are painted and
- * nothing else. INCLUSION (the eye) is MEMBERSHIP: it changes what the
- * consensus is computed over, and therefore what the overlay says even while
- * you are looking at a different dump. Collapsing them into one click would
- * mean "let me look at dump 3 for a second" silently removed dump 3 from every
- * number on the screen.
- *
- * ── No per-dump delta ───────────────────────────────────────────────────────
- * The design's chip is `[id] [name] … [Δ delta]`. The delta is NOT rendered,
- * because the overlay genuinely does not have one: `multi-hex-store.alignment`
- * is the response's `alignment` block (method, bytes_compared, bytes_discarded,
- * sizes_differed, n_sources, warnings) and carries nothing per dump. The only
- * per-dump coordinates on the wire are `segments[].dumps[].va/offset`, which
- * the store does not keep and which invariant W1 forbids doing arithmetic on —
- * subtracting two of them to manufacture a "delta" is precisely the
- * client-side coordinate math that has already produced two real bugs here.
- * A placeholder would be worse than nothing: a dash in a column labelled Δ
- * reads as "no drift", which is a claim nobody has checked.
+ * Selecting a dump shows its own bytes. The inclusion control changes
+ * which dumps contribute to composition, independently of that view.
  */
 
 export interface DumpRailProps {

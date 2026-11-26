@@ -1,8 +1,9 @@
-"""The ``proof`` metadata block shared by the key finders that can prove a key live.
+"""Describe the evidence behind a key-finder result.
 
-Memory-only proof class D: the structure stored beside (or around) the key can be
-recomputed from the key alone, so the key is a LIVE key of its algorithm in that
-memory; which session, peer or direction it serves is not known.
+Class D evidence confirms an algorithm-specific relation between the
+candidate and the structure in memory. It establishes the candidate's
+role in that structure. Session, peer, direction, and current use
+require separate evidence.
 """
 
 from typing import Any, Dict
@@ -15,6 +16,6 @@ CANDIDATE_KEY = "candidate key, role unknown"
 
 
 def proof_metadata(proven: bool) -> Dict[str, Any]:
-    """``proof`` / ``proof_class`` / ``proof_detail`` for a finder hit."""
+    """Return the class D evidence code and finder result status."""
     return {"proof": PROVEN if proven else UNVERIFIED, "proof_class": PROOF_CLASS,
             "proof_detail": LIVE_KEY if proven else CANDIDATE_KEY}

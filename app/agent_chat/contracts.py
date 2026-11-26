@@ -1,12 +1,7 @@
-"""Contracts of the in-UI agent chat: settings, the WebSocket event protocol, the backend port.
+"""Define agent chat settings, events, permissions, and backend operations.
 
-Design: ``docs/dev/agent_chat_panel_design.md``. The chat is a CLIENT of the MemDiver
-MCP server (not a fifth surface): one chat = one backend (the Claude Agent SDK, or the
-scripted transport used by tests/demos) talking to a sandboxed ``memdiver mcp`` child.
-
-Every module of the chat depends on this file only; the API layer injects what the
-chat needs from outside (tool access map, sandbox roots, settings store), so ``app/``
-never imports ``api/`` or ``mcp_server/``.
+The API supplies runtime settings and permissions. Backends use
+the MemDiver MCP server for tools.
 """
 
 from __future__ import annotations
@@ -44,7 +39,7 @@ LIMITS: Dict[str, tuple] = {
 
 @dataclass(frozen=True)
 class AgentSettings:
-    """Per-user chat settings (persisted server-side; low by default, user-adjustable)."""
+    """Store the user's provider, model, and chat limits on the server."""
 
     model: str = DEFAULT_MODEL
     effort: str = "low"
@@ -61,7 +56,10 @@ class AgentSettings:
     price_output_per_mtok: Optional[float] = None
 
     def validated(self) -> "AgentSettings":
-        """This settings object, or ``ValueError`` naming the first bad field."""
+        """Return these settings after validation.
+
+        Raise ``ValueError`` when a field is invalid.
+        """
         self._validate_provider_and_model()
         if self.tool_set is not None and self.tool_set not in TOOL_SET_CHOICES:
             raise ValueError(f"tool_set must be one of {', '.join(TOOL_SET_CHOICES)}")
@@ -89,11 +87,11 @@ class AgentSettings:
             raise ValueError("model must be 1-128 characters of letters, digits and ._:/@-")
 
     def merged(self, changes: Mapping[str, Any]) -> "AgentSettings":
-        """A validated copy with ``changes`` applied; unknown keys are refused.
+        """Apply changes to a copy and validate the result.
 
-        Switching ``provider`` resets the model to the new preset's default and the tool
-        set and prices to ``None`` -- each only when it is not itself in ``changes`` -- so
-        ``{"provider": "ollama"}`` never sends a Claude model (or Claude prices) to Ollama.
+        If the provider changes, use the new preset's defaults for the
+        model, tool set, and prices unless the caller supplies them.
+        An unknown setting raises ``ValueError``.
         """
         unknown = set(changes) - set(asdict(self))
         if unknown:
@@ -111,11 +109,14 @@ class AgentSettings:
         return updates
 
     def effective_tool_set(self) -> str:
-        """The tool set in force: the analyst's choice, else the preset's default."""
+        """Return the selected tool set or the provider default."""
         return self.tool_set or get_preset(self.provider).default_tool_set
 
     def effective_prices(self) -> Tuple[float, float]:
-        """``(input, output)`` USD per 1M tokens: overrides, else the preset's defaults."""
+        """Return input and output prices in USD per million tokens.
+
+        Each explicit price takes priority over its provider default.
+        """
         default_in, default_out = get_preset(self.provider).default_prices
         return (default_in if self.price_input_per_mtok is None else self.price_input_per_mtok,
                 default_out if self.price_output_per_mtok is None
@@ -133,7 +134,7 @@ EVENT_TYPES = (
     "text_delta",        # {text}
     "assistant_message",  # {text}
     "tool_call",         # {id, name, input, access: "read"|"write"}
-    "tool_result",       # {id, ok, summary, bytes, truncated, locations? (≤10, omitted if none)}
+    "tool_result",       # {id, ok, summary, bytes, truncated, locations? (≤10), case_draft?}
     "approval_request",  # {id, tool, input, access, scopes: ["once", "chat"]}
     "approval_resolved",  # {id, allowed, message}
     # {turns, max_turns, cost_estimate_usd, max_budget_usd, cost_known?}; cost_known is
@@ -157,7 +158,7 @@ APPROVAL_SCOPES = ("once", "chat")
 
 @dataclass(frozen=True)
 class ChatEvent:
-    """One server -> browser event; ``to_dict`` is the exact WS JSON."""
+    """Represent one WebSocket event from the server to the browser."""
 
     type: str
     data: Dict[str, Any] = field(default_factory=dict)
@@ -167,6 +168,7 @@ class ChatEvent:
             raise ValueError(f"unknown chat event type: {self.type}")
 
     def to_dict(self) -> Dict[str, Any]:
+        """Return the fields to send in the WebSocket JSON object."""
         return {"type": self.type, **self.data}
 
 
@@ -182,13 +184,12 @@ class Decision:
 
 
 class PermissionGate(Protocol):
-    """Decides each tool call: MemDiver READ tools pass, WRITE tools wait for the analyst.
+    """Decide whether the chat may run a MemDiver tool.
 
-    Anything that is not a ``mcp__memdiver__*`` tool is denied (the chat has no shell,
-    file or web tools); a MemDiver tool missing from the access map is treated as WRITE
-    (fail closed); ``never`` tools are denied even when approved. Pending approvals are
-    denied when the chat closes. ``scope="chat"`` approves that tool for the rest of the
-    chat (the analyst's choice, shown in the UI), ``"once"`` only this call.
+    Allow read tools. Require approval for write tools, and deny tools
+    marked unavailable. An unclassified MemDiver tool requires approval.
+    Use once or chat scope where the tool allows it. Deny pending
+    approvals when the chat closes.
     """
 
     async def decide(self, tool_name: str, tool_input: Mapping[str, Any]) -> Decision: ...
@@ -210,7 +211,7 @@ class McpChild:
 
 @dataclass(frozen=True)
 class ChatSpec:
-    """Everything a backend needs to start one chat."""
+    """Hold the configuration for one backend session."""
 
     system_prompt: str
     settings: AgentSettings
@@ -231,7 +232,7 @@ class ChatSpec:
 
 
 class AgentBackend(Protocol):
-    """One chat's model loop. ``send`` runs one user turn to completion, emitting events."""
+    """Start a backend, run a user turn, interrupt it, and close the session."""
 
     async def start(self, spec: ChatSpec, gate: PermissionGate, emit: Emit) -> None: ...
 

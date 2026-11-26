@@ -1,1 +1,1 @@
-"""Allocator-specific heap parsers (ptmalloc2, scudo, mallocng, jemalloc, ...)."""
+"""Allocator-specific probes and parsers for captured process memory."""

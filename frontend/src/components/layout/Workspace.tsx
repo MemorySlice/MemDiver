@@ -1,9 +1,16 @@
+import { OpenFindingReference } from "@/components/finding-reference/FindingReferenceControls";
+import type { RegisteredVol3Target } from "@/api/vol3";
+import { ProcessCrossCheck } from "@/components/image/ProcessCrossCheck";
+import { ImageHuntExtraction } from "@/components/pipeline/ImageHuntExtraction";
+import PipelinePanel from "@/components/pipeline/PipelinePanel";
+import { CohortHuntHistory } from "@/components/pipeline/results/CohortHuntHistory";
 import { useEffect, useMemo, useRef, useState, useCallback } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { useTranslation } from "react-i18next";
 import { Panel, Group, Separator, type PanelImperativeHandle } from "react-resizable-panels";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { SettingsMenu } from "@/components/settings/SettingsMenu";
+import { useImageStore } from "@/stores/image-store";
 import { useAppStore } from "@/stores/app-store";
 import { useAnalysisStore } from "@/stores/analysis-store";
 import { useResultsStore } from "@/stores/results-store";
@@ -30,6 +37,7 @@ import { MainViewSwitcher } from "@/components/hex/MainViewSwitcher";
 import { StructureOverlayPanel } from "@/components/structures/StructureOverlayPanel";
 import { useKeyboardShortcuts } from "@/hooks/useKeyboardShortcuts";
 import { HexFocusBridge } from "@/components/hex/HexFocusBridge";
+import { HuntImageAddressSwitch } from "@/components/hex/HuntImageAddressSwitch";
 import { HexViewer } from "@/components/hex/HexViewer";
 import { MultiHexViewer } from "@/components/hex/MultiHexViewer";
 import { HexOverlayPane } from "@/components/hex/HexOverlayPane";
@@ -45,6 +53,7 @@ import { HexComparison } from "@/components/hex/HexComparison";
 import { useHexStore } from "@/stores/hex-store";
 import { NeighborhoodOverlayPanel } from "@/components/hex/NeighborhoodOverlayPanel";
 import { useDumpStore } from "@/stores/dump-store";
+import { ImageSelectionInspector } from "@/components/hex/ImageSelectionInspector";
 import { useActiveDump } from "@/hooks/useActiveDump";
 import { useInfiniteScrollSentinel } from "@/hooks/useInfiniteScrollSentinel";
 import { NotificationStack } from "@/components/NotificationStack";
@@ -54,7 +63,7 @@ import { useSessionLoader } from "@/hooks/useSessionLoader";
 import { useBeforeUnloadGuard } from "@/hooks/useBeforeUnloadGuard";
 import { NewSessionDialog } from "@/components/session/NewSessionDialog";
 import { persistSession } from "@/utils/session-persistence";
-import { AgentWorkspace } from "@/components/agent/AgentWorkspace";
+import { AgentWorkspace, type AssistantFinding } from "@/components/agent/AgentWorkspace";
 import { useKeyFinderStore } from "@/stores/keyfinder-store";
 import { useHeapModeLayer } from "@/hooks/useHeapModeLayer";
 import { baseName } from "@/utils/path";
@@ -72,11 +81,14 @@ function ResizeHandle({ orientation = "vertical" }: { orientation?: "horizontal"
   );
 }
 
-function Toolbar({ onNewSession, image, onImageSettings, showHeap }: {
+function Toolbar({ onFindingOpen, onNewSession, image, onImageSettings, showHeap, agentOpen, onAgent }: {
+  onFindingOpen: () => void;
   onNewSession: () => void;
   image: string;
   onImageSettings: () => void;
   showHeap: boolean;
+  agentOpen: boolean;
+  onAgent: () => void;
 }) {
   const { t } = useTranslation("layout");
   const mode = useAppStore((state) => state.mode);
@@ -85,12 +97,18 @@ function Toolbar({ onNewSession, image, onImageSettings, showHeap }: {
     getNotebookStatus().then((d) => setNotebookAvailable(d.available)).catch(() => {});
   }, []);
   return (
-    <div data-tour-id="workspace-toolbar" className="flex min-h-10 flex-wrap items-center justify-between gap-2 border-b px-4 py-1 md-bg-secondary"
-      style={{ borderBottomColor: MODE_ACCENT[mode === "heap" && !showHeap ? "exploration" : mode] }}>
+    <div data-tour-id="workspace-toolbar" className="flex min-h-[52px] flex-wrap items-center justify-between gap-2 border-b border-t-[3px] border-b-[var(--md-border)] px-4 py-1 md-bg-secondary"
+      style={{ borderTopColor: MODE_ACCENT[mode === "heap" && !showHeap ? "exploration" : mode] }}>
       <div className="flex items-center gap-2">
         <img src="/memdiver-logo.svg" alt="" className="h-6 w-6" />
         <span className="font-bold md-text-accent text-sm">MemDiver</span>
         <ModeBanner showHeap={showHeap} />
+        <button type="button" aria-expanded={agentOpen} data-testid="tab-agent" aria-controls="workspace-assistant" onClick={onAgent}
+          className="flex min-h-8 items-center gap-1.5 rounded-md border border-[var(--md-border)] px-2 text-xs hover:bg-[var(--md-bg-hover)] aria-expanded:md-bg-hover">
+          <WorkspaceIcon name="agent" />
+          {t("tabs.agent")}
+        </button>
+        <OpenFindingReference onOpen={onFindingOpen} />
       </div>
       <div className="flex items-center gap-2">
         {image && <button type="button" onClick={onImageSettings}
@@ -135,25 +153,36 @@ function Toolbar({ onNewSession, image, onImageSettings, showHeap }: {
 export type { BottomTab } from "./workspace-tabs";
 
 function WorkspaceIcon({ name }: { name: string }) {
-  return <svg width="17" height="17" className="shrink-0" aria-hidden="true">
+  return <svg width="20" height="20" className="shrink-0" aria-hidden="true">
     <use href={`/workspace-icons.svg#md-nav-${name}`} />
   </svg>;
 }
 
-function Sidebar({ context, onAgent, openVol3, vol3Target, imageSettingsRequest, vol3Request, requestedPlugin, onProcessPlugin }: {
+function Sidebar({ context, openHunt, huntOpen, onCloseHunt, openVol3, vol3Target, imageSettingsRequest, vol3Request, requestedPlugin, requestedSource, onProcessPlugin, onCrossCheck }: {
   context: WorkspaceMemoryContext;
-  onAgent: () => void;
+  openHunt: () => void;
+  huntOpen: boolean;
+  onCloseHunt: () => void;
   openVol3: () => void;
   vol3Target: HTMLElement | null;
   imageSettingsRequest: number;
   vol3Request: number;
   requestedPlugin: string;
+  requestedSource?: RegisteredVol3Target;
   onProcessPlugin: (plugin: string) => void;
+  onCrossCheck: (viewPath: string) => void;
 }) {
   const { t } = useTranslation("layout");
   const mode = useAppStore((s) => s.mode);
   const { activePath, fullImage } = context;
-  const [sideTab, setSideTab] = useState<SideTab>(fullImage ? "image" : mode === "heap" ? "heap" : "bookmarks");
+  const mainView = useDumpStore((s) => s.mainView);
+  const consensus = !fullImage && mainView === "overlay";
+  const [sideTab, setSideTab] = useState<SideTab>(fullImage ? "image" : consensus ? "dumps" : mode === "heap" ? "heap" : "bookmarks");
+  const [previousConsensus, setPreviousConsensus] = useState(consensus);
+  if (previousConsensus !== consensus) {
+    setPreviousConsensus(consensus);
+    if (consensus) setSideTab("dumps");
+  }
   const sideDefs = visibleTabs(SIDE_TAB_DEFS, tabVisibilityOf(context, mode));
   const sideTabs: SideTab[] = sideDefs.map((def) => def.id);
   const selected = sideTabs.includes(sideTab) ? sideTab : fullImage ? "image" : "bookmarks";
@@ -185,20 +214,25 @@ function Sidebar({ context, onAgent, openVol3, vol3Target, imageSettingsRequest,
   // recorded that they were opened for the active dump.
   const isMounted = (def: (typeof sideDefs)[number]) =>
     def.mount === "afterFirstShow" ? openedVol3Path === activePath : def.mount === "whileVisible" || selected === def.id;
-  const vol3 = { resultsTarget: vol3Target, openRuns: openVol3, requestedPlugin, requestId: vol3Request };
+  const vol3 = { resultsTarget: vol3Target, openRuns: openVol3, requestedPlugin, requestedSource, requestId: vol3Request };
 
   return (
     <div data-tour-id="workspace-sidebar" className="grid h-full min-w-0 grid-cols-[auto_minmax(0,1fr)] overflow-hidden md-bg-secondary">
-      <nav aria-label={t("workspaceTools")} className="flex min-w-16 flex-col overflow-y-auto border-r border-[var(--md-border)] px-1 py-2">
+      <nav aria-label={t("workspaceTools")} className="flex w-[76px] shrink-0 flex-col overflow-y-auto border-r border-[var(--md-border)] px-1 py-2">
+        <button type="button" onClick={openHunt} aria-pressed={huntOpen}
+          className="my-0.5 flex min-h-10 flex-col items-center justify-center gap-0.5 rounded-md px-1.5 py-1 text-[11px] md-text-secondary hover:bg-[var(--md-bg-hover)] aria-pressed:md-bg-selected aria-pressed:md-text-primary">
+          <WorkspaceIcon name="hunt" />
+          {t("keyHunt")}
+        </button>
         {sideDefs.map((def) => (
           <button
             key={def.id}
-            onClick={def.opensAgent ? onAgent : () => setSideTab(def.id)}
+            onClick={() => { onCloseHunt(); setSideTab(def.id); }}
             title={t(def.labelKey)}
-            aria-pressed={selected === def.id}
+            aria-pressed={!huntOpen && selected === def.id}
             data-testid={tabTestId(def)}
             className={`my-0.5 flex min-h-10 flex-col items-center justify-center gap-0.5 rounded-md px-1.5 py-1 text-[11px] leading-tight transition-colors ${
-              selected === def.id ? "bg-[var(--md-bg-selected)] md-text-accent" : "md-text-secondary hover:bg-[var(--md-bg-hover)]"
+              !huntOpen && selected === def.id ? "bg-[var(--md-bg-selected)] text-[var(--md-text-primary)]" : "md-text-secondary hover:bg-[var(--md-bg-hover)]"
             }`}
           >
             {def.icon && <WorkspaceIcon name={def.icon} />}
@@ -207,10 +241,13 @@ function Sidebar({ context, onAgent, openVol3, vol3Target, imageSettingsRequest,
         ))}
       </nav>
       <div className="min-w-0 overflow-auto" data-testid="workspace-side-pane">
-        {sideDefs.filter(isMounted).map(({ id, Pane, paneKey }) => Pane && (
-          <Pane key={paneKey ?? id} tabId={id} active={selected === id} context={context} dumpPath={dumpPath}
-            vol3={vol3} onProcessPlugin={onProcessPlugin} />
-        ))}
+        {huntOpen && <CohortHuntHistory />}
+        <div hidden={huntOpen} className="h-full">
+          {sideDefs.filter(isMounted).map(({ id, Pane, paneKey }) => Pane && (
+            <Pane key={paneKey ?? id} tabId={id} active={!huntOpen && selected === id} context={context} dumpPath={dumpPath}
+              vol3={vol3} onProcessPlugin={onProcessPlugin} onCrossCheck={onCrossCheck} />
+          ))}
+        </div>
       </div>
     </div>
   );
@@ -395,7 +432,8 @@ function DatasetOverview({ path }: { path: string }) {
  */
 function MainAreaDumpBar({ fullImage }: { fullImage: boolean }) {
   const inputMode = useAppStore((s) => s.inputMode);
-  if (inputMode !== "file" || fullImage) return null;
+  const activeDump = useActiveDump();
+  if (fullImage || (inputMode !== "file" && !activeDump)) return null;
   return (
     <div
       data-testid="main-area-dump-bar"
@@ -451,7 +489,7 @@ export function PairAlignedOverlay({ ids }: { ids: [string, string] }) {
   return <HexOverlayPane />;
 }
 
-function MainContent({ fullImage }: { fullImage: boolean }) {
+function MainContent({ fullImage, differencesTarget }: { fullImage: boolean; differencesTarget?: HTMLElement | null }) {
   const { t } = useTranslation("layout");
   const inputMode = useAppStore((s) => s.inputMode);
   const inputPath = useAppStore((s) => s.inputPath);
@@ -483,7 +521,7 @@ function MainContent({ fullImage }: { fullImage: boolean }) {
     );
   }
 
-  if (inputMode === "file") {
+  if (inputMode === "file" || activeDump) {
     if (!fullImage && (viewMode === "overlay" || viewMode === "comparison") && comparisonDumpIds) {
       const pathA = dumps.find((d) => d.id === comparisonDumpIds[0])?.path;
       const pathB = dumps.find((d) => d.id === comparisonDumpIds[1])?.path;
@@ -515,7 +553,7 @@ function MainContent({ fullImage }: { fullImage: boolean }) {
     // (I4) degrades `mainView` to "single" below two selected dumps, so neither
     // branch can be reached without something to lay out.
     if (!fullImage && mainView === "sideBySide") return <MultiHexViewer />;
-    if (!fullImage && mainView === "overlay") return <HexOverlayPane />;
+    if (!fullImage && mainView === "overlay") return <HexOverlayPane differencesTarget={differencesTarget} />;
 
     const dumpPath = activeDump?.path ?? path;
     const fileSize = activeDump?.fileSize ?? 0;
@@ -533,12 +571,13 @@ function DetailPanel({ fullImage }: { fullImage: boolean }) {
   const result = useAnalysisStore((s) => s.result);
   const mainView = useDumpStore((s) => s.mainView);
   const inputMode = useAppStore((s) => s.inputMode);
+  const activeDump = useActiveDump();
 
   // In the aligned overlay the detail panel answers the question the overlay
   // itself cannot: WHICH dumps disagree at the cursor. It outranks the
   // structure/neighborhood panels because the user is looking at a byte stream
   // whose whole point is the cross-dump comparison.
-  if (!fullImage && mainView === "overlay" && inputMode === "file") {
+  if (!fullImage && mainView === "overlay" && (inputMode === "file" || activeDump)) {
     return <OverlayDetailPanel />;
   }
 
@@ -552,17 +591,18 @@ function DetailPanel({ fullImage }: { fullImage: boolean }) {
 
   if (!result) {
     return (
-      <div className="h-full p-3 overflow-auto md-bg-secondary">
-        <h3 className="text-xs font-semibold uppercase tracking-wider mb-2 md-text-muted">{t("details")}</h3>
-        <p className="text-sm md-text-secondary">
-          {t("detailsHint")}
-        </p>
+      <div role="region" tabIndex={0} aria-label={t("details")} className="h-full overflow-auto md-bg-secondary">
+        {fullImage && <ImageSelectionInspector />}
+        <div className="p-3">
+          <h3 className="text-xs font-semibold uppercase tracking-wider mb-2 md-text-muted">{t("details")}</h3>
+          <p className="text-sm md-text-secondary">{t("detailsHint")}</p>
+        </div>
       </div>
     );
   }
   const totalHits = result.libraries.reduce((s, l) => s + l.hits.length, 0);
   return (
-    <div className="h-full p-3 overflow-auto md-bg-secondary text-xs space-y-2">
+    <div role="region" tabIndex={0} aria-label={t("resultsSummary")} className="h-full p-3 overflow-auto md-bg-secondary text-xs space-y-2">
       <h3 className="text-xs font-semibold uppercase tracking-wider md-text-muted">{t("resultsSummary")}</h3>
       <p>{t("hitsAcrossLibraries", { hits: totalHits, libraries: result.libraries.length })}</p>
       {result.libraries.map((lib) => (
@@ -633,16 +673,20 @@ function OverlayDetailPanel() {
   );
 }
 
-function BottomTabs({ context, vol3TargetRef, vol3RunRequest }: {
+function BottomTabs({ context, vol3TargetRef, vol3RunRequest, openHunt, crossCheck, onCloseCrossCheck }: {
   context: WorkspaceMemoryContext;
   vol3TargetRef: (node: HTMLDivElement | null) => void;
   vol3RunRequest: number;
+  crossCheck: string | null;
+  onCloseCrossCheck: () => void;
+  openHunt: () => void;
 }) {
   const { t } = useTranslation("layout");
   const mode = useAppStore((s) => s.mode);
   const [tab, setTab] = useState<BottomTab>(mode === "heap" ? "heap" : "analysis");
   const totalHits = useResultsStore((s) => s.getTotalHitCount());
   const isRunning = useAnalysisStore((s) => s.isRunning);
+  const taskId = usePipelineStore((s) => s.taskId);
   const pipelineStatus = usePipelineStore((s) => s.status);
   const pipelineRunning =
     pipelineStatus === "running" || pipelineStatus === "pending";
@@ -650,6 +694,9 @@ function BottomTabs({ context, vol3TargetRef, vol3RunRequest }: {
   const activeDump = useActiveDump();
   const dumpPath = activeDump?.path ?? "";
   const availableDefs = visibleTabs(BOTTOM_TAB_DEFS, tabVisibilityOf(context, mode));
+  const explorationPanelCount = mode === "verification"
+    ? visibleTabs(BOTTOM_TAB_DEFS, tabVisibilityOf(context, "exploration")).filter((def) => def.group === "explore").length
+    : 0;
   const availableTabs: readonly BottomTab[] = availableDefs.map((def) => def.id);
   const [previousVol3Request, setPreviousVol3Request] = useState(vol3RunRequest);
   if (vol3RunRequest !== previousVol3Request) {
@@ -665,6 +712,10 @@ function BottomTabs({ context, vol3TargetRef, vol3RunRequest }: {
   const runFlags = `${isRunning}|${pipelineRunning}`;
   const [prevRunFlags, setPrevRunFlags] = useState<string | null>(null);
   const [prevMode, setPrevMode] = useState(mode);
+  const [unvisitedTabs, setUnvisitedTabs] = useState<readonly BottomTab[]>([]);
+  if (unvisitedTabs.includes(activeTab)) {
+    setUnvisitedTabs(unvisitedTabs.filter((id) => id !== activeTab));
+  }
 
   // Auto-switch to analysis tab when analysis starts — except when a
   // pipeline task is running; the user is watching the Pipeline tab
@@ -678,6 +729,9 @@ function BottomTabs({ context, vol3TargetRef, vol3RunRequest }: {
   // the heap panel.
   if (prevMode !== mode) {
     setPrevMode(mode);
+    const previouslyVisible = visibleTabs(BOTTOM_TAB_DEFS, tabVisibilityOf(context, prevMode));
+    setUnvisitedTabs(availableTabs.filter((id) =>
+      unvisitedTabs.includes(id) || !previouslyVisible.some((def) => def.id === id)));
     if (mode === "heap") setTab("heap");
     else if (!availableTabs.includes(tab)) setTab("analysis");
   }
@@ -711,7 +765,7 @@ function BottomTabs({ context, vol3TargetRef, vol3RunRequest }: {
 
   return (
     <div data-tour-id="workspace-bottom" className="h-full flex flex-col md-bg-secondary">
-      <div className="flex min-w-0 items-center gap-1 overflow-x-auto px-3 py-1.5 border-b border-[var(--md-border)]">
+      <div className="flex min-h-10 min-w-0 items-center gap-1 overflow-x-auto px-3 py-1.5 border-b border-[var(--md-border)]">
         {availableDefs.map((def, index) => (
           <div key={def.id} className="flex shrink-0 items-center gap-1">
           {startsGroup(availableDefs, index) && (
@@ -720,8 +774,13 @@ function BottomTabs({ context, vol3TargetRef, vol3RunRequest }: {
             </span>
           )}
           <button
-            onClick={() => setTab(def.id)}
+            onClick={() => {
+              setTab(def.id);
+              if (def.id === "pipeline") openHunt();
+            }}
             data-testid={tabTestId(def)}
+            aria-pressed={activeTab === def.id}
+            style={activeTab === def.id ? { borderBottomColor: MODE_ACCENT[mode] } : undefined}
             className={`text-xs px-2 py-0.5 capitalize transition-colors flex items-center ${
               activeTab === def.id
                 ? "font-semibold border-b-2 border-[var(--md-accent-blue)] bg-[var(--md-bg-hover)] rounded-t"
@@ -730,9 +789,14 @@ function BottomTabs({ context, vol3TargetRef, vol3RunRequest }: {
           >
             {t(def.labelKey)}
             {def.Badge && <def.Badge />}
+            {unvisitedTabs.includes(def.id) && <span className="ml-1 inline-block size-1.5 rounded-full"
+              title={t("newPanel")} aria-label={t("newPanel")} style={{ background: MODE_ACCENT[mode] }} />}
           </button>
           </div>
         ))}
+        {explorationPanelCount > 0 && <span className="ml-1 shrink-0 rounded border border-[var(--md-border)] px-1.5 py-0.5 text-xs md-text-secondary">
+          {t("explorationPanelCount", { count: explorationPanelCount })}
+        </span>}
       </div>
       {/* Focusable + labelled so keyboard users can scroll panels whose
           content has no focusable child (e.g. the entropy chart). */}
@@ -743,8 +807,17 @@ function BottomTabs({ context, vol3TargetRef, vol3RunRequest }: {
         aria-label={t("bottomPanelContentAria")}
         data-testid="workspace-bottom-pane"
       >
-        {BOTTOM_TAB_DEFS.filter(isMounted).map(({ id, Pane, paneKey }) => Pane && (
-          <Pane key={paneKey ?? id} active={id === activeTab} dumpPath={dumpPath} selectTab={setTab}
+        {activeTab === "pipeline" && <div className="flex items-center gap-3 p-3">
+          <span className="md-text-secondary">{taskId ? t(`huntStatus.${pipelineStatus}`) : t("noHuntRuns")}</span>
+          <button type="button" onClick={openHunt} className="rounded-md border border-[var(--md-border)] px-3 py-1 text-xs hover:bg-[var(--md-bg-hover)]">
+            {t("openHunt")}
+          </button>
+        </div>}
+        {crossCheck && <div hidden={activeTab !== "vol3-runs"}>
+          <ProcessCrossCheck inline key={crossCheck} viewPath={crossCheck} onClose={onCloseCrossCheck} />
+        </div>}
+        {BOTTOM_TAB_DEFS.filter((def) => def.id !== "pipeline" && isMounted(def)).map(({ id, Pane, paneKey }) => Pane && (
+          <Pane key={paneKey ?? id} active={id === activeTab && !(id === "vol3-runs" && crossCheck)} dumpPath={dumpPath} selectTab={setTab}
             vol3TargetRef={vol3TargetRef} />
         ))}
       </div>
@@ -770,6 +843,7 @@ function useExistingSessionNames(active: boolean): readonly string[] {
 }
 
 export function Workspace() {
+  const { t } = useTranslation("layout");
   // Called once, here, on purpose: Ctrl+N is registered in this component while
   // the toolbar button lives two components away, so this is the nearest place
   // that can put BOTH on the same guarded entry point.
@@ -777,26 +851,145 @@ export function Workspace() {
   useBeforeUnloadGuard();
   const existingSessionNames = useExistingSessionNames(guard.open);
   const sidebarRef = useRef<PanelImperativeHandle>(null);
+  const detailRef = useRef<PanelImperativeHandle>(null);
+  const detailWasExpanded = useRef<boolean | null>(null);
   const context = useWorkspaceMemoryContext();
+  const [huntOpen, setHuntOpen] = useState(false);
+  const [differencesTarget, setDifferencesTarget] = useState<HTMLDivElement | null>(null);
+  const selectedHuntHit = usePipelineStore((state) => state.hits[state.selectedHit]);
+  const huntReferencePath = usePipelineStore((state) => state.form.sourcePaths[0]);
+  const hexFocus = useAppStore((state) => state.hexFocus);
+  const [previousHexFocus, setPreviousHexFocus] = useState(hexFocus);
+  const [huntHitOpen, setHuntHitOpen] = useState(false);
+  const [openedFinding, setOpenedFinding] = useState<AssistantFinding>();
+  const assistantFinding: AssistantFinding | undefined = huntOpen
+    ? selectedHuntHit && huntReferencePath ? {
+      capture: baseName(huntReferencePath),
+      capturePath: huntReferencePath,
+      address: `0x${selectedHuntHit.offset.toString(16)}`,
+      coordinate: "aligned",
+      length: selectedHuntHit.size,
+      verified: selectedHuntHit.verified === true,
+    } : undefined
+    : openedFinding;
+  const [huntFindingFocus, setHuntFindingFocus] = useState<typeof hexFocus>(null);
+  if (previousHexFocus !== hexFocus) {
+    setPreviousHexFocus(hexFocus);
+    if (hexFocus && huntOpen) {
+      setHuntHitOpen(true);
+      setHuntFindingFocus(hexFocus);
+      const pipeline = usePipelineStore.getState();
+      const hit = pipeline.hits[pipeline.selectedHit];
+      const location = hexFocus.huntLocation;
+      const source = location?.capture_path ?? hexFocus.dumpPath ?? context.activePath;
+      setOpenedFinding(hit ? {
+        capture: baseName(source),
+        capturePath: source,
+        address: location?.virtual_address ?? `0x${hit.offset.toString(16)}`,
+        coordinate: location ? "virtual" : "aligned",
+        region: location?.region,
+        length: hit.size,
+        verified: hit.verified === true,
+      } : undefined);
+      setHuntOpen(false);
+    }
+  }
+  const [huntMounted, setHuntMounted] = useState(false);
+  const extractionFolder = useAppStore((state) => state.captureFolder?.kind === "memory-images" &&
+    state.captureFolder.extraction_pending ? state.captureFolder : null);
+  const captureIssues = useAppStore((state) => state.captureIssues);
+  const checkCaptureFolder = useAppStore((state) => state.checkCaptureFolder);
+  const pendingWorkspaceTool = useAppStore((state) => state.pendingWorkspaceTool);
+  const openHunt = useCallback(() => {
+    if (Object.keys(useAppStore.getState().captureIssues).length > 0) return;
+    const pipeline = usePipelineStore.getState();
+    const dumps = useDumpStore.getState().dumps;
+    if (!pipeline.taskId && !pipeline.form.sourcePaths.length && dumps.length > 1) {
+      pipeline.updateForm({ sourcePaths: dumps.map((dump) => dump.path) });
+    }
+    setHuntMounted(true);
+    setHuntOpen(true);
+  }, []);
+  useEffect(() => {
+    if (!pendingWorkspaceTool) return;
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled || useAppStore.getState().pendingWorkspaceTool !== pendingWorkspaceTool) return;
+      if (pendingWorkspaceTool === "key-hunt") {
+        openHunt();
+      } else {
+        const dumps = useDumpStore.getState();
+        if (!useAppStore.getState().captureFolder) dumps.setSelectedDumps(dumps.dumps.map((dump) => dump.id));
+        dumps.setMainView("overlay");
+      }
+      useAppStore.getState().setPendingWorkspaceTool(null);
+    });
+    return () => { cancelled = true; };
+  }, [openHunt, pendingWorkspaceTool]);
   const [agentOpen, setAgentOpen] = useState(false);
+  const [agentMounted, setAgentMounted] = useState(false);
+  const [agentDraft, setAgentDraft] = useState<{ text: string }>();
+  useEffect(() => {
+    const detail = detailRef.current;
+    if (!detail) return;
+    if (huntOpen || agentOpen) {
+      detailWasExpanded.current ??= !detail.isCollapsed();
+      if (agentOpen) detail.expand();
+      else detail.collapse();
+    } else if (detailWasExpanded.current !== null) {
+      if (detailWasExpanded.current) detail.expand();
+      else detail.collapse();
+      detailWasExpanded.current = null;
+    }
+  }, [huntOpen, agentOpen]);
+  const toggleAgent = () => {
+    setAgentMounted(true);
+    setAgentOpen((open) => !open);
+  };
+  const askAboutFinding = () => {
+    const text = openedFinding ? t("askAssistantFinding", {
+      ...openedFinding,
+      capture: openedFinding.capturePath || openedFinding.capture,
+      coordinate: t(`findingCoordinate.${openedFinding.coordinate}`),
+    }) : t("askAssistantSelected");
+    setAgentDraft({ text });
+    setAgentMounted(true);
+    setAgentOpen(true);
+  };
   const [imageSettingsRequest, setImageSettingsRequest] = useState(0);
   const [vol3Request, setVol3Request] = useState(0);
   const [requestedPlugin, setRequestedPlugin] = useState("");
+  const [requestedSource, setRequestedSource] = useState<RegisteredVol3Target>();
   const [vol3RunRequest, setVol3RunRequest] = useState(0);
   const [vol3Target, setVol3Target] = useState<HTMLDivElement | null>(null);
   const showImageSettings = () => {
-    setAgentOpen(false);
+    setHuntOpen(false);
     sidebarRef.current?.expand();
     setImageSettingsRequest((value) => value + 1);
   };
   const showVol3 = useCallback((plugin = "") => {
     if (!context.msl && (!context.fullImage || context.kind !== "kernel" || !context.hasProfile)) return;
-    setAgentOpen(false);
+    setHuntOpen(false);
     sidebarRef.current?.expand();
     setRequestedPlugin(plugin);
+    setRequestedSource(undefined);
     setVol3Request((value) => value + 1);
   }, [context.fullImage, context.hasProfile, context.kind, context.msl]);
-  const openVol3Run = useCallback(() => setVol3RunRequest((value) => value + 1), []);
+  const canOpenRegistered = context.fullImage && context.kind === "kernel" && context.hasProfile;
+  const openRegistered = (target: RegisteredVol3Target) => {
+    showVol3();
+    useImageStore.getState().setCaseDir(target.caseDir);
+    setRequestedSource(target);
+  };
+  const [crossCheck, setCrossCheck] = useState<string | null>(null);
+  const openVol3Run = useCallback(() => {
+    setCrossCheck(null);
+    setVol3RunRequest((value) => value + 1);
+  }, []);
+  const openCrossCheck = (path: string) => {
+    setCrossCheck(path);
+    setVol3RunRequest((value) => value + 1);
+  };
 
   const toggleSidebar = useCallback(() => {
     const panel = sidebarRef.current;
@@ -823,18 +1016,17 @@ export function Workspace() {
       const input = document.querySelector<HTMLInputElement>('input[placeholder="0x offset"]');
       input?.focus();
     },
-    "ctrl+b": () => { if (!agentOpen) toggleSidebar(); },
-    "ctrl+k": () => { if (!agentOpen) showVol3(); },
-  }), [guard.requestNewSession, handleCtrlS, toggleSidebar, showVol3, agentOpen]);
+    "ctrl+b": toggleSidebar,
+    "ctrl+k": () => showVol3(),
+  }), [guard.requestNewSession, handleCtrlS, toggleSidebar, showVol3]);
 
   useKeyboardShortcuts(shortcuts);
 
   return (
     <div className="md-session-redesign h-screen flex flex-col" style={{ background: "var(--md-bg-primary)" }}>
-      {!agentOpen && <Toolbar onNewSession={guard.requestNewSession} image={context.fullImage ? context.imagePath : ""}
-        onImageSettings={showImageSettings} showHeap={!context.fullImage} />}
-      {agentOpen && <div className="flex min-h-0 flex-1 flex-col"><AgentWorkspace onBack={() => setAgentOpen(false)} /></div>}
-      <div hidden={agentOpen} className={agentOpen ? "" : "flex min-h-0 flex-1"}>
+      <Toolbar onFindingOpen={() => { setHuntOpen(false); setAgentOpen(false); }} onNewSession={guard.requestNewSession} image={context.fullImage ? context.imagePath : ""}
+        onImageSettings={showImageSettings} showHeap={!context.fullImage} agentOpen={agentOpen} onAgent={toggleAgent} />
+      <div className="flex min-h-0 flex-1">
       <Group orientation="vertical" id="memdiver-v-layout" className="flex-1">
         <Panel id="top" defaultSize="72%" minSize="25%">
           <Group orientation="horizontal" id="memdiver-h-layout">
@@ -847,38 +1039,74 @@ export function Workspace() {
               collapsedSize="0%"
               panelRef={sidebarRef}
             >
-              <Sidebar context={context} onAgent={() => setAgentOpen(true)}
-                openVol3={openVol3Run} vol3Target={vol3Target} imageSettingsRequest={imageSettingsRequest} vol3Request={vol3Request} requestedPlugin={requestedPlugin} onProcessPlugin={showVol3} />
+              <Sidebar context={context} openHunt={openHunt} huntOpen={huntOpen} onCloseHunt={() => setHuntOpen(false)}
+                openVol3={openVol3Run} vol3Target={vol3Target} imageSettingsRequest={imageSettingsRequest} vol3Request={vol3Request} requestedPlugin={requestedPlugin} requestedSource={requestedSource} onProcessPlugin={showVol3} onCrossCheck={openCrossCheck} />
             </Panel>
             <ResizeHandle />
-            <Panel id="main" defaultSize="45%" minSize="20%">
+            <Panel id="main" defaultSize={context.fullImage ? "55%" : "49%"} minSize="20%">
               <HexFocusBridge />
-              {!context.fullImage && <HeapModeBridge />}
               <div data-tour-id="workspace-main" className="h-full flex flex-col min-h-0">
-                <MainAreaDumpBar fullImage={context.fullImage} />
-                <div className="flex-1 min-h-0">
-                  <MainContent fullImage={context.fullImage} />
+                {!context.fullImage && <HeapModeBridge />}
+                {Object.keys(captureIssues).length > 0 && <ul className="max-h-28 overflow-auto border-b border-[var(--md-border)] p-2 text-xs" aria-label={t("captureIssues.title")}>
+                  {Object.entries(captureIssues).map(([path, issue]) => <li key={path} className="flex items-center justify-between gap-2 py-1">
+                    <span title={path}>{t(`captureIssues.${issue}`, { name: baseName(path) })}</span>
+                    <button type="button" className="rounded px-2 py-1 md-text-accent hover:md-bg-hover"
+                      onClick={() => void checkCaptureFolder(path)}>{t("captureIssues.recheck", { name: baseName(path) })}</button>
+                  </li>)}
+                </ul>}
+                {huntMounted && <div className="flex items-center gap-2 border-b border-[var(--md-border)] px-2 py-1 text-xs">
+                  <button type="button" className="rounded px-2 py-1 aria-pressed:md-bg-hover" aria-pressed={!huntOpen} onClick={() => setHuntOpen(false)}>{t("memoryView")}</button>
+                  <button type="button" className="rounded px-2 py-1 aria-pressed:md-bg-hover" aria-pressed={huntOpen} onClick={openHunt}>{t("keyHunt")}</button>
+                </div>}
+                <div hidden={huntOpen} className={huntOpen ? "" : "flex min-h-0 flex-1 flex-col"}>
+                  {huntHitOpen && <div className="flex items-center justify-between border-b border-[var(--md-border)] px-3 py-1 text-xs md-bg-secondary">
+                    <span className="font-semibold">{t("huntHit")}</span>
+                    {huntFindingFocus?.huntImage && <HuntImageAddressSwitch key={`${huntFindingFocus.dumpPath}:${huntFindingFocus.offset}`}
+                      location={huntFindingFocus.huntImage} length={huntFindingFocus.length} activePath={context.activePath} />}
+                    <div className="flex flex-wrap gap-2">
+                      <button type="button" onClick={askAboutFinding} className="rounded px-2 py-1 md-text-accent hover:bg-[var(--md-bg-hover)]">{t("askAssistant")}</button>
+                      <button type="button" onClick={openHunt} className="rounded px-2 py-1 md-text-accent hover:bg-[var(--md-bg-hover)]">{t("backToHunt")}</button>
+                    </div>
+                  </div>}
+                  <MainAreaDumpBar fullImage={context.fullImage} />
+                  <div className="flex-1 min-h-0"><MainContent fullImage={context.fullImage} differencesTarget={differencesTarget} /></div>
                 </div>
+                {huntMounted && <div hidden={!huntOpen} className="min-h-0 flex-1 overflow-auto">{extractionFolder
+                  ? <ImageHuntExtraction key={extractionFolder.path} folder={extractionFolder} />
+                  : <PipelinePanel onOpenRegistered={canOpenRegistered ? openRegistered : undefined} />}</div>}
               </div>
             </Panel>
             <ResizeHandle />
             <Panel
               id="detail"
-              defaultSize="30%"
+              defaultSize={context.fullImage ? "20%" : "26%"}
               minSize="8%"
               maxSize="45%"
               collapsible={true}
               collapsedSize="0%"
+              panelRef={detailRef}
             >
               <div data-tour-id="workspace-detail" className="h-full">
-                <DetailPanel fullImage={context.fullImage} />
+                <div hidden={!agentOpen} id="workspace-assistant" className="h-full">
+                  {agentMounted && <AgentWorkspace onBack={() => setAgentOpen(false)} suggestedDraft={agentDraft} finding={assistantFinding}
+                    view={context.activePath || context.imagePath ? {
+                      label: baseName(context.activePath || context.imagePath),
+                      path: context.activePath || context.imagePath,
+                      image: !!context.imagePath || context.fullImage,
+                    } : undefined} />}
+                </div>
+                <div hidden={agentOpen} className={agentOpen ? "" : "flex h-full min-h-0 flex-col"}>
+                  <div ref={setDifferencesTarget} hidden={huntOpen} className="shrink-0" />
+                  <div className="min-h-0 flex-1"><DetailPanel fullImage={context.fullImage} /></div>
+                </div>
               </div>
             </Panel>
           </Group>
         </Panel>
         <ResizeHandle orientation="horizontal" />
         <Panel id="bottom" defaultSize="28%" minSize="12%" maxSize="60%">
-          <BottomTabs context={context} vol3TargetRef={setVol3Target} vol3RunRequest={vol3RunRequest} />
+          <BottomTabs context={context} vol3TargetRef={setVol3Target} vol3RunRequest={vol3RunRequest} openHunt={openHunt}
+            crossCheck={crossCheck === context.activePath ? crossCheck : null} onCloseCrossCheck={() => setCrossCheck(null)} />
         </Panel>
       </Group>
       </div>

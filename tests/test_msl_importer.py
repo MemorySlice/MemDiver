@@ -20,7 +20,7 @@ def raw_dump(tmp_path):
 
 
 def test_import_minimal(tmp_path, raw_dump):
-    """Import a 512-byte dump, verify output .msl exists."""
+    """Write a 512-byte raw dump as one MSL region and report its byte count."""
     out = tmp_path / "output.msl"
     result = import_raw_dump(raw_dump, out)
     assert out.exists()
@@ -31,7 +31,7 @@ def test_import_minimal(tmp_path, raw_dump):
 
 
 def test_import_with_secrets(tmp_path):
-    """Import dump with known secret bytes, verify key hint written."""
+    """Write one key hint for the supplied 32-byte secret."""
     secret_bytes = b"\xDE\xAD\xBE\xEF" * 8  # 32-byte secret
     data = b"\x00" * 100 + secret_bytes + b"\x00" * (512 - 100 - 32)
     dump_path = tmp_path / "keyed.dump"
@@ -53,7 +53,7 @@ def test_import_with_secrets(tmp_path):
 
 
 def test_import_run_directory(tmp_path):
-    """Create temp dir with 2 .dump files, import all, verify 2 results."""
+    """Import both raw dumps in the directory and check their output paths."""
     run_dir = tmp_path / "run"
     run_dir.mkdir()
     (run_dir / "phase1.dump").write_bytes(b"\xAA" * 256)
@@ -67,12 +67,10 @@ def test_import_run_directory(tmp_path):
 
 
 def test_import_run_directory_no_filename_collision(tmp_path):
-    """Dumps sharing a stem across suffixes (.dump/.dmp) must not collide.
+    """Keep both results when input dumps share a stem.
 
-    Regression test: the output path used to be derived from
-    ``dump_file.with_suffix(".msl")``, which drops the original suffix and
-    made e.g. ``proc.dump`` and ``proc.dmp`` both map to ``proc.msl`` —
-    silently overwriting one result with the other.
+    Include each original suffix in its output filename so both paths
+    remain distinct.
     """
     run_dir = tmp_path / "run"
     run_dir.mkdir()
@@ -89,7 +87,7 @@ def test_import_run_directory_no_filename_collision(tmp_path):
 
 
 def test_roundtrip_readback(tmp_path):
-    """Import, read back with MslReader, verify region data matches."""
+    """Preserve the captured bytes and record the original file size."""
     data = b"\xCA\xFE" * 256  # 512 bytes — not page-aligned
     dump_path = tmp_path / "roundtrip.dump"
     dump_path.write_bytes(data)
@@ -118,7 +116,7 @@ def test_roundtrip_readback(tmp_path):
 
 
 def test_provenance_present(tmp_path, raw_dump):
-    """Import, verify import provenance block is present."""
+    """Record the importer and the original file size in the provenance block."""
     out = tmp_path / "prov.msl"
     import_raw_dump(raw_dump, out)
 
@@ -130,7 +128,7 @@ def test_provenance_present(tmp_path, raw_dump):
 
 
 def test_output_path_handling(tmp_path, raw_dump):
-    """Import to a subdirectory that doesn't exist yet."""
+    """Import to a subdirectory that does not exist yet."""
     out = tmp_path / "deep" / "nested" / "dir" / "output.msl"
     result = import_raw_dump(raw_dump, out)
     assert out.exists()
@@ -186,9 +184,7 @@ def _make_msl(path, *, regions=3, key=None):
 
 
 def test_import_dump_stages_msl_unchanged(tmp_path):
-    """A .msl source needs no conversion. It used to fall through to
-    import_raw_dump, which wrapped the whole container as ONE opaque region at
-    VA 0 — a nested MSL blob, useless for comparison."""
+    """Stage an existing MSL capture byte for byte and report its region count."""
     from memdiver.msl.importer import import_dump
 
     src = _make_msl(tmp_path / "in.msl", regions=3)
@@ -250,7 +246,7 @@ def test_import_dump_rejects_corrupt_msl_and_leaves_no_output(tmp_path):
 
 
 def test_import_dump_raw_path_is_still_a_one_region_noop(tmp_path):
-    """Pins the raw no-op regression: only the msl branch is new."""
+    """Continue to import raw bytes into one region."""
     from memdiver.msl.importer import import_dump
 
     raw = tmp_path / "plain.dump"

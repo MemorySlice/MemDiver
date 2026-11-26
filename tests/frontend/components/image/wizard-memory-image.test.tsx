@@ -5,8 +5,10 @@ import "@/i18n";
 
 const getPathInfo = vi.hoisted(() => vi.fn());
 const browsePath = vi.hoisted(() => vi.fn());
+const startCaptureFolderJob = vi.hoisted(() => vi.fn());
 vi.mock("@/api/image", async (orig) => ({
   ...(await orig<typeof import("@/api/image")>()),
+  startCaptureFolderJob,
   probeImage: vi.fn(async (path: string) => ({
     image: path, size: 4096, image_sha256: null,
     profile: { status: "unknown" }, physical_layer_chain: ["LiME"], versions: {},
@@ -34,6 +36,7 @@ beforeEach(() => {
   getPathInfo.mockReset();
   getPathInfo.mockResolvedValue({ exists: false, is_file: false, is_directory: false });
   browsePath.mockReset();
+  startCaptureFolderJob.mockReset();
   useImageStore.getState().reset();
   useDumpStore.getState().clearAll();
   useAppStore.setState({ inputPath: "/img.lime", analysisApproach: "auto", wizardStep: 0, appView: "wizard", wizardComplete: false });
@@ -49,7 +52,7 @@ describe("wizard Memory image choice", () => {
     });
     renderWizard();
     fireEvent.click(screen.getByRole("button", { name: /^Memory image$/ }));
-    fireEvent.click(screen.getByRole("button", { name: "Open" }));
+    fireEvent.click(screen.getByRole("button", { name: "Browse…" }));
     fireEvent.click(await screen.findByRole("button", { name: /memory\.lime/ }));
     expect(browsePath).toHaveBeenCalledWith("/captures", true);
     expect(useAppStore.getState().inputPath).toBe("/captures/memory.lime");
@@ -61,7 +64,9 @@ describe("wizard Memory image choice", () => {
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
     expect(await screen.findByRole("heading", { name: "Kernel profile" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
-    expect(screen.getByRole("button", { name: "Physical view" })).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: /Physical view/ })).toBeChecked();
+    fireEvent.click(screen.getByRole("radio", { name: /Page-table walk/ }));
+    expect(screen.getByRole("radio", { name: /Page-table walk/ })).toBeChecked();
     expect(screen.getByRole("button", { name: "Walk page tables" })).toBeInTheDocument();
     expect(useAppStore.getState().appView).toBe("wizard");
     expect(useDumpStore.getState().dumps).toHaveLength(0);
@@ -85,16 +90,18 @@ describe("wizard Memory image choice", () => {
     useBrowserStore.setState({ loaded: true, lastDir: "/captures" });
     browsePath.mockResolvedValue({ current: "/captures", parent: "/", entries: [] });
     renderWizard();
-    fireEvent.click(screen.getByRole("button", { name: "Open" }));
+    fireEvent.click(screen.getByRole("button", { name: "Browse…" }));
     await waitFor(() => expect(browsePath).toHaveBeenCalledWith("/captures", false, true));
   });
 
-  it("rejects a directory and stays in the wizard", async () => {
+  it("treats an explicitly selected directory as an image capture folder", async () => {
     getPathInfo.mockResolvedValue({ exists: true, is_file: false, is_directory: true });
+    startCaptureFolderJob.mockResolvedValue({ task_id: "folder-inventory", status: "pending" });
     renderWizard();
     fireEvent.click(screen.getByRole("button", { name: /^Memory image$/ }));
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
-    expect(await screen.findByText("This path is not a file.")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Image captures" })).toBeInTheDocument();
+    expect(startCaptureFolderJob).toHaveBeenCalledWith({ path: "/img.lime", include_ambiguous: true });
     expect(useImageStore.getState().imagePath).toBe("");
   });
 

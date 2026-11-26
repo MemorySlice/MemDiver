@@ -90,6 +90,21 @@ def test_list_sessions_empty(client):
     assert body == {"sessions": []}
 
 
+def test_record_session_opened_keeps_snapshot_unchanged(client):
+    saved = client.post("/api/sessions/", json=_minimal_payload("reopen")).json()
+    path = Path(saved["path"])
+    original = path.read_bytes()
+
+    assert client.get("/api/sessions/").json()["sessions"][0]["last_opened_at"] is None
+    assert client.post("/api/sessions/reopen/opened").status_code == 200
+    assert client.get("/api/sessions/").json()["sessions"][0]["last_opened_at"]
+    assert path.read_bytes() == original
+
+    assert client.delete("/api/sessions/reopen").status_code == 200
+    assert not list(path.parent.iterdir())
+    assert client.post("/api/sessions/reopen/opened").status_code == 404
+
+
 # ---------------------------------------------------------------------------
 # POST /api/sessions
 # ---------------------------------------------------------------------------
@@ -138,7 +153,7 @@ def test_load_session_round_trip(client):
 
 
 def test_load_session_404_on_unknown_name(client):
-    """A name that doesn't map to any persisted file returns 404."""
+    """A name that does not map to any persisted file returns 404."""
     r = client.get("/api/sessions/nonexistent_session_name_xyz")
     assert r.status_code == 404
     assert "not found" in r.json()["detail"].lower()
@@ -167,7 +182,7 @@ def test_save_session_rejects_traversal_name(client, isolated_env):
 
 
 def test_save_session_normal_name_still_saves(client, isolated_env):
-    """A normal session_name continues to save with 200 after the guard."""
+    """Write a valid session name under the configured directory."""
     payload = _minimal_payload("normal_after_guard")
     r = client.post("/api/sessions/", json=payload)
     assert r.status_code == 200, r.text
@@ -177,7 +192,7 @@ def test_save_session_normal_name_still_saves(client, isolated_env):
 
 
 def test_delete_session_round_trip(client, isolated_env):
-    """save -> delete removes the persisted file and 404s on subsequent load."""
+    """Delete a saved session and return HTTP 404 on a later load."""
     payload = _minimal_payload("deletable")
     r = client.post("/api/sessions/", json=payload)
     assert r.status_code == 200
@@ -239,7 +254,7 @@ def test_save_session_persists_dump_list(client, isolated_env):
 
 
 def test_saved_session_file_never_contains_key_material(client, isolated_env):
-    """SECURITY: plaintext secrets on a dump entry must not reach disk.
+    """Omit key material from the saved session file.
 
     Asserted on the FILE BYTES rather than on the GET response — only the
     file proves nothing was written. Session files are unprotected gzipped
@@ -304,7 +319,7 @@ def test_list_sessions_reports_dump_count(client):
 
 
 def test_save_session_accepts_null_for_absent_string_fields(client, isolated_env):
-    """A JS client sends ``null`` for "nothing selected"; that must not 422.
+    """Accept JSON null for optional paths and load their default strings.
 
     Regression test for a real defect. ``dump-rail-store.soloPath`` and
     ``dump-store.originDumpId`` are typed ``string | null`` in the frontend, so
@@ -331,3 +346,59 @@ def test_save_session_accepts_null_for_absent_string_fields(client, isolated_env
     assert loaded["origin_dump_path"] == ""
     assert loaded["active_dump_path"] == ""
     assert loaded["scenario"] == ""
+
+
+def test_capture_folder_round_trip_filters_secrets(client, isolated_env):
+    payload = _minimal_payload("capture_folder")
+    payload["capture_folder"] = {
+        "kind": "memory-images",
+        "path": str(isolated_env),
+        "profile_path": str(isolated_env / "profile.json"),
+        "process_name": "worker",
+        "executable_path": "/srv/worker",
+        "last_view": "hunt",
+        "selected_hunt_id": "run-id",
+        "hunt_phase": "signature",
+        "selected_finding": 1,
+        "credentials": {"passphrase": "fixture-secret"},
+        "captures": [
+            {
+                "path": str(isolated_env / "capture.lime"),
+                "size": 4096,
+                "mtime_ns": "1763830367000000001",
+                "pid": 2211,
+                "check": "ready",
+                "view_path": str(isolated_env / "view.mdview"),
+                "extraction_path": str(isolated_env / "process.msl"),
+                "key_hex": "fixture-secret",
+            },
+        ],
+    }
+    saved = client.post("/api/sessions/", json=payload)
+    assert saved.status_code == 200
+    stored = gzip.decompress(Path(saved.json()["path"]).read_bytes())
+    assert b"fixture-secret" not in stored
+    response = client.get("/api/sessions/capture_folder")
+    assert response.status_code == 200
+    record = response.json()["capture_folder"]
+    assert (record["last_view"], record["selected_hunt_id"], record["hunt_phase"]) == (
+        "hunt", "run-id", "signature",
+    )
+    assert record["selected_finding"] == 1
+    capture = record["captures"][0]
+    assert capture["pid"] == 2211
+    assert capture["mtime_ns"] == "1763830367000000001"
+    assert capture["extraction_path"] == str(isolated_env / "process.msl")
+
+
+def test_duplicate_then_rename_session_preserves_snapshot(client):
+    payload = _minimal_payload("original")
+    assert client.post("/api/sessions/", json=payload).status_code == 200
+    assert client.post("/api/sessions/original/copy", json={"name": "copy"}).status_code == 200
+    assert client.post("/api/sessions/original/copy", json={"name": "copy", "rename": True}).status_code == 409
+    assert client.get("/api/sessions/original").status_code == 200
+    assert client.post("/api/sessions/original/copy", json={"name": "renamed", "rename": True}).status_code == 200
+    assert client.get("/api/sessions/original").status_code == 404
+    copied = client.get("/api/sessions/copy").json()
+    renamed = client.get("/api/sessions/renamed").json()
+    assert renamed == {**copied, "session_name": "renamed"}

@@ -1,4 +1,4 @@
-"""Tests for MCP tool functions — no MCP SDK required."""
+"""Call the MCP tool functions without starting an MCP server."""
 
 import sys
 from pathlib import Path

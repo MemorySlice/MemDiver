@@ -4,7 +4,7 @@
  * Reads `settings.display.chartBackend` from the settings store and
  * renders the matching implementation. Both implementations are
  * lazy-loaded so the Plotly chunk is code-split away from the main
- * bundle — users who never switch to Plotly (or who stay on SVG) don't
+ * bundle — users who never switch to Plotly (or who stay on SVG) do not
  * pay the ~2.3 MB download.
  *
  * Call sites continue to `import { EntropyChart } from

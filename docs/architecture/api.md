@@ -14,7 +14,9 @@ FastAPI backend. Serves the built React bundle at `/` and the Marimo notebook at
 | `/api/tasks` | Background-task status + cancellation. A pipeline task record (`GET /api/tasks/{id}`, `GET /api/tasks/`, `GET /api/pipeline/runs/{id}`) carries an optional `run_summary`: `{"escalation"?: {verdict, hit_tier, inconclusive_reason, assumptions, offset, phi_star, phi0, coverage}, "emit"?: {template, refusal: {code, message}}}`, never key bytes. It is omitted when the run had neither an escalation nor an emit refusal, so default records are unchanged; the web UI rehydrates the escalation verdict and the emit refusal from it after a page reload. |
 | `/api/dumps` | Multipart upload → MSL convert. |
 | `/api/pcaps` | Packet-capture upload (`upload_dir/pcaps/`, 512 MiB cap), `validate` (arm) and `locate-field`. See [](../oracle/pcap_oracle.md). |
-| `/api/path` | File-browser — detects single-file / run-dir / dataset mode. |
+| `/api/path` | Browse and discover files. `POST /capture-preflight` checks whether selected MSL process captures share page coordinates. It reports executable identity separately. |
+| `/api/image` | Probe images, select a profile, open a kernel or process view, and extract processes. `POST /capture-folder` checks a directory of images. `POST /extract-folder` starts extraction for the selected images. |
+| `/api/vol3` | Run Volatility plugins, manage case source and versions, and register a reviewed synthesis result. |
 | `/api/structures` | Structure library + Kaitai import/export. |
 | `/api/architect` | Static check, pattern generate, export (YARA / JSON / Vol3). |
 | `/api/consensus` | Incremental Welford consensus sessions. |

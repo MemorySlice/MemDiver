@@ -1,19 +1,8 @@
-"""``consensus.class_regions`` on all four surfaces, in ONE atomic change.
+"""Check consensus class regions across the library, CLI, web, and MCP.
 
-The capability behind "click *Key candidate*, get every occurrence, click a row
-to jump there". It is registered on library, CLI, web and MCP from the change
-that introduced it — deliberately, and for the same reason
-``consensus.aligned_window`` was: the per-row slab -> VA -> navigable-offset
-translation is precisely the arithmetic a surface WITHOUT this capability
-re-derives, differently and wrongly. A web-only region list would have put a
-second copy of ``_translate_va`` in the CLI the first time someone wanted the
-same list in a terminal.
-
-These are adapter tests. The compute lives in
-``test_consensus_class_regions.py``; here each surface is checked for the two
-things an adapter can get wrong — does the payload arrive intact, and does it
-arrive from the SAME producer as the other three — plus the registry entry that
-makes the parity ratchet hold it there.
+Verify that each adapter uses the registered producer and returns
+the same region payload. The region unit tests cover classification
+and coordinate conversion.
 """
 
 from __future__ import annotations

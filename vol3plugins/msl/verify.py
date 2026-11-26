@@ -6,15 +6,16 @@ block 0 the file header), one row per extension segment, summary rows and a fina
 chain with no End-of-Capture block: cut on a block boundary or still streaming) or
 ``not verified``.
 
-A PrevHash chain breaks at the block AFTER the modified bytes, so a ``link broken`` row
-names that block and the Detail names the one before it, whose content (or whose own
-PrevHash field) changed. The End-of-Capture FileHash is an independent second check over
-every byte before the EoC block.
+A ``link broken`` row means the current PrevHash differs from the computed
+hash of the preceding block, or the header for block 0. The mismatch can
+come from either side of the link. If present, the End-of-Capture FileHash
+provides a separate check over every byte before that block.
 
 Plaintext captures are verified by ``msl_slim.verify_container`` (standard library:
 SHA-256 and SHA-512/256 with ``hashlib``); the default BLAKE3 chain needs the ``blake3``
 package, which MemDiver depends on, and without it the verdict is ``not verified``. An
-encrypted capture is verified by MemDiver (its AEAD tag plus the plaintext chain).
+encrypted capture is opened by MemDiver with an AEAD tag check. The plugin
+then shows summary and extension rows for the plaintext chain.
 """
 
 import logging
@@ -44,6 +45,7 @@ Row = Tuple[str, Any, Any, str, Any, str, str]
 
 
 def block_type_name(code: int) -> str:
+    """Return a known block name or show the type code in hex."""
     return BLOCK_TYPE_NAMES.get(code, f"0x{code:04X}")
 
 
@@ -120,7 +122,10 @@ def _verdict(report: Any) -> Row:
 
 
 def slim_rows(path: str, blake3: Any) -> Iterator[Row]:
-    """All rows for a plaintext capture; one ``not verified`` row when it cannot be hashed."""
+    """Yield the verification rows for a plaintext capture.
+
+    Yield one ``not verified`` row if the capture cannot be opened or hashed.
+    """
     try:
         reader = msl_slim.MslSlimReader(path, allow_compressed=True).open()
     except msl_slim.MslSlimError as excp:
@@ -147,7 +152,7 @@ def _hash_hint(excp: msl_slim.MslSlimHashUnavailable) -> str:
 
 
 def memdiver_rows(reader: Any) -> Iterator[Row]:
-    """Rows for a capture MemDiver opened (the encrypted case): summary and segments only."""
+    """Yield the chain summary, extension segments and verdict for an open capture."""
     from memdiver.msl.integrity import verify_chain
 
     report = verify_chain(reader)
@@ -162,7 +167,7 @@ def memdiver_rows(reader: Any) -> Iterator[Row]:
 
 
 class Verify(interfaces.plugins.PluginInterface):
-    """Verifies the hash chain and extension segments of a MemDiver .msl; says if tampered."""
+    """Check the capture hash chain and extension segments of an MSL file."""
 
     _required_framework_version = (2, 0, 0)
     _version = (1, 0, 0)

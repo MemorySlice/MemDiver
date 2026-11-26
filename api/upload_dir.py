@@ -1,26 +1,7 @@
-"""Persistence, validation and legacy migration for the API's ``upload_dir``.
+"""Configure the upload directory and migrate files from the legacy location.
 
-``upload_dir`` is the directory uploaded packet captures and memory dumps land
-in *and* the containment root every write-path check in the API measures
-against (``api/path_safety.ensure_within``). It used to default to a hardcoded
-``/tmp/memdiver_uploads`` — world-writable, predictable, and shared with every
-other local user. It is now **configure-on-first-use**: unconfigured is a valid
-state that fails *closed* (HTTP 409, see ``api.dependencies.upload_dir_or_409``)
-and the user chooses the location the first time they upload.
-
-This module is the single funnel for that choice:
-
-* :func:`read_user_upload_dir` / :func:`write_user_upload_dir` persist it in the
-  user-local, git-untracked ``memdiver_home()/config.json``, through the shared
-  read-modify-write in :mod:`memdiver.api.user_prefs` — the file carries other
-  features' settings too, so no write here may clobber them.
-* :func:`validate_candidate` rejects a chosen path that would reintroduce the
-  problem (temp dirs), damage the system, or hijack imports.
-* :func:`legacy_dir_report` / :func:`migrate_legacy` offer a one-time move of
-  files already sitting in the old ``/tmp`` directory.
-
-Nothing here imports :mod:`memdiver.api.config`, so ``config`` may import this
-module during settings validation without a cycle.
+The server saves the directory in user preferences. Uploads that
+require this setting return HTTP 409 until it is configured.
 """
 
 from __future__ import annotations
@@ -48,25 +29,12 @@ _SYSTEM_DIRS = (
 
 
 def legacy_dir() -> Path:
-    """Return the pre-B0 hardcoded upload directory, for migration only.
-
-    Historical value: this path is read (to offer a migration) and, once
-    emptied, removed. It is never written to and never becomes the active
-    upload dir. ``nosec B108`` because flagging the very literal this change
-    exists to eliminate would be backwards — keeping the constant here, behind
-    one function, is what lets the rest of the codebase be free of it.
-    """
+    """Return the former upload directory used for migration."""
     return Path("/tmp/memdiver_uploads")  # nosec B108
 
 
 def _temp_roots() -> tuple[Path, ...]:
-    """Return the resolved temp-directory roots a chosen dir may not live in.
-
-    A function rather than a constant so tests can substitute roots: the
-    pytest ``tmp_path`` fixture itself lives under ``tempfile.gettempdir()``,
-    so a happy-path test could not otherwise name a directory validation
-    accepts.
-    """
+    """Return the resolved temporary roots excluded from upload locations."""
     roots = [tempfile.gettempdir(), "/tmp", "/var/tmp"]  # nosec B108
     return tuple(dict.fromkeys(Path(r).resolve() for r in roots))
 
@@ -84,11 +52,7 @@ _read_prefs = read_prefs
 
 
 def read_user_upload_dir() -> Path | None:
-    """Return the upload dir persisted in the user prefs file, else ``None``.
-
-    Tolerant by design: a corrupt or unreadable prefs file must degrade to
-    "unconfigured" (which fails closed) rather than break every request.
-    """
+    """Read the saved upload directory, or return ``None`` if unavailable."""
     raw = read_pref(USER_CONFIG_KEY)
     if not isinstance(raw, str) or not raw.strip():
         return None
@@ -96,13 +60,7 @@ def read_user_upload_dir() -> Path | None:
 
 
 def write_user_upload_dir(path: Path) -> None:
-    """Persist *path* into the user prefs file, atomically and non-destructively.
-
-    The atomicity and the read-modify-write both live in
-    :func:`memdiver.api.user_prefs.write_pref` — the prefs file also carries the
-    setup wizard's ``skip_duckdb_setup`` flag and the file browser's favourite
-    directories, so the other keys must survive this write.
-    """
+    """Save *path* as the upload directory in user preferences."""
     write_pref(USER_CONFIG_KEY, str(path))
     logger.info("Persisted upload_dir=%s to %s", path, user_config_path())
 
@@ -117,12 +75,7 @@ _DEFAULT_LABEL = "upload directory"
 
 
 def _reject_system_locations(resolved: Path, label: str = _DEFAULT_LABEL) -> None:
-    """Raise ``ValueError`` if *resolved* is, contains, or sits in a system dir.
-
-    ``label`` names the thing being chosen, so a caller validating something
-    other than an upload directory (see :mod:`memdiver.api.oracle_dir`) gets a
-    refusal that describes what the user was actually picking.
-    """
+    """Reject the filesystem root and paths that overlap configured system locations."""
     if resolved == Path(resolved.anchor):
         raise ValueError(f"the filesystem root is not a valid {label}")
     for raw in _SYSTEM_DIRS:
@@ -140,17 +93,12 @@ def _reject_system_locations(resolved: Path, label: str = _DEFAULT_LABEL) -> Non
 
 
 def validate_candidate(raw: str, label: str = _DEFAULT_LABEL) -> Path:
-    """Return *raw* as a vetted, ready-to-use upload directory.
+    """Resolve a requested directory and prepare it for writes.
 
-    ``label`` only changes the wording of the refusals, never which paths are
-    refused; it exists so a sibling setting can reuse these rules verbatim
-    without telling the user their oracle directory is a bad "upload
-    directory".
-
-    Raises ``ValueError`` with a specific reason for each rejected class. The
-    candidate is ``expanduser()``-ed then ``resolve()``-d before every check, so
-    a symlink aimed at ``/etc`` is caught structurally — the same posture as
-    :func:`api.path_safety.ensure_within`.
+    Expand a home-directory prefix and resolve symlinks. Reject
+    disallowed locations and paths that identify non-directories.
+    Check writability by creating a temporary file. Validation failures
+    raise ``ValueError``.
     """
     if not raw or not raw.strip():
         raise ValueError("no path given")
@@ -202,12 +150,7 @@ def validate_candidate(raw: str, label: str = _DEFAULT_LABEL) -> Path:
 
 
 def ensure_ready(path: Path) -> Path:
-    """Create *path* if needed and pin it to owner-only 0o700, then return it.
-
-    The chmod is unconditional (not just on creation): the directory holds
-    uploaded packet captures and memory dumps, which must not be readable by
-    other local users even if the chosen directory already existed.
-    """
+    """Create the directory if needed and apply mode 0700."""
     path.mkdir(parents=True, mode=0o700, exist_ok=True)
     # mkdir()'s mode is masked by the process umask and ignored entirely when
     # the directory already exists; chmod makes 0o700 a guarantee.
@@ -221,11 +164,7 @@ def ensure_ready(path: Path) -> Path:
 
 
 def legacy_dir_report() -> dict | None:
-    """Summarise the legacy ``/tmp`` upload dir, or ``None`` if none to offer.
-
-    Returns ``None`` when the directory is absent, empty, not a directory, or
-    is itself a symlink (a planted link is never something to offer moving).
-    """
+    """Report the legacy upload directory when it exists and contains entries."""
     legacy = legacy_dir()
     try:
         if os.path.islink(legacy):
@@ -261,21 +200,12 @@ def legacy_dir_report() -> dict | None:
 
 
 def migrate_legacy(dest: Path) -> tuple[int, int]:
-    """Move the legacy ``/tmp`` upload dir's contents into *dest*.
+    """Move eligible legacy entries into the destination directory.
 
-    Returns ``(migrated, skipped)``. The legacy directory lives in a
-    ``drwxrwxrwt`` world-writable location, so another local user can plant
-    entries in it. The rules below are what keep a "migration" from becoming
-    an attack primitive:
-
-    * refuse entirely if the legacy directory is a symlink, or is not owned by
-      us (someone else created it and controls its contents);
-    * **skip any entry that is itself a symlink** — otherwise migrating would
-      relocate an attacker's link into the user's new private directory, where
-      subsequent reads would follow it back out;
-    * skip name collisions rather than clobber the user's own files;
-    * per-entry failures are logged and counted as ``skipped``, never fatal;
-    * the legacy directory is removed only if it ends up genuinely empty.
+    Require the legacy directory to belong to the current user.
+    Skip symbolic link entries, name collisions, and failed moves.
+    Return the migrated and skipped counts. Remove the legacy
+    directory if it is empty.
     """
     legacy = legacy_dir()
     if os.path.islink(legacy):

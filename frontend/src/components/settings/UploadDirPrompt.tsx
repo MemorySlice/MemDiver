@@ -12,10 +12,11 @@
  * here re-implements browsing.
  */
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { SetUploadDirResult } from "@/api/settings";
+import { Modal } from "@/components/common/Modal";
 import { FileBrowser } from "@/components/wizard/FileBrowser";
 import { useUploadDir } from "./useUploadDir";
 
@@ -39,6 +40,7 @@ export function UploadDirPrompt({ onSaved, onClose }: UploadDirPromptProps) {
   const [chosenPath, setChosenPath] = useState<string | null>(null);
   const [migrateLegacy, setMigrateLegacy] = useState(false);
   const [browsing, setBrowsing] = useState(false);
+  const chooseRef = useRef<HTMLButtonElement>(null);
 
   // The backend omits ``legacy`` entirely unless a migration is offerable, so
   // its presence -- not its file count -- is what gates the checkbox.
@@ -56,109 +58,44 @@ export function UploadDirPrompt({ onSaved, onClose }: UploadDirPromptProps) {
 
   return (
     <>
-      <div
-        className="fixed inset-0 z-50 flex items-center justify-center bg-black/50"
-        data-testid="upload-dir-prompt"
-      >
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label={t("settings.uploadDirPromptTitle")}
-          className="w-full max-w-lg mx-4 rounded-lg shadow-xl border border-[var(--md-border)]"
-          style={{ background: "var(--md-bg-secondary)" }}
-        >
-          <div className="flex items-center justify-between p-3 border-b border-[var(--md-border)]">
-            <h3 className="text-sm font-semibold md-text-accent">
-              {t("settings.uploadDirPromptTitle")}
-            </h3>
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-2 py-0.5 text-sm rounded hover:bg-[var(--md-bg-hover)] transition-colors"
-              title={t("common:close")}
-              aria-label={t("common:close")}
-            >
-              x
+      <Modal title={t("settings.uploadDirPromptTitle")} description={t("settings.uploadDirPromptBody")}
+        icon="kind-directory" testId="upload-dir-prompt" onClose={onClose}
+        closeOnBackdrop={false} initialFocusRef={chooseRef}
+        footer={<>
+          <button type="button" onClick={onClose} className="md-control-button">{t("common:cancel")}</button>
+          <button type="button" data-testid="upload-dir-save" onClick={() => void handleSave()}
+            disabled={!path || loading} className="md-control-primary">{t("common:save")}</button>
+        </>}>
+        <div className="space-y-3 text-sm">
+          <div className="flex flex-wrap items-center gap-2">
+            <output data-testid="upload-dir-chosen-path"
+              className="min-w-0 flex-1 break-all rounded-lg border border-[var(--md-border)] bg-[var(--md-bg-secondary)] px-3 py-2 font-mono text-xs md-text-secondary">
+              {path ?? t("settings.uploadDirNotConfigured")}
+            </output>
+            <button ref={chooseRef} type="button" data-testid="upload-dir-choose"
+              onClick={() => setBrowsing(true)} className="md-control-button">
+              {t("settings.uploadDirChoose")}
             </button>
           </div>
-
-          <div className="p-3 space-y-3 text-xs md-text-secondary">
-            <p>{t("settings.uploadDirPromptBody")}</p>
-
-            <div className="flex items-center gap-2">
-              <span
-                data-testid="upload-dir-chosen-path"
-                className="flex-1 font-mono text-[10px] break-all px-2 py-1.5 rounded border border-[var(--md-border)] md-text-muted"
-              >
-                {path ?? t("settings.uploadDirNotConfigured")}
-              </span>
-              <button
-                type="button"
-                data-testid="upload-dir-choose"
-                onClick={() => setBrowsing(true)}
-                className="px-3 py-1.5 text-xs rounded border border-[var(--md-border)] hover:bg-[var(--md-bg-hover)] transition-colors md-text-secondary"
-              >
-                {t("settings.uploadDirChoose")}
-              </button>
-            </div>
-
-            {legacy && (
-              <div
-                data-testid="upload-dir-legacy"
-                className="space-y-1 p-2 rounded border border-[var(--md-border)]"
-              >
-                <div className="font-mono text-[10px] break-all md-text-muted">{legacy.path}</div>
-                <label className="flex items-center gap-2 md-text-secondary">
-                  <input
-                    type="checkbox"
-                    data-testid="upload-dir-migrate"
-                    checked={migrateLegacy}
-                    onChange={(e) => setMigrateLegacy(e.target.checked)}
-                    className="accent-[var(--md-accent-blue)] cursor-pointer"
-                  />
-                  <span>
-                    {/* ``files`` rather than ``count``: ``count`` would switch
-                        i18next into plural mode and demand _one/_other keys. */}
-                    {t("settings.uploadDirMigrate", {
-                      files: legacy.file_count,
-                      size: formatBytes(legacy.total_bytes),
-                    })}
-                  </span>
-                </label>
-              </div>
-            )}
-
-            {error && (
-              <div data-testid="upload-dir-error" className="md-text-error">
-                {error}
-              </div>
-            )}
-          </div>
-
-          <div className="flex items-center justify-between p-3 border-t border-[var(--md-border)]">
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-3 py-1.5 text-sm rounded border border-[var(--md-border)] hover:bg-[var(--md-bg-hover)] transition-colors md-text-secondary"
-            >
-              {t("common:cancel")}
-            </button>
-            <button
-              type="button"
-              data-testid="upload-dir-save"
-              onClick={() => void handleSave()}
-              disabled={!path || loading}
-              className="px-3 py-1.5 text-sm rounded bg-[var(--md-accent-blue)] md-text-on-accent hover:opacity-90 transition-opacity disabled:opacity-40"
-            >
-              {t("common:save")}
-            </button>
-          </div>
+          {legacy && (
+            <section data-testid="upload-dir-legacy" className="md-panel space-y-2 rounded-lg p-3">
+              <p className="break-all font-mono text-xs md-text-muted">{legacy.path}</p>
+              <label className="flex items-start gap-2">
+                <input type="checkbox" data-testid="upload-dir-migrate" checked={migrateLegacy}
+                  onChange={(event) => setMigrateLegacy(event.target.checked)}
+                  className="mt-1 accent-[var(--md-accent-blue)]" />
+                <span>{t("settings.uploadDirMigrate", {
+                  files: legacy.file_count,
+                  size: formatBytes(legacy.total_bytes),
+                })}</span>
+              </label>
+            </section>
+          )}
+          {error && <p role="alert" data-testid="upload-dir-error" className="md-text-error">{error}</p>}
         </div>
-      </div>
-
-      {/* Rendered after the dialog so it stacks above it at the same z-index. */}
+      </Modal>
       {browsing && (
-        <FileBrowser
+        <FileBrowser directoriesOnly
           onSelect={(selected) => {
             setChosenPath(selected);
             setBrowsing(false);

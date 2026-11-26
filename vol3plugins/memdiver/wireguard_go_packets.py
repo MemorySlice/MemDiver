@@ -44,8 +44,11 @@ _PLAUSIBLE_UNIX = (946684800, 4102444800)   # 2000 .. 2100
 
 
 def go_time(wall, ext):
-    """``(unix seconds float, nanoseconds, monotonic ns or None)`` of a Go ``time.Time``, or
-    ``None`` when it is outside 2000..2100 (zero / not a time)."""
+    """Decode Go time fields as Unix seconds, nanoseconds, and optional monotonic time.
+
+    Return ``None`` if the seconds are outside the accepted years or the
+    nanosecond field is invalid.
+    """
     nsec = wall & _NSEC_MASK
     if wall & _HAS_MONOTONIC:
         seconds = ((wall >> _WALL_SEC_SHIFT) & _WALL_SEC_MASK) + _WALL_TO_UNIX

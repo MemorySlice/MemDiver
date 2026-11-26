@@ -1,7 +1,15 @@
 import { create } from "zustand";
 import type { VerifyKeyResult } from "@/api/types";
 
+export interface VerificationContext {
+  path: string;
+  view?: "raw" | "va" | "vas";
+  offset: number;
+  length: number;
+}
+
 interface VerificationState {
+  context: VerificationContext | null;
   ciphertextHex: string;
   ivHex: string;
   nonceHex: string;
@@ -19,7 +27,7 @@ interface VerificationState {
   setTagHex: (value: string) => void;
   setCipher: (value: string) => void;
   startVerify: () => void;
-  setResult: (result: VerifyKeyResult) => void;
+  setResult: (result: VerifyKeyResult, context?: VerificationContext) => void;
   setError: (error: string) => void;
   reset: () => void;
 }
@@ -32,6 +40,7 @@ export const useVerificationStore = create<VerificationState>((set) => ({
   tagHex: "",
   cipher: "AES-256-CBC",
   isVerifying: false,
+  context: null,
   result: null,
   error: null,
 
@@ -41,8 +50,8 @@ export const useVerificationStore = create<VerificationState>((set) => ({
   setAadHex: (value) => set({ aadHex: value }),
   setTagHex: (value) => set({ tagHex: value }),
   setCipher: (value) => set({ cipher: value }),
-  startVerify: () => set({ isVerifying: true, result: null, error: null }),
-  setResult: (result) => set({ isVerifying: false, result }),
+  startVerify: () => set({ isVerifying: true, context: null, result: null, error: null }),
+  setResult: (result, context) => set({ isVerifying: false, result, context: context ?? null }),
   setError: (error) => set({ isVerifying: false, error }),
   reset: () =>
     set({
@@ -53,6 +62,7 @@ export const useVerificationStore = create<VerificationState>((set) => ({
       tagHex: "",
       cipher: "AES-256-CBC",
       isVerifying: false,
+      context: null,
       result: null,
       error: null,
     }),

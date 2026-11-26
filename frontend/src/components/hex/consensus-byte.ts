@@ -1,15 +1,6 @@
 /**
- * The bridge between the byte cache and the weighted-plurality reducer.
- *
- * `@/utils/plurality` is deliberately pure — it knows nothing about stores — and
- * `multi-hex-store` is deliberately a cache — it knows nothing about weights.
- * This module is the one place that holds both, so the hex grid and the status
- * footer read the SAME consensus byte from the SAME votes rather than each
- * gathering its own and drifting apart.
- *
- * A `.ts` module beside the components that use it, following
- * `highlight-utils.ts` and `window-utils.ts`: it is grid plumbing, not a
- * component and not general-purpose enough to live in `utils/`.
+ * Read weighted byte votes from the multi-dump cache. The hex grid and
+ * status footer use the same reducer.
  */
 
 import { useMultiHexStore, type ByteAbsence } from "@/stores/multi-hex-store";
@@ -23,23 +14,8 @@ import {
 export type WeightLookup = (path: string) => number;
 
 /**
- * Every included dump's byte at `offset`, ready for the reducer.
- *
- * `isPresentAt` is consulted for every path and is the SOLE authority on
- * presence: `getByteAt` hands back the stored `0` for a byte no dump holds, so
- * a tally built without the mask would count phantom `0x00` votes and paint
- * a confident zero over a hole in the address space.
- */
-/**
- * Gather the votes into `out`, REUSING its slots when it already has them.
- *
- * Deliberately still routed through `isPresentAt` / `getByteAt` rather than
- * reading the cache's chunks directly: those two methods are the store's
- * documented reading surface — the presence mask is the sole authority on
- * presence — and they are the seam every pane test swaps to seed a grid. The
- * cost they used to carry has been paid down inside the store instead, where
- * the chunk each of them resolves is now resolved once per chunk rather than
- * once per call (see `chunkWindowAt` / `currentChunk`).
+ * Fill or reuse one vote per included dump. Consult the presence mask
+ * before reading a byte so missing data contributes no zero-byte vote.
  */
 function fillVotes(
   offset: number,

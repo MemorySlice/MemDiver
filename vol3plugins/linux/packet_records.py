@@ -30,7 +30,7 @@ from .secrets import residue_proof
 
 
 def key_fingerprint(key):
-    """The first 8 hex digits of SHA-256(*key*): names a key in an export, never reveals it."""
+    """Return the first eight SHA-256 hex digits as an export label."""
     return hashlib.sha256(bytes(key)).hexdigest()[:8]
 
 
@@ -72,8 +72,7 @@ def _rec_position(memory, va):
 
 
 def residue_records_a(search, key, limit=None):
-    """Every mode-A packet of a bound ``ResidueSearch`` that MAC *key* authenticated, as
-    packet records, at most *limit*. Uses (and fills) the search's per-target cache."""
+    """Return up to the requested number of packets authenticated by a mode-A MAC key."""
     key = bytes(key)
     fingerprint = key_fingerprint(key)
     return [_rec_ssh("A", "plaintext", fingerprint, va, seq, packet, tag, "in-memory", None,
@@ -82,9 +81,11 @@ def residue_records_a(search, key, limit=None):
 
 
 def residue_records_c(search, enc_key, mac_keys):
-    """Every mode-C residue of AES *enc_key* whose tag one of *mac_keys* checks, as packet
-    records (``key_fingerprint`` names the MAC key, ``enc_key_fingerprint`` the AES key),
-    each residue once. Shares the search's cached residues with ``ResidueSearch.pair``."""
+    """Return the mode-C records authenticated by a supplied MAC key.
+
+    Include the MAC and encryption key fingerprints. Report each
+    residue once. Reuse the bound search's cached residues.
+    """
     enc_key = bytes(enc_key)
     enc_fingerprint, records, seen = key_fingerprint(enc_key), [], set()
     for seq, va, plaintext, tag, how, mac_key in search.pair_matches(
@@ -107,8 +108,7 @@ def residue_records_c(search, enc_key, mac_keys):
 
 
 def _rec_sshcp(memory, tables, fingerprint, hit):
-    """A record of one mode-P hit: the whole packet decrypted (wire form) or re-encrypted
-    to its wire form (in-place)."""
+    """Represent a proven mode-P match with its plaintext, tag, and reconstructed wire bytes."""
     blob, position, seq, length = memory.blob, hit["position"], hit["seq"], hit["length"]
     end = position + 4 + length
     tag = blob[end:end + residue_proof.SSHCP_TAG_BYTES]
@@ -127,8 +127,7 @@ def _rec_sshcp(memory, tables, fingerprint, hit):
 
 
 def ssh_chacha_records(chacha, memory, key, deadline=None):
-    """``residue_proof.ssh_chacha_search`` (same hits, same order) with every hit expanded
-    to a packet record: the whole packet decrypted, its tag, its wire form."""
+    """Expand authenticated SSH ChaCha matches into packet records in match order."""
     hits, tables = residue_proof._ssh_chacha_hits(chacha, memory, key, deadline=deadline)
     fingerprint = key_fingerprint(key)
     return [_rec_sshcp(memory, tables, fingerprint, hit) for hit in hits]
@@ -167,9 +166,10 @@ def wireguard_packet_record(chacha, key, window, receiver_index=None, va=None):
 
 
 def wireguard_records(chacha, memory, key, deadline=None, limit=None):
-    """EVERY data message in a bound ``Memory`` that *key* authenticated at any header
-    site (not only the first, as ``wireguard_search``), as packet records in memory order,
-    at most *limit*; past *deadline* the records found so far are returned."""
+    """Collect records for the WireGuard data messages that authenticate with the key.
+
+    Return records in memory order up to the limit or deadline.
+    """
     key = bytes(key)
     matches = residue_proof.wireguard_matches(chacha, memory, key, deadline=deadline)
     return [_rec_wireguard(chacha, key, window, found, memory.va(position))

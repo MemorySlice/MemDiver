@@ -279,3 +279,11 @@ key finders and the consensus tools.
 - **Tools never overwrite.** An output path must be a new file.
 - **Rows are not proof.** A plugin table is an interpretation. The image bytes
   and page states are the facts.
+
+## Register a reviewed plugin
+
+After synthesis, inspect the validation result before saving the source to
+the case. When the result offers **Register proven plugin**, use that action
+to register the reviewed source. If a source with the same name already
+exists, confirm which version to replace. Open **Version history** to
+inspect the earlier versions and their recorded proof.

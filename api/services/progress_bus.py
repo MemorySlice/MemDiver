@@ -1,18 +1,9 @@
-"""In-process pub/sub for task progress events.
+"""Publish and replay task progress on the server event loop.
 
-The :class:`ProgressBus` is a tiny broker between the TaskManager (which
-pushes progress events produced by engine workers) and WebSocket clients
-(which fan out to one or more subscribers per task). Each task has an
-independent ring buffer of the last ``ring_size`` events so a slow or
-re-connecting client can replay recent history via ``?since=<seq>``. When
-the ring overflows we drop the *oldest* event, which matches the client's
-reconnect semantics: a client that sees ``since > first_seq`` knows it
-must fall back to an HTTP backfill endpoint rather than trust the live
-stream to be complete.
-
-The bus is asyncio-only and lives on the FastAPI event loop. Cross-
-process progress (from a ProcessPool worker) is funneled onto the loop
-by the TaskManager via ``publish`` in a single drain task.
+Each task retains a bounded ring of recent events. When full,
+the ring discards its oldest event. Subscriber queues can also
+drop a new event when full. Replay can recover events still in
+the ring.
 """
 
 from __future__ import annotations
@@ -31,17 +22,10 @@ DEFAULT_RING_SIZE = 512
 
 @dataclass
 class Event:
-    """One progress event broadcast to subscribers of a task.
+    """Hold a task progress event and its payload.
 
-    Notes on fields:
-    * ``seq`` is assigned by the bus at publish time; callers should
-      leave it 0 and let the bus number events monotonically per task.
-    * ``type`` mirrors the WebSocket event protocol from the plan:
-      ``stage_start``, ``progress``, ``stage_end``, ``funnel``,
-      ``nsweep_point``, ``oracle_tick``, ``oracle_hit``, ``artifact``,
-      ``done``, ``error``.
-    * ``ts`` is a monotonic wall-clock at publish time, used only for
-      client-side UX (elapsed timers, etc.).
+    The bus assigns an increasing per-task sequence and the current
+    wall-clock time when it publishes the event.
     """
 
     task_id: str
@@ -84,12 +68,9 @@ class ProgressBus:
     # ----- publisher side --------------------------------------------------
 
     def publish(self, event: Event) -> Event:
-        """Assign ``seq``/``ts`` and fan out to live subscribers.
+        """Number a progress event, keep it in the ring, and send it to subscribers.
 
-        Safe to call from synchronous code on the event loop thread. The
-        subscriber queues are ``asyncio.Queue`` instances owned by this
-        loop, so ``put_nowait`` works synchronously and does the right
-        thing from inside a drain task.
+        Call from the event loop thread.
         """
 
         channel = self._channels.get(event.task_id)
@@ -121,21 +102,9 @@ class ProgressBus:
         item: Optional[Event],
         what: str,
     ) -> None:
-        """Push *item* onto every live subscriber queue of *channel*.
+        """Send an item to each live subscriber queue.
 
-        One place owns the fan-out policy for both the live events published
-        by :meth:`publish` and the ``None`` close sentinel pushed by
-        :meth:`_close_channel`, so the two can never drift apart:
-
-        * the ``list(...)`` snapshot — a subscriber removes its own queue in
-          :meth:`Subscription._detach`, so the live list can be
-          mutated while we walk it;
-        * the ``QueueFull`` policy — a subscriber that cannot keep up simply
-          loses *item* and reconciles via replay on reconnect, because
-          blocking here would stall the publisher for every other subscriber.
-
-        ``what`` is a short description of the dropped item, used only to keep
-        the warning specific (``event seq=7`` vs ``close sentinel``).
+        Log and drop the item for any full queue.
         """
 
         for q in list(channel.subscribers):
@@ -150,11 +119,9 @@ class ProgressBus:
     # ----- subscriber side -------------------------------------------------
 
     def replay(self, task_id: str, since_seq: int = 0) -> List[Event]:
-        """Return every retained event with ``seq > since_seq``.
+        """Return retained events with sequence numbers after *since_seq*.
 
-        ``since_seq == 0`` returns everything in the ring. If the caller's
-        ``since_seq < first_seq`` they have missed events; HTTP backfill
-        is the fallback.
+        If the requested range predates the ring, some events are unavailable.
         """
 
         channel = self._channels.get(task_id)
@@ -171,21 +138,11 @@ class ProgressBus:
         return channel.ring[0].seq
 
     def subscribe(self, task_id: str) -> "Subscription":
-        """Register a live subscriber NOW and return its async iterator.
+        """Attach a live queue synchronously and return its async iterator.
 
-        Registration is synchronous on purpose: the queue is attached the
-        moment this returns, *before* the caller takes its :meth:`replay`
-        snapshot. An event published between the two then lands in the queue
-        as well as the ring, so a replay-then-stream consumer must skip live
-        events whose ``seq`` it already replayed (see ``api/ws/progress.py``)
-        -- but it can no longer lose one. (When this was an async generator
-        the queue only attached on the first ``__anext__``, a loop turn after
-        the replay, so a fast job's terminal ``done``/``error`` could fall
-        into that gap and the UI showed the task running forever.)
-
-        Iterating yields live events until a terminal ``done`` / ``error``
-        or the channel closes. Call :meth:`Subscription.aclose` when done
-        with it -- also when it was never iterated -- to detach the queue.
+        Attach before taking a replay snapshot. Skip live events already
+        sent by replay. Close the subscription to detach its queue even
+        if iteration never started.
         """
 
         channel = self._channels.get(task_id)
@@ -200,7 +157,7 @@ class ProgressBus:
         return Subscription(channel, q)
 
     def close_task(self, task_id: str) -> None:
-        """Mark a task channel closed; subscribers drain then exit."""
+        """Mark a task channel closed so its subscribers can finish."""
 
         channel = self._channels.get(task_id)
         if channel is None:
@@ -208,41 +165,13 @@ class ProgressBus:
         self._close_channel(task_id, channel)
 
     def close_all(self) -> None:
-        """Close *every* channel — for application shutdown.
-
-        ``close_task`` only fires when a single task reaches a terminal
-        event, so a subscriber attached to a task that is still running would
-        never be released. At shutdown there is nothing left to wait for, so
-        wake all of them at once and let every ``subscribe`` iterator finish.
-        """
+        """Close all channels during shutdown."""
 
         for task_id, channel in list(self._channels.items()):
             self._close_channel(task_id, channel)
 
     def _close_channel(self, task_id: str, channel: _TaskChannel) -> None:
-        """Mark one channel closed and wake everyone parked on its queue.
-
-        Setting ``closed`` alone is not enough. A subscriber already
-        suspended in ``await q.get()`` never re-evaluates the flag, so it
-        parks forever; ``api/ws/progress.py`` is sitting inside that
-        ``async for``, which means it also never reaches ``receive()`` and so
-        never notices the client going away either. The frontend ships a
-        *reconnecting* WebSocket client, so a parked subscriber is the normal
-        case rather than an exotic one.
-
-        The wake-up is a ``None`` sentinel pushed through :meth:`_fanout`, the
-        same helper :meth:`publish` uses, so it inherits that method's
-        event-loop-thread contract and adds no new threading assumption.
-
-        Scope note: this releases subscribers on the per-task terminal path and
-        on client disconnect. It does *not* rescue the shutdown case, because
-        ``close_all`` runs from the FastAPI lifespan and uvicorn's
-        ``Server.shutdown()`` drains open connections *before* it gets there —
-        that window is bounded by ``timeout_graceful_shutdown`` instead (see
-        ``Settings.web_graceful_timeout_s``). The real fix belongs in
-        ``api/ws/progress.py``, which must await ``websocket.receive()``
-        concurrently with this subscribe loop so it notices the close frame.
-        """
+        """Mark the channel closed and send the close sentinel to subscribers."""
 
         channel.closed = True
         self._fanout(task_id, channel, None, "close sentinel")

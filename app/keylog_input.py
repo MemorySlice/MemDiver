@@ -1,20 +1,13 @@
-"""Key-log driven anchoring: the ``keylog`` input of the object-model producers.
+"""Use key logs to supply anchors to the object-model tools.
 
-A ``keylog`` spec is exactly one of::
+Supply a shared key-log path, inline key-log text, or a mapping from
+capture paths to key-log paths. Inline text is limited to 4 MiB.
+A key-log file is limited to 64 MiB.
 
-    {"path": "<shared NSS key log>"}           # one SSLKEYLOGFILE for all dumps
-    {"text": "<shared key log content>"}       # same, uploaded (capped, 4 MiB)
-    {"per_dump": {"<dump path>": "<key log path>"}}   # one key log per dump
-
-``anchor_label`` is the NSS label whose secret anchors each dump. Default:
-``CLIENT_TRAFFIC_SECRET_0`` when the key log holds it (TLS 1.3), else
-``CLIENT_RANDOM`` -- for a TLS 1.2 log that line's secret is the master secret.
-``related_labels`` defaults to every other label of the chosen session; the
-session's client_random is always added as the ``client_random`` field.
-
-The pure resolution lives in :mod:`memdiver.engine.keylog_anchors`; this module
-owns the app-layer concerns: input validation, size caps, file reading, and the
-mutable :class:`KeylogAnchoring` the anchor pipeline fills in.
+If no anchor label is supplied, prefer ``CLIENT_TRAFFIC_SECRET_0``
+when available, otherwise use ``CLIENT_RANDOM``. Related values can
+include the other secrets for the selected session and its client
+random.
 """
 
 from __future__ import annotations
@@ -46,7 +39,7 @@ def _read_text(path: Any) -> str:
 
 
 def read_keylog_file(path: Any) -> str:
-    """Public: a key log FILE's text under the shared 64 MiB file limit."""
+    """Read a UTF-8 key-log file of at most 64 MiB."""
     return _read_text(path)
 
 
@@ -77,9 +70,11 @@ def _resolved(path: str) -> str:
 
 
 def load_keylogs(spec: Any, dump_paths: Sequence[str], extra_labels: Sequence[str] = ()):
-    """``(keylogs, summary)``: ``{dump_path: [sessions]}`` and a per-file parse report.
+    """Return parsed sessions by capture path and a parse summary.
 
-    ``extra_labels`` are non-registry labels to accept (held-out validation)."""
+    With per-capture paths, include only captures with a supplied key log.
+    Use *extra_labels* to accept labels outside the standard set.
+    """
     spec = _validated_spec(spec)
     if "per_dump" in spec:
         if not isinstance(spec["per_dump"], Mapping):
@@ -103,7 +98,7 @@ def load_keylogs(spec: Any, dump_paths: Sequence[str], extra_labels: Sequence[st
 
 def merge_related(keylog_related: Mapping[str, Mapping[str, str]],
                   explicit: Optional[Mapping[str, Mapping[str, str]]]) -> Dict[str, Dict[str, str]]:
-    """Auto-built related values merged with the caller's; explicit wins per dump."""
+    """Merge related values with explicit values taking priority by capture."""
     merged = {name: dict(by_path) for name, by_path in keylog_related.items()}
     for name, by_path in (explicit or {}).items():
         merged.setdefault(str(name), {}).update(by_path)
@@ -112,7 +107,7 @@ def merge_related(keylog_related: Mapping[str, Mapping[str, str]],
 
 @dataclass
 class KeylogAnchoring:
-    """Inputs (spec/labels) in, resolution out; filled by the anchor pipeline."""
+    """Hold key-log anchor inputs and the resolution for each capture."""
 
     spec: Any
     dump_paths: Sequence[str]

@@ -1,7 +1,6 @@
-"""Module-level runner functions used by test_task_manager.
+"""Provide importable worker entry points for task-manager tests.
 
-They must be top-level (picklable) so ``mp.get_context("spawn")`` can
-import them in a worker process.
+The spawn context loads these functions in a child process.
 """
 
 from __future__ import annotations
@@ -11,7 +10,7 @@ from typing import Any, Dict
 
 
 def echo_runner(params: Dict[str, Any], ctx) -> Dict[str, Any]:
-    """Emit two progress events then return a result."""
+    """Emit start, halfway, and end events, then return the input parameters."""
     ctx.emit("stage_start", stage="echo", pct=0.0, msg="started")
     ctx.emit("progress", stage="echo", pct=0.5, msg="halfway")
     ctx.emit("stage_end", stage="echo", pct=1.0, msg="done")
@@ -35,26 +34,19 @@ def cancellable_runner(params: Dict[str, Any], ctx) -> Dict[str, Any]:
 
 
 def stubborn_runner(params: Dict[str, Any], ctx) -> Dict[str, Any]:
-    """Sleep a long time, deliberately NEVER consulting ``is_cancelled``.
+    """Sleep for the requested duration without checking for cancellation.
 
-    Models the worst case teardown has to survive: a worker that will not stop
-    when asked. Used to prove the shutdown path is bounded (it force-reaps the
-    process) and that the loop's default executor can still be shut down while
-    such a task is mid-flight -- the exact condition that used to make Ctrl-C
-    hang forever and leave ``kill -9`` as the only exit.
+    Use this runner to test forced teardown while a task is active.
     """
     time.sleep(float(params.get("seconds", 30.0)))
     return {"slept": True}
 
 
 def artifact_registering_runner(params: Dict[str, Any], ctx) -> Dict[str, Any]:
-    """Register two artifacts as the runner's very LAST act before returning.
+    """Register two artifacts shortly before returning.
 
-    This is the shape that used to lose the race: the events go on the progress
-    mp.Queue microseconds before the pool's result channel resolves the future
-    and the parent publishes ``done``, which closes the bus channel and ends
-    every live subscriber. Used by ``test_artifact_events`` to prove the drain
-    barrier orders the ``artifact`` events strictly before ``done``.
+    The parent must drain the artifact events before publishing
+    the terminal event and closing the progress channel.
     """
     from pathlib import Path
 
@@ -83,12 +75,7 @@ def artifact_registering_runner(params: Dict[str, Any], ctx) -> Dict[str, Any]:
 
 
 def interrupted_runner(params: Dict[str, Any], ctx) -> Dict[str, Any]:
-    """Raise ``KeyboardInterrupt`` as a terminal Ctrl-C does inside a running worker.
-
-    The interrupt travels home as the job's exception; ``TaskManager`` must record
-    it as this task's failure instead of letting it escape the event loop (fact 5
-    in ``api.services.task_manager``).
-    """
+    """Raise KeyboardInterrupt in the worker to test how the manager records task failure."""
     ctx.emit("progress", stage="interrupted", pct=0.1, msg="about to be interrupted")
     raise KeyboardInterrupt
 

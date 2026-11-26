@@ -68,5 +68,5 @@ def add_fixture(name: str, req: AddRequest):
 
 @router.delete("/{name}")
 def remove_fixture(name: str, case_dir: str):
-    """Retire a stored fixture (archived, not lost)."""
+    """Retire the named case fixture and keep its definition in history."""
     return fixtures.detector_fixtures_remove_result(_case_target(case_dir) or "", name).payload

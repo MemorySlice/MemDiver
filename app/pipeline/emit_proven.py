@@ -1,20 +1,9 @@
-"""The ``template="proven"`` branch of the pipeline's ``emit_plugin`` stage.
+"""Generate a plugin that can verify a finding with a first-party format oracle.
 
-The default emit (``template="anchor"``) turns a brute-force hit's variance
-neighbourhood into an anchor plugin (``tools_pipeline.emit_plugin``). When the
-run's oracle is a FIRST-PARTY format oracle (``memdiver.oracles``, armed as the
-builtin ``format:<KIND>`` resource), the same verified key can instead go
-through :func:`memdiver.app.vol3_synth.synthesize_vol3_plugin`: a plugin that
-carries the oracle and proves the key on every dump (its ``Proven`` column).
-
-Any other oracle (a BYO script, a pcap, an entry-point resource) is a NAMED
-refusal in the stage result, never a silent fall back to the anchor template:
-the caller asked for a proof the oracle cannot supply. A synthesis that refuses
-the key (e.g. a high-entropy context) is reported the same way, so a run that
-already verified its key is not failed by the optional emit.
-
-The key never reaches disk: the synthesis result keeps its sha256 only, and the
-proof file written here drops the plugin source (it is the ``.py`` artifact).
+The proven template requires a built-in format oracle. If the oracle
+is unsupported or synthesis refuses the request, record the refusal
+in the emit result. Keep the generated source as its own artifact.
+The proof report summarizes validation on the source captures.
 """
 
 from __future__ import annotations
@@ -42,7 +31,7 @@ _UNSTORED_DIAGNOSTIC = "synth.vol3_plugin.plugin_dir_is_temporary"
 
 @dataclass
 class ProvenEmitInputs:
-    """What the proven branch needs from the run besides the hit."""
+    """Hold the input captures, oracle configuration, and run summary."""
 
     source_paths: Sequence[str]
     oracle_path: Optional[Path]
@@ -52,7 +41,7 @@ class ProvenEmitInputs:
 
 def first_party_format_kind(oracle_path: Optional[Path],
                             oracle_config: Optional[Mapping[str, Any]]) -> Optional[str]:
-    """The format KIND when the run's oracle is a first-party format oracle, else ``None``."""
+    """Return the built-in format kind for a first-party oracle configuration."""
     if oracle_path is None:
         return None
     from memdiver.engine.resources.builtin_oracle import (
@@ -87,12 +76,10 @@ def not_format_oracle_refusal() -> Dict[str, Any]:
 def proven_template_precheck(emit_params: Optional[Mapping[str, Any]],
                              oracle_path: Optional[Path],
                              oracle_config: Optional[Mapping[str, Any]]) -> Optional[Dict[str, Any]]:
-    """The ``summary["emit"]`` refusal record a run can know at start, else ``None``.
+    """Return an emit refusal for an unsupported proven-template oracle.
 
-    ``None`` unless the run asked for ``template="proven"`` with an oracle that is
-    not a first-party format oracle. The pipeline records it up front so the
-    refusal is reported even when brute-force finds no hit and the emit stage
-    never reaches the template; a run that does hit re-derives the same record.
+    This check can record the refusal before the run searches for a hit.
+    Return ``None`` for other templates or a supported format oracle.
     """
     if not emit_params or emit_params.get("template", TEMPLATE_ANCHOR) != TEMPLATE_PROVEN:
         return None
@@ -111,13 +98,11 @@ def emit_proven_plugin(
     is_cancelled: Callable[[], bool],
     output_dir: Path,
 ) -> Dict[str, Any]:
-    """Run the proven branch; returns the ``summary["emit"]`` record.
+    """Run the proven template and return the emit-stage record.
 
-    ``emit(event, **fields)`` receives the ``stage_start`` / ``progress`` /
-    ``stage_end`` bracketing of the ``emit_plugin`` stage. The record carries
-    ``files`` (the written ``{role: Path}``) for the caller to register, and is
-    ``{"template": "proven", "plugin_path": None, "refusal": {...}}`` on a refusal.
-    ``engine.progress.Cancelled`` propagates for the caller to translate.
+    Send progress through *emit*. On success, return the written files
+    for artifact registration. On refusal, include a reason and an empty
+    file list. Let cancellation propagate to the caller.
     """
     emit("stage_start", stage=_STAGE, pct=0.0, msg=f"template={TEMPLATE_PROVEN}")
     kind = first_party_format_kind(inputs.oracle_path, inputs.oracle_config)
@@ -157,7 +142,10 @@ def _synthesize(hit: Mapping[str, Any], name: str, kind: str, inputs: ProvenEmit
 
 
 def _sample_path(config: Mapping[str, Any], output_dir: Path) -> Optional[str]:
-    """The oracle evidence as a file the synthesis can read (the armed bytes win)."""
+    """Use the configured inline sample or its file path.
+
+    Write an inline sample to the output directory for synthesis.
+    """
     from memdiver.engine.resources.format_oracle import decode_sample_b64
 
     if config.get("sample_b64"):
@@ -170,7 +158,7 @@ def _sample_path(config: Mapping[str, Any], output_dir: Path) -> Optional[str]:
 
 def _finish(synth: Dict[str, Any], name: str, kind: str, emit: Callable[..., None],
             output_dir: Path) -> Dict[str, Any]:
-    """Move the plugin out of the synthesis' temporary dir into the run's artifacts."""
+    """Copy the synthesis outputs to the artifact directory and write the proof report."""
     temp_dir = str(synth["plugin_dir"])
     files = _adopt_files(synth.get("export_files") or [], output_dir)
     shutil.rmtree(temp_dir, ignore_errors=True)
@@ -210,7 +198,7 @@ def _adopt_files(export_files: List[str], output_dir: Path) -> Dict[str, Path]:
 
 
 def _proof_record(synth: Dict[str, Any], temp_dir: str, new_dir: str) -> Dict[str, Any]:
-    """The synthesis result minus the plugin source, re-pointed at the run's artifact dir."""
+    """Build the proof record with updated paths and without inline plugin source."""
     kept = {k: v for k, v in synth.items() if k not in ("source", "export_files")}
     kept["diagnostics"] = [d for d in kept.get("diagnostics", [])
                            if d.get("code") != _UNSTORED_DIAGNOSTIC]

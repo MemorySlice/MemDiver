@@ -1,7 +1,7 @@
-"""Auto-discovery registry for KDF (Key Derivation Function) plugins.
+"""Discover built-in and installed key derivation plugins.
 
-Mirrors the algorithm plugin pattern in algorithms/registry.py.  Discovers
-BaseKDF subclasses from all ``core/kdf_*.py`` modules via importlib.
+Installed packages can register subclasses in the
+``memdiver.kdfs`` entry-point group.
 """
 
 import importlib

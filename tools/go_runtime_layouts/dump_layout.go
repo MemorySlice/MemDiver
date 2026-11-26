@@ -1,14 +1,14 @@
-// Command dump_layout prints the Go runtime heap layout facts of one Go ELF
-// binary as JSON: struct layouts (from DWARF), the size-class tables (read
-// from the symbols' bytes), runtime constants (DWARF, with a GOROOT source
-// fallback) and the 64-bit arena-hint rule (GOROOT runtime/malloc.go).
+// Command dump_layout writes the runtime heap layout of a Go ELF binary as JSON.
+// It reads struct layouts from DWARF and size-class tables from the ELF symbols.
+// It uses GOROOT source for the 64-bit arena hint and some constants that DWARF
+// can omit.
 //
 // Usage:
 //
 //	go run dump_layout.go [-goroot DIR] [-structs a,b] BINARY
 //
-// Standard library only. Developer tool for MemDiver's symbol-free Go heap
-// parser; see README.md next to this file.
+// Use this tool to update the layouts for the MemDiver Go heap parser.
+// The tool requires only the Go standard library. See README.md in this directory.
 package main
 
 import (
@@ -73,7 +73,7 @@ var sourceConstants = map[string][]string{
 	"max_small_size":   {"_MaxSmallSize", "MaxSmallSize"},
 }
 
-// Field is one struct member.
+// Field records one struct member. Offset and size are in bytes.
 type Field struct {
 	Name   string `json:"name"`
 	Offset int64  `json:"offset"`
@@ -81,7 +81,7 @@ type Field struct {
 	Type   string `json:"type"`
 }
 
-// Struct is one struct type's layout.
+// Struct records a type layout and its total size in bytes.
 type Struct struct {
 	Size   int64   `json:"size"`
 	Fields []Field `json:"fields"`
@@ -96,7 +96,7 @@ type ArenaHint struct {
 	Case     string `json:"case"`
 }
 
-// Layout is the full JSON document.
+// Layout records the runtime format for one Go version and target.
 type Layout struct {
 	GoVersion       string              `json:"go_version"`
 	GoExperiment    string              `json:"goexperiment"`

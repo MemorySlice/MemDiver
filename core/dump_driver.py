@@ -1,4 +1,4 @@
-"""Memory dump orchestrator -- spawn target, dump via available tools."""
+"""Run capture tools and manage targets for memory experiments."""
 import datetime
 import inspect
 import json
@@ -94,7 +94,11 @@ class DumpOrchestrator:
         return tools
 
     def start_target(self, script_path: Path, timeout: float = 10.0) -> TargetProcess:
-        """Start target process; it must print MEMDIVER_PID/KEY/IV/READY lines."""
+        """Start a Python target and read its PID, key, and optional IV.
+
+        Read until the target prints ``MEMDIVER_READY``, closes stdout, or
+        reaches the deadline. The return value requires a PID and key.
+        """
         proc = subprocess.Popen(
             [sys.executable, str(script_path)],
             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
@@ -162,10 +166,11 @@ class DumpOrchestrator:
 
     def capture(self, target: CaptureTarget, output_path: Path, tool: str,
                 options: "CaptureOptions | None" = None) -> CaptureReport:
-        """Capture *target* with *tool*; never raises, never drops a region silently.
+        """Capture the target and return the backend's outcome.
 
-        Writes the dump, its ``.maps`` sidecar (raw backends) and a
-        ``.capture.json`` manifest listing every skipped region.
+        Reports backend failures and any skips the backend records.
+        For known tools, attempt to write a ``.capture.json`` manifest.
+        Raw backends can also write a ``.maps`` sidecar.
         """
         output_path = Path(output_path)
         report = CaptureReport(ok=False, tool=tool, output_path=str(output_path),
@@ -341,13 +346,13 @@ class DumpOrchestrator:
 
 @dataclass(frozen=True)
 class CaptureOptions:
-    """Per-capture knobs shared by all backends.
+    """Options for a capture subprocess.
 
-    ``max_region_size``: explicit user cap -- regions at or above it are
-    skipped *and reported* (``None`` = no cap). ``include_large_readonly``:
-    lldb also captures non-writable regions >= ``LLDB_LARGE_READONLY_SIZE``
-    (macOS dyld shared cache: several GB per process). ``timeout``: seconds
-    for the backend subprocess (``None`` = per-backend default).
+    LLDB skips regions at or above ``max_region_size``. Memslicer receives
+    the cap as a tool option. Fridump ignores it and reports a warning.
+    ``include_large_readonly`` disables LLDB's separate size limit for
+    non-writable regions. ``timeout`` is in seconds. Its default depends
+    on the backend.
     """
 
     max_region_size: "int | None" = None

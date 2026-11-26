@@ -1,13 +1,9 @@
 /**
- * Typed client for the heap-analysis routes (`/api/heap/*`).
+ * Read allocator evidence, summaries, chunks, free lists, and byte roles.
  *
- * Request and response shapes live in `./types` (the `Heap*` interfaces); the
- * CLOSED vocabularies — allocator kinds, chunk states, byte roles — are const
- * tuples here so a backend rename breaks `npx tsc -b` instead of producing a
- * value no branch matches. Same precedent as `./locate-key`.
- *
- * Every call is a GET, so key material for an encrypted `.msl` rides the query
- * string exactly like the other inspect reads (`appendKey`, `./client`).
+ * The types in `./types` define the response contract. Keep the
+ * allocator, state, and role names consistent with the backend vocabulary.
+ * For encrypted MSL files, use the shared inspection key parameters.
  */
 
 import { appendKey, request } from "./client";
@@ -35,6 +31,7 @@ export const HEAP_ALLOCATORS = [
   "cpython",
   "segment_heap",
   "nt_heap",
+  "libmalloc",
   "generic",
   "unknown",
 ] as const;
@@ -57,10 +54,10 @@ export const HEAP_ROLES = [
   "slack",
 ] as const satisfies readonly HeapRoleName[];
 
-/** The allocator a request asks for when the caller has not chosen one. */
+/** Let the server detect the allocator by default. */
 export const DEFAULT_HEAP_ALLOCATOR: HeapAllocatorChoice = "auto";
 
-/** Filters `GET /api/heap/chunks` understands. Unset = no constraint. */
+/** Omit a chunk filter to apply no restriction for that field. */
 export interface HeapChunkFilters {
   state?: HeapChunkState | null;
   minSize?: number | null;
@@ -86,7 +83,7 @@ function baseQuery({ dumpPath, allocator, key }: HeapRequestBase): URLSearchPara
   return qs;
 }
 
-/** Set `name` only when `value` is a real number/string (null/undefined skip). */
+/** Add a query parameter unless the value is null, undefined, or empty. */
 function setIfPresent(qs: URLSearchParams, name: string, value: unknown): void {
   if (value === null || value === undefined || value === "") return;
   qs.set(name, String(value));
@@ -105,6 +102,7 @@ export interface HeapChunksQuery extends HeapRequestBase {
   pageSize?: number;
 }
 
+/** Return one page of chunks that match the filters. */
 export function fetchHeapChunks(query: HeapChunksQuery): Promise<HeapChunksResponse> {
   const qs = baseQuery(query);
   const f = query.filters ?? {};
@@ -121,13 +119,14 @@ export function fetchHeapChunks(query: HeapChunksQuery): Promise<HeapChunksRespo
   return request<HeapChunksResponse>(`/api/heap/chunks?${qs.toString()}`);
 }
 
-/** Exactly one of `va` / `offset` addresses the byte; `offset` is in `view`. */
+/** Address one byte with `va` or with an `offset` in the selected `view`. */
 export interface HeapChunkAtQuery extends HeapRequestBase {
   va?: number;
   offset?: number;
   view?: DumpViewMode;
 }
 
+/** Find the heap chunk that contains the requested byte. */
 export function fetchHeapChunkAt(query: HeapChunkAtQuery): Promise<HeapChunkAtResponse> {
   const qs = baseQuery(query);
   setIfPresent(qs, "va", query.va);
@@ -152,6 +151,7 @@ export interface HeapRolesQuery extends HeapRequestBase {
   length: number;
 }
 
+/** Return byte-role spans in the requested view window. */
 export function fetchHeapRoles(query: HeapRolesQuery): Promise<HeapRolesResponse> {
   const qs = baseQuery(query);
   qs.set("view", query.view);

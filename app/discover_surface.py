@@ -1,11 +1,4 @@
-"""Surface-side guards of ``analysis.discover`` (REST job + MCP tool).
-
-The producer's ``synth_options`` are forwarded to ``synthesize_vol3_plugin``; a remote
-caller (REST / MCP) may only pass the harmless subset below. ``vol_bin`` / ``vol_python``
-(an executable the server would run) and ``plugin_dirs`` are code-exec parameters whose
-tool-policy check keys off a top-level parameter name, so they are refused here.
-The CLI and the library keep the producer's full ``synth_options``.
-"""
+"""Validate discovery options supplied by REST and MCP clients."""
 
 from __future__ import annotations
 
@@ -20,7 +13,11 @@ DISCOVER_MAX_DUMPS = 16
 
 
 def checked_synth_options(options: Optional[Mapping[str, Any]]) -> Dict[str, Any]:
-    """*options* if every key is remote-safe; ``verify_on`` becomes a tuple."""
+    """Copy the supplied options and enforce the REST and MCP allowlist.
+
+    Convert the selected verification sources to a tuple when present.
+    Reject an option outside the allowed set with ``CapabilityError``.
+    """
     given = dict(options or {})
     refused = sorted(set(given) - REMOTE_SYNTH_OPTION_KEYS)
     if refused:

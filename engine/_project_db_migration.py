@@ -35,28 +35,11 @@ class _SchemaMixin:
     _degraded_indexes: Tuple[str, ...]
 
     def _ensure_indexes(self) -> None:
-        """Create the :data:`_SCHEMA_INDEXES` uniqueness indexes.
+        """Create unique indexes after schema migration.
 
-        Runs AFTER :meth:`_migrate` because an index may reference a column that
-        migration has just added (``survival.sweep_id``).
-
-        A failure is warned about and swallowed rather than raised. The one way
-        this fails is a pre-existing database that ALREADY holds the duplicate
-        rows this index exists to prevent — precisely the database whose owner
-        must not be locked out of their own project file. De-duplicating it here
-        would mean deleting the user's rows to satisfy a constraint they never
-        asked for; that is their call to make, so the warning names the table.
-
-        BUT the swallow is not free, and a log line is not enough of a signal.
-        A database that opened without ``survival_cell_unique`` runs WITHOUT THE
-        UNIQUENESS GUARANTEE: every ``ON CONFLICT`` on that arbiter degrades,
-        the same (dump, secret_type) can then hold two contradictory rows
-        (``present = [TRUE, FALSE]``), and the condition is self-perpetuating —
-        once one duplicate pair exists the index can never build again. The one
-        WARNING at :meth:`open` is the only trace in the whole process
-        lifetime, and nothing downstream can branch on a log record. So the
-        names are also recorded in :attr:`_degraded_indexes` (read it via
-        :meth:`degraded_indexes`) for a sweep driver to refuse to publish on.
+        Log failed index creations and make their names available through
+        ``degraded_indexes()``. Opening the database keeps existing rows,
+        including duplicates that prevent an index from being created.
         """
         degraded: List[str] = []
         for sql, (name, table, _cols) in zip(_SCHEMA_INDEX_SQL, _SCHEMA_INDEXES):
@@ -76,19 +59,11 @@ class _SchemaMixin:
         self._degraded_indexes = tuple(degraded)
 
     def degraded_indexes(self) -> Tuple[str, ...]:
-        """Names of the uniqueness indexes this database is running WITHOUT.
+        """Return the unique indexes that failed to build.
 
-        Empty on a healthy database. A NON-EMPTY result means the on-disk
-        uniqueness guarantee those indexes provide is absent, so re-running or
-        resuming a sweep against this file can write duplicate — and mutually
-        contradictory — ledger rows that no ``ON CONFLICT`` will catch.
-
-        A sweep driver should treat a non-empty result as "do not publish": the
-        counts behind the fractions are unreliable even though the fractions
-        themselves still satisfy ``found <= attempted <= expected``. This is a
-        programmatic accessor rather than a log line precisely because the
-        failure is silent, one-shot at :meth:`open`, and otherwise invisible for
-        the rest of the process lifetime.
+        An empty tuple means all index creations succeeded. A missing
+        index can let a resumed sweep write duplicate observations, so
+        check this before using sweep counts as results.
         """
         return self._degraded_indexes
 
@@ -174,13 +149,10 @@ class _SchemaMixin:
 
     @contextmanager
     def _transaction(self) -> Iterator[None]:
-        """Run the wrapped writes inside one DuckDB transaction.
+        """Commit the wrapped writes together or roll them back on an error.
 
-        LOAD-BEARING, not defensive. DuckDB's ``executemany`` is NOT atomic on
-        its own: measured on duckdb 1.5.2, a batch whose second row fails to
-        convert raises and LEAVES THE FIRST ROW COMMITTED. Half a denominator —
-        or half an observation ledger — reads downstream as a real one, so the
-        rollback is what keeps a failed batch from being published as a result.
+        DuckDB can commit part of an ``executemany`` batch without an
+        explicit transaction.
         """
         self._conn.execute("BEGIN TRANSACTION")
         try:

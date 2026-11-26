@@ -30,7 +30,7 @@ from memdiver.heap.registry import (AllocatorDescriptor, DetectContext, DetectSc
 
 @pytest.fixture
 def restore_registry():
-    """Snapshot the registry and put it back after the test."""
+    """Save the allocator registry and restore it at teardown."""
     registered_allocators()
     saved = dict(registry._ALLOCATOR_REGISTRY)  # noqa: SLF001
     yield
@@ -130,7 +130,7 @@ def test_plugin_hook_returning_none_keeps_the_default(restore_registry):
 
 
 def test_windows_bounded_member_goes_through_the_registry(monkeypatch, restore_registry):
-    """A windows-family hook is honoured by ``windows_heap_bounded_member`` too."""
+    """Use the registered Windows allocator hook to build a bounded member."""
     sentinel = object()
     _with_hook(AllocatorKind.NTHEAP, object_provider=lambda layout, ctx: sentinel)
     layout = HeapLayout(allocator=AllocatorKind.NTHEAP, chunks=(_chunk(),))

@@ -1,4 +1,4 @@
-"""Review regressions for image_open_view_result: no-ISF paging depth and draft resolution."""
+"""Check explicit paging settings without a profile and reject unusable draft settings."""
 
 import pytest
 

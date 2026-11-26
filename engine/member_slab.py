@@ -1,17 +1,9 @@
-"""Every member's bytes in consensus-slab order (for ``entropy_from="all"``).
+"""Read each capture in the coordinate order of its consensus layout.
 
-``ConsensusVector.reference_bytes`` holds the FIRST member's bytes only, so a
-candidate ranking that gates on entropy reads member 0 and nothing else: when
-the members hold a value at different addresses (heap-offset keying, VA
-regime over independently allocated objects) the other members' copy is scored
-against member 0's unrelated bytes, and a region's rank depends on which dump
-happened to be listed first.
-
-:func:`member_slab_bytes` reads each member at ITS OWN address of every layout
-row -- the same per-member VA the overlay and the VA jumps use -- so
-:func:`memdiver.engine.candidate_pipeline.reduce_search_space` can gate on the
-max and score on the mean of the per-member entropies. N x slab bytes are held; it is an
-opt-in for the sibling-sized slabs it was made for.
+The reference member supplies the default entropy input. Reading
+every member lets the reducer compare windows at corresponding
+locations even when addresses differ. This operation retains one
+byte buffer per member.
 """
 
 from __future__ import annotations
@@ -34,10 +26,11 @@ def _read_layout_rows(cm: Any, source: Any, index: int) -> bytes:
 
 
 def read_member_slab(cm: Any, source: Any, index: int) -> bytes:
-    """Member *index*'s bytes in slab order (``len == cm.size``).
+    """Read the aligned byte buffer for the member at *index*.
 
-    Aligned builds read every ``msl_layout`` row at that member's VA; a flat
-    build has no layout, so its member bytes are the flat view's prefix.
+    For a mapped layout, read each row at this member's virtual
+    address. Unreadable rows remain zero-filled. For file-offset
+    alignment, read the prefix of the flat view.
     """
     if cm.msl_layout:
         return _read_layout_rows(cm, source, index)
@@ -46,6 +39,10 @@ def read_member_slab(cm: Any, source: Any, index: int) -> bytes:
 
 
 def member_slab_bytes(cm: Any, sources: Sequence[Any]) -> List[bytes]:
-    """All members' slab bytes, in source order; member 0 is ``reference_bytes``."""
+    """Return each member's aligned bytes in build order.
+
+    The first buffer is the consensus reference. The remaining
+    sources must be open and in the same order as the build.
+    """
     rest = [read_member_slab(cm, src, i) for i, src in enumerate(sources) if i]
     return [bytes(cm.reference_bytes)] + rest

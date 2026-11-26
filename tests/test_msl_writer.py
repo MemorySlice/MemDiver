@@ -31,7 +31,7 @@ def sample_data():
 
 
 def test_write_minimal(tmp_path, sample_data):
-    """Write one memory region, verify file starts with FILE_MAGIC."""
+    """Write one region and check the file signature."""
     out = tmp_path / "minimal.msl"
     w = MslWriter(out)
     w.add_memory_region(0, sample_data)
@@ -42,7 +42,7 @@ def test_write_minimal(tmp_path, sample_data):
 
 
 def test_roundtrip_reader(tmp_path, sample_data):
-    """Write MSL, read back with MslReader, verify UUID and region count."""
+    """Check the capture UUID and region count after writing and reading MSL."""
     out = tmp_path / "roundtrip.msl"
     w = MslWriter(out, pid=42)
     w.add_memory_region(0x1000, sample_data)
@@ -56,7 +56,7 @@ def test_roundtrip_reader(tmp_path, sample_data):
 
 
 def test_memory_region_data(tmp_path):
-    """Write and read back region data, verify content matches."""
+    """Read back the region address, size, and original bytes."""
     data = b"\xDE\xAD" * 2048  # 4096 bytes = 1 page
     out = tmp_path / "region_data.msl"
     w = MslWriter(out)
@@ -79,7 +79,7 @@ def test_memory_region_data(tmp_path):
 
 
 def test_key_hint(tmp_path):
-    """Write memory region + key hint, verify roundtrip."""
+    """Read back the key hint and check its region UUID and key metadata."""
     data = b"\x00" * 4096
     out = tmp_path / "keyhint.msl"
     w = MslWriter(out)
@@ -106,7 +106,7 @@ def test_key_hint(tmp_path):
 
 
 def test_import_provenance(tmp_path):
-    """Write with import provenance, verify it parses without error."""
+    """Write an import provenance block and read its fields back."""
     data = b"\xFF" * 4096
     out = tmp_path / "provenance.msl"
     w = MslWriter(out)
@@ -131,7 +131,7 @@ def test_import_provenance(tmp_path):
 
 
 def test_block_chaining(tmp_path):
-    """Write 3 blocks, verify second block has non-zero prev_hash."""
+    """Check the first block's header hash and the second block's nonzero link."""
     out = tmp_path / "chaining.msl"
     w = MslWriter(out)
     w.add_memory_region(0, b"\x00" * 4096)
@@ -158,7 +158,7 @@ def test_dump_uuid(tmp_path):
 
 
 def test_end_of_capture(tmp_path):
-    """Write with end-of-capture, verify read-back works."""
+    """Read back the end timestamp and file hash from End-of-Capture."""
     out = tmp_path / "eoc.msl"
     w = MslWriter(out)
     w.add_memory_region(0, b"\x00" * 4096)
@@ -234,7 +234,7 @@ def _make_target_msl(path: Path, pid: int = 100) -> UUID:
 
 
 def test_xref_resolver_verify_success(tmp_path):
-    """resolve(verify=True) sets hash_verified=True for an unmodified target."""
+    """Mark the referenced capture as verified when its hash matches."""
     from memdiver.msl.xref_resolver import XrefResolver
 
     target_msl = tmp_path / "target.msl"
@@ -261,7 +261,7 @@ def test_xref_resolver_verify_success(tmp_path):
 
 
 def test_xref_resolver_verify_mismatch_detected(tmp_path):
-    """Mutating the target file post-pinning yields hash_verified=False."""
+    """Mark the referenced capture as unverified after its bytes change."""
     from memdiver.msl.xref_resolver import XrefResolver
 
     target_msl = tmp_path / "target.msl"
@@ -335,7 +335,7 @@ def _sample_connectivity_rows():
 
 
 def test_connectivity_table_roundtrip(tmp_path):
-    """Write all 7 ConnRowType variants, read back, verify each field."""
+    """Round-trip all seven connectivity row types and compare each field."""
     out = tmp_path / "connectivity.msl"
     rows = _sample_connectivity_rows()
 
@@ -386,7 +386,7 @@ def test_connectivity_table_byte_equality_with_fixture(tmp_path):
 
 
 def test_connectivity_table_empty(tmp_path):
-    """Empty row list still produces a parseable block (row_count=0)."""
+    """Read an empty connectivity table as a table with zero rows."""
     out = tmp_path / "connectivity_empty.msl"
     w = MslWriter(out)
     w.add_connectivity_table([])
@@ -484,7 +484,7 @@ def test_compressed_block_integrity_chain(tmp_path):
 
 
 def test_memory_region_uncompressed_default_unchanged(tmp_path):
-    """Callers that don't pass compression= emit COMPRESSED=0 and
+    """Callers that do not pass compression= emit COMPRESSED=0 and
     comp_algo=NONE, so existing readers see uncompressed blocks exactly
     as before A.2."""
     out = tmp_path / "uncompressed_default.msl"
@@ -582,7 +582,7 @@ def _write_pointer_graph_file(path: Path, *, with_region: bool = True,
 
 
 def test_pointer_graph_segment_roundtrip(tmp_path):
-    """Writer emits POINTER_GRAPH in a segment after EoC; reader recovers it."""
+    """Read the pointer graph from its segment after End-of-Capture."""
     out = tmp_path / "with_pg.msl"
     nodes, edges, pg_uuid = _write_pointer_graph_file(out)
 
@@ -602,7 +602,7 @@ def test_pointer_graph_segment_roundtrip(tmp_path):
 
 
 def test_pointer_graph_segment_is_verified_with_memdiver_producer(tmp_path):
-    """The writer's own segment verifies and names memdiver as producer."""
+    """Verify the extension segment and check its MemDiver producer name."""
     from memdiver.msl.integrity import verify_chain
 
     out = tmp_path / "pg_verified.msl"
@@ -656,7 +656,7 @@ def test_pointer_graph_segment_no_integrity_trailer(tmp_path):
 
 
 def test_pointer_graph_segment_not_counted_in_capture(tmp_path):
-    """verify_chain counts capture blocks only; the segment is verified apart."""
+    """Verify the extension separately from the capture block count."""
     from memdiver.msl.integrity import verify_chain
 
     out = tmp_path / "pg_chain_isolated.msl"
@@ -697,7 +697,7 @@ def test_pointer_graph_segment_absent(tmp_path):
 
 
 def test_pointer_graph_iter_blocks_stops_at_eoc(tmp_path):
-    """iter_blocks should not return the segment — the capture ends at EoC.
+    """Iterate capture blocks through End-of-Capture and omit the extension.
 
     Pins backward compatibility: existing collectors (regions, key hints,
     etc.) that iterate via iter_blocks must NOT see the POINTER_GRAPH
@@ -887,8 +887,7 @@ def test_extension_bytes_identical_across_writes(tmp_path):
 # --- atomic write (temp + os.replace) ---
 
 def test_atomic_output_preserves_existing_file_on_failure(tmp_path):
-    """A mid-write failure must not corrupt/truncate the destination or clobber
-    a previously-good file, and must leave no stray temp behind."""
+    """Preserve an existing destination and remove temporary files after a write failure."""
     from memdiver.msl.writer import MslWriter
 
     dest = tmp_path / "out.msl"
@@ -905,7 +904,7 @@ def test_atomic_output_preserves_existing_file_on_failure(tmp_path):
 
 
 def test_atomic_output_commits_on_success(tmp_path):
-    """A clean write atomically replaces the destination and leaves no temp."""
+    """Replace the destination on success and remove the temporary file."""
     from memdiver.msl.writer import MslWriter
 
     dest = tmp_path / "out.msl"

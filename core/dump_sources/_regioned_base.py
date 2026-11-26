@@ -121,7 +121,7 @@ class _RegionedRawSource:
     # -- Region resolution --------------------------------------------------
 
     def _resolve_maps_path(self) -> Path:
-        """Pick the sidecar ``.maps`` path, with a graceful fallback."""
+        """Use the requested sidecar or search the current and legacy names."""
         if self._maps_path is not None and self._maps_path.exists():
             return self._maps_path
         # Primary: ``foo.<flavour>_raw.bin`` -> ``foo.<flavour>_raw.maps``;
@@ -189,7 +189,7 @@ class _RegionedRawSource:
     # -- Reading ------------------------------------------------------------
 
     def read_range(self, offset: int, length: int, view: str = "raw") -> bytes:
-        """Read ``length`` bytes starting at ``offset`` in the chosen view."""
+        """Read up to ``length`` bytes from ``offset`` in the chosen view."""
         self._ensure_open()
         if view == "raw":
             return self._reader.read_range(offset, length)
@@ -246,11 +246,10 @@ class _RegionedRawSource:
         return self._find_all_vas(needle, limit)
 
     def _find_all_vas(self, needle: bytes, limit: int = 0) -> List[int]:
-        """Find occurrences expressed as flat VAS offsets.
+        """Find occurrences whose start falls inside the packed VAS prefix.
 
-        VAS is simply the concatenation of all captured regions, which is
-        exactly what the bin already stores. So find_all over the bin is
-        find_all over VAS; we just cap it to the usable prefix.
+        The search uses the raw file, so a match can cross region
+        boundaries or extend into trailing padding.
         """
         # NOT capped on the raw scan: hits past `usable_end` are filtered out
         # below, so capping first could return a short page made entirely of

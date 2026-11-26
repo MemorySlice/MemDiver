@@ -44,18 +44,12 @@ def extract_region_strings(
     min_length: int = 4,
     max_regions: int = 100,
 ) -> List[StringMatch]:
-    """Extract printable strings from MSL memory region page data.
+    """Find printable strings in the first *max_regions* regions of an open reader.
 
-    Offsets in returned matches are adjusted to absolute virtual addresses
-    (region base_addr + in-region offset).
-
-    Args:
-        reader: An open MslReader instance.
-        min_length: Minimum string length to report.
-        max_regions: Maximum number of regions to scan.
-
-    Returns:
-        Deduplicated list of StringMatch objects.
+    Report distinct matches at least *min_length* characters long. Each
+    offset adds the region base to the offset in its packed captured bytes.
+    When a region has missing pages, this position can differ from the
+    virtual address. A match can also cross a gap in the virtual pages.
     """
     regions = reader.collect_regions()[:max_regions]
     seen = set()

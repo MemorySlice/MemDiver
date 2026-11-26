@@ -1,4 +1,4 @@
-"""Sibling groups: several instances of one program inside ONE full memory image (plan S2).
+"""Find sibling processes of the same program in one memory image.
 
 A single image often holds several processes of the same binary (dropbear/sshd sessions,
 gocryptfs mounts, forked workers). They can stand in for the N captures of the
@@ -145,9 +145,9 @@ class SiblingDiscovery:
 def parse_build_id(read: Reader, base: int, mapped_len: int) -> Optional[str]:
     """The GNU build-id of the ELF image whose file offset 0 is mapped at ``base``.
 
-    Only PT_NOTE segments that lie inside the first ``mapped_len`` bytes are read (they are
-    in the first page on every common toolchain). ``None`` when the header is not ELF or no
-    build-id note is found; a read error propagates.
+    The program header table must fit inside ``mapped_len``. Read note
+    data up to that boundary and the per-note read limit. Return ``None``
+    if no build-ID is found. Read errors propagate.
     """
     header = read(base, 64)
     if header[:4] != b"\x7fELF" or header[4] not in _ELF_LAYOUT or header[5] not in (1, 2):

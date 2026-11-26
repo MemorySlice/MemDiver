@@ -84,7 +84,7 @@ class MmapScan:
         return [chunk for _segment, chunks in self.runs for chunk in chunks]
 
     def spans(self, first_index: int) -> List[WalkSpan]:
-        """:class:`WalkSpan` s for the chunks appended at *first_index*."""
+        """Return one :class:`WalkSpan` per run using indices starting at *first_index*."""
         spans, idx = [], first_index
         for segment, chunks in self.runs:
             walked = sum(_mapping_size(chunk) for chunk in chunks)
@@ -103,6 +103,7 @@ class MmapScan:
                           extra={"chunks": count})]
 
     def evidence(self) -> Tuple[Evidence, ...]:
+        """Report the number of mapped chunks when the scan finds any."""
         count = len(self.chunks)
         if not count:
             return ()
@@ -117,7 +118,7 @@ def _mapping_size(chunk: HeapChunk) -> int:
 
 
 def is_candidate_region(region: MappedRegion) -> bool:
-    """At least a page of captured, writable, anonymous, unowned memory."""
+    """Check for a captured, writable, anonymous mapping at least one page long."""
     return region.size >= _PAGE and is_anonymous_writable(region)
 
 
@@ -188,7 +189,7 @@ def _chunk(reader: _PagedReader, header: int, correction: int, size_word: int,
 
 def scan_region(reader: _PagedReader, region: MappedRegion, arena_id: int,
                 budget: ChunkBudget) -> List[HeapChunk]:
-    """Every mmapped chunk in *region*, page by page, within *budget*."""
+    """Scan *region* for mapped chunks until the available chunk budget runs out."""
     chunks: List[HeapChunk] = []
     page = _align_up(region.va, _PAGE)
     while page + _PAGE <= region.end:
@@ -216,7 +217,7 @@ def _segment(region: MappedRegion, chunks: Sequence[HeapChunk], arena_id: int) -
 def scan_mmapped_chunks(reader: _PagedReader, regions: Sequence[MappedRegion], *,
                         arena_id: int, budget: ChunkBudget, claimed: Sequence[Range],
                         selects: Callable[[MappedRegion], bool]) -> MmapScan:
-    """Scan every candidate region of *regions* for mmapped chunks."""
+    """Scan selected mappings in virtual-address order within the shared budget."""
     runs: List[Tuple[HeapSegment, List[HeapChunk]]] = []
     for region in sorted(regions, key=lambda r: r.va):
         if budget.truncated:

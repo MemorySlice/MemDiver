@@ -1,16 +1,8 @@
-"""Regression tests: CLI reads MEMORY-relative offsets on .msl inputs.
+"""Test the offset used by verify and manual export on MSL input.
 
-`memdiver verify` and `memdiver export --offset/--length` receive offsets
-that are MEMORY-relative for native `.msl` files — they come from
-consensus/analysis over the flattened VAS projection, NOT from the raw
-`.msl` container layout. Reading raw file bytes at those offsets silently
-returns the wrong region (the byte at file offset 0x200 is not the byte at
-memory offset 0x200 once the MSL headers/region structs shift the payload).
-
-These tests pin the fix (tasks A5/A6): the CLI now opens dumps through
-`core.dump_source.open_dump` and reads the memory projection, so a candidate
-key planted at region-relative offset 0x200 is recovered at CLI offset 0x200
-even though its flat-file offset is 0x2B8.
+The fixture puts different bytes at the same numeric offset in the
+container and in the packed memory view. Check that the commands use
+the memory view and return the planted bytes.
 """
 
 from __future__ import annotations

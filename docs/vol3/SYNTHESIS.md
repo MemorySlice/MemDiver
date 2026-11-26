@@ -30,7 +30,7 @@ Recipe v2 is also the generator behind the other plugin-emitting paths: `memdive
 
 > The anchor only proposes candidates. The oracle alone decides `Proven`.
 
-A weak anchor therefore costs time (more candidates, capped), never a false proof. This is why the synthesis path can use an entropy fallback that proposes hundreds of thousands of candidates: on the reference run about 200,000 candidates per image were filtered with 0 false proofs.
+A weak anchor increases the number of candidates the oracle must check, up to the candidate limit. The strength of a proof depends on the oracle and its evidence. This is why the synthesis path can use an entropy fallback that proposes hundreds of thousands of candidates: on the reference run about 200,000 candidates per image were filtered with 0 false proofs.
 
 ## Recipe v2
 
@@ -42,21 +42,94 @@ A recipe (`memdiver-vol3-recipe/2`) is a frozen description with five parts.
 | `decoder` | `key_offset`, `key_length`, `candidate_layout` (`single`), optional cipher and fields |
 | `oracle` | the format-oracle kind, its parameters, and the evidence sample (inline up to 8 KiB, or a path, with its SHA-256) plus an optional static context |
 | `exporter` | `json` |
-| `provenance` | generator, per-dump basename and SHA-256, key offsets, key SHA-256, context size, mask windows |
+| `provenance` | generator, per-dump basename and SHA-256, key offsets, a domain-separated key fingerprint, context size, mask windows |
 
-**`pointer_path`.** `{"paths": [{label, module, build_id, root_offset, hops, final_offset, path}]}`. The plugin finds the module's lowest mapping by file basename (and by GNU build-id when the recipe has one and the header is readable), then follows `p = *(base + root_offset)`, `p = *(p + hop)` per hop, `key = p + final_offset`; every pointer must land in a mapped anonymous / heap mapping, else that path stops. It needs the target's mappings (`--pid` on a kernel image, or a `.msl` slice). A row it found says `path <label>` in Detail. `recipe_from_pointer_paths` learns the paths from process views with a known key per view (`engine.pointer_paths`: a reverse search from the key, allocator-checked hops) and keeps those identical in every view. `synthesize_vol3_plugin(locator=...)`: `anchor_regex`, `pointer_path` (falls back to the anchor with a diagnostic when no common path exists) or `auto` (default: the anchor, else the pointer path for >= 2 sibling process views); `key_label` names the role. Measured (v2b OpenSSH, learned from 11794/11892/11848, both heap-layout families): `sshd+0xe1f90 -> +0x0 -> +0x158|+0x160 -> +0x20|+0x40 -> key`, so `enc_c2s` / `enc_s2c` / `mac_c2s` / `mac_s2c` are told apart by structure while `derived-state` proves the key.
+### Pointer paths
 
-**Per-label fallbacks (multi-key).** A multi-key synthesis (`keys=[...]`) tries, per label: a common module-rooted path; else a common **value-rooted** path (`root: "value"`, `value_offset`: the referrer slot sits in a live allocator object that holds, within 64 bytes of it, a qword pointing into a read-only, non-executable segment of a module, a type tag such as a Go type descriptor; the plugin finds every pointer-aligned occurrence of `module base + value_offset` in anonymous memory, at most 4,096 per base, and follows the path from `tag + root_offset`; a tag that occurs more than 4,096 times in a learned view is not learned; bound to the module's build-id like a module root); else a **labelled anchor** (the `anchor_regex` of `recipe_from_located_key`, with its own `key_offset`, `key_length` and `labels`, so its candidates are judged by that label's oracle chain). A label is refused only when all three fail, with each reason; the synthesis is refused only when no label has a locator. `keys.locators` in the result names each label's locator.
+A module-rooted path starts at a slot in a mapped module. It records the
+module basename and available GNU build ID, the starting offset, each hop,
+and the final key offset. The plugin resolves the module in the target
+process and follows the path through its mapped memory. Give a process
+capture or select a PID when running on a full image. The row's Detail
+column shows `path <label>` for a match.
 
-**Root kinds and the Windows precedence (static-data anchors).** A learned path has one of three root kinds: `module` (a module slot, `module+root -> hops -> key`), `value` (a static-data anchor: `[module+value_offset]@T±root_offset -> hops -> key`, the `root: "value"` paths above) and `module_window` (a module slot whose heap hops were bounded only by the 0x800 pointer window of a Windows minidump member, `UNPARSED_HEAP_WINDOW`). On Linux, Go and Python inputs the chain above runs unchanged and nothing new is recorded. When EVERY learned source is a Windows minidump `.msl` whose segment / NT heap parses, two stages run first over the heap's real blocks: a heap-bounded module-rooted path, then a heap-bounded value-rooted path; only when both fail does the label fall back to today's window paths (then the anchor). The kept label records which: `provenance.labels.<label>.root_kind`, the synthesis extra `label_roots` and the result's `keys.roots` (single-key recipes: `provenance.root_kind` and `pointer_paths.root_kind`). Why the static anchor wins over the window there: on the six real Windows 11 OpenSSH sessions every working module-rooted path reaches the key from bcrypt / rpcrt4 / ntdll globals through 4–5 heap hops by fixed offsets ACROSS block boundaries, so it holds only while the allocation order repeats (of the 8 window paths a plugin keeps, as few as 1 held in the held-out session); with the real blocks no module-rooted path exists at all. A value-rooted one does: OpenSSH's `struct sshenc` (`kex.h`) holds `cipher` at +0x08, a pointer into ssh.exe's static cipher table in `.rdata`, and `key` at +0x20 in one busy block, so `[ssh.exe+X]@T+0x18 -> key+0x0` is one dereference inside two real blocks, identical in every process of the build and independent of where the allocator placed them (X = the cipher's table entry, so an AES plugin never follows a ChaCha session's tag). One tag reaches both directions' keys alike; the plugin follows it once and its oracle proves each key reached. The same shape exists on Linux (`[sshd+0xdfe70]@T+0x18 -> key+0x0` in all four OpenSSH sibling sessions of v2b and v2c, next to the module-rooted `sshd+0xe1f90 -> +0x0 -> +0x158 -> +0x20 -> key+0x0`), but there the module-rooted path is found first and stays the plugin's path.
+The learner starts from a known key in each source and searches back to
+potential roots. It keeps paths that work across the learning sources.
+Use `locator="pointer_path"` to try a pointer path first and fall back to
+an anchor. With `locator="auto"`, synthesis first tries an anchor and can
+fall back to a pointer path for at least two process views with usable
+mappings.
 
-**Thread-rooted paths (`root: "thread"`).** Some keys have no common module-rooted or value-rooted path: the object above them is referenced only from a thread's stack (a local of a long-running function). A stack slot has no fixed address (the stack top is randomised), but its place relative to a FRAME does: the frame record `[saved frame pointer, return address]` of the function that holds the local has the same return address and the local the same offset from it in every process of the build. A thread path names that anchor: `{label, root: "thread", anchor: "frame" | "sp", frame_module, frame_return, frame_build_id, slot_offset, root_offset: 0, hops, final_offset, key_length, thread: "any" | "main", arch: "arm64" | "x86_64", path}`, described as `thread[<module>+<return>]@F±<slot_offset> -> hops -> key+<final>` (or `thread[sp]+<slot_offset> -> ...`). The plugin walks each thread's frame-pointer chain (x86_64 `rbp`, arm64 `x29`; at most 256 records, stopping at a record outside the live stack `[sp, stack top)` or a saved frame pointer that does not grow), takes every record whose return address is `module base + frame_return` (module by basename, and by build-id like a module root) and starts at `record + slot_offset` when that record OWNS the slot (arm64: the nearest record at or below it, the record sits at the bottom of its frame; x86_64: the nearest record above it, `rbp` points at the top); an `sp` anchor starts at `sp + slot_offset`. A slot below SP is dead stack and never followed, and a stack is never scanned. Threads come from the `.msl` slice's Thread Context blocks (SP / FP by the register role bits) or, for `--pid` on a Linux x86_64 image, from the user registers the kernel saved at the top of each thread's kernel stack (`pt_regs` at `task.stack + THREAD_SIZE - 168`, THREAD_SIZE 16 KiB or 32 KiB with KASAN, accepted only when `cs` / `ss` are user-mode selectors; the thread group is the task followed by `task.get_threads()`). Any other target (a Windows full image, a physical scan, a slice without Thread Context blocks) skips the thread paths with `thread.no_thread_context` in the locator's stats; a frame missing from every thread is counted as `anchor_not_on_stack`. The walk (`engine/thread_frames.py`) is inlined verbatim between its `memdiver-thread-runtime` markers, so the learner and the plugin cannot drift; the thread runtime (about 11 KB) is rendered only into plugins whose recipe has a thread path, and every other recipe renders byte-for-byte as before.
+In the v2b OpenSSH captures for PIDs 11794, 11892, and 11848, shared paths
+from `sshd` distinguished the send and receive roles. The derived-state
+oracle proved the keys the paths reached.
 
-Learning (`engine/thread_paths.py`) needs every source's thread registers (a minidump `.msl`, or an extract written with `memdiver.extract --threads`); a source without them refuses the stage with `thread.no_thread_context`, and when NO source has them the chain is exactly as before. The reverse search is the module-rooted one with live stack slots as terminal roots: each gives an `sp` root and, when its owning record returns into a module, a `frame` root (register roots and stack-base roots are never built: on the measured Windows sessions no register held a referrer and the stack top moved). Kept are the paths identical in every source whose frame module's build-ids agree and that the learner, following them over EVERY thread exactly as the plugin will, resolves to the key and to nothing else that passes the plugin's entropy prefilter (else the path is dropped as `ambiguous`). Frame anchors win (fewest dereferences first, then the frame nearest the thread's entry, which survives a different blocking site); only when none is common are the `sp` paths kept, with `root_kind` `thread_sp` and the warning diagnostic `vol3_recipe.thread_sp_only` (fragile: it holds only while the thread blocks in the same place). Precedence: on Windows minidumps whose heap parses the thread stage is the third heap-bounded stage (module, value, thread), before the 0x800 window; elsewhere it runs after the module-rooted path (single key) or the value-rooted path (multi-key) and before the anchor. The kept label records `root_kind` `thread` / `thread_sp` and `keys.locators` `thread_path`. Measured 2026-11-21 with the module and value stages switched off (they win on these inputs): on the six Windows 11 ARM64 OpenSSH sessions a plugin learned on two sessions proves both directions' keys of the held-out third by `thread[ssh.exe+0x3e894]@F+0xf8 -> +0x130|+0x128 -> +0x20 -> key+0x0`, for both cipher sets, every rotation, under stock 2.27.0 and 2.28.2; on the Linux v2b / v2c OpenSSH sessions (extracted with thread contexts, run with `--pid` on the full image, so through `pt_regs`) the learned `thread[sshd+0x138ff]@F-0x18 -> +0x158 -> +0x20 -> key+0x0` proves both directions on every session, held-out ones included.
+### Multi-key locators and Windows precedence
+
+For each key label, try a shared module-rooted path, then a static-data
+anchor, then a supported thread-rooted path. If none works, try an anchor
+pattern for that label. A label with no usable locator is reported as
+refused. Synthesis can still emit the other labels. Read `keys.locators`
+for the locator used by each emitted label.
+
+A static-data anchor has `root: "value"`. It uses a pointer to a read-only,
+non-executable part of a module, such as a Go type descriptor. The learner
+looks for a tag within 64 bytes of a referrer slot in a live allocator object.
+The plugin finds pointer-aligned occurrences of the tag in anonymous memory
+and follows the path from the recorded slot. It checks the module identity
+and caps the search at 4,096 occurrences per module base. The learner
+excludes a tag that exceeds this cap in a learning source.
+
+When all learning sources are Windows minidump MSL captures with parseable
+heaps, try these roots over allocator block boundaries first. The order is
+module, static-data anchor, then thread. If none works, try a module-rooted
+path with the 0x800-byte window used for unparsed heap hops, then a byte
+anchor. Inspect `keys.roots` or the recipe provenance for the recorded
+root kind.
+
+On the six Windows 11 OpenSSH captures, the window-based paths could
+cross block boundaries and depended on allocation order. The bounded
+module search found no path. The bounded static-data path used
+OpenSSH's cipher pointer and key field in the same allocated object.
+The tag reached both directions, and the oracle checked each key.
+The Linux v2b and v2c OpenSSH captures also had an equivalent static-data
+anchor. Module-rooted paths succeeded first on those inputs.
+
+### Thread-rooted paths
+
+A thread root names a slot relative to a stack frame record or the saved
+stack pointer. A frame anchor also records the module, return offset, and
+available build ID. The plugin looks at up to 256 frame records per thread.
+It stops at an invalid record or when the saved frame pointer fails to
+increase. A frame anchor uses the slot owned by the matching record.
+A stack-pointer anchor uses the recorded offset from SP. Both stay within
+the live stack.
+
+In MSL, the plugin gets SP and FP from Thread Context blocks. For a Linux
+x86-64 process in a full image, it uses saved user-mode registers when
+available. A target without usable thread registers reports
+`thread.no_thread_context`. A frame that cannot be found is counted as
+`anchor_not_on_stack`.
+
+The learner requires thread registers for every source. It keeps common
+paths that reach the expected key without another candidate passing the
+entropy prefilter. It prefers frame-relative anchors and ranks by
+dereference count and frame position. If only a stack-pointer anchor
+holds, the result records `thread_sp` and reports
+`vol3_recipe.thread_sp_only`. The slot can move when the thread blocks
+at a different instruction.
+
+On 2026-11-21, with module and value searches disabled, thread paths
+learned on two Windows 11 arm64 OpenSSH captures proved both directions
+on the held-out third capture for each rotation and both tested cipher
+sets. The verification used stock Volatility 2.27.0 and 2.28.2.
+The Linux v2b and v2c OpenSSH checks also proved both directions,
+including held-out sessions, using process extracts with thread context
+for learning and full images for verification.
 
 Reserved locator kinds (`yara`, `artifact_window`, `aes_schedule`, `pubkey_adjacency`, `kernel_struct`) are rejected as not implemented rather than silently ignored.
 
-**What the recipe never holds:** the key, or anything derived from it. The provenance records a domain-separated fingerprint, `key_id_sha256` = SHA-256 of `memdiver-vol3-recipe/key-id\0` followed by the key. A bare SHA-256 of the key is not recorded, because for dm-crypt `aes-cbc-essiv:sha256` that value is the ESSIV IV key, which is itself a secret. Recipes written before this change carry `key_sha256` instead; they still load and render, and `vol3_recipe.provenance_matches_key` reads both fields. The CLI reads keys from a file or standard input and echoes none; error messages redact an invalid key.
+**Key fingerprint.** Current recipes omit the key bytes. The provenance records a domain-separated fingerprint, `key_id_sha256` = SHA-256 of `memdiver-vol3-recipe/key-id\0` followed by the key. A bare SHA-256 of the key is not recorded, because for dm-crypt `aes-cbc-essiv:sha256` that value is the ESSIV IV key, which is itself a secret. Recipes written before this change carry `key_sha256` instead; they still load and render, and `vol3_recipe.provenance_matches_key` reads both fields. The CLI reads keys from a file or standard input and echoes none; error messages redact an invalid key.
 
 ### Anchor quality guards
 

@@ -1,4 +1,4 @@
-"""Try an ISF (draft) against the image it describes and say what is wrong (plan T4.4).
+"""Test an ISF against its memory image and report layout discrepancies.
 
 One try = build a fresh vol3 context with the ISF, run a plugin (``linux.pslist``
 by default), compare the rows with a ground truth, and name the symbols / types /
@@ -7,8 +7,9 @@ fields the outcome implicates.
 Why the comparison is the point: on real data (arista-eos, 2026-10-25) wrong
 offsets are mostly SILENT. ``task_struct.tasks`` +8 gives 0 rows, −8 gives 19
 garbage rows, ``tgid`` −4 gives 122/123 correct rows, ``real_parent`` +8 gives
-identical rows. Only ``comm`` is caught by the context's own self-test. So "rows
-came back" is never a verdict; a try without a ground truth is ``unverified``.
+identical rows. Only ``comm`` is caught by the context's self-test. A run
+without a comparison reports ``unverified`` if it returns rows and
+``fail`` if it returns zero rows.
 
 Ground truths understood: vol3's text pslist output (``OFFSET (V)  PID  TID  PPID
 COMM …``; offsets may be de-canonicalized) and ``ps -ef`` (``UID PID PPID … CMD``).
@@ -361,7 +362,11 @@ def try_isf(image_path: Path, isf_path: Path, *, plugin: str = "linux.pslist",
             timeout_s: float = 120.0, limit: int = 100_000, min_recall: float = 0.95,
             min_precision: float = 0.95, capture_id: Optional[str] = None,
             on_stage: Optional[Callable[[str], None]] = None) -> Dict[str, Any]:
-    """Build, run, compare. Never raises for a bad ISF: the failure is the answer.
+    """Build an image context, run a plugin, and report the result.
+
+    Report context build and plugin run errors as verdicts. Invalid
+    ground-truth input raises a capability error. The comparison uses
+    ground truth only for ``linux.pslist``.
 
     ``on_stage(name)`` is called with ``"build"``, ``"run"`` and ``"compare"`` as each
     starts, and again with ``"run"`` for every progress report of the plugin run.

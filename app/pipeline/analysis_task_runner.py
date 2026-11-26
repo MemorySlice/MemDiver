@@ -1,34 +1,9 @@
-"""TaskManager worker entries for the interactive analysis surface.
+"""Run interactive analysis in worker processes.
 
-This module is the async counterpart to the two formerly-synchronous
-FastAPI routes ``POST /api/analysis/run`` and
-``POST /api/analysis/run-file``. Both routes used to run GIL-bound
-algorithm loops inline on the request thread — a 2026-04-13 benchmark
-recorded ~102.5 s for ``entropy_scan`` on a 10 MB dump, which blocks the
-worker that long and risks proxy/gateway timeouts.
-
-The two top-level functions here (``run_analysis`` / ``run_file``) match
-the ``runner_dotted`` contract shared by
-:mod:`app.pipeline.pipeline_runner`, :mod:`app.pipeline.batch_task_runner`, and
-:mod:`app.pipeline.experiment_task_runner`: each takes ``(params, ctx)`` where
-``ctx`` is a :class:`api.services.task_manager.WorkerContext`, emits
-progress via ``ctx.emit``, and returns the
-``{"artifacts": [...], "summary": {...}}`` shape
-``TaskManager._on_success`` consumes.
-
-Design notes:
-
-* Both functions stay top-level (no closures, no instance methods) so
-  the spawn-context worker trampoline can pickle them.
-* All heavy imports are lazy (inside the functions) so a spawn worker
-  starts cleanly and an import error surfaces as a reported task failure
-  rather than a crash before the first event.
-* The full ``AnalysisResult`` (the same dict the sync routes returned)
-  is written to ``analysis/result.json`` in the per-task artifact
-  directory and registered as the ``analysis_result`` artifact, so the
-  SPA fetches it via the shared artifact contract
-  (``GET /api/pipeline/runs/{task_id}/artifacts/analysis_result``) —
-  identical to how ``app.pipeline.batch_task_runner`` exposes ``batch_result``.
+The library and single-file workers accept a parameter dictionary and a
+worker context. They send progress through the context and return a
+summary and a registered ``analysis_result`` artifact. The full result
+is stored as ``analysis/result.json`` in the task directory.
 """
 
 from __future__ import annotations
@@ -65,14 +40,7 @@ def _write_result_artifact(
 
 
 def _result_summary(result: Dict[str, Any]) -> Dict[str, Any]:
-    """Build a compact terminal summary from a full AnalysisResult dict.
-
-    Thin wrapper that delegates to
-    :func:`engine.serializer.summarize_result`, the single source of truth
-    for this projection. Kept as a named module function so its existing
-    callers (``run_file`` / ``run_analysis``) are unaffected. The import is
-    lazy to match this module's spawn-worker import discipline.
-    """
+    """Build the terminal summary with the shared result serializer."""
     from memdiver.engine.serializer import summarize_result
 
     return summarize_result(result)
@@ -172,11 +140,9 @@ def _run_algorithms(
     filename: str,
     ctx,
 ) -> Tuple[List[dict], dict]:
-    """Run each requested algorithm on ``dump_data``; return (hits, metadata).
+    """Run the requested algorithms on a byte buffer or read-only memory map.
 
-    ``dump_data`` is ``bytes`` or a read-only ``mmap`` (see
-    :mod:`app.pipeline.analysis_buffer`). Body lifted unchanged from
-    :func:`run_file`.
+    Return the combined hits and per-algorithm metadata.
     """
     from memdiver.algorithms.registry import get_registry
 

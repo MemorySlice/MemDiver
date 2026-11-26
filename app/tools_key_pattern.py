@@ -1,10 +1,4 @@
-"""``export_key_pattern`` (key-anchored pattern export).
-
-Moved verbatim out of :mod:`memdiver.app.tools_pipeline` (move-only split, H12).
-Still importable from ``memdiver.app.tools_pipeline``, which re-exports every
-name defined here. A test that patches a name THIS module looks up must patch
-``memdiver.app.tools_key_pattern``, not the facade.
-"""
+"""Export a pattern from aligned dump windows around a known key."""
 
 from __future__ import annotations
 
@@ -38,19 +32,11 @@ from .tools_locate_key import _locate_key_payload, _resolve_key_needle
 
 
 def _key_pattern_anchors(result: Any) -> Dict[str, int]:
-    """Pick ONE occurrence per present dump — the one nearest the modal offset.
+    """Choose the occurrence in each matching dump nearest the modal offset.
 
-    A dump may hold several real copies of the secret (key schedule + record
-    layer). The window comparison is positional, so the N windows must be
-    anchored on CORRESPONDING copies; anchoring dump A on its key-schedule copy
-    and dump B on its record-layer copy compares two unrelated structures and
-    reports their surroundings as volatile.
-
-    The modal offset is the offset the most dumps agree on (ties broken toward
-    the lower offset, so the choice is deterministic), and each dump then
-    contributes its own occurrence CLOSEST to it (ties again toward the lower).
-    Where every dump has exactly one hit — the real-corpus case — this reduces
-    to "first hit", identically to ``KeyLocationResult.anchor_offsets``.
+    Use one anchor per dump so that the comparison can align corresponding
+    copies. The modal offset has the most support across dumps. Prefer the
+    lower offset when either the modal count or the anchor distance ties.
     """
     frequency: Counter = Counter()
     for row in result.present:

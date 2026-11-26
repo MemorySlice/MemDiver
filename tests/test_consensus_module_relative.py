@@ -276,7 +276,7 @@ def test_unknown_alignment_is_refused_before_reading(tmp_path):
 
 
 def test_auto_on_raw_inputs_is_unchanged(tmp_path):
-    """Regression pin: raw dumps never see the new regime."""
+    """Select file-offset alignment for raw dumps in automatic mode."""
     sources = []
     for i, blob in enumerate((b"\x01" * (2 * P), b"\x01" * P + b"\x02" * P)):
         p = tmp_path / f"raw{i}.dump"

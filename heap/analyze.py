@@ -1,26 +1,16 @@
-"""The one heap facade: detect the allocator, parse its heap, never raise.
+"""Detect the allocator, parse its heap, and report coverage.
 
-:func:`analyze_heap` is what every caller (the ``heap.*`` producers,
-consensus annotation, ``locate-key``) uses instead of driving the registry
-by hand. It
+Use :func:`analyze_heap` for heap inspection and for annotating findings.
+In automatic mode, try detected allocators in rank order. When the caller
+selects an allocator, try that parser first. Add the generic parser at
+the end if it is absent from the list. Record each attempt in ``layout.coverage["analysis"]``.
 
-1. detects the allocator (or honours an explicit hint);
-2. runs that allocator's parser;
-3. when the parser raises or finds no chunks, falls back down the ranked
-   candidates and finally to the heuristic ``generic`` walker;
-4. records every attempt in ``layout.coverage["analysis"]`` and a line per
-   failed attempt in ``layout.diagnostics``.
+Parser exceptions become diagnostics. Source errors and unknown allocator
+names can still raise. Some layouts contain only regions or evidence.
 
-Parse failures never raise: the worst case is an empty layout whose
-diagnostics say why. Only an unknown allocator name raises ``ValueError``.
-
-CACHE. Results are kept in a small process-wide LRU keyed by the dump file
-(path, mtime, size, region view filter) and every analysis option, in the
-spirit of :mod:`memdiver.app.reader_cache`. Encrypted sources (keyed or
-locked) bypass the cache, so a layout derived from decrypted bytes is never
-served to a caller without the key. Cached
-layouts are shared: treat them as read-only. :func:`clear_heap_cache` drops
-every entry.
+The process-wide cache keys layouts by file identity and analysis options.
+Encrypted sources bypass the cache. Treat cached layouts as read-only.
+Use :func:`clear_heap_cache` to discard them.
 """
 
 from __future__ import annotations
@@ -76,11 +66,16 @@ def analyze_heap(source: Any, allocator: Any = AUTO_HINT, *,
                  base_va: Optional[int] = None,
                  max_chunks: int = DEFAULT_MAX_CHUNKS,
                  regions: Optional[Sequence[str]] = None) -> HeapLayout:
-    """Detect and parse the heap of *source* (a path or an opened DumpSource).
+    """Detect and parse the heap in a path or an open dump source.
 
-    *allocator* is ``"auto"`` or an :class:`AllocatorKind` (value);
-    *base_va* maps a flat dump linearly; *max_chunks* / *regions* are the
-    :class:`ParseOptions`. See the module docstring for fallback and caching.
+    Pass ``"auto"`` to let detection select an allocator. Pass an
+    :class:`AllocatorKind` or its value to select a parser explicitly.
+    Set *base_va* to map a flat dump at a known virtual address.
+    Use *max_chunks* to cap the chunk walk and *regions* to limit the
+    mappings selected for parsing.
+
+    Check the layout diagnostics for fallback, partial coverage, or
+    parser failures. An unknown allocator raises ``ValueError``.
     """
     hint = parse_allocator_hint(allocator)
     options = ParseOptions(max_chunks=max_chunks,
@@ -145,7 +140,10 @@ def _cached(key: Optional[_CacheKey],
 def _cache_key(path: Path, region_filter: Optional[str],
                hint: Optional[AllocatorKind], base_va: Optional[int],
                options: ParseOptions) -> Optional[_CacheKey]:
-    """``None`` (do not cache) when the file cannot be stat'ed."""
+    """Build a cache key from the file path, size, modification time, and options.
+
+    Return ``None`` if file metadata is unavailable.
+    """
     try:
         resolved = path.resolve()
         stat = resolved.stat()
@@ -221,7 +219,7 @@ def _detect(ctx: DetectContext, hint: Optional[AllocatorKind]
 
 def _attempt_order(detection: DetectionResult,
                    hint: Optional[AllocatorKind]) -> List[AllocatorKind]:
-    """Parsers to try, best first; ``generic`` is always the last resort."""
+    """Keep the hinted or ranked order and append ``generic`` if it is absent."""
     if hint is not None:
         order = [hint]
     else:
@@ -232,13 +230,20 @@ def _attempt_order(detection: DetectionResult,
 def _parse_first_usable(ctx: DetectContext, attempts: List[AllocatorKind],
                         options: ParseOptions
                         ) -> Tuple[Optional[HeapLayout], List[_Attempt]]:
-    """The first layout with chunks; else the first that parsed at all."""
+    """Return the first usable layout and the recorded attempts.
+
+    Layouts with chunks are usable. A libmalloc layout with attributed
+    regions is also usable. If none qualifies, return the first layout
+    a parser returned, or ``None``.
+    """
     records: List[_Attempt] = []
     first_parsed: Optional[HeapLayout] = None
     for kind in attempts:
         layout, record = _try_parse(kind, ctx, options)
         records.append(record)
-        if layout is not None and layout.chunks:
+        if layout is not None and (layout.chunks or (
+            kind is AllocatorKind.LIBMALLOC and layout.regions
+        )):
             return layout, records
         if first_parsed is None:
             first_parsed = layout

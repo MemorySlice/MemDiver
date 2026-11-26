@@ -119,7 +119,6 @@ for (const variant of VARIANTS) {
     }
 
     async function startChatAndSend(page: Page, panel: ReturnType<Page["locator"]>, text: string) {
-      await panel.getByRole("button", { name: "Start chat" }).click();
       const composer = page.locator("#agent-composer");
       await expect(composer).toBeEnabled({ timeout: 20_000 });
       await composer.fill(text);
@@ -153,7 +152,7 @@ for (const variant of VARIANTS) {
       await panel2.locator("summary").click();
 
       // Playbook -> composer.
-      await panel2.getByLabel(/Start from playbook/).selectOption("memdiver_start");
+      await panel2.getByRole("button", { name: /^memdiver_start/ }).click();
       await panel2.getByRole("button", { name: "Fill composer" }).click();
       await expect(page.locator("#agent-composer")).toHaveValue(/MemDiver/, { timeout: 10_000 });
 

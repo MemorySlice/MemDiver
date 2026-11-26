@@ -1,8 +1,4 @@
-"""MCP tools: pcap inspection.
-
-Moved verbatim out of ``create_server`` (H12 move-only split); ``register``
-defines them in the order ``create_server`` always used.
-"""
+"""Expose packet capture inspection through MCP."""
 
 import json
 from typing import Optional
@@ -12,7 +8,7 @@ from ._context import ToolContext
 
 
 def register(mcp, ctx: ToolContext) -> None:
-    """Register the MCP tools for: pcap inspection."""
+    """Register the packet capture inspection tool."""
     @mcp.tool()
     def inspect_pcap(
         pcap_path: str,

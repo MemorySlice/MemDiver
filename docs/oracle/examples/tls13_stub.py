@@ -1,11 +1,9 @@
 """TLS 1.3 traffic-secret oracle — fill in the key schedule.
 
-Treats each candidate as a 32- or 48-byte traffic secret (SHA-256 or
-SHA-384 cipher suite), re-derives the record protection keys via
-HKDF-Expand-Label, and attempts to AEAD-decrypt one captured TLS
-record. Returns True on a successful tag verify.
-
-This is a scaffold — the ``_derive_keys`` body is a TODO. Point it at
+This scaffold treats each candidate as a 32- or 48-byte traffic secret.
+The record check requires ``_derive_keys``, which is a placeholder.
+Once the key derivation is implemented, the tag check can verify a
+candidate against a captured record. Point it at
 RFC 8446 §7.1 once you know the AEAD your target uses.
 
 Driven by TOML:

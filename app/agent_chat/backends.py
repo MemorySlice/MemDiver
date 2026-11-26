@@ -1,18 +1,8 @@
-"""Factory of :class:`contracts.AgentBackend` implementations (the one place a kind is
-mapped to a backend class).
+"""Select the assistant backend from provider and runtime settings.
 
-Kinds:
-
-- ``"sdk"``: a real model. ``settings.provider == "anthropic"`` (or no settings) is the
-  Claude Agent SDK (:class:`SdkAgentBackend`); any other provider is the
-  OpenAI-compatible loop (:class:`compat_backend.CompatAgentBackend` over
-  :class:`chat_model.OpenAICompatModel`, endpoint and key resolved server-side from
-  ``env``).
-- ``"scripted"``: the SDK client over a scripted CLI transport (no model).
-- ``"scripted-compat"``: the compat loop over :class:`scripted_model.ScriptedChatModel`
-  (no model, no SDK, no openai).
-
-Both scripted kinds read their script from ``MEMDIVER_AGENT_SCRIPT``.
+The SDK mode uses the Anthropic SDK for the Anthropic provider.
+Other providers use the compatible chat backend. Scripted modes
+take their input from ``MEMDIVER_AGENT_SCRIPT``.
 """
 
 from __future__ import annotations
@@ -32,7 +22,7 @@ SCRIPT_ENV = "MEMDIVER_AGENT_SCRIPT"
 def make_backend(kind: str = "sdk", tool_access: Optional[Mapping[str, str]] = None,
                  settings: Optional[c.AgentSettings] = None,
                  env: Optional[Mapping[str, str]] = None) -> Any:
-    """The backend for ``kind``; ``tool_access`` labels ``tool_call`` events."""
+    """Create a backend for the selected kind and provider settings."""
     env = os.environ if env is None else env
     if kind == "sdk":
         if settings is None or settings.provider == "anthropic":

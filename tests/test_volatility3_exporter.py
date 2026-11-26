@@ -162,7 +162,7 @@ class TestVolatility3Exporter:
         assert "$key" in source
 
     def test_export_generated_yara_carries_pattern_key_locator(self, sample_pattern):
-        """GAP C: the yara fallback must pass through the pattern's locator.
+        """Copy the pattern key locator into the generated YARA rule.
 
         ``vol3_emit`` and the experiment orchestrator enrich the pattern dict
         with ``key_offset``/``key_length``; when no ``yara_rule`` is supplied

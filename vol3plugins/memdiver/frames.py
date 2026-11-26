@@ -25,7 +25,8 @@ Tiers of evidence (decided_by):
 * ``special``: the zero page(s) are ``zero``, never "shared by all".
 
 ``smear_conflict``: a PFN that >= 2 members map while one of their private-VMA PTEs has W=1.
-Acquisition is not atomic, so the frame was reused between the walks: trust neither label.
+This combination is inconsistent in one snapshot. A non-atomic capture can show
+such a conflict. Treat the frame ownership and write state as uncertain.
 
 Caller contract: pass ONE member per address space (dedup tasks by ``mm``). Two threads of
 one process passed as two members make every page look shared.
@@ -122,11 +123,10 @@ def entry_is_writable(entry: Optional[int]) -> bool:
 
 
 def entry_is_dirty(entry: Optional[int], saved_dirty: bool = False) -> bool:
-    """Hardware Dirty, plus the shadow-stack SavedDirty bit when ``saved_dirty`` (pass
-    ``pte_rules_for_kernel(release).saved_dirty``: bit 58 is SavedDirty only on 6.6+).
+    """Read the dirty state of a resident page-table entry.
 
-    Soft-dirty (bit 11, ``clear_refs`` tracking) is NEVER dirty: it records "written since
-    the last clear", and a page that was never written can carry it too.
+    Include the saved-dirty bit when *saved_dirty* is enabled for the
+    kernel. Soft-dirty tracking does not determine the dirty state.
     """
     mask = PTE_DIRTY | (PTE_SAVED_DIRTY if saved_dirty else 0)
     return entry is not None and entry_is_resident(entry) and bool(entry & mask)
@@ -155,7 +155,7 @@ def parse_kernel_release(release: str) -> Optional[Tuple[int, int]]:
 
 
 def pte_rules_for_kernel(release: str) -> PteRules:
-    """The PTE rules of kernel ``release``; an unknown release never applies SavedDirty."""
+    """Select the page-table rules for the release. Skip SavedDirty if unknown."""
     version = parse_kernel_release(release)
     if version is None:
         return PteRules(False, "kernel unknown")
@@ -186,8 +186,11 @@ def rules_for_image(context: Any, kernel: Any) -> PteRules:
 
 
 def entry_phys(entry: int, page_size: int = PAGE_SIZE, phys_bits: int = DEFAULT_PHYS_BITS) -> int:
-    """Physical base of the leaf. Linux stores a PROT_NONE entry's PFN inverted (L1TF):
-    ``pte_pfn()`` XORs the whole entry before masking, and so does this."""
+    """Return the aligned physical base of a page-table leaf.
+
+    Undo the Linux PROT_NONE PFN inversion before applying the
+    physical-address and page-size masks.
+    """
     if entry_is_protnone(entry):
         entry ^= _ENTRY_MASK
     return entry & ((1 << phys_bits) - 1) & ~(page_size - 1)
@@ -309,7 +312,11 @@ def _mapping_frames(layer: Any, start: int, end: int) -> Iterator[PageFrame]:
 
 
 def vma_info(vma: Any) -> VmaInfo:
-    """:class:`VmaInfo` of a vol3 ``vm_area_struct`` (unreadable ``vm_file`` = file-backed)."""
+    """Read a mapping's bounds, flags and file status.
+
+    Treat an unreadable ``vm_file`` as file-backed to avoid classifying it
+    as an anonymous mapping on incomplete evidence.
+    """
     try:
         file_backed = int(vma.vm_file) != 0
     except Exception:  # vol3 raises InvalidAddressException / AttributeError
@@ -374,12 +381,14 @@ def _pointer_pfn(kernel: Any, page_address: int) -> Optional[int]:
 def classify_frames(members: Mapping[Any, Iterable[Tuple[Any, PageFrame]]],
                     zero_pfns: Iterable[int] = (),
                     rules: PteRules = SAFE_RULES) -> FrameClassification:
-    """Label every page of every member (see the module docstring for the tiers).
+    """Classify pages for members with distinct address spaces.
 
-    ``members`` maps a member id (e.g. a pid) to its ``(vma, frame)`` pairs; ``vma`` needs
-    ``vm_flags`` and ``file_backed``. Returns the classified pages (member order, then walk
-    order) and per-member accounting in bytes. ``rules`` says which PTE bits mean dirty (see
-    :func:`pte_rules_for_kernel`); the rules applied are logged once per call.
+    Pass each member's mapping and frame pairs. The mapping must expose
+    ``vm_flags`` and ``file_backed``. Results follow member order and then the
+    frame walk order. The accounting gives byte totals per member.
+
+    Pass *rules* to control which page-table bits indicate a dirty page.
+    The function records those rules once per call.
     """
     vollog.info("%s", describe_rules(rules))
     walked = {member: list(pairs) for member, pairs in members.items()}
@@ -450,9 +459,12 @@ def _private_class(vma: Any, dirty: bool, writable: bool) -> str:
 
 
 def account(pages: Iterable[ClassifiedPage]) -> Dict[str, int]:
-    """Post-mortem smaps of one member, in bytes. ``rss`` excludes the zero page (as smaps
-    does); ``private_*`` split the private classes by the Dirty bit; ``shared`` is shared
-    relative to the group (T1) plus shmem and page-cache file pages."""
+    """Summarize one member's classified bytes.
+
+    Count swapped, nonresident and zero pages separately from RSS. Split
+    private bytes by dirty state. Shared bytes include frames shared within
+    the group, shared memory and file-backed page-cache pages.
+    """
     totals = dict.fromkeys(("rss", "private_dirty", "private_clean", "shared", "swapped",
                             "zero", "not_resident", "smear_conflict"), 0)
     for page in pages:
@@ -471,7 +483,7 @@ def account(pages: Iterable[ClassifiedPage]) -> Dict[str, int]:
 
 
 def private_ratio(accounting: Mapping[str, int]) -> float:
-    """Private bytes / RSS (0.0 for an empty process): the search-space reduction."""
+    """Return private bytes divided by reported RSS, or 0.0 if RSS is zero."""
     rss = accounting.get("rss", 0)
     return (accounting.get("private_dirty", 0) + accounting.get("private_clean", 0)) / rss \
         if rss else 0.0
@@ -479,7 +491,7 @@ def private_ratio(accounting: Mapping[str, int]) -> float:
 
 def pages_at(classification: FrameClassification, member: Any,
              vas: Sequence[int]) -> List[Optional[ClassifiedPage]]:
-    """The classified page holding each ``va`` of ``member`` (``None`` outside every VMA)."""
+    """Return the first matching classified page for each address, or ``None``."""
     rows = [p for p in classification.pages if p.member == member]
     found = []
     for va in vas:

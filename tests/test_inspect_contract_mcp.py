@@ -1,16 +1,8 @@
-"""Characterization tests pinning the MCP inspect surface's CURRENT behavior.
+"""Check MCP inspection payloads at the serialization boundary.
 
-PHASE 0 (additive, test-only): these lock the observable contract of the MCP
-inspect tools at the MCP boundary so a later refactor cannot silently change it.
-
-The MCP tool wrappers in ``mcp_server/server.py`` require the ``mcp`` SDK
-(not installed in CI), so — exactly as ``tests/test_mcp_new_tools.py`` does —
-we exercise the PURE ``mcp_server.tools_inspect`` functions directly. The
-server wrappers call those functions WITHOUT passing ``report_key_status``
-(relying on its default ``True``) and then ``json.dumps(...)`` the returned
-dict. We reproduce that faithfully here: call the tool with no
-``report_key_status`` argument, then round-trip the result through
-``json.dumps`` / ``json.loads`` to mirror the wrapper's serialization.
+Call the tool functions directly with their default key-status option.
+Round-trip each dictionary through JSON as the server wrapper does.
+This checks the payload without starting an MCP server.
 """
 
 import json
@@ -177,11 +169,7 @@ def test_mcp_search_bytes_honours_pattern_format(
 def test_mcp_search_bytes_auto_reports_the_resolved_format(
     mcp_search_bytes, token_dump
 ):
-    """``auto`` tells the agent which reading it got, not which it asked for.
-
-    An agent cannot see the search box, so the echoed pair is its ONLY way to
-    know whether ``deadbeef`` was read as four bytes or eight characters.
-    """
+    """Report the resolved text format and preserve the requested auto format."""
     res = json.loads(mcp_search_bytes(
         dump_path=token_dump, pattern_hex="SECRET", pattern_format="auto"))
     assert res["pattern_format"] == "text"
@@ -190,14 +178,7 @@ def test_mcp_search_bytes_auto_reports_the_resolved_format(
 
 
 def test_mcp_search_bytes_defaults_to_hex_not_auto(mcp_search_bytes, token_dump):
-    """Back-compat, and the property that keeps an agent predictable.
-
-    Every MCP client written before this change omits ``pattern_format``. The
-    default therefore has to be ``hex``: under ``auto``, an odd-length hex
-    string — today an explicit error — would become a text search reporting a
-    confident "0 hits" for a needle nobody asked for, and an agent has no way
-    to notice that.
-    """
+    """Default to hexadecimal search and reject malformed hexadecimal input."""
     ok = json.loads(mcp_search_bytes(
         dump_path=token_dump, pattern_hex="534543524554"))
     assert ok["pattern_format"] == "hex"

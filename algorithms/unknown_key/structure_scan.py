@@ -1,4 +1,4 @@
-"""Structure scanning algorithm — identify known data structures in memory.
+"""Find candidate structures in memory by signatures and entropy.
 
 Combines entropy analysis with structure overlay matching to find regions
 that match known cryptographic or protocol-specific memory layouts.
@@ -20,7 +20,9 @@ the high-entropy region it sits in):
    Inside it, at most ``span - S + 1`` (<= 63) offsets are probed per size;
    an offset passes when its ``S`` bytes look random (collision count within
    the uniform-random bound, both edge blocks random-looking). The largest
-   passing size wins, preferring 16- then 8-aligned offsets; ONE bounded
+   passing size wins within the first successful alignment tier. The
+   scan tries 8-byte alignment, then 4-byte alignment, then any offset.
+   Within a size and tier, it prefers 16-byte alignment. One bounded
    :func:`best_match_structure` call (on just those ``S`` bytes, against the
    structures of that size) names it.
 3. **Bulk.** Regions longer than any structure plus the tolerance (encrypted
@@ -29,8 +31,10 @@ the high-entropy region it sits in):
 4. **Magic.** Structures with an exact ``equals`` field (e.g.
    ``elf64_header``) are found by a ``find`` of the magic over the whole
    buffer, independent of entropy.
-5. **Confidence** = shape fit (span vs size, randomness) x constraint score.
-   At most :data:`MAX_MATCHES` matches (``truncated`` in metadata).
+5. **Confidence.** For entropy matches, multiply the shape fit by the
+   constraint score. Signature matches use the constraint score alone.
+   The result has at most :data:`MAX_MATCHES` matches and uses the
+   ``truncated`` flag to report a scan limit.
 
 ``dump_data`` may be any buffer (``bytes``, ``bytearray``, ``mmap``,
 ``memoryview``).
@@ -202,7 +206,7 @@ class StructureScanAlgorithm(BaseAlgorithm):
 
     def _magic_matches(self, data, candidates: Sequence[StructureDef],
                        state: _ScanState) -> None:
-        """Every occurrence of each structure's magic, scored in place."""
+        """Score signature occurrences up to the per-structure and overall limits."""
         for struct_def in candidates:
             signature = magic_signature(struct_def)
             if signature is None:
@@ -227,7 +231,7 @@ class StructureScanAlgorithm(BaseAlgorithm):
 
     def _shape_matches(self, data, candidates: Sequence[StructureDef],
                        state: _ScanState) -> None:
-        """One match per high-entropy region whose span fits a structure size."""
+        """Report at most one validated match per eligible high-entropy region."""
         by_size = _structures_by_size(candidates)
         if not by_size:
             return
@@ -305,7 +309,7 @@ class StructureScanAlgorithm(BaseAlgorithm):
 
 
 def _infer_protocol(version: str) -> str:
-    """Protocol filter from ``context.protocol_version`` (unchanged rules)."""
+    """Return the TLS or SSH filter, or an empty string for other versions."""
     if version.startswith("TLS") or version in ("12", "13"):
         return "TLS"
     if version.startswith("SSH") or version == "2":
@@ -402,12 +406,10 @@ def _iter_find(data, needle: bytes) -> Iterator[int]:
 
 
 def _best_probe(data, start: int, stop: int, sizes: Sequence[int]) -> Optional[_Probe]:
-    """Largest size with a random-looking window, best alignment tier first.
+    """Return the first passing probe in alignment and descending size order.
 
-    Tiers (8-, then 4-aligned, then any start) come before size: next to a
-    pointer or a single zero byte a window shifted by a few bytes can still
-    look random at its edges, but a shifted window on the 8-byte grid has a
-    whole neighbour word at an edge and fails. (None if nothing passes.)
+    Try 8-byte alignment, then 4-byte alignment, then any remaining start.
+    Return ``None`` if every probe fails.
     """
     lo = max(0, min(start, stop - max(sizes)))
     hi = min(len(data), max(stop, start + max(sizes)))
@@ -457,7 +459,7 @@ def _edges_look_random(window: bytes) -> bool:
 
 
 def _looks_random_block(block: bytes) -> bool:
-    """False for typical non-key bytes: repeats (zeros, padding, text), the
+    """Return false for typical non-key bytes: repeats (zeros, padding, text), the
     ``00 00`` of a user-space pointer's high bytes, all-printable ASCII.
 
     A uniform random 8-byte block fails with probability ~0.5%.

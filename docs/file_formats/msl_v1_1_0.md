@@ -1,6 +1,6 @@
 # Memory Slice (.msl) — Specification v1.1.0 (binary format 1.1)
 
-MemDiver's native snapshot format. Container for memory regions, module tables, process identity, thread contexts, VAS maps, connection tables, handle tables, key hints, provenance metadata and appended extension segments with BLAKE3 integrity chaining.
+MemDiver's native snapshot format. Container for memory regions, module tables, process identity, thread contexts, VAS maps, connection tables, handle tables, key hints, provenance metadata and appended extension segments with integrity checks. BLAKE3 is the default hash algorithm.
 
 This is the 1.1.0 mirror. The previous mirror, [msl_v1_0_0.md](msl_v1_0_0.md), describes the 1.0.0 document and the pre-1.1 MemDiver behaviour (header-count patching, 40-byte EoC, pointer-graph appendix); it is kept for reference only.
 
@@ -12,11 +12,29 @@ This document describes MemDiver's implementation of the Memory Slice format def
 - **Spec document version:** 1.1.0 (Working Draft, 2026-10-23; §15 Revision History)
 - **Binary format code** (file header offset `0x0A`): `0x0101` (major `0x01`, minor `0x01`; the spec calls this "v1.1")
 
-With 1.1.0 the document version and the on-wire code finally agree on the minor number. The spec's version rule (§3.4) is: an unknown **major** SHOULD be rejected; an unknown **minor of a known major MUST parse**, because minor revisions only add block types, reserved-field semantics and optional structures that an older consumer skips by the usual rules (`BlockLength` for unknown types, reserved fields ignored). Files that use any 1.1 feature — extension segments, EoC `BlockCount`, `HashAlgo`, Thread Context, VAS Map `NameSource`, blocks `0x0054` / `0x0059`–`0x005B`, page state NotResident — SHOULD write `0x0101`; files written as `0x0100` remain valid and MemDiver reads both.
+The document version is 1.1.0. The file header carries binary format
+`0x0101`. Section 3.4 of the specification gives the version rules:
 
-What changed between 1.0.0 and 1.1.0 (spec §15), in the order this mirror covers it: EoC `BlockCount` at `+0x28` with the header count never patched; extension segments and the End-of-Extension block `0x0FFE`; the VAS Map payload defined with `NameSource`; Thread Context `0x0011`; the new blocks `0x0059`–`0x005B` (and `0x0054` Connectivity Table); page state `11` = NotResident; the header `HashAlgo` selector.
+- A reader SHOULD reject an unknown major version.
+- A reader MUST parse an unknown minor version of a known major version.
+  Skip unknown block types by `BlockLength` and ignore reserved fields.
+- A writer that uses a version 1.1 feature SHOULD write `0x0101`.
+  MemDiver also reads files written as `0x0100`.
 
-MemDiver implements the spec's consumer requirements (§14.2) in full. Every reader path takes the *effective* VAS Map, the last one in file order across the capture segment and the verified (and verified sealed) extension segments (`MslReader.effective_vas_map()`; `collect_vas_map()` still returns the raw capture-segment list). The producer (§14.1) supports both Analysis-mode and Investigation-mode acquisition: Process Identity, Module List Index, Module Entry, System Context, Process/Connection/Handle/Connectivity tables, Memory Region (with the four-state page model), Key Hint, Related Dump, Import Provenance, VAS Map, and End-of-Capture; analysis-derived data (the pointer graph) goes into an extension segment. Per-block payload compression (§4.2.1) and full-container AEAD encryption (§10) are emitted by the writer and consumed by the reader.
+Version 1.1 defines the End-of-Capture block count, extension segments,
+`NameSource` in the VAS Map, Thread Context, and the NotResident page state.
+It also defines the `HashAlgo` selector and the block types listed below.
+
+Use `MslReader.effective_vas_map()` to read the last eligible VAS Map in
+file order. This includes the capture segment and verified extension
+segments, including verified sealed segments. Use `collect_vas_map()` to
+get the capture segment's VAS Map entries.
+
+The writer supports Analysis-mode and Investigation-mode captures. See
+the block table for the process, module, and system metadata these files
+can carry. MemDiver writes the pointer graph in an extension segment.
+The reader and writer support per-block compression and full-container
+authenticated encryption.
 
 ## Implementation status
 
@@ -28,12 +46,22 @@ The 1.0.0 mirror documented behaviour that 1.1.0 changes. The new behaviour, per
 |---|---|---|
 | Header `BlockCount` (`0x39`) | treated as reserved; count known only after patching / not written | the **exact** capture-segment count (EoC included) when known at header-write time, else `0`; **never patched** afterwards (header bytes are covered by Block 0's `prev_hash` and by `FileHash`) |
 | EoC payload | 40 bytes (`file_hash` + `acq_end`) | **48 bytes**: `file_hash`, `acq_end`, `block_count` at `+0x28` (exact, always known at EoC time), 4 reserved. A 40-byte EoC from older files is still accepted and reads as count unknown |
-| Pointer graph `0x1003` | "appendix" block after EoC with zero `prev_hash`, outside the chain | an **extension segment** chained from the EoC block (`prev_hash` = BLAKE3 of the EoC block; zero inside an encrypted container) and terminated by End-of-Extension `0x0FFE` |
+| Pointer graph `0x1003` | "appendix" block after EoC with zero `prev_hash`, outside the chain | an **extension segment** chained from the EoC block (`prev_hash` = hash of the EoC block using the header selector, or zero inside an encrypted container) and terminated by End-of-Extension `0x0FFE` |
 | VAS Map names | trusted by inference (provenance marker / live capture) | trusted by **`NameSource`** (`Live` / `SourceMetadata`); the old inference is the fallback when `NameSource` is `Unspecified` (0), which is what every pre-1.1 file carries |
 | `verify_chain` | `prev_hash` chain up to and including EoC | `prev_hash` chain, **`FileHash`**, both **block counts** (header and EoC, each when non-zero, against the parsed count), and then every **extension segment** (chain continuity, `SegmentHash`, `BlockCount`); a segment that fails or is unterminated is trailing data, never presented as verified |
 | Header `version` | writes `0x0101` | writes `0x0101`; reads any `0x01xx` (minor MUST-parse rule) and rejects other majors |
 
-**Encryption (§10).** Both cipher suites (AES-256-GCM, XChaCha20-Poly1305), both KDFs (raw key, Argon2id passphrase), and HKDF-BLAKE3 key derivation ship in the base install (`cryptography`, `PyNaCl`, `argon2-cffi`, `blake3`). KeyEncap=None and X25519 work out of the box. Post-quantum key encapsulation — ML-KEM-768, ML-KEM-1024, and the recommended X25519+ML-KEM-768 hybrid — requires the optional `[crypto]` extra (`liboqs-python`); without it those mechanisms report unavailable and raise a clean error. The reader exposes a `TagStatus` (`VALID` / `CORRUPTED` / `MISSING_KEY` / `NOT_ENCRYPTED`) so consumers can communicate the AEAD verification outcome. Per §10.6, encrypted files carry zero `PrevHash` on every block — capture segment and extension segments alike — and an EoC `FileHash` computed over plaintext; `verify_chain` skips the chain-continuity check for encrypted files (§14.2 rule 16) and relies on the AEAD tag, but still checks `FileHash`, the block counts and each segment's `SegmentHash` / `BlockCount` after decryption.
+**Encryption (§10).** MemDiver supports AES-256-GCM and
+XChaCha20-Poly1305. Use a raw key or an Argon2id passphrase where the
+container specifies that KDF. The base install includes the Python
+dependencies, including `liboqs-python`. ML-KEM-768, ML-KEM-1024, and the
+X25519+ML-KEM-768 hybrid also require a compatible native liboqs library.
+An unavailable mechanism returns an error when requested.
+
+Encrypted files store zero `PrevHash` for every block. After decryption,
+`verify_chain` checks the plaintext `FileHash`, the block counts, and each
+extension's `SegmentHash` and `BlockCount`. The AEAD tag supplies the
+authenticated integrity check for the encrypted stream.
 
 **Implementation note — verify once, then seek (no format change).** The reader no longer decrypts the container into RAM. On `open()` it verifies the single AEAD tag in one bounded, streamed pass over the memory-mapped ciphertext (1 MiB slices; AES-256-GCM via an incremental GCM decryptor whose output is discarded, XChaCha20-Poly1305 via Poly1305 over `AAD ‖ pad ‖ ciphertext ‖ pad ‖ lengths` without decrypting), and only after a valid tag serves plaintext ranges by decrypting them on demand with the AEAD's underlying stream cipher: AES-GCM (96-bit nonce) ciphertext block *i* uses counter block `nonce ‖ be32(2 + i)` with the GCM `inc32` rule; XChaCha20 uses ChaCha20 under the HChaCha20 sub-key with IETF nonce `0⁴ ‖ nonce[16:24]` and block counter `1 + i` (block 0 is the Poly1305 key). Limits follow the ciphers: 2^39 − 256 bits (≈64 GiB) per message for GCM, 64 × (2^32 − 1) bytes (≈256 GiB) for XChaCha20. Read-side RAM is O(cache) — a 16 × 256 KiB page LRU plus the requested range — instead of 1–2× the file size. A tampered ciphertext, tag or AAD still yields `TagStatus.CORRUPTED` with no plaintext exposed. Because decrypted bytes are re-read from the file after verification, the reader records `(st_dev, st_ino, st_size, st_mtime_ns, st_ctime_ns)` of the open descriptor before the verification pass and re-checks it after every ciphertext read, failing with `MslSourceChangedError` on any change. **Residual risk:** an in-place modification that leaves all of those fields unchanged (same-tick writes on coarse-timestamp filesystems, writes through another process's shared mapping not yet reflected in the inode, or a privileged actor manipulating the clock) is not detected, and such bytes would decrypt to unauthenticated plaintext; truncating the file under the mapping can raise `SIGBUS`, as for plaintext files. Reopening re-verifies. The legacy one-shot decrypt (`aead_decrypt` over the whole ciphertext) remains available for debugging via `MEMDIVER_MSL_DECRYPT_ONESHOT=1`. On the write side, in-memory `write()` (no streamed regions) still encrypts the full plaintext block stream in one shot; streamed writes do not buffer (next note).
 
@@ -50,10 +78,10 @@ Two reader-side compatibility quirks remain by design:
 
 ## Design goals
 
-- **Streaming-friendly** — writers finalize a BLAKE3 file hash without rewinding.
+- **Streaming-friendly** — writers finalize the file hash without rewinding.
 - **Compression-agnostic** — each block carries its own codec (`none`, `zstd`, `lz4`) via flag bits.
 - **Forward-compatible** — unknown block types fall back to `GenericBlock`.
-- **Integrity-first** — each block carries a BLAKE3 of the previous block, producing a per-file hash chain whose capture part is sealed by `END_OF_CAPTURE` and which continues unbroken through every extension segment.
+- **Integrity-first** — each block in an unencrypted container carries the hash of the previous block, producing a per-file hash chain whose capture part is sealed by `END_OF_CAPTURE` and which continues unbroken through every extension segment.
 - **Append-only enrichment** — derived data is added after the capture in self-delimiting, self-verifying extension segments; the header and the capture segment are never rewritten.
 
 ## Constants
@@ -85,12 +113,14 @@ Layout per spec §3.1 (Table 3). The 1.0.0 reader (`msl/reader.py:90-122`) treat
 | 0x34 | 4 | pid | process ID |
 | 0x38 | 1 | clock_source | clock-source identifier |
 | 0x39 | 4 | block_count | number of capture-segment blocks **including EoC**; `0` = unknown. **Never patched after writing.** Extension-segment blocks are never counted |
-| 0x3D | 1 | hash_algo | integrity hash selector (spec Table 11a): `0x00` BLAKE3 (default, what MemDiver writes), `0x01` SHA-256, `0x02` SHA-512/256. Applies to `prev_hash`, `FileHash`, `SegmentHash`, `DiskHash`; never to HKDF-BLAKE3 key derivation |
+| 0x3D | 1 | hash_algo | integrity hash selector (spec Table 11a): `0x00` BLAKE3 (writer default), `0x01` SHA-256, `0x02` SHA-512/256. Applies to `prev_hash`, `FileHash`, `SegmentHash`, `DiskHash`; never to HKDF-BLAKE3 key derivation |
 | 0x3E | 2 | reserved | zero-filled |
 
 **BlockCount semantics (spec §3.1).** A producer that does not know the count when it writes the header (streaming acquisition) MUST write `0` and MUST NOT patch the field later — the header is covered by Block 0's `prev_hash` and by the EoC `FileHash`, so a patch would invalidate both. The exact count is always known when the EoC block is written and goes into the EoC `BlockCount` (see below). Every non-zero count, header or EoC, MUST equal the number of capture-segment blocks actually parsed (EoC included); otherwise the file is truncated or corrupt (consumer rule 13). MemDiver writes the exact count in **both** places (it knows the block list before writing the header) and `verify_chain` checks both.
 
-When the `ENCRYPTED` flag bit is set, `MslReader` does not raise: it opens the file (which must declare `HeaderSize=128`), parses the 64-byte encryption extension at 0x40, and tries to decrypt with the key material passed to the constructor (`key=`, `passphrase=`, `kem_private_key=`). The outcome is reported in `reader.tag_status`: `VALID` (tag verified, blocks readable), `MISSING_KEY` (no matching key material, or an unavailable algorithm such as ML-KEM without liboqs), or `CORRUPTED` (wrong key, tampered ciphertext/AAD, or a malformed header code). Only `VALID` exposes blocks; otherwise the block walk is empty.
+For a valid encrypted header, `MslReader` parses the 64-byte extension at
+`0x40`. The header must declare `HeaderSize=128`. The reader attempts
+decryption with the key material passed to the constructor (`key=`, `passphrase=`, `kem_private_key=`). The outcome is reported in `reader.tag_status`: `VALID` (tag verified, blocks readable), `MISSING_KEY` (no matching key material, or an unavailable algorithm such as ML-KEM without liboqs), or `CORRUPTED` (wrong key, tampered ciphertext/AAD, or a malformed header code). Only `VALID` exposes blocks; otherwise the block walk is empty.
 
 ## Block header (80 bytes)
 
@@ -106,7 +136,7 @@ Layout verified against `msl/reader.py:124-139`.
 | 0x0E | 2 | padding / reserved | zero-filled |
 | 0x10 | 16 | block_uuid | UUID |
 | 0x20 | 16 | parent_uuid | UUID of referenced parent block (optional) |
-| 0x30 | 32 | prev_hash | BLAKE3 (or the header's `hash_algo`) of the previous block on disk; Block 0 hashes the file header. The chain runs through `END_OF_CAPTURE` and continues into extension segments. All zero when `ENCRYPTED` |
+| 0x30 | 32 | prev_hash | hash of the previous block on disk using the header's `hash_algo`; Block 0 hashes the file header. The chain runs through `END_OF_CAPTURE` and continues into extension segments. All zero when `ENCRYPTED` |
 
 Compression is encoded in `flags`, not in a dedicated codec field:
 

@@ -1,21 +1,19 @@
 # Library quickstart
 
-Beyond the CLI, web UI, and MCP server, MemDiver can be used as a **Python library**.
-After installation the top-level `memdiver` package re-exports a supported public API for
-opening dumps, converting them to the `.msl` container format, parsing containers, and
-running analysis — without reaching into internal modules.
+Use the `memdiver` Python package to open dumps, convert and read Memory
+Slice containers, and run analysis.
 
-The library is at **full feature parity** with the other surfaces: the same
-surface-agnostic producers that back the CLI, web, and MCP surfaces are re-exported under
-`memdiver.services` (and the most-used ones are lifted onto the `memdiver` top level). See
-[Structured services](#structured-services-full-feature-parity) below.
+Use `memdiver.services` for structured analysis results. The CLI, Web API,
+and MCP server call many of the same services. The top-level package exports
+the most common operations. See
+[Structured services](#structured-services-full-feature-parity).
 
 ```bash
-pip install memdiver   # lean: pulls only the library/CLI core, not the web/MCP/UI stack
+pip install memdiver
 ```
 
-The plain install is all a library user needs — the FastAPI web UI, MCP server, and the
-Marimo UI live behind the `[api]`, `[mcp]`, `[marimo]` extras.
+The base installation includes the library, CLI, Web backend, and MCP server.
+Install `memdiver[marimo]` to use the Marimo sandbox or case explorer.
 
 ```python
 import memdiver
@@ -24,9 +22,9 @@ print(memdiver.__all__)   # the supported public surface
 ```
 
 :::{note}
-Only the names in `memdiver.__all__` are the supported API. Everything else under
-`memdiver.*` (e.g. `memdiver.api`, `memdiver.engine.*` internals) is an implementation
-detail and may change between releases.
+Use `memdiver.__all__` and `memdiver.services.__all__` to find the supported
+entry points. Internal modules such as `memdiver.engine` can change between
+releases.
 :::
 
 ## Open a dump
@@ -49,8 +47,11 @@ with memdiver.open_dump(Path("secret.msl"), passphrase=b"hunter2") as src:
     data = src.read_all()
 ```
 
-`read_range`/`read_all`/`find_all`/`size` also accept a `view` argument (`"raw"` or
-`"vas"`) to switch between the file bytes and the flattened captured-memory projection.
+Pass `view` to `read_range()`, `read_all()`, or `find_all()` to choose a byte
+view supported by the source. For example, `raw` means file bytes and
+`vas` means the flattened captured-memory view. Use `size_for(view)` to
+get the size of a specific view. The `size` property reports the default
+view's size.
 
 ## Import a raw dump into `.msl`
 
@@ -82,7 +83,7 @@ from pathlib import Path
 import memdiver
 
 with memdiver.MslReader(Path("capture.msl")) as reader:
-    header  = reader.file_header()
+    header  = reader.file_header
     modules = reader.collect_modules()
     procs   = reader.collect_processes()
     hints   = reader.collect_key_hints()
@@ -101,7 +102,7 @@ callback (see `memdiver.AutoFloorResult` for the return shape):
 
 ```python
 import memdiver
-result = memdiver.run_auto_floor(variance, reference_data, num_dumps, oracle, ...)
+result = memdiver.run_auto_floor(variance, reference_data, num_dumps, oracle)
 print(result)   # AutoFloorResult
 ```
 
@@ -111,12 +112,11 @@ candidate reduction, oracle wiring) — the same compute the CLI's `auto-floor` 
 runs — call the `memdiver.services.auto_floor` producer described next.
 
 (structured-services-full-feature-parity)=
-## Structured services (full feature parity)
+## Structured services
 
 Every MemDiver capability is backed by one **producer** function shared by all surfaces.
-The library reaches the whole set through `memdiver.services` (and the most-used producers
-are lifted onto the top level, e.g. `memdiver.session_info_result`). This is the same
-compute the CLI/web/MCP presenters route to — the library is not a reduced subset.
+Call a shared service through `memdiver.services`. The top-level package
+also exports common services such as `memdiver.session_info_result`.
 
 The `*_result` producers return a `ServiceResult`: a `payload` plus a `status` block that
 records key/decrypt state, so an encrypted-but-locked dump is reported explicitly instead
@@ -163,16 +163,14 @@ import memdiver
 
 report = memdiver.consensus(dump_paths=["a.msl", "b.msl"], output_dir="out/")
 sweep  = memdiver.n_sweep(source_paths=["a.msl", "b.msl"], oracle_path="oracle.py",
-                          output_dir="out/", n_values=[2, 4])
+                          output_dir="out/", n_values=[1, 2])
 ```
 
 `memdiver.services.__all__` lists every producer available on the library surface.
 
 ## Dependency notes
 
-The base install is lean: `pip install memdiver` pulls only the library + CLI core (numpy,
-the container codecs, the crypto stack, DuckDB/Polars for analysis) — **not** the web/MCP/UI
-stack. The FastAPI web UI (`[api]`), MCP server (`[mcp]`), and the Marimo (`[marimo]`)
-UI are opt-in extras (`[all]` installs every interface). The
-dependency-light building blocks — `memdiver.detect_format`, `memdiver.MslReader`,
-`memdiver.MinidumpReader` — only need `numpy` and the container codecs at runtime.
+The base installation includes the format readers, container codecs,
+cryptography, analysis dependencies, Web backend, and MCP server.
+Image profiling and disassembly require optional dependencies. See the
+[installation table](index.md#install) for the extras.

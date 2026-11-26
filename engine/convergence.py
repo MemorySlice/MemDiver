@@ -1,12 +1,9 @@
-"""Convergence sweep — measure detection quality vs number of dumps.
+"""Measure detection quality by number of input dumps.
 
-Builds consensus at increasing N values and tracks precision, recall,
-false positives, and decryption verification at each point. By default the
-consensus grows incrementally over ascending N (each dump read once, see
-:class:`_ByteMoments`); ``exact=True`` keeps the historical per-N two-pass
-build, bit-identical to ``ConsensusVector.build(dump_paths[:n])``. The
-user-facing n-sweep (driven by the ``memdiver n-sweep`` CLI) lives in
-``engine/nsweep.py`` and does not share code with this file.
+Track precision, recall, false positives, and optional verification at
+each checkpoint. By default, accumulate integer byte moments as the
+dump count grows. Use ``exact=True`` to rebuild the two-pass consensus
+for each checkpoint.
 """
 
 import logging

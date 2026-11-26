@@ -102,16 +102,10 @@ def _validate_section(
 
 
 def validate_config(cfg: Dict[str, Any]) -> Tuple[bool, List[str]]:
-    """Validate a configuration dictionary against the MemDiver schema.
+    """Check the supplied settings and return a success flag and errors.
 
-    Unknown keys produce warnings (logged) but not errors,
-    for forward-compatibility with newer config versions.
-
-    Args:
-        cfg: Configuration dictionary to validate.
-
-    Returns:
-        Tuple of (is_valid, error_messages).
+    Validate the fields that are present, including nested sections.
+    Log unknown settings as warnings and continue.
     """
     errors: List[str] = []
     _validate_section(cfg, CONFIG_SCHEMA, "", errors)

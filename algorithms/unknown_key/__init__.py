@@ -1,1 +1,1 @@
-"""Unknown-key algorithms - detect keys without ground truth."""
+"""Generate key candidates without requiring known keys."""

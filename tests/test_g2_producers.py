@@ -1,14 +1,7 @@
-"""Unit tests for the Phase-1 (G2) ServiceResult producers.
+"""Check inspection and cross-reference service results and legacy payloads.
 
-These cover the producers introduced to eliminate the "presentation-in-core"
-leak: ``entropy_result`` / ``strings_result`` / ``detect_format_result`` in
-``app.tools_inspect`` and ``get_cross_references_result`` /
-``identify_structure_result`` in ``app.tools_xref``.
-
-Each producer returns a status-carrying ``ServiceResult`` on success and RAISES
-a ``CapabilityError`` subclass for the hard-error cases the legacy shims used to
-return as ``{"error": ...}`` dicts. The deprecated shims are exercised too, to
-lock the "shim renders the legacy dict" backward-compatibility contract.
+Successful calls return a ``ServiceResult``. Hard errors raise typed
+capability errors. Adapter tests check the original dictionary shape.
 """
 
 import sys

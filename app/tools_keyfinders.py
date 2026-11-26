@@ -70,7 +70,7 @@ ProgressFn = Callable[[float, str], None]
 
 
 def _finders() -> Dict[str, Any]:
-    """Registry algorithms living in the key-finder package, by name."""
+    """Return registered key-finder algorithms by name."""
     from memdiver.algorithms.registry import get_registry
 
     return {a.name: a for a in get_registry().list_all()
@@ -134,7 +134,7 @@ def _parameters(finder: Any) -> List[Dict[str, Any]]:
 
 
 def keyfinders_list_result() -> "ServiceResult":
-    """Every key finder with its description, mode and ``params`` it understands."""
+    """List key finders with their description, mode, and supported parameters."""
     rows = [{"name": f.name, "description": f.description, "mode": f.mode,
              "module": type(f).__module__, "parameters": _parameters(f)}
             for f in sorted(_finders().values(), key=lambda f: f.name)]
@@ -464,16 +464,18 @@ def keyfinders_scan_result(
     limit: int = DEFAULT_LIMIT, candidates_out: Optional[str] = None,
     annotate: bool = True, progress: Optional[ProgressFn] = None,
 ) -> "ServiceResult":
-    """Scan the CAPTURED bytes of a dump with key finders.
+    """Scan the captured bytes of a dump with the selected key finders.
 
-    ``view`` / ``offset`` / ``length`` select the window in the chosen view's
-    coordinates (default: ``va`` for an ``.msl`` or ``.mdview``, ``raw`` for a flat
-    file; ``vas`` is also offered for an ``.msl``). Each row carries ``addr`` +
-    ``space`` + ``location``, ``length``, ``confidence``, finder ``metadata``,
-    ``heap`` and ``region`` context, plus ``va`` and ``vas_offset``. ``coverage``,
-    ``truncated`` and ``candidates`` (the ``regions`` of a ``candidates.json``,
-    offsets into the flat reference stream) are always present. With ``case_dir`` the
-    rows become the ``key_hits`` table (and, with ``annotate``, ``key_hit`` entries).
+    *view* selects the coordinate system for *offset* and *length*. The
+    default is ``va`` for MSL and image views and ``raw`` for flat files.
+    MSL also supports ``vas``.
+
+    Each hit gives its location and length, confidence, and any available
+    region and heap context. The report includes coverage and truncation.
+    Its candidate rows use offsets in the flat reference stream.
+
+    With *case_dir*, store the hits in the ``key_hits`` table. Set *annotate*
+    to also write ``key_hit`` annotations.
     """
     from memdiver.core.dump_source import open_dump
 

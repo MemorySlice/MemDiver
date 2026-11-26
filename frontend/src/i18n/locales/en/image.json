@@ -82,6 +82,7 @@
     "openNoProfile": "Kernel view without profile",
     "openDraft": "Open kernel view with ISF draft",
     "noProfileHint": "Walks the page tables directly. Without a PGD the backend searches for a verified paging root, which can take several seconds.",
+    "pagingAdvanced": "Advanced paging settings",
     "paging": "Paging (optional)",
     "pgdPhys": "PGD physical address (hex)",
     "pgdPlaceholder": "0x1a2b3000",
@@ -95,6 +96,26 @@
     "draftTitle": "ISF draft"
   },
   "processes": {
+    "source": "Process source",
+    "retry": "Retry",
+    "partial": "This inventory stopped early. Some processes may be missing.",
+    "crossCheck": "Cross-check with pslist · {{missing}} only in pslist, {{extra}} only here",
+    "crossCheckTitle": "Process cross-check",
+    "crossCheckCount": "{{shown}} of {{total}} observed PIDs",
+    "crossCheckIncomplete": "Incomplete sources ({{sources}}). Missing entries from those sources are marked unknown.",
+    "crossCheckEmpty": "No matching processes.",
+    "crossCheckFilter": "Filter rows",
+    "crossCheckRerun": "Re-run",
+    "crossCheckExport": "Export",
+    "onlyDisagreements": "Only disagreements",
+    "presence": { "present": "Seen", "absent": "Missing", "unknown": "Unknown" },
+    "pslistOnly": "Only in pslist",
+    "sourceOnly": "Only in {{source}}",
+    "dismiss": "Dismiss",
+    "showMore": "Show more",
+    "scope": "Scope",
+    "scopeProcess": "This process",
+    "scopeSiblings": "All siblings ({{count}})",
     "openVol3": "Run Vol3 plugin…",
     "vol3ForPid": "Run Vol3 on PID {{pid}}",
     "flat": "Flat",
@@ -139,6 +160,24 @@
     "open": "Open Image panel",
     "profileTitle": "Kernel profile",
     "viewTitle": "View",
+    "viewChoice": "What do you want to open?",
+    "viewOptions": {
+      "kernel": {
+        "label": "Kernel view",
+        "description": "Kernel addresses, processes, symbols and Volatility plugins. Requires a kernel profile.",
+        "action": "Open kernel view"
+      },
+      "physical": {
+        "label": "Physical view",
+        "description": "Raw physical memory as captured.",
+        "action": "Open physical view"
+      },
+      "walk": {
+        "label": "Page-table walk",
+        "description": "Find a paging root and open a kernel view without a profile.",
+        "action": "Walk page tables"
+      }
+    },
     "lookupProfile": "Find or build profile"
   },
   "siblings": {

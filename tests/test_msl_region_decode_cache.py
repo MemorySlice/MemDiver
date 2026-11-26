@@ -1,11 +1,7 @@
-"""A MEMORY_REGION's PageStateMap is decoded once per reader.
+"""Check that repeated region queries share the first decoded page map.
 
-``decode_memory_region`` used to decode the map twice (intervals, then the
-per-page list), and ``iter_region_headers`` re-read and re-decoded every
-region on every pass. Now the per-page list is expanded from the intervals,
-decoded regions are cached per block and shared with ``collect_regions``,
-and captured-page counts come from the intervals. These tests pin both the
-"decoded once" property and that every derived answer is unchanged.
+Compare the derived values across passes and verify one decode per
+memory-region block.
 """
 
 from __future__ import annotations
@@ -71,7 +67,7 @@ def _per_page_runs(states):
 
 
 def test_decode_memory_region_decodes_the_map_once(mixed_msl, monkeypatch):
-    """Counted in BOTH modules: the old per-page list re-decoded via page_map."""
+    """Count page-map decodes in the reader and the page-map helper."""
     calls = []
     real = page_map_mod.decode_page_intervals
 
@@ -116,7 +112,7 @@ def test_close_drops_the_decoded_region_cache(mixed_msl):
 
 
 def test_iteration_output_matches_a_fresh_decode(mixed_msl):
-    """The cached regions equal what decoding each block afresh produces."""
+    """Compare cached regions with a fresh decode of each block."""
     with MslReader(mixed_msl) as reader:
         cached = list(reader.iter_region_headers())
         fresh = [decoders_mod.decode_memory_region(r.block_header,

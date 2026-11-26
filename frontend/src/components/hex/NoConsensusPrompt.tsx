@@ -23,37 +23,10 @@ interface Props {
 }
 
 /**
- * The multi-dump viewers' "there is no usable consensus here" empty state.
+ * Show why the current selection has no usable consensus.
  *
- * Not a toast and not a blank grid. Without a consensus every byte is
- * unclassified, so an overlay would render a plain hex dump that silently reads
- * as "nothing varies" — the single most misleading thing these panes can show.
- * With a consensus built over OTHER dumps it is worse: the classes, the gaps
- * and the "Differs" rings are all confidently wrong, and nothing on screen says
- * so. An empty state carrying the action is the honest alternative.
- *
- * Shared by `HexOverlayPane` and `MultiHexViewer` so the fence cannot drift
- * into two different answers to the same question, and so the testids the E2E
- * specs key on (`hex-overlay-no-consensus` / `hex-overlay-run-consensus`)
- * describe one component rather than two copies of it.
- *
- * ── Why the failure is told HERE ─────────────────────────────────────────────
- * `ConsensusErrorBanner` says the same thing for the same store field, but it
- * is mounted PAST each viewer's `consensusUsable` fence — so it is unreachable
- * in exactly the case where the analyst pressed the button on this screen. A
- * build started from here and failed used to re-enable the button and change
- * nothing else: the click looked like it had been swallowed, and the only
- * report of what went wrong was in the Dumps sidebar on another tab.
- *
- * The two components do not merge, because they state different facts. Past
- * the fence a failed rebuild means "the bytes below are still the PREVIOUS
- * build's"; here there is no previous build to fall back to, and the sentence
- * that matters is simply why the attempt failed.
- *
- * `error` is orthogonal to `variant` rather than a third value of it: the
- * variant says what is on the shelf, the error says what happened the last time
- * anyone asked. The store clears `error` at the start of every run, so a
- * message on screen always describes the most recent attempt.
+ * Distinguish a missing build from a build for another selection.
+ * Show the most recent error separately and offer a retry.
  */
 export function NoConsensusPrompt({ paths, variant = "missing" }: Props) {
   const { t } = useTranslation("hex");

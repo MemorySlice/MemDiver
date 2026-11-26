@@ -1,13 +1,9 @@
 /**
- * Reduction-method choice on the thresholds stage.
+ * Select positional reduction or Android Scudo chunk reduction.
  *
- * The positional consensus compares the same byte position across dumps. After
- * an Android cold boot Scudo has placed every allocation somewhere else, so
- * those positions hold unrelated bytes and the Scudo method pairs heap chunks
- * instead.
- *
- * Choosing it also clears `emit` and `nsweep`, because the server refuses both
- * for this method.
+ * Scudo uses heap chunk correspondence across dumps. Selecting it
+ * clears plugin export and N-sweep, which this pipeline method does
+ * not support.
  */
 
 import { useState } from "react";

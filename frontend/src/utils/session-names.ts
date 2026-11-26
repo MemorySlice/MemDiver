@@ -31,9 +31,7 @@ export function isRecoverySession(name: string): boolean {
 }
 
 /**
- * Characters `safe_filename` accepts without complaint. Anything else is
- * folded to `-` rather than dropped, so two different dumps cannot collapse
- * onto the same suggestion.
+ * Runs of characters to replace with a dash in a suggested session name.
  */
 const UNSAFE_NAME_CHARS = /[^A-Za-z0-9._-]+/g;
 

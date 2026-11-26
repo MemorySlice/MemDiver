@@ -1,17 +1,7 @@
-"""Where the built web UI lives, and whether it is older than the source.
+"""Locate the built web interface and detect a missing or older bundle.
 
-``memdiver web`` serves the PREBUILT bundle in ``frontend/dist``; it does not
-compile anything. Vite's dev server is a separate thing that only the frontend
-test suite and ``npm run dev`` ever start. The consequence is a trap with no
-symptom: edit ``frontend/src``, restart the server, and you are handed the
-previous build — same URL, no error, no warning, nothing in the log. The change
-simply is not there, and the natural conclusion is that the code is broken.
-
-So the server says so. :func:`frontend_build_warning` is the one check, and it
-is deliberately a plain function returning text rather than a log call, so the
-caller decides where it goes and the whole thing is testable without capturing
-log records.
-
+``memdiver web`` serves the prebuilt frontend. The freshness check can
+report when the local source is newer than the served build.
 """
 
 from __future__ import annotations
@@ -49,11 +39,10 @@ def frontend_src_path() -> Path:
 
 
 def newest_file(root: Path) -> tuple[Path, float] | None:
-    """Return the most recently modified file under *root*, or ``None``.
+    """Return the newest file below *root* and its modification time.
 
-    ``None`` covers both "no such directory" and "no files in it" — neither is
-    something to compare against, and neither is an error worth raising during
-    startup.
+    Return ``None`` if no file is found. Skip entries that cannot be read
+    during the search.
     """
     newest: tuple[Path, float] | None = None
     for path in root.rglob("*"):
@@ -84,12 +73,10 @@ def _display(path: Path) -> str:
 
 
 def frontend_build_warning() -> str | None:
-    """Return what the user needs to be told about the built UI, or ``None``.
+    """Report a missing bundle or one older than the local frontend inputs.
 
-    Silent in the two cases where there is nothing actionable to say: a
-    packaged install with no source tree, and a bundle relocated by
-    ``MEMDIVER_FRONTEND_DIST`` (an operator who set that knows where their
-    build comes from, and this repo's ``frontend/src`` is not what produced it).
+    Return ``None`` when the bundle is current, the source tree is absent,
+    or ``MEMDIVER_FRONTEND_DIST`` points to another bundle.
     """
     if os.environ.get(DIST_ENV_VAR):
         return None

@@ -1,1 +1,1 @@
-"""In-UI agent chat (Claude Agent SDK client of the MemDiver MCP server)."""
+"""Run assistant sessions in the Web UI with access to MemDiver MCP tools."""

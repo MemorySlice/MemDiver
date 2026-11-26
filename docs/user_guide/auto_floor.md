@@ -6,24 +6,15 @@ myst:
 
 # Auto-floor: automated variance-floor selection
 
-`memdiver auto-floor` answers one question about a memory-dump corpus without
-any ground truth: **is the key here, and if so where — and was the shipped
-variance floor set too high to find it?** It emits exactly one verdict.
+Use `memdiver auto-floor` to test candidates across a range of variance
+values. It reports whether the oracle verified a candidate and whether
+that candidate fell below the reference floor.
 
-The central idea is a reframing. In the classic pipeline the variance floor
-`φ` is a *correctness gate*: a candidate below the floor is discarded, so a
-floor set too high silently drops the key. Auto-floor demotes the floor to a
-*search-ordering cursor*. The decryption oracle you supply (an AEAD tag check,
-false-accept ≈ 2⁻¹²⁸) is the only thing that decides whether a candidate is
-the key. The floor only decides the **order** in which candidates are handed to
-the oracle. Every variance-estimate error therefore costs extra latency, never
-a miss.
-
-```{admonition} One sentence
-:class: tip
-The oracle decides *correctness*; the floor only decides *order*. So the worst
-a mis-set floor can do is make the search slower — it can never hide the key.
-```
+The standard reduction pipeline excludes candidates below the configured
+variance floor. Auto-floor keeps those candidates if they pass the other
+filters. It tests the highest-variance candidates first. The oracle decides
+which candidate verifies. Alignment, filtering, and the oracle budget still
+limit what the search can observe.
 
 ## How it works
 
@@ -95,8 +86,10 @@ Auto-floor consumes a finalized Welford **consensus state** and your oracle:
 
 ```bash
 # 1. Build a consensus over your aligned dumps (Welford, incremental)
-memdiver consensus-begin  --out state.json ...
-memdiver consensus-add    --state state.json dump_02.raw
+# Set width to the common number of bytes in these two aligned raw views.
+memdiver consensus-begin --state state.json --size "$width" dump_01.raw dump_02.raw
+memdiver consensus-add --state state.json dump_01.raw
+memdiver consensus-add --state state.json dump_02.raw
 memdiver consensus-finalize --state state.json
 
 # 2. Run auto-floor — one verdict, oracle-arbitrated

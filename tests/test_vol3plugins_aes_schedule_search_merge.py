@@ -1,9 +1,7 @@
-"""H7/H8: the AES key-schedule search of ``linux.dmcrypt`` and ``memdiver.ssh`` now runs on
-``linux/secrets/aes_scan`` (``confirmed_schedules``), and ``ssh_engine``'s pointer searches
-got cheaper.  Each change must give the SAME results as the code it replaced: the replaced
-implementations are frozen below as references and compared on synthetic memory that plants
-every case the three searches treated differently (key sizes, word order, alignment, overlap,
-full kernel contexts, buffer ends, low-entropy and repeated keys, the row limit).
+"""Compare the shared AES schedule scan with both reference implementations.
+
+Use synthetic memory to exercise key widths, word orders,
+alignment, overlap, short tails, and scan limits.
 """
 import random
 import struct

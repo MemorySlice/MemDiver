@@ -17,7 +17,7 @@ PAGE = 4096
 
 
 def _pattern(num_pages: int) -> bytes:
-    """Distinct bytes per page so misplaced pages are detectable."""
+    """Fill each page with a distinct value so the test can detect reordering."""
     return b"".join(bytes([(i * 7 + 1) & 0xFF]) * PAGE for i in range(num_pages))
 
 

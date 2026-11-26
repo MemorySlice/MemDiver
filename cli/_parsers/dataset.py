@@ -1,15 +1,10 @@
-"""CLI parsers: ui / notebook / analyze / scan / mcp / batch / web.
-
-Moved verbatim out of ``cli.main._build_parser`` (H12 move-only split);
-``add_dataset_parsers`` adds them to the top-level subparsers in their
-historical order.
-"""
+"""Register workspace, dataset, MCP, and batch commands."""
 
 from .._shared import add_force_memory_argument
 
 
 def add_dataset_parsers(sub) -> None:
-    """Add this family's subcommands to *sub*, in their historical order."""
+    """Add these commands to *sub* in CLI help order."""
     sub.add_parser("ui", help='Launch interactive Marimo UI (needs: pip install "memdiver[marimo]")').add_argument("extra_args", nargs="*", default=[])
     nb = sub.add_parser("notebook", help="Open the case-explorer notebook on a case (needs the marimo extra)")
     nb.add_argument("case", help="Case directory or bare case name")

@@ -1,10 +1,7 @@
-"""Every REST path-rule denial answers with ONE coded body.
+"""Check the common REST response for denied read and write paths.
 
-``{"detail", "error", "code": "path.outside_sandbox", "category": "PRECONDITION"}``:
-``detail`` for the clients that always read it, the rest is the CapabilityError
-envelope the web UI keys its localized hint off. The read denial (the
-``enforce_request_read_paths`` dependency) and every converted write-denial site
-must agree, whichever layer raised it.
+Require the compatibility detail and the structured error message,
+code, and category.
 """
 
 from __future__ import annotations

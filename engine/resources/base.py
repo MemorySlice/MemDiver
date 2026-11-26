@@ -9,12 +9,10 @@ from memdiver.engine.resources.challenge import DecryptionChallenge
 
 @runtime_checkable
 class VerificationResource(Protocol):
-    """A user-supplied artifact a candidate key can be verified against.
+    """Provide verification challenges derived from a supplied artifact.
 
-    Implementations parse their artifact once and yield one or more
-    :class:`DecryptionChallenge`s. They declare the ``protocol`` they target so a
-    :class:`~memdiver.engine.resources.oracle.ResourceOracle` can route key
-    derivation appropriately (TLS today; extensible via the KDF registry).
+    Declare the protocol so the oracle can select the applicable
+    derivation and verification rules.
     """
 
     @property

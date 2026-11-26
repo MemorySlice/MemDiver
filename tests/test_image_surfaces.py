@@ -1,4 +1,4 @@
-"""The ``image.*`` capabilities on all four surfaces (plan T1.7).
+"""Compare image operations across the CLI, library, Web API, and MCP server.
 
 Everything that needs a real Volatility 3 image is faked (``ImageContext.build``,
 ``get_image_context``, the pslist iteration, the profile chain and the
@@ -192,7 +192,7 @@ def test_open_physical_view_defaults_into_a_named_case(image):
 
 @pytest.fixture(autouse=True)
 def _no_open_time_profile_build(monkeypatch):
-    """These fixtures use stub ISFs vol3 cannot load; the open-time check has its own tests."""
+    """Skip the open-time profile build when a fixture uses a stub ISF."""
     monkeypatch.setattr(ti, "_check_profile_loads", lambda descriptor, target: None)
 
 
@@ -504,6 +504,64 @@ def test_rest_probe_and_processes_are_inline(client, image, isf, tmp_path, fake_
     assert r.status_code == 404
 
 
+def test_rest_alternate_process_source_uses_bounded_plugin_and_filters_threads(
+    client, image, isf, tmp_path, monkeypatch,
+):
+    def scan(view_path, plugin, *, limit, max_rows, timeout_s):
+        assert view_path == str(view)
+        assert plugin == "linux.psscan.PsScan"
+        assert limit == max_rows == 10
+        assert timeout_s == 30
+        return SimpleNamespace(payload={
+            "columns": [{"name": name} for name in ("OFFSET (P)", "PID", "TID", "PPID", "COMM")],
+            "rows": [{"values": [10, 7, 7, 1, "sshd"]}, {"values": [20, 7, 8, 1, "sshd"]}],
+            "truncated": True,
+            "stop_reason": "row_limit",
+        })
+
+    view = _view(tmp_path, image, isf)
+    monkeypatch.setattr("memdiver.app.tools_vol3.vol3_run_result", scan)
+    response = client.get("/api/image/processes", params={
+        "view_path": str(view), "source": "psscan", "limit": 10,
+    })
+    assert response.status_code == 200
+    result = response.json()
+    assert result["row_source"] == "psscan" and result["truncated"]
+    assert [(row["pid"], row["comm"], row["location"]) for row in result["processes"]] == [(7, "sshd", None)]
+
+
+def test_capture_folder_identifies_images_and_checks_exact_executable(client, tmp_path, monkeypatch):
+    first = tmp_path / "first.lime"
+    second = tmp_path / "second.raw"
+    first.write_bytes(b"LiME")
+    second.write_bytes(b"EMiL")
+    (tmp_path / "dump.bin").write_bytes(b"MEMSLICE")
+    (tmp_path / "link.lime").symlink_to(first)
+    inventory = client.get("/api/path/info", params={"path": str(tmp_path), "detect_memory_kind": True})
+    assert inventory.json()["image_count"] == 2
+
+    monkeypatch.setattr(ti, "_profiled_context", lambda image, *_: (image, SimpleNamespace(sha256="same")))
+    monkeypatch.setattr(ti, "_kernel_banner", lambda _: "Linux test")
+    monkeypatch.setattr(ti, "_list_tasks", lambda *_: [{"pid": 1}])
+    monkeypatch.setattr(ti, "_process_page_availability",
+                        lambda *_: {"captured": 4096, "failed": 0, "not_resident": 4096})
+
+    def facts(image, *, comm):
+        assert comm == "worker"
+        matches = [SimpleNamespace(pid=7 if image == first else 22, comm=comm, exe_path="/srv/worker"),
+                   SimpleNamespace(pid=33, comm=comm, exe_path="/other/worker")]
+        return matches, {}, {}
+
+    monkeypatch.setattr("memdiver.core.image.siblings.collect_task_facts", facts)
+    result = ti.image_capture_folder_result(
+        str(tmp_path), process_name="worker", binary_path="/srv/worker").payload
+    assert result["profile_compatible"] and result["target_unambiguous"]
+    assert result["captures"][0]["page_availability"]["captured"] == 4096
+    assert [(row["path"], row["pids"]) for row in result["captures"]] == [(str(first), [7]), (str(second), [22])]
+    ambiguous = ti.image_capture_folder_result(str(tmp_path), process_name="worker").payload
+    assert not ambiguous["target_unambiguous"]
+
+
 def test_rest_slow_endpoints_submit_jobs_with_contained_writes(client, manager, image,
                                                               tmp_path):
     uploads = tmp_path / "uploads"
@@ -659,6 +717,17 @@ def test_rest_job_failure_carries_the_capability_message(live_client, tmp_path):
     r = live_client.post("/api/image/profile", json={"image_path": str(tmp_path / "gone.lime")})
     record = _wait_terminal(live_client, r.json()["task_id"])
     assert record["status"] == "failed" and "memory image not found" in record["error"]
+
+
+def test_rest_job_end_to_end_capture_folder_inventory(live_client, image):
+    response = live_client.post("/api/image/capture-folder", json={"path": str(image.parent)})
+    assert response.status_code == 200
+    task_id = response.json()["task_id"]
+    record = _wait_terminal(live_client, task_id)
+    assert record["status"] == "succeeded", record
+    response = live_client.get(f"/api/pipeline/runs/{task_id}/artifacts/image_result")
+    assert response.status_code == 200
+    assert [capture["path"] for capture in response.json()["captures"]] == [str(image)]
 
 
 # -- MCP -----------------------------------------------------------------------

@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Regenerate ``heap/allocators/golang_layouts_data.py`` from real Go toolchains.
 
-For every discovered toolchain and every GOARCH in ``--arch`` (default
-amd64 + arm64) this cross-compiles a tiny program (``CGO_ENABLED=0
-GOOS=linux``, DWARF kept), runs ``dump_layout.go`` on it and merges the
-results into one deterministic, sorted Python module.
+Compile a small Linux program for each selected Go version and
+architecture. Keep its DWARF data and disable cgo. The default
+architectures are amd64 and arm64. Read the runtime layouts from
+the binaries and write them to a sorted Python module.
 
 Toolchains are discovered, never downloaded, unless ``--download`` names
 versions to fetch through ``golang.org/dl``. Discovery looks at ``go`` on
@@ -75,7 +75,7 @@ class Toolchain:
 
 
 def _go_env(extra: Optional[Dict[str, str]] = None) -> Dict[str, str]:
-    """A clean environment: local toolchain only, no inherited GOFLAGS."""
+    """Remove inherited Go build settings, then apply the requested overrides."""
     env = {k: v for k, v in os.environ.items()
            if k not in ("GOROOT", "GOFLAGS", "GOEXPERIMENT", "GOARCH", "GOOS")}
     env.update({"GOTOOLCHAIN": "local", "GO111MODULE": "on"})
@@ -94,7 +94,10 @@ def _run(cmd: Sequence[str], cwd: Optional[Path] = None,
 
 
 def probe_toolchain(go: Path) -> Optional[Toolchain]:
-    """The toolchain behind *go*, ``None`` when it does not run."""
+    """Read GOROOT and the version from a Go executable.
+
+    Return ``None`` if the command fails or the version is unsupported.
+    """
     try:
         goroot, version = _run([str(go), "env", "GOROOT", "GOVERSION"]).split()[:2]
     except (RuntimeError, OSError, ValueError):
@@ -145,13 +148,14 @@ def newest_per_minor(toolchains: Iterable[Toolchain]) -> List[Toolchain]:
 
 
 def discover(extra: Iterable[Path] = (), min_minor: int = 18) -> List[Toolchain]:
+    """Find the newest patch per discovered minor release at or above the minimum."""
     probed = (probe_toolchain(p) for p in candidate_binaries(extra))
     usable = [tc for tc in probed if tc is not None and tc.key[0] >= min_minor]
     return newest_per_minor(usable)
 
 
 def download(versions: Iterable[str]) -> List[Path]:
-    """Fetch *versions* via golang.org/dl (network!) and return their ``go``."""
+    """Download Go versions with golang.org/dl and return their SDK directories."""
     versions = list(versions)
     go = shutil.which("go")
     if versions and go is None:
@@ -191,12 +195,17 @@ def build_sample(toolchain: Toolchain, goarch: str, workdir: Path) -> Path:
 
 
 def dump(tool: Path, binary: Path, toolchain: Toolchain) -> dict:
+    """Read one binary's layout using the GOROOT that built it."""
     return json.loads(_run([str(tool), "-goroot", str(toolchain.goroot), str(binary)]))
 
 
 def collect(toolchains: Sequence[Toolchain], arches: Sequence[str],
             workdir: Path, log=print) -> Dict[str, dict]:
-    """``{"go1.22.12/amd64": layout}`` for every toolchain x arch."""
+    """Read layouts for each toolchain and architecture, keyed by version and architecture.
+
+    Supply at least one toolchain. The last toolchain builds the layout
+    dump program used for the entire run.
+    """
     tool = build_dump_tool(toolchains[-1], workdir)
     records: Dict[str, dict] = {}
     for tc in toolchains:
@@ -223,6 +232,7 @@ sources of real linux binaries, one record per ``go1.X.Y/GOARCH``.
 
 
 def content_hash(toolchains: Sequence[str], layouts: Dict[str, dict]) -> str:
+    """Hash the canonical JSON representation of the toolchains and layouts."""
     canonical = json.dumps({"toolchains": list(toolchains), "layouts": layouts},
                            sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(canonical.encode()).hexdigest()
@@ -242,7 +252,7 @@ def render(layouts: Dict[str, dict]) -> str:
 def compact_record(layout: dict) -> dict:
     """*layout* with each struct field as a ``(name, offset, size, type)`` tuple.
 
-    Idempotent: already-compact records (the committed data) pass through.
+    Accept both field dictionaries and already compact field records.
     """
     structs = {name: {"size": st["size"], "fields": tuple(_field_tuple(f) for f in st["fields"])}
                for name, st in layout["structs"].items()}

@@ -1,15 +1,9 @@
-"""Code-derived READ/WRITE classification of every registered MCP tool.
+"""Classify registered MCP tools for the agent chat approval gate.
 
-Consumed by the in-UI agent chat panel (docs/dev/agent_chat_panel_design.md §4):
-READ tools may be auto-allowed; WRITE tools need a per-call human approval;
-NEVER_AUTO tools are not offered to the agent at all.
-
-Layering: ``mcp_server`` is a presentation surface, so it may import ``core``
-(path sandbox keys) and its own registry; nothing below it imports this module.
-
-The verdict is derived from each tool's JSON-schema parameters, then widened by
-two explicit, reviewed sets. READ is an explicit allow-list (READ_TOOLS):
-unknown/new tools default to WRITE (fail closed).
+Allow read access only for reviewed tools without a write signal.
+Use the parameter schema and reviewed exceptions to identify writes.
+Some tools require approval per call. Other tools are unavailable
+in chat.
 """
 
 from __future__ import annotations
@@ -195,10 +189,7 @@ def _classify(name: str, params: set) -> ToolClass:
 
 
 def gate_access(cls: ToolClass) -> str:
-    """The access-map value the agent-chat gate consumes.
-
-    ``read`` | ``write`` | ``write_once`` (WRITE, no chat-scoped approval) | ``never``.
-    """
+    """Return the tool access mode used by the chat gate."""
     if cls.never_auto:
         return "never"
     if cls.access == WRITE and SCOPE_CHAT not in cls.scopes:
@@ -219,7 +210,7 @@ def classify_tools(server: Optional[Any] = None) -> Dict[str, ToolClass]:
 
 
 def allowed_tool_names(prefix: str = "mcp__memdiver__", server: Optional[Any] = None) -> List[str]:
-    """READ tools in Agent SDK naming (safe to auto-allow), sorted."""
+    """Return sorted names of read tools with the SDK prefix."""
     return sorted(
         prefix + n for n, c in classify_tools(server).items() if c.access == READ
     )

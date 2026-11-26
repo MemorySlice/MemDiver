@@ -300,15 +300,7 @@ def test_declared_vault_that_does_not_exist_yields_empty_suggestion(
 def test_dataset_root_relative_vault_declaration_is_derived(
     tmp_path: Path, example: Path
 ):
-    """The shipped corpus writes ``"run_0001/cipher"`` -- relative to the DATASET ROOT.
-
-    Regression guard for the defect this feature was one commit away from
-    shipping with: ``vault_cipher_dir`` is written exactly like the ``dumps``
-    entries beside it, so a run-dir-only resolver looks for
-    ``run_0001/run_0001/cipher`` and derives nothing for EVERY run in the real
-    dataset -- while every synthetic fixture using the bare ``cipher`` spelling
-    stays green. Both spellings must work.
-    """
+    """Resolve the run-qualified vault path relative to the dataset root."""
     dump = _make_run(tmp_path, "run_0001", vault_declaration="run_0001/cipher")
 
     suggestion = suggest_example_config(example, [str(dump)])

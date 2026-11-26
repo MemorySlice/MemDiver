@@ -1,3 +1,4 @@
+import { useAppStore } from "@/stores/app-store";
 /**
  * Stage 3 — threshold form + Run button.
  *
@@ -134,9 +135,10 @@ const DEFAULT_EMIT: EmitParams = {
 
 interface Props {
   onAdvance: (next: WizardStage) => void;
+  runBlocked?: boolean;
 }
 
-export function StageThresholds({ onAdvance }: Props) {
+export function StageThresholds({ onAdvance, runBlocked = false }: Props) {
   const { t } = useTranslation("pipeline");
   const form = usePipelineStore((s) => s.form);
   const updateForm = usePipelineStore((s) => s.updateForm);
@@ -234,7 +236,20 @@ export function StageThresholds({ onAdvance }: Props) {
     setSubmitting(true);
     try {
       const clientRandom = form.tlsClientRandom?.trim() ?? "";
+      const folder = useAppStore.getState().captureFolder;
+      const evidence = folder?.kind === "memory-images" && !folder.extraction_pending
+        ? form.sourcePaths.flatMap((artifact) => {
+          const capture = folder.captures.find((entry) => entry.extraction_path === artifact && entry.selected && !entry.excluded);
+          return capture?.pid ? [{ artifact, image: capture.path, pid: capture.pid,
+            captured_bytes: capture.captured_bytes, reused: capture.reused }] : [];
+        }) : [];
+      const includedImages = new Set(evidence.map(({ image }) => image));
+      const omitted = (folder?.captures ?? []).filter((capture) => !includedImages.has(capture.path))
+        .map((capture) => ({ image: capture.path, pid: capture.pid, excluded: true,
+          failed: capture.check === "failed", contribution_issue: capture.contribution_issue }));
       const body: PipelineRunRequest = {
+        ...(evidence.length && evidence.length === form.sourcePaths.length
+          ? { image_extraction: [...evidence, ...omitted] } : {}),
         source_paths: form.sourcePaths,
         // Exactly one reduction method: the server refuses thresholds that the
         // Scudo method could only ignore.
@@ -291,14 +306,23 @@ export function StageThresholds({ onAdvance }: Props) {
           <div className="md-text-accent font-semibold text-xs uppercase tracking-wide">
             {t("stages.thresholds.searchReduce")}
           </div>
+          <label className="block space-y-1 text-xs">
+            <span>{t("stages.thresholds.varianceMode")}</span>
+            <select className="ml-2 rounded border border-[var(--md-border)] bg-[var(--md-bg-primary)] p-1"
+              value={form.reduce.order ?? "offset"}
+              onChange={(event) => patchReduce({ order: event.target.value === "variance" ? "variance" : "offset" })}>
+              <option value="variance">{t("setup.varianceRanked")}</option>
+              <option value="offset">{t("stages.thresholds.fixedFloor")}</option>
+            </select>
+          </label>
           <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
-            <NumericField
+            {form.reduce.order !== "variance" && <NumericField
               label={t("stages.thresholds.fields.minVariance")}
               help={t("stages.thresholds.fields.minVarianceHelp")}
               value={form.reduce.min_variance ?? 3000}
               step={100}
               onChange={(v) => patchReduce({ min_variance: v })}
-            />
+            />}
             <NumericField
               label={t("stages.thresholds.fields.alignment")}
               help={t("stages.thresholds.fields.alignmentHelp")}
@@ -575,7 +599,7 @@ export function StageThresholds({ onAdvance }: Props) {
         </button>
         <button
           type="button"
-          disabled={submitting}
+          disabled={submitting || runBlocked}
           onClick={() => void submit()}
           className="text-xs px-4 py-1.5 rounded bg-[var(--md-accent-blue)] md-text-on-accent disabled:opacity-50"
           title={

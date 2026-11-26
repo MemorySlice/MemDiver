@@ -1,4 +1,4 @@
-"""ByteClassifier - classify bytes in comparison regions."""
+"""Compare byte positions around a known key interval."""
 
 from typing import List
 
@@ -6,7 +6,12 @@ from .models import ComparisonRegion
 
 
 class ByteClassifier:
-    """Classify each byte position as 'key', 'same', or 'different'."""
+    """Label the reference positions as key, same, or different.
+
+    The key interval comes from the comparison region. Other positions
+    are compared across runs. The comparison treats a position past
+    the end of a shorter run as zero.
+    """
 
     @staticmethod
     def classify(region: ComparisonRegion) -> List[str]:

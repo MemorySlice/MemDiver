@@ -1,10 +1,4 @@
-"""``scan_yara_rule`` (D1: running the rules MemDiver emits).
-
-Moved verbatim out of :mod:`memdiver.app.tools_pipeline` (move-only split, H12).
-Still importable from ``memdiver.app.tools_pipeline``, which re-exports every
-name defined here. A test that patches a name THIS module looks up must patch
-``memdiver.app.tools_yara_scan``, not the facade.
-"""
+"""Compile a YARA rule set and use it to scan a set of dumps."""
 
 from __future__ import annotations
 
@@ -186,28 +180,10 @@ def _yara_scan_row(
 
 
 def _yara_row_degraded(scan: Dict[str, Any]) -> bool:
-    """True when a scanned row did NOT cover the bytes it claims to have.
+    """Report whether a timeout, scan error, or empty scan limits coverage.
 
-    ``timed_out`` means at least one chunk's bytes were never handed to
-    libyara; ``errors`` means at least one chunk could not be read or the
-    overlap could not be sized wide enough for the rules' widest pattern. In
-    both cases a zero match count is unproven, so the roll-up must not fold
-    such a row into ``dumps_clean`` — that fold is precisely how a scan reports
-    a silent miss as an all-clear.
-
-    ``scanned_bytes == 0`` is the MAXIMAL case of the same fault and belongs
-    here for exactly the same reason, even though it arrives by a quieter road:
-    a view that sizes to 0 -- an empty file, or an ``.msl`` whose container
-    holds nothing this view can project -- runs the chunk loop zero times, so it
-    reports no timeout and no error and would otherwise fall straight through
-    into ``dumps_clean``. Declaring a dump clean having compared ZERO bytes
-    against the rules is the same false all-clear the four-valued verdict exists
-    to prevent, and it is the worst instance of it: not "we missed a chunk" but
-    "we looked at nothing at all".
-
-    ``truncated`` is deliberately NOT degradation: it can only occur when
-    matches were found (the cap is a cap on hits), so it never manufactures a
-    zero. It is reported separately, and in its own diagnostic.
+    Such a row cannot establish a clean scan with zero matches. A hit
+    limit affects the returned matches and has a separate truncation flag.
     """
     return (
         bool(scan["timed_out"])
@@ -229,20 +205,10 @@ def _yara_scan_diagnostics(
     exceeds_scan_limit: bool = False,
     width_unknown: bool = False,
 ) -> List[Diagnostic]:
-    """Qualify a scan result — every degraded channel gets a voice.
+    """Report coverage and result limits for the scan.
 
-    The three "bad news" fields on :class:`engine.yara_scan.ScanResult` exist so
-    a caller that ignores them does so knowingly. A caller reading a rendered
-    payload cannot ignore what it never sees, so each one is lifted into a
-    diagnostic here as well as left on the row.
-
-    ``include_matches`` / ``max_matches`` are the shape of the REQUEST rather
-    than of any row, and they are here because the count-only form's honesty
-    depends on both of them together: a count taken under a cap is a FLOOR, and
-    the caller who asked for counts instead of lists is precisely the one most
-    likely to read ``matches_total`` as a census. Both default to the values
-    every pre-existing call used, so a default scan's diagnostic list is
-    unchanged.
+    When a match cap applies, the reported count is a lower bound. This
+    also applies when the request omits the individual matches.
     """
     diagnostics: List[Diagnostic] = []
     names = ", ".join(rule_labels) or "(no rules)"

@@ -2,8 +2,8 @@
 
 The candidate is a LUKS volume (master) key as dm-crypt holds it in kernel memory. LUKS
 stores ``PBKDF2(hash, volume_key, salt, iterations)`` in its header (LUKS1 ``mkDigest``,
-LUKS2 a ``pbkdf2`` entry of ``digests``); a candidate whose PBKDF2 equals it IS the volume
-key (a wrong key matches with probability 2**-160 or less). No passphrase, keyslot or
+LUKS2 a ``pbkdf2`` entry of ``digests``); compare the candidate's derived digest with the stored digest.
+A match supports the candidate for this header. No passphrase, keyslot or
 ciphertext is involved.
 
 * ``proven``   -- the PBKDF2 digest matches (``derived`` carries the dm geometry of the

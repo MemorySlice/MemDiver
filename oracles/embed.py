@@ -18,8 +18,8 @@ Two output shapes:
   ``load_inlined(kind, MEMDIVER_INLINED_SOURCES)`` executes a block in its
   own module after re-checking its hash, so module-level names of different
   oracles can never collide and the code that runs is the code that was
-  hashed. That holds for the inlined blocks; the runtime and the plugin
-  template run as plain code, checked by ``verify_inlined`` over the whole file.
+  hashed. The verifier checks the marked source blocks. The surrounding
+  template has no inline block digest.
 """
 from __future__ import annotations
 
@@ -147,7 +147,7 @@ def inline_module(module: ModuleType, *, primitives_dir: str | Path | None = Non
 
 def required_primitives(module: Any, uses: Optional[Iterable[OracleUse]] = None
                         ) -> Tuple[str, ...]:
-    """The primitives a plugin inlines for ``module`` used as ``uses``.
+    """Select the declared primitives needed by the supplied oracle uses.
 
     A format module MAY expose ``required_primitives(params, key_lengths)``; then this is
     the union over ``uses``, in ``REQUIRES_PRIMITIVES`` order. Otherwise, and whenever a

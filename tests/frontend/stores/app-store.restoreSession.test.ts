@@ -326,3 +326,31 @@ describe("restoreSession: region filter", () => {
     expect(useRegionSelectionStore.getState().wizardCategories).toEqual(["heap", "stack", "unclassified"]);
   });
 });
+
+it("detects a changed capture by timestamp and clears the issue when rechecked", async () => {
+  mockedGetPathInfo.mockResolvedValue(pathInfo({ mtime_ns: "2000000000000000001" }));
+  const store = useAppStore.getState();
+  await store.restoreSession(v2Snapshot({
+    capture_folder: {
+      path: "/dumps",
+      kind: "process-dumps",
+      last_view: "compare",
+      captures: [{
+        path: A,
+        size: 4096,
+        mtime_ns: "2000000000000000000",
+        selected: true,
+        excluded: false,
+        check: "ready",
+      }],
+    },
+  }));
+
+  expect(useAppStore.getState().captureIssues).toEqual({ [A]: "changed" });
+  expect(useAppStore.getState().pendingWorkspaceTool).toBeNull();
+
+  mockedGetPathInfo.mockResolvedValue(pathInfo({ mtime_ns: "2000000000000000000" }));
+  await store.checkCaptureFolder(A);
+  expect(useAppStore.getState().captureIssues).toEqual({});
+  expect(useAppStore.getState().pendingWorkspaceTool).toBe("consensus");
+});

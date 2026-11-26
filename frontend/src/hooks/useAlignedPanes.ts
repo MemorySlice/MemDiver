@@ -1,11 +1,8 @@
 /**
- * The two pieces of plumbing the N-pane viewer and the aligned overlay share:
- * WHICH dumps are on screen, and KEEPING THEIR BYTES LOADED.
+ * Resolve the selected dumps and load their aligned windows.
  *
- * Both layouts anchor on the same dump (`activeDumpId`, invariant I3 - the
- * focused dump IS the alignment anchor) and both feed the same
- * `multi-hex-store`, so extracting this keeps them from drifting into two
- * subtly different definitions of "the selection".
+ * The side-by-side panes and overlay use the active dump as the
+ * anchor when it belongs to the selection.
  */
 
 import { useCallback, useEffect, useMemo } from "react";
@@ -52,19 +49,10 @@ export function useAlignedSelection(): AlignedSelection {
 }
 
 /**
- * Is there a consensus that actually DESCRIBES this selection?
+ * Check that the current consensus can serve the selected paths.
  *
- * Both halves matter, and they were derived three times over — once in
- * `useAlignedWindowLoader`, once in each multi-dump viewer's render guard —
- * with three copies of the reasoning and, by the time this was extracted, two
- * different inputs. No consensus at all and the aligned-window request falls
- * back to `dump_paths`, which makes the server re-derive the whole consensus
- * for every 8 KiB chunk the user scrolls past. A consensus built over OTHER
- * dumps is worse: the server answers, the panes paint, and every class, gap and
- * "Differs" ring on screen is a confident statement about bytes nobody is
- * looking at.
- *
- * An EMPTY `builtFrom` is permissive — see `consensusCoversSelection`.
+ * An empty build path list permits reuse for an older or incremental
+ * result whose coverage was not recorded.
  */
 export function useConsensusUsable(paths: readonly string[]): boolean {
   const consensusId = useConsensusStore((s) => s.consensusId);
@@ -91,25 +79,12 @@ const PATH_SEP = "\u0000";
 let mountedLoaders = 0;
 
 /**
- * Keeps both byte caches fed for the rows currently on screen.
+ * Load the visible rows for the overlay and status bar.
  *
- * TWO stores, deliberately:
- *
- *  - `multi-hex-store` holds every selected dump's bytes in the anchor's window
- *    index space - what the panes and the overlay actually render;
- *  - `hex-store` holds the ANCHOR's own bytes, because `HexStatusBar` reads the
- *    byte at the cursor straight out of that store. Nothing else populates it
- *    while `HexViewer` is unmounted, so without this call the status bar's byte
- *    readout silently reads as empty for the whole session. That store's own
- *    `MAX_CHUNKS` eviction bounds the cost.
- *
- * `setDumpPath` runs in its own effect BEFORE the loader so `ensureChunksLoaded`
- * - which reads the live path via `getState()` - never fetches for the previous
- * anchor. It is a no-op when the path and format are unchanged, so re-focusing
- * the pane that is already focused costs nothing.
- *
- * NOTHING is fetched without a consensus that was built over THIS selection -
- * see `consensusUsable`. That is the fence, not the viewers' render guards.
+ * The aligned cache holds bytes from all selected dumps in window
+ * coordinates. Load the anchor in the single-dump cache too, so the
+ * status bar can read its cursor byte. Wait for a usable consensus
+ * before requesting the aligned window.
  */
 export function useAlignedWindowLoader(args: {
   anchor: DumpEntry | null;
@@ -162,24 +137,9 @@ export function useAlignedWindowLoader(args: {
   }, [stablePaths]);
 
   /**
-   * Tear the byte cache down when the last multi-dump viewer goes away.
-   *
-   * `reset()` had NO production caller, and the store outlives every viewer, so
-   * two things leaked on unmount. A retry scheduled up to 4 s earlier still
-   * fired, still passed every one of `scheduleRetry`'s guards — nothing had
-   * been reset, so the identity, the request and the failure all still matched
-   * — and issued a real POST that repopulated `byPath` and all three side maps
-   * for a viewer that no longer exists. And the cache itself, up to the byte
-   * budget, was never released for the rest of the tab's life.
-   *
-   * `reset()` is the one place every scheduled nudge dies, which is why the
-   * teardown is a whole reset rather than a timer sweep: cancelling the timers
-   * alone would need an export `multi-hex-store` does not offer.
-   *
-   * The cost is real and accepted: React runs every cleanup in a commit before
-   * any setup, so switching between the side-by-side and overlay layouts does
-   * go 1 -> 0 -> 1 and does refetch the visible window once. One request buys
-   * back a bounded cache and a guaranteed-quiet unmount.
+   * Release cached chunks and cancel pending retries when the last
+   * aligned viewer unmounts. Switching layouts can reload the window
+   * because React runs the cleanup before the new setup.
    */
   useEffect(() => {
     mountedLoaders += 1;
@@ -336,14 +296,11 @@ export interface OverlayComposition {
   /** The same dump as an entry, for anything that needs its name. */
   soloDump: DumpEntry | null;
   /**
-   * The dumps the `Σ Overlay` layer is a plurality OF.
+   * Dump paths included in the overlay plurality.
    *
-   * Exclusion is a rail decision and deliberately does NOT change the aligned
-   * window request: the backend still compares every selected dump, so the
-   * consensus classes, the `differs` runs and the variant counts keep
-   * describing the whole set. Only the byte PAINTED is reduced over the
-   * included subset, which is what makes toggling an eye instant instead of a
-   * refetch.
+   * An exclusion changes the painted byte. The backend still compares
+   * the selected dumps and returns classifications and variant counts
+   * for the full selection.
    */
   includedPaths: string[];
   /** A path's plurality weight; `DEFAULT_DUMP_WEIGHT` when it has no entry. */

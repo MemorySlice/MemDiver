@@ -1,10 +1,4 @@
-"""Base class and types for KDF (Key Derivation Function) plugins.
-
-KDF plugins are auto-discovered from core/kdf_*.py modules that contain
-subclasses of BaseKDF.  This mirrors the algorithm plugin pattern in
-algorithms/base.py but lives in core/ because KDF implementations are
-stdlib-only cryptographic primitives.
-"""
+"""Define the interface and parameters for key derivation plugins."""
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
@@ -25,10 +19,11 @@ class KDFParams:
 
 
 class BaseKDF(ABC):
-    """Abstract base for all KDF plugins.
+    """Define the operations that a key derivation plugin supports.
 
-    Subclasses must set *name*, *protocol*, and *versions* as class
-    attributes and implement the four abstract methods.
+    Set the plugin name, protocol, and supported versions. Implement
+    derivation, expansion, and pair validation. Override
+    :meth:`supported_secret_types` to advertise expansion support.
     """
 
     name: str = ""

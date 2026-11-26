@@ -1,10 +1,4 @@
-"""``score_detector_matches`` (D2: scoring the detectors D1 runs).
-
-Moved verbatim out of :mod:`memdiver.app.tools_pipeline` (move-only split, H12).
-Still importable from ``memdiver.app.tools_pipeline``, which re-exports every
-name defined here. A test that patches a name THIS module looks up must patch
-``memdiver.app.tools_detector_score``, not the facade.
-"""
+"""Score detector matches against known reference intervals."""
 
 from __future__ import annotations
 
@@ -134,12 +128,7 @@ class _ScoredTruth(NamedTuple):
 
 
 class _ScoreRow(NamedTuple):
-    """One (detector, dump) row, normalised — the single internal shape.
-
-    Both intakes funnel into a list of these (the pair form is simply a list of
-    one), so the scoring below has exactly one input shape to reason about,
-    exactly as ``_PcapPair`` does for ``locate_field_across_pairs``.
-    """
+    """Hold the normalized scoring inputs for one detector and dump."""
 
     detector: str
     dump: str
@@ -149,13 +138,7 @@ class _ScoreRow(NamedTuple):
 
 
 def _score_field(row: Any, name: str) -> Any:
-    """Read *name* off a dict-shaped OR an attribute-shaped input row.
-
-    Both are supported on purpose: the web, MCP and CLI surfaces hand over
-    JSON dicts, while a library caller can pass the real
-    ``engine.yara_scan.RuleMatch`` / ``engine.truth_labels.TruthInterval``
-    objects it already holds and should not have to serialise first.
-    """
+    """Read the named value from a mapping or an object attribute."""
     if isinstance(row, Mapping):
         return row.get(name)
     return getattr(row, name, None)
@@ -193,15 +176,7 @@ def _score_coerce_int(value: Any, field: str, *, kind: str, index: int) -> int:
 def _score_offset(
     row: Any, field: str, *, kind: str, index: int, alt: Optional[str] = None,
 ) -> int:
-    """A REQUIRED, non-negative byte position — absent is an error, not a zero.
-
-    This refusal is the second half of the ``getattr`` guard described on
-    :class:`_ScoredMatch`. The metrics engine coerces a missing field to ``0``,
-    so a row that simply forgot ``offset`` would be scored as a firing at the
-    start of the dump and would contribute real-looking true positives or false
-    positives to the report. There is no safe default for "where did it fire",
-    so the row is refused BY INDEX and BY FIELD and the caller fixes it.
-    """
+    """Return a required non-negative byte position."""
     value = _score_field(row, field)
     used = field
     if value is None and alt is not None:
@@ -371,17 +346,12 @@ def _score_detector_diagnostics(
     containment: Optional[Dict[str, Any]],
     key_offset: Optional[Dict[str, Any]],
 ) -> List[Diagnostic]:
-    """Qualify a score — every way these numbers can mislead gets a voice.
+    """Report limits on interpreting the detector score.
 
-    ``engine/detector_metrics.py`` publishes ``max_matches_per_truth`` and
-    ``max_truths_per_match`` "precisely so that structure stays visible rather
-    than being laundered into a single flattering score". A caller reading a
-    rendered payload will not go looking for them, so the two ways they turn a
-    good-looking rate into a meaningless one are lifted into diagnostics here
-    as well as left on the metrics.
-
-    *containment* / *key_offset* are the micro-averaged blocks from the
-    report's ``overall``, or ``None`` when nothing was scorable.
+    Flag cases where a match covers multiple reference intervals or an
+    interval has multiple matching rows. The metrics retain these counts.
+    *containment* and *key_offset* hold the micro-averaged overall
+    metrics, or ``None`` if no input was scorable.
     """
     diagnostics: List[Diagnostic] = []
 

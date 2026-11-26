@@ -1,8 +1,4 @@
-"""``projects`` / ``dumps`` / ``analysis_runs`` / ``findings`` of :class:`ProjectDB`.
-
-Mixed into :class:`memdiver.engine.project_db.ProjectDB`; the methods
-were moved verbatim out of that class.
-"""
+"""Store and query projects, capture files, analysis runs, and findings."""
 
 import json
 from pathlib import Path
@@ -20,7 +16,7 @@ from memdiver.engine._project_db_vocab import _validate_method
 
 
 class _CoreLedgerMixin(_SchemaMixin):
-    """Append-only writes and Ibis reads of the v1 tables."""
+    """Write core ledger records and query them through Ibis."""
 
     # -- write (append-only) ---------------------------------------------
 
@@ -29,13 +25,11 @@ class _CoreLedgerMixin(_SchemaMixin):
                        library_version: str = "unknown",
                        version_axis: str = "protocol_version",
                        scenario: str = "", protocol: str = "") -> str:
-        """Create a project row.
+        """Insert a project and return its ID.
 
-        *name* is written verbatim. Callers that build it from corpus axes MUST
-        keep using the historical ``f"{library}_{protocol_version}"`` format —
-        it is a frozen compatibility contract (see :meth:`persist_report`). The
-        axes are additionally stored in their own columns so a reader never has
-        to parse the name back apart.
+        Store the name as supplied and keep each corpus axis in its own
+        column. Callers that derive the name from library and protocol
+        version use the historical underscore separator.
         """
         if not self._available: return ""
         pid = _new_id()
@@ -69,20 +63,11 @@ class _CoreLedgerMixin(_SchemaMixin):
                   protocol_version: str = "", library_version: str = "unknown",
                   scenario: str = "", run_dir: str = "",
                   keylog_path: str = "", pcap_path: str = "") -> str:
-        """Open an ``analysis_runs`` row.
+        """Insert a running analysis invocation and return its ID.
 
-        Grain: ONE row per analysis invocation, i.e. per (library, phase) — not
-        per corpus run. Widening it to per-corpus-run would silently change what
-        :meth:`project_timeline` means. Per-corpus-run resolution lives in
-        ``dumps`` and ``survival``, both of which carry ``run_number``.
-
-        Because of that grain, ``run_number`` / ``run_dir`` / ``keylog_path`` /
-        ``pcap_path`` are only meaningful when the invocation covered exactly
-        one corpus run; a caller spanning several runs should leave them empty
-        rather than claim one run's sidecars for all of them.
-
-        *phase* is written to its own column AND kept inside ``config_json``
-        (callers have always put it there), so the change is purely additive.
+        Supply run number and sidecar paths when the invocation covers a
+        single corpus run. The phase column and the caller's configuration
+        are stored separately.
         """
         if not self._available: return ""
         rid = _new_id()
@@ -110,19 +95,11 @@ class _CoreLedgerMixin(_SchemaMixin):
                     phase: str = "", canonical_phase: str = "",
                     library: str = "", verified: Optional[bool] = None,
                     run_number: int = 0) -> str:
-        """Append one finding row.
+        """Append a finding and return its ID.
 
-        *finding_type* keeps its historical free-form value (``finding_counts``
-        and ``query_findings(finding_type=)`` group on it). *kind* is the closed
-        classifier (``secret`` / ``string`` / ``crypto_key``) an aggregator
-        should filter on instead of sniffing *finding_type*. *method* must come
-        from :data:`METHODS` — an unknown one raises
-        :class:`core.service_errors.CapabilityError`; the empty default stays
-        legal and means "unclassified".
-
-        *run_number* is the CORPUS run this finding came from (``SecretHit``
-        spells it ``run_id``); it is not the *run_id* parameter, which is the
-        ``analysis_runs`` key.
+        Use *run_id* for the analysis invocation and *run_number* for the
+        corpus run. A nonempty *method* must be registered. An empty method
+        leaves the finding unclassified.
         """
         if not self._available: return ""
         _validate_method(method, where="findings.method")
@@ -136,13 +113,10 @@ class _CoreLedgerMixin(_SchemaMixin):
         return fid
 
     def add_findings_batch(self, run_id: str, findings: Sequence[dict]) -> int:
-        """Bulk insert findings using executemany.
+        """Insert findings in bulk and return their count.
 
-        Accepts the dicts produced by :func:`_finding_row_from_hit`; any axis
-        key a caller omits falls back to the column default. Every ``method``
-        must be in :data:`METHODS` (empty = unclassified); the whole batch is
-        validated before the first row is written, so one bad row cannot leave a
-        half-written batch behind.
+        Check all method values before inserting rows. Omitted fields use
+        the batch defaults.
         """
         if not self._available or not findings:
             return 0

@@ -3,11 +3,8 @@ import { useOracleStore } from "@/stores/oracle-store";
 import type { Tour } from "../types";
 
 /**
- * Pipeline-101 tour: walks a first-time user through the Phase 25
- * pipeline (consensus → reduce → oracle → n-sweep → emit-plugin).
- * Ungated — fires on first entry to the Pipeline bottom tab. The
- * real trigger lives in PipelinePanel's mount effect; this predicate
- * is just the framework-level "we're in the workspace" gate.
+ * Guide first-time users through the Pipeline tab. The panel requests
+ * the tour and the framework limits it to the workspace.
  */
 export const pipelineTour: Tour = {
   id: "pipeline-101",

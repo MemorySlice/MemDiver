@@ -1,6 +1,67 @@
 {
+  "setup": {
+    "title": "New key hunt",
+    "preview": "Run preview",
+    "captures_one": "{{count}} capture",
+    "captures_other": "{{count}} captures",
+    "chooseOracle": "Select an armed oracle",
+    "pcap": "Packet capture",
+    "keySizes": "Key sizes in bytes · {{sizes}}",
+    "varianceRanked": "No floor · ranked by region variance",
+    "varianceFloor": "Variance floor · {{floor}}",
+    "stride": "Candidate stride · {{stride}}",
+    "scudoReduction": "Scudo heap reduction",
+    "gocryptfsSummary": "Apply the published gocryptfs thresholds and N-sweep.",
+    "recipeDetails": "gocryptfs recipe details"
+  },
+  "history": {
+    "title": "Hunt runs for this capture selection",
+    "unavailable": "Hunt history is unavailable.",
+    "chooseCaptures": "Choose captures to see their hunt history.",
+    "empty": "No previous hunts for these captures.",
+    "status": {
+      "pending": "Queued", "running": "Running", "succeeded": "Completed",
+      "failed": "Failed", "cancelled": "Cancelled"
+    }
+  },
+  "signature": {
+    "exportTitle": "Pattern export",
+    "exportHint": "Exports anchor bytes and wildcards as text. Finding bytes stay masked.",
+    "exportPattern": "Download masked pattern",
+    "views": "Signature views",
+    "pattern": "Pattern",
+    "reference": "Reference bytes",
+    "variance": "Variance",
+    "threshold": "Anchor threshold",
+    "anchor": "Anchor",
+    "wildcard": "Wildcard",
+    "masked": "Masked key or adjacent bytes",
+    "bytes": "Signature bytes",
+    "byte": "{{offset}} · {{kind}} · {{value}}",
+    "fields": "Jump to field",
+    "summary": "{{anchors}} anchor bytes · consensus from {{count}} captures",
+    "selectFinding": "Select a finding in Localize to preview a signature.",
+    "loading": "Updating signature preview…",
+    "testPattern": "Test anchors across captures",
+    "matching": "Testing aligned anchors…",
+    "matches": "Aligned anchor match results",
+    "matchStatus": {
+      "match": "Anchor match",
+      "mismatch": "Anchor mismatch",
+      "changed": "Capture changed",
+      "unavailable": "Bytes unavailable"
+    },
+    "blocked": {
+      "key_overlap": "This threshold would include key bytes.",
+      "adjacent_secret": "Adjacent high-entropy bytes require additional evidence.",
+      "degenerate_anchor": "The anchor has too little variation to identify the structure."
+    }
+  },
+  "phases": { "label": "Key hunt phases", "localize": "Localize", "signature": "Signature", "plugin": "Plugin",
+    "volatilityPlugin": "Volatility 3 plugin" },
+  "runLog": "Run log",
   "panel": {
-    "title": "Pipeline",
+    "title": "Key hunt",
     "stageLabel": "stage: {{stage}}",
     "taskLabel": "task {{taskId}}…",
     "cancelRun": "Cancel run",
@@ -128,6 +189,8 @@
       "subtitlePrefix": "Tune the variance / alignment / entropy filter chain. Defaults come from the gocryptfs IMF case study; hover the",
       "subtitleTail": "icons for per-field rationale.",
       "searchReduce": "Search-reduce",
+      "varianceMode": "Variance",
+      "fixedFloor": "Fixed floor",
       "bruteForce": "Brute-force",
       "exhaustiveLabel": "Exhaustive (try every candidate even after the first hit)",
       "emitPlugin": "Volatility 3 plugin",
@@ -390,6 +453,16 @@
       "total": "Total"
     },
     "dashboard": {
+      "cohortImages": "Images in this hunt",
+      "cohortImage": "Image",
+      "findingOffset": "Candidate offset",
+      "findingProof": "Verification",
+      "findingActions": "Actions",
+      "firstProof": "First proof",
+      "findingPreview": "Selected bytes",
+      "findingPreviewUnavailable": "Byte preview unavailable.",
+      "locationUnavailable": "This finding does not have a saved address in the reference capture.",
+      "fileBlockOffset": "File block {{offset}}",
       "failedTitle": "Pipeline failed",
       "unknownError": "unknown error",
       "cancelled": "Task cancelled.",
@@ -417,6 +490,7 @@
     },
     "escalation": {
       "title": "Escalation verdict",
+      "verdictsTitle": "What the verdicts mean",
       "verdictLabel": {
         "RECOVERED": "Recovered",
         "FLOOR_WAS_TOO_HIGH": "Floor too high",

@@ -1,7 +1,4 @@
-"""Pure tool functions for MemDiver — low-level dump inspection.
-
-read_hex, get_entropy, extract_strings, get_session_info.
-"""
+"""Read memory bytes and capture metadata for MemDiver's inspection tools."""
 
 import bisect
 import logging
@@ -67,15 +64,7 @@ TAIL_OVERLAP = 256
 
 
 def _tag_status_error(reader_or_source) -> Optional[dict]:
-    """Structured error when an encrypted container could not be decrypted.
-
-    An encrypted ``.msl`` opened with a missing or wrong key otherwise reads
-    back as a silently-empty result (0 regions, exit 0), which an operator
-    cannot tell apart from a genuinely empty capture. When the reader/source
-    reports a non-recoverable ``tag_status`` we surface it instead. Returns
-    ``None`` for ``NOT_ENCRYPTED`` / ``VALID`` so real empty captures and
-    successful decrypts pass through untouched.
-    """
+    """Return a structured error if the source reports failed or missing decryption."""
     from memdiver.core.service_result import KeyStatus
 
     key = KeyStatus.from_source(reader_or_source)
@@ -97,7 +86,7 @@ def _scan_window_for_strings(
     max_results: int,
     chunk_size: int,
 ) -> tuple[list[dict], Optional[int], bool]:
-    """Stream the window in overlapping chunks; return (results, cursor, trunc)."""
+    """Scan overlapping chunks and return string matches, the next cursor, and the truncation flag."""
     results: List[dict] = []
     pos = window_start
     next_cursor: Optional[int] = None
@@ -130,7 +119,7 @@ def _collect_chunk_matches(
     results: List[dict],
     max_results: int,
 ) -> tuple[bool, Optional[int]]:
-    """Append dedup'd matches; signal early-stop + next_cursor when full."""
+    """Append new matches and return a resume offset when the result limit is reached."""
     for m in matches:
         if not is_first_chunk and m.offset < TAIL_OVERLAP:
             continue  # already reported by the previous chunk's tail overlap
@@ -171,23 +160,12 @@ def _format_hex_lines(data: bytes, base_offset: int = 0) -> List[str]:
 
 
 def _view_is_keyed(view=None) -> bool:
-    """Whether reads in this view require decryption.
-
-    Single source of truth for the legacy ``view == "vas"`` gate: ``view=None``
-    (the metadata producers) and ``view == "vas"`` are keyed; the raw container
-    view is keyless by design.
-    """
+    """Apply the key status check to the VAS view and requests that omit the view."""
     return view is None or view == "vas"
 
 
 def _view_locked(src, view=None) -> bool:
-    """True when a keyed view cannot be decrypted with the supplied key material.
-
-    Lets the byte-reading producers surface the lock BEFORE their offset-bounds
-    check, matching the legacy ordering (``read_hex`` ran the tag-status guard
-    first, so an encrypted-without-key dump — whose ``size_for("vas")`` is 0 —
-    reported the key hint rather than a misleading "offset out of range").
-    """
+    """Return true if this keyed view reports that decryption failed or needs a key."""
     if not _view_is_keyed(view):
         return False
     from memdiver.core.service_result import KeyStatus
@@ -196,14 +174,7 @@ def _view_locked(src, view=None) -> bool:
 
 
 def _finalize_inspect(payload: dict, src, *, view=None) -> "ServiceResult":
-    """Wrap ``payload`` with a status block carrying the source's key state.
-
-    Preserves the exact conditions under which the legacy code surfaced a tag
-    error: ``read_hex`` / ``read_hex_raw`` / ``search_bytes`` gate on
-    ``view == "vas"`` (the raw container view is keyless by design); the other
-    producers are unconditional. When not keyed, no key check is performed so
-    the result reports a clean (decrypted) status.
-    """
+    """Attach key status to the payload and mark locked keyed views as unresolved."""
     from memdiver.core.service_result import (
         KeyStatus,
         Resolution,
@@ -217,11 +188,7 @@ def _finalize_inspect(payload: dict, src, *, view=None) -> "ServiceResult":
 
 
 def _require_msl_path(path_str: str) -> Path:
-    """Validate an MSL path, raising the hard-error equivalents of the guards.
-
-    Mirrors the ``is_file`` / ``.suffix == ".msl"`` checks the sibling
-    ``get_*`` functions return as error dicts, but raises instead.
-    """
+    """Require an existing file with the ``.msl`` suffix."""
     path = Path(path_str)
     if not path.is_file():
         raise FileNotFoundServiceError(f"File not found: {path_str}")
@@ -231,22 +198,7 @@ def _require_msl_path(path_str: str) -> Path:
 
 
 def _require_supported_view(source: object, view: str) -> None:
-    """Refuse a view this source cannot serve, as a capability error.
-
-    The built-in sources raise a bare ``ValueError`` for a view they do not
-    implement (``"va"`` on gcore/regioned-raw, say). ``_http_inspect`` catches
-    only :class:`CapabilityError`, so that ``ValueError`` escaped the funnel
-    and reached the browser as ``Search failed: 500`` — with nothing telling
-    the operator that the view, not the dump, was the problem.
-
-    This is reachable without anyone typing a search: ``viewMode`` is persisted
-    in ``localStorage``, so opening a gcore dump after using VA on an ``.msl``
-    carries ``view="va"`` straight into the hex endpoints.
-
-    Asks through :func:`supported_views` rather than the source's attribute so
-    a third-party source registered via ``register_dump_source`` — which
-    declares nothing — keeps working on the two views it has always served.
-    """
+    """Raise an unsupported-format error with the source's available views."""
     available = supported_views(source)
     if view in available:
         return
@@ -285,10 +237,10 @@ def read_hex_result(
     kem_key_file: Optional[str] = None,
     region_filter: Optional[str] = None,
 ) -> "ServiceResult":
-    """ServiceResult producer for :func:`read_hex` (always carries status).
+    """Read a bounded byte range and return formatted hex lines.
 
-    ``region_filter`` reads an ``.msl`` through the region view filter, so an
-    offset taken from a filtered consensus lands on the same byte here.
+    Use ``region_filter`` to read from the MSL projection of a filtered
+    consensus. Give the offset in the selected view.
     """
     length = min(length, MAX_HEX_LENGTH)
     km = key_material_kwargs(key_file, passphrase, kem_key_file)
@@ -337,10 +289,7 @@ def read_hex_raw_result(
     kem_key_file: Optional[str] = None,
     region_filter: Optional[str] = None,
 ) -> "ServiceResult":
-    """ServiceResult producer for :func:`_read_hex_raw` (base64 payload).
-
-    ``region_filter``: see :func:`read_hex_result`.
-    """
+    """Read a bounded range as base64 and report the source's distinct byte views."""
     import base64
 
     length = min(length, MAX_CONSENSUS_WINDOW)  # one shared 16 KiB window cap
@@ -392,7 +341,7 @@ def resolve_va_result(
     passphrase: Optional[str] = None,
     kem_key_file: Optional[str] = None,
 ) -> "ServiceResult":
-    """ServiceResult producer for :func:`_resolve_va` (MSL VA translation)."""
+    """Translate an MSL virtual address to file and VAS offsets and identify its containing module or region."""
     km = key_material_kwargs(key_file, passphrase, kem_key_file)
     try:
         with open_dump_source(dump_path, km) as source:
@@ -438,18 +387,12 @@ def search_bytes_result(
     kem_key_file: Optional[str] = None,
     pattern_format: str = "hex",
 ) -> "ServiceResult":
-    """ServiceResult producer for :func:`search_bytes` (byte pattern search).
+    """Search the selected byte view and return a page of match offsets.
 
-    ``pattern_hex`` keeps its historical name but is now the raw pattern TEXT;
-    ``pattern_format`` says how to read it (:data:`core.needle.NEEDLE_FORMATS`).
-    The default stays ``"hex"`` so every existing caller — and every script
-    pinned to this signature — searches exactly the bytes it always did.
-
-    ``"auto"`` is offered for convenience, but is deliberately NOT the default
-    on this layer: an odd-length hex string is an ERROR today and would become
-    a silent text search under ``auto``. The web UI resolves ``auto`` itself
-    and sends a concrete format, because only it can show the resolved bytes
-    before the search runs.
+    The default pattern format is hex. Set ``pattern_format="auto"``
+    to detect the format from the input. The response identifies the
+    resolved bytes and format. If the scan reaches its match cap, the
+    reported count is a lower bound. The cursor indexes the matches.
     """
     # Resolve BEFORE parsing so the payload can echo the format that was
     # actually used. Echoing "auto" back would tell the caller only what they
@@ -512,7 +455,7 @@ def session_info_result(
     passphrase: Optional[str] = None,
     kem_key_file: Optional[str] = None,
 ) -> "ServiceResult":
-    """ServiceResult producer for :func:`get_session_info`."""
+    """Return the MSL session metadata, capture counts, coverage, and import provenance."""
     _require_msl_path(msl_path)
 
     from memdiver.msl.session_extract import extract_session_report
@@ -583,7 +526,7 @@ class _CapturedIntervals:
         return cls(merged)
 
     def overlaps(self, base: int, size: int) -> bool:
-        """True when [base, base+size) intersects any captured interval."""
+        """Return true when [base, base+size) intersects any captured interval."""
         idx = bisect.bisect_right(self._starts, base) - 1
         if idx >= 0 and self._ends[idx] > base:
             return True
@@ -599,24 +542,13 @@ def vas_regions_result(
     passphrase: Optional[str] = None,
     kem_key_file: Optional[str] = None,
 ) -> "ServiceResult":
-    """ServiceResult producer for the per-dump VAS region layout.
+    """Read the entries of the effective MSL virtual address map.
 
-    Emits the FULL five-field VAS entries the VasChart frontend consumes
-    (base_addr / region_size / region_type / protection / mapped_path),
-    unlike the reduced three-field copy in :func:`session_info_result`.
-
-    Reads the effective VAS map directly (``effective_vas_map``: the last
-    one in file order, spec 5.8) rather than the full
-    :func:`~memdiver.msl.session_extract.extract_session_report` — the extra
-    module/key-hint/identity passes that report makes are unused here. The
-    ``region_count`` / ``total_region_size`` summary describes THESE VAS
-    entries (so ``region_count == len(vas_entries)``), not the captured
-    regions ``session_info_result`` counts.
-
-    Each entry also carries ``captured`` (bool): True when its address range
-    overlaps a MEMORY_REGION block (bytes present), False for a layout-only
-    VAS_MAP range excluded at import. The key is OMITTED when no region
-    headers are readable (encrypted without key, or no regions at all).
+    Use the last VAS map in file order. Count and sum the ranges in
+    that map. When captured memory-region headers are available,
+    set ``captured`` for each range that overlaps a region header.
+    This flag records range overlap. Use page states to check which
+    pages have captured bytes.
     """
     _require_msl_path(msl_path)
 
@@ -662,17 +594,12 @@ def page_states_result(
     kem_key_file: Optional[str] = None,
     view: str = "va",
 ) -> "ServiceResult":
-    """ServiceResult producer for :func:`get_page_states`.
+    """Report page-state runs and packed offsets for captured pages.
 
-    An ``.mdview`` image view answers from its run table instead of an
-    ``.msl`` page map (see :func:`_image_page_states_result`); the response
-    shape is identical, so the workspace needs no image-specific branch.
-
-    ``view`` names the view the caller will place addresses in. ``"va"`` (the
-    default, what the hex viewer asks for) is refused by an image view that does
-    not offer it; ``"vas"`` asks only for the VA -> packed-offset map, which every
-    image view has — a kernel view's VAs exceed 2^53, so its caller must parse the
-    body losslessly. An ``.msl`` serves the same table for either.
+    For MSL, build the same table for the VA and VAS views. For a
+    process or kernel image view, use its run table. Request ``vas``
+    when the source does not offer ``va``. A consumer of virtual
+    addresses above 2^53 must parse the response losslessly.
     """
     if view not in ("va", "vas"):
         raise UnsupportedFormatError(f"page states describe the 'va' or 'vas' view, not {view!r}")
@@ -761,7 +688,7 @@ def processes_result(
     passphrase: Optional[str] = None,
     kem_key_file: Optional[str] = None,
 ) -> "ServiceResult":
-    """ServiceResult producer for :func:`get_processes`."""
+    """List the entries from the MSL process tables."""
     _require_msl_path(msl_path)
 
     km = key_material_kwargs(key_file, passphrase, kem_key_file)
@@ -791,7 +718,7 @@ def modules_result(
     passphrase: Optional[str] = None,
     kem_key_file: Optional[str] = None,
 ) -> "ServiceResult":
-    """ServiceResult producer for :func:`get_modules`."""
+    """List the captured MSL modules with their addresses, sizes, and versions."""
     _require_msl_path(msl_path)
 
     km = key_material_kwargs(key_file, passphrase, kem_key_file)
@@ -816,7 +743,7 @@ def handles_result(
     passphrase: Optional[str] = None,
     kem_key_file: Optional[str] = None,
 ) -> "ServiceResult":
-    """ServiceResult producer for :func:`get_handles`."""
+    """List MSL handle entries, including a readable name for each handle type."""
     _require_msl_path(msl_path)
 
     from memdiver.msl.enums import HandleType
@@ -856,7 +783,7 @@ def connections_result(
     import ipaddress
 
     def format_addr(family: int, raw: bytes) -> str:
-        """Render a CONNECTION_TABLE address blob as a human string."""
+        """Format an IPv4 or IPv6 address, or return the first 16 bytes as hex."""
         try:
             if family == 0x02:  # AF_INET
                 return str(ipaddress.IPv4Address(bytes(raw[:4])))
@@ -942,12 +869,10 @@ def import_provenance_result(
     passphrase: Optional[str] = None,
     kem_key_file: Optional[str] = None,
 ) -> "ServiceResult":
-    """ServiceResult producer listing IMPORT_PROVENANCE blocks (spec §11, 0x0030).
+    """Read the MSL import provenance records and parse their notes.
 
-    Each record carries the raw ``note`` plus its parsed fields (kept region
-    categories, excluded region/byte totals, materialized flag, original EoC
-    hash). A dump that is not an ``.msl`` has no provenance block, so it
-    yields an empty list rather than an error; a missing file still raises.
+    Return an empty list for existing files with other suffixes.
+    Raise a file-not-found error for a missing path.
     """
     from memdiver.core.service_result import ServiceResult
 
@@ -970,12 +895,7 @@ def blocks_result(
     passphrase: Optional[str] = None,
     kem_key_file: Optional[str] = None,
 ) -> "ServiceResult":
-    """ServiceResult producer for the grouped MSL block tree.
-
-    Groups every block by its :mod:`block_tree` category, preserving order, so
-    each group is ``{"category", "blocks": [{label, block_type, offset, size,
-    detail}]}`` — the same shape the block navigator surfaces consume.
-    """
+    """List MSL blocks by category, preserving their file order within each category."""
     _require_msl_path(msl_path)
 
     from memdiver.msl.block_tree import group_blocks, list_blocks
@@ -1004,16 +924,10 @@ def blocks_result(
 def _bounded_entropy_step(
     data_len: int, window: int, step: int, max_positions: int | None = None
 ) -> int:
-    """The step to actually profile at, given how much data there is.
+    """Increase the step when necessary to cap the number of windows.
 
-    Returns *step* unchanged whenever the requested resolution already fits
-    inside :data:`MAX_ENTROPY_PROFILE_POSITIONS`, so every input below roughly
-    4 MB (at the default window/step) is profiled exactly as before. Above that
-    the step is widened just far enough to stay inside the cap.
-
-    Widening the step keeps the profile spanning the whole input, which is what
-    makes this different from reading less: the offsets still run from 0 to the
-    end, only more sparsely.
+    Calculate positions across the full requested range. A caller can
+    reduce the cap with ``max_positions``.
     """
     if step < 1:
         step = 1
@@ -1034,14 +948,7 @@ def _bounded_entropy_step(
 
 
 def _entropy_byte_view(source, view: Optional[ViewMode]):
-    """``(view name, size, read(offset, length))`` of the view to profile.
-
-    ``view=None``: ONE view for size, whole-dump read and windowed read -- the
-    flat (``read_all``) view. gcore and gdb_raw/lldb_raw default ``size_for`` /
-    ``read_all`` to "vas" but ``read_range`` to "raw", so the defaults alone
-    bounded a "vas" offset and then read "raw" bytes at it. An explicit view is
-    validated like :func:`read_hex_result` and then used for all three.
-    """
+    """Return the view name, size, and range reader for one consistent byte projection."""
     from memdiver.app.pipeline.analysis_buffer import (
         flat_view, flat_view_size, read_flat_range,
     )
@@ -1070,27 +977,17 @@ def entropy_result(
     buckets: Optional[int] = None,
     resolution: str = "auto",
 ) -> "ServiceResult":
-    """ServiceResult producer for :func:`get_entropy` (entropy profile).
+    """Measure Shannon entropy in the selected byte view.
 
-    Opens a keyed dump source (``view=None``): the read is ALWAYS performed and
-    the key/tag state is carried in ``status``. Missing file / out-of-range
-    offset are RAISED as ``CapabilityError`` subclasses.
+    Set ``length=0`` to profile the whole view. For a nonzero length,
+    use ``offset`` as the range start. The default byte view is the
+    source's flat projection. Use a window-aware threshold by
+    omitting ``threshold``.
 
-    ``view`` (``"raw"`` / ``"vas"`` / ``"va"``) profiles that byte view: size,
-    offset bounds and every read use it, validated like :func:`read_hex_result`
-    (an unsupported view is a capability error). ``None`` (the default) keeps
-    the dump's flat ``read_all`` view. The response's ``view`` names the view
-    used.
-
-    ``threshold=None`` is the window-aware default
-    (:func:`memdiver.core.entropy.default_entropy_threshold`, 4.5 at
-    ``window=32``); an explicit threshold is used as given and flagged when no
-    window can reach it. ``resolution``: ``"full"`` visits every window
-    (step 1: exact regions + a min/max/mean ``envelope`` of ``buckets``
-    buckets), ``"sampled"`` the historical bounded-step profile, ``"auto"``
-    full up to :data:`~memdiver.app.entropy_payload.FULL_RESOLUTION_AUTO_BYTES`
-    and sampled above (with ``full_resolution_available``). See
-    :mod:`memdiver.app.entropy_payload` for the response fields.
+    Choose ``full`` for step-one windows and an entropy envelope,
+    ``sampled`` for a bounded number of windows, or ``auto`` for
+    size-based selection. Read the response's ``step`` for the
+    effective spacing and ``view`` for the byte coordinates.
     """
     from memdiver.app import entropy_payload as ep
 
@@ -1149,14 +1046,10 @@ def _check_entropy_resolution(resolution: str) -> None:
 def _sampled_entropy_payload(read, data_len: int, window: int, step: int,
                              max_positions: Optional[int], threshold: float,
                              buckets: Optional[int]) -> dict:
-    """The historical bounded-step profile of ``read(0, data_len)``.
+    """Calculate the sampled profile and entropy of the full requested range.
 
-    The step is widened so the position count stays bounded -- deliberately
-    NOT a cap on the data: truncating the read would silently change
-    `overall_entropy` from "this file" to "the first N bytes of it". A small
-    range is read in one go; anything larger is STREAMED in bounded slabs
-    (`stream_entropy_profile`), so the request never holds a full copy of a
-    multi-GB dump. Both paths yield the same floats bit for bit.
+    Widen the step to cap the window count. Stream large ranges in
+    slabs and read small ranges in one call.
     """
     from memdiver.app.entropy_payload import sampled_payload
     from memdiver.core.entropy import STREAM_SLAB_BYTES, stream_entropy_profile
@@ -1189,12 +1082,7 @@ def strings_result(
     passphrase: Optional[str] = None,
     kem_key_file: Optional[str] = None,
 ) -> "ServiceResult":
-    """ServiceResult producer for :func:`_extract_strings` (chunked streaming).
-
-    Opens a keyed dump source (``view=None``): the scan is ALWAYS performed and
-    the key/tag state is carried in ``status``. A missing file is RAISED as a
-    ``FileNotFoundServiceError``.
-    """
+    """Scan a byte range for strings and return a page of matches with an optional resume cursor."""
     max_results = min(max_results, MAX_STRING_RESULTS)
     chunk_size = max(chunk_size, TAIL_OVERLAP + 1)
 
@@ -1227,12 +1115,7 @@ def detect_format_result(
     passphrase: Optional[str] = None,
     kem_key_file: Optional[str] = None,
 ) -> "ServiceResult":
-    """ServiceResult producer for :func:`detect_format` (raw-container detection).
-
-    Reads the RAW container (``view="raw"``): this view is keyless by design, so
-    the result reports a clean/decrypted status. Missing file / out-of-range
-    offset are RAISED as ``CapabilityError`` subclasses.
-    """
+    """Check up to 64 KiB of raw container bytes at the requested offset for format signatures."""
     from memdiver.core.format_detect import detect_format_at_offset, suggest_formats
 
     km = key_material_kwargs(key_file, passphrase, kem_key_file)
@@ -1274,19 +1157,11 @@ def analyze_region_result(
     passphrase: Optional[str] = None,
     kem_key_file: Optional[str] = None,
 ) -> "ServiceResult":
-    """ServiceResult producer for :func:`core.region_analysis.analyze_region`.
+    """Report the byte, entropy, and strings near an offset.
 
-    Single source for a per-offset region investigation (byte value, local
-    entropy band, and printable strings in the neighbourhood window). Opens the
-    dump source and runs the SAME ``analyze_region`` primitive the marimo view
-    uses, then serialises the :class:`RegionReport` into a JSON-safe payload and
-    carries key/tag state in ``status``. A missing file, wrong-format container,
-    or out-of-range offset are RAISED as ``CapabilityError`` subclasses rather
-    than returned as an ``{"error": ...}`` dict.
-
-    ``variance`` / ``hits`` are intentionally NOT parameters: they are in-memory
-    cross-run analysis artefacts with no on-disk representation, so a path-based
-    producer leaves ``variance_at_offset`` / ``matching_secrets`` empty.
+    Read only the local window from the selected view. The region report
+    uses offsets relative to that window for strings. The result leaves
+    cross-run variance and matching secrets empty.
     """
     from memdiver.core.region_analysis import analyze_region
 

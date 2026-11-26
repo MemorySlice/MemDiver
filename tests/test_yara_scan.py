@@ -1,22 +1,9 @@
-"""MemDiver must be able to SCAN with the YARA rules it emits, not just print them.
+"""Check rule compilation and scans over captured memory.
 
-Before ``engine/yara_scan.py`` the only ``yara.compile`` in the tree lived
-inside a generated Volatility3 plugin template and never executed, so an
-emitted detector could never be measured. These tests therefore lean on the
-real emitter (``PatternGenerator`` -> ``YaraExporter``) rather than hand-written
-rule text wherever the assertion is about the closed loop.
-
-``import yara`` is a hard import, deliberately NOT ``pytest.importorskip``:
-yara-python is a declared BASE dependency (see ``tests/test_install_contract.py``
-and ``pyproject.toml``), so its absence is a broken environment that must fail
-loudly. Quiet skipping is how a dependency goes undeclared in the first place.
-
-The load-bearing test in here is :func:`test_chunk_straddling_match_found_once`
-and its negative twin: the chunked strategy stitches an overlap onto each chunk
-so a match spanning a boundary is seen whole, then drops any instance that
-*begins* inside that overlap because the next chunk owns it. Get that wrong in
-either direction and a corpus sweep either double-counts every boundary hit or
-loses it entirely, silently, in a number nobody can audit afterwards.
+Use generated rules for the export-to-scan checks. Test a match
+that crosses a read boundary and require it to appear once.
+The overlap allows the scanner to see the whole match. Match
+ownership by starting offset prevents duplicate results.
 """
 
 from __future__ import annotations
@@ -328,14 +315,7 @@ def _straddling_setup(tmp_path, seed=4242):
 
 
 def test_chunk_straddling_match_found_once(tmp_path):
-    """Adequate overlap -> found EXACTLY once, at the true absolute offset.
-
-    "Once" is the whole assertion. The naive fix (stitch an overlap on and
-    report everything) finds it twice, because the second chunk also sees the
-    tail; the ownership rule copied from ``GCoreDumpSource._find_all_vas``
-    (drop any instance whose local offset lands in the overlap) is what makes
-    it once.
-    """
+    """Find the boundary match once at its absolute offset when overlap is sufficient."""
     rules, dump, plant_at, plant_len = _straddling_setup(tmp_path)
     with open_dump(dump) as source:
         result = scan_chunked(
@@ -349,14 +329,7 @@ def test_chunk_straddling_match_found_once(tmp_path):
 
 
 def test_chunk_straddling_match_missed_when_overlap_too_small(tmp_path):
-    """The documented limitation, pinned rather than pretended away.
-
-    With an overlap narrower than the pattern, neither chunk holds the match
-    whole and it is simply not found. An explicit ``overlap_bytes`` is honoured
-    verbatim precisely so this trade-off stays visible and testable; the
-    ``overlap_bytes=0`` auto mode sizes itself off the ``pattern_length`` meta
-    to avoid it (see the test below).
-    """
+    """Miss the boundary match when explicit overlap is too small to hold the pattern."""
     rules, dump, plant_at, _plant_len = _straddling_setup(tmp_path)
     with open_dump(dump) as source:
         result = scan_chunked(source, rules, chunk_bytes=CHUNK, overlap_bytes=4)
@@ -500,13 +473,7 @@ def test_truncation_reports_through_the_chunked_path_too(tmp_path):
 
 
 def test_chunked_offsets_equal_filepath_offsets_for_the_same_raw_dump(tmp_path):
-    """The strongest single check that the rebase arithmetic is right.
-
-    libyara maps the whole file itself in the filepath strategy, so its offsets
-    are ground truth. Running the chunked strategy over the SAME raw dump must
-    reproduce them exactly -- every ``chunk_start + instance.offset`` and every
-    overlap-ownership decision included.
-    """
+    """Compare rebased offsets from chunked scanning with offsets from the same file."""
     rng = random.Random(20260827)
     reference, mask, key_at, key_len = _keyish_reference(rng)
     exact = bytes.fromhex("13579bdf02468ace")
@@ -714,13 +681,7 @@ def _lengthless_pattern(reference: bytes) -> dict:
 
 
 def test_unknown_length_omits_the_pattern_length_meta_entirely():
-    """An unknown length must be ABSENT from the meta, never spelled ``0``.
-
-    ``_meta_int`` clamps an absent/garbage value to ``0``, and the exporter
-    used to emit that verbatim: ``pattern_length = 0`` -- a claim that the rule
-    matches a zero-byte pattern, which is not a thing. Absent says "not known",
-    which is the truth and is what every consumer already handles.
-    """
+    """Omit the pattern-length metadata if the length is unavailable."""
     rule = YaraExporter.export(_lengthless_pattern(bytes(range(16))))
     assert "pattern_length" not in rule
     # Still a compilable rule, and still carrying the metas it DOES know.
@@ -731,14 +692,7 @@ def test_unknown_length_omits_the_pattern_length_meta_entirely():
 
 @pytest.mark.parametrize("bad_length", [0, -5, None, "not a number", 1.5e3])
 def test_garbage_length_also_omits_the_meta(bad_length):
-    """Every route to "no usable length" produces the same absent meta.
-
-    ``_meta_int`` funnels ``None``/non-numeric/negative all to a non-positive
-    int, so all of them used to emit the same ``pattern_length = 0`` lie. The
-    float is in the list because ``1.5e3`` DOES coerce (to 1500) and therefore
-    must still be emitted -- the parametrization would pass vacuously if the
-    fix had simply dropped the meta unconditionally.
-    """
+    """Write a length for the positive numeric input and omit invalid lengths."""
     pattern = _lengthless_pattern(bytes(range(8)))
     pattern["length"] = bad_length
     rule = YaraExporter.export(pattern)
@@ -771,14 +725,7 @@ def test_export_survives_an_unloggable_length_at_info_level(caplog):
 
 
 def test_auto_overlap_reports_the_fallback_when_no_pattern_length_meta(tmp_path):
-    """The silent one: auto overlap with nothing to size itself from.
-
-    ``max_pattern_length`` returns ``None``, ``_resolve_overlap`` drops to the
-    flat ``DEFAULT_OVERLAP_BYTES`` floor, and a pattern wider than that floor
-    becomes missable at a chunk boundary -- previously with no signal at all.
-    The chunk here is large enough that the CEILING case does not fire, so the
-    only note in ``errors`` is the new one.
-    """
+    """Report use of the default overlap when the rule does not declare a length."""
     reference = bytes(range(64))
     rules = compile_rules(source=YaraExporter.export(_lengthless_pattern(reference)))
     assert max_pattern_length(rules) is None
@@ -797,12 +744,7 @@ def test_auto_overlap_reports_the_fallback_when_no_pattern_length_meta(tmp_path)
 
 
 def test_no_fallback_note_when_the_meta_is_present(tmp_path):
-    """The negative twin: a real ``pattern_length`` must stay silent.
-
-    Without this, the test above could be satisfied by a note that fires on
-    every auto-overlap scan, which would make ``errors`` noise instead of
-    signal.
-    """
+    """Check that auto overlap uses the known pattern length without a fallback diagnostic."""
     reference, mask, key_at, key_len = _keyish_reference(random.Random(4242))
     rules = compile_rules(
         source=_emitted_rule(reference, mask, name="has_len",
@@ -871,15 +813,7 @@ def test_max_matches_none_is_the_explicit_uncapped_spelling(tmp_path):
 
 
 def test_emitted_vol3_plugin_has_a_loadable_yar_sibling(tmp_path):
-    """``emit_plugin_for_hit`` wrote its best rule where nothing could read it.
-
-    The rule it builds carries the EXACT ``key_offset``/``key_length`` (the hit
-    defined the window), making it the highest-quality detector MemDiver
-    emits -- and it existed only as a Python string literal inside the
-    generated plugin, so ``compile_rules(paths=...)`` could never consume it.
-    The pins here are the two halves of "usable": the file exists beside the
-    plugin, and libyara loads it FROM DISK.
-    """
+    """Compile the emitted YARA sidecar and check its pattern span and key metadata."""
     from memdiver.engine.vol3_emit import emit_plugin_for_hit
     from tests._emit_pins import synth_hit
 
@@ -908,14 +842,7 @@ def test_emitted_vol3_plugin_has_a_loadable_yar_sibling(tmp_path):
 
 
 def test_the_yar_sibling_is_byte_identical_to_the_plugins_embedded_rule(tmp_path):
-    """One rule, two files -- they can never drift.
-
-    Both are rendered from the same ``yara_rule`` string, and this asserts it
-    rather than trusting it: a future refactor that re-derives one of the two
-    would reintroduce exactly the disagreement
-    ``test_vol3_plugin_constants_agree_with_its_embedded_yara_rule`` exists to
-    prevent, one layer down.
-    """
+    """Emit the same rule in the sidecar and plugin after stripping outer whitespace."""
     from memdiver.engine.vol3_emit import emit_plugin_for_hit
     from tests.test_vol3_emit_golden import _embedded_yara_rule
     from tests._emit_pins import synth_hit
@@ -992,12 +919,7 @@ class _RaisingSource:
 
 @pytest.mark.parametrize("on", ["size", "read"])
 def test_io_errors_are_reported_not_raised(tmp_path, on):
-    """A genuine OSError is one dump's bad news, so it lands in ``errors``.
-
-    Both call sites were previously unwrapped, so a truncated core or a
-    revoked mount took the whole corpus sweep down with a raw OSError -- the
-    one thing :class:`ScanResult`'s docstring says must not happen.
-    """
+    """Record an input read error in the scan result."""
     rules = compile_rules(source=_static_rule(b"\xde\xad\xbe\xef", name="io_probe"))
     source = _RaisingSource(
         tmp_path / "broken.msl", CHUNK, OSError("stale file handle"), on=on,
@@ -1011,15 +933,7 @@ def test_io_errors_are_reported_not_raised(tmp_path, on):
 
 @pytest.mark.parametrize("on", ["size", "read"])
 def test_a_locked_dump_propagates_instead_of_scanning_to_zero_matches(tmp_path, on):
-    """The false negative that must never be degraded into ``errors``.
-
-    A locked ``.msl`` reads back EMPTY rather than failing, so swallowing
-    :class:`EncryptedDumpLockedError` would turn "we could not decrypt this"
-    into "this dump contains no keys" -- reported as a clean, zero-match,
-    zero-error scan. That is the exact class of silent miss
-    ``test_g9_producers_surface_locked_dump`` guards one layer up, and the
-    reason the I/O funnel above catches only ``OSError``.
-    """
+    """Propagate the locked-dump error so the scan cannot report a clean miss."""
     from memdiver.core.service_errors import EncryptedDumpLockedError
 
     rules = compile_rules(source=_static_rule(b"\xca\xfe\xba\xbe", name="locked"))

@@ -1,31 +1,11 @@
 #!/usr/bin/env python3
-"""Generate the committed verify-key e2e fixture (``verify-fixture.json``).
+"""Generate the deterministic ciphertext fixture for the browser verify-key test.
 
-This fixture drives the "verify a recovered key decrypts a known ciphertext"
-flow against the committed synthetic MSL at
-``tests/e2e/fixtures/synthetic_msl/sample.msl``.
-
-That sample .msl (built by ``synthetic_msl/generate.py`` ->
-``generate_msl_fixtures.generate_msl_file``) begins its single memory region's
-page with ``0xAA * 32`` followed by ``0xBB * 32`` then random bytes. In the
-``view="vas"`` projection (a flattened concatenation of CAPTURED page runs,
-which for this all-CAPTURED single-page region is just the page) the ``0xAA*32``
-key therefore lands at **vas offset 0** — confirmed here by ``find_all`` +
-``read_range`` before anything is written.
-
-We then build a genuine AES-256-GCM ciphertext under that same 32-byte key so a
-caller can prove "the key at ``offset`` decrypts ``ciphertext`` to nothing-in-
-particular but with a valid tag":
-
-    key       = 0xAA * 32
-    nonce     = bytes(range(12))
-    plaintext = bytes(range(32))
-    ct_tag    = AESGCM(key).encrypt(nonce, plaintext, None)
-    ciphertext, tag = ct_tag[:-16], ct_tag[-16:]
-
-Deterministic + re-runnable (fixed key/nonce/plaintext). Run from anywhere:
-
-    /path/to/python tests/e2e/fixtures/verify_key/generate.py
+Locate the known 32-byte fixture key in the dense VAS view of
+``synthetic_msl/sample.msl``. Read it back to check the coordinate,
+then use the fixed nonce and plaintext to generate an AES-256-GCM
+ciphertext and tag. Store the zero-based offset and verification
+inputs in ``verify-fixture.json``.
 """
 
 from __future__ import annotations

@@ -19,9 +19,7 @@ def _make_context(protocol_version="", library="test", phase="post_handshake"):
 
 
 def test_uniform_fill_is_not_a_structure():
-    """96 bytes of 0xFF satisfy ``not_zero`` but are no key: the removed
-    first-KiB fallback loop reported them at confidence 1.0; the shape scan
-    must not (zero entropy, no key-shaped region)."""
+    """Reject uniform nonzero bytes as a recovered structure."""
     data = bytearray(512)
     data[128:224] = b"\xff" * 96
     algo = StructureScanAlgorithm()

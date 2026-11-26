@@ -233,7 +233,7 @@ class PeSectionHeader(KaitaiStruct):
 
     @property
     def name_str(self):
-        """Section name as a stripped UTF-8 string."""
+        """Decode the section name as UTF-8 after removing trailing NUL bytes."""
         return self.name.rstrip(b'\x00').decode('utf-8', errors='replace')
 
 

@@ -1,9 +1,4 @@
-"""CLI parsers: gen-kem-key / import / import-dir / verify / experiment.
-
-Moved verbatim out of ``cli.main._build_parser`` (H12 move-only split);
-``add_import_verify_parsers`` adds them to the top-level subparsers in their
-historical order.
-"""
+"""Register capture import, key generation, verification, and experiment commands."""
 
 from pathlib import Path
 
@@ -17,7 +12,7 @@ from ..import_keys import decrypt_output_parent_parser
 
 
 def add_import_verify_parsers(sub) -> None:
-    """Add this family's subcommands to *sub*, in their historical order."""
+    """Add these commands to *sub* in CLI help order."""
     # gen-kem-key
     gk = sub.add_parser(
         "gen-kem-key",

@@ -290,7 +290,7 @@ def test_producer_translates_cancel(dumps, tmp_path, monkeypatch):
 
 
 def test_producer_runs_the_real_pipeline(tmp_path):
-    """No mocks: four synthetic dumps, a BYO oracle -> Recovered + an anchor plugin."""
+    """Recover a test key from four dumps and emit an anchor plugin."""
     from tests.test_pipeline_runner import KEY_BYTES, _make_raw_dump
     import numpy as np
 

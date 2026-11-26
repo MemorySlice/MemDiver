@@ -42,39 +42,10 @@ class _ConsensusMixin(_SchemaMixin):
     def _consensus_identity(project_id: str, dump_paths: Sequence[str], *,
                             alignment_method: str, invariant_max: float,
                             structural_max: float, pointer_max: float) -> str:
-        """Deterministic ``consensus_id`` for one N-dump comparison.
+        """Identify the comparison by project, ordered files, alignment, and thresholds.
 
-        THE NATURAL KEY IS "what was compared, and under what rules":
-
-        * *project_id* — two projects may hold the same dump paths;
-        * the ORDERED *dump_paths* — order is part of the input, not a
-          presentation detail: the first source supplies
-          ``ConsensusVector.reference_bytes``, so reordering the same files is
-          a different comparison with a different reference;
-        * *alignment_method* — the same files aligned by module offset and by
-          raw file offset produce different, non-comparable variance vectors;
-        * the three class boundaries — they decide the histogram outright.
-
-        Re-running the same comparison therefore CORRECTS the stored row
-        (:data:`_CONSENSUS_RUN_UPDATE_COLUMNS`); changing any input mints a new
-        one, so a re-alignment never overwrites the result it should be
-        compared against.
-
-        INJECTIVITY. :func:`_row_identity` length-prefixes every part
-        (``len:value``), and a length prefix cannot itself contain the ``:``
-        that terminates it — so the concatenation decodes unambiguously
-        whatever the values contain, and for a VARIABLE-LENGTH part list too.
-        That matters here more than anywhere else in this module: the parts are
-        DUMP PATHS, which routinely contain the separators a naive join would
-        pick. Under a ``"|"`` join the two comparisons
-        ``["/a", "/b|/c"]`` and ``["/a|/b", "/c"]`` — genuinely different dump
-        sets — hash to the same id and the second silently overwrites the
-        first. The explicit ``len(dump_paths)`` part is belt-and-braces: the
-        encoding is already injective without it.
-
-        Floats are rendered with :func:`repr`, which round-trips exactly in
-        Python 3, so a threshold of ``200.0`` and one of ``200.0000001`` are
-        different ids rather than the same one.
+        A change to any of these inputs gets a new ID. The file order
+        matters because the first source supplies the reference bytes.
         """
         return _row_identity(
             project_id, alignment_method, str(len(dump_paths)),
@@ -85,15 +56,7 @@ class _ConsensusMixin(_SchemaMixin):
 
     @staticmethod
     def _candidate_identity(consensus_id: str, offset: int, length: int) -> str:
-        """Deterministic ``candidate_id`` at the candidate grain.
-
-        The grain is one row per ``(consensus_id, offset, length)`` — the same
-        three columns as the ``candidate_region_unique`` index, deliberately:
-        when the PK and the unique index disagree about the key, the PK never
-        fires and the index silently collapses whole batches onto one row
-        (measured on ``survival``: 63,481 submitted, six stored). Keeping them
-        the same key makes that failure mode structurally impossible here.
-        """
+        """Identify the candidate by comparison ID, offset, and length."""
         return _row_identity(consensus_id, str(int(offset)), str(int(length)))
 
     def add_consensus_run(self, *, project_id: str = "",
@@ -108,40 +71,12 @@ class _ConsensusMixin(_SchemaMixin):
                           structural_max: float = _DEFAULT_STRUCTURAL_MAX,
                           pointer_max: float = _DEFAULT_POINTER_MAX,
                           class_counts: Optional[Dict[str, int]] = None) -> str:
-        """Record one N-dump comparison and return its ``consensus_id``.
+        """Record a comparison and return its ID.
 
-        RETURNS THE ID, NOT A ROW COUNT, unlike the two batch writers. The
-        count is always 1 and carries no information, while the id is the FK
-        every :meth:`add_candidate_regions_batch` call needs; the same choice
-        :meth:`create_project` and :meth:`start_run` make. ``""`` is the
-        degrade-gracefully sentinel — an unavailable database writes nothing
-        and says so by returning a falsy id, so a caller that goes on to write
-        candidates under it gets an empty ``consensus_id`` and is REJECTED by
-        that writer's guard rather than silently filing them under ``''``.
-
-        *dump_paths* IS REQUIRED and must be non-empty. It is the load-bearing
-        half of the identity, and an empty one is the same silent collapse
-        ``survival.dump_path`` guards against: every comparison in a project
-        sharing an alignment method and a boundary set would resolve to ONE
-        ``consensus_id``, each run's histogram overwriting the last, with every
-        call still returning a plausible-looking id.
-
-        *alignment_method* comes from :data:`ALIGNMENT_METHODS` and defaults to
-        the FALLBACK :data:`ALIGNMENT_FILE_OFFSET`, which is what
-        ``engine.consensus._build_raw`` actually does today. Defaulting to the
-        strongest method instead would have every pre-A1 producer claim an
-        ASLR-aware alignment it never performed.
-
-        *class_counts* is keyed by :data:`BYTE_CLASSES` name; unknown keys
-        raise rather than being dropped, because a silently-dropped class turns
-        a histogram into a smaller histogram that still looks complete.
-
-        RE-RUN SAFE. ``consensus_id`` is derived from the comparison's identity
-        (:meth:`_consensus_identity`), so re-running the same comparison
-        UPDATES the observation columns (:data:`_CONSENSUS_RUN_UPDATE_COLUMNS`)
-        of the one existing row. Wrapped in :meth:`_transaction` for the same
-        reason the batch writers are — one statement is atomic on its own, but
-        the wrapper is what keeps that true if a later change adds a second.
+        Supply the ordered dump paths and the alignment method used.
+        The method defaults to file-offset alignment. Use known byte
+        classes as the histogram keys. Repeating a comparison updates
+        its observations. An unavailable database returns an empty ID.
         """
         if not self._available:
             return ""
@@ -184,37 +119,12 @@ class _ConsensusMixin(_SchemaMixin):
 
     def add_candidate_regions_batch(self, consensus_id: str,
                                     rows: Sequence[dict]) -> int:
-        """Bulk insert the ranked candidates of one comparison.
+        """Write candidate regions for one comparison in one transaction.
 
-        Each dict may carry any ``candidate_regions`` column except
-        ``candidate_id`` / ``consensus_id`` / ``created_at``, which are
-        supplied here. ``byte_class`` is REQUIRED and validated against
-        :data:`BYTE_CLASSES` — the whole point of the differential workflow is
-        that a candidate's class is what makes it interesting, and an
-        unclassified row is a row no class filter can ever return.
-
-        *consensus_id* IS REQUIRED and non-empty, for the reason
-        ``survival.dump_path`` is: it is the scoping half of the candidate key,
-        so an empty one merges every comparison's candidates into a single
-        ``('', offset, length)`` namespace where the second comparison's rows
-        overwrite the first's at every shared offset — accepted, counted in the
-        return value, and gone.
-
-        RE-RUN SAFE, and that is what makes A3's ranking landable as a producer
-        change: re-writing the same batch with scores filled in UPDATES the
-        stored rows (:data:`_CANDIDATE_UPDATE_COLUMNS`) instead of doubling
-        them. ``COUNT(*) == COUNT(DISTINCT consensus_id, offset, length)`` holds
-        across any number of re-runs.
-
-        The whole batch is written inside one transaction, so a failure
-        part-way leaves NO partial candidate list behind. Load-bearing, not
-        defensive: DuckDB's ``executemany`` is not atomic on its own, and half
-        a ranked list reads downstream as a whole one.
-
-        Returns the number of rows SUBMITTED (0 when unavailable or empty) —
-        not "rows newly inserted", since a correct re-run re-submits rows that
-        already exist. Every submitted row is written, so the count cannot
-        claim more than happened.
+        Supply a nonempty comparison ID and a recognized byte class
+        for each row. Repeating a row can update its rank and score.
+        Return the submitted count, including updates, or zero when
+        the database is unavailable or the batch is empty.
         """
         if not self._available or not rows:
             return 0
@@ -243,17 +153,10 @@ class _ConsensusMixin(_SchemaMixin):
                        run_id: Optional[str] = None,
                        alignment_method: Optional[str] = None,
                        limit: Optional[int] = None) -> List[dict]:
-        """Recorded N-dump comparisons, newest last, ``[]`` when unavailable.
+        """Return recorded comparisons by creation timestamp and ID.
 
-        Every filter is optional and ANDed. *alignment_method* is validated
-        against :data:`ALIGNMENT_METHODS`: a typo would otherwise return an
-        empty list, which reads exactly like "this project has no VA-aligned
-        comparisons" — the answer a reader is most likely to act on.
-
-        Columns are accessed as ``t["name"]`` rather than ``t.name`` because
-        three of them (``rank``, ``offset``, ``length``) collide with Ibis
-        ``Table`` members; bracket access is uniform and cannot silently
-        resolve to a method.
+        Apply all supplied filters and then the limit. An unavailable
+        database returns an empty list.
         """
         if not self._available:
             return []
@@ -284,20 +187,11 @@ class _ConsensusMixin(_SchemaMixin):
                           min_length: Optional[int] = None,
                           max_length: Optional[int] = None,
                           limit: Optional[int] = None) -> List[dict]:
-        """Ranked candidates, BEST FIRST, ``[]`` when unavailable.
+        """List ranked candidates first, followed by unranked candidates.
 
-        *max_rank* keeps the top N: **rank 1 is the best candidate**, so the
-        useful bound is an upper one. A "minimum rank" filter would keep the
-        WORST candidates, which is why this parameter is not spelled that way.
-        Use *min_score* for a quality floor. It also excludes the UNRANKED rows
-        (``rank = 0``, the column default) — they are not part of any top N,
-        and admitting them is the loudest version of the rank-0 trap.
-
-        Ordering is ``(rank == 0, rank, offset)``. Rank 0 is the column default
-        and means UNRANKED (item A3 owns the scores that fill it), so a plain
-        ascending sort on ``rank`` would put every un-scored row ABOVE the best
-        scored one. The leading boolean key sorts the unranked block last; the
-        offset tiebreak keeps the order total, so two calls never disagree.
+        Rank 1 is best. ``max_rank`` keeps positive ranks up to that
+        bound. ``min_score`` filters by score, and the length bounds are
+        inclusive. Within a rank, sort by offset.
         """
         if not self._available:
             return []

@@ -1,21 +1,9 @@
-"""Virtual-address consensus for dump sources that expose a VA map.
+"""Compare captured pages from sources that expose virtual addresses.
 
-The middle path between the two that already existed. ``.msl`` dumps carry a
-module table, so :mod:`engine.consensus_msl` can align them by module+offset
-and be right even under ASLR. A plain ``.dump`` carries nothing, so
-``ConsensusVector._build_raw`` can only line up file offsets and hope. In
-between sit the captures that know *where* their bytes were mapped but not
-which module owned them — an ELF core's ``PT_LOAD`` table, a regioned raw
-dump's ``/proc/<pid>/maps`` sidecar. Those align by absolute virtual address.
-
-That correspondence is exact for every page the process mapped at the same
-address in every dump, and silent about the rest: a page ASLR moved simply
-falls out of the intersection and is counted in
-:attr:`~memdiver.core.region_align.AlignmentCoverage.bytes_discarded`.
-
-Separated from consensus.py for the same reason consensus_msl.py is, and it
-reuses the same intersection routine (``core.region_align.align_dumps``) —
-only the keys differ (``va:`` instead of ``mod:``/``anon:``).
+Use absolute virtual addresses or module-relative keys to match pages
+across the input sources. A page participates only if every source
+has the matching captured page. A matching address establishes a
+coordinate for comparison. It does not establish object identity.
 """
 
 from __future__ import annotations
@@ -43,13 +31,10 @@ logger = logging.getLogger("memdiver.engine.consensus_va")
 
 
 class VaConsensusResult(NamedTuple):
-    """Result of a virtual-address-aligned consensus build.
+    """Hold variance, reference bytes, layout, and coverage for an aligned build.
 
-    Deliberately the same shape as
-    :class:`~memdiver.engine.consensus_msl.MslConsensusResult` so
-    ``ConsensusVector`` consumes both paths identically: an aligned slab, its
-    length, the first dump's bytes in slab order, the per-slice VA layout, and
-    what the alignment covered.
+    Each layout row gives the aligned start, byte length, and one virtual
+    address per source.
     """
 
     variance: np.ndarray
@@ -60,13 +45,7 @@ class VaConsensusResult(NamedTuple):
 
 
 def supports_va_alignment(source: Any) -> bool:
-    """Whether *source* opts into virtual-address alignment.
-
-    Declared by the source class (``supports_va_alignment = True``) rather
-    than sniffed from its methods: several sources expose ``iter_ranges``
-    without a VA map worth aligning on, and an imported ``.msl`` must keep its
-    existing flat-fallback behaviour rather than silently changing path.
-    """
+    """Check the source's declaration of virtual-address alignment support."""
     return bool(getattr(source, "supports_va_alignment", False))
 
 
@@ -80,7 +59,7 @@ def _anon_va_starts(sources: List, keying: str) -> FrozenSet[int]:
 
 def _page_indexes(sources: List, region_filter=None, *, keying: str,
                   heap_keys: bool, exclude_va: Optional[Any] = None) -> List[Any]:
-    """Every source's :class:`~memdiver.core.region_align.VaPageIndex`."""
+    """Build one page index per source, applying the selected key and exclusion rules."""
     anon_starts = _anon_va_starts(sources, keying)
     return [build_va_page_index(i, src, region_filter=region_filter,
                                 keying=keying, anon_va_starts=anon_starts,
@@ -91,10 +70,9 @@ def _page_indexes(sources: List, region_filter=None, *, keying: str,
 def object_excluded_bytes(sources: List, exclude_va: Any, *,
                           keying: str = ALIGNMENT_VIRTUAL_ADDRESS,
                           heap_keys: bool = True) -> List[int]:
-    """Per source, the positional bytes *exclude_va* would take out.
+    """Count bytes the virtual-address exclusion removes from each source.
 
-    Indexes the pages only (no byte is read), so a caller can skip the
-    positional rebuild when an object-level pairing overlaps nothing.
+    Build page indexes without reading their bytes.
     """
     if not exclude_va:
         return [0] * len(sources)
@@ -109,44 +87,21 @@ def build_va_consensus(
     keying: str = ALIGNMENT_VIRTUAL_ADDRESS, heap_keys: bool = True,
     exclude_va: Optional[Any] = None,
 ) -> VaConsensusResult:
-    """Align N VA-mapped dumps by virtual address and compute their variance.
+    """Compare captured pages across open sources with virtual-address maps.
 
-    Each dump is indexed into absolute-VA pages, the pages present in *every*
-    dump are intersected (:func:`~memdiver.core.region_align.align_dumps`, the
-    same routine the ``.msl`` path uses), and only those pages are read back
-    and compared. The slab runs in ascending virtual address.
+    Set *keying* to absolute virtual addresses or module-relative offsets.
+    Each layout row records the original address in each source.
+    A common page participates only when every source captured it.
+    If there are no common pages, return an empty result with coverage.
 
-    Slab-streamed: no dump's aligned bytes are ever held whole. The peak is
-    estimated and budget-checked first (``CapabilityError`` code
-    ``memory_budget_exceeded`` unless *force*); each position slab is then
-    read from every dump's RAW stream on demand and reduced with the same
-    ``np.var`` on the same 16 MiB-compatible grid ``compute_variance`` used
-    (:func:`~memdiver.core.slab_variance.plan_slabs`), so the variance is
-    bit-identical.
+    Pass *region_filter* to the page indexer. Sources with stored
+    region classification apply the filter there. Set *heap_keys* to
+    false to omit module-relative heap keys. *exclude_va* can remove
+    virtual-address ranges already represented by an object pairing.
 
-    :param sources: Opened dump sources, each satisfying
-        :func:`supports_va_alignment`.
-    :param region_filter: Optional analysis-time view filter, forwarded to
-        :func:`~memdiver.core.region_align.build_va_page_index`. VA sources
-        carry no stored region classification, so it is a documented no-op
-        for them (see that function).
-    :param force: proceed even when the estimate exceeds the budget.
-    :param budget: ``MemoryBudget`` / byte count; ``None`` resolves the host.
-    :param chunk_positions: force the slab width (tests).
-    :param keying: page key scheme forwarded to
-        :func:`~memdiver.core.region_align.build_va_page_index`: absolute VA
-        (default) or ``module_relative`` for independently launched process
-        views. The slab then runs in key order, and each dump's layout row
-        still carries that dump's own VA.
-    :param heap_keys: ``module_relative`` only: ``False`` leaves ``[heap]``
-        out of the positional slab (pointer propagation pairs it instead, see
-        :mod:`memdiver.engine.consensus_propagation`). Default ``True``.
-    :param exclude_va: optional :class:`~memdiver.core.va_ranges.VaRangeSet`
-        of VAs an object-level pairing explains; their VA-identity keyed bytes
-        stay out of the positional slab (``None`` = unchanged, see
-        :func:`~memdiver.core.region_align.build_va_page_index`).
-    :returns: The :class:`VaConsensusResult`; empty (with a warning logged and
-        ``coverage`` still populated) when the dumps share no mapped page.
+    The builder streams aligned slabs and checks their estimated peak
+    memory against *budget*. Set *force* to proceed above that limit.
+    *chunk_positions* sets the requested slab width.
     """
     indexes = _page_indexes(sources, region_filter, keying=keying,
                             heap_keys=heap_keys, exclude_va=exclude_va)

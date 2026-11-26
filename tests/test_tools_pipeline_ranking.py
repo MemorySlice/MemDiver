@@ -1,11 +1,4 @@
-"""Surface reach of the A3 ranked candidate list.
-
-``tests/test_mcp_tools_pipeline.py`` covers the ``app.tools_pipeline``
-producer itself; this module proves the two headless SURFACES actually carry
-the new parameters and the inline regions through — the MCP tool (which before
-A3 handed an agent a file path it had no tool to read back) and the
-``search-reduce`` CLI handler.
-"""
+"""Check that CLI and MCP accept ranking options and return candidate regions."""
 
 from __future__ import annotations
 

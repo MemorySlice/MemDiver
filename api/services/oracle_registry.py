@@ -1,27 +1,13 @@
-"""In-process registry for uploaded BYO decryption oracles.
+"""Register uploaded decryption oracles and track their configuration.
 
-The pipeline's web UI needs a small, stateful place to remember:
+The registry records the upload's SHA-256 digest, the detected oracle
+interface, and whether the user has confirmed use of that oracle.
+Uploads run a validation probe before the registry imports the module
+to detect its interface. That import runs the module's top-level code.
 
-* which oracle files have been uploaded
-* the sha256 hash observed at upload time (so an ``/arm`` confirmation
-  can catch tampering between display and arm)
-* whether the oracle has been *armed* (a user-intent confirmation;
-  running an unarmed oracle returns 409)
-* the detected *shape* (Shape 1 stateless vs Shape 2 stateful factory)
-
-The registry never itself *executes* an oracle. Every endpoint that
-runs one loads it via :func:`engine.oracle.load_oracle`, which performs
-its own sha256 re-hash + safe-path checks, so the registry is only a
-metadata cache — a compromised entry cannot bypass the runtime guard.
-
-Security defaults (see the plan's "Security hardening" section):
-
-* The on-disk oracle file is chmod-ed to ``0o600`` at upload.
-* Any co-located ``__pycache__/`` directory is purged before handing
-  the path to :func:`load_oracle` so stale bytecode cannot shadow the
-  freshly-written source.
-* ``sys.dont_write_bytecode = True`` is set at registry construction
-  time so the detection probe itself doesn't emit a new cache.
+A metadata file beside each upload records its digest and configuration.
+After a restart, the registry restores entries with matching file
+digests. Restored entries require a new arm confirmation.
 """
 
 from __future__ import annotations
@@ -182,17 +168,12 @@ def _sha256_file(path: Path) -> str:
 
 
 def _detect_shape(path: Path) -> int:
-    """Return 1 or 2 for Shape 1 / Shape 2, or raise OracleLoadError.
+    """Import the oracle module and return its interface number.
 
-    Purely static: imports the user module (no bytecode cache) and
-    inspects which top-level symbol is present. Does NOT invoke
-    ``build_oracle`` itself, so Shape 2 oracles that need config (e.g.
-    the gocryptfs example which requires a ``sample_ciphertext``
-    parameter) are still detected correctly.
-
-    Note: import alone runs the top-level of the module, so a user
-    oracle that performs expensive work at import time will pay that
-    cost here. The example oracles are all cheap.
+    Return 2 for a callable ``build_oracle`` or 1 for a callable ``verify``.
+    Import runs the module's top-level code. Detection does not call either
+    entry point. Raise ``OracleLoadError`` if the module cannot be loaded
+    or exports neither interface.
     """
     import importlib.util
 
@@ -690,14 +671,9 @@ class OracleRegistry:
         return entry
 
     def find_example(self, filename: str) -> Dict[str, Any]:
-        """Resolve *filename* to its entry in the ENUMERATED example catalog.
+        """Return the catalog entry for the exact bundled example filename.
 
-        Deliberately not ``self._examples_dir / filename``: joining would make
-        ``../../etc/passwd`` (or any absolute path) a readable file the server
-        then stores and executes, whereas matching against the enumeration
-        makes the set of reachable files exactly the set the catalog already
-        advertises. Traversal is therefore an :class:`OracleNotFound`, not a
-        read — the same answer a simple typo gets, which is the point.
+        Raise :class:`OracleNotFound` if the name is absent or contains a path.
         """
         wanted = Path(filename).name
         match = next(
@@ -715,15 +691,11 @@ class OracleRegistry:
         config: Optional[Dict[str, Any]] = None,
         description: Optional[str] = None,
     ) -> OracleEntry:
-        """Copy a bundled example into the oracle dir and register it.
+        """Copy a catalog example into the oracle directory and register it.
 
-        Bundled is NOT trusted: the bytes go through :meth:`upload` unchanged,
-        so the example gets the identical treatment a user upload does —
-        ``0o600``, ``__pycache__`` purge, the capped sandbox probe before any
-        in-process import, and shape detection.
-
-        *filename* is resolved by :meth:`find_example`, so an unknown or
-        traversing name never reaches the filesystem.
+        Resolve *filename* through :meth:`find_example`. Pass the example's bytes
+        to :meth:`upload` for the same validation and interface detection as any
+        uploaded oracle.
         """
         match = self.find_example(filename)
         wanted = match["filename"]
@@ -810,13 +782,10 @@ class OracleRegistry:
     def set_config(
         self, oracle_id: str, config: Optional[Dict[str, Any]]
     ) -> OracleEntry:
-        """Replace an entry's config; returns the entry.
+        """Store a shallow copy of the replacement configuration.
 
-        Separate from :meth:`upload` because the UI's order of operations is
-        "drop the file, *then* fill in the form": the file has to land before
-        there is anything to configure. Stores a copy so a later mutation of
-        the caller's dict cannot retroactively change what arm() validated.
-        Deliberately does NOT re-validate — :meth:`arm` is the gate.
+        Return the updated entry. Validation runs when the oracle is armed.
+        This method leaves the current arm state unchanged.
         """
         entry = self.get(oracle_id)
         with self._lock:
@@ -831,26 +800,16 @@ class OracleRegistry:
         *,
         config: Optional[Dict[str, Any]] = None,
     ) -> OracleEntry:
-        """Confirm intent to run this oracle, with its real configuration.
+        """Confirm the oracle's SHA-256 digest and validate its configuration.
 
-        Three checks, in order: the file has not changed under us, the client
-        is looking at the same file we are, and the oracle actually loads with
-        the config it will be run with. The last one is the gate that upload
-        deliberately no longer performs (see :meth:`upload`) — arming is
-        already the user-intent confirmation, so it is the right place to spend
-        a full strict sandbox replay, and it is where a config naming a
-        filesystem path first gets used.
+        Check the file against the recorded digest and the digest sent by the
+        client. If *config* is supplied, store it before validation. Reject
+        unexpanded placeholders and run the validation probe with the stored
+        configuration.
 
-        Passing *config* replaces the stored one first, so the UI can fill in
-        the form and arm in a single round trip. A load failure leaves the
-        entry UNARMED and is reported as :class:`OracleConfigInvalid` carrying
-        the sandbox's own diagnostic, so the user sees
-        ``KeyError('sample_ciphertext')`` attributed to their configuration
-        rather than a bare traceback or a 500.
-
-        Pre-checked for unexpanded ``${VAR}`` placeholders before the sandbox
-        runs, so a template submitted verbatim is named as such instead of
-        surfacing as a bare "No such file or directory".
+        On success, set the arm state and record the time. On validation
+        failure, raise :class:`OracleConfigInvalid`. An earlier arm state is
+        retained if the entry was already armed.
         """
         entry = self.get(oracle_id)
         if not entry.is_format:  # a shipped module's own cache is not ours to purge
@@ -927,18 +886,11 @@ class OracleRegistry:
     # ------------------------------------------------------------------
 
     def _persist(self, entry: OracleEntry) -> None:
-        """Write ``entry``'s sidecar. Best-effort: logs, never raises.
+        """Write an uploaded oracle's metadata file atomically.
 
-        Losing persistence must not fail the upload/arm the user just made --
-        the entry is already live in ``_entries`` and works for this process.
-
-        ``0o600`` matches the ``.py``: the sidecar carries ``config``, which
-        may name absolute filesystem paths or, for a third-party oracle, a
-        passphrase. The mode is applied to the tmp file *before* the atomic
-        replace, so the final path never exists world-readable.
-
-        Format entries are skipped: their path is the shipped builtin module,
-        so a sidecar "beside it" would land inside the installed package.
+        Log filesystem errors and leave the live entry available. The file
+        has mode ``0o600`` because the configuration can contain private paths
+        or other sensitive values. Format entries exist only in memory.
         """
         if entry.is_format:
             return
@@ -1135,14 +1087,10 @@ class OracleRegistry:
         *,
         samples: List[bytes],
     ) -> Dict[str, Any]:
-        """Run the oracle against ``samples`` and report pass/fail counts.
+        """Run the oracle against client-supplied samples and report the results.
 
-        Does NOT require the oracle to be armed: the whole point is to
-        let a user smoke-test before committing to arming + running.
-
-        Pre-checked for unexpanded ``${VAR}`` placeholders, so smoke-testing a
-        bundled template straight off the Examples tab says which key still
-        holds a placeholder instead of failing on an unopenable path.
+        The oracle can be armed or unarmed. The report counts accepts,
+        rejects, and calls that raised an error separately.
         """
         entry = self.get(oracle_id)
         verify = self._load_verify(entry)
@@ -1171,24 +1119,16 @@ class OracleRegistry:
         include_positive_control: bool = True,
         seed: Optional[int] = None,
     ) -> Dict[str, Any]:
-        """Grade the oracle against a positive control plus real dump bytes.
+        """Test whether the oracle distinguishes a positive control from dump samples.
 
-        This exists because :meth:`dry_run` grades whatever the *client* sends,
-        and the web UI sent 16 hard-coded synthetic byte strings -- so a
-        correct oracle and one whose ``verify`` is wired to ``return False``
-        both scored zero passes. A smoke test that cannot tell those apart is
-        not a smoke test.
+        Supply at least one dump path. If a suitable positive control is
+        available and requested, the test grades it first. It then grades
+        the negative samples read from the dump. The report gives sample
+        provenance and verdicts and omits the sample bytes.
 
-        Here the samples are composed server-side: one candidate the oracle
-        MUST accept (the run's recorded master key) and N it must reject (bytes
-        read at random offsets from the dump itself). The verdict is about
-        *discrimination*, not about a raw pass count.
-
-        Like :meth:`dry_run`, does NOT require the oracle to be armed -- the
-        whole point is triage before committing to arming.
-
-        The response never contains sample bytes. The positive control IS the
-        run's master key; echoing it back would hand it to any HTTP client.
+        The oracle can be armed or unarmed. A positive control must pass and
+        at least one negative must be rejected before the report can say that
+        the oracle discriminates on these samples.
         """
         entry = self.get(oracle_id)
         if not source_paths:

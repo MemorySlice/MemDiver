@@ -118,7 +118,7 @@ def test_load_run_meta_real_dataset() -> None:
 
 
 def test_load_run_meta_capture_absent_stays_none(tmp_path: Path) -> None:
-    """No ``capture`` key (every corpus today) leaves the field ``None``."""
+    """Leave the capture field as ``None`` if the metadata omits the key."""
     _write_meta(tmp_path, {"cipher": "aes", "dumps": {}})
     meta = load_run_meta(tmp_path)
     assert meta is not None

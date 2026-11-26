@@ -1,8 +1,7 @@
-"""open_dump refuses a gzip-compressed MSL capture loudly (dump.compressed_capture).
+"""Distinguish compressed MSL captures from other gzip files.
 
-Before the fix a ``.msl.gz`` fell through to the opaque raw source, so a byte
-search or hex view silently answered about the gzip stream instead of the
-capture. A gzip that does not wrap an MSL keeps the raw behaviour.
+Report ``dump.compressed_capture`` for a gzip-wrapped MSL. Open a
+gzip file with unrelated content as raw bytes.
 """
 
 import gzip

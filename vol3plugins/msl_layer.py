@@ -15,10 +15,13 @@ zero region after the stream backs NotResident pages and is never part of MemDiv
 ``MslLayer`` maps every CAPTURED run at its virtual address onto that stream and every
 NotResident page onto the zero region (up to ``MAX_NOT_RESIDENT_BYTES``, pages of at most
 ``MAX_NOT_RESIDENT_PAGE_SIZE``). Failed and Unmapped pages are left out, so reading
-them raises ``InvalidAddressException``: a scan can never report a hit in bytes the capture
-did not hold. Its metadata carries ``msl``, ``msl_os``, ``msl_arch``, ``architecture`` and
-``pid``, and deliberately NO ``os`` key, not even the inherited ``"Unknown"``. A process slice
-is not a kernel image, so the Windows stacker and the OS symbol automagic must leave it alone.
+them raises ``InvalidAddressException`` unless the caller requests padding.
+Zeros in a NotResident mapping are synthetic. Check the page state before
+treating them as captured evidence.
+
+The layer exposes ``msl``, ``msl_os``, ``msl_arch``, ``architecture``, and
+``pid`` in its metadata. It omits ``os`` so Volatility treats the input as
+a process capture and does not run kernel symbol discovery on it.
 
 Known limitation: Volatility's scanners never carry their overlap across a segment whose
 stream offsets are not contiguous with the previous one. A captured run and the NotResident
@@ -80,9 +83,9 @@ Pickling (``--parallelism processes``): a spawned worker is a fresh interpreter 
 install can always import; that import registers the canonical name again. The open capture
 is never pickled: the copy reopens it from the config, key files and environment.
 
-Import rule (see the package docstring): only the standard library and ``volatility3`` at
-module level. MemDiver (about 0.9 s to import) is imported inside :func:`open_slice`, and
-``msl_slim`` only when MemDiver is missing.
+Import only the standard library and Volatility 3 at module level.
+The capture reader loads MemDiver when needed and falls back to
+``msl_slim`` when MemDiver is unavailable.
 """
 
 import bisect
@@ -284,12 +287,11 @@ class MslSlice:
         return sorted(rows)
 
     def _minidump_module_namer(self) -> Callable[[int], str]:
-        """VA -> module path for a minidump import (``""`` otherwise / outside modules).
+        """Return a function that names virtual addresses from the minidump module list.
 
-        A minidump ``.msl`` has no VAS map; its module list names the images.
-        The path is written with ``/`` so ``os.path.basename`` yields the file
-        name on any host (a synthesized plugin matches modules by basename).
-        Every other ``.msl`` keeps its unnamed regions.
+        Use this fallback for a minidump import when a caller needs module
+        names. Convert path separators to slashes for basename lookup on any
+        host. Return an empty name outside module ranges or for other inputs.
         """
         if not _is_minidump_import(self.reader):
             return lambda _va: ""
@@ -350,13 +352,10 @@ def _page_spans(regions: Iterable[Any], state: Any) -> Iterable[Tuple[int, int]]
 
 
 def dense_runs(runs: Iterable[Any], spans: Iterable[int]) -> Tuple[Any, ...]:
-    """``runs`` re-numbered so each takes only the bytes its block holds in the stream.
+    """Number the captured runs by the bytes each run holds.
 
-    The readers number ``vas_offset`` by a run's NOMINAL page length; MemDiver's
-    ``view="vas"`` (``MslDumpSource._dense_index``) counts the HELD bytes instead, so a
-    region whose block carries less than its pages (a sub-page region, a truncated file)
-    shifts every later offset. Re-numbering the same way keeps ``MslVasLayer`` offsets
-    equal to MemDiver's byte for byte.
+    Use the actual byte counts so a short payload shifts every later
+    offset. This matches MemDiver's packed VAS byte view.
     """
     dense, offset = [], 0
     for run, span in zip(runs, spans):
@@ -424,11 +423,10 @@ def _flatten(spans: List[Span]) -> List[Span]:
 
 
 def _coalesce(segments: List[Span]) -> List[Span]:
-    """Join neighbours that are contiguous in BOTH the VA space and the stream.
+    """Join neighboring segments when both their virtual and packed offsets are contiguous.
 
-    Volatility's scanner never carries its overlap across a segment boundary, so a match
-    straddling two abutting captured runs (e.g. adjacent regions) would be missed. Joined,
-    the runs scan as one range, which is what MemDiver's ``"va"`` search does for them too.
+    Volatility cannot match a pattern across a segment boundary. Joining
+    contiguous runs lets the scanner match across their original boundary.
     """
     joined: List[Span] = []
     for va, mapped, length in segments:
@@ -451,7 +449,11 @@ _CACHE_SALT = secrets.token_bytes(32)
 
 
 def _material_tag(*materials: Optional[bytes]) -> str:
-    """Salted HMAC over the key material, length-prefixed so no two tuples collide."""
+    """Compute the cache tag using a process-local HMAC key.
+
+    Encode absent values and prefix each byte string with its length to
+    keep the input representations distinct.
+    """
     mac = hmac.new(_CACHE_SALT, digestmod=hashlib.sha256)
     for material in materials:
         mac.update(b"\0" if material is None
@@ -518,7 +520,7 @@ def open_capture(path: str,
 
 
 def reader_for(path: str, **key_material: Optional[bytes]) -> Any:
-    """The cached, opened ``MslReader`` for ``path`` (key material as in :func:`open_slice`)."""
+    """Return the shared capture reader using the key options of :func:`open_slice`."""
     return open_slice(path, **key_material).reader
 
 
@@ -665,7 +667,12 @@ class _OwnMetadataOnly:
 
 
 class MslVasLayer(_OwnMetadataOnly, interfaces.layers.DataLayerInterface):
-    """MemDiver's flat ``"vas"`` stream of a ``.msl``, then a zero region for NotResident pages."""
+    """Expose the flat MSL byte stream followed by synthetic zeros.
+
+    The captured prefix uses the same byte offsets as MemDiver's
+    ``vas`` view. The trailing zeros back NotResident pages in the
+    virtual-address layer.
+    """
 
     def __init__(self, context: interfaces.context.ContextInterface, config_path: str,
                  name: str, metadata: Optional[Dict[str, Any]] = None) -> None:
@@ -746,6 +753,7 @@ class MslVasLayer(_OwnMetadataOnly, interfaces.layers.DataLayerInterface):
         return self._capture.is_readable(offset, offset + length)
 
     def read(self, offset: int, length: int, pad: bool = False) -> bytes:
+        """Read bytes at a stream offset. Use zero padding only if requested."""
         chunks = []
         position, end = offset, offset + length
         while position < end:
@@ -774,10 +782,10 @@ class MslVasLayer(_OwnMetadataOnly, interfaces.layers.DataLayerInterface):
 
     @property
     def reader(self) -> Any:
-        """The open ``MslReader`` behind this layer (decrypted when the capture is encrypted).
+        """Return the shared reader behind this layer.
 
-        Read-only and shared through the open-capture cache: use it for the container's
-        other blocks (modules, key hints, process identity ...), never close it.
+        It can read other blocks, such as modules, key hints and process
+        identity. The capture cache owns the reader and closes it on eviction.
         """
         return self._capture.reader
 
@@ -785,8 +793,10 @@ class MslVasLayer(_OwnMetadataOnly, interfaces.layers.DataLayerInterface):
 class MslLayer(_OwnMetadataOnly, segmented.SegmentedLayer):
     """Virtual address space of the process captured in a ``.msl``.
 
-    CAPTURED runs read their bytes, NotResident pages read as zeros, and Failed or
-    Unmapped pages raise ``InvalidAddressException``.
+    Captured runs supply file bytes. The layer supplies zeros for mapped
+    NotResident pages, subject to :func:`mappable_not_resident` limits.
+    A read that reaches an unavailable address raises
+    ``InvalidAddressException`` unless the caller requests zero padding.
     """
 
     def __init__(self, context: interfaces.context.ContextInterface, config_path: str,

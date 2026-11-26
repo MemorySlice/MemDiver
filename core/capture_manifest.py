@@ -1,15 +1,9 @@
-"""Capture report + its on-disk ``.capture.json`` manifest sidecar.
+"""Record the outcome of a capture in a ``.capture.json`` sidecar.
 
-Every dump backend returns a :class:`CaptureReport`: what was written, and --
-crucially -- every region that was *not* (unreadable, guard page, read error,
-size cap, timeout) with its base, size and reason, so no region is dropped
-silently. The report is persisted next to the dump as
-``<stem>.capture.json`` so a later import / preview can warn about gaps and
-about sidecars whose region names are unavailable (``names == "none"``).
-
-The ``.maps`` sidecar itself only ever lists bytes that are present in the
-``.bin`` (the :mod:`core.regioned_layout` contract); skipped spans live in the
-manifest, never as fake zero-filled maps entries.
+The report includes spans the backend marks as skipped and the source
+of any mapping names. A raw capture's maps sidecar describes the bytes
+written to the dump. Import and preview can use the manifest to report
+recorded gaps and unavailable or partial mapping names.
 """
 from __future__ import annotations
 
@@ -44,7 +38,7 @@ _MAX_LISTED = 5
 
 @dataclass(frozen=True)
 class SkippedRegion:
-    """A span of the target's address space that is NOT in the dump."""
+    """Record the address, size, and reason of a skipped span."""
 
     base: int
     size: int
@@ -57,7 +51,7 @@ class SkippedRegion:
 
 @dataclass
 class CaptureReport:
-    """Outcome of one capture."""
+    """Record the output, captured bytes, skipped spans, and capture status."""
 
     ok: bool
     tool: str
@@ -75,7 +69,7 @@ class CaptureReport:
         self.skipped.append(SkippedRegion(int(base), int(size), reason))
 
     def summary_warnings(self) -> List[str]:
-        """Human-readable warnings: explicit ones plus the skipped-region digest."""
+        """Combine explicit warnings with skipped-region and name warnings."""
         return [*self.warnings, *skipped_warnings(self.skipped),
                 *names_warnings(self.names)]
 
@@ -88,7 +82,7 @@ class CaptureReport:
 
 
 def skipped_warnings(skipped: List[SkippedRegion]) -> List[str]:
-    """One digest line plus up to ``_MAX_LISTED`` example spans."""
+    """Summarize skipped spans and show up to five examples."""
     if not skipped:
         return []
     by_reason: dict = {}
@@ -126,7 +120,11 @@ def write_manifest(report: CaptureReport) -> Path:
 
 
 def read_manifest(bin_path: Path) -> Optional[dict]:
-    """The manifest beside *bin_path*, or ``None`` when absent/unreadable."""
+    """Read the manifest beside *bin_path*.
+
+    Return ``None`` for a missing or unreadable file, or a JSON value
+    that is not an object.
+    """
     path = manifest_path_for(Path(bin_path))
     if not path.is_file():
         return None

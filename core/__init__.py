@@ -1,4 +1,4 @@
-"""MemDiver core library - stdlib-only data layer."""
+"""Provide the shared data and analysis primitives used by MemDiver."""
 
 try:
     from memdiver import __version__

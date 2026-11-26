@@ -1,6 +1,8 @@
 # MCP server quickstart
 
-MemDiver ships a first-class Model Context Protocol (MCP) server. It exposes **129 tools** (list them with your client's tool picker, or `tools/list`), **8 playbook prompts** and **4 case resources** to MCP-speaking agents (Claude Code, Claude Desktop, Cursor, Continue) over stdio or SSE transports.
+Connect an MCP client to MemDiver over standard input and output (stdio)
+or server-sent events (SSE). Use the client's tool picker or `tools/list`
+to list the registered tools.
 
 ## Stdio (default — recommended for Claude Desktop / Claude Code)
 
@@ -43,6 +45,6 @@ See [](../user_guide/mcp_reference.md) for the full list of tools, input schemas
 
 ## Security notes
 
-- Set `MEMDIVER_ALLOWED_ROOTS` to confine every path the agent can read or write; see [](../user_guide/sandbox.md).
+- Set `MEMDIVER_ALLOWED_ROOTS` to enable the path policy. Reads use the admitted roots. Writes use the MemDiver home and upload directory. See the [path sandbox](../user_guide/sandbox.md).
 - The MCP server is **local-only**. No authentication is performed; do not expose the SSE port to untrusted networks.
 - Tools that load user Python (`brute_force`, `n_sweep`) call through `engine.oracle.load_oracle`, which refuses world-writable paths and prints a sha256 fingerprint of the loaded oracle on stderr.

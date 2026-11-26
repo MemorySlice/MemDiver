@@ -1,4 +1,4 @@
-"""SearchCorrelator - search static-mask-filtered regions for secrets."""
+"""Search captures for supplied secret values and attach corpus context."""
 
 import logging
 from pathlib import Path
@@ -22,11 +22,7 @@ logger = logging.getLogger("memdiver.engine.correlator")
 
 
 class SearchCorrelator:
-    """Search only static regions for persistent key material.
-
-    By filtering out volatile regions before searching, we reduce false
-    positives from dynamic heap data that coincidentally matches key bytes.
-    """
+    """Search for known values with optional consensus filtering."""
 
     def __init__(self, consensus: Optional[ConsensusVector] = None):
         self.consensus = consensus
@@ -40,21 +36,11 @@ class SearchCorrelator:
         run_id: int = 0,
         canonical_phase: str = "",
     ) -> List[SecretHit]:
-        """Search a dump for all secrets, optionally filtering by static mask.
+        """Search a path or a dump source for supplied secret values.
 
-        Args:
-            dump_path: A Path to a dump file, or a DumpSource-compatible
-                object with read_all() and path attributes.
-            canonical_phase: The NORMALIZED phase of this dump, when the
-                caller has run :class:`core.phase_normalizer.PhaseNormalizer`
-                over the whole run. It is a label of the dump, not something
-                this searcher can derive (a canonical phase is positional
-                across a run's sibling dumps), so it is passed in. Every hit
-                built here carries it, which is what lets a persistence layer
-                stamp `findings.canonical_phase` per DUMP instead of falling
-                back to one run-wide value. Empty -- the default, and what
-                every pre-existing caller gets -- means "not normalized",
-                matching the column default.
+        Attach the supplied library, raw phase, canonical phase, and run
+        number to each hit. This method searches the full byte stream.
+        Use :meth:`search_static` for consensus filtering.
         """
         if hasattr(dump_path, "read_all"):
             data = dump_path.read_all()
@@ -108,10 +94,9 @@ class SearchCorrelator:
         resolved_path,
         canonical_phase: str = "",
     ) -> List[SecretHit]:
-        """Single-pass multi-pattern search using Aho-Corasick automaton.
+        """Search several byte patterns in one Aho-Corasick pass.
 
-        pyahocorasick requires str keys, so we use latin-1 decoding
-        which is a lossless 1:1 mapping for all byte values (0-255).
+        Use Latin-1 to preserve byte positions in the string representation.
         """
         A = ahocorasick.Automaton()
         for i, secret in enumerate(secrets):
@@ -144,7 +129,10 @@ class SearchCorrelator:
         dump_data: bytes,
         secrets: List[CryptoSecret],
     ) -> List[Match]:
-        """Search only static regions of dump data for secrets."""
+        """Search for supplied values and exclude hits marked as key candidates.
+
+        Use an unfiltered search if no consensus classifications are available.
+        """
         if not self.consensus or len(self.consensus.classifications) == 0:
             return self._search_unfiltered(dump_data, secrets)
 
@@ -172,7 +160,7 @@ class SearchCorrelator:
         return matches
 
     def _is_in_static_region(self, offset: int, length: int) -> bool:
-        """Check if the given range falls within a non-volatile region."""
+        """Check whether the classified portion has any key-candidate byte."""
         if not self.consensus or len(self.consensus.classifications) == 0:
             return True
         cls = self.consensus.classifications

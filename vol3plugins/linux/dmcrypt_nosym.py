@@ -111,8 +111,11 @@ _WORD_TYPECODE = "I" if array.array("I").itemsize == 4 else "L"
 
 
 def le_word_image(data: bytes, byteorder: str) -> bytes:
-    """The little-endian byte image of ``data``'s u32 words (big-endian kernels store each
-    schedule word swapped); a trailing partial word is dropped, as ``_le_words`` does."""
+    """Return the schedule words as little-endian bytes.
+
+    For big-endian input, swap each complete 32-bit word and omit
+    any partial word. Little-endian input passes through.
+    """
     if byteorder == "little":
         return data
     words = array.array(_WORD_TYPECODE, data[:len(data) - len(data) % 4])
@@ -398,8 +401,7 @@ class ScanResult:
 
 def scan_physical(context: Any, physical: Any, byteorder: str = "little", max_bytes: int = 0,
                   progress: Optional[Callable] = None) -> ScanResult:
-    """Every AES schedule, Serpent / Twofish context key and LUKS needle of the first
-    ``max_bytes`` (0 = all) of ``physical``."""
+    """Scan up to the requested physical byte limit for schedules, contexts, and LUKS markers."""
     finder = numpy_schedule_finder()
     size = physical.maximum_address - physical.minimum_address + 1
     if max_bytes and max_bytes < size:
@@ -511,8 +513,12 @@ class Binding:
 
 def bind_luks(index: LuksIndex, target: LuksTarget, paired: Sequence[aes_scan.Candidate],
               singles: Sequence[aes_scan.Candidate], max_tries: int = NOSYM_MAX_O2_TRIES) -> Binding:
-    """O2 for every fitting candidate (both XTS half orders when unknown), up to ``max_tries``
-    PBKDF2 runs; the first digest match binds that key to the header's UUID."""
+    """Test fitting candidate variants against a resident LUKS header.
+
+    Try both XTS half orders when the order is unknown. Stop at the
+    first digest match or after the candidate limit. Record the
+    variants left untried.
+    """
     binding = Binding(target)
     if not target.kind:
         binding.o2 = ("n/a", "cipher %s: no AES schedule or Serpent/Twofish context can hold its key"

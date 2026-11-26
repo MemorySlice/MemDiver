@@ -81,12 +81,7 @@ class TestRawDumpSource:
             assert len(chunk) == 24
 
     def test_read_range_negative_offset_safe(self, raw_path):
-        """A negative offset must not return tail bytes via Python slicing.
-
-        Regression: ``DumpReader.read_range`` indexed ``self._mmap[offset:end]``
-        with no negative-offset guard, so a negative offset returned the wrong
-        region's bytes for adversarial dumps. It must now return b"".
-        """
+        """Return empty bytes for negative offsets and non-positive lengths."""
         with RawDumpSource(raw_path) as src:
             assert src.read_range(-1, 16) == b""
             assert src.read_range(-1000, 16) == b""
@@ -383,9 +378,7 @@ class _SourceWithoutReadRangeValid:
 
 class TestReadRangeValid:
     def test_read_range_valid_reports_only_captured_runs(self, aslr_msl_path):
-        """A CAPTURED page followed by a FAILED page: the run list must cover
-        the captured page ONLY, and the filler must still be inside the bytes
-        (so the window keeps its VA alignment) but outside every run."""
+        """Keep padding in the VA read but exclude the failed page from its validity runs."""
         with MslDumpSource(aslr_msl_path) as src:
             data, runs = src.read_range_valid(0, 2 * PAGE_SIZE, view="va")
             assert len(data) == 2 * PAGE_SIZE
@@ -408,19 +401,11 @@ class TestReadRangeValid:
     def test_read_range_valid_never_reports_the_truncated_tail_as_captured(
         self, abutting_msl_path,
     ):
-        """A run whose ``avail < length`` must report only the COPIED bytes.
+        """Report validity only for bytes available in a truncated run.
 
-        ``CapturedRun.length`` is the run's NOMINAL size; ``avail`` is how much
-        of it the buffer actually holds (a container truncated mid-payload).
-        The copy is clamped by ``avail``, so the rest of the run stays
-        zero-filled — and reporting the run's full VA overlap would hand that
-        filler back as CAPTURED, the exact false presence this method exists to
-        prevent.
-
-        The truncation is injected at the index seam rather than by truncating
-        the file, because the block-level length checks usually reject a
-        short container outright: ``avail`` exists precisely for the case
-        where they do not, so that is the case this pins.
+        Inject a short run at the index because the block reader can
+        reject truncation earlier. Leave the unavailable tail zero-filled
+        and outside every validity interval.
         """
         half = PAGE_SIZE // 2
         with MslDumpSource(abutting_msl_path) as src:
@@ -455,13 +440,10 @@ class TestReadRangeValid:
     def test_truncated_run_keeps_vas_read_range_find_all_and_size_in_agreement(
         self, abutting_msl_path,
     ):
-        """A truncated run must not skew ``"vas"`` offsets after it.
+        """Check that a truncated run contributes only its captured bytes to VAS.
 
-        ``read_all``/``find_all`` count the bytes each run really holds
-        (``avail``); ``read_range``/``size``/``va_to_vas_offset`` used to count
-        the NOMINAL ``length``. With run 0 cut to half a page, the second run's
-        hit was reported at ``half`` but ``read_range(half, ...)`` answered
-        from nominal offset ``PAGE_SIZE`` and returned nothing.
+        The next run starts immediately after those bytes. Size, range
+        reads, search offsets, and VA translation must all agree.
         """
         half = PAGE_SIZE // 2
         needle = bytes([0xB2]) * 16
@@ -842,18 +824,10 @@ class TestFindAllVa:
             assert src.find_all(secret, view="va") == [SECRET_OFFSET_IN_PAGE]
 
     def test_synthesized_padding_is_never_matched(self, aslr_run2_msl_path):
-        """The finding this whole code path exists to prevent.
+        """Exclude zero padding from VA search results.
 
-        Run 2's captured page is 0xFE-filled, so the only zeroes anywhere in
-        its "va" projection are the filler the view manufactures over the
-        FAILED page. A search for them must come back empty.
-
-        The two guards below are what stop this from passing vacuously: the
-        zeroes ARE readable through ``read_range`` (the view still pads, as it
-        must, to keep VA alignment) and they ARE present in the full padded
-        projection — so a naive implementation that scanned that projection
-        would report them. Without those assertions this test would still pass
-        against an implementation that simply failed to find anything.
+        The VA read returns zeros for the failed page and the captured
+        page uses a different fill. A search for zero bytes must miss.
         """
         zeroes = b"\x00" * 8
         with MslDumpSource(aslr_run2_msl_path) as src:
@@ -867,14 +841,7 @@ class TestFindAllVa:
             assert src.find_first(zeroes, view="va") is None
 
     def test_run1_zeroes_are_real_captured_bytes_not_padding(self, aslr_msl_path):
-        """The counterexample that pins the fixture choice above.
-
-        Run 1's pad byte IS 0x00, so its captured page really does hold
-        thousands of zero runs and the search MUST report them. Keeping this
-        beside the run-2 test documents why "zero needle returns []" is only
-        meaningful on run 2 — and guards against someone "fixing" a future
-        failure by blanket-suppressing zero needles.
-        """
+        """Find zero strings on the captured page and omit those from the failed page."""
         zeroes = b"\x00" * 8
         with MslDumpSource(aslr_msl_path) as src:
             hits = src.find_all(zeroes, view="va")
@@ -889,13 +856,9 @@ class TestFindAllVa:
             assert max(hits) + len(zeroes) <= PAGE_SIZE
 
     def test_adjacent_captured_runs_are_joined(self, abutting_msl_path):
-        """A secret straddling two abutting captured pages is a real secret.
+        """Find a needle that crosses adjacent captured ranges in VA.
 
-        In VA those bytes are contiguous, so refusing to join the two runs
-        would lose the finding outright. ``"vas"`` searches each captured run
-        on its own and therefore misses it — asserted here not as a bug to fix
-        but as the documented, out-of-scope limitation of that view, and as
-        proof that "va" is genuinely doing something "vas" cannot.
+        The same search in VAS examines each captured run separately.
         """
         with MslDumpSource(abutting_msl_path) as src:
             assert len(list(src.iter_ranges())) == 2, "fixture must have 2 runs"
@@ -905,13 +868,7 @@ class TestFindAllVa:
             assert src.find_all(_SEAM_NEEDLE, view="vas") == []
 
     def test_runs_separated_by_a_gap_are_never_joined(self, gapped_msl_path):
-        """The control for the test above: same bytes, no adjacency.
-
-        Splicing two captured runs across a gap would manufacture a match that
-        does not exist anywhere in the process — a fabricated finding, which
-        is strictly worse than a missed one. Two probes: the seam needle (the
-        splice itself) and a zero needle (the gap filler).
-        """
+        """Check that VA search skips gap padding and does not join bytes across it."""
         with MslDumpSource(gapped_msl_path) as src:
             assert src._captured_va_segments() == [
                 (0, PAGE_SIZE),
@@ -931,16 +888,7 @@ class TestFindAllVa:
     def test_window_size_does_not_change_the_answer(
         self, aslr_run2_msl_path, chunk, monkeypatch,
     ):
-        """Windowing is an implementation detail, and must stay one.
-
-        The scan walks each captured segment in ``_VA_SEARCH_CHUNK`` windows
-        that overlap by ``len(needle) - 1``. Get that overlap wrong by one and
-        you either drop every needle straddling a window boundary or report it
-        twice; at the real 8 MiB window neither bug is reachable from any
-        fixture small enough to keep in a test suite. Shrinking the constant
-        to sizes far below the 4 KiB page puts many boundaries inside the
-        data, so both failure modes become observable.
-        """
+        """Compare results across search window sizes and check for duplicate offsets."""
         needle = bytes([0xFE]) * 8
         with MslDumpSource(aslr_run2_msl_path) as src:
             reference = src.find_all(needle, view="va")
@@ -964,10 +912,7 @@ class TestFindAllVa:
             assert src.find_all(needle, view="va") == reference
 
     def test_find_first_is_find_all_head(self, aslr_run2_msl_path):
-        """The presence query and the enumeration must never disagree: a
-        corpus sweep uses ``find_first`` and the viewer uses ``find_all``, so
-        a divergence shows up as "the tool says the key is there but will not
-        show me where"."""
+        """Check that VA first-match search agrees with the first enumerated hit."""
         with MslDumpSource(aslr_run2_msl_path) as src:
             for needle in (bytes([0xFE]) * 8,
                            src.read_range(SECRET_OFFSET_IN_PAGE, 32, view="va"),
@@ -977,9 +922,7 @@ class TestFindAllVa:
                 assert src.find_first(needle, view="va") == expected, needle[:8]
 
     def test_empty_needle_reports_absent(self, aslr_run2_msl_path):
-        """``b""`` is a caller error, not a query with a degenerate answer.
-        Returning 0 (what ``bytes.find`` gives) would let an empty secret
-        masquerade as a hit at the start of every dump in a corpus sweep."""
+        """Return no VA matches for an empty byte pattern."""
         with MslDumpSource(aslr_run2_msl_path) as src:
             assert src.find_all(b"", view="va") == []
             assert src.find_first(b"", view="va") is None
@@ -1030,11 +973,7 @@ class TestSupportedViews:
         assert supported_views(_RegionedRawSource) == ("raw", "vas")
 
     def test_a_source_that_declares_nothing_keeps_its_historical_views(self):
-        """A third-party source registered via ``register_dump_source``
-        declares no ``SUPPORTED_VIEWS``. It must not be read as "serves no
-        view at all" — that would break every such source the day this helper
-        landed. The fallback is the two views every source has always served.
-        """
+        """Use raw and VAS for sources without a view declaration."""
         class _LegacySource:
             format_name = "third_party"
 

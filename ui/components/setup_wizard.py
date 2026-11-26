@@ -38,7 +38,8 @@ def _save_prefs(prefs: dict) -> None:
 def should_show_wizard() -> bool:
     """Check if the wizard should be shown.
 
-    Shows when DuckDB is not installed and user hasn't opted to skip.
+    Show the wizard when the project database dependencies are unavailable
+    and the user has not dismissed it.
     """
     from memdiver.engine.project_db import check_deps
     if check_deps().get("ready"):
@@ -80,7 +81,7 @@ def render_setup_wizard(mo, install_btn, skip_btn):
         skip_btn: mo.ui.button for skip/dismiss action
 
     Returns:
-        mo.callout element or None if wizard shouldn't show
+        mo.callout element or None if wizard should not show
     """
     if not should_show_wizard():
         return None

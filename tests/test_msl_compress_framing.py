@@ -122,8 +122,11 @@ def test_spec_payload_never_classified_legacy(algo):
 
 
 def test_zstd_prefix_colliding_with_frame_magic_is_spec():
-    """UncompressedSize whose low 32 bits equal the zstd magic still decodes
-    as spec: the magic at offset 8 disambiguates."""
+    """Recognize the MSL size prefix when its low bytes match zstd magic.
+
+    Identify the frame by its magic at offset 8. Reject the payload if
+    the decompressed length differs from the declared size.
+    """
     fake = struct.pack("<Q", 0x1_FD2FB528) + zstandard.ZstdCompressor().compress(b"x")
     assert fake[:4] == ZSTD_MAGIC
     assert not compress_mod._is_legacy_payload(fake, CompAlgo.ZSTD)
@@ -132,8 +135,11 @@ def test_zstd_prefix_colliding_with_frame_magic_is_spec():
 
 
 def test_lz4_prefix_colliding_with_frame_magic_is_spec():
-    """A spec lz4 size equal to the lz4 frame magic has byte 4 == 0 (the u32
-    stored size bounds it), which a legacy lz4 frame (FLG) never has."""
+    """Recognize an MSL size prefix that starts with lz4 frame magic.
+
+    Byte 4 is zero for this size prefix. A legacy frame has a nonzero
+    flag byte there. Reject the payload when its size does not match.
+    """
     fake = struct.pack("<Q", 0x184D2204) + lz4_block.compress(b"x", store_size=True)
     assert fake[:4] == LZ4_FRAME_MAGIC
     assert not compress_mod._is_legacy_payload(fake, CompAlgo.LZ4)
@@ -149,7 +155,7 @@ def test_writer_guard_refuses_ambiguous_payload(monkeypatch):
 
 @pytest.mark.parametrize("algo", CODECS, ids=lambda a: a.name)
 def test_legacy_writer_file_reads_region_bytes(tmp_path, monkeypatch, algo):
-    """A file written by the old MemDiver writer (bare codec payloads)."""
+    """Read region bytes from a file written with the legacy codec framing."""
     import memdiver.msl.writer as writer_mod
     monkeypatch.setattr(writer_mod, "compress", _legacy_compress)
     data = _sample(2 * 4096)

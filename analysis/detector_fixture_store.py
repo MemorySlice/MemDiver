@@ -1,8 +1,7 @@
-"""Case-scoped store of detector fixtures: YARA rules and key finders (plan T3.7, D13).
+"""Store byte-level fixtures for YARA rules and key finders in a case.
 
-A detector fixture is the byte-level sibling of the vol3 plugin fixture
-(:mod:`memdiver.analysis.fixture_store`): where a plugin fixture asserts rows of
-a table, a detector fixture asserts WHERE a detector fires in a sample::
+A detector fixture specifies where a detector must match in a sample
+or requires no matches. The definition has this form::
 
     {name, artifact_kind: "yara" | "keyfinder", artifact, params, sample, expect}
 
@@ -11,15 +10,13 @@ a table, a detector fixture asserts WHERE a detector fires in a sample::
 * ``params`` — key-finder ``extra`` parameters (ignored for YARA);
 * ``sample`` — exactly one of ``{"hex": ...}``, ``{"base64": ...}`` or
   ``{"dump_path": ..., "offset": N, "length": N[, "view": ...]}`` (a capture
-  range; the field is named ``dump_path`` so the REST read-path sandbox sees it);
+  range in a capture);
 * ``expect`` — ``{"matches": [{"offset", "length"?, "label"?, "key_hex"?}, ...]}``
   (offsets are relative to the sample) or ``{"no_match": true}`` (a decoy).
 
-Files live at ``<case>/fixtures/detectors/<name>.json``; the newest verdict of a
-fixture at ``<case>/fixtures/detectors/verdicts/<name>.json``. The safety posture
-(identifier names, no symlinks, 0600 atomic writes, an overwrite or a removal
-archives the previous definition under ``history/``) is the plugin store's,
-imported rather than copied.
+Definitions live at ``<case>/fixtures/detectors/<name>.json``.
+The latest verdict for each fixture lives in ``verdicts/``. The store
+archives definitions under ``history/`` before replacement or removal.
 """
 
 from __future__ import annotations
@@ -62,7 +59,7 @@ def _is_int(value: Any) -> bool:
 
 
 def validated_sample(sample: Any) -> Dict[str, Any]:
-    """The sample when it is one well-formed form; INVALID_INPUT otherwise."""
+    """Return the checked sample definition or raise an input error."""
     if not isinstance(sample, dict):
         raise store_error("sample must be an object", "detector_fixture.bad_sample")
     forms = [k for k in ("hex", "base64", "dump_path") if k in sample]
@@ -85,7 +82,7 @@ def validated_sample(sample: Any) -> Dict[str, Any]:
 
 
 def decoded_inline_sample(sample: Dict[str, Any]) -> bytes:
-    """The bytes of a ``hex`` / ``base64`` sample; INVALID_INPUT when undecodable."""
+    """Decode a hex or Base64 sample. Raise an input error for invalid text."""
     try:
         if "hex" in sample:
             return bytes.fromhex(str(sample["hex"]))
@@ -117,7 +114,7 @@ def validated_expect(expect: Any) -> Dict[str, Any]:
 
 def validated_fixture(name: str, artifact_kind: str, artifact: str, sample: Any, expect: Any,
                       params: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-    """A normalised fixture definition (without store metadata)."""
+    """Check the fixture fields and return the definition ready to store."""
     validate_name(name, "detector_fixture")
     if artifact_kind not in ARTIFACT_KINDS:
         raise store_error(f"artifact_kind must be one of {', '.join(ARTIFACT_KINDS)}",

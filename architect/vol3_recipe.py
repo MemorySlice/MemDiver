@@ -1,7 +1,7 @@
 """Recipe v2: a declarative description of a synthesized Volatility 3 plugin.
 
-A :class:`PluginRecipe` says HOW to find a secret (``locators``), how to cut a
-candidate key out of what was found (``decoder``), how to PROVE a candidate
+A :class:`PluginRecipe` specifies how to locate and extract a candidate
+(``locators`` and ``decoder``), how to check it
 (``oracle``: a format oracle from :mod:`memdiver.oracles` plus its evidence
 sample) and what to export. :func:`render` turns a recipe into the source of a
 standalone single-file plugin (template ``templates/vol3_plugin_v2.py.tmpl``)
@@ -26,9 +26,9 @@ so a HIGH-ENTROPY static run (>= 16 bytes, >= 3.5 bits/byte over 16 bytes)
 next to the key may be another secret of the same session (an IV, a second
 key). :func:`recipe_from_located_key` therefore refuses such an anchor unless
 ``allow_high_entropy_context=True`` -- EXCEPT when the mask was measured over
-captures holding at least two DIFFERENT keys: a run that stays byte-identical
-across independent sessions is a program constant (e.g. the 32-byte constant
-gocryptfs keeps in front of its master key), not a per-session secret.
+captures holding at least two different keys. A run that stays identical
+across those captures is treated as a constant for this check. Inspect its
+provenance before treating it as safe to distribute.
 
 Key-derived rule (unconditional, no flag lifts it): any static run of >= 8
 bytes equal to material derived from a located key -- its AES-128/192/256
@@ -191,7 +191,7 @@ class Decoder:
 
 @dataclass(frozen=True)
 class OracleSample:
-    """The oracle's evidence: inline (base64, <= 8 KiB) or a path, plus sha256."""
+    """Store oracle evidence as inline Base64 up to 8 KiB or as a file path."""
 
     inline_b64: Optional[str] = None
     path: Optional[str] = None
@@ -216,7 +216,7 @@ class OracleSample:
         return cls(inline_b64=base64.b64encode(bytes(blob)).decode("ascii"))
 
     def blob(self) -> bytes:
-        """The sample bytes (read from ``path`` when not inline; sha256-checked)."""
+        """Read the sample bytes and verify the SHA-256 digest when available."""
         data = (base64.b64decode(self.inline_b64) if self.inline_b64 is not None
                 else Path(str(self.path)).read_bytes())
         if self.sha256 and hashlib.sha256(data).hexdigest() != self.sha256:
@@ -427,7 +427,7 @@ def anchor_quality(locator: Locator) -> Dict[str, Any]:
 
 
 def check_anchors(recipe: PluginRecipe, strict: bool = True) -> List[Dict[str, Any]]:
-    """Diagnostics for every anchor; raises :class:`DegenerateAnchorError` if strict."""
+    """Report degenerate anchors. In strict mode, raise on the first one."""
     diagnostics = []
     for index, locator in enumerate(recipe.anchor_locators()):
         quality = anchor_quality(locator)
@@ -682,7 +682,7 @@ def oracle_bundle(recipe: PluginRecipe) -> str:
 
 
 def _candidate_key_lengths(recipe: PluginRecipe) -> Tuple[int, ...]:
-    """Every key length a candidate of ``recipe`` can have (decoder + pointer paths)."""
+    """Return the distinct candidate lengths from the decoder and locators."""
     lengths = {recipe.decoder.key_length}
     for locator in recipe.locators:
         key_lengths = LOCATOR_SPECS[locator.kind].key_lengths
@@ -727,7 +727,7 @@ _THREAD_DISPATCH = ('\n        if path.get("root") == "thread":'
 
 
 def has_thread_paths(recipe: PluginRecipe) -> bool:
-    """Whether any ``pointer_path`` locator of *recipe* holds a ``root: thread`` path."""
+    """Check whether any ``pointer_path`` locator of *recipe* holds a ``root: thread`` path."""
     from memdiver.engine.pointer_paths import ROOT_THREAD
 
     return any(path.get("root") == ROOT_THREAD for locator in recipe.locators
@@ -884,11 +884,12 @@ def locate_occurrences(dump_paths: Sequence[str], keys: Sequence[bytes], *,
                        max_offsets: int = 64,
                        is_cancelled: Optional[Callable[[], bool]] = None,
                        opener: Optional[Callable[..., Any]] = None) -> List[_Occurrence]:
-    """Every occurrence of each dump's key (``engine.key_location``).
+    """Find key occurrences up to the offset limit in each capture.
 
     *is_cancelled* (a background job's) is checked before each dump; true raises
     ``engine.progress.Cancelled``. ``None`` (every other caller) checks nothing.
     *opener* replaces ``open_dump`` (see :func:`recipe_from_located_key`).
+    Raise :class:`RecipeError` if no capture contains its key.
     """
     from memdiver.engine.key_location import locate_key_across_dumps
     from memdiver.engine.progress import Cancelled
@@ -1022,7 +1023,7 @@ def key_id(key: bytes) -> str:
 
 
 def provenance_matches_key(provenance: Mapping[str, Any], key: bytes) -> bool:
-    """Whether a recipe's provenance records ``key``.
+    """Check whether a recipe's provenance records ``key``.
 
     Reads ``key_id_sha256`` and, for recipes written before the domain
     separation (e.g. the committed gocryptfs sample), the legacy ``key_sha256``.
@@ -1300,8 +1301,8 @@ def recipe_from_pointer_paths(
     image-extracted ``.msl``), one key per source (or one for all). Each
     common path is labelled *key_label* (the key's role, e.g. ``enc_c2s``)
     or ``path#k``. The entropy locator stays as a fallback, so the in-process
-    self-test over a flat slice still finds the key. *opener* / *is_cancelled*
-    as in :func:`recipe_from_located_key`.
+    self-test over a flat slice can still find a candidate. See
+    :func:`recipe_from_located_key` for *opener* and *is_cancelled*.
 
     Raises :class:`NoPointerPathError` (with the reason) when no path is
     identical in every source.
@@ -1614,7 +1615,7 @@ def _dump_digest(path: Union[str, Path]) -> str:
 def _reference_slice(occ: _Occurrence, key_length: int, view: Optional[str],
                      key_material: Optional[Dict[str, Any]], span: int = 32 * 1024,
                      opener: Optional[Callable[..., Any]] = None) -> Tuple[bytes, int]:
-    """A slice of the first capture around the key, and the key's offset in it."""
+    """Return bytes around the occurrence and the key offset within that slice."""
     from memdiver.core.dump_source import open_dump
 
     view_kw = {} if view is None else {"view": view}

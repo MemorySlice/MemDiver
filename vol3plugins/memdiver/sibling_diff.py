@@ -1,46 +1,39 @@
-"""``memdiver.sibling_diff.SiblingDiff``: the differential over sibling processes of ONE image.
+"""``memdiver.sibling_diff.SiblingDiff`` compares processes in one image.
 
 Usage::
 
     vol -p <vol3plugins> -f image.lime memdiver.sibling_diff.SiblingDiff --comm dropbear
     vol -p <vol3plugins> -f image.lime memdiver.sibling_diff.SiblingDiff --comm dropbear sshd
     vol -p <vol3plugins> -f image.lime memdiver.sibling_diff.SiblingDiff --pid 11970 12011 12056
-    vol -p <vol3plugins> -f image.lime memdiver.sibling_diff.SiblingDiff --comm sshd --group 1 \\
-        --export-msl ./members
+    vol -p <vol3plugins> -f image.lime memdiver.sibling_diff.SiblingDiff --comm sshd --group 1 --export-msl ./members
 
-N sibling processes in one image (sessions of a forking server, independent daemons of one
-executable) are N captures of the same program: bytes that differ between them while the
-code around them does not are per-session secrets. This plugin is the Volatility front end
-of MemDiver's ``analysis.sibling_diff`` (:func:`memdiver.app.tools_sibling_diff.sibling_diff_result`):
-it picks the sibling group, opens one process view per member, aligns them
-(module_relative by default, ``--align-by`` overrides), builds the consensus over the
-members' private frames (``--frames all`` compares every frame) with pointer propagation,
-ranks the non-invariant regions and labels each with a taxonomy
-(``session_secret_candidate``, ``group_tier``, ``unclassified``). The invariant high-entropy
-regions private in every member follow (``per_process_long_term``).
+The plugin creates a view for each selected member and calls the MemDiver
+sibling analysis. It aligns the members by module-relative coordinates by
+default and uses pointer propagation. The default frame selection is
+private relative to the group. Use ``--frames all`` to include shared frames
+or ``--align-by`` to select a different alignment.
 
-One row per (candidate, member): ``Rank`` (``L<n>`` for the long-term pass), ``Group``
-(``<comm>:<index>`` of ``image.siblings``), ``Shape``, ``PID``, ``COMM``, the member's ``VA``,
-``Length``, ``Classes`` (byte-class counts), ``Score``, ``Regime``, ``Path`` (the
-pointer-propagation path, ``-`` without one) and ``Taxonomy``.
+Read each row as evidence for one member of one candidate region. The
+row gives its rank, virtual address, length, byte classes, and score.
+It also records the alignment regime, any pointer path, and the candidate
+class, such as ``session_secret_candidate`` or ``group_tier``.
+A high rank identifies a candidate for verification. The long-term pass
+reports invariant high-entropy regions as ``per_process_long_term`` with
+ranks such as ``L1``.
 
-Selection: ``--comm`` names the group by process name; several names follow ONE ``--comm``
-(``--comm dropbear sshd``: one differential per name; Volatility keeps only the last of a
-REPEATED ``--comm``). ``--pid`` takes the members as given (they must be one group);
-``--group N`` picks the N-th group of the selection when a name has several.
-``--include-parent`` adds the listener / intermediates. ``--export-msl DIR`` writes one
-``.msl`` per member (``<comm>.<pid>.msl``, never overwriting).
+Put several names after one ``--comm`` to run the analysis once per name.
+Use ``--pid`` for an explicit group, or ``--group`` to select an indexed
+group. Use ``--include-parent`` to include listeners or intermediates.
+Use ``--export-msl`` to write one capture per member without overwriting
+an existing output.
 
-**Needs MemDiver** (``pip install memdiver``), imported only inside ``run()``: the consensus,
-alignment and ranking are MemDiver's. Without it (or when MemDiver refuses the selection)
-the plugin prints ONE ``refused`` row naming the reason and does not fail; the frame-class
-half of the evidence (private / shared per page, per sibling group) needs no MemDiver:
-``memdiver.page_sharing.PageSharing --comm <name> --group``.
+The plugin needs MemDiver for alignment and ranking. It reports a
+refusal row if the dependency is missing or the selection cannot be
+analysed. Use ``memdiver.page_sharing.PageSharing`` to examine frame sharing
+without the MemDiver analysis dependency.
 
-The image path and the ISF are taken from this Volatility run (the lowest layer's
-``location`` and the kernel symbol table's ``isf_url``); MemDiver opens the image itself.
-
-Import rule of this directory: standard library, ``volatility3`` and sibling modules only.
+This module imports the standard library, Volatility 3, and sibling
+modules at load time. The plugin imports MemDiver inside ``run()``.
 """
 import logging
 import os
@@ -92,7 +85,12 @@ def file_path_of(url: Optional[str]) -> Optional[str]:
 
 def selections(comms: Optional[List[str]], pids: Optional[List[int]],
                group: Optional[int]) -> List[Dict[str, Any]]:
-    """The producer calls: one per ``--comm`` name, or one for ``--pid`` / ``--group``."""
+    """Build the analysis requests for a Volatility selection.
+
+    An explicit PID list yields one request. Otherwise, each distinct
+    process name yields a request. A group index alone yields one request.
+    Raise :class:`Refusal` when no selector was supplied.
+    """
     comms = [c for c in dict.fromkeys(comms or []) if c]
     pids = list(pids or [])
     if pids:
@@ -116,7 +114,7 @@ def _path(region: Dict[str, Any]) -> str:
 
 def region_rows(payload: Dict[str, Any], region: Dict[str, Any],
                 rank: str) -> Iterable[Tuple]:
-    """One row per member of one ranked region of a ``sibling_diff`` payload."""
+    """Yield one row per member with a virtual address for this region."""
     group = payload["group"]
     comm_of = dict((m["pid"], m.get("comm") or "-") for m in payload.get("members", []))
     label = "%s:%d" % (payload["selector"].get("comm") or "group", group["index"])
@@ -131,7 +129,7 @@ def region_rows(payload: Dict[str, Any], region: Dict[str, Any],
 
 
 def payload_rows(payload: Dict[str, Any]) -> Iterable[Tuple]:
-    """Every row of one payload: the ranked candidates, then the long-term pass."""
+    """Yield the ranked candidate rows followed by the long-term rows."""
     for region in payload.get("candidates", []):
         for row in region_rows(payload, region, str(region.get("rank", "?"))):
             yield row
@@ -173,7 +171,7 @@ def isf_location(context: Any, kernel_name: Optional[str]) -> Optional[str]:
 
 
 class SiblingDiff(interfaces.plugins.PluginInterface):
-    """Ranks per-session secret candidates by diffing sibling processes of one image."""
+    """Rank candidate regions across sibling processes in one memory image."""
 
     _required_framework_version = (2, 0, 0)
     _version = (1, 0, 0)

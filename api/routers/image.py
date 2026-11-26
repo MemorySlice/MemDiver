@@ -1,39 +1,25 @@
-"""Image router — memory-image views (``image.*`` capabilities).
+"""Inspect memory images, create views, and extract process captures.
 
-The web face of :mod:`memdiver.app.tools_image`:
-
-* ``GET  /api/image/probe``           — size, layer chain, profile status (inline).
-* ``POST /api/image/profile``         — resolve the kernel profile (JOB: pakunoda maps the image).
-* ``POST /api/image/open-view``       — write a ``.mdview`` descriptor (JOB: sha256 of the image).
-* ``GET  /api/image/processes``       — task list of a kernel/process view (inline, cached context).
-* ``POST /api/image/extract-process`` — process view -> ``.msl`` (JOB).
-* ``GET  /api/image/siblings``        — sibling groups + frame accounting (inline; writes nothing).
-* ``POST /api/image/siblings``        — the same, optionally writing a ``.mdview`` per member (JOB).
-* ``POST /api/image/sibling-diff``    — the differential over one sibling group (JOB; writes
-  one ``.mdview`` per member).
-
-A job returns ``{"task_id", "status"}`` immediately; progress streams over
-``/ws/tasks/{task_id}`` and the producer payload is the ``image_result`` artifact
-(``GET /api/pipeline/runs/{task_id}/artifacts/image_result``), also sent as the
-terminal ``done`` event's ``extra``.
-
-Image, descriptor and ISF inputs go through the opt-in READ sandbox
-(``image_path`` / ``view_path`` / ``isf`` are in ``READ_PATH_KEYS``). Every path
-the server WRITES (``out_path``, ``case_dir``) is contained like the case
-router's: inside the upload directory or ``~/.memdiver``.
+The routes can also inventory capture folders, find sibling processes,
+and compare sibling memory. Background operations return a task ID and
+status. Follow progress on the task WebSocket. The completed task has
+an ``image_result`` artifact.
 """
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 from fastapi import APIRouter
+from pydantic import Field
 
 from memdiver.api.path_policy import admit_read_path, allowed_roots
 from memdiver.api.dependencies import task_manager_or_503
 from memdiver.api.routers._common import StrictModel, submit_job
 from memdiver.api.routers.annotations import contained_case_dir
 from memdiver.app import tools_image
+from memdiver.core.constants import memdiver_home
+from memdiver.core.image.capture_folder import MAX_CAPTURE_IMAGES
 from memdiver.core.path_sandbox import is_bare_case_name
 from memdiver.core.service_errors import CapabilityError
 
@@ -67,6 +53,23 @@ class ExtractRequest(StrictModel):
     out_path: str
 
 
+class CaptureFolderRequest(StrictModel):
+    path: str
+    isf: Optional[str] = None
+    process_name: Optional[str] = None
+    binary_path: Optional[str] = None
+    include_ambiguous: bool = False
+
+
+class ExtractFolderRequest(StrictModel):
+    path: str
+    captures: list[str] = Field(min_length=1, max_length=MAX_CAPTURE_IMAGES)
+    isf: str
+    process_name: str
+    binary_path: str
+    include_ambiguous: bool = False
+
+
 class SiblingsRequest(StrictModel):
     image_path: str
     isf: Optional[str] = None
@@ -94,16 +97,12 @@ class SiblingDiffRequest(StrictModel):
 
 
 def _contained(path: Optional[str]) -> Optional[str]:
-    """A write target, or ``None``; raises 403 outside the write roots."""
+    """Resolve a supplied write path against the permitted roots."""
     return contained_case_dir(path) if path else None
 
 
 def _case_target(case_dir: Optional[str]) -> Optional[str]:
-    """Like the case router: a bare name stays a name (filed under the cases root).
-
-    Blank stays blank (the producer decides whether a case is required); any
-    other non-bare value is a write target contained like ``out_path``.
-    """
+    """Return a case name as supplied or check an explicit directory as a write path."""
     if not case_dir or not case_dir.strip() or is_bare_case_name(case_dir):
         return case_dir or None
     return _contained(case_dir)
@@ -115,20 +114,35 @@ def _submit(job: str, args: Dict[str, Any]) -> Dict[str, Any]:
 
 @router.get("/probe")
 def probe_image(image_path: str, banners: bool = False, isf: Optional[str] = None):
-    """Cheap facts about an image; never hashes it and never runs pakunoda."""
+    """Report the image size and physical layers, with kernel banners on request."""
     return tools_image.image_probe_result(image_path, banners, isf).payload
 
 
 @router.post("/profile")
 def profile_image(req: ProfileRequest):
-    """Submit the profile-resolution job; returns its task id."""
+    """Start profile resolution and return the task identifier."""
     return _submit("profile", {"image_path": req.image_path, "isf": req.isf,
                                "allow_pakunoda": req.allow_pakunoda})
 
 
+@router.post("/capture-folder")
+def capture_folder(req: CaptureFolderRequest):
+    """Submit a capture-folder inventory and optional profile or process checks."""
+    args = req.model_dump()
+    args["path"] = str(admit_read_path(req.path))
+    if req.isf:
+        args["isf"] = str(admit_read_path(req.isf))
+    args["read_roots"] = [str(root) for root in allowed_roots()]
+    return _submit("capture_folder", args)
+
+
 @router.post("/open-view")
 def open_view(req: OpenViewRequest):
-    """Submit the job that writes a ``.mdview`` for one view of the image."""
+    """Submit a job to write a view descriptor.
+
+    A process view can inherit the image and profile from a source
+    kernel descriptor.
+    """
     case_dir = _case_target(req.case_dir)
     if req.view_path and not (req.case_dir or req.out_path):
         source = admit_read_path(req.view_path).resolve()
@@ -148,9 +162,12 @@ def open_view(req: OpenViewRequest):
 
 
 @router.get("/processes")
-def list_processes(view_path: str, limit: int = tools_image.DEFAULT_PROCESS_LIMIT):
-    """The task list (``pslist``) of a kernel or process view."""
-    return tools_image.image_processes_result(view_path, limit).payload
+def list_processes(view_path: str, limit: int = tools_image.DEFAULT_PROCESS_LIMIT,
+                   source: Literal["pslist", "pstree", "psscan", "pidhashtable"] = "pslist"):
+    """List processes from a profiled view using the selected inventory source."""
+    if source == "pslist":
+        return tools_image.image_processes_result(view_path, limit).payload
+    return tools_image.image_process_source_result(view_path, limit, source).payload
 
 
 @router.post("/extract-process")
@@ -160,11 +177,23 @@ def extract_process(req: ExtractRequest):
                                        "out_path": _contained(req.out_path)})
 
 
+@router.post("/extract-folder")
+def extract_folder(req: ExtractFolderRequest):
+    """Start process extraction for the selected images and return the task identifier."""
+    args = req.model_dump()
+    args["path"] = str(admit_read_path(req.path))
+    args["isf"] = str(admit_read_path(req.isf))
+    args["captures"] = [str(admit_read_path(path)) for path in req.captures]
+    args["read_roots"] = [str(root) for root in allowed_roots()]
+    args["destination"] = contained_case_dir(str(memdiver_home() / "capture-extractions"))
+    return _submit("extract_folder", args)
+
+
 @router.get("/siblings")
 def list_siblings(image_path: str, isf: Optional[str] = None, comm: Optional[str] = None,
                   min_members: int = 1, include_parent: bool = False,
                   accounting: bool = True, split_families: bool = True):
-    """Sibling groups of an image (cached context; walks the members' page tables)."""
+    """List sibling groups and optionally collect frame accounting."""
     return tools_image.image_siblings_result(
         image_path, isf, comm, min_members, include_parent, accounting,
         split_families=split_families).payload

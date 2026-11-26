@@ -488,7 +488,11 @@ def fscrypt_v1_ioctl(mount: str, descriptor_hex: str, raw: bytes = b"", remove: 
 
 
 def proven_key(rows: list, label_prefix: str = "oracle:") -> str:
-    """The single distinct proven ``KeyHex`` of a synthesized plugin's JSON rows (else '')."""
+    """Return the unique proven key for matching rows.
+
+    Return an empty string for no match. Raise ``ValueError`` for more
+    than one distinct key.
+    """
     keys = {row["KeyHex"] for row in rows if str(row.get("Proven", "")).startswith(label_prefix)}
     if len(keys) > 1:
         raise ValueError("more than one distinct proven key: %s" % sorted(keys))

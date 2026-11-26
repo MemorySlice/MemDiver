@@ -1,4 +1,4 @@
-"""``code_evidence.field_accesses`` reaches the library, CLI, REST and MCP surfaces.
+"""Check field-access analysis through the library, CLI, Web API, and MCP server.
 
 The producer is covered by tests/test_code_evidence.py; here the kernel-image session is
 replaced by a fake so no image corpus is needed, and the real surface adapters run.

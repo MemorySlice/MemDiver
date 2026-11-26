@@ -7,6 +7,7 @@ import "@/i18n";
 
 const verifyKey = vi.fn();
 vi.mock("@/api/client", () => ({
+  getVerificationCoverage: vi.fn().mockResolvedValue({ captured: 16, requested: 32 }),
   verifyKey: (...a: unknown[]) => verifyKey(...a),
   exportKeylog: vi.fn(),
   getPageStates: vi.fn(() => new Promise(() => {})),

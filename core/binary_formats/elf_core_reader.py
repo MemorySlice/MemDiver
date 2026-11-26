@@ -82,7 +82,7 @@ class PtLoadSegment:
 
 @dataclass
 class NtFileEntry:
-    """One file-backed mapping recorded in an ``NT_FILE`` note."""
+    """One file-backed mapping, with its file offset in bytes."""
 
     start: int
     end: int
@@ -242,7 +242,7 @@ class ElfCoreReader:
     # -- Reading ------------------------------------------------------------
 
     def read_at(self, file_offset: int, length: int) -> bytes:
-        """Read ``length`` bytes at absolute file offset via the mmap."""
+        """Read up to ``length`` bytes at a file offset."""
         if self._mmap is None:
             return b""
         if file_offset < 0 or file_offset >= len(self._mmap):
@@ -251,7 +251,7 @@ class ElfCoreReader:
         return self._mmap[file_offset:end]
 
     def read_va(self, va: int, length: int) -> bytes:
-        """Read ``length`` bytes starting at virtual address ``va``.
+        """Read available bytes starting at virtual address ``va``.
 
         Walks the ``PT_LOAD`` table and spans segment boundaries if the
         requested range crosses into the next PT_LOAD. Returns whatever
@@ -376,7 +376,7 @@ class ElfCoreReader:
 
     @staticmethod
     def _record_prstatus(desc: bytes, info: ElfCoreInfo) -> None:
-        """Record one ``NT_PRSTATUS`` note: first note's pid + every thread."""
+        """Record a thread and use the first decodable PID for the dump summary."""
         tid = _parse_prstatus_pid(desc)
         if info.pid is None:
             info.pid = tid
@@ -392,9 +392,8 @@ class ElfCoreReader:
     def _attach_arm_tls(desc: bytes, info: ElfCoreInfo) -> None:
         """Attach an ``NT_ARM_TLS`` desc to the most recently recorded thread.
 
-        Linux emits a thread's NT_ARM_TLS after its NT_PRSTATUS, so it
-        belongs to the last thread; a thread already carrying TLS is left
-        alone (its own PRSTATUS was unparseable, so the owner is unknown).
+        The parser assumes the note follows its owner's NT_PRSTATUS.
+        If the last recorded thread already has TLS data, keep that data.
         """
         if not info.threads or info.threads[-1].arm_tls is not None:
             return

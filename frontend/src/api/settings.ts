@@ -1,19 +1,7 @@
 /**
- * Typed client for the server-side settings endpoints (``/api/settings``).
- *
- * Mirrors the Pydantic models in ``api/routers/settings.py``.
- *
- * Why a dedicated module rather than another block in ``client.ts``: everything
- * here is *server* state -- it lives in the user config file
- * (``memdiver_home()/config.json``) rather than in the browser, which makes it
- * the opposite of everything in ``stores/settings-store.ts``, a store that is
- * 100% localStorage. Keeping the two apart is what stops the browser and the
- * backend from silently diverging.
- *
- * That distinction is exactly why the file browser's FAVOURITES live here too.
- * They were localStorage once, and localStorage is keyed by origin: running
- * ``memdiver web`` on a different ``--port``, clearing site data, or opening
- * the UI in a second browser each produced a silently empty list.
+ * Read and update settings through `/api/settings`. The server saves
+ * these settings in the MemDiver user configuration file. File browser
+ * favourites therefore follow the server across browsers and port changes.
  */
 
 import { ApiError, request } from "./client";
@@ -80,7 +68,7 @@ async function withUnwrappedDetail<T>(call: Promise<T>): Promise<T> {
   }
 }
 
-/** Read the current upload-directory status. Always 200 on a live backend. */
+/** Read whether an upload directory is configured and which setting selected it. */
 export const getUploadDir = (): Promise<UploadDirStatus> =>
   withUnwrappedDetail(request<UploadDirStatus>("/api/settings/upload-dir"));
 

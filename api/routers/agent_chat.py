@@ -1,10 +1,7 @@
-"""In-UI agent chat: REST (status, settings, playbooks, chat lifecycle) + the chat WebSocket.
+"""Expose chat settings, playbooks, and live chat sessions.
 
-The chat is a CLIENT of the MemDiver MCP server, not a capability: there is no app-layer
-producer here, only wiring (``api/services/agent_chat.py``) around ``app/agent_chat``.
-Two routers on purpose: ``router`` (HTTP, carries the read-path policy and the bind
-refusal as dependencies) and ``ws_router`` (the WebSocket, which cannot take
-``Request``-based dependencies and does its own refusal + token check).
+The HTTP routes and WebSocket both enforce the chat bind policy.
+The WebSocket also checks the API token when one is configured.
 """
 
 from __future__ import annotations
@@ -100,7 +97,7 @@ def put_agent_settings(changes: Dict[str, Any]) -> dict:
 
 
 def _models_client(base_url: str, api_key: str) -> Any:
-    """The OpenAI-compatible client of the models listing (tests swap this factory)."""
+    """Create the client used to request a compatible provider's model list."""
     from openai import AsyncOpenAI
 
     return AsyncOpenAI(base_url=base_url, api_key=api_key,
@@ -108,7 +105,7 @@ def _models_client(base_url: str, api_key: str) -> Any:
 
 
 def _compat_endpoint(provider_id: str) -> Tuple[str, str]:
-    """``(base_url, api_key)`` of a known, available OpenAI-compatible preset, else 4xx."""
+    """Resolve an available compatible provider on the server."""
     preset = PROVIDERS.get(provider_id)
     if preset is None or preset.kind != KIND_OPENAI_COMPAT:
         raise HTTPException(status_code=404,
@@ -142,8 +139,10 @@ async def _list_model_ids(base_url: str, api_key: str) -> List[str]:
 
 @router.post("/api/agent/providers/{provider_id}/models")
 async def list_provider_models(provider_id: str) -> dict:
-    """Model ids the provider serves. A POST so the cross-site guard covers it (it makes a
-    key-bearing outbound call); the key and base URL never appear in the answer."""
+    """Return model IDs from the configured provider.
+
+    The response omits the endpoint URL and credentials.
+    """
     base_url, api_key = _compat_endpoint(provider_id)
     if importlib.util.find_spec("openai") is None:
         raise HTTPException(status_code=503, detail={
@@ -194,7 +193,7 @@ async def delete_chat(chat_id: str) -> Response:
 
 
 async def _pump(websocket: WebSocket, handle: chats.ChatHandle) -> None:
-    """Forward the chat's events to the browser; close the socket once the chat closed."""
+    """Send session events to the browser until the session reports closure."""
     while True:
         event = await handle.queue.get()
         await websocket.send_json(event.to_dict())
@@ -205,7 +204,7 @@ async def _pump(websocket: WebSocket, handle: chats.ChatHandle) -> None:
 
 async def _receive(websocket: WebSocket, handle: chats.ChatHandle,
                    started: "asyncio.Task[None]") -> None:
-    """Route browser messages to the session until the browser goes away."""
+    """Read browser messages and dispatch them after startup."""
     try:
         while True:
             raw = await websocket.receive_text()
@@ -227,7 +226,11 @@ async def _reject_ws(websocket: WebSocket, code: str, message: str) -> None:
 
 @ws_router.websocket("/ws/agent/{chat_id}")
 async def ws_agent_chat(websocket: WebSocket, chat_id: str, token: str | None = None) -> None:
-    """Stream one chat. Auth: ``?token=`` exactly like ``/ws/tasks`` (1008 on mismatch)."""
+    """Attach one browser connection to the chat and stream its events.
+
+    When an API token is configured, pass it in the ``token`` query
+    parameter. The chat closes when the client disconnects.
+    """
     settings = get_settings()
     if agent_chat_refusal(settings):
         await websocket.close(code=1008)  # before accept: the handshake answers 403

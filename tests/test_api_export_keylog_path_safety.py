@@ -1,17 +1,8 @@
-"""Path-containment tests for ``POST /api/analysis/export-keylog``.
+"""Test write containment for HTTP key-log export.
 
-``output_path`` is the one *write* primitive on this API's path parameters.
-Reads of operator-chosen paths (inspect / analysis / browse / verify-key, and
-the pcap arm+run flow) are an accepted, documented risk on a localhost-bound
-service — see ``api/main.py`` and handoff item O-15. A write is a different
-class: ``app.tools_pipeline.keylog_result`` does ``Path(output_path).write_text``,
-so an uncontained value could land on a shell rc file, ``~/.ssh/authorized_keys``,
-or a ``.pth`` in site-packages — arbitrary code execution at next login.
-
-These tests pin that the router resolves ``output_path`` inside ``upload_dir``
-and rejects everything else, WITHOUT pushing the restriction down into the
-producer, which the CLI and MCP surfaces share and which may legitimately write
-wherever the operator's own shell can.
+The HTTP route admits output paths inside the upload directory. Check
+that it refuses paths that resolve outside that directory. Also test
+the shared producer's file-writing behavior independently of HTTP.
 """
 
 from __future__ import annotations

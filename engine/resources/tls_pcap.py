@@ -1,39 +1,23 @@
-"""TlsPcapResource — turn a captured TLS session into DecryptionChallenges.
+"""Build decryption challenges from TLS records in a PCAP or PCAPNG capture.
 
-A user hands MemDiver a ``.pcap``/``.pcapng`` of a real TLS session; this
-resource reassembles each TCP flow, parses the consecutive TLS records, mines
-the handshake for the per-session facts a record key derivation needs
-(ClientHello.random, ServerHello.random, the negotiated cipher suite, and the
-protocol version), then emits one :class:`DecryptionChallenge` per encrypted
-application-data record. A
-:class:`~memdiver.engine.resources.oracle.ResourceOracle` consumes those
-challenges unchanged: it derives the concrete record key from a memory-recovered
-candidate secret and confirms it decrypts the captured bytes.
+The parser reassembles TCP flows and reads the ClientHello and ServerHello
+to get the random values, cipher suite, and TLS version. The
+:class:`~memdiver.engine.resources.oracle.ResourceOracle` uses the
+challenges to check candidate secrets against captured records.
 
-Only the parser lives here — key derivation, verifiers, and the AEAD/CBC/MAC
-checks are entirely the oracle's job (see ``oracle.py``). This module's single
-responsibility is: capture bytes in, correctly-shaped challenges out.
+For TLS 1.2, each direction's sequence number starts at zero on the
+first record after ChangeCipherSpec. This is usually the encrypted
+Finished record. The parser counts all subsequent protected records
+and emits one challenge per covered application-data record (RFC 5246).
 
-Sequence-number rule (documented; the oracle rebuilds AEAD nonces / CBC MACs
-from ``DerivationContext.seq_num``):
-  * **TLS 1.2** — precise. A direction's record sequence counts from 0 at the
-    first record *after that direction's ChangeCipherSpec*. The encrypted
-    Finished (a handshake record under the new keys) is therefore seq 0, the
-    first application-data record seq 1, and so on (RFC 5246).
-  * **TLS 1.3** — the record epoch changes from the handshake-traffic secret to
-    the application-traffic secret at each side's (encrypted, unparseable)
-    Finished, and *both* epochs number their records from 0 (RFC 8446 §5.3).
-    Because that transition is invisible on the wire (every protected record is
-    content_type application_data), we cannot count precisely. We number the
-    application_data records of a direction from 0 and, for robustness against
-    the undetectable handshake→application offset, emit a small window of
-    sequence numbers ``[max(0, n - _TLS13_SEQ_WINDOW), n]`` per record. The
-    oracle confirms if any lands, so a wider net only costs a few extra tries.
+For TLS 1.3, each direction starts a new sequence at zero when its record
+keys change (RFC 8446, section 5.3). The change from handshake to
+application keys is encrypted. The parser numbers outer application-data
+records in capture order, then tries sequence values from
+``max(0, index - _TLS13_SEQ_WINDOW)`` through ``index`` for each record.
 
-Dependency: parsing needs ``dpkt``, which ships in the base install. When it is
-absent — a force-uninstall or a broken environment — the class still imports
-but :meth:`TlsPcapResource.challenges` raises a clear, actionable error
-(mirrors the availability model in ``msl/crypto.py``).
+Parsing requires ``dpkt``, which is a base dependency. If it is missing,
+:meth:`TlsPcapResource.challenges` raises :class:`PcapParseError`.
 """
 
 from __future__ import annotations
@@ -263,7 +247,12 @@ class TlsPcapResource:
         return "TLS"
 
     def challenges(self) -> Iterator[DecryptionChallenge]:
-        """Parse the capture and yield one challenge per encrypted record."""
+        """Parse the capture and yield TLS 1.2 and TLS 1.3 decryption challenges.
+
+        Each covered TLS 1.2 application-data record supplies one challenge.
+        Each covered TLS 1.3 record supplies a challenge for each sequence
+        number in its search window.
+        """
         if not HAS_PCAP:
             raise PcapParseError(_PCAP_MISSING)
         sessions = self._parse_sessions()
@@ -292,23 +281,16 @@ class TlsPcapResource:
             )
 
     def describe_sessions(self) -> List[dict]:
-        """Summarise each parsed TLS session without emitting any challenge.
+        """Return handshake metadata and record counts for each parsed TLS session.
 
-        The read-only companion to :meth:`challenges`: it reuses the very same
-        :meth:`_parse_sessions` handshake mining but, instead of yielding one
-        :class:`DecryptionChallenge` per encrypted record, returns one plain,
-        JSON-friendly dict per recovered session — the handshake facts plus a
-        per-direction application_data record count. Parsing behaviour is
-        unchanged and nothing here mutates session state; it only reads what
-        :meth:`_parse_sessions` already produced.
-
-        Each dict has ``client_random``/``server_random`` (hex), ``version``
-        (``"12"``/``"13"``), ``cipher_suite`` (the IANA code, int),
-        ``cipher_name`` (the IANA suite name, or the code's ``str`` when
-        unknown), ``client_app_records``/``server_app_records`` (ints), and
-        ``has_app_records`` (bool: whether either direction carries at least one
-        encrypted application-data record — the oracle can only verify against a
-        session that does).
+        Each dictionary contains the hex strings ``client_random`` and
+        ``server_random``, the TLS ``version`` (``"12"`` or ``"13"``), the
+        integer ``cipher_suite``, and the ``cipher_name``. An unknown cipher's
+        name is its numeric code as a string. ``client_app_records`` and
+        ``server_app_records`` count the outer application-data records in each
+        direction. ``has_app_records`` is true if either count is positive.
+        For coverage after TLS sequencing rules and record caps, use
+        :meth:`describe_capture`.
         """
         if not HAS_PCAP:
             raise PcapParseError(_PCAP_MISSING)
@@ -488,7 +470,7 @@ class TlsPcapResource:
         return sequences
 
     def _excluded_by_filter(self, session: _TlsSession) -> bool:
-        """True when ``client_random`` restricts this run to a different session.
+        """Return true when ``client_random`` restricts this run to a different session.
 
         THE session filter — shared by :meth:`challenges` and the honesty report
         so a session the stream skips can never be reported as covered.
@@ -957,7 +939,7 @@ def _extract_tcp(
 
 
 def _link_payload(datalink: int, buf: bytes):
-    """Return the IP layer for the link type, or None if it isn't IP-over-TCP."""
+    """Return the IP layer for the link type, or None if it is not IP-over-TCP."""
     if datalink == dpkt.pcap.DLT_EN10MB:
         layer = dpkt.ethernet.Ethernet(buf).data
     elif datalink in (dpkt.pcap.DLT_NULL, getattr(dpkt.pcap, "DLT_LOOP", -1)):
@@ -982,12 +964,10 @@ def _ip_str(raw: bytes) -> str:
 
 
 def _reassemble(segments: List[Tuple[int, bytes]]) -> bytes:
-    """Order TCP segments by sequence number and concatenate, trimming overlaps.
+    """Concatenate TCP payloads in sequence order and trim duplicate bytes.
 
-    A simple, gap-tolerant reassembler: segments are sorted by seq, then laid
-    down from the lowest seq; a segment that overlaps already-written bytes is
-    trimmed, a segment past the current end starts a fresh contiguous run. Good
-    enough for the small, retransmission-free captures this resource targets.
+    A gap contributes no placeholder bytes. Bytes after a gap follow the
+    previous segment immediately in the returned buffer.
     """
     if not segments:
         return b""
@@ -1230,13 +1210,11 @@ def _server_hello_cipher_code(server_hello) -> Optional[int]:
 
 
 def _negotiated_version(server_hello, cipher_code: int) -> Optional[str]:
-    """Decide "12" vs "13" for a session.
+    """Return the supported TLS version from the ServerHello.
 
-    dpkt does not expose parsed ServerHello extensions, so TLS 1.3's
-    supported_versions signal is not directly available. We therefore rely on
-    the (fully reliable) fact that the TLS 1.3 IANA suite codes (0x1301-0x1303)
-    are disjoint from the TLS 1.2 codes: membership alone determines the
-    version. A defensive extensions probe is kept for future dpkt versions.
+    Check the supported-versions extension if the parser supplies it.
+    Otherwise, look up the negotiated cipher suite. The result is
+    ``"12"``, ``"13"``, or ``None`` when the suite is unknown.
     """
     extensions = getattr(server_hello, "extensions", None)
     if extensions:
@@ -1265,7 +1243,7 @@ def _count_app_data(records: list) -> int:
 
 
 def _has_change_cipher_spec(records: list) -> bool:
-    """True when this direction sent a ChangeCipherSpec (TLS 1.2 key switch)."""
+    """Return true when this direction sent a ChangeCipherSpec (TLS 1.2 key switch)."""
     return any(record.type == _CT_CHANGE_CIPHER_SPEC for record in records)
 
 
@@ -1460,7 +1438,7 @@ def session_notes(session: _TlsSession) -> List[dict]:
 
 
 def _has_server_name(layout) -> bool:
-    """True when a hello layout carries a non-empty SNI host_name entry."""
+    """Return true when a hello layout carries a non-empty SNI host_name entry."""
     return any(
         ext_type == 0x0000 and parse_server_name_list(ext_data) is not None
         for ext_type, ext_data, _offset in layout.extensions

@@ -1,46 +1,20 @@
-"""Bounded-RAM byte buffer for single-dump analysis (``run_file``).
+"""Provide a bounded-memory buffer for single-dump analysis.
 
-Single-dump algorithms take one flat ``dump_data`` buffer. Historically the
-runner always called ``source.read_all()``, i.e. one full heap copy of the dump
-(two, transiently, for ``.msl`` whose ``read_all`` joins its captured runs).
-:func:`open_analysis_buffer` keeps that path when it fits the memory budget
-and otherwise hands the algorithms a read-only :class:`mmap.mmap` instead:
+All strategies expose the same byte view as the source's default
+``read_all()``. That is the raw file for a raw dump and the dense captured
+address space for MSL, ELF core, and regioned debugger exports.
 
-* ``"bytes"`` — ``source.read_all()``; used whenever the estimate fits the
-  budget (no behaviour change), and as the forced fallback.
-* ``"mmap"``  — a :class:`~memdiver.core.dump_source.RawDumpSource` is a flat
-  file whose default view IS the file bytes, so the file itself is mapped
-  (zero copy). A gdb_raw / lldb_raw ``.bin`` (``vas_is_file_prefix``) is
-  mapped the same way, up to its ``vas`` size (trailing padding excluded).
-* ``"spill"`` — any other source with a ``read_all`` (a plaintext ``.msl`` or a
-  gcore ELF core, whose ``vas`` view is the concatenation of captured runs /
-  PT_LOAD bodies and is not contiguous on disk) is streamed in bounded chunks
-  via ``read_range`` into a temporary file, which is mapped and deleted on exit.
+* Use ``bytes`` when the full read and largest algorithm working set fit
+  the memory budget.
+* Map the file read-only when the flat view is a contiguous file prefix.
+* Otherwise, stream the flat view to a temporary file when permitted.
+  Map the temporary file read-only and remove it when the context ends.
 
-The flat view is the one ``read_all()`` returns by default (:func:`flat_view`:
-``raw`` for a raw dump, ``vas`` for ``.msl``, gcore and gdb_raw / lldb_raw),
-so hit offsets are in the same space as before for every format. Every read
-here names that view explicitly: gcore and the regioned sources default
-``read_range`` to ``"raw"`` and ``size`` to the raw file size, which is NOT
-their ``read_all`` view.
-
-An ENCRYPTED ``.msl`` is never spilled: that would write decrypted memory to
-disk. It keeps the ``read_all`` path, guarded by
-:func:`~memdiver.core.memory_budget.check_budget`, which raises the structured
-``memory_budget_exceeded`` error unless ``force`` is set. The same guard
-applies when the spill directory lacks free space.
-
-The gate also counts the algorithms' own working sets
-(:meth:`~memdiver.algorithms.base.BaseAlgorithm.estimate_working_set`, passed
-in as ``working_sets``): peak = dump copy (``read_all`` path only) + the
-largest working set, since ``run_file`` runs algorithms one after another.
-``read_all`` is kept only while both fit; otherwise mmap/spill is chosen and
-the algorithms alone are gated. See ``docs/design/large_dumps_and_memory.md``.
-
-An mmap is a drop-in for ``bytes`` in the algorithms (``find``, ``re``,
-``np.frombuffer``, slicing to ``bytes``) EXCEPT for substring ``in``, which
-silently returns False; analysis code uses
-:func:`memdiver.core.buffer_ops.contains_bytes` instead.
+An encrypted MSL source keeps decrypted bytes in memory. If a file
+cannot be mapped or spilled within the available disk space, the
+budget check applies to the full read. Use ``force`` to bypass the
+memory-budget check. Use ``contains_bytes`` for substring searches on
+either ``bytes`` or an ``mmap``.
 """
 
 from __future__ import annotations
@@ -173,7 +147,7 @@ def _is_raw_file_source(source: Any) -> bool:
 
 
 def _flat_view_is_file_prefix(source: Any) -> bool:
-    """True when the flat view is the first ``flat_view_size`` file bytes.
+    """Return true when the flat view is the first ``flat_view_size`` file bytes.
 
     A raw dump (the whole file), or a regioned source declaring
     ``vas_is_file_prefix`` whose flat view is that ``vas`` view.
@@ -185,7 +159,7 @@ def _flat_view_is_file_prefix(source: Any) -> bool:
 
 
 def _is_encrypted(source: Any) -> bool:
-    """True when *source* decrypts its content (an encrypted ``.msl``)."""
+    """Return true when *source* decrypts its content (an encrypted ``.msl``)."""
     status = getattr(source, "tag_status", None)
     if status is None:
         return False
@@ -234,12 +208,12 @@ def plan_analysis_buffer(
     spill_dir: Optional[Path] = None,
     working_sets: Optional[Mapping[str, int]] = None,
 ) -> BufferPlan:
-    """Choose a strategy for *source* (opened) under *budget*; never raises.
+    """Choose a buffer strategy for an open source.
 
-    ``read_all`` bytes are kept only when the copy PLUS the largest algorithm
-    working set (*working_sets*, algorithm name -> bytes; the algorithms run
-    one after another) fits; otherwise the zero-heap mmap/spill paths are
-    preferred so the budget is left to the algorithms.
+    Select a full read if the dump copy and largest algorithm working set
+    fit the budget. Otherwise, try a direct map or a temporary file.
+    This function selects a plan. Budget enforcement occurs when the
+    caller opens the analysis buffer.
     """
     estimate = estimate_read_all(source)
     limit = _limit(budget)

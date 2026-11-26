@@ -10,18 +10,10 @@ import type { PipelineRunRequest } from "@/api/pipeline";
 import { usePipelineStore } from "@/stores/pipeline-store";
 
 /**
- * Threshold stage -> request body.
+ * Check how the threshold form builds the pipeline request.
  *
- * `emit` (Volatility 3 plugin) and `nsweep` (interactive report) are fully
- * implemented on the backend and gated purely on their presence in the
- * `POST /api/pipeline/run` body. This form is the ONLY caller of
- * `runPipeline`, and it used to build the body without ever mentioning
- * either key -- so `ArtifactsTabs`' Plugin tab (which is the DEFAULT tab)
- * could never show anything but "No vol3_plugin artifact in this run."
- *
- * The load-bearing assertions below are the two directions of that gate:
- * the key must be ABSENT while the box is unchecked (so an existing run's
- * body is unchanged) and PRESENT once it is checked.
+ * Include the plugin and N-sweep fields when their options are
+ * selected. Omit each field when its option is clear.
  */
 
 const { runPipelineMock } = vi.hoisted(() => ({
@@ -84,6 +76,20 @@ describe("StageThresholds request body", () => {
     ]);
     expect("emit" in body).toBe(false);
     expect("nsweep" in body).toBe(false);
+  });
+
+  it("dispatches variance ranking for a new hunt", async () => {
+    await renderStage();
+    expect(screen.getByRole("combobox", { name: "Variance" })).toHaveValue("variance");
+    const body = await submit();
+    expect(body.reduce?.order).toBe("variance");
+  });
+
+  it("retains the configured floor when switching back to fixed mode", async () => {
+    usePipelineStore.getState().updateForm({ reduce: { order: "variance", min_variance: 2300 } });
+    await renderStage();
+    fireEvent.change(screen.getByRole("combobox", { name: "Variance" }), { target: { value: "offset" } });
+    expect((await submit()).reduce).toMatchObject({ order: "offset", min_variance: 2300 });
   });
 
   it("includes emit with the backend defaults once the plugin box is checked", async () => {

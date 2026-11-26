@@ -1,10 +1,9 @@
+import type { ImageContributionIssue } from "./types";
 /**
- * Typed client for the Phase 25 pipeline endpoints.
+ * Run and inspect analysis pipelines over selected captures.
  *
- * Mirrors the Pydantic models in api/routers/pipeline.py and the
- * TaskRecord shape from api/services/task_manager.py. Consumers
- * should prefer these helpers over hand-rolled fetch calls so
- * request/response changes stay in one place.
+ * Keep these request and response types consistent with the models in
+ * `api/routers/pipeline.py` and the persisted task record.
  */
 
 import { request, uploadFile } from "./client";
@@ -26,6 +25,7 @@ export interface ReduceParams {
   block_size?: number;
   density_threshold?: number;
   min_variance?: number;
+  order?: "offset" | "variance";
   entropy_window?: number;
   entropy_threshold?: number;
   min_region?: number;
@@ -97,7 +97,19 @@ export interface ScudoParams {
   allocator: "scudo" | "auto";
 }
 
+export interface HuntExtractionEvidence {
+  image: string;
+  artifact?: string | null;
+  pid?: number | null;
+  excluded?: boolean;
+  failed?: boolean;
+  contribution_issue?: ImageContributionIssue | null;
+  captured_bytes?: number | null;
+  reused?: boolean | null;
+}
+
 export interface PipelineRunRequest {
+  image_extraction?: HuntExtractionEvidence[];
   source_paths: string[];
   // Supply exactly one oracle source: an armed BYO oracle (oracle_id) or a
   // pcap/pcapng of the same TLS session (pcap_path), which routes the
@@ -230,19 +242,14 @@ export interface PcapFieldProvenance {
 }
 
 /**
- * One extracted protocol field: what it is, its bytes, and where from.
+ * A protocol field with its bytes, decoded value, and provenance.
  *
- * ``searchable`` is DERIVED on the backend (a ``bytes``/``string`` run of at
- * least 8 bytes), never hand-set. Treat it as a permission: a field with
- * ``searchable: false`` matches everywhere in any real multi-megabyte dump, so
- * offering it as a needle could only produce a guaranteed false-positive sweep
- * -- and ``locate_key``'s ``pcap_field`` form refuses it.
+ * The server marks byte or string fields of at least eight bytes as
+ * searchable. Such a search can still return incidental matches.
+ * Use the per-session flag before offering the field for search.
  *
- * ``field_id`` is unique WITHIN a session. Extension ids carry a
- * ``client_ext.``/``server_ext.`` prefix for exactly that reason: extension
- * 0x000b appears in both hellos of a real handshake, so a bare ``ext.0x000b``
- * would collide and any id-keyed lookup would silently resolve to whichever
- * came last.
+ * The field identifier is unique within a session. Extension identifiers
+ * distinguish the client and server hello with separate prefixes.
  */
 export interface PcapField {
   field_id: string;
@@ -262,17 +269,11 @@ export interface PcapField {
 }
 
 /**
- * Why a field a caller might reasonably expect is legitimately absent.
+ * Explain why an expected field is unavailable.
  *
- * Machine-readable ``code`` first, human ``detail`` second -- the same
- * discipline as ``PcapSkippedSession``, and for the same reason: an
- * unexplained absence is indistinguishable from a bug to the person least able
- * to tell the difference. The load-bearing one is
- * ``tls13_certificates_encrypted``: RFC 8446 moves the Certificate message
- * inside the protected epoch, so no TLS 1.3 capture can carry one.
- *
- * NOT a closed union: the backend adds codes as new fields gain explanations,
- * and a UI that cannot label one still shows its ``detail``.
+ * For example, `tls13_certificates_encrypted` records that the
+ * certificate is inside the encrypted handshake and this inspection
+ * does not decode it. Display `detail` for unrecognized codes.
  */
 export interface PcapFieldNote {
   code: string;
@@ -512,8 +513,10 @@ export interface LocateFieldPairsResult {
     pcap_max_challenges: number | null;
   };
   counts: PcapPairCounts;
-  /** Whether every pair that found the field agrees on its first offset, and
-   * that offset when they do. */
+  /**
+   * Whether the pairs with hits agree on their first offset.
+   * Read `common_offset` for the offset, if established.
+   */
   offsets_agree: boolean;
   common_offset: number | null;
   pairs: PcapPairRow[];
@@ -624,9 +627,10 @@ export const uploadPcap = (file: File): Promise<PcapUploadResult> =>
   uploadFile<PcapUploadResult>("/api/pcaps/upload", file);
 
 /**
- * Ask the server to parse the TLS sessions out of an uploaded pcap. On a
- * dpkt-missing / bad-capture condition the backend returns HTTP 400 via the
- * capability-error funnel, which ``request`` re-raises as an ``ApiError``.
+ * Options for inspecting TLS sessions in a packet capture.
+ *
+ * The request helper reports an unreadable capture or an unavailable
+ * parser as an `ApiError`.
  */
 export interface ValidatePcapOptions {
   /**
@@ -676,10 +680,10 @@ export const cancelPipelineRun = (taskId: string) =>
   );
 
 /**
- * Return an absolute URL for downloading a registered artifact. The
- * server enforces traversal + symlink guards via ArtifactStore so the
- * caller does not need to sanitize ``name``; it must still be one of
- * the ``name`` fields from a TaskRecord.artifacts entry.
+ * Return the same-origin path for a registered artifact.
+ *
+ * Supply the artifact name from the task record. Encode the task ID
+ * and artifact name as path components.
  */
 export const artifactDownloadUrl = (taskId: string, name: string): string =>
   `/api/pipeline/runs/${encodeURIComponent(taskId)}/artifacts/${encodeURIComponent(name)}`;
@@ -754,3 +758,69 @@ export async function getNeighborhood(
     `/api/pipeline/runs/${encodeURIComponent(taskId)}/neighborhood?offset=${offset}&length=${length}`,
   );
 }
+
+/**
+ * Map a range from the aligned hunt reference back to its source view.
+ * Addresses can exceed JavaScript's safe integer range, so retain the strings.
+ */
+export interface HuntReferenceLocation {
+  capture_path: string;
+  region: string;
+  virtual_address: string;
+  file_block_offset: number | null;
+  view_path: string;
+  view_offset: number;
+  capture_id?: string;
+  physical_address?: string | null;
+}
+
+/** Resolve an aligned byte range. Return null when the range has no source mapping. */
+export async function getHuntReferenceLocation(taskId: string, offset: number, length: number, viewPath?: string | null) {
+  const query = new URLSearchParams({ offset: String(offset), length: String(length) });
+  if (viewPath) query.set("view_path", viewPath);
+  const response = await request<{ location: HuntReferenceLocation | null }>(
+    `/api/pipeline/runs/${encodeURIComponent(taskId)}/reference-location?${query}`,
+  );
+  return response.location;
+}
+
+/** Describe a signature window. Cells marked as masked omit their byte value. */
+export interface HuntSignaturePreview {
+  start: number;
+  cells: { type: "anchor" | "wildcard" | "masked"; reference: string | null; variance: number | null }[];
+  blocked: ("key_overlap" | "adjacent_secret" | "degenerate_anchor")[];
+  anchors: number;
+  threshold: number;
+  num_dumps: number;
+}
+
+export const getHuntSignaturePreview = (taskId: string, offset: number, length: number, threshold: number, signal?: AbortSignal) =>
+  request<HuntSignaturePreview>(
+    `/api/pipeline/runs/${encodeURIComponent(taskId)}/signature-preview?offset=${offset}&length=${length}&threshold=${threshold}`,
+    { signal },
+  );
+
+export interface HuntSignatureMatches {
+  anchors: number;
+  captures: { path: string; status: "match" | "mismatch" | "changed" | "unavailable"; matched: number }[];
+}
+
+/** Check signature anchors at the aligned location in each capture. */
+export const matchHuntSignature = (taskId: string, offset: number, length: number, threshold: number) =>
+  request<HuntSignatureMatches>(
+    `/api/pipeline/runs/${encodeURIComponent(taskId)}/signature-preview?offset=${offset}&length=${length}&threshold=${threshold}&match_captures=true`,
+  );
+
+export interface CohortHuntRun {
+  task_id: string;
+  status: TaskStatus;
+  created_at: number;
+  capture_count: number;
+}
+
+/** List previous hunt runs for these source paths. */
+export const listCohortHuntRuns = (paths: string[]) =>
+  request<{ runs: CohortHuntRun[] }>("/api/pipeline/run-history", {
+    method: "POST",
+    body: JSON.stringify({ source_paths: paths }),
+  });

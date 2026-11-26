@@ -1,22 +1,9 @@
 /**
- * Dual-renderer chart backend spec.
+ * Check the Entropy chart and Survivor Curve with Plotly and SVG.
  *
- * Proves both the Plotly and SVG backends render correctly for the two
- * charts that have live call sites:
- *   - EntropyChart (Workspace → Exploration mode → Entropy tab)
- *   - SurvivorCurve (Pipeline tab → Results view, fixture-seeded)
- *
- * VarianceMap and VasChart have no UI call sites at the moment — their
- * dispatchers + impls exist and are ready to wire in — so there is no
- * meaningful end-to-end path to screenshot them under either backend.
- * (The chunks are tree-shaken out of the bundle until a caller imports
- * them; that's the expected state per the plan.)
- *
- * The test relies on:
- *   - localStorage seed of the zustand-persist key `memdiver-settings`
- *     to control `display.chartBackend` before the app hydrates.
- *   - The selector `.js-plotly-plot` for the Plotly renderer's root
- *     <div>, and `[data-chart-backend="svg"]` on the SVG chart roots.
+ * Set the chart preference in local storage before hydration and
+ * check the chosen renderer's root. The import spec separately
+ * checks the VAS chart in both renderers.
  */
 import { test, expect } from "@playwright/test";
 import { tab } from "../fixtures/selectors";

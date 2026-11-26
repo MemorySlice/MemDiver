@@ -11,8 +11,8 @@ candidate was found in). Proof class D, "key self-consistency (memory only)"
 Verdicts (never ``rejected``):
 
 * ``proven`` -- a derived value is found in memory outside the candidate's own bytes. A
-  32-byte pseudorandom function output cannot be in memory by chance, so the key that
-  produced it was used by a process here. Detail
+  match of a 32-byte pseudorandom value gives strong consistency evidence
+  for the candidate. Detail
   ``derived-state:<chain>:<encoding>[+<encoding>...]; <n> hit(s)``.
 * ``error`` with detail ``no derived state resident`` and ``undecided: True`` -- nothing
   found. That is no evidence against the key: some implementations keep no derived state

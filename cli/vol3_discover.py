@@ -132,6 +132,7 @@ def _print_plugin_path(synthesis: Dict[str, Any]) -> None:
 
 
 def cmd_vol3_discover(args: argparse.Namespace) -> int:
+    """Run the discovery command and return the status of the group verdict."""
     from memdiver.app.tools_discover import discover_keys_result
     payload = dict(discover_keys_result(**discover_kwargs(args)).payload)
     if not args.json:

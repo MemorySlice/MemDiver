@@ -1,12 +1,8 @@
-"""Tests for the 4 new spec-defined MSL table block decoders (Phase MSL-Decoders-02).
+"""Check MSL table decoding, caches, and captured Chrome compatibility.
 
-Covers MODULE_LIST_INDEX (0x0010), PROCESS_TABLE (0x0051),
-CONNECTION_TABLE (0x0052), HANDLE_TABLE (0x0053).
-
-Unlike the ext decoders (which tolerate truncation by falling back to
-MslGenericBlock), these spec-defined decoders raise MslParseError on
-truncation — silent fallback would hide corruption of data the spec says
-is real.
+The suite covers module indexes, process tables, connection tables,
+handle tables, and connectivity tables. Truncated table payloads
+raise a parse error.
 """
 
 import struct
@@ -434,8 +430,7 @@ def test_connectivity_table_cache_identity(msl_path):
 # =========================================================================
 
 def test_block_tree_names_all_new_types(msl_path):
-    """list_blocks() must yield decoded names for the 4 new block types,
-    never UNKNOWN_0x00NN."""
+    """Return the recognized block type names in the block listing."""
     with MslReader(msl_path) as reader:
         nodes = list_blocks(reader)
     names = {n.type_name for n in nodes}
@@ -510,11 +505,9 @@ def test_golden_real_sample_no_exceptions():
 
 @pytest.mark.skipif(not _GOLDEN.exists(), reason="Golden sample not vendored")
 def test_golden_real_sample_malformed_region_skipped(caplog):
-    """The vendored Chrome sample contains a MEMORY_REGION with an
-    out-of-spec PageSizeLog2 (0). collect_regions() must not raise — the
-    reader skips the non-conformant block (with a warning) so unrelated
-    consumers (session info, page-states, module list) keep working.
-    Regression for the whole-file decode failure that one bad block caused.
+    """Skip the invalid page-size region in the captured Chrome sample.
+
+    The reader must still expose the other valid blocks.
     """
     with MslReader(_GOLDEN) as reader:
         with caplog.at_level("WARNING"):

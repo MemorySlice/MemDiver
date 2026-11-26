@@ -58,7 +58,7 @@ def test_is_available_reports_correctly():
 
 
 def test_compress_none_passthrough():
-    """CompAlgo.NONE returns the input object unchanged (no copy)."""
+    """Return the same input object when compression is disabled."""
     data = b"\x00\x01\x02\xff" * 16
     assert compress(data, CompAlgo.NONE) is data
 
@@ -68,7 +68,7 @@ def test_compress_none_passthrough():
     [(CompAlgo.ZSTD, HAS_ZSTD), (CompAlgo.LZ4, HAS_LZ4)],
 )
 def test_compress_decompress_symmetry(algo, available):
-    """compress() output round-trips through decompress() to the original."""
+    """Recover the original bytes after compression and decompression."""
     if not available:
         pytest.skip(f"{algo.name} library not installed")
     original = b"abc123" * 1024
@@ -79,7 +79,7 @@ def test_compress_decompress_symmetry(algo, available):
 
 @pytest.mark.skipif(not HAS_ZSTD, reason="zstandard not installed")
 def test_compress_zstd_reduces_repetitive_payload():
-    """Compressible input is genuinely smaller after zstd compression."""
+    """Use zstd to reduce repetitive input below one tenth of its original size."""
     original = b"A" * 8192
     compressed = compress(original, CompAlgo.ZSTD)
     assert len(compressed) < len(original) // 10

@@ -262,9 +262,10 @@ describe("DumpRail weights", () => {
 
 describe("DumpRail stats", () => {
   /**
-   * The same denominator `HexAlignmentChip` uses, from the same helper:
-   * `compared * n_sources + discarded`. Dividing by `compared + discarded`
-   * would understate the loss by a factor of the dump count.
+   * Check that the rail uses the same loss denominator as the alignment chip.
+   *
+   * Multiply compared bytes by the number of sources before adding discarded
+   * bytes. Omitting the multiplier overstates the fraction for multiple dumps.
    */
   it("reports the alignment coverage the chip already computed", () => {
     seedAlignment();
@@ -283,10 +284,7 @@ describe("DumpRail stats", () => {
     expect(screen.queryByTestId("dump-rail-stats-compared")).not.toBeInTheDocument();
   });
 
-  /**
-   * The plurality can be a byte that exists in no single dump. That has to be
-   * said in the UI, not only in a source comment.
-   */
+  /** The rail explains that the overlay is computed across the selected dumps. */
   it("warns in words that the overlay byte is computed", () => {
     seedAlignment();
     renderRail();

@@ -65,7 +65,7 @@ export function niceLogTicks(min: number, max: number): number[] {
   return ticks;
 }
 
-/** Human-readable short-form number (1.2K, 3.4M, 0x100, etc). */
+/** Format a chart value with a scale suffix or a short decimal. */
 export function formatNumber(v: number): string {
   if (v === 0) return "0";
   const abs = Math.abs(v);

@@ -1,20 +1,9 @@
-"""Phase 5 (G4) — the pipeline producers read the reference key-aware.
+"""Check how the pipeline reads plain and encrypted reference inputs.
 
-The CLI pipeline handlers now route their compute through the shared
-``app.tools_pipeline`` producers (the same ones the MCP tools use). Those
-producers used to read the reference via ``Path(...).read_bytes()``; they now
-read it through ``core.dump_source.open_dump`` so an encrypted ``.msl`` is
-decrypted with supplied key material, while a plain artifact stays
-byte-identical to the old raw read.
-
-Two invariants are pinned here:
-
-(a) A plain ``reference.bin`` / ``.npy`` opens as a ``RawDumpSource`` whose
-    ``read_all()`` equals the raw file bytes — so the existing MCP callers
-    (which pass a keyless ``reference.bin``) are byte-for-byte unchanged.
-(b) The CLI ``brute-force`` command, driven with ``--key-file``, decrypts an
-    encrypted ``.msl`` reference THROUGH the producer and recovers a key that
-    is invisible without the key (the locked container reads back empty).
+A raw reference artifact yields its file bytes. An encrypted MSL
+opens through the same producer when the CLI supplies a key file.
+The fixture checks verification with the supplied key and the
+empty view of the locked source.
 """
 
 from __future__ import annotations

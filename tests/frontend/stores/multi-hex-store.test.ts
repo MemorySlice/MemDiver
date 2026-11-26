@@ -395,17 +395,11 @@ describe("shared byte budget", () => {
   });
 
   /**
-   * The window arrays are HELD, so they must be CHARGED.
+   * Count the cached class and variant arrays in the shared byte budget.
    *
-   * `chunkCost` used to sum `data + valid` only, which left `classes` and
-   * `variants` -- 16,384 bytes per retained offset at the real 8 KiB chunk
-   * size -- inside the cache but outside the budget. The ceiling the store
-   * documents was then well under what the tab actually held.
-   *
-   * Sized so the pane bytes ALONE fit and the window arrays are what tips it:
-   * two offsets x two panes x 8 = 32 pane bytes, plus 2 x 8 = 16 window bytes.
-   * A 36-byte budget is under the true 48 and over the pane-only 32, so an
-   * eviction here can only be the window arrays being counted.
+   * For two offsets, the pane bytes alone fit the 36-byte budget.
+   * The side arrays take the combined footprint over the limit.
+   * Load three offsets and check that the cache evicts enough data.
    */
   it("charges the per-offset window arrays against the budget", async () => {
     fetchMock.mockImplementation((_url: string, init: RequestInit) => {

@@ -1,8 +1,4 @@
-"""MCP tools: dataset scanning, protocols, the session region filter, analyze_library.
-
-Moved verbatim out of ``create_server`` (H12 move-only split); ``register``
-defines them in the order ``create_server`` always used.
-"""
+"""Expose dataset inventory and analysis selection through MCP."""
 
 import json
 from typing import List, Optional
@@ -12,7 +8,7 @@ from ._context import ToolContext
 
 
 def register(mcp, ctx: ToolContext) -> None:
-    """Register the MCP tools for: dataset scanning, protocols, the session region filter, analyze_library."""
+    """Register dataset, protocol, region filter, and library analysis tools."""
     _session = ctx.session
 
     @mcp.tool()

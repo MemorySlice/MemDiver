@@ -160,7 +160,7 @@ def test_wrong_key_is_never_proven(source):
 
 
 def test_weak_anchor_adds_candidates_but_no_false_proof():
-    """A filler anchor matching everywhere still proves only the real key."""
+    """Report many weak-anchor matches with zero verified keys."""
     weak = " ".join(["00"] * 8 + ["??"] * (len(fx.PREFIX) - 8) + ["??"] * 32)
     source = vr.render(fx.synthetic_recipe(pattern=weak))
     data = fx.process_buffer(master=fx.OTHER_MASTER)
@@ -436,8 +436,7 @@ def test_raw_xchacha_content_file_without_conf_is_not_a_rejection(tmp_path):
 @pytest.mark.parametrize("key_length", [16, 24])
 @pytest.mark.parametrize("threshold", [4.5, None])
 def test_entropy_fallback_finds_short_keys(key_length, threshold):
-    """HEAD: a 16-byte window never reaches 4.5 bits/byte and 8-byte blocks never hold the
-    12 distinct values the block stage asked for, so the entropy locator found 0/200."""
+    """Check that the entropy locator can find short keys in the fixture."""
     pytest.importorskip("volatility3")
     from memdiver.engine.vol3_verify import run_over_buffer
 

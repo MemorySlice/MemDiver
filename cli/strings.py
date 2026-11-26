@@ -1,10 +1,6 @@
-"""Strings-table CLI: ``memdiver strings table <dump>``.
+"""Build the strings table for a dump.
 
-A thin adapter over :func:`memdiver.app.tools_strings.strings_table_result` (the same
-producer behind ``/api/strings/table`` and the MCP ``strings_table`` tool). It always
-executes inline. Output is the producer payload as JSON (stdout, or ``-o FILE``); a
-:class:`CapabilityError` propagates to the CLI backstop. ``memdiver inspect strings``
-(the streaming, cursor-paged extractor) is a different command and is unchanged.
+Use ``inspect strings`` for the separate cursor-paged extractor.
 """
 
 import argparse

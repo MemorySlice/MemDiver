@@ -1,9 +1,4 @@
-"""Package execution entry point: ``python -m cli`` / ``python -m memdiver.cli``.
-
-When ``cli`` was a single module, ``python -m cli`` ran it directly. Now that
-it is a package (P3.1 split), Python needs an explicit ``__main__`` to execute.
-:func:`main` calls ``sys.exit`` on every path, so we simply invoke it.
-"""
+"""Run the CLI with ``python -m memdiver.cli``."""
 
 from .main import main
 

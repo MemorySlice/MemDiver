@@ -532,7 +532,11 @@ def verify_capture(
     frames: set[int] | None = None, metadata: dict | None = None, decode_as: str = "",
     resource_type: str = "", use_tshark: bool = False,
 ) -> CaptureResult:
-    """Verify one explicitly selected candidate. Return only frame evidence."""
+    """Check an explicitly supplied candidate using a capture adapter.
+
+    Return the verification status and any available frame evidence.
+    Report an unavailable capture or unsupported input with a reason.
+    """
     request = CaptureRequest(path.resolve(), protocol, key_type, candidate, frames,
                              metadata or {}, decode_as, use_tshark)
     try:

@@ -1,16 +1,8 @@
-"""Central read-sandbox hook for MCP tools (policy-ON only).
+"""Apply the configured path sandbox to MCP tool arguments.
 
-When ``MEMDIVER_ALLOWED_ROOTS`` is set the REST API confines every
-client-supplied READ path (``api/path_policy.py``). This module gives the MCP
-server the same posture with ONE hook rather than per-tool checks:
-:func:`guard_tool` wraps a tool function so its arguments are walked with the
-shared key logic (``core/path_sandbox.py``) before the tool body runs, and a
-denial is returned as the same structured JSON error the error funnel emits.
-Policy OFF -> the wrapped tool behaves exactly as before.
-
-Imports no web framework, not the ``mcp`` SDK and nothing from the REST
-package: roots come from ``core/sandbox_roots.py``, containment from
-``core/path_sandbox.py`` (the same helpers the REST routers use).
+Check arguments with the shared path policy before calling the tool.
+When sandbox roots are active, read and write targets use their
+respective roots. A denial becomes a structured JSON error.
 """
 
 from __future__ import annotations
@@ -42,11 +34,7 @@ CASE_READ_ONLY_TOOLS = frozenset({
 
 
 def _write_targets(arguments: dict, tool_name: str = ""):
-    """Output paths plus a path-shaped ``case_dir`` of a case-WRITING tool.
-
-    REST confines a non-bare case dir to the write roots (``contained_case_dir``);
-    a bare case name files under the cases root inside MemDiver home.
-    """
+    """Yield output paths and resolved case directories that a tool can write."""
     yield from path_sandbox.iter_write_values(arguments)
     if tool_name in CASE_READ_ONLY_TOOLS:
         return
@@ -59,14 +47,14 @@ def _write_targets(arguments: dict, tool_name: str = ""):
 
 
 def _resolved_case_dir(case_dir: str):
-    """The directory ``Case.open`` really uses (a bare name may hit ``<cwd>/<name>``)."""
+    """Resolve the directory that ``Case.open`` will use."""
     from memdiver.analysis.case import resolve_case_dir
 
     return resolve_case_dir(case_dir)
 
 
 def _check_read_case_dir(arguments: dict, tool_name: str, roots) -> None:
-    """Read-only case tool: a BARE name's resolved dir must lie in a read/write root."""
+    """Check a bare case name for a read-only tool against the read and write roots."""
     case_dir = arguments.get("case_dir")
     if tool_name not in CASE_READ_ONLY_TOOLS or not isinstance(case_dir, str) \
             or not case_dir.strip() or path_sandbox.is_path_shaped("case_dir", case_dir):
@@ -85,7 +73,7 @@ def _check_write_roots(arguments: dict, tool_name: str = "") -> None:
 
 def denial_for(fn: Callable, args: tuple, kwargs: dict,
                session: Any = None) -> Optional[CapabilityError]:
-    """The sandbox denial for a call's arguments, or ``None`` when admitted."""
+    """Return the sandbox denial for this call, or ``None`` if admitted."""
     roots = _roots(getattr(session, "dataset_root", None))
     if not roots:
         return None
@@ -107,7 +95,7 @@ def denial_for(fn: Callable, args: tuple, kwargs: dict,
 
 
 def guard_tool(fn: Callable, session: Any = None) -> Callable:
-    """Wrap an MCP tool so a sandbox-denied read path returns a JSON error."""
+    """Wrap a tool to return sandbox denials as JSON before running its body."""
     if inspect.iscoroutinefunction(fn):
         @functools.wraps(fn)
         async def async_wrapper(*a, **k):

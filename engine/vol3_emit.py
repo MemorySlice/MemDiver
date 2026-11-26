@@ -66,7 +66,7 @@ def _static_mask_from_variance(
     variance: List[float],
     threshold: float = PLUGIN_STATIC_THRESHOLD,
 ) -> List[bool]:
-    """True where variance is low enough that the byte isn't a KEY_CANDIDATE."""
+    """True where variance is low enough that the byte is not a KEY_CANDIDATE."""
     return [float(v) <= threshold for v in variance]
 
 
@@ -173,26 +173,15 @@ def emit_plugin_for_hit(
     oracle: Optional[Union[Mapping[str, Any], Any]] = None,
     diagnostics: Optional[List[dict]] = None,
 ) -> Path:
-    """Emit a vol3 plugin anchored on the neighborhood around a brute-force hit.
+    """Write a Volatility 3 plugin for a brute-force hit and return its path.
 
-    ``template="v2"`` (the default) renders a recipe-v2 plugin
-    (``architect.vol3_recipe.recipe_from_pattern``): the neighbourhood anchor, an
-    entropy locator and, when ``oracle`` is given (an ``OracleSpec`` or its
-    dict form), a source-inlined format oracle that PROVES each candidate.
-    A degenerate anchor (filler such as zero padding) is never refused here --
-    the v1 generator emitted it too -- but reported as the named diagnostic
-    ``vol3_recipe.degenerate_anchor`` (severity ``warning``), appended to
-    *diagnostics* when the caller passes a list and carried in the
-    ``emit_plugin:write`` progress extra. The ``.yar`` sidecar and the
-    ``.recipe.json`` are written too. ``template="v1"`` keeps the deprecated
-    ``architect.volatility3_exporter`` plugin (no oracle; ``VTYPES`` embedded).
+    The default v2 template uses the hit's neighborhood, an entropy
+    locator, and an optional embedded oracle. It writes the recipe and
+    YARA sidecars when available. A degenerate anchor reports
+    ``vol3_recipe.degenerate_anchor`` in the diagnostics and progress event.
 
-    Writes TWO files and returns the first: ``output_path`` (the Volatility 3
-    plugin) and a sibling ``<stem>.yar`` holding the same YARA rule the plugin
-    embeds, so the rule is loadable by ``yara.compile`` /
-    :func:`engine.yara_scan.compile_rules` and not only readable inside the
-    generated Python. The return value is unchanged (the plugin path) because
-    the plugin is still the primary artifact.
+    The deprecated v1 template embeds VTYPES and writes a standalone copy
+    of its YARA rule next to the plugin. Oracle verification requires v2.
     """
     if template not in ("v1", "v2"):
         raise ValueError(f"template must be 'v1' or 'v2', not {template!r}")

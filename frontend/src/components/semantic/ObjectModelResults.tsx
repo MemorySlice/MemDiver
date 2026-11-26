@@ -190,7 +190,13 @@ export function AnchorResults({ result, onGoto }: { result: AnchorConsensusResul
               className={first ? "cursor-pointer hover:bg-[var(--md-bg-hover)]" : ""}
               onClick={() => first && onGoto(first, r.delta_start)}
             >
-              <td className={cell}>{signedHex(r.delta_start)}..{signedHex(r.delta_end)}</td>
+              <td className={`${cell} font-mono`}>{first
+                ? <button type="button" className="md-text-accent hover:underline" onClick={(event) => {
+                  event.stopPropagation();
+                  onGoto(first, r.delta_start);
+                }}>{signedHex(r.delta_start)}..{signedHex(r.delta_end)}</button>
+                : <>{signedHex(r.delta_start)}..{signedHex(r.delta_end)}</>}
+              </td>
               <td className={cell}>{r.length}</td>
               <td className={cell}><ClassBadge cls={r.class} /></td>
               <td className={cell}>{r.min_captured}</td>
@@ -251,7 +257,13 @@ export function LayoutResults({ result, onGoto }: { result: ProposedLayoutResult
               className={first ? "cursor-pointer hover:bg-[var(--md-bg-hover)]" : ""}
               onClick={() => first && onGoto(first, f.delta)}
             >
-              <td className={cell}>{signedHex(f.delta)}</td>
+              <td className={`${cell} font-mono`}>{first
+                ? <button type="button" className="md-text-accent hover:underline" onClick={(event) => {
+                  event.stopPropagation();
+                  onGoto(first, f.delta);
+                }}>{signedHex(f.delta)}</button>
+                : signedHex(f.delta)}
+              </td>
               <td className={cell}>{f.length}</td>
               <td className={cell}>{f.kind}</td>
               <td className={cell}>{f.name}</td>

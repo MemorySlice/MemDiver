@@ -1,18 +1,10 @@
-"""Build an :class:`~memdiver.architect.artifact_model.ArtifactModel` from a layout proposal.
+"""Build an artifact model from a layout proposal and the analyst's field decisions.
 
-The analyst (or agent) decides WHICH proposed fields mean what and how they
-relate; this module turns those decisions plus the evidence already computed
-(:mod:`engine.anchor_consensus`, :mod:`engine.layout_proposal`) into a model the
-exporter can deploy on one image (P5).
-
-**The prefilter is chosen for distinctiveness, not size.** A window of
-invariant bytes is only a detector if those bytes are informative: the corpus
-proved that a constant 64-byte pad of zeros matched 825,779 times (memory
-``reference_vol3_runtime_and_corpus_facts``). So :func:`select_prefilter`
-scores each candidate window by its invariant bytes that are NOT ``00``/``ff``,
-weighted by how many distinct values they take, and only inside the proposed
-object when bounds are known. Whether the chosen window is actually unique is
-an empirical question answered by the held-out run, never assumed here.
+Choose a fixed-width window by counting invariant bytes other than
+``00`` and ``ff``. Exclude proposed pointer fields from literal matching.
+Limit the search to the object bounds when available. The selection
+ranks windows by that count. Held-out validation measures how selective
+the resulting model is.
 """
 
 from __future__ import annotations
@@ -45,13 +37,11 @@ def select_prefilter(consensus: AnchorConsensus, *, anchor_length: int,
                      length: int = DEFAULT_PREFILTER, name: str = "artifact",
                      within: Optional[Tuple[int, int]] = None,
                      exclude: Sequence[Tuple[int, int]] = ()) -> Prefilter:
-    """The most informative invariant window (delta range *within*, half-open).
+    """Return the first window with the highest count of informative invariant bytes.
 
-    *exclude* lists ``(delta, length)`` spans that must never be matched
-    literally -- the proposed POINTER fields. A pointer can be invariant across
-    one corpus only because the platform's address space is (the ``aa`` of an
-    aarch64 heap pointer ``0xaaaa...``); matching it would tie the detector to
-    that platform/layout instead of the object. Those bytes become ``??``.
+    ``within`` limits the search to a half-open range of deltas. Replace
+    positions in each ``(delta, length)`` span of ``exclude`` with wildcards.
+    Raise ``ValueError`` if no window contains an informative invariant byte.
     """
     reference = np.frombuffer(consensus.instances[0].data, dtype=np.uint8)
     static = _static_mask(consensus, exclude)

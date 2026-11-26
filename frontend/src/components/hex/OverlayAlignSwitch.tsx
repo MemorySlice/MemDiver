@@ -5,41 +5,11 @@ import { useConsensusRun } from "@/stores/consensus-store";
 import { useMultiHexStore } from "@/stores/multi-hex-store";
 
 /**
- * `Align: delta-fit │ raw offsets` — WHAT put these bytes in correspondence.
+ * Choose the alignment for a new consensus build.
  *
- * ── Why this is not a new mechanism ─────────────────────────────────────────
- * MemDiver already has exactly one lever for this, and it is the `normalize`
- * flag on `POST /api/analysis/consensus`:
- *
- *   delta-fit    <=> `normalize: true`  => `virtual_address` / `module_offset`
- *   raw offsets  <=> `normalize: false` => `file_offset`, the flat build
- *
- * So this control is a second, better-placed gesture onto `runConsensus`, not a
- * parallel alignment engine. It shares `dump-store.aslrNormalize` with the
- * dump-list checkbox and with `HexAlignmentChip`'s re-run, so the three cannot
- * drift into disagreeing about what the next build will be.
- *
- * ── It reflects the BUILD, not the checkbox ─────────────────────────────────
- * The selected segment is derived from `multi-hex-store.alignment.method` — the
- * coordinate the bytes ON SCREEN are actually in — and NOT from
- * `aslrNormalize`, which is only an intent for the NEXT build. The two
- * legitimately disagree for the whole duration of a rebuild, and a switch that
- * tracked the intent would claim the grid had already moved coordinate while it
- * still held the old one. `null` (no window yet) selects neither, rather than
- * defaulting to a coordinate nobody has computed.
- *
- * ── Why flipping to raw is allowed to look broken ───────────────────────────
- * A flat build compares byte 0x1000 of one dump with byte 0x1000 of another
- * with no regard for where either was mapped, so the grid floods with variance.
- * That flood is the POINT: it is the control condition that shows the aligned
- * build is doing work, which is why the caution says "expected" rather than
- * hiding the option. It is stated in the UI, next to the switch, because a
- * screenful of red with no explanation is indistinguishable from a finding.
- *
- * `HexOverlayPane`'s `hex-overlay-raw-offset` banner is the complementary, and
- * deliberately separate, message: it names the FIX ("enable ASLR normalization
- * and re-run") for a user who did not choose raw on purpose. This one names the
- * CONSEQUENCE for a user who did.
+ * Use the normalization flag shared with the dump list. The active
+ * segment reflects the completed window's alignment, so the displayed
+ * method stays accurate while a rebuild runs.
  */
 
 /**

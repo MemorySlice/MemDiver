@@ -1,4 +1,4 @@
-"""Streaming encrypted write == in-memory encrypted write, at O(chunk) RAM."""
+"""Compare both encrypted writers and measure peak streaming allocations."""
 
 import tracemalloc
 

@@ -1,8 +1,6 @@
-"""Keylog template presets for filtering which secret types to parse.
+"""Provide key log label presets for TLS, SSH, and AES-256.
 
-Provides predefined templates for TLS 1.2, TLS 1.3, and auto-detect modes,
-each specifying which secret type labels should be included when parsing
-keylog files.
+The Auto-detect preset combines their label sets.
 """
 
 from dataclasses import dataclass

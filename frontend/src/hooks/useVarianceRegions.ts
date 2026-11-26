@@ -1,27 +1,9 @@
 /**
- * The ONE mounted effect that keeps `variance-regions-store` loaded.
+ * Load the first region page when the selected query changes.
  *
- * `selectCategory` is deliberately synchronous and deliberately does NOT fetch
- * (see the store's own doc): selection is a state change, the fetch is a side
- * effect of it, and the store refuses to own an effect it cannot cancel. This
- * hook is that effect, in one place, so two mounted consumers — the chips in
- * the legend and the browser in the detail panel — cannot each fire their own
- * and page-two a list nobody scrolled.
- *
- * Idempotence comes from `liveRequestKey`, not from a ref: a ref is per-mount
- * and would re-fire on every remount, while the key is the store's OWN identity
- * for the query. If the store already holds page one for the key this render
- * resolves to, there is nothing to do — whichever consumer mounted first
- * already asked.
- *
- * The dependency list is the request identity spelled out, term for term. The
- * load-bearing one is `viewMode`: a `"vas"` <-> `"va"` switch changes the
- * coordinate `anchor_offset` is expressed in, so a list that survives it serves
- * offsets in the coordinate the viewer has already left.
- *
- * `windowVersion` is the one term that is not a user gesture, and it exists for
- * the one category whose answer is derived FROM the byte cache rather than
- * enumerated by the server — see the comment on it below.
+ * Both the legend and detail panel share the request key. A view
+ * change changes the coordinates of anchor offsets. The Differs
+ * query also depends on which bytes the aligned window has loaded.
  */
 
 import { useEffect } from "react";

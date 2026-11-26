@@ -31,9 +31,9 @@ export function offsetGutterWidthPx(digits: number = OFFSET_DIGITS_DEFAULT): num
 }
 
 /**
- * How many hex digits an address of at most `maxAddress` needs, in the three
- * fixed steps the layout supports: 8 (32-bit), 12 (48-bit, every user-space
- * x86-64 / arm64 address) and 16.
+ * Choose 8, 12, or 16 hex digits for the known maximum address.
+ *
+ * The widths cover unsigned values of up to 32, 48, or 64 bits.
  */
 export function addressDigitsFor(maxAddress: number): number {
   if (!Number.isFinite(maxAddress) || maxAddress <= 0xffffffff) return OFFSET_DIGITS_DEFAULT;

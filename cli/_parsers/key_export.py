@@ -1,11 +1,4 @@
-"""CLI parsers: export-key-pattern / export-keylog / inspect-pcap.
-
-Moved verbatim out of ``cli.main._build_parser`` (H12 move-only split);
-``add_key_export_parsers`` adds them to the top-level subparsers in their
-historical order.
-Parser defaults are imported from their producers so the flags advertise the
-SAME numbers/names the library applies.
-"""
+"""Register key-pattern export, key-log export, and packet inspection."""
 
 # Same reasoning again for --context / --max-offsets on the two key-location
 # subcommands: the flags must advertise the SAME numbers the engine applies.
@@ -15,7 +8,7 @@ from .._shared import VIEW_CHOICES, _decrypt_parent_parser
 
 
 def add_key_export_parsers(sub) -> None:
-    """Add this family's subcommands to *sub*, in their historical order."""
+    """Add these commands to *sub* in CLI help order."""
     # export-key-pattern (a signature anchored on an already-known secret)
     ekp = sub.add_parser(
         "export-key-pattern",

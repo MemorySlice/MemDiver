@@ -1,9 +1,7 @@
-"""Memory Slice (.msl) format parser.
+"""Define the Memory Slice format and its decoded record types.
 
-Optional dependencies (lazy-imported when needed):
-- blake3: integrity chain verification
-- zstandard: zstd block decompression
-- lz4: lz4 block decompression
+Use the integrity verifier to check BLAKE3 or SHA-256 block chains.
+The reader decodes Zstandard or LZ4 payloads when their flags request it.
 """
 
 from .enums import (

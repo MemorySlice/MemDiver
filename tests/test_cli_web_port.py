@@ -91,7 +91,7 @@ def test_effective_port_is_written_back_for_the_startup_log(served_port, monkeyp
 
 
 def test_web_parser_leaves_port_unset_by_default():
-    """The parser must not pre-fill 8080, or the env var is dead again."""
+    """Leave the port unset when the CLI caller omits it."""
     args = build_parser().parse_args(["web"])
     assert args.port is None
     assert build_parser().parse_args(["web", "--port", "9001"]).port == 9001

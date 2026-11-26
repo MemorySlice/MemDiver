@@ -28,10 +28,10 @@ function baseState(overrides: Partial<PipelineState> = {}): PipelineState {
  * "progress" vs. `{ extra: { total_bytes: 1 } }` for a "consensus"
  * `stage_end`) instead of the flattened shape a plain
  * `Partial<TaskProgressEvent>` would produce. The `as` is confined to
- * this test helper: TypeScript can't verify that spreading a
+ * this test helper: TypeScript cannot verify that spreading a
  * `Partial<Variant>` over the four common fields reconstructs exactly
  * `Variant`, but every field on the right of the spread is itself
- * type-checked against that variant, so this can't smuggle in a
+ * type-checked against that variant, so this cannot smuggle in a
  * mismatched shape.
  */
 function event<T extends TaskProgressEventType>(
@@ -143,6 +143,16 @@ describe("reducePipelineEvent progress", () => {
 });
 
 describe("reducePipelineEvent stage_end", () => {
+  it("reports elapsed server time before the persisted run is fetched", () => {
+    const initial = baseState();
+    const started = reducePipelineEvent(initial, event("stage_start", { stage: "consensus", ts: 100 }));
+    const completed = reducePipelineEvent(
+      { ...initial, ...started },
+      event("stage_end", { stage: "consensus", ts: 101.25, seq: 2 }),
+    );
+    expect(completed.timings?.consensus_ms).toBe(1250);
+  });
+
   it("marks the stage complete (pct=1)", () => {
     const patch = reducePipelineEvent(
       baseState(),
@@ -551,16 +561,11 @@ describe("reducePipelineEvent terminal events", () => {
 });
 
 /**
- * Schema v1 -> v2 migration.
+ * Migrate the earlier stride default from eight to one.
  *
- * The stride default changed 8 -> 1 (full coverage) but the wizard form is
- * persisted, so every browser that had already opened the pipeline tab would
- * have kept replaying stride 8 -- 15.7% coverage, and a silent "0 hits" on a
- * dump that does contain the key. These cases pin that the migration fires,
- * that it is surgical, and that it cannot fire twice.
- *
- * The store is restored between cases: ``baseState()`` above reads the live
- * store, so a leaked rehydrate would contaminate every other test in this file.
+ * Stride one can test every eligible offset inside the supplied
+ * windows. Keep the other saved fields. Restore shared store state
+ * between migration cases.
  */
 describe("pipeline-store v1 -> v2 stride migration", () => {
   const KEY = "memdiver-pipeline";
@@ -630,6 +635,7 @@ describe("pipeline-store v1 -> v2 stride migration", () => {
     expect(s.form.oracleId).toBe("oracle-abc");
     expect(s.form.pcapPath).toBe("/caps/session.pcap");
     expect(s.form.reduce.min_variance).toBe(1500.0);
+    expect(s.form.reduce.order).toBe("offset");
     // --alignment is a different knob from --stride and must not be touched.
     expect(s.form.reduce.alignment).toBe(8);
     expect(s.stage).toBe("thresholds");
@@ -958,15 +964,11 @@ describe("reducePipelineEvent brute-force throughput", () => {
 });
 
 /**
- * B2: mid-run resume.
+ * Restore run information from the task record after a reload.
  *
- * A reload during a long brute-force stage restores nothing from the event
- * stream — the WS ring holds 512 events and a stride-1 run emits thousands —
- * so the canonical TaskRecord is folded in instead.
- *
- * The store is restored between cases for the same reason the migration block
- * does it: ``baseState()`` reads the live store, so a leaked mutation would
- * contaminate every other test in this file.
+ * The live bus can replay retained events. Hydrate the earlier stage
+ * state and artifacts from the record when those events have aged out.
+ * Restore shared store state after each case.
  */
 describe("hydrateFromRecord", () => {
   const PRISTINE = usePipelineStore.getState();
@@ -1022,6 +1024,18 @@ describe("hydrateFromRecord", () => {
   afterEach(() => {
     usePipelineStore.setState(PRISTINE, true);
     localStorage.clear();
+  });
+
+  it("restores the recorded extraction evidence and clears it for older runs", () => {
+    const imageExtraction = [{ image: "/images/one.lime", artifact: "/artifacts/one.msl", pid: 42, captured_bytes: 4096 }];
+    usePipelineStore.getState().hydrateFromRecord({
+      ...RUNNING_RECORD,
+      params: { ...RUNNING_RECORD.params, image_extraction: imageExtraction },
+    });
+    expect(usePipelineStore.getState().imageExtraction).toEqual(imageExtraction);
+    expect(usePipelineStore.getState().sweepEnabled).toBe(false);
+    usePipelineStore.getState().hydrateFromRecord(RUNNING_RECORD);
+    expect(usePipelineStore.getState().imageExtraction).toBeUndefined();
   });
 
   it("repaints status, artifacts and the in-flight stage", () => {

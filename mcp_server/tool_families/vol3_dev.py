@@ -1,8 +1,4 @@
-"""MCP tools: vol3_exec / vol3_referee.
-
-Moved verbatim out of ``create_server`` (H12 move-only split); ``register``
-defines them in the order ``create_server`` always used.
-"""
+"""Expose Volatility plugin execution and corpus evaluation through MCP."""
 
 from typing import Any, Dict, List, Optional, Union
 
@@ -13,7 +9,7 @@ from ._context import ToolContext
 
 
 def register(mcp, ctx: ToolContext) -> None:
-    """Register the MCP tools for: vol3_exec / vol3_referee."""
+    """Register the plugin execution and referee tools."""
     @mcp.tool()
     def vol3_exec(
         plugin: str, image_path: str, plugin_dirs: Optional[List[str]] = None,

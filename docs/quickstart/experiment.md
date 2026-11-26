@@ -1,12 +1,14 @@
 # Experiment quickstart
 
-The experiment harness spawns a target process, lets it reach a known state, and triggers memory capture from each available backend.
+Run an experiment to collect repeatable captures from a target program.
+MemDiver starts the program, waits for its ready marker, and captures memory
+with the selected backend.
 
 ## Backends
 
 | Backend | Output | Install |
 |---|---|---|
-| `memslicer` | `.msl` | ships in the default `pip install memdiver` |
+| `memslicer` | `.msl` | `pip install "memdiver[capture]"` |
 | `lldb` | `.dump` | OS package (see below) |
 | `fridump` | `.dump` | the `fridump` module/script itself must be installed separately (`frida` comes with the `capture` extra: `pip install 'memdiver[capture]'`); needs an attachable target |
 

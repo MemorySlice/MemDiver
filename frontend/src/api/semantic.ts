@@ -1,12 +1,11 @@
 /**
- * Typed client for the semantic-workbench object-model routes:
+ * Build consensus at a fixed delta from each dump's own anchor and
+ * propose field boundaries around that anchor.
  *
- *   POST /api/analysis/consensus/anchor  — consensus keyed by delta from each dump's own anchor
- *   POST /api/semantic/propose-layout    — field-boundary proposal around that anchor
- *
- * Both take EXACTLY ONE of `needles` ({dump_path: hex}) or `anchors`
- * ([{dump_path, va} | {dump_path, offset}]). A dump with no anchor is never dropped silently:
- * it comes back under `unanchored` and the response is PARTIAL.
+ * Supply exactly one anchor mode. Use `needles` for bytes indexed by dump
+ * path, `anchors` for explicit addresses or offsets, or `keylog` to resolve
+ * anchors from TLS secrets. The response lists dumps with no anchor under
+ * `unanchored`.
  *
  * A `CapabilityError` reaches the client as an `ApiError`; `readableFailure` (api/client)
  * turns its JSON envelope into the message to show.
@@ -227,7 +226,7 @@ export interface ExportModelResult {
   bytes: number;
 }
 
-/** One held-out capture: exactly one of `keylog_path` / `expected`. */
+/** One held-out capture with a local expectation source or a shared request key log. */
 export interface HeldOutEntry {
   dump_path: string;
   /** Omit both when a shared `keylog` is sent on the request. */

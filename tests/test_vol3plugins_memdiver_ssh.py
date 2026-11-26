@@ -326,8 +326,11 @@ def test_libssh_anchored_k_needs_one_valid_bignum_at_a_listed_slot():
 
 
 def test_ssh_key_ending_a_segment_is_still_matched():
-    """R2-x: a derived key in the last 16 bytes of a segment (a full 32/64-byte read fails as a
-    unit) is still found and proven."""
+    """Match the 16-byte value at the end of a segment.
+
+    The remaining bytes accommodate the value but cannot satisfy a
+    longer read. Check the exact reported address.
+    """
     k_raw, h = low_bit(32), rand(32)
     d = ssh_kdf.derive_all(ssh_kdf.encode_mpint(k_raw), h, h, 64, "sha256")
     heap = _libssh_heap(k_raw, h, d)

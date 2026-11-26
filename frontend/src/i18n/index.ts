@@ -2,16 +2,10 @@ import i18n from "i18next";
 import { initReactI18next } from "react-i18next";
 
 /**
- * Auto-discovering i18n bootstrap.
+ * Register English translation namespaces from their JSON files.
  *
- * Every English namespace lives in its own JSON file under
- * `./locales/en/<namespace>.json`. Vite's `import.meta.glob` eager-loads them
- * all at build time, and we derive the namespace name from each file's
- * basename (e.g. `hex.json` -> namespace `"hex"`).
- *
- * KEY DESIGN POINT: adding a new `locales/en/<ns>.json` later auto-registers
- * that namespace with ZERO edits to this file. Parallel migration agents can
- * each add their own namespace file without ever touching a shared module.
+ * Vite loads every matching file under locales/en. Each filename
+ * supplies its namespace.
  */
 type LocaleModule = { default: Record<string, unknown> };
 

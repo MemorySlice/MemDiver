@@ -112,10 +112,13 @@ def schedule_key_at(image: bytes, offset: int, key_len: int, aes) -> Optional[by
 
 def confirmed_schedules(image: bytes, aes, key_lengths: Sequence[int] = AES_KEY_LENGTHS,
                         stride: int = 4) -> List[Tuple[int, bytes]]:
-    """``(offset, key)`` of every schedule in ``image`` (the little-endian word image): each
-    ``candidate_offsets`` hit confirmed by the full schedule.  Ascending offset; at one offset,
-    the keys in ``key_lengths`` order.  Overlapping schedules are all reported: a caller that
-    consumes a schedule's bytes skips the offsets it covers itself."""
+    """Return the AES keys whose full schedules match the little-endian byte image.
+
+    Report matches by ascending offset and then in the supplied key-length
+    order. Include
+    overlapping schedules. The caller decides whether to skip a match
+    inside a schedule it already processed.
+    """
     found = []
     for offset, key_len in sorted(candidate_offsets(image, aes.SBOX, key_lengths, stride),
                                   key=lambda hit: (hit[0], key_lengths.index(hit[1]))):

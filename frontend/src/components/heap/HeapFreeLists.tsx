@@ -11,6 +11,7 @@ import { useShallow } from "zustand/react/shallow";
 import type { HeapFreeList } from "@/api/types";
 import { useHeapFreeListData } from "@/hooks/useHeapData";
 import { selectHeapDump, useHeapStore } from "@/stores/heap-store";
+import { useHeapAllocator } from "./heap-vocabulary";
 import { formatAddress } from "./heap-format";
 import { jumpHexToVa } from "./heap-navigation";
 
@@ -23,7 +24,9 @@ interface Props {
 
 export function HeapFreeLists({ dumpPath }: Props) {
   const { t } = useTranslation("heap");
-  useHeapFreeListData(dumpPath);
+  const allocator = useHeapAllocator(dumpPath);
+  const unavailable = allocator === "golang" || allocator === "scudo" || allocator === "libmalloc";
+  useHeapFreeListData(unavailable ? "" : dumpPath);
   const { freeLists, status, error } = useHeapStore(
     useShallow((s) => {
       const e = selectHeapDump(dumpPath)(s);
@@ -39,6 +42,9 @@ export function HeapFreeLists({ dumpPath }: Props) {
       .catch(() => setUnmapped(true));
   };
 
+  if (unavailable) {
+    return <p className="p-2 text-xs md-text-muted">{t("freeLists.unavailable")}</p>;
+  }
   if (status === "loading" || (status === "idle" && !freeLists)) {
     return <p role="status" className="p-2 text-xs md-text-muted">{t("freeLists.loading")}</p>;
   }

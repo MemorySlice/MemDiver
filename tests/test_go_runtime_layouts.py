@@ -1,11 +1,8 @@
-"""The generated Go runtime layout data and the profiles built from it.
+"""Verify generated Go runtime layouts and their parser profiles.
 
-* well-formedness of ``heap/allocators/golang_layouts_data.py``;
-* the hand-typed offsets/tables the parser used before the generator
-  existed, kept here as an independent oracle the data must reproduce;
-* profile collapsing and per-family profile selection on synthetic heaps;
-* the generator's pure helpers, and a drift test that regenerates the data
-  from local toolchains (opt-in: ``MEMDIVER_GO_TOOLCHAINS=1``).
+Check the layout records against the historical offsets and verify
+profile selection with synthetic heaps. Set ``MEMDIVER_GO_TOOLCHAINS=1``
+to regenerate the records from local Go toolchains and compare them.
 """
 
 from __future__ import annotations
@@ -170,7 +167,7 @@ def test_unexpected_geometry_constant_fails_loudly():
 
 @pytest.mark.parametrize("profile", rt.PROFILES, ids=lambda p: p.name)
 def test_validation_picks_each_family(tmp_path, profile):
-    """A synthetic heap of each family, no buildinfo: validation must find it."""
+    """Select a Go heap profile from validated spans when build info is absent."""
     proc = standard_process(profile.layout, version=None, geometry=profile.geometry)
     heap = parse(proc.write(tmp_path / "go.msl"))
     # >= 5: under green tea the NELEMS_MISMATCH decoy (63 x 128 B) is a valid span.

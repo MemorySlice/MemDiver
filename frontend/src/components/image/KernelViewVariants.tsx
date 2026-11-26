@@ -17,48 +17,29 @@ function parsePgd(text: string): number | string | null {
   return value <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(value) : `0x${value.toString(16)}`;
 }
 
-/** Kernel-view variants beyond the profile-based one: no profile (+ manual paging) and an ISF draft. */
-export function KernelViewVariants({ disabled, caseDir, onOpen }: {
-  disabled: boolean;
-  caseDir: string;
-  onOpen: (extra: Extra) => void;
-}) {
+/** Shared manual paging disclosure and request validation. */
+export function useManualPaging(disabled: boolean, advanced = false) {
   const { t } = useTranslation("image");
   const [pgd, setPgd] = useState("");
   const [arch, setArch] = useState("");
   const [vaBits, setVaBits] = useState("");
-  const [draft, setDraft] = useState("");
-  const [version, setVersion] = useState("");
-  const [localError, setLocalError] = useState<string | null>(null);
 
-  const openNoProfile = () => {
-    const text = pgd.trim();
-    const parsed = text === "" ? undefined : parsePgd(text);
-    if (parsed === null) { setLocalError(t("views.badPgd")); return; }
-    setLocalError(null);
-    const paging: PagingOverride = {
+  function readPaging(): PagingOverride | undefined | null {
+    const parsed = pgd.trim() ? parsePgd(pgd.trim()) : undefined;
+    if (parsed === null) return null;
+    if (parsed === undefined && !arch && !vaBits) return undefined;
+    return {
+      page_size: 4096,
       ...(parsed !== undefined ? { pgd_phys: parsed } : {}),
       ...(arch ? { arch } : {}),
       ...(vaBits ? { va_bits: Number(vaBits) } : {}),
     };
-    const hasPaging = Object.keys(paging).length > 0;
-    onOpen({ no_profile: true, ...(hasPaging ? { paging: { ...paging, page_size: 4096 } } : {}) });
-  };
-  const draftReady = draft.trim() !== "" && caseDir.trim() !== "";
-  const openDraft = () => {
-    setLocalError(null);
-    onOpen({ draft: draft.trim(), ...(version.trim() ? { draft_version: version.trim() } : {}) });
-  };
+  }
 
-  return (
-    <div className="space-y-2" data-testid="kernel-variants">
-      <div className="space-y-1">
-        <button disabled={disabled} className={buttonClass} data-testid="open-noprofile"
-          onClick={openNoProfile}>{t("views.openNoProfile")}</button>
-        <p className="md-text-muted">{t("views.noProfileHint")}</p>
+  const pagingFields = (
         <details data-testid="paging-section">
-          <summary className="cursor-pointer md-text-secondary">{t("views.paging")}</summary>
-          <div className="space-y-1 pt-1">
+          <summary className="cursor-pointer md-text-secondary">{t(advanced ? "views.pagingAdvanced" : "views.paging")}</summary>
+          <fieldset disabled={disabled} className="space-y-1 pt-1">
             <label className="block space-y-0.5"><span className="md-text-secondary">{t("views.pgdPhys")}</span>
               <input type="text" value={pgd} className={inputClass} data-testid="paging-pgd"
                 placeholder={t("views.pgdPlaceholder")} onChange={(e) => setPgd(e.target.value)} /></label>
@@ -74,8 +55,43 @@ export function KernelViewVariants({ disabled, caseDir, onOpen }: {
                   <option value="">{t("views.auto")}</option>
                   <option value="48">48</option><option value="57">57</option><option value="39">39</option></select></label>
             </div>
-          </div>
+          </fieldset>
         </details>
+  );
+  return { readPaging, pagingFields };
+}
+
+/** Kernel-view variants beyond the profile-based one: no profile (+ manual paging) and an ISF draft. */
+export function KernelViewVariants({ disabled, caseDir, onOpen }: {
+  disabled: boolean;
+  caseDir: string;
+  onOpen: (extra: Extra) => void;
+}) {
+  const { t } = useTranslation("image");
+  const { readPaging, pagingFields } = useManualPaging(disabled);
+  const [draft, setDraft] = useState("");
+  const [version, setVersion] = useState("");
+  const [localError, setLocalError] = useState<string | null>(null);
+
+  const openNoProfile = () => {
+    const paging = readPaging();
+    if (paging === null) { setLocalError(t("views.badPgd")); return; }
+    setLocalError(null);
+    onOpen({ no_profile: true, ...(paging ? { paging } : {}) });
+  };
+  const draftReady = draft.trim() !== "" && caseDir.trim() !== "";
+  const openDraft = () => {
+    setLocalError(null);
+    onOpen({ draft: draft.trim(), ...(version.trim() ? { draft_version: version.trim() } : {}) });
+  };
+
+  return (
+    <div className="space-y-2" data-testid="kernel-variants">
+      <div className="space-y-1">
+        <button disabled={disabled} className={buttonClass} data-testid="open-noprofile"
+          onClick={openNoProfile}>{t("views.openNoProfile")}</button>
+        <p className="md-text-muted">{t("views.noProfileHint")}</p>
+        {pagingFields}
       </div>
       <div className="space-y-1">
         <span className="md-text-secondary">{t("views.draftTitle")}</span>

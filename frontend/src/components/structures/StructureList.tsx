@@ -1,12 +1,14 @@
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useLayoutEffect, useState, useCallback, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { StructureEditor } from "./StructureEditor";
 import { downloadJsonFile } from "@/utils/download";
 import { useHexStore } from "@/stores/hex-store";
 import { useDumpStore } from "@/stores/dump-store";
 import { useActiveDump } from "@/hooks/useActiveDump";
+import { useSingleGutterAddressing } from "@/hooks/useGutterAddressing";
 import { autoDetectStructure, applyStructure } from "@/api/client";
-import { notifyError } from "@/utils/errorNotifier";
+import { Modal } from "@/components/common/Modal";
+import { SessionIcon } from "@/components/common/SessionIcon";
 
 interface StructureEntry {
   name: string;
@@ -15,21 +17,25 @@ interface StructureEntry {
   total_size: number;
   field_count: number;
   tags: string[];
+  user_defined?: boolean;
 }
 
 function groupByProtocol(items: StructureEntry[]) {
-  const groups: Record<string, StructureEntry[]> = {};
+  const groups = new Map<string, StructureEntry[]>();
   for (const s of items) {
     const key = s.protocol || "general";
-    (groups[key] ??= []).push(s);
+    const group = groups.get(key);
+    if (group) group.push(s);
+    else groups.set(key, [s]);
   }
-  return Object.entries(groups).sort(([a], [b]) => a.localeCompare(b));
+  return [...groups].sort(([a], [b]) => a.localeCompare(b));
 }
 
-function downloadJson(name: string) {
-  fetch(`/api/structures/${encodeURIComponent(name)}/export`)
-    .then((r) => r.json())
-    .then((data) => downloadJsonFile(data, `${name}.json`));
+const actionClass = "rounded-md border border-[var(--md-border)] md-bg-secondary px-2 py-1 font-medium hover:bg-[var(--md-bg-hover)] disabled:opacity-40";
+
+async function requireSuccess(response: Response) {
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  return response;
 }
 
 export function StructureList() {
@@ -41,6 +47,14 @@ export function StructureList() {
   const [detecting, setDetecting] = useState(false);
   const [detectResult, setDetectResult] = useState<string | null>(null);
 
+  const [query, setQuery] = useState("");
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [deleteName, setDeleteName] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const parseGeneration = useRef(0);
+  const cancelDelete = useRef<HTMLButtonElement>(null);
+
   const activeDump = useActiveDump();
   const cursorOffset = useHexStore((s) => s.cursorOffset);
   const setOverlay = useHexStore((s) => s.setActiveStructureOverlay);
@@ -48,25 +62,30 @@ export function StructureList() {
   const viewMode = useHexStore((s) => s.viewMode);
   const dumpPath = activeDump?.path ?? "";
   const canApply = !!dumpPath && cursorOffset !== null;
+  const { offsetBase, addressDigits } = useSingleGutterAddressing();
+  const cursorAddress = cursorOffset === null
+    ? ""
+    : ((offsetBase ?? 0) + cursorOffset).toString(16).padStart(addressDigits, "0");
+
+  useLayoutEffect(() => () => { parseGeneration.current += 1; }, [dumpPath, viewMode]);
 
   const reload = useCallback(() => {
     setLoading(true);
+    setLoadFailed(false);
     fetch("/api/structures/list")
+      .then(requireSuccess)
       .then((r) => r.json())
       .then(setStructures)
-      .catch((err) =>
-        notifyError(
-          `Failed to load structures: ${err instanceof Error ? err.message : String(err)}`,
-          "structure-list",
-        ),
-      )
+      .catch(() => setLoadFailed(true))
       .finally(() => setLoading(false));
   }, []);
 
   useEffect(reload, [reload]);
 
   const handleApply = async (name: string) => {
-    if (!canApply) return;
+    if (!canApply || applyingName || detecting) return;
+    const generation = parseGeneration.current;
+    setError(null);
     setApplyingName(name);
     try {
       const res = await applyStructure(
@@ -76,6 +95,7 @@ export function StructureList() {
         useDumpStore.getState().getKeyMaterialByPath(dumpPath),
         viewMode,
       );
+      if (generation !== parseGeneration.current) return;
       setOverlay({
         structureName: res.structure.name,
         baseOffset: res.structure.offset,
@@ -83,22 +103,22 @@ export function StructureList() {
         fields: res.structure.fields,
         view: viewMode,
       });
-    } catch (err) {
-      notifyError(
-        `Failed to apply structure: ${err instanceof Error ? err.message : String(err)}`,
-        "structure-apply",
-      );
+    } catch {
+      if (generation === parseGeneration.current) setError(t("list.applyFailed"));
     } finally {
       setApplyingName(null);
     }
   };
 
   const handleAutoDetect = async () => {
-    if (!canApply) return;
+    if (!canApply || applyingName || detecting) return;
+    const generation = parseGeneration.current;
+    setError(null);
     setDetecting(true);
     setDetectResult(null);
     try {
       const res = await autoDetectStructure(dumpPath, cursorOffset!, undefined, viewMode);
+      if (generation !== parseGeneration.current) return;
       if (res.match) {
         setOverlay({
           structureName: res.match.name,
@@ -112,110 +132,110 @@ export function StructureList() {
         setDetectResult(t("list.noMatch"));
       }
     } catch {
-      setDetectResult(t("list.detectionFailed"));
+      if (generation === parseGeneration.current) setError(t("list.detectionFailed"));
     } finally {
       setDetecting(false);
     }
   };
 
-  const handleDelete = (name: string) => {
-    fetch(`/api/structures/${encodeURIComponent(name)}`, { method: "DELETE" })
-      .then((r) => { if (r.ok) reload(); })
-      .catch((err) =>
-        notifyError(
-          `Failed to delete structure: ${err instanceof Error ? err.message : String(err)}`,
-          "structure-delete",
-        ),
-      );
+  const handleDelete = async () => {
+    if (!deleteName) return;
+    setDeleting(true);
+    setError(null);
+    try {
+      await requireSuccess(await fetch(`/api/structures/${encodeURIComponent(deleteName)}`, { method: "DELETE" }));
+      setDeleteName(null);
+      reload();
+    } catch {
+      setError(t("list.deleteFailed"));
+    } finally {
+      setDeleting(false);
+    }
   };
 
-  if (loading) {
-    return (
-      <div className="p-3 text-xs md-text-muted flex items-center gap-2">
-        <span className="inline-block w-3 h-3 border-2 border-current border-t-transparent rounded-full animate-spin" />
-        {t("list.loading")}
-      </div>
-    );
-  }
+  const handleExport = async (name: string) => {
+    setError(null);
+    try {
+      const response = await requireSuccess(await fetch(`/api/structures/${encodeURIComponent(name)}/export`));
+      downloadJsonFile(await response.json(), `${name}.json`);
+    } catch {
+      setError(t("list.exportFailed"));
+    }
+  };
 
-  const grouped = groupByProtocol(structures);
+  const search = query.trim().toLowerCase();
+  const grouped = groupByProtocol(structures.filter((entry) =>
+    entry.name.toLowerCase().includes(search) || entry.protocol.toLowerCase().includes(search),
+  ));
+  const busy = detecting || applyingName !== null;
 
   return (
-    <div className="p-3 text-xs space-y-3" data-tour-id="structures-panel">
-      <div className="flex items-center justify-between">
-        <h3 className="text-sm font-semibold md-text-accent">{t("list.title")}</h3>
-        <button
-          onClick={() => setShowEditor(true)}
-          className="px-2 py-1 text-xs font-medium rounded border border-[var(--md-border)] hover:bg-[var(--md-bg-hover)]"
-        >
-          {t("list.createNew")}
-        </button>
+    <section className="p-3 text-xs space-y-3" data-tour-id="structures-panel">
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="text-sm font-semibold">{t("list.title")}</h3>
+        <button type="button" onClick={() => setShowEditor(true)} className={actionClass}>{t("list.createNew")}</button>
       </div>
-
-      <div className="flex gap-1">
-        <button
-          onClick={handleAutoDetect}
-          disabled={!canApply || detecting}
-          data-tour-id="structure-autodetect-button"
-          className="flex-1 px-2 py-1 text-xs font-medium rounded border border-[var(--md-border)] hover:bg-[var(--md-bg-hover)] disabled:opacity-40"
-          title={!canApply ? t("list.autoDetectNoCursor") : t("list.autoDetectTitle")}
-        >
+      <label className="flex items-center gap-2 rounded-md border border-[var(--md-border)] md-bg-secondary px-2">
+        <SessionIcon name="search" size={14} />
+        <input className="w-full bg-transparent py-1.5" aria-label={t("list.search")} placeholder={t("list.search")}
+          value={query} onChange={(event) => setQuery(event.target.value)} />
+      </label>
+      <div className="space-y-2 rounded-md border border-[var(--md-border)] md-bg-secondary p-2">
+        <p className="md-text-muted">{t("list.cursor")}{" "}
+          {cursorOffset === null || !dumpPath ? t("list.applyNoCursor") : <code>0x{cursorAddress}</code>}
+        </p>
+        <button type="button" onClick={handleAutoDetect} disabled={!canApply || busy}
+          data-tour-id="structure-autodetect-button" className={actionClass}>
           {detecting ? t("list.autoDetectBusy") : t("list.autoDetectIdle")}
         </button>
+        {detectResult && <p role="status" className="md-text-muted">{detectResult}</p>}
       </div>
-
-      {detectResult && (
-        <p className="text-[10px] md-text-muted">{detectResult}</p>
-      )}
-
+      {error && !deleteName && <p role="alert" className="text-[var(--md-accent-red)]">{error}</p>}
       {showEditor && (
-        <StructureEditor
-          onSave={() => { setShowEditor(false); reload(); }}
-          onCancel={() => setShowEditor(false)}
-        />
+        <StructureEditor onSave={() => { setShowEditor(false); reload(); }} onCancel={() => setShowEditor(false)} />
       )}
-
-      {structures.length === 0 ? (
-        <p className="md-text-muted">{t("list.empty")}</p>
-      ) : (
-        grouped.map(([protocol, items]) => (
-          <div key={protocol}>
-            <div className="font-medium md-text-secondary uppercase tracking-wider text-[10px] mb-1">
-              {protocol === "general" ? t("list.generalGroup") : protocol}
-            </div>
-            <div className="space-y-1 ml-1 border-l border-[var(--md-border)] pl-2">
-              {items.map((s) => (
-                <div key={s.name} className="flex items-start gap-2 py-1 px-1 rounded hover:bg-[var(--md-bg-hover)]">
-                  <div className="flex-1 min-w-0">
-                    <span className="font-semibold">{s.name}</span>
-                    <span className="ml-2 md-text-muted">{t("list.fieldSummary", { size: s.total_size, count: s.field_count })}</span>
-                    {s.description && (
-                      <div className="md-text-muted truncate" title={s.description}>
-                        {s.description.length > 60 ? s.description.slice(0, 60) + "..." : s.description}
-                      </div>
-                    )}
-                  </div>
-                  <button
-                    onClick={() => handleApply(s.name)}
-                    disabled={!canApply || applyingName === s.name}
-                    data-tour-id="structure-apply-button"
-                    className="px-1 hover:md-text-accent disabled:opacity-30"
-                    title={canApply ? t("list.applyAtOffset", { offset: (cursorOffset ?? 0).toString(16) }) : t("list.applyNoCursor")}
-                  >
-                    {applyingName === s.name ? "..." : "\u25B6"}
-                  </button>
-                  <button onClick={() => downloadJson(s.name)} className="px-1 hover:md-text-accent" title={t("list.exportTitle")}>
-                    &#x2913;
-                  </button>
-                  <button onClick={() => handleDelete(s.name)} className="px-1 hover:text-[var(--md-accent-red)]" title={t("common:delete")}>
-                    x
-                  </button>
+      {deleteName && (
+        <Modal title={t("list.deleteTitle")} onClose={() => { if (!deleting) setDeleteName(null); }} initialFocusRef={cancelDelete}
+          footer={<>
+            <button ref={cancelDelete} type="button" className={actionClass} disabled={deleting} onClick={() => setDeleteName(null)}>{t("common:cancel")}</button>
+            <button type="button" className={actionClass} disabled={deleting} onClick={handleDelete}>{t("common:delete")}</button>
+          </>}>
+          <p>{t("list.confirmDelete", { name: deleteName })}</p>
+          {error && <p role="alert" className="mt-2 text-[var(--md-accent-red)]">{error}</p>}
+        </Modal>
+      )}
+      {loading ? <p role="status" className="md-text-muted">{t("list.loading")}</p>
+        : loadFailed ? <div role="alert" className="flex items-center gap-2">{t("list.loadFailed")}
+          <button type="button" className={actionClass} onClick={reload}>{t("list.retry")}</button>
+        </div>
+        : !grouped.length ? <p className="md-text-muted">{t(search ? "list.noResults" : "list.empty")}</p>
+        : grouped.map(([protocol, items]) => (
+          <section key={protocol} className="space-y-1.5">
+            <h4 className="font-semibold md-text-secondary">{protocol === "general" ? t("list.generalGroup") : protocol}</h4>
+            {items.map((entry) => (
+              <article key={entry.name} className="space-y-1.5 rounded-md border border-[var(--md-border)] md-bg-secondary p-2">
+                <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+                  <code className="font-semibold break-all">{entry.name}</code>
+                  <span className="md-text-muted">{t("list.fieldSummary", { size: entry.total_size, count: entry.field_count })}</span>
                 </div>
-              ))}
-            </div>
-          </div>
-        ))
-      )}
-    </div>
+                {entry.description && <p className="md-text-muted">{entry.description}</p>}
+                <div className="flex flex-wrap gap-1.5">
+                  <button type="button" onClick={() => handleApply(entry.name)} disabled={!canApply || busy}
+                    data-tour-id="structure-apply-button" className={actionClass}
+                    title={canApply ? t("list.applyAtOffset", { offset: cursorAddress }) : t("list.applyNoCursor")}>
+                    {t(applyingName === entry.name ? "list.applying" : "list.apply")}
+                  </button>
+                  <button type="button" onClick={() => handleExport(entry.name)} className={actionClass}>{t("list.exportTitle")}</button>
+                  {entry.user_defined && (
+                    <button type="button" onClick={() => { setError(null); setDeleteName(entry.name); }} className={actionClass}>
+                      {t("common:delete")}
+                    </button>
+                  )}
+                </div>
+              </article>
+            ))}
+          </section>
+        ))}
+    </section>
   );
 }

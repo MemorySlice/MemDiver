@@ -1,9 +1,7 @@
-"""Tests for core.process_guard — the parent-death watchdog itself.
+"""Check the parent-death watchdog in process.
 
-Everything here runs in-process and in milliseconds. The real kill path is
-covered by ``tests/test_guarded_sync_manager.py``; here the injected
-``_getppid`` / ``_on_orphan`` seams stand in for it, because the production
-``_on_orphan`` calls ``os._exit`` and would take the test runner with it.
+Inject the parent PID probe and orphan callback. The
+guarded manager tests separately cover process termination.
 """
 
 from __future__ import annotations
@@ -51,12 +49,10 @@ def test_watchdog_noop_when_ppid_stable():
 
 @pytest.mark.parametrize("new_ppid", [1, 7777])
 def test_watchdog_fires_when_reparented(new_ppid: int):
-    """Any ppid change is fatal, which guards `!= original` against `== 1`.
+    """Check that the watchdog fires when the parent PID changes.
 
-    Under a PR_SET_CHILD_SUBREAPER ancestor an orphan is adopted by that
-    subreaper rather than by init, so a watchdog keyed on pid 1 would never
-    fire. The parametrize IS the assertion that 1 is not special: reparenting
-    to 7777 must be just as fatal as reparenting to init.
+    A child subreaper can adopt a process, so a new parent PID can
+    differ from both the original parent and PID 1.
     """
     fired = threading.Event()
     # First value is the install-time snapshot of the original parent.

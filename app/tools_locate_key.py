@@ -1,10 +1,4 @@
-"""``locate_key`` (where ONE known secret sits across N dumps).
-
-Moved verbatim out of :mod:`memdiver.app.tools_pipeline` (move-only split, H12).
-Still importable from ``memdiver.app.tools_pipeline``, which re-exports every
-name defined here. A test that patches a name THIS module looks up must patch
-``memdiver.app.tools_locate_key``, not the facade.
-"""
+"""Locate known bytes in one or more dumps and report search coverage."""
 
 from __future__ import annotations
 
@@ -59,13 +53,7 @@ from .tools_inspect_pcap import inspect_pcap
 
 
 class _KeyNeedle(NamedTuple):
-    """The resolved secret plus the provenance of HOW it was supplied.
-
-    ``input_form`` travels all the way into the payload on purpose: three input
-    forms that agree on the bytes still differ in what the caller knew, and an
-    analyst reading a result months later needs to see whether the 48 bytes came
-    from a key log (labelled, with a client random) or from a bare hex paste.
-    """
+    """Store the search bytes and the provenance of the supplied input."""
 
     needle: bytes
     secret_type: str
@@ -428,7 +416,7 @@ def _select_pcap_field(
 
 
 def _searchable_field_ids(session: Mapping[str, Any]) -> List[str]:
-    """The field ids of one session that a dump search can usefully take."""
+    """List the searchable field IDs from one session."""
     return sorted(
         field["field_id"]
         for field in (session.get("fields") or [])
@@ -439,12 +427,7 @@ def _searchable_field_ids(session: Mapping[str, Any]) -> List[str]:
 def _locate_key_diagnostics(
     result: Any, *, max_offsets: int,
 ) -> List[Diagnostic]:
-    """The honest qualifications on one key-location verdict.
-
-    Every one of these is a QUALIFICATION, never an error: the result is already
-    computed and the caller is entitled to it. What they encode is the gap
-    between "found" / "absent" and what the numbers actually support.
-    """
+    """Report limits that qualify the location verdict."""
     diagnostics: List[Diagnostic] = []
 
     unsearched = [d for d in result.dumps if not d.searched]

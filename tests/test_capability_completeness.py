@@ -1,58 +1,15 @@
-"""Completeness guard for the capability registry (B4c).
+"""Check that the capability registry accounts for app producers and routes.
 
-``memdiver.app.capabilities`` is the machine-checkable map of "one capability →
-one app-layer producer → the surfaces routed to it", and
-``tests/test_architecture_invariants.py::test_cross_surface_capability_parity``
-is the ratchet that holds every entry to every in-scope surface.
+Scan the Python syntax tree of the selected app modules for public
+module-level functions. A function with a ``.. deprecated::`` docstring
+marker is a compatibility shim. A route counts as covered when its
+handler references a registered producer by name.
 
-That ratchet iterates :data:`CAPABILITIES` and nothing else, so it is blind BY
-CONSTRUCTION to a producer or a route that was never registered. The registry's
-own ``pcap.inspect`` comment records exactly that failure mode: the capability
-was wired on all four surfaces from Phase 1 and the ratchet still had a hole
-over it, because nothing ever asked "is every producer in the registry?".
-
-This module asks that question. It is a second, orthogonal ratchet:
-
-* every public producer in the app-layer producer modules, and
-* every HTTP route in ``api/routers/*.py``
-
-must EITHER be reachable from :data:`CAPABILITIES` or appear on an explicit,
-annotated exemption list below. Both exemption lists are shrink-only in the same
-sense ``KNOWN_PARITY_GAPS`` is: an entry that becomes registered/covered makes
-this module FAIL, so the exemption must be deleted rather than left to rot.
-
-Discovery rules (all pure AST — nothing here imports a heavy module, and
-nothing is introspected at runtime, matching the style of
-``tests/test_architecture_invariants.py``):
-
-**Producers.** A producer is a module-level ``def``/``async def`` whose name does
-not start with ``_``, in one of the modules named by
-:data:`PRODUCER_MODULE_PATTERNS`. Nested functions, classes, methods and
-assignments are not producers. A producer is *registered* when its dotted path
-``memdiver.<module path>.<name>`` is some capability's ``producer``.
-
-**Legacy shims.** A public function whose docstring contains the reST marker
-``.. deprecated::`` is a back-compat shim over a real producer, not a producer,
-and is excluded from the producer set. This is what handles
-``app/tools_inspect_legacy.py``: no filename special-case is needed, because all
-nine of its public functions carry that marker (as do the two pre-ServiceResult
-shims left in ``app/tools_xref.py``). The rule is checked for staleness by
-:func:`test_no_deprecated_shim_is_registered`, and a NEW non-deprecated function
-in the legacy module is discovered like any other producer.
-
-**Routes.** A route is a function decorated with ``@<name>.<method>("<path>")``
-where ``<method>`` is an HTTP verb (or ``websocket``), in ``api/routers/*.py``.
-Its stable identifier is ``"<router module stem>:<METHOD> <path>"``. A route is
-*covered* when its handler body references, by bare name or attribute, the leaf
-name of some registered capability's producer — i.e. the AST can see the route
-handing off to the shared producer. Indirection the AST cannot follow (a
-``runner_dotted`` string handed to the TaskManager, most notably) reads as
-uncovered and is exempted explicitly rather than papered over.
-
-Whole ROUTERS may be exempted, but only while they expose no registered
-capability at all (:func:`test_exempt_routers_are_not_capability_bearing`); the
-moment a capability lands in one, the coarse exemption becomes illegal and the
-router's routes must be accounted for individually.
+An uncovered producer or route needs an exemption with a reason. Routes
+that use dynamic dispatch need an exemption if the syntax tree cannot
+identify the producer. A router-level exemption applies only while the
+router has no registered capability. Remove exemptions when coverage
+changes or the exempt entry is removed.
 """
 
 from __future__ import annotations
@@ -101,6 +58,32 @@ _DEPRECATED_MARKER = ".. deprecated::"
 #: it with surfaces it does NOT have would break the parity ratchet outright.
 #: So they stay out of the registry and stay visible here instead.
 EXEMPT_PRODUCERS: FrozenSet[Tuple[str, str]] = frozenset({
+    (
+        "memdiver.app.tools_image.image_capture_folder_result",
+        "Web capture-folder inventory. The image worker calls it for the capture wizard.",
+    ),
+    (
+        "memdiver.app.tools_image.image_process_source_result",
+        "Web process inventory for alternate Volatility sources. The main process "
+        "listing capability calls image_processes_result.",
+    ),
+    (
+        "memdiver.app.tools_verify_key.verify_coverage",
+        "Web coverage preview for the candidate verification form. The verify "
+        "capability separately supports coverage in its verification result.",
+    ),
+    (
+        "memdiver.app.tools_vol3_sources.register_reviewed_source",
+        "Web reviewed-source registration requires the artifact of a completed synthesis job.",
+    ),
+    (
+        "memdiver.app.tools_vol3_sources.registered_source_versions",
+        "Web version history for the reviewed-source catalog.",
+    ),
+    (
+        "memdiver.app.tools_vol3_sources.remove_registered_source",
+        "Web reviewed-source removal checks the selected version and hash.",
+    ),
     (
         "memdiver.app.vol3_synth.preflight_synthesize_vol3_plugin",
         "Internal helper, not a capability: the cheap up-front checks of the "
@@ -290,6 +273,32 @@ _ORACLE_LIFECYCLE = (
 )
 
 EXEMPT_ROUTES: FrozenSet[Tuple[str, str]] = frozenset({
+    (
+        "analysis:POST /verify-key/coverage",
+        "Calls verify_coverage to preview readable bytes in the web verification form.",
+    ),
+    (
+        "image:POST /capture-folder",
+        "Submits the capture_folder job to the image worker, which calls "
+        "image_capture_folder_result for the web capture wizard.",
+    ),
+    (
+        "image:POST /extract-folder",
+        "Submits the extract_folder job to the image worker, which extracts "
+        "the selected process from a cohort of captures for the web wizard.",
+    ),
+    (
+        "vol3:POST /sources/register",
+        "Registers a reviewed plugin from a completed web synthesis job.",
+    ),
+    (
+        "vol3:GET /sources/{name}/versions",
+        "Reads the version history for the web reviewed-source catalog.",
+    ),
+    (
+        "vol3:DELETE /sources/{name}",
+        "Removes a version-checked entry from the web reviewed-source catalog.",
+    ),
     # -- experiment router (POST /capture is covered: capture_result) ------
     (
         "experiment:POST /run",
@@ -463,6 +472,20 @@ EXEMPT_ROUTES: FrozenSet[Tuple[str, str]] = frozenset({
         "capability.",
     ),
     # -- pipeline router ---------------------------------------------------
+    (
+        "pipeline:GET /runs/{task_id}/reference-location",
+        "Reads a saved hunt's reference layout to link the web findings table "
+        "to its source capture.",
+    ),
+    (
+        "pipeline:GET /runs/{task_id}/signature-preview",
+        "Previews a signature using the web task's saved consensus and can "
+        "check it against the captures in that task.",
+    ),
+    (
+        "pipeline:POST /run-history",
+        "Filters web task records to runs for the selected capture cohort.",
+    ),
     (
         "pipeline:POST /run",
         "Async dispatch: submits runner_dotted='...pipeline_runner...' to the "
@@ -773,7 +796,7 @@ def test_no_exempt_producer_is_registered():
 
 
 def test_exempt_producers_exist():
-    """Typo guard: every exemption names a producer the scan actually found."""
+    """Require each producer exemption to name a discovered producer."""
     producers = set(discover_producers())
     unknown = sorted(_ids(EXEMPT_PRODUCERS) - producers)
     assert unknown == [], (

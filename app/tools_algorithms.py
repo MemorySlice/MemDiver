@@ -1,10 +1,4 @@
-"""App-layer producer for algorithm availability gating.
-
-Server-side source of truth for "which analysis algorithms can run given the
-current inputs, and why not" — the logic the frontend previously duplicated in
-``frontend/src/utils/algorithm-availability.ts``. Only three algorithms carry a
-gating rule; every other algorithm name is available by default.
-"""
+"""Check analysis prerequisites for the current input selection."""
 
 from __future__ import annotations
 
@@ -57,13 +51,11 @@ def algorithm_availability(
     algorithms: Optional[Sequence[str]] = None,
     mode: Optional[str] = None,
 ) -> Dict[str, Dict[str, object]]:
-    """Return ``{algo: {available, reason}}`` for the given input context.
+    """Return an availability verdict and optional reason for each name.
 
-    Mirrors ``getAvailableAlgorithms`` in the frontend: applies the same three
-    gating rules with the same verbatim reason strings. ``algorithms`` selects
-    which names to evaluate; when omitted, only :data:`GATED_ALGORITHMS` are
-    returned (every other name is available by default). ``mode`` mirrors the
-    unused ``inputMode`` of the TS context and is accepted but ignored.
+    With no name list, report only the algorithms with input
+    prerequisites. Other names default to available. *mode* is
+    accepted for compatibility.
     """
     names = list(algorithms) if algorithms is not None else list(GATED_ALGORITHMS)
     return {

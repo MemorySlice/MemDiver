@@ -1,16 +1,4 @@
-"""Shared progress-callback and cancellation primitives for long-running engine work.
-
-These are the types the pipeline orchestrator uses to wire engine functions
-into the web-facing TaskManager + ProgressBus. Keeping them in their own
-module means engine modules (candidate_pipeline, brute_force, nsweep,
-vol3_emit) can import the signature without pulling in any api/ code.
-
-The progress callback is deliberately fire-and-forget: a user oracle that
-raises inside a callback should not break the caller, so implementations
-should wrap raises with a best-effort try/except. The default ``noop_progress``
-is used when callers don't care (CLI, existing tests) so the additive kwarg
-never breaks backwards compatibility.
-"""
+"""Share progress events and cooperative cancellation checks across engine operations."""
 
 from __future__ import annotations
 
@@ -49,15 +37,7 @@ def noop_progress(_: ProgressEvent) -> None:
 
 
 class CancelEvent:
-    """A tiny wrapper around :class:`threading.Event` used as a cooperative
-    cancellation signal for long engine loops.
-
-    We don't use :class:`multiprocessing.Event` here because the engine
-    functions run inside a single worker process; the TaskManager sets the
-    cancel flag via a shared Manager-backed Event when crossing the
-    process boundary. This wrapper lets engine code stay stdlib-only and
-    makes tests trivial.
-    """
+    """Keep a thread-safe cancellation flag for an engine operation."""
 
     __slots__ = ("_event",)
 
@@ -102,10 +82,7 @@ def raise_if_cancelled(is_cancelled: Optional[Callable[[], bool]]) -> None:
 
 
 def safe_emit(progress: Optional[ProgressFn], event: ProgressEvent) -> None:
-    """Invoke ``progress`` with ``event``, swallowing any exception.
-
-    Engine hot-loops should never blow up because a callback raised.
-    """
+    """Send the event to the callback and ignore callback exceptions."""
 
     if progress is None:
         return

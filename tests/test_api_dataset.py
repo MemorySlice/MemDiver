@@ -1,10 +1,7 @@
-"""HTTP-layer tests for api.routers.dataset (prefix ``/api/dataset``).
+"""Test protocol, phase and run discovery over temporary dataset trees.
 
-The dataset router wraps ``mcp_server.tools`` for protocol/phase/run
-discovery and dataset scanning. We point every settings-controlled
-directory at ``tmp_path`` (mirroring ``test_api_sessions.py``) so the app
-boots in isolation, then exercise the discovery endpoints against real
-directories created under ``tmp_path``.
+Use a real HTTP client and redirect the app's writable directories
+to the test directory.
 """
 
 from __future__ import annotations

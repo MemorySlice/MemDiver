@@ -8,9 +8,10 @@ import { readableFailure } from "@/api/client";
 import { EMPTY_CHAT, reduceChatEvent, type ChatView } from "./agent-reducer";
 
 /**
- * Agent chat state. Deliberately NOT persisted: the transcript can hold forensic
- * content and nothing here is a secret (credentials live on the server only).
- * Since nothing is persisted there is no zustand `version`/`migrate` to maintain.
+ * Keep the agent transcript in memory for the current browser session.
+ *
+ * The transcript can include forensic evidence. Provider credentials
+ * are managed by the server.
  */
 interface AgentState extends ChatView {
   status: AgentStatus | null;

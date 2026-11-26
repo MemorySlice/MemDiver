@@ -1,13 +1,8 @@
-"""Unit tests for the API inspect presenter + hard-error wrapper.
+"""Check how the HTTP inspection presenter renders results and hard errors.
 
-``present_inspect_http`` is the API surface: it emits ONLY a ServiceResult's
-payload and DROPS the key/tag status block (the Web UI reads the diagnostic
-from the dedicated /tag-status endpoints instead). ``_http_inspect`` preserves
-today's HTTP contract by turning the producers' hard-error raises back into the
-legacy 200-with-error-dict bodies.
-
-These tests exercise both functions directly with fixed inputs, so they do not
-touch the filesystem or FastAPI.
+The HTTP response carries the payload. The separate tag-status route
+reports key status. Test the presenter and compatibility wrapper
+directly without opening a dump or starting an HTTP server.
 """
 
 from __future__ import annotations

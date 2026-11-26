@@ -31,7 +31,7 @@ class XrefEntry:
     `target_hash` carries the 32-byte BLAKE3 digest pinned by the
     RELATED_DUMP block at index time. `hash_verified` reflects the
     result of the optional re-hash performed by `XrefResolver.resolve`:
-    True/False when verification ran, None when it didn't (no target
+    True/False when verification ran, None when it did not (no target
     file on disk, or no pinned hash).
     """
     source_uuid: UUID
@@ -76,7 +76,11 @@ class XrefResolver:
             logger.debug("Skipping %s: %s", path, exc)
 
     def index_directory(self, directory: Path) -> int:
-        """Scan directory for .msl files and build index. Returns count of files indexed."""
+        """Recursively attempt to index each file whose name ends in ``.msl``.
+
+        Return the number of paths visited. A file skipped on read or parse
+        failure is still included in that count.
+        """
         count = 0
         for msl_file in sorted(directory.rglob("*.msl")):
             self.index_file(msl_file)
@@ -119,7 +123,7 @@ class XrefResolver:
         return list(self._entries)
 
     def get_related(self, dump_uuid: UUID) -> List[XrefEntry]:
-        """Return all resolved entries where source_uuid matches."""
+        """Return all links from the given source UUID, including unresolved targets."""
         return [e for e in self._entries if e.source_uuid == dump_uuid]
 
     def get_graph(self) -> Dict[UUID, List[UUID]]:

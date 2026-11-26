@@ -22,7 +22,7 @@ def client():
 
 @pytest.fixture(autouse=True)
 def _fresh_manager(monkeypatch):
-    """Use a per-test ConsensusSessionManager so tests don't share state."""
+    """Use a per-test ConsensusSessionManager so tests do not share state."""
     import memdiver.api.services.consensus_session as mod
 
     mgr = ConsensusSessionManager()
@@ -218,7 +218,7 @@ def test_analysis_consensus_range_requires_and_uses_consensus_id(client, tmp_pat
 
 
 def test_analysis_consensus_range_unknown_id_returns_404(client, tmp_path):
-    """GET .../range with a bogus consensus_id returns 404."""
+    """Return HTTP 404 for a range request with an unknown consensus ID."""
     r = client.get(
         "/api/analysis/consensus/range",
         params={"consensus_id": "does-not-exist", "offset": 0, "length": 16},
@@ -227,7 +227,7 @@ def test_analysis_consensus_range_unknown_id_returns_404(client, tmp_path):
 
 
 def test_analysis_consensus_builds_are_isolated(client, tmp_path):
-    """Two separate builds get distinct ids and both stay queryable.
+    """Keep separate builds available under distinct consensus IDs.
 
     The old process-wide singleton would have let the second build overwrite
     the first; here the two builds have different sizes, so a stale read would
@@ -298,7 +298,7 @@ def _aligned_window_body(consensus_id: str, anchor: str, dumps: list[str]) -> di
 
 
 def test_aligned_window_refuses_dumps_outside_the_build(client, tmp_path):
-    """Build over A,B then ask for C: 409, not a silent answer."""
+    """Return HTTP 409 when the selection contains a dump outside the build."""
     a, b = _write_raw_dumps(tmp_path, "built", 256)
     c, _d = _write_raw_dumps(tmp_path, "other", 256)
 
@@ -317,7 +317,7 @@ def test_aligned_window_refuses_dumps_outside_the_build(client, tmp_path):
 
 
 def test_aligned_window_refuses_a_selection_that_only_partly_overlaps(client, tmp_path):
-    """One familiar dump does not license a window over an unfamiliar one."""
+    """Return HTTP 409 when only part of the selection belongs to the build."""
     a, b = _write_raw_dumps(tmp_path, "built", 256)
     c, _d = _write_raw_dumps(tmp_path, "other", 256)
 
@@ -333,7 +333,7 @@ def test_aligned_window_refuses_a_selection_that_only_partly_overlaps(client, tm
 
 
 def test_aligned_window_allows_a_subset_of_the_build(client, tmp_path):
-    """A SUBSET is still described by the build, so it is answered normally."""
+    """Serve a window for a subset of the dumps in the build."""
     a, b = _write_raw_dumps(tmp_path, "built", 256)
 
     consensus_id = client.post(
@@ -348,7 +348,7 @@ def test_aligned_window_allows_a_subset_of_the_build(client, tmp_path):
 
 
 def test_aligned_window_without_a_dumps_selector_is_not_a_409(client, tmp_path):
-    """No selector means "every dump of the build" — nothing to conflict with."""
+    """Use every dump in the build when the request omits a selection."""
     a, b = _write_raw_dumps(tmp_path, "built", 256)
 
     consensus_id = client.post(

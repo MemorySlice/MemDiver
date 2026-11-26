@@ -4,14 +4,15 @@ import { useTranslation } from "react-i18next";
 
 import { readableFailure } from "@/api/client";
 import {
-  describeVol3Plugin, listVol3Plugins, type Vol3Plugin, type Vol3PluginDescription, type Vol3QueryResult,
-  type Vol3Requirement, type Vol3RunResult,
+  describeVol3Plugin, listVol3Plugins, listVol3Sources, type RegisteredVol3Target, type Vol3SourceMeta, type Vol3Plugin, type Vol3PluginDescription, type Vol3QueryResult,
+  type Vol3Requirement, type Vol3RunRequest, type Vol3RunResult,
 } from "@/api/vol3";
 import { isMdview, isMslImage } from "@/components/image/open-view-in-workspace";
 import { useActiveDump } from "@/hooks/useActiveDump";
 import { useHexStore } from "@/stores/hex-store";
 import { useImageStore } from "@/stores/image-store";
 import { useSelectionStore } from "@/stores/selection-store";
+import { downloadCsv } from "@/utils/download-csv";
 import { ArgsForm } from "./ArgsForm";
 import { PluginEditor } from "./PluginEditor";
 import { PluginPicker } from "./PluginPicker";
@@ -51,10 +52,11 @@ const pidArgument = (reqs: readonly Vol3Requirement[]) =>
   reqs.find((r) => r.type === "array" && (r.name === "pid" || r.name === "pids"))?.name ?? null;
 
 /** Run a Volatility 3 plugin over the active `.mdview` and work with its rows. */
-export function Vol3Panel({ resultsTarget, onRunStarted, requestedPlugin = "", requestId = 0 }: {
+export function Vol3Panel({ resultsTarget, onRunStarted, requestedPlugin = "", requestedSource, requestId = 0 }: {
   resultsTarget?: HTMLElement | null;
   onRunStarted?: () => void;
   requestedPlugin?: string;
+  requestedSource?: RegisteredVol3Target;
   requestId?: number;
 } = {}) {
   const { t } = useTranslation("vol3");
@@ -65,6 +67,14 @@ export function Vol3Panel({ resultsTarget, onRunStarted, requestedPlugin = "", r
   const mslPath = activeDump?.format === "msl" || isMslImage(activePath) ? activePath : "";
   const caseDir = useImageStore((s) => s.caseDir);
   const [plugins, setPlugins] = useState<Vol3Plugin[]>([]);
+  const [caseSources, setCaseSources] = useState<{ caseDir: string; sources: Vol3SourceMeta[] }>();
+  const [selectedSource, setSelectedSource] = useState<{ name: string; caseDir: string; sha256: string; version: number | null }>();
+  const activeCaseDir = caseDir.trim();
+  const sources = caseSources?.caseDir === activeCaseDir ? caseSources.sources : [];
+  const sourceSelectionValid = !selectedSource || (
+    selectedSource.caseDir === activeCaseDir &&
+    sources.some((source) => source.name === selectedSource.name && source.sha256 === selectedSource.sha256 && source.version === selectedSource.version)
+  );
   const [selected, setSelected] = useState("");
   const [description, setDescription] = useState<Vol3PluginDescription | null>(null);
   const [draft, setDraft] = useState<ArgDraft>({});
@@ -80,12 +90,15 @@ export function Vol3Panel({ resultsTarget, onRunStarted, requestedPlugin = "", r
   const [processRuns, setProcessRuns] = useState<Record<string, Vol3RunResult>>({});
   const [noticeDismissed, setNoticeDismissed] = useState(false);
   const [filterToPid, setFilterToPid] = useState(false);
+  const [rowFilter, setRowFilter] = useState("");
   const [queryNote, setQueryNote] = useState<string | null>(null);
   const selectedPid = useSelectionStore((s) => s.pid);
+  const pluginPids = useSelectionStore((s) => s.pluginPids);
   const lastAutoPid = useRef<string>("");
   const [hint, setHint] = useState<NavResolution | null>(null);
   const { state, run, cancel } = useVol3Run();
-  const [history, setHistory] = useState<Vol3RunResult[]>([]);
+  const [submitted, setSubmitted] = useState<Vol3RunRequest | null>(null);
+  const [history, setHistory] = useState<{ result: Vol3RunResult; request: Vol3RunRequest | null }[]>([]);
   const [openedRun, setOpenedRun] = useState<Vol3RunResult | null>(null);
   const result = onRunStarted ? openedRun : state.result;
   const { ctx, loadIntervals, view } = useViewContext(viewPath, result);
@@ -94,9 +107,13 @@ export function Vol3Panel({ resultsTarget, onRunStarted, requestedPlugin = "", r
   const captureId = view?.capture_id ?? result?.view?.capture_id ?? result?.capture_id ?? null;
   const tableRules = useTableRules(caseDir, captureId);
   const visibleRowIndices = useMemo(() => {
-    if (!result || !filterToPid || selectedPid === null) return undefined;
-    return result.rows.map((_, i) => i).filter((i) => rowPid(result, i) === selectedPid);
-  }, [result, filterToPid, selectedPid]);
+    const needle = rowFilter.trim().toLowerCase();
+    const pid = filterToPid ? selectedPid : null;
+    if (!result || (!needle && pid === null)) return undefined;
+    return result.rows.flatMap((row, index) =>
+      (pid === null || rowPid(result, index) === pid)
+      && (!needle || row.values.some((value) => String(value ?? "").toLowerCase().includes(needle))) ? [index] : []);
+  }, [result, filterToPid, selectedPid, rowFilter]);
   const resultHasPid = Boolean(result?.columns.some((c) => c.name.trim().toLowerCase() === "pid"));
 
   // The view's capture is the selection's capture (D14); a different capture drops the pid.
@@ -113,23 +130,22 @@ export function Vol3Panel({ resultsTarget, onRunStarted, requestedPlugin = "", r
         setNoticeDismissed(false);
       }
       if (onRunStarted) {
-        setHistory([...history.slice(-11), state.result]);
+        setHistory([...history.slice(-11), { result: state.result, request: submitted }]);
         setOpenedRun(state.result);
       }
     }
   }
-  // Default the plugin's pid argument to the selected process, visibly, unless the
-  // process view already fixes it or the user typed their own value.
+  // Default the plugin's pid argument to the selected scope and keep manual edits.
   useEffect(() => {
-    if (!pidArg || ctx.kind === "process") return;
-    const next = selectedPid === null ? "" : String(selectedPid);
+    if (!pidArg) return;
+    const next = pluginPids?.join(", ") ?? (ctx.kind === "process" || selectedPid === null ? "" : String(selectedPid));
     setDraft((d) => {
       const current = d[pidArg];
       if (current !== "" && current !== lastAutoPid.current) return d;
       lastAutoPid.current = next;
       return { ...d, [pidArg]: next };
     });
-  }, [pidArg, selectedPid, ctx.kind, description]);
+  }, [pidArg, selectedPid, pluginPids, ctx.kind, description]);
 
   useEffect(() => {
     if (mslPath) return;
@@ -138,9 +154,24 @@ export function Vol3Panel({ resultsTarget, onRunStarted, requestedPlugin = "", r
     return () => { current = false; };
   }, [mslPath]);
 
+  useEffect(() => {
+    if (!activeCaseDir || mslPath || mode !== "run") return;
+    let current = true;
+    void listVol3Sources(activeCaseDir).then(({ sources }) => {
+      if (!current) return;
+      const shadowed = new Set(sources.filter((source) => source.origin === "user").map((source) => source.name));
+      const registered = sources.filter((source) => source.proof && !source.modified_externally && !shadowed.has(source.name));
+      setCaseSources({ caseDir: activeCaseDir, sources: registered });
+    }).catch(() => {
+      if (current) setCaseSources({ caseDir: activeCaseDir, sources: [] });
+    });
+    return () => { current = false; };
+  }, [activeCaseDir, mode, mslPath, requestId]);
+
   /** Clear the previous plugin's form for *name* (state only; safe while rendering). */
   const resetSelection = useCallback((name: string) => {
     setSelected(name);
+    setSelectedSource(undefined);
     setLoadError(null);
     setDescription(null);
     setOverrides({});
@@ -148,9 +179,10 @@ export function Vol3Panel({ resultsTarget, onRunStarted, requestedPlugin = "", r
   }, []);
   const describeRequest = useRef(0);
   /** Fetch *name*'s requirements; only the latest request may fill the form. */
-  const describe = useCallback((name: string) => {
+  const describe = useCallback((name: string, storedCase?: string, sourceSha256?: string) => {
     const request = ++describeRequest.current;
-    describeVol3Plugin(name)
+    const query = storedCase ? describeVol3Plugin(name, storedCase, sourceSha256) : describeVol3Plugin(name);
+    query
       .then((d) => {
         if (request !== describeRequest.current) return;
         setDescription(d);
@@ -163,26 +195,44 @@ export function Vol3Panel({ resultsTarget, onRunStarted, requestedPlugin = "", r
     describe(name);
   }, [describe, resetSelection]);
 
+  const chooseSource = (name: string) => {
+    const source = sources.find((entry) => entry.name === name);
+    if (!source) return;
+    resetSelection(name);
+    setSelectedSource({ name, caseDir: activeCaseDir, sha256: source.sha256, version: source.version });
+    describe(name, activeCaseDir, source.sha256);
+  };
+
   // An external "run this plugin" request (a new requestId, even for the same plugin)
   // switches to Run and selects it: the state reset happens while rendering (like
   // seenResult above), only the describe fetch is an effect. A `.msl` ignores requests;
   // leaving it re-applies the pending one.
-  const requestKey = requestedPlugin && !mslPath ? `${requestId}\u0000${requestedPlugin}` : null;
+  const requestKey = (requestedSource || requestedPlugin) && !mslPath
+    ? `${requestId}\u0000${requestedSource?.name ?? requestedPlugin}` : null;
   const [handledRequest, setHandledRequest] = useState<string | null>(null);
   if (requestKey !== handledRequest) {
     setHandledRequest(requestKey);
     if (requestKey !== null) {
-      setMode("run");
-      resetSelection(requestedPlugin);
+      setMode(requestedSource?.destination ?? "run");
+      resetSelection(requestedSource?.name ?? requestedPlugin);
+      if (requestedSource?.destination === "run") setSelectedSource(requestedSource);
     }
   }
   useEffect(() => {
-    if (requestKey !== null) describe(requestedPlugin);
-  }, [describe, requestKey, requestedPlugin]);
+    if (requestKey === null) return;
+    if (!requestedSource) describe(requestedPlugin);
+    else if (requestedSource.destination === "run")
+      describe(requestedSource.name, requestedSource.caseDir, requestedSource.sha256);
+  }, [describe, requestKey, requestedPlugin, requestedSource]);
+
+  const submit = (request: Vol3RunRequest) => {
+    setSubmitted(request);
+    onRunStarted?.();
+    void run(request);
+  };
 
   const loadProcessTree = () => {
-    onRunStarted?.();
-    void run({ view_path: viewPath, plugin: processPlugin, case_dir: caseDir.trim() });
+    submit({ view_path: viewPath, plugin: processPlugin, case_dir: caseDir.trim() });
   };
 
   const sendQueryToHighlights = async (q: Vol3QueryResult) => {
@@ -196,12 +246,12 @@ export function Vol3Panel({ resultsTarget, onRunStarted, requestedPlugin = "", r
   };
 
   const start = () => {
+    if (!sourceSelectionValid) return;
     const built = buildArgs(requirements, draft);
     setErrors(built.errors);
     if (Object.keys(built.errors).length > 0) return;
-    onRunStarted?.();
-    void run({
-      view_path: viewPath, plugin: selected, args: built.args, case_dir: caseDir.trim(),
+    submit({
+      view_path: viewPath, ...(selectedSource ? { source_name: selectedSource.name, source_sha256: selectedSource.sha256 } : { plugin: selected }), args: built.args, case_dir: caseDir.trim(),
       limit: Number(limit) || undefined, timeout_s: Number(timeoutS) || undefined,
       column_map: Object.keys(overrides).length ? overrides as Record<string, string | null> : undefined,
       async: asJob || undefined,
@@ -244,12 +294,16 @@ export function Vol3Panel({ resultsTarget, onRunStarted, requestedPlugin = "", r
       .filter((pid) => pid !== null && !listed.has(pid))).size;
   }
   const pct = state.pct === null ? null : Math.round(state.pct * 100);
+  const rerunRequest = onRunStarted ? history.find((item) => item.result === result)?.request : submitted;
+  // A saved source may have been replaced since this result. Its current version
+  // must be chosen from Your plugins before starting another run.
+  const canRerun = rerunRequest && !rerunRequest.source_name && rerunRequest.view_path === viewPath;
   const results = (
     <>
       {history.length > 0 && <div className="flex gap-2 overflow-x-auto" role="group" aria-label={t("result.runHistory")}>
-        {history.map((item, index) => (
+        {history.map(({ result: item }, index) => (
           <button type="button" key={index} className={`${buttonClass} shrink-0 ${item === openedRun ? "bg-[var(--md-bg-selected)]" : ""}`}
-            aria-pressed={item === openedRun} onClick={() => { setOpenedRun(item); setHint(null); }}>
+            aria-pressed={item === openedRun} onClick={() => { setOpenedRun(item); setHint(null); setRowFilter(""); }}>
             {item.plugin} · {item.rows_returned}
           </button>
         ))}
@@ -264,7 +318,20 @@ export function Vol3Panel({ resultsTarget, onRunStarted, requestedPlugin = "", r
       {result && (
         <>
           {history.length > 0 && <h4 className="font-mono font-semibold">{result.plugin}</h4>}
-          <RunSummary result={result} />
+          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 py-1">
+            <RunSummary result={result} />
+            <div className="flex flex-wrap items-center gap-2">
+              <input type="search" aria-label={t("result.filterRows")} placeholder={t("result.filterRows")}
+                className={`${inputClass} max-w-40`} value={rowFilter} onChange={(event) => setRowFilter(event.target.value)} />
+              <button type="button" className={buttonClass} disabled={!canRerun || running || state.status === "cancelling"}
+                onClick={() => { if (canRerun) submit(rerunRequest); }}>{t("result.rerun")}</button>
+              <button type="button" className={buttonClass} disabled={(visibleRowIndices?.length ?? result.rows.length) === 0}
+                onClick={() => downloadCsv("volatility-results.csv", [
+                  result.columns.map((column) => column.name),
+                  ...(visibleRowIndices?.map((index) => result.rows[index]) ?? result.rows).map((row) => row.values),
+                ])}>{t("result.export")}</button>
+            </div>
+          </div>
           {Object.keys(overrides).length > 0 && <p className="md-text-muted" data-testid="override-hint">{t("table.reRunHint")}</p>}
           {resultHasPid && (
             <label className="flex items-center gap-1" data-testid="pid-filter">
@@ -290,7 +357,7 @@ export function Vol3Panel({ resultsTarget, onRunStarted, requestedPlugin = "", r
     </>
   );
   return (
-    <div data-testid="vol3-panel" className="p-2 space-y-3 overflow-auto h-full text-xs">
+    <div data-testid="vol3-panel" className="h-full space-y-2.5 overflow-auto p-3.5 text-xs">
       <h3 className="font-semibold md-text-accent">{t("title")}</h3>
       {loadError && <p role="alert" data-testid="vol3-load-error" style={{ color: "var(--md-accent-red)" }}>{loadError}</p>}
       <label className="block space-y-0.5"><span className="md-text-secondary">{t("run.caseDir")}</span>
@@ -306,7 +373,8 @@ export function Vol3Panel({ resultsTarget, onRunStarted, requestedPlugin = "", r
       {/* Hidden, not unmounted: switching to Run must not discard the source being edited. */}
       {!mslPath && <div hidden={mode !== "editor"}>
         <PluginEditor viewPath={viewPath} caseDir={caseDir} running={state.status === "running"}
-          onRun={(req) => { onRunStarted?.(); void run(req); }} />
+          target={requestedSource?.destination === "editor" ? requestedSource : undefined}
+          requestId={requestId} onRun={submit} />
       </div>}
       {mode === "processes" && (
         <section className="space-y-2">
@@ -343,7 +411,8 @@ export function Vol3Panel({ resultsTarget, onRunStarted, requestedPlugin = "", r
             <p>{t("run.context", { kind: view.kind, profile: view.profile?.origin ?? t("run.noProfile") })}</p>
             {selectedPid !== null && <span className="mt-1 inline-block rounded bg-[var(--md-bg-selected)] px-2 py-1">PID {selectedPid}</span>}
           </div>}
-          <PluginPicker plugins={plugins} selected={selected} onSelect={choose} />
+          <PluginPicker plugins={plugins} selected={selectedSource ? "" : selected} onSelect={choose}
+            sources={sources} selectedSource={selectedSource?.name} onSelectSource={chooseSource} />
           {description && (
             <ArgsForm requirements={requirements} draft={draft} errors={errors}
               pidAutoFill={ctx.kind === "process" ? pidArg : null}
@@ -364,7 +433,7 @@ export function Vol3Panel({ resultsTarget, onRunStarted, requestedPlugin = "", r
             <span>{t("run.async")}</span></label>
           <div className="flex gap-2">
             <button type="button" className={buttonClass} data-testid="vol3-run"
-              disabled={!viewPath || !selected || !description || running || state.status === "cancelling"} onClick={start}>{t("run.button")}</button>
+              disabled={!viewPath || !selected || !description || !sourceSelectionValid || running || state.status === "cancelling"} onClick={start}>{t("run.button")}</button>
             {running && state.taskId && <button type="button" className={buttonClass} data-testid="vol3-cancel"
               onClick={() => void cancel()}>{t("run.cancel")}</button>}
           </div>

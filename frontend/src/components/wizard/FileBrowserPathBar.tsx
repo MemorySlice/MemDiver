@@ -31,6 +31,7 @@ export function FileBrowserPathBar({
         onFocus={onFocus}
         onBlur={onBlur}
         onKeyDown={onKeyDown}
+        aria-label={t("browser.currentPath")}
         placeholder={t("browser.pathPlaceholder")}
         data-testid="file-browser-path"
         className="flex-1 min-w-0 text-xs font-mono bg-transparent border-none md-text-muted focus:text-[var(--md-text-primary)]"

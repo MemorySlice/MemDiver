@@ -1,10 +1,4 @@
-"""The MCP playbook prompts, as data for the web chat panel.
-
-``mcp_server.prompts.register_prompts`` only needs an object with a ``prompt(name=,
-description=)`` decorator, so a tiny collector captures the renderers without an MCP
-server (or the ``mcp`` package) being involved. One source of truth: the web panel
-shows exactly the playbooks an MCP client would be offered.
-"""
+"""Expose the registered MCP playbooks to the Web chat panel."""
 
 from __future__ import annotations
 
@@ -60,7 +54,11 @@ def playbook_index() -> Dict[str, str]:
 
 
 def render_playbook(name: str, args: Mapping[str, Any]) -> str:
-    """Render one playbook; ``KeyError`` for an unknown name, ``ValueError`` for bad args."""
+    """Render the named playbook from its declared arguments.
+
+    An unknown name raises ``KeyError``. Unknown arguments and
+    non-string values other than ``None`` raise ``ValueError``.
+    """
     entry = _entries().get(name)
     if entry is None:
         raise KeyError(name)

@@ -1,20 +1,12 @@
 /**
- * Typed client for the key-location spine:
- *   `POST /api/analysis/locate-key`   — where does a KNOWN secret live?
- *   `POST /api/analysis/key-pattern`  — turn that location into a signature.
+ * Locate a known byte sequence in one or more dumps and export a signature.
  *
- * Mirrors the Pydantic `LocateKeyRequest` / `KeyPatternRequest` (api/models.py)
- * and the payloads of `app.tools_pipeline.locate_key` /
- * `export_key_pattern` 1:1, following the `./candidates` precedent: request and
- * response shapes live here so a backend change lands in one file rather than in
- * every component that fetches.
+ * `locateKey` accepts the secret as `secret_hex`, `keylog_line`, `secret`,
+ * or `pcap_field`. Pattern export accepts the first three forms and requires
+ * at least two dumps to identify stable context.
  *
- * `locateKey` takes the secret in one of FOUR forms (`secret_hex`,
- * `keylog_line`, `secret`, `pcap_field`); `exportKeyPattern` in the first three.
- *
- * Unlike every other analysis route, `locateKey` accepts a SINGLE dump: locating
- * a key in one dump is a complete answer. `exportKeyPattern` needs two, because
- * a static mask is a comparison.
+ * Keep these contracts consistent with `LocateKeyRequest` and
+ * `KeyPatternRequest` in the Web API.
  */
 
 import { request } from "./client";
@@ -36,10 +28,8 @@ export const KEY_LOCATION_STATUSES = [
 export type KeyLocationStatus = (typeof KEY_LOCATION_STATUSES)[number];
 
 /**
- * The cross-dump verdict. `"not_searched"` claims NOTHING — it is neither a
- * presence nor an absence, and a consumer MUST render it as "unknown". Painting
- * it red beside `"absent"` is the exact silent zero the backend's three-valued
- * model exists to prevent.
+ * Report the result across searched dumps. Render `not_searched` as
+ * unknown because the search has neither presence nor absence evidence.
  */
 export const KEY_LOCATION_VERDICTS = [
   "found",

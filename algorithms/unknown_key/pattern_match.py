@@ -20,14 +20,10 @@ class PatternMatchAlgorithm(BaseAlgorithm):
     mode = UNKNOWN_KEY
 
     def __init__(self, patterns: Optional[List[dict]] = None):
-        """Construct the algorithm.
+        """Use the supplied definitions or load the bundled JSON patterns.
 
-        Args:
-            patterns: Optional pre-loaded pattern definitions to inject. When
-                ``None`` (the default), patterns are loaded from the shipped
-                JSON files on disk exactly as before, so no-arg construction is
-                unchanged. Injecting patterns skips disk I/O, which makes the
-                algorithm testable with in-memory definitions.
+        An empty list disables pattern matching. Use ``None`` to load the
+        bundled definitions.
         """
         self._patterns = []
         self._entropy_scanner = EntropyScanAlgorithm()
@@ -49,10 +45,10 @@ class PatternMatchAlgorithm(BaseAlgorithm):
     def estimate_working_set(self, size: int,
                              context: Optional[AnalysisContext] = None,
                              sample: Optional[Sequence[bytes]] = None) -> int:
-        """Largest per-pattern entropy scan (patterns run one after another).
+        """Return the largest working-set estimate for any applicable pattern.
 
-        Without a context the applicable patterns are unknown, so every
-        loaded pattern is considered.
+        The scans run in sequence. If no context is supplied, use all
+        loaded patterns for the estimate.
         """
         patterns = (self._filter_patterns(context) if context is not None
                     else self._patterns)
@@ -62,7 +58,7 @@ class PatternMatchAlgorithm(BaseAlgorithm):
 
     def _entropy_context(self, context: Optional[AnalysisContext],
                          pattern: dict) -> AnalysisContext:
-        """The single-window entropy-scan context :meth:`run` builds."""
+        """Set the scan window to the key length and cap the threshold."""
         key_len = pattern["key_spec"]["length"]
         entropy_min = pattern["key_spec"].get("entropy_min", 7.0)
         return AnalysisContext(

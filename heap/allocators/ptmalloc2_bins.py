@@ -40,7 +40,7 @@ def _reveal(pos: int, stored: int) -> int:
 
 def _walk_singly(reader: _PagedReader, first: int, link_offset: int, safe: bool,
                  to_chunk: Callable[[int], Optional[int]]) -> _Chain:
-    """Follow a NULL-terminated list whose link sits at ``node + link_offset``."""
+    """Walk a singly linked free list and record unreadable links, invalid nodes, or cycles."""
     nodes: List[int] = []
     node = first
     while node:
@@ -78,9 +78,9 @@ def _chains_badness(chains: Sequence[_Chain]) -> Tuple[int, int]:
 
 def _pick_decoding(walk: Callable[[bool], List[_Chain]],
                    hint: Optional[bool]) -> Tuple[Optional[bool], List[_Chain]]:
-    """Decode plain and safe-linked; keep whichever forms in-heap chains.
+    """Use the supplied hint or compare plain and safe-linked walks.
 
-    Returns ``(safe, chains)``; ``safe`` is ``None`` when neither wins.
+    Returns ``(safe, chains)``. Prefer fewer invalid or cyclic lists, then more nodes. On a tie, return ``None`` and the plain chains.
     """
     if hint is not None:
         return hint, walk(hint)
@@ -163,7 +163,7 @@ def _mark_tcache_struct(heap: _Heap, geo: _Geometry) -> Optional[_Slot]:
 
 
 def _mark_tcache_struct_at(first: Optional[_Slot], geo: _Geometry) -> Optional[_Slot]:
-    """Flag *first* (an arena's first chunk) as ``tcache_perthread_struct``."""
+    """Mark a first chunk whose size fits a supported tcache layout."""
     if first is None:
         return None
     width = _tcache_struct_sizes(geo).get(first.raw.size)
@@ -241,7 +241,7 @@ def _aligned_hits(data: bytes, needle: bytes, step: int) -> Iterator[int]:
 
 def _bins_consistent(reader: _PagedReader, top_slot_va: int, geo: _Geometry,
                      heap: _Heap) -> bool:
-    """Every ``bins[]`` pair is self-linked (empty) or points into the heap."""
+    """Require readable bin pairs that are self-linked or point into the heap. Require at least one self-linked pair."""
     words = [reader.word(top_slot_va + (2 + i) * geo.ptr) for i in range(2 * _NBINS - 2)]
     empty = 0
     for pair in range(_NBINS - 1):

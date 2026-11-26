@@ -160,12 +160,9 @@ class TestUnitKeyStability:
         assert unit_key(unit) == unit.unit_key
 
     def test_key_carries_the_library_version(self, tmp_path: Path) -> None:
-        """``library_version`` sits between ``library`` and ``run_number``.
+        """Include the library build in the unit key.
 
-        Without it a future multi-build corpus would collide two builds of the
-        same library at the same run number onto one key and one ledger row.
-        Every run measured today resolves to ``"unknown"``, which is exactly
-        why the ``u1`` -> ``u2`` bump was free.
+        Two builds can share the same library name and run number.
         """
         root = _corpus(tmp_path)
         _make_run(root)
@@ -213,13 +210,7 @@ class TestUnitKeyStability:
         assert after.endswith(DUMP_B)
 
     def test_key_unchanged_when_a_sibling_dump_appears(self, tmp_path: Path) -> None:
-        """Proves ``canonical_phase`` is NOT in the key.
-
-        ``PhaseNormalizer`` assigns generic canonical suffixes positionally
-        across a run's siblings, so inserting an EARLIER dump re-maps the
-        canonical phase of the existing ones. The key must not move with it -
-        otherwise a resumed sweep re-scans work it already finished.
-        """
+        """Keep the unit key stable when a new sibling changes its canonical phase."""
         root = _corpus(tmp_path)
         run_dir = _make_run(root, dumps=[GENERIC_LATE])
         before = {u.dump_path.name: u for u in enumerate_units(root)}
@@ -266,14 +257,7 @@ class TestConfigDigest:
         assert config_digest(expand_keys=False) != config_digest(expand_keys=True)
 
     def test_flips_when_normalize_changes(self) -> None:
-        """``normalize`` changes WHICH dump a phase request resolves to.
-
-        It is in neither the unit key (which names a concrete file) nor - until
-        this test - the config digest, so flipping it left a resumed sweep
-        skipping every unit as "already done" against results produced under
-        the other setting. That is a skip-if-done correctness hole, not a
-        performance knob.
-        """
+        """Change the configuration digest when phase normalization changes."""
         assert config_digest(normalize=False) != config_digest(normalize=True)
         assert config_digest(normalize=False) == config_digest()
 
@@ -329,13 +313,9 @@ class TestConfigDigest:
     def test_the_schema_version_is_the_one_the_envelope_was_settled_at(
         self,
     ) -> None:
-        """Pinned so a silent revert to 1 is a test failure, not a data bug.
+        """Check the schema version for the survival result envelope.
 
-        ``1`` -> ``2`` bought ``elapsed_s`` and the ``secret_types_*`` counters
-        on ``engine.survival_scan.DumpScanResult`` while NOTHING had been
-        swept. Reverting it would let results written under two envelope shapes
-        merge into one indistinguishable pile, which is the exact failure
-        ``config_digest`` folds this constant in to prevent.
+        This version includes scan duration and distinct secret-type counts.
         """
         assert SWEEP_SCHEMA_VERSION == 2
 
@@ -397,11 +377,7 @@ class TestInputsDigest:
         assert inputs_digest(_only_unit(root)) != before
 
     def test_size_digest_ignores_mtime(self, tmp_path: Path) -> None:
-        """An ``rsync``/``cp`` of the corpus rewrites every mtime.
-
-        Reacting to that would force a ~170 GB re-sweep after a move that
-        changed no bytes.
-        """
+        """Keep the size digest stable when only file modification times change."""
         root = _corpus(tmp_path)
         run_dir = _make_run(root)
         before = inputs_digest(_only_unit(root))
@@ -430,14 +406,7 @@ class TestInputsDigest:
         assert inputs_digest(unit, "content") != content_before
 
     def test_the_level_is_hashed_into_the_digest(self, tmp_path: Path) -> None:
-        """THE TRAP: raising the level changes every digest on its own.
-
-        ``inputs_digest`` folds ``level`` into the hashed payload, so a
-        ``"content"`` digest of untouched bytes differs from the ``"size"``
-        digest of the same bytes. A consumer that stored the digest alone would
-        read an operator raising ``recheck_inputs`` as "all 18,917 inputs
-        changed" and silently re-read ~170 GB.
-        """
+        """Hash the input-check level even when the input files are identical."""
         root = _corpus(tmp_path)
         _make_run(root)
         unit = _only_unit(root)
@@ -494,18 +463,9 @@ class TestInputsDigest:
     def test_a_level_change_is_not_comparable_rather_than_changed(
         self, tmp_path: Path
     ) -> None:
-        """The whole point of :class:`InputsDigest`.
+        """Compare digests from different input-check levels as incomparable.
 
-        Two digests taken at different levels answer different questions, so
-        the honest verdict is "not comparable" - never "the inputs changed",
-        which is what would trigger the spurious full re-sweep.
-
-        This case used to assert ``not at_size.matches(at_content)``, which
-        ENCODED the conflation it was written to forbid: a plain ``False`` is
-        indistinguishable from the "the inputs changed" answer, and ``matches``
-        is the one boolean a ledger is likely to branch on. The distinction is
-        now structural - :meth:`InputsDigest.compare` is tri-state, and
-        ``matches`` refuses to answer at all across a level change.
+        The boolean matches method raises for this case.
         """
         root = _corpus(tmp_path)
         _make_run(root)
@@ -563,13 +523,7 @@ class TestInputsDigest:
 
     @pytest.mark.parametrize("bad", ["conten", "SIZE", "", "none", "full"])
     def test_an_invalid_level_is_rejected_at_construction(self, bad: str) -> None:
-        """A typo'd level must not construct.
-
-        ``InputsDigest("deadbeef", "conten")`` used to build happily and was
-        then permanently NOT_COMPARABLE with every digest the sweep computes -
-        a permanent full re-sweep from one mistyped character, reported as
-        "not comparable" rather than as the error it is.
-        """
+        """Reject an unknown input-check level when constructing a digest."""
         with pytest.raises(ValueError) as excinfo:
             InputsDigest(digest="deadbeef", level=bad)
         # The message must name the valid levels, like resolve_digest_level's.
@@ -583,14 +537,9 @@ class TestInputsDigest:
     def test_off_level_digests_identically_for_every_unit(
         self, tmp_path: Path
     ) -> None:
-        """``off`` is a documented no-op, and it is corpus-wide.
+        """Use an empty input digest for every unit when input checking is off.
 
-        At ``"off"`` the digest is ``""`` for EVERY unit, so two units that
-        share nothing still compare MATCH. That is intended - ``off`` means
-        "skip-if-done rests on the unit key plus the config digest alone",
-        which is only correct for an immutable corpus - but it means a digest
-        taken at ``off`` proves nothing whatsoever about the bytes. The unit
-        KEY, not the digest, is what keeps two different dumps apart.
+        The caller can still compare unit keys and configuration digests.
         """
         root = _corpus(tmp_path)
         _make_run(root, dumps=[DUMP_A, DUMP_B], dump_size=128)
@@ -815,14 +764,9 @@ class TestFilters:
     def test_count_matches_enumerate_for_every_filter(
         self, fixture_name: str, request: pytest.FixtureRequest
     ) -> None:
-        """The denominator and the enumeration must never disagree.
+        """Check that each filter's count equals its enumeration.
 
-        Run over BOTH corpora on purpose. ``multi_corpus`` uses phase-style
-        ``.dump`` names only, which is exactly the input space where a
-        re-derived admission rule and the real one happen to agree - a suite
-        confined to it is green over the one region that cannot expose a drift.
-        ``mixed_name_corpus`` adds the dataset-style names (bare AND dotted),
-        where the two implementations parted company.
+        Use both phase-style names and debugger-style bare and dotted names.
         """
         root = request.getfixturevalue(fixture_name)
         for kwargs in (
@@ -842,14 +786,7 @@ class TestFilters:
     def test_every_canonical_phase_present_agrees_one_at_a_time(
         self, mixed_name_corpus: Path
     ) -> None:
-        """Per-phase, not just in aggregate.
-
-        Aggregate equality can hide two errors that cancel. The drift this
-        pins INVERTS under a phase filter - the short name list the count
-        works from re-maps the positional generic suffixes, so the denominator
-        can promise a unit the enumeration never yields - which shows up only
-        when each phase is checked on its own.
-        """
+        """Check the count and enumeration under each canonical phase filter."""
         phases = {u.canonical_phase for u in enumerate_units(mixed_name_corpus)}
         assert phases, "fixture produced no canonical phases"
         for phase in sorted(phases):
@@ -941,20 +878,9 @@ class TestMalformedCorpus:
     def test_bare_dataset_dumps_are_counted_not_only_enumerated(
         self, tmp_path: Path
     ) -> None:
-        """The exact drift the count-vs-enumerate suite could not see.
+        """Count and enumerate bare debugger export names in the same way.
 
-        ``core.discovery.DATASET_DUMP_SUFFIXES`` spells its entries with a
-        LEADING DOT (``".gdb_raw.bin"``), but discovery's real admission rule
-        (``_infer_dump_kind``) matches ``name.endswith("gdb_raw.bin")`` without
-        one - and the committed fixture
-        ``tests/fixtures/datasets/gocryptfs/run_0001/`` contains bare
-        ``gdb_raw.bin`` / ``lldb_raw.bin``. A count that re-derived admission
-        from the suffix tuple enumerated those four dumps but counted two.
-
-        Under a ``canonical_phases`` filter the drift INVERTS into a silent
-        zero: the count re-maps the positional generic suffixes over its
-        SHORTER name list, so the denominator promises a unit that the
-        enumeration - working from the full list - never yields.
+        Both operations must assign phases using the same admitted names.
         """
         root = _corpus(tmp_path)
         _make_run(
@@ -1042,37 +968,13 @@ class TestUnitContents:
 
 
 class TestCountUnitsIsCheap:
-    """``count_units`` must not pay what the sweep itself pays.
-
-    Its docstring promises no ``meta.json`` probe and no keylog stat. Until
-    this was fixed the promise was false: ``count_units`` -> ``_walk_runs`` ->
-    ``_sorted_runs`` -> ``axes_from_run_dir`` ->
-    ``core.corpus_axes._resolve_library_version`` -> ``load_run_meta``, i.e.
-    two syscalls per run (~5,200 over the measured corpus) to resolve a
-    ``library_version`` that is ``"unknown"`` for every run in it and a
-    ``keylog_path`` a count cannot use.
-    """
+    """Check that counting units avoids the metadata reads needed for enumeration."""
 
     @staticmethod
     def _count_meta_loads(monkeypatch: pytest.MonkeyPatch) -> List[Path]:
-        """Count ``load_run_meta`` calls through EVERY binding that can make one.
+        """Count metadata loads at the definition and both imported bindings.
 
-        ``load_run_meta`` is reachable under three names, because both importers
-        do ``from .dataset_metadata import load_run_meta`` and so hold their own
-        module-level reference:
-
-        * ``core.dataset_metadata.load_run_meta`` - the definition;
-        * ``core.corpus_axes.load_run_meta`` - reached by
-          ``_resolve_library_version`` on the full-axes path;
-        * ``core.discovery.load_run_meta`` - reached by
-          ``RunDiscovery.load_run_directory``, one probe per run.
-
-        Patching fewer than all three makes this test vacuous in exactly the
-        direction it is meant to guard. With only the first two patched, a
-        regression in which ``count_units`` started calling
-        ``load_run_directory`` - which probes ``meta.json`` per run, the very
-        cost the docstring forbids - recorded ZERO probes and left the
-        assertion green.
+        This catches loads through corpus-axis resolution and run discovery.
         """
         from memdiver.core import corpus_axes, dataset_metadata, discovery
 
@@ -1138,12 +1040,7 @@ class TestCountUnitsIsCheap:
     def test_count_units_never_resolves_full_axes(
         self, multi_corpus: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """The structural version of the same claim.
-
-        ``axes_from_run_dir`` is the function that reaches the filesystem; the
-        counting path must not call it at all, whatever it happens to do
-        internally today.
-        """
+        """Check that the counting path avoids full corpus-axis resolution."""
         from memdiver.engine import sweep_plan
 
         calls: List[Path] = []
@@ -1222,16 +1119,9 @@ class TestPhaseTimestampOrdering:
     def test_canonical_labels_are_assigned_chronologically(
         self, tmp_path: Path
     ) -> None:
-        """The consequential half: the LABELS, not just the emission order.
+        """Assign canonical phase labels by chronological order.
 
-        Emitting in chronological order is not enough. ``canonical_phase`` is
-        what ``canonical_phases=`` filters on and what every consumer groups
-        by, and it is assigned positionally over the normalizer's OWN sort. So
-        long as that sort compared raw strings, the chronologically FIRST dump
-        (``..._90000_pre_abort``, 0.090 s) was labelled ``pre_second_event``
-        and the chronologically SECOND (``..._606711_pre_shutdown``, 0.607 s)
-        was labelled ``pre_handshake_end`` - backwards, silently, in the field
-        Wave 5's phase-transition detector keys off.
+        The fixture uses different widths in the microsecond field.
         """
         root = _corpus(tmp_path)
         _make_run(root, dumps=[MICROS_5_DIGITS, MICROS_6_DIGITS])
@@ -1338,15 +1228,7 @@ class TestPublicSeams:
                 assert public.kind == private.kind
 
     def test_sweep_plan_does_not_reach_into_private_discovery_api(self) -> None:
-        """No private discovery API, and no LOCAL COPY of the rule either.
-
-        The old assertion (``"RunDiscovery.dump_file_for" in source``) was
-        satisfied by a single occurrence in a docstring, so it stayed green
-        while ``_is_dump_filename`` re-derived the admission rule beside it and
-        bypassed the seam entirely. Assert the absence of the private name -
-        which a docstring mention cannot fake into passing - and the presence
-        of an actual CALL.
-        """
+        """Check that the sweep calls the public dump-admission helper."""
         source = Path(inspect.getfile(count_units)).read_text()
         assert "_dump_file_for" not in source
         assert "RunDiscovery.dump_file_for(" in source
@@ -1364,14 +1246,7 @@ class TestPublicSeams:
     def test_sweep_plan_resolves_protocol_dirs_through_the_seam(
         self, dirname, expected
     ) -> None:
-        """The cheap counting path must not hold its own copy of that rule.
-
-        ``_protocol_dir_axes`` used to be a near-verbatim duplicate of
-        ``corpus_axes._resolve_protocol_dir``, with nothing asserting the two
-        stayed equal - the same duplication class as the dump-admission rule,
-        and the same way a denominator drifts. It now delegates to the public
-        seam; both halves are pinned here so a future divergence fails.
-        """
+        """Check that the sweep resolves protocol directories through the shared helper."""
         from memdiver.core.corpus_axes import resolve_protocol_dir
         from memdiver.engine import sweep_plan
 

@@ -19,8 +19,7 @@ class ModeManager:
 
     Research Mode: Discover unknown key patterns.
         - Full visualizations: consensus, entropy, variance, phase lifecycle
-        - Pattern Architect sandbox
-        - DerivedKeyExpander active
+        - Offers derived-key expansion
         - Use case: 'Where are TLS 1.3 keys in wolfssl?'
     """
 

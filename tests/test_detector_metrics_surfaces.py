@@ -1,58 +1,14 @@
-"""D2 — ``analysis.score_detector`` on all four surfaces.
+"""Check detector scoring across the library, CLI, web, and MCP.
 
-``scan_yara_rule`` (D1, ``tests/test_yara_scan_surfaces.py``) can RUN a
-MemDiver-emitted rule and report a per-dump census of its firings. It cannot
-say whether those firings were RIGHT, and "matched" is not a synonym for "was
-right": a rule that fires on every 4 KiB page produces a beautiful
-``dumps_matched`` count and is worthless. ``engine/detector_metrics.py`` is the
-half that answers the real question — interval precision/recall under three
-criteria — and it sat in exactly the hole ``engine/yara_scan.py`` sat in before
-D1: 472 lines, fully tested, reachable from NO surface, so a detector census
-came with no way to judge it. ``score_detector_matches`` is that missing half,
-and this module is its four-surface proof.
+Score a single list of matches and truth intervals or score several rows
+independently. The tests check the input guards, the distinction between
+an unscorable row and a measured miss, and all three scoring criteria.
 
-What these tests pin, in order:
-
-* the exactly-one-of guard over the two intakes — the single ``matches`` /
-  ``truths`` pair and the N-row form — refused BY NAME rather than resolved by
-  precedence, because silently preferring one hands the caller a confident
-  report scored over data they did not mean;
-
-* **the dict/``getattr`` conversion, which is the load-bearing section of this
-  file.** ``engine/detector_metrics.py`` reads every input through ``getattr``
-  and coerces a missing field to ``0`` (``_int_or``), and that duck typing is
-  DELIBERATE and documented ("anything exposing those attributes works"), which
-  is what keeps the metric module independent of whichever scanner produced the
-  hits. But this producer's inputs arrive as DICTS —
-  ``RuleMatch.to_dict()`` out of D1, JSON off the web and MCP surfaces — and
-
-      getattr({"offset": 370672, "length": 48}, "offset", None)  ->  None
-      _int_or(None)                                              ->  0
-
-  so an unconverted dict scores as a firing at offset 0, SILENTLY, producing a
-  complete and plausible-looking report of entirely fictional precision and
-  recall with nothing raised anywhere. Section (b) is what fails if that
-  conversion is ever removed or bypassed;
-
-* the row model and the THREE-valued verdict, which together are the
-  capability. A row that carried no truth interval must stay distinguishable
-  from one whose detector missed every key it had: the first is a vacuous zero
-  and the second a measured total miss, and collapsing them turns a missing
-  input into a damning result (or the reverse);
-
-* that all three criteria always come back together, and that the fan-in /
-  fan-out structure the engine publishes "precisely so that structure stays
-  visible" survives into the payload and into a diagnostic — a recall of 1.0
-  reached by one window that swallowed every key must not read as a triumph;
-
-* the END-TO-END JOIN with D1: a rule built by the real emitter chain, run by
-  ``scan_yara_rule`` over a planted dump, whose ``dumps[].scan.matches`` go
-  straight into this producer with the planted offset as truth. That test is
-  what proves the dict conversion holds in the real data path rather than only
-  in a fixture;
-
-* the four surfaces routing to one producer, MCP and web byte-for-byte
-  included.
+Matches from the YARA scanner arrive as dictionaries. The scoring
+producer must use the offsets they carry. The end-to-end check scores
+an emitted rule against a known offset in a synthetic dump. The suite
+also checks that counts of matches per truth and truths per match reach
+the response and its diagnostics.
 """
 
 from __future__ import annotations
@@ -239,17 +195,7 @@ def test_a_non_mapping_row_is_refused_by_index():
 # --------------------------------------------------------------------------- #
 
 def test_a_DICT_shaped_match_is_scored_at_its_REAL_offset():
-    """THE most important test in this file.
-
-    The metrics engine reads its inputs by ``getattr`` and coerces a missing
-    field to ``0``, so an unconverted dict is scored as a firing at offset 0
-    with nothing raised — precision and recall come back looking entirely
-    plausible and are entirely fictional. Here the firing's window spans
-    ``[370608, 370768)`` and the key sits at ``370672``, so a correctly
-    converted input has the truth CONTAINED in the window; a dict read straight
-    through ``getattr`` would be a zero-length window at offset 0, containing
-    nothing at all, and every count below would flip.
-    """
+    """Check containment using the offset and length from the supplied match dictionary."""
     payload = score_detector_matches(
         matches=[match_dict()], truths=[truth_dict()])
 
@@ -271,18 +217,7 @@ def test_a_DICT_shaped_match_is_scored_at_its_REAL_offset():
 
 
 def test_a_dict_shaped_match_that_MISSES_is_scored_as_a_miss():
-    """The other side of the same guard, and it is not redundant.
-
-    The test above pins that a real hit is scored as a hit; this pins that a
-    real miss is scored as a miss, so neither can be satisfied by a producer
-    that answers the same way to everything.
-
-    Both failure modes are reachable. Zero the MATCH side only and every window
-    collapses to ``[0, 0)``, which contains nothing — so a detector that works
-    perfectly reports precision 0.0. Zero BOTH sides and ``0 <= 0 and 0 + 0 <=
-    0 + 0`` holds, so every zeroed match contains every zeroed truth and
-    everything becomes a true positive, this row included.
-    """
+    """Check that a match outside the truth interval records one false positive and one miss."""
     payload = score_detector_matches(
         matches=[match_dict(offset=1024, length=64, key_offset=0)],
         truths=[truth_dict()],
@@ -323,12 +258,7 @@ def test_the_tolerance_is_measured_in_real_bytes(delta, exact_tp):
 
 
 def test_a_match_with_NO_offset_is_refused_not_defaulted_to_zero():
-    """The second half of the guard: what cannot be converted is REFUSED.
-
-    There is no safe default for "where did it fire", and the engine's ``0``
-    is the least safe of all — it is a real position, at the start of the dump,
-    that scores like any other.
-    """
+    """Reject a match dictionary that omits its byte offset."""
     with pytest.raises(CapabilityError) as excinfo:
         score_detector_matches(
             matches=[{"length": 160, "key_offset": 64}], truths=[truth_dict()])
@@ -366,10 +296,7 @@ def test_a_truth_may_name_its_start_offset_the_way_locate_key_does():
 
 @pytest.mark.parametrize("bad", [True, 4096.5, "not a number", None, [4096]])
 def test_a_non_integral_byte_position_is_refused(bad):
-    """``bool`` is refused because ``int(True) == 1`` — a ``key_offset`` of
-    ``true`` would score as a one-byte prediction instead of as the mistake it
-    is — and a fractional float because truncation moves a byte boundary
-    silently. ``None`` is "absent", which is refused for ``offset`` too."""
+    """Reject booleans, fractional numbers, and null as byte offsets."""
     with pytest.raises(CapabilityError) as excinfo:
         score_detector_matches(
             matches=[{"offset": bad, "length": 160}], truths=[truth_dict()])
@@ -399,14 +326,7 @@ def test_a_negative_byte_position_is_refused():
 
 
 def test_ATTRIBUTE_carrying_objects_still_work_unchanged():
-    """The engine's duck typing is a designed property, and the app layer must
-    not have broken it for a library caller holding the real objects.
-
-    A caller with ``RuleMatch`` / ``TruthInterval`` instances should not have to
-    serialise them first — so both shapes are accepted, and both must score
-    identically. This is also the assertion that would fail if the conversion
-    were "simplified" into an unconditional dict subscript.
-    """
+    """Check that library objects and their dictionary forms score identically."""
     from memdiver.engine.truth_labels import TruthInterval
     from memdiver.engine.yara_scan import RuleMatch
 
@@ -443,13 +363,7 @@ def test_the_vocabularies_are_closed_and_say_what_they_say():
 
 
 def test_a_row_with_NO_truths_is_unscorable_and_carries_no_metrics():
-    """The vacuous-zero guard, and the reason ``metrics`` is nested.
-
-    With an empty truth set every rate the engine returns is ``0.0`` because
-    its denominator is zero — which reads exactly like "the detector missed
-    everything". So the row gets ``metrics: None``, ``report`` is ``None``, and
-    the verdict claims nothing.
-    """
+    """Report an unscorable row and a null report when truth intervals are absent."""
     payload = score_detector_matches(matches=[match_dict()], truths=[])
 
     row = payload["rows"][0]
@@ -464,8 +378,7 @@ def test_a_row_with_NO_truths_is_unscorable_and_carries_no_metrics():
 
 
 def test_a_row_that_HAD_keys_and_found_none_is_a_MEASURED_miss():
-    """The other zero, and the distinction that carries the capability: here
-    the denominator is real, so ``recall == 0.0`` is a result, not a gap."""
+    """Report a measured miss when a truth interval has no matching detection."""
     payload = score_detector_matches(matches=[], truths=[truth_dict()])
 
     row = payload["rows"][0]
@@ -481,10 +394,7 @@ def test_a_row_that_HAD_keys_and_found_none_is_a_MEASURED_miss():
 
 
 def test_an_unscorable_row_is_EXCLUDED_from_the_report_and_said_so():
-    """Pooling a no-truth row's firings into the precision denominator asserts
-    they are false positives — a claim a row with no truth set cannot support.
-    So it is excluded, and the exclusion is a WARNING rather than a silence.
-    """
+    """Exclude unscorable firings from the denominator and report their count in a diagnostic."""
     payload = score_detector_matches(rows=[
         {"matches": [match_dict()], "truths": [truth_dict()],
          "detector": "r", "dump": "/scored.dump"},
@@ -624,13 +534,9 @@ def test_a_firing_without_key_offset_is_UNSCORABLE_not_a_false_positive():
 
 
 def test_a_window_that_swallowed_every_key_is_a_WARNING_not_a_triumph():
-    """The engine publishes ``max_truths_per_match`` "precisely so that
-    structure stays visible rather than being laundered into a single
-    flattering score". A caller reading a rendered payload will not go looking
-    for it, so it is lifted into a WARNING here.
+    """Warn when one 64 KiB window contains every truth interval.
 
-    One 64 KiB window over three keys gives recall 1.0 — a property of how wide
-    the emitted pattern is, not of the detector localising anything.
+    Containment recall is 1.0 and the reported fan-out is three.
     """
     payload = score_detector_matches(
         matches=[match_dict(offset=0, length=65536, key_offset=None)],
@@ -648,9 +554,7 @@ def test_a_window_that_swallowed_every_key_is_a_WARNING_not_a_triumph():
 
 
 def test_duplicate_detections_of_one_key_are_reported_as_fan_in():
-    """Precision is match-indexed, so two overlapping rules hitting one key
-    both count as true positives. That flatters the rule set, so it is
-    published rather than deduplicated."""
+    """Report fan-in when two detections cover one truth interval."""
     payload = score_detector_matches(
         matches=[match_dict(), match_dict(rule="second_rule")],
         truths=[truth_dict()],
@@ -724,16 +628,10 @@ def test_the_producer_opens_no_dump_and_needs_no_key_material():
 # --------------------------------------------------------------------------- #
 
 def test_a_real_scans_matches_score_against_the_planted_offset(tmp_path):
-    """The whole point, in one test.
+    """Score the scan output directly against the planted ground truth.
 
-    A rule built by the REAL emitter chain, run by ``scan_yara_rule`` over a
-    dump with the pattern planted at a known offset, and its
-    ``dumps[].scan.matches`` handed STRAIGHT to the scorer with that offset as
-    truth. Nothing is reshaped in between — which is exactly what makes this
-    the proof that the dict conversion holds in the real data path: those
-    matches are ``RuleMatch.to_dict()`` output, so if the producer ever stopped
-    converting them, this reports a firing at offset 0 and the containment
-    counts below collapse.
+    Pass the scan's match dictionaries without reshaping. Check that
+    the reported key position and containing window cover the truth.
     """
     from tests.test_yara_scan_surfaces import emitted_rule, write_dump
 
@@ -837,8 +735,7 @@ def test_route_returns_the_producer_payload(client):
 
 
 def test_route_returns_200_for_an_unscorable_request(client):
-    """A vacuous result is a RESULT, not an error, so the route must not turn
-    it into a 4xx — and ``report`` stays ``null`` rather than becoming zeros."""
+    """Return HTTP 200 with a no-truth verdict and null report."""
     resp = client.post(_ROUTE, json={"matches": [match_dict()], "truths": []})
 
     assert resp.status_code == 200, resp.text
@@ -848,9 +745,7 @@ def test_route_returns_200_for_an_unscorable_request(client):
 
 
 def test_route_rejects_both_intakes_on_the_modern_contract(client):
-    """``{error, code, category}`` from the single global handler in
-    ``api/main.py`` — not ``{"detail": ...}``, which is why this route lives on
-    ``scan.py`` and not on the legacy ``analysis`` router."""
+    """Reject simultaneous pair and row inputs with the structured HTTP error."""
     resp = client.post(_ROUTE, json={
         "matches": [match_dict()],
         "truths": [truth_dict()],
@@ -865,9 +760,7 @@ def test_route_rejects_both_intakes_on_the_modern_contract(client):
 
 
 def test_route_lets_the_producer_own_the_missing_offset_refusal(client):
-    """NOT a 422 in FastAPI's words: the request model types the lists loosely
-    on purpose so all four surfaces report a firing with no byte position in the
-    producer's words — the ones that explain what a default would have done."""
+    """Report a missing match offset through the producer's invalid-input response."""
     resp = client.post(_ROUTE, json={
         "matches": [{"length": 160}], "truths": [truth_dict()]})
 
@@ -953,17 +846,7 @@ def test_mcp_tool_funnels_the_empty_rows_precondition(mcp_tool):
 
 
 def test_mcp_and_web_return_byte_identical_payloads(mcp_tool, client):
-    """Cross-surface parity, and the load-bearing test of this whole file.
-
-    Both adapters dispatch through the ONE producer, so identical input must
-    yield the identical payload — not merely a compatible one. Any future change
-    that inlines the normalisation or the roll-up in one adapter fails here.
-
-    ``elapsed_s`` is dropped from both sides before comparing: it is a
-    wall-clock measurement, so it is the one key that MUST differ between two
-    runs, and keeping it would make this assertion vacuous-by-failure rather
-    than meaningful.
-    """
+    """Compare the decoded web and MCP responses after removing elapsed time."""
     request = {
         "rows": [
             {"matches": [match_dict()], "truths": [truth_dict()],
@@ -1172,8 +1055,7 @@ def test_the_library_surface_reaches_the_same_object():
 
 
 def test_the_capability_claims_all_four_surfaces():
-    """No ``KNOWN_PARITY_GAPS`` entry, and none possible: that baseline is
-    shrink-only, so a capability that needed one could never be added."""
+    """Check the score capability registration and its four supported interfaces."""
     from memdiver.app.capabilities import (
         CAPABILITIES,
         IN_SCOPE_SURFACES,
@@ -1207,8 +1089,7 @@ def test_cli_and_library_agree_on_the_same_input(tmp_path):
 
 
 def test_the_engine_module_is_no_longer_reachable_from_nowhere():
-    """The point of the whole change: a 472-line tested module that no surface
-    could reach was, functionally, absent from the product."""
+    """Check that the app pipeline references the detector metrics engine."""
     assert random is not None  # keep the import honest for the fixtures above
     from memdiver.app import tools_pipeline
 

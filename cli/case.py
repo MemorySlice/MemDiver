@@ -1,11 +1,4 @@
-"""Case data-lake CLI: ``memdiver case {init,status,schema,query,context-at,export}``.
-
-Thin adapters over the ``case.*`` producers in :mod:`memdiver.app.tools_case`
-(the same functions behind the REST routes and the MCP tools). Output is the
-producer payload as JSON (stdout, or ``-o FILE``); a :class:`CapabilityError`
-propagates to the CLI backstop, which prints one line and exits with the
-category's code.
-"""
+"""Inspect case metadata, query tables, and export results."""
 
 import argparse
 import json

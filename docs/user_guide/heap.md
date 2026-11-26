@@ -1,65 +1,70 @@
 ---
 myst:
   html_meta:
-    "description lang=en": "Heap allocator awareness in MemDiver: detect the allocator, walk its chunks and free lists, and label every heap byte with its role."
+    "description lang=en": "Heap allocator awareness in MemDiver: detect the allocator, walk its chunks and free lists, and report the roles of bytes the parser can classify."
 ---
 
 # Heap allocator awareness
 
-Older MemDiver releases understood heap memory only at the region level. A
-mapping named `[heap]` or `[anon:scudo:primary]` was tagged *heap*, and that was
-all. Since 0.10.0 MemDiver also reads the **allocator's own structures**: chunk
-headers, free lists, tcache, arenas and slot metadata. That gives three things
-a researcher could not get before:
+Use heap analysis to find the allocation that contains an address. When the
+capture includes enough allocator metadata, MemDiver reports the chunk
+boundaries, the allocation state, and the role of each byte it can classify.
 
-- **Chunk context for every byte.** For any address you can ask which chunk owns
-  it, whether that chunk is in use or freed, and what the byte is for: header,
-  user data, free-list link, allocator metadata.
-- **Less consensus noise.** Allocator fields such as safe-linked tcache `next`
-  pointers, the random `tcache_key` and fd/bk links vary from dump to dump
-  without ever being key material. Consensus now labels them, and can mask them
-  if you ask it to.
-- **Residual keys.** A key that sits in a *freed* chunk is stale memory, not live
-  state. Candidates and located-key hits that fall in freed chunks are flagged.
+- Inspect a finding in context. Check whether it is in user data, a chunk
+  header, or an allocator structure.
+- Mask allocator metadata during candidate reduction when the analysis
+  supports it. Fields such as free-list links can vary across captures.
+- Check whether the allocator identifies a chunk as freed. A match there
+  can be residual data. The chunk state describes the capture time.
 
-Everything goes through one analysis facade,
-`memdiver.heap.analyze_heap`. The CLI, the web API, the MCP server and
-the library all call it, so every surface returns the same answer.
+The CLI, Web API, MCP server, and library use
+`memdiver.heap.analyze_heap` for this analysis.
 
 ## Supported allocators
 
-Analysis levels: **L0** detection, **L1** attribution of regions to the
-allocator, **L2** chunk walk, **L3** free-list walk.
+The analysis levels describe what each parser can report. **L0** identifies
+the allocator. **L1** attributes regions. **L2** reports chunks or slots.
+**L3** walks free lists.
 
-| Allocator | Typical platforms | Detection signals | Levels | What is decoded | Flags |
-|---|---|---|---|---|---|
-| `ptmalloc2` | glibc Linux (x86_64, arm64, 32-bit) | glibc mapped (`libc.so.6`, `libc-2.*.so`), a `[heap]` region on a non-Android target, content probe | L0–L3 | Boundary-tag chunk walk of `[heap]` (flags `PREV_INUSE` / `IS_MMAPPED` / `NON_MAIN_ARENA`), `tcache_perthread_struct` (size `0x290` means glibc ≥ 2.30, `0x250` means 2.26–2.29), tcache bins with and without safe-linking (glibc ≥ 2.32), `main_arena` located in glibc's writable mapping, then fastbins and the unsorted / small / large bins. Thread arenas (via the `main_arena.next` ring, or a `heap_info` scan of `HEAP_MAX_SIZE`-aligned anonymous maps) walked as `thread_heap` regions of arenas 1..n. mmapped chunks found by a page-granular header scan (pseudo arena of kind `mmap`). | — |
-| `dlmalloc` | embedded heaps, older bionic (`[anon:libc_malloc]`) | content probe only (dlmalloc has no naming convention) | L0–L2 | Same boundary-tag walker; bit 2 is `CINUSE`. Free chunks are labelled `smallbin` / `treebin` by size. | — |
-| `scudo` | Android ≥ 11, LLVM standalone scudo | `[anon:scudo:*]` regions, `libscudo*` mapped, Android OS prior, content probe | L0–L2 | Primary-region chunks. The packed 64-bit header (`ClassId`, `State`, size, `Offset`, checksum) is judged on **structure** because the checksum cookie is per-process. Stride and slot phase are inferred from the bytes. | **partial** |
-| `mallocng` | musl ≥ 1.2.1 (Alpine and static musl builds) | musl loader / libc mapped (`ld-musl-*.so.1`, `libc.musl-*`) | L0–L2 | Groups found through the `meta->mem == group` back-pointer check, slot state from `avail_mask` / `freed_mask`, in-band slot headers decoded to recover the requested size | — |
-| `jemalloc` | FreeBSD, Firefox, Redis, pre-11 Android bionic | `libjemalloc*` mapped, `jemalloc`-named regions, `[anon:libc_malloc]` on Android when no scudo regions exist | L0–L1 (+ slot inference) | Region attribution, plus one slot stride per mapping inferred from the jemalloc 5.x small size-class table. Slots are headerless, in state `unknown`, with confidence ≤ 0.6. | **partial** |
-| `generic` | anything else with in-band size words | weak fallback whenever a memory map exists | L0–L1 | Boundary-tag size chains of at least 4 links. State is always `unknown` and confidence is capped at 0.3. | **heuristic** |
-| `cpython` | CPython 3.8–3.13 processes (64-bit) | CPython interpreter mapped (`python3.X` / `libpython3.X`) AND validated pymalloc pools (content probe); a confirmed arena scores 1.0 and outranks ptmalloc2 (priority 55 vs 50); no pools scores 0, so the process falls back to its malloc allocator | L0–L3 | pymalloc pools found by their self-consistent headers, blocks live / freed / virgin from the pool free lists, Python objects typed through `ob_type -> tp_name`, `bytes` / `int` decoded; plus the malloc allocator's chunks (ptmalloc2 on glibc). See [CPython (pymalloc)](#cpython-pymalloc). | — |
-| `segment_heap` | Windows 10 19H1+ / Windows 11 processes (64-bit) | `ntdll.dll` mapped or a `windows` platform (else 0 without reading memory) AND a `0xDDEEDDEE` header whose layout-profile self-pointers hold; 1.0 when the PEB's process heap is one (or no PEB is reachable), 0.5 when the PEB names another heap | L0–L2 | Every segment heap of the process (signature scan + PEB), page segments and range descriptors, VS chunks (encoded headers), LFH blocks (headerless, encoded offsets, block bitmap), backend blocks, free page ranges, large allocations (unverified). Keys derived without symbols. See [Windows segment heap](#windows-segment-heap). | — |
-| `nt_heap` | Windows processes (64-bit) with NT heaps (`_HEAP`) | `ntdll.dll` mapped or a `windows` platform (else 0 without reading memory) AND a `0xFFEEFFEE` / `0xEEFFEEFF` header whose self-pointers hold; with a readable PEB, 1.0 only when it is `PEB.ProcessHeap`, else 0.5; without a PEB, 1.0 for a heap with an active LFH or >= 256 KiB committed (it then ties a segment heap, which wins by priority 50 vs 45), else 0.5 | L0–L3 | Every NT heap of the process (signature scan + PEB), backend `_HEAP_ENTRY` walk over the segments (uncommitted ranges skipped), free lists, LFH blocks (`UserBlocks` + `BusyBitmap`), `VirtualAllocdBlocks` large blocks. LFH and large blocks are verified on synthetic fixtures only. See [Windows NT heap](#windows-nt-heap). | **partial** |
+| Allocator | Where to look for it | Levels | What MemDiver reports |
+|---|---|---|---|
+| `ptmalloc2` | Linux with glibc | L0–L3 | Main heap, thread heaps, mapped chunks, tcache, and supported arena bins. |
+| `dlmalloc` | Embedded heaps and older Android bionic | L0–L2 | Boundary-tag chunks. Free chunks get a size-based bin label. |
+| `scudo` | Android 11 and later, or standalone LLVM Scudo | L0–L2 | Primary chunks from validated headers and inferred stride. Partial. |
+| `mallocng` | Linux with musl 1.2.1 or later | L0–L2 | Groups, slot state, and requested sizes where the header is readable. |
+| `jemalloc` | FreeBSD and applications that use jemalloc | L0–L1, plus slot inference | Named mappings and inferred slots where the stride holds. Slot state remains unknown. Partial. |
+| `golang` | Supported 64-bit Go runtimes | L0–L2 | [Object slots and allocation state](#go-runtime-heap). Partial. |
+| `libmalloc` | macOS captures with malloc VM tags | L0–L2 | [Named regions and supported Small magazine blocks](#macos-libmalloc). Partial. |
+| `generic` | Other allocators with in-band size words | L0–L1 | Candidate size chains with at least four links. State remains unknown and confidence is at most 0.3. Heuristic. |
+| `cpython` | Supported 64-bit CPython builds with pymalloc | L0–L3 | [Pools, allocation state, and supported Python objects](#cpython-pymalloc), with chunks from the underlying malloc allocator when available. |
+| `segment_heap` | Supported 64-bit Windows segment heaps | L0–L2 | [Page ranges, VS chunks, LFH blocks, and backend blocks](#windows-segment-heap). |
+| `nt_heap` | Supported 64-bit Windows NT heaps | L0–L3 | [Backend chunks, free lists, LFH blocks, and large allocations](#windows-nt-heap). Partial. |
 
-On a Windows process (`ntdll.dll` mapped or a `windows` platform) the Linux
-allocators (`ptmalloc2`, `dlmalloc`, `scudo`, `mallocng`, `jemalloc`) score 0
-with one `os` evidence line, without reading memory; `golang`, `cpython` and
-`generic` run on every OS.
+Detection checks the mappings and, where supported, the heap contents. Mappings
+can include `libc.so.6` or `libc-2.*.so` for glibc, `libscudo*` or
+`[anon:scudo:*]` for Scudo, `ld-musl-*.so.1` or `libc.musl-*` for musl,
+and `libjemalloc*` or jemalloc-named regions for jemalloc. An Android
+`[anon:libc_malloc]` region is also a jemalloc signal if Scudo mappings are
+absent. Confirm dlmalloc by its chunk layout.
 
-**partial** means only part of the allocator's structures are parsed, so chunks
-outside them are not listed. **heuristic** means chunk boundaries are inferred,
-not read from allocator metadata. Both flags are reported in every summary
-payload (`partial`, `heuristic`, `levels`). The web UI shows them as badges.
+On Windows, ptmalloc2, dlmalloc, Scudo, mallocng, and jemalloc return a
+zero score with an OS diagnostic. Go, CPython, and the generic parser
+have no registry-level OS restriction. Libmalloc requires macOS.
+
+A **partial** result covers a subset of the allocator's structures. A
+**heuristic** result uses inferred boundaries. Read `partial`, `heuristic`,
+and `levels` in the summary or use the badges in Heap mode.
 
 ### Known limitations
 
-These come from the parser modules (`heap/allocators/*.py`). Each one produces
-a diagnostic instead of a guess.
+Check the summary for diagnostics about unsupported layouts, missing
+metadata, and incomplete reads.
 
-- **ptmalloc2.** The main heap is the region named `[heap]` (for dlmalloc
-  also `[anon:libc_malloc]`), walked as arena 0.
+- **ptmalloc2.** The main arena uses `[heap]`. The parser walks boundary
+  tags and recognizes the 64-bit tcache layouts used by glibc 2.26–2.29
+  and 2.30 and later. It handles the safe-linking added in glibc 2.32.
+  When it locates `main_arena` in writable glibc memory, it can walk
+  fastbins and the unsorted, small, and large bins.
   - *Thread arenas* are found through the `main_arena.next` ring or, when
     `main_arena` is not available, by scanning `HEAP_MAX_SIZE`-aligned
     (64 MiB on 64-bit, 1 MiB on 32-bit) anonymous writable maps for a valid
@@ -81,38 +86,125 @@ a diagnostic instead of a guess.
     enumerated. An i386 glibc built with `MALLOC_ALIGNMENT == 16` is not
     handled. Corrupt headers are skipped by resyncing to the next plausible
     header, and the diagnostic names the address.
+- **dlmalloc.** The parser can walk `[heap]` and `[anon:libc_malloc]`.
+  It uses `CINUSE` for the current chunk's state and assigns free chunks
+  a `smallbin` or `treebin` label by size.
 - **scudo.** `[anon:scudo:secondary]` mappings are listed but their
   `LargeBlock::Header` is not decoded. BatchClass blocks (ClassId 0) and the
   per-class `TransferBatch` free lists are not walked, so no free lists are
   produced. A ClassId needs at least two headers on its stride to be walked.
   Realigned (`memalign`) chunks may come out as `unknown`.
-- **mallocng.** mallocng has no free lists (state lives in the masks), so none
-  are reported. The `malloc_context` is not located.
+- **mallocng.** The parser checks the back-pointer from metadata to the
+  group. It uses `avail_mask` and `freed_mask` for slot state. It does
+  not locate `malloc_context` or report free lists.
 - **jemalloc.** The rtree and the `edata_t` extent metadata are not walked. A
   mapping whose stride cannot be inferred is reported as a region only.
+  Inferred slots use the jemalloc 5.x size-class table and have confidence
+  of at most 0.6.
 - **generic.** Nothing about allocation state, free lists or metadata is inferred.
-- Windows NT heaps (`_HEAP`) and macOS libmalloc are not supported; the
-  Windows segment heap is (see [Windows segment heap](#windows-segment-heap)).
-- Since 2026-11-20 the Windows NT heap is supported as well (`nt_heap`, see
-  [Windows NT heap](#windows-nt-heap)); macOS libmalloc is still not.
 
-### Fallback
+## Go runtime heap
 
-`analyze_heap` never raises on a parse failure. It tries the detected allocator
-first, then the other candidates in score order, and finally `generic`. Every
-attempt is recorded in `coverage.analysis` (`requested`, `detected`, `chosen`,
-`fell_back`, `attempts`), and every failed attempt adds a line to
-`diagnostics`. The only error is an unknown allocator name.
+Use a mapped process capture that includes the Go arenas and anonymous
+writable mappings outside the arenas. Go stores its span metadata outside
+the arenas. A capture of arena bytes alone can contain objects but lack the
+metadata required to identify their boundaries.
+
+```bash
+memdiver heap detect capture.msl
+memdiver heap summary capture.msl --allocator golang --json
+memdiver heap chunks capture.msl --allocator golang --state free
+```
+
+The parser includes layouts for 64-bit Go 1.18–1.26. It uses build information
+from the capture when available. It validates candidate `mspan` records
+against the captured mappings and selects the layout that validates the most
+records. This works with stripped executables.
+
+Automatic detection looks for an anonymous writable mapping at a runtime
+arena hint. If the runtime chooses an arena base outside those hints, select
+`golang` explicitly. The parser can validate spans in eligible unhinted
+mappings. Check the diagnostics to see which spans it could identify.
+
+MemDiver uses validated entries from the runtime's `heapArena.spans` tables
+when it can locate the tables. Validated records found by scanning can cover
+spans without a located table. Check the summary diagnostics for missing tables
+and chunk limits. In the JSON summary, `coverage.spans_from_table` and
+`coverage.spans_scan_only` count spans by source. The coverage fraction
+describes captured pages for which the parser has evidence of use. It does
+not measure coverage of all pages in the live heap.
+
+Each reported chunk describes an object slot. MemDiver finds the slot from
+the span metadata. For profiles that use an in-slot type header, the reported
+user range starts after the header. MemDiver uses the span's allocation
+cursor and bitmap to classify slots. A slot below the allocation cursor
+is allocated. At or above the cursor, a readable bitmap gives its state.
+Manual spans and slots that require unreadable bitmap bytes have unknown
+state. A free slot can contain residual bytes.
+
+Heap annotations can identify the slot that contains a finding. In
+[sibling analysis](../vol3/SIBLINGS.md), pointer propagation and Go span
+pairing can align objects across captures. The current Go parser does not
+support the `user_data` filter or incremental heap-aware reduction.
+
+## macOS libmalloc
+
+Use `--allocator libmalloc` to inspect a macOS capture that preserves malloc
+VM tag names. The region list identifies classes such as Nano, Tiny, Small,
+Medium, and Large.
+
+MemDiver can decode the supported Small magazine layout in little-endian
+arm64 and x86-64 captures. The parser requires aligned 8 MiB regions and
+readable block metadata. It reports blocks marked free as free. A clear
+free bit leaves the state unknown because the magazine cache can retain
+freed blocks. Other classes provide region attribution only.
+
+[Apple XNU VM tags](https://github.com/apple-oss-distributions/xnu/blob/main/osfmk/mach/vm_statistics.h)
+
+## Rust process dumps
+
+Open the process dump in Heap mode. Rust lets an application choose its global
+allocator. Programs using Rust's `System` allocator use the platform's
+allocation API, so the available heap detail depends on that implementation and
+on which pages the capture contains.
+[Rust `System` allocator documentation](https://doc.rust-lang.org/std/alloc/struct.System.html)
+
+| Captured process | Heap mode support |
+|---|---|
+| Linux with glibc | ptmalloc2 analysis. |
+| Windows | NT Heap or Segment Heap analysis where MemDiver supports the captured heap layout. |
+| Android using Scudo | Partial analysis of Primary chunks in captured regions. |
+| macOS using libmalloc | Region attribution when the capture preserves malloc VM tag names, with block boundaries for supported Small magazine regions. |
+
+For a controlled check, compile `tests/fixtures/rust_system_heap.rs` on the
+target platform. Redirect stdout to a file while leaving stdin open. When the
+program prints `READY` and its PID, take a process snapshot before pressing
+Enter. The fixture's printed addresses belong to that exact process run.
+Run `python -m tests.fixtures.check_rust_system_heap DUMP MANIFEST ALLOCATOR`
+from a MemDiver checkout, passing the stdout file as `MANIFEST` and the
+expected parser kind (for example, `ptmalloc2`) as `ALLOCATOR`.
+
+## Fallback
+
+In automatic mode, `analyze_heap` tries candidates with a positive score
+in rank order. It appends `generic` when that parser is absent from the
+ranked list. With an explicit allocator, it tries that parser first and
+uses `generic` as the fallback. A libmalloc layout can
+be usable when it contains identified regions without decoded chunks.
+
+Check `coverage.analysis` for the requested, detected, and chosen allocator
+and the list of attempts. Check `diagnostics` for parser failures. An unknown
+allocator name raises an input error. Opening the source can also fail.
 
 ## CPython (pymalloc)
 
-A Python process allocates in two layers. Requests of at most 512 bytes (almost
-every object: `str`, `tuple`, `bytes`, `int`, `dict`, frames, small buffers) are
-served by CPython's own **pymalloc** (`Objects/obmalloc.c`); larger ones go to
-`PyMem_RawMalloc`, which is glibc `malloc`. pymalloc takes its memory as
-anonymous `mmap` **arenas**, not as malloc chunks, so a ptmalloc2 walk of a
-Python process never sees the objects that make up most of its heap. The
-`cpython` allocator reads both layers.
+In a standard 64-bit CPython build with pymalloc enabled, pymalloc serves
+requests of up to 512 bytes. It groups blocks into pools and arenas.
+Larger requests use the raw allocator, such as glibc's `malloc` on Linux.
+
+A native malloc parser cannot recover the Python blocks inside each
+pymalloc arena. Select `cpython` to inspect the pools and blocks. The layout
+can also include chunks from a supported native allocator.
 
 ### Layout
 
@@ -334,26 +426,26 @@ run forced to `--allocator ptmalloc2` (the old auto verdict) dropped 48 of the
 
 ## Windows segment heap
 
-Since Windows 10 19H1 the default heap of a modern process is a **segment
-heap** (`_SEGMENT_HEAP`); on Windows 11 build 26200 every process heap we have
-examined is one. `--allocator segment_heap` forces it, and `auto` selects it on
-a Windows process (`ntdll.dll` mapped or a `windows` platform) that holds a
-validated segment heap. The parser is `heap/allocators/segheap*.py`. The pieces
-it shares with a future NT heap parser (gating, page-cached reads, signature
-scan, PEB walk) are in `heap/allocators/winheap_common.py`.
+A Windows process can use a segment heap (`_SEGMENT_HEAP`) as its process
+heap. All Windows 11 build 26200 process heaps in the examined captures
+used this layout. Use `--allocator segment_heap` to select the parser.
+Automatic detection uses the platform and the validated heap metadata.
+
+The segment and NT heap parsers share target checks, cached reads, heap
+discovery, and the PEB walk in `heap/allocators/winheap_common.py`.
 
 ```bash
 memdiver heap summary ssh.msl                          # auto: segment_heap
 memdiver heap summary ssh.msl --allocator segment_heap --json
-memdiver heap at ssh.msl 0x20000123c0                  # component / block of a key VA
+memdiver heap at ssh.msl --va 0x20000123c0                  # component / block of a key VA
 ```
 
 ### Structures
 
-- **Discovery.** A page-granular scan for `Signature == 0xDDEEDDEE` at `+0x10`
-  is the primary path, because a minidump-derived `.msl` keeps no PEB. When a
-  stored thread register with the TLS role (`x18` on ARM64, `gs_base` on amd64)
-  leads to a TEB, `TEB+0x60 -> PEB.ProcessHeaps` is read as well. A header
+- **Discovery.** The parser scans captured pages for the segment heap
+  signature. If a captured TLS register leads to a readable Thread
+  Environment Block (TEB), the parser also checks `PEB.ProcessHeaps`.
+  This uses `x18` on ARM64 or `gs_base` on amd64. A header
   becomes a heap only when one **layout profile's self-pointers** all hold:
   both `SegContexts[i].Heap` point back at it, `SegContexts[0].LfhContext` and
   `.VsContext` point at the heap's own members, and `LfhContext.BackendCtx`
@@ -510,9 +602,8 @@ memdiver heap summary notepad.msl --allocator nt_heap --json
   only when its self-pointers hold; a refused one is named in
   `coverage.ntheap.refused` and contributes no chunk.
 - **Score.** When the PEB is readable it alone decides: an NT heap scores 1.0
-  only if it is `PEB.ProcessHeap`, else 0.5. Without a readable PEB (a
-  minidump-derived `.msl` keeps none), a heap with an active LFH or at least
-  256 KiB committed scores 1.0. It then ties a segment heap, and the segment
+  only if it is `PEB.ProcessHeap`, else 0.5. Without a readable PEB, a heap
+  with an active LFH or at least 256 KiB committed scores 1.0. It then ties a segment heap, and the segment
   heap wins by priority. Smaller NT heaps score 0.5.
 
 ### Chunks
@@ -582,9 +673,9 @@ as `heap_policy="off"`.
 
 `virtual_address` alignment does not apply across distinct Windows processes:
 their heap addresses differ, so the policy's precondition fails with "no user
-data mapped". Because neither kind is `reduce_ready`, the automatic session
-reduce (`auto`) does not select them; an explicit `user_data` works. Go heaps
-(`golang`) are still refused.
+data mapped". The segment heap supports automatic session reduction. The NT heap
+supports explicit `user_data` filtering but does not support incremental
+heap reduction on its own.
 
 ### Session reduce on a Windows heap
 
@@ -644,11 +735,12 @@ returns `None` when the source is not a minidump `.msl` with a parsed heap.
 Synthesis uses it for its heap-bounded stages (module, static-data anchor,
 thread root) before falling back to the window.
 
-On real Windows OpenSSH dumps the bounded search finds no module-rooted path:
-the object chain above each key is referenced only from thread stacks. The
-window paths that do prove there are adjacency paths, which rely on the same
-allocation order in every session. The bounded search therefore stays opt-in,
-and plugin synthesis for Windows processes keeps the window default.
+On the Windows OpenSSH captures used for validation, the bounded search
+found no common module-rooted path to the keys. The synthesis results
+include static-data and thread-rooted paths. The window fallback can
+also find paths that cross block boundaries and depend on repeated
+allocation order. Check which path kind the recipe records before
+testing it on a different capture. See [Plugin synthesis](../vol3/SYNTHESIS.md#recipe-v2).
 
 ## Roles and states
 
@@ -660,22 +752,23 @@ and plugin synthesis for Windows processes keeps the window default.
 | `free` | Released to a bin or free list (or marked free in a mask) |
 | `cached` | Parked in a fast cache (glibc tcache, fastbin). Its in-use bit still says *allocated* although the program freed it. |
 | `quarantined` | Held back from reuse (scudo quarantine) |
-| `unknown` | Boundaries known, state not (jemalloc slots, `generic`, low-confidence scudo slots) |
+| `unknown` | The parser can report a boundary but cannot determine the allocation state. |
 
-`free`, `cached` and `quarantined` count as **freed**. Bytes in a freed chunk
-are stale.
+`free`, `cached`, and `quarantined` count as **freed** for heap
+annotations. These chunks can retain bytes from previous allocations.
 
 ### Byte roles
 
-Each heap byte has exactly one role. The numeric values are stable, because
-they are stored in role maps and in `heap_roles.npz`.
+The role map assigns one role to each classified byte. Unclassified bytes
+have role `NONE`. The numeric values are stored in role maps and in
+`heap_roles.npz`.
 
 | Value | Role | Meaning |
 |---|---|---|
 | 1 | `chunk_header` | Allocator header in front of the user bytes (and mallocng's in-band slot header) |
-| 2 | `user_data` | Bytes handed to the program in an in-use chunk |
+| 2 | `user_data` | Chunk payload that the parser has not classified as freed |
 | 3 | `free_link` | fd/bk pointers, tcache `next` / `key`, fastbin `fd` |
-| 4 | `free_data` | Stale payload left in a freed chunk |
+| 4 | `free_data` | Payload of a chunk classified as freed |
 | 5 | `allocator_meta` | `tcache_perthread_struct`, mallocng `meta` / group headers |
 | 6 | `top` | glibc top chunk (the unallocated tail of the heap) |
 | 7 | `slack` | Bytes of a chunk after its user data |
@@ -689,7 +782,7 @@ Bytes outside every chunk have role `none` and are left out of role runs.
 ### CLI
 
 `memdiver heap <action> DUMP` takes the same options for every action:
-`--allocator {auto,ptmalloc2,dlmalloc,scudo,mallocng,jemalloc,generic}`,
+`--allocator NAME`,
 `--base-va` (for flat raw dumps), `--json`, `-o FILE`, and the usual key-material
 flags for encrypted `.msl` files.
 The Windows heaps are selected the same way: `--allocator segment_heap` or
@@ -720,8 +813,9 @@ unchanged. See the [CLI reference](cli_reference.md) for every flag.
 
 ### Web UI: heap mode
 
-The **mode banner** at the top of the workspace now has a third mode, **Heap**,
-next to verification and exploration. Heap mode is exploration plus:
+Open a process capture and select **Heap** in the mode selector. If the
+hex viewer shows the raw bytes of a Memory Slice file, Heap mode switches
+it to the packed memory view. The workspace shows:
 
 - a **Heap** side tab (opened on entering the mode) with the allocator badge,
   its confidence, the *Partial* / *Heuristic* tags, the platform and version
@@ -735,14 +829,15 @@ next to verification and exploration. Heap mode is exploration plus:
   with a tick, and a heap legend. The **Heap layer** button in the hex toolbar
   hides the layer if you want to read the plain bytes.
 
-The allocator selector defaults to *Auto-detect*. Choosing another allocator
-discards everything derived from the previous one. See the
-[web UI tour](web_ui_tour.md#heap-mode).
+The allocator selector defaults to **Auto-detect**. For a Go capture choose
+**Go runtime (mheap)**. For a tagged macOS capture choose **macOS libmalloc**.
+Changing the allocator clears the previous heap results. See the
+[Web UI tour](web_ui_tour.md#heap-mode).
 
 The REST routes behind the mode are `GET /api/heap/{detect,summary,chunks,chunk-at,free-lists,roles}`.
-Each takes `dump_path`, `allocator`, `base_va` and the usual key material. Bad
-input (unknown allocator, view or state) returns `400` and a missing dump
-returns `404`.
+Each takes `dump_path`, `allocator`, and optional `base_va`. An invalid
+view, state, or byte window returns HTTP 400. A missing dump returns
+HTTP 404. An allocator name outside the schema returns HTTP 422.
 
 ### MCP
 
@@ -779,8 +874,9 @@ accepts a path or an already open `DumpSource`. `regions` restricts parsing to
 mappings whose name matches one of the given fnmatch patterns (`[` is literal,
 so `"[heap]"` works). The surface payloads are also available directly:
 `memdiver.heap_summary_result(memdiver.ToolSession(), "capture.msl")`, and the
-same pattern works for the other five producers. To rank allocators without
-parsing, call `memdiver.detect_allocator(source)`.
+same pattern works for the other five producers. To get the ranked
+detection result, call `memdiver.detect_allocator(source)`. Some probes
+read and validate allocator structures as part of detection.
 
 Layouts are cached per dump file (path, mtime, size, region filter and every
 option), and the cache holds 8 entries. Treat a returned layout as read-only.
@@ -822,18 +918,26 @@ policy**:
 |---|---|
 | `annotate` (default) | Every candidate region gets a `heap` block: `role_counts`, `chunk` (`slab_start`, `size`, `state`, `agree`, `offset_in_chunk`), `residual` and `agreement`. **The candidate set and every score are unchanged.** |
 | `mask` | Additionally removes bytes whose consensus role is `chunk_header`, `free_link`, `allocator_meta` or `top` before the reduction. A region touching metadata gets a `-0.5` score adjustment, and one lying entirely in live user data gets `+0.1`. `mixed` is never masked, because disagreement is not evidence of metadata. Requires `heap_roles.npz`; without it the stage fails with a precondition error. |
-| `off` | Ignores heap roles. The output is exactly what it was before 0.10.0. |
+| `user_data` | Keeps user payload and freed data when the allocator supports the filter. |
+| `off` | Ignores heap roles during reduction. |
 
 ```bash
 memdiver consensus snapshots/*.msl -o consensus.json --allocator auto
 memdiver analyze-candidates snapshots/*.msl --heap-policy mask -o candidates.json
 ```
 
-New `--heap-policy user_data` (CLI, MCP, REST, key finders) uses the heap as a filter: it keeps only bytes inside heap chunk user data; freed slots are kept and flagged `heap.freed`; each candidate lists its overlapping chunks in `heap.chunks[]`; the removed bytes are counted in `stages.heap_outside_user_data`. ptmalloc2 and (since 2026-11-20) cpython; other allocators and empty heap maps are refused. Measured 2026-11-20 on the in-repo samples (single dumps, entropy-only): wolfSSH client 3,504 → 1,888 candidate bytes (-46 %), libssh client 9,560 → 9,392, with the same known keys covered as under `annotate`. Go heaps are not enabled (no real-data proof yet). The Web UI policy selectors (candidate filters, pipeline thresholds, key finders) offer it since 2026-11-20.
+Use `--heap-policy user_data` to keep heap payload bytes. The filter
+keeps freed slots and marks them with `heap.freed`. The result lists
+overlapping chunks in `heap.chunks[]` and counts removed bytes in
+`stages.heap_outside_user_data`.
 
-Since 2026-11-20 `user_data` is also accepted for the Windows `segment_heap` and `nt_heap` (see [user_data on a Windows heap](#user_data-on-a-windows-heap)); they are not `reduce_ready`, so the automatic session reduce does not pick them, and `golang` is still refused.
+This filter requires a nonempty heap map from `ptmalloc2`, `cpython`,
+`segment_heap`, or `nt_heap`. Incremental heap reduction has its own
+support rules. See [Session reduce on a Windows heap](#session-reduce-on-a-windows-heap).
 
-Update (2026-11-21): `segment_heap` is `reduce_ready`, so the automatic session reduce picks it (see [Session reduce on a Windows heap](#session-reduce-on-a-windows-heap)); `nt_heap` is still not.
+On 2026-11-20, an entropy-only scan of the repository samples reduced
+candidate bytes from 3,504 to 1,888 for wolfSSH and from 9,560 to 9,392 for
+libssh. Both scans kept the known-key coverage of `annotate`.
 
 `consensus` (MCP / library) and `memdiver consensus` (CLI) accept `align_by`/`--align-by`, `frames`/`--frames private` and `propagate`/`--propagate`, the same options as `analyze-candidates`. Non-default values are echoed in the result and in `consensus.json`, and the slab-to-VA layout is written to `slab_layout.json` (`slab_layout_path`, null for a flat build); `memdiver.engine.slab_layout.slab_offset_to_va` turns a hit offset back into its VA. These options need the batch path and are refused together with `persist_welford` (code `consensus.options_need_batch`). The web runner is unchanged.
 
@@ -842,11 +946,10 @@ Update (2026-11-21): `segment_heap` is `reduce_ready`, so the automatic session 
 `search-reduce` over a saved `--state` session, see
 [Allocator-aware search-reduce](#allocator-aware-search-reduce).
 
-**`residual: true`** means the region starts in a freed chunk (`free`, `cached`
-or `quarantined`). A high-entropy residual is often a real key that the program
-freed without wiping, so it is evidence about the key's lifecycle, not live
-state. Masking does not remove residuals. Only allocator-owned bytes are
-masked.
+**`residual: true`** means the region starts in a chunk classified as
+`free`, `cached`, or `quarantined`. The bytes can come from an earlier
+allocation. Verify the bytes independently before identifying them as
+key material. The metadata mask preserves freed payload bytes.
 
 ### Allocator-aware search-reduce
 
@@ -886,11 +989,13 @@ stderr names the source and then prints a single status line, for example
 projection files are missing, the merge runs over the rest; the report lists
 them in `missing_projections` and stderr adds a warning.
 
-| `--allocator` | `annotate` (default) | `mask` | `off` |
-|---|---|---|---|
-| `auto` / a reduce-ready name, heap `ok` | regions get `heap` blocks; payload gains `heap`, `heap_status`, `thresholds.allocator` | metadata bytes removed (`stages.heap_masked`) | historical payload |
-| `auto` / a reduce-ready name, heap unavailable (raw dumps, other allocator, error) | stderr warning, regions unannotated, `heap.status` says why | precondition error naming the status, exit 2 | historical payload |
-| `off` | historical payload (no `heap` key) | argument error, exit 2 | historical payload |
+| Allocator selection | `annotate` (default) | `mask` | `user_data` | `off` |
+|---|---|---|---|---|
+| `auto` or a reduction-ready name, usable heap | Include heap annotations. | Remove metadata bytes. | Keep user and freed data when the resolved allocator and role map support it. | Ignore heap roles during reduction. |
+| `auto` or a reduction-ready name, unavailable heap | Warn and report the heap status. | Fail with a precondition error. | Fail with a precondition error. | Ignore heap roles during reduction. |
+| `off` | Omit heap annotations. | Reject the arguments. | Reject the arguments. | Ignore heap roles during reduction. |
+
+The CLI exits with status 2 for these precondition and argument errors.
 
 The payload's `heap` block holds the status, the merge report (`allocator`,
 `coordinate`, `source`, `dumps_recorded`, `dumps_folded`, `chunk_count`,
@@ -968,9 +1073,10 @@ the target's architecture is not detected as arm64 (no MSL header, no ELF
 machine, no `lib64` paths), tags are not stripped. In that case use an `.msl` or
 core file, which records the architecture.
 
-**`partial` or `heuristic` badge.** This is expected for scudo, jemalloc and
-`generic`. Chunks the parser cannot see are not listed, and their bytes have
-role `none`. Read the diagnostics before concluding that a region is unused.
+**`partial` or `heuristic` badge.** See the
+[allocator table](#supported-allocators) for the flag and its meaning.
+Unclassified bytes have role `none`. Check the diagnostics and capture
+coverage before concluding that a region is unused.
 
 **Fell back to another allocator.** `coverage.analysis.fell_back` is `true` and
 a diagnostic such as `fell back from ptmalloc2 to generic` explains why. This

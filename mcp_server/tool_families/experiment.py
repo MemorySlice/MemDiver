@@ -1,8 +1,4 @@
-"""MCP tools: verify, experiment, capture.
-
-Moved verbatim out of ``create_server`` (H12 move-only split); ``register``
-defines them in the order ``create_server`` always used.
-"""
+"""Register MCP tools for candidate verification, capture experiments, and single captures."""
 
 import json
 from typing import List, Optional
@@ -14,7 +10,7 @@ from ._context import ToolContext
 
 
 def register(mcp, ctx: ToolContext) -> None:
-    """Register the MCP tools for: verify, experiment, capture."""
+    """Register the tools and use the session's region filter for experiments."""
     _session_region_filter = ctx.session_region_filter
 
     # ------------------------------------------------------------------
@@ -31,6 +27,7 @@ def register(mcp, ctx: ToolContext) -> None:
         view: Optional[str] = None,
         key_file: Optional[str] = None, passphrase: Optional[str] = None,
         kem_key_file: Optional[str] = None,
+        include_coverage: bool = False,
     ) -> str:
         """Verify a candidate key read at an offset decrypts a known ciphertext.
 
@@ -39,12 +36,14 @@ def register(mcp, ctx: ToolContext) -> None:
         addresses; encrypted containers are decrypted with the key material.
         AEAD ciphers (GCM, ChaCha20-Poly1305) authenticate a real record via the
         optional ``nonce_hex`` / ``aad_hex`` / ``tag_hex`` parameters.
+        Set ``include_coverage`` to report captured and requested byte counts.
         """
         from memdiver.app.key_material import key_material_kwargs
         return json.dumps(tools_pipeline.verify_key_result(
             dump_path=dump_path, offset=offset, length=length,
             ciphertext_hex=ciphertext_hex, cipher=cipher, iv_hex=iv_hex,
             nonce_hex=nonce_hex, aad_hex=aad_hex, tag_hex=tag_hex, view=view,
+            include_coverage=include_coverage,
             key_material=key_material_kwargs(key_file, passphrase, kem_key_file),
         ))
 
@@ -58,24 +57,18 @@ def register(mcp, ctx: ToolContext) -> None:
         kem_key_file: Optional[str] = None,
         force_memory: bool = False,
     ) -> str:
-        """Run the full spawn→dump→consensus→verify→emit experiment.
+        """Run a capture experiment and export its results.
 
-        Requires a usable local dump tool. frida-tools and memslicer come
-        with the optional ``capture`` extra; LLDB comes from the OS. Returns a
-        ``capture.extra_required`` CapabilityError (remedy: pip install
-        'memdiver[capture]') when a requested frida/memslicer backend is
-        missing or unusable, and ``missing_backend`` when no requested tool is
-        available otherwise.
+          The experiment captures repeated runs of the target, compares
+          them, and checks candidates. It requires a local capture tool.
+          The optional capture extra supplies Frida Tools and MemSlicer.
+          The operating system supplies LLDB.
 
-        ``region_filter`` (``.msl`` only; a comma list of region categories
-        such as ``"heap,stack"``, or a ``"regions=..."`` note) analyses through the region VIEW filter, so offsets are
-        filtered-view offsets; omitted, the session's filter applies and
-        ``"all"`` explicitly disables it.
-
-        ``force_memory`` overrides the memory-budget guard: an over-budget
-        consensus build is refused with code ``memory_budget_exceeded``
-        (``estimate_bytes`` / ``budget_bytes`` in the error) unless
-        ``force_memory=true``.
+          In ``.msl`` analysis, a supplied region filter changes the view
+          and its offsets. Omit the filter to use the session setting, or
+          pass ``all`` to turn that setting off. An over-budget consensus
+          build reports ``memory_budget_exceeded``. Set ``force_memory``
+          to continue without that check.
         """
         from memdiver.app.key_material import key_material_kwargs
         return json.dumps(experiment_orchestration.experiment_result(

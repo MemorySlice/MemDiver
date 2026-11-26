@@ -1,74 +1,17 @@
 #!/usr/bin/env python3
-"""Generate the committed pcap-oracle e2e fixture: a matched (pcap, .msl) pair.
+"""Generate and verify the matching TLS 1.3 PCAP and synthetic MSL fixture.
 
-The goal is a *committed, self-verifying* fixture that proves — through the exact
-same ``search-reduce -> brute-force`` path the web pipeline runs — that a TLS key
-recovered from a synthetic memory dump decrypts a REAL captured TLS 1.3 session.
+Copy the local OpenSSL capture and place its known server traffic
+secret in the captured page of a synthetic MSL. The secret's zero-based
+offset in the dense VAS view is on the candidate grid. Use fixed
+fixture metadata and page fill so regeneration produces the same files.
 
-Ground truth
-------------
-Everything here is anchored to one real OpenSSL TLS 1.3 run:
-
-    .../TLS13/100_iterations_Abort_KeyUpdate/openssl/openssl_run_13_1/
-
-``session_tls13.pcap`` is a byte-for-byte copy of that run's ``traffic.pcap``.
-The embedded secret is that session's real ``SERVER_TRAFFIC_SECRET_0`` (32 bytes),
-read from its ``keylog.csv``. (In this KeyUpdate-abort run the *server* traffic
-secret is the TRAFFIC_SECRET_0 the pcap oracle confirms; ``CLIENT_TRAFFIC_SECRET_0``
-does not decrypt any captured application-data record and is therefore NOT used.)
-
-Two invariants make the fixture actually reproduce a hit in the real pipeline
-------------------------------------------------------------------------------
-1. **N = 1 (a single .msl).** ``engine/candidate_pipeline.py`` sets
-   ``MIN_N_FOR_VARIANCE = 3``: with fewer than 3 dumps ``reduce_search_space``
-   cannot compute a meaningful cross-dump variance (Welford's population
-   variance at n=1 is zero everywhere), so it BYPASSES the variance + alignment
-   filters and reduces on Shannon entropy alone. A single random-filled page
-   therefore survives reduction and reaches the brute-force grid. Feeding >1
-   dump would instead demand a real variance signal we cannot synthesise here.
-
-2. **Stride-8-aligned absolute offset.** ``engine/candidate_grid.py``
-   ``iter_region_grid`` snaps candidate offsets to an ABSOLUTE stride grid:
-   ``first_offset = ceil(r_start / stride) * stride``, then steps by ``stride``.
-   With the default ``stride = 8`` the embedded secret is only ever *tested* if
-   its offset in the reference byte stream is a multiple of 8. We embed it at a
-   deliberately 8-aligned page offset (``_SECRET_OFFSET``); because the single
-   region's page is all-CAPTURED, the ``view="vas"`` offset equals the page
-   offset, so the reference-stream offset stays 8-aligned.
-
-The reference-stream coordinate is the ``.msl`` ``view="vas"`` projection
-(``MslDumpSource.read_all()`` default): a flattened concatenation of CAPTURED
-page runs. For our single 1-page region that is simply the 4096-byte page, so
-page offset == vas offset == reference.bin offset.
-
-Self-check (runs before anything is committed)
-----------------------------------------------
-``main()`` builds the pcap + .msl into a temp dir and drives BOTH producer paths
-the web pipeline can take, asserting the same ``confirmed_by == "pcap"`` /
-``key_hex == secret`` hit at ``_SECRET_OFFSET`` on each:
-
- 1. N=1 (single .msl) — the reduce->brute-force path::
-
-        tools_pipeline.search_reduce(num_dumps=1)   # == pipeline_runner._run_reduce
-        tools_pipeline.brute_force(pcap_path=...)    # == pipeline_runner._run_brute_force
-
- 2. N=2 (the fixture MSL + a byte-identical copy) — the FULL consensus path the
-    browser spec actually folds, which prepends the real consensus stage::
-
-        tools_pipeline.consensus(persist_welford=True)  # == pipeline_runner._stage_consensus
-        tools_pipeline.search_reduce(num_dumps=2)        # 2 < MIN_N_FOR_VARIANCE => entropy-only
-        tools_pipeline.brute_force(pcap_path=...)
-
-The committed ``matched.msl`` / ``session_tls13.pcap`` / ``manifest.json`` are
-written ONLY if BOTH assertions pass, so a committed fixture is always one the
-real pipeline (N=1 or the N=2 browser path) can reproduce.
-
-Deterministic + re-runnable: the page fill uses a fixed RNG seed and the MSL
-UUID/timestamp are held constant, so regenerating produces byte-identical output.
-
-Run from anywhere:
-
-    /path/to/python tests/e2e/fixtures/pcap/generate.py
+Before publishing the fixture files, run candidate reduction and
+capture verification with one dump. Also check the browser path,
+which first folds two identical dumps into consensus. Both paths use
+entropy-only reduction because they have fewer than three inputs.
+Require each verification result to identify the expected key
+and offset.
 """
 
 from __future__ import annotations

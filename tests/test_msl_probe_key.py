@@ -94,7 +94,7 @@ class _RefusedView:
 
 @pytest.fixture
 def no_full_pass(monkeypatch):
-    """Fail the test if the probe runs the whole-file tag pass or builds a view."""
+    """Reject any whole-file tag verification or decrypted view during the probe."""
     def refuse(*_a, **_k):
         raise AssertionError("probe_key must not run the full AEAD pass")
     monkeypatch.setattr(reader_mod, "verify_tag_streaming", refuse)

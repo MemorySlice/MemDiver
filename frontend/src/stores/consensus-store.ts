@@ -179,21 +179,8 @@ interface ConsensusState {
 }
 
 /**
- * Which build is the CURRENT one.
- *
- * `useConsensusRun`'s in-flight flag stops a second build being started from
- * the four affordances that offer one, but it is not — and cannot be — the
- * whole answer: `runConsensus` is a store action and anything holding the
- * store can call it directly, which is exactly how the dump list used to issue
- * a build the flag never saw. Two builds in flight then race, and because the
- * responses land in whatever order the server finishes them, the EARLIER one
- * could overwrite `consensusId` / `builtFrom` / `builtNormalized` and leave the
- * viewers projecting a superseded build onto the grid.
- *
- * A generation counter answers that at the only place it can be answered — the
- * moment a response is about to be written. Module scope rather than store
- * state because nothing renders it: it is bookkeeping about this client, the
- * same argument `multi-hex-store`'s retry timers make.
+ * Track the most recent build request. Its generation controls which
+ * response can update the current consensus, error and loading status.
  */
 let runGeneration = 0;
 

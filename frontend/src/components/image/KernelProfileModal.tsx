@@ -8,7 +8,7 @@ import { formatBytes } from "@/utils/format-bytes";
 import { FileBrowser } from "@/components/wizard/FileBrowser";
 import { profileAttempts } from "./failure-details";
 
-const button = "rounded border border-[var(--md-border)] px-3 py-2 hover:bg-[var(--md-bg-hover)]";
+const button = "rounded border border-[var(--md-border)] px-3 py-1.5 hover:bg-[var(--md-bg-hover)]";
 const install = 'pip install "memdiver[image]"';
 
 export function KernelProfileModal({ image, probe, message, onClose, onRetry, onIsf, onFallback }: {
@@ -26,6 +26,7 @@ export function KernelProfileModal({ image, probe, message, onClose, onRetry, on
   const [copied, setCopied] = useState("");
   const attempts = profileAttempts(message, probe?.profile.attempts);
   const banner = probe?.banners?.find((candidate) => candidate.trim()) || probe?.profile.banner;
+  const report = [image, banner, ...attempts.map(([source, outcome]) => `${source} — ${outcome}`), message].filter(Boolean).join("\n");
   async function copy(value: string) {
     try {
       await navigator.clipboard.writeText(value);
@@ -36,9 +37,9 @@ export function KernelProfileModal({ image, probe, message, onClose, onRetry, on
   }
   return (
     <Modal title={t("kernelModal.title")} onClose={() => browsing ? setBrowsing(false) : onClose()}
-      testId="kernel-profile-modal" wide icon="status-warning"
+      testId="kernel-profile-modal" wide maxWidth={820} topAligned icon="status-warning"
       footer={<div className="flex w-full justify-between">
-        <button className={button} onClick={() => void copy([image, message].join("\n"))}><SessionIcon name="copy" /> {t("kernelModal.copyReport")}</button>
+        <button className={button} onClick={() => void copy(report)}><SessionIcon name="copy" /> {t("kernelModal.copyReport")}</button>
         <button className={button} onClick={onClose}>{t("kernelModal.back")}</button>
       </div>}>
       <div className="space-y-4">
@@ -57,20 +58,20 @@ export function KernelProfileModal({ image, probe, message, onClose, onRetry, on
               const hit = /^hit(?:\b|:)/i.test(outcome);
               const missed = /^miss(?:\b|:)/i.test(outcome);
               return <tr key={index} className="border-b border-[var(--md-border)]">
-                <th scope="row" className="px-3 py-2">
+                <th scope="row" className="px-3 py-1.5">
                   <span className={`mr-2 ${hit ? "md-text-success" : "text-[var(--md-accent-red)]"}`}>
                     <SessionIcon name={hit ? "check" : "close"} size={13} />
                   </span>
                   {t(`kernelModal.sources.${source}`, { defaultValue: source })}
                 </th>
-                <td className="px-3 py-2">
+                <td className="px-3 py-1.5">
                   <span className={`inline-block rounded-full px-2 py-0.5 text-xs font-semibold
                     ${hit ? "md-bg-success-subtle md-text-success" : missed ? "md-bg-warning-subtle md-text-warning"
                       : "bg-[var(--md-bg-secondary)] md-text-secondary"}`}>
                     {t(hit ? "kernelModal.hit" : missed ? "kernelModal.miss" : "kernelModal.unresolved")}
                   </span>
                 </td>
-                <td className="px-3 py-2 md-text-secondary">{detail === outcome && hit ? "" : detail}</td>
+                <td className="px-3 py-1.5 md-text-secondary">{detail === outcome && hit ? "" : detail}</td>
               </tr>;
             })}</tbody>
           </table>}

@@ -1,9 +1,4 @@
-"""Registry of predefined data structure definitions.
-
-Provides a StructureLibrary with built-in definitions for common
-cryptographic memory layouts (TLS 1.2/1.3 key schedule secrets, SSH-2
-session/exchange hashes, AES key/IV blocks, binary format headers).
-"""
+"""Provide bundled and user-defined descriptions of binary structures."""
 
 import logging
 from pathlib import Path
@@ -101,6 +96,11 @@ _BUILTIN_NAMES = frozenset(s.name for s in _BUILTINS)
 _library: Optional[StructureLibrary] = None
 
 
+def is_builtin_structure(name: str) -> bool:
+    """Check whether this name belongs to the bundled structure library."""
+    return name in _BUILTIN_NAMES
+
+
 def _build_builtin_library() -> StructureLibrary:
     """Return a fresh library populated with only the built-in structures."""
     lib = StructureLibrary()
@@ -110,18 +110,10 @@ def _build_builtin_library() -> StructureLibrary:
 
 
 def _merge_user_structures(library: StructureLibrary) -> None:
-    """Merge user-defined structures into ``library`` without clobbering.
+    """Register user definitions with names absent from the library.
 
-    Collision policy: built-ins take precedence. Because built-ins are
-    registered first, any user structure whose name matches an already
-    registered structure (a built-in, or an earlier user structure) is
-    skipped with a warning rather than overriding it. This keeps built-in
-    behaviour identical and makes name clashes explicit instead of silent.
-
-    Best-effort and fully contained: a missing/unreadable directory or an
-    invalid JSON file is logged and skipped, never raised. The per-file
-    validation lives in :func:`structure_loader.load_user_structures`; this
-    wrapper additionally guards against the loader itself failing.
+    Log a warning and skip a name collision. If loading the user
+    definitions fails, keep the current library.
     """
     try:
         user_structs = structure_loader.load_user_structures(
@@ -148,17 +140,10 @@ def _merge_user_structures(library: StructureLibrary) -> None:
 
 
 def get_structure_library(include_user: bool = True) -> StructureLibrary:
-    """Return the lazily-initialised global structure library.
+    """Return the shared library with bundled and user definitions.
 
-    Built-ins are always registered first. When ``include_user`` is True
-    (the default), user-defined structures from ``~/.memdiver/structures``
-    are additionally merged in; a user structure whose name collides with an
-    existing one is skipped so built-ins always win. Loading user structures
-    is best-effort and never raises (see :func:`_merge_user_structures`).
-
-    Pass ``include_user=False`` to obtain a fresh, uncached built-ins-only
-    library, useful for tests and deterministic callers. The zero-argument
-    call remains backward-compatible and returns the shared singleton.
+    Bundled names take precedence. Set *include_user* to false to get
+    a fresh library with only the bundled definitions.
     """
     global _library
     if not include_user:
@@ -171,21 +156,10 @@ def get_structure_library(include_user: bool = True) -> StructureLibrary:
 
 
 def add_user_structure(struct_def: StructureDef) -> Path:
-    """Persist a user structure and register it in the live singleton.
+    """Write a user definition and return the file path.
 
-    Co-locates the two steps that must always happen together so no caller has
-    to remember the dance: the JSON is written via
-    :func:`structure_loader.save_user_structure` and the definition is
-    registered into the cached library so it is visible immediately, without
-    waiting for a rebuild.
-
-    Built-ins win: a definition whose name matches a built-in is still written
-    to disk (preserving prior behaviour) but is *not* registered over the
-    built-in — exactly how a fresh rebuild would treat it (see
-    :func:`_merge_user_structures`). User-to-user name reuse is allowed and
-    overwrites the earlier user entry, matching an in-place edit.
-
-    Returns the path written by :func:`structure_loader.save_user_structure`.
+    Register it in the live library unless the name belongs to a
+    bundled definition. A matching user definition is replaced.
     """
     path = structure_loader.save_user_structure(struct_def)
     if struct_def.name in _BUILTIN_NAMES:
@@ -202,19 +176,11 @@ def add_user_structure(struct_def: StructureDef) -> Path:
 def remove_user_structure(
     name: str, directory: Optional[Path] = None
 ) -> bool:
-    """Delete a user structure file and unregister it from the live singleton.
+    """Delete a user definition and return whether its file was removed.
 
-    The inverse of :func:`add_user_structure`: removes ``<directory>/<name>.json``
-    (defaulting to the user-structures directory) and unregisters ``name`` from
-    the cached library so callers stop seeing it without a rebuild.
-
-    Built-ins are never removed here: a name owned by a built-in is left
-    registered (it could only have reached the singleton as a built-in, since
-    :func:`add_user_structure` refuses to register over one). Deletion is
-    contained to ``directory`` — a ``name`` that would resolve outside it is a
-    no-op — and any unlink error is logged, never raised.
-
-    Returns True if a user file was actually deleted.
+    Remove the live user entry when its file is gone. Keep the
+    registered definition if the name belongs to a bundled structure.
+    Use the default user directory when *directory* is omitted.
     """
     base = structure_loader.DEFAULT_USER_DIR if directory is None else directory
     base = Path(base)
@@ -228,6 +194,6 @@ def remove_user_structure(
         logger.warning(
             "Failed to delete user structure file %s", path, exc_info=True
         )
-    if name not in _BUILTIN_NAMES:
+    if (deleted or not path.exists()) and name not in _BUILTIN_NAMES:
         get_structure_library().unregister(name)
     return deleted

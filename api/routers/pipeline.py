@@ -1,16 +1,9 @@
-"""HTTP surface for the Phase 25 end-to-end pipeline.
+"""Submit analysis pipelines and inspect their results.
 
-Single-orchestrator design: one ``POST /api/pipeline/run`` endpoint
-accepts a dump list + armed oracle + reduce/brute-force/nsweep/
-emit-plugin params and returns a ``task_id``. Progress streams over
-``/ws/tasks/{task_id}``. Artifact metadata + stage state live on the
-TaskRecord at ``GET /api/pipeline/runs/{task_id}``; individual
-artifacts are downloadable at ``GET /api/pipeline/runs/{task_id}/artifacts/{name}``.
-
-Per-stage endpoints (search-reduce / brute-force / n-sweep by
-themselves) are deferred to v2 per the plan — keeping the surface
-small forces the frontend to treat the pipeline as one coherent
-story and avoids duplicating orchestration in TypeScript.
+A run uses selected capture files and an armed oracle or packet
+capture. The task ID gives access to progress, stage artifacts,
+and the run result. Additional routes inspect saved neighborhoods,
+refine the consensus, infer fields, and resolve source locations.
 """
 
 from __future__ import annotations
@@ -38,6 +31,7 @@ from memdiver.api.services.oracle_registry import (
     OracleNotFound,
     OracleRegistryError,
 )
+from memdiver.engine.capture_session import ImageContributionIssue
 from memdiver.api.models import MemoryOverrideFields, MixedCohortFields, RegionFilterFields
 from memdiver.api.region_filter_resolution import request_region_filter
 from memdiver.api.services.task_manager import TERMINAL_STATUSES
@@ -61,6 +55,7 @@ class ReduceParams(BaseModel):
     block_size: int = 32
     density_threshold: float = 0.5
     min_variance: float = 3000.0
+    order: Literal["offset", "variance"] = "offset"
     entropy_window: int = 32
     entropy_threshold: float = 4.5
     min_region: int = 16
@@ -91,11 +86,9 @@ class NSweepParams(BaseModel):
 
 
 class ScudoParams(BaseModel):
-    """Selects the Android Scudo method for a pipeline run.
+    """Select the Scudo chunk comparison method.
 
-    Its own object rather than an ``allocator`` field: on the consensus routes
-    ``HeapAllocatorFields.allocator="auto"`` only annotates heap roles, while
-    here ``"auto"`` means the first dump must be detected as a Scudo heap.
+    Automatic selection requires Scudo detection on the first dump.
     """
 
     allocator: Literal["scudo", "auto"] = "auto"
@@ -143,8 +136,20 @@ class InferFieldsRequest(BaseModel):
     variance_threshold: Optional[float] = None
 
 
+class HuntExtractionEvidence(BaseModel):
+    image: str
+    artifact: str | None = None
+    pid: int | None = Field(default=None, gt=0)
+    excluded: bool = False
+    failed: bool = False
+    contribution_issue: ImageContributionIssue | None = None
+    captured_bytes: int | None = Field(default=None, ge=0)
+    reused: bool | None = None
+
+
 class PipelineRunRequest(RegionFilterFields, MemoryOverrideFields, MixedCohortFields):
     source_paths: List[str] = Field(..., min_length=1)
+    image_extraction: list[HuntExtractionEvidence] | None = None
     #: Exactly one oracle source must be supplied: an armed BYO oracle from the
     #: registry (``oracle_id``) OR a pcap/pcapng of the same TLS session
     #: (``pcap_path``), which routes the brute-force stage through MemDiver's
@@ -215,17 +220,7 @@ class PipelineRunResponse(BaseModel):
 
 
 def _store_task_dir(manager, task_id: str) -> Optional[Path]:
-    """Return ``artifact_store.root / <task_id>`` for a task, if resolvable.
-
-    The pipeline worker writes every stage's artifacts to
-    ``artifact_store.root / <task_id>`` (see
-    :func:`app.pipeline.pipeline_runner.run_pipeline`, which derives its
-    ``artifact_dir`` from ``params["task_root"]`` — the artifact-store
-    root — joined with ``ctx.task_id``). ``TaskRecord`` intentionally
-    carries no ``artifact_dir`` field, so this is the authoritative way to
-    locate a real run's output on disk. Returns ``None`` when the manager
-    exposes no artifact store (e.g. a lightweight test double).
-    """
+    """Return the task directory under the artifact store root if available."""
     store = getattr(manager, "artifact_store", None)
     root = getattr(store, "root", None)
     if root is None:
@@ -234,13 +229,7 @@ def _store_task_dir(manager, task_id: str) -> Optional[Path]:
 
 
 def _task_artifact_dir_hint(task) -> Optional[Path]:
-    """Extract a caller-supplied ``artifact_dir`` from the task, if any.
-
-    Kept for backward compatibility with callers/tests that hand the
-    handlers a task carrying an explicit ``artifact_dir`` (dict or object).
-    Production ``TaskRecord`` objects have no such field, so this returns
-    ``None`` there and the store-derived path is used instead.
-    """
+    """Read an explicit task artifact directory if one is present."""
     if isinstance(task, dict):
         value = task.get("artifact_dir")
     else:
@@ -249,20 +238,10 @@ def _task_artifact_dir_hint(task) -> Optional[Path]:
 
 
 def _resolve_consensus_state_path(manager, task_id: str, task) -> Optional[Path]:
-    """Locate the persisted ``consensus/state.json`` for a completed run.
+    """Find the saved consensus state file.
 
-    Resolution order:
-
-    1. A genuine registered artifact on the ``TaskRecord`` (the consensus
-       stage registers ``state.json`` under the ``consensus_state`` name /
-       ``consensus/state.json`` relpath), resolved against the store's
-       per-task directory.
-    2. The conventional ``consensus/state.json`` under the store's per-task
-       directory (``artifact_store.root / task_id``).
-    3. An explicit ``artifact_dir`` hint carried on the task, for backward
-       compatibility with callers that pass one directly.
-
-    Returns ``None`` when no candidate exists on disk.
+    Check a registered artifact, the conventional task path, and an
+    explicit artifact directory in that order. Return ``None`` if absent.
     """
     candidates: List[Path] = []
 
@@ -297,14 +276,10 @@ def _build_worker_params(
     task_root: Path,
     oracle_config: Optional[Dict[str, Any]] = None,
 ) -> dict:
-    """Translate the Pydantic request into the plain-dict the worker expects.
+    """Build worker inputs from the validated request and selected oracle configuration.
 
-    ``oracle_config`` is the armed registry entry's configuration, supplied by
-    the caller rather than read off ``request``: it is deliberately NOT a field
-    on ``PipelineRunRequest``. The config is what ``arm()`` strictly validated in
-    a sandbox, so letting a client post one here would hand the worker a config
-    no arm step ever checked. Taking it only from the armed entry keeps the
-    arm-time validation on the path of every run.
+    If extraction evidence is supplied, the included outputs must match
+    the source files in order and have successful process IDs.
     """
     reduce_kwargs = request.reduce.model_dump()
     bf_kwargs = request.brute_force.model_dump()
@@ -345,16 +320,16 @@ def _build_worker_params(
     worker["mixed_ok"] = request.mixed_ok
     if request.scudo is not None:
         worker["scudo"] = request.scudo.model_dump()
+    if request.image_extraction is not None:
+        inputs = [entry for entry in request.image_extraction if not entry.excluded]
+        if [entry.artifact for entry in inputs] != request.source_paths or any(entry.pid is None or entry.failed for entry in inputs):
+            raise HTTPException(status_code=400, detail="Extraction evidence must match the hunt inputs in order")
+        worker["image_extraction"] = [entry.model_dump() for entry in request.image_extraction]
     return worker
 
 
 def _refuse_invalid_scudo_run(request: PipelineRunRequest) -> None:
-    """Refuse a Scudo run that could not do what the request asks for.
-
-    Everything checked here is about the positional consensus, which a Scudo
-    run does not build. Silently dropping one of these options would report a
-    run the caller did not ask for, so each is refused before a worker starts.
-    """
+    """Reject unsupported options before submitting a Scudo chunk comparison."""
     from memdiver.app.tools_pipeline_android import (
         PLUGIN_UNSUPPORTED_CODE,
         PLUGIN_UNSUPPORTED_MESSAGE,
@@ -402,7 +377,11 @@ def _refuse_invalid_scudo_run(request: PipelineRunRequest) -> None:
 
 @router.post("/run", response_model=PipelineRunResponse)
 def run_pipeline_endpoint(request: PipelineRunRequest):
-    """Submit the Phase 25 pipeline and return a task_id."""
+    """Start an analysis pipeline job and return its task identifier.
+
+    Select one verification source, either a packet capture or a registered
+    oracle. The registered oracle must be armed before the request.
+    """
     manager = _task_manager_or_503()
 
     # Exactly one oracle source: an armed BYO oracle (oracle_id) or a pcap.
@@ -497,14 +476,10 @@ def run_pipeline_endpoint(request: PipelineRunRequest):
 
 @router.post("/auto-floor")
 def run_auto_floor_endpoint(request: AutoFloorRunRequest):
-    """Run ground-truth-free variance-floor selection and return the verdict.
+    """Select a variance floor with an armed oracle and return the verdict.
 
-    Synchronous (the oracle-arbitrated sweep is fast and single-shot): it
-    resolves the armed oracle, then delegates to
-    :func:`app.pipeline.pipeline_runner.run_auto_floor_stage`, which loads the
-    variance ``.npy`` + reference dump and calls
-    ``engine.auto_floor.run_auto_floor``. Returns the ``AutoFloorResult``
-    as JSON (``verdict``, ``phi_star``, ``phi0``, ``key_hex``, sweep, …).
+    Use the saved variance and its matching reference dump. The request
+    runs synchronously.
     """
     from memdiver.core.key_material import from_hex
     from memdiver.app.pipeline.pipeline_runner import run_auto_floor_stage
@@ -590,7 +565,7 @@ def get_run(task_id: str):
 
 @router.delete("/runs/{task_id}")
 def cancel_run(task_id: str):
-    """Cooperative cancel. Use DELETE for idempotent semantics."""
+    """Request cancellation or report that the task already ended."""
     manager = _task_manager_or_503()
     record = manager.get(task_id)
     if record is None:
@@ -648,10 +623,10 @@ def download_artifact(task_id: str, name: str):
 
 @router.post("/runs/{task_id}/refine", response_model=RefineResponse)
 async def refine_consensus(task_id: str, body: RefineRequest):
-    """Fold additional dumps into the consensus and return updated variance stats.
+    """Add dumps to the saved consensus and return updated variance statistics.
 
-    Loads the persisted Welford state, folds new dumps synchronously (fast),
-    saves updated state, and returns per-hit neighborhood slices.
+    The work saves the updated state and recomputes neighborhoods for
+    saved hits.
     """
     import json
 
@@ -679,14 +654,9 @@ async def refine_consensus(task_id: str, body: RefineRequest):
         )
 
     def _refine_sync() -> tuple[int, int, int, List[Dict[str, Any]]]:
-        """Blocking Welford fold + numpy save I/O; run off the event loop.
+        """Fold captures and save variance state in the background thread.
 
-        The synchronous ``np.load``/per-dump ``read_all()``/``np.save`` work
-        here can take seconds on real multi-GB dumps, so it must not run inline
-        in the async handler (it would stall every other request). Matches the
-        ``asyncio.to_thread`` treatment already used by the dumps/consensus
-        handlers. Any ``HTTPException`` raised for a bad path still propagates
-        out of ``to_thread`` and is handled normally.
+        Skip captures that are shorter than the stored consensus width.
         """
         state = json.loads(state_path.read_text())
         mean = np.load(state["mean_path"])
@@ -775,14 +745,9 @@ async def refine_consensus(task_id: str, body: RefineRequest):
 
 @router.post("/infer-fields")
 def infer_fields_endpoint(body: InferFieldsRequest):
-    """Segment an arbitrary hit's neighborhood variance into inferred fields.
+    """Infer fields from the supplied hit and neighborhood variance.
 
-    Stateless companion to the ``fields`` now embedded in ``/refine``: lets a
-    caller (e.g. the hex-viewer neighborhood overlay) compute the field
-    structure for any hit without a persisted run. Delegates to the shared
-    ``app`` producer so the segmentation cannot fork. Also echoes the resolved
-    ``variance_threshold`` so the frontend stops hardcoding
-    ``PLUGIN_STATIC_THRESHOLD``.
+    Return the fields and the threshold used.
     """
     from memdiver.app.tools_fields import infer_fields_result
     from memdiver.engine.vol3_emit import PLUGIN_STATIC_THRESHOLD
@@ -853,3 +818,65 @@ async def get_neighborhood(
         "num_dumps": n,
         "variance": variance_slice,
     }
+
+
+@router.get("/runs/{task_id}/reference-location")
+def get_reference_location(task_id: str, offset: int, length: int = 32, view_path: Optional[str] = None):
+    """Resolve an aligned hit to its source capture or original process view."""
+    if offset < 0 or not 1 <= length <= 4096:
+        raise HTTPException(400, "Invalid finding range")
+    from memdiver.api.path_policy import allowed_roots
+    from memdiver.app.hunt_location import reference_location
+
+    manager = _task_manager_or_503()
+    task = manager.get(task_id)
+    if task is None:
+        raise HTTPException(404, f"task {task_id} not found")
+    state = _resolve_consensus_state_path(manager, task_id, task)
+    return {"location": reference_location(
+        state.with_name("reference_locations.json"), offset, length, allowed_roots(), view_path
+    ) if state is not None else None}
+
+
+@router.get("/runs/{task_id}/signature-preview")
+def get_signature_preview(task_id: str, offset: int, length: int, threshold: float = 2000.0,
+                          match_captures: bool = False):
+    from memdiver.api.path_policy import allowed_roots
+    from memdiver.app.hunt_signature import signature_matches, signature_preview
+
+    manager = _task_manager_or_503()
+    task = manager.get(task_id)
+    if task is None:
+        raise HTTPException(404, f"task {task_id} not found")
+    state = _resolve_consensus_state_path(manager, task_id, task)
+    if state is None:
+        raise HTTPException(404, "No saved consensus is available for this hunt")
+    if match_captures:
+        return signature_matches(state, offset, length, threshold, allowed_roots())
+    return signature_preview(state, offset, length, threshold)
+
+
+class RunHistoryRequest(BaseModel):
+    source_paths: List[str] = Field(min_length=1, max_length=500)
+
+
+@router.post("/run-history")
+def list_cohort_runs(body: RunHistoryRequest):
+    """List saved and active hunts for exactly the selected capture cohort."""
+    from memdiver.api.path_policy import admit_read_path
+
+    chosen = sorted(str(admit_read_path(path).resolve()) for path in body.source_paths)
+    records = sorted(
+        (record for record in _task_manager_or_503().list_tasks() if record.kind == "pipeline"),
+        key=lambda record: record.created_at, reverse=True,
+    )
+    output = []
+    for record in records:
+        sources = record.params.get("source_paths") or []
+        if len(sources) != len(chosen) or sorted(str(Path(path).resolve()) for path in sources) != chosen:
+            continue
+        output.append({"task_id": record.task_id, "status": record.status.value,
+                       "created_at": record.created_at, "capture_count": len(sources)})
+        if len(output) == 100:
+            break
+    return {"runs": output}

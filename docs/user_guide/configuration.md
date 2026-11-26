@@ -1,10 +1,8 @@
 # Configuration and environment variables
 
-MemDiver needs no configuration to run locally: every setting below has a safe
-default, and the two directories that do not (`upload_dir` and `oracle_dir`) are
-chosen from the web UI the first time they are needed. This page lists every
-`MEMDIVER_*` environment variable the code reads, where it is read, and what it
-changes.
+Start MemDiver locally with the default settings. Choose an upload directory
+or an oracle directory in the Web UI when the workflow requests it. Use
+the settings below to change server or analysis behavior.
 
 ## How the web backend reads settings
 

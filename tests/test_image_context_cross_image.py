@@ -60,7 +60,7 @@ def test_physical_stacker_selection_is_by_defining_package(module, name, expecte
 @pytest.mark.skipif(not all(_stem_present(s) for s, _ in STEMS.values()),
                     reason="set MEMDIVER_SECRETS_CORPUS to the capture dir holding v2b and v2c")
 def test_v2b_then_v2c_then_v2b_each_read_their_own_kernel():
-    """Built directly (no LRU), so the third open is a real rebuild, not a cache hit."""
+    """Build each context directly and read its own kernel, including the final reopen."""
     for image in ("v2b", "v2c", "v2b"):
         stem, va_bits = STEMS[image]
         ctx = image_context.ImageContext.build(CAPTURE_DIR / f"{stem}.lime",

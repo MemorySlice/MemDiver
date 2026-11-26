@@ -17,8 +17,7 @@ import {
 import { useKeyFinderScan } from "./useKeyFinderScan";
 
 const HEAP_POLICIES: readonly HeapPolicy[] = ["off", "annotate", "mask", "user_data"];
-const buttonClass =
-  "px-2 py-1 text-xs rounded border border-[var(--md-border)] hover:bg-[var(--md-bg-hover)] disabled:opacity-40";
+const buttonClass = "md-control-button";
 
 /** Recognise key material by structure (AES schedules, RSA keys, PEM, entropy) in the open dump. */
 export function KeyFindersPanel() {
@@ -104,8 +103,8 @@ export function KeyFindersPanel() {
 
   const pct = state.pct === null ? null : Math.round(state.pct * 100);
   return (
-    <div data-testid="keyfinders-panel" className="p-2 space-y-3 overflow-auto h-full text-xs">
-      <h3 className="font-semibold md-text-accent">{t("title")}</h3>
+    <div data-testid="keyfinders-panel" className="h-full overflow-auto p-3 space-y-4 text-sm">
+      <h3 className="font-semibold">{t("title")}</h3>
       {loadError && (
         <p role="alert" data-testid="keyfinders-load-error" style={{ color: "var(--md-accent-red)" }}>
           {t("error.load", { message: loadError })}
@@ -154,7 +153,7 @@ export function KeyFindersPanel() {
           </button>
         ))}
       </div>
-      <button type="button" className={buttonClass} disabled={!canRun} onClick={start}
+      <button type="button" className="md-control-primary" disabled={!canRun} onClick={start}
         data-testid="keyfinders-run">{t("run.button")}</button>
       {running && (
         <div role="status" data-testid="keyfinders-progress" className="space-y-1 md-text-secondary">

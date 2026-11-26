@@ -1,13 +1,4 @@
-"""Reusable Shannon entropy computation for TLS memory dump analysis.
-
-Provides sliding-window entropy profiling used by change_point detection
-and entropy visualization. ``entropy_from_freq`` stays pure-Python (it is
-handed a 256-bin list and never sees the data); ``shannon_entropy`` and the
-sliding-window profile are vectorized with numpy, because both are handed
-whole dumps.
-
-Used by change_point detection and entropy visualization.
-"""
+"""Calculate Shannon entropy for byte buffers, windows, and streamed inputs."""
 
 import functools
 import logging
@@ -327,7 +318,7 @@ def _count_log_sums_sorted(rows: np.ndarray, flut: np.ndarray) -> np.ndarray:
 
 @functools.lru_cache(maxsize=1)
 def sorted_path_matches_numpy() -> bool:
-    """Whether :func:`_count_log_sums_sorted` reproduces this numpy's reduction.
+    """Check whether :func:`_count_log_sums_sorted` reproduces this numpy's reduction.
 
     The sorted path mirrors numpy's pairwise-summation layout; checked once per
     process on crafted rows (falls back to the histogram path if a future numpy
@@ -465,8 +456,8 @@ def default_entropy_threshold(window: int = DEFAULT_ENTROPY_WINDOW) -> float:
 
     :data:`REFERENCE_ENTROPY_THRESHOLD` (4.5) at :data:`DEFAULT_ENTROPY_WINDOW`
     (32) -- exactly, agreeing with ``entropy_scan`` -- and the same fraction
-    (~0.92) of :func:`random_window_entropy` at every other window size, so
-    random key bytes pass at the same rate (~99.98%) whatever the window:
+    (~0.92) of :func:`random_window_entropy` at every other window size.
+    This scales the threshold by the expected entropy of a random window:
     16 -> 3.63, 64 -> 5.31, 256 -> 6.61, 1024 -> 7.20.
 
     Scaling by the expected entropy of random data rather than by the
@@ -483,7 +474,7 @@ def default_entropy_threshold(window: int = DEFAULT_ENTROPY_WINDOW) -> float:
 
 
 def threshold_is_reachable(threshold: float, window: int) -> bool:
-    """Whether some *window*-byte window can reach *threshold* bits/byte."""
+    """Return true when the threshold is at or below the window's entropy bound."""
     return threshold <= max_window_entropy(window)
 
 

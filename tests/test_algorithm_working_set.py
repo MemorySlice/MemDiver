@@ -1,4 +1,4 @@
-"""Per-algorithm working-set estimates and their use by ``run_file``.
+"""Check working-set estimates and how file analysis applies them.
 
 Covers:
 * ``BaseAlgorithm.estimate_working_set`` (default 0) and the size-proportional

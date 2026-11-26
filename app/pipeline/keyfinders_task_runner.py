@@ -1,16 +1,4 @@
-"""TaskManager worker entry for a long ``keyfinders.scan``.
-
-A scan over a multi-GB capture outlives a sensible HTTP request, so REST submits
-it as a job when the captured bytes to read exceed the inline budget or the
-caller sets ``async``. The worker reuses the shared producer
-:func:`memdiver.app.tools_keyfinders.keyfinders_scan_result`, forwards its progress
-callback as ``progress`` events, writes the producer payload as the
-``keyfinders_result`` artifact (``keyfinders/result.json``) and sends it as the
-terminal ``summary``.
-
-Top-level and lazily importing so the spawn worker can pickle it and an import
-problem surfaces as a reported task failure.
-"""
+"""Run a key-finder scan in a background task."""
 
 from __future__ import annotations
 
@@ -23,8 +11,7 @@ STAGE = "keyfinders"
 
 
 def run_keyfinders_job(params: Dict[str, Any], ctx) -> Dict[str, Any]:
-    """Worker entry. ``params``: ``args`` (``keyfinders_scan_result`` kwargs),
-    ``task_root`` / ``artifact_dir``. Returns ``{"artifacts": [...], "summary": {...}}``."""
+    """Run a key-finder scan and return the result artifact and summary."""
     from memdiver.app.tools_keyfinders import keyfinders_scan_result
     from memdiver.core.service_errors import CapabilityError
     args = dict(params.get("args", {}))

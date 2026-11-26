@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 // See ErrorBoundary.test.tsx: needed so `tsc -b` sees jest-dom's augmentation.
 import "@testing-library/jest-dom/vitest";
 import "@/i18n";
@@ -1221,16 +1221,23 @@ describe("HexOverlayPane failed build behind the fence", () => {
   });
 });
 
-it("reveals actual lane bytes and a no-majority glyph, with jumpable differences", () => {
+it.each([false, true])("reveals lane bytes and jumpable differences (docked: %s)", (docked) => {
   seed({
     ...BYTES({ "/dumps/d0.msl": 0xaa, "/dumps/d1.msl": 0xbb, "/dumps/d2.msl": 0xcc }),
     differsAt: (offset) => offset === 1,
     classAt: () => 2,
   });
-  const { container } = render(<HexOverlayPane />);
+  const target = document.createElement("div");
+  const { container } = render(<HexOverlayPane differencesTarget={docked ? target : undefined} />);
+  expect(target.querySelector("aside") !== null).toBe(docked);
   fireEvent.click(screen.getByRole("button", { name: "Consensus only" }));
   expect(hexCell(container, 1)).toHaveTextContent("≠");
   expect(screen.getAllByLabelText("Comparison lane: d1.msl")[0]).toHaveTextContent("bb");
-  fireEvent.click(screen.getByRole("button", { name: /\+1.*pointer/i }));
+  const differences = docked ? within(target) : screen;
+  fireEvent.click(differences.getByRole("button", { name: /\+1.*pointer/i }));
   expect(useHexStore.getState().cursorOffset).toBe(1);
+  const card = differences.getByRole("region", { name: "Selected difference" });
+  expect(card).toHaveTextContent("View offset +1–+1");
+  expect(card).toHaveTextContent("d1.mslbb");
+  expect(card).not.toHaveTextContent("Mean variance");
 });

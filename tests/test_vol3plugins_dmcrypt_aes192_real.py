@@ -1,21 +1,15 @@
-"""``linux.dmcrypt`` on REAL AES-192-XTS volumes (capture v2d, 4-level paging, kernel 6.8.0-136).
+"""Check AES-192-XTS results on the recorded v2d dm-crypt image.
 
-Corpus-gated: ``MEMDIVER_SECRETS_CORPUS`` = absolute directory of the acquired-secrets captures
-holding ``<stem>.{lime,isf.json,secrets.json}`` of capture v2d. Unset or a file missing -> skipped;
-with ``MEMDIVER_CORPUS_REQUIRED=1`` (``make validate CORPUS_FETCH=1``) -> failed instead.
+The sidecar includes one LUKS2 and one plain AES-192-XTS volume.
+The LUKS2 result uses the header digest and page-cache evidence.
+The plain volume uses page-cache evidence. The symbol-backed run
+must prove the ground-truth keys for all five captured volumes.
+The scan without symbols must prove the AES-192 LUKS2 key from
+its header digest.
 
-The sidecar's ``dmcrypt[]`` holds two AES-192-XTS volumes (48-byte XTS key: two AES-192 halves)
-next to the three older ones:
-
-* ``gt_luks2_x192``: LUKS2, 4096-byte sectors -> proven by the LUKS2 digest (O2) and the
-  page-cache pair (O3): ``O1+O2+O3:luks-digest+pagecache-pair``;
-* ``gt_plain_x192``: plain dm-crypt (no header), sector 4096 + ``iv_large_sectors`` -> only the
-  page-cache pair can prove it: ``O1+O3:pagecache-pair``.
-
-Runs once per volatility3 tree present: the stock ``vol`` (``MEMDIVER_VOL3_VOL``, else ``vol``
-beside this interpreter, else PATH) and ``MEMDIVER_VOL3_ALT_VOL_PY`` (a second ``vol.py``).
-The symbol-backed run must prove all five volumes with their ground-truth keys; the
-``--nosymbols`` run must prove the LUKS2-192 key through its header digest alone.
+Set ``MEMDIVER_SECRETS_CORPUS`` to supply the capture, symbols, and
+sidecar. Missing inputs skip unless ``MEMDIVER_CORPUS_REQUIRED=1``.
+``MEMDIVER_VOL3_ALT_VOL_PY`` enables the second launcher check.
 """
 
 import json

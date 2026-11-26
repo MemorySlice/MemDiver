@@ -1,25 +1,9 @@
-"""Synthetic ELF ``gcore.core`` + ``meta.json`` builder.
+"""Build a synthetic ELF64 core and its metadata sidecar.
 
-``build(run_dir)`` writes a realistic synthetic ``gcore.core`` (an ELF64
-``ET_CORE`` with >10 ``PT_LOAD`` segments, plus a ``PT_NOTE`` carrying an
-``NT_PRSTATUS`` note that encodes a plausible PID and an ``NT_FILE`` note that
-records several file-backed mappings) alongside a matching ``meta.json``
-sidecar, both under ``run_dir``.
-
-The synthetic core is parsed by
-:class:`memdiver.core.binary_formats.elf_core_reader.ElfCoreReader`, so its
-byte layout mirrors exactly what that reader expects:
-
-* little-endian ELF64 ``ET_CORE`` header (``e_machine`` = x86_64);
-* a ``PT_NOTE`` program header whose payload is a sequence of ELF notes
-  (``namesz``/``descsz``/``n_type`` header, 4-byte aligned name and desc);
-* ``NT_PRSTATUS`` (type 1) with ``pr_pid`` at desc offset 32 (4-byte LE);
-* ``NT_FILE`` (type 0x46494c45) with the ``count/page_size`` + triples +
-  NUL-separated-names payload;
-* >10 ``PT_LOAD`` program headers, each backing a small captured body.
-
-The builder is idempotent: if both ``gcore.core`` and ``meta.json`` already
-exist under ``run_dir`` it returns immediately without regenerating them.
+Write an x86-64 ``ET_CORE`` with captured ``PT_LOAD`` segments.
+Its ``PT_NOTE`` segment records a PID in ``NT_PRSTATUS`` and
+file-backed mappings in ``NT_FILE``. Reuse the fixture when both
+``gcore.core`` and ``meta.json`` already exist.
 """
 from __future__ import annotations
 

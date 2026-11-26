@@ -1,21 +1,12 @@
-"""The emit -> scan -> score loop, closed on the REAL corpus.
+"""Emit, scan, and score detectors on the recorded corpus.
 
-Everything else in this family is proven on synthetic fixtures, where the
-background is chosen to carry entropy on purpose (``_BACKGROUND_ALPHABET`` in
-``tests/test_api_locate_key.py``) and every emitted rule therefore looks fine.
-Real process memory does not cooperate: the TLS 1.2 master secret in
+The OpenSSL TLS 1.2 reference run contains eight dumps. Its master
+secret is at offset 370,672 inside a long run of zero bytes and
+survives in two of the eight dumps. A context of 64 bytes on each side
+gives a fixed anchor made entirely of zeros. A context of 128 bytes
+includes other fixed byte values.
 
-    TLS12/100_iterations_Abort/openssl/openssl_run_12_1/
-
-sits at offset 370,672 inside a **zero run** — ``[370601, 371184)``, so 71
-zero bytes before the key and 464 after. At the DEFAULT ``context=64`` the
-whole 176-byte window therefore lies inside that run, and the rule the emitter
-publishes is, byte for byte, ``00{64} ??{48} 00{64}``: a non-detector.
-
-This module measures how bad that is, with the real producers, and pins the
-qualitative claim. The numbers below were measured on this corpus (the two
-scans were also run uncapped from the terminal; see ``max_matches`` note in
-:func:`test_pad_64_is_a_non_detector_and_pad_128_is_precise`):
+These measurements use libyara and the key-offset scoring criterion.
 
 ===================================  ==========  ===========
 fact                                 context=64  context=128
@@ -30,56 +21,17 @@ precision, key_offset criterion       1.21e-06          1.0
 recall, key_offset criterion                1.0          1.0
 ===================================  ==========  ===========
 
-Three things in that table are worth stating out loud, because each of them
-contradicts a signal the tree already publishes:
+The static ratio counts fixed positions equally, including zero bytes.
+The anchor warning uses the calibrated distinct-byte threshold. The
+warning applies to the narrower rule on this run.
 
-* ``static_ratio`` **RISES** with the pad (0.7273 -> 0.7961) while the detector
-  goes from useless to perfect. It is a plain count, ``sum(mask)/len(mask)``,
-  and 128 bytes of ``0x00`` count exactly as much as 128 structural ones — so
-  the emitter's headline health number is *inverted* with respect to reality
-  here. The scored precision is the honest signal.
-* ``export.key_pattern.degenerate_anchors`` **used to fire at BOTH pads** (0.0
-  and 0.6502 bits/byte were both under the old ``KEY_PATTERN_MIN_ANCHOR_BITS ==
-  1.0``), so it did not separate them either -- and, worse, the pad-128 firing
-  was a WARNING ON A RULE OF PRECISION 1.0. It was not "a correct warning that
-  happens not to be a discriminator"; it was a false alarm. The floor has since
-  been re-calibrated on 99 measured (run, pad) cells across all 13 corpus TLS
-  libraries and both TLS versions -- see
-  ``tests/test_degenerate_anchor_calibration.py`` and the constants block in
-  ``app/tools_pipeline.py`` -- and the gate is now ``distinct_bytes < 3``
-  (``shannon_bits`` was measured to be a poor predictor: its failing and
-  passing ranges OVERLAP, so its floor is retired at 0.0). It fires on pad 64
-  and is silent on pad 128, so on THIS run it now agrees with the scored
-  precision. ``static_ratio`` above remains the inverted one.
-* The true site is reported RELIABLY, in all 8 dumps, with ``delta == 0``
-  against the key-log truth in the two that hold the key. There is no
-  "alignment accident" to worry about: overlapping matches mean there is no
-  non-overlapping walk to step over the real one.
+The Volatility 3 test measured 5,311 matches in one dump with its
+non-overlapping scanner. libyara counts overlapping matches. Include
+the engine when reporting a match count.
 
-``tests/test_vol3_verify.py`` measured the same rule through the emitted
-Volatility3 plugin and pinned **5,311** matches on this dump. That number and
-the 825,779 here are BOTH right, and the 155x gap between them is the finding:
-vol3's ``RegExScanner`` walks with ``re.finditer``, which is NON-overlapping,
-so it reports one hit per ~176-byte stride through each zero run; libyara
-reports every match, overlapping ones included. Same signature, same dump, two
-scanners, two censuses — so a selectivity number is meaningless without
-naming the engine that produced it. This module is the libyara half, over all
-eight dumps rather than one, with the 2-of-8 truth split scored.
-
-The criterion that means something here is **key_offset**, not raw ``exact``:
-a YARA match reports the PATTERN window start (370,608 at pad 64; 370,544 at
-pad 128), and ``RuleMatch.key_offset`` is what turns that back into the key
-position. On this corpus all three criteria happen to agree, because the
-pattern is anchored so tightly that the one true firing is the only one within
-tolerance of the key under any of them.
-
-Gating and runtime: everything here is ``requires_dataset``, so a machine
-without the corpus gets the shared informative skip. The four bounded tests run
-in under 0.2 s each and therefore stay in a plain ``pytest``; only the one
-full-corpus pass also carries ``slow`` (measured 21.0 s of the module's 21.3 s
-— libyara finds all ~826k pad-64 matches per dump before ``max_matches`` drops
-any, so the cap bounds memory, not time). Bring it back with
-``pytest -m requires_dataset`` or ``make test-corpus``.
+Corpus tests require the dataset. The full scan also carries the
+``slow`` marker. A match cap limits the stored results, while the engine
+still enumerates the matches.
 """
 
 from __future__ import annotations
@@ -174,13 +126,10 @@ def _emit(dumps: list[Path], line: str, *, context: int, name: str) -> dict:
 
 
 def _truths_for(dump: Path) -> list[dict]:
-    """The key-log truth for one dump: one interval, or none.
+    """Return the key's truth interval for an abort dump.
 
-    The 2-of-8 presence split IS the ground truth (the secret survives the
-    abort and is wiped by cleanup), so the six cleanup dumps get an EMPTY truth
-    list -- which ``score_detector_matches`` reports as ``unscorable`` rather
-    than as six perfect zeros. See the caveat in
-    :func:`test_a_precise_rule_still_fires_where_the_key_is_gone`.
+    The two abort dumps contain the key. The six cleanup dumps have
+    no interval and are unscorable.
     """
     if "abort" in dump.name:
         return [{"start": _KEY_OFFSET, "length": _KEY_LENGTH,
@@ -301,36 +250,10 @@ def test_the_default_pad_emits_a_window_of_nothing_but_zeros():
 
 @pytest.mark.requires_dataset
 def test_static_ratio_does_not_separate_the_two_pads_but_the_warning_now_does():
-    """``static_ratio`` is still INVERTED; ``degenerate_anchors`` was FIXED.
+    """Check the static ratios and the anchor warning at both context sizes.
 
-    **This test used to assert the bug.** It read ``degenerate_anchors`` fires
-    at BOTH pads and called that a negative result -- but the pad-128 rule has
-    precision 1.0 (see the module table), so what the assertion actually pinned
-    was a WARNING ON A PERFECT RULE. That firing came from
-    ``KEY_PATTERN_MIN_ANCHOR_BITS = 1.0``, a floor reasoned from pad 64 (0.0
-    bits) and pad 256 (1.26 bits) without anyone measuring pad 128, which is
-    0.6502 and perfect. The floor has since been re-derived from a 99-cell
-    sweep over all 13 corpus TLS libraries
-    (``tests/test_degenerate_anchor_calibration.py`` re-derives it) and is now
-    ``distinct_bytes < 3`` -- how many DIFFERENT byte values the anchors carry
-    was the only property that ordered the sweep's outcomes, and
-    ``shannon_bits`` was refuted outright (its failing range [0.0, 0.2623]
-    overlaps its passing range [0.0521, 6.7383], so no floor separates them).
-
-    So the standing claim splits in two, and each half is asserted below:
-
-    * ``static_ratio`` remains inverted -- it RISES from 0.7273 to 0.7961 while
-      the detector goes from 825,779 firings to 1. It is a plain count,
-      ``sum(mask)/len(mask)``, so 128 bytes of ``0x00`` weigh as much as 128
-      structural ones. Still no discriminator.
-    * ``degenerate_anchors`` now DOES separate them: it fires on pad 64
-      (``distinct_bytes == 1``) and is silent on pad 128
-      (``distinct_bytes == 17``). The emit-time gate and the scored precision
-      finally agree on this run.
-
-    The scan-and-score loop is not thereby made redundant: the calibration that
-    fixed this gate was only derivable BY scanning and scoring, and one signal
-    agreeing with the truth on one run is not a substitute for measuring.
+    The wider context has more distinct anchor bytes. The warning applies
+    to the narrow context, whose fixed bytes are all zero.
     """
     _, dumps, line, _ = _corpus()
 
@@ -500,22 +423,13 @@ def test_pad_64_is_a_non_detector_and_pad_128_is_precise():
 
 @pytest.mark.requires_dataset
 def test_a_precise_rule_still_fires_where_the_key_is_gone():
-    """The caveat the score CANNOT charge, stated as its own test.
+    """Measure how a slot signature behaves after the key is wiped.
 
-    The pad-128 rule wildcards the key span, so it matches the key's SLOT --
-    the surrounding allocation -- which survives ``cleanup`` even though the
-    secret does not. It therefore fires in all EIGHT dumps while only two hold
-    the key: six alarms that are false in the only sense an operator cares
-    about.
-
-    ``score_detector_matches`` reports those six rows as ``unscorable`` with
-    ``metrics: None`` rather than charging their firings, and it is RIGHT to:
-    "this dump provably holds no key" is not expressible as a truth interval,
-    so pooling them in would assert a claim the input cannot support. The
-    producer publishes ``matches_unscorable`` precisely so a caller who knows
-    the absences can compute the stricter rate -- 2/8 = 0.25 here -- and this
-    test pins that escape hatch, because the headline precision of 1.0 is
-    otherwise easy to over-read.
+    The padded rule matches the allocation in all eight dumps.
+    Six cleanup dumps have no truth interval. The scorer reports
+    their firings as unscorable. On the two scorable dumps,
+    precision is 1.0. Counting all eight firings with the known
+    absences gives 0.25.
     """
     _, dumps, line, _ = _corpus()
 

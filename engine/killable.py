@@ -1,14 +1,7 @@
-"""Run one function in a CHILD PROCESS the caller can kill mid-flight.
+"""Run blocking work in a child process that the caller can cancel.
 
-Why: a job runs in a pool worker and cancels by *polling* an event. Python cannot
-stop a running thread, so a stage that never polls (a pakunoda probe, vol3
-stacking) would hold the cancel hostage until it finished. A child process can
-be terminated, so the stage runs there and the parent polls.
-
-Wire format (child -> parent, one-way ``Pipe``), tagged tuples:
-``("progress", dict)``, ``("ok", result)``, ``("error", {...})``. A child that
-dies without sending anything is reported as ``worker_crashed`` - never as a
-silent empty result.
+The child sends progress and a result or error over a pipe. If it
+exits before reporting a result, the parent reports ``worker_crashed``.
 """
 
 from __future__ import annotations
@@ -57,7 +50,7 @@ def _accepts_progress(fn: Callable[..., Any]) -> bool:
 
 
 def _child_main(target: str, kwargs: Dict[str, Any], conn: Any) -> None:
-    """Spawned entry: arm the parent-death watchdog, run ``target``, report once."""
+    """Arm the parent-death watchdog and report the target's result or failure."""
     from memdiver.core.process_guard import guard_child_process
     guard_child_process()
     lock = threading.Lock()
@@ -103,7 +96,7 @@ def _cancelled(cancel: Callable[[], bool]) -> bool:
 
 
 def _report(on_progress: Callable[[dict], None], body: dict) -> None:
-    """Forward one progress message; a failing reporter never aborts the work it reports on."""
+    """Forward progress and log callback failures."""
     try:
         on_progress(body)
     except Exception:  # noqa: BLE001 - progress is advisory
@@ -111,10 +104,9 @@ def _report(on_progress: Callable[[dict], None], body: dict) -> None:
 
 
 def _reap(proc: Any, grace_s: float, *, kill: bool) -> None:
-    """Make sure the child is gone and joined.
+    """Wait for the child and escalate to termination or kill if needed.
 
-    ``kill`` False: the child already reported, so give it ``grace_s`` to exit on
-    its own. Either way a survivor is terminated, then killed after ``grace_s``.
+    Give a successful child a grace period to exit on its own.
     """
     if not kill:
         proc.join(grace_s)
@@ -128,7 +120,7 @@ def _reap(proc: Any, grace_s: float, *, kill: bool) -> None:
 
 def _receive(conn: Any, proc: Any, poll_s: float, cancel: Callable[[], bool],
              on_progress: Optional[Callable[[dict], None]]) -> Any:
-    """The parent loop: forward progress, watch ``cancel``, return the ok result."""
+    """Receive a result while forwarding progress and checking cancellation."""
     while True:
         if conn.poll(poll_s):
             try:
@@ -156,13 +148,13 @@ def _receive(conn: Any, proc: Any, poll_s: float, cancel: Callable[[], bool],
 def run_killable(target: str, kwargs: Dict[str, Any], *, cancel: Callable[[], bool],
                  on_progress: Optional[Callable[[dict], None]] = None,
                  poll_s: float = 0.1, grace_s: float = 2.0) -> Any:
-    """Run ``target`` (``"module:function"``) with ``kwargs`` in a spawned child.
+    """Run a module-level function in a spawned child.
 
-    ``progress(dict)`` is passed to the target as kwarg ``progress`` only when it
-    accepts one, and forwarded to ``on_progress``. ``cancel()`` is polled every
-    ``poll_s``; a cancel terminates the child (kill after ``grace_s``) and raises
-    ``CapabilityError(code="cancelled")``. The child is always reaped.
-    Raises ``CapabilityError`` ``worker_failed`` / ``worker_crashed`` otherwise.
+    Name the target as ``module:function`` and supply its keyword arguments.
+    If it accepts progress, connect its callback to *on_progress*.
+    Poll for cancellation and terminate the child when requested.
+    Propagate a child capability error. Report other failures as
+    ``worker_failed`` or ``worker_crashed``.
     """
     ctx = multiprocessing.get_context("spawn")
     reader, writer = ctx.Pipe(duplex=False)

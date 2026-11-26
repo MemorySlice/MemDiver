@@ -1,10 +1,4 @@
-"""``emit_plugin`` pipeline stage.
-
-Moved verbatim out of :mod:`memdiver.app.tools_pipeline` (move-only split, H12).
-Still importable from ``memdiver.app.tools_pipeline``, which re-exports every
-name defined here. A test that patches a name THIS module looks up must patch
-``memdiver.app.tools_emit_plugin``, not the facade.
-"""
+"""Generate a Volatility 3 plugin from a selected pipeline finding."""
 
 from __future__ import annotations
 
@@ -52,28 +46,16 @@ def emit_plugin(
     is_cancelled: Optional[Callable[[], bool]] = None,
     region_filter: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Emit a Volatility 3 plugin from a hit's neighborhood variance.
+    """Generate a Volatility 3 plugin from the variance near a selected hit.
 
-    ``region_filter``: the region view filter the reference is read through;
-    ``None`` reuses the one ``hits.json`` recorded (hit offsets are
-    filtered-view offsets when brute_force ran on a filtered consensus).
+    Use the region filter saved in the hits file unless the caller
+    supplies one. Offsets in filtered results refer to the filtered view.
+    Supply key material to open an encrypted Memory Slice reference.
 
-    Encrypted ``.msl`` references are decrypted when key material is supplied;
-    a plain ``reference.bin`` opens raw (byte-identical to the previous
-    ``read_bytes`` path).
-
-    ``on_progress`` / ``is_cancelled`` are optional surface hooks; unset they
-    are no-ops (byte-identical CLI/MCP behaviour). Progress mirrors the web's
-    ``emit_plugin`` stage. ``min_static_ratio`` (default 0.3, matching
-    :func:`engine.vol3_emit.emit_plugin_for_hit`) is forwarded to the leaf in the
-    hooked/``write_fields`` path so the web ``EmitParams.min_static_ratio``
-    reaches the generator unchanged. Opt-in ``write_fields`` reproduces the web's
-    ``inferred_fields`` artifact: it writes ``<name>_fields.json`` next to the
-    plugin (via :func:`engine.vol3_emit.extract_inferred_fields`) and adds the
-    ``fields`` list to the return dict and the ``stage_end`` extra — so a later
-    web route through this producer keeps the artifact and the ``extra.fields``
-    the frontend reads. The generated plugin file is byte-identical whether or
-    not the hooks/``write_fields`` are active.
+    Set ``write_fields`` to save inferred fields as a separate JSON file
+    and include them in the result. This option or a progress callback
+    also enables the supplied ``min_static_ratio``. Without either option,
+    the generator uses its default ratio.
     """
     from memdiver.engine.vol3_emit import (
         emit_plugin_for_hit,

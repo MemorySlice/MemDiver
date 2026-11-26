@@ -1,20 +1,9 @@
-"""Unit tests for the MCP inspect presenter.
+"""Check MCP inspection payloads and error presentation.
 
-These target ``mcp_server.presenters`` DIRECTLY — never through MCPServer (the
-``mcp`` SDK is not installed in CI, so ``mcp_server/server.py`` is not
-importable here). The presenter is the piece the server wrappers now route
-through, so pinning its output here locks the observable MCP JSON contract:
-
-* locked/undecrypted dump -> ``{"error": <hint>, "tag_status": <value>}``
-* success (valid / not_encrypted / empty payload) -> the payload dict verbatim
-* hard error (raised ``CapabilityError`` subclass) -> ``{"error": <msg>}``,
-  merging ``.details`` (the byte-for-byte legacy out-of-range shape).
-
-Also covers ``mcp_error_funnel`` — the standalone backstop decorator that
-translates a propagating ``CapabilityError`` into ``json.dumps(err.to_dict())``
-while leaving the success path untouched — and ``present_mcp_tool``, the
-registration-layer wrapper ``server.py`` now applies to EVERY tool (encode +
-present once; legacy ``to_error_body()`` only for the inspect family).
+The presenter returns successful payloads directly. A locked capture
+returns a hint and tag status. Other service errors retain their
+details. Test the separate error decorator and the tool wrapper
+that encodes results for MCP.
 """
 
 import json

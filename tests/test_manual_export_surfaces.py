@@ -1,24 +1,8 @@
-"""P2.3 — ``manual_export_pattern`` on the web + MCP surfaces.
+"""Check manual pattern export through the web API and MCP.
 
-``manual_export_pattern`` is the exact COMPLEMENT of the auto path: *"I know
-the offset, I do not have the key bytes"* — the way out of
-``analyze_candidates`` or a reverse-engineering session. It was CLI-only, which
-kept it parked in the completeness suite's ``EXEMPT_PRODUCERS`` and therefore
-outside the parity ratchet entirely. This module covers the two surfaces that
-were added to close that:
-
-* ``POST /api/analysis/manual-export`` — the web route, the manual sibling of
-  ``/auto-export``.
-* the MCP ``manual_export_pattern`` tool — the sibling of ``export_pattern``.
-
-Both are thin adapters, so each is tested for the two things an adapter can get
-wrong: does the success payload arrive intact (region echoed back, pattern
-rendered), and does the producer's ``CapabilityError`` reach the caller with its
-OWN category/status rather than a blanket 500 / stack trace.
-
-The producer itself is covered in ``test_mcp_new_tools.py``; the CLI branch in
-``test_cli.py`` / ``test_cli_memory_relative.py``. This module deliberately does
-not re-test the compute.
+Submit an offset and length to the manual export adapters. Check
+that they return the selected region and rendered pattern, and
+preserve the category and status of a producer error.
 """
 
 import json
@@ -128,8 +112,7 @@ def test_route_rejects_a_single_dump(client, aes_dumps):
 
 
 def test_route_reports_missing_files_as_not_found(client):
-    """NOT_FOUND (404) — not a 400 and not a 500: the paths are server-side, so
-    a typo has to be distinguishable from a bad region."""
+    """Return HTTP 404 with a file-not-found diagnostic for a missing dump."""
     resp = client.post(_ROUTE, json={
         "dump_paths": ["/nonexistent/a.dump", "/nonexistent/b.dump"],
         "offset": 0,
@@ -156,14 +139,7 @@ def test_route_rejects_an_unknown_format(client, aes_dumps):
 
 
 def test_route_rejects_an_empty_region(client, aes_dumps):
-    """A zero length is refused rather than crashing the handler.
-
-    It arrives as a 500 because ``EmptyRegionError`` carries category INTERNAL
-    ("Failed to read region") — the producer's long-standing classification,
-    shared verbatim with the auto path and the CLI. Asserted exactly, not as
-    ">= 400", so that if the category is ever corrected to a 4xx this test says
-    so instead of quietly passing.
-    """
+    """Return HTTP 500 with the region-read error when the requested length is zero."""
     resp = client.post(_ROUTE, json={
         "dump_paths": aes_dumps,
         "offset": _MANUAL_OFFSET,

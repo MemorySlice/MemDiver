@@ -1,14 +1,7 @@
-"""Strings-table router — every string of the captured bytes (``strings.table``).
+"""Return strings found in captured bytes or submit a background scan.
 
-The web face of :mod:`memdiver.app.tools_strings`:
-
-* ``POST /api/strings/table`` — SYNCHRONOUS while the bytes to read stay within
-  ``SYNC_MAX_BYTES``; a bigger scan, or ``async: true``, submits a JOB and returns
-  ``{"task_id", "status"}``. Progress streams over ``/ws/tasks/{task_id}``; the
-  payload is the ``strings_result`` artifact.
-
-Reads (``dump_path``, ``case_dir``) go through the opt-in read sandbox; the
-``case_dir`` the server WRITES is contained like the case router's.
+The route starts a job when the byte count exceeds the inline
+budget or the client requests asynchronous processing.
 """
 
 from __future__ import annotations

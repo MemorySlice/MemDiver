@@ -46,5 +46,5 @@ export function useAgentChat() {
     loadSettings().catch(() => { /* the status banner already explains an unavailable backend */ });
   }, [loadStatus, loadSettings]);
   const start = useCallback(() => startChat(chatScope()), [startChat]);
-  return { ...chat, start };
+  return { ...chat, start, loadStatus };
 }

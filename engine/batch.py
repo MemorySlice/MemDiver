@@ -1,4 +1,4 @@
-"""Batch execution engine for headless CLI operations."""
+"""Run and collect multiple memory analysis jobs."""
 
 import logging
 import threading
@@ -16,7 +16,7 @@ logger = logging.getLogger("memdiver.engine.batch")
 
 
 def run_analysis_request(request: AnalyzeRequest, auto_persist: bool = True) -> AnalysisResult:
-    """Execute an AnalyzeRequest on a fresh pipeline."""
+    """Run the request on a new analysis pipeline."""
     pipeline = AnalysisPipeline(auto_persist=auto_persist)
     return pipeline.run(request)
 
@@ -83,14 +83,10 @@ ProgressCallback = Callable[[int, int, Optional[str]], None]
 def _execute_batch_job(
     idx: int, job: AnalyzeRequest, auto_persist: bool,
 ) -> JobResult:
-    """Execute a single batch job with timing and error isolation.
+    """Run one job with timing and capture its error if it raises.
 
-    Module-level (not a bound method) so ProcessPoolExecutor can pickle it
-    without dragging the BatchRunner instance — and therefore its
-    `_project_db` attribute — across the process boundary. A DuckDB
-    connection is not picklable, so submitting a bound method from a
-    BatchRunner that holds a real ProjectDB would raise PicklingError on
-    the first `use_processes=True` invocation.
+    Keep the function at module level so a process worker can load it
+    without serializing the runner's database connection.
     """
     job_start = time.monotonic()
     job_result = JobResult(job_index=idx, request=job)
@@ -116,12 +112,7 @@ class BatchRunner:
         self._project_db = project_db
 
     def _execute_job(self, idx: int, job: AnalyzeRequest) -> JobResult:
-        """Thin wrapper around the module-level executor.
-
-        Kept for backward compatibility with call sites / tests that expect
-        `BatchRunner._execute_job` as an instance method. The actual work is
-        delegated to the picklable module-level `_execute_batch_job`.
-        """
+        """Run one job, deferring persistence if the runner has a database."""
         # When project_db is set, disable per-pipeline persistence so the
         # main process handles it after all jobs complete.
         auto_persist = self._project_db is None
@@ -132,10 +123,11 @@ class BatchRunner:
         batch: BatchRequest,
         progress_callback: Optional[ProgressCallback] = None,
     ) -> BatchResult:
-        """Run all jobs in the batch.
+        """Run the batch and return its job results in input order.
 
-        When workers=1, jobs run sequentially (original behavior).
-        When workers>1, jobs run in parallel via ThreadPoolExecutor.
+        One worker runs jobs sequentially. Multiple workers use threads by
+        default or processes when the runner has ``use_processes`` enabled.
+        Individual job failures appear in the batch result.
         """
         batch_result = BatchResult()
         batch_start = time.monotonic()

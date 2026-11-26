@@ -43,7 +43,7 @@ def test_stub_instantiation():
 
 
 def test_kdf_params_defaults():
-    """KDFParams has sensible defaults."""
+    """Check the default KDF parameters."""
     p = KDFParams()
     assert p.hash_algo == "sha256"
     assert p.key_lengths == (16, 32)

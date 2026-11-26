@@ -17,10 +17,8 @@ import {
 import { goToAnchorDelta, normalizeHex } from "./object-model-helpers";
 import { baseName } from "@/utils/path";
 
-const inputClass =
-  "w-full px-1 py-0.5 text-xs rounded border border-[var(--md-border)] bg-[var(--md-bg-secondary)]";
-const buttonClass =
-  "px-2 py-1 text-xs rounded border border-[var(--md-border)] hover:bg-[var(--md-bg-hover)] disabled:opacity-40";
+const inputClass = "md-control-input w-full";
+const buttonClass = "md-control-button";
 
 interface RelatedRow { id: number; name: string; hex: Record<string, string> }
 type Outcome =
@@ -132,15 +130,16 @@ export function ObjectModelPanel() {
   }
 
   return (
-    <div className="p-2 text-xs flex flex-col gap-2" data-testid="object-model-panel">
+    <div className="flex flex-col gap-3 p-3 text-sm" data-testid="object-model-panel">
       <h3 className="font-semibold">{t("title")}</h3>
-      <select
-        aria-label={t("keylog.modeLabel")} className={inputClass} value={inputMode}
-        onChange={(e) => setInputMode(e.target.value as "needle" | "keylog")}
-      >
-        <option value="needle">{t("keylog.modeNeedle")}</option>
-        <option value="keylog">{t("keylog.modeKeylog")}</option>
-      </select>
+      <label className="grid gap-1">
+        <span className="md-text-secondary">{t("keylog.modeLabel")}</span>
+        <select className={inputClass} value={inputMode}
+          onChange={(e) => setInputMode(e.target.value as "needle" | "keylog")}>
+          <option value="needle">{t("keylog.modeNeedle")}</option>
+          <option value="keylog">{t("keylog.modeKeylog")}</option>
+        </select>
+      </label>
       {inputMode === "keylog" && <KeylogInput paths={paths} draft={keylog} onChange={setKeylog} />}
       {inputMode === "needle" && (
         <label className="flex items-center gap-1">

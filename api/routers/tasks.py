@@ -1,4 +1,4 @@
-"""Tasks router — thin HTTP surface for the TaskManager singleton."""
+"""List, inspect, and cancel background tasks through REST."""
 
 from __future__ import annotations
 
@@ -59,8 +59,12 @@ def _result_payload(mgr, record) -> Optional[Any]:
 
 @router.get("/{task_id}/result")
 def get_task_result(task_id: str):
-    """The task record once terminal (``result``), plus ``payload``: the job's full
-    result document for a succeeded job that stored one (``vol3`` runs)."""
+    """Return task status and any available result.
+
+    Include the task record after it reaches a terminal status.
+    A successful task with a readable result artifact also
+    returns its decoded JSON payload.
+    """
     mgr = _manager_or_503()
     record = mgr.get(task_id)
     if record is None:

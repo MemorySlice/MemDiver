@@ -1,13 +1,38 @@
 {
   "title": "Agent",
   "workspace": {
+    "permissionRule": "Reads freely · asks before writing",
+    "reviewFindingLabel": "Review finding evidence",
+    "compareFindingLabel": "Compare the signature neighborhood",
+    "reviewImageLabel": "Review image evidence",
+    "reviewFinding": "Summarize the evidence for the finding at {{coordinate}} address {{address}} in {{capturePath}} without showing key bytes.",
+    "compareFinding": "Compare the masked neighborhood at {{coordinate}} address {{address}} in {{capturePath}} across the current captures.",
+    "reviewImage": "Summarize the image and process evidence in {{path}}.",
+    "removeFinding": "Remove finding context",
+    "removeView": "Remove {{label}} from context",
+    "finding": "Selected finding",
+    "virtualAddress": "VA {{address}}",
+    "alignedAddress": "Aligned offset {{address}}",
+    "findingBytes_one": "{{count}} byte",
+    "findingBytes_other": "{{count}} bytes",
+    "verifiedFinding": "Oracle confirmed",
     "title": "AI workspace",
     "configuration": "Chat configuration",
-    "back": "Back to memory workspace",
+    "back": "Close Assistant",
     "model": "Model for new chats: {{provider}} · {{model}}"
   },
   "panelAria": "Agent chat",
   "status": {
+    "setupTitle": "Set up Assistant",
+    "setupInstallTitle": "Agent support",
+    "setupCredentialsTitle": "Model credentials",
+    "setupRestartTitle": "Restart MemDiver",
+    "setupInstall": "Install agent support on the MemDiver server.",
+    "setupClaudeCredentials": "Configure credentials on the server using an Anthropic API key, Bedrock, or Vertex.",
+    "setupCredentials": "Configure credentials for the selected provider on the MemDiver server.",
+    "setupRestart": "Restart the server with",
+    "setupExternal": "For an external client, run",
+    "setupRefresh": "Check again",
     "loading": "Checking the agent backend...",
     "unreachable": "Could not reach the agent backend: {{error}}",
     "sdkMissing": "The Claude Agent SDK is not installed on the server.",
@@ -75,6 +100,7 @@
     "interrupt": "Interrupt"
   },
   "playbooks": {
+    "suggested": "Suggested playbooks",
     "label": "Start from playbook",
     "choose": "Choose a playbook...",
     "param": "{{name}}",
@@ -85,6 +111,19 @@
     "seen": "seen",
     "inferred": "inferred",
     "unknown": "unknown"
+  },
+  "draft": {
+    "saved": "Case draft saved",
+    "open": "Review case draft",
+    "title": "Case draft",
+    "loading": "Loading the saved draft…",
+    "capture": "Capture",
+    "version": "Version",
+    "case": "Case",
+    "user_types": "Structures",
+    "base_types": "Base types",
+    "symbols": "Symbols",
+    "enums": "Enums"
   },
   "tool": {
     "access": { "read": "read", "write": "write" },

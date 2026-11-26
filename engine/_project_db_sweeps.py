@@ -1,8 +1,4 @@
-"""``sweeps`` / ``sweep_units`` (v3 sweep control plane) of :class:`ProjectDB`.
-
-Mixed into :class:`memdiver.engine.project_db.ProjectDB`; the methods
-were moved verbatim out of that class.
-"""
+"""Store sweep plans and unit progress in the project database."""
 
 import json
 from typing import Tuple
@@ -23,19 +19,16 @@ from memdiver.engine._project_db_vocab import (
 
 
 class _SweepMixin(_SchemaMixin):
-    """Resume/watermark ledger: the documented MUTABLE exception."""
+    """Read and update sweep and sweep unit records."""
 
     # -- sweep control plane (the MUTABLE tables) -------------------------
 
     @staticmethod
     def _json_filter(value: object) -> str:
-        """Render a sweep filter as a JSON array string (``''`` when unset).
+        """Encode a sweep filter as a JSON array.
 
-        JSON, not a comma-joined string, because a library or version token
-        containing the separator would otherwise re-parse into two filters — a
-        sweep that silently covered a different slice than the one recorded.
-        A string is passed through verbatim so a caller holding pre-rendered
-        JSON is not double-encoded.
+        Return an empty string for an unset filter. Pass a string through so
+        callers can supply a serialized filter.
         """
         if value is None or value == "" or value == ():
             return ""
@@ -49,23 +42,11 @@ class _SweepMixin(_SchemaMixin):
                     library_filter: object = "", version_filter: object = "",
                     units_planned: int = 0,
                     status: str = "running") -> str:
-        """Open (or re-declare) a ``sweeps`` row and return its ``sweep_id``.
+        """Create or update a sweep and return its ID.
 
-        THE FILTER SET IS THE LOAD-BEARING PART. A five-run CI slice and a
-        2,600-run publication run write the same SHAPE of rows, and nothing
-        downstream can tell them apart from the rows alone. *max_units* /
-        *max_runs_per_library* / *library_filter* / *version_filter* are what
-        stop a bounded slice being published as a full-corpus result; ``0`` and
-        ``''`` mean "unbounded", matching an unfiltered sweep.
-
-        The returned id is what every ledger row of this sweep must carry —
-        :meth:`add_survival_batch` and :meth:`add_expected_secrets_batch` both
-        REQUIRE a non-empty ``sweep_id``, because one global project DB file
-        holds every sweep.
-
-        IDEMPOTENT BY DESIGN: passing an existing *sweep_id* re-declares that
-        sweep (its plan and status are refreshed, its ``created_at`` is not),
-        which is what a resume does on startup. Omit *sweep_id* to mint one.
+        Omit *sweep_id* to allocate an ID. Reusing an ID refreshes the plan
+        and status while preserving creation time. Keep limits and filters
+        with the plan so a bounded result can be identified later.
         """
         if not self._available:
             return ""
@@ -84,14 +65,7 @@ class _SweepMixin(_SchemaMixin):
 
     @staticmethod
     def _sweep_unit_identity(sweep_id: str, unit_key: str) -> Tuple[str, str, str]:
-        """Validate a unit's natural key and return ``(sweep_id, unit_key, id)``.
-
-        Shared by :meth:`record_sweep_unit_start` and
-        :meth:`record_sweep_unit_done` so both resolve the SAME row: the
-        ``sweep_unit_id`` is derived from the natural key, which is what lets a
-        driver that crashed between claiming a unit and finishing it still
-        record the outcome on the row it claimed.
-        """
+        """Validate the sweep and unit keys and derive their stable record ID."""
         sid = _require_nonempty(
             str(sweep_id or ""), where="sweep_units.sweep_id",
             code="project_db.sweep_id_required",
@@ -107,19 +81,11 @@ class _SweepMixin(_SchemaMixin):
                                 inputs_digest: str = "", digest_level: str = "",
                                 attempt: int = 1,
                                 status: str = "running") -> str:
-        """Claim one unit of *sweep_id* and return its ``sweep_unit_id``.
+        """Record the start of a sweep unit and return its ID.
 
-        Writes the unit's watermark row in the ``running`` state. Re-claiming a
-        unit (a retry, or a resume that re-walks the plan) UPDATES that row
-        rather than adding a second one — see
-        :data:`_SWEEP_UNIT_START_UPDATE_COLUMNS` for what a re-claim is allowed
-        to change. The result watermark is deliberately NOT among them: a retry
-        that crashes before producing one must not erase the previous attempt's.
-
-        *inputs_digest* / *digest_level* travel together on purpose. The level
-        is part of the hashed payload, so switching it changes every digest at
-        once; a resume comparing digests without comparing levels would read
-        that as "everything changed" and silently re-sweep the whole corpus.
+        A retry updates the existing record and keeps any prior result
+        position. Keep the input digest and digest level together for
+        resume checks.
         """
         if not self._available:
             return ""
@@ -136,21 +102,11 @@ class _SweepMixin(_SchemaMixin):
     def record_sweep_unit_done(self, sweep_id: str, unit_key: str, *,
                                status: str = "done", result_offset: int = 0,
                                result_bytes: int = 0) -> str:
-        """Close one unit of *sweep_id* and return its ``sweep_unit_id``.
+        """Record a sweep unit outcome and return its ID.
 
-        *status* must be a terminal :data:`SWEEP_UNIT_STATUSES` member.
-        ``skipped`` is terminal too and is NOT coverage: it means "deliberately
-        not swept", so a driver counting completed work must not add it to
-        ``done``.
-
-        *result_offset* / *result_bytes* are the watermark into the append-only
-        results stream — where this unit's record starts and how long it is — so
-        a resume can truncate a partial tail instead of re-reading everything.
-
-        Upserts rather than UPDATEs, so a driver that crashed between claiming a
-        unit and finishing it can still record the outcome; ``started_at`` and
-        ``attempt`` are left to :meth:`record_sweep_unit_start`, keeping the
-        finished attempt's duration and retry count readable.
+        Supply the result offset and byte count to locate its entry in the
+        results stream. A skipped unit adds no search coverage. If the unit
+        already exists, keep its recorded start time and attempt count.
         """
         if not self._available:
             return ""
@@ -165,12 +121,7 @@ class _SweepMixin(_SchemaMixin):
         return uid
 
     def finish_sweep(self, sweep_id: str, status: str = "completed") -> None:
-        """Close a ``sweeps`` row with a terminal :data:`SWEEP_STATUSES` value.
-
-        ``failed`` / ``cancelled`` are as important as ``completed``: a sweep
-        left in ``running`` forever is indistinguishable from one still in
-        flight, and a reader would treat its partial ledger as a finished one.
-        """
+        """Set a sweep status and record its finish time."""
         if not self._available:
             return
         _validate_choice(status, SWEEP_STATUSES, "sweeps.status",

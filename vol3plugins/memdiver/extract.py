@@ -72,7 +72,7 @@ def file_sha256(path: str) -> str:
 
 def plan_outputs(members: List[Dict[str, Any]], out: Optional[str],
                  out_dir: Optional[str]) -> Tuple[List[Tuple[Dict[str, Any], str]], List[Tuple]]:
-    """``(member, target)`` pairs to write and the refusal rows (before any file is written)."""
+    """Plan the output paths and return refusals before writing any files."""
     if not out and not out_dir:
         return [], [refusal_row("no_output", "give --out FILE (one process) or --out-dir DIR")]
     if out and len(members) != 1:
@@ -91,7 +91,11 @@ def plan_outputs(members: List[Dict[str, Any]], out: Optional[str],
 
 def group_share_pids(members: List[Dict[str, Any]],
                      group: bool) -> Tuple[Optional[List[int]], Optional[Tuple]]:
-    """``(share_pids, refusal)``: the selected pids under ``--group``, else ``(None, None)``."""
+    """Return the PIDs for group classification or a refusal row.
+
+    Group classification requires at least two selected processes.
+    Without it, return None for both fields.
+    """
     if not group:
         return None, None
     pids = [int(m["pid"]) for m in members]
@@ -104,8 +108,11 @@ def group_share_pids(members: List[Dict[str, Any]],
 
 def extract_member(extract: Any, view_path: str, target: str,
                    share_pids: Optional[List[int]], threads: bool = False) -> Dict[str, Any]:
-    """One extraction; ``share_pids`` is passed only under ``--group`` and ``threads`` only
-    under ``--threads`` (default call unchanged)."""
+    """Extract one process view and return the service payload.
+
+    Pass the optional group PIDs and thread switch when the caller selects
+    them. The extraction service writes the MSL file at *target*.
+    """
     if threads:
         kwargs: Dict[str, Any] = {"threads": True}
         if share_pids:
@@ -117,7 +124,7 @@ def extract_member(extract: Any, view_path: str, target: str,
 
 
 class Extract(interfaces.plugins.PluginInterface):
-    """Writes a per-process .msl slice from a Linux memory image (needs MemDiver)."""
+    """Write one MSL capture per selected process in a Linux memory image."""
 
     _required_framework_version = (2, 0, 0)
     _version = (1, 1, 0)

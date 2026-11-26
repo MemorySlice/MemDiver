@@ -68,7 +68,7 @@ EXPORT_STATEMENT = ("memory-only proof class D: the key's own stored state re-co
 
 
 def fingerprint(key: bytes) -> str:
-    """First 4 bytes in hex and the length -- the only form of a key a row ever shows."""
+    """Format the first four key bytes and the full length for a table row."""
     return "%s/%d" % (bytes(key[:4]).hex(), len(key))
 
 

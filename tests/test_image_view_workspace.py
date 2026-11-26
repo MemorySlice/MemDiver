@@ -204,7 +204,7 @@ def _kernel_vas_view(make_view):
 
 
 def test_cli_page_states_serves_the_vas_map_of_a_kernel_view(make_view, tmp_path):
-    """Parity: ``inspect page-states --view vas`` == the REST ``view=vas``."""
+    """Return the kernel view VAS map from the CLI page-states command."""
     import argparse
 
     from memdiver.cli import _cmd_inspect_page_states
@@ -270,6 +270,7 @@ def test_process_view_preview_classifies_vmas(client, make_view):
     assert captured == {USER_BASE: 2 * PAGE, USER_BASE + 3 * PAGE: PAGE,
                         USER_BASE + 7 * PAGE: PAGE}
     assert body["totals"]["heap"] == {"count": 1, "bytes": 2 * PAGE}
+    assert [r["name"] for r in body["regions"]] == ["[heap]", "/usr/lib/libc.so.6", "[stack]"]
 
 
 def test_process_view_preview_honours_the_selection(client, make_view):

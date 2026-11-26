@@ -1,11 +1,7 @@
-"""Tests for the "your web UI is older than your source" startup warning.
+"""Check when startup warns that the served web bundle is stale.
 
-``memdiver web`` serves a PREBUILT bundle. A stale one has no symptom: the same
-URL answers, nothing errors, and the change is simply absent — which reads as a
-broken feature rather than a missing build. These tests pin the warning that
-replaces that silence, and just as importantly pin the cases where it must stay
-quiet, because a warning that cries wolf on every packaged install would be
-turned off and then miss the real thing.
+Compare the source and bundle times in a local checkout. Check that
+startup stays quiet for an explicitly relocated bundle.
 """
 
 from __future__ import annotations
@@ -108,7 +104,7 @@ def test_silent_when_the_build_is_current(tree):
 
 
 def test_silent_when_the_timestamps_match(tree):
-    """Equal is not stale — a build triggered by the very edit it contains."""
+    """Suppress the stale-build warning when source and bundle timestamps match."""
     write(tree / "frontend" / "src" / "App.tsx", OLD)
     write(tree / "frontend" / "dist" / "index.html", OLD)
 

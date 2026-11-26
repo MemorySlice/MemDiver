@@ -1,9 +1,4 @@
-"""Re-export shim: the sandbox read/write roots now live in :mod:`memdiver.core.sandbox_roots`.
-
-Kept so ``memdiver.api.read_roots.{configured_roots, dynamic_roots,
-sandbox_roots, write_roots}`` keep working for REST code and tests; the MCP
-guard imports the core module directly (no MCP -> REST dependency).
-"""
+"""Keep the REST import paths for the shared read and write roots."""
 
 from __future__ import annotations
 

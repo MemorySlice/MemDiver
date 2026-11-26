@@ -5,6 +5,10 @@
 **Marimo sandbox only** — launch with `memdiver ui` and navigate to the "Key Presence Heatmap" cell.
 :::
 
-A matrix with rows = libraries, columns = secret types, and cell intensity encoding "fraction of phases where this secret was recovered". The visual that motivated the IMF study — it makes the "TLS 1.3 missing keys" pattern visible at a glance (BoringSSL zeroes handshake secrets after use; only EXPORTER_SECRET and traffic secrets survive).
+Each row shows a library. Each column shows a secret type. A check mark
+means that at least one hit of that type appears in the library report.
+Use the table to compare recovered secret types across libraries. The
+table gives presence for the report as a whole, so use the individual
+findings to check the capture phase.
 
-Implementation: `ui/views/heatmap.py` → Plotly `Heatmap` figure.
+The Marimo view is implemented in `ui/views/heatmap.py`.

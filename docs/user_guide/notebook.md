@@ -1,6 +1,7 @@
 # The case explorer notebook
 
-`memdiver notebook CASE` opens a [marimo](https://marimo.io) notebook on a case directory. It is an analyst companion for looking around a case, not one of the parity surfaces (library, CLI, web, MCP). It needs the `marimo` extra: `pip install "memdiver[marimo]"`.
+Use `memdiver notebook CASE` to inspect a case in a Marimo notebook. Install
+the notebook dependencies with `pip install "memdiver[marimo]"`.
 
 ```
 memdiver notebook p6_gate_wf1            # run as an app

@@ -273,28 +273,10 @@ class AnalysisPipeline:
 
     @staticmethod
     def _stamp_proof(hit, candidate: bytes, verifier) -> None:
-        """Record on *hit* the evidence behind a successful verification.
+        """Record the verified bytes and verifier name on the hit.
 
-        This loop already HELD the bytes it decrypted with and threw them
-        away, setting only ``hit.verified``. Every downstream writer reads the
-        proof off the hit -- :meth:`_persist_report_rows`,
-        :func:`engine.serializer.serialize_hit`,
-        :meth:`engine.project_db.ProjectDB.persist_ground_truth` -- and
-        ``SecretHit.value_hex`` had no producer at all, so the W5 proof ledger
-        filled with rows whose ``key_hex`` / ``value_hex`` were empty: the row
-        count looked healthy and the evidence was not in it.
-
-        ``cipher`` is the VERIFIER's own name, not a guess at the cipher suite
-        the library negotiated. What was proven is exactly "these bytes
-        decrypt this ciphertext under this verifier", and that is what is
-        recorded; ``setdefault`` leaves a richer label (a real suite name from
-        the pcap oracle, say) alone.
-
-        ``confirmed_by`` is deliberately NOT stamped:
-        :func:`engine.project_db._confirmed_by` already resolves an unlabelled
-        verified hit to ``"verifier"``, which is precisely this provenance.
-        Writing a second spelling of it here would give the two a way to
-        drift.
+        Keep a cipher label supplied by an earlier verifier. ProjectDB derives
+        the generic confirmation label from the hit's verified state.
         """
         hit.value_hex = candidate.hex()
         metadata = getattr(hit, "metadata", None)
@@ -304,42 +286,11 @@ class AnalysisPipeline:
 
     def _persist_report(self, report, hits, library_dir, run_dumps=(), *,
                         keylog_filename: str = ""):
-        """Write analysis results to ProjectDB, corpus axes included.
+        """Write the analysis report, dumps, and findings in one transaction.
 
-        *run_dumps* is the ``[(run, dump), ...]`` list :meth:`analyze_library`
-        already built. It is what lets this method write real ``dumps`` rows
-        (the table had no production caller at all) with real ``run_number``s
-        and per-run sidecar paths, instead of persisting a run with no dumps
-        attached.
-
-        *keylog_filename* is the sidecar name the CALLER asked discovery for.
-        It has to be threaded through: probing the built-in default instead
-        persists ``keylog_path = ""`` for every corpus that names its keylog
-        anything else, while discovery happily read the real file. Empty means
-        "use the built-in default", which is what a direct caller gets.
-
-        Grain: ONE ``analysis_runs`` row per (library, phase) invocation — that
-        is what an "analysis run" is, and re-graining it would silently change
-        what ``project_timeline`` reports. Per-corpus-run resolution lives in
-        the ``dumps`` rows written here (and later in ``survival``), each of
-        which carries ``run_number`` and points back via ``dumps.run_id``.
-
-        The whole write is ONE TRANSACTION, matching
-        :meth:`engine.project_db.ProjectDB.persist_report`. Without it a
-        failure part-way through left a project and a run row with only some of
-        their dumps and none of their findings — and :meth:`analyze_library`
-        swallows the exception, so that half-written state was the silent
-        outcome rather than a visible error.
-
-        It borrows the database's OWN
-        :meth:`engine.project_db.ProjectDB._transaction` rather than issuing a
-        raw ``BEGIN`` on ``db._conn``. The hand-rolled version swallowed a
-        failing ``ROLLBACK``, which left the connection inside an open
-        transaction: every later ``_persist_report`` then died on ``BEGIN``,
-        :meth:`analyze_library` swallowed that too, and the process lost ALL
-        persistence from that point on behind a single ``logger.warning``.
-        There is no nesting hazard — nothing :meth:`_persist_report_rows`
-        calls opens a transaction of its own.
+        Create one analysis run for the library and phase. Each dump retains its
+        corpus run number and keylog path. Use the discovery keylog filename
+        when supplied and the default sidecar name otherwise.
         """
         db = self._project_db
         conn = getattr(db, "_conn", None)

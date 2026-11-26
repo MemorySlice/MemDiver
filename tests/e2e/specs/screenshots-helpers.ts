@@ -52,7 +52,7 @@ export async function primeTheme(
 /**
  * Suppress FTUE tour overlay before app mounts. Mirrors the payload
  * shape expected by frontend/src/ftue/store.ts. Duplicated here from
- * workspace.ts so tests that don't use enterWorkspaceWithMsl (e.g., the
+ * workspace.ts so tests that do not use enterWorkspaceWithMsl (e.g., the
  * landing shot) can still be overlay-free.
  */
 export async function primeFtueSeen(page: Page): Promise<void> {
@@ -242,7 +242,7 @@ export function consensusFixtureDumps(): string[] {
  *
  * Produced offline by `scripts/precompute_pipeline_fixtures.py` against
  * the gocryptfs reference dataset — commit the three JSONs under
- * tests/e2e/fixtures/pipeline/ so the screenshot tests don't need a
+ * tests/e2e/fixtures/pipeline/ so the screenshot tests do not need a
  * live 20-min compute.
  */
 export const PIPELINE_FIXTURE_DIR = path.join(
@@ -275,7 +275,7 @@ export function loadPipelineFixture(): PipelineFixture | null {
 
 /**
  * Route backend pipeline calls to a static mock record so PipelinePanel
- * doesn't reset the store when it tries to rehydrate a fixture taskId.
+ * does not reset the store when it tries to rehydrate a fixture taskId.
  * Must be called before navigation.
  */
 export async function routePipelineToFixture(
@@ -301,15 +301,6 @@ export async function routePipelineToFixture(
   });
 }
 
-/**
- * Drain a list of fixture events into the pipeline store via the
- * DEV-only window.__usePipelineStore hook. Must be called AFTER the app
- * has mounted (i.e., after the first navigation + wait).
- *
- * @param cutoffType  If set, events of that type and later are skipped.
- *                    Use "nsweep_point" to produce a "mid-run" state for
- *                    shot 09 (stages started, no n-sweep data yet).
- */
 /**
  * Seed `settings.display.chartBackend` in the zustand-persisted
  * `memdiver-settings` key before the app hydrates, so the chart
@@ -341,6 +332,10 @@ export async function primeChartBackend(
   );
 }
 
+/**
+ * Replay fixture events through the mounted pipeline store.
+ * If cutoffType matches an event, replay only the events before it.
+ */
 export async function injectPipelineEvents(
   page: Page,
   events: Array<Record<string, unknown>>,

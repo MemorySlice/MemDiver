@@ -1,4 +1,4 @@
-"""The shared state a tool family's closures capture from ``create_server``."""
+"""Share a server session and the region filter resolver with registered tools."""
 
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Callable, Optional

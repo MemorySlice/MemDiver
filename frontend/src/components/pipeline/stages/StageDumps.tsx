@@ -148,15 +148,10 @@ export function StageDumps({ onAdvance }: Props) {
   };
 
   /**
-   * Append paths to the form, de-duplicated and in the order given.
+   * Append unique dump paths in order.
    *
-   * The order is load-bearing: the N-dump consensus alignment downstream pairs
-   * dumps positionally, so a shuffled list silently mis-pairs. `Set` preserves
-   * insertion order, which is why it is the dedupe used here.
-   *
-   * Reads the live store instead of the render-time `sourcePaths` because the
-   * paste route calls this *after* awaiting its classification round trips, by
-   * which point the captured array can be stale.
+   * Read the current store after asynchronous path checks so the
+   * append preserves newer selections.
    */
   const appendPaths = (paths: string[]): void => {
     if (paths.length === 0) return;
@@ -207,19 +202,9 @@ export function StageDumps({ onAdvance }: Props) {
   };
 
   /**
-   * Take the textarea's lines, but only after classifying each one.
-   *
-   * Pasting a dataset *directory* here used to add the directory itself as if
-   * it were a dump ("1 dump selected"), and a typo used to become a phantom
-   * dump that only failed much later inside the run. So: files are added
-   * verbatim, and a directory is routed into the scan panel the Browse route
-   * already uses rather than being expanded silently — that panel is the only
-   * place the kind filter and the pre-filter `counts_by_kind` are visible,
-   * which is what rescues a corpus that happens to hold no `.msl` at all.
-   *
-   * The panel scans one directory at a time, so any further directories and
-   * every rejected line are left in the textarea: that is the repair path, and
-   * it keeps the explanation next to the text it is about.
+   * Classify each nonempty line as a file, directory or rejected path.
+   * Add files directly. Open the scan panel for the first directory
+   * and leave rejected paths and later directories in the text field.
    */
   const pasteLines = async (): Promise<void> => {
     if (pasting) return;

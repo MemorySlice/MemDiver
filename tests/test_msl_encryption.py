@@ -123,7 +123,7 @@ def test_encrypt_tampered_ciphertext_corrupted(tmp_path):
 
 
 def test_encrypt_tampered_header_aad_corrupted(tmp_path):
-    """The 128-byte header is AAD; mutating it must fail AEAD verification."""
+    """Reject a modified 128-byte header during AEAD verification."""
     key = os.urandom(32)
     out = tmp_path / "tampered_hdr.msl"
     _write_encrypted(out, MslEncryptionConfig(raw_key=key))
@@ -267,7 +267,7 @@ def test_cli_key_material_from_args_reads_key_file(tmp_path):
 
 
 def test_cli_parser_accepts_decrypt_flags():
-    """The brute-force and consensus subcommands accept --key-file."""
+    """Accept ``--key-file`` for the brute-force and consensus commands."""
     from memdiver.cli import _build_parser
     parser = _build_parser()
     ns = parser.parse_args([
@@ -329,7 +329,7 @@ def test_cli_consensus_add_decrypts_with_key(tmp_path, capsys):
 
 
 def test_cli_consensus_add_without_key_warns_missing(tmp_path, capsys):
-    """consensus-add on an encrypted dump with no key warns MISSING_KEY."""
+    """Warn about an encrypted input when consensus-add receives no key."""
     import argparse
     from memdiver.cli import _cmd_consensus_begin, _cmd_consensus_add
 
@@ -349,7 +349,7 @@ def test_cli_consensus_add_without_key_warns_missing(tmp_path, capsys):
 # -- gen-kem-key CLI --
 
 def test_cli_gen_kem_key_x25519(tmp_path):
-    """gen-kem-key writes a 32/32-byte X25519 keypair (no liboqs needed)."""
+    """Write a 32-byte public key and a 32-byte private key for X25519."""
     import argparse
     from memdiver.cli import _cmd_gen_kem_key
     pub, priv = tmp_path / "pub.bin", tmp_path / "priv.bin"
@@ -371,7 +371,7 @@ def test_cli_gen_kem_key_parser_accepts_all_mechanisms():
 
 
 def test_cli_gen_kem_key_unavailable_mechanism(tmp_path, capsys, monkeypatch):
-    """ML-KEM keygen without liboqs exits non-zero with an install hint.
+    """Return exit code 1 and name liboqs when ML-KEM is unavailable.
 
     The unavailability branch is forced by patching ``kem_is_available`` to
     report the mechanism as absent, so the test exercises the install-hint path
@@ -396,7 +396,7 @@ def test_cli_gen_kem_key_unavailable_mechanism(tmp_path, capsys, monkeypatch):
 @pytest.mark.skipif(not crypto.kem_is_available(KeyEncap.X25519_ML_KEM_768),
                     reason="hybrid requires cryptography + liboqs-python ([crypto])")
 def test_cli_gen_kem_key_hybrid_roundtrip(tmp_path):
-    """A hybrid keypair from gen-kem-key decrypts an encrypted dump end-to-end."""
+    """Decrypt an MSL capture with the hybrid key pair from the CLI."""
     import argparse
     from memdiver.cli import _cmd_gen_kem_key
     from memdiver.core.dump_source import open_dump

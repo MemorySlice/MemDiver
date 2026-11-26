@@ -1,17 +1,7 @@
-"""Pcaps router — upload packet captures for later pipeline verification.
+"""Upload, inspect, and verify packet captures.
 
-Exposes ``POST /api/pcaps/upload`` which streams a multipart capture to
-``settings.upload_dir/pcaps/`` in 1 MiB chunks, enforces a 512 MiB size cap
-(``PCAP_UPLOAD_MAX_BYTES``), and returns the persisted path.
-
-Alongside it, ``POST /api/pcaps/validate`` arms a capture (the ``pcap.inspect``
-capability) and ``POST /api/pcaps/locate-field`` runs the paired field search
-(``analysis.locate_field_pairs``): N dumps, each searched for a handshake field
-taken from the capture that belongs to it.
-
-Unlike the dumps router (which converts then discards its temp upload), the
-stored capture is *persisted* on success: the verification pipeline re-reads
-``pcap_path`` later. See the note on ``dest`` below for the disk posture.
+Keep uploaded captures for future verification. The paired field
+search uses the matching capture for each dump.
 """
 
 from __future__ import annotations
@@ -44,12 +34,9 @@ ALLOWED_PCAP_SUFFIXES = (".pcap", ".pcapng", ".cap")
 
 
 def _prune_pcap_dir(pcap_dir: Path, quota_bytes: int, keep: Path) -> None:
-    """Best-effort LRU prune of ``pcap_dir`` down to ``quota_bytes``.
+    """Prune the oldest uploads by modification time.
 
-    Deletes oldest files (by mtime) first until the aggregate size is under the
-    quota. ``keep`` (the just-uploaded file) is never removed. ``quota_bytes``
-    <= 0 disables pruning. Files vanishing mid-prune (racing request) are
-    tolerated — the prune is advisory, not transactional.
+    Keep the current upload. A nonpositive quota disables pruning.
     """
     # The LRU logic is shared with the imported-dump directory; see
     # api/storage_quota.py. Kept behind this name so the existing callers and
@@ -63,15 +50,10 @@ async def upload_pcap(
     settings: Settings = Depends(get_api_settings),
     upload_dir: Path = Depends(upload_dir_or_409),
 ):
-    """Upload a packet capture and persist it for pipeline verification.
+    """Save a packet capture to the configured upload directory.
 
-    The capture is streamed in 1 MiB chunks to a uuid-named file under
-    ``settings.upload_dir/pcaps/`` (0o600), preserving the original suffix.
-    ``upload_dir`` is configure-on-first-use, so an unconfigured server answers
-    409 here (``upload_dir_or_409``) — this endpoint ALWAYS needs the directory,
-    which is why it is a hard dependency rather than a conditional call.
-    Uploads exceeding ``PCAP_UPLOAD_MAX_BYTES`` are rejected with 413 and any
-    partial file is removed; a disallowed suffix is rejected with 400.
+    Require an accepted filename suffix. The upload limit is 512 MiB.
+    Remove a partial file if the upload fails.
     """
     suffix = Path(file.filename or "upload").suffix.lower()
     if suffix not in ALLOWED_PCAP_SUFFIXES:
@@ -130,26 +112,10 @@ async def upload_pcap(
 
 
 class ValidatePcapRequest(BaseModel):
-    """Body for ``POST /api/pcaps/validate``: a path to a persisted capture.
+    """Select a capture and any record or challenge limits.
 
-    The two optional caps mirror ``POST /api/pipeline/run``'s fields of the same
-    name. Pass the values the run will use so the returned ``caps`` and the
-    ``records_truncated`` / ``challenges_truncated`` flags describe the caps
-    actually in force rather than the resource defaults. ``ge=1`` matches the
-    pipeline router: a cap below 1 verifies nothing, so it could only turn a
-    real key into an unexplained "0 confirmed".
-
-    ``include_fields`` opts into the byte-addressed view of each handshake — a
-    ``fields`` list plus ``field_notes`` per session and a top-level
-    ``field_index``. It defaults to ``False`` so the arm request the UI has
-    always sent keeps its exact response; the field browser asks for it
-    explicitly, because switching it on re-reads the capture.
-
-    ``detect_protocols`` opts into the ``protocols`` inventory — what the
-    capture holds and whether any registered resource can decrypt it. Also
-    ``False`` by default, for the same reason: it is the answer to "the arm step
-    said 0 sessions, so what IS this capture?", which is a question the operator
-    asks after the fact rather than on every arm.
+    Enable field or protocol inventory only when needed. Each option
+    can read the capture again.
     """
 
     pcap_path: str
@@ -164,27 +130,10 @@ def validate_pcap(
     body: ValidatePcapRequest,
     settings: Settings = Depends(get_api_settings),
 ):
-    """Arm/validate a capture: summarise the TLS sessions it holds.
+    """Inspect the TLS sessions in an existing packet capture.
 
-    The pcap verification flow's arm step. ``pcap_path`` is a READ of a capture
-    the operator chose — either one previously persisted by :func:`upload_pcap`
-    or a server-side path they typed, which ``docs/oracle/pcap_oracle.md``
-    documents as a supported alternative to uploading. It is therefore checked
-    for existence only, matching ``POST /api/pipeline/run``, which runs the very
-    same parameter through the pcap oracle.
-
-    This deliberately does NOT contain the path to ``settings.upload_dir``.
-    Doing so used to break the documented type-a-path flow: the UI's manual
-    "Arm / re-validate" control routes through here, so an out-of-tree capture
-    could not be armed even though ``/api/pipeline/run`` would happily run it.
-    Read paths on this localhost API are an accepted, documented risk (see
-    ``api/main.py`` and handoff item O-15); writes are not — cf. the containment
-    on ``output_path`` in ``POST /api/analysis/export-keylog``.
-
-    The parse itself is delegated to the shared
-    :func:`memdiver.app.tools_pipeline.inspect_pcap` producer, so a missing
-    ``pcap`` extra or an unreadable capture surfaces as its ``CapabilityError``
-    (translated to an HTTP response by the app's global handler).
+    The path can come from an upload or a server-side file. Return
+    HTTP 400 if it does not identify a file.
     """
     from memdiver.app.tools_pipeline import inspect_pcap
 
@@ -202,25 +151,9 @@ def validate_pcap(
 
 
 class LocateFieldPairsRequest(BaseModel):
-    """Body for ``POST /api/pcaps/locate-field``: N ``(dump, capture)`` pairs.
+    """Select explicit dump and capture pairs or a list of dumps for discovery.
 
-    Supply exactly ONE of ``pairs`` or ``dump_paths``; the producer refuses both
-    (and neither) with INVALID_INPUT, and this model deliberately does not
-    pre-empt that with a validator so all four surfaces report the mistake in
-    the same words.
-
-    * ``pairs`` — explicit pairings, ``[{"dump_path", "pcap_path",
-      "client_random"?}]``. Typed as a list of plain dicts rather than a nested
-      model for exactly that reason: the producer owns the per-entry key
-      validation, so a misspelt key yields its message rather than FastAPI's
-      422.
-    * ``dump_paths`` — discovery: each dump finds the capture of the run it
-      lives in.
-
-    ``field_id`` defaults to ``client_random``, the one field present in every
-    TLS version and unique per handshake. The two caps mirror
-    ``ValidatePcapRequest``'s and are carried through to the needle extraction,
-    so the search runs under the caps the caller asked for.
+    The default field is the client random.
     """
 
     pairs: Optional[List[Dict[str, str]]] = None
@@ -234,27 +167,7 @@ class LocateFieldPairsRequest(BaseModel):
 
 @router.post("/locate-field")
 def locate_field(body: LocateFieldPairsRequest):
-    """Search N dumps for a handshake field, each from ITS OWN capture.
-
-    The web face of ``analysis.locate_field_pairs``. ``POST
-    /api/analysis/locate-key`` answers "is THIS secret in these dumps"; this
-    route answers the question a corpus can actually support — "for each dump,
-    is the ``field_id`` of the capture belonging to that dump present in it, and
-    where?" — with the needle read off the wire and no key log involved.
-
-    Like :func:`validate_pcap`, the paths are READS of files the operator chose
-    and are checked for existence by the producer only, matching ``POST
-    /api/pipeline/run``; see that docstring for the documented localhost
-    read-path posture.
-
-    The compute is delegated to
-    :func:`memdiver.app.tools_pipeline.locate_field_across_pairs` — the same
-    producer the CLI ``locate-field-pairs`` command, the MCP
-    ``locate_field_across_pairs`` tool and ``memdiver.services`` route to, so
-    the four surfaces cannot drift. Every failure (both input forms, a malformed
-    pair, a missing path, a locked container) surfaces as its
-    ``CapabilityError``, translated by the app's global handler.
-    """
+    """Search each dump for the chosen field from its own packet capture."""
     from memdiver.app.tools_pipeline import locate_field_across_pairs
 
     return locate_field_across_pairs(

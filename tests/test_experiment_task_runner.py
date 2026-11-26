@@ -1,10 +1,8 @@
-"""Tests for app.pipeline.experiment_task_runner.run_experiment.
+"""Check the streaming experiment runner's handling of producer outcomes.
 
-Drives the thin streaming adapter directly (no ProcessPool) inside a fake
-``WorkerContext``, patching the shared ``app.experiment_orchestration.experiment_result``
-producer at the boundary the runner calls. Exercises the three
-``CapabilityError`` branches (missing_backend -> graceful summary, cancelled ->
-RuntimeError, other -> propagate) plus the happy path.
+Call the runner with a synthetic worker context. Stub the producer to
+check missing-backend, cancellation, and other errors. Also check the
+success response.
 """
 
 from __future__ import annotations

@@ -25,11 +25,7 @@ import { readableFailure } from "@/api/client";
 import { validatePcap } from "@/api/pipeline";
 import { usePipelineStore } from "@/stores/pipeline-store";
 
-/**
- * ``dpkt`` is an optional backend dependency. Its absence surfaces as a plain
- * capability-error string, which reads like a stack-trace fragment to a user
- * who only dropped a capture, so it gets a friendlier translation.
- */
+/** Recognize a backend error that reports a missing dpkt installation. */
 export function isDpktMissing(message: string): boolean {
   return /dpkt/i.test(message);
 }

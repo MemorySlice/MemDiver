@@ -1,16 +1,21 @@
 # Sibling Processes: the Differential Inside One Image
 
-MemDiver finds a secret by comparing N captures of one program: bytes that differ between the captures while the code around them does not are candidates. This page explains how N sibling processes inside **one** memory image stand in for those N captures, what that proves, and where it stops.
+Can one memory image supply enough comparable process instances for a
+differential? It can when the image contains several instances of the same
+program. Examples include sessions from a forking server and separate
+daemons from one executable. MemDiver compares those instances and reports
+different bytes as candidates.
 
-Every number on this page was measured on the reference captures v2b (4-level paging) and v2c (5-level paging) and is checked by a claim in [Validation](VALIDATION.md) or recorded in the project's execution log.
+A physical frame shared by several processes has the same bytes in each.
+A shared frame can still contain a group secret, such as one loaded before
+`fork()`. MemDiver labels shared frames so you can include their evidence
+when you interpret the results.
+
+The measurements below use captures v2b with four-level paging and v2c with
+five-level paging. See [Validation](VALIDATION.md) for the corresponding
+claims and the evidence used to check them.
 
 ## The claim
-
-**The objection.** A differential needs N captures of the same process. In a lab that is easy: run the program N times and dump it each time. A field investigator has one image. This is the lab-versus-field objection.
-
-**The answer.** One image often holds several instances of the same program: the sessions of a forking server, the monitor and session processes of a re-exec server, or several daemons of one executable. Each instance has its own per-session secrets and the same code. So the instances are N captures, taken at the same moment.
-
-**The precise limit.** A physical frame mapped by two or more instances has one content. It cannot hold a value that *differs* between them. It *can* hold a group secret, for example a key loaded before `fork()`. Shared frames are therefore labelled, never dropped.
 
 What the sibling differential needs:
 
@@ -106,7 +111,7 @@ On v2b, all OpenSSH session keys are reachable by the same depth-4 path in all 4
 **Heap extents.**
 
 - **ptmalloc2** (glibc) is walked without symbols. On v2b OpenSSH session 11794 it gives 5,759 chunks, and all 6 ground-truth key copies lie in in-use chunks. <!-- src: docs/dev/contest_progress.md (R1a) -->
-- **Go heap.** gocryptfs is go1.22.2 and stripped. MemDiver parses the Go runtime's `mspan` records without symbols. The struct layouts are generated from the Go toolchain's own DWARF, for Go 1.18 to 1.26 on amd64 and arm64, with a drift test. On v2b and v2c, all 12 ground-truth master-key addresses resolve to a **freed** slot of a 128-byte object, at object offset 32; span coverage is 100 %. <!-- src: docs/dev/contest_progress.md (R0e; R1c) -->
+- **Go heap.** The captured gocryptfs binary is stripped and uses Go 1.22.2. See [Go runtime heap](../user_guide/heap.md#go-runtime-heap) for capture requirements and coverage diagnostics. MemDiver parses the Go runtime's `mspan` records without symbols. The struct layouts are generated from the Go toolchain's own DWARF, for Go 1.18 to 1.26 on amd64 and arm64, with a drift test. On v2b and v2c, all 12 ground-truth master-key addresses resolve to a **freed** slot of a 128-byte object, at object offset 32; span coverage is 100 %. <!-- src: docs/dev/contest_progress.md (R0e; R1c) -->
 
 No pointer path reaches the gocryptfs key, so Go objects are paired differently:
 

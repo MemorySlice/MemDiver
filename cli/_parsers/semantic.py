@@ -1,15 +1,10 @@
-"""CLI parsers: propose-layout / model-build / model-export / model-validate / xref-pointers.
-
-Moved verbatim out of ``cli.main._build_parser`` (H12 move-only split);
-``add_semantic_parsers`` adds them to the top-level subparsers in their
-historical order.
-"""
+"""Register artifact modeling, validation, and pointer cross-reference commands."""
 
 from .._shared import add_keylog_anchor_arguments, add_mixed_ok_argument
 
 
 def add_semantic_parsers(sub) -> None:
-    """Add this family's subcommands to *sub*, in their historical order."""
+    """Add these commands to *sub* in CLI help order."""
     # propose-layout / model-build — semantic producers (app.tools_semantic)
     for cmd, help_text in (
             ("propose-layout", "Propose field boundaries around a verified anchor (N dumps)"),

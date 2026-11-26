@@ -159,7 +159,7 @@ def _fake_region(num_pages, page_states, page_size=4096):
 
 
 def test_get_region_page_data_skips_header_and_map():
-    """Returns exactly the captured-page bytes after header + padded map."""
+    """Return exactly the captured-page bytes after header + padded map."""
     page_size = 8
     num_pages = 2
     region = _fake_region(num_pages, [PageState.CAPTURED] * 2, page_size)

@@ -1,44 +1,12 @@
-"""Key location — where ONE known secret sits across N dumps, and what a
-missing answer is allowed to mean.
+"""Find all occurrences of one known byte sequence across dumps.
 
-This is the compute behind the "locate this key in my dumps" workflow: the
-caller already holds the secret bytes (from a key log, a verified brute-force
-hit, or a paste into the key-log composer) and wants the per-dump census of
-where those bytes occur, plus one honest cross-dump verdict.
+Each searched dump records a Boolean ``present`` value. Unreadable dumps
+and views shorter than the search pattern leave ``present`` unset.
+The overall result reports ``found``, ``absent``, or ``not_searched``.
+A measured absence needs at least one searched dump.
 
-The whole point of this module is the THREE-VALUED per-dump answer:
-
-``status == "searched"``
-    The dump was opened and its whole view was searched, so ``present`` is a
-    real ``True``/``False``.
-
-``status == "unreadable"`` / ``status == "too_small"``
-    Nothing was searched, so ``present`` stays ``None``. It is NOT ``False``.
-
-A two-valued model collapses "we looked and it is not there" into "we could not
-look", and a UI then paints a red absent cell over bytes nobody ever read. That
-is the silent zero this module exists to prevent, which is why
-:class:`DumpKeyLocation` refuses at construction time to hold a non-NULL
-``present`` on a non-searched row, and why :attr:`KeyLocationResult.verdict`
-has a third value :data:`VERDICT_NOT_SEARCHED` that claims NOTHING.
-
-Why this does not import ``engine.survival_scan.DumpObservation``
------------------------------------------------------------------
-That class encodes exactly this discipline and it was tempting to reuse. Reuse
-is structurally blocked, not merely inelegant:
-
-* :data:`engine.survival_scan.MAX_HIT_COUNT` is ``1`` and its
-  ``__post_init__`` *raises* for a larger ``hit_count`` — it is a presence
-  probe built on ``find_first``. This module needs the full occurrence census
-  (a TLS library keeps copies of one secret in its key-schedule and
-  record-layer structs), so it would raise for the ordinary case here.
-* Its ~20 fields *are* the ``survival`` DuckDB row (``sweep_id``, ``library``,
-  ``protocol_version``, ``scenario``, ``phase``, ``run_number``…). None of that
-  exists in an interactive N-dump session, and widening the row to make it fit
-  would change a persisted schema.
-
-So this module reuses the *discipline* — the invariant style of
-``survival_scan.py`` — and not the class.
+Keep the total occurrence count even when the caller limits the offsets
+returned for each dump.
 """
 
 from __future__ import annotations
@@ -202,7 +170,7 @@ class DumpKeyLocation:
 
     @property
     def searched(self) -> bool:
-        """True when this dump's ``present`` may be believed."""
+        """Return true when this dump's ``present`` may be believed."""
         return self.status == KEY_LOCATION_SEARCHED
 
     def to_dict(self) -> Dict[str, Any]:
@@ -332,7 +300,7 @@ class KeyLocationResult:
 
     @property
     def unanimous(self) -> bool:
-        """True when EVERY searched dump agrees, and at least one was searched.
+        """Return true when EVERY searched dump agrees, and at least one was searched.
 
         ``False`` for a mixed result and ``False`` when nothing was searched,
         so no caller can read unanimity out of silence.
@@ -359,7 +327,7 @@ class KeyLocationResult:
 
     @property
     def offsets_agree(self) -> bool:
-        """True when every present dump found the secret at the SAME offset.
+        """Return true when every present dump found the secret at the SAME offset.
 
         ``False`` when nothing is present: there is no shared offset to agree
         on, and reporting agreement over an empty set is the same silent-zero

@@ -1,24 +1,22 @@
-"""Sessions router — list, load, delete saved analysis sessions.
-
-Thin HTTP adapter over ``api.services.session_service``. All mapping
-between ``SessionPayload`` (wire) and ``SessionSnapshot`` (storage)
-lives in one place in the service so adding a new field is a single-
-site change.
-"""
+"""List, save, load, copy, and delete analysis sessions."""
 
 from __future__ import annotations
 
 import logging
+import subprocess
+import sys
+from pathlib import Path
 from dataclasses import asdict
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, field_validator
 
 from memdiver import __version__ as _MEMDIVER_VERSION
 from memdiver.api.config import Settings
 from memdiver.api.dependencies import get_api_settings
 from memdiver.api.services import session_service
+from memdiver.engine.capture_session import CaptureFolderSession
 from memdiver.engine.session_store import SessionStore
 
 logger = logging.getLogger("memdiver.api.routers.sessions")
@@ -27,23 +25,9 @@ router = APIRouter()
 
 
 class SessionDumpEntry(BaseModel):
-    """One loaded dump, as it is allowed to be persisted in a session file.
+    """Store the dump path, name, size, and format in a snapshot.
 
-    SECURITY BOUNDARY — this model is a whitelist, not a convenience shape.
-    The frontend's ``DumpEntry`` also carries a ``keyMaterial`` block
-    (``passphrase`` / ``key_hex`` / ``kem_key_hex``) holding PLAINTEXT
-    recovered secrets, and session files are unprotected gzipped JSON under
-    ``~/.memdiver/sessions/``. Declaring exactly these four fields with
-    ``extra="ignore"`` means any additional key a client sends — today's
-    ``keyMaterial``/``tagStatus`` or tomorrow's — is dropped here rather than
-    written to disk.
-
-    ``tagStatus`` is deliberately absent too: a persisted ``"valid"`` without
-    its key would make the UI claim "unlocked" after the key is long gone.
-
-    This is one of three independent whitelists (the others are the explicit
-    destructure in the frontend's ``buildSessionSnapshot`` and
-    ``session_service._sanitize_dumps`` for direct, non-HTTP callers).
+    Drop other fields, including decryption material and tag status.
     """
 
     model_config = ConfigDict(extra="ignore")
@@ -103,6 +87,7 @@ class SessionPayload(BaseModel):
     #: string / ``null``. Validated with ``parse_selection`` and normalised to
     #: the persisted ``to_note()`` form (``"all"`` -> ``null``).
     region_filter: Optional[str] = None
+    capture_folder: Optional[CaptureFolderSession] = None
 
     @field_validator("region_filter", mode="before")
     @classmethod
@@ -130,20 +115,12 @@ class SessionPayload(BaseModel):
     )
     @classmethod
     def _null_means_empty(cls, value: Any) -> Any:
-        """Accept ``null`` for any "absent string" field and store ``""``.
-
-        These fields model "nothing selected", which a JavaScript client
-        naturally expresses as ``null`` -- ``soloPath`` and ``originDumpId`` are
-        literally typed ``string | null`` in the frontend stores. Rejecting that
-        produced a 422 that neither test suite could see: the frontend tests
-        mock this endpoint, and the backend tests send ``""``. Only saving a
-        session from the real browser reached it.
-        """
+        """Normalize a null value in an optional string field to an empty string."""
         return "" if value is None else value
 
 
 def _admit_session_paths(state: Dict[str, Any]) -> None:
-    """Sandbox ON: 403 a session naming any path outside the admitted read roots."""
+    """Check paths in the session payload when the read sandbox is active."""
     from memdiver.api import path_policy
 
     if not path_policy.policy_enabled():
@@ -180,7 +157,7 @@ def save_session(
     payload: SessionPayload,
     settings: Settings = Depends(get_api_settings),
 ):
-    """Save full session state from the frontend."""
+    """Validate session paths and save the supported workspace state."""
     _admit_session_paths(payload.model_dump())
     try:
         saved = session_service.save_session(
@@ -196,6 +173,59 @@ def save_session(
         "name": payload.session_name or saved.stem,
         "status": "ok",
     }
+
+
+@router.post("/{name}/opened")
+def record_session_opened(name: str, settings: Settings = Depends(get_api_settings)):
+    """Record a successful workspace restore without rewriting the snapshot."""
+    try:
+        session_service.record_session_opened(name, settings.session_dir)
+        return {"status": "ok"}
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+class SessionCopy(BaseModel):
+    name: str
+    rename: bool = False
+
+
+@router.post("/{name}/copy")
+def copy_session(name: str, payload: SessionCopy, settings: Settings = Depends(get_api_settings)):
+    try:
+        session_service.copy_session(name, payload.name.strip(), settings.session_dir, rename=payload.rename)
+    except FileExistsError as exc:
+        raise HTTPException(status_code=409, detail="A session already uses that name") from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="Session not found") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"status": "ok"}
+
+
+@router.post("/{name}/reveal")
+def reveal_session(name: str, request: Request, settings: Settings = Depends(get_api_settings)):
+    local = {"localhost", "127.0.0.1", "::1"}
+    if (sys.platform != "darwin" or not request.client or request.client.host not in local
+            or request.url.hostname not in local
+            or request.headers.get("content-type") != "application/json"):
+        raise HTTPException(status_code=403, detail="Finder is available on a local Mac")
+    try:
+        snapshot = session_service.load_session(name, settings.session_dir)
+        _admit_session_paths(asdict(snapshot))
+        path = Path(snapshot.input_path).resolve()
+        if not snapshot.input_path or not path.exists():
+            raise FileNotFoundError
+        subprocess.run(["/usr/bin/open", "-R", str(path)], check=True, timeout=5)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="Session input not found") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except (subprocess.SubprocessError, OSError) as exc:
+        raise HTTPException(status_code=503, detail="Finder could not reveal the session input") from exc
+    return {"status": "ok"}
 
 
 @router.delete("/{name}")

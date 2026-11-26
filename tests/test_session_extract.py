@@ -89,7 +89,7 @@ def test_session_report_vas_entries(msl_path):
 
 
 def test_session_report_key_hints_by_type(msl_path):
-    """Phase B1: SessionReport exposes per-type key hint counts."""
+    """Report each key hint type and verify that its counts sum to the total."""
     with MslReader(msl_path) as reader:
         report = extract_session_report(reader)
     # Fixture's _build_key_hint defaults key_type=0x0003 (SESSION_KEY)
@@ -101,7 +101,7 @@ def test_session_report_key_hints_by_type(msl_path):
 
 
 def test_session_report_vas_coverage(msl_path):
-    """Phase B1: SessionReport buckets VAS entries by region type name."""
+    """Group VAS entries by region type and verify the total."""
     with MslReader(msl_path) as reader:
         report = extract_session_report(reader)
     assert isinstance(report.vas_coverage, dict)
@@ -114,7 +114,7 @@ def test_session_report_vas_coverage(msl_path):
 
 
 def test_session_report_string_extraction_opt_in(msl_path):
-    """Phase B1: string extraction is opt-in via include_strings=True."""
+    """Count strings only when the session report requests string extraction."""
     # Default: no strings
     with MslReader(msl_path) as reader:
         report = extract_session_report(reader)

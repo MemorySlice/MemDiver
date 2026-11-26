@@ -1,20 +1,8 @@
-"""Out-of-process proof: run the emitted plugin through a REAL ``vol`` launcher.
+"""Check Volatility launcher discovery, output parsing, and subprocess runs.
 
-``tests/test_vol3_verify.py`` proves the emitted plugin works against the
-Volatility3 that *this* interpreter imports. That is necessary and not
-sufficient: users do not import MemDiver's environment, they run their own
-``vol``, and on a forensics workstation that is routinely a source checkout with
-its own venv and a different framework version. This file exercises that path.
-
-Two classes of test live here, gated differently on purpose:
-
-* **Pure resolution/parsing** tests -- launcher discovery, env-var precedence,
-  JSON extraction past the framework banner -- need no Volatility3 at all and
-  always run.
-* **Real invocation** tests carry ``requires_vol3`` and auto-skip when no
-  launcher resolves (``tests/conftest.py``). ``requires_vol3`` is a conditional
-  gate, not ``slow``: putting a proof behind ``slow`` (which ``addopts``
-  deselects) would mean it never runs on the one machine that has the launcher.
+Discovery and parsing tests use local fixtures. Invocation tests
+run the generated plugin through a resolved stock Volatility launcher.
+Those tests skip when the launcher is unavailable.
 """
 
 from __future__ import annotations
@@ -60,7 +48,7 @@ def clean_env(monkeypatch):
 # --------------------------------------------------------------------------- #
 
 def test_module_does_not_import_volatility3():
-    """No ``volatility3`` anywhere in this module's source.
+    """Check that the launcher module has no Volatility 3 import.
 
     Deliberate: the module's job is to interrogate a FOREIGN Volatility3
     installation, and importing one into this process would answer a different
@@ -144,15 +132,9 @@ def test_console_script_launcher_has_no_interpreter(clean_env, tmp_path, monkeyp
 
 @pytest.fixture
 def unhurried_pyenv_which(monkeypatch):
-    """Give the fake ``pyenv which`` a load-proof deadline.
+    """Allow extra time for the stub pyenv process on a busy test host.
 
-    The product allows ``pyenv which`` 5 s and, on timeout, keeps the shim --
-    the correct, benign fallback. But the fake ``pyenv`` is a ``/bin/sh``
-    script, and on a saturated machine (xdist at load average ~47) merely
-    forking it can exceed 5 s, so a test asserting the RESOLVED path failed
-    for a reason that has nothing to do with resolution. Raising the deadline
-    removes only that environmental race; the fallback itself stays pinned by
-    ``test_pyenv_shim_kept_when_pyenv_which_fails``.
+    A separate test checks the launcher's fallback when pyenv fails.
     """
     monkeypatch.setattr("memdiver.engine.vol3_subproc._PYENV_WHICH_TIMEOUT", 300)
 
@@ -374,19 +356,10 @@ def test_launcher_report_not_found_names_the_PARAMETER_too(clean_env, monkeypatc
 # --------------------------------------------------------------------------- #
 
 def test_plugin_args_are_appended_AFTER_the_target(tmp_path, monkeypatch):
-    """``vol``'s CLI is an argparse SUBCOMMAND parser, and this is measured.
+    """Put plugin arguments after the plugin target.
 
-    Against the author's 2.27.1 checkout::
-
-        vol.py ... --virtual Pad256.MemDiverScanPad256  -> exit 2,
-                                        "unrecognized arguments: --virtual"
-        vol.py ... Pad256.MemDiverScanPad256 --virtual   -> exit 0, [] rows
-        vol.py ... Pad256.MemDiverScanPad256 --pid 1     -> exit 0, 1 row
-
-    So a plugin flag placed in ``extra_args`` (which sits BEFORE the target, and
-    is correct for global ``vol`` options) is a hard error, not a subtlety.
-    ``plugin_args`` is the slot that works; no caller in the repo was using
-    ``extra_args`` for a plugin flag, so nothing changed behaviour.
+    Global arguments belong before the target. The test checks
+    the command passed to the launcher.
     """
     ref, hit, _ = synth_hit()
     plugin = emit_plugin_for_hit(hit, ref, "ArgOrder", tmp_path / "argorder.py")
@@ -492,14 +465,10 @@ def test_plugin_module_name_rejects_a_source_with_no_class(tmp_path):
 
 @pytest.mark.requires_vol3
 def test_launcher_resolves_a_version():
-    """The resolved launcher reports a framework version in the supported range.
+    """Check the resolved launcher's framework version.
 
-    This is the hazard guard. On the author's machine the same venv answers
-    2.27.1 when ``vol.py`` runs as a script from its own directory and 2.28.2
-    when the interpreter merely imports ``volatility3`` from elsewhere, because
-    an editable install's finder points at a sibling checkout. ``probe_version``
-    therefore probes WITH ``cwd`` set to the launcher's directory, which is the
-    only invocation whose answer matches what ``vol.py`` will actually load.
+    Probe from the launcher's own directory so the result matches
+    the framework it will load when it runs.
     """
     launcher = find_vol3_launcher()
     assert launcher is not None
@@ -516,13 +485,7 @@ def test_launcher_resolves_a_version():
 
 @pytest.mark.requires_vol3
 def test_run_plugin_over_a_synthetic_dump_returns_parsed_rows(tmp_path):
-    """The full user-facing path runs and returns a parsed (possibly empty) list.
-
-    What this asserts is narrow on purpose: that ``vol`` accepts the emitted
-    plugin's ``-p``/target form, exits zero, and produces JSON this module can
-    read. It does NOT assert a hit -- see
-    ``test_run_plugin_over_the_real_dump_hits_the_elf_stacker_limitation``.
-    """
+    """Run the generated plugin through stock Volatility and parse the JSON rows."""
     launcher = find_vol3_launcher()
     assert launcher is not None
     ref, hit, _ = synth_hit()
@@ -539,30 +502,11 @@ def test_run_plugin_over_a_synthetic_dump_returns_parsed_rows(tmp_path):
 @pytest.mark.requires_vol3
 @pytest.mark.requires_dataset
 def test_run_plugin_over_the_real_dump_finds_the_key_through_real_vol(tmp_path):
-    """The ELF-stacker limitation, FIXED in B5.2 and proved through the real CLI.
+    """Run a generated plugin through the real Volatility launcher on an ELF-shaped dump.
 
-    This test used to assert ``rows == []`` and told a future fixer to update it
-    deliberately. B5.2 is that fix, so here is the deliberate update.
-
-    **What was wrong.** ``vol`` runs its ``LayerStacker`` automagic first, and
-    MemDiver's flat dumps begin with ``7f 45 4c 46`` and carry
-    ``e_type = ET_DYN``, so the stacker builds ``['Elf64Layer', 'FileLayer']``
-    and bound the plugin's ``primary`` requirement to the ``Elf64Layer`` -- whose
-    sections have no size ("Scan Failure: Sections have no size, nothing to
-    scan"). The scan saw zero bytes, so the pad-128 plugin that finds this key in
-    0.02 s in-process returned ``[]`` through ``vol``.
-
-    **What changed.** The emitted plugin now walks ``layer.dependencies`` down to
-    the lowest layer -- the ``FileLayer`` -- unless ``--virtual`` says otherwise.
-    Its offsets are FILE offsets, which is the space MemDiver's own output is in,
-    so the row that comes back is directly comparable to the in-process one.
-
-    **Measured through the real launcher** (framework 2.27.0): one row,
-    ``KeyOffset 370672``, ``PatternOffset 370544``, ``KeyLength 48``, key hex
-    byte-identical to ``data[370672:370720]``. Note the single row is also the
-    selectivity claim from ``tests/test_vol3_verify.py`` reproduced
-    out-of-process: at pad 128 this pattern's anchor carries 18 distinct byte
-    values and matches once in 11 MB.
+    Volatility stacks an ELF layer above the raw file. The default scan
+    must reach the raw file. Expect one row with key offset 370,672,
+    pattern offset 370,544, and 48 bytes that agree with the dump.
     """
     dump = tls_dumps_dir() / _REAL_RUN
     if not dump.is_file():

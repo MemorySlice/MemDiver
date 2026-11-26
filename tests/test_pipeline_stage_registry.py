@@ -155,11 +155,9 @@ def test_unguarded_stage_runs_even_when_cancelled():
 
 
 def test_register_stage_twice_is_idempotent():
-    """Registering the same stage name twice must not double-execute it.
+    """Execute only the latest stage registered under a shared name.
 
-    Guards the replace-by-name semantics in ``register_stage`` (double import,
-    plugin setup invoked twice, hot-reload): the registry keeps exactly one
-    entry, and running it executes the stage exactly once (last write wins).
+    The ordered registry keeps one entry and runs that entry once.
     """
     with _isolated_registry():
         calls: list = []

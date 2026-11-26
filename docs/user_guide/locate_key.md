@@ -6,16 +6,14 @@ myst:
 
 # Locating a known key
 
-`memdiver locate-key` answers one question: **you already hold a secret, so
-which of these dumps still contain it, and where?** The secret might come from
-an `SSLKEYLOGFILE`, a confirmed brute-force hit or a TLS handshake field. The
-command searches every dump for the exact bytes. It reports a per-dump census
-and one verdict for the whole set.
+Use `memdiver locate-key` to search one or more dumps for an exact byte
+sequence. Supply bytes from a key log, a verified hit, or a TLS handshake
+field. The result lists the occurrences in each dump and gives one verdict
+for the set.
 
-It does not discover unknown keys. For that, use `search-reduce` /
-`analyze-candidates` (no oracle) or `brute-force` / `auto-floor` (with an
-oracle). `locate-key` is what you run *after* one of those has found a key, or
-whenever ground truth is already available.
+To find candidates when you do not have the bytes, use `search-reduce` or
+`analyze-candidates`. Use `brute-force` or `auto-floor` if you have an
+oracle that can verify candidates.
 
 ```bash
 memdiver locate-key run_dir/ --key-hex "$(cat master_secret.hex)" -o where.json
@@ -85,8 +83,9 @@ needle.
   true number of occurrences, so the verdict and every count stay the same. A
   shortened list sets `offsets_truncated: true`.
 - **`--allocator NAME`** (default `auto`): the heap allocator used to add chunk
-  context to each hit (`auto`, `ptmalloc2`, `dlmalloc`, `scudo`, `mallocng`,
-  `jemalloc`, `generic`). `off` turns heap annotation off. The web body field
+  context to each hit. Use `auto` for detection or choose a name from
+  [Supported allocators](heap.md#supported-allocators).
+  Use `off` to disable heap annotation. The web body field
   and the MCP `locate_key` parameter are both called `allocator`. On stderr,
   each hit inside a chunk gets one line with the chunk address, its size and
   its state, and hits in freed chunks are marked `residual`.

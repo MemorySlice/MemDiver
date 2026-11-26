@@ -179,14 +179,7 @@ def pytest_report_header(config: pytest.Config) -> str:
 
 
 def _vol3_launcher_summary() -> str:
-    """Which Volatility3 launcher the ``requires_vol3`` gate resolved.
-
-    Reported for the same reason the dataset line above is: three Volatility3
-    trees routinely coexist on one machine and they disagree on version, so
-    "the vol3 proof passed" is meaningless without saying which framework it
-    passed against. Import is local so a broken engine module degrades to a
-    header note instead of breaking collection outright.
-    """
+    """Name the Volatility launcher resolved for tests with the requires_vol3 marker."""
     try:
         from memdiver.engine.vol3_subproc import launcher_report
 
@@ -221,17 +214,9 @@ def pytest_configure(config: pytest.Config) -> None:
 def pytest_collection_modifyitems(
     config: pytest.Config, items: list[pytest.Item]
 ) -> None:
-    """Auto-skip tests marked requires_dataset when no dataset is resolvable.
+    """Skip tests that require an unavailable dataset or Volatility launcher.
 
-    "Resolvable" is exactly what ``tests/_paths.py::dataset_root()`` says --
-    which, since the resolver reconciliation, ends at ``tls_dumps_dir()``. So a
-    test gated by this marker and a test body that opens paths under
-    ``tls_dumps_dir()`` can no longer disagree about whether the corpus exists.
-
-    Auto-skip ``requires_vol3`` items too, when no ``vol``/``vol.py`` launcher
-    resolves. Same shape, same reason: a conditional gate, so a machine with a
-    launcher gets the real out-of-process proof from a plain ``pytest`` and a
-    machine without one gets a clean, named skip.
+    The dataset gate uses the same resolver as the dataset fixture.
     """
     if _resolve_dataset_root() is None:
         skip_dataset = pytest.mark.skip(reason=SKIP_REASON)
@@ -273,16 +258,10 @@ def aes_sample_binary() -> Path:
 
 @pytest.fixture(autouse=True)
 def _isolate_user_structures(tmp_path_factory, monkeypatch):
-    """Isolate the user-structures directory for every test.
+    """Give each test an empty user-structures directory.
 
-    As of the Wave 1 extensibility work, ``get_structure_library()`` defaults to
-    ``include_user=True`` and auto-merges ``~/.memdiver/structures``. Without
-    isolation, a developer's (or CI runner's) real user structures would leak
-    into the shared singleton and make exact-count assertions (e.g.
-    ``len(list_by_protocol("TLS")) == 17``) nondeterministic. We redirect the
-    directory to an empty temp dir and reset the module singleton around each
-    test so the library is deterministic and rebuilt from built-ins only unless
-    a test deliberately populates the dir.
+    Reset the shared library around each test. A test can populate
+    the temporary directory to exercise user structure loading.
     """
     from memdiver.core import structure_library, structure_loader
 

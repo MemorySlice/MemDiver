@@ -1,16 +1,9 @@
 /**
- * Typed client for `POST /api/analysis/candidates` — the exploratory
- * differential path.
+ * Rank candidate regions from a set of memory dumps.
  *
- * Mirrors the Pydantic `AnalysisCandidatesRequest` (api/models.py) and the
- * payload of `app.tools_pipeline.analyze_candidates` 1:1, following the
- * `./pipeline` precedent: request/response shapes live here so a backend
- * change lands in one file rather than in every component that fetches.
- *
- * This is the ONE route that takes N dumps and returns a ranked candidate
- * list with no oracle and no pcap. `POST /api/pipeline/run` refuses to run
- * without one — correctly, because that flow exists to drive a brute force —
- * so an analyst who cannot yet confirm a key reaches a list only through here.
+ * This exploratory endpoint uses differential analysis without an oracle
+ * or packet capture. It returns candidates for later verification. The
+ * request schema is `AnalysisCandidatesRequest` in the Web API.
  */
 
 import { request } from "./client";
@@ -30,19 +23,11 @@ export const BYTE_CLASSES = [
 export type ByteClassName = (typeof BYTE_CLASSES)[number];
 
 /**
- * The default class selection: every NON-invariant band.
+ * Select the three non-invariant classes by default.
  *
- * NOT `key_candidate` alone, and this is measured, not stylistic. Real key
- * material is class-MIXED: on eight real dumps of one OpenSSL run the actual
- * 48-byte TLS 1.2 secret classifies as 22 KEY_CANDIDATE + 18 POINTER + 8
- * STRUCTURAL, so its longest contiguous KEY_CANDIDATE run is 3 bytes. A
- * `key_candidate`-only query returns 7 regions and the key is not one of
- * them — it comes back as fragments from INSIDE the key, or not at all.
- * Querying all three non-invariant bands returns 25 regions with the key as
- * one clean 48-byte row at rank 10.
- *
- * `tests/frontend/api/candidates.test.ts` fails if this ever narrows to
- * key_candidate-only.
+ * A known 48-byte TLS 1.2 key spanned all three classes in the
+ * comparison corpus. The key-candidate-only query returned fragments.
+ * The union preserved the complete 48-byte region.
  */
 export const NON_INVARIANT_CLASSES: readonly ByteClassName[] = [
   "structural",
@@ -62,16 +47,9 @@ export type AlignmentMethod =
   | "file_offset";
 
 /**
- * Are candidate offsets directly usable as hex-viewer offsets?
- *
- * Only under `file_offset`. The two ALIGNED methods index into a concatenated
- * slab of the regions the dumps have in common, so a candidate's offset is a
- * slab index, NOT a position in any one dump's byte stream -- and no slab->VA
- * mapping is exposed today (`/consensus/va-range` maps VA->slab, the wrong
- * way). Jumping the viewer to a slab index would scroll to real bytes at the
- * wrong address, which is the failure this repo already hit once when the
- * consensus overlay painted slab-coordinate classes at raw-container offsets.
- * Refusing the jump is the honest option until that endpoint exists.
+ * Report whether a candidate offset can be used directly in a dump view.
+ * A file-offset comparison uses source offsets. Other methods can return
+ * positions in the aligned slab and require a separate location lookup.
  */
 export function offsetsAreDumpOffsets(report: AlignmentReport): boolean {
   return report.method === "file_offset";
@@ -153,10 +131,10 @@ export interface AnalysisCandidatesRequest {
   dump_paths: string[];
   classes?: ByteClassName[] | null;
   /**
-   * DELIBERATELY OMITTED by `buildCandidatesRequest`. The backend resolves it
-   * against `classes` (3000 when no class is named, 0 when one is); sending
-   * 3000 from here would silently re-impose the KEY_CANDIDATE floor that the
-   * class filter just opened, and the mixed-class key would vanish again.
+   * Override the variance floor.
+   *
+   * The request builder leaves this field unset. The server uses a floor
+   * of 0 with an explicit class filter and 3000 without one.
    */
   min_variance?: number | null;
   min_region?: number;
@@ -207,7 +185,7 @@ export interface AnalysisCandidatesResponse {
 
 // ---- filter state -> request ----
 
-/** The four filter controls the Consensus tab exposes, as plain state. */
+/** Candidate filter values from the Consensus tab. */
 export interface CandidateFilterState {
   classes: ByteClassName[];
   /** Shortest region to keep, in bytes. */
@@ -265,12 +243,10 @@ export function buildCandidatesRequest(
 }
 
 /**
- * The class that owns most of a region's bytes.
+ * Return the class with the most bytes in the region.
  *
- * Ties break toward the HIGHER-variance class, because a region that is half
- * pointer and half key-candidate is the more interesting of the two readings
- * and under-calling it is the costlier mistake. Returns null for the
- * entropy-only fallback, where nothing was classified.
+ * Break ties using the higher variance class. Return `null` if no
+ * class has a positive byte count.
  */
 export function dominantClass(
   counts: Partial<Record<ByteClassName, number>>,

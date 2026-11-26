@@ -1,14 +1,4 @@
-"""Shared LRU pruning for the API's bounded upload directories.
-
-Both the persisted pcap directory (``upload_dir/pcaps``) and the imported-dump
-directory (``upload_dir/imports`` or ``~/.memdiver/imports``) hold files that
-nothing else ever garbage-collects: the verification pipeline re-reads a pcap
-long after its upload, and a session keeps referring to an imported ``.msl`` by
-server path. Without a cap either directory is an unbounded disk-exhaustion
-vector, so both are pruned back under a quota after every write.
-
-The logic lives here rather than in one router so the two callers cannot drift.
-"""
+"""Prune upload files by modification time after a write."""
 
 from __future__ import annotations
 
@@ -27,19 +17,12 @@ def prune_dir_to_quota(
     label: str = "file",
     suffixes: Optional[Tuple[str, ...]] = None,
 ) -> None:
-    """Best-effort LRU prune of *directory* down to *quota_bytes*.
+    """Remove the oldest matching files to reduce the directory's size.
 
-    Deletes oldest files (by mtime) first until the aggregate size is under the
-    quota. ``keep`` (the just-written file) is never removed. ``quota_bytes``
-    <= 0 disables pruning. Files vanishing mid-prune (racing request) are
-    tolerated — the prune is advisory, not transactional.
-
-    :param suffixes: When given, only files whose suffix (lowercased) is in the
-        tuple are counted or evicted. This bounds the blast radius when the
-        directory is shared: a caller-supplied ``output_dir`` may legitimately
-        be the upload-dir root, and an unfiltered prune there would evict
-        unrelated files.
-    :param label: Noun used in the eviction log line.
+    Count matching files by size and remove them in modification-time
+    order. Retain *keep* even if the directory stays over quota.
+    Skip concurrently removed files. A nonpositive quota disables
+    pruning. Use *suffixes* to select which files to count and remove.
     """
     if quota_bytes <= 0:
         return

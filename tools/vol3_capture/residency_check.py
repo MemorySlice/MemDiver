@@ -1,14 +1,10 @@
 #!/usr/bin/env python3
-"""Count raw occurrences of every planted secret in a memory dump (host side).
+"""Count exact byte matches for recorded secrets in a dump file.
 
-    residency_check.py DUMP SECRETS_JSON [--json]
-
-For each entry of ``keys[]`` in a ``memdiver-secrets-gt/1`` sidecar, counts
-exact byte matches of the full key in DUMP; 32/48/64-byte dm-crypt XTS volume
-keys are additionally split into their two halves (data key, tweak key; labelled
-by the record's block cipher, e.g. ``aes256-half0`` or ``serpent256-half1``), since an expanded or split copy may hold only one half. Plain byte search over
-the whole file -- no profile, no address translation -- so it says whether a
-secret is resident, not which structure holds it.
+Use ``residency_check.py DUMP SECRETS_JSON [--json]``. For supported
+dm-crypt XTS key lengths, also search for the two halves separately.
+The result counts matches in the file byte stream. The script does
+not translate addresses or decode memory-container payloads.
 """
 
 from __future__ import annotations

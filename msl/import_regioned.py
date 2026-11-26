@@ -9,9 +9,8 @@ path (:func:`core.proc_maps_parser.classify_region`) and protected from its
 (:mod:`msl.region_names`), which may refine its selection category and
 reveals an Android process (:attr:`RegionedPlan.platform`).
 
-This module is pure planning (no MSL writing): it is shared by
-:func:`msl.importer.import_regioned_raw` and :mod:`msl.import_preview`, so the
-preview cannot drift from what an import stores. :func:`plan_regioned_raw`
+This module is pure planning (no MSL writing): both :func:`msl.importer.import_regioned_raw` and :mod:`msl.import_preview`
+use the same layout planner. :func:`plan_regioned_raw`
 returns ``None`` plus a reason whenever the sidecar does not describe the bin
 exactly; callers then fall back to a plain raw import (with a warning).
 """

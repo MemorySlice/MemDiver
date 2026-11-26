@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { HexFocusBridge } from "@/components/hex/HexFocusBridge";
 import { useAppStore } from "@/stores/app-store";
+import { useKeyFinderStore } from "@/stores/keyfinder-store";
 import { useHexStore, type HexViewMode } from "@/stores/hex-store";
 
 /**
@@ -74,6 +75,31 @@ afterEach(() => {
 });
 
 describe("HexFocusBridge — a focus that names its dump", () => {
+  it("restores the referenced span in its original view before requesting Verify Key", () => {
+    render(<HexFocusBridge />);
+    const before = useKeyFinderStore.getState().verifyRequestSeq;
+    act(() => useAppStore.getState().setHexFocus({
+      dumpPath: TARGET, view: "vas", offset: 256, length: 32,
+      restoreSelection: true, openVerification: true,
+    }));
+    load(TARGET);
+    probeLands();
+    expect(useHexStore.getState().viewMode).toBe("vas");
+    expect(useHexStore.getState().selection).toEqual({ anchor: 256, active: 287 });
+    expect(useKeyFinderStore.getState().verifyRequestSeq).toBe(before + 1);
+  });
+
+  it("refuses to restore a reference beyond the address-space bounds", () => {
+    render(<HexFocusBridge />);
+    act(() => useAppStore.getState().setHexFocus({
+      dumpPath: TARGET, view: "vas", offset: SIZE - 2, length: 32, restoreSelection: true,
+    }));
+    load(TARGET);
+    probeLands();
+    expect(pendingFocus()).toBeNull();
+    expect(useHexStore.getState().selection).toBeNull();
+  });
+
   it("applies the focus when its dump loads", () => {
     render(<HexFocusBridge />);
     jumpTo(TARGET);

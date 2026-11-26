@@ -1,44 +1,33 @@
-"""Pointer-path pairing: the key slots of a blind run when the differential cannot pair them.
+"""Pair verified key slots across memory dumps by shared pointer paths.
 
-``tools_discover.key_slots`` names a slot by the differential region a proven key sits in
-(rank + offset): "the same key" in two members is the key at the same place of the same
-region. That fails where the differential cannot line the members' objects up -- a Windows
-minidump slice has no heap MemDiver parses, so the key of one process lands in a different
-region (or in none) than the same key of the next. A module-rooted pointer path does not
-depend on where the object is: ``module + root -> hops -> key + final`` is the same in every
-process of one build, which is exactly what a synthesized plugin's ``pointer_path`` locator
-relies on.
+Rank pairing uses the region rank and the key offset within that
+region. Discovery can fall back to pointer paths when rank pairing
+produces no entry. A common path identifies a location relative to a
+root, such as a module and offset. Its identity includes the hop
+offsets, final offset, and key length.
 
-Rule (the synthesis fallback, used only when rank pairing gives no entry):
+Make one node per distinct key in each learning dump. Skip rows
+marked as low entropy. Treat equivalent AES byte orders as one key
+and record the order that each path reaches. Link keys of the same
+kind and length when they share a path. Process the connected groups
+as follows.
 
-* every learner's distinct proven keys (``tools_discover._keys_of``, low-entropy rows left
-  out, one node per distinct key; an AES key and its 32-bit-word-swapped form -- the bytes a
-  keyscan schedule stores and the bytes the cipher context holds -- are one key) get their
-  module-rooted pointer paths, the search the synthesis runs
-  (:func:`memdiver.engine.pointer_paths.paths_to_key` on
-  :func:`~memdiver.engine.pointer_alignment.member_from_source`, defaults), each path
-  remembering which form it reaches;
-* two keys of the same length and key kind are the same slot iff they share >= 1 identical
-  path (module basename + root offset, hop offsets, final offset, key length); slots are the
-  connected components of that relation (union across learners);
-* a component holding exactly one key of EVERY learner is a slot (its keys, for the
-  synthesis, in the form its shortest common path reaches); a component missing a learner
-  is left out; a component holding two keys of one learner is split by the paths
-  common to every learner: each names one key per learner, and a tuple of keys is a slot
-  when more such paths name it than any other tuple holding one of its keys (with a 0x800
-  window, a heap coincidence links two unrelated keys by one path, the true pair by
-  hundreds); whatever no path tells apart is refused (:data:`AMBIGUOUS`).
+* With one key from each learner, make one slot.
+* With missing learners, omit the group. Record the omission if more
+  than one learner contributes a key.
+* With competing keys from the same learner, count paths shared by
+  exactly one key per learner. Accept a tuple when it has more shared
+  paths than every competing tuple that contains any of its keys.
+  Report unresolved keys as ambiguous.
 
-Windows precedence (:func:`windows_bounded_pairing`, run by ``tools_discover`` first when
-EVERY learner is a Windows minidump ``.msl`` whose segment / NT heap parses): the same rule
-over the heap's real blocks, first with module-rooted paths, then with value-rooted paths
-(static-data anchors, ``engine.pointer_paths.ValueRootedPath``); only when both name no slot
-does the window pairing above run. A static anchor typically reaches BOTH directions' keys of
-one cipher alike, so a component in which every learner holds the same number of keys and
-some path reaches every one of them is ONE slot (its other keys are ``peers``); unequal
-counts are refused (:data:`AMBIGUOUS_STATIC_ANCHOR`). Every other input pairs as before.
+When every learner has a parseable Windows heap, first try paths
+bounded by parsed heap blocks. Try module roots before static-data
+anchors. An anchor that reaches every key in a group with equal
+counts per learner can define one slot with peer keys. If neither
+bounded stage produces slots, discovery can use window-based paths.
 
-No ground truth, no key bytes in the summary (``key_id`` / fingerprint only).
+Pairing uses the verified rows and captured memory. Its summaries
+include key identifiers and omit key bytes.
 """
 
 from __future__ import annotations
@@ -78,7 +67,7 @@ class KeyNode:
         return bytes(self.row["_key"])
 
     def form_at(self, path: Optional[Any]) -> bytes:
-        """The key as *path* reaches it (the row's own bytes without a path)."""
+        """Return the form reached by the path, or the row's bytes if no form is recorded."""
         return self.form_of.get(path.signature, self.key) if path is not None else self.key
 
     @property
@@ -106,7 +95,7 @@ class PointerSlot:
 
     @property
     def keys(self) -> List[bytes]:
-        """One key per learner, in the form the shortest common path reaches."""
+        """Return one key per learner in the form reached by the first ranked common path."""
         best = self.common[0] if self.common else None
         return [node.form_at(best) for node in self.nodes]
 
@@ -137,7 +126,7 @@ class PointerSlot:
 
 @dataclass
 class Pairing:
-    """The pointer-path slots of the learners, what was refused / left out, and why."""
+    """Record slots, ambiguous groups, omissions, and pairing diagnostics."""
 
     slots: List[PointerSlot]
     refused: List[Dict[str, Any]]
@@ -154,8 +143,7 @@ class Pairing:
 
 @contextmanager
 def _opened(path: str, member_factory: Callable[[Any], Any]) -> Iterator[Tuple[Any, Any]]:
-    """The *member_factory* member of the source at *path* and its pointer index, the
-    source open while in use."""
+    """Yield a member and pointer index while its dump source stays open."""
     from memdiver.core.dump_source import open_dump
     from memdiver.engine.pointer_paths import IndexedMember
 
@@ -166,7 +154,7 @@ def _opened(path: str, member_factory: Callable[[Any], Any]) -> Iterator[Tuple[A
 
 @contextmanager
 def open_member(pid: int, path: str) -> Iterator[Tuple[Any, Any]]:
-    """The learner's :class:`Member` and pointer index, the source open while in use."""
+    """Yield a learner's member and pointer index while its dump source stays open."""
     from memdiver.engine.pointer_alignment import member_from_source
 
     with _opened(path, member_from_source) as opened:
@@ -174,8 +162,11 @@ def open_member(pid: int, path: str) -> Iterator[Tuple[Any, Any]]:
 
 
 def key_forms(row: Mapping[str, Any]) -> Tuple[bytes, ...]:
-    """The row's key, and for an AES proof also its 32-bit-word-swapped form (keyscan keeps
-    a schedule's stored bytes; the cipher context holds the natural ones, or vice versa)."""
+    """Return the stored key and, for an AES chain, its distinct word-swapped form.
+
+    Include the alternative only when the key length is a multiple of
+    four bytes.
+    """
     key = bytes(row["_key"])
     if "aes" not in str(row.get("chain") or "") or len(key) % 4:
         return (key,)
@@ -186,8 +177,7 @@ def key_forms(row: Mapping[str, Any]) -> Tuple[bytes, ...]:
 
 def learner_nodes(learner: int, member: Mapping[str, Any],
                   rows: Sequence[Mapping[str, Any]]) -> List[KeyNode]:
-    """One node per distinct key of *rows* (first row wins; a key's other form is the same
-    key), low-entropy keys left out."""
+    """Keep the first row for each distinct key and skip rows marked as low entropy."""
     nodes: Dict[bytes, KeyNode] = {}
     for row in rows:
         forms = key_forms(row)
@@ -199,8 +189,7 @@ def learner_nodes(learner: int, member: Mapping[str, Any],
 
 def _with_paths(nodes: Sequence[KeyNode], opened: Tuple[Any, Any],
                 search: Optional[Callable[..., Any]] = None) -> None:
-    """Every path *search* (default ``engine.pointer_paths.paths_to_key``) finds to each
-    form of each node's key in the opened learner, remembering which form it reaches."""
+    """Record the paths to each form and the first form reached by each signature."""
     from memdiver.engine.pointer_paths import paths_to_key
     member, index = opened
     for node in nodes:
@@ -214,8 +203,7 @@ def collect_nodes(learners: Sequence[Mapping[str, Any]], rows_of: Callable[[Any]
                   opener: Optional[MemberOpener] = None,
                   is_cancelled: Optional[Callable[[], bool]] = None
                   ) -> Tuple[List[KeyNode], List[str]]:
-    """Every learner's key nodes with their paths, and the learners that could not be read
-    (*opener* default :func:`open_member`)."""
+    """Collect key nodes and paths, and report learners that could not be read."""
     from memdiver.engine.pointer_paths import search_each_source
     unreadable: List[str] = []
 
@@ -237,7 +225,7 @@ def collect_nodes(learners: Sequence[Mapping[str, Any]], rows_of: Callable[[Any]
 
 
 def _components(nodes: Sequence[KeyNode]) -> List[List[KeyNode]]:
-    """Connected components of "same length + kind and >= 1 identical path"."""
+    """Group keys transitively by shared path signature, length, and kind."""
     parent = list(range(len(nodes)))
 
     def root(i: int) -> int:
@@ -258,7 +246,7 @@ def _components(nodes: Sequence[KeyNode]) -> List[List[KeyNode]]:
 
 
 def _path_order(path: Any) -> Tuple[Any, ...]:
-    """Shortest first (``engine.pointer_paths``' own order of learned paths)."""
+    """Return the pointer engine's ranking key for a path."""
     from memdiver.engine.pointer_paths import path_rank
     return path_rank(path)
 
@@ -275,12 +263,12 @@ def _slot(nodes: Sequence[KeyNode]) -> PointerSlot:
 
 def _split(component: Sequence[KeyNode], learners: int
            ) -> Tuple[List[PointerSlot], List[KeyNode]]:
-    """Slots from the paths every learner shares inside *component*, and the rest.
+    """Split a group into slots with support from every learner.
 
-    Each path held by one key of every learner names a tuple of keys (one per learner). A
-    tuple is a slot when, for each of its keys, more paths name it than any other tuple
-    holding that key: the true pairing shares hundreds of paths where a heap coincidence
-    shares one. A tie leaves the keys to the refusal."""
+    A path votes only if it reaches exactly one key per learner.
+    Accept a tuple only if it has more votes than every rival that
+    shares a key with it. Return the accepted slots and the unused keys.
+    """
     named: Dict[Tuple[int, ...], int] = {}
     for sig in {s for n in component for s in n.paths}:
         holders = tuple(i for i, n in enumerate(component) if sig in n.paths)
@@ -298,14 +286,14 @@ def _split(component: Sequence[KeyNode], learners: int
 
 
 def _without(counts: List[int], one: int) -> List[int]:
-    """*counts* without one occurrence of *one* (the tuple itself)."""
+    """Copy the vote counts and remove one occurrence of the tuple's own count."""
     rest = list(counts)
     rest.remove(one)
     return rest
 
 
 def _ambiguous(component: Sequence[KeyNode], rest: Sequence[KeyNode]) -> Dict[str, Any]:
-    """The named refusal of the keys of *component* that no common path separated."""
+    """Report the remaining keys that shared paths could not pair."""
     counts = Counter(node.pid for node in component)
     doubled = sorted(pid for pid, n in counts.items() if n > 1)
     kind, length = component[0].kind, component[0].length
@@ -335,10 +323,12 @@ Refusal = Callable[[Sequence[KeyNode], Sequence[KeyNode]], Dict[str, Any]]
 def _pair(nodes: Sequence[KeyNode], learners: int, *, interchangeable: bool = False,
           refusal: Optional[Refusal] = None
           ) -> Tuple[List[PointerSlot], List[Dict[str, Any]], List[str]]:
-    """``(slots, refused, left_out)`` of the learners' key nodes: per component, one slot
-    when it holds exactly one key per learner, else (*interchangeable*) ONE slot when the
-    common paths reach every key alike (:func:`_interchangeable`), else the slots the common
-    paths split out, the rest refused by *refusal(component, rest)*."""
+    """Return the accepted slots, ambiguous groups, and reported omissions.
+
+    Use a full group directly if it has one key per learner. Where
+    enabled, check whether the keys are interchangeable before
+    trying to split the group by shared-path votes.
+    """
     slots: List[PointerSlot] = []
     refused: List[Dict[str, Any]] = []
     left_out: List[str] = []
@@ -364,7 +354,7 @@ def _pair(nodes: Sequence[KeyNode], learners: int, *, interchangeable: bool = Fa
 
 def pair_nodes(nodes: Sequence[KeyNode], learners: int
                ) -> Tuple[List[PointerSlot], List[Dict[str, Any]], List[str]]:
-    """``(slots, refused, left_out)`` of the learners' key nodes (module docstring rule)."""
+    """Pair key nodes by shared pointer paths and report ambiguity and omissions."""
     return _pair(nodes, learners)
 
 
@@ -372,9 +362,12 @@ def pointer_pairing(learners: Sequence[Mapping[str, Any]],
                     rows_of: Callable[[Any], Sequence[Any]], *,
                     opener: Optional[MemberOpener] = None,
                     is_cancelled: Optional[Callable[[], bool]] = None) -> Pairing:
-    """The learners' pointer-path slots (module docstring). *rows_of(member)* gives a
-    learner's distinct proven key rows (with ``_key``, ``key_kind``, ``key_id``); *opener*
-    (default :func:`open_member`) opens a learner's memory."""
+    """Pair learners by module-rooted paths through their captured memory.
+
+    The row callback supplies verified rows with ``_key``, ``key_kind``,
+    and ``key_id``. The opener defaults to :func:`open_member`.
+    If a learner cannot be read, report the reason and return no slots.
+    """
     started = time.perf_counter()
     nodes, unreadable = collect_nodes(learners, rows_of, opener, is_cancelled)
     slots, refused, left_out = pair_nodes(nodes, len(learners)) if not unreadable \
@@ -405,7 +398,7 @@ BOUNDED_STAGES = ("module", "value")
 
 
 class NotHeapBounded(Exception):
-    """A learner is no Windows minidump whose heap parses: the precedence does not apply."""
+    """Signal that a learner cannot use Windows heap-bounded pairing."""
 
 
 def _heap_bounded_member(source: Any) -> Any:
@@ -419,7 +412,7 @@ def _heap_bounded_member(source: Any) -> Any:
 
 @contextmanager
 def open_bounded_member(pid: int, path: str) -> Iterator[Tuple[Any, Any]]:
-    """The learner's heap-bounded Windows member and index (:class:`NotHeapBounded` else)."""
+    """Yield the indexed Windows heap member or raise :class:`NotHeapBounded`."""
     with _opened(path, _heap_bounded_member) as opened:
         yield opened
 
@@ -432,8 +425,7 @@ def _stage_search(stage: str) -> Callable[..., Any]:
 def _bounded_nodes(learners: Sequence[Mapping[str, Any]],
                    rows_of: Callable[[Any], Sequence[Any]], opener: MemberOpener,
                    is_cancelled: Optional[Callable[[], bool]]) -> Dict[str, List[KeyNode]]:
-    """``{stage: nodes}``: every learner's keys with their heap-bounded paths of each stage
-    (each learner opened once). Raises :class:`NotHeapBounded` / ``OSError`` / ``ValueError``."""
+    """Collect each learner's module-rooted and anchor-rooted paths in one source open."""
     from memdiver.engine.pointer_paths import search_each_source
 
     def learner(item: Tuple[int, Mapping[str, Any]], _key: Any) -> Dict[str, List[KeyNode]]:
@@ -451,9 +443,11 @@ def _bounded_nodes(learners: Sequence[Mapping[str, Any]],
 
 
 def _interchangeable(component: Sequence[KeyNode], learners: int) -> Optional[PointerSlot]:
-    """ONE slot for a component in which every learner holds the same number of keys and
-    some path reaches EVERY key of it (a static anchor shared by both directions' keys):
-    the first key of each learner (by ``key_id``) learns, the others are its peers."""
+    """Make one slot when a common path reaches every key and learner counts match.
+
+    Use each learner's first key by identifier as its representative.
+    Save its other keys as peers.
+    """
     by_learner: Dict[int, List[KeyNode]] = {}
     for node in component:
         by_learner.setdefault(node.learner, []).append(node)
@@ -482,9 +476,11 @@ def _ambiguous_anchor(component: Sequence[KeyNode],
 
 def pair_static_anchor_nodes(nodes: Sequence[KeyNode], learners: int
                              ) -> Tuple[List[PointerSlot], List[Dict[str, Any]], List[str]]:
-    """:func:`pair_nodes`, except that a component the static anchor reaches alike in every
-    learner is ONE slot (:func:`_interchangeable`) and one whose learners hold different
-    numbers of linked keys is refused (:data:`AMBIGUOUS_STATIC_ANCHOR`)."""
+    """Pair nodes by static-data anchors and allow interchangeable keys.
+
+    Report groups that remain ambiguous with
+    :data:`AMBIGUOUS_STATIC_ANCHOR`.
+    """
     return _pair(nodes, learners, interchangeable=True, refusal=_ambiguous_anchor)
 
 
@@ -493,11 +489,12 @@ def windows_bounded_pairing(learners: Sequence[Mapping[str, Any]],
                             opener: Optional[MemberOpener] = None,
                             is_cancelled: Optional[Callable[[], bool]] = None
                             ) -> Optional[Pairing]:
-    """The Windows precedence before :func:`pointer_pairing`'s window paths: pairing by
-    heap-bounded module-rooted paths, else by heap-bounded value-rooted paths (static-data
-    anchors, :func:`pair_static_anchor_nodes`). ``None`` when not every learner is a Windows
-    minidump whose heap parses (the caller pairs exactly as before); a :class:`Pairing`
-    without slots names why both stages failed (``info["reason"]``)."""
+    """Try heap-bounded module roots first and static-data anchors second.
+
+    Return the slots from the first successful stage. Return ``None``
+    if a learner has no supported Windows heap. Use ``info["reason"]``
+    for a read error or when neither stage produces slots.
+    """
     started = time.perf_counter()
     try:
         staged = _bounded_nodes(learners, rows_of, opener or open_bounded_member, is_cancelled)

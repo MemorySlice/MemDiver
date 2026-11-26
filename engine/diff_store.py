@@ -21,10 +21,9 @@ from .results import SecretHit
 
 
 class DiffStore:
-    """Aggregate and analyze secret hits across dumps using Polars.
+    """Count and compare finding records across dumps and libraries.
 
-    Provides cross-dump variance analysis, library correlation, and
-    summary statistics using Polars DataFrames for efficient columnar ops.
+    Use Polars when available, with a standard-library fallback.
     """
 
     def __init__(self):
@@ -59,7 +58,11 @@ class DiffStore:
         self._df = pl.DataFrame(self._hits)
 
     def cross_dump_variance(self) -> Dict[int, float]:
-        """Compute per-offset variance across all dumps."""
+        """Compute sample variance of hit confidence by offset.
+
+        For an offset with one hit, Polars reports a null value and the
+        fallback reports zero.
+        """
         if not self._hits:
             return {}
         if not HAS_POLARS:
@@ -86,7 +89,7 @@ class DiffStore:
         }
 
     def filter_key_candidates(self, min_count: int = 2) -> List[Dict]:
-        """Keep offsets that appear in at least min_count different runs."""
+        """Keep offset and secret type pairs seen in at least *min_count* runs."""
         if not self._hits:
             return []
         if not HAS_POLARS:
@@ -133,7 +136,7 @@ class DiffStore:
         return result
 
     def correlate_across_libraries(self) -> List[Dict]:
-        """Find offsets where the same secret appears across multiple libraries."""
+        """Find offset and secret type pairs reported for more than one library."""
         if not self._hits:
             return []
         if not HAS_POLARS:

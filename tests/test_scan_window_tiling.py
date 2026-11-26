@@ -1,9 +1,7 @@
-"""Read windows tile a captured run exactly; a tail hit is reported once (all producers).
+"""Check that scan windows cover the captured run and count a tail match once.
 
-Regression for ``scan_plan.windows`` emitting one window too many whenever a run's
-tail fell inside the overlap band: the tail was re-read, ``bytes_scanned`` exceeded
-the captured bytes and a hit there was reported twice. Also YARA's own error
-wording / codes and its documented seam rule.
+The fixtures also check YARA diagnostics and matches across window
+boundaries.
 """
 
 from __future__ import annotations

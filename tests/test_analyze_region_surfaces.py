@@ -1,34 +1,9 @@
-"""P2.4 — ``analyze_region_result`` on all four surfaces.
+"""Check region analysis through the library, CLI, web, and MCP.
 
-``analyze_region_result`` answers the one question a hex viewer, an entropy
-spike or a byte-search hit always raises next: *"what is actually AT this
-offset?"* — the byte value, the local entropy band, and the printable strings
-in the neighbourhood window. It was a complete, tested producer reachable from
-NOWHERE, which is exactly why it sat in the completeness suite's
-``EXEMPT_PRODUCERS`` and outside the parity ratchet entirely. This module covers
-the four entry points added to close that:
-
-* ``GET /api/inspect/region`` — the web route.
-* the MCP ``analyze_region`` tool.
-* the CLI ``memdiver inspect region`` subcommand.
-* ``memdiver.services.analyze_region_result`` — the library surface.
-
-The compute itself is covered by the producer- and ``core.region_analysis``-level
-tests; these are adapter tests, so each surface is checked for the two things an
-adapter can get wrong: does the payload arrive intact, and does the producer's
-``CapabilityError`` reach the caller in that surface's OWN error shape rather
-than a blanket 500 / stack trace / silent success.
-
-The error shapes deliberately differ per surface, and each is asserted exactly:
-
-* **web** — the route is newer than the global ``CapabilityError`` funnel
-  (api/main.py), so unlike its ``_http_inspect`` siblings it has no legacy
-  200-with-``{"error": …}`` body to preserve and answers a real 404 / 400
-  carrying the producer's category.
-* **MCP / CLI** — the inspect family's presenters render ``to_error_body()``
-  (message plus structured details, no category), which is what every sibling
-  inspect tool/subcommand already emits.
-* **library** — the typed exception itself, category and all.
+Each surface reports the byte value, local entropy, and printable
+strings around the requested offset. The HTTP route uses 404 for a
+missing dump and 400 for an invalid offset. CLI and MCP include the
+error message and available details. The library raises a typed error.
 """
 
 import argparse
@@ -91,8 +66,7 @@ def client():
 
 
 def test_route_returns_the_producer_payload(client, dump_path):
-    """The route hands back the producer's payload verbatim (status block
-    dropped, as every inspect route drops it)."""
+    """Check the response fields and probe byte in the HTTP payload."""
     resp = client.get(_ROUTE, params={"dump_path": dump_path,
                                       "offset": _PROBE_OFFSET})
 
@@ -106,10 +80,7 @@ def test_route_returns_the_producer_payload(client, dump_path):
 
 
 def test_route_reports_variance_fields_as_empty(client, dump_path):
-    """``variance_at_offset`` / ``matching_secrets`` are structurally empty on
-    this path — they are in-memory cross-run artefacts a path-based producer
-    cannot accept. Asserted so the fields are never mistaken for a real "no
-    variance" measurement by a caller."""
+    """Check that single-dump inspection leaves cross-run variance and matching secrets empty."""
     body = client.get(_ROUTE, params={"dump_path": dump_path,
                                       "offset": _PROBE_OFFSET}).json()
 
@@ -119,9 +90,7 @@ def test_route_reports_variance_fields_as_empty(client, dump_path):
 
 
 def test_route_honours_the_window(client, dump_path):
-    """``window`` bounds the neighbourhood read — the whole point of the
-    producer's bounded slice, since dumps are routinely multi-GB. The hex is
-    the window, so its length is the direct proof."""
+    """Check that the returned hex decodes to the requested window length."""
     body = client.get(_ROUTE, params={"dump_path": dump_path,
                                       "offset": _PROBE_OFFSET,
                                       "window": 16}).json()
@@ -131,8 +100,7 @@ def test_route_honours_the_window(client, dump_path):
 
 
 def test_route_finds_strings_in_the_neighbourhood(client, dump_path):
-    """A window wide enough to reach the planted string reports it; a narrow
-    one does not. This is the behaviour that makes the view worth having."""
+    """Find the planted string only when the requested window reaches it."""
     wide = client.get(_ROUTE, params={"dump_path": dump_path,
                                       "offset": _PROBE_OFFSET,
                                       "window": 128}).json()
@@ -145,9 +113,7 @@ def test_route_finds_strings_in_the_neighbourhood(client, dump_path):
 
 
 def test_route_reports_a_missing_file_as_not_found(client):
-    """NOT_FOUND (404) — not a 200-with-error-dict and not a 500. This route
-    postdates the global CapabilityError funnel, so it reports the producer's
-    real status and category."""
+    """Check for HTTP 404 with the not-found category."""
     resp = client.get(_ROUTE, params={"dump_path": _MISSING, "offset": 0})
 
     assert resp.status_code == 404, resp.text
@@ -156,8 +122,7 @@ def test_route_reports_a_missing_file_as_not_found(client):
 
 
 def test_route_reports_an_out_of_range_offset_as_invalid_input(client, dump_path):
-    """INVALID_INPUT (400) with the producer's own category — an offset past
-    the end is the caller's mistake, distinguishable from a bad path."""
+    """Check for HTTP 400 with the invalid-input category."""
     resp = client.get(_ROUTE, params={"dump_path": dump_path,
                                       "offset": _DUMP_SIZE * 10})
 
@@ -167,8 +132,7 @@ def test_route_reports_an_out_of_range_offset_as_invalid_input(client, dump_path
 
 
 def test_route_rejects_a_negative_offset(client, dump_path):
-    """``Query(ge=0)`` refuses a negative offset at the boundary (422), the
-    same guard ``/hex`` carries, so it never reaches the producer."""
+    """Check that request validation rejects a negative offset with HTTP 422."""
     resp = client.get(_ROUTE, params={"dump_path": dump_path, "offset": -1})
 
     assert resp.status_code == 422, resp.text
@@ -191,8 +155,7 @@ def mcp_tool():
 
 
 def test_mcp_tool_returns_json_payload(mcp_tool, dump_path):
-    """The tool returns a JSON STRING (the MCP transport contract) carrying the
-    producer's payload."""
+    """Check that the MCP tool returns the inspection fields as JSON text."""
     raw = mcp_tool(dump_path=dump_path, offset=_PROBE_OFFSET)
     assert isinstance(raw, str)
 
@@ -203,17 +166,14 @@ def test_mcp_tool_returns_json_payload(mcp_tool, dump_path):
 
 
 def test_mcp_tool_reports_a_missing_file(mcp_tool):
-    """The inspect family's presenter renders a CapabilityError as the flat
-    ``{"error": …}`` body — the same shape every sibling inspect tool emits, so
-    an agent gets machine-readable text rather than an MCP stack trace."""
+    """Check that MCP returns a JSON error for the missing file."""
     payload = json.loads(mcp_tool(dump_path=_MISSING, offset=0))
 
     assert payload == {"error": f"File not found: {_MISSING}"}
 
 
 def test_mcp_tool_reports_an_out_of_range_offset_with_details(mcp_tool, dump_path):
-    """``OffsetOutOfRangeError``'s structured details are merged into the body,
-    so an agent learns the actual file size and can retry without guessing."""
+    """Check that the MCP error gives the requested offset, file size, and view."""
     payload = json.loads(mcp_tool(dump_path=dump_path, offset=_DUMP_SIZE * 10))
 
     assert payload == {
@@ -258,8 +218,7 @@ def test_cli_region_emits_the_payload(dump_path):
 
 
 def test_cli_region_accepts_hex_offsets_and_a_window(dump_path):
-    """``--offset`` takes ``0x`` notation (every inspect subcommand does) and
-    ``--window`` is forwarded, not silently defaulted."""
+    """Check that the CLI accepts a hexadecimal offset and passes the window length."""
     rc, payload = _run_inspect_region(
         ["inspect", "region", dump_path, "--offset", hex(_PROBE_OFFSET),
          "--window", "16"])
@@ -270,8 +229,7 @@ def test_cli_region_accepts_hex_offsets_and_a_window(dump_path):
 
 
 def test_cli_region_reports_a_missing_file(dump_path):
-    """Exit 1 plus the flat error body — the CLI's long-standing contract for a
-    hard producer error, shared verbatim with the other inspect subcommands."""
+    """Check that the CLI returns exit code 1 and a JSON error."""
     rc, payload = _run_inspect_region(["inspect", "region", _MISSING])
 
     assert rc == 1
@@ -294,16 +252,14 @@ def test_cli_region_reports_an_out_of_range_offset(dump_path):
 
 
 def test_library_producer_is_public():
-    """Reachable via the supported public API — the facade AND the lifted top
-    level, as the same object (single source of truth)."""
+    """Check that the top-level package and services expose the same function."""
     assert "analyze_region_result" in memdiver.services.__all__
     assert "analyze_region_result" in memdiver.__all__
     assert memdiver.analyze_region_result is memdiver.services.analyze_region_result
 
 
 def test_library_producer_returns_a_status_carrying_result(dump_path):
-    """The library surface gets the whole ``ServiceResult``, status block and
-    all — that block is precisely what the other three surfaces drop."""
+    """Check the library payload and its decryption status."""
     result = memdiver.services.analyze_region_result(
         memdiver.ToolSession(), dump_path, _PROBE_OFFSET)
 
@@ -312,8 +268,7 @@ def test_library_producer_returns_a_status_carrying_result(dump_path):
 
 
 def test_library_producer_raises_typed_errors(dump_path):
-    """The library caller gets the exception itself, category and all — no
-    ``{"error": …}`` dict to string-match against."""
+    """Check the library exception categories and out-of-range details."""
     session = memdiver.ToolSession()
 
     with pytest.raises(FileNotFoundServiceError) as missing:
@@ -333,9 +288,7 @@ def test_library_producer_raises_typed_errors(dump_path):
 
 
 def test_all_four_surfaces_agree(mcp_tool, client, dump_path):
-    """The four adapters dispatch through the ONE producer, so identical inputs
-    must yield an identical payload. Any future change that inlines the compute
-    in one adapter fails here."""
+    """Compare the inspection payload from the library, MCP, HTTP, and CLI."""
     from_lib = memdiver.services.analyze_region_result(
         memdiver.ToolSession(), dump_path, _PROBE_OFFSET, 32).payload
     from_mcp = json.loads(mcp_tool(dump_path=dump_path, offset=_PROBE_OFFSET,
@@ -351,8 +304,7 @@ def test_all_four_surfaces_agree(mcp_tool, client, dump_path):
 
 
 def test_capability_is_registered_on_all_four_surfaces():
-    """The registry entry this change exists to make true. Guards against a
-    surface being quietly dropped later while the ``_cap`` still claims it."""
+    """Check that the capability lists its producer and all four interfaces."""
     from memdiver.app.capabilities import CAPABILITIES
 
     cap = next(c for c in CAPABILITIES if c.name == "inspect.analyze_region")

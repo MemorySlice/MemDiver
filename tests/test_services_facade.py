@@ -1,14 +1,8 @@
-"""Facade test for the presentation-separation refactor (Phase 4).
+"""Check import compatibility for the moved service modules.
 
-The surface-agnostic service modules were physically relocated from
-``memdiver.mcp_server.*`` to ``memdiver.app.*``. The old paths are kept as
-re-export shims so existing imports keep working. These tests assert that:
-
-1. Both the old and new import paths resolve to the SAME object (identity),
-   for public *and* underscore-prefixed callable symbols that callers use.
-2. Both ``import memdiver.mcp_server.<name>`` and
-   ``from memdiver.mcp_server.<name> import <sym>`` styles keep working.
-3. The additive neutral library exports are importable from ``memdiver``.
+Legacy MCP service paths and current app paths must resolve to
+the same objects. Check both import forms and the neutral library
+exports.
 """
 
 import importlib

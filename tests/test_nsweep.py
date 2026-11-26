@@ -196,19 +196,11 @@ def test_timing_fields_populated():
 
 
 class _SizeDivergentSource:
-    """A source whose advertised ``.size`` exceeds its real ``read_all()`` length.
+    """Model a source whose reported size exceeds the available bytes.
 
-    Mirrors the reachable ``MslDumpSource`` edge case: ``.size`` (=
-    ``size_for("vas")``) SUMS each captured run's *claimed* length
-    (``iv.count * page_size``) without reading the payload, while
-    ``read_all()`` materialises the *actual* captured bytes. For a truncated /
-    short .msl container ``core.msl_helpers.get_region_page_data`` →
-    ``MslReader.read_bytes`` clamps to the buffer end, so the real bytes are
-    fewer than ``.size`` claims. ``_probe_min_size`` MUST fold on the real
-    ``read_all()`` length, never on ``.size`` — otherwise the fold guard at
-    ``nsweep._fold_until`` (``len(data) < welford.size``) would spuriously
-    raise. This test locks that in so a ``len(src.read_all())`` → ``src.size``
-    optimization cannot be introduced silently.
+    A truncated MSL capture can claim full runs even when their payload
+    ends early. The sweep must select its minimum using the available
+    length returned by ``read_all()``.
     """
 
     def __init__(self, data: bytes, claimed_size: int) -> None:

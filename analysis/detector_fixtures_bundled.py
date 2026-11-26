@@ -1,14 +1,7 @@
-"""Bundled detector fixtures for the built-in key finders (plan T3.7, D13).
+"""Generate reproducible samples for the AES schedule detector.
 
-Generated in code, not shipped as data files: every sample is deterministic noise
-(``random.Random(seed).randbytes``) with a SYNTHETIC AES schedule planted at an
-odd offset, so no wheel package-data is involved and the fixtures cannot drift
-from :mod:`memdiver.algorithms.keyfinders.aes_tables`.
-
-Positives: forward, inverse (``inverse_layout``) and ``swapped32`` layouts of an
-AES-128 key, plus an AES-256 forward schedule. Decoys (expected ``no_match``): an
-all-zero buffer, a ``0x09`` fill (constant bytes the S-box term must reject), and a
-schedule whose first derived word is corrupted.
+Embed synthetic schedules in deterministic noise for positive
+cases. Use zero, constant-byte, and corrupted samples as decoys.
 """
 
 from __future__ import annotations

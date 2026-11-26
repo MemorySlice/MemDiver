@@ -1,30 +1,9 @@
 /**
- * Protocol field browser — the byte-addressed view of an armed capture.
+ * Show protocol field identifiers and values for the selected capture session.
  *
- * The session picker above this answers "which handshake is this?". This
- * answers the next question: **"which bytes of that handshake could I go
- * looking for in a memory dump, and what is each one called?"** The names are
- * the point. A ``field_id`` such as ``client_random`` or ``sni`` is what
- * ``locate-key --pcap-field`` (and the MCP ``locate_key`` tool's ``pcap_field``
- * form) takes instead of 64 pasted hex characters, so this panel is where an
- * operator discovers the id rather than transcribing the value — the single
- * most common way a hunt ends in a confident census of the wrong bytes.
- *
- * Three deliberate choices:
- *
- *  - **Lazy.** Nothing is fetched until the panel is opened. ``include_fields``
- *    costs a second server-side read of the capture, and the arm request that
- *    populated the picker above does not ask for it, so an operator who only
- *    wants to pick a session pays nothing.
- *  - **``searchable`` is rendered as a permission, not decoration.** The flag is
- *    derived on the backend (a byte/string run of at least 8 bytes); a field
- *    without it matches everywhere in any real multi-megabyte dump, so
- *    ``locate_key`` refuses it. Showing which fields are usable here is what
- *    stops the refusal being a surprise.
- *  - **It refuses to guess a session**, exactly as the backend does: with
- *    several sessions parsed and none picked above, it asks rather than showing
- *    the first one's fields, because the wrong session's ``client_random`` is a
- *    perfectly valid-looking needle from another handshake.
+ * Fetch the field index when the browser opens. Use the server's
+ * searchable flag to mark eligible fields. Ask the analyst to choose
+ * a session when the capture has several and the selection is missing.
  */
 
 import { useCallback, useEffect, useState } from "react";

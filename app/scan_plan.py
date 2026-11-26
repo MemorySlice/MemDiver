@@ -1,4 +1,4 @@
-"""The dump scan planner shared by the key-finder, strings and YARA producers.
+"""Plan captured byte ranges for key, string, and YARA scans.
 
 What to read from ONE dump, in which coordinates, window by window:
 
@@ -185,7 +185,7 @@ def dump_file(dump_path: str) -> Path:
 
 def scan_size(dump_path: str, view: Optional[str] = None, offset: Optional[int] = None,
               length: Optional[int] = None, check: ViewCheck = check_view) -> int:
-    """Captured bytes a scan would read (cheap: run tables only); used to pick sync/job."""
+    """Count captured bytes in scope before overlap or alignment reads."""
     from memdiver.core.dump_source import open_dump
 
     path = dump_file(dump_path)
@@ -255,7 +255,7 @@ def regions_of(plan: Plan) -> Regions:
 
 
 def windows(seg: Segment) -> List[int]:
-    """Run-relative start of every read window of *seg*; together they tile it exactly.
+    """Return the run-relative starts of the windows that cover the segment.
 
     A window is needed only while the one before it ends short of the run's end:
     window ``w`` follows one that ends at ``w + WINDOW_OVERLAP``, so the starts
@@ -324,7 +324,7 @@ def owns(offset: int, window: int, last: bool) -> bool:
 
 
 def gap_stats(segments: Sequence[Segment]) -> Tuple[int, int]:
-    """(gaps, gap bytes) between consecutive scanned segments, in virtual addresses."""
+    """Count adjacent VA segment pairs and sum their signed separations."""
     ordered = sorted((s.va, s.length) for s in segments if s.va is not None)
     gaps = [b_va - (a_va + a_len) for (a_va, a_len), (b_va, _) in zip(ordered, ordered[1:])]
     return len(gaps), sum(gaps)

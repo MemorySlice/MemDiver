@@ -1,36 +1,9 @@
-"""Turning what an analyst TYPED into the bytes to search for.
+"""Convert search input to the byte sequence to match.
 
-One search box, several ways of spelling a needle. An analyst hunting a secret
-does not always hold it as hex: it may be a literal string (``-----BEGIN``), a
-wide string the process stored as UTF-16LE, a base64 blob pasted out of a
-key-log or a JSON config, or a pointer value they read off another pane. Every
-one of those is the same question — "where does this byte sequence live?" — and
-:meth:`DumpSource.find_all` has always taken plain ``bytes``, so the only thing
-that was ever hex-specific is this parse step.
-
-WHY ONE MODULE. The hex normalisation used to be copy-pasted: ``tools_inspect``
-had it, ``tools_pipeline._needle_from_key_hex`` had a VERBATIM copy whose
-docstring said so, and ``region_analysis.parse_hex_pattern`` had a third. They
-agreed only because a test
-(``test_api_locate_key.test_hex_normalisation_matches_the_byte_search_box``)
-held them together by hand. Adding five more formats to three copies is how
-"the same string" starts meaning different bytes in different panes.
-
-WHY ``auto`` RESOLVES TO HEX. ``dead``, ``cafe``, ``face`` and ``added`` are
-all valid hex AND valid words. There is no reading of the input that is right
-every time, so ``auto`` keeps the behaviour the box has always had — pure-hex
-input is hex — and the ambiguity is surfaced instead of guessed at:
-:func:`plausible_alternatives` names the other readings so a caller can offer a
-one-click switch, and the web UI shows the resolved bytes before the search
-runs. A wrong guess you can SEE costs one click; a wrong guess you cannot see
-costs an analyst their afternoon.
-
-WHY ``base64`` AND THE INTEGERS ARE NEVER AUTO-DETECTED. Their character sets
-overlap plain text completely — ``Set-Cookie`` is as good a base64 charset run
-as a real blob, and ``1234`` is as good a number as a string. Auto-detecting
-them would make ``auto`` unpredictable, which is the one thing it must not be.
-They are explicit-only, and reachable in one click through
-:func:`plausible_alternatives`.
+Automatic mode chooses hexadecimal for whole-byte hex strings and
+UTF-8 text for other nonblank input. A string can have more than
+one valid interpretation. Use an explicit format for Base64,
+UTF-16LE, or a fixed-width integer.
 """
 
 import base64
@@ -85,23 +58,12 @@ def _invalid(message: str) -> CapabilityError:
 
 
 def normalize_hex(text: str) -> str:
-    """Strip whitespace and an optional leading ``0x``/``0X``.
-
-    The spelling the byte-search box has always accepted: ``deadbeef``,
-    ``0xdeadbeef``, ``de ad be ef`` and ``0XDEADBEEF`` all normalise to the
-    same digits, because an analyst pastes the same string out of the hex
-    viewer, a key-log line and a paper.
-    """
+    """Remove whitespace and a leading hexadecimal prefix."""
     return "".join(text.split()).removeprefix("0x").removeprefix("0X")
 
 
 def looks_like_hex(text: str) -> bool:
-    """Is *text* an unambiguous, whole-byte hex string?
-
-    Requires an EVEN digit count: an odd run is half a byte, and silently
-    dropping or padding a nibble would search for something the analyst never
-    typed.
-    """
+    """Check if the normalized input has an even positive count of hexadecimal digits."""
     cleaned = normalize_hex(text)
     return (
         len(cleaned) >= 2
@@ -111,11 +73,7 @@ def looks_like_hex(text: str) -> bool:
 
 
 def looks_like_base64(text: str) -> bool:
-    """Could *text* be a base64 blob worth OFFERING as an alternative?
-
-    Deliberately conservative — see the module doc: this only ever feeds a
-    hint, never a decision.
-    """
+    """Check whether to offer Base64 as an alternative for this input."""
     cleaned = "".join(text.split())
     return (
         len(cleaned) >= _BASE64_HINT_MIN_CHARS
@@ -125,10 +83,9 @@ def looks_like_base64(text: str) -> bool:
 
 
 def detect_needle_format(text: str) -> str:
-    """Resolve ``auto`` to a concrete format.
+    """Choose hexadecimal for a whole-byte hex string and text otherwise.
 
-    Hex when the input is unambiguously whole-byte hex, text otherwise. Never
-    returns ``base64`` or an integer format — see the module doc.
+    Reject blank input.
     """
     if not text.strip():
         raise _invalid("Empty byte pattern")
@@ -136,11 +93,10 @@ def detect_needle_format(text: str) -> str:
 
 
 def plausible_alternatives(text: str) -> List[str]:
-    """Other formats *text* could sensibly be read as, best first.
+    """Suggest alternate formats for nonblank input.
 
-    Powers the "also valid as …" hint beside the search box. Excludes whatever
-    :func:`detect_needle_format` already chose, so the hint only ever offers a
-    reading the user is NOT currently getting.
+    Include text when automatic mode selects hexadecimal. Include
+    Base64 if it passes the hint check.
     """
     if not text.strip():
         return []
@@ -156,12 +112,10 @@ def plausible_alternatives(text: str) -> List[str]:
 
 
 def parse_needle(text: str, fmt: str = "hex") -> bytes:
-    """Turn typed *text* into the bytes to search for.
+    """Decode a nonempty search pattern in a supported format.
 
-    :param fmt: One of :data:`NEEDLE_FORMATS`; ``"auto"`` is resolved with
-        :func:`detect_needle_format`.
-    :raises CapabilityError: on an unknown format, an unparseable value, or an
-        input that resolves to zero bytes.
+    Use automatic detection only when *fmt* is ``auto``. Raise a capability
+    error for an invalid format, invalid input, or an empty result.
     """
     if fmt not in NEEDLE_FORMATS:
         raise _invalid(

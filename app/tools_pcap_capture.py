@@ -1,20 +1,8 @@
-"""Explicit capture producers: protocol inventory and one-candidate verification.
+"""Inspect packet captures and verify one supplied candidate.
 
-The app-layer face of :mod:`memdiver.engine.resources.pcap_adapters` (the
-registered capture-adapter table), so a surface routes to a registered
-capability instead of calling the engine directly:
-
-* :func:`capture_protocols_result` (``pcap.protocols``) -- which protocols a
-  capture dissects to, the sessions each adapter can see and what an explicit
-  verification of them would need;
-* :func:`capture_verify_result` (``pcap.verify_candidate``) -- verify ONE
-  operator-selected candidate against the capture. The verdict is the adapter's
-  frame evidence only (``status`` / ``frame`` / ``evidence`` / ``reason``).
-
-Neither producer raises for an unusable capture or candidate: the adapters
-already answer that with a ``verification_unavailable`` row carrying the
-reason, and a candidate that is not hexadecimal is answered the same way, so
-the caller always gets the one result shape.
+Report the adapter's evidence from the selected capture. An
+unavailable result carries a reason, including malformed candidate
+hexadecimal input.
 """
 
 from __future__ import annotations

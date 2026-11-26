@@ -12,7 +12,7 @@ from memdiver.core.protocols import REGISTRY, ProtocolDescriptor, ProtocolRegist
 
 
 def test_tls_descriptor_name():
-    """TLS descriptor has correct name."""
+    """Check the registered protocol name for the TLS descriptor."""
     assert TLS_DESCRIPTOR.name == "TLS"
 
 

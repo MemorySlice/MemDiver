@@ -1,16 +1,11 @@
-"""``linux.ecryptfs`` (``vol3plugins/linux/ecryptfs.py``).
+"""Check eCryptfs key validation against synthetic and recorded images.
 
-Unit tests: the root-IV oracle (``root_iv == MD5(key[:key_size])[:iv_bytes]``), the tfm-schedule
-second proof, the never-proven rules (zero key, key_size 0, KEY_VALID unset, guessed key-path
-offsets), container_of arithmetic, and a synthetic superblock -> inode -> crypt_stat walk laid out
-in a vol3 ``BufferDataLayer`` at the LP64 6.8 offsets.
+Synthetic tests check the root IV, key-schedule evidence, invalid
+key states, and inode traversal. Capture tests compare the plugin
+result with the file-header reference from the sidecar and image.
 
-Corpus tests (``MEMDIVER_SECRETS_CORPUS`` = absolute path of the acquired-secrets capture dir) run
-the plugin through stock ``vol`` (``MEMDIVER_VOL3_VOL``, else ``vol`` on PATH / next to this
-interpreter) and, when ``MEMDIVER_VOL3_ALT_VOL_PY`` names a second ``vol.py`` (e.g. 2.28.2), through
-that too, on both x86_64 captures.  Ground truth: each lower file's header is recovered from the
-image's page cache (``linux.pagecache.InodePages --dump``), its tag-3 packet decrypted with the
-sidecar FEKEK (AES-ECB, the passphrase-mount key wrap), and the result must equal the recovered FEK.
+Set ``MEMDIVER_SECRETS_CORPUS`` for the capture tests.
+``MEMDIVER_VOL3_ALT_VOL_PY`` enables a second Volatility checkout.
 """
 
 import hashlib

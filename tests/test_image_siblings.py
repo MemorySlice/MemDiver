@@ -193,7 +193,7 @@ def test_identity_falls_back_to_exe_then_comm():
 
 
 def test_same_layout_is_not_evidence_of_fork():
-    """ASLR off: two separate execs draw one layout; the kernel evidence says different_exec."""
+    """Use kernel evidence to separate processes that share a layout after exec."""
     items = [facts(2, 1, exec_id=1), facts(4, 1, exec_id=2)]
     (group,) = S.group_siblings(items)
     assert group.shape == "independent" and group.layout_clusters == [[2, 4]]

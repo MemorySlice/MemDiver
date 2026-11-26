@@ -1,14 +1,7 @@
-"""TaskManager: RUNNING means a worker runs it; a broken pool is detected by ``submit``.
+"""Check worker-slot accounting and recovery from a broken pool.
 
-* B5 (E2-FINFRA): a cancelled ``vol3_synth`` job frees the one-job gate after
-  ``CANCEL_GATE_GRACE_S`` even when its worker is stuck. Once stuck workers
-  occupy EVERY pool slot, the next job used to be marked RUNNING (persisted,
-  ``stage_start`` published) while it only sat in the pool's queue. It now stays
-  PENDING ("queued") until a worker is free.
-* B6: a broken pool is recognised by ``submit`` raising ``BrokenProcessPool``
-  (public API), not by reading the private ``ProcessPoolExecutor._broken``.
-
-The runners live in ``tests/_task_runners.py`` so spawn can import them.
+Tasks stay pending until a worker slot is available. The broken
+pool reports failure through submit.
 """
 
 from __future__ import annotations

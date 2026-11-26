@@ -1,9 +1,7 @@
-"""docs/dev (maintainer notes, drafts, progress logs) must never ship in a wheel or sdist.
+"""Check that package builds exclude the development documentation.
 
-``docs/**/*.md`` is package data (the in-app documentation panel reads it) and
-``MANIFEST.in`` includes ``docs *.md``, so without an explicit exclusion every build also
-carries ``docs/dev``. A real build was checked once (114 -> 98 docs files in the wheel, 22 ->
-0 ``docs/dev`` entries in the sdist); this is the fast guard that the rule stays in place.
+Published Markdown docs are package data. The manifest and package
+configuration must exclude the development notes from distributions.
 """
 
 import tomllib

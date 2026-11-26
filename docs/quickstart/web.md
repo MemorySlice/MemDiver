@@ -1,6 +1,7 @@
 # Web UI quickstart
 
-The default entry point serves the FastAPI backend with the React frontend bundle mounted at `/`.
+Start the Web UI with the console command. Open `http://127.0.0.1:8080`
+for the default local server.
 
 ```bash
 memdiver          # equivalent to: memdiver web
@@ -11,7 +12,9 @@ The port is `--port` if given, otherwise `MEMDIVER_PORT` (environment or
 `.env`), otherwise `8080`. See
 [Configuration](../user_guide/configuration.md).
 
-On first launch the session-landing page opens. Click **New session**, point the wizard at a dump directory, choose algorithms, and drop into the workspace.
+Select **New session**. In the wizard, choose a process dump, a memory image,
+or a folder of captures. Follow the prompts for the selected input. For
+examples, see the [Web UI tour](../user_guide/web_ui_tour.md).
 
 ## What you see
 

@@ -85,6 +85,7 @@ def test_list_structures_returns_builtins(client):
     assert isinstance(body, list)
     # The library auto-registers built-in TLS/SSH/AES structures.
     assert len(body) > 0
+    assert all(entry["user_defined"] is False for entry in body)
     sample = body[0]
     for key in ("name", "protocol", "description", "total_size",
                 "field_count", "tags"):
@@ -131,6 +132,8 @@ def test_create_structure_happy_path(client, isolated_env):
     r2 = client.get(f"/api/structures/{payload['name']}")
     assert r2.status_code == 200
     assert r2.json()["name"] == payload["name"]
+    entries = client.get("/api/structures/list").json()
+    assert next(entry for entry in entries if entry["name"] == payload["name"])["user_defined"] is True
 
 
 def test_create_structure_400_on_invalid_payload(client):
@@ -150,7 +153,7 @@ def test_create_structure_400_on_invalid_payload(client):
 
 
 def test_get_structure_404_on_unknown_name(client):
-    """A name that isn't registered returns 404."""
+    """A name that is not registered returns 404."""
     r = client.get("/api/structures/this_does_not_exist_anywhere")
     assert r.status_code == 404
     assert "not found" in r.json()["detail"].lower()
@@ -213,3 +216,12 @@ def test_delete_structure_normal_name_still_works(client, isolated_env):
     r = client.delete(f"/api/structures/{payload['name']}")
     assert r.status_code == 200
     assert r.json()["deleted"] == payload["name"]
+
+
+def test_builtin_definition_cannot_be_replaced_or_deleted(client, isolated_env):
+    name = client.get("/api/structures/list").json()[0]["name"]
+    payload = _valid_create_payload(name=name)
+    assert client.post("/api/structures/create", json=payload).status_code == 409
+    assert client.delete(f"/api/structures/{name}").status_code == 403
+    assert client.get(f"/api/structures/{name}").status_code == 200
+    assert not (isolated_env / "structures" / f"{name}.json").exists()

@@ -9,7 +9,11 @@ from memdiver.core.models import CryptoSecret, deprecated_kwarg
 
 @dataclass
 class AnalysisContext:
-    """Context provided to algorithms."""
+    """Describe the current capture and supply inputs to an algorithm.
+
+    *secrets* can hold known values from ground truth. *extra* carries
+    algorithm-specific options.
+    """
     library: str
     protocol_version: str
     phase: str
@@ -31,7 +35,11 @@ deprecated_kwarg(AnalysisContext, "tls_version", "protocol_version")
 
 @dataclass
 class Match:
-    """A single match found by an algorithm."""
+    """Report one match with a byte offset, length, and confidence.
+
+    The algorithm can supply a label, matched bytes, and metadata when
+    it has them. Interpret the offset in the input coordinates.
+    """
     offset: int
     length: int
     confidence: float
@@ -42,7 +50,10 @@ class Match:
 
 @dataclass
 class AlgorithmResult:
-    """Result from running an algorithm."""
+    """Report the algorithm name, overall confidence, and matches.
+
+    The metadata can contain algorithm-specific diagnostics.
+    """
     algorithm_name: str
     confidence: float
     matches: List[Match] = field(default_factory=list)
@@ -67,14 +78,12 @@ class BaseAlgorithm(ABC):
         context: Optional[AnalysisContext] = None,
         sample: Optional[Sequence[bytes]] = None,
     ) -> int:
-        """Predicted peak heap (bytes) of :meth:`run` on a *size*-byte dump.
+        """Estimate the peak additional memory that :meth:`run` needs, in bytes.
 
-        Counts only what the algorithm allocates on top of ``dump_data``
-        itself (the caller budgets the dump buffer). ``context`` carries the
-        same ``extra`` parameters :meth:`run` will see; ``sample`` is an
-        optional list of blocks read from the dump, for algorithms whose cost
-        depends on content. Implementations must be conservative (an
-        over-estimate, never far below the measured peak). Default ``0``:
-        no size-proportional working set.
+        Exclude the input buffer because the caller budgets it separately.
+        Use *context* for analysis options and *sample* for examples of
+        the input bytes when the memory cost depends on content.
+        Give a conservative estimate. The default is zero for algorithms
+        with no size-dependent working set.
         """
         return 0

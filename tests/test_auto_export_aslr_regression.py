@@ -1,41 +1,12 @@
-"""Regression test: ASLR divergence between API /auto-export and CLI export.
+"""Check that automatic export reports memory offsets for ASLR-shifted MSL captures.
 
-Originally documented the divergence where the FastAPI endpoint
-`api/routers/analysis.py::auto_export` called `cm.build(paths)` while the
-CLI command `memdiver export --auto` (`cli.py::_cmd_export`) called
-`cm.build_from_sources(sources)`. For ASLR-shifted *native* MSL inputs,
-the two paths disagreed:
+The April 2026 regression exposed a difference between the web route
+and CLI. The route built consensus from flat file bytes. The CLI built
+consensus from dump sources. Those paths produced different coordinates
+for the same data.
 
-- `build_from_sources` uses `engine.consensus_msl.build_msl_consensus` which
-  aligns regions by ASLR-invariant keys via `core.region_align.align_dumps`.
-  The key appears at its region-relative offset — the same offset the user
-  would see inside the module's memory.
-- `build(paths)` reads the MSL file as flat bytes. It happens to find the
-  key too (because the divergent key payload still has high variance), but
-  at the raw *file-byte* offset — a number the user cannot map back to a
-  memory address without knowing the MSL binary layout.
-
-All 3 original tests passed on the PR 4 gating run (2026-04-13),
-confirming the divergence was real and user-visible. PR 4 promoted the
-router-as-service layer refactor from "deferred" to "ship now" and
-introduced `api/services/analysis_service.py::auto_export_pattern`, which
-both the HTTP route and the CLI command now dispatch to. That service
-function uses `build_from_sources` with properly-opened sources, so:
-
-- Test 1 (`build_from_sources_isolates_...`) still passes — unchanged.
-- Test 2 (`build_paths_on_msl_reports_...`) still passes — the primitive
-  `build(paths)` behaviour is unchanged; the fact that it is no longer
-  what the API/CLI use is what PR 4 changed.
-- Test 3 (`api_auto_export_returns_MEMORY_RELATIVE_offset_on_aslr_msl`)
-  was FLIPPED in PR 4: previously it asserted the API returned the
-  flat-file offset `KEY_FILE_OFFSET`; now it asserts the API returns the
-  memory-relative offset `KEY_REGION_OFFSET`. If this test ever regresses
-  (API goes back to file-relative offsets), the router has drifted away
-  from the service function and PR 4 should be re-audited.
-- Test 4 (`cli_and_api_return_the_same_region`) is the new parity guard:
-  the CLI and the API must return byte-identical region offsets on the
-  same ASLR fixture. This catches any future split where one transport
-  bypasses the service layer.
+The current tests distinguish the two consensus entry points and
+require the web route and CLI to agree on the memory-relative region.
 """
 
 from __future__ import annotations
@@ -117,12 +88,7 @@ def _close_sources(sources):
 # ---------------------------------------------------------------------------
 
 def test_build_from_sources_isolates_key_at_region_offset(aslr_fixture_paths):
-    """`build_from_sources` on native MSL produces ONE KEY_CANDIDATE region
-    of exactly KEY_LENGTH bytes at the region-relative KEY_REGION_OFFSET.
-
-    This is the correct behavior — it's what the CLI relies on and what the
-    API endpoint ought to return.
-    """
+    """Check that native MSL alignment finds one volatile region at the planted memory offset."""
     sources = _open_msl_sources(aslr_fixture_paths)
     try:
         for s in sources:
@@ -158,15 +124,10 @@ def test_build_from_sources_isolates_key_at_region_offset(aslr_fixture_paths):
 # ---------------------------------------------------------------------------
 
 def test_build_paths_on_msl_reports_key_at_flat_file_offset(aslr_fixture_paths):
-    """`build(paths)` reads MSL files as flat bytes. For ASLR-shifted native
-    MSL it finds the key at the raw file-byte offset, NOT at the memory-
-    relative offset. The returned offset is unusable for locating the key
-    inside the captured memory.
+    """Check the byte-stream consensus on the MSL files.
 
-    If this test ever starts reporting a region at KEY_REGION_OFFSET, it
-    means `build(paths)` has learned ASLR normalization and the divergence
-    is gone — update the assertion and close PR 4 trigger (b) in
-    .claude-work/plans/curried-jumping-lantern.md.
+    Its candidate offset is the raw file location of the key.
+    The region-relative location is available through the source build.
     """
     cm = ConsensusVector()
     cm.build(aslr_fixture_paths)
@@ -211,20 +172,7 @@ def test_build_paths_on_msl_reports_key_at_flat_file_offset(aslr_fixture_paths):
 def test_api_auto_export_returns_memory_relative_offset_on_aslr_msl(
     aslr_fixture_paths,
 ):
-    """The HTTP endpoint `/api/analysis/auto-export` dispatches through
-    `api.services.analysis_service.auto_export_pattern`, which uses
-    `build_from_sources` under a proper ExitStack, so the returned
-    `region.key_start` is the memory-relative offset (region-aligned,
-    ASLR-invariant) — the same value a user needs to locate the key
-    inside the captured module.
-
-    Pre-PR-4 this test asserted `key_start == KEY_FILE_OFFSET` and
-    documented the wrong behavior. The assertion was flipped when PR 4
-    moved the consensus build under the service layer. If this test
-    regresses (API returns the flat-file offset again), the router has
-    drifted back to the old `cm.build(paths)` pipeline and PR 4 needs
-    a re-audit.
-    """
+    """Check that HTTP auto-export locates the key in the aligned memory projection."""
     app = create_app()
     client = TestClient(app)
 
@@ -268,15 +216,7 @@ def test_api_auto_export_returns_memory_relative_offset_on_aslr_msl(
 # ---------------------------------------------------------------------------
 
 def test_cli_and_api_return_the_same_region(aslr_fixture_paths, tmp_path):
-    """Both the HTTP API and the CLI command dispatch through the same
-    ``analysis_service.auto_export_pattern``. Running them against the
-    same set of dumps must produce byte-identical region offsets.
-
-    This is the parity guard PR 4 promises. Any future change that makes
-    one transport bypass the service (e.g. an over-eager optimization
-    that inlines the pipeline in the route) will immediately fail this
-    test.
-    """
+    """Compare the CLI and HTTP export regions for the same captures."""
     import json
     import subprocess
     import sys

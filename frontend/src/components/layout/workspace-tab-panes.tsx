@@ -1,3 +1,4 @@
+import type { RegisteredVol3Target } from "@/api/vol3";
 /**
  * The pane each workspace tab shows, one small component per tab, so the tab
  * registry (`workspace-tabs.ts`) can name a component instead of the Sidebar
@@ -55,6 +56,7 @@ export interface Vol3Wiring {
   resultsTarget: HTMLElement | null;
   openRuns: () => void;
   requestedPlugin: string;
+  requestedSource?: RegisteredVol3Target;
   requestId: number;
 }
 
@@ -66,6 +68,7 @@ export interface SidePaneProps {
   dumpPath: string;
   vol3: Vol3Wiring;
   onProcessPlugin: (plugin: string) => void;
+  onCrossCheck?: (viewPath: string) => void;
 }
 
 /** Everything a bottom pane may read; each pane takes only what it needs. */
@@ -174,12 +177,12 @@ export function HeapOverviewPane({ dumpPath }: SidePaneProps) {
 }
 
 /** One pane for both the "image" and "processes" tabs: switching between them keeps the panel. */
-export function ImageSectionPane({ tabId, context, onProcessPlugin }: SidePaneProps) {
+export function ImageSectionPane({ tabId, context, onProcessPlugin, onCrossCheck }: SidePaneProps) {
   return (
     <ImagePanel
       section={tabId === "processes" ? "processes" : "image"}
       sourcePath={context.imagePath}
-      onProcessPlugin={onProcessPlugin}
+      onProcessPlugin={onProcessPlugin} onCrossCheck={onCrossCheck}
     />
   );
 }
@@ -191,7 +194,7 @@ export function Vol3Pane({ active, context, vol3 }: SidePaneProps) {
     <div hidden={!active}>
       <Vol3Panel key={activePath} resultsTarget={fullImage ? vol3.resultsTarget : null}
         onRunStarted={fullImage ? vol3.openRuns : undefined}
-        requestedPlugin={vol3.requestedPlugin} requestId={vol3.requestId} />
+        requestedPlugin={vol3.requestedPlugin} requestedSource={vol3.requestedSource} requestId={vol3.requestId} />
     </div>
   );
 }

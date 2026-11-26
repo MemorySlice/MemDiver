@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { tab } from "../fixtures/selectors";
-import { datasetAvailable } from "../fixtures/dataset";
+import { datasetAvailable, syntheticMslPath } from "../fixtures/dataset";
 import { enterWorkspaceWithMsl } from "../fixtures/workspace";
 
 test.describe("Structures side tab mounts", { tag: "@requires-dataset" }, () => {
@@ -36,4 +36,30 @@ test.describe("Structures side tab mounts", { tag: "@requires-dataset" }, () => 
       timeout: 10_000,
     });
   });
+});
+
+test("filters, applies and clears a built-in structure with keyboard navigation", async ({ page }) => {
+  await enterWorkspaceWithMsl(page, syntheticMslPath, { autoAnalyze: false });
+  await page.locator('.hex-byte[data-col="hex"]').first().click();
+  await page.locator(tab("structures")).first().click();
+  const library = page.locator('[data-tour-id="structures-panel"]');
+  const filter = library.getByRole("textbox", { name: "Filter by name or protocol" });
+  await filter.fill("does-not-exist");
+  await expect(library.getByText("No structures match this filter.")).toBeVisible();
+  await filter.fill("aes128_key");
+  const entry = library.getByRole("article").filter({ hasText: "aes128_key" });
+  await expect(entry.getByRole("button", { name: "Delete" })).toHaveCount(0);
+  const downloadEvent = page.waitForEvent("download");
+  await entry.getByRole("button", { name: "Export JSON" }).click();
+  expect((await downloadEvent).suggestedFilename()).toBe("aes128_key.json");
+  await entry.getByRole("button", { name: "Apply" }).click();
+
+  const highlights = page.locator(".hex-byte.highlight-structure");
+  await expect(highlights.first()).toBeVisible();
+  const inspector = page.locator('[data-tour-id="structure-overlay-panel"]');
+  const field = inspector.locator('button[aria-pressed="false"]').first();
+  await field.press("Enter");
+  await expect(inspector.getByRole("button", { pressed: true })).toBeVisible();
+  await inspector.getByRole("button", { name: "Clear" }).click();
+  await expect(highlights).toHaveCount(0);
 });

@@ -30,10 +30,11 @@ _HEAP_ALLOCATOR_HINT = "|".join(c for c in SEARCH_REDUCE_ALLOCATOR_CHOICES
 
 
 def effective_allocator(args: argparse.Namespace) -> str:
-    """``--allocator`` after the policy; ``off`` for pre-flag Namespaces.
+    """Resolve the allocator requested for this heap policy.
 
-    ``--allocator off --heap-policy mask`` is contradictory (nothing to mask
-    with) and is refused as INVALID_INPUT (exit 2) before any work.
+    The default for a namespace without an allocator is ``off``. Raise an
+    invalid-input error before analysis when ``mask`` or ``user_data``
+    needs heap roles and the allocator is ``off``.
     """
     from memdiver.app._pipeline_heap import allocator_for_policy
 
@@ -51,10 +52,11 @@ def effective_allocator(args: argparse.Namespace) -> str:
 def prepare_reduce_heap(args: argparse.Namespace, state: Dict[str, Any],
                         slab_size: int, allocator: str,
                         scratch: Path) -> Optional[Any]:
-    """Select, report and persist the heap beside the scratch variance.
+    """Select heap roles and save them beside the scratch variance.
 
-    Returns the ``ConsensusHeap`` (``None`` for ``off``). Under ``mask`` an
-    unusable heap is a PRECONDITION error naming its status.
+    Return None when heap analysis is disabled. Policies that require
+    heap roles fail if the roles are unavailable. ``user_data`` also
+    requires a supported allocator and at least one user-data role.
     """
     from memdiver.app._pipeline_heap import require_heap_for_mask
     from memdiver.app.welford_heap import select_reduce_heap

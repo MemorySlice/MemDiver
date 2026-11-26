@@ -5,7 +5,7 @@ import {
   cancelVol3Job, DERIVED_STATE_CHAINS, getVol3SynthJobPayload, isJobTicket, KNOWN_ORACLE_KINDS, listFormatOracles,
   PACKET_RESIDUE_PROTOCOLS, SYNTH_KEYS_KINDS,
   suggestFormatOracle, synthesizeVol3Plugin, vol3ErrorOf,
-  type FormatOracleSuggestion, type Vol3JobTicket, type Vol3SynthesizeRequest, type Vol3SynthesizeResult,
+  type RegisteredVol3Target, type FormatOracleSuggestion, type Vol3JobTicket, type Vol3SynthesizeRequest, type Vol3SynthesizeResult,
 } from "@/api/vol3";
 import type { TaskProgressEvent } from "@/api/websocket";
 import { ApiErrorHint } from "@/components/common/ApiErrorHint";
@@ -18,9 +18,10 @@ import {
 } from "./synth-utils";
 import { buttonClass, inputClass } from "./styles";
 
-export interface SynthesizeDialogProps {
+interface SynthesisInputs {
   /** Dumps the key was located in (prefilled from the current context). */
   initialDumps: readonly string[];
+  huntSignature?: Vol3SynthesizeRequest["hunt_signature"];
   /**
    * The located key, for the FIRST dump. Held in component state only: never
    * rendered in full, never put in a URL or browser storage.
@@ -36,10 +37,15 @@ export interface SynthesizeDialogProps {
   /** A plugin name to start from (else the oracle kind's default). */
   initialName?: string;
   initialCaseDir?: string;
-  onClose: () => void;
   /** Called with a result whose plugin was stored (e.g. to refresh a source list). */
+  onOpenRegistered?: (target: RegisteredVol3Target) => void;
   onSynthesized?: (result: Vol3SynthesizeResult) => void;
 }
+
+export type SynthesizeDialogProps = SynthesisInputs & (
+  | { inline?: false; onClose: () => void }
+  | { inline: true; onClose?: never }
+);
 
 const emptyDump = (path = "", secretHex = ""): SynthDumpDraft => ({ path, secretHex, samplePath: "" });
 
@@ -251,15 +257,18 @@ function useOracleSuggestion(firstDumpPath: string, apply: (s: FormatOracleSugge
 }
 
 /**
- * "Export as Volatility 3 plugin": a located key -> a standalone plugin proven
- * by its oracle (`POST /api/vol3/synthesize`, run as a background job), then
- * run under stock vol.
+ * Build and verify a standalone Volatility plugin for a located key.
+ *
+ * Run synthesis as a background task. Show the result for each target
+ * and offer a stock Volatility run when available.
  */
 export function SynthesizeDialog(props: SynthesizeDialogProps) {
   const { t } = useTranslation("vol3");
-  const { onClose, onSynthesized } = props;
+  const { onSynthesized } = props;
   const [draft, setDraft] = useState<SynthDraft>(() => initialDraft(props));
   const [errors, setErrors] = useState<string[]>([]);
+  const [fieldViews, setFieldViews] = useState<{ view_path: string; sample_path: string }[]>([]);
+  const [negative, setNegative] = useState("");
   const nameRef = useRef<HTMLInputElement>(null);
   const job = useSynthJob(onSynthesized);
   const busy = job.phase !== null;
@@ -298,187 +307,256 @@ export function SynthesizeDialog(props: SynthesizeDialogProps) {
 
   const submit = () => {
     const found = validateDraft(draft);
+    if (!multiKey(draft) && fieldViews.some((field) => !field.view_path.trim() || !field.sample_path.trim())) {
+      found.push("synth.proof.incomplete");
+    }
     setErrors(found);
     if (found.length > 0) return;
     // An encrypted `.msl` container's own key material (not the secret).
     const container = useDumpStore.getState().getKeyMaterialByPath(draft.dumps[0].path.trim()) ?? {};
-    void job.start(buildSynthRequest(draft, container));
+    const request = buildSynthRequest(draft, container);
+    if (props.huntSignature) request.hunt_signature = props.huntSignature;
+    if (!multiKey(draft) && fieldViews.length) request.field_views = fieldViews.map((field) => ({
+      view_path: field.view_path.trim(), sample_path: field.sample_path.trim(),
+    }));
+    if (!multiKey(draft) && negative.trim()) request.negative_control = { dump_path: negative.trim() };
+    void job.start(request.case_dir ? { ...request, review_only: true } : request);
   };
 
   const filledDumps = draft.dumps.filter((d) => d.path.trim() !== "").length;
-  return (
-    <Modal title={t("synth.title")} onClose={onClose} closeOnBackdrop={false} initialFocusRef={nameRef}
-      testId="synth-dialog"
-      footer={(
-        <>
-          <button type="button" className={buttonClass} onClick={onClose} data-testid="synth-close">
-            {t("common:close")}</button>
-          <button type="button" className={`${buttonClass} md-text-accent`} disabled={busy}
-            onClick={submit} data-testid="synth-submit">
-            {busy ? t("synth.busy") : t("synth.submit")}</button>
-        </>
-      )}>
-      <div className="space-y-2 text-xs">
-        <p className="md-text-muted">{t("synth.intro")}</p>
-        <fieldset className="space-y-1" data-testid="synth-dumps">
-          <legend className="md-text-secondary">{t("synth.dumps.legend")}</legend>
-          {props.initialSecretsHex && props.initialSecretsHex.length > 1 && (
-            <p className="md-text-muted" data-testid="synth-per-dump-prefilled">{t("synth.dumps.perDumpPrefilled")}</p>
+  const submitButton = <button type="button" className={props.inline
+    ? "rounded bg-[var(--md-accent-blue)] px-3 py-2 font-semibold md-text-on-accent disabled:opacity-50"
+    : `${buttonClass} md-text-accent`} disabled={busy}
+    onClick={submit} data-testid="synth-submit">
+    {busy ? t("synth.busy") : t("synth.submit")}
+  </button>;
+  const dumpFields = (
+    <fieldset className="space-y-1" data-testid="synth-dumps">
+      <legend className="md-text-secondary">{t("synth.dumps.legend")}</legend>
+      {props.initialSecretsHex && props.initialSecretsHex.length > 1 && (
+        <p className="md-text-muted" data-testid="synth-per-dump-prefilled">{t("synth.dumps.perDumpPrefilled")}</p>
+      )}
+      {draft.dumps.map((d, i) => (
+        <div key={i} className="space-y-0.5 p-1 rounded border border-[var(--md-border)]" data-testid="synth-dump">
+          <input type="text" className={`${inputClass} font-mono`} value={d.path}
+            aria-label={t("synth.dumps.path", { n: i + 1 })} placeholder={t("synth.dumps.pathPlaceholder")}
+            onChange={(e) => setDump(i, { path: e.target.value })} data-testid="synth-dump-path" />
+          {!multiKey(draft) && (
+            <div className="flex items-center gap-1">
+              <input type="password" autoComplete="off" spellCheck={false} className={`${inputClass} font-mono`}
+                value={d.secretHex} aria-label={t("synth.dumps.secret", { n: i + 1 })}
+                placeholder={i === 0 ? t("synth.dumps.secretPlaceholder") : t("synth.dumps.secretSamePlaceholder")}
+                onChange={(e) => setDump(i, { secretHex: e.target.value })} data-testid="synth-dump-secret" />
+              {d.secretHex && (
+                <span className="font-mono md-text-muted whitespace-nowrap" data-testid="synth-dump-secret-mask">
+                  {maskSecret(d.secretHex)}</span>
+              )}
+            </div>
           )}
-          {draft.dumps.map((d, i) => (
-            <div key={i} className="space-y-0.5 p-1 rounded border border-[var(--md-border)]" data-testid="synth-dump">
-              <input type="text" className={`${inputClass} font-mono`} value={d.path}
-                aria-label={t("synth.dumps.path", { n: i + 1 })} placeholder={t("synth.dumps.pathPlaceholder")}
-                onChange={(e) => setDump(i, { path: e.target.value })} data-testid="synth-dump-path" />
-              {!multiKey(draft) && (
-                <div className="flex items-center gap-1">
-                  <input type="password" autoComplete="off" spellCheck={false} className={`${inputClass} font-mono`}
-                    value={d.secretHex} aria-label={t("synth.dumps.secret", { n: i + 1 })}
-                    placeholder={i === 0 ? t("synth.dumps.secretPlaceholder") : t("synth.dumps.secretSamePlaceholder")}
-                    onChange={(e) => setDump(i, { secretHex: e.target.value })} data-testid="synth-dump-secret" />
-                  {d.secretHex && (
-                    <span className="font-mono md-text-muted whitespace-nowrap" data-testid="synth-dump-secret-mask">
-                      {maskSecret(d.secretHex)}</span>
-                  )}
-                </div>
-              )}
-              <input type="text" className={`${inputClass} font-mono`} value={d.samplePath}
-                aria-label={t("synth.dumps.sample", { n: i + 1 })} placeholder={t("synth.dumps.samplePlaceholder")}
-                onChange={(e) => setDump(i, { samplePath: e.target.value })} data-testid="synth-dump-sample" />
-              {draft.dumps.length > 1 && (
-                <button type="button" className={buttonClass} data-testid="synth-dump-remove"
-                  aria-label={t("synth.dumps.removeAria", { n: i + 1 })}
-                  onClick={() => set("dumps", draft.dumps.filter((_, j) => j !== i))}>{t("synth.dumps.remove")}</button>
-              )}
+          <input type="text" className={`${inputClass} font-mono`} value={d.samplePath}
+            aria-label={t("synth.dumps.sample", { n: i + 1 })} placeholder={t("synth.dumps.samplePlaceholder")}
+            onChange={(e) => setDump(i, { samplePath: e.target.value })} data-testid="synth-dump-sample" />
+          {draft.dumps.length > 1 && (
+            <button type="button" className={buttonClass} data-testid="synth-dump-remove"
+              aria-label={t("synth.dumps.removeAria", { n: i + 1 })}
+              onClick={() => set("dumps", draft.dumps.filter((_, j) => j !== i))}>{t("synth.dumps.remove")}</button>
+          )}
+        </div>
+      ))}
+      <button type="button" className={buttonClass} data-testid="synth-dump-add"
+        onClick={() => set("dumps", [...draft.dumps, emptyDump()])}>{t("synth.dumps.add")}</button>
+      {filledDumps === 1 && !draft.allowHighEntropy && (
+        <p className="md-text-muted" data-testid="synth-single-dump-hint">{t("synth.dumps.singleHint")}</p>
+      )}
+    </fieldset>
+  );
+  const inputs = (
+    <div className="space-y-2 text-xs">
+      <p className="md-text-muted">{t("synth.intro")}</p>
+      {props.inline ? <details className="rounded border border-[var(--md-border)] p-2">
+        <summary className="cursor-pointer font-medium">{t("synth.captureCount", { count: filledDumps })}</summary>
+        <div className="mt-2">{dumpFields}</div>
+      </details> : dumpFields}
+      <div className="grid grid-cols-2 gap-2">
+        <label className="space-y-0.5"><span className="md-text-secondary">{t("synth.name")}</span>
+          <input ref={nameRef} type="text" className={`${inputClass} font-mono`} value={draft.name}
+            onChange={(e) => set("name", e.target.value)} data-testid="synth-name" /></label>
+        <label className="space-y-0.5"><span className="md-text-secondary">{t("synth.oracle")}</span>
+          <select className={inputClass} value={draft.oracleKind} data-testid="synth-oracle"
+            onChange={(e) => { kindTouched.current = true; setDraft((d) => ({
+              ...d, oracleKind: e.target.value,
+              // Follow the kind while the name is still the previous kind's default.
+              name: d.name === defaultPluginName(d.oracleKind) ? defaultPluginName(e.target.value) : d.name,
+            })); }}>
+            {(kinds.includes(draft.oracleKind) ? kinds : [draft.oracleKind, ...kinds])
+              .map((k) => <option key={k} value={k}>{k}</option>)}
+          </select></label>
+      </div>
+      {draft.oracleKind === "derived-state" && (
+        <ParamSelect ns="chain" testId="synth-chain" value={draft.oracleChain}
+          options={DERIVED_STATE_CHAINS} onChange={(v) => set("oracleChain", v)} />
+      )}
+      {draft.oracleKind === "packet-residue" && (
+        <ParamSelect ns="protocol" testId="synth-protocol" value={draft.oracleProtocol}
+          options={PACKET_RESIDUE_PROTOCOLS} onChange={(v) => set("oracleProtocol", v)} />
+      )}
+      {(draft.oracleKind === "derived-state" || draft.oracleKind === "packet-residue") && (
+        <p className="md-text-muted" data-testid="synth-memory-only">{t("synth.memoryOnly")}</p>
+      )}
+      {suggestion && (
+        <p className="md-text-muted break-all" data-testid="synth-oracle-suggestion">
+          {t("synth.suggestion", { reason: suggestion.reason, confidence: t(`synth.confidence.${suggestion.confidence}`) })}</p>
+      )}
+      <label className="block space-y-0.5"><span className="md-text-secondary">{t("synth.keysKind.label")}</span>
+        <select className={inputClass} value={draft.keysKind} data-testid="synth-keys-kind"
+          onChange={(e) => set("keysKind", e.target.value)}>
+          <option value="">{t("synth.keysKind.none")}</option>
+          {SYNTH_KEYS_KINDS.map((k) => <option key={k} value={k}>{t(`synth.keysKind.option.${k}`)}</option>)}
+        </select>
+        <span className="md-text-muted block">{t("synth.keysKind.help")}</span></label>
+      {multiKey(draft) && (
+        <fieldset className="space-y-1" data-testid="synth-keys">
+          <legend className="md-text-secondary">{t("synth.keysKind.keys")}</legend>
+          {draft.keys.map((k, i) => (
+            <div key={i} className="flex items-center gap-1" data-testid="synth-key">
+              <input type="text" className={`${inputClass} font-mono`} value={k.label}
+                aria-label={t("synth.keysKind.labelAria", { n: i + 1 })} placeholder={t("synth.keysKind.labelPlaceholder")}
+                onChange={(e) => setKey(i, { label: e.target.value })} data-testid="synth-key-label" />
+              <input type="password" autoComplete="off" spellCheck={false} className={`${inputClass} font-mono`}
+                value={k.secretHex} aria-label={t("synth.keysKind.secretAria", { n: i + 1 })}
+                placeholder={t("synth.dumps.secretPlaceholder")}
+                onChange={(e) => setKey(i, { secretHex: e.target.value })} data-testid="synth-key-secret" />
+              <button type="button" className={buttonClass} data-testid="synth-key-remove"
+                aria-label={t("synth.keysKind.removeAria", { n: i + 1 })}
+                onClick={() => set("keys", draft.keys.filter((_, j) => j !== i))}>{t("synth.dumps.remove")}</button>
             </div>
           ))}
-          <button type="button" className={buttonClass} data-testid="synth-dump-add"
-            onClick={() => set("dumps", [...draft.dumps, emptyDump()])}>{t("synth.dumps.add")}</button>
-          {filledDumps === 1 && !draft.allowHighEntropy && (
-            <p className="md-text-muted" data-testid="synth-single-dump-hint">{t("synth.dumps.singleHint")}</p>
-          )}
+          <button type="button" className={buttonClass} data-testid="synth-key-add"
+            onClick={() => set("keys", [...draft.keys, { label: "", secretHex: "" }])}>{t("synth.keysKind.add")}</button>
         </fieldset>
-        <div className="grid grid-cols-2 gap-2">
-          <label className="space-y-0.5"><span className="md-text-secondary">{t("synth.name")}</span>
-            <input ref={nameRef} type="text" className={`${inputClass} font-mono`} value={draft.name}
-              onChange={(e) => set("name", e.target.value)} data-testid="synth-name" /></label>
-          <label className="space-y-0.5"><span className="md-text-secondary">{t("synth.oracle")}</span>
-            <select className={inputClass} value={draft.oracleKind} data-testid="synth-oracle"
-              onChange={(e) => { kindTouched.current = true; setDraft((d) => ({
-                ...d, oracleKind: e.target.value,
-                // Follow the kind while the name is still the previous kind's default.
-                name: d.name === defaultPluginName(d.oracleKind) ? defaultPluginName(e.target.value) : d.name,
-              })); }}>
-              {(kinds.includes(draft.oracleKind) ? kinds : [draft.oracleKind, ...kinds])
-                .map((k) => <option key={k} value={k}>{k}</option>)}
-            </select></label>
+      )}
+      <label className="block space-y-0.5"><span className="md-text-secondary">{t("synth.case")}</span>
+        <input type="text" className={`${inputClass} font-mono`} value={draft.caseDir}
+          placeholder={t("synth.casePlaceholder")} onChange={(e) => set("caseDir", e.target.value)}
+          data-testid="synth-case" /></label>
+      {draft.caseDir.trim() === "" && <p className="md-text-muted" data-testid="synth-no-case">{t("synth.noCase")}</p>}
+      <details data-testid="synth-full-image">
+        <summary className="cursor-pointer md-text-secondary">{t("synth.fullImage.legend")}</summary>
+        <div className="space-y-1 pt-1">
+          <label className="block space-y-0.5"><span className="md-text-secondary">{t("synth.fullImage.path")}</span>
+            <input type="text" className={`${inputClass} font-mono`} value={draft.fullImage}
+              onChange={(e) => set("fullImage", e.target.value)} data-testid="synth-full-image-path" /></label>
+          <div className="grid grid-cols-2 gap-2">
+            <label className="space-y-0.5"><span className="md-text-secondary">{t("synth.fullImage.pid")}</span>
+              <input type="text" inputMode="numeric" className={inputClass} value={draft.pid}
+                onChange={(e) => set("pid", e.target.value)} data-testid="synth-full-image-pid" /></label>
+            <label className="space-y-0.5"><span className="md-text-secondary">{t("synth.fullImage.secret")}</span>
+              <input type="password" autoComplete="off" spellCheck={false} className={`${inputClass} font-mono`}
+                value={draft.fullImageSecretHex} onChange={(e) => set("fullImageSecretHex", e.target.value)}
+                data-testid="synth-full-image-secret" /></label>
+          </div>
+          <label className="block space-y-0.5"><span className="md-text-secondary">{t("synth.fullImage.sample")}</span>
+            <input type="text" className={`${inputClass} font-mono`} value={draft.fullImageSample}
+              onChange={(e) => set("fullImageSample", e.target.value)} data-testid="synth-full-image-sample" /></label>
+          <label className="block space-y-0.5"><span className="md-text-secondary">{t("synth.fullImage.symbolDirs")}</span>
+            <textarea rows={2} className={`${inputClass} font-mono`} value={draft.symbolDirs}
+              onChange={(e) => set("symbolDirs", e.target.value)} data-testid="synth-symbol-dirs" /></label>
+          <p className="md-text-muted">{t("synth.fullImage.slow")}</p>
         </div>
-        {draft.oracleKind === "derived-state" && (
-          <ParamSelect ns="chain" testId="synth-chain" value={draft.oracleChain}
-            options={DERIVED_STATE_CHAINS} onChange={(v) => set("oracleChain", v)} />
-        )}
-        {draft.oracleKind === "packet-residue" && (
-          <ParamSelect ns="protocol" testId="synth-protocol" value={draft.oracleProtocol}
-            options={PACKET_RESIDUE_PROTOCOLS} onChange={(v) => set("oracleProtocol", v)} />
-        )}
-        {(draft.oracleKind === "derived-state" || draft.oracleKind === "packet-residue") && (
-          <p className="md-text-muted" data-testid="synth-memory-only">{t("synth.memoryOnly")}</p>
-        )}
-        {suggestion && (
-          <p className="md-text-muted break-all" data-testid="synth-oracle-suggestion">
-            {t("synth.suggestion", { reason: suggestion.reason, confidence: t(`synth.confidence.${suggestion.confidence}`) })}</p>
-        )}
-        <label className="block space-y-0.5"><span className="md-text-secondary">{t("synth.keysKind.label")}</span>
-          <select className={inputClass} value={draft.keysKind} data-testid="synth-keys-kind"
-            onChange={(e) => set("keysKind", e.target.value)}>
-            <option value="">{t("synth.keysKind.none")}</option>
-            {SYNTH_KEYS_KINDS.map((k) => <option key={k} value={k}>{t(`synth.keysKind.option.${k}`)}</option>)}
-          </select>
-          <span className="md-text-muted block">{t("synth.keysKind.help")}</span></label>
-        {multiKey(draft) && (
-          <fieldset className="space-y-1" data-testid="synth-keys">
-            <legend className="md-text-secondary">{t("synth.keysKind.keys")}</legend>
-            {draft.keys.map((k, i) => (
-              <div key={i} className="flex items-center gap-1" data-testid="synth-key">
-                <input type="text" className={`${inputClass} font-mono`} value={k.label}
-                  aria-label={t("synth.keysKind.labelAria", { n: i + 1 })} placeholder={t("synth.keysKind.labelPlaceholder")}
-                  onChange={(e) => setKey(i, { label: e.target.value })} data-testid="synth-key-label" />
-                <input type="password" autoComplete="off" spellCheck={false} className={`${inputClass} font-mono`}
-                  value={k.secretHex} aria-label={t("synth.keysKind.secretAria", { n: i + 1 })}
-                  placeholder={t("synth.dumps.secretPlaceholder")}
-                  onChange={(e) => setKey(i, { secretHex: e.target.value })} data-testid="synth-key-secret" />
-                <button type="button" className={buttonClass} data-testid="synth-key-remove"
-                  aria-label={t("synth.keysKind.removeAria", { n: i + 1 })}
-                  onClick={() => set("keys", draft.keys.filter((_, j) => j !== i))}>{t("synth.dumps.remove")}</button>
-              </div>
-            ))}
-            <button type="button" className={buttonClass} data-testid="synth-key-add"
-              onClick={() => set("keys", [...draft.keys, { label: "", secretHex: "" }])}>{t("synth.keysKind.add")}</button>
-          </fieldset>
-        )}
-        <label className="block space-y-0.5"><span className="md-text-secondary">{t("synth.case")}</span>
-          <input type="text" className={`${inputClass} font-mono`} value={draft.caseDir}
-            placeholder={t("synth.casePlaceholder")} onChange={(e) => set("caseDir", e.target.value)}
-            data-testid="synth-case" /></label>
-        {draft.caseDir.trim() === "" && <p className="md-text-muted" data-testid="synth-no-case">{t("synth.noCase")}</p>}
-        <details data-testid="synth-full-image">
-          <summary className="cursor-pointer md-text-secondary">{t("synth.fullImage.legend")}</summary>
-          <div className="space-y-1 pt-1">
-            <label className="block space-y-0.5"><span className="md-text-secondary">{t("synth.fullImage.path")}</span>
-              <input type="text" className={`${inputClass} font-mono`} value={draft.fullImage}
-                onChange={(e) => set("fullImage", e.target.value)} data-testid="synth-full-image-path" /></label>
-            <div className="grid grid-cols-2 gap-2">
-              <label className="space-y-0.5"><span className="md-text-secondary">{t("synth.fullImage.pid")}</span>
-                <input type="text" inputMode="numeric" className={inputClass} value={draft.pid}
-                  onChange={(e) => set("pid", e.target.value)} data-testid="synth-full-image-pid" /></label>
-              <label className="space-y-0.5"><span className="md-text-secondary">{t("synth.fullImage.secret")}</span>
-                <input type="password" autoComplete="off" spellCheck={false} className={`${inputClass} font-mono`}
-                  value={draft.fullImageSecretHex} onChange={(e) => set("fullImageSecretHex", e.target.value)}
-                  data-testid="synth-full-image-secret" /></label>
-            </div>
-            <label className="block space-y-0.5"><span className="md-text-secondary">{t("synth.fullImage.sample")}</span>
-              <input type="text" className={`${inputClass} font-mono`} value={draft.fullImageSample}
-                onChange={(e) => set("fullImageSample", e.target.value)} data-testid="synth-full-image-sample" /></label>
-            <label className="block space-y-0.5"><span className="md-text-secondary">{t("synth.fullImage.symbolDirs")}</span>
-              <textarea rows={2} className={`${inputClass} font-mono`} value={draft.symbolDirs}
-                onChange={(e) => set("symbolDirs", e.target.value)} data-testid="synth-symbol-dirs" /></label>
-            <p className="md-text-muted">{t("synth.fullImage.slow")}</p>
-          </div>
-        </details>
-        <details data-testid="synth-advanced">
-          <summary className="cursor-pointer md-text-secondary">{t("synth.advanced.legend")}</summary>
-          <div className="space-y-1 pt-1">
-            <label className="block space-y-0.5"><span className="md-text-secondary">{t("synth.advanced.context")}</span>
-              <input type="text" inputMode="numeric" className={inputClass} value={draft.context}
-                onChange={(e) => set("context", e.target.value)} data-testid="synth-context" /></label>
-            <label className="flex items-center gap-1">
-              <input type="checkbox" checked={draft.verifyOnMsl} onChange={(e) => set("verifyOnMsl", e.target.checked)}
-                data-testid="synth-verify-msl" />{t("synth.advanced.verifyMsl")}</label>
-            <label className="flex items-center gap-1">
-              <input type="checkbox" checked={draft.allowHighEntropy}
-                onChange={(e) => set("allowHighEntropy", e.target.checked)} data-testid="synth-allow-high-entropy" />
-              {t("synth.advanced.allowHighEntropy")}</label>
-          </div>
-        </details>
-        {errors.length > 0 && (
-          <ul role="alert" data-testid="synth-validation" style={{ color: "var(--md-accent-red)" }}>
-            {errors.map((e) => <li key={e}>{t(e)}</li>)}
-          </ul>
-        )}
-        {busy && <p role="status" data-testid="synth-busy">{t("synth.busyHint")}</p>}
-        {job.phase && (
-          <SynthJobStatus phase={job.phase} elapsedS={job.elapsedS} msg={job.msg} onCancel={() => void job.cancel()} />
-        )}
-        {job.cancelled && <p role="status" data-testid="synth-job-cancelled">{t("synth.job.cancelled")}</p>}
-        {job.failure && (
-          <>
-            <p role="alert" data-testid="synth-error" style={{ color: "var(--md-accent-red)" }}>
-              {job.failure.code && <span className="font-mono" data-testid="synth-error-code">{job.failure.code}: </span>}
-              {job.failure.message}</p>
-            <ApiErrorHint code={job.failure.code} />
-          </>
-        )}
-        {job.result && <SynthesizeResult result={job.result} />}
+      </details>
+      {!multiKey(draft) && <details>
+        <summary className="cursor-pointer md-text-secondary">{t("synth.proof.title")}</summary>
+        <div className="space-y-2 pt-1">
+          {fieldViews.map((entry, index) => <fieldset key={index} className="space-y-1">
+            <legend>{t("synth.proof.field", { index: index + 1 })}</legend>
+            <label className="block">{t("synth.proof.view")}
+              <input className={inputClass} value={entry.view_path} onChange={(event) =>
+                setFieldViews((items) => items.map((item, at) => at === index
+                  ? { ...item, view_path: event.target.value } : item))} />
+            </label>
+            <label className="block">{t("synth.proof.sample")}
+              <input className={inputClass} value={entry.sample_path} onChange={(event) =>
+                setFieldViews((items) => items.map((item, at) => at === index
+                  ? { ...item, sample_path: event.target.value } : item))} />
+            </label>
+            <button type="button" className={buttonClass}
+              onClick={() => setFieldViews((items) => items.filter((_, at) => at !== index))}>
+              {t("synth.proof.removeField")}
+            </button>
+          </fieldset>)}
+          <button type="button" className={buttonClass} disabled={fieldViews.length >= 4}
+            onClick={() => setFieldViews((items) => [...items, { view_path: "", sample_path: "" }])}>
+            {t("synth.proof.addField")}
+          </button>
+          <label className="block">{t("synth.proof.negative")}
+            <input className={inputClass} value={negative} onChange={(event) => setNegative(event.target.value)} />
+          </label>
+        </div>
+      </details>}
+      <details data-testid="synth-advanced">
+        <summary className="cursor-pointer md-text-secondary">{t("synth.advanced.legend")}</summary>
+        <div className="space-y-1 pt-1">
+          <label className="block space-y-0.5"><span className="md-text-secondary">{t("synth.advanced.context")}</span>
+            <input type="text" inputMode="numeric" className={inputClass} value={draft.context}
+              onChange={(e) => set("context", e.target.value)} data-testid="synth-context" /></label>
+          <label className="flex items-center gap-1">
+            <input type="checkbox" checked={draft.verifyOnMsl} onChange={(e) => set("verifyOnMsl", e.target.checked)}
+              data-testid="synth-verify-msl" />{t("synth.advanced.verifyMsl")}</label>
+          <label className="flex items-center gap-1">
+            <input type="checkbox" checked={draft.allowHighEntropy}
+              onChange={(e) => set("allowHighEntropy", e.target.checked)} data-testid="synth-allow-high-entropy" />
+            {t("synth.advanced.allowHighEntropy")}</label>
+        </div>
+      </details>
+      {errors.length > 0 && (
+        <ul role="alert" data-testid="synth-validation" style={{ color: "var(--md-accent-red)" }}>
+          {errors.map((e) => <li key={e}>{t(e)}</li>)}
+        </ul>
+      )}
+    </div>
+  );
+  const proof = (
+    <div className="space-y-2 text-xs">
+      {busy && <p role="status" data-testid="synth-busy">{t("synth.busyHint")}</p>}
+      {job.phase && (
+        <SynthJobStatus phase={job.phase} elapsedS={job.elapsedS} msg={job.msg} onCancel={() => void job.cancel()} />
+      )}
+      {job.cancelled && <p role="status" data-testid="synth-job-cancelled">{t("synth.job.cancelled")}</p>}
+      {job.failure && (
+        <>
+          <p role="alert" data-testid="synth-error" style={{ color: "var(--md-accent-red)" }}>
+            {job.failure.code && <span className="font-mono" data-testid="synth-error-code">{job.failure.code}: </span>}
+            {job.failure.message}</p>
+          <ApiErrorHint code={job.failure.code} />
+        </>
+      )}
+      {job.result && <SynthesizeResult key={job.result.review?.task_id ?? job.result.plugin_dir} result={job.result} onOpenRegistered={props.onOpenRegistered}
+        onRegistered={() => job.result && onSynthesized?.(job.result)} />}
+    </div>
+  );
+  if (props.inline) return (
+    <div className="grid items-start gap-3 @min-[720px]:grid-cols-2" data-testid="synth-inline">
+      <div className="md-panel space-y-3 rounded-lg p-3">
+        {inputs}
+        <div className="flex justify-end">{submitButton}</div>
+      </div>
+      <section className="md-panel space-y-3 rounded-lg p-3" aria-label={t("synth.proofTitle")}>
+        <h4 className="text-sm font-semibold">{t("synth.proofTitle")}</h4>
+        {!busy && !job.result && !job.failure && <p className="text-xs md-text-secondary">{t("synth.proofPending")}</p>}
+        {proof}
+      </section>
+    </div>
+  );
+  return (
+    <Modal title={t("synth.title")} onClose={props.onClose} closeOnBackdrop={false} initialFocusRef={nameRef}
+      testId="synth-dialog"
+      footer={<>
+        <button type="button" className={buttonClass} onClick={props.onClose} data-testid="synth-close">{t("common:close")}</button>
+        {submitButton}
+      </>}>
+      <div className="space-y-2">
+        {inputs}
+        {proof}
       </div>
     </Modal>
   );

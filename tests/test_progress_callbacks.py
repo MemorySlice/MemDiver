@@ -1,10 +1,8 @@
-"""Tests that engine long-running functions emit progress and respect cancel.
+"""Check progress and cooperative cancellation in the pipeline engines.
 
-Covers B1 of the Phase 25 web-UI integration plan: reduce_search_space,
-brute_force_with_oracle, run_nsweep, and emit_plugin_for_hit all accept an
-optional ``progress_callback`` kwarg (default ``noop_progress``) and the
-brute-force / n-sweep loops accept an optional ``cancel_event`` that
-interrupts execution within a bounded number of candidates.
+Exercise candidate reduction, verification, N-sweep, and plugin export
+progress. Check that the verification and N-sweep loops observe a
+cancellation signal.
 """
 
 from __future__ import annotations

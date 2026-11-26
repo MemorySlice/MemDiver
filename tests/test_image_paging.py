@@ -97,7 +97,7 @@ class FakeTable:
 
 
 class CtxProxy:
-    """Real context, but ``symbol_space`` is a plain dict of fake tables."""
+    """Wrap a real context with a dictionary of synthetic symbol tables."""
 
     def __init__(self, ctx, table):
         self._ctx = ctx

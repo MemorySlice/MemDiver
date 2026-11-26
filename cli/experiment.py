@@ -1,4 +1,4 @@
-"""Experiment orchestration CLI command + its progress relay and results table, extracted from cli.main (P3.1)."""
+"""Run capture experiments and compare the results across backends."""
 
 import argparse
 import sys
@@ -19,15 +19,10 @@ def _experiment_cli_progress(event: str, **fields) -> None:
 
 
 def _cmd_experiment(args: argparse.Namespace) -> int:
-    """Orchestrate: spawn target, dump, build consensus, verify, export.
+    """Run capture and analysis for a process experiment.
 
-    Routes the whole flow through ``app.experiment_orchestration.experiment_result`` —
-    the single implementation now shared with the API experiment task runner
-    and the MCP ``experiment`` tool (previously the CLI and the API each
-    re-implemented the spawn→dump→consensus→verify→emit orchestration, with the
-    API copy still carrying the A5 raw-offset bug the CLI had fixed). The
-    handler keeps its own presentation: streamed stderr progress, the
-    side-by-side comparison table, and the JSON ``--output`` file.
+    Show progress on stderr and display the backend comparison.
+    Write the structured result when an output path is supplied.
     """
     from memdiver.app.experiment_orchestration import experiment_result
 

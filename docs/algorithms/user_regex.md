@@ -2,7 +2,8 @@
 
 **Mode:** `unknown_key` &nbsp;·&nbsp; **File:** `algorithms/unknown_key/user_regex.py`
 
-Regex sweep over the dump. Each pattern becomes one or more `Match` instances labeled with the pattern's `name`.
+Search the dump bytes with Python regular expressions. Each result is a
+`Match` with the name of the pattern that matched.
 
 ## Parameters (read from `context.extra`)
 

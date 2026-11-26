@@ -1,37 +1,13 @@
-"""Pointer-propagated, allocator-aware alignment of sibling processes.
+"""Pair sibling-process objects through corresponding pointer paths.
 
-Sibling processes (N sessions of one server in one memory image) hold the same
-objects at DIFFERENT heap addresses, so VA or module-relative consensus cannot
-line them up. They do, however, reach those objects through the same pointer
-chain from a slot the base alignment already pairs, e.g. for OpenSSH::
+Start at aligned slots that point into private memory in every member.
+When all targets resolve to allocator objects, require compatible
+sizes, matching entry offsets, and captured bytes. Pair a bounded
+window only when every allocator leaves the target unresolved.
 
-    mod:/usr/sbin/sshd:0xe1f90 -> +0x0 -> +0x158 -> +0x20 -> key
-
-This module follows such chains in lockstep:
-
-* **roots** are aligned 8-byte slots (:class:`SlotRun`, by default the writable
-  module / ``.bss`` slots :func:`module_slot_runs` derives from
-  :class:`~memdiver.core.module_relative.ModuleRelativeKeyer`) whose qword
-  points, in EVERY member, into that member's private anonymous / heap memory;
-* a target tuple is **paired** when each member's allocator resolves its target
-  (:meth:`ObjectProvider.object_at`) to an object of the SAME size (within the
-  provider's ``size_slack``, e.g. 16 B for ptmalloc2's unsplit remainders), entered at
-  the SAME offset, and in use. Freed / cached targets are recorded as stale
-  copies and not followed. Only when no member's allocator knows the target is
-  a fixed :data:`DEFAULT_WINDOW`-byte window paired (``extent_source="window"``);
-* paired objects are scanned for the next level of pointers, breadth first, to
-  :data:`DEFAULT_MAX_DEPTH` levels and at most :data:`DEFAULT_MAX_PAIRS` pairs;
-  each level is settled as a SET (level-synchronous), so the pairs do not
-  depend on the order of the members or of the slots;
-* a member address claimed by two different tuples is a **conflict**: both
-  tuples are dropped (objects already expanded keep their descendants, each of
-  which was validated on its own hop) and the address is poisoned;
-  ``report["conflicts"]`` counts such member addresses.
-
-The result rows are byte ranges with one VA per member -- the same shape the
-Scudo chunk consensus produces -- and :func:`paired_slices` turns them into
-:class:`~memdiver.core.region_align.AlignedSlice` for
-:func:`memdiver.engine.object_consensus.build_object_vector`.
+Follow in-use objects by depth. Keep freed or cached objects for
+comparison. Drop competing tuples that claim the same member address.
+The result records each paired extent and its address in each member.
 """
 
 from __future__ import annotations

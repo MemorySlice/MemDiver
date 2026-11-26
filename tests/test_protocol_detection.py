@@ -1,42 +1,12 @@
-"""C4a — detect the capture's protocol, report it, and REFUSE rather than guess.
+"""Check capture protocol detection and verification diagnostics.
 
-Before this, a capture with no TLS handshake produced exactly one sentence:
-``no complete TLS handshake found in 'x.pcap'``. True, and useless to the user
-who captured QUIC — it names what was looked for and never what is there. C4a
-adds the missing half: :mod:`memdiver.engine.resources.protocol_detect` reports
-one candidate per protocol the capture carries, ``inspect_pcap`` publishes that
-under a flag, and ``brute_force`` / ``n_sweep`` turn it into a refusal that says
-what was found and whether anything installed can decrypt it.
+Protocol detection is optional in ``inspect_pcap``. The default response
+retains the same fields and values when the caller requests detection.
 
-What these tests pin, in order:
-
-1. **The default is byte-identical.** ``detect_protocols`` unset returns exactly
-   the pre-C4a payload — asserted as an equality over the whole dict, not a
-   key-set check, because a changed VALUE would regress the arm step just as
-   badly (the shape C2 established for the same reason).
-2. **Detection is right about the four cases that matter**: a real TLS capture
-   is ``tls`` and decryptable; plain TCP and plain UDP are named but NOT
-   decryptable; QUIC and DTLS are recognised off the wire without being
-   guessed at from a port number.
-3. **Detection never raises.** A garbage file, a missing file and a
-   text file all answer with an empty tuple, because this code runs on the
-   failure path — a detector that threw would replace a bad-but-true error with
-   a traceback about the diagnostic.
-4. **``decryptable`` comes from the LIVE registry.** A second registered
-   resource type makes its protocol decryptable with no edit to the detector,
-   which is the whole point of C4b's entry-point group.
-5. **The refusals.** One decryptable protocol that is not the one we were told
-   to use names it; SEVERAL raise ``PRECONDITION`` and demand an explicit
-   ``resource_type`` rather than picking one — the same rule, in the same shape,
-   as C2's multi-session refusal.
-6. **``resource_type`` is reachable.** The refusal demands it, so ``brute_force``
-   / ``n_sweep`` / MCP / CLI must all accept it; an error demanding what the
-   caller cannot supply is a dead end, not an error.
-
-The repo has no non-TLS capture and this does not add one: every capture below
-is synthesised in ``tmp_path`` with dpkt, the way
-``tests/test_tls_pcap_resource.py`` does. The committed TLS 1.3 fixture covers
-the positive case. No corpus.
+Use synthetic captures and a committed TLS 1.3 capture to check protocol
+names and flow counts. The resource registry determines which protocols
+have a verifier. If several protocols have verifiers, the verification
+tools ask the caller to select one with ``resource_type``.
 """
 
 from __future__ import annotations
@@ -148,18 +118,10 @@ def fixture_pcap() -> str:
 
 @pytest.fixture
 def extra_resource_type(monkeypatch):
-    """Register an extra resource type, restoring the registry afterwards.
+    """Register a third-party resource factory for the duration of the test.
 
-    Stands in for an out-of-tree oracle installed through the
-    ``memdiver.oracles`` entry-point group — the mechanism C4b added and
-    ``tests/test_oracle_entry_point_discovery.py`` exercises. Registration
-    happens inside the ``_LOADING_ENTRY_POINTS`` window rather than outside it,
-    because that flag is what stamps a factory out-of-tree — registering
-    outside it would mint a FIRST-PARTY type and hand the fake the trusted-load
-    exemption a real plugin never gets, quietly testing the wrong thing.
-
-    Both registry dicts are snapshotted and restored, and
-    ``_ENTRY_POINTS_LOADED`` is left latched so no real discovery fires.
+    Set the entry-point loading flag while registering so the factory
+    has third-party provenance. Restore the registry after the test.
     """
     monkeypatch.setattr(
         builtin_oracle, "RESOURCE_FACTORIES",
@@ -187,13 +149,7 @@ def extra_resource_type(monkeypatch):
 
 
 def test_detect_protocols_off_is_byte_identical_to_today(fixture_pcap):
-    """``detect_protocols`` unset returns EXACTLY the pre-C4a payload.
-
-    One equality over the whole dict, not a key-set comparison: a changed value
-    would regress the arm step just as badly as a changed shape. Two calls of
-    the default are compared to each other as well, so the assertion cannot
-    pass by accident on a producer that became non-deterministic.
-    """
+    """Keep the default response stable and add only ``protocols`` when requested."""
     baseline = inspect_pcap(pcap_path=fixture_pcap)
     again = inspect_pcap(pcap_path=fixture_pcap)
     assert baseline == again
@@ -256,11 +212,7 @@ def test_a_real_tls_capture_is_tls_and_decryptable(fixture_pcap):
 
 
 def test_plain_tcp_is_named_but_not_decryptable(tmp_path):
-    """Opaque TCP is reported as ``tcp`` with no resource type.
-
-    The load-bearing half is ``decryptable is False``: claiming otherwise would
-    send a user to a resource that cannot read their capture.
-    """
+    """Classify opaque TCP as TCP without marking it decryptable."""
     path = _write_pcap(
         tmp_path / "opaque.pcap", _tcp_exchange(_OPAQUE, _OPAQUE)
     )
@@ -292,13 +244,7 @@ def test_ssh_is_named_from_its_identification_string(tmp_path):
 
 
 def test_plain_udp_is_named_but_not_decryptable(tmp_path):
-    """The hazard this module exists for: ``_extract_tcp`` drops every datagram.
-
-    A UDP-only capture used to be indistinguishable from an empty one, because
-    the TLS path's flow reader gates on ``isinstance(tcp, dpkt.tcp.TCP)``. This
-    proves the separate UDP pass sees it — and that it is honest about not
-    recognising it, rather than guessing "QUIC because port 443".
-    """
+    """Classify opaque UDP as UDP without marking it decryptable."""
     path = _write_pcap(tmp_path / "udp.pcap", [
         _udp_frame(CLIENT_IP, SERVER_IP, CLIENT_PORT, 443, _OPAQUE),
     ])
@@ -351,7 +297,7 @@ def test_both_directions_of_one_connection_count_as_one_flow(tmp_path):
 
 
 def test_evidence_is_bounded_and_deterministic(tmp_path):
-    """A many-flow capture yields a readable refusal, not a wall of endpoints."""
+    """Report four example flows and the number omitted in stable order."""
     packets = []
     for offset in range(12):
         packets += _tcp_exchange(_OPAQUE, _OPAQUE, client_port=CLIENT_PORT + offset)
@@ -378,14 +324,7 @@ def test_evidence_is_bounded_and_deterministic(tmp_path):
     b"\x0a\x0d\x0d\x0a" + b"\xff" * 32,         # pcapng magic, truncated body
 ])
 def test_a_weird_file_yields_no_candidates_instead_of_raising(tmp_path, payload):
-    """Detection runs on the FAILURE path, so it must never add a failure.
-
-    Each of these makes the dpkt reader unhappy in a different place (no magic,
-    a bad magic, a valid magic over nonsense). All four must answer with an
-    empty tuple: the caller is mid-way through explaining why something else
-    broke, and a traceback from the explainer replaces a bad-but-true message
-    with none at all.
-    """
+    """Return an empty candidate list for unsupported or malformed capture data."""
     path = tmp_path / "weird.bin"
     path.write_bytes(payload)
     assert detect_protocols(str(path)) == ()
@@ -415,14 +354,7 @@ def test_a_capture_with_no_ip_traffic_yields_no_candidates(tmp_path):
 def test_a_newly_registered_resource_type_makes_its_protocol_decryptable(
     tmp_path, extra_resource_type,
 ):
-    """C4b's whole point: install an oracle, and detection notices.
-
-    ``quic-pcap`` reports ``decryptable=False`` above because nothing registers
-    it. Register it — as an out-of-tree package's entry point would — and the
-    SAME capture reports True, with no edit to ``protocol_detect``. A hardcoded
-    answer would tell this user their capture cannot be handled while the code
-    to handle it is installed.
-    """
+    """Mark a recognized protocol decryptable after its resource type is registered."""
     path = _write_pcap(tmp_path / "quic.pcap", [
         _udp_frame(CLIENT_IP, SERVER_IP, CLIENT_PORT, 443, _QUIC_INITIAL),
     ])
@@ -438,11 +370,7 @@ def test_a_newly_registered_resource_type_makes_its_protocol_decryptable(
 
 
 def test_the_resource_type_table_covers_every_detectable_protocol():
-    """A protocol added to the classifier must be added to the name table too.
-
-    Otherwise it would silently fall through to ``resource_type=""`` and be
-    reported as undecryptable no matter what is installed.
-    """
+    """Check that the resource-type table covers every recognized protocol."""
     from memdiver.engine.resources import protocol_detect
 
     assert set(PROTOCOL_RESOURCE_TYPES) == set(protocol_detect._PROTOCOL_DETAILS)
@@ -482,14 +410,7 @@ def test_a_candidate_describes_itself_for_an_error_message():
 
 
 def _run_brute_force(tmp_path, pcap: str, **kwargs):
-    """Drive the real producer against *pcap* with a real candidates file.
-
-    Nothing is stubbed: the pcap oracle is built for real, and
-    ``ResourceOracle.__init__`` materialises the challenge list, so a capture
-    with no minable handshake raises ``PcapParseError`` on the way in. That is
-    the exact path a user hits, which is the point — C4a's predecessors all
-    passed a green suite and failed when run.
-    """
+    """Run verification with a candidate file and the supplied packet capture."""
     reference = tmp_path / "ref.bin"
     reference.write_bytes(b"\x00" * 4096)
     candidates = tmp_path / "candidates.json"
@@ -504,13 +425,7 @@ def _run_brute_force(tmp_path, pcap: str, **kwargs):
 
 
 def test_brute_force_error_names_what_the_capture_actually_holds(tmp_path):
-    """The C4a headline: the refusal reports the capture, not just the miss.
-
-    The oracle's own sentence is kept verbatim — it is the right diagnosis when
-    the capture really is TLS — and the inventory plus the registry listing are
-    appended, so the user learns (a) this is HTTP, (b) nothing installed reads
-    HTTP. Neither fact was available before.
-    """
+    """Check that the verification error names the detected protocol and available resource types."""
     path = _write_pcap(tmp_path / "http.pcap", _tcp_exchange(
         b"GET / HTTP/1.1\r\nHost: example.test\r\n\r\n",
         b"HTTP/1.1 200 OK\r\n\r\n",
@@ -544,10 +459,9 @@ def test_brute_force_error_says_so_when_the_capture_is_unreadable(tmp_path):
 def test_brute_force_points_at_the_one_resource_type_that_could_work(
     tmp_path, extra_resource_type,
 ):
-    """Exactly one decryptable protocol, and it is not the one we were told.
+    """Name the usable resource type when the selected resource cannot read the capture.
 
-    PRECONDITION, not INVALID_INPUT: the input is fine, the *selection* is
-    wrong, and the fix is one argument the caller now has.
+    Report a precondition error so the caller can change the selection.
     """
     extra_resource_type("quic-pcap")
     path = _write_pcap(tmp_path / "quic.pcap", [
@@ -565,14 +479,9 @@ def test_brute_force_points_at_the_one_resource_type_that_could_work(
 def test_brute_force_refuses_to_pick_between_two_decryptable_protocols(
     tmp_path, extra_resource_type,
 ):
-    """THE 'ask, never guess' rule.
+    """Require an explicit resource type when more than one protocol is decryptable.
 
-    With TLS and QUIC both decryptable, defaulting to either would verify a
-    recovered key against the wrong protocol's records and report a real key as
-    unconfirmed — which reads as "the key is not in this dump", the single most
-    expensive wrong answer this tool can give. So it refuses, lists both, and
-    demands an explicit ``resource_type``. Same rule and same shape as C2's
-    multi-session refusal.
+    The diagnostic lists both supported protocol resources.
     """
     extra_resource_type("quic-pcap")
     path = _write_pcap(tmp_path / "mixed.pcap", [
@@ -639,11 +548,7 @@ def test_the_producers_accept_the_resource_type_the_refusal_demands():
 
 
 def test_the_resource_type_reaches_the_oracle_config():
-    """It is not merely accepted — it lands in the spec the oracle is built from.
-
-    Both producers share ONE config builder, so this is asserted on the builder
-    rather than twice through the producers.
-    """
+    """Check that the selected resource type reaches the shared oracle configuration."""
     config = tools_pipeline._pcap_oracle_config(
         "/c/session.pcap", None, None, None, "quic-pcap"
     )
@@ -653,15 +558,7 @@ def test_the_resource_type_reaches_the_oracle_config():
 
 
 def test_an_unknown_resource_type_is_refused_with_the_registry(tmp_path):
-    """A typo must not become a traceback.
-
-    Promoting ``resource_type`` to a real flag also made mistyping it reachable.
-    Unchecked, an unknown name lands in ``build_resource``'s ``ValueError``
-    inside the oracle loader, is re-wrapped as ``OracleLoadError`` (a bare
-    ``RuntimeError`` no surface funnels) and reaches the user as a stack trace —
-    the exact failure mode C4a exists to remove. So it is refused up front, with
-    the names that WOULD have worked.
-    """
+    """Reject an unknown resource type and list registered alternatives."""
     path = _write_pcap(tmp_path / "opaque.pcap", _tcp_exchange(_OPAQUE, _OPAQUE))
     with pytest.raises(CapabilityError) as excinfo:
         _run_brute_force(tmp_path, path, resource_type="tsl-pcap")
@@ -675,13 +572,10 @@ def test_an_unknown_resource_type_is_refused_with_the_registry(tmp_path):
 def test_the_up_front_check_gates_on_the_registry_not_a_name_list(
     extra_resource_type,
 ):
-    """The guard must not become a wall against real out-of-tree resources.
+    """Accept a resource type registered by an external plugin.
 
-    Asserted on the predicate rather than through a run, because a
-    non-first-party type loads SANDBOXED — in a subprocess, where an in-process
-    monkeypatched registry does not exist. A real plugin is a real installed
-    package and resolves there; a fake cannot be, so pushing this through
-    ``brute_force`` would only re-test the sandbox.
+    Check the selection guard directly. The in-process test registration
+    is unavailable to the sandbox subprocess.
     """
     assert tools_pipeline._validate_resource_type(DEFAULT_RESOURCE_TYPE) is None
     with pytest.raises(CapabilityError):
@@ -836,13 +730,7 @@ def test_library_surface_carries_the_new_parameters():
 
 
 def test_the_read_flows_shim_returns_exactly_what_the_method_did(fixture_pcap):
-    """``_read_flows`` is now a thin shim over the module-level ``read_flows``.
-
-    Detection reads a capture through the SAME grouping the TLS parser uses, so
-    a report can never describe a different capture than the one that failed.
-    This pins the two answers identical — if they drift, the report is about
-    something else.
-    """
+    """Check that protocol detection and the TLS parser group TCP flows identically."""
     from memdiver.engine.resources.tls_pcap import TlsPcapResource, read_flows
 
     resource = TlsPcapResource(fixture_pcap)
@@ -860,12 +748,7 @@ def test_read_flows_funnels_a_missing_capture_to_pcap_parse_error(tmp_path):
 
 
 def test_read_flows_ignores_udp_exactly_as_before(tmp_path):
-    """The hazard, pinned: the TLS flow reader must keep dropping datagrams.
-
-    ``_extract_tcp`` was deliberately NOT widened for QUIC/DTLS detection —
-    doing so would feed non-TCP payloads into the reassembler behind real
-    challenge generation. This test fails if someone later 'fixes' it.
-    """
+    """Check that the TLS flow reader excludes UDP payloads."""
     from memdiver.engine.resources.tls_pcap import read_flows
 
     path = _write_pcap(tmp_path / "udp.pcap", [

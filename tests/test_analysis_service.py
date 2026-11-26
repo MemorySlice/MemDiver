@@ -4,7 +4,7 @@ These are service-level tests that bypass the HTTP layer entirely so the
 service's own contract is pinned. The ASLR regression end-to-end
 coverage lives in ``test_auto_export_aslr_regression.py``; this file
 focuses on happy-path shape, error translation, and edge cases that
-don't need fresh MSL fixtures.
+do not need fresh MSL fixtures.
 """
 
 from __future__ import annotations
@@ -141,14 +141,10 @@ def test_error_base_class_status_default():
 
 
 def test_reference_bytes_come_from_consensus_not_file(aslr_triple):
-    """The service must not re-read file bytes at the memory-relative
-    offset (which would be the pre-PR-4 StaticChecker bug). Proof: the
-    key at region-relative 0x200 is b'\\x00' * 32 in the first fixture,
-    so if the service reports the key's reference content correctly it
-    should come from the aligned consensus data — and the extracted
-    region at offset 0x1E0..0x220 should contain 32 bytes of filler
-    0x42 followed by the 32 key bytes (first dump = all zeros) followed
-    by 32 bytes of filler 0x42.
+    """Check the exported window coordinates in the aligned consensus.
+
+    The window starts at 0x1e0 and spans 96 bytes around the 32-byte
+    volatile field at 0x200.
     """
     result = auto_export_pattern(
         aslr_triple, fmt="json", name="ref", align=False, context=32,
@@ -162,20 +158,10 @@ def test_reference_bytes_come_from_consensus_not_file(aslr_triple):
 
 
 def test_vol3_plugin_constants_agree_with_its_embedded_yara_rule():
-    """A vol3 export must not disagree with the YARA rule it embeds.
+    """Check that a rendered plugin and its YARA rule specify the same key span.
 
-    ``Volatility3Exporter.export`` takes no ``key_offset``/``key_length``
-    parameters -- it reads them off the pattern dict, defaulting to 0 and to the
-    FULL pattern length. ``_render_content``'s vol3 branch used to pass those
-    values to ``YaraExporter`` only, so an export with a padded window emitted a
-    plugin whose embedded rule said ``key_offset = 256`` while its own
-    ``KEY_OFFSET``/``KEY_LENGTH`` constants said ``0`` and ``560``. Run under real
-    Volatility3 that plugin reported the ENTIRE window as the key: KeyOffset ==
-    PatternOffset, KeyHex the whole padded window, and KeyEntropy diluted by the
-    padding -- i.e. it "found" something useless while looking successful.
-
-    The invariant asserted here is agreement, which is what makes the bug
-    impossible to reintroduce in either exporter independently.
+    The recipe decoder and YARA metadata both locate the key inside
+    the padded pattern. Rendering also preserves the input pattern.
     """
     from memdiver.app.export_service import _render_content
 

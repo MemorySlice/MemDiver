@@ -44,7 +44,7 @@ def test_capture_without_modules_gives_no_rows(plain_slice):
 
 
 def test_index_only_modules_are_listed():
-    """A manifest/inline index entry with no MODULE_ENTRY block still produces a row."""
+    """List index entries even when their module blocks are absent."""
     from types import SimpleNamespace
 
     from memdiver.vol3plugins import msl_slim

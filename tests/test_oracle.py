@@ -32,11 +32,7 @@ def test_shape1_stateless_function(tmp_path):
 
 
 def test_load_oracle_emits_sha256_audit_at_warning(tmp_path, caplog):
-    """Security audit: loading an oracle executes arbitrary user Python, so the
-    sha256 'loaded oracle' notice must be visible at the DEFAULT WARNING level
-    (the MCP server / non-verbose CLI default the root logger to WARNING, which
-    would drop an ``info`` record). Regression for the code-review finding that a
-    ``print``→``logger.info`` change silently suppressed this audit trail."""
+    """Log the loaded oracle digest at warning level so standard logging settings show it."""
     import logging
 
     src = _write(tmp_path / "o.py", "def verify(c): return True\n")
@@ -63,7 +59,7 @@ def test_shape2_stateful_factory(tmp_path):
 
 
 def test_shape2_preferred_over_shape1(tmp_path):
-    """When both exports exist, build_oracle wins (explicit over implicit)."""
+    """Use ``build_oracle`` when the oracle exports both supported forms."""
     src = _write(
         tmp_path / "o.py",
         "def verify(c): return True\n"
@@ -98,14 +94,14 @@ def test_refuses_world_writable_file(tmp_path):
 
 
 def test_refuses_group_writable_file(tmp_path):
-    """Regression: a group-writable oracle is hijackable on a shared host."""
+    """Refuse to load a group-writable oracle file."""
     src = _write(tmp_path / "o.py", "def verify(c): return True\n", mode=0o664)
     with pytest.raises(OracleLoadError, match="writable oracle"):
         load_oracle(src)
 
 
 def test_refuses_group_writable_parent_dir(tmp_path):
-    """Regression: a group-writable parent dir lets the file be replaced."""
+    """Refuse to load an oracle from a group-writable parent directory."""
     sub = tmp_path / "sub"
     sub.mkdir()
     src = _write(sub / "o.py", "def verify(c): return True\n", mode=0o644)
@@ -303,9 +299,11 @@ def test_sandbox_cache_is_content_addressed_not_mtime_size(tmp_path, monkeypatch
 
 
 def test_sandbox_err_with_huge_repr_is_fast_not_a_hang(tmp_path):
-    """FIX #3: a build_oracle raising an exception with a multi-MB repr() must be
-    classified as 'err' (fast), NOT starve the pipe send and be misclassified as
-    a wall-clock 'hang'. The child truncates the detail so the send never blocks."""
+    """Classify a large build exception as a build error.
+
+    The oracle raises with a large representation. The probe must
+    report the failure before the wall-clock limit.
+    """
     src = _write(
         tmp_path / "o.py",
         "def build_oracle(cfg):\n"

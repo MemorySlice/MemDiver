@@ -16,7 +16,7 @@ export interface DisplaySettings {
    * VasChart, SurvivorCurve). "plotly" is the default, full-featured
    * interactive backend. "svg" is a lightweight hand-rolled backend
    * without pan/zoom but with a ~2.3 MB smaller bundle for users who
-   * don't need Plotly. See frontend/src/components/charts/*.tsx for
+   * do not need Plotly. See frontend/src/components/charts/*.tsx for
    * per-chart dispatchers.
    */
   chartBackend: ChartBackend;

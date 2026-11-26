@@ -148,10 +148,9 @@ def _smoke(client, oracle_id: str, dump: Path, **body):
 
 
 def test_oracle_that_accepts_everything_is_accepts_noise(client, tmp_path):
-    """An oracle that says yes to arbitrary memory is a proven non-detector.
+    """Report accepts_noise when the oracle accepts the known key and every decoy.
 
-    This is the defect ``/dry-run`` could never surface: sixteen synthetic
-    strings it accepted looked like sixteen passes, not like a broken oracle.
+    Check the accepted and rejected counts against the sampled negatives.
     """
     dump = _make_run(tmp_path)
     oracle_id = _upload(ORACLE_ACCEPTS_EVERYTHING)
@@ -184,10 +183,9 @@ def test_oracle_that_rejects_everything_is_never_accepts(client, tmp_path):
 
 
 def test_oracle_that_accepts_only_the_key_discriminates(client, tmp_path):
-    """The green path: the key accepted AND real dump bytes rejected.
+    """Report discriminates when the oracle accepts the control and rejects the decoys.
 
-    ``discriminates`` requires BOTH halves, so this is the only test whose
-    oracle is actually correct.
+    Also check the control index and its recorded provenance.
     """
     dump = _make_run(tmp_path)
     oracle_id = _upload(ORACLE_KNOWS_THE_KEY)

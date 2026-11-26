@@ -1,17 +1,7 @@
 /**
- * Typed client for the in-app documentation surface:
- *   `GET /api/docs/{doc_path}` — one markdown page out of the bundled `docs/`.
- *
- * Mirrors `api/routers/docs.py` 1:1. The endpoint answers JSON rather than
- * `text/markdown` precisely so the shared `request()` helper in `./client`
- * (which always parses JSON) can call it unmodified, and so the 404 body can
- * carry the published-docs fallback as a structured field rather than prose
- * the caller has to scrape.
- *
- * The four SPA empty states that link here used to point at `/docs/<path>.md`,
- * which nothing has ever served in any environment — FastAPI's Swagger UI owns
- * `/docs`, and the Vite dev server's `server.fs.allow` excludes the repo-root
- * `docs/` tree on purpose.
+ * Fetch bundled documentation from `GET /api/docs/{doc_path}`.
+ * The response contains the Markdown source in a JSON field. A missing
+ * page can include a link to the published documentation in the 404 detail.
  */
 
 import { ApiError, request } from "./client";
@@ -22,7 +12,7 @@ export const PUBLISHED_DOCS_URL = "https://memoryslice.github.io/MemDiver/";
 export interface DocPage {
   /** The `docs/`-relative path that was requested, echoed back. */
   path: string;
-  /** Raw markdown source. Never HTML — the renderer escapes everything. */
+  /** Markdown source returned by the server. */
   content: string;
 }
 
@@ -45,13 +35,9 @@ export function publishedDocUrl(docPath: string): string {
 }
 
 /**
- * Pull the router's `docs_url` out of a failed `getDoc`, falling back to the
- * locally-derived one.
- *
- * `request()` throws `ApiError` carrying the raw response BODY as its message,
- * so the structured 404 detail has to be re-parsed here. A transport failure
- * (backend down, offline) is not an `ApiError` at all and has no body — which
- * is exactly the case the local fallback exists for.
+ * Read the published URL from the error response. Use the URL derived
+ * from the requested path if the response lacks a link to the published
+ * documentation site or the request fails before receiving a response.
  */
 export function fallbackDocUrl(docPath: string, error: unknown): string {
   if (error instanceof ApiError) {

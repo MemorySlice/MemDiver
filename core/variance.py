@@ -1,8 +1,4 @@
-"""Per-byte variance computation and classification.
-
-Shared by ConsensusVector (engine) and DifferentialAlgorithm (algorithms).
-Uses numpy for vectorized computation (10-30x faster than pure Python loops).
-"""
+"""Compute population variance across captures and classify each byte position."""
 
 import array
 from enum import IntEnum
@@ -116,8 +112,8 @@ class WelfordVariance:
     live-capture workflows where dumps arrive sequentially and the full set
     cannot be held in memory at once.
 
-    Numerically equivalent to ``np.var(..., axis=0, ddof=0)`` applied to the
-    batch of all added dumps.
+    Computes population variance. The order of floating-point operations
+    can give different rounding from NumPy's batch calculation.
     """
 
     def __init__(self, size: int) -> None:
@@ -296,7 +292,7 @@ def class_mask(
 def find_contiguous_runs(
     classifications: Union[np.ndarray, "array.array"], target: int,
 ) -> List[Tuple[int, int]]:
-    """Return (start, end) pairs for contiguous runs of *target* ByteClass."""
+    """Return half-open ranges of consecutive positions in the target class."""
     if isinstance(classifications, np.ndarray) and len(classifications) > 0:
         mask = classifications == target
         if not np.any(mask):
@@ -417,7 +413,7 @@ class RunningTopK:
         self._values, self._offsets = values[order], offsets[order]
 
     def _slab_candidates(self, slab: np.ndarray) -> np.ndarray:
-        """Local top-k indices of ``slab``, lowest index first among ties."""
+        """Select local top-k indices, using lower indices to break cutoff ties."""
         k = self._k
         if slab.size <= k:
             return np.arange(slab.size)

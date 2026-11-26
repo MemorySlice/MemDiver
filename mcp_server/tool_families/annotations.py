@@ -1,8 +1,4 @@
-"""MCP tools: annotations.* versioned analysis record.
-
-Moved verbatim out of ``create_server`` (H12 move-only split); ``register``
-defines them in the order ``create_server`` always used.
-"""
+"""Expose the versioned capture analysis record through MCP."""
 
 from typing import List, Optional
 
@@ -12,7 +8,7 @@ from ._context import ToolContext
 
 
 def register(mcp, ctx: ToolContext) -> None:
-    """Register the MCP tools for: annotations.* versioned analysis record."""
+    """Register tools to read and update capture annotations."""
     # -- annotations.* : the versioned analysis record of a capture ----------
     # ``case_dir`` is required until the Case abstraction (default
     # ~/.memdiver/cases/<name>) lands. Locations are dicts as in
@@ -76,6 +72,6 @@ def register(mcp, ctx: ToolContext) -> None:
         case_dir: str, capture_id: str, entry_id: str, author: str = "agent",
         reason: str = "",
     ) -> str:
-        """Withdraw an entry (a retraction is appended; nothing is deleted)."""
+        """Append a retraction for a stored analysis entry."""
         return tools_annotations.annotations_retract_result(
             case_dir, capture_id, entry_id, author, reason)

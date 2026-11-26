@@ -1,23 +1,8 @@
-"""Tests for register-call-based out-of-tree plugin discovery.
+"""Check entry-point registration for sources, formats, and pipeline stages.
 
-These exercise ``core.plugin_discovery.load_entry_point_registrations`` and its
-wiring into the three register-call-based extension points that were previously
-in-tree only: dump sources (``register_dump_source``), binary formats
-(``register_format``) and pipeline stages (``register_stage``).
-
-Unlike the subclass-based groups (see ``tests/test_entry_point_discovery.py``),
-these points self-register via a module-level ``register_*`` call. An entry point
-therefore resolves to either a **module** (imported for its side effect) or a
-**callable** (invoked to self-register). We fake the advertisement by
-monkeypatching ``importlib.metadata.entry_points`` — the exact API
-``plugin_discovery._select_entry_points`` calls — so no real package install is
-required.
-
-Covered per group:
-  (a) a callable entry point is invoked and its ``register_*`` call takes effect;
-  (b) a module entry point's import side effect (its ``register_*`` call) takes
-      effect;
-  (c) a genuine no-op (returns 0, registers nothing) when nothing is advertised.
+A callable registers when discovery invokes it. A module registers
+when discovery imports it. Mock package metadata and check that both
+forms register their extension, and that an empty group adds nothing.
 """
 
 from __future__ import annotations

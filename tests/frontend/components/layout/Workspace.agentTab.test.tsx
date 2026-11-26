@@ -28,12 +28,13 @@ class NoopObserver { observe() {} unobserve() {} disconnect() {} takeRecords() {
 vi.stubGlobal("ResizeObserver", NoopObserver);
 vi.stubGlobal("IntersectionObserver", NoopObserver);
 
-describe("Workspace agent side tab", () => {
-  it("registers an agent tab that opens the chat panel", async () => {
+describe("Workspace Assistant dock", () => {
+  it("opens the Assistant beside the workspace", async () => {
     render(<ThemeProvider><Workspace /></ThemeProvider>);
     const tab = screen.getByTestId("tab-agent");
-    expect(tab).toHaveTextContent("agent");
+    expect(tab).toHaveTextContent("Assistant");
     await act(async () => { fireEvent.click(tab); });
+    expect(screen.getByLabelText("Workspace tools")).toBeVisible();
     expect(await screen.findByLabelText("Agent chat")).toBeInTheDocument();
   });
 });

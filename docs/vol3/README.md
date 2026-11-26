@@ -1,10 +1,14 @@
 # MemDiver Volatility 3 Plugins: Secrets in Memory, Proven
 
-Volatility 3 plugins that recover cryptographic keys from Linux memory images and process captures, and **prove every key** with an oracle that uses only the encrypted artefact or the memory itself. No proof reads a packet capture. Packets left in memory can prove a key; `--dump-pcap` only writes them out (synthetic framing).
+These Volatility 3 plugins inspect Linux memory images and process captures
+for cryptographic key material. Each result records its evidence. When a
+verification method applies, it checks the candidate against data in memory
+or an encrypted artifact. Packets recovered from memory can supply evidence.
+The `--dump-pcap` option exports those packets with synthetic framing.
 
 ## Abstract
 
-MemDiver turns a secret found in a process slice into a Volatility 3 plugin: locate it in a `.msl` capture, prove it with a format-native oracle (LUKS key digest, AEAD tag, filesystem superblock, X25519 self-consistency, SSH KDF consistency), and synthesize a plugin that finds and proves the same secret in any full memory image. The entry demonstrates this on Linux encryption vaults (LUKS/dm-crypt, VeraCrypt, gocryptfs, fscrypt, eCryptfs), WireGuard and SSH (both ends of a connection: clients and servers).
+MemDiver turns a secret found in a process slice into a Volatility 3 plugin: locate it in a `.msl` capture, prove it with a format-native oracle (LUKS key digest, AEAD tag, filesystem superblock, X25519 self-consistency, SSH KDF consistency), and synthesize a plugin that uses the learned locator and oracle on compatible memory images. The entry demonstrates this on Linux encryption vaults (LUKS/dm-crypt, VeraCrypt, gocryptfs, fscrypt, eCryptfs), WireGuard and SSH (both ends of a connection: clients and servers).
 
 This suite builds on our paper, which introduced the `.msl` format, the N-capture differential and the first synthesized Volatility 3 plugin (gocryptfs): D. Baier, M. Lambertz, "Memory Slice: A Process-Centric Dump Format for Differential Memory Analysis and Volatility 3 Plugin Synthesis," Digital Threats: Research and Practice, 2026. https://doi.org/10.1145/3848418
 
@@ -69,7 +73,15 @@ git clone https://github.com/MemorySlice/MemDiver
 vol -p MemDiver/vol3plugins -f image.lime linux.dmcrypt
 ```
 
-The kernel plugins and the process plugins need neither MemDiver nor a crypto library, with two exceptions: `memdiver.sibling_diff`, `memdiver.extract` and `memdiver.discover` need MemDiver installed (without it they refuse with a named row; `memdiver.keyscan` needs only the standard library and Volatility 3): AES, ChaCha20, X25519, HKDF and the SSH KDF all exist as pure-Python fallbacks. `memdiver.ssh_hostkeys` needs only the standard library and Volatility 3 as well: its AES-256-CTR has the pure-Python fallback, and its Ed25519 and NIST-curve arithmetic is pure Python (checked under a bare vol, claim C-SSH6). A bare Volatility 3 reads plaintext, uncompressed `.msl` files through a slim reader (see [The .msl layer](MSL_LAYER.md)). `-p` takes several directories separated by `;` on every OS.
+Most plugins can run with the Python standard library and Volatility 3.
+Install MemDiver to use `memdiver.sibling_diff`, `memdiver.extract`, or
+`memdiver.discover`. Without MemDiver, those plugins report the missing
+dependency in their output. The other plugin requirements are listed in
+[Usage](USAGE.md).
+
+The [slim reader](MSL_LAYER.md) opens plaintext, uncompressed `.msl` files.
+Use `-p` to add plugin directories. Separate each directory with a
+semicolon on all operating systems.
 
 ## Quick start on the in-repo samples
 

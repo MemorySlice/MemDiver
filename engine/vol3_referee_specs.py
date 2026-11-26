@@ -1,13 +1,7 @@
-"""Built-in referee column specs for MemDiver's own Volatility 3 plugins.
+"""Map plugin evidence rows to synthetic or recorded corpus ground truth.
 
-Data, not logic: each entry says how the rows of one plugin map onto the
-``memdiver-secrets-gt/1`` sidecar of a capture (see :mod:`memdiver.engine.vol3_referee`
-for the spec format). A ``.py`` module rather than ``.json`` because the repo's
-blanket ``*.json`` gitignore silently drops new JSON files.
-
-Keys are vol plugin names. The claims mirror what the corpus gate
-(``tests/test_vol3plugins_corpus_gate.py``) asserts, so a referee run of these
-plugins scores the same recall / false rows the gate checks.
+Each specification defines which rows satisfy a claim and which
+sidecar field supplies the expected value.
 """
 
 from __future__ import annotations

@@ -1,14 +1,4 @@
-"""memdiver.cli — command-line entry point (package facade).
-
-The implementation is split across submodules (``_shared`` + the per-group
-command modules ``dataset`` / ``consensus`` / ``experiment`` / ``pipeline`` /
-``inspect``, plus ``main`` for parser construction and dispatch). This facade
-re-exports the **complete** historical ``memdiver.cli.<symbol>`` surface — every
-public function, private helper, and ``_cmd_*`` handler that lived on the old
-monolithic ``cli`` module — so existing imports (in-tree tests AND out-of-tree
-scripts) and the ``memdiver.cli:main`` console entry point keep working after
-the P3.1 package split. Each symbol is imported from its owning submodule.
-"""
+"""Export the CLI entry point and compatibility names for command modules."""
 
 from ._shared import (
     _CLI_EXIT,

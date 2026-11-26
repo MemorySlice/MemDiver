@@ -244,10 +244,10 @@ describe("HexStatusBar byte readout", () => {
   });
 
   /**
-   * In the overlay the grid paints the weighted plurality, which where the
-   * dumps disagree is a value that may sit in no single dump — so the readout
-   * has to come from the same reduction the `Agreement` figure beside it does,
-   * not from any one dump's cache.
+   * Check that the status bar uses the overlay's weighted plurality.
+   *
+   * The chosen value belongs to a present voting dump. The status bar
+   * uses the same vote result as the agreement count.
    */
   it("reports the plurality byte the overlay is painting", () => {
     seed({

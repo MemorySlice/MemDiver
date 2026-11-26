@@ -1,19 +1,9 @@
-"""Memory-only format oracles outside a generated Volatility 3 plugin.
+"""Provide captured-memory access to format oracle checks.
 
-A memory-only format oracle (``derived-state``, ``packet-residue``: ``SAMPLE_KIND ==
-"none"``) proves a candidate key by searching the SAME memory the key came from. Inside
-a generated plugin that memory reaches ``oracle.verify`` through the ctx built by the
-template's ``_oracle_ctx`` (``architect/templates/vol3_plugin_v2.py.tmpl``). This module
-builds the same ctx from a dump source's ``iter_ranges()`` -- ``MslDumpSource`` (``.msl``)
-and ``Vol3LayerSource`` (``.mdview``), both yielding ``(va, length, bytes)`` -- or from
-plain ``[(start, bytes)]`` runs, so MemDiver itself can prove a key with them.
-
-The ctx mirrors the template key for key (``found``/``pending``, ``find_limit``,
-``layer``, ``read``, ``find``, ``readable``; ``offset``/``locators`` per candidate) plus
-one key the template keeps on the plugin instead: ``deadline``. Memory is read once, on
-the first ``find``/``readable``/``read`` call, adjacent runs merged
-(:class:`~memdiver.vol3plugins.memdiver.ssh_engine.Memory`), and reading stops at the
-deadline or after :data:`FIND_MAX_BYTES`, as the plugin's does.
+Build the context from a dump source or a sequence of addressed
+byte runs. Load and merge the runs on first access. A deadline or
+byte limit can stop input collection. Search uses captured bytes.
+Direct reads pad unavailable bytes with zeros.
 """
 
 from __future__ import annotations
@@ -38,10 +28,10 @@ _log = logging.getLogger(__name__)
 
 
 def find_in_runs(runs: Iterable[Run], needle: bytes, limit: int = FIND_MAX_HITS) -> List[int]:
-    """Offsets of *needle* in ``[(start, bytes)]`` runs (``bytes.find``), at most *limit*.
+    """Return up to *limit* matching addresses, including overlaps.
 
-    The template's ``find_in_runs``, which a generated plugin inlines and so cannot be
-    imported; a test proves both return the same offsets.
+    Each match fits inside a supplied run. An empty needle yields no
+    matches.
     """
     hits: List[int] = []
     for start, data in runs if needle else ():
@@ -67,7 +57,10 @@ def error_code(detail: Any) -> str:
 
 
 def source_runs(source: Any) -> Iterator[Run]:
-    """``(start, bytes)`` per ``(va, length, bytes)`` that ``source.iter_ranges()`` yields."""
+    """Yield address and byte pairs from a source's readable ranges.
+
+    Raise ``TypeError`` if the range iterator supplies coordinates without data.
+    """
     for va, _length, data in source.iter_ranges():
         if not isinstance(data, (bytes, bytearray, memoryview)):
             raise TypeError("%s.iter_ranges() does not yield bytes (a (start, end, offset) "
@@ -76,7 +69,7 @@ def source_runs(source: Any) -> Iterator[Run]:
 
 
 class MemoryRuns:
-    """The target's readable memory, read once on first use, with the plugin's caps."""
+    """Load captured runs on demand with a deadline and byte cap."""
 
     def __init__(self, runs: Iterable[Run], *, deadline: Optional[float] = None,
                  max_bytes: int = FIND_MAX_BYTES) -> None:
@@ -87,7 +80,7 @@ class MemoryRuns:
         self.stopped: Optional[str] = None  # "budget" / "size cap" when reading stopped
 
     def readable(self) -> List[Run]:
-        """``[(start, bytes)]``, merged and sorted; the SAME list object on every call."""
+        """Return the sorted, merged runs cached during the first access."""
         if self._segments is None:
             self._segments = Memory(self._collect()).segments
             self._starts = [start for start, _data in self._segments]
@@ -137,13 +130,12 @@ def oracle_context(source: Any = None, runs: Optional[Iterable[Run]] = None, *,
                    static: Optional[Dict[str, Any]] = None,
                    find_limit: int = FIND_MAX_HITS,
                    deadline: Optional[float] = None) -> Dict[str, Any]:
-    """The ctx a generated plugin hands ``oracle.verify``, over *source* or *runs*.
+    """Build a format oracle context from exactly one source or run iterable.
 
-    Pass exactly one of *source* (anything whose ``iter_ranges()`` yields ``(va,
-    length, bytes)``) or *runs* (``[(start, bytes)]``). *found* is every candidate key of
-    the pass (``ctx["found"] is ctx["pending"]``, as in the template, so a pass-level
-    oracle cache keys on it); *static* is merged UNDER the run-time keys; *deadline* is a
-    ``time.monotonic()`` value past which memory is no longer read nor keys verified.
+    Expose the captured-memory read, search, and range functions.
+    Keep the candidate sequence under both ``found`` and ``pending``.
+    Runtime fields take priority over supplied static fields. A deadline
+    uses the monotonic clock.
     """
     if (source is None) == (runs is None):
         raise ValueError("pass exactly one of source= or runs=")
@@ -170,10 +162,9 @@ def _source_name(source: Any) -> Optional[str]:
 
 @dataclass(frozen=True)
 class MemoryVerdict:
-    """A normalised verdict plus the plugin's ``Proven`` column value for it.
+    """Store the normalized oracle verdict and its output label.
 
-    ``outcome`` is ``oracle:<kind>``, ``rejected``, ``unverified`` (``undecided``: no
-    evidence either way, or the deadline passed) or ``error:<slug>``.
+    Labels distinguish proof, rejection, unavailable proof, and errors.
     """
 
     verdict: OracleVerdict
@@ -187,11 +178,10 @@ class MemoryVerdict:
 def verify_with(oracle_kind: str, params: Optional[Dict[str, Any]], key_bytes: bytes,
                 ctx: Dict[str, Any], *, sample: bytes = b"", offset: Optional[int] = None,
                 locators: Sequence[str] = ()) -> MemoryVerdict:
-    """Verify *key_bytes* with the registered *oracle_kind* over *ctx*.
+    """Check candidate bytes with the registered oracle and supplied context.
 
-    Mirrors the template's ``_verify_one``: *offset* (the key's first site) and
-    *locators* join the ctx; ``undecided`` stays ``unverified``, never ``rejected``.
-    Raises ``UnknownFormatError`` / ``ValueError`` (bad params) like ``build_oracle``.
+    Include the candidate site and locators if supplied. Report an
+    expired deadline or undecided check as unverified.
     """
     deadline = ctx.get("deadline")
     if deadline is not None and time.monotonic() >= deadline:

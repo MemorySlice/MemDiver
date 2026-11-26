@@ -1,9 +1,8 @@
-"""Key-sized high-entropy windows: a thin wrapper over ``unknown_key.entropy_scan``.
+"""Find high-entropy windows at sizes that can hold keys.
 
-Reuses :class:`EntropyScanAlgorithm` unchanged. What it adds is key-finding defaults:
-the symmetric key sizes 16/24/32/48/64 bytes, each scanned with its own window-aware
-threshold (:func:`core.entropy.default_entropy_threshold`; a 16-byte window can never
-reach the 32-byte window's 4.5 bits/byte), and a ``high_entropy_window`` label.
+Use the shared entropy scanner and select a default threshold
+for each window size. A high-entropy match is a candidate for
+further checks.
 """
 
 from typing import Any, List, Optional, Sequence

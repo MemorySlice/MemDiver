@@ -98,7 +98,7 @@ def _la57_label(value: Any) -> str:
 def discover_images(
     corpus: Path, isf_kind: str, la57_ref: Dict[str, bool], only: Optional[Set[str]]
 ) -> List[Dict[str, Any]]:
-    """Every x86_64 image that has an image file and an ISF, sorted by stem."""
+    """Find selected x86-64 images with metadata and an ISF, ordered by stem."""
     found: List[Dict[str, Any]] = []
     for meta_path in sorted(corpus.glob("*.meta.json")):
         stem = meta_path.name[: -len(".meta.json")]
@@ -156,7 +156,7 @@ def _pid_column(lines: Iterable[str]) -> int:
 
 
 def count_pslist_txt_rows(path: Path) -> Optional[int]:
-    """Rows in an earlier ``vol linux.pslist`` text capture (header-only file = 0)."""
+    """Count process rows in a text capture. Return ``None`` if unreadable."""
     try:
         text = path.read_text(errors="replace")
     except OSError:
@@ -260,7 +260,11 @@ def _kill_group(proc: "subprocess.Popen[str]") -> None:
 
 
 def run_with_timeout(cmd: List[str], timeout: float) -> Tuple[Optional[int], str, str, bool]:
-    """Run ``cmd``; on timeout kill its whole process group. Returns (rc, out, err, timed_out)."""
+    """Run a command and return its exit code, output, error text and timeout flag.
+
+    On timeout, attempt to kill the process group and return ``None``
+    for the exit code.
+    """
     proc = subprocess.Popen(
         cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
         errors="replace", start_new_session=True,

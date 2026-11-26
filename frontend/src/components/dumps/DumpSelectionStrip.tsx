@@ -2,22 +2,10 @@ import { useTranslation } from "react-i18next";
 import { useDumpStore } from "@/stores/dump-store";
 
 /**
- * The always-visible answer to "which dumps am I actually looking at?".
+ * Show one chip per loaded dump with participation and focus controls.
  *
- * One compact chip per loaded dump carrying the two INDEPENDENT affordances the
- * old sidebar row conflated:
- *
- *   - the checkbox is PARTICIPATION (`selectedDumpIds`) — which dumps the
- *     comparison, the consensus and the panes are computed over;
- *   - the radio is FOCUS (`activeDumpId`) — which dump the single-pane viewer
- *     shows and which one anchors the alignment.
- *
- * Focusing an unselected dump selects it (the store's one deliberate one-way
- * exception, see `reconcileSelection`), but ticking a box never moves focus.
- *
- * Deliberately ONE component mounted in two places — the main-area bar and the
- * Import tab — rather than two similar strips, so the entry points cannot drift
- * apart.
+ * Focusing an unselected dump adds it to the selection. Toggling
+ * participation does not move focus.
  */
 export function DumpSelectionStrip() {
   const { t } = useTranslation("dumps");

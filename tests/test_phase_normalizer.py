@@ -147,7 +147,7 @@ def test_get_canonical_display_generic():
 
 
 def test_parse_phase_timestamp_splits_the_three_numeric_fields():
-    """The shared chronological sort key, owned by core."""
+    """Parse the date, time, and microseconds as numeric sort fields."""
     assert parse_phase_timestamp("20251020_171845_606711") == (20251020, 171845, 606711)
     assert parse_phase_timestamp("20251020_171845_90000") == (20251020, 171845, 90000)
     # A prefix that does not parse sorts FIRST instead of raising: ordering a
@@ -157,19 +157,10 @@ def test_parse_phase_timestamp_splits_the_three_numeric_fields():
 
 
 def test_canonical_labels_follow_chronological_not_lexicographic_order():
-    r"""The bug a raw-string sort hides, at the level that matters.
+    """Assign canonical phases by increasing timestamp across fractional widths.
 
-    ``core.discovery.DUMP_PATTERN`` captures the timestamp as
-    ``(\d{8}_\d{6}_\d+)``, so the microsecond field is VARIABLE WIDTH. Every
-    dump in the measured corpus carries six digits, which is the only reason a
-    lexicographic sort has agreed with chronology so far. A five-digit field
-    inverts it: ``90000`` us (0.090 s) is chronologically EARLIER than
-    ``606711`` us (0.607 s) but sorts later as text, because ``"9" > "6"``.
-
-    Because the generic canonical suffixes are handed out POSITIONALLY, sorting
-    by the raw string does not merely reorder the output - it assigns
-    ``handshake_end`` and ``second_event`` to the WRONG dumps, and
-    ``canonical_phase`` is what every consumer filters and groups by.
+    The five-digit microsecond field sorts later as text, but its time is
+    earlier. Check the assigned handshake and second-event phases.
     """
     normalizer = PhaseNormalizer()
     early = _dump("pre", "abort", ts="20251020_171845_90000")     # 0.090 s

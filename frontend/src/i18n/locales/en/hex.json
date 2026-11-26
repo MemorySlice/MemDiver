@@ -399,11 +399,28 @@
     "consensusVaRange": "Consensus VA range fetch failed: {{status}}",
     "consensusVaOverview": "Consensus VA overview fetch failed: {{status}}"
   },
+  "imageSelection": {
+    "title": "Selection",
+    "address": "Virtual address",
+    "bytes_one": "{{count}} selected byte",
+    "bytes_other": "{{count}} selected bytes",
+    "pageAtCursor": "Page at cursor",
+    "state": {
+      "CAPTURED": "Captured",
+      "FAILED": "Page not in the image",
+      "UNMAPPED": "Unmapped",
+      "NOT_RESIDENT": "Not resident"
+    }
+  },
   "addressBand": {
+    "cursor": "Cursor {{address}} · {{region}}",
     "title": "Address space",
     "kernel": "Kernel address space",
-    "process": "Process {{pid}} address space",
+    "process": "PID {{pid}} address space",
     "mappedBytes": "{{bytes}} mapped",
+    "gaps_one": "{{count}} gap · {{bytes}} unmapped",
+    "gaps_other": "{{count}} gaps · {{bytes}} unmapped",
+    "clickToJump": "Click to jump",
     "scale": "Address-space scale",
     "zoom": "Address-space zoom",
     "zoomIn": "Zoom in",
@@ -412,7 +429,18 @@
     "mapped": "Mapped only",
     "linear": "Linear",
     "jump": "Jump in address space. Use Left and Right arrows, Home or End.",
+    "code": "Code",
+    "readOnly": "Read-only data",
+    "writable": "Writable data",
+    "mappedFiles": "Mapped files",
+    "moduleData": "Module data",
+    "vmalloc": "vmalloc",
+    "directMap": "Direct map",
+    "vmemmap": "vmemmap",
+    "vdsoVvar": "vdso / vvar",
+    "anonymous": "Anonymous",
     "data": "Data",
+    "uncapturedProcess": "Not in dump",
     "uncaptured": "Not in image",
     "unmapped": "Unmapped",
     "collapsed": "Unmapped (collapsed)",
@@ -420,12 +448,26 @@
     "bookmarks": "Bookmarks",
     "vol3Rows": "Vol3 rows"
   },
+  "huntAddress": {
+    "label": "Finding address space",
+    "virtual": "Virtual",
+    "physical": "Physical",
+    "changed": "The image changed since this finding was located.",
+    "unavailable": "The physical range for this finding is unavailable."
+  },
   "consensusDetail": {
     "withLanes": "With lanes A\u2013D",
     "consensusOnly": "Consensus only",
     "lane": "Comparison lane: {{name}}",
+    "rowDifference": "What differs",
     "differences": "Differences in view",
     "absent": "Missing from a dump",
-    "empty": "No loaded differences in this view."
+    "empty": "No loaded differences in this view.",
+    "selection": "Selected difference",
+    "virtualRange": "VA 0x{{start}}–0x{{end}}",
+    "offsetRange": "View offset +{{start}}–+{{end}}",
+    "meanVariance": "Mean variance {{value}}",
+    "sample_one": "First {{count}} byte per dump · dots indicate unavailable data",
+    "sample_other": "First {{count}} bytes per dump · dots indicate unavailable data"
   }
 }

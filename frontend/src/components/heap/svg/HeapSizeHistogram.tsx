@@ -13,7 +13,7 @@ import { bucketLabel, type HeapSizeHistogramProps } from "../histogram-types";
 const HEIGHT = 260;
 const MARGIN = { top: 10, right: 20, bottom: 50, left: 50 };
 
-export const HeapSizeHistogram = memo(function HeapSizeHistogram({ buckets }: HeapSizeHistogramProps) {
+export const HeapSizeHistogram = memo(function HeapSizeHistogram({ buckets, units }: HeapSizeHistogramProps) {
   const { t } = useTranslation("heap");
   const { svg: tokens } = useChartTheme();
   const [containerRef, width] = useContainerWidth();
@@ -53,7 +53,7 @@ export const HeapSizeHistogram = memo(function HeapSizeHistogram({ buckets }: He
           return (
             <g key={`${b.min_size}-${b.max_size}`}>
               <rect x={x} y={y} width={barW} height={Math.max(0, baseline - y)} fill={tokens.accentCyan}>
-                <title>{`${t("histogram.bucket", { min: b.min_size, max: b.max_size })}: ${b.count}`}</title>
+                <title>{`${t("histogram.bucket", { min: b.min_size, max: b.max_size })}: ${b.count} ${units ?? t("histogram.yAxis")}`}</title>
               </rect>
               {i % labelEvery === 0 && (
                 <text x={x + barW / 2} y={baseline + 14} textAnchor="middle" fontSize={9} fill={tokens.chartText}>

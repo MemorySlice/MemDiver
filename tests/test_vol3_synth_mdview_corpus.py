@@ -1,20 +1,12 @@
-"""R4 real-data gate: held-out synthesis inside ONE memory image (capture v2b, gocryptfs).
+"""Check held-out plugin synthesis on the v2b gocryptfs process views.
 
-``MEMDIVER_SECRETS_CORPUS`` = absolute path of the acquired-secrets capture dir (unset ->
-skipped); stock ``vol`` must be installed. The three gocryptfs sibling daemons
-(11970, 12011, 12056) each mount their own vault with their own master key.
+For each rotation, learn from two daemon views with known keys and
+verify on the third. The held-out verification uses the third
+daemon's vault sample from the image page cache. Verify through
+the full image and require the held-out result to name process scope.
 
-Per rotation, the plugin is LEARNED from the ``.mdview`` process views of two
-daemons with their ground-truth master keys (sidecar ``siblings[].gocryptfs
-.master_key_hex``) and their vaults, then PROVEN with ``--pid`` on the third
-daemon in the full LiME image. The held-out daemon's oracle sample is its own
-vault, recovered from the image's page cache (``linux.pagecache.Files`` ->
-``InodePages --dump``, run through ``engine.vol3_subproc`` with a private
-cache and ``-p vol3plugins``): no ground truth of the held-out daemon is used.
-
-Expected: the learned views are proven through the full-image path (never a
-FileLayer over the descriptor) with ``held_out`` False, and the held-out daemon
-is proven with ``held_out`` True and ``pid_scope`` ``process``.
+Set ``MEMDIVER_SECRETS_CORPUS`` and install stock Volatility to run
+the capture tests.
 """
 
 from __future__ import annotations

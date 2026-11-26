@@ -88,8 +88,7 @@ def test_producer_context_at_with_dump_adds_coverage(case_dir, monkeypatch, tmp_
     closed = []
 
     class Source:
-        """Mirrors the real lifecycle: open_dump returns it UNOPENED, and
-        read_location raises unless the caller opened it (Vol3LayerSource does)."""
+        """Simulate a source that requires a context manager before reading."""
         opened = False
 
         def __enter__(self):

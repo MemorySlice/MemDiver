@@ -1,21 +1,9 @@
-"""Tests for the additive progress / cancel / persist hooks on the six
-``app.tools_pipeline`` pipeline producers.
+"""Check progress, cancellation, and artifact hooks in the pipeline producers.
 
-These hooks (``on_progress`` / ``is_cancelled`` on every producer, plus the
-opt-in ``persist_welford`` on ``consensus`` and ``write_fields`` on
-``emit_plugin``) exist so a later step can route the web pipeline THROUGH the
-producers without behaviour change. The invariant under test:
-
-* With the hooks unset, every producer is byte-identical to before.
-* With an ``on_progress`` collector, each emits ``stage_start`` / ``stage_end``
-  (and progress) with the stage names + ``extra`` field names the web relies on.
-* ``is_cancelled`` returning True at a stage boundary raises the same cancel
-  signal ``experiment_result`` uses (``CapabilityError`` with ``code`` =
-  ``"cancelled"``).
-* ``consensus(persist_welford=True)`` writes ``state.json`` / ``mean.npy`` /
-  ``m2.npy`` whose values match a direct Welford computation.
-* ``emit_plugin(write_fields=True)`` writes ``<name>_fields.json`` matching
-  ``extract_inferred_fields``.
+Verify stage events and their fields. Cooperative cancellation
+raises a capability error with code ``cancelled``. Check the
+persisted Welford state against a direct fold, and the generated
+fields artifact against the inferred fields.
 """
 
 from __future__ import annotations
@@ -189,13 +177,13 @@ def test_consensus_batch_byte_identical_without_hooks(tmp_path, source_paths):
 
 
 def test_consensus_default_omits_welford_state(tmp_path, source_paths):
-    """The default (batch) path must NOT persist the Welford accumulator state.
+    """Write the variance array without Welford state in the default batch mode.
 
     ``mean.npy`` / ``m2.npy`` / ``state.json`` are gated behind the opt-in
     ``persist_welford`` flag (only ``/refine``, ``/neighborhood`` and brute-force
     ``state_path`` need them, and those run off a ``persist_welford=True`` fold).
     A default consensus run still writes ``variance.npy`` (the variance map every
-    caller needs) but none of the accumulator state, so plain CLI/MCP runs don't
+    caller needs) but none of the accumulator state, so plain CLI/MCP runs do not
     pay to materialize + write the two full-size arrays. This locks that
     contract."""
     out = tmp_path / "o"

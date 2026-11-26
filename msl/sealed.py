@@ -87,7 +87,7 @@ class SealContext:
 
 @dataclass(frozen=True)
 class SealedSegment:
-    """A sealed segment whose tag AND plaintext segment both verified.
+    """Carry an authenticated sealed segment whose inner block checks passed.
 
     ``offset`` is the file offset of its SealHeader, ``end`` the offset just
     past its tag. ``segment`` frames ``plaintext`` (block offsets are into
@@ -182,7 +182,7 @@ def _open_one(ctx: SealContext, data, offset: int, index: int,
 
 
 def check_seal_header(raw: bytes, remaining: int, index: int) -> Optional[SealHeader]:
-    """Parse *raw*; None unless it can start sealed segment *index*.
+    """Parse the header for segment *index* or return None if it is invalid.
 
     *remaining* counts the bytes from the header's first byte to EOF.
     """

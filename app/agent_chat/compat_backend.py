@@ -14,9 +14,8 @@ invariants the SDK enforces there:
 - the stop reasons are the SDK's (``success``, ``error_max_turns``,
   ``error_max_budget_usd``, ``error_during_execution``) plus ``error_max_output_tokens``
   (a reply cut off by the provider's output limit), so the UI reducer is shared;
-- every assistant message in the history has a string ``content`` (``""`` for an empty
-  turn): ``null`` content without tool calls makes OpenAI/DeepSeek reject every later
-  request with HTTP 400;
+- assistant messages without tool calls store a string ``content``, using
+  ``""`` for an empty turn. A tool-only message can have null text;
 - **H1**: after :meth:`send` returns, every assistant ``tool_call`` id in the history
   has exactly one ``tool`` message (an interrupted call gets ``interrupted: not run``);
   without it the next request fails with HTTP 400 on every provider;
@@ -345,7 +344,7 @@ class CompatAgentBackend:
         return self._model, self._gate, self._mcp
 
     def _limit_reached(self, run: _Run) -> Optional[str]:
-        """The SDK's limits, applied per user message, checked before each model turn."""
+        """Check the current message's turn and estimated cost limits."""
         if run.turns >= self._settings.max_turns:
             return STOP_MAX_TURNS
         if run.cost >= self._settings.max_budget_usd:
@@ -388,7 +387,8 @@ class CompatAgentBackend:
                 call.name, arguments)
             self._history.append({"role": "tool", "tool_call_id": call.history_id,
                                   "content": text})
-            await self._emit(tool_result_event(call.event_id, text, is_error))
+            await self._emit(tool_result_event(
+                call.event_id, text, is_error, tool=call.name, arguments=arguments))
 
     def _validate(self, call: _Call) -> Tuple[Dict[str, Any], str]:
         """``(arguments, problem)``; a non-empty problem means: do not run, do not ask."""

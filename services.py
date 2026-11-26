@@ -1,34 +1,16 @@
-"""MemDiver structured services — the surface-agnostic producer layer.
+"""Call MemDiver analysis services from Python.
 
-Every user-facing MemDiver capability is backed by ONE producer function in the
-``memdiver.app`` layer. The CLI, the FastAPI web app and the MCP server are all
-thin *presenters* that route to these same functions, so the compute cannot
-fork between surfaces. This module is the Python **library** surface: it
-re-exports every ``app`` producer under a stable public name so a library user
-reaches the whole feature set without importing deep internal modules.
+The command line, REST API, and MCP server use many of these same services.
+Read ``result.payload`` for data from a :class:`~memdiver.core.service_result.ServiceResult`.
+Use ``result.status`` to distinguish an encrypted dump that needs a key
+from a successful analysis that found no results. Other services can
+return a dictionary or an artifact path directly.
 
-Contract
---------
-* The ``*_result`` producers (and :func:`get_cross_references_result` etc.)
-  return a :class:`~memdiver.core.service_result.ServiceResult` — a payload plus
-  a :class:`~memdiver.core.service_result.StatusBlock` that carries key/decrypt
-  state. Read ``result.payload`` for the data and ``result.status`` for whether
-  an encrypted dump was locked (missing/wrong key) rather than genuinely empty.
-* The pipeline producers (:func:`consensus`, :func:`n_sweep`, …) and the
-  dataset/analysis producers (:func:`scan_dataset`, …) return their native
-  payloads (JSON-able dicts / artefact paths).
-* Hard errors are RAISED as :class:`~memdiver.core.service_errors.CapabilityError`
-  subclasses (e.g. ``FileNotFoundServiceError``, ``OffsetOutOfRangeError``,
-  ``EncryptedDumpLockedError``) — never returned as ``{"error": ...}`` dicts.
+Service errors raise :class:`~memdiver.core.service_errors.CapabilityError`.
+A :class:`ToolSession` caches dataset scans between calls. Pass a session
+to the tools that accept one.
 
-Session
--------
-The inspect / xref / dataset producers take a :class:`ToolSession` as their
-first argument (it caches dataset scans across calls); construct one with
-``memdiver.services.ToolSession()``. The pipeline / verify / experiment
-producers are stateless and keyword-only.
-
-Example::
+Read the regions of a Memory Slice capture::
 
     import memdiver
 
@@ -37,7 +19,7 @@ Example::
     if result.status.key.decrypted:
         print(result.payload["region_count"])
     else:
-        print(result.status.key.hint)  # neutral, surface-agnostic lock hint
+        print(result.status.key.hint)
 """
 
 from __future__ import annotations
@@ -453,11 +435,9 @@ __all__ = [
 
 
 def __getattr__(name: str):
-    """``discover_keys_result``, re-exported LAZILY (PEP 562).
+    """Resolve the discovery service on first access.
 
-    ``app.tools_discover`` imports ``engine.candidate_oracle``, which imports the format
-    oracles; an eager import here would make every ``import memdiver`` pull them in
-    (``tests/test_format_oracle_bridge.py`` pins that it must not).
+    Raise ``AttributeError`` for any other missing name.
     """
     if name == "discover_keys_result":
         from memdiver.app.tools_discover import discover_keys_result

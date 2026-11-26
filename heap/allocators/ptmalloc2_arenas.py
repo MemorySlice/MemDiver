@@ -225,7 +225,7 @@ def _follow_ring(reader: WordReader, first: int, main_base: int, top_off: int,
 
 @dataclass(frozen=True)
 class ThreadHeap:
-    """One heap of a thread arena; ``holds_arena``: hosts its ``malloc_state``."""
+    """Store one thread heap and whether it contains the arena metadata."""
 
     info: HeapInfo
     segment: HeapSegment
@@ -244,12 +244,13 @@ class ThreadArena:
 
     @property
     def first_heap(self) -> Optional[ThreadHeap]:
+        """Return the heap that contains the arena metadata, if captured."""
         return next((h for h in self.heaps if h.holds_arena), None)
 
 
 @dataclass
 class ArenaDiscovery:
-    """Every thread arena found, how, and what went wrong on the way."""
+    """Store the thread arenas found, the discovery method, and diagnostics."""
 
     arenas: List[ThreadArena] = field(default_factory=list)
     method: Optional[str] = None
@@ -356,7 +357,7 @@ def _ring_arena(reader: _PagedReader, base: int, top_off: int, geo: _Geometry,
 
 def scan_heap_infos(reader: _PagedReader, regions: Sequence[MappedRegion],
                     geo: _Geometry) -> List[_Found]:
-    """Thread arenas from ``HEAP_MAX_SIZE``-aligned anonymous regions (no ring)."""
+    """Group validated heap headers by arena after scanning aligned anonymous mappings."""
     groups: Dict[int, List[HeapInfo]] = {}
     for region in regions:
         info = thread_heap_info(reader, region, geo.ptr)
@@ -403,7 +404,7 @@ def discover_thread_arenas(reader: _PagedReader, geo: _Geometry,
                            main_top_slot: Optional[int],
                            libc_regions: Sequence[MappedRegion],
                            selects: Callable[[MappedRegion], bool]) -> ArenaDiscovery:
-    """Thread arenas via the ring when ``main_arena`` is known, else a scan."""
+    """Find thread arenas using the ring if it is readable. Otherwise scan eligible mappings."""
     result = ArenaDiscovery()
     if main_top_slot is not None:
         top_off, bases, diagnostics = ring_arenas(reader, main_top_slot, geo.ptr,
@@ -447,7 +448,8 @@ def arena_flag_check(flags: Iterable[Tuple[int, bool]]
                      ) -> Tuple[Optional[Evidence], Optional[str]]:
     """Evidence (and a mismatch diagnostic) from ``(size flags, in thread arena)``.
 
-    Main-arena chunks must have NON_MAIN_ARENA clear, thread-arena chunks set.
+    Compare each supplied chunk flag against its arena. This check is
+    evidence about the walk and does not change its chunk states.
     """
     pairs = list(flags)
     if not pairs:

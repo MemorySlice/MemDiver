@@ -1,4 +1,4 @@
-"""Inspect router — hex, entropy, strings, structure, xref, session."""
+"""Inspect capture bytes, address maps, and container metadata."""
 
 from __future__ import annotations
 
@@ -23,20 +23,12 @@ router = APIRouter()
 
 
 def present_inspect_http(result):
-    """API surface: emit only the payload; the key/tag diagnostic is dropped
-    here (the Web UI reads it from the dedicated /tag-status endpoints), so a
-    locked dump reads back empty exactly as before."""
+    """Return the result payload. Read the key status through the tag-status routes."""
     return result.payload
 
 
 def _http_inspect(produce):
-    """Run a ServiceResult producer and present it on the HTTP surface.
-
-    Preserves today's contract: success payloads are emitted without the status
-    block, and the hard-error raises are turned back into the legacy
-    200-with-error-dict bodies. A later phase introduces a global handler that
-    maps these to proper HTTP status codes.
-    """
+    """Return the producer payload or a flat error body for legacy inspect routes."""
     try:
         return present_inspect_http(produce())
     except CapabilityError as e:
@@ -55,12 +47,10 @@ def read_hex(
     region_filter: str | None = None,
     session: ToolSession = Depends(get_tool_session),
 ):
-    """Read raw bytes from a dump file as hex + ASCII.
+    """Return hexadecimal and ASCII rows from the selected byte view.
 
-    For MSL files, ``view`` selects the byte source:
-    ``raw`` (default) → .msl container bytes; ``vas`` → flattened
-    captured memory projection. Optional ``passphrase`` / ``key_hex`` /
-    ``kem_key_hex`` unlock an encrypted ``.msl`` container (spec §10).
+    Memory Slice raw mode reads container bytes. The packed view
+    reads captured memory. Supply key material for encrypted data.
     """
     with key_material_scope(decode_key_material(passphrase, key_hex, kem_key_hex)):
         # The API keeps the "encrypted-and-locked reads back empty" UI contract
@@ -84,11 +74,10 @@ def read_hex_raw(
     region_filter: str | None = None,
     session: ToolSession = Depends(get_tool_session),
 ):
-    """Read raw bytes from a dump file as base64.
+    """Return bytes from the selected view as Base64.
 
-    ``region_filter`` (``"heap,stack"`` / ``to_note()``) reads an ``.msl``
-    through the same view filter a filtered consensus used, so its offsets
-    address the same bytes here.
+    Use the same region filter as a filtered consensus to keep its
+    packed offsets consistent.
     """
     with key_material_scope(decode_key_material(passphrase, key_hex, kem_key_hex)):
         return _http_inspect(lambda: tools_inspect.read_hex_raw_result(
@@ -154,25 +143,10 @@ def analyze_region(
     kem_key_hex: str | None = None,
     session: ToolSession = Depends(get_tool_session),
 ):
-    """Investigate a single offset: byte value, local entropy band, strings.
+    """Report the byte, local entropy, and printable strings near an offset.
 
-    The "what is at this offset?" view behind the hex viewer's inspector,
-    routed through the shared ``analyze_region_result`` producer so the CLI
-    ``inspect region`` subcommand and the MCP ``analyze_region`` tool cannot
-    drift from it. Only the ``window``-sized neighbourhood is read, so this
-    stays cheap on multi-GB dumps.
-
-    Unlike the older sibling routes this does NOT wrap the call in
-    ``_http_inspect``: that helper exists to preserve their legacy
-    200-with-``{"error": …}`` bodies, and a route added after the global
-    ``CapabilityError`` funnel (api/main.py) has no such contract to keep. A
-    missing dump therefore answers 404 and an out-of-range offset 400, each
-    carrying the producer's own category. The success path still goes through
-    ``present_inspect_http``, so the status block is dropped exactly as the
-    siblings drop it.
-
-    ``variance_at_offset`` / ``matching_secrets`` are always empty here: they
-    are in-memory cross-run artefacts a path-based producer cannot accept.
+    Only the requested neighborhood is read. Variance and finding
+    fields do not contain cross-capture analysis on this route.
     """
     with key_material_scope(decode_key_material(passphrase, key_hex, kem_key_hex)):
         return present_inspect_http(tools_inspect.analyze_region_result(
@@ -194,11 +168,9 @@ def extract_strings(
     kem_key_hex: str | None = None,
     session: ToolSession = Depends(get_tool_session),
 ):
-    """Extract printable strings from a dump file via chunked streaming.
+    """Extract printable strings in chunks and return a page.
 
-    ``cursor`` resumes a previous paged scan (pass the ``next_cursor`` from the
-    last response). ``chunk_size`` controls how many bytes are read per chunk;
-    larger chunks reduce overhead but raise peak RSS.
+    Pass the previous ``next_cursor`` to continue.
     """
     with key_material_scope(decode_key_material(passphrase, key_hex, kem_key_hex)):
         return _http_inspect(lambda: tools_inspect.strings_result(
@@ -220,21 +192,11 @@ def search_bytes(
     pattern_format: str = "hex",
     session: ToolSession = Depends(get_tool_session),
 ):
-    """Search a dump for every occurrence of a byte pattern.
+    """Search the selected view for a byte pattern and return a page.
 
-    ``pattern_hex`` is the raw pattern TEXT (the name is historical);
-    ``pattern_format`` says how to read it — ``hex`` (default, optional
-    leading ``0x``, whitespace ignored), ``text`` (UTF-8), ``utf16le`` for
-    wide strings, ``base64``, or ``u32le``/``u32be``/``u64le``/``u64be`` for a
-    numeric value or pointer. The response echoes ``pattern_format`` and the
-    RESOLVED bytes in ``pattern_hex``, so a caller can always see what was
-    actually searched for.
-
-    ``cursor`` resumes a previous paged scan (pass the ``next_cursor`` from
-    the last response). For MSL files, ``view`` selects the byte source:
-    ``raw`` (default) → .msl container bytes; ``vas`` → flattened captured
-    memory projection; ``va`` → the sparse full VA span, matching only bytes
-    the dump really captured.
+    The pattern can be hex, text, UTF-16LE, Base64, or an integer format.
+    The result echoes the decoded bytes. Resume with ``next_cursor``.
+    A sparse virtual view searches captured bytes only.
     """
     with key_material_scope(decode_key_material(passphrase, key_hex, kem_key_hex)):
         return _http_inspect(lambda: tools_inspect.search_bytes_result(
@@ -272,16 +234,7 @@ def apply_structure(
     view: ViewMode | None = None,
     session: ToolSession = Depends(get_tool_session),
 ):
-    """Apply a named structure definition at the given offset.
-
-    ``view``: see :func:`identify_structure` (omitted = dump default).
-
-    Routes through the shared ``apply_structure_result`` producer (single
-    source of truth); the producer's transport-agnostic ``CapabilityError`` is
-    mapped back onto the historical HTTP status codes (unknown structure /
-    missing file → 404, structure past EOF → 400) so the wire contract is
-    unchanged.
-    """
+    """Apply a named structure at an offset in the selected or default view."""
     try:
         with key_material_scope(decode_key_material(passphrase, key_hex, kem_key_hex)):
             result = tools_xref.apply_structure_result(
@@ -305,11 +258,7 @@ def xref_pointers(
     req: XrefPointersRequest,
     session: ToolSession = Depends(get_tool_session),
 ):
-    """Who points here: captured words holding a pointer into a target VA span.
-
-    A ``CapabilityError`` (no VA view, bad params, missing file) goes through
-    the app's global handler, so there is deliberately no ``try/except``.
-    """
+    """Find captured words whose values fall in the target virtual address range."""
     return tools_xref.xref_pointers_result(
         session, dump_path=req.dump_path, target_va=req.target_va,
         span_before=req.span_before, span_after=req.span_after,
@@ -343,14 +292,11 @@ def get_vas_regions(
     kem_key_hex: str | None = None,
     session: ToolSession = Depends(get_tool_session),
 ):
-    """Extract the per-dump VAS region layout from an MSL file.
+    """Return the effective virtual address map from a Memory Slice file.
 
-    Emits the full five-field VAS entries the VasChart frontend consumes
-    (base_addr / region_size / region_type / protection / mapped_path), plus
-    an optional ``captured`` flag (False = layout-only, excluded at import).
-    Optional ``passphrase`` / ``key_hex`` / ``kem_key_hex`` unlock an
-    encrypted container (spec §10); without them an encrypted dump reads
-    back empty (no captured regions).
+    Rows give location, size, type, protection, and mapped path.
+    When readable region headers are available, the captured flag
+    reports overlap with a stored region.
     """
     with key_material_scope(decode_key_material(passphrase, key_hex, kem_key_hex)):
         return _http_inspect(lambda: tools_inspect.vas_regions_result(session, msl_path))
@@ -458,13 +404,7 @@ def _validate_msl_path(msl_path: str):
 
 @contextmanager
 def _open_msl(msl_path: str):
-    """Validate MSL suffix and open via cached reader (shared helper).
-
-    Translates both missing-suffix and missing-file errors into HTTP
-    responses. Since MslReader.open() runs inside the inner context
-    manager's __enter__, we must wrap the whole yield — not just the
-    cached_msl_reader() call.
-    """
+    """Check the path and lease a cached Memory Slice reader."""
     from memdiver.app.composition import cached_msl_reader
 
     path = _validate_msl_path(msl_path)
@@ -480,13 +420,9 @@ def get_tag_status(
     msl_path: str,
     session: ToolSession = Depends(get_tool_session),
 ):
-    """Report the AEAD tag-verification status of an MSL file (spec §10).
+    """Report the tag status without supplying a decryption key.
 
-    Returns one of ``not_encrypted`` / ``valid`` / ``corrupted`` /
-    ``missing_key``. This read-only path opens the file through the shared
-    path-keyed cache without key material, so encrypted files report
-    ``missing_key``; distinguishing ``valid`` from ``corrupted`` for an
-    encrypted file requires the keyed POST variant.
+    Use the keyed POST to check an encrypted file with key material.
     """
     with _open_msl(msl_path) as reader:
         return {"tag_status": reader.tag_status.value}
@@ -505,12 +441,10 @@ def probe_tag_status_with_key(
     body: TagStatusUnlockRequest,
     session: ToolSession = Depends(get_tool_session),
 ):
-    """Probe AEAD tag status with caller-supplied key material (spec §10).
+    """Read the tag status using the supplied key material.
 
-    Opens an UNCACHED reader with the supplied key/passphrase/KEM private
-    key, reads the verification outcome, and closes immediately. Key
-    material is never cached or logged. A wrong key surfaces as
-    ``corrupted`` rather than an error.
+    Use an uncached reader. Report a cryptographic error as
+    ``corrupted``. Invalid hex returns HTTP 400.
     """
     from memdiver.msl.enums import TagStatus
     from memdiver.msl.reader import MslReader
@@ -756,11 +690,12 @@ def detect_format_endpoint(
     kem_key_hex: str | None = None,
     session: ToolSession = Depends(get_tool_session),
 ):
-    """Detect binary format and return navigation tree.
+    """Detect a binary format and build its navigation tree.
 
-    When ``force_format`` is provided, the server skips magic-byte
-    detection and uses the caller's choice (validated against the
-    Kaitai registry's available formats).
+    Report the detected format even if *force_format* selects a
+    different parser. A forced format must be available in the
+    Kaitai registry. The parser reads up to 64 KiB from the requested
+    raw file offset.
     """
     from pathlib import Path
 

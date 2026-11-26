@@ -48,28 +48,11 @@ UPLOAD_DIR_UNCONFIGURED = "upload_dir_unconfigured"
 
 
 def upload_dir_or_409() -> Path:
-    """Return the configured upload dir, creating it 0o700 if absent.
+    """Return the configured upload directory and create it when needed.
 
-    Raises HTTP 409 when unconfigured. ``upload_dir`` is configure-on-first-use
-    (see api/config.py): there is deliberately no fallback, because the field is
-    also the containment root for every write-path check, so a permissive
-    default would silently widen those checks instead of failing.
-
-    409 and not 400 (the request is perfectly well-formed — the *server* is
-    unconfigured) and not 500 (nothing is broken; the user just has to choose).
-    The frontend keys off this exact status.
-
-    Raised as an ``HTTPException`` rather than a ``CapabilityError``: the global
-    handler in api/main.py renders the latter as ``{error, code, category}``,
-    which the frontend's ``uploadFile`` cannot unwrap, whereas all three
-    consumer routers already speak ``{"detail": ...}``. The detail is a
-    token-prefixed plain STRING, not a dict — ``client.ts`` does
-    ``JSON.parse(body).detail ?? body`` into a ``string``, so a dict would
-    render as ``[object Object]``.
-
-    Usable both as a FastAPI ``Depends`` (pcaps, which always needs it) and as
-    a plain call inside a conditional branch (dumps / export-keylog, which need
-    it only when the caller supplied an output path).
+    If no directory is configured, raise HTTP 409 with the
+    ``upload_dir_unconfigured`` token at the start of the detail text.
+    The Web client uses that token to open the storage setting.
     """
     from memdiver.api.upload_dir import ensure_ready
 

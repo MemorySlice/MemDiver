@@ -1,18 +1,14 @@
-"""``.mdview`` view descriptors: a full-image view as a small real file (plan D2).
+"""Store a physical, kernel, or process view of a memory image.
 
-Dump references stay real file paths. Instead of a URI grammar (which ~30
-``exists()``/path-policy/cache sites would reject), a view of a memory image is
-a small text file whose first line is :data:`MAGIC` and whose remainder is
-JSON::
+A descriptor starts with ``MEMDIVER-VIEW/1`` and contains a JSON
+object. For example::
 
     MEMDIVER-VIEW/1
     {"image": "alma-9.lime", "image_sha256": "...", "view": "process", "pid": 22176,
      "profile": {"isf": "...", "sha256": "...", "origin": "pakunoda"}}
 
-``open_dump`` detects the magic and returns a
-:class:`~memdiver.core.image.sources.Vol3LayerSource`. A relative ``image`` (or
-profile ``isf``) path is resolved against the descriptor's own directory, so a
-case directory can be moved as a whole.
+Resolve relative image and profile paths against the descriptor's
+directory. The dump reader opens the view using this metadata.
 """
 
 from __future__ import annotations
@@ -45,21 +41,23 @@ class ProfileRef:
     origin: str = "explicit"   # explicit | cache | draft | pakunoda | vol3
 
     def to_dict(self) -> Dict[str, Any]:
+        """Return the profile path, hash, and source for serialization."""
         return {"isf": self.isf, "sha256": self.sha256, "origin": self.origin}
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "ProfileRef":
+        """Read a profile reference and default its source to explicit."""
         return cls(str(data["isf"]), data.get("sha256"), data.get("origin", "explicit"))
 
 
 @dataclass(frozen=True)
 class PagingSpec:
-    """Manual paging parameters (no-ISF kernel view, or overriding detection).
+    """Describe the paging configuration for a kernel address view.
 
-    ``format`` is a pakunoda ``PagingFormat`` as a dict, for architectures whose
-    paging pakunoda does not state (arm32, mips, ...); otherwise the format comes
-    from ``arch``/``va_bits``/``page_size``. ``kernel_va_start`` is the lowest
-    kernel VA the no-ISF view enumerates (default per architecture).
+    *pgd_phys* is the physical page-table root. *format* can hold an
+    explicit pakunoda paging format. Otherwise the view derives it
+    from the architecture, address width, and page size.
+    *kernel_va_start* can set the lowest enumerated kernel address.
     """
 
     pgd_phys: Optional[int] = None
@@ -71,6 +69,7 @@ class PagingSpec:
     kernel_va_start: Optional[int] = None
 
     def to_dict(self) -> Dict[str, Any]:
+        """Return the paging fields used by the view descriptor."""
         return {"pgd_phys": self.pgd_phys, "arch": self.arch,
                 "va_bits": self.va_bits, "page_size": self.page_size,
                 "endian": self.endian, "format": self.format,
@@ -78,6 +77,7 @@ class PagingSpec:
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "PagingSpec":
+        """Read paging fields with a default page size of 4096 and little-endian byte order."""
         return cls(data.get("pgd_phys"), data.get("arch"), data.get("va_bits"),
                    int(data.get("page_size", 4096)), str(data.get("endian", "little")),
                    data.get("format"), data.get("kernel_va_start"))
@@ -85,7 +85,11 @@ class PagingSpec:
 
 @dataclass(frozen=True)
 class ViewDescriptor:
-    """One view of one memory image. ``capture_id`` is the image's sha256."""
+    """Identify an image and the address space exposed by its view.
+
+    A process view requires a PID and profile. A kernel view requires
+    a profile or paging parameters. Only process views accept a PID.
+    """
 
     image: str
     image_sha256: str
@@ -106,6 +110,7 @@ class ViewDescriptor:
 
     @property
     def capture_id(self) -> str:
+        """Return the image SHA-256 shared by all views of the capture."""
         return self.image_sha256
 
     def image_path(self, descriptor_path: Path) -> Path:
@@ -113,9 +118,11 @@ class ViewDescriptor:
         return _resolve(self.image, descriptor_path)
 
     def isf_path(self, descriptor_path: Path) -> Optional[Path]:
+        """Resolve the profile path against the descriptor directory when present."""
         return _resolve(self.profile.isf, descriptor_path) if self.profile else None
 
     def to_dict(self) -> Dict[str, Any]:
+        """Serialize the image and view and include optional fields when present."""
         out: Dict[str, Any] = {"image": self.image, "image_sha256": self.image_sha256,
                                "view": self.view.value}
         if self.pid is not None:
@@ -128,6 +135,7 @@ class ViewDescriptor:
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "ViewDescriptor":
+        """Build and validate a view descriptor from decoded JSON fields."""
         profile = data.get("profile")
         paging = data.get("paging")
         return cls(
@@ -148,6 +156,7 @@ class ViewDescriptor:
 
     @classmethod
     def read(cls, path: Path) -> "ViewDescriptor":
+        """Read a UTF-8 descriptor and parse its JSON after checking the version line."""
         text = Path(path).read_text(encoding="utf-8")
         first, _, body = text.partition("\n")
         if first.strip() != MAGIC:

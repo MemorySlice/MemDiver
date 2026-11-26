@@ -1,7 +1,4 @@
-"""Pure Python investigation engine for analyzing specific memory regions.
-
-Stdlib-only. Computes entropy, checks variance/hits, extracts strings.
-"""
+"""Inspect bytes, entropy, strings, and matching findings near a capture offset."""
 
 import logging
 from dataclasses import dataclass, field
@@ -59,10 +56,12 @@ def analyze_region(
     variance: Optional[list] = None,
     hits: Optional[list] = None,
 ) -> RegionReport:
-    """Analyze a memory region around the given offset.
+    """Inspect the bytes around *offset*.
 
-    Extracts a neighborhood, computes entropy, checks variance and
-    hit coverage, and extracts printable strings.
+    Clip the neighborhood to the data boundaries. Report its entropy and
+    printable strings. Include variance at the offset when supplied and
+    all findings that contain the offset. Raise ``IndexError`` if the
+    offset lies outside *data*.
     """
     half = window // 2
     start = max(0, offset - half)
@@ -104,7 +103,10 @@ def analyze_region(
 def find_pattern(
     data: bytes, pattern: bytes, max_results: int = 100,
 ) -> List[int]:
-    """Find all offsets of a byte pattern in data, up to max_results."""
+    """Return up to *max_results* matching offsets in ascending order.
+
+    Matches can overlap. An empty pattern returns no offsets.
+    """
     if not pattern or not data:
         return []
     offsets: List[int] = []
@@ -119,13 +121,7 @@ def find_pattern(
 
 
 def parse_hex_pattern(text: str) -> Optional[bytes]:
-    """Parse hex string ("48 65 6c" or "deadbeef") into bytes, or None.
-
-    Delegates to ``core.needle.parse_needle`` so this agrees byte for byte
-    with the search box and with ``locate_key``, but keeps its own
-    ``None``-instead-of-raise contract: callers here treat an unparseable
-    pattern as "no pattern", not as an error to report.
-    """
+    """Parse a hexadecimal string as bytes. Return ``None`` for blank or invalid input."""
     if not text.strip():
         return None
     try:

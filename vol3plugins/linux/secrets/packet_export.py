@@ -214,9 +214,13 @@ def _pe_order_key(entry):
 
 
 def export_entries(records, meta=None):
-    """The packets of *records*: deduplicated by identity (protocol, tag, seq), ordered by
-    synthetic time base / protocol / key / direction / seq, numbered from 1, each with its
-    ``time`` block. JSON-ready except the private ``_pe_*`` keys (stripped on write)."""
+    """Deduplicate packets and number the entries from one in synthetic time order.
+
+    The duplicate key is protocol, tag bytes and sequence number.
+    Each entry has a synthetic timestamp and an empty captured packet-time
+    field. Internal ``_pe_*`` fields support the writers, which remove them
+    from the public index.
+    """
     meta = dict(meta or {})
     entries = [_pe_entry(group, meta) for group in _pe_group(list(records))]
     for entry in entries:
@@ -283,13 +287,16 @@ def _pe_index(entries, meta, files):
 
 
 def write_raw_and_index(records, out_dir, meta=None, entries=None):
-    """Write ``<n>.bin`` (plaintext), ``<n>.wire.bin`` (wire form, when known) and
-    ``packets.json`` for the verified *records* into *out_dir* (created if missing).
-    *entries*: ``export_entries(records, meta)`` when the caller already has them.
+    """Write verified plaintext packets, available wire bytes, and their index.
 
-    Returns ``{"status": "written", "reason": None, "out_dir", "index", "packets", "files"}``
-    or ``{"status": "refused", "reason": ...}`` -- when *out_dir* already holds export files
-    (never overwritten) or a write fails; never raises for either.
+    Each packet writes ``<n>.bin`` and, if its wire bytes are available,
+    ``<n>.wire.bin``. Create the output directory when needed. Pass
+    ``entries`` to reuse previously computed export entries.
+
+    A successful result contains the output directory, index, packet
+    count, and paths. Existing export files or an I/O failure return
+    a refusal and reason. Files already created may remain after a
+    failure.
     """
     meta = dict(meta or {})
     refusal = _pe_dir_refusal(out_dir)
@@ -499,12 +506,14 @@ _PE_INTERFACE_DESCRIPTIONS = {
 
 
 def write_pcapng(records, path, meta=None, entries=None):
-    """Write the verified *records* as pcapng to *path* (:data:`PCAPNG_FRAMING` says what is
-    synthetic); *entries*: ``export_entries(records, meta)`` when the caller already has them.
-    Returns ``{"status": "written", "reason": None, "path", "entries" (packets), "blocks"
-    (pcapng packet blocks, banners included), "synthetic_banners", "interfaces",
-    "skipped"}`` or ``{"status": "refused", "reason": ...}`` -- when *path* exists (never
-    overwritten) or the write fails; never raises for either."""
+    """Write verified packets to a new pcapng file.
+
+    Pass ``entries`` to reuse previously computed export entries.
+    See the framing metadata for fields synthesized by the exporter.
+    The result reports entry and block counts, synthetic banners,
+    interfaces, and skipped entries. An existing destination or
+    an I/O failure returns a refusal and reason.
+    """
     if os.path.lexists(path):
         return _pe_result("refused", "%s exists; refusing to overwrite" % path)
     entries = export_entries(records, meta) if entries is None else entries

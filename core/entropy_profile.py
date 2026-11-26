@@ -1,16 +1,7 @@
-"""Compact, array-backed sliding-window entropy profile.
+"""Store a sliding-window entropy profile in compact arrays.
 
-``compute_entropy_profile`` used to return ``list(zip(offsets, entropies))``:
-one Python tuple + int + float per window position, roughly 120 bytes each.
-On a step-1 scan of a multi-hundred-MB dump that is tens of GB of objects.
-
-:class:`EntropyProfile` keeps the same data in two numpy arrays (16 bytes per
-position) while still behaving as a read-only sequence of ``(int, float)``
-tuples, so every existing consumer (``for off, ent in profile``,
-``profile[i][1]``, ``profile[-1][0]``, ``len(profile)``, ``if not profile``,
-``profile == [...]``) keeps working unchanged and sees plain Python scalars --
-which keeps JSON serialisation of derived payloads byte-identical. Hot
-consumers can skip the per-item boxing via :meth:`EntropyProfile.as_arrays`.
+Iterating yields Python offset and entropy pairs. Use the array
+accessor for vector operations without making a list of pairs.
 """
 
 from collections.abc import Sequence
@@ -32,11 +23,12 @@ def _readonly(array: np.ndarray, dtype) -> np.ndarray:
 
 
 class EntropyProfile(Sequence):
-    """Read-only sequence of ``(offset, entropy)`` pairs backed by numpy arrays.
+    """Store matching arrays of window offsets and entropy values.
 
-    Attributes:
-        offsets: ``int64`` window start offsets, ascending.
-        values: ``float64`` Shannon entropy (bits/byte) per window.
+    Offsets are 64-bit integers and entropy is stored as 64-bit
+    floating-point bits per byte. Keep the input order. The arrays
+    exposed by the profile are read-only views, so callers with
+    shared writable input arrays must keep that data stable.
     """
 
     __slots__ = ("offsets", "values")

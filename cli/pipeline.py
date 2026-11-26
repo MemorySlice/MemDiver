@@ -1,4 +1,8 @@
-"""Search-reduce/brute-force/n-sweep/auto-floor/emit-plugin/export/KEM/import-dir/verify CLI commands, extracted from cli.main (P3.1)."""
+"""Run CLI pipeline stages, exports, verification, and bulk imports.
+
+Send machine-readable results to stdout or the requested output path.
+Use stderr for progress and diagnostics when a stage reports them.
+"""
 
 import argparse
 import json
@@ -556,29 +560,11 @@ def _cmd_emit_plugin(args: argparse.Namespace) -> int:
 
 
 def _cmd_export(args: argparse.Namespace) -> int:
-    """Export a byte pattern from dump files as YARA/JSON/Volatility3.
+    """Export a byte pattern as YARA, JSON, or a Volatility plugin.
 
-    Thin CLI adapter over the ``app`` producers
-    :func:`memdiver.app.tools_pipeline.export_pattern` (auto) and
-    :func:`memdiver.app.tools_pipeline.manual_export_pattern` (manual).
-    The producers own the consensus → pattern pipeline, so the
-    CLI and the HTTP API cannot drift. Prior to PR 4 this command had
-    its own copy of the pipeline that:
-
-    1. Opened DumpSource objects via ``open_dump(p)`` without calling
-       ``.open()`` on them, so ``MslDumpSource.get_reader()`` raised
-       ``RuntimeError("MslDumpSource not opened; use context manager")``
-       on any MSL input — effectively crashing ``memdiver export --auto``
-       outright for the ``.msl`` file type.
-    2. Fed the aligned memory-relative offsets from ``build_from_sources``
-       into ``StaticChecker.check(dump_paths, offset, length)`` which
-       reads **raw file bytes** at those offsets. The bytes that came
-       back were not the bytes at the memory offset — they were
-       arbitrary file content that happened to sit at the same numeric
-       position. Latent bug; never triggered because (1) killed the
-       command first.
-
-    Both bugs are closed here by delegation to the service.
+    Automatic mode locates a candidate through the shared analysis
+    service. Manual mode uses the supplied offset and length. Let the
+    export service resolve offsets against the selected dump views.
     """
     from memdiver.app.export_service import AnalysisServiceError
     from memdiver.app.tools_pipeline import export_pattern, manual_export_pattern
@@ -980,17 +966,10 @@ def _cmd_scan_yara(args: argparse.Namespace) -> int:
 
 
 def _yara_rule_source_from_args(args: argparse.Namespace) -> Optional[str]:
-    """Read ``--rule-source`` as rule TEXT, or ``None`` when it was not given.
+    """Read inline YARA source or return None when the flag is absent.
 
-    ``None`` -- not ``""`` -- is what selects the producer's ``rule_paths``
-    form, so "flag omitted" and "flag given as an empty string" stay
-    distinguishable: an empty rule source is a libyara compile error the
-    operator should see, not a silent fall-through to the other input form.
-
-    Note that unlike ``--pairs`` this deliberately does NOT try the value as a
-    file path first. Rule FILES have their own flag (``--rule-file``, which is
-    what the producer compiles per-namespace), and quietly reading a file here
-    would collapse the two input forms the producer keeps apart.
+    Pass an explicit empty string through to the compiler. Use the
+    rule-file option for files.
     """
     raw = getattr(args, "rule_source", None)
     return None if raw is None else str(raw)
@@ -1195,25 +1174,12 @@ def _cmd_export_keylog(args: argparse.Namespace) -> int:
 
 
 def _cmd_inspect_pcap(args: argparse.Namespace) -> int:
-    """Summarise the TLS sessions in a capture (the pcap arm/validate step).
+    """Summarize the TLS sessions in a packet capture.
 
-    Routes the compute through ``app.tools_pipeline.inspect_pcap`` — the same
-    producer the HTTP ``POST /api/pcaps/validate`` route and the MCP
-    ``inspect_pcap`` tool use, so the summary has ONE implementation. Prints the
-    JSON summary to ``--output`` (or stdout). A missing ``pcap`` extra or an
-    unreadable capture raises a ``CapabilityError`` the main-loop backstop
-    renders to stderr + a category exit code.
-
-    ``--fields`` additionally reports each session's byte-addressable protocol
-    fields with their wire provenance, plus the top-level ``field_index`` — the
-    catalogue an operator reads to pick a ``locate-key --pcap-field`` id. Off by
-    default, so the plain summary costs one read of the capture as before.
-
-    ``--protocols`` adds the top-level ``protocols`` inventory — what the
-    capture holds and which ``--resource-type`` (if any) can decrypt each. It is
-    the flag to reach for when ``session_count`` is 0: that zero says the
-    capture has no TLS, not that it is empty. Also off by default, and it never
-    fails the command — an unrecognisable capture simply reports no candidates.
+    Use ``--fields`` for byte-addressable protocol fields and their wire
+    provenance. Use ``--protocols`` for the wider protocol inventory. An
+    empty TLS session list can occur in a capture with other protocols.
+    Write the structured summary to stdout or the requested output file.
     """
     from memdiver.app.tools_pipeline import inspect_pcap
 
@@ -1410,43 +1376,20 @@ _VERIFY_PLUGIN_EXIT = {
 
 
 def _verify_plugin_source_from_args(args: argparse.Namespace) -> Optional[str]:
-    """Read ``--plugin-source`` as plugin TEXT, or ``None`` when not given.
+    """Read inline plugin text, preserving an explicit empty string.
 
-    ``None`` -- not ``""`` -- is what selects the producer's ``plugin_path``
-    form, exactly as ``_yara_rule_source_from_args`` keeps "flag omitted" and
-    "flag given empty" apart.
-
-    It deliberately does NOT try the value as a path first. An emitted plugin's
-    source is ~20 KB, which is longer than ``NAME_MAX`` on every ordinary
-    filesystem, and ``Path.is_file()`` RAISES ``OSError`` (ENAMETOOLONG) rather
-    than returning ``False`` for such a value -- so a path-first read here would
-    be a crash waiting for the first realistic input. The producer's own
-    ``plugin_path`` check carries the same guard for the mirror-image mistake.
+    Read source files through the separate plugin path option.
     """
     raw = getattr(args, "plugin_source", None)
     return None if raw is None else str(raw)
 
 
 def _cmd_verify_plugin(args: argparse.Namespace) -> int:
-    """RUN a MemDiver-emitted Volatility3 plugin over N dumps.
+    """Run an emitted Volatility plugin against the selected dumps.
 
-    Routes through ``app.tools_pipeline.verify_vol3_plugin`` -- the same
-    producer the HTTP ``POST /api/scan/verify-plugin`` route and the MCP
-    ``verify_vol3_plugin`` tool use.
-
-    A top-level command rather than an ``inspect`` action, for ``scan-yara``'s
-    reasons: the ``inspect`` group is single-dump, session-first and
-    ``ServiceResult``-shaped, none of which an N-dump verification can express.
-
-    The full payload goes to ``--output``; the verdict line, the RUNTIME line
-    and the diagnostics go to STDERR. The runtime line is not decoration -- it
-    names the mode and the RESOLVED framework version, and on a machine holding
-    several Volatility3 trees that is the difference between a reproducible
-    result and a number.
-
-    Exit codes are :data:`_VERIFY_PLUGIN_EXIT`: ``0`` fired, ``3`` measured
-    absence, ``2`` inconclusive or nothing run. The full payload is written in
-    every case -- a non-zero exit is a verdict, not a failure.
+    Write the full result as JSON. Print the verdict, resolved runtime
+    version, and diagnostics to stderr. Return 0 for a hit, 3 for a
+    measured absence, or 2 for an inconclusive or unrun check.
     """
     from memdiver.app.tools_pipeline import verify_vol3_plugin
 

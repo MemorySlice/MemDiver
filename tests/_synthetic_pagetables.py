@@ -1,4 +1,4 @@
-"""Synthetic x86_64 4-level page tables in a bytes buffer, driving a REAL vol3 Linux layer.
+"""Build x86-64 page tables for a Volatility 3 Linux layer.
 
 ``PageTables`` allocates table frames from a bump allocator inside a physical buffer and
 writes entries exactly as Linux does (PROT_NONE PFNs inverted, swap entries non-present

@@ -1,8 +1,7 @@
 """PageStateMap decoder using run-length encoded intervals.
 
 Decodes the 2-bit-per-page bitmap into compact PageInterval objects
-instead of per-page lists. A 1GB region with all pages captured
-produces 1 interval instead of 262,144 Python objects.
+instead of per-page lists. A 1 GiB region of captured 4 KiB pages uses one interval for 262,144 pages.
 """
 
 import logging
@@ -104,9 +103,11 @@ def iter_captured_ranges(
     base_addr: int,
     page_size: int,
 ) -> Iterator[Tuple[int, int, memoryview]]:
-    """Yield (virtual_addr, length, data) for each contiguous captured run.
+    """Yield the virtual address, byte length, and data view of each captured run.
 
-    Accepts either List[PageInterval] or List[PageState] for backward compat.
+    The page map can contain intervals or individual page states. Pass the
+    captured page bytes in their stored order. Uncaptured pages contribute
+    to the virtual address calculation only.
     """
     if not page_states_or_intervals:
         return
@@ -127,7 +128,7 @@ def _iter_from_intervals(
     base_addr: int,
     page_size: int,
 ) -> Iterator[Tuple[int, int, memoryview]]:
-    """Core iteration over intervals — clean and simple."""
+    """Walk virtual page intervals while advancing through captured data only."""
     view = memoryview(page_data)
     data_offset = 0
     for iv in intervals:
@@ -181,8 +182,8 @@ def get_region_page_data(reader, region) -> bytes:
     """Read the captured page data for a region, handling compressed blocks.
 
     Skips the region block's fixed header (0x20) and its 8-byte-padded
-    PageStateMap, then returns exactly the captured-page bytes. Shared by
-    string and key extraction so the offset math stays in one place.
+    PageStateMap, then returns the available bytes in the captured-page stream. A truncated
+    payload can return fewer bytes than the map describes.
     """
     payload = reader.read_block_payload(region.block_header)
     map_bytes = ((region.num_pages + 3) // 4 + 7) & ~7

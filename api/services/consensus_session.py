@@ -1,8 +1,8 @@
-"""Incremental consensus-session state for the FastAPI API.
+"""Keep consensus sessions in server process memory.
 
-Each session wraps a ``ConsensusVector`` in its incremental mode: the caller
-starts a session, folds dumps in one at a time, and finalizes when done.
-State is kept in-process; a 30-minute idle TTL sweep drops orphaned sessions.
+Incremental sessions accept one capture at a time. One-shot builds
+can register a completed session. The manager removes sessions
+after the configured idle period, 30 minutes by default.
 """
 
 from __future__ import annotations
@@ -35,16 +35,11 @@ class ConsensusSession:
         self.last_used_at = time.time()
 
     def live_stats(self) -> Dict[str, Any]:
-        """Mean / max variance and the top-5 offsets, computed slab by slab.
+        """Report mean variance, peak variance, and up to five top offsets.
 
-        Never materialises the full variance vector: each slab of at most
-        ``PAIRWISE_LEAF`` positions is written into one reusable buffer
-        (``m2 / n`` during an incremental build, a slice of the finalized
-        vector afterwards). ``mean_variance`` and ``max_variance`` are
-        bit-identical to ``variance.mean()`` / ``variance.max()`` (the slabs
-        follow numpy's pairwise-summation tree). ``top_offsets`` is sorted by
-        descending variance; ties are broken by ascending offset (the old
-        ``argpartition`` tie order was unspecified).
+        Use a bounded slab reader for supported vectors. For equal
+        variance in that path, order offsets from low to high. Use a
+        materialized summary for other vector types.
         """
         source = _LiveVarianceSource.of(self.matrix)
         if source is None:
@@ -67,7 +62,7 @@ class _LiveVarianceSource:
 
     @classmethod
     def of(cls, matrix: ConsensusVector) -> "Optional[_LiveVarianceSource]":
-        """Source for ``matrix``, or None when only the legacy path applies."""
+        """Adapt a supported variance vector or incremental state to slab reads."""
         import numpy as np
 
         try:
@@ -120,7 +115,7 @@ def _live_stats_slabbed(source: _LiveVarianceSource) -> Dict[str, Any]:
 
 
 def _live_stats_materialized(variance) -> Dict[str, Any]:
-    """Original whole-vector implementation (fallback for unusual dtypes)."""
+    """Summarize a materialized vector when slab access is unavailable."""
     if len(variance) == 0:
         return {
             "mean_variance": 0.0,
@@ -142,7 +137,7 @@ def _live_stats_materialized(variance) -> Dict[str, Any]:
 
 
 class ConsensusSessionManager:
-    """In-memory dict keyed by UUID with a lazy TTL sweep."""
+    """Store consensus sessions by ID and remove idle entries on access."""
 
     def __init__(self, ttl_seconds: float = _DEFAULT_TTL_SECONDS) -> None:
         self._sessions: Dict[str, ConsensusSession] = {}
@@ -150,12 +145,7 @@ class ConsensusSessionManager:
         self._lock = threading.Lock()
 
     def begin(self, size: int, region_filter: Optional[str] = None) -> ConsensusSession:
-        """Start an incremental session.
-
-        ``region_filter`` (``to_note()`` string) is recorded on the matrix:
-        every path folded in later is read through that view filter, and any
-        window re-read of the finished build uses it too.
-        """
+        """Start a session with the requested width and region filter."""
         self._sweep()
         matrix = ConsensusVector()
         matrix.build_incremental(size)
@@ -173,15 +163,7 @@ class ConsensusSessionManager:
         return session
 
     def register(self, matrix: ConsensusVector) -> ConsensusSession:
-        """Store an already-built (one-shot) ``ConsensusVector`` and return its session.
-
-        Unlike :meth:`begin` + :meth:`add_dump` (incremental Welford), this keeps
-        the result of a one-shot ``build_from_sources`` so the
-        ``/analysis/consensus`` endpoint's range queries no longer have to stash
-        state on a process-wide singleton. Each build gets its own id, so
-        concurrent clients can never read each other's results. The session is
-        marked finalized; the idle TTL sweep reclaims it.
-        """
+        """Register an existing consensus vector as a finalized session."""
         self._sweep()
         now = time.time()
         session = ConsensusSession(

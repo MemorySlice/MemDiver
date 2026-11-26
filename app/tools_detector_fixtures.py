@@ -1,30 +1,12 @@
-"""Detector fixtures: run, add, list, remove (plan T3.7, D13).
+"""Run and manage fixtures for YARA rules and key finders.
 
-The ``detector_fixtures.*`` capabilities. This generalises the oracle smoke test
-(:mod:`memdiver.app.oracle_smoke_test`: a positive control and decoys with a
-known-correct verdict, so "the detector finds nothing" cannot be mistaken for
-"the detector works") to YARA rules and key finders, in the shape the vol3 plugin
-fixtures established (:mod:`memdiver.app.tools_vol3_fixtures`): stored in the case,
-a ``pass`` / ``fail`` / ``indeterminate`` verdict, the newest one kept as
-``last_verdict``. The stores are shared with the vol3 fixtures (the safe-directory,
-archive-on-overwrite and atomic-write primitives of the plugin store); the
-PREDICATES are not, because a vol3 predicate asserts table rows and a detector
-fixture asserts byte offsets in a sample.
+A fixture checks the expected byte offsets in a known sample or
+confirms that a decoy produces no matches. A detector passes when
+every applicable fixture passes. A contradiction gives a failure.
+Missing or unevaluable fixtures can give an indeterminate result.
 
-Verdict vocabulary — the same words, so one UI badge shows both:
-
-* ``pass`` — every fixture held (positives found exactly where expected, decoys
-  silent);
-* ``fail`` — a fixture was contradicted: a missing or extra match, or a detector
-  that does not compile / raises on the sample;
-* ``indeterminate`` — nothing could be proven: NO fixtures apply (never a silent
-  pass), the sample could not be read (or was not wholly captured: a padded byte
-  is never evidence), or the YARA engine is unavailable.
-
-A key-finder fixture runs the registry algorithm over the sample bytes with the
-fixture's ``params`` (call-level ``params`` win). A YARA fixture names a RULE; the
-rule text under test is the ``artifact`` of the run, so a fixture keeps applying as
-the rule is edited. Offsets are relative to the sample.
+Store case fixtures and view the last verdict from a default run.
+Offsets in expectations are relative to the sample.
 """
 
 from __future__ import annotations
@@ -292,14 +274,16 @@ def detector_fixtures_run_result(
     artifact_kind: str, artifact: str, fixtures: Optional[List[Dict[str, Any]]] = None,
     params: Optional[Dict[str, Any]] = None, case_dir: Optional[str] = None,
 ) -> "ServiceResult":
-    """Run the fixtures of one detector; verdict ``pass`` / ``fail`` / ``indeterminate``.
+    """Run the fixtures for one detector and report their verdicts.
 
-    ``artifact`` is a key-finder name (``artifact_kind="keyfinder"``) or the YARA
-    rule SOURCE under test (``"yara"``). ``fixtures`` (inline definitions) replaces
-    the default selection — the bundled fixtures plus, with ``case_dir``, the stored
-    ones that name this finder / one of this source's rules. ``params`` override each
-    key-finder fixture's own params. With ``case_dir`` the verdicts are stored
-    (``recorded``) and reported later as ``last_verdict``.
+    For ``artifact_kind="keyfinder"``, pass the finder name as *artifact*.
+    For ``artifact_kind="yara"``, pass the rule source. Inline *fixtures*
+    replace the default bundled and case fixture selection. Call-level
+    *params* override key-finder fixture parameters.
+
+    With *case_dir*, a default run records its verdicts for later queries.
+    Runs with inline fixtures or parameter overrides do not replace those
+    records.
     """
     _check_kind(artifact_kind)
     if not isinstance(artifact, str) or not artifact.strip():

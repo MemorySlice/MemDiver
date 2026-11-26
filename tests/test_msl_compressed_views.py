@@ -1,9 +1,8 @@
-"""``vas`` / ``va`` / ``read_range`` / ``find`` on COMPRESSED .msl regions.
+"""Check that compressed MSL regions expose the captured plaintext bytes.
 
-The captured-run index used to point compressed runs at their ON-DISK bytes,
-so every byte view of a zstd/lz4 region served codec output. Each test below
-compares against the plaintext memory the file was written from, for files
-written by MemDiver (multi-region, with FAILED/UNMAPPED gaps) and by memslicer.
+Compare packed and virtual views, range reads, and searches with
+the original captured bytes. Exercise failed and unmapped pages
+as well as captures written by memslicer.
 """
 
 from __future__ import annotations

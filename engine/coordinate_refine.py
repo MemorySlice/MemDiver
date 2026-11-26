@@ -1,24 +1,10 @@
-"""Correspondence / alignment-quality diagnostics (C2).
+"""Estimate positional agreement across aligned captures.
 
-Before a variance floor means anything, the SAME aligned offset must refer to
-the SAME logical structure across all N captures.  Allocation-order jitter
-breaks that: a fixed offset lands on the key in some runs and on a neighbour in
-others, so the observed variance is a mixture (the master-equation dilution).
-
-This module measures, per region, HOW positionally stable the high-entropy
-content is across the N captures — a ground-truth-free score in [0,1]:
-
-    ~1.0  the same structure sits at the same place in every run (module-relative
-          alignment suffices; a floor is meaningful);
-    ~0.0  offsets are not reliably comparable (a no-hit must NOT be read as the
-          key being absent → the caller gates the verdict to INCONCLUSIVE).
-
-It uses a bounded-lag normalized cross-correlation (NCC) of a high-entropy
-*anchor* window (cheap; O(N * window * max_lag)), NOT a full-region FFT.  The
-score combines peak height (is there a real match?) with peak-LAG consistency
-(does the match sit at the same offset across runs?).  Actual re-registration —
-shifting each run so p_i -> 1 — is the deferred consensus-time build; this only
-scores and reports.
+Use the highest-entropy reference window as an anchor. Search for it
+within a bounded distance in each run. The score combines correlation
+strength and agreement between the best shifts. A low score limits what
+a no-hit result can establish about the region. The check leaves all
+capture coordinates intact.
 """
 from __future__ import annotations
 
@@ -60,10 +46,9 @@ def _zscore(x: np.ndarray) -> np.ndarray:
 
 def _ncc_best_lag(anchor: np.ndarray, signal: np.ndarray,
                   max_lag: int) -> tuple:
-    """Best-lag normalized cross-correlation of ``anchor`` within ``signal``.
+    """Return the best shift and normalized correlation around the signal center.
 
-    Returns (best_lag, peak_ncc in [-1,1]).  ``signal`` must be at least
-    ``anchor.size + 2*max_lag`` long, with the aligned position at its centre.
+    Evaluate only shifts for which the full anchor fits in the signal.
     """
     a = _zscore(anchor)
     w = anchor.size
@@ -81,7 +66,7 @@ def _ncc_best_lag(anchor: np.ndarray, signal: np.ndarray,
 
 
 def _pick_anchor(reference_region: np.ndarray, window: int) -> int:
-    """Offset (within the region) of the highest-entropy anchor window."""
+    """Return the offset of the first window with the highest entropy."""
     prof = compute_entropy_profile(reference_region.tobytes(), window=window, step=window)
     if not prof:
         return 0
@@ -97,10 +82,12 @@ def correspondence_score(
     max_lag: int = 64,
     lag_tol: int = 1,
 ) -> CorrespondenceResult:
-    """Per-region positional-stability score in [0,1] over N captures.
+    """Score positional agreement for one region across captures.
 
-    ``region_stack`` is an (N, L) uint8 matrix: the SAME region across the N
-    runs.  Run 0 is the reference; its highest-entropy window is the anchor.
+    Pass one row of bytes per capture in *region_stack*. Use the first row
+    as the reference. The score multiplies the mean peak correlation,
+    clamped to zero through one, by the fraction of best shifts within
+    *lag_tol* bytes of the median.
     """
     region_stack = np.asarray(region_stack, dtype=np.uint8)
     if region_stack.ndim != 2 or region_stack.shape[0] < 2:

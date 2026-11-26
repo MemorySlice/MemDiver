@@ -1,10 +1,9 @@
-"""Heap allocator awareness: chunk layouts, free lists and byte roles.
+"""Inspect allocator metadata in a captured process.
 
-Public data model (:mod:`.model`), platform / memory-map discovery
-(:mod:`.platform`), VA-addressed reads over any dump source
-(:mod:`.memory`), the allocator registry (:mod:`.registry`), allocator
-detection (:mod:`.detect`) and the one analysis facade every caller uses
-(:func:`.analyze.analyze_heap`).
+Use :func:`.analyze.analyze_heap` to get a layout with allocator evidence
+and coverage. Use :mod:`.model` to inspect chunks and byte roles. Parsers
+use :mod:`.platform` for mappings and :mod:`.memory` for captured bytes.
+Use :mod:`.registry` to register allocator implementations.
 """
 
 from .analyze import (analyze_heap, clear_heap_cache, heap_cache_size,

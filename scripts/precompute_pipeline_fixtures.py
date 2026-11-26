@@ -147,7 +147,7 @@ def build_events(report: dict, task_id: str) -> list[dict]:
 
 
 def build_run_record(report: dict, task_id: str) -> dict:
-    """A minimal TaskRecord. The Playwright test doesn't currently hit
+    """A minimal TaskRecord. The Playwright test does not currently hit
     the backend for this id; kept so the JSON is self-describing.
     """
     return {

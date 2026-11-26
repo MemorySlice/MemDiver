@@ -1,11 +1,7 @@
-"""The byte-skip PageStateMap decoder against the per-page loop it replaced.
+"""Compare the byte-wise PageStateMap decoder with a per-page reference.
 
-``decode_page_intervals`` used to walk every page in Python (and
-``decode_page_state_map`` ran that walk a second time to build the per-page
-list). The replacement works a map byte at a time and skips bytes that only
-continue the current run. Its output must be the old output exactly — same
-intervals, same ``PageState`` members — for every map shape, including
-truncated maps, partial last bytes, trailing padding and huge page counts.
+Check exact intervals and states for truncated maps, partial final
+bytes, trailing padding, and large page counts.
 """
 
 from __future__ import annotations

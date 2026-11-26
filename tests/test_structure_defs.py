@@ -100,7 +100,7 @@ def test_parse_structure_string():
 
 
 def test_constraints_equals():
-    """The 'equals' constraint works correctly."""
+    """Accept the expected value and reject a different value for the ``equals`` constraint."""
     # Wrong magic value
     wrong_magic = struct.pack("<IH", 0x12345678, 42) + b"\x00\x00" + b"\x00" * 4
     results = TEST_STRUCT.validate_data(wrong_magic)
@@ -211,12 +211,7 @@ def test_validate_rejects_min_max_on_bytes_field():
 
 
 def test_validate_rejects_non_list_size_choices():
-    """A non-iterable size_choices must be rejected, not crash tuple() later.
-
-    json_to_structure_def does ``tuple(f.get("size_choices", ()))``; an int
-    there raises TypeError inside the "validated" converter, so the validator
-    must catch it up front.
-    """
+    """Reject size choices when the input is not a list."""
     from memdiver.core.structure_schema import validate_structure_json
 
     data = {

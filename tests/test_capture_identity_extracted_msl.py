@@ -147,9 +147,11 @@ def test_view_without_image_sha_never_records_a_path(tmp_path):
 
 
 def test_big_endian_header_is_no_extracted_capture(tmp_path):
-    """The header peek reads the flags little-endian; that is safe because MslReader REJECTS
-    any endianness byte other than 0x01 (spec v1.1 section 3.1), so a big-endian file is
-    never an extracted capture whatever its flags (pinned for the review finding)."""
+    """Use path identity and refuse to open a capture with a big-endian header.
+
+    Extraction origin reads the flags as little-endian. A big-endian
+    header prevents it from using these flags, as required by MSL 1.1 §3.1.
+    """
     import struct
 
     from memdiver.msl.reader import MslParseError, MslReader

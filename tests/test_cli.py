@@ -396,7 +396,7 @@ class TestVerifyCommand:
         assert rc == 0  # Command succeeds but verified=false
 
     def test_verify_missing_dump(self):
-        """Missing dump file should fail."""
+        """Exit with code 1 when the dump file is missing."""
         from memdiver.cli import _cmd_verify
 
         args = argparse.Namespace(

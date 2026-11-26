@@ -1,14 +1,8 @@
-"""MSL file writer for producing valid Memory Slice binary files.
+"""Write Memory Slice captures and extension segments.
 
-Implements the Memory Slice Specification v1.0.0 (binary format 1.1)
-producer requirements (§14.1). Supports both Analysis-mode and
-Investigation-mode acquisition, three-state page maps (CAPTURED/FAILED/
-UNMAPPED), accurate capability bitmap accumulation, and spec-mandated
-block ordering (Block 0 = Process Identity / Import Provenance,
-Block 1 = Module List Index, Block 2 = System Context for Investigation).
-
-All struct layouts must match the corresponding decoders.py decoder
-for roundtrip compatibility via MslReader.
+The writer builds the capability bitmap from the queued blocks.
+Memory regions carry a four-state page map. The writer can stream
+region data to limit memory use.
 """
 
 import itertools
@@ -196,9 +190,10 @@ def _file_digest_or_zero(path: Optional[Path]) -> bytes:
 class ModuleEntrySpec:
     """One module record for add_module_list_index().
 
-    The writer assigns a UUID at write() time so the Module List Index
-    payload (Block 1) and the corresponding Module Entry block (which
-    references the Index via parent_uuid) carry matching identifiers.
+    The writer assigns any missing module UUID when the record is added.
+    The Module List Index
+    records the same UUID as the Module Entry block. The entry names
+    the index as its parent.
     """
     base_addr: int
     module_size: int
@@ -321,28 +316,17 @@ class MslEncryptionConfig:
 
 
 class MslWriter:
-    """Accumulate blocks and write a valid MSL file.
+    """Queue capture blocks and write the file in section 6.1 order.
 
-    Block-ordering policy enforced at write() time per spec §6.1:
-      * If imported=True and add_import_provenance() was called, that block
-        is emitted as Block 0 with HeaderFlag.IMPORTED set.
-      * If imported=False and add_process_identity() was called, that block
-        is emitted as Block 0. If imported=True it is dropped, unless it was
-        added with ``emit_when_imported=True``: then it follows Import
-        Provenance (spec 5.4, "after Import Provenance for imports").
-      * If add_module_list_index() was called, the index is emitted as
-        Block 1, immediately followed by one Module Entry block per
-        module, each with parent_uuid = index UUID.
-      * If investigation=True and add_system_context() was called, that
-        block is emitted as Block 2; HeaderFlag.INVESTIGATION is set in
-        the file header; CapBit.SYSTEM_CONTEXT is OR'd into the
-        capability bitmap; and any Process/Connection/Handle table blocks
-        are emitted as children with parent_uuid = system context UUID.
-      * Thread contexts, memory regions, key hints, related dumps, and any
-        other generic blocks follow in the order their add_* method was
-        called (add thread contexts first so they precede the regions).
-      * End-of-Capture, if added, is always emitted last and its file_hash
-        is finalized over the actual on-disk byte stream.
+    Place Import Provenance first for an import, or Process Identity
+    first for a live capture, when the corresponding record is present.
+    An imported Process Identity follows provenance when requested.
+    Write the module index and its entries next. In investigation mode,
+    write System Context and its tables after the modules.
+
+    Other blocks follow the order in which they were added. Add thread
+    contexts before memory regions. End of Capture closes the capture
+    segment. Registered extension segments follow it.
     """
 
     def __init__(self, path: Path, pid: int = 0,
@@ -356,14 +340,15 @@ class MslWriter:
                  timestamp_ns: Optional[int] = None,
                  clock_source: int = 0,
                  hash_algo: Optional[int] = None):
-        """*dump_uuid* / *timestamp_ns* / *clock_source* override the file
-        header fields (default: fresh uuid4, write time, 0). Used when a file
-        is rewritten from an existing ``.msl`` and must keep its identity.
+        """Set the output path and the metadata for a new capture.
 
-        *hash_algo* (spec Table 12) is the integrity hash the header declares
-        and PrevHash / FileHash / SegmentHash are computed with; see
-        :func:`resolve_hash_algo` for the default. Module Entry DiskHash is
-        caller-supplied and must use the same algorithm.
+        The defaults use a new version 4 UUID, the write time, and clock
+        source 0. To preserve the identity of an existing capture, supply
+        its *dump_uuid*, *timestamp_ns*, and *clock_source*.
+
+        *hash_algo* selects the algorithm for the integrity chain and file
+        and segment hashes. See :func:`resolve_hash_algo` for the default.
+        Supply Module Entry DiskHash values that use the same algorithm.
         """
         self._path = Path(path)
         self._pid = pid
@@ -419,6 +404,7 @@ class MslWriter:
 
     @property
     def dump_uuid(self) -> UUID:
+        """Return the identifier written in the file header."""
         return self._dump_uuid
 
     # ------------------------------------------------------------------
@@ -431,27 +417,16 @@ class MslWriter:
                           timestamp_ns: int = 0,
                           page_states: Optional[Sequence[int]] = None,
                           compression: CompAlgo = CompAlgo.NONE) -> UUID:
-        """Add a memory region block (spec §5.1). Returns block UUID.
+        """Add a region and return the UUID of its first block.
 
-        Validates spec range constraints:
-          * page_size_log2 ∈ [10, 40]  (spec §5.1)
-          * region_size MUST be a multiple of page_size  (spec §5.1)
+        Pass one *page_states* entry for each virtual page. Pass only the
+        captured pages in *data*, in page order. When *page_states* is
+        omitted, all pages are captured. The page size is 2 to the power
+        of *page_size_log2*, which must be between 10 and 40.
 
-        Three-state page model (spec §7): supply *page_states* as a
-        sequence of PageState codes (one per page). Only CAPTURED pages
-        contribute to *data*; FAILED / UNMAPPED pages occupy zero bytes
-        in the data segment. When *page_states* is None (default), all
-        pages are encoded as CAPTURED — backward-compatible behavior.
-
-        When *compression* is anything other than CompAlgo.NONE, the
-        block payload is run through the chosen codec and the block
-        header's flag bits are set so the reader transparently
-        decompresses on read. The HashAlgo integrity chain hashes the
-        on-disk (compressed) bytes, so chain validation works unchanged.
-
-        Regions larger than the writer's region block cap are split into
-        consecutive MEMORY_REGION blocks at page boundaries; the UUID of
-        the first block is returned (see region_for_va()).
+        The block cap can split a region on page boundaries. Optional
+        compression applies to each block. The integrity chain covers
+        the encoded bytes stored in the file.
         """
         page_size, cap_pages = self._region_geometry(page_size_log2)
         num_pages = _in_memory_page_count(len(data), page_size, page_states)
@@ -477,18 +452,15 @@ class MslWriter:
                                  timestamp_ns: int = 0,
                                  page_states: Optional[Sequence[int]] = None,
                                  compression: CompAlgo = CompAlgo.NONE) -> UUID:
-        """Register a memory region whose bytes are pulled at write time.
+        """Register a region whose bytes are read during writing.
 
-        Streaming counterpart of add_memory_region(): instead of the bytes,
-        pass *read_chunk(offset, length)* returning exactly *length* bytes
-        from the region's captured-byte stream (only CAPTURED pages, in page
-        order). Bytes are copied in STREAM_CHUNK_SIZE pieces during
-        write_streaming(), so peak RAM stays O(chunk), not O(dump).
+        *region_size* must be a multiple of the page size. If supplied,
+        *page_states* has one entry per virtual page. The callback
+        *read_chunk* takes an offset and length in bytes. It must return
+        exactly that many bytes from the captured pages in page order.
 
-        Same validation and splitting rules as add_memory_region(). Streamed
-        regions cannot be compressed or encrypted (both codecs are one-shot):
-        either raises ValueError so callers can fall back to the in-memory
-        path. Returns the UUID of the region's first block.
+        Compression is unavailable for streamed regions. The output
+        can be encrypted. Return the UUID of the first region block.
         """
         self._require_streamable(compression)
         page_size, cap_pages = self._region_geometry(page_size_log2)
@@ -598,8 +570,8 @@ class MslWriter:
         For imported=True files, this block is emitted as Block 0.
 
         When *source_path* is provided and readable, its BLAKE3 digest
-        is computed and written as `source_hash`. Otherwise source_hash
-        is 32 zero bytes.
+        is computed and written as `source_hash`. An omitted or missing file
+        yields 32 zero bytes. Other file errors propagate.
         """
         payload = build_import_provenance_payload(
             source_format, tool_name, orig_file_size, note, source_path)
@@ -617,7 +589,8 @@ class MslWriter:
 
         When *target_path* is provided and readable, its BLAKE3 digest
         is computed and written as `target_hash`, pinning the
-        cross-reference. Otherwise target_hash is 32 zero bytes.
+        cross-reference. An omitted or missing file yields 32 zero bytes.
+        Other file errors propagate.
         """
         payload = struct.pack("<16sIH2x", related_uuid.bytes,
                               related_pid, relationship)
@@ -1037,23 +1010,14 @@ class MslWriter:
     # ------------------------------------------------------------------
 
     def write(self) -> None:
-        """Write all accumulated blocks to the output file.
+        """Write the queued capture and extension blocks to the output file.
 
-        Spec-mandated block ordering (§6.1)::
+        Finalize the End of Capture digest and count. The digest covers
+        the encoded capture before that block. For encrypted files it
+        follows the specification's plaintext hash rules.
 
-          Block 0 -> Import Provenance (if imported) OR Process Identity
-          Block 1 -> Module List Index (+ Module Entry children)
-          Block 2 -> System Context (if investigation) (+ table children)
-          Then: generic blocks in user call order (regions, key hints,
-                related dumps), then End-of-Capture (last).
-
-        The End-of-Capture block's `file_hash` is finalized over the file
-        header + every prior encoded block, so the EoC pins the full
-        file contents.
-
-        If any region was registered via add_memory_region_source(), the
-        file is emitted by write_streaming() (the only path able to pull
-        source bytes).
+        Use the streaming path when a region reads its data from a
+        registered source.
         """
         if self._has_streamed_regions:
             self.write_streaming()
@@ -1249,9 +1213,8 @@ class MslWriter:
         """Return the full block list in spec-mandated emission order.
 
         Each entry is (block_type, payload, block_uuid, parent_uuid_bytes,
-        flags). `flags` is non-zero only for blocks emitted with a
-        compression policy; all positional / table / control blocks emit
-        zero.
+        flags). Use the queued flags for generic and raw blocks.
+        Positional and table blocks use zero flags.
         """
         out: List[Tuple[int, bytes, UUID, bytes, int]] = []
 
@@ -1703,8 +1666,7 @@ def _in_memory_page_count(data_len: int, page_size: int,
                 f"page_size={page_size} (MSL Specification v1.0.0 §5.1)"
             )
         return data_len // page_size
-    # Three-state model. region_size derives from page count, not from data
-    # length, because FAILED/UNMAPPED pages contribute zero bytes to data.
+    # Only captured pages contribute bytes. The page map gives the virtual size.
     captured_count = _count_captured(page_states, 0, len(page_states))
     expected_data_len = captured_count * page_size
     if data_len != expected_data_len:

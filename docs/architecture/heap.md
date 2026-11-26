@@ -1,8 +1,8 @@
 # heap/
 
-The allocator layer. It turns any dump source into a `HeapLayout`, meaning
-chunks, free lists, regions, evidence and a per-byte role projection, without
-callers knowing which allocator produced the heap. For the researcher view, see
+The allocator layer builds a `HeapLayout` from a dump source. The layout holds
+the regions, chunks, and free lists the parser can recover. It also records
+detection evidence, diagnostics, and the byte roles the parser can classify. For the researcher view, see
 [Heap allocator awareness](../user_guide/heap.md).
 
 ## Module map
@@ -17,7 +17,7 @@ callers knowing which allocator produced the heap. For the researcher view, see
 | `heap/detect.py` | Name / module / OS signals per allocator; `detect_allocator` ranks every registered detector into a `DetectionResult` |
 | `heap/builtin.py` | The built-in descriptors (`BUILTIN_SPECS`): priority, levels, `partial` / `heuristic`; `name_detector` combines name signals with each parser's content probe |
 | `heap/analyze.py` | `analyze_heap`, the single facade: detect, parse, fall back, annotate, cache |
-| `heap/allocators/{ptmalloc2,scudo,mallocng,jemalloc,generic}.py` | One parser module per allocator family. Each exports `DESCRIPTOR_OVERRIDES = {kind: (probe, parse)}`. |
+| `heap/allocators/` | One parser module per allocator family. Each exports `DESCRIPTOR_OVERRIDES = {kind: (probe, parse)}`. |
 | `heap/allocators/ptmalloc2_walk.py` | ptmalloc2 / dlmalloc boundary-tag walker: geometry and flavours, paged reads, the chunk-header walk with resync and fencepost detection, and the per-chunk slot model |
 | `heap/allocators/ptmalloc2_bins.py` | ptmalloc2 free-list decoding: tcache (plain / safe-linked), fastbins, unsorted / small / large bins, and locating `main_arena` in glibc's writable data |
 | `heap/allocators/ptmalloc2_segments.py` | ptmalloc2 / dlmalloc segment bookkeeping: `WalkSpan`, glibc fencepost detection, the main arena (arena 0) and its `heap` segments, `assemble_layout` |
@@ -31,7 +31,7 @@ Consumers outside the package:
 | `app/tools_heap.py` | The six `heap.*` producers (`detect`, `summary`, `chunks`, `chunk_at`, `free_lists`, `roles`) behind the CLI (`cli/heap.py`), web (`api/routers/heap.py`) and MCP tools |
 | `engine/consensus_heap.py` | Projecting N layouts into slab coordinates (`ConsensusHeap`, `HeapRoleRuns`, `HeapChunkIndex`, `heap_roles.npz`) |
 | `engine/consensus_service.py` | `build_consensus(..., allocator="auto")` attaches `cm.heap` |
-| `engine/candidate_heap.py` | The `heap_policy` (`annotate` / `mask` / `off`) of `reduce_search_space` |
+| `engine/candidate_heap.py` | Heap annotations and role filtering in `reduce_search_space` |
 | `app/_pipeline_heap.py` | Persisting `heap_roles.npz` and the `"heap"` block of `consensus.json`, and loading them back for the reduce stages |
 | `engine/heap_hits.py` | The `heap` annotation of `locate_key` hits |
 
@@ -69,11 +69,15 @@ flowchart LR
    Windows process the Linux allocators (ptmalloc2, dlmalloc, scudo,
    mallocng, jemalloc) get one `os` evidence line; off Windows the Windows
    heaps (segment_heap, nt_heap) get the `winheap` line `ntdll.dll absent and
-   platform is not windows`. golang, cpython and generic are `any`.
+   platform is not windows`. The registry leaves `golang`, `cpython`,
+   `libmalloc`, and `generic` ungated. The `libmalloc` parser itself
+   requires a macOS target.
 3. **Parse with fallback.** `analyze_heap` tries the hinted allocator, or else
-   every candidate with a positive score in rank order, and always `generic`
-   last. The first layout that has chunks wins. If none has chunks, the first
-   layout that parsed at all is used. Every attempt is recorded in
+   every candidate with a positive score in rank order. It appends
+   `generic` if that parser is absent from the list. A layout is usable when it has chunks. A libmalloc layout is also
+   usable when it has regions. The first usable layout wins. If no layout
+   meets these conditions, MemDiver uses the first layout returned by a parser.
+   Every attempt is recorded in
    `coverage["analysis"]`.
 4. **Role runs.** `HeapChunk.role_segments` paints default layers (slack, then
    header, then user or free data, or `top` / `allocator_meta` for a whole
@@ -108,8 +112,8 @@ class AllocatorDescriptor:
   register with `replace=False`, so a plugin registered earlier is never
   overwritten.
 - `registered_allocators()` sorts by descending `priority` and breaks ties by
-  registration order. Built-in priorities: ptmalloc2 / scudo / mallocng 50,
-  dlmalloc 40, jemalloc 30, generic 0.
+  registration order. The built-in specifications in `heap/builtin.py` define
+  the priorities.
 - Loading is lazy and happens once per process: built-ins first, then
   `load_entry_point_registrations("memdiver.allocators")`. An entry point that
   resolves to a module is imported, and one that resolves to a callable is
@@ -244,7 +248,9 @@ The heap mode is described from the user's side in the
   `stores/app-store.ts`. Heap mode is exploration plus the heap panels, so
   every consumer that gates on "not verification" treats it like exploration.
   `useHeapModeLayer` mirrors "heap mode and an active dump" into the heap store
-  and turns the layer off again when the mode or dump changes.
+  and turns the layer off again when the mode or dump changes. It switches
+  an MSL capture from `raw` to `vas` on entry without changing the saved
+  view preference.
 - **`stores/heap-store.ts`** holds per-dump state (detection, summary, a
   chunk-page cache keyed by filters, view and page, free lists, `layerEnabled`,
   `selectedChunk`). It fetches through `api/heap.ts` (`/api/heap/*`). A
@@ -287,3 +293,15 @@ The heap mode is described from the user's side in the
   residual and offset-in-chunk columns when candidates carry a `heap` block,
   and `HeapPolicySelect` sets `heap_policy` in the candidate filters and the
   pipeline's search-reduce thresholds.
+
+## Runtime-specific layouts
+
+The [Go heap parser](../user_guide/heap.md#go-runtime-heap) validates captured
+`mspan` records and caches the result in the detection context. Detection,
+chunk enumeration, and the Go object provider share that result. The layout
+generator reads runtime definitions from Go toolchains. Parsing a capture
+uses the generated profiles and does not require a Go toolchain.
+
+The [macOS libmalloc parser](../user_guide/heap.md#macos-libmalloc) uses
+captured VM tags for region attribution and reads block metadata for supported
+Small regions.

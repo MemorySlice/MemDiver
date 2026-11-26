@@ -1,8 +1,8 @@
 """Packet-residue oracle: a key is proven by a protocol packet it authenticated, left in memory.
 
-A process that speaks an encrypted protocol keeps recent packets in its buffers after use.
-Each one carries a MAC tag over its own bytes, and a MAC tag over a known structure cannot
-be produced without the key. The oracle searches the SAME memory the candidate was found in
+A process can retain authenticated packets and tags in its buffers.
+A matching tag gives evidence that the candidate authenticates the
+resident packet. The oracle searches the SAME memory the candidate was found in
 (``ctx["readable"]``, the scan target's readable runs) for such a packet and recomputes its
 tag. Proof class D, "key self-consistency (memory only)" (``docs/vol3/TECHNICAL_DETAILS.md``):
 nothing outside memory is used, no sample, no traffic capture.
@@ -259,8 +259,11 @@ def keystream(aes_key, counter, blocks):
 
 
 class PacketResidueOracle:
-    """Proves a MAC key (mode A), a MAC + encryption key pair (mode C) or a WireGuard
-    transport key (mode W) from packet residue."""
+    """Check candidate keys against authenticated packet residue in memory.
+
+    Support SSH MAC, paired MAC and encryption, and ChaCha20-Poly1305
+    modes, as well as WireGuard transport packets.
+    """
 
     def __init__(self, params):
         self.protocol = checked_protocol(params.get("protocol"))

@@ -1,0 +1,67 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { getPathInfo } from "@/api/client";
+import { getHuntReferenceLocation, getPipelineRun } from "@/api/pipeline";
+import { copyFindingReference, resolveFindingReference } from "@/components/finding-reference/reference";
+
+vi.mock("@/api/client", () => ({ getPathInfo: vi.fn() }));
+vi.mock("@/api/pipeline", () => ({ getHuntReferenceLocation: vi.fn(), getPipelineRun: vi.fn() }));
+
+const info = { exists: true, is_file: true, file_size: 4096, mtime_ns: "12345" } as Awaited<ReturnType<typeof getPathInfo>>;
+const location = { path: "/case/capture.msl", view: "vas", offset: 256, length: 32, verify: true } as const;
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.resetAllMocks();
+});
+
+describe("finding references", () => {
+  it("round trips an exact packed range without source bytes", async () => {
+    vi.mocked(getPathInfo).mockResolvedValue(info);
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    await copyFindingReference(location);
+    const [token] = writeText.mock.calls[0];
+    expect(JSON.parse(token)).toEqual({ ...location, version: 1, size: 4096, modified: "12345" });
+    expect((await resolveFindingReference(token)).ref).toMatchObject(location);
+  });
+
+  it("rejects stale and missing source files", async () => {
+    const token = JSON.stringify({ ...location, version: 1, size: 4096, modified: "12345" });
+    vi.mocked(getPathInfo).mockResolvedValueOnce({ ...info, mtime_ns: "12346" })
+      .mockResolvedValueOnce({ ...info, exists: false });
+    await expect(resolveFindingReference(token)).rejects.toThrow("has changed");
+    await expect(resolveFindingReference(token)).rejects.toThrow("unavailable");
+  });
+
+  it("rejects unsafe coordinates before requesting the source", async () => {
+    const token = JSON.stringify({ ...location, offset: Number.MAX_SAFE_INTEGER, version: 1, size: 4096 });
+    await expect(resolveFindingReference(token)).rejects.toThrow("valid MemDiver finding reference");
+    expect(getPathInfo).not.toHaveBeenCalled();
+  });
+
+  it("reopens a Scudo hit as packed memory in the recorded first source", async () => {
+    vi.mocked(getPathInfo).mockResolvedValue(info);
+    vi.mocked(getPipelineRun).mockResolvedValue({
+      task_id: "scudo-run", kind: "pipeline", status: "succeeded", stages: [], artifacts: [],
+      created_at: 0, started_at: 0, ended_at: 1, error: null, schema_version: 1,
+      params: { scudo: { allocator: "auto" }, source_paths: [location.path] },
+    });
+    const ref = { ...location, version: 1, size: 4096, hunt: { id: "scudo", offset: 256, kind: "scudo" } };
+    expect((await resolveFindingReference(JSON.stringify(ref))).ref).toEqual(ref);
+    await expect(resolveFindingReference(JSON.stringify({ ...ref, view: "raw" }))).rejects.toThrow("packed range");
+    expect(getHuntReferenceLocation).not.toHaveBeenCalled();
+  });
+
+  it("revalidates an image hunt against its original process view", async () => {
+    const path = "/case/process.mdview";
+    vi.mocked(getPathInfo).mockResolvedValue(info);
+    vi.mocked(getHuntReferenceLocation).mockResolvedValue({
+      view_path: path, view_offset: 256, capture_path: "/image.lime",
+      region: "heap", virtual_address: "0x1100", file_block_offset: null,
+    });
+    const token = JSON.stringify({ ...location, path, view: "va", version: 1, size: 4096, hunt: { id: "run", offset: 64 } });
+    const resolved = await resolveFindingReference(token);
+    expect(getHuntReferenceLocation).toHaveBeenCalledWith("run", 64, 32, path);
+    expect(resolved.location?.capture_path).toBe("/image.lime");
+  });
+});

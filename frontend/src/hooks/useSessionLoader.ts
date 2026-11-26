@@ -1,5 +1,5 @@
 import { useCallback, useState } from "react";
-import { listSessions, loadSession } from "@/api/client";
+import { listSessions, loadSession, recordSessionOpened } from "@/api/client";
 import type { SessionInfo } from "@/api/types";
 import { useAppStore } from "@/stores/app-store";
 import { useAnalysisStore } from "@/stores/analysis-store";
@@ -60,6 +60,16 @@ export function useSessionLoader() {
           const replace = (path: string) => path === from ? to : path.startsWith(`${from}/`) ? to + path.slice(from.length) : path;
           snap.input_path = replace(snap.input_path);
           snap.dataset_root = replace(snap.dataset_root);
+          if (snap.capture_folder) {
+            const folder = snap.capture_folder;
+            folder.path = replace(folder.path);
+            if (folder.profile_path) folder.profile_path = replace(folder.profile_path);
+            for (const capture of folder.captures) {
+              capture.path = replace(capture.path);
+              if (capture.view_path) capture.view_path = replace(capture.view_path);
+              if (capture.extraction_path) capture.extraction_path = replace(capture.extraction_path);
+            }
+          }
           snap.dumps = snap.dumps?.map((dump) => ({ ...dump, path: replace(dump.path) }));
           if (snap.active_dump_path) snap.active_dump_path = replace(snap.active_dump_path);
           if (snap.origin_dump_path) snap.origin_dump_path = replace(snap.origin_dump_path);
@@ -102,6 +112,7 @@ export function useSessionLoader() {
           // are still landing; see `beginPristineRestore`.
           restore?.settle();
         }
+        if (!isRecoverySession(name)) void recordSessionOpened(name).catch(() => {});
         opts?.onSuccess?.(name);
       } catch (e) {
         // Never bless a half-applied restore as "saved": whatever did land is

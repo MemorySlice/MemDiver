@@ -1,23 +1,16 @@
-"""One Windows process, one layout: the winning heap's chunks plus the other kind's.
+"""Combine segment and NT heap results for one Windows process.
 
-A modern Windows process runs a segment heap (usually ``PEB.ProcessHeap``) beside
-a few private NT heaps, or the other way round. Whichever kind wins detection,
-its layout also carries the other kind's chunks -- the analogue of the CPython
-layout composing pymalloc with the malloc heap (:mod:`.cpython`):
+Keep the primary parser's allocator kind. Add secondary chunks that fit
+the chunk limit and do not overlap a primary chunk. Tag each added chunk
+with its own allocator. Preserve the secondary regions, free lists,
+arenas, and diagnostics when there is a secondary heap. Both parsers use
+the owning heap address as the arena ID. The heap signatures distinguish
+the two kinds at a given address.
 
-* the other parser's ``build_layout`` is called directly (never its ``parse_*``
-  entry point, never detection), so composition cannot recurse;
-* a foreign chunk gets ``extra["allocator"] = <its kind>.value``; one that
-  overlaps a chunk of the winning layout is dropped; ``max_chunks`` caps the sum;
-* the foreign census keeps its own coverage key (``segment_heap`` / ``ntheap``)
-  and the composition itself is recorded under :data:`COVERAGE_KEY`.
-
-Ids never collide: both parsers number arenas, regions and free lists by the
-owning heap's VA, and one 64 KiB base cannot hold both a ``0xDDEEDDEE`` segment
-heap and a ``0xFFEEFFEE`` NT heap signature at ``+0x10``.
-
-The callers gate on Windows (:func:`.winheap_common.gate_refusal`) before
-composing, so no Linux / Android layout changes.
+Parser entry points call this module after checking the Windows target.
+The secondary path builds a layout directly to avoid calling composition
+again. The result records additions and omissions in
+``coverage["windows_heaps"]``.
 """
 
 from __future__ import annotations
@@ -38,7 +31,7 @@ _Builder = Callable[[DetectContext, ParseOptions], HeapLayout]
 
 def with_nt_heap_chunks(layout: HeapLayout, ctx: DetectContext,
                         options: ParseOptions) -> HeapLayout:
-    """A segment-heap *layout* plus the chunks of the process's NT heaps."""
+    """Add the process's NT heap chunks to a segment-heap layout."""
     from memdiver.heap.allocators import ntheap  # ntheap imports this module
 
     def build(c: DetectContext, o: ParseOptions) -> HeapLayout:
@@ -49,7 +42,7 @@ def with_nt_heap_chunks(layout: HeapLayout, ctx: DetectContext,
 
 def with_segment_heap_chunks(layout: HeapLayout, ctx: DetectContext,
                              options: ParseOptions) -> HeapLayout:
-    """An NT-heap *layout* plus the chunks of the process's segment heaps."""
+    """Add the process's segment heap chunks to an NT heap layout."""
     from memdiver.heap.allocators import segheap  # segheap imports this module
     from memdiver.heap.allocators.segheap_walk import walk_process
 
@@ -71,10 +64,10 @@ def _compose_built(primary: HeapLayout, build: _Builder, ctx: DetectContext,
 
 def compose(primary: HeapLayout, secondary: HeapLayout, ctx: DetectContext,
             options: ParseOptions) -> HeapLayout:
-    """*primary* plus *secondary*'s tagged, non-overlapping chunks (see module doc).
+    """Merge secondary heap data into the primary result.
 
-    A *secondary* without chunks or arenas (no heap of that kind) leaves
-    *primary* unchanged.
+    Apply the chunk limit to added chunks. Return *primary* unchanged if
+    *secondary* contains neither chunks nor arenas.
     """
     if not secondary.chunks and not secondary.arenas:
         return primary

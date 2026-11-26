@@ -1,17 +1,10 @@
-"""Aligned-window producer + route: the N-dump differential read.
+"""Check corresponding bytes in aligned windows across captures.
 
-Invariant W1 is what every test here is ultimately pinning. For every dump
-``d`` and every ``i`` in ``[0, length)``, ``dumps[d].bytes[i]`` is the byte
-``d`` holds at the address the consensus put in correspondence with the
-anchor's byte at ``offset + i``. Where no correspondence exists: ``i`` falls in
-a ``gaps`` run, ``classes[i] == -1``, ``bytes[i] == 0x00``, and ``i`` is
-outside every ``bytes_valid`` run.
-
-The flagship (T1) is deliberately NON-VACUOUS: it asserts run 2's bytes are
-the SECRET of run 2 and not the page filler (``0xFE``) and not zeros. A
-producer that read the peer at the anchor's own offset would return the filler
-and a producer that read an unmapped VA would return zeros, so both broken
-implementations fail loudly rather than "look plausible".
+Each per-dump byte must come from the address in correspondence
+with the anchor. A gap has no classification and no valid byte.
+The fixtures place distinct secrets in each run and use two
+different relocation deltas, so an incorrect read produces a
+different value.
 """
 
 from __future__ import annotations
@@ -117,14 +110,7 @@ def _bytes_of(block) -> bytes:
 
 
 def test_t1_window_reads_each_run_secret_at_its_own_address(aslr_consensus):
-    """Anchor on run 1's secret VA; run 2 must yield RUN 2's secret.
-
-    Every assertion below is a different broken implementation:
-    ``!= 0xFE * 32`` fails a producer that applied the anchor's offset to the
-    peer (it would land in run 2's page filler); ``!= 0x00 * 32`` fails one
-    that read an unmapped VA; the ``0x10000000`` delta fails one that assumed
-    the pair's ONE shift is the extra region's ``0x1000``.
-    """
+    """Check that each dump returns its own secret at the corresponding virtual address."""
     consensus, (p1, _p2) = aslr_consensus
     offset = SECRET_VA_RUN1 - VA_SPAN_START_RUN1
 
@@ -152,12 +138,7 @@ def test_t1_window_reads_each_run_secret_at_its_own_address(aslr_consensus):
 
 
 def test_t1_multi_page_window_carries_two_different_deltas(aslr_consensus):
-    """A window spanning BOTH aligned pages: two segments, two deltas.
-
-    This is the case a single per-dump peer offset gets wrong in a way that
-    reads as plausible bytes — the two regions moved by ``0x1000`` and
-    ``0x10000000`` between runs, so the correct answer cannot be one scalar.
-    """
+    """Check that the two aligned pages retain their different relocation deltas."""
     consensus, _paths = aslr_consensus
     window = aligned_window_from_vector(
         consensus, slab_offset=SLAB_HEAP_PAGE - 16, length=96,
@@ -180,19 +161,10 @@ def test_t1_multi_page_window_carries_two_different_deltas(aslr_consensus):
 
 
 def test_vas_anchor_crosses_a_run_boundary_and_reads_each_peer_secret(aslr_consensus):
-    """A ``vas`` anchor spanning BOTH captured runs must not stop at the first.
+    """Read through the boundary between two packed captured runs.
 
-    The ``"vas"`` view is the dump's captured bytes laid end to end — runs
-    ``[(0x10000000, 4096) -> vas 0, (0x7fff00000000, 4096) -> vas 4096]``, so
-    vas 4096 is the very next byte after vas 4095 with nothing in between. A
-    window walk that resolves the anchor VA to ONE layout row and then stops
-    at that row's edge reports the second run as a gap, which says "no dump
-    has a byte in correspondence here" about bytes every dump captured — and
-    it hides the secret, which lives in the SECOND run.
-
-    Non-vacuous in the T1 style: run 2's bytes must be run 2's secret, not the
-    ``0xFE`` page filler a peer read at the anchor's own offset would return,
-    and not the zeros an unmapped-VA read would return.
+    Both pages are present in the window. Each dump returns its own
+    secret from the second run.
     """
     consensus, _paths = aslr_consensus
     window = aligned_window_from_vector(
@@ -221,17 +193,7 @@ def test_vas_anchor_crosses_a_run_boundary_and_reads_each_peer_secret(aslr_conse
 
 
 def test_vas_anchor_starting_at_the_second_run_lands_on_that_run(aslr_consensus):
-    """A ``vas`` anchor AT a run boundary starts in the run it names.
-
-    vas 4096 is the first byte of the second captured run — the exact seam the
-    run-boundary fix introduced a re-basing step for. Here the sub-walk's base
-    is 0, so the VA walk and the VAS walk have always agreed; the point is that
-    they must STILL agree, byte for byte, after the change. The secret lands at
-    its own page offset in the window, not shifted by the seam.
-
-    Non-vacuous in the T1 style: each dump must yield ITS OWN secret, so a
-    producer that read every peer at the anchor's coordinate fails here too.
-    """
+    """Start at the second captured run and check its segment and secret bytes."""
     consensus, _paths = aslr_consensus
     window = aligned_window_from_vector(
         consensus, anchor_path=_paths[0], anchor_view="vas",
@@ -251,20 +213,10 @@ def test_vas_anchor_starting_at_the_second_run_lands_on_that_run(aslr_consensus)
 
 
 def test_vas_window_past_the_last_run_is_a_gap_not_a_wrong_read(aslr_consensus):
-    """Past the end of the VAS stream there is nothing — say so, don't guess.
+    """Read a window that extends past the last captured run.
 
-    The dense stream is 8192 bytes (two captured runs); an 8192-byte window
-    starting at 4096 therefore runs 4096 bytes off its end. The new walk
-    composes one sub-walk per overlapping run, and the hazard a composition
-    adds is not stopping: a piece that took the WINDOW's end instead of
-    ``min(window_end, run_end)`` would walk past the stream into the page
-    physically behind the heap run — which this fixture deliberately marks
-    FAILED, so its filler would read back as bytes every dump held.
-
-    The pin is that a gap stays a gap, and that it says so all three W1 ways
-    at once: a ``gaps`` run, ``classes == -1``, and outside every
-    ``bytes_valid`` run. The last is the one Part 1 makes true; before it,
-    ``bytes_valid`` came from ``len(data)`` and would have claimed the filler.
+    The trailing range is a gap with class -1 and zero padding.
+    It contributes no valid bytes in any dump.
     """
     consensus, _paths = aslr_consensus
     window = aligned_window_from_vector(
@@ -287,18 +239,7 @@ def test_vas_window_past_the_last_run_is_a_gap_not_a_wrong_read(aslr_consensus):
 
 
 def test_a_vas_anchor_with_no_runs_projects_nothing_not_va_linearly(aslr_consensus):
-    """An EMPTY run table must NOT fall through to the VA-linear walk.
-
-    ``_va_is_addressable`` rejects an empty table back in ``_resolve_anchor``,
-    so this is not reachable through any route today. It is pinned anyway
-    because what the empty table used to fall through to was the WRONG ANSWER,
-    not a missing one: ``project_va_window`` marches off the end of the first
-    captured run into unmapped VA and reports bytes every dump captured as a
-    gap — the exact failure ``project_vas_window`` exists to remove. "This
-    anchor has no captured runs" is evidence there is nothing to walk, never
-    evidence for walking it the other way, so the honest answer is an EMPTY
-    projection: all gaps, every class ``-1``.
-    """
+    """Check that an empty packed run table yields only gaps and class -1."""
     consensus, _paths = aslr_consensus
     kwargs = dict(
         coordinate=COORDINATE_ALIGNED, anchor_index=0, anchor_va=SECRET_VA_RUN1,
@@ -316,14 +257,7 @@ def test_a_vas_anchor_with_no_runs_projects_nothing_not_va_linearly(aslr_consens
 
 
 def test_vas_and_va_anchors_agree_inside_one_run(aslr_consensus):
-    """The VAS walk must not perturb the answer the VA walk already gave.
-
-    Inside a single captured run the two coordinates are the same line, just
-    based differently, so the projection is the SAME projection — same
-    segments, same classes, same bytes. This is the regression half of the
-    run-boundary fix: it is easy to make crossing work by re-deriving VA->slab
-    a second way, and then the two answers drift for the bytes they share.
-    """
+    """Compare segments, classes, gaps, bytes, and validity for VA and VAS in one run."""
     consensus, paths = aslr_consensus
     length = 256
     vas_offset = 4096 + 64            # well inside the heap run
@@ -375,19 +309,10 @@ def test_segments_and_gaps_partition_the_window(aslr_consensus):
 def test_a_vas_window_partitions_and_never_outruns_a_layout_row(
     aslr_consensus, offset, length,
 ):
-    """The VAS walk keeps BOTH invariants ``_project`` is relied on for.
+    """Check the VAS partition and segment length across window sizes.
 
-    The partition is what lets a client paint the window with no arithmetic of
-    its own. The page ceiling is subtler and is what Part 1's safety rests on:
-    ``core/region_align.py::align_dumps`` makes one layout row exactly one page
-    that EVERY dump captured, so a segment no wider than a row can never
-    straddle a captured/FAILED boundary in a peer — which is the only reason a
-    single ``read_range`` per segment is an honest read at all. A walk that
-    merged adjacent runs into one wide segment would pass the partition check
-    and quietly break that.
-
-    ``MAX_CONSENSUS_WINDOW`` is in the sweep because the CLI and MCP surfaces
-    can ask for it even though the web UI chunks at 8192.
+    The segments and gaps cover the window. No segment exceeds an
+    aligned page.
     """
     consensus, paths = aslr_consensus
     window = aligned_window_from_vector(
@@ -419,24 +344,10 @@ def _assert_partition(window) -> None:
 
 
 def test_bytes_valid_never_covers_backend_filler(aslr_pair):
-    """``bytes_valid`` must mark only CAPTURED bytes, never the read's padding.
+    """Check that a failed page's zero padding is outside the valid-byte ranges.
 
-    ``core/dump_source.py::_read_range_va`` always hands back a buffer of the
-    full requested length — captured runs copied in, FAILED/UNMAPPED/gap
-    positions left ``0x00`` — and its own docstring says callers must use the
-    page states, not the byte values, to tell real bytes from filler.
-    ``_read_dump_window`` nevertheless derives ``bytes_valid`` from
-    ``len(data)``, so every padding byte is claimed as present. That is a
-    contract violation the client cannot detect: a zero inside ``bytes_valid``
-    reads as "this dump really holds 0x00 here", which is the opposite of "this
-    dump never captured this page".
-
-    Unit-level on purpose: ``core/region_align.py::align_dumps`` makes one
-    ``msl_layout`` row exactly one page that every dump captured, and
-    ``_project`` never merges rows, so today's walk can never emit a segment
-    that straddles a captured/FAILED boundary. The bug is latent, not absent —
-    it goes live the moment the walk emits wider segments, which is exactly
-    what the run-boundary fix does.
+    Construct one synthetic segment covering a captured page and a failed page.
+    The read returns two pages of data and marks only the first page as valid.
     """
     from memdiver.app.key_material import open_dump_source
     from memdiver.app.tools_consensus import (
@@ -473,13 +384,10 @@ def test_bytes_valid_never_covers_backend_filler(aslr_pair):
 
 
 def test_include_bytes_false_claims_no_bytes_valid(aslr_consensus):
-    """No read happened, so there is nothing to claim as present.
+    """Check that an aligned window can report coverage without reading bytes.
 
-    ``bytes_valid`` is a claim about bytes in ``bytes``; with ``bytes: None``
-    there are none, and a full-length run would be a presence claim for a read
-    the producer never performed. Which bytes the window COVERS is already
-    carried by ``segments[]``, so nothing is lost — this is the same
-    convention a LOCKED peer answers with.
+    The result still contains aligned segments. Each dump returns no byte
+    payload and an empty list of valid-byte ranges.
     """
     consensus, paths = aslr_consensus
     window = aligned_window_from_vector(
@@ -499,17 +407,10 @@ def test_include_bytes_false_claims_no_bytes_valid(aslr_consensus):
 
 
 def test_a_gcore_vas_window_crosses_a_region_boundary(tmp_path):
-    """The fix is about the COORDINATE, not about ``.msl``.
+    """Read a packed window across two gcore PT_LOAD segments.
 
-    ``_navigable_view`` answers ``"vas"`` for gcore and regioned-raw captures
-    too, so their windows are walked the same way and break the same way — the
-    two PT_LOADs here sit 0x7EFFF0000000 apart in VA and are adjacent in the
-    dense stream. A VA-linear walk over ``[4080, 4144)`` would run off the end
-    of the first segment into nothing.
-
-    ``_write_core`` is the primitive behind ``_gcore_sources`` in
-    ``tests/test_consensus_alignment.py``; the window producer re-opens dumps
-    by PATH, so the path is what this test needs.
+    The segments are far apart in VA but adjacent in VAS. The window
+    contains captured bytes from both without a gap.
     """
     low, high = 0x10000000, 0x7F0000000000
     paths = [
@@ -633,13 +534,7 @@ def test_t6_unclassified_differing_sizes_warns_and_still_never_claims_zero(tmp_p
 def test_t7_window_after_post_consensus_does_not_hit_a_closed_source(
     client, aslr_pair,
 ):
-    """Regression shape of tests/test_api_consensus.py:140.
-
-    ``build_consensus`` closes every source before it returns and the session
-    keeps only the matrix, so a window served off a stored build MUST re-open
-    the dumps. Reading the stored sources would raise
-    ``RuntimeError('MslDumpSource not opened')``.
-    """
+    """Check that a saved consensus can reopen the dumps and serve their corresponding bytes."""
     built = client.post(
         "/api/analysis/consensus", json={"dump_paths": list(aslr_pair)},
     )
@@ -722,12 +617,7 @@ def encrypted_pair(tmp_path):
 def test_t8_locked_peer_is_reported_and_the_other_dump_still_returns_bytes(
     encrypted_pair,
 ):
-    """One peer nobody has the key for must not cost every other peer's bytes.
-
-    ``raise_if_locked`` is deliberately NOT used: it would turn one missing key
-    into a dead window. The locked dump reports ``bytes: None`` plus a hint and
-    the plaintext-to-us peer is served normally.
-    """
+    """Report the locked peer and return bytes and classes for the readable peer."""
     first, second, key_material = encrypted_pair
     consensus = build_consensus([first, second], key_material=key_material)
     assert consensus.msl_layout is not None
@@ -766,12 +656,7 @@ def test_t9_window_cap_clamps_length_and_keeps_every_dump(aslr_consensus):
 
 
 def test_t9_total_bytes_cap_clamps_length_and_keeps_every_dump(monkeypatch, aslr_consensus):
-    """The N-wide cap bites by CLAMPING, never by dropping a dump.
-
-    A silently missing dump reads as "this dump has nothing there", which is a
-    different and wrong answer, so the cap is forced down to a value only the
-    length can satisfy.
-    """
+    """Shorten the window to meet the total byte cap and retain both dumps."""
     import memdiver.app.tools_consensus as module
 
     monkeypatch.setattr(module, "MAX_WINDOW_TOTAL_BYTES", 128)
@@ -838,9 +723,7 @@ def test_t10_segment_offsets_reread_through_hex_raw_are_byte_identical(
 
 
 def test_raw_view_is_refused_for_an_msl_anchor(aslr_consensus):
-    """``va_to_file_offset`` answers with a BLOCK HEADER's offset, so a raw
-    peer read lands on real bytes at the wrong address — the exact failure
-    this endpoint exists to prevent."""
+    """Reject an MSL raw anchor because its file offset identifies a block header."""
     consensus, (p1, _p2) = aslr_consensus
     with pytest.raises(CapabilityError) as excinfo:
         aligned_window_from_vector(
@@ -920,17 +803,7 @@ def test_http_dump_paths_branch_builds_and_serves(client, aslr_pair):
 def test_http_dump_anchor_without_anchor_path_is_400_not_a_slab_window(
     client, aslr_pair,
 ):
-    """The regression that 28 producer-level tests could not see.
-
-    Every other test here either calls the producer with Python kwargs or
-    spells the model's own field name, so none of them crossed the HTTP
-    boundary with the name the frontend actually sends. When the request field
-    was ``dump_path``, an ``anchor_path`` from the client was silently dropped
-    by pydantic and the route fell through to a SLAB anchor at offset 0 — a
-    200 carrying real bytes from a completely different address. Asking for a
-    dump anchor and being handed a slab one is worse than an error, so the
-    absent field must be a 400 and must NOT be a window.
-    """
+    """Return HTTP 400 when a dump-anchored request omits the anchor path."""
     built = client.post(
         "/api/analysis/consensus", json={"dump_paths": list(aslr_pair)},
     ).json()
@@ -964,7 +837,7 @@ def test_http_slab_anchor_without_slab_offset_is_400_not_offset_zero(
 
 
 def test_http_dump_anchored_window_holds_w1_end_to_end(client, aslr_pair):
-    """W1 through the ROUTE, with the wire name the frontend sends.
+    """Read both runs at their corresponding secret addresses through the HTTP route.
 
     Anchor on run 1's secret VA over HTTP; run 2 must come back with RUN 2's
     secret. Non-vacuous the same way T1 is: ``!= 0xFE * 32`` fails a peer read
@@ -1124,14 +997,7 @@ def _differing_dumps(tmp_path, *payloads: bytes) -> list:
 
 
 def test_identical_twins_report_no_difference_and_one_variant(flat_pair):
-    """The real-world acceptance case: importing an ``.msl`` makes a TWIN.
-
-    Two byte-identical dumps must read "nothing varies" all the way across —
-    no index disagreeing and every in-segment ``variants`` exactly ``1``. An
-    implementation that counted absent peers, or that compared a padded read
-    against a real byte, paints a fully-differing window here and the overlay
-    becomes noise on the one input whose answer is known.
-    """
+    """Check that identical captured bytes have one variant at each offset."""
     consensus = build_consensus(list(flat_pair))
     window = aligned_window_from_vector(
         consensus, anchor_path=flat_pair[0], anchor_view="raw",
@@ -1145,12 +1011,7 @@ def test_identical_twins_report_no_difference_and_one_variant(flat_pair):
 
 
 def test_one_disagreeing_byte_is_one_run_of_one_at_that_index(tmp_path):
-    """Exactly one run, exactly one byte wide, at exactly the right index.
-
-    Pinned as a RUN rather than as a set membership so an off-by-one — the
-    classic "edges come in pairs" bug — cannot pass by reporting the
-    neighbour, and so a whole-window run cannot pass either.
-    """
+    """Check the location and length of a single-byte disagreement."""
     base = bytes(range(256))
     other = bytearray(base)
     other[17] ^= 0xFF
@@ -1167,15 +1028,7 @@ def test_one_disagreeing_byte_is_one_run_of_one_at_that_index(tmp_path):
 
 
 def test_adjacent_disagreements_coalesce_into_one_run(tmp_path):
-    """Three neighbours that differ are ONE run of 3, never three runs of 1.
-
-    A key region disagrees in long stretches, not in scattered single bytes, so
-    a reader that reports the stretch as three separate findings is describing
-    the same window wrongly. ``variants`` is per index and cannot itself get
-    this wrong, which is the point: the run is now derived, so the property is
-    pinned on the number the client actually reads rather than on a second
-    encoded field that could disagree with it.
-    """
+    """Check that three adjacent disagreements form one run."""
     base = bytes(range(256))
     other = bytearray(base)
     for index in (10, 11, 12):
@@ -1192,14 +1045,7 @@ def test_adjacent_disagreements_coalesce_into_one_run(tmp_path):
 
 
 def test_three_dumps_holding_three_values_report_three_variants(tmp_path):
-    """``variants`` counts DISTINCT VALUES, not "someone disagrees".
-
-    No 3-dump ``.msl`` fixture exists, so this is the smallest honest one: three
-    equal-length flat dumps. A boolean "somebody disagrees" cannot tell 2 dumps
-    apart from 3 at one index — which is why the wire carries the count and not
-    the boolean — and a reducer that returned ``len(dumps)`` rather than the
-    distinct count passes the 2-dump tests above and fails here.
-    """
+    """Count three distinct byte values at the differing offset and one at its agreeing neighbor."""
     base = bytearray(bytes(range(256)))
     a, b, c = bytearray(base), bytearray(base), bytearray(base)
     a[5], b[5], c[5] = 0x01, 0x02, 0x03
@@ -1218,13 +1064,7 @@ def test_three_dumps_holding_three_values_report_three_variants(tmp_path):
 
 
 def test_a_byte_present_in_no_dump_has_no_variant_and_no_difference(tmp_path):
-    """Inside a gap nobody is present, so ``variants`` is ``0`` — never ``1``.
-
-    ``1`` would read as "every dump agrees here", which is the most misleading
-    possible answer for a stretch no dump was even compared over. Uses the
-    labelled no-consensus path with differing sizes, where the tail past the
-    shortest dump is an honest gap.
-    """
+    """Report zero variants past the common range of the raw dumps."""
     short = tmp_path / "short.dump"
     long_ = tmp_path / "long.dump"
     short.write_bytes(b"\x01" * 64)
@@ -1244,19 +1084,10 @@ def test_a_byte_present_in_no_dump_has_no_variant_and_no_difference(tmp_path):
 
 
 def test_a_byte_present_in_only_one_dump_is_not_a_difference(tmp_path):
-    """Absence is a DIFFERENT finding from disagreement, and must stay so.
+    """Count one variant when only one dump captured a byte.
 
-    ``present >= 2`` is the whole rule: with one dump present there is nothing
-    to disagree with, and flagging it would light up every unmapped hole in
-    every dump — on a real capture that is most of the address space.
-
-    Unit-level on the reducer's inputs, the same way
-    ``test_bytes_valid_never_covers_backend_filler`` is, and for the same
-    reason: ``core/region_align.py::align_dumps`` DISCARDS a page that is not
-    captured in every dump, so today's aligned window can never contain a
-    one-sided byte. The rule is latent, not absent — it goes live the moment
-    alignment keeps partially-covered rows — so it is pinned on real blocks
-    read out of real containers through a hand-built projection.
+    Use a hand-built projection to exercise partial coverage, which
+    the normal aligned build excludes.
     """
     from memdiver.app.key_material import open_dump_source
     from memdiver.app.tools_consensus import (
@@ -1318,13 +1149,7 @@ def test_a_byte_present_in_only_one_dump_is_not_a_difference(tmp_path):
 
 
 def test_include_bytes_false_reports_no_difference_and_no_variants(aslr_consensus):
-    """No bytes were read, so there is nothing to compare.
-
-    Same convention ``bytes_valid`` already answers with: a claim about bytes
-    the producer never read would be a fabrication. ``variants`` stays
-    full-length (it mirrors ``classes``) but reads all ``0`` — "nobody present"
-    — rather than ``1``, which would assert agreement nobody measured.
-    """
+    """Return zero variants across the window when the byte read is skipped."""
     consensus, paths = aslr_consensus
     window = aligned_window_from_vector(
         consensus, anchor_path=paths[0], anchor_view="vas",
@@ -1339,14 +1164,7 @@ def test_include_bytes_false_reports_no_difference_and_no_variants(aslr_consensu
 def test_a_locked_dump_contributes_neither_disagreement_nor_a_variant(
     encrypted_pair,
 ):
-    """A peer nobody has the key for must not MANUFACTURE a disagreement.
-
-    The two containers hold 0xA1 and 0xB2, so treating the locked dump's
-    all-zero buffer as data yields a fully-differing window — a confident,
-    entirely fictional finding about bytes the producer could not read. The
-    locked dump is skipped outright, which leaves one comparable dump: nothing
-    can differ, and every index reports the one value that IS present.
-    """
+    """Count only the available dump's values when the other dump is locked."""
     first, second, key_material = encrypted_pair
     consensus = build_consensus([first, second], key_material=key_material)
 
@@ -1390,19 +1208,7 @@ def test_http_window_carries_variants(client, aslr_pair):
 
 
 def test_the_window_never_leaks_its_private_comparison_buffers(aslr_consensus):
-    """No underscore-prefixed key reaches the payload, anywhere in it.
-
-    The raw window bytes and their validity runs exist only to carry bytes
-    from the read loop to the reducer. Left in a block, every response would
-    ship each dump's window TWICE — once as base64 and once as a raw ``bytes``
-    that FastAPI would then fail (or silently mangle) on serialisation.
-
-    They are no longer smuggled through the block at all: ``_read_dump_window``
-    RETURNS them beside it, so the type system enforces what a pop-by-
-    convention could only ask for. This test is the general form of the
-    invariant rather than a two-name check, so a future private field cannot
-    reintroduce the leak under a different spelling.
-    """
+    """Check that the window response omits internal buffers and offsets."""
     consensus, _paths = aslr_consensus
     window = aligned_window_from_vector(consensus, slab_offset=0, length=64)
 

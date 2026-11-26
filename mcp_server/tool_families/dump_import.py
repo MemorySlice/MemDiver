@@ -1,8 +1,4 @@
-"""MCP tools: raw-dump import and preview.
-
-Moved verbatim out of ``create_server`` (H12 move-only split); ``register``
-defines them in the order ``create_server`` always used.
-"""
+"""Expose dump import and region selection previews through MCP."""
 
 import json
 from typing import Optional
@@ -12,7 +8,7 @@ from ._context import ToolContext
 
 
 def register(mcp, ctx: ToolContext) -> None:
-    """Register the MCP tools for: raw-dump import and preview."""
+    """Register the dump import and preview tools."""
     _session = ctx.session
 
     @mcp.tool()

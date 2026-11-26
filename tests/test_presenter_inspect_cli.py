@@ -1,20 +1,9 @@
-"""Unit tests for the CLI inspect presenter (``cli.present_inspect_cli``).
+"""Check the CLI's inspection payload, exit code, and stderr message.
 
-These pin the pure ``ServiceResult -> (machine_payload, exit_code, stderr_msg)``
-mapping the CLI inspect handlers rely on, independently of any dump/reader:
-
-* A locked (undecrypted) result reproduces exactly the legacy error dict the
-  tool layer used to return under the ``report_key_status`` default
-  (``{"error": <hint>, "tag_status": …}``), exit code ``1``, stderr = the hint.
-* A decrypted result (valid / not-encrypted / empty payload) passes its payload
-  through untouched with exit code ``0`` and no stderr message.
-* ``_present_inspect_cli_call`` turns a producer's raised ``CapabilityError``
-  (e.g. ``FileNotFoundServiceError``) back into the SAME error tuple the legacy
-  ``{"error": …}`` dict path produced.
-
-Also covers ``cli.to_cli_exit`` — the Phase 3 backstop that maps a
-propagating ``CapabilityError`` to a CLI stderr line + process exit code
-(``main()``'s ``except CapabilityError`` clause).
+A locked dump returns a hint and tag status with exit code 1.
+A successfully opened dump returns its payload with exit code 0.
+The tests also check how the CLI converts a raised capability
+error to a command-line error.
 """
 
 import io

@@ -103,6 +103,7 @@ export const isKeyFindersTicket = (r: unknown): r is KeyFindersJobTicket => hasK
 
 export const listKeyFinders = () => request<KeyFinderList>("/api/keyfinders");
 
+/** Request findings or a task ID. Parse addresses without rounding large integers. */
 export const scanKeyFinders = (body: KeyFindersScanRequest) =>
   // Lossless: a kernel-VA `addr` exceeds 2^53 and arrives as a decimal string.
   postLossless<KeyFindersResult | KeyFindersJobTicket>("/api/keyfinders/scan", compact(body));

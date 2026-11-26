@@ -1,4 +1,4 @@
-"""MetadataStore - aggregate metadata across runs using Polars."""
+"""Collect run metadata and summarize it with optional Polars support."""
 
 import logging
 from typing import Any, Dict, List, Optional
@@ -15,10 +15,10 @@ from memdiver.core.models import RunDirectory
 
 
 class MetadataStore:
-    """Aggregate and query metadata across multiple runs.
+    """Store capture and secret counts with scalar metadata for each run.
 
-    Uses Polars DataFrames for efficient filtering and aggregation
-    of run metadata, sidecar data, and analysis results.
+    Filter the records with ordinary field comparisons. Aggregate
+    counts through Polars when it is available.
     """
 
     def __init__(self):
@@ -30,7 +30,7 @@ class MetadataStore:
         run: RunDirectory,
         sidecar: Optional[Dict[str, Any]] = None,
     ) -> None:
-        """Register a run directory with optional sidecar metadata."""
+        """Add a run and copy its scalar sidecar values with a ``meta_`` prefix."""
         record = {
             "library": run.library,
             "tls_version": run.tls_version,
@@ -59,7 +59,11 @@ class MetadataStore:
         return [r for r in self._records if r["library"] == library]
 
     def summary(self) -> Dict[str, Any]:
-        """Summary statistics across all registered runs."""
+        """Summarize the stored runs.
+
+        With Polars, return totals for runs, libraries, dumps, and secrets.
+        Without Polars, report the run count and library names.
+        """
         if not self._records:
             return {"total_runs": 0}
         if not HAS_POLARS:

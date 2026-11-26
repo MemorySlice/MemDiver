@@ -1,48 +1,16 @@
-"""libyara silently matches NOTHING above its regexp verification limit.
+"""Check how MemDiver reports the libyara scan limit for wildcard patterns.
 
-The defect, in one sentence: a hex string containing ``??`` compiles to a
-regexp, libyara verifies a regexp outward from one chosen atom with each
-direction clamped to the compile-time constant ``YR_RE_SCAN_LIMIT``, and past
-that clamp it reports **no match** -- with no error, no warning and no
-diagnostic -- for a pattern that is present in the data byte for byte.
+The original measurement found a planted pattern at widths 1,000 and
+1,024 bytes. The same setup gave no match at widths 1,056, 2,048, and
+4,096 bytes. The tests probe the installed engine because the limit
+depends on the libyara build.
 
-Measured on this machine, on a pattern planted verbatim in the buffer::
+An over-limit wildcard pattern can return zero matches even when the
+input contains the pattern. Report that scan as inconclusive and keep
+matches from other rules in the same set. The corpus calibration tests
+cover the corresponding cases on recorded dumps.
 
-    pattern  1000 bytes -> matches: 1
-    pattern  1024 bytes -> matches: 1
-    pattern  1056 bytes -> matches: 0
-    pattern  2048 bytes -> matches: 0
-    pattern  4096 bytes -> matches: 0
-
-``YR_RE_SCAN_LIMIT`` regressed 4096 -> 1024 in yara-python 4.5.3/4.5.4
-(upstream PR #2144). **No dependency bump can fix this**: 4.5.4 is the newest
-wheel published on PyPI and the upstream revert is unreleased, so there is no
-4.5.5 to floor ``pyproject.toml`` against. ``yara.set_config`` exposes
-``stack_size`` / ``max_strings_per_rule`` / ``max_match_data`` and NOT the
-scan limit, and a compiled ``Rule`` exposes ``identifier`` / ``tags`` /
-``meta`` and NOT its strings -- so the limit can be neither raised nor
-introspected, only measured. Hence the probe.
-
-Why this file exists rather than a constant somewhere. Two consequences of the
-limit are real and both are false all-clears:
-
-* At the default ``--context 64`` an emitted key pattern is 176 bytes and safe.
-  At ``--context 512`` it is 1072 bytes and **dead** -- so an analyst raising
-  the context to make a rule MORE selective silently gets one that matches
-  nothing, including in the dump the bytes were read from.
-* ``scan_yara_rule`` then reported ``verdict: "clean"``, which is the one
-  verdict it is not entitled to. Same class as the zero-byte row and the
-  ``matches: []``-vs-removed distinction that the four-valued verdict already
-  closes.
-
-``tests/test_degenerate_anchor_calibration.py`` characterises 7 pad-512 corpus
-cells against the real dataset and is the empirical half of this story; this
-file is the synthetic half, so the guard is exercised on every machine rather
-than only where the corpus is mounted.
-
-``import yara`` is a hard import for the reason
-``tests/test_yara_scan_surfaces.py`` gives: yara-python is a declared BASE
-dependency, so its absence is a broken environment and must fail loudly.
+The suite imports yara-python directly because it is a base dependency.
 """
 
 from __future__ import annotations
@@ -300,13 +268,10 @@ def test_the_emitters_own_output_is_measurable():
 # --------------------------------------------------------------------------- #
 
 def test_an_over_limit_rule_is_inconclusive_and_never_clean(tmp_path):
-    """THE regression test. Fails before the fix with ``verdict == "clean"``.
+    """Report an inconclusive scan for an over-limit wildcard rule.
 
-    The bytes are planted VERBATIM at a known offset, so a miss is libyara's
-    and not the fixture's. Before the fix this scan returned a confident
-    ``clean`` over a fully-scanned dump with no timeout, no read error and no
-    diagnostic -- the worst shape of the bug, because every coverage signal
-    reads perfect while the recall is structurally zero.
+    Verify that the dump contains the planted bytes. The scan returns
+    zero matches even though the read completes.
     """
     width = _over_limit_width()
     rule, reference, _ = _emit(width)
@@ -362,12 +327,7 @@ def test_the_generic_inconclusive_message_does_not_claim_a_timeout(tmp_path):
 
 
 def test_a_pattern_under_the_limit_is_completely_unaffected(tmp_path):
-    """The default ``--context 64`` shape: byte-identical payload, no new noise.
-
-    This adds detection and honesty, not behaviour. A 176-byte pattern -- what
-    the unchanged default emits -- must match exactly as it always did, produce
-    the same ``matched`` verdict, and gain no diagnostic.
-    """
+    """Find the 176-byte pattern at the planted offset with no scan-limit diagnostic."""
     rule, reference, pattern = _emit(176)
     assert pattern["length"] == 176
     dump = write_dump(tmp_path / "planted.bin", {4096: reference},
@@ -501,11 +461,7 @@ def test_an_unmeasurable_rule_width_is_reported_not_assumed_fine(tmp_path):
 
 
 def test_the_unknown_width_warning_stays_quiet_when_the_width_is_known(tmp_path):
-    """It fires on the unknown, not on every scan.
-
-    A measurable rule that simply matched nothing is a PROVEN absence, and
-    attaching an "unverified" caveat to it would devalue the real one.
-    """
+    """Omit the unknown-width warning when the rule width is measurable."""
     rule, _, _ = _emit(176, drop_length=True)
     dump = write_dump(tmp_path / "nothing.bin", {}, seed=3, size=_DUMP_SIZE)
     result = scan_yara_rule(dump_paths=[str(dump)], rule_source=rule)
@@ -540,17 +496,11 @@ def test_rule_files_are_measured_the_same_way_as_inline_text(tmp_path):
 # --------------------------------------------------------------------------- #
 
 def test_an_over_limit_pattern_does_not_distort_the_auto_overlap():
-    """Orthogonal mechanisms, and this pins that they stay orthogonal.
+    """Check overlap sizing around the default floor.
 
-    ``_resolve_overlap`` sizes the chunk overlap from the SAME
-    ``pattern_length`` meta, so it is fair to ask whether an over-limit pattern
-    also corrupts the sweep geometry. It does not: the auto overlap starts at
-    the flat ``DEFAULT_OVERLAP_BYTES`` (4096) floor and only rises above it for
-    a pattern wider than that floor -- and every over-limit width up to 4096 is
-    BELOW it, so the overlap is byte-for-byte what a harmless rule would get.
-    Above 4096 the overlap does rise, and that sizing is still correct (it is
-    the true width a straddling match can reach); the work is merely wasted on
-    a rule that cannot fire. Either way the two faults do not compound.
+    Patterns within the floor keep the default overlap, including a
+    pattern above the YARA verification limit. Wider patterns increase
+    the overlap according to their declared pattern length.
     """
     def overlap_for(pattern_length: int) -> int:
         rules = compile_rules(
@@ -603,15 +553,10 @@ def test_the_emit_warning_fires_for_a_context_512_pattern():
 
 
 def test_the_emit_warning_advises_a_context_that_actually_fits():
-    """The advised ``--context`` must be SMALLER than the one that failed.
+    """Check that the YARA warning suggests a context within the scan limit.
 
-    Regression test for a bug in the message itself, caught by running the real
-    CLI: the advice was derived from ``pattern["key_length"]``, which the
-    pattern dict does not carry (``YaraExporter.export`` takes it as a separate
-    argument). ``None`` became a key span of 0 and the diagnostic told the
-    analyst to "re-emit with --context 512 or less" -- the very value that had
-    just produced the dead rule. Advice that recreates the fault is worse than
-    no advice: it burns the one chance the reader gives the warning.
+    The key span and both sides of the proposed context must fit.
+    Increasing the suggested context by one must exceed the limit.
     """
     import re
 

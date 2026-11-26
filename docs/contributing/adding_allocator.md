@@ -13,7 +13,7 @@ the coordinate rules there are the contract.
 
 The registry is keyed by `memdiver.heap.AllocatorKind`, a closed `str` enum
 (`ptmalloc2`, `dlmalloc`, `scudo`, `mallocng`, `jemalloc`, `golang`, `generic`,
-`unknown`, `cpython`, `segment_heap`, `nt_heap`).
+`unknown`, `cpython`, `segment_heap`, `nt_heap`, `libmalloc`).
 
 - **Replacing a built-in.** An out-of-tree package can do this. Reuse its kind,
   because registering an existing kind replaces the descriptor. A typical case

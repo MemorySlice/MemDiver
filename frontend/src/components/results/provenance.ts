@@ -7,10 +7,10 @@
  */
 
 /**
- * The three ways a recovered key can be proven, strongest first:
- *  - `"pcap"`     the key decrypted real records from a captured TLS session;
- *  - `"oracle"`   a user-supplied decryption oracle script accepted the key;
- *  - `"verifier"` the key decrypted MemDiver's built-in cipher test vector.
+ * Known confirmation labels used by the verification badge.
+ *
+ * A capture check uses captured records. An oracle uses the configured
+ * verification resource. A verifier uses the built-in cipher check.
  */
 export type ProvenanceKey = "pcap" | "oracle" | "verifier";
 

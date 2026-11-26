@@ -1,15 +1,7 @@
-"""PhaseNormalizer - map raw dump phase names to canonical lifecycle stages.
+"""Assign canonical lifecycle stages to capture phases.
 
-TLS libraries use different naming conventions for lifecycle events (e.g.,
-"abort", "shutdown", "cleanup"). This module normalizes those raw names into
-a consistent set of canonical phases based on timestamp ordering rather than
-name matching.
-
-Canonical phases (in display order):
-    pre/post_key_update      - TLS 1.3 key update events
-    pre/post_handshake_end   - First lifecycle event after handshake
-    pre/post_second_event    - Second lifecycle event (if present)
-    pre/post_cleanup         - Final cleanup phase
+Recognize key-update and cleanup names directly. Assign generic
+phases by when each raw phase name first occurs in the run.
 """
 
 import logging
@@ -37,38 +29,12 @@ UNPARSED_TIMESTAMP: Tuple[int, int, int] = (-1, -1, -1)
 
 
 def parse_phase_timestamp(timestamp: str) -> Tuple[int, int, int]:
-    r"""Parse a dump filename's timestamp prefix into a SORTABLE tuple.
+    r"""Convert a three-part timestamp to a numeric sort key.
 
-    ``"20251020_171845_606711"`` -> ``(20251020, 171845, 606711)``.
-
-    This lives in ``core`` because it is the ONE definition of "which of these
-    two dumps came first", and two consumers need it: :meth:`normalize_run`
-    below (which hands out the positional canonical suffixes) and
-    ``engine.sweep_plan`` (which emits units in chronological order and
-    re-exports this function). A second copy of the rule in ``engine`` would be
-    free to drift from the one that assigns the labels - and ``engine`` may
-    import ``core`` but never the reverse, so ``core`` is where it belongs.
-
-    Why not just compare the strings
-    --------------------------------
-    :data:`core.discovery.DUMP_PATTERN` captures the timestamp as
-    ``(\d{8}_\d{6}_\d+)``: the trailing microsecond field is VARIABLE WIDTH,
-    not zero-padded by the pattern. Every one of the 18,917 measured dumps
-    happens to carry six digits, so lexicographic order happens to agree with
-    chronological order today - but a single five-digit field breaks it
-    silently: ``"...171845_90000"`` (0.090 s) sorts AFTER
-    ``"...171845_606711"`` (0.607 s) as text, because ``"9" > "6"``.
-
-    Getting that order wrong is not cosmetic. :meth:`normalize_run` hands out
-    the generic canonical suffixes POSITIONALLY by timestamp, so a mis-ordered
-    run mislabels which dump is ``handshake_end`` and which is
-    ``second_event`` - and ``canonical_phase`` is what consumers filter and
-    group by.
-
-    A prefix that does not parse (an empty one, from a non-phased dataset dump)
-    yields :data:`UNPARSED_TIMESTAMP` rather than raising - ordering a corpus
-    walk must never be fatal.
-    """
+    rCompare each field as an integer so variable-width fractions retain
+    rchronological order. Return :data:`UNPARSED_TIMESTAMP` for invalid
+    rinput.
+    r"""
     parts = timestamp.split("_")
     if len(parts) != 3:
         return UNPARSED_TIMESTAMP
@@ -91,7 +57,7 @@ class PhaseMapping:
 def _group_into_pairs(
     sorted_dumps: List[DumpFile],
 ) -> List[Tuple[str, List[DumpFile]]]:
-    """Group sorted dumps by phase_name, preserving first-appearance order."""
+    """Group captures by phase name in order of first occurrence."""
     groups: Dict[str, List[DumpFile]] = {}
     for dump in sorted_dumps:
         groups.setdefault(dump.phase_name, []).append(dump)
@@ -110,7 +76,7 @@ def _emit_mappings(
     suffix: str,
     result: Dict[str, PhaseMapping],
 ) -> None:
-    """Write PhaseMapping entries for every dump in *dumps*."""
+    """Map each capture's full phase to its prefix and the selected suffix."""
     for dump in dumps:
         result[dump.full_phase] = PhaseMapping(
             raw_phase=dump.full_phase,
@@ -121,35 +87,18 @@ def _emit_mappings(
 
 
 class PhaseNormalizer:
-    """Normalize raw dump phase names to canonical lifecycle stages.
-
-    Uses timestamp ordering (not name matching) to assign canonical roles
-    to each phase pair.
-
-    Usage::
-
-        normalizer = PhaseNormalizer()
-        mappings = normalizer.normalize_run(run_directory)
-        for raw, mapping in mappings.items():
-            print(f"{raw} -> {mapping.canonical_phase}")
-    """
+    """Map capture phase names to canonical lifecycle stages."""
 
     KEY_UPDATE_NAMES = {"server_key_update", "client_key_update"}
     CLEANUP_NAMES = {"cleanup"}
 
     def normalize_run(self, run: RunDirectory) -> Dict[str, PhaseMapping]:
-        """Normalize all dump phases in a run to canonical lifecycle stages.
+        """Return canonical mappings by full phase name.
 
-        Sorts dumps CHRONOLOGICALLY, groups into pre/post pairs by phase_name,
-        then classifies: key_update, cleanup (last pair wins), or generic
-        (first -> handshake_end, second -> second_event).
-
-        The sort key is :func:`parse_phase_timestamp`, not the raw timestamp
-        string. The two agree on every dump in the measured corpus (all six
-        microsecond digits), but the generic canonical suffixes are handed out
-        POSITIONALLY here, so a single five-digit microsecond field would
-        otherwise sort ``..._90000_pre_abort`` (0.090 s) AFTER
-        ``..._606711_pre_shutdown`` (0.607 s) and label the two backwards.
+        Sort by timestamp before grouping by raw phase name. Use explicit
+        names for key updates and cleanup. Map the first generic name to
+        handshake end and the second to second event. Later names receive
+        numbered event stages.
         """
         if not run.dumps:
             return {}
@@ -159,7 +108,7 @@ class PhaseNormalizer:
         return self._classify_pairs(pairs)
 
     def available_canonical_phases(self, runs: List[RunDirectory]) -> List[str]:
-        """Return canonical phases present across *runs*, in display order."""
+        """Return known canonical phases present in the runs, in display order."""
         seen: set = set()
         for run in runs:
             for mapping in self.normalize_run(run).values():

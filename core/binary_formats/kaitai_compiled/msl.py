@@ -160,7 +160,11 @@ class Block(KaitaiStruct):
 
 
 class MslV1(KaitaiStruct):
-    """Top-level Memory Slice v1 container."""
+    """Parse an unencrypted Memory Slice v1 container for the hex overlay.
+
+    The parser can stop at a malformed block or the block limit.
+    Use the Memory Slice reader to verify the capture.
+    """
 
     def __init__(self, _io, _parent=None, _root=None):
         self._io = _io

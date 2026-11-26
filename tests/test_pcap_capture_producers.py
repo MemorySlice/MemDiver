@@ -1,9 +1,7 @@
-"""The ``pcap.protocols`` / ``pcap.verify_candidate`` producers and their web routes.
+"""Check capture inventory and candidate verification through the producers and REST.
 
-``POST /api/pcaps/inspect-protocols`` and ``/verify`` used to call the engine's
-capture-adapter table directly; they now route through
-``app.tools_pcap_capture``. These tests pin the producer results and that the
-routes answer exactly what the producers return (same shape as before).
+Compare the route responses with the results of calling the same
+producers directly.
 """
 
 from __future__ import annotations

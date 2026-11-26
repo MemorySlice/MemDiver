@@ -29,7 +29,7 @@ def test_search_all_finds_key():
 
 
 def test_search_all_periodic_needle_no_overlap():
-    """Regression: a periodic needle must yield non-overlapping matches.
+    """Advance past the full match before searching for the next occurrence.
 
     Before the fix, ``start = idx + 1`` re-found the same repeating pattern at
     every shifted offset, inflating the hit count. ``\\xAA\\xAA`` inside a run of
@@ -47,7 +47,7 @@ def test_search_all_periodic_needle_no_overlap():
 
 
 def test_search_static_periodic_needle_no_overlap():
-    """Regression: unfiltered static search must also advance by needle length."""
+    """Advance by the needle length for unfiltered static search."""
     needle = b"\xBB\xBB"
     data = b"\x00" * 5 + needle * 3 + b"\x00" * 5  # six contiguous 0xBB bytes
     secret = TLSSecret("PERIODIC", b"\x00" * 2, needle)
@@ -58,7 +58,7 @@ def test_search_static_periodic_needle_no_overlap():
 
 
 def test_empty_secret_value_does_not_hang():
-    """Regression: an empty secret_value must not spin forever.
+    """Skip an empty secret and continue to search for the other values.
 
     ``bytes.find(b"", start)`` returns ``start`` (never -1), so with the
     ``start = idx + len(needle)`` advance an empty needle looped infinitely.

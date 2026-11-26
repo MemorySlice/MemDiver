@@ -1,9 +1,8 @@
-"""Navigable locations found in a tool result, for the chat panel's "jump to" links.
+"""Extract navigation locations from JSON tool results.
 
-A tool result is JSON text; any nested dict naming a dump (``dump_path`` or ``path``)
-plus an address (``va`` and/or ``offset``; an offset also carries its ``view`` when the
-dict names one) becomes one normalised location. At most
-:data:`MAX_LOCATIONS` are returned, in document order; non-JSON text yields none.
+A location needs a dump path and an integer virtual address or
+view offset. Include the view when the result supplies one for an
+offset. The traversal has a depth limit and a result count limit.
 """
 
 from __future__ import annotations
@@ -51,7 +50,11 @@ def _walk(node: Any, depth: int) -> Iterator[Dict[str, Any]]:
 
 
 def extract_locations(result_text: str) -> List[Dict[str, Any]]:
-    """Up to :data:`MAX_LOCATIONS` ``{dump_path, va|offset}`` dicts from a JSON result."""
+    """Return up to :data:`MAX_LOCATIONS` locations in document order.
+
+    Accept JSON objects and arrays that start at the first character.
+    An unsupported or invalid result returns an empty list.
+    """
     if not result_text or result_text[0] not in "{[":
         return []
     try:

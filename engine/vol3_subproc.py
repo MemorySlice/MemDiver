@@ -1,49 +1,12 @@
-"""Run a MemDiver-emitted Volatility3 plugin through a REAL ``vol`` launcher.
+"""Run Volatility 3 plugins through a selected external launcher.
 
-The out-of-process twin of ``engine/vol3_verify.py``. That module proves the
-emitted plugin works against the framework *this* interpreter imports; this one
-proves it works the way a user actually runs it -- ``vol -p <dir> -f <dump>
-<module>.<Class>`` -- against whichever Volatility3 checkout the user has, which
-is frequently not the one MemDiver's own environment holds.
+Run the launcher from its own directory and report the framework
+version that invocation resolves. Keep global arguments separate
+from plugin arguments. Parse successful runs as JSON rows.
 
-**No ``volatility3`` import lives here, by design.** Only the standard library
-(``subprocess``, ``json``, ``shutil.which``, ``os``, ``signal``, ...) and
-``engine.progress.Cancelled``. That keeps this module free of any
-install-contract obligation (``tests/test_install_contract.py`` scans
-module-level import probes) and, more importantly, keeps it honest: the point
-is to interrogate a *foreign* installation, and importing one into this process
-would answer a different question.
-
-**The hazard this module's ``cwd`` discipline exists for.** A Volatility3 source
-checkout can hold an *editable* install in its own venv whose registered
-version and whose importable code disagree. Measured on the tree the author
-runs::
-
-    cd <checkout> && env/bin/python vol.py ...     -> framework 2.27.1
-    env/bin/python -c "import volatility3"          -> framework 2.28.2
-    env/bin/pip show volatility3                    -> 2.27.1
-
-The script's own directory (or the cwd) shadows the editable finder, so *which*
-framework you get depends on how you invoke it. Therefore: always invoke
-``vol.py`` as a script with an explicit ``cwd`` set to the launcher's own
-directory, never rely on a bare import, and always log the version actually
-resolved -- :func:`probe_version` is not a nicety.
-
-**A note on what a zero-row result used to mean, and why it no longer does.**
-``vol`` runs its ``LayerStacker`` automagic, and MemDiver's flat dumps carry an
-ELF header (``7f 45 4c 46``, ``e_type = ET_DYN``), so the stacker wraps the dump
-in an ``Elf64Layer`` whose sections have no size ("Scan Failure: Sections have no
-size, nothing to scan"). Until B5.2 the emitted plugin bound its scan to
-``primary`` -- that empty layer -- and reported nothing for a dump whose key an
-in-process flat ``FileLayer`` finds immediately. B5.2 made the emitted plugin
-walk ``layer.dependencies`` down to the lowest (file) layer by default, and the
-real ``vol`` now finds the key: measured 1 row at ``KeyOffset 370672`` on the
-ground-truth dump, framework 2.27.0, where the same invocation previously
-returned ``[]``. So an empty list from :func:`run_plugin` is once again a
-statement about the *pattern*, not about layer selection.
-
-Layering: ``engine`` may import ``core``; never ``app``/``presentation``. No
-``print``/stdout -- ``logger`` only.
+The subprocess runner enforces output bounds, timeouts, and cancellation.
+On POSIX it stops the process group. On other hosts it stops the
+direct child.
 """
 
 from __future__ import annotations
@@ -151,7 +114,7 @@ def _script_head(path: Path) -> str:
 
 
 def _is_pyenv_shim(path: Path) -> bool:
-    """Whether *path* is a pyenv shim: under a ``shims`` dir or a ``pyenv exec`` wrapper."""
+    """Check whether *path* is a pyenv shim: under a ``shims`` dir or a ``pyenv exec`` wrapper."""
     if path.parent.name == "shims" and path.parent.parent.name == ".pyenv":
         return True
     root = os.environ.get("PYENV_ROOT")
@@ -429,7 +392,7 @@ def _wait_or_stop(proc: "subprocess.Popen[Any]", timeout: float,
 
 
 def _has_process_groups() -> bool:
-    """Whether this host can run the POSIX process-group + lifeline machinery.
+    """Check whether this host can run the POSIX process-group + lifeline machinery.
 
     ``False`` on Windows: ``Popen(pass_fds=...)`` is refused there, and
     ``os.killpg`` / ``signal.SIGKILL`` / ``select`` on a pipe do not exist. The
@@ -950,21 +913,14 @@ def run_vol(
     stdout_cap: Optional[int] = None,
     stderr_tail: Optional[int] = None,
 ) -> VolRun:
-    """Run *spec* under *launcher*: the one way this package starts a plugin.
+    """Run *spec* under *launcher* and return the process result.
 
-    Always through :func:`run_cancellable` (own session, lifeline, whole group
-    killed on cancel / timeout / any unwind), from ``launcher.cwd``, with
-    ``PYTHONDONTWRITEBYTECODE=1`` so vol writes no ``__pycache__`` into the
-    ``-p`` directories. Both streams are spooled to temporary files: stdout
-    is refused beyond *stdout_cap* bytes, only the last *stderr_tail* bytes
-    of stderr are kept (defaults: :data:`NAMED_STDOUT_CAP` /
-    :data:`NAMED_STDERR_TAIL`, read at call time). Rows are parsed only on exit 0.
+    Use the launcher's working directory. Spool output to temporary files.
+    Raise if stdout exceeds *stdout_cap*. Keep at most *stderr_tail* bytes
+    of stderr and parse rows only after exit status zero.
 
-    Raises:
-        ValueError: the spec is refused (see :meth:`VolSpec.argv`).
-        subprocess.TimeoutExpired: the run exceeded *timeout* seconds.
-        engine.progress.Cancelled: ``cancel()`` turned true.
-        RuntimeError: stdout exceeded *stdout_cap*.
+    A timeout or cancellation stops the process group on POSIX and the
+    direct child on other hosts.
     """
     import tempfile
 

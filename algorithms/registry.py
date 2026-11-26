@@ -27,11 +27,12 @@ class AlgorithmRegistry:
         self._algorithms: Dict[str, BaseAlgorithm] = {}
 
     def discover(self) -> None:
-        """Walk known_key/, unknown_key/ and keyfinders/ subdirectories to find algorithms.
+        """Load built-in algorithms and installed algorithm plugins.
 
-        Also loads any algorithms advertised by installed packages under the
-        ``memdiver.algorithms`` entry-point group (additive; a no-op when none
-        are installed).
+        Search the known-key, unknown-key, key-finder, and pattern
+        packages. Discover external plugins in the ``memdiver.algorithms``
+        entry-point group. A built-in import failure is logged and
+        does not stop the rest of the scan.
         """
         base_dir = Path(__file__).parent
 

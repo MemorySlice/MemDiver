@@ -147,11 +147,11 @@ def frontend_profile(reader: Reader, heap: int) -> FrontEnd:
     """Pick the front-end profile by self-check, never by build number.
 
     A profile is *confirmed* when its FrontEndHeapType is 2 (LFH) and the
-    ``_LFH_HEAP`` it points at names this heap in ``+0x18``. Exactly one
-    confirmed profile -> LFH. None confirmed: the heap has no LFH front end;
-    the backend walk does not depend on the profile, so the first profile that
-    reads a plausible "no front end" (type 0/1) is reported. A profile that
-    claims an LFH whose back pointer fails refuses the LFH by name.
+    ``_LFH_HEAP`` it points at names this heap in ``+0x18``. Accept one
+    confirmed LFH profile. Report a refusal when both profiles qualify
+    or when the current LFH claim fails validation. Otherwise,
+    report the first supported layout that reads a type of 0 or 1.
+    The backend walk does not require an LFH profile.
     """
     claims = {p.name: _profile_claim(reader, heap, p) for p in FRONTEND_PROFILES}
     confirmed = [p for p in FRONTEND_PROFILES

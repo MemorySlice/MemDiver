@@ -1,13 +1,8 @@
-"""Linux saved queries over the ``vol3__linux_*`` case tables.
+"""Define saved queries over Linux Volatility case tables.
 
-Column names are the snake_cased vol3 2.27 columns (``Offset (V)`` ->
-``offset_v``): ``pslist`` offset_v,pid,tid,ppid,comm,uid,...; ``psscan``
-offset_p,pid,tid,ppid,comm,exit_state; ``sockstat`` process_name,pid,fd,
-sock_offset,family,type,proto,source_addr,...,state; ``proc`` (``proc.Maps``)
-pid,process,start,end,flags,pgoff,major,minor,inode,file_path; ``lsmod``
-offset,module_name,code_size,taints,load_arguments. Every table also carries
-``capture_id`` and ``image_sha256``; results are DISTINCT so re-running a plugin
-into the same case does not double rows.
+Join results by capture and the relevant process or mapping fields.
+Use the column names stored in the case. Queries that compare
+process listings rely on the recorded scope of each source table.
 """
 
 from __future__ import annotations

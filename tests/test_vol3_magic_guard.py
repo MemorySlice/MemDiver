@@ -1,11 +1,4 @@
-"""Regression: concurrent vol3 context builds must not race libmagic (backend SIGTRAP).
-
-vol3 sniffs every file it opens with ``magic.detect_from_fobj``; python-magic's
-compat layer shares two global ``magic_t`` handles with no lock. Two concurrent
-``GET /api/image/probe`` requests corrupted libmagic's heap and killed the web
-backend (``BUG IN CLIENT OF LIBMALLOC`` -> SIGTRAP). See
-``memdiver.core.image.vol3_magic_guard``.
-"""
+"""Serialize concurrent Volatility file probes that share libmagic handles."""
 
 from __future__ import annotations
 

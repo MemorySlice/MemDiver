@@ -2,7 +2,7 @@
  * Chart-shaped loading placeholder.
  *
  * Used as the `<Suspense fallback>` for every lazy-loaded chart dispatcher
- * so the layout doesn't jump/blank out while the Plotly or SVG chunk is
+ * so the layout does not jump/blank out while the Plotly or SVG chunk is
  * being fetched. Purely decorative bars (`aria-hidden`) plus a screen
  * reader-only status message, consistent with the `animate-pulse` +
  * `aria-label` loading pattern already used elsewhere (see

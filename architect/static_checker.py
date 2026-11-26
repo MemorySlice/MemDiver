@@ -1,4 +1,4 @@
-"""StaticChecker - verify if a byte region is static across multiple dumps."""
+"""Find byte positions that agree across a set of dump regions."""
 
 import logging
 from pathlib import Path
@@ -8,11 +8,10 @@ logger = logging.getLogger("memdiver.architect.static_checker")
 
 
 class StaticChecker:
-    """Check whether a specific byte region is static across N dump files.
+    """Compare byte positions for use as exact-match anchors.
 
-    A region is 'static' if the bytes at those positions are identical
-    across all provided dumps. This is the first step in pattern creation:
-    only static bytes can be used as exact match anchors.
+    Agreement describes the inputs to this check. It does not show that
+    the same position will be stable in later captures.
     """
 
     @staticmethod
@@ -21,17 +20,12 @@ class StaticChecker:
         offset: int,
         length: int,
     ) -> Tuple[List[bool], bytes]:
-        """Check each byte position for staticness across dumps.
+        """Compare the same file-offset range in each dump.
 
-        Args:
-            dump_paths: Paths to N dump files.
-            offset: Start offset of the region.
-            length: Length of the region in bytes.
-
-        Returns:
-            Tuple of (static_mask, reference_bytes) where:
-            - static_mask: List of bools, True if byte is static across all dumps.
-            - reference_bytes: Bytes from the first dump at this region.
+        Pass the start and length in bytes. Files that end at or before
+        the start of the range are skipped. The result is a Boolean mask
+        and the bytes from the first region read. Use :meth:`check_regions`
+        if the inputs have already been aligned or sliced in another view.
         """
         if not dump_paths:
             return [], b""
@@ -55,22 +49,12 @@ class StaticChecker:
 
     @staticmethod
     def check_regions(regions: List[bytes]) -> Tuple[List[bool], bytes]:
-        """Compute (static_mask, reference) from already-sliced region bytes.
+        """Compare corresponding positions in preselected byte ranges.
 
-        The byte-comparison core of :meth:`check`, factored out so callers
-        that already hold the region bytes in memory — e.g. after reading
-        through a DumpSource memory projection for an encrypted ``.msl`` — can
-        reuse the exact same staticness logic without going back to raw file
-        reads at (possibly memory-relative) offsets.
-
-        Args:
-            regions: One byte string per dump, each already sliced to the
-                region of interest. Regions may differ in length.
-
-        Returns:
-            Tuple of (static_mask, reference_bytes) where reference_bytes is
-            the first region and static_mask[i] is True iff every region has
-            the same byte at position i.
+        Return a mask and the first range, in that order. A position
+        is true if every range contains the same byte at that position.
+        A shorter range leaves its missing positions false in the mask.
+        With no ranges, return an empty mask and empty bytes.
         """
         if not regions:
             return [], b""

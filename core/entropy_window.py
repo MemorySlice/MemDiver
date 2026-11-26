@@ -1,25 +1,9 @@
-"""Fast sliding-window entropy primitives for the step-1 ``entropy_scan``.
+"""Calculate entropy for sliding byte windows.
 
-Two complementary pieces, both W-wide instead of 256-bin-wide:
-
-* :func:`sliding_entropy_estimate` -- every window's entropy to within
-  :data:`ESTIMATE_TOLERANCE` in O(1) amortised work per window. The sum
-  ``sum_v c_v * log2(c_v)`` is kept in *fixed-point integers*, so sliding the
-  window by one byte (two bins change) is an exact integer delta and a plain
-  ``cumsum`` never drifts. The two counts each delta needs (the outgoing
-  byte's count in the old window, the incoming byte's count in the new one)
-  come from ONE stable radix argsort by byte value per call.
-* :func:`entropy_from_window_rows` -- the exact float of
-  :func:`memdiver.core.entropy.entropy_from_freq_batch` for given windows.
-  That function sums ``lut[count]`` left to right over bins 0..255; zero bins
-  add an exact ``+0.0`` (every partial sum is ``+0.0`` or negative, never
-  ``-0.0``), so the result equals the sequential sum of the NONZERO terms in
-  ascending byte order -- exactly what sorting each row and summing one term
-  per run of equal bytes produces, over W columns instead of 256.
-
-Callers use the estimate to decide everything that is not close (threshold,
-cluster maximum) and the exact function only for the few windows within the
-tolerance; see :mod:`memdiver.algorithms.unknown_key.entropy_scan`.
+Use a running fixed-point sum for the estimate. Each shift changes
+the counts of only the outgoing and incoming byte values. Near a
+threshold or tied maximum, callers can use the exact calculation.
+It sums byte terms in the same order as the histogram calculation.
 """
 
 import math
@@ -49,7 +33,7 @@ _SLOTS = 3
 
 
 def fixed_point_bits(window: int) -> Optional[int]:
-    """Fractional bits for *window*, or ``None`` if int64 cannot hold them."""
+    """Return the supported fixed-point precision for *window*, or ``None``."""
     if window <= 0:
         return None
     magnitude = window * math.log2(window) + 1.0
@@ -58,7 +42,7 @@ def fixed_point_bits(window: int) -> Optional[int]:
 
 
 def supports_estimate(window: int) -> bool:
-    """Whether :func:`sliding_entropy_estimate` meets its tolerance for *window*."""
+    """Check whether :func:`sliding_entropy_estimate` meets its tolerance for *window*."""
     return fixed_point_bits(window) is not None
 
 
@@ -70,12 +54,11 @@ def _fixed_point_table(window: int, bits: int) -> np.ndarray:
 
 
 def sliding_entropy_estimate(values: np.ndarray, window: int) -> np.ndarray:
-    """Entropy estimate of every *window*-byte window of the uint8 *values*.
+    """Estimate entropy for each window with a step of one byte.
 
-    Returns ``len(values) - window + 1`` floats (empty when too short), each
-    within :data:`ESTIMATE_TOLERANCE` of ``entropy_from_freq_batch`` on that
-    window's histogram. Raises ``ValueError`` when :func:`supports_estimate`
-    is false. Peak scratch is ~100 bytes per input byte.
+    Results differ from the histogram calculation by at most
+    :data:`ESTIMATE_TOLERANCE` bits per byte. Return an empty array for a
+    short input. Raise ``ValueError`` for an unsupported window size.
     """
     values = np.ascontiguousarray(values, dtype=np.uint8)
     bits = fixed_point_bits(window)
@@ -135,13 +118,10 @@ def _sliding_counts(values: np.ndarray, window: int, steps: int):
 
 
 def entropy_from_window_rows(rows: np.ndarray, total: int) -> np.ndarray:
-    """Exact ``entropy_from_freq_batch`` of each uint8 row's histogram.
+    """Calculate entropy for each row of *total* bytes.
 
-    ``rows`` is ``(m, total)``. Each row is sorted; at the last byte of every
-    run of equal values the term ``lut[run length]`` is placed (``+0.0``
-    elsewhere), and the columns are accumulated sequentially -- the same
-    nonzero terms in the same ascending byte order as the 256-bin reference,
-    hence the same float, bit for bit.
+    Sum the nonzero histogram terms in ascending byte order to reproduce
+    the floating-point result of ``entropy_from_freq_batch``.
     """
     rows = np.asarray(rows, dtype=np.uint8)
     count = rows.shape[0]

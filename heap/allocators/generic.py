@@ -1,15 +1,12 @@
-"""Heuristic fallback for unknown allocators: boundary-tag size chains.
+"""Infer chunk boundaries from repeated size words in a mapping.
 
-Most in-band allocators (dlmalloc descendants, many embedded heaps) put a
-size word in front of every chunk, so ``chunk + size`` lands on the next
-chunk's header. This module looks for exactly that, without knowing the
-allocator: from a few aligned start offsets of a mapping it reads a size
-word at a candidate header offset, masks the low flag bits, and follows
-the chain as long as every size is aligned, plausible and stays inside the
-mapping. A chain of at least :data:`MIN_CHAIN_STEPS` links is reported as
-chunks — state ``UNKNOWN``, confidence capped at :data:`MAX_CONFIDENCE` —
-and the layout is marked ``heuristic``. Nothing about allocation state,
-free lists or metadata is inferred.
+Try several aligned starting positions. At each position, read the size
+word, mask its low flag bits, and advance by the resulting size. Stop when
+the size is unreadable, implausible, or outside the mapping.
+
+Report chains of at least :data:`MIN_CHAIN_STEPS` links with unknown
+allocation state. Confidence is limited to :data:`MAX_CONFIDENCE`.
+The parser does not recover free lists.
 """
 
 from __future__ import annotations
@@ -74,7 +71,7 @@ def _chain_rank(chain: SizeChain) -> Tuple[bool, int]:
 
 def find_chain(mem: VaMemory, region: MappedRegion,
                max_steps: int) -> Optional[SizeChain]:
-    """The best size chain of at least :data:`MIN_CHAIN_STEPS` links."""
+    """Return the best size chain with at least :data:`MIN_CHAIN_STEPS` links, or ``None``."""
     ptr = mem.platform.pointer_size
     align = 2 * ptr
     candidates = [walk_chain(mem, region, region.va + k * align, offset,
@@ -85,7 +82,7 @@ def find_chain(mem: VaMemory, region: MappedRegion,
 
 
 def chain_confidence(chain: SizeChain) -> float:
-    """Grows with chain length; full tiling of the region adds a bonus."""
+    """Score the chain by length and whether its last chunk ends at the region boundary."""
     length_part = min(1.0, len(chain.sizes) / (4 * MIN_CHAIN_STEPS))
     score = 0.5 * length_part + (0.5 if chain.tiles_region else 0.0)
     return round(MAX_CONFIDENCE * score, 3)
@@ -118,7 +115,7 @@ def candidate_regions(ctx: DetectContext,
 
 def parse_generic(mem: VaMemory, ctx: DetectContext,
                   options: ParseOptions) -> HeapLayout:
-    """Heuristic layout: boundary-tag chains found in candidate mappings."""
+    """Infer chunk boundaries from size chains and leave allocation states unknown."""
     chunks: List[HeapChunk] = []
     regions: List[HeapRegion] = []
     for region in candidate_regions(ctx, options):
@@ -139,7 +136,7 @@ def parse_generic(mem: VaMemory, ctx: DetectContext,
 
 
 def probe_generic(ctx: DetectContext) -> DetectScore:
-    """Content probe: any mapping holding a boundary-tag size chain."""
+    """Score the first eligible mapping with a plausible size chain."""
     for region in candidate_regions(ctx):
         chain = find_chain(ctx.memory, region, 4 * MIN_CHAIN_STEPS)
         if chain is not None:
@@ -150,7 +147,7 @@ def probe_generic(ctx: DetectContext) -> DetectScore:
     return DetectScore(0.0, [])
 
 
-#: ``kind -> (parse, probe)``, the order of :class:`heap.builtin.BuiltinSpec`.
+#: ``kind -> (probe, parse)``, the order of :class:`heap.builtin.BuiltinSpec`.
 DESCRIPTOR_OVERRIDES = {AllocatorKind.GENERIC: (probe_generic, parse_generic)}
 
 __all__ = ["HEURISTIC_DIAGNOSTIC", "MAX_CONFIDENCE", "MIN_CHAIN_STEPS",

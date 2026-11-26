@@ -185,8 +185,8 @@ class MslRelatedDump:
     """Related Dump payload (spec Table 15, type 0x0041).
 
     The `target_hash` field pins the reference to a 32-byte BLAKE3
-    digest of the target dump file contents, so the reference cannot
-    silently drift if the target is re-acquired or modified.
+    digest of the target dump file contents. A resolver can compare the
+    stored digest with the current file when verification is requested.
     """
     block_header: MslBlockHeader
     related_dump_uuid: UUID
@@ -547,7 +547,7 @@ class MslConnectivityTable:
 
 @dataclass(frozen=True)
 class MslGenericBlock:
-    """Fallback container for block types without a dedicated decoder."""
+    """Preserve raw bytes for an unknown or undecodable block."""
     block_header: MslBlockHeader
     payload: bytes
 
@@ -592,7 +592,7 @@ class MslPointerGraph:
     carries its own optional BLAKE3 trailer (`appendix_hash`), kept from
     the pre-1.1 era when the block was an unchained appendix.
 
-    A reader that doesn't implement extension segments stops at EoC and
+    A reader that does not implement extension segments stops at EoC and
     safely ignores the block — fully backward compatible.
     """
     block_header: MslBlockHeader

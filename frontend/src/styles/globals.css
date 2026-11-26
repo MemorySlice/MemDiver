@@ -5,7 +5,20 @@
 
 /* === Light theme (default) === */
 :root {
+  --md-band-code: #7d9cc4;
+  --md-band-readonly: #b9d0dc;
+  --md-band-writable: #9fbf98;
+  --md-band-heap: #dcc08f;
+  --md-band-anonymous: #bdb3d6;
+  --md-band-stack: #d6aec3;
+  --md-band-direct: #dcd8c6;
+  --md-band-metadata: #c6c9ce;
+  --md-band-absent: #3b3f46;
+  --md-band-gap: var(--md-border);
+
   --md-bg-primary: #f7f7f7;
+  --md-bg-inverse: #24262a;
+  --md-text-inverse: #ffffff;
   --md-bg-secondary: #ffffff;
   --md-bg-tertiary: #ecedf0;
   --md-bg-hover: #e8e9eb;
@@ -137,6 +150,17 @@
 
 /* === Dark theme === */
 .dark {
+  --md-band-code: #4f6f96;
+  --md-band-readonly: #4d6a78;
+  --md-band-writable: #55734f;
+  --md-band-heap: #80683f;
+  --md-band-anonymous: #5f5680;
+  --md-band-stack: #7a5168;
+  --md-band-direct: #5e5b4c;
+  --md-band-metadata: #555a61;
+  --md-band-absent: #0e0f11;
+  --md-band-gap: var(--md-border);
+
   --md-bg-primary: #1e1e1e;
   --md-bg-secondary: #252526;
   --md-bg-tertiary: #2d2d30;
@@ -270,7 +294,7 @@
 /* === Base styles === */
 body {
   margin: 0;
-  font-family: "JetBrains Mono", "Cascadia Code", "Fira Code", ui-monospace, monospace;
+  font-family: var(--font-sans);
   background: var(--md-bg-primary);
   color: var(--md-text-primary);
   -webkit-font-smoothing: antialiased;
@@ -453,8 +477,8 @@ body {
   font-weight: 400;
   font-display: swap;
 }
-.md-session-redesign {
-  font-family: Inter, system-ui, sans-serif;
+@theme {
+  --font-sans: Inter, system-ui, sans-serif;
   --font-mono: "Session JetBrains Mono", ui-monospace, monospace;
 }
 
@@ -494,4 +518,53 @@ body {
 .wizard-step-complete {
   background: var(--md-accent-green);
   color: var(--md-bg-primary);
+}
+
+.md-control-input,
+.md-control-button,
+.md-control-primary {
+  border: 1px solid var(--md-border);
+  border-radius: 8px;
+  font-size: 0.8125rem;
+  min-height: 32px;
+  padding: 5px 10px;
+}
+
+.md-control-input,
+.md-control-button {
+  background: var(--md-bg-secondary);
+  color: var(--md-text-primary);
+}
+
+.md-control-input {
+  min-width: 0;
+}
+
+.md-control-button,
+.md-control-primary {
+  font-weight: 500;
+}
+
+.md-control-button[aria-pressed="true"] {
+  background: var(--md-bg-selected);
+  color: var(--md-text-primary);
+}
+
+.md-control-button:hover:not(:disabled):not([aria-pressed="true"]) {
+  background: var(--md-bg-hover);
+}
+
+.md-control-primary {
+  background: var(--md-accent-blue);
+  border-color: var(--md-accent-blue);
+  color: var(--md-bg-primary);
+}
+
+.md-control-primary:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+
+.md-control-button:disabled,
+.md-control-primary:disabled {
+  opacity: 0.45;
 }

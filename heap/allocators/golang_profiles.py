@@ -97,6 +97,7 @@ class SpanGeometry(str, Enum):
     GREEN_TEA = "greentea"
 
     def nelems(self, elemsize: int, span_bytes: int, noscan: bool) -> int:
+        """Count whole slots after reserving any in-span runtime metadata."""
         return (span_bytes - self._reserve(elemsize, span_bytes, noscan)) // elemsize
 
     def _reserve(self, elemsize: int, span_bytes: int, noscan: bool) -> int:
@@ -152,7 +153,7 @@ class GoRelease:
 
     @property
     def profile_key(self) -> Tuple[Any, ...]:
-        """Releases with equal keys parse identically (one profile)."""
+        """Group releases by the fields and geometry used to decode spans."""
         return (self.layout.field_key, self.geometry, self.classes, self.page_size)
 
 
@@ -169,7 +170,7 @@ def _layout(record: Mapping[str, Any], name: str = "") -> MspanLayout:
 
 
 def _geometry(record: Mapping[str, Any]) -> SpanGeometry:
-    """The span geometry of a release, its constants cross-checked."""
+    """Choose a span geometry from build flags and validate its constants."""
     experiments, constants = record["experiments"], record["constants"]
     if experiments["greenteagc"]:
         marks = record["structs"]["runtime.spanInlineMarkBits"]["size"]
@@ -196,6 +197,7 @@ def _arena_hint(record: Mapping[str, Any]) -> Optional[ArenaHint]:
 
 
 def release_from_record(record: Mapping[str, Any]) -> GoRelease:
+    """Read a generated toolchain record and check its geometry constants."""
     tables = record["tables"]
     return GoRelease(
         version=record["go_version"], minor=_minor(record["go_version"]),
@@ -228,7 +230,7 @@ class RuntimeProfile:
 
     @property
     def malloc_headers(self) -> bool:
-        """Scan objects > 512 bytes start with an 8-byte type pointer."""
+        """Check whether the profile supports in-object malloc type headers."""
         return self.geometry is not SpanGeometry.LEGACY
 
     def covers(self, minor: int) -> bool:
@@ -289,7 +291,7 @@ def _profile(group: Sequence[GoRelease],
 
 
 def arena_hints(records: Mapping[str, Mapping[str, Any]]) -> Dict[str, Tuple[ArenaHint, ...]]:
-    """Distinct arena-hint rules per GOARCH across all releases."""
+    """Collect distinct arena-hint rules by Go architecture."""
     out: Dict[str, List[ArenaHint]] = {}
     for record in records.values():
         hint = _arena_hint(record)

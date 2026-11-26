@@ -1,32 +1,12 @@
-"""Schema-migration tests for :mod:`engine.project_db` (v1 -> v2 -> v3 -> v4).
+"""Check project database migrations from schema versions 1, 2, and 3.
 
-The v2 schema adds columns to all five legacy tables plus three new tables; v3
-adds ``findings.run_number``, four columns to ``survival``, three to
-``expected_secrets``, and the ``sweeps`` / ``sweep_units`` control plane. Two
-failure modes make this the riskiest change in the DB layer, and each has a test
-here:
+Migrated databases must have the same columns in the same order as a
+fresh database. Existing rows keep their values and get defaults for
+new columns. The v2 fixture already contains tables that require ALTER
+statements. The v3 fixture checks creation of the differential ledger.
 
-1. **CREATE-vs-ALTER divergence.** A fresh database gets its columns from
-   ``CREATE TABLE``; a migrated one gets the new ones appended by
-   ``ALTER TABLE``. If the two orders disagree, every positional read (and any
-   future positional INSERT) silently reads the wrong column. See
-   :func:`test_fresh_and_migrated_column_layouts_are_identical`.
-2. **Data loss on migration.** Pre-existing rows must survive with the new
-   columns back-filled from their ``DEFAULT``. See
-   :func:`test_v1_rows_survive_migration_with_defaults`.
-
-There are now THREE upgrade paths to cover, and each exercises something the
-others cannot: a v2 database already HAS ``survival`` and ``expected_secrets``,
-so ``CREATE TABLE IF NOT EXISTS`` is a no-op against it and the new columns can
-only arrive by ``ALTER TABLE`` (a v1 database never sees that path, because it
-gets both tables from a fresh ``CREATE``); and a v3 database is the newest
-possible starting point, the one a user actually has on disk today, where v4's
-two DIFFERENTIAL tables must appear beside a full complement of existing data
-without disturbing any of it.
-
-The v1 and v2 DDL and INSERTs below are FROZEN VERBATIM COPIES of the
-``engine/project_db.py`` of their day. They must never be "kept in sync" with the
-live module — the whole point is to reconstruct a genuinely old database file.
+Use the frozen schema statements and INSERTs to reproduce older
+databases when the live schema changes.
 """
 
 import pytest
@@ -334,12 +314,7 @@ def test_migration_records_schema_version(tmp_path):
 
 @needs_duckdb
 def test_v2_migration_alters_the_v2_tables(tmp_path):
-    """A v2 database grows the v3 columns on ``survival`` / ``expected_secrets``.
-
-    This is the path ``CREATE TABLE IF NOT EXISTS`` cannot serve: both tables
-    already exist, so the statement is a no-op and the only way the new columns
-    arrive is ``ALTER TABLE``. A v1 database never exercises it.
-    """
+    """Check that migration adds the new columns to existing version 2 tables."""
     db_path = tmp_path / "v2.duckdb"
     _write_v2_db(db_path)
 
@@ -426,14 +401,7 @@ def test_v2_migration_records_schema_version_4(tmp_path):
 
 @needs_duckdb
 def test_v3_migration_creates_the_differential_ledger(tmp_path):
-    """``consensus_runs`` / ``candidate_regions`` appear on a v3 database.
-
-    v4 adds no column to any existing table, so ``CREATE TABLE IF NOT EXISTS``
-    IS the whole migration — which is exactly the case that looks safe and
-    silently is not if a new table is added to ``_ADDED_COLUMNS`` instead of
-    ``_V2_TABLES``, or is added to ``_V2_TABLES`` but never reaches
-    ``_TABLE_COLUMNS``.
-    """
+    """Check that migration creates the differential tables in a version 3 database."""
     db_path = tmp_path / "v3.duckdb"
     _write_v3_db(db_path)
     before = _column_layout(db_path)
@@ -493,13 +461,7 @@ def test_v3_migration_records_schema_version_4(tmp_path):
 
 @needs_duckdb
 def test_unique_indexes_exist_on_a_fresh_database(tmp_path):
-    """The uniqueness that no single-column PRIMARY KEY can express is present.
-
-    Declared as an index rather than a ``UNIQUE(...)`` table constraint because
-    only ``CREATE TABLE`` can carry a table constraint — an existing database
-    could never acquire one, and fresh vs migrated would then disagree about
-    what is unique.
-    """
+    """Check the required unique indexes in a new database."""
     db_path = tmp_path / "fresh.duckdb"
     with ProjectDB(db_path):
         pass
@@ -532,12 +494,9 @@ def test_unique_indexes_also_reach_a_migrated_database(tmp_path):
 
 @needs_duckdb
 def test_duplicate_rows_do_not_lock_the_user_out(tmp_path, caplog):
-    """A pre-existing database holding duplicates opens with a warning.
+    """Keep a database usable when duplicate rows prevent a unique index.
 
-    The one way the unique index can fail to build is a database that already
-    contains the duplicate rows the index exists to prevent — precisely the
-    database whose owner must not be locked out. De-duplicating it here would
-    mean deleting their rows to satisfy a constraint they never asked for.
+    The open reports a warning and allows a new project to be created.
     """
     db_path = tmp_path / "dupes.duckdb"
     _write_v2_db(db_path)
@@ -598,12 +557,9 @@ def test_open_fresh_twice_is_idempotent(tmp_path):
 
 @needs_duckdb
 def test_fresh_and_migrated_column_layouts_are_identical(tmp_path):
-    """A fresh database and a migrated one have the same columns IN THE SAME ORDER.
+    """Check that fresh and migrated tables have the same column order.
 
-    This is the test that catches CREATE-vs-ALTER divergence — the #1 failure
-    mode of this migration. ``ALTER TABLE ... ADD COLUMN`` can only append, so
-    the ``CREATE TABLE`` statements must list the v1 columns first and the
-    ``_ADDED_COLUMNS`` afterwards in exactly that order.
+    Cover migration from database versions 1, 2, and 3.
     """
     fresh_path = tmp_path / "fresh.duckdb"
     with ProjectDB(fresh_path):
@@ -648,26 +604,11 @@ def test_fresh_and_migrated_column_layouts_are_identical(tmp_path):
 
 @needs_duckdb
 def test_every_v2_table_is_reachable_from_table_columns():
-    """``_V2_TABLES`` entries must survive the ``_TABLE_COLUMNS`` fold.
+    """Check that the insert column map includes columns added to version 2 tables.
 
-    ``_TABLE_COLUMNS`` used to be built from ``_V1_COLUMNS`` and then
-    ``.update(_V2_TABLES)``, which OVERWRITES rather than folds: every
-    ``_ADDED_COLUMNS`` entry for a v2 table (``survival.status``,
-    ``expected_secrets.sweep_id``, …) was silently dropped from
-    ``_TABLE_COLUMNS``.
-
-    WHAT THAT ACTUALLY BROKE — and what it did NOT. It did not cause a
-    fresh/migrated column-order divergence, and this test is NOT a weaker copy
-    of ``test_fresh_and_migrated_layouts_are_identical``: a fresh database has
-    no ``schema_meta`` row, so ``_read_schema_version()`` returns 1,
-    ``_ensure_columns()`` runs on the fresh path TOO, and both layouts end up
-    identical. The real symptom was a LOUD CRASH — ``_all_columns()`` built
-    every INSERT four columns short, so the first ledger write died with
-    ``Prepared statement needs 17 parameters, 21 given``.
-
-    Keep this test. It is the only structural guard on the fold itself; the
-    layout test cannot see the bug, because under the bug the two layouts still
-    agreed with each other.
+    The map must merge the original table columns with later additions.
+    Replacing the entries can leave too few INSERT placeholders even when
+    a new database and a migrated database have identical layouts.
     """
     from memdiver.engine.project_db import _all_columns
 

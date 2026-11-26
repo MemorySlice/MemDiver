@@ -1,11 +1,8 @@
-"""``app.tools_pipeline.synthesize_vol3_plugin`` (+ ``vol3_plugin_dir``).
+"""Generate and verify a standalone Volatility plugin on captured memory.
 
-A located key -> a standalone recipe-v2 Volatility 3 plugin with the oracle
-inlined, then RUN in-process on the ``.msl``'s VA layer stack and judged by its
-``Proven`` column. Synthetic ``.msl`` captures (``msl/writer.py``) holding the
-``tests/_vol3_recipe_fixtures`` gocryptfs process image, plus a corpus test on
-the real gocryptfs runs whose returned ``vol_command`` is executed under stock
-``vol``.
+The synthetic gocryptfs fixtures exercise MSL virtual-address
+verification. The corpus case runs the recorded Volatility command
+with a stock launcher.
 """
 
 from __future__ import annotations

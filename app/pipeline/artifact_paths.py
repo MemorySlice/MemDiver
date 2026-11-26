@@ -1,10 +1,4 @@
-"""Shared per-task artifact-directory resolution for the pipeline runners.
-
-Every task runner (analysis, experiment, batch, and the pipeline runner)
-resolved the per-task artifact directory the same way; this is the single
-source they now share. :func:`write_json_artifact` / :func:`task_result_artifact`
-are the shared "write the JSON result and return its artifact spec" step.
-"""
+"""Resolve task output directories and describe written JSON artifacts."""
 
 from __future__ import annotations
 
@@ -17,20 +11,11 @@ from typing import Any, Dict, Optional
 def resolve_artifact_dir(
     params: Dict[str, Any], ctx, fallback_subdir: Optional[str] = None
 ) -> Path:
-    """Resolve (and create) the per-task artifact directory.
+    """Choose the task output directory and create it if needed.
 
-    Resolution order:
-      * an explicit ``artifact_dir`` in ``params`` (callers that already know
-        the absolute directory, e.g. tests);
-      * otherwise ``task_root / ctx.task_id`` (production: the TaskManager mints
-        the task id inside ``submit()`` and passes ``task_root``);
-      * otherwise, only if ``fallback_subdir`` is given, ``fallback_subdir /
-        ctx.task_id`` (ad-hoc invocations of the analysis/experiment runners
-        that pass neither).
-
-    When ``fallback_subdir`` is None the caller must supply ``artifact_dir`` or
-    ``task_root`` — a missing ``task_root`` raises ``KeyError``, matching the
-    historical inline behavior in the pipeline/batch runners.
+    Prefer an explicit artifact directory. Otherwise append the task
+    ID to the task root, or to *fallback_subdir* when given. A missing
+    root with no fallback raises ``KeyError``.
     """
     if "artifact_dir" in params:
         artifact_dir = Path(params["artifact_dir"]).expanduser()
@@ -64,7 +49,7 @@ def write_json_artifact(
 def task_result_artifact(
     payload: Dict[str, Any], params: Dict[str, Any], ctx, kind: str
 ) -> Dict[str, Any]:
-    """The ``<kind>_result`` artifact (``<kind>/result.json``) of a capability job runner."""
+    """Write the task payload to the result file for this kind of job."""
     artifact_dir = resolve_artifact_dir(params, ctx, fallback_subdir=f"./{kind}_output")
     return write_json_artifact(payload, artifact_dir, name=f"{kind}_result",
                                relpath=f"{kind}/result.json")

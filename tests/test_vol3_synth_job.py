@@ -1,19 +1,13 @@
-"""``POST /api/vol3/synthesize`` as a background job (contest E3).
+"""Check validation, task routing, artifacts, and cancellation for Volatility synthesis.
 
-* routing: inline without ``async`` / ``full_image``, a job with either; a bad
-  request is refused BEFORE a job exists;
-* the job's artifact is the inline answer; progress names phases, never keys;
-* ``vol3_subproc.run_cancellable``: a cancelled / timed-out / interrupted run
-  kills vol's whole process group within ~1 s; ``_run`` and ``run_vol`` (every
-  plugin run: ``run_plugin``, ``run_named_plugin``, the full-image synthesis)
-  go through it with or without ``cancel``;
-* a SIGTERM or SIGKILL to a worker running vol leaves no vol behind (lifeline);
-* a real TaskManager: cancel kills vol and the next job starts promptly, and a
-  finished job's task dir and GET responses hold no secret.
+A bad request must fail before submission. The worker returns
+the same result as the inline path. Progress and saved task data
+must exclude secret values.
 
-A fake ``vol.py`` stands in for stock vol: it reads the ``-f`` image, and an
-image starting with ``SLOW`` makes it spawn a grandchild, write both pids
-next to the image and sleep; any other image answers ``[]`` at once.
+A fake Volatility launcher can start a grandchild. Use it to check
+that cancellation, a timeout, or worker termination cleans up the
+child processes. The TaskManager test also checks that the next
+job can start after cancellation.
 """
 
 from __future__ import annotations
@@ -431,6 +425,25 @@ def test_async_or_full_image_is_a_job(client, manager, producer, two_runs, tmp_p
     assert job["params"]["key_material_hex"] == {"passphrase": PASSPHRASE, "key_hex": None,
                                                  "kem_key_hex": None}
     assert job["params"]["kwargs"]["key_hex"] == [r["key"] for r in two_runs]
+
+
+def test_field_proof_accepts_an_oracle_sample_directory(client, manager, two_runs, tmp_path):
+    from memdiver.core.image.view_descriptor import ProfileRef, ViewDescriptor, ViewKind
+
+    image = _image(tmp_path, "field.lime", slow=False)
+    profile = tmp_path / "profile.json"
+    profile.write_text("{}")
+    view = tmp_path / "field.mdview"
+    ViewDescriptor(image.name, "ab" * 32, ViewKind.PROCESS, pid=42,
+                   profile=ProfileRef(profile.name)).write(view)
+    sample = tmp_path / "vault"
+    sample.mkdir()
+
+    response = client.post("/api/vol3/synthesize", json=_synth_body(
+        two_runs, field_views=[{"view_path": str(view), "sample_path": str(sample)}]))
+    assert response.status_code == 200, response.json()
+    (job,) = manager.submitted
+    assert job["params"]["kwargs"]["field_views"][0]["sample_path"] == str(sample.resolve())
 
 
 def test_a_bad_request_is_refused_before_any_job(client, manager, producer, two_runs, tmp_path):
@@ -958,3 +971,17 @@ def test_the_recipe_build_checks_cancel_once_per_dump(two_runs, monkeypatch):
                                            [r["key"] for r in two_runs], oracle_kind=fx.KIND,
                                            oracle_sample_path=two_runs[0]["vault"])
     assert recipe.name
+
+
+def test_review_job_defers_case_writes(client, manager, producer, two_runs, tmp_path):
+    from memdiver.analysis.case import Case
+
+    case = Case.init(tmp_path / "uploads" / "review")
+    result = client.post("/api/vol3/synthesize", json=_synth_body(
+        two_runs, review_only=True, case_dir=str(case.dir)))
+    assert result.status_code == 200, result.text
+    assert not producer.calls
+    params = manager.submitted[0]["params"]
+    assert params["registration_case"] == str(case.dir)
+    assert params["kwargs"]["case_dir"] is None
+    assert not (case.dir / "vol3" / "plugins").exists()

@@ -1,8 +1,7 @@
-"""Alignment-based candidate filtering for key detection.
+"""Filter candidate offsets using an assumed alignment and block density.
 
-AES-256 keys occupy 32 contiguous bytes at 16-byte aligned addresses.
-Filtering candidates by alignment and density eliminates scattered
-false positives from heap metadata, counters, and partial matches.
+The alignment and size describe the search model. A retained block
+has enough candidate offsets to pass the density check.
 """
 
 import logging
@@ -18,21 +17,12 @@ def alignment_filter(
     alignment: int = 16,
     density_threshold: float = 0.75,
 ) -> Set[int]:
-    """Filter candidates to aligned, dense blocks.
+    """Keep input offsets that fall within a qualifying aligned block.
 
-    Groups candidate byte offsets into block_size-byte blocks aligned
-    to alignment boundaries. Keeps only blocks where candidate density
-    meets the threshold.
-
-    Args:
-        candidates: Set of byte offsets flagged as key candidates.
-        block_size: Expected key size in bytes (default: 32 for AES-256).
-        alignment: Memory alignment in bytes (default: 16 for 64-bit malloc).
-        density_threshold: Minimum fraction of bytes in block that must
-            be candidates to keep the block (default: 0.75 = 24/32).
-
-    Returns:
-        Filtered set of candidate byte offsets from passing blocks.
+    Inspect blocks of *block_size* bytes at *alignment* byte intervals.
+    A block qualifies when its count of candidate bytes reaches
+    ``int(block_size * density_threshold)``. Starting offsets come from
+    the alignment grid across the supplied candidates.
     """
     if not candidates or block_size <= 0 or alignment <= 0:
         return set()

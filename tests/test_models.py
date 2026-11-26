@@ -15,7 +15,7 @@ def test_tls_secret_hash_equality():
 
 
 def test_tls_secret_protocol_field():
-    """CryptoSecret has protocol field; is_tls13 removed per Phase 9."""
+    """Expose the TLS protocol on the secret and retire the legacy ``is_tls13`` method."""
     s = TLSSecret("CLIENT_RANDOM", b"\x00" * 32, b"\x01" * 48)
     assert s.protocol == "TLS"
     assert not hasattr(s, "is_tls13") or not callable(getattr(type(s), "is_tls13", None))

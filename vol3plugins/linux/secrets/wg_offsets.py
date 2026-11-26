@@ -64,12 +64,15 @@ sidecar to be sufficient by itself, its ``btf_offsets`` must hold pahole/BTF of 
 
 Offsets without an oracle
 -------------------------
-The PSK (``noise_handshake.preshared_key``) and the transport keys (``noise_keypairs.*``,
-``noise_keypair.sending/receiving``, ``noise_symmetric_key.key``) have no memory-only oracle,
-so a wrong offset there would go unnoticed.  A user-supplied value on one of these
-``NO_ORACLE_KEYS`` keeps ``btf`` provenance only when it equals the built-in BTF entry.
-Otherwise it is ``offsets``, and the plugin reports that material ``unverified``
-(``untrusted_no_oracle()``).
+The PSK has no independent packet proof. Its binding to a verified
+peer depends on a BTF-backed offset. Transport keys can be verified
+when a captured packet authenticates under the key. Otherwise the
+transport direction remains unverified.
+
+The ``NO_ORACLE_KEYS`` set tracks offsets for fields without a direct
+structural proof. A supplied value that matches a BTF-backed base
+gets ``btf-confirmed`` provenance. Other supplied values are labelled
+``offsets``. The plugin can report these with ``untrusted_no_oracle()``.
 """
 
 import json
@@ -280,10 +283,12 @@ def _series(kver: str) -> str:
 
 
 def lookup_offsets(arch: str, kver: str) -> Optional[WgOffsets]:
-    """Exact ``(arch, kver)`` entry (``btf``), else the nearest entry relabelled ``derived``.
+    """Return exact WireGuard offsets, or the nearest table entry as derived offsets.
 
-    Nearest = same arch and series, then any arch same series, then any entry: the module's
-    structs are LP64-stable across 6.x, and the locators reject a wrong guess.
+    Prefer the same architecture and kernel series, then any architecture
+    with the same series. If neither is available, use the closest
+    remaining entry. Derived offsets can guide the search but do not
+    provide trusted key-path provenance.
     """
     hidden = _table_hidden()
     if (arch, kver) in WG_OFFSETS and not hidden:
@@ -329,10 +334,12 @@ def _flatten(document: Dict[str, Any]) -> Dict[str, int]:
 
 
 def load_offsets_json(text: str, source: str = "--offsets", base: Optional[WgOffsets] = None) -> WgOffsets:
-    """Parse an ``--offsets`` document (see module doc); raises ``ValueError`` when unusable.
+    """Read WireGuard offsets and combine them with the optional base table.
 
-    Keys the document lacks come from ``base`` (the table entry for the image) with ``base``'s
-    provenance; the document's own keys are labelled ``offsets``.
+    Missing keys keep the base table's values and provenance. A supplied
+    value that agrees with a trusted BTF value gets ``btf-confirmed``
+    provenance. Other supplied values get ``offsets`` provenance.
+    Raise ``ValueError`` if the result lacks required members.
     """
     document = json.loads(text)
     if not isinstance(document, dict):

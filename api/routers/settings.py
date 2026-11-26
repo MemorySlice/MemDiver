@@ -1,18 +1,4 @@
-"""Settings router — the server-side settings a user chooses in the UI.
-
-Two resources, both persisted in ``memdiver_home()/config.json``:
-
-* ``upload-dir`` — configure-on-first-use (see api/config.py and
-  api/upload_dir.py): there is no silent default, so this is the endpoint the
-  first-run flow uses to let the user choose where uploaded packet captures and
-  memory dumps are stored.
-* ``favourites`` / ``last-dir`` — the file browser's saved directories and the
-  place it should reopen on (see api/favourites.py). Server-side rather than in
-  the browser because ``localStorage`` is keyed by origin, so a different
-  ``--port`` or a cleared cache would silently empty the list.
-
-The handlers stay thin: every rule lives in the module that owns the setting.
-"""
+"""Read and update server-side preferences for uploads and the file browser."""
 
 from __future__ import annotations
 
@@ -45,7 +31,7 @@ ENV_VAR = "MEMDIVER_UPLOAD_DIR"
 
 
 class UploadDirRequest(BaseModel):
-    """Body for ``POST /api/settings/upload-dir``."""
+    """Choose an upload directory and whether to migrate legacy files."""
 
     path: str = Field(..., description="Absolute directory to store uploads in")
     migrate_legacy: bool = Field(
@@ -54,7 +40,7 @@ class UploadDirRequest(BaseModel):
 
 
 class FavouriteRequest(BaseModel):
-    """Body for ``POST /api/settings/favourites``."""
+    """Save a favorite directory with an optional label."""
 
     path: str = Field(..., description="Absolute directory to save as a favourite")
     label: str | None = Field(
@@ -63,19 +49,13 @@ class FavouriteRequest(BaseModel):
 
 
 class LastDirRequest(BaseModel):
-    """Body for ``PUT /api/settings/last-dir``."""
+    """Save the last directory visited in the file browser."""
 
     path: str = Field(..., description="Directory the file browser was last used in")
 
 
 def _env_pinned() -> bool:
-    """Return True if the upload dir is pinned outside the UI's control.
-
-    The rule itself moved to :func:`memdiver.api.config.env_pinned` when the
-    oracle router needed the identical check for ``MEMDIVER_ORACLE_DIR``;
-    behaviour here is unchanged. Kept as a named local so this module still
-    reads as "the upload-dir question" at every call site.
-    """
+    """Check if the server environment sets the upload directory."""
     return _var_env_pinned(ENV_VAR)
 
 
@@ -105,21 +85,17 @@ def _status() -> dict:
 
 @router.get("/upload-dir")
 def get_upload_dir() -> dict:
-    """Report where uploads are stored, and whether that is configured at all.
-
-    Always 200: "not configured" is a legitimate state the UI renders, not an
-    error.
-    """
+    """Report the configured upload directory, if any, and the quota."""
     return _status()
 
 
 @router.post("/upload-dir")
 def set_upload_dir(req: UploadDirRequest) -> dict:
-    """Choose the upload directory, persisting it for future runs.
+    """Validate and save the upload directory.
 
-    Ordered strictly: validate (which also mkdirs and proves writability) ->
-    persist the user config file -> mutate the in-memory Settings. A failed
-    write must never leave memory and disk disagreeing.
+    Optionally migrate legacy files before saving the preference. Update
+    the live settings after saving. Return HTTP 409 if an environment
+    setting controls the directory.
     """
     if _env_pinned():
         raise HTTPException(
@@ -183,12 +159,7 @@ def save_favourite(req: FavouriteRequest) -> dict:
 
 @router.delete("/favourites")
 def delete_favourite(path: str) -> dict:
-    """Remove a favourite.
-
-    Deliberately not validated: a favourite whose directory has since been
-    deleted or unmounted is exactly the one a user most wants to remove, and
-    refusing it would strand the entry forever.
-    """
+    """Remove a favorite even if its directory is no longer available."""
     return {"favourites": remove_favourite(path)}
 
 

@@ -1,10 +1,10 @@
 # Web UI tour
 
-A guided walk through the React SPA. Each screenshot below is regenerated deterministically by the Playwright harness documented in [](../contributing/index.md) — they stay in sync with the code, not a moving memory.
+Use this tour to open a capture, inspect its bytes, and follow an analysis through to its results. The Playwright screenshot procedure is in the [contributor guide](../contributing/index.md).
 
 ## Session landing
 
-First screen when you open `http://127.0.0.1:8080`. Pick a saved session (**Load** / **Delete**) or click **New Session** to open the wizard. If you previously discarded unsaved work, a **Recovered work** entry (badge **RECOVERED**) is pinned to the top of the list — it is the only copy, so delete it deliberately.
+Open `http://127.0.0.1:8080`. Use **Load** or **Delete** on a saved session, or select **New Session** to open the wizard. If you discarded unsaved work, look for **Recovered work** at the top of the list. Deleting this entry removes the recovered copy.
 
 ```{figure} /_static/screenshots/01_landing.png
 :alt: MemDiver session landing page, listing previously saved analysis sessions
@@ -35,6 +35,15 @@ The browser opens in the folder you last picked from (falling back to your home 
 
 Accepted input types: a single `.dump` or `.msl` file, a run directory (auto-detected), or a full dataset root.
 ```
+
+### Check a process-dump cohort
+
+Before comparing a folder of process captures, review the preflight result.
+The check compares the recorded OS and architecture and looks for captured
+pages at matching region coordinates. It reports executable identity
+separately. **Unverified** means the captured metadata could not confirm
+a common executable hash. A successful alignment check does not establish
+that every page or object has a counterpart in all captures.
 
 ## Wizard — analysis algorithms
 
@@ -134,6 +143,20 @@ The method stops at brute-force. **Volatility 3 plugin generation is not support
 
 Downloadable artifacts include the finalized consensus state (`consensus/state.json`, which points at the Welford `mean.npy` / `m2.npy` arrays written next to it), the variance vector, `search_reduce/candidates.json`, the `brute_force/hits.json` catalog, the N-sweep report, and the synthesized Volatility 3 plugin with its YARA rule. The results view has **Plugin**, **Report**, and **Raw** tabs.
 ```
+
+### Return to a finding
+
+Select **Copy finding reference** where the finding has a saved location.
+In the receiving workspace, select **Open finding reference** and paste the
+reference. MemDiver opens the source view and selects the saved range in
+the hex viewer. The receiving workspace must be able to access the source.
+For an image-derived finding, the original process view must match the
+image and PID recorded during extraction.
+
+Use **Hunt runs for this capture selection** to find previous runs for the
+selected captures. In the results, select a finding in **Localize** to
+preview its signature. **Download masked pattern** exports the anchor bytes
+and wildcards with the finding bytes masked.
 
 ## Heap mode
 

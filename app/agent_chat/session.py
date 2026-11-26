@@ -1,4 +1,4 @@
-"""One chat session (client-message router around an AgentBackend) and the registry."""
+"""Route client messages and manage the lifetime of agent chat sessions."""
 
 from __future__ import annotations
 
@@ -25,7 +25,10 @@ BACKEND_CLOSE_TIMEOUT_SECONDS = 6.0
 
 
 class ChatSession:
-    """Runs at most one user turn at a time; never lets an exception escape the router."""
+    """Run no more than one user turn at a time.
+
+    Report message and backend failures as chat events.
+    """
 
     def __init__(self, chat_id: str, backend: AgentBackend, gate_factory: GateFactory,
                  spec: ChatSpec, emit: Emit) -> None:
@@ -94,7 +97,7 @@ class ChatSession:
                 self._run_turn(self._first_with_scope(text)))
 
     def _first_with_scope(self, text: str) -> str:
-        """The scope note rides each message until one was sent successfully."""
+        """Add the scope note until the first backend send succeeds."""
         if self._scope_sent:
             return text
         return with_scope(text, self._spec.scope_note)
@@ -126,12 +129,14 @@ class ChatSession:
 
     @property
     def finished(self) -> bool:
-        """True once the close ran to completion (backend and its children are gone)."""
+        """Check whether the dedicated close task is done."""
         return self._close_task is not None and self._close_task.done()
 
     async def close(self) -> None:
-        """Close once; every caller awaits the SAME run, and cancelling a caller (a dropped
-        WebSocket handler) never aborts it: the work lives in its own task."""
+        """Start or await the session's single close task.
+
+        Cancelling a caller's wait leaves the close task running.
+        """
         if self._close_task is None:
             self._closed = True
             self._close_task = asyncio.get_running_loop().create_task(self._do_close())
@@ -146,7 +151,7 @@ class ChatSession:
         await self._status("closed")
 
     async def _close_backend(self) -> None:
-        """Graceful backend close, bounded; on timeout/failure escalate to a hard kill."""
+        """Try graceful backend close and request a kill if it fails or times out."""
         try:
             await asyncio.wait_for(self._backend.close(), BACKEND_CLOSE_TIMEOUT_SECONDS)
             return
@@ -170,7 +175,10 @@ class ChatRegistry:
         self._chats: Dict[str, ChatSession] = {}
 
     def create(self, session: ChatSession) -> ChatSession:
-        """Register ``session``; ``RuntimeError`` when the cap is reached."""
+        """Register the session after removing finished sessions.
+
+        Raise ``RuntimeError`` if the registry is at capacity.
+        """
         self._prune()
         if len(self._chats) >= self._max:
             raise RuntimeError(f"too many open chats (max {self._max})")
@@ -185,8 +193,10 @@ class ChatRegistry:
         return self._chats.get(chat_id)
 
     async def close(self, chat_id: str) -> bool:
-        """Close ``chat_id``; it stays registered (and so reachable by ``close_all``) until
-        its close has COMPLETED."""
+        """Close a registered session and remove it when the close task finishes.
+
+        Return false if the ID is unknown.
+        """
         session = self._chats.get(chat_id)
         if session is None:
             return False
@@ -198,6 +208,6 @@ class ChatRegistry:
         return True
 
     async def close_all(self) -> None:
-        """Close every chat concurrently, stragglers (closes already running) included."""
+        """Close all registered sessions concurrently, including sessions already closing."""
         await asyncio.gather(*(self.close(c) for c in list(self._chats)),
                              return_exceptions=True)

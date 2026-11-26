@@ -89,7 +89,7 @@ class ResourceOracle:
         return self._count
 
     def verify(self, candidate: bytes) -> bool:
-        """True if *candidate* decrypts any challenge in the resource.
+        """Return true if *candidate* decrypts any challenge in the resource.
 
         Key derivation runs once per group (per candidate); only the per-record
         AEAD/CBC check repeats. Each ``_check_*`` is exception-safe (the verifier
@@ -156,11 +156,7 @@ class ResourceOracle:
     @staticmethod
     def _decrypt(verifier, key: bytes, ch: DecryptionChallenge,
                  nonce: bytes) -> Optional[bytes]:
-        """Return the recovered plaintext for the VALIDATOR strategy, or None.
-
-        Only AEAD ciphers expose a plaintext-returning ``decrypt`` today; a
-        future encrypted-file resource extends this as needed.
-        """
+        """Return authenticated plaintext for validation, or ``None`` if unavailable."""
         decrypt = getattr(verifier, "decrypt", None)
         if decrypt is None:
             return None

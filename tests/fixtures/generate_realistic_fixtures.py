@@ -1,17 +1,11 @@
 #!/usr/bin/env python3
-"""Generate realistic memory dump fixtures with various noise types.
+"""Generate memory dump fixtures with one known key and several decoy types.
 
-Creates dumps that mimic real process memory with:
-- AES-256 key at known offset (TRUE POSITIVE: high entropy + high variance)
-- SHA-256 hashes embedded in binary (FP for entropy: high entropy, invariant)
-- Compressed blocks (FP for entropy: high entropy, invariant)
-- Heap metadata / counters (FP for variance: low entropy, high variance)
-- Pointers (FP for variance: medium entropy, high variance)
-- Random session IDs (FP for both: high entropy, high variance)
+Add invariant hashes and compressed data, per-run metadata and
+pointers, and changing session identifiers. The fixtures support
+comparisons of entropy, variance, and combined filters.
 
-This shows why combining entropy + variance dramatically reduces false positives.
-
-Usage: python generate_realistic_fixtures.py [--output-dir DIR] [--num-runs N]
+Run ``python generate_realistic_fixtures.py --output-dir DIR --num-runs N``.
 """
 import argparse
 import hashlib

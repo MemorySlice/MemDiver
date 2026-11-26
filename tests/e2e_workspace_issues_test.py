@@ -1,4 +1,4 @@
-"""E2E tests for the 4 workspace issues fix using Playwright.
+"""Open a dump and check format detection and structure overlays in Playwright.
 
 Tests:
 1. Dump loading: session-restored file appears in DumpList

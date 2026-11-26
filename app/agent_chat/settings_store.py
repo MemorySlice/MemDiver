@@ -1,8 +1,4 @@
-"""Persistence of :class:`AgentSettings` through injected pref callables.
-
-The API layer passes ``api.user_prefs.read_pref`` / ``write_pref``; this module never
-imports ``api``. Invalid stored data falls back to defaults and raises a warning flag.
-"""
+"""Load and save assistant settings through the supplied preference functions."""
 
 from __future__ import annotations
 
@@ -20,7 +16,11 @@ WritePref = Callable[[str, Any], None]
 
 
 def load_settings(read_pref: ReadPref) -> Tuple[AgentSettings, bool]:
-    """``(settings, warning)``; warning is True when stored data was invalid."""
+    """Return the restored settings and a warning flag.
+
+    Use defaults if there is no stored value or if validation fails.
+    Set the warning flag when the stored settings are invalid.
+    """
     stored = read_pref(PREF_KEY, None)
     if stored is None:
         return AgentSettings(), False

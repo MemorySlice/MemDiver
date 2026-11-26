@@ -38,15 +38,10 @@ interface OverlayRenderModeSwitchProps {
 }
 
 /**
- * `Class │ Variants │ Glyph │ Heap` — which reading of the aligned window the
- * overlay paints. `Heap` is disabled, with the localized reason as its title,
- * whenever the window's `heap_status` is not `"ok"`.
+ * Select class, variant, glyph, or heap rendering for the overlay.
  *
- * Tab semantics and markup come from the shared `SegmentedControl`, which is
- * also what `MainViewSwitcher` and the `Raw file │ Memory (VAS) │ VA` group in
- * `HexToolbar` draw: the hex area has several radio-style segmented groups, and
- * one that looked or behaved differently would teach a screen-reader user that
- * it is a different kind of control.
+ * Heap rendering requires a successful heap status on the aligned
+ * window. Use the shared segmented control for keyboard and tab semantics.
  */
 export function OverlayRenderModeSwitch({ enabled }: OverlayRenderModeSwitchProps) {
   const { t } = useTranslation("hex");

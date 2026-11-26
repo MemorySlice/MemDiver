@@ -1,4 +1,4 @@
-"""Shared helpers for the Stage-0 "drift guard" tests.
+"""Read and compare shared vocabulary across interfaces.
 
 Every guard compares a hand-copied vocabulary against its canonical owner. Two
 rules are common to all of them and live here so they are written once:

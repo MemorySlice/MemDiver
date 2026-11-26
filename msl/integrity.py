@@ -23,7 +23,7 @@ logger = logging.getLogger("memdiver.msl.integrity")
 
 @dataclass
 class SegmentReport:
-    """Verification result of one extension segment (spec 4.6).
+    """Report verification checks for one extension segment (spec 4.6).
 
     ``verified`` is True only when the segment is terminated and chain
     continuity, SegmentHash and BlockCount all check out; everything from
@@ -152,15 +152,16 @@ def expected_block0_prev_hash(reader, hasher: Callable[[bytes], bytes]) -> bytes
 
 
 def verify_chain(reader) -> IntegrityReport:
-    """Verify the integrity of an open MslReader.
+    """Verify the integrity of an open MSL reader and return a report.
 
-    Capture segment: every block's PrevHash (plaintext files; encrypted
-    files rely on the AEAD tag, rule 16), the EoC FileHash (all-zero =
-    not recorded -> warning) and consumer rule 13 (header and EoC
-    BlockCount vs the parsed count). Then every extension segment after
-    the EoC (spec 4.6): chain continuity from H(EoC), SegmentHash and
-    BlockCount; an unterminated segment is a warning and trailing data, a
-    terminated segment that fails is an error.
+    In a plaintext capture, verify the previous-block hashes. An
+    encrypted capture uses the authentication tag verified during open.
+    Check the file hash when present and compare the declared block counts
+    with the number parsed.
+
+    For each extension, check the chain link, segment hash, and block
+    count. Report an incomplete segment as trailing data with a warning.
+    Report a terminated segment that fails verification as an error.
     """
     report = IntegrityReport()
     buf = reader._buf

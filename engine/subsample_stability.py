@@ -1,22 +1,13 @@
-"""Complementary-pairs subsample-stability instrument (A3, EXPERIMENTAL).
+"""Measure agreement between two disjoint groups of captures.
 
-A ground-truth-free *reliability* signal for candidate windows that is only
-meaningful at large N (N ≳ 100). The N captures are split into two disjoint
-halves; per-byte variance is computed on each; every candidate window is then
-scored by how closely its two half-variance estimates agree.
+This experimental measure compares mean byte variance in each
+candidate window across the two groups. Small groups produce noisy
+estimates. For a sample variance with *m* independent normal
+observations, the relative standard error is about ``sqrt(2/(m-1))``.
 
-Why large N. The relative error of a sample variance over m observations is
-≈ √(2/(m−1)). At N=20 (m≈10 per half) that is ≈ 0.47, which swamps the bulk
-separation and makes stability uninformative. At N=100 (m≈50 per half) it drops
-to ≈ 0.20, so a window whose variance is *stable* across the two halves is a
-more-reliable high-variance candidate than one that is high in only one half.
-
-This is a research instrument, NOT a shipped default and NOT a paper claim. On
-targets whose non-key clutter is per-run-fresh (fresh nonces, IVs, other keys),
-that clutter is just as stable-and-high-variance as the key, so stability alone
-still cannot rank the key first — only the oracle can. The numbers this module
-produces quantify exactly how much (if any) stability re-ranks the key relative
-to the plain descending-variance baseline R_var.
+The experiment compares this ranking with the variance-only ranking
+for a known window. Other bytes that change in each capture can
+score as highly as the known window.
 """
 from __future__ import annotations
 
@@ -29,11 +20,10 @@ import numpy as np
 
 def window_means(values: np.ndarray, offsets: np.ndarray,
                  sizes: np.ndarray) -> np.ndarray:
-    """Mean of ``values`` over each ``(offset, size)`` window, vectorized.
+    """Return the mean of each window given its offset and size.
 
-    Uses a prefix sum so all candidate windows are reduced in one pass; window
-    ends are clamped to the array length so out-of-range candidates degrade to
-    a shorter mean rather than raising.
+    Clamp nonnegative window bounds to the end of the input. A window
+    that starts at or beyond the end returns zero.
     """
     values = np.asarray(values, dtype=np.float64)
     csum = np.concatenate(([0.0], np.cumsum(values)))
@@ -86,12 +76,11 @@ def subsample_experiment(
     var_a: np.ndarray, var_b: np.ndarray, offsets: np.ndarray, sizes: np.ndarray,
     wvar: np.ndarray, key_index: int, num_a: int, num_b: int,
 ) -> SubsampleStabilityResult:
-    """Rank the maximal set by a stability-aware composite and report the key's
-    rank against the plain descending-variance baseline (``R_var``).
+    """Compare the known window's variance rank with its stability rank.
 
-    The composite rewards windows that are BOTH high-variance and stable across
-    the two halves (``wvar_normalized × stability``). ``r_stable`` is the number
-    of oracle calls a composite-ordered sweep would need to reach the key.
+    Multiply normalized window variance by cross-group stability for
+    the stability ranking. Count ties at the known window's score in
+    both rankings.
     """
     _, _, rel_err, stability = stability_score(var_a, var_b, offsets, sizes)
     wv = np.asarray(wvar, dtype=np.float64)
@@ -120,8 +109,11 @@ def subsample_experiment(
 
 def load_halves(artifact_dir) -> Tuple[Optional[np.ndarray], Optional[np.ndarray],
                                        int, int]:
-    """Load ``(var_a, var_b, num_a, num_b)`` from a consensus dir built with
-    ``--emit-halves``; returns ``(None, None, 0, 0)`` when the halves are absent."""
+    """Load the two variance arrays and capture counts saved by ``--emit-halves``.
+
+    If either array is absent, return two ``None`` values and two zero
+    counts. Missing count metadata defaults to zero.
+    """
     import json
     from pathlib import Path
     artifact_dir = Path(artifact_dir)

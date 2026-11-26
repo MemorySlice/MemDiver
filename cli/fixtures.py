@@ -1,10 +1,6 @@
-"""Detector-fixture CLI: ``memdiver fixtures {run,add,list,remove}``.
+"""Manage and run detector controls.
 
-Thin adapters over the ``detector_fixtures.*`` producers in
-:mod:`memdiver.app.tools_detector_fixtures` (the same functions behind
-``/api/detector-fixtures`` and the MCP ``detector_fixtures_*`` tools). ``run`` exits
-non-zero unless the verdict is ``pass`` (``1`` fail, ``2`` indeterminate), so a rule
-or finder can gate a script. Output is the producer payload as JSON.
+A fixture run exits with 0 for pass, 1 for fail, or 2 for indeterminate.
 """
 
 import argparse

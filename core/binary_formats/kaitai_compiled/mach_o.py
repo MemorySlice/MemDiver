@@ -94,7 +94,7 @@ def _strip_null(bs: bytes) -> str:
 
 
 def _unwrap_fat(buf: bytes) -> bytes:
-    """If *buf* is a fat/universal binary, return the first Mach-O slice."""
+    """Return the first slice of a supported fat binary when it fits in the buffer."""
     import struct
     if len(buf) < 8:
         return buf

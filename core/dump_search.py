@@ -1,4 +1,4 @@
-"""DumpSearcher - search binary dump files for key bytes."""
+"""Search dump bytes and collect surrounding context for matching values."""
 
 import logging
 from pathlib import Path
@@ -10,7 +10,7 @@ logger = logging.getLogger("memdiver.dump_search")
 
 
 class DumpSearcher:
-    """Search binary dump files for key bytes."""
+    """Search supplied values in a dump loaded into memory."""
 
     def __init__(self, dump_path: Path):
         self.path = dump_path
@@ -81,30 +81,13 @@ _PRESENCE_WINDOW = 8 * 1024 * 1024
 
 def present_needles(source: Any, needles: Iterable[bytes], view: str,
                     find_first: Callable[[bytes], bool]) -> Set[bytes]:
-    """The subset of *needles* that occur at least once in *source*'s *view*.
+    """Return the distinct nonempty needles found in the selected view.
 
-    Answers the SAME question as asking ``find_first(needle)`` for every
-    needle, but reads the dump once instead of once per needle: each window is
-    fetched (decoded, for ``.msl``) a single time and every still-unfound
-    needle is checked against it while it is hot. A needle is dropped from the
-    working set at its first hit, because presence is all that is asked.
-
-    Exactness is by construction, not by approximation: each strategy below
-    walks EXACTLY the byte ranges the source's own ``find_all`` searches for
-    that view, so the answer cannot differ from the per-needle one.
-
-    * ``"raw"`` on a mmap-backed source (raw, gdb/lldb raw, gcore, the ``.msl``
-      container): one contiguous buffer. Window ``k`` asks ``buf.find(needle,
-      start, start + W + len(needle) - 1)``, so a match straddling a window
-      boundary is found in the window it STARTS in, and in no other.
-    * ``"va"`` on an ``.msl`` source: the source's own captured-window walk,
-      run once per distinct needle LENGTH (its windows and its short-run skip
-      depend on the length), so every needle sees the windows it always saw.
-    * anything else (unknown source or view): *find_first* per needle -- the
-      caller's original per-needle path, unchanged.
-
-    :param find_first: the caller's per-needle presence query, used verbatim
-        as the fallback so unknown sources keep their exact old behaviour.
+    Reuse captured windows where the source supports them. A memory
+    image view searches each captured run separately. A sparse Memory
+    Slice view searches supported captured windows by needle length.
+    A supported raw view searches the file bytes. Other sources use
+    the supplied single-needle callback.
     """
     pending = _dedupe(needles)
     if not pending:
@@ -139,10 +122,10 @@ _NO_BUFFER: Any = object()
 
 
 def _raw_view_buffer(source: Any) -> Any:
-    """The exact buffer ``source.find_all(..., view="raw")`` searches, opened.
+    """Return the mapped raw buffer for a supported source.
 
-    ``None``/``b""`` (an empty or unmapped file) is a real, empty buffer;
-    :data:`_NO_BUFFER` means "unknown source -- use the fallback".
+    An empty mapping represents an empty file. Return ``_NO_BUFFER``
+    for a source that requires the fallback search.
     """
     from .dump_source import MslDumpSource, RawDumpSource
     from .dump_sources._regioned_base import _RegionedRawSource
@@ -178,10 +161,10 @@ def _is_image_view(source: Any) -> bool:
 
 
 def _present_in_captured_runs(source: Any, pending: List[bytes]) -> Set[bytes]:
-    """Image views: ``Vol3LayerSource.find_all`` matches inside ONE captured run
-    (never across a gap), in ``"va"`` and ``"vas"`` alike, so walk each run once
-    through the packed ``"vas"`` stream, windows overlapping by the longest
-    needle, never reading past the run's end."""
+    """Search captured image runs without spanning a gap.
+
+    Read overlapping packed windows within each captured run.
+    """
     found: Set[bytes] = set()
     overlap = max(len(n) for n in pending) - 1
     for _va, length, vas_offset in source.captured_runs():

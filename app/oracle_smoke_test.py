@@ -1,63 +1,14 @@
-"""Compose MEANINGFUL samples for the web UI's oracle smoke test.
+"""Build oracle smoke-test controls from the first selected dump.
 
-A smoke test exists to answer one question before a sweep of millions of
-candidates is launched: *does this oracle actually work?* The previous
-implementation graded sixteen hard-coded synthetic byte strings, which answers
-nothing — a correct oracle rejects all sixteen (they are not its key) and a
-totally broken one rejects all sixteen too (it rejects everything). Both score
-0 pass / 16 fail, so the grade carries no information at all.
+The optional positive control uses the complete master key recorded in
+the run's metadata. The result reports a different cipher or key size
+as a caveat because it changes how to interpret the test.
 
-A test only discriminates when it contains samples whose CORRECT verdict is
-known in advance, and in both directions:
-
-* one **positive control** — the run's real master key, taken from the corpus
-  ``meta.json`` that owns the first selected dump. A working oracle must accept
-  it. A rejection here means the oracle, its config, or the run pairing is
-  wrong, and it means that *before* the sweep rather than after it returns zero
-  hits with no explanation.
-* N **negative controls** — real bytes read out of the dump itself at random
-  offsets. A working oracle must reject every one. Acceptance here means the
-  oracle says yes to arbitrary memory, so every "hit" a sweep produces would be
-  noise.
-
-Three facts shape how the negatives are drawn, and each of them is the
-difference between a meaningful grade and a fabricated one:
-
-1. **The view is load-bearing.** ``view="va"`` is a synthesized projection:
-   gaps, FAILED and UNMAPPED pages and truncated run tails are all zero-filled
-   by ``MslDumpSource._read_range_va``, so a "negative control" drawn there can
-   be bytes the dump never captured — invented evidence, the worst answer a
-   forensics tool can give. Symmetrically, raw-view offsets on an ``.msl``
-   address the CONTAINER (file and block headers, the hash chain — see
-   ``app/tools_consensus.py:68-89``), not process memory, so a raw draw there
-   grades the oracle against file metadata. ``"vas"`` — the flattened
-   captured-memory projection — is the one view whose offsets name real
-   captured process bytes, so it is resolved explicitly and passed to BOTH
-   ``size_for`` and ``read_range``. That is not belt and braces: the per-class
-   defaults genuinely disagree (``GCoreDumpSource.size_for`` defaults to
-   ``"vas"`` while its ``read_range`` defaults to ``"raw"``), so omitting the
-   argument draws offsets sized against one stream and reads them out of
-   another.
-
-2. **The real key genuinely occurs in these dumps.** That is the entire premise
-   of the tool. An unguarded random draw can therefore land on the key itself,
-   and an oracle that correctly accepts it would be recorded as "accepts
-   arbitrary noise" — a false accusation against a working oracle. Every draw is
-   compared against the positive control and resampled on a match.
-
-3. **Real memory is mostly zeroes.** A 32-byte window drawn from a live process
-   image is very often a run of a single byte value, and fifteen zero-blocks
-   prove nothing about an oracle's discrimination. Low-variety draws are
-   resampled; they are only admitted as a last-resort top-up when the dump
-   cannot supply enough varied windows, and the count is reported so the caller
-   can disclose it rather than present a weakened test as a full one.
-
-Nothing here raises. A dump outside the corpus, a run with no ``meta.json``, a
-malformed key, an unreadable file or a dump smaller than the key all mean
-"fewer samples to offer", reported as a named reason or caveat — exactly the
-degradation contract the sibling :mod:`app.oracle_autoconfig` follows. A smoke
-test that cannot compose a positive control is still a useful negative-only
-test; a smoke test that 500s is not.
+Draw negative controls from the packed captured view when available.
+Use a different offset for each draw and skip bytes that equal the
+positive control when one is available. Prefer samples with varied byte
+values. If needed, include low-variety samples and report their count.
+The result can contain fewer controls than requested.
 """
 
 from __future__ import annotations

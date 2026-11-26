@@ -80,7 +80,7 @@ def test_get_live_variance_before_any_fold(tmp_path):
 
 
 def test_incremental_coverage_matches_the_batch_build(tmp_path):
-    """The fold reports the same alignment coverage the one-shot build does.
+    """Compare alignment coverage from incremental and batch builds.
 
     Both intersect the same keys and pages, so a caller that folds
     incrementally (the pipeline's consensus stage) can publish the same

@@ -68,6 +68,7 @@ export interface ReferenceCheck extends ReferenceSelection {
   }[];
 }
 
+/** Read a page of reference rows after the supplied cursor. */
 export function fetchReferenceRows(consensusId: string, paths: string[], after: number) {
   return request<ReferencePage>("/api/analysis/consensus/reference/rows", {
     method: "POST",
@@ -75,6 +76,7 @@ export function fetchReferenceRows(consensusId: string, paths: string[], after: 
   });
 }
 
+/** Check the selected pointer against the expected target row in each member. */
 export function checkReference(consensusId: string, paths: string[], selection: ReferenceSelection) {
   return request<ReferenceCheck>("/api/analysis/consensus/reference/check", {
     method: "POST",

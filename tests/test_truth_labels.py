@@ -1,15 +1,8 @@
-"""Tests for engine/truth_labels.py — the keylog truth locator.
+"""Check keylog truth, ledger truth, and their corroboration.
 
-Covers the two locators (:func:`locate_keylog_truth`, :func:`ledger_truth`),
-the load-bearing behaviours (all occurrences, empty-secret guard, deterministic
-order, ``view`` forwarding, the ``key_hex``/``value_hex`` ledger confusion) and
-one corpus-gated proof against a REAL dump.
-
-Also covers the zero-length ledger-row guard (scored through
-:func:`engine.detector_metrics.score_intervals`, so the regression is proven at
-the place the damage actually happened), the corroboration API
-(:func:`corroborate`) and the per-``(run, dump)`` entry point
-(:func:`truth_for_dump`) with its keylog parse status.
+Cover all occurrences, invalid and empty rows, coordinate views,
+and per-dump keylog status. A corpus check confirms a recorded
+offset.
 """
 
 from __future__ import annotations
@@ -333,25 +326,16 @@ def test_ledger_truth_drops_a_non_positive_length_only_when_no_key_vouches_for_i
 
 
 def test_ledger_truth_recovers_a_zero_length_row_from_its_key_bytes():
-    """A key implies a perfectly good extent — dropping such a row loses truth.
-
-    ``length`` falling back to the key width is the documented contract; it used
-    to fire only when ``length`` was ``None``, so an explicit ``0`` beside a real
-    32-byte key was thrown away instead of recovered.
-    """
+    """Derive a missing ledger interval length from the decoded key bytes."""
     truths = ledger_truth([
         {"offset": 100, "length": 0, "key_hex": "aa" * 32, "secret_type": "ZEROED"}])
     assert [(t.start, t.length, t.secret_type) for t in truths] == [(100, 32, "ZEROED")]
 
 
 def test_ledger_truth_prefers_the_key_width_over_a_contradicting_length():
-    """REGRESSION: a length the key refutes silently destroyed corroboration.
+    """Use the decoded key width when the stored length differs.
 
-    ``corroborate`` keys on ``(start, length)``, so a ledger row recorded as
-    ``length=48`` around a 32-byte key could never match the keylog interval
-    ``(100, 32)`` covering those same bytes: the agreement was lost and
-    ``ledger_only_truths`` — "the ledger saw something keylog truth didn't" —
-    was inflated by a row that saw exactly what keylog truth saw.
+    This retains exact interval matching with keylog-derived truth.
     """
     wrong_width = ledger_truth([
         {"offset": 100, "length": 48, "key_hex": "aa" * 32, "secret_type": "T"}])
@@ -387,14 +371,7 @@ def test_ledger_truth_logs_a_count_of_dropped_zero_length_rows(caplog):
 
 
 def test_a_zero_length_ledger_truth_can_never_be_counted_as_covered():
-    """REGRESSION: length-0 truths inflated both recall and precision.
-
-    ``_containment_pairs`` tests ``start <= t_start and t_start + length <= end``.
-    With ``length == 0`` that is satisfied by *any* window covering the start, so
-    a junk ledger row was scored as a covered truth AND promoted the match to a
-    true positive. Dropping the row at the source is the fix; this asserts the
-    effect at the place the damage happened.
-    """
+    """Exclude empty truth intervals from detector scoring."""
     junk = ledger_truth([{"offset": 100, "secret_type": "GHOST"}])
     window = Match(offset=90, length=110)  # covers offset 100
     metrics = score_intervals([window], junk)["containment"]
@@ -494,14 +471,7 @@ def test_corroborate_rejects_a_conflicting_key_at_the_same_span():
 
 
 def test_corroborate_is_not_both_when_the_ledger_corroborates_nothing():
-    """REGRESSION: ``both`` was decided by the mere presence of ledger rows.
-
-    ``both`` is an agreement claim — the module docstring calls it "keylog truth
-    *corroborated by* ledger rows" — and a consumer branching on it believes the
-    set was independently cross-checked. Ledger rows that agree with nothing,
-    or that actively conflict, leave the set exactly as authoritative as keylog
-    truth alone: no more, and certainly not cross-checked.
-    """
+    """Report keylog provenance alone when no ledger row agrees."""
     nowhere_near = corroborate([_keylog(10)], [_ledger(9999)])
     assert nowhere_near.truth_source == SOURCE_KEYLOG
     assert nowhere_near.ledger_corroborated_truths == 0
@@ -681,16 +651,7 @@ def test_keylog_secrets_for_run_distinguishes_missing_from_genuinely_empty(tmp_p
 
 
 def test_truth_for_dump_never_calls_a_corrupted_keylog_a_known_zero(tmp_path):
-    """REGRESSION: an unknown secret type read as ``ok`` with zero secrets.
-
-    ``_is_well_formed_keylog_line`` validated the two hex fields but not the
-    type token, while ``_parse_line`` rejects the line on exactly that token —
-    so every garbled type was classified "well formed, filtered by template"
-    and a wholly corrupted key log reported ``ok``. ``truth_is_known`` then
-    returned True beside ``secrets_available == 0``, which by its own contract
-    means "a zero really means zero", and a survival sweep renders that as a
-    genuine post-KeyUpdate absence.
-    """
+    """Report truth as unknown when a malformed keylog yields no usable secrets."""
     run = tmp_path / "corrupt"
     run.mkdir()
     (run / DEFAULT_KEYLOG_FILENAME).write_text(

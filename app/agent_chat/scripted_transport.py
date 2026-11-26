@@ -1,27 +1,13 @@
-"""A scripted stand-in for the Claude Code CLI: TEST / DEMO transport, NO MODEL.
+"""Replay a script through the Claude SDK control protocol.
 
-``ScriptedCliTransport`` is a ``claude_agent_sdk.Transport`` that plays the CLI side of
-the SDK's stream-json CONTROL PROTOCOL, so the REAL ``ClaudeSDKClient`` (options,
-``can_use_tool`` callback, message parsing, our event mapping) runs end to end with no
-network, no API key, no model and no ``claude`` binary.
+Each list in ``turns`` supplies steps for one user message. A text
+step emits streamed text and an assistant message. A tool step
+uses the approval callback unless the tool is already allowed.
+Approved calls run on the configured MemDiver MCP server.
 
-What it does, per user message (one inner list of the script = one user message):
-
-* ``{"text": "..."}``                  -> stream_event deltas + an assistant text message
-* ``{"tool": "case_manifest", "input": {...}}`` -> an assistant ``tool_use`` block, then
-  - tool in ``options.allowed_tools``  -> executed for real (see below)
-  - otherwise                          -> a ``can_use_tool`` control_request; the SDK's
-    callback (our gate) answers allow/deny; denied -> an ``is_error`` tool_result and the
-    tool is NOT run
-* finally a ``result`` message (``success``; ``error_max_turns`` when ``options.max_turns``
-  is hit; ``error_during_execution`` on interrupt).
-
-"Executed for real" means: the tool is called on the MemDiver MCP server described by
-``options.mcp_servers["memdiver"]`` through the ``mcp`` stdio client (one child per
-transport, started lazily, closed in ``close()``). The model is the only fake part.
-
-Script JSON: ``{"turns": [[step, ...], ...]}``. More user messages than turns get the
-text ``(script exhausted)``. Each step is one agentic turn for the ``max_turns`` limit.
+The transport runs without a model or a Claude Code process. Each
+step counts toward the turn limit. When the script has no entry
+for a user message, return ``(script exhausted)``.
 """
 
 from __future__ import annotations
@@ -47,7 +33,7 @@ _McpWorker = McpToolClient
 
 
 class ScriptedCliTransport(Transport):
-    """Plays the CLI side of the SDK control protocol from a script. NO MODEL."""
+    """Supply scripted CLI messages to the Claude SDK."""
 
     def __init__(self, script: Dict[str, Any]) -> None:
         self._turns: List[List[Dict[str, Any]]] = list(script.get("turns", []))
@@ -65,7 +51,7 @@ class ScriptedCliTransport(Transport):
         self._counter = 0
 
     def bind_options(self, options: Any) -> None:
-        """Called by ``SdkAgentBackend`` with the finished ``ClaudeAgentOptions``."""
+        """Store the SDK's tool permissions, turn limit, and server configuration."""
         self._allowed = list(options.allowed_tools or [])
         self._max_turns = options.max_turns
         servers = options.mcp_servers if isinstance(options.mcp_servers, dict) else {}
@@ -103,8 +89,7 @@ class ScriptedCliTransport(Transport):
         self._out.put_nowait(None)
 
     async def kill(self) -> None:
-        """Hard stop (escalation of a close that hung): cancel the MCP worker so the
-        stdio client tears its child down, without the graceful drain."""
+        """Stop the MCP worker without waiting for queued work."""
         self._ready = False
         if self._worker is not None:
             await self._worker.kill()
@@ -193,7 +178,7 @@ class ScriptedCliTransport(Transport):
                        "content": [{"type": "text", "text": text}], "is_error": is_error}]}})
 
     async def _ask_permission(self, tool: str, arguments: Dict[str, Any], tool_id: str):
-        """Send a ``can_use_tool`` control_request; ``(allowed, deny_message, input)``."""
+        """Request a tool decision and return the decision, message, and input."""
         request_id = f"cli_req_{uuid.uuid4().hex[:8]}"
         future: "asyncio.Future[Dict[str, Any]]" = asyncio.get_running_loop().create_future()
         self._pending[request_id] = future

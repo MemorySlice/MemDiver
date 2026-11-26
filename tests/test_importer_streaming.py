@@ -42,7 +42,7 @@ def _secret(value: bytes, kind: str = "CLIENT_TRAFFIC_SECRET_0") -> CryptoSecret
 
 
 def _snapshot(path: Path):
-    """Everything observable about regions/hints/modules, UUID-free."""
+    """Collect the imported regions, key hints, and modules without generated UUIDs."""
     with MslReader(path) as reader:
         regions = sorted(reader.collect_regions(), key=lambda r: r.base_addr)
         base_of = {r.block_header.block_uuid: r.base_addr for r in regions}

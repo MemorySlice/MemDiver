@@ -1,32 +1,12 @@
-"""Out-of-tree verification resources: the ``memdiver.oracles`` entry-point group.
+"""Check discovery of verification resources from ``memdiver.oracles`` entry points.
 
-``engine/resources/builtin_oracle.py`` keeps a registry of resource-type
-factories (``resource_type = "tls-pcap"`` today) that the brute-force / N-sweep
-pipelines select through an oracle config. An installed third-party package can
-now add its own by advertising an entry point under ``memdiver.oracles``, the
-register-call shape already used by ``memdiver.dump_sources`` — the entry point
-resolves to a module (imported for its ``register_resource_type`` side effect)
-or to a callable (invoked to self-register).
+Mock entry-point metadata to test callable and module forms without
+installing a package. Discovery is lazy and runs once. A failed plugin
+load leaves the other registered resources available.
 
-We fake the advertisement by monkeypatching ``importlib.metadata.entry_points``
-— the exact API ``plugin_discovery._select_entry_points`` calls — so no real
-package install is required; this mirrors ``tests/test_entry_point_discovery.py``
-for the subclass-based groups. A module-shaped fake performs its registration
-inside ``.load()``, because that is precisely when a real plugin module's
-import-time side effect fires.
-
-What this module pins, in order:
-
-* a callable- and a module-shaped entry point both register a usable type,
-* one broken plugin never aborts discovery of the rest,
-* an empty group is a genuine no-op (byte-identical behaviour with nothing
-  installed), and discovery is lazy + at-most-once,
-* **the sandboxing provenance rule** — an entry-point-registered resource type
-  is NOT first-party, so it never inherits the ``oracle_trusted=True`` /
-  ``sandbox=False`` exemption that the in-tree pcap resource enjoys. Without
-  that rule, ``pip install some-package`` would be enough to get a plugin's
-  import and ``build_oracle`` executed outside the untrusted-code sandbox, in
-  this process and in every brute-force worker.
+The tests also check provenance. An entry-point resource uses the
+sandbox path when a producer loads it. The bundled resource retains
+its first-party provenance.
 """
 
 from __future__ import annotations
@@ -220,7 +200,7 @@ def test_entry_point_raising_on_invocation_is_logged_and_skipped(advertise, capl
 # (c) nothing installed => nothing changes; discovery is lazy and runs once.
 # --------------------------------------------------------------------------- #
 def test_empty_group_is_a_noop(advertise):
-    """No entry points advertised => byte-identical registry and provenance."""
+    """Keep the registered factories and built-in provenance when the entry point group is empty."""
     advertise([])
     before = dict(builtin_oracle.RESOURCE_FACTORIES)
 
@@ -244,14 +224,10 @@ def test_discovery_runs_at_most_once(advertise):
 
 
 def test_importing_the_module_does_not_load_entry_points():
-    """Discovery is lazy: importing ``builtin_oracle`` must not scan anything.
+    """Check that importing the resource module leaves entry-point discovery deferred.
 
-    Import-time discovery would drag every installed plugin into every process
-    that merely wants ``BUILTIN_ORACLE_PATH``, so the module ships with the
-    latch clear and only the built-ins registered. Asked in a FRESH interpreter
-    rather than by reloading in-process: this test's whole subject is what a
-    bare import does, and a reload would answer for a module the rest of the
-    suite has already touched.
+    Use a fresh interpreter to check the module's initial flags and
+    registered first-party resources.
     """
     import subprocess
     import sys
@@ -431,7 +407,7 @@ def test_nsweep_sandboxes_an_entry_point_resource(advertise, tmp_path):
 
 
 def test_nsweep_keeps_the_trusted_load_for_the_builtin_resource(advertise, tmp_path):
-    """REGRESSION: nothing installed => the pcap oracle still loads unsandboxed."""
+    """Use the trusted load for the built-in packet-capture oracle."""
     advertise([])
 
     captured = _capture_nsweep_load_oracle(tmp_path)

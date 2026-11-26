@@ -2,12 +2,12 @@
 
 :::{admonition} Available in
 :class: tip
-**SPA** (bottom tab `architect`) · **Marimo** sandbox
+**Web UI** (bottom tab **Architect**, in Exploration mode)
 :::
 
-The SPA implementation (`frontend/src/components/research/ArchitectPlaceholder.tsx`, despite the filename) is a production 3-step wizard with Manual and Auto flows, clipboard copy, and file download — not a stub.
-
-Converts a verified memory region into a reusable detection signature. Three export shapes:
+Use Pattern Architect to build a reusable signature from a verified memory
+region. Select Manual or Auto mode. Choose an export format after MemDiver
+generates the pattern.
 
 - **YARA rule** — wildcarded hex pattern with `meta` attributes.
 - **JSON signature** — `pattern_loader`-compatible schema matching what `algorithms/patterns/*.json` consumes.

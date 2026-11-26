@@ -550,7 +550,7 @@ def _summarise(records: Sequence[Mapping[str, Any]], trees: Sequence[Tree]) -> L
 
 
 def default_workers() -> int:
-    """The default size of the (capture x tree) pool: ``min(2, os.cpu_count())``."""
+    """Return a pool size between one and two, based on the available CPUs."""
     return max(1, min(2, os.cpu_count() or 1))
 
 

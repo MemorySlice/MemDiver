@@ -632,9 +632,12 @@ def make_plan(*, chains: Sequence[Any] = DEFAULT_CHAINS, lengths: Optional[Seque
               residue_alignment: int = RESIDUE_ALIGNMENT,
               budget_s: Optional[float] = DEFAULT_BUDGET_S, max_regions: Optional[int] = None,
               include_keys: bool = False, residue_complete: bool = True) -> SweepPlan:
-    """A :class:`SweepPlan`; a chain is a derived-state chain name or a :class:`Chain`.
-    ``budget_s`` None / <= 0 = unlimited. ``residue_complete``: the residue completion
-    past ``residue_top`` (module doc)."""
+    """Build a sweep plan from chain names or :class:`Chain` objects.
+
+    Use an unlimited budget when *budget_s* is absent, non-positive, or
+    infinite. Enable *residue_complete* to check additional ranked regions
+    after the initial residue pass.
+    """
     unlimited = budget_s is None or budget_s <= 0 or math.isinf(budget_s)
     return SweepPlan(tuple(c if isinstance(c, Chain) else derived_chain(str(c)) for c in chains),
                      tuple(int(n) for n in lengths) if lengths else None, int(alignment),

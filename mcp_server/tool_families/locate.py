@@ -1,10 +1,4 @@
-"""MCP tools: key / field location.
-
-Moved verbatim out of ``create_server`` (H12 move-only split); ``register``
-defines them in the order ``create_server`` always used. Every default is
-imported from its producer, never re-literalled, so this surface cannot
-drift from the library.
-"""
+"""Register MCP tools for locating known byte sequences across captures."""
 
 import json
 from typing import List, Optional
@@ -19,7 +13,7 @@ from ._context import ToolContext
 
 
 def register(mcp, ctx: ToolContext) -> None:
-    """Register the MCP tools for: key / field location."""
+    """Register the location tools on the MCP server."""
     @mcp.tool()
     def locate_key(
         dump_paths: List[str],
@@ -33,58 +27,21 @@ def register(mcp, ctx: ToolContext) -> None:
         kem_key_file: Optional[str] = None,
         allocator: PipelineAllocatorName = "auto",
     ) -> str:
-        """Locate a secret you ALREADY HOLD across N dumps — honest three-valued.
+        """Search one or more dumps for known bytes.
 
-        Use this when you have the key bytes (from a key log, a confirmed
-        brute-force hit, a paste) and want to know which dumps still contain
-        them and where. It is NOT a search for unknown keys — that is
-        ``analyze_candidates`` (no oracle) or ``brute_force`` (with one).
+        Supply one input: ``key_hex``, ``keylog_line``, a ``secret`` object, or
+        a ``pcap_field`` object. A packet field can require a session selector
+        when more than one session matches.
 
-        Supply the secret in exactly ONE of four forms; two forms is an error,
-        with no precedence, because two forms naming different bytes would
-        otherwise return a confident census of the wrong secret:
+        Use ``verdict`` to interpret the result. ``found`` means at least one
+        searched dump contains the bytes. ``absent`` applies to the searched
+        dumps. ``not_searched`` means no dump was searched. Each unsearched
+        row has a null ``present`` value. The hit count can exceed the number
+        of reported offsets.
 
-        * ``key_hex`` — bare hex ("aa bb cc" or "0xaabbcc").
-        * ``keylog_line`` — "<LABEL> <client_random_hex> <secret_hex>". This form
-          also reports ``secret_type`` and ``client_random``.
-        * ``secret`` — {"secret_type", "client_random", "secret"}.
-        * ``pcap_field`` — {"pcap_path", "field_id", "client_random"?}: NAME a
-          handshake field instead of pasting its bytes, e.g.
-          {"pcap_path": "/x/session.pcap", "field_id": "client_random"}. Prefer
-          this over transcribing hex out of an ``inspect_pcap`` result — it
-          cannot lose a nibble, and it re-resolves against a re-captured
-          session. List the ids with ``inspect_pcap(include_fields=True)`` and
-          pick one whose ``searchable`` is true; a non-searchable field is
-          refused because it matches everywhere. ``client_random`` is required
-          only when the capture holds several sessions (guessing is refused).
-          The result reports the resolved ``field_id`` in ``secret_type`` and
-          the session in ``client_random``.
-
-        ONE dump is enough (unlike every other N-dump tool here).
-
-        READ ``verdict`` FIRST and do not skip to the counts:
-
-        * ``"found"`` — present in at least one searched dump.
-        * ``"absent"`` — searched, and provably not there. A real finding.
-        * ``"not_searched"`` — NOTHING was read (unreadable/too-small dumps).
-          This claims nothing at all and must never be reported as an absence.
-
-        Each per-dump row carries the same discipline: ``present`` is ``null``,
-        not ``false``, on any dump whose ``status`` is not ``"searched"``.
-        ``hit_count`` is the TRUE occurrence total even when ``offsets`` was
-        truncated to ``max_offsets``.
-
-        Partial survival (present in some dumps, absent from others) is the
-        NORMAL shape of a real key across a process lifecycle, not a failure —
-        on the reference 8-dump OpenSSL run the master secret survives in 2.
-        Nothing is persisted. Supply key_file / passphrase / kem_key_file for
-        encrypted ``.msl`` inputs.
-
-        ``allocator`` (@ALLOCATOR_CHOICES@) adds non-destructive heap context:
-        each dump row with hits gains ``heap``, a list parallel to ``offsets``
-        of ``{allocator, chunk_va, chunk_size, state, offset_in_chunk, role}``
-        (``null`` outside every chunk) — a hit in a FREED chunk is a residual
-        copy. "off" disables it.
+        Supply key material for encrypted Memory Slice dumps. The
+        ``allocator`` setting (@ALLOCATOR_CHOICES@) adds heap context where
+        available. A match in a freed chunk can be a residual copy.
         """
         return json.dumps(tools_pipeline.locate_key(
             dump_paths=dump_paths,
@@ -112,56 +69,16 @@ def register(mcp, ctx: ToolContext) -> None:
         key_file: Optional[str] = None, passphrase: Optional[str] = None,
         kem_key_file: Optional[str] = None,
     ) -> str:
-        """Search N dumps for a handshake field, each from ITS OWN capture.
+        """Search matched dump and packet capture pairs for a handshake field.
 
-        ``locate_key`` searches N dumps for ONE needle — right for a single
-        session, wrong for a corpus: 40 runs of the same client each negotiated
-        their own handshake, so one client random answers about 39 runs it was
-        never in. This tool asks the scalable question instead: *for each dump,
-        is the ``field_id`` of the capture belonging to THAT dump present in it,
-        and where?* The needle varies per pair.
+        Supply explicit ``pairs`` or use ``dump_paths`` to discover each run's
+        packet capture. The needle comes from that pair's capture.
+        A pair can select a session by client random.
 
-        NO KEY LOG IS READ — the needle comes off the wire — so this works on a
-        corpus that ships captures but no ground truth.
-
-        Supply the pairing in exactly ONE of two forms (both is an error, with
-        no precedence, because a disagreement would yield a confident census
-        read from the wrong capture):
-
-        * ``pairs`` — explicit: [{"dump_path": ..., "pcap_path": ...,
-          "client_random": <optional>}, ...]. ``client_random`` picks a session
-          when a capture holds several.
-        * ``dump_paths`` — discovery: each dump finds the capture of the run it
-          lives in (``meta.capture``, then ``run_data/traffic.pcap*``, then a
-          capture sitting beside the dumps).
-
-        ``field_id`` defaults to ``client_random`` (32 bytes, unique per
-        handshake, present in every TLS version). Browse the alternatives with
-        ``inspect_pcap(include_fields=True)`` and pick one whose ``searchable``
-        is true; a non-searchable field is refused because it matches
-        everywhere.
-
-        READ ``verdict`` FIRST: ``"found"`` / ``"absent"`` (a measured absence)
-        / ``"not_searched"`` (NOTHING was read — claims neither).
-
-        Each row in ``pairs`` carries a three-valued ``status`` you must read
-        before its numbers:
-
-        * ``"searched"`` — ``location`` holds a ``locate_key``-shaped census
-          over that one dump.
-        * ``"unpaired"`` — no capture belongs to this dump, so nothing was
-          searched. ``location`` is null and ``needle_hex`` is "". This is a ROW,
-          not an omission: it keeps the denominator honest.
-        * ``"field_unresolved"`` — a capture was found but yields no usable
-          ``field_id``; ``detail`` says why. Also not an absence.
-
-        ``counts.captures_distinct`` / ``counts.needles_distinct`` tell you
-        whether this was a real pairing or one needle wearing N hats, and
-        ``offsets_agree`` / ``common_offset`` whether the field lands at the same
-        offset across the dumps that hold it.
-
-        Nothing is persisted. Supply key_file / passphrase / kem_key_file for
-        encrypted ``.msl`` inputs.
+        Check each row's status before using the counts. A searched row
+        includes a location result. An unpaired row has no packet capture.
+        A field-unresolved row has a capture but no usable field value.
+        Both remain in the result, and neither supports a claim of absence.
         """
         return json.dumps(tools_pipeline.locate_field_across_pairs(
             pairs=pairs,

@@ -1,11 +1,4 @@
-"""Error/validation-branch tests for ``memdiver.app.tools_pipeline``.
-
-The happy paths for these producers live in ``test_mcp_tools_pipeline.py``
-(which imports the same module through the ``mcp_server`` re-export). This
-file covers the reachable *error* branches — the input-validation guards and
-the ``FileNotFoundError`` / ``OSError`` / ``ValueError`` → service-error
-funnels — using only synthetic on-disk artifacts (no markers, no real dumps).
-"""
+"""Check pipeline validation and service-error conversion with local fixtures."""
 
 from __future__ import annotations
 
@@ -371,18 +364,10 @@ def test_brute_force_green_writes_hits(tmp_path, consensus_artifacts, oracle_pat
 def test_brute_force_cancels_inside_the_sweep(
     tmp_path, consensus_artifacts, never_match_oracle
 ):
-    """A cancel raised mid-grid must stop the sweep, not run it to completion.
+    """Check cancellation after candidate verification has started.
 
-    Regression guard for the web/MCP brute-force being uncancellable: the
-    producer used to pass only ``progress_callback`` to ``run_brute_force`` and
-    consult ``is_cancelled`` exactly once, BEFORE the first candidate. That made
-    ``engine.progress.check_cancel`` in the hot loop dead code on those
-    surfaces, so a cancel was ignored for the whole run -- at the stride-1
-    default, a ~700k-candidate grid.
-
-    ``never_match_oracle`` guarantees the sweep would otherwise run to
-    exhaustion, so reaching the cancel proves the token was observed in-flight
-    rather than at the stage boundary.
+    The test oracle would otherwise reject the entire candidate grid.
+    The producer must observe the signal during the sweep.
     """
     out = tmp_path / "out"
     reduction = _reduce(out, consensus_artifacts)

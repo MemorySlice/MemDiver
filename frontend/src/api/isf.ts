@@ -1,16 +1,10 @@
 /**
- * Typed client for the ISF workbench routes (`api/routers/isf.py`):
+ * Read and edit ISF drafts, compare or export a revision, and run image
+ * probes and validation jobs.
  *
- *   GET  /api/isf/drafts                       — a capture's drafts
- *   POST /api/isf/drafts                       — create a draft
- *   GET  /api/isf/drafts/{name}[/versions]     — materialized draft / operation history
- *   POST /api/isf/drafts/{name}/{set,retract,diff,validate,export}
- *   POST /api/isf/probe | /api/isf/try         — INLINE, or with `async: true` an image JOB
- *                                                `{task_id, status}` (progress over the task
- *                                                WebSocket, payload as the `done` event's `extra`)
- *
- * Symbol addresses arrive as hex strings (a kernel VA exceeds 2^53) and are SENT as hex
- * strings for the same reason.
+ * A probe or try request with `async: true` returns a task ID and status.
+ * The task reports progress over the WebSocket. Use hex strings for symbol
+ * addresses to preserve their full width.
  */
 
 import type { ImageJobTicket } from "./image";
@@ -283,7 +277,7 @@ export interface ProbeArgs {
   caseDir?: string;
   draft?: string;
 }
-/** Submit a probe as an image JOB (kallsyms on a multi-GB image can take over a minute). */
+/** Start a background image probe. Supply both case directory and draft to import supported results. */
 export const startIsfProbeJob = (a: ProbeArgs) =>
   post<ImageJobTicket>("/api/isf/probe", {
     image_path: a.imagePath, probe: a.probe, arch: a.arch, async: true,

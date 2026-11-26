@@ -1,12 +1,9 @@
-"""I1b: ``--dump-packets DIR`` / ``--dump-pcap FILE`` on ``linux.wireguard``,
-``memdiver.wireguard_go`` and ``memdiver.ssh`` (``vol3plugins/linux/packet_dump.py``,
-``memdiver/ssh_packets.py``, ``memdiver/wireguard_go_packets.py``).
+"""Check the packet and capture export options on the WireGuard and SSH plugins.
 
-Pinned: both options exist on all three plugins, optional and default off; without them no
-row is added and nothing is written; only packets whose tag verified under a PROVEN key are
-exported; refusals (an existing export, an existing pcap) are rows, never tracebacks; no key
-byte (raw or hex) reaches an export file; the real key / session times are read from the
-anchored fields with their clock, source and conversion.
+Both options are off by default. Export packets only when their
+authentication tag verifies under a proven key. Check that the
+exports omit key bytes and give timestamp source and clock details.
+Report export failures as result rows.
 """
 import json
 import struct

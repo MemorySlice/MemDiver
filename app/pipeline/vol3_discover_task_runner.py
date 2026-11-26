@@ -1,20 +1,4 @@
-"""TaskManager worker entry for ``vol3_discover`` (``POST /api/vol3/discover`` as a job).
-
-The blind run sweeps every member's memory for proven keys (seconds per member, plus
-keyscan and an optional synthesis), which must not hold a web-server thread. REST
-therefore always submits it as a job; the MCP tool and the CLI stay synchronous.
-
-The worker reuses the producer :func:`memdiver.app.tools_discover.discover_keys_result`
-unchanged: its ``on_progress`` reports become ``progress`` events and its ``is_cancelled``
-is the task's cancel event (checked between members and sweep chunks). The payload is
-written as the ``vol3_discover_result`` artifact (``vol3_discover/result.json``) and sent
-as the terminal ``summary``. A refusal's ``code`` / ``category`` ride on the ``error``
-event's ``extra`` so the UI can show them.
-
-``params``: ``kwargs`` -- the producer's keyword arguments as the REST surface resolved
-them -- and ``task_root``. The function stays top-level and imports lazily so the spawn
-worker can pickle it and an import problem surfaces as a reported task failure.
-"""
+"""Run discovery across the selected captures in a background task."""
 
 from __future__ import annotations
 
@@ -27,7 +11,7 @@ STAGE = "vol3_discover"
 
 
 def run_discover_job(params: Dict[str, Any], ctx) -> Dict[str, Any]:
-    """Worker entry. Returns ``{"artifacts": [...], "summary": <payload>}``."""
+    """Run discovery across the selected captures and return the result artifact and summary."""
     from memdiver.app.tools_discover import discover_keys_result
     from memdiver.core.service_errors import CapabilityError
     from memdiver.engine.progress import Cancelled

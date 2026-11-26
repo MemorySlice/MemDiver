@@ -1,13 +1,8 @@
-"""The persisted run summary of a pipeline task (``TaskRecord.run_summary``).
+"""Select result fields for the persisted pipeline task record.
 
-The live ``done`` event carries the full ``summary`` dict, but a page reload
-only sees the persisted task record. This module picks the small, non-secret
-part of that summary the UI must still show after a reload -- the escalation
-verdict and the emit refusal -- and nothing else.
-
-Key bytes never enter it: the escalation envelope carries ``key_hex`` (and a
-neighbourhood-variance profile), so the escalation is copied through an
-allow-list, never as a whole.
+Keep the escalation verdict and any emit refusal using explicit
+field lists. The live result contains details such as key bytes
+that the task summary omits.
 """
 
 from __future__ import annotations
@@ -24,11 +19,7 @@ REFUSAL_FIELDS = ("code", "message")
 
 
 def record_summary(summary: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
-    """``{"escalation"?: {...}, "emit"?: {"template", "refusal"}}``, or ``None`` when empty.
-
-    ``None`` keeps a run without an escalation and without an emit refusal (the
-    default pipeline) from adding anything to its task record.
-    """
+    """Return the included escalation and refusal fields, or None if both are absent."""
     out: Dict[str, Any] = {}
     escalation = _escalation(summary.get("escalation"))
     if escalation is not None:

@@ -1,4 +1,14 @@
 {
+  "sourceHistory": {
+    "title": "Version history",
+    "loading": "Loading versions…",
+    "unavailable": "Version history is unavailable.",
+    "empty": "No registered versions yet.",
+    "version": "Version {{version}}",
+    "current": "Current",
+    "archived": "Archived",
+    "run": "Proof run {{id}}"
+  },
   "title": "Volatility 3",
   "processes": {
     "source": "Process list source",
@@ -8,6 +18,7 @@
     "flatResult": "This source reports a flat list. See the run results for its rows."
   },
   "plugin": {
+    "yours": "Your plugins",
     "pidOnly": "Only plugins that take a PID",
     "search": "Search plugins",
     "count": "{{shown}} of {{total}} plugins",
@@ -45,6 +56,9 @@
     "needView": "Open a memory image view (.mdview) in the workspace to run plugins."
   },
   "result": {
+    "filterRows": "Filter rows",
+    "rerun": "Re-run",
+    "export": "Export",
     "runHistory": "Vol3 runs",
     "rows": "{{returned}} of {{total}} rows",
     "elapsed": "{{s}} s",
@@ -235,9 +249,37 @@
     "placed": "Highlighted {{placed}} rows; {{skipped}} could not be placed in this view."
   },
   "synth": {
+    "proof": {
+      "title": "Field images and negative control",
+      "field": "Field image {{index}}",
+      "view": "Profiled process view (.mdview)",
+      "sample": "Oracle sample file or folder for this image",
+      "addField": "Add field image",
+      "removeField": "Remove field image",
+      "negative": "Negative control (.msl, tested with the lab oracle)",
+      "incomplete": "Enter a process view and oracle sample for every field image.",
+      "anchorOnly": "Anchor match only",
+      "controlSkipped": "Negative control skipped.",
+      "controlError": "Negative control {{name}} failed to run.",
+      "controlPassed": "Negative control {{name}} produced no oracle-confirmed matches.",
+      "controlFailed": "Negative control {{name}} produced an unexpected oracle-confirmed match."
+    },
+    "openCatalog": "Show in Volatility catalog",
+    "openRegisteredEditor": "Open registered source in editor",
+    "registeredChanged": "The registered plugin changed. Select its active version from the library.",
+    "register": "Register proven plugin",
+    "registered": "Registered version {{version}}",
+    "replacePrompt": "Replace {{name}} version {{version}}? Its source and proof will be kept in history.",
+    "confirmReplacement": "Confirm replacement",
+    "remove": "Remove from catalog",
+    "confirmRemove": "Confirm removal",
     "button": "Export as Volatility 3 plugin",
     "buttonAria": "Export the key located in {{name}} as a Volatility 3 plugin",
     "title": "Export as Volatility 3 plugin",
+    "captureCount_one": "{{count}} laboratory capture",
+    "captureCount_other": "{{count}} laboratory captures",
+    "proofTitle": "Proof and registration",
+    "proofPending": "Synthesize the plugin to verify it against the captures and review the result before registration.",
     "intro": "Builds a standalone plugin that finds this key, then proves every hit with the oracle on each dump. Proven means the oracle decrypted real data with the key.",
     "submit": "Synthesize",
     "busy": "Synthesizing…",
@@ -313,6 +355,7 @@
       "error": "error"
     },
     "target": {
+      "field_image": "Field image",
       "msl": "msl dump",
       "full_image": "full image"
     },

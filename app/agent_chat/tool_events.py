@@ -1,14 +1,9 @@
-"""Backend-neutral construction of the ``tool_call``/``tool_result`` event payloads.
-
-Every :class:`contracts.AgentBackend` builds its tool events here, so all backends emit
-byte-identical ``tool_result`` data (summary, size, truncation flag, locations) and the
-same ``read``/``write`` access labels.
-"""
+"""Build shared tool call and result fields for assistant backends."""
 
 from __future__ import annotations
 
 import json
-from typing import Any, Dict, Mapping
+from typing import Any, Dict, Mapping, Optional
 
 from memdiver.app.agent_chat import contracts as c
 from memdiver.app.agent_chat.locations import extract_locations
@@ -17,6 +12,7 @@ from memdiver.app.agent_chat.locations import extract_locations
 SUMMARY_CHARS = 300
 #: Marker ``mcp_server.result_budget`` leaves in a result it truncated.
 _TRUNCATION_MARKER = "_result_budget"
+CASE_DRAFT_TOOLS = frozenset({"isf_draft_create", "isf_draft_set", "isf_draft_import"})
 
 
 def result_text(content: Any) -> str:
@@ -32,7 +28,7 @@ def result_text(content: Any) -> str:
 
 
 def is_error_payload(text: str) -> bool:
-    """MemDiver tools report failures as ``{"error": ...}`` JSON, not as MCP errors."""
+    """Check whether JSON result text has a top-level error field."""
     if not text.startswith("{"):
         return False
     try:
@@ -42,8 +38,30 @@ def is_error_payload(text: str) -> bool:
     return isinstance(body, dict) and "error" in body
 
 
-def tool_result_event(tool_id: str, text: str, is_error: bool) -> c.ChatEvent:
-    """The ``tool_result`` event for one finished tool call."""
+def _case_draft(text: str, tool: str, arguments: Mapping[str, Any]) -> Optional[Dict[str, str]]:
+    if tool not in CASE_DRAFT_TOOLS:
+        return None
+    try:
+        body = json.loads(text)
+    except ValueError:
+        return None
+    if not isinstance(body, dict) or body.get("draft") != arguments.get("name"):
+        return None
+    entry = body.get("entry")
+    if not isinstance(entry, dict):
+        return None
+    draft = {"name": body.get("draft"), "case_dir": arguments.get("case_dir"),
+             "capture_id": arguments.get("capture_id"), "version": entry.get("entry_id")}
+    return draft if all(isinstance(val, str) and val for val in draft.values()) else None
+
+
+def tool_result_event(tool_id: str, text: str, is_error: bool, *,
+                      tool: str = "", arguments: Optional[Mapping[str, Any]] = None) -> c.ChatEvent:
+    """Build a result event with a text summary, byte size, and status.
+
+    Add navigation locations when present. Add draft details only
+    when a successful draft tool returns the expected entry.
+    """
     data: Dict[str, Any] = {
         "id": tool_id,
         "ok": not is_error and not is_error_payload(text),
@@ -53,6 +71,10 @@ def tool_result_event(tool_id: str, text: str, is_error: bool) -> c.ChatEvent:
     locations = extract_locations(text)
     if locations:
         data["locations"] = locations
+    if data["ok"] and arguments is not None:
+        draft = _case_draft(text, tool, arguments)
+        if draft:
+            data["case_draft"] = draft
     return c.ChatEvent("tool_result", data)
 
 

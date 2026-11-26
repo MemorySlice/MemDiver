@@ -149,7 +149,7 @@ def test_check_static_happy_path(client, synthetic_dumps):
 
 
 def test_check_static_404_on_missing_dump(client, tmp_path):
-    """check-static returns 404 if any dump path doesn't exist.
+    """check-static returns 404 if any dump path does not exist.
 
     ``FileNotFoundServiceError`` (NOT_FOUND) through the global funnel: the
     status is the same 404 the hand-rolled ``HTTPException`` produced, the body
@@ -430,7 +430,7 @@ def _only_rule_meta(rule_source: str) -> dict:
 
 
 def test_export_yara_forwards_pattern_key_locator(client):
-    """GAP C: a posted pattern that carries the locator must export it.
+    """Include the submitted key locator in the exported rule metadata.
 
     The endpoint receives a finished pattern dict, so the locator can only
     come from the dict itself -- which is exactly what ``emit-plugin`` and the
@@ -515,13 +515,7 @@ def test_export_yara_survives_hostile_key_locator(client, bad):
 
 
 def test_export_400_on_unknown_format(client):
-    """Unknown format strings raise a 400 with a list of supported values.
-
-    ``UnsupportedFormatError`` is a ``CapabilityError``, NOT a ``ValueError``,
-    so it is not swallowed by ``export_pattern``'s malformed-pattern handler --
-    it reaches the global funnel with category UNSUPPORTED, whose status hint is
-    the same 400 the hand-rolled raise used.
-    """
+    """Return HTTP 400 and the unsupported category for an unknown export format."""
     pattern = {"name": "x", "length": 0, "wildcard_pattern": ""}
     r = client.post(
         "/api/architect/export",

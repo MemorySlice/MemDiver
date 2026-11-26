@@ -20,10 +20,10 @@ afterEach(() => {
 });
 
 /**
- * The vocabularies are exported as const TUPLES with the union types DERIVED
- * from them, so a backend rename breaks `tsc` here instead of silently
- * producing a `status`/`verdict` no branch matches. These tests pin the exact
- * members against `engine/key_location.py`.
+ * Check the frontend status and verdict tuples against the expected vocabulary.
+ *
+ * The frontend types derive their members from those tuples.
+ * Use the backend's key-location vocabulary as the reference.
  */
 describe("the three-valued vocabularies", () => {
   it("matches KEY_LOCATION_STATUSES server-side", () => {

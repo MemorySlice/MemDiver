@@ -1,11 +1,8 @@
-"""Code-evidence producer: struct fields a kernel function touches (plan T5.5).
+"""Report structure field accesses in a decoded kernel function.
 
-Library layer only. :func:`code_evidence_result` resolves a kallsyms function in
-a FULL kernel image, reads its body through pakunoda's verified image reads (the
-same path the ISF layout legs use), runs the code-evidence provider seam
-(:mod:`memdiver.engine.code_evidence`) and returns plain JSON with a
-``kernel_va`` ``Location`` per access. With ``isf`` it also reports the ISF
-member each ``current`` (task_struct) access lands on.
+Resolve the function through kallsyms and read its bytes from a full
+kernel image. Report each access with its kernel virtual address.
+When an ISF is supplied, report supported joins to its members.
 """
 
 from __future__ import annotations
@@ -71,9 +68,10 @@ def _function_size(va: int, symbols: Mapping[str, int]) -> Optional[int]:
 
 def _describe_placement(report: Any, anchor: Mapping[str, Any],
                         arch: Optional[str] = None) -> Dict[str, Any]:
-    """How the reads were placed and which pakunoda self-tests ran (SKIPPED stays SKIPPED).
+    """Summarize address placement and the pakunoda self-test results.
 
-    ``kimage_voffset`` is an arm64 check: on another arch its SKIPPED is not news.
+    Report tests as skipped when the image does not support the check.
+    For example, the ``kimage_voffset`` check is specific to arm64.
     """
     def outcome(check: Any) -> str:
         return str(getattr(check, "value", check))

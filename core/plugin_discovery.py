@@ -1,16 +1,8 @@
-"""Shared plugin auto-discovery helpers.
+"""Discover plugins in modules and installed package entry points.
 
-Factors out the near-duplicate class-scanning / instantiation logic shared by
-the algorithm registry (``algorithms/registry.py``) and the KDF registry
-(``core/kdf_registry.py``), and adds optional entry-point-based discovery so
-out-of-tree (installed) packages can advertise plugins.
-
-The two registries differ only in *how* they gather candidate modules
-(``pkgutil.walk_packages`` over subpackages vs. globbing ``core/kdf_*.py``) and
-keep that step inline. The identical part — scan a module for concrete
-subclasses of a base class and instantiate them — lives here in
-:func:`discover_subclasses`, with per-plugin failure isolation so one broken
-plugin can never abort discovery of the rest.
+Construct subclass-based plugins for the algorithm and KDF registries.
+Load modules or call registration functions for registries that use
+explicit registration.
 """
 
 import importlib.metadata
@@ -45,14 +37,12 @@ def discover_subclasses(
     name_attr: str = "name",
     isolate_failures: bool = True,
 ) -> List[T]:
-    """Return instantiated concrete subclasses of *base_class* found in *modules*.
+    """Instantiate named subclasses of *base_class* found in *modules*.
 
-    A class is a candidate when it is a real subclass of *base_class* (but not
-    *base_class* itself) and its *name_attr* attribute is truthy. Instances are
-    returned in module/attribute-scan order; callers that key by name get the
-    usual last-write-wins semantics. With *isolate_failures* (the default) a
-    plugin whose constructor raises is logged and skipped instead of aborting
-    the whole scan.
+    Scan in module order and then attribute order. A candidate must have
+    a truthy *name_attr* and differ from the base class. By default, a
+    constructor failure is logged and skipped. Set *isolate_failures*
+    to false to propagate that failure.
     """
     instances: List[T] = []
     for mod in modules:
@@ -95,12 +85,11 @@ def discover_entry_point_subclasses(
     name_attr: str = "name",
     isolate_failures: bool = True,
 ) -> List[T]:
-    """Discover plugins advertised under entry-point *group* by installed packages.
+    """Instantiate plugins from installed entry points in *group*.
 
-    Each entry point may resolve to either a module (which is scanned for
-    subclasses of *base_class*) or a subclass directly (which is instantiated).
-    Degrades silently to an empty list when nothing is installed, and isolates
-    per-entry-point load / instantiation failures.
+    An entry point can name a module to scan or name a subclass directly.
+    Load failures are logged and skipped. *isolate_failures* controls
+    whether constructor failures are skipped or propagated.
     """
     instances: List[T] = []
     for ep in _select_entry_points(group):
@@ -138,24 +127,12 @@ def discover_entry_point_subclasses(
 
 
 def load_entry_point_registrations(group: str) -> int:
-    """Load register-call-based plugins advertised under entry-point *group*.
+    """Load entry points that register plugins and count successful loads.
 
-    This is the register-call counterpart to
-    :func:`discover_entry_point_subclasses`, for the extension points that
-    self-register via a module-level call (``register_dump_source`` /
-    ``register_format`` / ``register_stage``) rather than by exposing a
-    subclass. Each entry point in *group* is ``.load()``-ed and then:
-
-    * if it resolves to a **module**, it is simply imported (already done by
-      ``.load()``) so its module-level ``register_*`` side effects fire;
-    * if it resolves to a **callable**, it is invoked with no arguments so it
-      can self-register.
-
-    Anything else is logged and skipped. Per-entry-point load / invocation
-    failures are isolated (logged and skipped) so one broken plugin can never
-    abort discovery of the rest, and the whole call is a silent no-op when the
-    group is empty (nothing installed). Returns the number of entry points
-    loaded successfully.
+    A module can register its plugins during import. A callable is
+    called without arguments. Skip entries that fail to load or run
+    and entries that provide neither form. The return value counts
+    successful entry points, regardless of how many plugins each registers.
     """
     loaded = 0
     for ep in _select_entry_points(group):

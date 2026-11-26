@@ -1,10 +1,4 @@
-"""Filesystem path-safety helpers for request-supplied names and paths.
-
-Centralizes containment checks so request handlers cannot be tricked into
-reading or writing outside an allowed base directory via ``..`` traversal,
-absolute paths, or symlink escapes. All comparisons are done on fully
-``resolve()``-d paths.
-"""
+"""Resolve request-supplied paths and check their containment."""
 
 from __future__ import annotations
 
@@ -31,12 +25,11 @@ def ensure_within(base: Path, candidate: Path) -> Path:
 
 
 def safe_filename(base: Path, name: str, suffix: str = "") -> Path:
-    """Resolve ``name + suffix`` as a direct child *file* of *base*.
+    """Return the resolved direct child named by *name* and *suffix*.
 
-    Stricter than :func:`ensure_within`: the result must live *directly* inside
-    *base*, so any *name* containing path separators or traversal is rejected.
-    Used for request-supplied filenames (e.g. a session name) that must not be
-    able to address subdirectories or escape the storage directory.
+    Require the resolved path to have *base* as its immediate parent.
+    The file may be absent. A path that resolves outside the directory
+    or to a nested child raises ``ValueError``.
     """
     base_resolved = Path(base).resolve()
     candidate = ensure_within(base_resolved, base_resolved / f"{name}{suffix}")

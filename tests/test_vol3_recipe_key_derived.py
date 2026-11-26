@@ -107,9 +107,11 @@ def _leaks(text, key):
 
 @pytest.mark.parametrize("key_length", [16, 24, 32, 64])
 def test_no_key_derived_run_reaches_any_emitted_artefact(tmp_path, key_length):
-    """Random key with its schedules (both word orders), XTS halves and sha256(key) + its
-    schedules on both sides: no 8-byte run of any of it is in the .py, .yar or .recipe.json,
-    even with the high-entropy override on (which at HEAD let the schedules in verbatim)."""
+    """Exclude key-derived byte runs from generated artifacts.
+
+    The fixture covers key schedules, XTS halves, and a SHA-256
+    derived value. The check still applies with the entropy override.
+    """
     key = os.urandom(key_length)
     # A schedule starts (key_dec of AES-128 ends) with the key itself; cut those copies so
     # the key is located ONCE: the single-window case that copied schedules verbatim.

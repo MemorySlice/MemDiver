@@ -1,20 +1,15 @@
 import { useState, type ReactNode } from "react";
 import { DocPanel } from "@/components/common/DocPanel";
 
-/** An ordinary link out of the empty state. Unchanged, byte for byte. */
+/** A link from an empty state to a URL. */
 export interface EmptyStateHrefLink {
   label: string;
   href: string;
 }
 
 /**
- * A link into the in-app documentation panel.
- *
- * `doc` is a `docs/`-relative markdown path (`visualizations/consensus.md`),
- * NOT a URL. The four call sites that used to pass `href: "/docs/..."` pass
- * this instead: no environment has ever served `/docs/<path>.md` — FastAPI's
- * Swagger UI owns `/docs`, and the Vite dev server's `server.fs.allow`
- * excludes the repo-root `docs/` tree — so every one of those links 404'd.
+ * Link to a page in the in-app documentation panel using a path relative
+ * to the bundled `docs/` directory.
  */
 export interface EmptyStateDocLink {
   label: string;

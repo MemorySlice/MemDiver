@@ -6,7 +6,7 @@ in test_static_checker.py, test_pattern_generator.py, test_yara_exporter.py,
 test_json_exporter.py, and test_volatility3_exporter.py.
 
 Focus is on the structural contracts of the public API rather than exact
-byte-for-byte output, so refactors of internal formatting won't break tests.
+byte-for-byte output, so refactors of internal formatting will not break tests.
 """
 
 from __future__ import annotations

@@ -1,6 +1,6 @@
 # The .msl Layer
 
-A Memory Slice (`.msl`) is MemDiver's container for a live-process capture: regions with per-page states, a module list, thread contexts, key hints and a hash chain. This page describes how stock Volatility 3 reads one, so that `vol -f capture.msl <plugin>` works with any plugin. The format itself is specified in [MSL v1.1.0](../file_formats/msl_v1_1_0.md).
+A Memory Slice (`.msl`) is MemDiver's container for a live-process capture: regions with per-page states, a module list, thread contexts, key hints and a hash chain. Load the MemDiver stacker to read the capture in Volatility 3. Use plugins that can work with a process memory layer. Plugins that require a kernel layer still need a full memory image. The format itself is specified in [MSL v1.1.0](../file_formats/msl_v1_1_0.md).
 
 ## Why a layer
 

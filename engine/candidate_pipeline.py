@@ -1,21 +1,8 @@
-"""Composable search-space reduction: variance → alignment → entropy.
+"""Reduce an aligned comparison to regions for verification.
 
-Drives the ``memdiver search-reduce`` CLI. Loads a finalized consensus
-state, extracts high-variance byte offsets, filters them through an
-alignment grid, then narrows surviving regions by sliding-window Shannon
-entropy. At N<3 dumps, variance is meaningless (Welford's population
-variance at n=1 is zero everywhere), so the pipeline falls back to
-entropy-only candidate generation and logs a warning.
-
-All stages operate on length-``total_size`` numpy bool masks so a 210 MB
-dump costs ~210 MB of transient memory (one bool per byte), not the
-6 GB a Python ``Set[int]`` would take.
-
-Every surviving region is then SCORED (:class:`CandidateScore`) so an
-analyst who does not know where the key is gets the plausible candidates
-first instead of whatever happens to sit at the lowest offset. The score is
-a weighted sum of four normalized sub-scores and every one of them travels
-on the row, so a rank can always be taken apart rather than trusted.
+Filter a byte comparison by variance, alignment, entropy, and heap roles
+when available. Report the score components with every region so a reader
+can inspect why it ranks where it does.
 """
 
 from __future__ import annotations
@@ -69,7 +56,8 @@ DEFAULT_ALIGNMENT = 8
 #: The two orderings :func:`reduce_search_space` can return its region list in.
 ORDER_OFFSET = "offset"
 ORDER_RANK = "rank"
-ORDERS = (ORDER_OFFSET, ORDER_RANK)
+ORDER_VARIANCE = "variance"
+ORDERS = (ORDER_OFFSET, ORDER_RANK, ORDER_VARIANCE)
 
 #: What :func:`reduce_search_space` does with consensus heap roles; see
 #: :mod:`memdiver.engine.candidate_heap`. Without heap runs every policy is
@@ -183,8 +171,7 @@ class CandidateRegion:
     class_counts: Dict[str, int] = field(default_factory=dict)
     score: float = 0.0
     score_components: CandidateScore = field(default_factory=CandidateScore)
-    # 1-based position in the score ranking, ties broken by offset. Always
-    # stamped, whichever ``order`` the region list itself came back in.
+    # 1-based position in the selected ranking, ties broken by offset.
     rank: int = 0
     # Heap context (``heap_policy`` "annotate"/"mask" with heap runs):
     # ``{role_counts, chunk, residual, agreement}``, see
@@ -542,20 +529,18 @@ def _score_region(
 def _rank_regions(
     regions: List[CandidateRegion], order: str
 ) -> List[CandidateRegion]:
-    """Stamp a 1-based ``rank`` on every region and return the requested order.
+    """Assign a one-based rank by descending score or mean variance.
 
-    The sort key is ``(-score, offset)`` and offsets are unique within one
-    reduction, so the ranking is TOTAL: two runs over the same input produce
-    the same order whatever the sort internals do with equal scores.
-
-    ``regions`` arrives in ascending-offset order straight from
-    ``_runs_from_mask``, so ``order="offset"`` returns it untouched — the
-    pre-ranking output, byte for byte.
+    Break ties by region offset. For offset order, add the score-based rank
+    to each entry and return the list in its existing order.
     """
-    ranked = sorted(regions, key=lambda r: (-r.score, r.offset))
+    if order == ORDER_VARIANCE:
+        ranked = sorted(regions, key=lambda r: (-r.mean_variance, r.offset))
+    else:
+        ranked = sorted(regions, key=lambda r: (-r.score, r.offset))
     for position, region in enumerate(ranked, start=1):
         region.rank = position
-    return ranked if order == ORDER_RANK else regions
+    return regions if order == ORDER_OFFSET else ranked
 
 
 def _validate_heap_policy(heap_policy: str) -> None:
@@ -638,92 +623,40 @@ def reduce_search_space(
     member_data: Optional[Sequence[bytes]] = None,
     object_rows: Optional[Sequence[Any]] = None,
 ) -> ReductionResult:
-    """Run the consensus → alignment → entropy reduction chain.
+    """Filter aligned bytes and return scored candidate regions.
 
-    All stages use numpy bool masks so memory stays O(total_size) instead
-    of O(total_size × int64) a set would require.
+    Pass *variance* and *reference_data* in the same coordinates. A run
+    with fewer than three dumps skips the variance, class, and alignment
+    gates. It can still apply heap and entropy filters.
 
-    ``entropy_cache`` is an OPT-IN, caller-owned scratch dict for the sliding-
-    window entropy profile. The profile depends only on ``reference_data``,
-    ``entropy_window`` and ``alignment`` — never on ``min_variance`` — so a
-    caller that reduces the SAME buffer at two different floors (see
-    ``auto_floor._maximal_candidates``, which must run both passes for
-    density-gate parity) can hand the same dict to both calls and pay for the
-    profile once. Measured at 700k candidates: ~80-120 ms of the ~350-500 ms
-    enumeration budget, halved. Output is byte-identical either way; omitting
-    the argument keeps the previous compute-every-time behaviour.
+    With at least three dumps, *min_variance* and *classes* both apply
+    when supplied. The default floor is 3000 without classes and zero
+    with classes. Set *class_thresholds* to change the class boundaries.
+    The result records the effective floor. *min_region* and *max_region*
+    reject regions outside the requested byte lengths. A maximum of zero
+    permits any length.
 
-    The cache key includes ``id(reference_data)``, so it can only ever hit for
-    the very buffer it was filled from — the caller holds that buffer alive
-    across both calls, which makes an id reuse impossible.
+    Set *order* to ``offset`` for ascending offsets, ``rank`` for score
+    order, or ``variance`` for descending mean variance. Variance order
+    sets the floor to zero. Every order reports score, rank, and score
+    components.
 
-    ``classes`` is an ADDITIONAL gate, never a replacement for ``min_variance``:
-    a byte must clear the raw float floor AND fall in one of the requested
-    ``ByteClass`` bands. The two answer different questions — ``min_variance``
-    is the tunable observed-distribution cutoff described in ``_variance_mask``,
-    ``classes`` is the band vocabulary the analyst filters by — so a caller can
-    ask for "KEY_CANDIDATE bytes, but only above 5000".
-    ``class_thresholds`` overrides the band boundaries the query is resolved
-    against; ``None`` uses the module defaults.
+    Supply *heap_runs* and *heap_chunks* in the same coordinates as
+    *variance*. The ``annotate`` policy reports heap context. The
+    ``mask`` policy also excludes allocator metadata and adds a heap
+    score component. The ``user_data`` policy keeps payload bytes,
+    including flagged freed slots. The ``off`` policy skips heap
+    processing. Without *heap_runs*, heap processing is disabled.
 
-    ``min_variance=None`` RESOLVES against ``classes``, and this is the one
-    piece of cleverness in the signature, so here is why it earns its place.
-    The historical default of 3000.0 is exactly ``POINTER_MAX`` — the
-    KEY_CANDIDATE lower bound. Left standing while ``classes`` widened the
-    query, it silently re-imposed the very floor the class filter was opening
-    up: asking for ``[STRUCTURAL, POINTER, KEY_CANDIDATE]`` returned
-    KEY_CANDIDATE bytes only, and the filter looked broken for a reason nothing
-    reported. Measured on a real 8-dump corpus, that is the difference between
-    surfacing a 48-byte TLS secret as one clean region and losing it entirely,
-    because real key material is class-MIXED (22 KEY_CANDIDATE + 18 POINTER +
-    8 STRUCTURAL) and its KEY_CANDIDATE run is only 3 bytes long.
+    With ``entropy_from="first"``, entropy uses *reference_data*.
+    With ``entropy_from="all"``, supply aligned bytes for every member
+    in *member_data*. The window gate uses the highest window entropy
+    across members. The region score uses the mean of the members'
+    region entropies. To share the profile across calls, reuse
+    *entropy_cache* and keep the same byte buffers alive while it is in use.
 
-    So: ``None`` means 3000.0 when no classes are named (every existing caller
-    is byte-identical), and 0.0 when they are — the class mask is then the
-    authoritative variance gate and a second, contradictory band would only
-    fight it. An explicit float always wins, so "KEY_CANDIDATE above 5000"
-    stays expressible. The resolved value is echoed in ``thresholds`` rather
-    than the sentinel, so a reader of the JSON sees the floor actually applied.
-
-    ``max_region`` drops regions LONGER than the bound (0 = unbounded), the
-    mirror of ``min_region``. Regions are dropped, never truncated: a 4 KB run
-    is not four 1 KB keys.
-
-    ``order`` selects the ORDER of the returned list — ``"offset"`` (ascending
-    offset) or ``"rank"`` (best score first). It defaults to ``"offset"``
-    because ``candidates.json`` is an INPUT to ``brute_force``, which walks it
-    in list order: reordering it for callers who never asked would reorder
-    hits, ``top_k`` and every pinned artifact downstream. Ranking is never
-    withheld to pay for that, though — ``rank``, ``score`` and
-    ``score_components`` are stamped on every row in BOTH orders, so an
-    offset-ordered consumer sorts client-side and loses nothing.
-
-    ``heap_runs`` / ``heap_chunks`` are the consensus heap annotation in the
-    same slab coordinates as ``variance`` (``cm.heap.runs`` / ``.chunks``, or
-    ``heap_roles.npz``), and ``heap_policy`` says what to do with them — see
-    :mod:`memdiver.engine.candidate_heap`. ``"annotate"`` (default) stamps a
-    ``heap`` dict on every region and changes nothing else; ``"mask"`` also
-    removes allocator-metadata bytes before the reduction (counted in
-    ``stages.heap_masked``) and adds ``score_components.heap`` to each score;
-    ``"user_data"`` keeps ONLY chunk user-data bytes (freed slots kept and
-    flagged; removed bytes counted in ``stages.heap_outside_user_data``;
-    each region's ``heap`` gains ``chunks`` and ``freed``; scores untouched);
-    ``"off"`` ignores them. With ``heap_runs=None`` every policy is ``"off"``:
-    the result is byte-identical to a call without these arguments.
-
-    ``entropy_from`` says whose bytes the entropy gate, ``mean_entropy`` and
-    ``region_entropy`` read: ``"first"`` (default, byte-identical) reads
-    ``reference_data`` -- the first member only, so ranks depend on member
-    order; ``"all"`` reads ``member_data`` (one slab-ordered byte stream per
-    member, each read at its own address, see
-    :func:`memdiver.engine.member_slab.member_slab_bytes`): the window gate and
-    ``mean_entropy`` take the per-window MAX over members, ``region_entropy``
-    (the scored value) the members' mean. Echoed as
-    ``thresholds["entropy_from"]``.
-
-    ``object_rows`` (``cm.object_rows`` of a ``propagate=True`` build) stamps
-    each region overlapping a pointer-propagated row with a ``propagation``
-    list (path, depth, state); without it no region carries one.
+    Supply *object_rows* to add pointer propagation details to overlapping
+    regions.
     """
     _validate_heap_policy(heap_policy)
     heap_active = heap_runs is not None and heap_policy != HEAP_POLICY_OFF
@@ -751,7 +684,9 @@ def reduce_search_space(
     # lower bound, so leaving it standing under an explicit class query would
     # silently undo that query. Resolve it here, once, and publish the resolved
     # value rather than the sentinel.
-    if min_variance is None:
+    if order == ORDER_VARIANCE:
+        min_variance = 0.0
+    elif min_variance is None:
         min_variance = 0.0 if classes else DEFAULT_MIN_VARIANCE
     thresholds = {
         "alignment": alignment,

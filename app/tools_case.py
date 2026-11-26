@@ -1,11 +1,7 @@
-"""Case data-lake producers: init, status, schema, query, context-at.
+"""Manage cases and query their address-indexed tables and annotations.
 
-The ``case.*`` capabilities. Thin, surface-agnostic wrappers over
-:class:`memdiver.analysis.case.Case` and
-:func:`memdiver.analysis.context.locate_context`; each returns a
-:class:`~memdiver.core.service_result.ServiceResult` with a plain-JSON payload
-and RAISES a :class:`CapabilityError` on bad input. Locations are dicts as
-produced by ``Location.to_dict()``.
+Results use :class:`~memdiver.core.service_result.ServiceResult`.
+Locations are dictionaries as emitted by ``Location.to_dict()``.
 """
 
 from __future__ import annotations
@@ -49,7 +45,7 @@ def case_init_result(case: str) -> "ServiceResult":
 
 
 def case_status_result(case_dir: str) -> "ServiceResult":
-    """Manifest, tables (runs and rows) and annotation captures of a case."""
+    """Report the case manifest, table counts, and annotation captures."""
     case = _open(case_dir)
     tables: Dict[str, Any] = {}
     for name in case.tables():
@@ -65,7 +61,7 @@ def case_status_result(case_dir: str) -> "ServiceResult":
 
 
 def case_schema_result(case_dir: str) -> "ServiceResult":
-    """Per-table columns, location mappings, runs and rows, plus the annotations view."""
+    """Report table columns, location mappings, run and row counts, and the annotations view."""
     return ServiceResult.ok(_open(case_dir).schema())
 
 

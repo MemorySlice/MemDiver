@@ -62,7 +62,7 @@ EXPORTABLE = (engine.PROVEN_ID, engine.PROVEN_DH, engine.PROVEN_CK, engine.BOUND
 
 
 class WireGuardGo(packet_dump.PacketDumpMixin, interfaces.plugins.PluginInterface):
-    """Recovers wireguard-go static, peer, PSK and transport keys and proves them from memory."""
+    """Report wireguard-go key candidates and their verification results."""
 
     _required_framework_version = (2, 0, 0)
     _version = (1, 0, 0)

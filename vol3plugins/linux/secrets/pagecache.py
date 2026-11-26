@@ -145,11 +145,11 @@ def _pc_owned(reader: Any, kl: Any, mapping: int, page: int, check_mapping: bool
 def mapping_page(reader: Any, kl: Any, mapping: int, index: int,
                  page_to_phys: Callable[[int], Optional[int]],
                  check_mapping: bool = True) -> Optional[int]:
-    """Physical address of page ``index`` of the ``address_space`` at ``mapping``, else None.
+    """Return the physical address of the page at the requested file index.
 
-    None means not resident (no entry, a swap/shadow value entry), a stale slot (the page's
-    ``mapping`` is another file; skipped unless ``check_mapping=False``) or unreadable.
-    ``page_to_phys`` maps a ``struct page *`` to its physical address (``make_page_to_phys``).
+    Return ``None`` when the page is absent, unreadable, or nonresident.
+    With mapping validation enabled, also skip a page reassigned to
+    another file. The caller supplies the ``struct page`` address converter.
     """
     if index < 0 or index > _PC_INDEX_MASK:
         return None

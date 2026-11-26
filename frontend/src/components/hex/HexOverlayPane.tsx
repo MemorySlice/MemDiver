@@ -1,4 +1,6 @@
+import { useVarianceRegionsStore } from "@/stores/variance-regions-store";
 import { useCallback, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { useVirtualizer } from "@tanstack/react-virtual";
 
@@ -20,7 +22,7 @@ import {
   effectiveOverlayRenderMode,
   useOverlayRenderStore,
 } from "@/stores/overlay-render-store";
-import { varianceCategoryForCode } from "@/utils/variance-classes";
+import { VARIANCE_META, varianceCategoryForCode } from "@/utils/variance-classes";
 import { ConsensusDifferences, type Difference } from "./ConsensusDifferences";
 import { HEAP_ROLE_NONE } from "@/utils/heap-roles";
 import { chunkErrorSignature } from "./chunk-error-signal";
@@ -40,30 +42,13 @@ import { buildRegionIndex, regionsForView } from "./highlight-utils";
 import { BYTES_PER_ROW, clampWindowStart, windowCount } from "./window-utils";
 
 /**
- * ONE byte stream, four layers: the aligned overlay.
+ * Render a single stream from the aligned window.
  *
- * Showing N streams is side-by-side; showing ONE is an overlay. The stream is
- * the anchor's, and everything the other dumps contribute arrives as styling on
- * top of it:
- *
- *   1. bytes         - the anchor's own
- *   2. consensus class - the SAME `consensus-*` classes and colours the single
- *                        view uses, so the analyst learns one legend, not two
- *   3. cross-dump differs - an inset ring, not a background, so it composes
- *                        with the class colour rather than replacing it
- *   4. page state    - the single view's tints, read from the aligned window
- *
- * Layer 2 has THREE readings, chosen with the `Class | Variants | Glyph` switch
- * in the toolbar (`overlay-render-store`): the consensus bands, the count of
- * distinct values across the dumps, or a colour-free mark per byte. They are
- * mutually exclusive on a cell — `HexRow` enforces that — because two
- * vocabularies on one colour is exactly what the switch exists to avoid.
- *
- * `NDumpOverlay` is deliberately untouched; its legend strings are REUSED here
- * rather than duplicated, so the two overlays cannot end up calling the same
- * class two different things.
+ * Show a solo dump's bytes or the weighted plurality. The selected
+ * render mode controls class, variant, glyph, or heap styling.
+ * Aligned page states identify missing or uncaptured bytes.
  */
-export function HexOverlayPane() {
+export function HexOverlayPane({ differencesTarget }: { differencesTarget?: HTMLElement | null } = {}) {
   const { t } = useTranslation("hex");
   const containerRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -171,19 +156,10 @@ export function HexOverlayPane() {
   const anchorPath = anchor?.path ?? null;
 
   /**
-   * WHICH byte the grid prints — the substantive thing the rail changed.
+   * Read the solo dump's byte or the weighted plurality at the given offset.
    *
-   * SOLO reads one dump's own bytes. The `Σ Overlay` layer reads the weighted
-   * plurality across the included dumps, which is NOT the anchor's byte any
-   * more: where the dumps agree it is that agreed byte (identical to what this
-   * pane always painted), and where they disagree it is a computed value that
-   * may exist in no single dump. That is stated in the rail, named in the
-   * status footer, and left unreduced in `OverlayByteInspector`, which stays
-   * the ground-truth surface.
-   *
-   * In both branches `isPresentAt` is the sole authority on presence —
-   * `getByteAt` reports the stored `0` for an absent byte, so a reader that
-   * skipped the mask would print a confident `00` over a hole.
+   * Check the presence mask before reading a solo byte. An absent
+   * byte has no value to display.
    */
   const getByteAt = useCallback(
     (offset: number) => {
@@ -207,6 +183,14 @@ export function HexOverlayPane() {
     [anchorVersion],
   );
 
+  const candidatesOnly = useVarianceRegionsStore((state) => state.category === "key_candidate");
+  const showVarianceHighlight = useCallback((offset: number) =>
+    !candidatesOnly || varianceCategoryForCode(getClassificationAt(offset) ?? -1) === "key_candidate",
+  [candidatesOnly, getClassificationAt]);
+  const getHighlightedClassAt = useCallback((offset: number) =>
+    showVarianceHighlight(offset) ? getClassificationAt(offset) : undefined,
+  [getClassificationAt, showVarianceHighlight]);
+
   const getDiffersAt = useCallback(
     (offset: number) => {
       void anchorVersion;
@@ -226,6 +210,13 @@ export function HexOverlayPane() {
     },
     [anchorVersion],
   );
+
+  const getHighlightedDiffersAt = useCallback((offset: number) =>
+    showVarianceHighlight(offset) && getDiffersAt(offset),
+  [getDiffersAt, showVarianceHighlight]);
+  const getHighlightedVariantsAt = useCallback((offset: number) =>
+    showVarianceHighlight(offset) ? getVariantsAt(offset) : undefined,
+  [getVariantsAt, showVarianceHighlight]);
 
   // The consensus heap role, packed the way `HexRow`'s heap layer reads it.
   // No chunk-start bit: the aligned window carries roles, not chunk starts.
@@ -352,12 +343,9 @@ export function HexOverlayPane() {
   const rawOffsetConsensus = alignment?.method === "file_offset";
 
   /**
-   * How many dumps the aligned window ACTUALLY compared.
+   * Use the reported alignment source count to enable comparison modes.
    *
-   * Not `selected.length`: alignment can discard a source (different module,
-   * no overlap), and all three render modes describe a relationship BETWEEN
-   * dumps — with one left they are the same picture. `n_sources` is the
-   * honest count, and the switch dims rather than vanishes when it drops.
+   * Fall back to the selection count before a report is available.
    */
   const alignedDumpCount = alignment?.n_sources ?? selected.length;
 
@@ -467,7 +455,7 @@ export function HexOverlayPane() {
         <div
           ref={scrollRef}
           data-testid="hex-overlay-scroll"
-          className="flex-1 overflow-auto"
+          className={differencesTarget ? "hex-consensus-grid min-w-0 flex-1 overflow-auto" : "min-w-0 flex-1 overflow-auto"}
           onMouseDown={handleMouseDown}
           onMouseMove={handleMouseMove}
         >
@@ -475,7 +463,7 @@ export function HexOverlayPane() {
             style={{
               height: virtualizer.getTotalSize(),
               position: "relative",
-              width: "fit-content",
+              width: differencesTarget ? "100%" : "fit-content",
               minWidth: "100%",
             }}
           >
@@ -491,60 +479,80 @@ export function HexOverlayPane() {
               honest is spec'd on `AlignedWindowSegment` in
               `@/api/aligned-window`.
             */}
-            {virtualItems.map((vItem) => (
-              <div
-                key={vItem.index}
-                data-index={vItem.index}
-                className="absolute w-full"
-                style={{ top: vItem.start, height: rowHeight }}
-              >
-                <HexRow
-                  rowOffset={absRow(vItem.index) * BYTES_PER_ROW}
-                  getByteAt={getByteAt}
-                  getDisplayGlyph={lanes.length > 0 ? getConsensusGlyph : undefined}
-                  cursorOffset={cursorOffset}
-                  selectionStart={selectionStart}
-                  selectionEnd={selectionEnd}
-                  regionIndex={regionIndex}
-                  overlayEnabled
-                  getClassificationAt={getClassificationAt}
-                  getDiffersAt={getDiffersAt}
-                  getVariantsAt={getVariantsAt}
-                  renderMode={renderMode}
-                  getHeapCellAt={renderMode === "heap" ? getHeapCellAt : undefined}
-                  soloUnderline={soloPath !== null}
-                  view={viewMode}
-                  getAbsenceAt={getAbsenceAt}
-                  offsetBase={gutter.offsetBase}
-                  addressDigits={gutter.addressDigits}
-                />
-                {lanes.map((path, laneIndex) => {
-                  const store = useMultiHexStore.getState();
-                  const name = selected.find((dump) => dump.path === path)?.name ?? path;
-                  return <div key={path} className="hex-row font-mono md-bg-secondary" aria-label={t("consensusDetail.lane", { name })}>
-                    <span className="hex-offset" title={name}>{String.fromCharCode(65 + laneIndex)}</span>
-                    <span className="hex-bytes">
-                      {Array.from({ length: BYTES_PER_ROW }, (_, index) => {
-                        const offset = absRow(vItem.index) * BYTES_PER_ROW + index;
-                        const absence = store.absenceAt(path, offset);
-                        const byte = absence === null ? store.getByteAt(path, offset) : undefined;
-                        const matching = byte !== undefined && byte === getByteAt(offset) && getConsensusGlyph(offset) === undefined;
-                        return <span key={index} data-offset={offset} data-col="hex"
-                          className={`hex-byte ${matching || byte === undefined ? "md-text-muted" : "md-text-accent"}`}
-                          style={{ marginLeft: index === 8 ? 6 : undefined }}
-                          title={absence ?? (byte === undefined ? undefined : byte.toString(16).padStart(2, "0"))}>
-                          {byte === undefined ? "··" : matching ? "·" : byte.toString(16).padStart(2, "0")}
-                        </span>;
-                      })}
-                    </span>
-                  </div>;
-                })}
-              </div>
-            ))}
+            {virtualItems.map((vItem) => {
+              const rowStart = absRow(vItem.index) * BYTES_PER_ROW;
+              const categories = new Set<string>();
+              for (let index = 0; index < BYTES_PER_ROW; index++) {
+                const offset = rowStart + index;
+                if (!getDiffersAt(offset)) continue;
+                const category = varianceCategoryForCode(getClassificationAt(offset) ?? -1);
+                categories.add(t(VARIANCE_META[category && category !== "invariant" ? category : "differs"].labelKey));
+              }
+              return (
+                <div
+                  key={vItem.index}
+                  data-index={vItem.index}
+                  className="absolute w-full"
+                  style={{ top: vItem.start, height: rowHeight }}
+                >
+                  <HexRow
+                    rowOffset={rowStart}
+                    getByteAt={getByteAt}
+                    getDisplayGlyph={lanes.length > 0 ? getConsensusGlyph : undefined}
+                    cursorOffset={cursorOffset}
+                    selectionStart={selectionStart}
+                    selectionEnd={selectionEnd}
+                    regionIndex={regionIndex}
+                    overlayEnabled
+                    getClassificationAt={getHighlightedClassAt}
+                    getDiffersAt={getHighlightedDiffersAt}
+                    getVariantsAt={getHighlightedVariantsAt}
+                    renderMode={renderMode}
+                    getHeapCellAt={renderMode === "heap" ? getHeapCellAt : undefined}
+                    soloUnderline={soloPath !== null}
+                    view={viewMode}
+                    getAbsenceAt={getAbsenceAt}
+                    offsetBase={gutter.offsetBase}
+                    addressDigits={gutter.addressDigits}
+                    trailing={categories.size > 0 ? <span aria-label={t("consensusDetail.rowDifference")}
+                      title={[...categories].join(" · ")}
+                      className="ml-2 min-w-0 truncate border-l border-[var(--md-border)] pl-2 font-sans text-xs md-text-secondary">
+                      {[...categories].join(" · ")}
+                    </span> : undefined}
+                  />
+                  {lanes.map((path, laneIndex) => {
+                    const store = useMultiHexStore.getState();
+                    const name = selected.find((dump) => dump.path === path)?.name ?? path;
+                    const laneColor = ["blue", "orange", "purple", "green"][laneIndex];
+                    const color = `var(--md-accent-${laneColor})`;
+                    return <div key={path} className="hex-row font-mono md-bg-secondary" aria-label={t("consensusDetail.lane", { name })}>
+                      <span className="hex-offset font-semibold" style={{ color }} title={name}>{String.fromCharCode(65 + laneIndex)}</span>
+                      <span className="hex-bytes">
+                        {Array.from({ length: BYTES_PER_ROW }, (_, index) => {
+                          const offset = rowStart + index;
+                          const absence = store.absenceAt(path, offset);
+                          const byte = absence === null ? store.getByteAt(path, offset) : undefined;
+                          const matching = byte !== undefined && byte === getByteAt(offset) && getConsensusGlyph(offset) === undefined;
+                          return <span key={index} data-offset={offset} data-col="hex"
+                            className={`hex-byte ${matching || byte === undefined ? "md-text-muted" : ""}`}
+                            style={{ marginLeft: index === 8 ? 6 : undefined, color: !matching && byte !== undefined && showVarianceHighlight(offset) ? color : undefined }}
+                            title={absence ?? (byte === undefined ? undefined : byte.toString(16).padStart(2, "0"))}>
+                            {byte === undefined ? "··" : matching ? "·" : byte.toString(16).padStart(2, "0")}
+                          </span>;
+                        })}
+                      </span>
+                    </div>;
+                  })}
+                </div>
+              );
+            })}
           </div>
         </div>
-        <ConsensusDifferences differences={differences} first={firstOffset} end={endOffset}
-          selected={cursorOffset} onJump={jump} />
+        {differencesTarget ? createPortal(
+          <ConsensusDifferences docked differences={differences} first={firstOffset} end={endOffset}
+            selected={cursorOffset} onJump={jump} anchorPath={anchor.path} dumps={selected.filter((dump) => includedPaths.includes(dump.path))} />, differencesTarget,
+        ) : <ConsensusDifferences differences={differences} first={firstOffset} end={endOffset}
+          selected={cursorOffset} onJump={jump} anchorPath={anchor.path} dumps={selected.filter((dump) => includedPaths.includes(dump.path))} />}
       </div>
 
       <HexStatusBar />

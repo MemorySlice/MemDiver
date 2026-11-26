@@ -1,14 +1,7 @@
-"""Decryption key-material helpers for MCP dump-opening tools.
+"""Open dump sources and Memory Slice readers with optional decryption material.
 
-Mirrors ``cli._key_material_from_args`` so the MCP surface can read
-encrypted ``.msl`` containers (spec §10). The unkeyed fast path keeps
-using the shared reader cache (``memdiver.app.reader_cache``); the keyed
-path bypasses the cache — which cannot carry key material — and opens the
-container directly with the supplied key/passphrase/KEM private key.
-
-:class:`KeyedSources` pools those keyed opens for ONE run (one synthesis
-reads the same dumps several times) and :func:`probe_dump_key` checks a key
-without opening the dump at all (the preflight of a background job).
+Reuse the shared cache for unkeyed reads. Keyed sources can be reused
+within one request or job through :class:`KeyedSources`.
 """
 
 from __future__ import annotations
@@ -23,36 +16,24 @@ def key_material_kwargs(
     passphrase: Optional[str] = None,
     kem_key_file: Optional[str] = None,
 ) -> dict:
-    """Turn MCP decryption params into ``open_dump(**kw)`` kwargs.
-
-    Thin surface adapter over :func:`core.key_material.from_files`; keeps the
-    app/MCP public name and always returns ``{"key", "passphrase",
-    "kem_private_key"}`` with every value ``None`` when no param was supplied.
-    """
+    """Read key arguments and return keyword arguments for the dump opener."""
     from memdiver.core.key_material import from_files
     return from_files(key_file, passphrase, kem_key_file)
 
 
 def has_key_material(km: dict) -> bool:
-    """True if any decryption material is present in a kwargs dict."""
+    """Return true if any decryption material is present in a kwargs dict."""
     return any(v is not None for v in km.values())
 
 
 @contextmanager
 def open_dump_source(path: str, km: dict,
                      region_filter: object = None) -> Iterator[object]:
-    """Yield an opened DumpSource, honouring decryption key material.
+    """Yield an open dump source with optional key material and region filtering.
 
-    With key material we open the container directly (the reader cache
-    cannot carry keys); without it we keep the cached fast path used by
-    the unkeyed inspect tools. Both branches yield an already-opened
-    source and close it on exit.
-
-    ``region_filter`` (``RegionSelection`` / spec / ``to_note()`` string)
-    applies the analysis-time region view filter to sources that support
-    one (``.msl``); ``None`` leaves the source unfiltered, exactly as before.
-    The cached branch yields a fresh per-call proxy around the pooled
-    reader, so filtering it never leaks into another caller's view.
+    Open a fresh source when key material is supplied and close it on exit.
+    Otherwise lease a cached source. Apply a region filter to the current
+    view if the source supports it.
     """
     from memdiver.app.reader_cache import cached_dump_source
 
@@ -69,7 +50,7 @@ def open_dump_source(path: str, km: dict,
 
 
 def _open_keyed(path: object, km: dict, region_filter: object = None) -> object:
-    """A fresh, uncached, OPENED source built with key material; the caller closes it."""
+    """Open a fresh source with key material. The caller closes it."""
     from memdiver.core.dump_source import open_dump
 
     source = open_dump(Path(path), region_filter=region_filter, **km)
@@ -110,23 +91,11 @@ def open_msl_reader(path: str, km: dict) -> Iterator[object]:
 
 
 class KeyedSources:
-    """Run-scoped pool: each KEYED dump is opened (and decrypted) once.
+    """Reuse keyed dump sources within one request or job.
 
-    A keyed ``.msl`` open is a full pass over the ciphertext (one AEAD tag at
-    the end of the file), so one synthesis that checks, locates and reads
-    windows from the same N dumps must not decrypt each of them 4 or 5 times.
-    With key material, :meth:`source` and :meth:`opener` open a path on first
-    use (exactly as :func:`open_dump_source`'s keyed branch does) and hand out
-    that SAME open source afterwards; :meth:`close` (or leaving the ``with``
-    block, also on an exception) closes them all. Without key material
-    nothing is pooled: :meth:`source` is :func:`open_dump_source` (the shared
-    LRU cache) and :meth:`opener` is plain ``open_dump``, as before.
-
-    Never let a pool outlive one request / job: keyed opens stay uncached
-    ACROSS requests (``app.composition``'s keyed -> uncached invariant). A
-    pooled source is shared, so a consumer must not change its state (no
-    ``set_region_filter``); :meth:`opener` gives a call that asks for other
-    key material or a region filter a fresh ``open_dump`` instead.
+    Open each keyed path on first use and retain it until the pool
+    closes. Consumers share the source and must leave its view state
+    intact. An opener with different options creates a separate source.
     """
 
     def __init__(self, km: dict) -> None:
@@ -151,7 +120,7 @@ class KeyedSources:
 
     @contextmanager
     def source(self, path: object) -> Iterator[object]:
-        """Yield the opened source of *path*: pooled when keyed, else the cached path."""
+        """Yield a pooled keyed source or lease an unkeyed source."""
         if not self._keyed:
             with open_dump_source(str(path), self._km) as source:
                 yield source
@@ -159,11 +128,10 @@ class KeyedSources:
         yield self._pooled(path)
 
     def opener(self, path: object, **open_kwargs: object) -> object:
-        """``core.dump_source.open_dump``'s call shape, for an ``opener=`` parameter.
+        """Return a source context for the supplied path and opener options.
 
-        ``with pool.opener(path, **km) as source:`` yields the pooled source
-        and leaves it open. Unkeyed, or called with other kwargs than the
-        pool's key material, it IS ``open_dump(path, **open_kwargs)``.
+        Reuse a keyed source only if the options equal the pool's key
+        material. Its context leaves it open for later use.
         """
         from contextlib import nullcontext
 
@@ -182,24 +150,17 @@ class KeyedSources:
 
 
 class ProbedKey(NamedTuple):
-    """A dump's key state learnt WITHOUT opening it (:func:`probe_dump_key`).
-
-    Carries ``tag_status`` like an opened source, so the one lock guard
-    (``app.composition.raise_if_locked``) reads it and refuses with the very
-    same error and hint.
-    """
+    """Hold the tag status from a key probe."""
 
     tag_status: object
 
 
 def probe_dump_key(path: object, km: dict) -> ProbedKey:
-    """The key state of the dump at *path*, without opening (or decrypting) it.
+    """Probe a Memory Slice key without opening the full dump source.
 
-    The format is told by ``open_dump``'s own detection (its detector registry;
-    the source it returns is never opened). Only an ``.msl`` container is
-    probed, by ``msl.reader.probe_key``: one key derivation and the first
-    cipher block, no full AEAD pass -- so a ciphertext tampered beyond block 0
-    still probes VALID. Every other format is NOT_ENCRYPTED.
+    The probe checks only the first cipher block. A successful probe
+    leaves later ciphertext unchecked. For other dump formats, return
+    the unencrypted status.
     """
     from memdiver.core.dump_source import MslDumpSource, open_dump
     from memdiver.msl.enums import TagStatus

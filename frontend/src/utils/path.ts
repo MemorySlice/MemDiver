@@ -18,8 +18,8 @@ export function normalizeFilePath(path: string): string {
 }
 
 /**
- * Whether `a` and `b` name the same file once spelling differences are removed.
- * A missing path names no file, so it is never the same as anything.
+ * Compare two nonempty paths after lexical normalization. This checks
+ * their spelling without resolving the filesystem.
  */
 export function sameFilePath(a: string | null | undefined, b: string | null | undefined): boolean {
   if (!a || !b) return false;
@@ -29,8 +29,8 @@ export function sameFilePath(a: string | null | undefined, b: string | null | un
 /**
  * The file name of a path: its last non-empty segment, for display and for
  * naming a dump. Both separators count, so a Windows `C:\dumps\a.msl` is `a.msl`
- * too, and a trailing slash does not turn the name into `""`. A path with no
- * segment at all (`""`, `/`) is returned as given, so a label is never blank.
+ * too, and a trailing slash is ignored. Return the original input if
+ * it has no nonempty path segment.
  */
 export function baseName(path: string): string {
   const segments = path.split(/[\\/]/).filter((segment) => segment !== "");

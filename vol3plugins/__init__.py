@@ -1,17 +1,13 @@
-"""MemDiver's Volatility 3 plugin directory.
+"""Load the MemDiver plugins from stock Volatility or from MemDiver.
 
-This directory is two things at once:
+Use ``memdiver vol3 plugin-dir`` to find the directory to pass to
+``vol -p``. Volatility loads the files as ``volatility3.plugins.*``.
+MemDiver imports them as ``memdiver.vol3plugins``.
 
-* the directory passed to stock Volatility 3 with ``vol -p <this dir>`` (print it with
-  ``memdiver vol3 plugin-dir``, planned), where its files load as ``volatility3.plugins.*``; and
-* the importable package ``memdiver.vol3plugins`` used by MemDiver in-process.
-
-Import-time rule (enforced by ``tests/test_vol3plugins_import_rules.py``, planned): at module level,
-every file in this tree may import only the Python standard library and ``volatility3``.
-MemDiver itself (~0.9 s to import) and optional accelerators such as ``cryptography`` are
-imported lazily inside ``run()``, ``stack()`` or a loader function, behind
-``try/except ImportError`` with a pure-Python fallback where one exists. That keeps
-``vol -p <this dir> -h`` as fast as stock ``vol -h``.
+At module level, use the Python 3.8 standard library, ``volatility3``
+and relative imports inside this package. Load MemDiver and optional
+dependencies only when needed. The import rule is checked by
+``tests/test_vol3plugins_import_rules.py``.
 
 Class paths: Volatility saves a layer as ``<module>.<class>`` and finds it again only through
 ``sys.modules``. A layer class therefore needs one name in both contexts. ``msl_layer.py``

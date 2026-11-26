@@ -1,7 +1,7 @@
-"""vol3plugins/memdiver/frames.py: the single-walk page-frame iterator and zero-page lookup.
+"""Check page-frame iteration and zero-page lookup in Volatility 3.
 
-Driven by synthetic x86_64 4-level page tables under a REAL vol3 ``LinuxIntel32e`` layer
-(tests/_synthetic_pagetables.py), so vol3's own ``_translate_entry`` is exercised.
+Use synthetic four-level x86-64 page tables with a LinuxIntel32e
+layer. The tests exercise Volatility's page-table translation.
 """
 from types import SimpleNamespace
 

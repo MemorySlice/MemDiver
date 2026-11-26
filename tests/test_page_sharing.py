@@ -256,10 +256,11 @@ def test_classify_processes_reuses_given_adapters_without_a_new_walk(mem, monkey
 
 
 def test_protnone_is_already_captured_by_classify_on_linux_layers(mem):
-    """Pin for the plan's "PROTNONE mislabelled FAILED" item: vol3's Linux layers treat a
-    PROT_NONE leaf as present, so ``classify`` (mapping) yields CAPTURED and the gap
-    labeller never sees it. Only a plain Intel layer reaches ``pte_gap_runs``, where FAILED
-    stays correct: that layer cannot read the bytes, so CAPTURED would be a lie."""
+    """Check PROT_NONE classification in Linux and generic Intel layers.
+
+    The Linux layer reads the mapped bytes and reports CAPTURED. The
+    generic layer cannot read those bytes and reports FAILED.
+    """
     a = PageTables(mem)
     a.set_pte(HEAP, protnone_pte(PA))
     runs = list(classify(layer(mem, a), HEAP, 0x1000, missing=pte_gap_runs))

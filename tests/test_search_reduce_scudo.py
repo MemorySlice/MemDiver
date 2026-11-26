@@ -1,26 +1,13 @@
-"""search-reduce (Scudo mode): brute-force candidates from a Scudo chunk consensus.
+"""Check candidate reduction with Android Scudo chunk alignment.
 
-The Android Scudo pipeline is the chain ``consensus-begin --allocator
-scudo/auto`` -> ``consensus-add`` xN -> ``search-reduce --state`` ->
-``brute-force``: search-reduce keeps its generic CLI surface (--state
---reference-dump -o) and the collected session's kind selects the Scudo
-producer. The flagship (T1) runs exactly that chain on runs whose secret Scudo
-moved every run (another slot, another base VA) and must find, for EVERY choice
-of reference, that run's OWN secret at the offset the candidates name. Around it
-the mode is held to what makes the chain trustworthy:
+Build an incremental Scudo session, then reduce candidates and verify
+against each possible reference dump. The expected secret changes
+slot and address between dumps. Verify the selected offset and bytes,
+and account for every reference chunk in the reduction report.
 
-* **Partition.** Every chunk of the reference gets exactly one verdict, so the
-  funnel always adds up to the chunks the reference holds.
-* **One to one.** The kept set is the selection rule -- rebuilt below from the
-  JSON provenance, independently of the classifier -- deduplicated and nothing
-  else.
-* **The bytes contract.** Every region, sliced out of the reference exactly as
-  brute-force reads it (``read_all()``), is the chunk the consensus judged.
-* **Refusals instead of silent wrong answers**: a dump named twice, a
-  reference outside the dumps, a locked or truncated dump, a non-``.msl``.
-* **memdiver's own allocator detection.** An ``auto`` session defers the
-  allocator decision to search-reduce, which runs ``detect_allocator`` on the
-  reference and proceeds only for Scudo.
+Check that invalid input sets fail with a diagnostic. Duplicate,
+unrelated, locked, truncated, and non-MSL inputs are covered. An
+``auto`` session detects the allocator when it reduces the reference.
 """
 
 from __future__ import annotations
@@ -214,12 +201,11 @@ def _reference_bytes(path, **km) -> bytes:
 
 
 def _selection_rule(provenance: dict, dump_index: int) -> set:
-    """The selection rule, computed independently from the JSON provenance.
+    """Compute the expected Scudo selection from the serialized provenance.
 
-    Aligned rows tagged ``dynamic_residue``, ``signature_unique`` rows whose
-    (two-decimal) mean variance is above zero, and every dynamic candidate of
-    the dump -- as ``(va, length)`` pairs, which deduplicates a residue chunk
-    that is listed in both places.
+    Include dynamic residue, signature-unique rows with positive
+    reported mean variance, and every dynamic candidate of the
+    reference dump. Deduplicate by virtual address and length.
     """
     out = set()
     for row in provenance["aligned_signatures"]:
@@ -331,9 +317,10 @@ def test_neighbour_family_verdicts(neighbour_runs):
 
 
 def test_residue_family_verdicts_list_the_residue_once(residue_runs):
-    """The provenance names the dynamic residue TWICE -- as a ``#dynamic`` row
-    and as its signature's one dynamic candidate. The lab script emitted it
-    twice; one chunk is one verdict here."""
+    """Report a paired dynamic residue once in its signature family.
+
+    The same chunk appears in the alignment row and candidate list.
+    """
     scc = build_chunk_consensus(residue_runs)
     ref = 0
     residue_va = content_dynamic_user_va(ref, statics=1, k=0)
@@ -423,8 +410,10 @@ def test_candidates_json_carries_the_contract(scudo_runs, tmp_path):
 
 
 def test_unpaired_regions_carry_no_null_brute_force_would_choke_on(crowded_runs, tmp_path):
-    """brute-force ranks a zero-hit run with ``float(r.get("mean_variance", 0.0))``:
-    an explicit null would crash it, so an unpaired region omits the key."""
+    """Omit the mean variance for an unpaired candidate.
+
+    Candidate ranking can use its default when the field is absent.
+    """
     result, cand = _reduce(crowded_runs, tmp_path)
     assert all("mean_variance" not in r and "row" not in r for r in cand["regions"])
     bf = _brute_force(result["candidates_path"], crowded_runs[0],
@@ -807,8 +796,10 @@ def test_cli_pipeline_writes_candidates_and_prints_the_funnel(
 def test_cli_pipeline_finds_each_runs_own_secret(
     scudo_runs, tmp_path, monkeypatch, ref,
 ):
-    """The flagship chain through the pipeline: for EVERY reference, the
-    candidates name that run's own secret at the offset brute-force reads."""
+    """Verify the Scudo CLI pipeline against each reference dump.
+
+    Each result must identify the bytes and offset for that dump.
+    """
     from memdiver.cli.pipeline import _cmd_search_reduce
 
     state = _begin_and_collect(monkeypatch, tmp_path, scudo_runs)
@@ -1015,9 +1006,10 @@ def test_cli_pipeline_auto_consults_memdiver_allocator_detection(
 def test_cli_pipeline_auto_refuses_a_non_scudo_reference(
     scudo_runs, tmp_path, monkeypatch, capsys,
 ):
-    """When memdiver's detector calls the reference non-Scudo, the auto pipeline
-    refuses (scudo.wrong_allocator): the gate is the detector's verdict, not a
-    hard-coded assumption, and nothing is written."""
+    """Reject a non-Scudo detection verdict in automatic mode.
+
+    The reducer reports scudo.wrong_allocator and writes no candidates.
+    """
     import memdiver.heap.detect as detect
     from memdiver.heap.model import AllocatorKind
 
@@ -1039,9 +1031,10 @@ def test_cli_pipeline_auto_refuses_a_non_scudo_reference(
 def test_cli_pipeline_scudo_state_is_dispatched_not_the_welford_path(
     scudo_runs, tmp_path, monkeypatch,
 ):
-    """A Scudo collect state routes search-reduce to the Scudo producer, never
-    the Welford reducer (which would need the mean/M2 arrays this state has
-    not). The state-kind discriminant is the one place that decides."""
+    """Dispatch a Scudo collection state to the chunk reducer.
+
+    The state has no Welford arrays and selects reduction by its kind.
+    """
     from memdiver.cli.consensus import _consensus_state_mode, _load_consensus_state
 
     state = _begin_and_collect(monkeypatch, tmp_path, scudo_runs)
@@ -1131,7 +1124,7 @@ def _brute_force_argv(candidates, dump, oracle, out, *extra):
 
 
 def test_brute_force_refuses_a_scudo_session_as_its_state(scudo_runs, tmp_path, monkeypatch):
-    """Following the old plugin error led to the same error, after the whole search."""
+    """Reject Scudo consensus state when brute force receives it with candidates."""
     from memdiver.cli.pipeline import _cmd_brute_force
 
     state = _begin_and_collect(monkeypatch, tmp_path, scudo_runs)

@@ -104,7 +104,7 @@ def test_parse_allocator_hint(value, expected):
 
 @pytest.fixture
 def raising_scudo():
-    """Swap the scudo parser for one that raises; restore it afterwards."""
+    """Use a Scudo parser that raises. Restore the original parser at teardown."""
     original = get_allocator(AllocatorKind.SCUDO)
 
     def _boom(mem, ctx, opts):

@@ -54,7 +54,7 @@ def _set_header_block_count(file_hdr: bytes, count: int) -> bytes:
 
 @pytest.mark.skipif(not HAS_BLAKE3, reason="blake3 not installed")
 def test_verify_chain_valid(tmp_path):
-    """Valid chain with correct hashes passes."""
+    """Verify both blocks in a valid hash chain."""
     from memdiver.msl.reader import MslReader
     from memdiver.msl.integrity import verify_chain
 
@@ -79,7 +79,7 @@ def test_verify_chain_valid(tmp_path):
 
 @pytest.mark.skipif(not HAS_BLAKE3, reason="blake3 not installed")
 def test_verify_chain_corrupted(tmp_path):
-    """Corrupted prev_hash is detected."""
+    """Report a broken link when PrevHash does not match."""
     from memdiver.msl.reader import MslReader
     from memdiver.msl.integrity import verify_chain
 
@@ -118,7 +118,7 @@ def test_verify_chain_reader_not_opened():
 
 
 def test_verify_chain_bad_block_magic(tmp_path):
-    """A block whose BLOCK_MAGIC is corrupted stops the walk cleanly.
+    """Stop at invalid block magic without counting the block as a chain error.
 
     The magic mismatch is a plain loop-terminating condition (no error is
     recorded); verification simply stops before counting the block.
@@ -141,7 +141,7 @@ def test_verify_chain_bad_block_magic(tmp_path):
 
 
 def test_verify_chain_invalid_block_length(tmp_path):
-    """A block_length below BLOCK_HEADER_SIZE is flagged and breaks the chain."""
+    """Flag a block shorter than its header and report the broken link."""
     from memdiver.msl.reader import MslReader
     from memdiver.msl.integrity import verify_chain
 
@@ -162,7 +162,7 @@ def test_verify_chain_invalid_block_length(tmp_path):
 
 
 def test_verify_chain_truncated_block(tmp_path):
-    """A block whose declared length runs past EOF is flagged as truncated."""
+    """Report a truncated block when its declared length extends beyond the file."""
     from memdiver.msl.reader import MslReader
     from memdiver.msl.integrity import verify_chain
 

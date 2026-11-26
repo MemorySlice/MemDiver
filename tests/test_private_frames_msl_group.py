@@ -1,9 +1,8 @@
-"""L1: ``frames="private"`` from image-extracted ``.msl`` files, and the group extract.
+"""Check private-frame consensus on group-extracted MSL files.
 
-``restrict_to_private_frames`` takes the share-class blocks when EVERY source is an
-image-extracted ``.msl``; raw and mixed inputs keep the view path (and its
-``frames_unavailable``) unchanged; single-member blocks get a hint. ``memdiver image
-extract --share-pids`` and ``memdiver.extract --group`` pass ``share_pids``.
+Use embedded classifications when every source supplies the
+share-class block. Check the fallback for raw and mixed inputs,
+the single-member diagnostic, and extraction with a PID group.
 """
 
 import json

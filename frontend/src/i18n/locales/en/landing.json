@@ -1,4 +1,5 @@
 {
+  "hunt": { "title": "Hunt a key across runs", "description": "Choose a folder of captures from the same target. Check the captures and pick an analysis goal." },
   "modeLabels": {
     "single_file": "File",
     "run_directory": "Directory",
@@ -20,7 +21,14 @@
   },
   "start": "Start a session",
   "startDescription": "Open a dump, a full memory image or a directory. MemDiver detects which it is and shows the steps that apply.",
-  "inputLabel": "Drop or enter a file path",
+  "inputLabel": "Drop a file or folder here, or enter a path",
+  "pathPlaceholder": "/path/to/dump.msl, image.lime or a directory",
+  "flow": {
+    "process-dump": "Data → Regions → Analysis",
+    "memory-image": "Data → Kernel profile → View",
+    "directory": "Data → Captures → Goal"
+  },
+  "referenceNote": "A keylog or other reference data can be added in the next step.",
   "dropNeedsPath": "This drop did not include a file path. Browse for the file or enter its path.",
   "context": {
     "memSlice": "MemSlice .msl",
@@ -34,7 +42,9 @@
   "continue": "Continue a session",
   "search": "Search name or path",
   "sort": "Sort sessions",
-  "lastOpened": "Most recent",
+  "sortLabel": "Sort",
+  "created": "Created",
+  "lastOpened": "Last opened",
   "name": "Name",
   "restore": "Restore",
   "noMatches": "No sessions match the filters.",
@@ -44,6 +54,12 @@
   "missing": "File not found",
   "temporary": "In a temporary folder",
   "locate": "Locate file…",
+  "rename": "Rename…",
+  "duplicate": "Duplicate",
+  "reveal": "Show in Finder",
+  "renamePrompt": "New session name",
+  "duplicatePrompt": "Name for the duplicated session",
+  "copyName": "{{name}} copy",
   "actions": "Actions for {{name}}",
   "deleteFailed": "Could not delete the session.",
   "kind": {

@@ -1,9 +1,4 @@
-"""Top-level CLI subcommand parsers, one module per command family.
-
-Each module exposes one ``add_<family>_parsers(sub)``; ``cli.main._build_parser``
-calls them in the historical subcommand order (argparse lists subcommands in
-the order they are added, so that order is part of the ``--help`` surface).
-"""
+"""Register command groups in the order displayed by CLI help."""
 
 from .consensus import add_consensus_parsers
 from .dataset import add_dataset_parsers

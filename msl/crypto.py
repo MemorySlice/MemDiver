@@ -1,19 +1,13 @@
-"""AEAD encryption, key derivation, and key encapsulation for MSL containers.
+"""Encrypt and authenticate Memory Slice blocks.
 
-Implements the cryptographic primitives required by the Memory Slice
-Specification v1.0.0 §10 (full-container AEAD encryption):
+The container supports AES-256-GCM and XChaCha20-Poly1305. A raw key,
+an Argon2id passphrase, or the selected key encapsulation mechanism
+provides the content key. A KEM shared secret passes through HKDF-BLAKE3.
 
-  * AEAD cipher suites — AES-256-GCM, XChaCha20-Poly1305 (Table 30)
-  * Key derivation     — raw key, Argon2id passphrase (Table 31 / §10.5)
-  * Key encapsulation   — None, X25519, ML-KEM-768/1024, hybrid (Table 31)
-  * HKDF-BLAKE3         — content-encryption-key derivation from KEM secret
-
-Availability model (mirrors msl/compress.py): each algorithm family has an
-``*_available`` guard. AES-256-GCM, X25519, Argon2id, XChaCha20-Poly1305 and
-HKDF-BLAKE3 are backed by base dependencies (cryptography, PyNaCl,
-argon2-cffi, blake3). ML-KEM requires the optional ``[crypto]`` extra
-(liboqs-python); when absent, ML-KEM and hybrid mechanisms report
-unavailable and raise a clean MslCryptoError rather than crashing.
+The Python package depends on liboqs-python. ML-KEM and the hybrid
+mechanism also require a compatible native liboqs library. Use the
+availability functions to check the runtime. Unsupported operations
+raise :class:`MslCryptoError`.
 """
 
 import hmac
@@ -74,6 +68,7 @@ def _have(module: str) -> bool:
 
 
 def cipher_is_available(algo: EncAlgo) -> bool:
+    """Report whether this installation has the backend for *algo*."""
     if algo == EncAlgo.AES_256_GCM:
         return _have("cryptography")
     if algo == EncAlgo.XCHACHA20_POLY1305:
@@ -82,6 +77,7 @@ def cipher_is_available(algo: EncAlgo) -> bool:
 
 
 def kdf_is_available(kdf: KdfType) -> bool:
+    """Report whether this installation supports *kdf*."""
     if kdf == KdfType.NONE:
         return True
     if kdf == KdfType.ARGON2ID:
@@ -90,6 +86,7 @@ def kdf_is_available(kdf: KdfType) -> bool:
 
 
 def kem_is_available(mech: KeyEncap) -> bool:
+    """Report whether all backends needed by *mech* are available."""
     if mech == KeyEncap.NONE:
         return True
     if mech == KeyEncap.X25519:
@@ -143,7 +140,8 @@ def aead_encrypt(algo: EncAlgo, key: bytes, nonce: bytes, aad: bytes,
     """Encrypt *plaintext*, returning ``ciphertext || 16-byte tag``.
 
     The 16-byte AEAD tag is appended to the ciphertext (both cipher suites),
-    matching the on-disk layout where the tag is the final bytes of the file.
+    matching the end of the primary encrypted stream. Sealed extensions can
+    follow this tag.
     """
     if algo == EncAlgo.AES_256_GCM:
         from cryptography.hazmat.primitives.ciphers.aead import AESGCM

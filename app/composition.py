@@ -1,23 +1,6 @@
-"""Single composition root: the one place object graphs are constructed.
+"""Build the sessions, scanners, and analysis pipelines used by MemDiver surfaces.
 
-Lives in ``app/`` and imports DOWN into ``app/``, ``engine/`` and ``core/``
-only — never UP into a surface (``cli/``, ``api/``, ``mcp_server/``,
-``run.py``). Those surfaces import FROM here instead of wiring dependencies
-by hand, so there is exactly one place that knows how to build a
-:class:`~memdiver.app.session.ToolSession`, a
-:class:`~memdiver.core.discovery.DatasetScanner`, an
-:class:`~memdiver.engine.pipeline.AnalysisPipeline`, or resolve the optional
-:class:`~memdiver.engine.project_db.ProjectDB`.
-
-Two conventions the repo relies on are preserved here verbatim:
-
-* **Function-local (lazy) imports** inside every builder. This matches the
-  repo-wide convention and keeps the module import-cheap while avoiding
-  circular imports (surfaces import this module eagerly).
-* **A single dump-open / key-material import surface** re-exported at module
-  level. These are downward-only re-exports of the canonical openers; they are
-  NOT reimplemented or collapsed. The caching invariant they encode
-  (unkeyed → LRU cache; keyed → uncached) is load-bearing and untouched here.
+Expose the shared dump readers and key handling alongside the builders.
 """
 
 from __future__ import annotations
@@ -69,18 +52,7 @@ from memdiver.core.key_material import (
 
 
 def raise_if_locked(source: object) -> None:
-    """Raise :class:`EncryptedDumpLockedError` for an encrypted-and-locked source.
-
-    A locked source (``tag_status`` MISSING_KEY / CORRUPTED) reads back EMPTY
-    rather than raising. Without this guard every downstream empty/negative
-    handler misattributes the lock: "no KEY_CANDIDATE regions", "every byte is
-    invariant", "the key is absent from all N dumps". Each of those is a
-    confident claim about bytes nobody ever decrypted.
-
-    A decrypted source — including a genuinely empty one — and any
-    non-encrypted source pass through untouched, so the existing empty-result
-    error paths are preserved exactly.
-    """
+    """Raise ``EncryptedDumpLockedError`` when the source cannot be decrypted."""
     from memdiver.core.service_errors import EncryptedDumpLockedError
     from memdiver.core.service_result import KeyStatus
 
@@ -95,12 +67,9 @@ _GZIP_MAGIC = b"\x1f\x8b"
 
 
 def refuse_compressed_capture(path: "Path", code: str) -> None:
-    """Raise a coded INVALID_INPUT :class:`CapabilityError` when *path* is gzip-compressed.
+    """Reject a path with a gzip header using the supplied error code.
 
-    vol and the layer readers do not decompress: a ``.msl.gz`` reads as "not an
-    MSL capture layer" (``msl.info`` -> ok with 0 rows; a synth run -> proven
-    false), a silent wrong answer. *code* is the caller's error code.
-    Unreadable files are left to the caller.
+    Leave an unreadable path for the caller to handle.
     """
     from memdiver.core.service_errors import CapabilityError, ErrorCategory
 
@@ -138,13 +107,9 @@ def build_dataset_scanner(
 
 
 def resolve_project_db(db_path: "Optional[Path]" = None) -> "Optional[ProjectDB]":
-    """Return an opened :class:`ProjectDB`, or ``None`` when unavailable.
+    """Open the project database if its dependencies are ready.
 
-    The optional DuckDB/Ibis backend degrades gracefully: if the dependency
-    probe is not ready — or anything at all goes wrong while opening — this
-    returns ``None`` rather than raising. The broad guard is intentional (a
-    missing extra or a locked DB file must never propagate); the only change
-    from the historical bare ``pass`` is a debug log for observability.
+    Return ``None`` if dependencies are unavailable or opening fails.
     """
     try:
         from memdiver.engine.project_db import (
@@ -169,12 +134,9 @@ def build_analysis_pipeline(
     project_db=None,
     auto_persist: "Optional[bool]" = None,
 ) -> "AnalysisPipeline":
-    """Return an :class:`AnalysisPipeline` wired with the given persistence knobs.
+    """Build an analysis pipeline with optional database persistence.
 
-    ``project_db`` and ``auto_persist`` are independent; they are AND-combined
-    only at persistence time inside the pipeline. When ``auto_persist`` is left
-    as ``None`` it defaults to ``True``, mirroring the constructor default
-    exactly, and both values are passed straight through.
+    If *auto_persist* is omitted or ``None``, enable automatic persistence.
     """
     from memdiver.engine.pipeline import AnalysisPipeline
 

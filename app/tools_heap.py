@@ -1,17 +1,11 @@
-"""Heap producers: allocator detection, summary, chunk table, chunk lookup,
-free lists, byte roles — the ``heap.*`` capabilities.
+"""Expose heap detection, summary, chunk queries, free lists, and byte roles.
 
-Each producer opens the dump exactly like the inspect producers
-(:func:`~memdiver.app.key_material.open_dump_source`, so an encrypted
-``.msl`` honours ``key_file`` / ``passphrase`` / ``kem_key_file``), runs the
-one heap facade :func:`memdiver.heap.analyze.analyze_heap`, and returns a
-:class:`~memdiver.core.service_result.ServiceResult` whose status block
-carries the key state. Bad input (unknown allocator, state or view, a VA
-and an offset window at once, …) is RAISED as a :class:`CapabilityError`.
+The service can open an encrypted Memory Slice capture when the caller
+supplies key material. Heap analysis requires addresses in a target
+virtual address space. A physical image view is unsupported.
 
-``view_offset`` columns locate a chunk in the requested byte view
-(``"vas"`` — the dense captured-memory view, ``"raw"`` — the file, ``"va"``
-— the sparse VA view of an ``.msl``) so a row can be opened in the hex view.
+If available, a chunk's ``view_offset`` gives its position in the selected
+raw, packed capture, or sparse virtual address view.
 """
 
 from __future__ import annotations
@@ -107,12 +101,7 @@ def _opened(dump_path: str, key_file: Optional[str], passphrase: Optional[str],
 
 
 def _refuse_physical_view(source: Any) -> None:
-    """A PHYSICAL ``.mdview`` reports a "va" map whose addresses are physical.
-
-    The allocator walkers follow virtual pointers, so walking a physical view would
-    chase process VAs through physical frames. Process and kernel views carry
-    genuine virtual addresses and are analysed as usual.
-    """
+    """Reject physical views because allocator pointers use virtual addresses."""
     descriptor = getattr(source, "descriptor", None)
     view = getattr(descriptor, "view", None)
     if view is not ViewKind.PHYSICAL:
@@ -156,10 +145,9 @@ def heap_detect_result(
     passphrase: Optional[str] = None,
     kem_key_file: Optional[str] = None,
 ) -> "ServiceResult":
-    """Ranked allocator candidates for *dump_path*, each with its evidence.
+    """Report ranked allocator candidates and their evidence.
 
-    ``allocator`` other than ``"auto"`` is echoed back as the verdict
-    (``hinted: true``), exactly as :func:`memdiver.heap.detect_allocator`.
+    A supplied allocator becomes the result with ``hinted`` set to true.
     """
     hint = _checked_allocator(allocator)
     with _opened(dump_path, key_file, passphrase, kem_key_file) as source:
@@ -184,8 +172,12 @@ def heap_summary_result(
     passphrase: Optional[str] = None,
     kem_key_file: Optional[str] = None,
 ) -> "ServiceResult":
-    """Whole-heap overview: allocator, regions, state counts, size histogram,
-    per-role byte counts, metadata bytes, coverage and diagnostics."""
+    """Summarize the parsed heap, with evidence, coverage, and diagnostics.
+
+    Include regions, arenas, state and role totals, a size histogram,
+    and the number of free lists. Region selection and the chunk limit
+    can reduce the scope of the result.
+    """
     hint = _checked_allocator(allocator)
     with _opened(dump_path, key_file, passphrase, kem_key_file) as source:
         layout = _layout_of(source, hint, base_va, max_chunks, regions)
@@ -277,12 +269,12 @@ def heap_chunks_result(
     passphrase: Optional[str] = None,
     kem_key_file: Optional[str] = None,
 ) -> "ServiceResult":
-    """One page of the chunk table, filtered by state, size and a window.
+    """Return a page of chunks that match the supplied filters.
 
-    The window is EITHER ``va_start``/``va_end`` (half-open VAs) OR
-    ``offset``/``length`` in ``view``; a chunk matches when it overlaps the
-    window. ``page`` is 0-based; ``page_size`` is capped at
-    :data:`MAX_CHUNK_PAGE_SIZE`.
+    Filter by state, inclusive size bounds, or overlap with a window.
+    Use either virtual address bounds or an offset and positive length
+    in the selected view. A virtual address bound can be omitted.
+    Page numbering starts at zero. A page can contain up to 2,000 rows.
     """
     hint = _checked_allocator(allocator)
     view = _checked_view(view)
@@ -393,11 +385,11 @@ def heap_chunk_at_result(
     passphrase: Optional[str] = None,
     kem_key_file: Optional[str] = None,
 ) -> "ServiceResult":
-    """The chunk containing a VA (or a ``view`` offset), the role of that
-    byte, and the chunks either side of it.
+    """Find the chunk, role, and neighbors for one address.
 
-    ``found`` is False when the address lies in no chunk; ``prev`` / ``next``
-    are then the nearest chunks below and above it.
+    Pass exactly one of *va* or *offset*. An offset must map to a captured
+    address in the supplied view. If the address has no parsed chunk,
+    ``found`` is false and the result includes the nearest chunks if present.
     """
     hint = _checked_allocator(allocator)
     view = _checked_view(view)
@@ -479,11 +471,11 @@ def heap_free_lists_result(
     passphrase: Optional[str] = None,
     kem_key_file: Optional[str] = None,
 ) -> "ServiceResult":
-    """Every walked free list (tcache bins, fastbins, …), optionally only
-    those of one ``kind``, with cycle and corruption flags.
+    """List parsed free lists, optionally filtered by *kind*.
 
-    A list is ``corrupt`` when an entry is not the start of a parsed chunk
-    (listed in ``unresolved_vas``) — a smashed link or an uncaptured page.
+    A cycle is reported separately. The ``corrupt`` flag means at least one
+    list address is absent from the parsed chunk starts. Missing data or
+    limited analysis can also leave an address unresolved.
     """
     hint = _checked_allocator(allocator)
     with _opened(dump_path, key_file, passphrase, kem_key_file) as source:
@@ -542,13 +534,11 @@ def heap_roles_result(
     passphrase: Optional[str] = None,
     kem_key_file: Optional[str] = None,
 ) -> "ServiceResult":
-    """The role of every heap byte in a ``view`` window, as coalesced runs.
+    """Return coalesced heap byte roles and chunk starts in a view window.
 
-    ``runs`` are ``{offset, length, role}`` in ``view`` offsets, clipped to
-    ``[offset, offset + length)``, sorted and non-overlapping; bytes in no
-    chunk (role ``none``) are omitted. ``chunk_starts`` are the view offsets
-    of the chunk starts inside the window. ``length`` is capped at
-    :data:`MAX_ROLES_LENGTH`.
+    Return only roles that overlap available window segments. Offsets
+    use the selected view. The window length must be positive and at
+    most 1 MiB.
     """
     hint = _checked_allocator(allocator)
     view = _checked_view(view)

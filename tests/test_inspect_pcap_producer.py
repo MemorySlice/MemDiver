@@ -233,13 +233,11 @@ def test_inspect_pcap_zero_session_capture_still_reports_counts(tmp_path):
 
 
 def test_inspect_pcap_records_returned_tracks_the_challenge_stream(tmp_path):
-    """``records_returned`` counts coverable records, not raw ones (BUG 1).
+    """Count the records available to the verification challenge stream.
 
-    A TLS 1.2 capture with no ChangeCipherSpec is the realistic case: its
-    application data is not decryptable under the negotiated keys, so the oracle
-    verifies nothing. The producer must surface that as zero coverage and a True
-    ``records_truncated`` -- it previously reported the raw record total and
-    ``False``, i.e. full coverage for a session that proves nothing.
+    The TLS 1.2 fixture contains three application-data records and
+    omits ChangeCipherSpec. Report zero returned records, truncation,
+    and the reason.
     """
     dpkt = pytest.importorskip("dpkt")
     import socket

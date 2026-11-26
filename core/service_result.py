@@ -1,28 +1,9 @@
-"""Neutral, picklable result envelope for MemDiver services.
+"""Return service payloads with explicit status and diagnostics.
 
-This module is a companion to :mod:`memdiver.core.service_errors`: where that
-module models the *error* path with a single transport-agnostic exception, this
-module models the *success* path with a single transport-agnostic value type.
-
-Design constraints (mirrored from ``service_errors``):
-
-* **Stdlib + pure enum only.** The single non-stdlib import is the pure
-  :class:`~memdiver.msl.enums.TagStatus` value enum. Nothing here imports
-  ``fastapi``, ``mcp``, or the analysis ``engine`` — every layer (library,
-  CLI, FastAPI route, MCP tool) can build and read these envelopes without
-  dragging in an optional transport dependency.
-* **Picklable.** Every type here is a frozen dataclass or a plain ``Enum`` with
-  no closures, locks, or open handles, so a populated :class:`ServiceResult`
-  survives a ``pickle`` round-trip and can therefore cross a ``ProcessPool``
-  boundary.
-* **Explicit resolution instead of ``None``/empty-as-signal.** A caller no
-  longer has to guess whether an empty payload means "nothing found" or "could
-  not compute": :class:`Resolution` says so, and any known blocker is attached
-  as a :class:`Diagnostic` (or as the :class:`KeyStatus` for the common
-  encrypted-dump case).
-
-``to_dict()`` methods emit keys in a fixed, hand-written order so downstream
-serialization is stable; :func:`dataclasses.asdict` is intentionally avoided.
+Use :class:`Resolution` to distinguish a completed result, a partial
+result, and a result with a blocker. Use :class:`KeyStatus` for the
+decryption state. These types can cross a worker process boundary when
+the payload and diagnostic details can also be pickled.
 """
 
 from __future__ import annotations
@@ -44,13 +25,11 @@ class Severity(Enum):
 
 
 class Resolution(Enum):
-    """How completely the payload could be produced.
+    """Indicate how much of the requested operation completed.
 
-    * ``OK`` — payload is complete and trustworthy.
-    * ``PARTIAL`` — payload is present but incomplete (some work was skipped).
-    * ``UNRESOLVED`` — payload is empty because of a known blocker (e.g. an
-      encrypted dump opened without a key). Replaces the old ``None``/empty
-      list "signal" convention.
+    ``OK`` means the operation produced its result. ``PARTIAL`` means
+    some work was skipped. ``UNRESOLVED`` reports a blocker, for example
+    a dump that needs a decryption key.
     """
 
     OK = "ok"
@@ -68,6 +47,7 @@ class Diagnostic:
     details: dict = field(default_factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
+        """Return the diagnostic fields with severity as its wire string."""
         return {
             "code": self.code,
             "message": self.message,
@@ -78,15 +58,11 @@ class Diagnostic:
 
 @dataclass(frozen=True)
 class KeyStatus:
-    """Decryption / key state for the dump behind a result.
+    """Describe whether the source contents are available for reading.
 
-    Built from any reader or dump source exposing a ``tag_status`` attribute.
-    The two hint strings are deliberately NEUTRAL and surface-agnostic — they
-    name no transport-specific remedy (no CLI flag names, no MCP parameter
-    names). Each surface presenter appends its own actionable guidance (the CLI
-    its decryption flags, the MCP server its tool parameters) so the wording can
-    be tailored/i18n'd per transport without CLI presentation text ever leaking
-    back into core.
+    The tag status distinguishes unencrypted content, successful
+    authentication, and a missing or invalid key. The hint explains
+    a blocker. Each interface can add its own instructions.
     """
 
     tag_status: TagStatus = TagStatus.NOT_ENCRYPTED
@@ -95,17 +71,13 @@ class KeyStatus:
 
     @classmethod
     def from_source(cls, reader_or_source: Any) -> "KeyStatus":
+        """Read the tag status, using the unencrypted state when the attribute is absent."""
         return cls.from_tag_status(
             getattr(reader_or_source, "tag_status", TagStatus.NOT_ENCRYPTED))
 
     @classmethod
     def from_tag_status(cls, status: TagStatus) -> "KeyStatus":
-        """The key state, and its neutral hint, of a reader's ``tag_status``.
-
-        The single home of the two hint strings: :meth:`from_source` reads a
-        source's ``tag_status`` and lands here, and so does a status that was
-        probed without opening the dump (``msl.reader.probe_key``).
-        """
+        """Convert an MSL tag status to key state and an optional hint."""
         if status == TagStatus.MISSING_KEY:
             return cls(
                 status,
@@ -121,6 +93,7 @@ class KeyStatus:
         return cls(status, decrypted=True)
 
     def to_dict(self) -> Dict[str, Any]:
+        """Return the tag status string, decryption flag, and hint."""
         return {
             "tag_status": self.tag_status.value,
             "decrypted": self.decrypted,
@@ -128,9 +101,9 @@ class KeyStatus:
         }
 
     def locked_error_dict(self) -> Dict[str, Any]:
-        """Legacy 'encrypted-and-locked' diagnostic dict surfaced inline by the
-        CLI/MCP inspect presenters (and the deprecated ``_tag_status_error``).
-        Only meaningful when :attr:`decrypted` is ``False``.
+        """Return the legacy error fields for a locked source.
+
+        Use this when :attr:`decrypted` is false.
         """
         return {"error": self.hint, "tag_status": self.tag_status.value}
 
@@ -144,6 +117,7 @@ class StatusBlock:
     diagnostics: Tuple[Diagnostic, ...] = ()
 
     def to_dict(self) -> Dict[str, Any]:
+        """Serialize resolution, key state, and diagnostics."""
         return {
             "resolution": self.resolution.value,
             "key": self.key.to_dict(),

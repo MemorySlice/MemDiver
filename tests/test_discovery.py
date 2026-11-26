@@ -48,7 +48,7 @@ def test_parse_msl_filename():
 
 
 def test_parse_dump_still_works():
-    """Regression: .dump extension still works after regex change."""
+    """Parse the phase prefix and name from a raw dump filename."""
     result = RunDiscovery.parse_dump_filename("20240101_120000_000001_post_cleanup.dump")
     assert result is not None
     assert result.phase_prefix == "post"
@@ -136,7 +136,7 @@ def test_dataset_scanner_missing_root_raises_clear_error(tmp_path):
 
 
 def test_dataset_scanner_root_replaced_by_file_raises(tmp_path):
-    """Regression: root replaced by a regular file must also be guarded."""
+    """Raise a directory error after a regular file replaces the dataset root."""
     import pytest
 
     not_a_dir = tmp_path / "afile"

@@ -1,11 +1,4 @@
-"""CLI parsers: locate-key / locate-field-pairs.
-
-Moved verbatim out of ``cli.main._build_parser`` (H12 move-only split);
-``add_locate_parsers`` adds them to the top-level subparsers in their
-historical order.
-Parser defaults are imported from their producers so the flags advertise the
-SAME numbers/names the library applies.
-"""
+"""Register known-key and paired packet-field searches."""
 
 import argparse
 
@@ -22,7 +15,7 @@ from .._shared import VIEW_CHOICES, _decrypt_parent_parser, add_allocator_argume
 
 
 def add_locate_parsers(sub) -> None:
-    """Add this family's subcommands to *sub*, in their historical order."""
+    """Add these commands to *sub* in CLI help order."""
     # locate-key (where ONE known secret sits across N dumps)
     # The epilog is the scripting contract (cli.pipeline._LOCATE_KEY_EXIT plus
     # the CapabilityError backstop below); Raw* keeps its table aligned.

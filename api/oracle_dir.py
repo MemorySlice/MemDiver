@@ -1,26 +1,7 @@
-"""Persistence and validation for the API's ``oracle_dir``.
+"""Store and validate the configured directory for user-supplied oracles.
 
-``oracle_dir`` is the directory user-supplied decryption oracles are stored in
-and later *executed* from. It is therefore the highest-consequence path setting
-in the API: enabling it is a consent decision ("MemDiver may run Python I give
-it"), not a convenience default. It stays ``None`` — and every write endpoint
-stays 503 — until the user explicitly opts in.
-
-Historically the only way to opt in was ``MEMDIVER_ORACLE_DIR``, read exactly
-once at startup, with no UI affordance and no default. This module is the
-funnel that makes the same choice reachable at runtime, the way
-:mod:`memdiver.api.upload_dir` already does for uploads:
-
-* :func:`read_user_oracle_dir` / :func:`write_user_oracle_dir` persist the
-  choice in the user-local, git-untracked ``memdiver_home()/config.json`` via
-  the shared read-modify-write in :mod:`memdiver.api.user_prefs`.
-* :func:`validate_candidate` vets a chosen path. It delegates the general
-  rules to :func:`memdiver.api.upload_dir.validate_candidate` rather than
-  restating them — a second copy of "which directories are unsafe" would be
-  free to drift — and adds the one rule oracles need on top.
-
-Nothing here imports :mod:`memdiver.api.config`, so ``config`` may import this
-module during settings validation without a cycle.
+The API requires an explicit configuration before it accepts oracle
+writes. MemDiver can execute Python oracle files from this directory.
 """
 
 from __future__ import annotations
@@ -40,12 +21,7 @@ USER_CONFIG_KEY = "oracle_dir"
 
 
 def default_oracle_dir() -> Path:
-    """Return the directory offered when the user enables oracles without a path.
-
-    Under ``memdiver_home()`` for the same reason the task root is
-    (``api/config.py:_default_task_root``): it is per-user, already private,
-    and survives a ``cd`` of the server process — unlike anything relative.
-    """
+    """Return the default oracle directory under MemDiver's user directory."""
     from memdiver.core.constants import memdiver_home
 
     return memdiver_home() / "oracles"
@@ -57,12 +33,9 @@ def default_oracle_dir() -> Path:
 
 
 def read_user_oracle_dir() -> Path | None:
-    """Return the oracle dir persisted in the user prefs file, else ``None``.
+    """Read the oracle directory from user preferences.
 
-    Tolerant by design, mirroring
-    :func:`memdiver.api.upload_dir.read_user_upload_dir`: a corrupt or
-    unreadable prefs file must degrade to "not enabled" — which fails closed,
-    since disabled is the safe state here — rather than break every request.
+    Return ``None`` if the preference is absent or invalid.
     """
     raw = read_pref(USER_CONFIG_KEY)
     if not isinstance(raw, str) or not raw.strip():
@@ -71,13 +44,7 @@ def read_user_oracle_dir() -> Path | None:
 
 
 def write_user_oracle_dir(path: Path) -> None:
-    """Persist *path* into the user prefs file, atomically and non-destructively.
-
-    The atomicity and the read-modify-write both live in
-    :func:`memdiver.api.user_prefs.write_pref`; the same file carries the
-    upload dir, the wizard's ``skip_duckdb_setup`` flag and the file browser's
-    favourites, so this write must not clobber them.
-    """
+    """Save *path* as the oracle directory in user preferences."""
     write_pref(USER_CONFIG_KEY, str(path))
     logger.info("Persisted oracle_dir=%s to %s", path, user_config_path())
 
@@ -88,25 +55,11 @@ def write_user_oracle_dir(path: Path) -> None:
 
 
 def validate_candidate(raw: str) -> Path:
-    """Return *raw* as a vetted, ready-to-use oracle directory.
+    """Resolve and prepare a directory for user-supplied oracles.
 
-    Two layers, deliberately:
-
-    1. :func:`memdiver.api.upload_dir.validate_candidate` supplies every rule
-       both directories share — absolute path, no system location, no
-       world-writable temp root, not inside ``sys.prefix``, not bare ``$HOME``
-       — and it *proves* writability by creating and writing the directory
-       rather than trusting ``os.access``.
-    2. The oracle-specific rule this adds: the directory is pinned to ``0o700``
-       and the result is re-``stat``-ed to confirm no group/other write bit
-       survived. ``engine.oracle._assert_safe_path`` refuses to load an oracle
-       whose *parent directory* is group/world-writable, so a directory that
-       fails this check would be accepted here and then reject every oracle
-       stored in it at load time — a failure the user could only diagnose from
-       a stack trace much later.
-
-    Raises ``ValueError`` with a specific reason for each rejected class, the
-    same convention :mod:`memdiver.api.upload_dir` uses.
+    Apply the shared directory rules and test writability. Set owner-only
+    permissions and check that group and other users cannot write to the
+    directory. Raise ``ValueError`` if validation fails.
     """
     resolved = _validate_general(raw, "oracle directory")
 

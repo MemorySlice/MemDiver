@@ -122,7 +122,7 @@ def read_seg_context(reader: WinReader, heap: int, profile: L.SegHeapProfile,
 
 def page_segments(reader: WinReader, heap: int, profile: L.SegHeapProfile
                   ) -> Tuple[List[PageSegment], List[str]]:
-    """Every page segment of both contexts, plus notes on unwalkable lists."""
+    """Return readable page segments and diagnostics from both contexts."""
     segments: List[PageSegment] = []
     notes: List[str] = []
     for index in range(L.SEG_CONTEXT_COUNT):
@@ -144,7 +144,7 @@ def page_segments(reader: WinReader, heap: int, profile: L.SegHeapProfile
 
 
 def page_ranges(reader: WinReader, segment: PageSegment) -> Tuple[List[PageRange], int]:
-    """The range heads of *segment* and the count of uncaptured descriptors."""
+    """Return decoded range heads and count unreadable descriptors encountered."""
     table = reader.read(segment.va, L.DESCRIPTORS_PER_SEGMENT * L.DESCRIPTOR_SIZE)
     ranges: List[PageRange] = []
     missing = 0

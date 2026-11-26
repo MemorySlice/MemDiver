@@ -1,19 +1,9 @@
-"""Capture target + device selection shared by every dump backend.
+"""Represent the process and device for a capture.
 
-A capture names *what* to dump (a pid or a process name) and *where* it runs
-(the local host, a USB-attached device such as an Android phone/emulator, or a
-remote frida-server/gdbserver/lldb-server). Each backend translates the pair
-into its own command-line flags; a combination the backend cannot express is
-rejected with :class:`UnsupportedCaptureTarget` instead of silently dumping the
-wrong process.
-
-Device spec strings (the CLI device option, REST/MCP ``device``):
-
-* ``local`` (default) -- the host MemDiver runs on.
-* ``usb`` -- the first USB device Frida sees (memslicer ``-U``).
-* ``usb:<device-id>`` -- a specific device by Frida id, e.g. ``usb:emulator-5554``
-  (memslicer ``-D <id>``; use it when several devices are attached).
-* ``remote:<host>[:<port>]`` -- a remote server (memslicer ``-R host:port``).
+A device specification can be ``local``, ``usb``,
+``usb:<device-id>``, or ``remote:<host>[:<port>]``.
+Backends support different device kinds. A backend can reject
+a target it cannot capture.
 """
 from __future__ import annotations
 
@@ -32,7 +22,7 @@ class UnsupportedCaptureTarget(ValueError):
 
 @dataclass(frozen=True)
 class CaptureDevice:
-    """Where the target process runs."""
+    """Identify a capture device by kind and optional ID or address."""
 
     kind: str = DEVICE_LOCAL
     device_id: Optional[str] = None     # usb only: Frida device id
@@ -40,10 +30,11 @@ class CaptureDevice:
 
     @property
     def is_local(self) -> bool:
+        """Return true when the target device is the local host."""
         return self.kind == DEVICE_LOCAL
 
     def to_spec(self) -> str:
-        """Inverse of :func:`parse_device_spec`."""
+        """Format the device as a string accepted by :func:`parse_device_spec`."""
         if self.kind == DEVICE_USB and self.device_id:
             return f"usb:{self.device_id}"
         if self.kind == DEVICE_REMOTE:
@@ -96,11 +87,16 @@ class CaptureTarget:
         return str(self.pid) if self.pid is not None else str(self.name)
 
     def to_dict(self) -> dict:
+        """Return the process ID, name, and device specification."""
         return {"pid": self.pid, "name": self.name, "device": self.device.to_spec()}
 
 
 def parse_target(pid_or_name: "str | int", device: Optional[str] = None) -> CaptureTarget:
-    """Build a target from ``"1234"``/``1234`` (pid) or ``"com.app"`` (name)."""
+    """Interpret integers and digit-only strings as process IDs.
+
+    Use other strings as process names. The target rejects a
+    nonpositive ID or an empty name.
+    """
     dev = parse_device_spec(device)
     if isinstance(pid_or_name, int):
         return CaptureTarget(pid=pid_or_name, device=dev)
@@ -121,10 +117,9 @@ def memslicer_device_args(device: CaptureDevice) -> List[str]:
 
 def memslicer_acquire_args(target: "CaptureTarget", output: str,
                            max_region_size: Optional[int] = None) -> List[str]:
-    """Full memslicer argv: ``memslicer acquire <pid|name> -o <out> [transport]``.
+    """Build the Memslicer acquisition arguments for the target and output.
 
-    memslicer's own option names are third-party command lines (the reason
-    this module is exempt from the no-CLI-flags-in-core invariant).
+    Append a maximum region size when specified.
     """
     argv = ["memslicer", "acquire", target.label, "-o", str(output),
             *memslicer_device_args(target.device)]

@@ -1,23 +1,8 @@
-"""Regression tests for the LIVE cooperative-cancellation twin.
+"""Check the engine and worker cancellation primitives.
 
-The former ``engine/cancellation.py`` (``CancellationToken`` / ``AnalysisCancelled``
-/ ``NULL_TOKEN``) was removed in P1.1's follow-up: it was dead on arrival in git
-(imported by nothing across the whole history) and had already been superseded by
-two live mechanisms that these tests pin:
-
-* ``engine.progress.check_cancel`` + ``progress.Cancelled`` — the primitive an
-  engine hot-loop polls to abort. This is the twin of ``CancellationToken.check()``
-  / ``AnalysisCancelled``; passing ``None`` is the twin of ``NULL_TOKEN`` (no-op).
-* ``api.services.task_manager.WorkerContext.is_cancelled()`` — the non-raising
-  "peek" the pipeline/task-runners check at stage boundaries. This is the twin of
-  ``CancellationToken.is_cancelled``, and it is what makes cancellation *actually
-  honored* (the old ``engine.worker.run_analysis_job`` accepted a ``cancel_event``
-  and ignored it).
-
-The engine loops themselves (brute_force, nsweep) already have mid-run cancel
-tests in ``test_progress_callbacks.py``; this module pins the primitives directly,
-including a genuine mid-run flip driven by a real OS thread — the behaviour the
-removed ``_FakeCtx(cancel=True)`` constant could not exercise.
+Test the engine's raising check and the worker context's boolean check.
+A test thread sets an event while the engine loop is running. This
+checks the transition from active to cancelled.
 """
 
 from __future__ import annotations

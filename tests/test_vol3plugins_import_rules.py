@@ -1,7 +1,8 @@
-"""C-IMP1: every vol3plugins/ module must be import-safe inside Volatility 3.
+"""Check that Volatility 3 can import the standalone plugins.
 
-Module-level imports may only be stdlib (Python 3.8 set), ``volatility3`` or
-sibling modules of ``vol3plugins/``. Lazy imports inside functions are free.
+At module scope, allow Python 3.8 standard-library modules,
+Volatility 3, and sibling plugins. Function-local imports have
+a separate check.
 """
 import ast
 import shutil

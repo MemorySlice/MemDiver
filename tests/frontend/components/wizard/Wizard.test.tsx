@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 // See the comment in `ErrorBoundary.test.tsx` — needed so `tsc -b` sees
 // jest-dom's `Assertion` augmentation even though `tests/setup.ts` is
 // excluded from that program.
@@ -8,12 +8,40 @@ import "@/i18n";
 
 import { Wizard } from "@/components/wizard/Wizard";
 import { ThemeProvider } from "@/providers/ThemeProvider";
+import { useDumpStore } from "@/stores/dump-store";
+import { usePipelineStore } from "@/stores/pipeline-store";
+import { runPipeline } from "@/api/pipeline";
 import { useAppStore } from "@/stores/app-store";
 import { renderWithCount } from "@tests/helpers/render-counter";
 
 // Keep the wizard off the network: neither call is part of what is under test.
 vi.mock("@/api/client", () => ({
   getPathInfo: vi.fn(() => new Promise(() => {})),
+  postJson: vi.fn(async (_url: string, body: { paths: string[] }) => ({
+    captures: body.paths.map((path) => ({ path, format: "msl", executable: "/bin/worker", error: null })),
+    binary_identity: "match",
+    platform_compatible: true,
+    can_align: true,
+    shared_regions: 2,
+  })),
+  discoverDumps: vi.fn(async () => ({
+    total: 3, counts_by_kind: { msl: 2, gcore: 1 }, truncated: false,
+    dumps: [
+      { path: "/captures/run_1/memory.msl", kind: "msl", run: "run_1", size: 1024 },
+      { path: "/captures/run_2/memory.msl", kind: "msl", run: "run_2", size: 1024 },
+      { path: "/captures/run_2/memory.core", kind: "gcore", run: "run_2", size: 1024 },
+    ],
+  })),
+}));
+vi.mock("@/api/oracles", () => ({
+  listOracles: vi.fn(async () => ({ oracles: [
+    { id: "armed", filename: "oracle.py", sha256: "abc", armed: true },
+    { id: "unarmed", filename: "other.py", armed: false },
+  ] })),
+}));
+vi.mock("@/api/pipeline", async (original) => ({
+  ...(await original<typeof import("@/api/pipeline")>()),
+  runPipeline: vi.fn(async () => ({ task_id: "started-task" })),
 }));
 vi.mock("@/api/algorithms", () => ({
   getAlgorithmAvailability: vi.fn(() => new Promise(() => {})),
@@ -174,4 +202,48 @@ describe("Wizard Back leaves the wizard rather than dead-ending", () => {
     // Still in the wizard: only step 0 is an exit.
     expect(useAppStore.getState().appView).toBe("wizard");
   });
+});
+
+it.each([false, true])("opens the selected capture format in Key hunt (start immediately: %s)", async (immediate) => {
+  act(() => {
+    useAppStore.getState().resetWizard();
+    useAppStore.setState({
+      appView: "wizard",
+      inputPath: "/captures",
+      pendingWorkspaceTool: "key-hunt",
+      wizardStep: 1,
+      pathInfo: {
+        exists: true, is_file: false, is_directory: true, file_size: 0,
+        extension: "", has_keylog: false, dump_count: 3, detected_mode: "run_directory",
+      },
+    });
+  });
+  render(mount());
+  await screen.findByText("3 process dumps found");
+  fireEvent.click(await screen.findByRole("button", { name: "Check selected captures" }));
+  await screen.findByText("2 regions with shared captured addresses");
+  fireEvent.click(screen.getByRole("button", { name: "Next" }));
+  if (immediate) {
+    fireEvent.click(screen.getByRole("radio", { name: "Start right away" }));
+    const start = screen.getByRole("button", { name: "Start key hunt" });
+    expect(start).toBeDisabled();
+    await screen.findByRole("option", { name: "oracle.py" });
+    expect(screen.queryByRole("option", { name: "other.py" })).not.toBeInTheDocument();
+    fireEvent.change(screen.getByRole("combobox", { name: /Oracle to verify candidates/ }), { target: { value: "armed" } });
+    fireEvent.click(start);
+    await waitFor(() => expect(usePipelineStore.getState().taskId).toBe("started-task"));
+    expect(runPipeline).toHaveBeenCalledWith(expect.objectContaining({
+      oracle_id: "armed",
+      source_paths: ["/captures/run_1/memory.msl", "/captures/run_2/memory.msl"],
+    }));
+  } else {
+    fireEvent.click(screen.getByRole("button", { name: "Open Key hunt" }));
+  }
+
+  expect(useAppStore.getState().appView).toBe("workspace");
+  expect(useAppStore.getState().pendingWorkspaceTool).toBe("key-hunt");
+  expect(useDumpStore.getState().dumps.map((dump) => dump.path)).toEqual([
+    "/captures/run_1/memory.msl", "/captures/run_2/memory.msl",
+  ]);
+  useAppStore.getState().resetWizard();
 });

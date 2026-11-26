@@ -76,11 +76,7 @@ def test_atomic_write_text_cleans_up_and_keeps_original_on_failure(
 def test_atomic_write_text_cleans_up_on_base_exception(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Cleanup is registered on ``BaseException``, not just ``Exception``.
-
-    A ``KeyboardInterrupt`` (or a worker cancellation, which is also a
-    ``BaseException``) mid-write must not strand a tmp file on disk.
-    """
+    """Check that KeyboardInterrupt leaves no temporary file."""
     target = tmp_path / "manifest.json"
 
     def interrupt(src: object, dst: object) -> None:
@@ -98,12 +94,7 @@ def test_atomic_write_text_cleans_up_on_base_exception(
 def test_atomic_write_text_temp_names_do_not_collide(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Two writes to the same path must use distinct tmp names.
-
-    A shared ``<name>.tmp`` was the original bug: concurrent writers tore
-    each other's output, or the second ``os.replace`` raised
-    ``FileNotFoundError`` because the tmp had already been moved.
-    """
+    """Check that successive writes to one destination use different temporary names."""
     target = tmp_path / "manifest.json"
     seen: list[str] = []
 
@@ -128,12 +119,9 @@ def test_atomic_write_text_temp_names_do_not_collide(
 def test_atomic_write_text_interleaved_writers_do_not_collide(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A second writer starting mid-first-write must not break either one.
+    """Complete a nested write while the outer writer is waiting to replace the file.
 
-    Reproduces the original two-thread race deterministically: the inner
-    write completes while the outer one is between ``write_text`` and
-    ``os.replace``. With a per-write tmp both succeed (last-writer-wins);
-    with a shared tmp the outer ``os.replace`` would raise.
+    Both writers finish. The outer writer replaces the destination last.
     """
     target = tmp_path / "manifest.json"
     real_replace = os.replace
@@ -175,13 +163,7 @@ def test_atomic_write_text_applies_requested_mode(tmp_path: Path) -> None:
 def test_atomic_write_text_chmods_before_the_replace(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The mode is applied to the TMP file, not to the final path afterwards.
-
-    A chmod after ``os.replace`` would leave the destination readable by
-    anyone for the instant between the two calls -- a window another process
-    can open the file in. This pins the ordering, which is the whole reason
-    the kwarg lives inside this function instead of at its call sites.
-    """
+    """Check that the temporary file has mode 0600 before it replaces the destination."""
     target = tmp_path / "sidecar.json"
     real_replace = os.replace
     modes_at_replace: list[int] = []

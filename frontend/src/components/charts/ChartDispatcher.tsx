@@ -5,13 +5,13 @@
  * SurvivorCurve) reads `settings.display.chartBackend` and renders the
  * matching implementation. Both implementations are lazy-loaded so the
  * Plotly chunk is code-split away from the main bundle — users who never
- * switch to Plotly (or who stay on SVG) don't pay the ~2.3 MB download.
+ * switch to Plotly (or who stay on SVG) do not pay the ~2.3 MB download.
  *
  * Wrapped in a `ChartErrorBoundary` with a `ChartSkeleton` Suspense
  * fallback so a failed or in-flight dynamic import degrades gracefully
  * instead of rendering nothing. Retrying recreates the lazy components
  * (see the `attempt` state below) so a previously-rejected import()
- * promise doesn't keep re-throwing its cached error forever.
+ * promise does not keep re-throwing its cached error forever.
  *
  * Each chart's own file stays a thin wrapper that supplies its two
  * `loadPlotly`/`loadSvg` thunks and its own prop type, e.g.:

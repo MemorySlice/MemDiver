@@ -1,52 +1,15 @@
-"""End-to-end tests using REAL BoringSSL TLS 1.3 memory dumps.
+"""Check the analysis workflow with the BoringSSL TLS 1.3 corpus.
 
-These tests exercise the full pipeline against actual memory dumps from the
-100_iterations_Abort_KeyUpdate BoringSSL dataset. They verify discovery,
-keylog parsing, analysis, key expansion, serialization, entropy, and the
-FastAPI API layer using real data rather than synthetic fixtures.
+The tests cover discovery, keylog parsing, analysis, key expansion,
+serialization, entropy, and the HTTP API. Dataset resolution prefers
+the real corpus and uses the synthetic tree when the real data is
+unavailable. Resolve all paths against one tree and report its source
+as ``DATA_SOURCE``.
 
-
-Which tree do these tests read? — the INTENDED DEFAULT is the REAL corpus
----------------------------------------------------------------------------
-``tests/_paths.dataset_file()`` is a *hybrid*: it prefers the real corpus and
-falls back to the synthetic fixtures, and it does so SILENTLY. For this module
-that silence was a real hazard: every assertion below is corpus-shaped
-(``total_runs >= 100``, ``num_runs == 2``, "EXPORTER_SECRET survives the
-abort", "the dump is MB-sized ELF"), so the same 27 green test ids could be
-proving two different things on two machines with nothing in the output saying
-which.
-
-The resolution chosen here is (a) — **the real corpus is the intended data
-source, and the synthetic tree is the DEGRADED FALLBACK** — rather than (b)
-"synthetic unless explicitly opted in". Three reasons:
-
-1. The module is named ``test_e2e_real_dumps`` and its whole reason to exist is
-   evidence about real BoringSSL process memory. Making the real corpus the
-   opt-in would leave the file permanently exercising fixtures that were
-   reverse-engineered *from* these very assertions — a tautology wearing the
-   name of an end-to-end test.
-2. ``dataset_file()`` was deliberately designed as a hybrid that always returns
-   an existing path, precisely so corpus-less machines run instead of skipping.
-   Forcing synthetic here would fight that design for one file.
-3. Anyone who has the corpus has it because they want to test against it; the
-   corpus-less developer still gets a clean, meaningful, fully-green run from
-   the synthetic tree.
-
-What (a) *costs* is exactly the hazard above, so it is paid for explicitly:
-
-* Every path below is resolved ONCE, through ``resolve_dataset_file()``, which
-  reports its provenance. ``DATA_SOURCE`` is that provenance.
-* ``TestDataSourceProvenance`` (below, ungated) pins it: it asserts which tree
-  the module bound to, that every path came from the SAME tree, and that a
-  present corpus is actually preferred. Its test id carries ``[real]`` or
-  ``[synthetic]``, and ``conftest.pytest_report_header`` prints the resolved
-  root at the top of every run — so no reader of a green log has to guess.
-* ``MEMDIVER_REQUIRE_REAL_DUMPS=1`` turns the degraded fallback into a hard
-  failure, for runs (CI jobs, thesis measurements) that must not silently
-  settle for fixtures.
-* The handful of assertions that are true *by construction* against the
-  synthetic tree — and therefore only carry evidence against real dumps — are
-  gated with ``@real_only`` instead of being silently dual-mode.
+The provenance check records which tree the run used. Set
+``MEMDIVER_REQUIRE_REAL_DUMPS=1`` to require the real data. Checks marked
+``real_only`` need real dumps because the synthetic files contain those
+results by construction.
 """
 
 import json
@@ -116,10 +79,7 @@ real_only = pytest.mark.skipif(
 
 
 class TestDataSourceProvenance:
-    """Pin (and announce) the tree this module bound to.
-
-    Ungated on purpose: it must run and report in BOTH modes.
-    """
+    """Report the resolved corpus and verify its origin in real and synthetic runs."""
 
     # The parametrization is a reporting device: it stamps the resolved source
     # into the node id, so `-v` output and JUnit XML read
@@ -171,11 +131,7 @@ class TestDataSourceProvenance:
         assert dataset_file("TLS13").parent == DATASET_ROOT
 
     def test_the_real_corpus_is_used_when_it_is_available(self):
-        """The option-(a) default: a present real corpus always wins.
-
-        Guards against a future change quietly re-pointing this file at the
-        fixtures while the corpus sits right there.
-        """
+        """Prefer a real corpus when the resolver makes it available."""
         from tests._paths import dataset_root
 
         root = dataset_root()
@@ -429,14 +385,10 @@ class TestKeyExpansion:
 
 @real_dumps
 class TestCrossRunKeyUniqueness:
-    """Keys from run_13_1 should NOT appear in run_13_2 dumps.
+    """Check that a key from the first run is absent from the second run's dumps.
 
-    Deliberately NOT ``@real_only``, though it is the weaker of the two modes
-    against fixtures: the synthetic builder XORs a per-run delta into every
-    secret, so disjointness is guaranteed by construction. It still exercises a
-    genuine byte-search over a 1.5 MB dump (a false positive here would be a
-    real defect), so it keeps its value in both modes — but only the real
-    corpus makes it a statement about TLS session key material.
+    The synthetic fixtures construct different values by design.
+    The real corpus also checks separation between captured sessions.
     """
 
     def test_run1_keys_absent_from_run2(self):

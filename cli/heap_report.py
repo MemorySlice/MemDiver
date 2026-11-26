@@ -1,9 +1,7 @@
-"""Human-readable heap lines for the consensus-backed CLI commands.
+"""Write heap diagnostics for consensus-backed CLI commands.
 
-The JSON payloads already carry the heap annotation verbatim (``heap`` /
-``heap_status`` / per-region ``heap`` / per-hit ``heap``); these helpers render
-the operator-facing summary that goes to STDERR, so a reader piping the JSON
-onward still sees whether a candidate or a hit sits in a freed (residual) chunk.
+The JSON result retains heap fields for programs. Write summary evidence
+to stderr so a shell pipeline can consume the JSON separately.
 """
 
 import sys

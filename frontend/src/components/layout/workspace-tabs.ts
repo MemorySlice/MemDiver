@@ -53,7 +53,7 @@ interface TabDef<P> {
   readonly labelKey: string;
   readonly order: Readonly<Partial<Record<WorkspaceKind, number>>>;
   readonly visible?: (ctx: TabVisibilityContext) => boolean;
-  /** The pane; `null` for a tab that performs an action instead (see `opensAgent`). */
+  /** The pane displayed on selection. */
   readonly Pane: ComponentType<P> | null;
   readonly mount?: TabMount;
   readonly paneKey?: string;
@@ -64,8 +64,6 @@ interface TabDef<P> {
 export interface SideTabDef extends TabDef<SidePaneProps> {
   /** Sprite id suffix in public/workspace-icons.svg (`md-nav-<icon>`). */
   readonly icon?: string;
-  /** Clicking opens the agent workspace instead of selecting a pane. */
-  readonly opensAgent?: true;
 }
 
 export type BottomTabGroup = "analyse" | "explore" | "heap" | "vol3";
@@ -88,10 +86,10 @@ export const SIDE_TABS = [
     Pane: ImageSectionPane, paneKey: "image-panel" },
   { id: "bookmarks", labelKey: "tabs.bookmarks", icon: "bookmarks", order: { process: 10, image: 60 }, Pane: BookmarksPane },
   { id: "dumps", labelKey: "tabs.dumps", icon: "dumps", order: { process: 20 }, Pane: DumpsPane },
-  { id: "format", labelKey: "tabs.format", order: { process: 30 }, Pane: FormatPane },
+  { id: "format", labelKey: "tabs.format", icon: "format", order: { process: 30 }, Pane: FormatPane },
   { id: "structures", labelKey: "tabs.structures", icon: "structs", order: { process: 40, image: 50 }, Pane: StructuresPane },
-  { id: "sessions", labelKey: "tabs.sessions", order: { process: 50, image: 70 }, Pane: SessionsPane },
-  { id: "import", labelKey: "tabs.import", order: { process: 60 }, Pane: ImportPane },
+  { id: "sessions", labelKey: "tabs.sessions", icon: "sessions", order: { process: 50, image: 70 }, Pane: SessionsPane },
+  { id: "import", labelKey: "tabs.import", icon: "import", order: { process: 60 }, Pane: ImportPane },
   { id: "heap", labelKey: "tabs.heap", icon: "heap", order: { process: 70 }, visible: heapMode,
     Pane: HeapOverviewPane, testId: "tab-heap-overview" },
   { id: "vol3", labelKey: "tabs.vol3", icon: "vol3", order: { process: 80, image: 30 },
@@ -100,8 +98,7 @@ export const SIDE_TABS = [
   { id: "keyfinders", labelKey: "tabs.keyfinders", icon: "keys", order: { process: 90, image: 90 }, visible: withDump,
     Pane: KeyFindersPane },
   { id: "yara", labelKey: "tabs.yara", icon: "yara", order: { process: 100, image: 100 }, visible: withDump, Pane: YaraPane },
-  { id: "object", labelKey: "tabs.object", order: { process: 110 }, visible: withDump, Pane: ObjectModelPane },
-  { id: "agent", labelKey: "tabs.agent", icon: "agent", order: { process: 1000, image: 1000 }, Pane: null, opensAgent: true },
+  { id: "object", labelKey: "tabs.object", icon: "object", order: { process: 110 }, visible: withDump, Pane: ObjectModelPane },
 ] as const satisfies readonly SideTabDef[];
 
 export const BOTTOM_TABS = [
@@ -112,7 +109,7 @@ export const BOTTOM_TABS = [
   { id: "strings", labelKey: "bottomTabs.strings", group: "analyse", order: { process: 30, image: 30 }, Pane: StringsPane },
   { id: "verify-key", labelKey: "bottomTabs.verify-key", group: "analyse", order: { process: 40, image: 40 },
     Pane: VerifyKeyPane },
-  { id: "pipeline", labelKey: "bottomTabs.pipeline", group: "analyse", order: { process: 50 }, Pane: PipelinePane },
+  { id: "pipeline", labelKey: "bottomTabs.pipeline", group: "analyse", order: { process: 50, image: 50 }, Pane: PipelinePane },
   { id: "vol3-runs", labelKey: "bottomTabs.vol3-runs", group: "vol3", order: { image: 60 }, visible: kernelWithProfile,
     Pane: Vol3RunsPane, mount: "whileVisible" },
   { id: "heap", labelKey: "bottomTabs.heap", group: "heap", order: { process: 60 }, visible: heapMode, Pane: HeapPane },

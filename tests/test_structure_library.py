@@ -54,7 +54,7 @@ def test_list_by_protocol_tls():
 
 
 def test_list_by_tag():
-    """The 'crypto' tag should cover plenty of built-ins."""
+    """Find at least four built-in definitions with the crypto tag."""
     lib = get_structure_library()
     crypto = lib.list_by_tag("crypto")
     assert len(crypto) >= 4

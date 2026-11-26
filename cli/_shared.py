@@ -1,12 +1,4 @@
-"""Shared CLI helpers — error mapping, key material, argument parsing, output.
-
-Leaf utilities used by the command handlers (``cli.dataset`` / ``cli.pipeline``
-/ ``cli.consensus`` / ``cli.experiment`` / ``cli.inspect``) and by the parser
-construction in ``cli.main``. Extracted from the monolithic ``cli`` module
-(P3.1); depends on ``memdiver.core``, the shared choice vocabularies
-(``memdiver.app.vocabulary``) and stdlib, never on the command modules, so it
-sits at the bottom of the CLI package's import graph.
-"""
+"""Provide shared argument, file, error, and output helpers for CLI commands."""
 
 import argparse
 import json
@@ -178,15 +170,10 @@ def print_cli_error(err: CapabilityError, *, stream=None) -> None:
 
 
 def to_cli_exit(err: CapabilityError, *, stream=None) -> int:
-    """Translate a propagating ``CapabilityError`` into a CLI message + exit code.
+    """Report a capability error and return its category's CLI exit status.
 
-    Prints a single ``memdiver: ERROR — <message>`` line to ``stream`` and maps
-    the error's category to a process exit code via ``_CLI_EXIT``. Internal
-    errors additionally log a full traceback under ``memdiver.cli`` so an
-    operator can diagnose an unexpected failure.
-
-    ``stream`` defaults to ``sys.stderr`` resolved AT CALL TIME (not bound once
-    at definition), so it honours any active redirection of ``sys.stderr``.
+    Write to *stream* or the current stderr. A memory-budget error adds
+    the override hint. An internal error also logs the traceback.
     """
     print_cli_error(err, stream=stream)
     if err.category is ErrorCategory.INTERNAL:

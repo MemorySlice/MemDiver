@@ -18,6 +18,7 @@ import type {
   StringsResponse,
   ConvergenceSweepResult,
   VerifyKeyResult,
+  VerificationCoverage,
   AutoExportResult,
   ExportKeylogRequest,
   ExportKeylogResult,
@@ -61,17 +62,10 @@ export class ApiError extends Error {
 }
 
 /**
- * A sentence a human can read, out of whatever a `request` call rejected with.
+ * Return the readable message from a request failure.
  *
- * `request` throws `ApiError` carrying the RAW response body, so an error
- * surfaced verbatim reads
- * `{"error":"anchor offset does not name an addressable byte","category":...}`.
- * Unwrapping the envelope's own message is the difference between a note the
- * analyst can act on and a JSON blob in the middle of the UI.
- *
- * Lives beside `ApiError` because that is the shape it decodes; every store
- * that surfaces a failed request should import THIS one rather than keep a
- * private copy that silently reverts to the raw body.
+ * Extract the message from a structured response when possible.
+ * Otherwise return the original error text.
  */
 export function readableFailure(err: unknown): string {
   const raw = (err instanceof Error ? err.message : String(err)).trim();
@@ -171,7 +165,7 @@ export async function request<T>(
 export const postJson = <T>(url: string, body: unknown, options?: RequestOptions) =>
   request<T>(url, { method: "POST", body: JSON.stringify(body) }, options);
 
-/** Drop undefined / empty-string optionals so the backend sees `null`, not `""`. */
+/** Omit fields whose value is undefined or an empty string. Keep explicit nulls. */
 export function compact<T extends object>(body: T): Partial<T> {
   return Object.fromEntries(
     Object.entries(body).filter(([, v]) => v !== undefined && v !== ""),
@@ -257,14 +251,8 @@ export const readHex = (
 };
 
 /**
- * How many sliding-window positions the entropy profile may be computed at.
- *
- * `length = 0` means "the whole file", and on the 220 MB corpus dump that is
- * ~13.75 million window positions computed in order to plot 200 of them — which
- * the entropy tab used to ask for on mount, with no user action, stalling the
- * single-process backend for the duration. The server enforces its own ceiling;
- * sending one anyway keeps the cost of this call stated where the call is made,
- * so it cannot quietly become unbounded again if that default ever moves.
+ * Limit the number of sliding-window positions in an entropy profile
+ * request, including requests that select the entire file.
  */
 export const ENTROPY_MAX_PROFILE_POSITIONS = 1 << 18;
 
@@ -368,6 +356,21 @@ export const saveSession = (payload: Partial<SessionSnapshot>) =>
 export const loadSession = (name: string) =>
   request<SessionSnapshot>(`/api/sessions/${encodeURIComponent(name)}`);
 
+/** Record a successful restore of a saved session. */
+export const recordSessionOpened = (name: string) =>
+  request<{ status: string }>(`/api/sessions/${encodeURIComponent(name)}/opened`, { method: "POST" });
+
+/** Copy a session to a new name, or move it when `rename` is true. */
+export const copySession = (name: string, nextName: string, rename: boolean) =>
+  request<{ status: string }>(`/api/sessions/${encodeURIComponent(name)}/copy`, {
+    method: "POST",
+    body: JSON.stringify({ name: nextName, rename }),
+  });
+
+/** Reveal the session's input in Finder on the local Mac. */
+export const revealSession = (name: string) =>
+  request<{ status: string }>(`/api/sessions/${encodeURIComponent(name)}/reveal`, { method: "POST", body: "{}" });
+
 export const deleteSession = (name: string) =>
   request<{ deleted: string; status: string }>(
     `/api/sessions/${encodeURIComponent(name)}`,
@@ -389,12 +392,10 @@ export const getPathInfo = (path: string, detectMemoryKind = false) =>
 
 // File browser
 /**
- * List one directory.
+ * List one directory for the file picker.
  *
- * `allFiles` lifts the endpoint's default extension filter (`.dump` / `.msl`).
- * It stays off by default because the dump pickers WANT that filter; the oracle
- * config editor does not — a gocryptfs ciphertext sample has no extension at
- * all, so with the filter on the file the user must pick is invisible.
+ * Set `allFiles` to show files outside the default dump extension
+ * filter. The memory-file filter applies when `allFiles` is false.
  */
 export const browsePath = (path?: string, allFiles = false, memoryFiles = false) => {
   const qs = new URLSearchParams();
@@ -408,13 +409,11 @@ export const browsePath = (path?: string, allFiles = false, memoryFiles = false)
 };
 
 /**
- * Every dump under `path`, recursively, grouped by kind.
+ * List dumps under the supplied path in server order.
  *
- * `kinds` is sent as one repeated parameter per kind (the endpoint also
- * accepts the comma-separated form; repetition is what `URLSearchParams`
- * produces naturally). Omitting it lets the server apply its `msl` default.
- * The returned `dumps` are already sorted by path and MUST stay in that
- * order -- the N-dump consensus alignment downstream pairs dumps positionally.
+ * Request a recursive search by default. Send each selected kind as a
+ * separate query parameter. When kinds are omitted, use the server's
+ * MSL default.
  */
 export const discoverDumps = (
   path: string,
@@ -627,6 +626,7 @@ export const verifyKey = (body: {
   offset: number;
   length?: number;
   ciphertext_hex: string;
+  include_coverage?: boolean;
   iv_hex?: string;
   nonce_hex?: string;
   aad_hex?: string;
@@ -638,6 +638,17 @@ export const verifyKey = (body: {
   request<VerifyKeyResult>("/api/analysis/verify-key", {
     method: "POST",
     body: JSON.stringify(body),
+  });
+
+/** Report which bytes are available in the window before running verification. */
+export const getVerificationCoverage = (body: {
+  dump_path: string;
+  offset: number;
+  length: number;
+  view?: DumpViewMode;
+} & KeyMaterial, signal: AbortSignal) =>
+  request<VerificationCoverage>("/api/analysis/verify-key/coverage", {
+    method: "POST", body: JSON.stringify(body), signal,
   });
 
 // Auto export

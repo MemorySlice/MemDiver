@@ -1,8 +1,7 @@
-"""S4: ``PrivateFrameSource`` and ``frames="private"`` consensus over sibling process views.
+"""Check private-frame restriction and consensus with synthetic process views.
 
-Fake process views (``Vol3LayerSource`` over an in-memory adapter) and an injected frame
-classifier: no Volatility, no image. The real-data run is in
-``test_private_frames_corpus_gate.py``.
+Inject a classifier into an in-memory process view. The corpus suite
+checks the same feature with recorded images.
 """
 
 from __future__ import annotations

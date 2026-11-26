@@ -1,17 +1,7 @@
-"""Generalized, transport-agnostic error model for MemDiver services.
+"""Represent service errors with categories and optional error codes.
 
-This module is deliberately base-dependency only (stdlib imports) so that
-any layer — library, CLI, FastAPI route, MCP tool — can raise and catch a
-single, structured error type without dragging in ``fastapi``, ``mcp``, or
-any other optional transport dependency.
-
-The two public names are :class:`ErrorCategory` (a coarse classification of
-what went wrong) and :class:`CapabilityError` (the exception carrying that
-classification plus an HTTP-status hint, an optional machine-readable
-``code``, and free-form ``details``). Transports translate a
-``CapabilityError`` into their own idiom (an HTTP response, an MCP error
-payload, a CLI message) by reading ``.category`` / ``.status`` / ``.code``
-or calling :meth:`CapabilityError.to_dict`.
+The CLI, REST API, MCP server, and Python callers can catch the same
+:class:`CapabilityError`. Each interface decides how to present it.
 """
 
 from __future__ import annotations
@@ -22,7 +12,7 @@ from typing import Any, Dict, Optional
 
 
 class ErrorCategory(enum.Enum):
-    """Coarse classification of a user- or caller-correctable error."""
+    """Group service errors by cause, including internal failures."""
 
     NOT_FOUND = "not_found"
     INVALID_INPUT = "invalid_input"
@@ -74,7 +64,7 @@ class CapabilityError(Exception):
         return self.message
 
     def to_dict(self) -> Dict[str, Any]:
-        """Return a structured payload suitable for optional transports."""
+        """Return the message, error code, and category name."""
         return {
             "error": self.message,
             "code": self.code,
@@ -82,23 +72,16 @@ class CapabilityError(Exception):
         }
 
     def to_error_body(self) -> Dict[str, Any]:
-        """Legacy flat error dict: the message plus any details merged at top level.
-
-        Distinct from :meth:`to_dict` (which adds ``code``/``category``) — this is
-        the shape the inspect/pipeline surface presenters reproduce for backward
-        compatibility.
-        """
+        """Return the legacy flat error body with details merged at the top level."""
         body: Dict[str, Any] = {"error": self.message}
         if self.details:
             body.update(self.details)
         return body
 
     def to_coded_error_body(self) -> Dict[str, Any]:
-        """:meth:`to_error_body` plus the machine-readable ``code`` when one is set.
+        """Return the flat error body with the error code when available.
 
-        Additive over the legacy flat shape (same keys, plus ``code``) so the
-        REST/MCP inspect surfaces can expose e.g. ``dump.compressed_capture``
-        like the CLI does. A ``code`` detail key, if any, is never overwritten.
+        Preserve a ``code`` value already supplied in the details.
         """
         body = self.to_error_body()
         if self.code is not None:
@@ -168,18 +151,13 @@ class UnsupportedFormatError(CapabilityError):
 
 
 class EncryptedDumpLockedError(CapabilityError):
-    """An encrypted dump was opened without a usable key, so it read empty.
+    """Report an encrypted dump whose contents remain locked.
 
-    An encrypted ``.msl`` opened with a missing/wrong key does not raise on
-    read — it reads back empty (size 0). Without this distinct error the
-    pipeline producers would misattribute that empty read as a genuine
-    negative ("empty/mismatched dumps", "no regions found", or a silent
-    ``first_hit_n=None``). Raised only for a genuinely LOCKED source
-    (``tag_status`` MISSING_KEY / CORRUPTED); a decrypted-but-empty dump keeps
-    the existing empty-result error. The default ``message`` is the
-    ``KeyStatus.hint`` so the guidance matches the inspect surface verbatim,
-    and the stable ``code`` makes it machine-distinguishable from the
-    empty/mismatched case.
+    The source can return a zero-length read if the key is missing or
+    if authentication fails. Use this error to report the blocker before
+    interpreting that read as an empty capture. Callers supply a message,
+    usually the key-status hint. The default error code is
+    ``encrypted_dump_locked``.
     """
 
     def __init__(self, message: str, **kwargs: Any) -> None:

@@ -1,16 +1,4 @@
-"""Bridge from a neutral :class:`ServiceResult` envelope to a JSON-ready dict.
-
-This is the serialization seam between the transport-agnostic
-:mod:`memdiver.core.service_result` envelope and the concrete engine result
-dataclasses. It reuses the existing per-type serializers in
-:mod:`memdiver.engine.serializer` rather than duplicating any field mapping,
-and it attaches the envelope's status under a reserved ``"_status"`` key.
-
-Unlike ``core.service_result`` this module is free to import from ``engine``
-(that is the whole point — it knows the concrete payload types). It still does
-NOT import ``fastapi`` or ``mcp``: producing a plain ``dict`` keeps every
-transport free to render it however it likes.
-"""
+"""Convert service results to the dictionaries used by presentation code."""
 
 from __future__ import annotations
 
@@ -56,7 +44,7 @@ def _serialize_payload(payload: Any) -> Dict[str, Any]:
     """Resolve the right serializer for ``payload`` and apply it.
 
     * A registered dataclass type uses its dedicated serializer.
-    * A plain ``dict`` is passed through unchanged.
+    * A plain ``dict`` is copied.
     * Any other dataclass falls back to a shallow ``dataclasses`` conversion.
     """
     serializer = _PAYLOAD_SERIALIZERS.get(type(payload))
@@ -70,11 +58,11 @@ def _serialize_payload(payload: Any) -> Dict[str, Any]:
 
 
 def serialize_envelope(env: ServiceResult, *, include_status: bool = True) -> Dict[str, Any]:
-    """Serialize a :class:`ServiceResult` to a JSON-compatible dict.
+    """Serialize the recognized payload fields and add status when requested.
 
-    The payload is serialized via its registered engine serializer (or a
-    fallback). When ``include_status`` is True the envelope's status block is
-    attached under the reserved :data:`STATUS_KEY` (``"_status"``).
+    Use a registered serializer when available. Other payloads use a
+    shallow conversion, so the caller must supply JSON-compatible
+    nested values. The status uses the reserved ``_status`` key.
     """
     result = _serialize_payload(env.payload)
     if include_status:

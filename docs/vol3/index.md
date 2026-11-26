@@ -6,18 +6,16 @@ myst:
 
 # Volatility 3 plugins
 
-A suite of Volatility 3 plugins that recover cryptographic secrets from memory and
-**prove** each one with a format-native oracle, plus a synthesis path that turns a key
-located in a process slice into a standalone plugin. This is the documentation of the
-MemDiver entry to the Volatility 3 Plugin Contest 2026.
-
-Start with the [overview](README.md). The other pages go deeper:
+Use these Volatility 3 plugins to inspect memory for cryptographic key
+material and examine the evidence for each candidate. The synthesis workflow
+uses findings from process captures to build a standalone plugin. These
+pages document the MemDiver entry to the 2026 Volatility 3 Plugin Contest.
 
 | Page | Read it for |
 |---|---|
-| [Overview](README.md) | pitch, differentiators, plugin table, install, quick start on the in-repo samples |
+| [Overview](README.md) | Plugin list, installation, and examples using the repository samples |
 | [Usage](USAGE.md) | one section per plugin: options, examples, output columns, exports |
-| [Technical details](TECHNICAL_DETAILS.md) | oracle taxonomy, structure walks, proof semantics, honest limits |
+| [Technical details](TECHNICAL_DETAILS.md) | Oracle types, structure walks, verification results, and limits |
 | [Sibling processes](SIBLINGS.md) | the differential inside one image: frame classes, sibling groups, alignment, ranks, learning plugins from siblings, memory-only proof |
 | [Plugin synthesis](SYNTHESIS.md) | recipe v2, locators, inlined oracles, the self-test, the nine format kinds |
 | [The .msl layer](MSL_LAYER.md) | `vol -f capture.msl`, the slim reader, the `msl.*` plugins |

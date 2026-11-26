@@ -75,27 +75,33 @@ class DetectContext:
 
     @cached_property
     def platform(self) -> TargetPlatform:
+        """Return the supplied or inferred target platform."""
         return platform_of(self.source)
 
     @cached_property
     def regions(self) -> List[MappedRegion]:
+        """Return the memory mappings available to the detector."""
         return memory_map_of(self.source)
 
     @cached_property
     def modules(self) -> List[str]:
+        """Return distinct module paths from the source and its mappings."""
         from_regions = [r.module_path for r in self.regions if r.module_path]
         return list(dict.fromkeys(module_paths(self.source) + from_regions))
 
     @cached_property
     def memory(self) -> VaMemory:
+        """Return a virtual-address reader for this source."""
         return VaMemory(self.source, self.platform, base_va=self.base_va)
 
     @cached_property
     def region_names(self) -> List[str]:
+        """Return nonempty mapping names in mapping order."""
         return [r.name for r in self.regions if r.name]
 
     @cached_property
     def module_basenames(self) -> List[str]:
+        """Return module basenames using the host path rules."""
         return [os.path.basename(path) for path in self.modules]
 
     def has_region(self, pattern: str) -> bool:
@@ -138,7 +144,7 @@ class DetectScore:
 
 @dataclass(frozen=True)
 class ParseOptions:
-    """Knobs every parser honours.
+    """Set the chunk limit and mapping filter for a parser.
 
     ``regions`` restricts parsing to mappings whose name matches one of the
     given patterns (:func:`name_matches`; ``None`` = every region the parser
@@ -149,6 +155,7 @@ class ParseOptions:
     regions: Optional[Tuple[str, ...]] = None
 
     def selects(self, region: MappedRegion) -> bool:
+        """Check whether the mapping name matches the requested filter."""
         if self.regions is None:
             return True
         return any(name_matches(region.name, p) for p in self.regions)
@@ -256,14 +263,17 @@ def registered_allocators() -> List[AllocatorDescriptor]:
 
 
 def get_allocator(kind: AllocatorKind | str) -> Optional[AllocatorDescriptor]:
-    """The descriptor registered for *kind*, or ``None``."""
+    """Return the registered descriptor or ``None`` for an unregistered kind.
+
+    An invalid kind raises ``ValueError``.
+    """
     _ensure_loaded()
     entry = _ALLOCATOR_REGISTRY.get(AllocatorKind(kind))
     return entry.descriptor if entry is not None else None
 
 
 def reduce_ready_kinds() -> Tuple[AllocatorKind, ...]:
-    """Kinds whose descriptor opted in to candidate reduction (priority order)."""
+    """Return the kinds enabled for candidate reduction in registry priority order."""
     return tuple(desc.kind for desc in registered_allocators()
                  if desc.reduce_ready)
 
@@ -317,7 +327,7 @@ def describe_allocators() -> str:
     """Every registered kind with its descriptor flags, for tool help prose.
 
     E.g. ``"ptmalloc2, scudo (partial), generic (heuristic), nt_heap (partial,
-    Windows)"``: generated so a new allocator can never be missing from it.
+    Windows)"``: generated from the registered descriptors.
     """
     return ", ".join(_described(desc) for desc in
                      (get_allocator(kind) for kind in registered_kinds())
@@ -352,7 +362,7 @@ def windows_refusal_detail(kind: AllocatorKind) -> str:
 
 
 def run_detector(desc: AllocatorDescriptor, ctx: DetectContext) -> DetectScore:
-    """``desc.detect(ctx)`` clamped to ``[0, 1]``; failures score 0.
+    """Run the detector and clamp its score to ``[0, 1]``. Failures score zero.
 
     An allocator whose ``os_family`` does not match the source's OS scores 0
     (:func:`os_refusal`) and its ``detect`` is never called.

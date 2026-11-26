@@ -1,27 +1,10 @@
-"""Proof for the C1 protocol field model (``engine/resources/protocol_fields.py``).
+"""Check TLS field parsing, byte coordinates, and capture integration.
 
-Three layers, deliberately separated because they can fail independently:
-
-1. **Pure byte parsing**, driven from ``bytes`` literals. ``protocol_fields``
-   imports no dpkt and no capture reader, so the hello/extension/SNI/certificate
-   walks are testable with no file on disk — which is the whole reason they were
-   hand-rolled rather than read off dpkt's parse.
-2. **Wiring**, on the synthetic captures ``test_tls_pcap_resource`` already
-   builds (reused rather than re-derived — a second copy of the frame loop is a
-   second thing to drift). This layer proves ``describe_fields`` reaches the
-   right fields, that provenance offsets really locate the bytes they claim, and
-   — the load-bearing one — that ``describe_sessions``/``describe_capture`` are
-   completely unaffected by the new model.
-3. **Real captures**: the committed TLS 1.3 fixture (cross-checked against its
-   own ``manifest.json``) and, behind ``requires_dataset``, the corpus for the
-   two things no synthetic capture can honestly stand in for — a real
-   certificate chain and a real SNI ClientHello.
-
-A note on where the corpus SNI lives: the ``openssl`` runs send **no**
-server_name extension at all (``openssl s_client`` omits it without
-``-servername``), so the SNI proof uses a ``botanssl`` TLS 1.2 run, which does.
-The openssl run is used for the certificate proof, where it has a real 1035-byte
-DER chain. Both facts were measured, not assumed.
+Parse handshake fields from byte fixtures and synthetic packet captures.
+The synthetic captures also check that describing fields preserves the
+session and coverage reports. The committed TLS 1.3 capture uses its
+manifest as a reference. Optional TLS 1.2 corpus tests check a DER
+certificate chain from OpenSSL and SNI from BotanSSL.
 """
 
 import json
@@ -412,13 +395,7 @@ def test_describe_fields_extracts_the_expected_field_ids(tmp_path):
 
 
 def test_empty_session_id_is_a_length_zero_field_not_an_omission(tmp_path):
-    """Absence of a VALUE is reported; absence of a MESSAGE is not invented.
-
-    The synthetic hellos offer no session id, which is a normal handshake, so the
-    field is present with length 0 and ``searchable`` False. Contrast
-    ``certificate.<n>``, which is not emitted at all when there was no
-    Certificate message — see the TLS 1.3 note test below.
-    """
+    """Report an empty session ID as a zero-length, nonsearchable field."""
     pcap = tmp_path / "session.pcap"
     _write_capture(str(pcap))
 
@@ -463,13 +440,7 @@ def test_a_short_hostname_is_reported_but_not_marked_searchable(tmp_path):
 
 
 def test_extension_field_ids_are_unique_across_the_two_hellos(tmp_path):
-    """The reason ids are ``client_ext.``/``server_ext.`` prefixed, not bare ``ext.``.
-
-    Extension 0x000b appears in both hellos of a real handshake (it does in every
-    corpus capture measured), so unprefixed ids would collide and any id-keyed
-    lookup — which is exactly what C2's field index will be — would silently
-    resolve to whichever came last.
-    """
+    """Give the same extension distinct field IDs in client and server hellos."""
     shared = _extension(0x000B, b"\x01\x00")
     pcap = tmp_path / "collide.pcap"
     _write_flows(str(pcap), [_session_flow_with_extensions(shared, shared)])
@@ -483,11 +454,9 @@ def test_extension_field_ids_are_unique_across_the_two_hellos(tmp_path):
 
 
 def test_provenance_offsets_locate_the_exact_bytes_they_claim(tmp_path):
-    """The property that makes provenance worth carrying, asserted directly.
+    """Check that protocol coordinates locate the exact field bytes.
 
-    For every byte-valued field: the record fragment at ``record_offset`` holds
-    exactly ``value_hex``, and the ``stream_offset``/``record_offset`` pair is
-    consistent with the 5-byte record header.
+    Verify both the record fragment offset and the stream offset.
     """
     pcap = tmp_path / "sni.pcap"
     _write_flows(str(pcap), [_session_flow_with_extensions(_sni_extension(b"secure.example.com"), b"")])
@@ -567,12 +536,9 @@ def test_record_cap_narrows_the_reported_sequence_numbers(tmp_path):
 
 
 def test_session_fields_works_on_a_positionally_built_session(tmp_path):
-    """The keyword-only slots default to ``None``, and the fallback covers it.
+    """Reconstruct field locations when a session was built with positional arguments.
 
-    Existing tests and library callers construct ``_TlsSession`` with the
-    original six positional arguments; a required seventh would have broken
-    them, so the locations are optional and re-derived from the record lists
-    when absent. This asserts the fallback is equivalent, not merely non-empty.
+    The resulting fields must agree with the normal parse.
     """
     pcap = tmp_path / "session.pcap"
     _write_capture(str(pcap))
@@ -658,12 +624,9 @@ def test_handshake_messages_packed_in_one_record_get_distinct_offsets(tmp_path):
 # --------------------------------------------------------------------------- #
 
 def test_describe_sessions_and_capture_are_untouched_by_the_field_model(tmp_path):
-    """Byte-identical output, before and after ``describe_fields`` runs.
+    """Keep the session and capture descriptions equal after extracting fields.
 
-    ``describe_sessions``' key set is a frozen contract the web router and the
-    React frontend read, which is the whole reason fields ride on a new method.
-    This asserts the stronger property too: extracting fields is side-effect
-    free, so calling ``describe_fields`` cannot perturb either sibling.
+    Check the existing session keys because the web router and frontend read them.
     """
     pcap = tmp_path / "session.pcap"
     _write_capture(str(pcap))
@@ -724,11 +687,9 @@ def test_committed_fixture_client_random_matches_its_manifest():
 
 
 def test_tls13_reports_the_certificate_encryption_note_and_no_certificate_field():
-    """Hazard 1, on a real TLS 1.3 capture.
+    """Report that TLS 1.3 encrypts the Certificate message.
 
-    RFC 8446 encrypts the Certificate message, so there is nothing to parse.
-    An empty ``certificate.0`` would claim a parse that *failed*; the note says
-    the truth instead — nothing was ever visible.
+    The capture cannot provide a cleartext certificate field.
     """
     described = TlsPcapResource(str(_FIXTURE_PCAP)).describe_fields()[0]
 
@@ -741,13 +702,7 @@ def test_tls13_reports_the_certificate_encryption_note_and_no_certificate_field(
 
 
 def test_tls13_key_share_extension_is_a_searchable_needle():
-    """The real payoff of per-extension fields on a real capture.
-
-    ``key_share`` (0x0033) carries the ephemeral public key — over a kilobyte in
-    this ClientHello — while the short negotiation extensions beside it are
-    correctly not offered as needles. Neither outcome is hand-coded per
-    extension number; both fall out of the one length rule.
-    """
+    """Mark the captured key-share extension searchable because of its length."""
     fields = _field_map(TlsPcapResource(str(_FIXTURE_PCAP)).describe_fields()[0]["fields"])
 
     key_share = fields["client_ext.0x0033"]
@@ -790,13 +745,7 @@ def _corpus_capture(relpath: str) -> str:
 
 @pytest.mark.requires_dataset
 def test_corpus_tls12_certificate_der_is_extracted_with_provenance():
-    """A real certificate chain: DER bytes, a searchable needle, real offsets.
-
-    No synthetic capture can stand in for this — the DER encoding, the chain
-    framing, and the fact that the Certificate message lands in a *later* record
-    than the ServerHello (so ``record_index`` is not 0) are all properties of
-    real openssl output.
-    """
+    """Read the recorded TLS 1.2 DER certificate and verify its provenance coordinates."""
     path = _corpus_capture(_CORPUS_CERT_PCAP)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")  # dpkt deprecates .cipher_suite internally
@@ -820,13 +769,7 @@ def test_corpus_tls12_certificate_der_is_extracted_with_provenance():
 
 @pytest.mark.requires_dataset
 def test_corpus_openssl_run_carries_no_sni_and_says_so():
-    """Measured, and the reason the SNI proof below uses a botan run instead.
-
-    ``openssl s_client`` sends no server_name unless ``-servername`` is passed,
-    so every openssl capture in the corpus lacks SNI. Asserting the *absence*
-    plus its note is what stops a future reader from "fixing" a working
-    extractor against the wrong capture.
-    """
+    """Report that the recorded OpenSSL ClientHello has no server name."""
     path = _corpus_capture(_CORPUS_CERT_PCAP)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
@@ -839,12 +782,9 @@ def test_corpus_openssl_run_carries_no_sni_and_says_so():
 
 @pytest.mark.requires_dataset
 def test_corpus_tls12_sni_is_parsed_from_a_real_client_hello():
-    """A real server_name extension, hand-parsed out of a real ClientHello.
+    """Read the recorded BotanSSL server name and report its searchability.
 
-    dpkt hands back the raw extension payload and nothing else, so the hostname
-    here is the product of this module's own ServerNameList walk running on
-    bytes it did not author. The corpus hostname is ``Server`` — six bytes, so
-    correctly NOT offered as a dump needle.
+    The fixture name is Server and falls below the minimum search length.
     """
     path = _corpus_capture(_CORPUS_SNI_PCAP)
     with warnings.catch_warnings():
@@ -864,13 +804,7 @@ def test_corpus_tls12_sni_is_parsed_from_a_real_client_hello():
 
 @pytest.mark.requires_dataset
 def test_corpus_hand_rolled_walk_agrees_with_dpkt_on_every_hello():
-    """The cross-check that earns the hand-rolled parser its keep.
-
-    ``protocol_fields`` re-implements the hello structure to recover offsets dpkt
-    discards. That is only safe if the *values* still agree with dpkt's own
-    parse, on real bytes, for both hellos of a real handshake — randoms, session
-    ids, the offered suite list, the negotiated suite, and every extension.
-    """
+    """Compare the field extractor's hello values with dpkt on recorded bytes."""
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         for relpath in (_CORPUS_CERT_PCAP, _CORPUS_SNI_PCAP):
@@ -931,12 +865,7 @@ def test_corpus_certificate_der_matches_dpkts_own_chain_split():
 
 @pytest.mark.requires_dataset
 def test_corpus_describe_sessions_is_unchanged_on_real_bytes():
-    """The no-drift guarantee, re-asserted where it actually matters.
-
-    The synthetic version of this test proves the shape; this one proves it
-    against a capture with certificates, extensions, multiple records per
-    fragment, and a real cipher suite — i.e. every path the field model added.
-    """
+    """Keep the recorded capture's session description stable when fields are requested."""
     path = _corpus_capture(_CORPUS_CERT_PCAP)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
@@ -954,13 +883,7 @@ def test_corpus_describe_sessions_is_unchanged_on_real_bytes():
 
 
 def test_corpus_helper_skips_cleanly_when_the_capture_is_absent(monkeypatch):
-    """The corpus tests above degrade to a NAMED skip, never a confusing error.
-
-    ``MEMDIVER_TLS_DUMPS_DIR`` is the single spelling of "where the corpus
-    lives"; pointing it somewhere empty is how a machine without the corpus is
-    simulated. Asserting the skip (rather than leaving it to chance) is what
-    stops a corpus-absent CI run from failing on a missing file.
-    """
+    """Skip the corpus case with a clear reason when the capture is missing."""
     monkeypatch.setenv("MEMDIVER_TLS_DUMPS_DIR", "/nonexistent-corpus-root")
 
     assert str(tls_dumps_dir()) == "/nonexistent-corpus-root"

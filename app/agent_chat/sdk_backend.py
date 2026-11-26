@@ -19,7 +19,7 @@ from typing import Any, Dict, List, Mapping, Optional
 
 from memdiver.app.agent_chat import contracts as c
 from memdiver.app.agent_chat.tool_events import (
-    SUMMARY_CHARS, access_label, is_error_payload, result_text, tool_result_event)
+    CASE_DRAFT_TOOLS, SUMMARY_CHARS, access_label, is_error_payload, result_text, tool_result_event)
 from memdiver.core.install_hints import missing_package_message
 from memdiver.core.service_errors import CapabilityError, ErrorCategory
 
@@ -38,8 +38,7 @@ CLI_OUTPUT_TOKEN_MARGIN = 2_000
 
 
 def cli_output_token_cap(result_budget_bytes: int) -> int:
-    """Tokens (counted pessimistically at 2 bytes each) that always exceed the budget, so
-    ``mcp_server.result_budget`` (which leaves a marker) is the binding limit."""
+    """Set the SDK output cap using two bytes per token plus a margin."""
     return result_budget_bytes // 2 + CLI_OUTPUT_TOKEN_MARGIN
 
 
@@ -144,6 +143,7 @@ class SdkAgentBackend:
         self._dying: Any = None  # the client whose disconnect is in flight (for ``kill``)
         self._sdk: Any = None
         self._emit: c.Emit = _discard_event
+        self._draft_calls: dict[str, tuple[str, dict]] = {}
         self._max_turns = 0
         self._max_budget = 0.0
 
@@ -195,6 +195,7 @@ class SdkAgentBackend:
                 await self._emit(c.ChatEvent("error", {
                     "code": err.code or "agent.error", "message": str(err)}))
         finally:
+            self._draft_calls.clear()
             await self._emit(c.ChatEvent("status", {"state": "ready"}))
 
     async def interrupt(self) -> None:
@@ -210,9 +211,11 @@ class SdkAgentBackend:
             await self._emit(c.ChatEvent("status", {"state": "closed"}))
 
     async def kill(self) -> None:
-        """Hard escalation of a close that did not finish: SIGKILL the CLI process AND every
-        descendant (its stdio MCP child is NOT guaranteed to die with it), then drop the
-        transport. Safe to call repeatedly or with nothing running."""
+        """Stop the SDK process and any descendants that can be enumerated.
+
+        Also call the transport's kill hook if it supplies one.
+        Safe to repeat after the client references have been cleared.
+        """
         client = self._dying or self._client
         self._client = self._dying = None
         transport = getattr(client, "_transport", None)
@@ -252,6 +255,8 @@ class SdkAgentBackend:
                 await self._emit(c.ChatEvent("assistant_message", {"text": block.text}))
             elif isinstance(block, sdk.ToolUseBlock):
                 name = _strip_prefix(block.name)
+                if name in CASE_DRAFT_TOOLS and isinstance(block.input, dict):
+                    self._draft_calls[block.id] = (name, block.input)
                 await self._emit(c.ChatEvent("tool_call", {
                     "id": block.id, "name": name, "input": block.input,
                     "access": self._access_of(name)}))
@@ -262,8 +267,10 @@ class SdkAgentBackend:
         for block in message.content:
             if not isinstance(block, self._sdk.ToolResultBlock):
                 continue
+            name, arguments = self._draft_calls.pop(block.tool_use_id, ("", None))
             await self._emit(tool_result_event(
-                block.tool_use_id, result_text(block.content), bool(block.is_error)))
+                block.tool_use_id, result_text(block.content), bool(block.is_error),
+                tool=name, arguments=arguments))
 
     async def _result(self, message: Any) -> None:
         cost = float(message.total_cost_usd or 0.0)

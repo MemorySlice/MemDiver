@@ -1,20 +1,8 @@
-"""Pure MCP-tool wrappers for the Phase 25 pipeline stages.
+"""Expose the individual pipeline stages to the command line, HTTP, and MCP.
 
-Lets an AI agent drive the individual stages (``search_reduce``,
-``brute_force``, ``n_sweep``, ``emit_plugin``) without going through
-the web-ui orchestrator. Each wrapper:
-
-* Takes a plain dict of params (JSON-friendly, no numpy / dataclass
-  types in or out).
-* Calls the engine function directly; does not start a worker pool.
-* Writes its output artifact(s) to a caller-supplied ``output_dir``
-  so the AI can chain the stages by reference.
-* Returns a dict summarizing what it did.
-
-Security: ``brute_force`` and ``n_sweep`` still load arbitrary user
-Python via ``engine.oracle.load_oracle``, which runs its own safe-path
-+ sha256 audit. Do not expose these tools to untrusted prompts —
-they're intended for local operator use.
+The stage functions call the engine directly and write artifacts to the
+requested output directory. Stages that validate a candidate with a
+user-supplied oracle can execute that oracle's Python code.
 """
 
 from __future__ import annotations

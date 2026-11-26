@@ -1,51 +1,13 @@
-"""A protocol field model for parsed TLS sessions — the handshake, byte-addressed.
+"""Extract TLS handshake fields and record their byte offsets.
 
-``TlsPcapResource.describe_sessions`` answers "what session is this?" with eight
-frozen keys. That shape is a contract the web router and the React frontend read,
-and it is deliberately *small*: the facts a key derivation needs, nothing else.
-This module answers a different question — **"which bytes of this handshake could
-I go looking for in a memory dump, and where on the wire did each one come
-from?"** — and it answers it without touching that frozen shape at all.
+Parse the handshake bytes supplied by the caller. Record the source
+direction, record index, and offset for fields with a wire position.
+Expose both raw and decoded values where available.
 
-Why the distinction matters. A memory-forensics user hunting a session in a dump
-does not only want the master-secret-derivation inputs; they want every
-*per-session, high-entropy byte string the process must have held*: the two
-randoms, the session ids, the SNI hostname, a key-share blob, the server's
-certificate DER. Each of those is a candidate needle. And when a needle *is*
-found in a dump, the next question is always "is that the same bytes I saw on the
-wire, and at which record?" — which is why every field here carries
-:class:`FieldProvenance` rather than just a value.
-
-Layering: this module is **pure**. It imports nothing from ``app/`` or ``api/``
-(the engine-layer ratchets in ``tests/test_architecture_invariants.py`` enforce
-that), and — less obviously but just as deliberately — it does not import
-``dpkt`` either. Every parser below walks raw ``bytes`` with explicit offsets.
-That is not asceticism, it is the only way to get provenance: dpkt's
-``TLSClientHello`` hands back *values* and throws the offsets away, and an offset
-we cannot report is a needle a user cannot cross-check against a dump. It also
-means this module is testable from a bytes literal, with no capture on disk.
-
-The three things a naive extractor gets wrong, and how each is handled here:
-
-* **TLS 1.3 certificates are encrypted.** The Certificate handshake message
-  moves inside the protected epoch in RFC 8446, so a TLS 1.3 capture simply has
-  no cleartext certificate to parse. Emitting an empty ``certificate.0`` would
-  claim a parse *failure* where there was nothing to parse; the caller gets a
-  ``notes`` entry (see :func:`tls13_certificate_note`) instead.
-* **Absence is a fact, not an error.** An empty ``session_id`` (an abbreviated
-  handshake that offers no resumption) and a missing SNI extension (an
-  IP-addressed connection, or ``openssl s_client`` without ``-servername``) are
-  both *normal*. The first is emitted as a real field of length 0 with
-  ``searchable=False``; the second is not a field at all, and gets a note. The
-  asymmetry is intentional and is documented at each site.
-* **A short needle is a useless needle.** ``searchable`` is not "is this bytes?"
-  — it is "would handing this hex to a dump search return signal rather than
-  noise?". A 2-byte extension payload matches everywhere. See
-  :func:`is_searchable`.
-
-Nothing here parses a capture or reassembles a stream; the caller
-(``tls_pcap.py``) supplies already-reassembled bytes plus the offsets it walked
-them at, and receives :class:`ProtocolField` tuples back.
+An empty session ID produces a zero-length field. Missing SNI, a
+truncated message, or an encrypted TLS 1.3 certificate is reported
+with a note. Searchable fields have a byte representation long
+enough for the dump search.
 """
 
 from __future__ import annotations
@@ -126,7 +88,7 @@ _SNI_NAME_TYPE_HOST = 0
 
 
 def is_searchable(field_type: str, raw: bytes) -> bool:
-    """Whether ``raw`` is a byte needle a dump search can usefully take.
+    """Check whether ``raw`` is a byte needle a dump search can usefully take.
 
     Two clauses, both about the *search*, not about TLS:
 
@@ -646,21 +608,11 @@ def _sni_fields(layout: HelloLayout, *, place: Any, source: str) -> List[Protoco
 def _extension_fields(
     layout: HelloLayout, *, place: Any, prefix: str, source: str
 ) -> List[ProtocolField]:
-    """One field per hello extension, id'd ``<prefix>.0xNNNN``.
+    """Return a byte-valued field for each extension in this hello.
 
-    The prefix (``client_ext`` / ``server_ext``) is what keeps ``field_id``
-    **unique across the session**: extension 0x000b appears in both hellos of a
-    real handshake, so an unprefixed ``ext.0x000b`` would collide and any
-    id-keyed lookup would silently resolve to whichever came last. It also
-    mirrors the ``client_random``/``server_random`` naming already in this
-    resource.
-
-    Most extension payloads are short negotiation metadata and fall below
-    :data:`MIN_SEARCHABLE_LEN`; a few (notably 0x0033 ``key_share``, which
-    carries an ephemeral public key) are long and high-entropy and come out
-    searchable. That is decided by :func:`is_searchable`, not by an allowlist of
-    extension numbers — a hand-maintained allowlist would go stale the first
-    time a new extension mattered.
+    Use a client or server prefix to distinguish extension types in the
+    two messages. Preserve repeated types within one hello. Derive
+    searchability from the payload type and length.
     """
     return [
         _byte_field(
@@ -763,15 +715,7 @@ def tls13_certificate_note() -> Dict[str, str]:
 
 
 def absent_certificate_note() -> Dict[str, str]:
-    """Why a *TLS 1.2* session has no ``certificate.<n>`` fields.
-
-    Distinct from :func:`tls13_certificate_note` on purpose. There the message
-    is encrypted **by design** and no capture will ever show it; here it should
-    have been in the clear, so its absence says something about this capture --
-    it started after the server's flight, or the packet carrying it was lost.
-    Two codes, because a consumer deciding whether to go looking elsewhere needs
-    to tell "impossible" from "missing".
-    """
+    """Explain that this TLS 1.2 capture has no cleartext Certificate message."""
     return {
         "code": "no_certificate_message",
         "detail": (
@@ -801,13 +745,7 @@ def truncated_hello_note(which: str) -> Dict[str, str]:
 
 
 def missing_sni_note() -> Dict[str, str]:
-    """Why a session has no ``sni`` field.
-
-    Normal for an IP-addressed connection, and normal for a locally-generated
-    capture (``openssl s_client`` sends no server_name unless ``-servername`` is
-    passed). Worth saying out loud because the hostname is usually the *first*
-    needle a user reaches for, so its silent absence reads as a broken extractor.
-    """
+    """Explain that the ClientHello has no server name extension to report."""
     return {
         "code": "no_server_name_extension",
         "detail": (

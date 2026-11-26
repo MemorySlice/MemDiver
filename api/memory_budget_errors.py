@@ -24,7 +24,7 @@ MEMORY_BUDGET_HTTP_STATUS = 507
 
 
 def is_memory_budget_error(exc: BaseException) -> bool:
-    """True when ``exc`` is the memory-budget guard's refusal."""
+    """Return true when ``exc`` is the memory-budget guard's refusal."""
     return (
         isinstance(exc, CapabilityError)
         and exc.code == MEMORY_BUDGET_EXCEEDED_CODE

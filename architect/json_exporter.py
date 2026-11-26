@@ -19,17 +19,11 @@ class JsonExporter:
         description: str = "",
         structural_rules: Optional[Dict[str, List[dict]]] = None,
     ) -> dict:
-        """Export a pattern as a JSON signature dict.
+        """Build a signature dictionary from the pattern and optional rules.
 
-        Args:
-            pattern: Pattern dict from PatternGenerator.generate().
-            library: Target library name.
-            tls_version: TLS version ('12' or '13').
-            description: Human-readable description.
-            structural_rules: Optional before/after structural rules.
-
-        Returns:
-            JSON-serializable dict compatible with pattern_loader.
+        Use library and TLS version values to constrain applicability.
+        The before and after rules go in the signature's pattern fields.
+        Record the wildcard string and static-byte ratio as metadata.
         """
         name = pattern.get("name", "unnamed")
         length = pattern.get("length", 32)
@@ -60,7 +54,7 @@ class JsonExporter:
 
     @staticmethod
     def save(signature: dict, output_path: Path) -> None:
-        """Save a JSON signature to a file."""
+        """Write an indented JSON signature, replacing any existing output file."""
         with open(output_path, "w") as f:
             json.dump(signature, f, indent=4)
         logger.info("Saved signature to %s", output_path)

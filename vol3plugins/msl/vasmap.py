@@ -18,6 +18,7 @@ STATE_SHORT = {"Captured": "C", "NotResident": "NR", "Failed": "F", "Unmapped": 
 
 
 def protection_text(protection: int) -> str:
+    """Format the read, write and execute bits, plus guard and copy-on-write flags."""
     text = "".join(ch if protection & bit else "-" for bit, ch in PROTECTION_BITS)
     return text + ("g" if protection & 0x08 else "") + ("c" if protection & 0x10 else "")
 
@@ -35,7 +36,11 @@ class VasMap(interfaces.plugins.PluginInterface):
 
     @staticmethod
     def _state_pages(regions: List[Any], start: int, end: int) -> Tuple[dict, int]:
-        """``(pages per state label, captured bytes)`` of the regions based in [start, end)."""
+        """Count page states for regions whose bases fall in ``[start, end)``.
+
+        The captured-byte count uses the nominal page sizes. Pass the regions
+        in ascending base-address order.
+        """
         labels = {int(msl_slim.PageState[name]): label for name, label in PAGE_STATE_LABELS}
         counts = {label: 0 for _name, label in PAGE_STATE_LABELS}
         captured = 0

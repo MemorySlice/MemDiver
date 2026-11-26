@@ -1,9 +1,9 @@
 """Windows segment heap (``_SEGMENT_HEAP``): detection, chunks, census.
 
-The default heap of every modern Windows process (Win10 19H1+ apps, Win11
-26200 for all processes in the verified data) is a segment heap. This module
-maps the process walk of :mod:`.segheap_walk` onto the allocator-neutral
-:class:`~memdiver.heap.model.HeapLayout`:
+Map the segment heaps found by :mod:`.segheap_walk` to a
+:class:`~memdiver.heap.model.HeapLayout`. In the verified Windows 11
+build 26200 captures, every examined process used a segment heap as
+its main process heap.
 
 * **LFH blocks** -- headerless; ``bin = "seg_lfh_<size>"``, busy blocks are
   ``in_use`` with ``user_len = BlockSize - UnusedBytes``; free blocks are ``free``
@@ -23,7 +23,7 @@ Each chunk carries ``extra`` = ``component`` (``lfh``/``vs``/``backend``/``large
 ``subsegment_va`` / ``index``. Chunks of heaps not listed in the PEB (or of a
 process whose PEB is unreachable) have confidence 0.8.
 
-REFUSALS (never a misparse): pointer size != 8 / big endian, no ``ntdll.dll`` and
+Validation limits: pointer size != 8 / big endian, no ``ntdll.dll`` and
 platform != windows, a header no layout profile's self-pointers accept, an
 inconsistent / undecodable HeapKey (VS and backend ranges then become opaque
 ``unknown`` chunks at confidence 0.3), no unique LfhKey (LFH ranges opaque), a
@@ -250,7 +250,7 @@ def _arenas(process: SegmentHeapProcess) -> Tuple[HeapArena, ...]:
 
 def build_layout(process: SegmentHeapProcess, ctx: DetectContext,
                  options: ParseOptions) -> HeapLayout:
-    """The :class:`HeapLayout` of a walked process."""
+    """Build a layout and cap the returned chunks. The census covers the full walk."""
     reader = reader_in_context(ctx)
     chunks: List[HeapChunk] = []
     for heap in process.heaps:
@@ -292,7 +292,7 @@ def _evidence(process: SegmentHeapProcess) -> List[Evidence]:
 
 def parse_segment_heap(memory: VaMemory, ctx: DetectContext,
                        options: ParseOptions) -> HeapLayout:
-    """:data:`~memdiver.heap.registry.ParseFn` entry point."""
+    """Build a segment-heap layout and combine compatible NT heap chunks."""
     refused = gate_refusal(ctx)
     if refused is not None:
         return refused_layout(SEGMENT_HEAP_KIND, ctx, refused)

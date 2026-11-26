@@ -99,8 +99,8 @@ class CompAlgo(IntEnum):
 class PageState(IntEnum):
     """Four-state page acquisition model (spec Table 24 / Section 7).
 
-    ``NOT_RESIDENT`` (``0b11``) is a mapped page that was never touched at
-    read time: zero content, 0 bytes of PageData, like FAILED / UNMAPPED.
+    ``NOT_RESIDENT`` (``0b11``) is a mapped page that was not resident at
+    capture time. It contributes no captured bytes to PageData.
     ``RESERVED`` is kept as a backwards-compatible alias of the same value
     (older code named it that way and treated it as FAILED).
     """
@@ -188,9 +188,9 @@ class ArchType(IntEnum):
 class SourceFormat(IntEnum):
     """Source artifact format for the IMPORT_PROVENANCE block `source_format`.
 
-    MemDiver-assigned codes identifying what an .msl was converted from. The
-    spec does not fix a registry for this field, so these values are local to
-    MemDiver's importer.
+    The specification defines the wire codes. This enum also represents
+    legacy MemDiver origins and internal classifications. Use
+    :func:`memdiver.msl.source_format.wire_source_format` to encode them.
     """
     RAW_DUMP = 0x01    # opaque raw memory .dump (fritap-style)
     ELF_CORE = 0x02    # ELF ET_CORE process core dump

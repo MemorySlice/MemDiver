@@ -125,3 +125,19 @@ extlinks = {
     "gh": ("https://github.com/MemorySlice/MemDiver/blob/main/%s", "%s"),
     "issue": ("https://github.com/MemorySlice/MemDiver/issues/%s", "#%s"),
 }
+
+
+def _viewcode_namedtuple_source(_app, module_name, full_name):
+    """Keep generated named tuple constructors in their declaring module."""
+    if not module_name or not full_name or not full_name.endswith(".__new__"):
+        return None
+    cls = getattr(sys.modules.get(module_name), full_name.removesuffix(".__new__"), None)
+    constructor = getattr(cls, "__new__", None)
+    if (getattr(constructor, "__module__", None) or "").startswith("namedtuple_"):
+        return module_name
+    return None
+
+
+def setup(app):
+    """Connect the source-link resolver for generated constructors."""
+    app.connect("viewcode-follow-imported", _viewcode_namedtuple_source)

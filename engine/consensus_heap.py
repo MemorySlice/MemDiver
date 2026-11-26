@@ -489,7 +489,11 @@ class _SlabMap:
 
 def _drop_va_overlaps(va: np.ndarray, slab: np.ndarray,
                       length: np.ndarray) -> Tuple[np.ndarray, ...]:
-    """Keep the first of rows resolving to the same VA (overlapping modules)."""
+    """Drop any row whose virtual range overlaps an earlier row.
+
+    The input is sorted by virtual address. The running end also accounts
+    for earlier overlapping rows that were discarded.
+    """
     if va.size < 2:
         return va, slab, length
     ends = va + length.astype(np.uint64)
@@ -529,7 +533,7 @@ def _has_va_map(source: Any) -> bool:
 
 
 def has_va_map(source: Any) -> bool:
-    """True when *source* carries a VA map (a heap can be projected at all)."""
+    """Return true when *source* carries a VA map (a heap can be projected at all)."""
     return _has_va_map(source)
 
 
@@ -593,7 +597,7 @@ class DumpHeapProjection:
 
     @property
     def is_empty(self) -> bool:
-        """True when the dump contributes neither role pieces nor chunks."""
+        """Return true when the dump contributes neither role pieces nor chunks."""
         return self.pieces[0].size == 0 and self.chunk_slabs.size == 0
 
     def _arrays(self) -> Tuple[np.ndarray, ...]:

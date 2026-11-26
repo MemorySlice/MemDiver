@@ -1,11 +1,6 @@
 /**
- * Typed client for the algorithm-availability gate.
- *
- * Mirrors ``GET /api/algorithms/availability`` (api/routers/algorithms.py),
- * the server-side source of truth for "which analysis algorithms can run given
- * the current inputs, and why not". Replaces the former client-side
- * ``algorithm-availability.ts`` decision logic; the reason strings are byte
- * identical because they now come from the backend.
+ * Read which analysis algorithms can run with the current inputs.
+ * The server supplies a reason when an algorithm is unavailable.
  */
 
 import { request } from "./client";
@@ -19,7 +14,7 @@ export interface AlgorithmAvailabilityParams {
   dumpCount: number;
   hasKeylog: boolean;
   hasCandidateKeys: boolean;
-  /** Mirrors the old ``inputMode`` context field; accepted but ignored server-side. */
+  /** Optional input mode. The server accepts it and bases availability on the other inputs. */
   mode?: string | null;
   /**
    * Algorithm names to evaluate. When provided, the response contains an entry

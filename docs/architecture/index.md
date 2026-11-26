@@ -1,6 +1,6 @@
 # Architecture
 
-MemDiver is composed of eleven subsystems. The web UI, CLI, and MCP server all route through the same analysis engine — there is no "GUI-only" or "CLI-only" capability.
+The Web UI uses the REST API. The CLI and MCP server also use shared analysis services. Each interface exposes the operations that its users need.
 
 The allocator layer (`heap/`) sits beside the engine. It parses a dump's heap
 into chunks, free lists and per-byte roles, and the engine projects those roles
@@ -9,19 +9,19 @@ onto consensus and candidates. See [heap/](heap.md).
 ```{mermaid}
 flowchart TB
     subgraph UX
-        Web[React SPA<br/>4 wired views + 7 feature panels]
-        CLI[memdiver CLI<br/>35 subcommands]
-        MCP[MCP server<br/>86 tools]
-        Marimo[Marimo sandbox<br/>+5 research views]
+        Web[React workspace]
+        CLI[memdiver CLI]
+        MCP[MCP server]
+        Marimo[Marimo sandbox]
     end
-    subgraph API[FastAPI · 19 routers + WS]
+    subgraph API[FastAPI]
         Routers[dataset · analysis · inspect ·<br/>sessions · tasks · dumps · path ·<br/>structures · architect · consensus ·<br/>oracles · pipeline · heap]
     end
     subgraph Engine[Engine &amp; Algorithms]
         Pipeline[pipeline · pipeline_runner]
         Consensus[ConsensusVector<br/>Welford · MSL-aware]
         Oracle[BYO oracle<br/>sha256 audit]
-        Algos[8 algorithms<br/>auto-discovered]
+        Algos[Registered algorithms]
         Architect[Pattern Architect<br/>YARA · JSON · Vol3]
         Heap[heap<br/>allocator detect · chunk walk · byte roles]
     end
@@ -35,7 +35,6 @@ flowchart TB
     CLI --> Engine
     MCP --> Engine
     Marimo --> Engine
-    Nice --> API
     API --> Engine
     Engine --> Algos
     Engine --> Oracle

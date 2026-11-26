@@ -1,4 +1,4 @@
-"""Dumps router — import raw dumps with file upload support."""
+"""Preview or import local and uploaded captures to Memory Slice."""
 
 from __future__ import annotations
 
@@ -43,37 +43,17 @@ IMPORTS_SUBDIR = "imports"
 
 
 class ImportTarget(NamedTuple):
-    """Where a converted ``.msl`` is written, and who owns that directory.
-
-    ``server_owned`` is the whole point of this record. Two policies — the LRU
-    quota prune and the unconditional ``0o700`` chmod — are only ever correct
-    for a directory MemDiver itself created and manages (the ``imports/``
-    subdirectory). Applied to a directory the caller named, both damage data
-    the caller already had there. Deriving that distinction back out of the
-    path at the call site would mean re-implementing the precedence rules
-    below; :func:`_import_dir` states it instead.
-    """
+    """Hold an import output directory and whether MemDiver manages its quota."""
 
     path: Path
     server_owned: bool
 
 
 def _ensure_caller_dir(path: Path) -> Path:
-    """Create *path* if absent, without re-permissioning one that already exists.
+    """Create a caller-selected output directory if needed.
 
-    :func:`~memdiver.api.upload_dir.ensure_ready` chmods **unconditionally**,
-    which is right for the directories MemDiver owns (the upload-dir root and
-    ``imports/``) and wrong here: a caller-supplied ``output_dir`` may be a
-    pre-existing corpus directory whose mode the user chose deliberately, and
-    silently narrowing it to ``0o700`` is a side effect no import asked for.
-    Nothing is lost by declining: the path is already forced to live inside the
-    configured upload directory, which ``ensure_ready`` pinned to ``0o700``
-    when it was validated — so its contents stay unreadable to other local
-    users either way.
-
-    A directory MemDiver *does* create here is still born ``0o700``: ``mkdir``'s
-    mode is masked by the process umask, so it is chmod'd once, on creation
-    only.
+    Apply mode 0700 to a new directory. Keep permissions on an
+    existing directory.
     """
     existed = path.is_dir()
     path.mkdir(parents=True, mode=0o700, exist_ok=True)
@@ -83,26 +63,11 @@ def _ensure_caller_dir(path: Path) -> Path:
 
 
 def _import_dir(output_dir: str, settings: Settings) -> ImportTarget:
-    """Resolve the directory a converted ``.msl`` is written to.
+    """Resolve the directory for a converted capture.
 
-    Precedence, most to least specific:
-
-    1. A caller-supplied ``output_dir``, which must stay inside the configured
-       upload directory; otherwise the converted ``.msl`` could be written
-       anywhere the server process can reach (arbitrary write). This is the one
-       branch that needs the containment root, and therefore the one branch
-       that can answer 409 when no upload directory has been chosen. It is also
-       the one branch MemDiver does **not** own — hence ``server_owned=False``.
-    2. ``<upload_dir>/imports`` when an upload directory *is* configured —
-       resolved from the injected settings rather than ``upload_dir_or_409``, so
-       this branch never 409s.
-    3. ``memdiver_home()/imports`` otherwise.
-
-    2 and 3 exist because the converted file is handed back to the client as a
-    server-side path and then re-read by every analysis endpoint for the life of
-    the session. It previously landed beside the temp upload in the OS temp
-    directory — a location the OS purges, and the very location
-    ``upload_dir.validate_candidate`` refuses to accept as an upload root.
+    An explicit output directory requires a configured upload root
+    and must be inside it. The default uses the managed imports
+    directory under the upload root or MemDiver's home directory.
     """
     if output_dir:
         # upload_dir_or_409() is called HERE, not as a Depends, so the common
@@ -132,25 +97,7 @@ def _import_dir(output_dir: str, settings: Settings) -> ImportTarget:
 
 
 def _import_output_path(out_dir: Path, filename: str | None) -> Path:
-    """Pick the ``.msl`` output path for an upload named *filename*.
-
-    Two properties this must guarantee, both of which the previous
-    ``tmp_path.stem + ".msl"`` derivation violated:
-
-    * **It can never collide with the temp upload.** ``NamedTemporaryFile``
-      takes its suffix from the uploaded name, so a file called
-      ``memslicer.msl`` produced ``/tmp/tmpXXXX.msl`` as the *input* and the
-      identical path as the output — and the ``finally`` that cleans up the
-      input then deleted the converted result.
-    * **It is unique.** Two uploads of ``a.dump`` used to resolve to the same
-      output and silently clobbered each other.
-
-    The stem comes from the uploaded name so the UI can label the pane
-    ``memslicer-1a2b3c4d.msl`` instead of ``tmpvqb05sie.msl``. ``filename`` is
-    client-controlled, so it is sanitised here *and* funnelled through
-    :func:`~memdiver.api.path_safety.safe_filename`, which rejects anything that
-    is not a direct child of *out_dir*.
-    """
+    """Choose a new output name from a sanitized input stem and random suffix."""
     raw_stem = Path(Path(filename or "upload").name).stem
     safe_stem = re.sub(r"[^A-Za-z0-9._-]", "_", raw_stem)[:64].lstrip(".") or "upload"
     try:
@@ -162,12 +109,10 @@ def _import_output_path(out_dir: Path, filename: str | None) -> Path:
 def _resolve_selection(
     regions: Optional[str], exclude_regions: Optional[str]
 ) -> Optional[RegionSelection]:
-    """Parse the ``regions`` / ``exclude_regions`` spec, answering 422 on bad names.
+    """Parse import region selection and exclusions.
 
-    Empty strings count as "not given" (an HTML form sends ``""`` for an
-    untouched field). ``None`` back means "no selection requested", which
-    keeps the import-everything default. The ``ValueError`` message from
-    :func:`parse_selection` already lists the valid category names.
+    Treat empty strings as omitted. Return HTTP 422 for invalid
+    category names.
     """
     try:
         return parse_selection(regions or None, exclude_regions or None)
@@ -176,13 +121,10 @@ def _resolve_selection(
 
 
 def _require_source_file(path: str) -> Path:
-    """Admit a server-side dump path the way ``GET /api/path/info`` does.
+    """Require an existing source file.
 
-    ``/api/path/info`` deliberately applies NO allowed-roots sandbox (see the
-    localhost trust model in ``api/main.py``): the operator points MemDiver at
-    arbitrary local dumps. This mirrors it — plain ``Path(path)`` existence and
-    kind checks — and only turns its ``exists: False`` / ``is_file: False``
-    answers into the 404 / 400 an action endpoint needs.
+    Return HTTP 404 for a missing path and HTTP 400 for a path to a
+    directory or other non-file. The route's read policy applies separately.
     """
     p = Path(path)
     if not p.exists():
@@ -245,16 +187,10 @@ async def _run_import(*args, **kwargs) -> dict:
 
 
 def _prune_if_server_owned(target: ImportTarget, out_path: Path, settings: Settings) -> None:
-    """Bound the imports dir — ONLY for the directory MemDiver owns.
+    """Apply the dump quota to a server-managed import directory.
 
-    The quota was designed for the server-managed ``imports/`` subdirectory,
-    where every ``.msl`` was put there by an import and evicting the oldest is
-    a cache policy. A caller-supplied ``output_dir`` is the caller's own
-    directory — it may already hold a corpus of ``.msl`` containers that
-    nothing else will ever re-create, and pruning it is silent, permanent data
-    loss. The ``.msl`` suffix filter bounds the blast radius but cannot prevent
-    that, because ``.msl`` is exactly what such a corpus is made of.
-    Best-effort — a prune hiccup must not fail a successful import.
+    Keep the current output. A caller-managed directory is outside
+    this quota.
     """
     if target.server_owned:
         prune_dir_to_quota(
@@ -312,15 +248,11 @@ def preview_dump(
     body: PreviewRequest,
     session: ToolSession = Depends(get_tool_session),
 ):
-    """Metadata-only preview of the regions importing ``body.path`` would emit.
+    """Preview the regions that an import would include.
 
-    Returns ``ImportPreview.to_dict(selection)``: ``format``, ``is_msl``,
-    per-region ``regions`` (with ``category``), per-category ``totals``, the
-    included/excluded ``summary`` for the requested selection, and ``notes``.
-    Also ``platform`` / ``platform_source``, ``runtime_count`` /
-    ``runtime_bytes`` (the name-classified ``runtime`` category, not in the
-    default selection) and each region's mapping ``name``.
-    Reads no region payloads and writes nothing.
+    Return region categories, byte totals, the selection summary,
+    and available platform and mapping metadata. The preview
+    writes nothing.
     """
     selection = _resolve_selection(body.regions, body.exclude_regions)
     src = _require_source_file(body.path)
@@ -393,27 +325,15 @@ async def upload_dump(
     session: ToolSession = Depends(get_tool_session),
     settings: Settings = Depends(get_api_settings),
 ):
-    """Upload a dump file and convert to MSL format.
+    """Upload and import a capture, then return the saved output.
 
-    The uploaded file is saved to a temp directory, converted via
-    ``tools.import_dump`` (which sniffs raw/.dump, ELF core, minidump or an
-    already-MSL container and dispatches accordingly), then the temp file is
-    cleaned up. The converted ``.msl`` lands in :func:`_import_dir` — a durable
-    directory, not the OS temp dir — because the client keeps using its path
-    for the rest of the session.
+    The dump limit is 4 GiB. A separate maps sidecar is optional and
+    has a 16 MiB limit. Supply import selections or request a
+    materialized Memory Slice copy. Use key material to open an
+    encrypted input and set ``decrypt_output`` for a plaintext output.
 
-    Optional form fields ``regions`` / ``exclude_regions`` (category specs such
-    as ``"heap,stack"``) restrict the import, and ``materialize`` makes an
-    ``.msl`` upload a filtered copy instead of the verbatim default. Omitting
-    them all imports everything, exactly as before.
-
-    Optional form fields ``passphrase`` / ``key_hex`` / ``kem_key_hex`` (same
-    semantics as :class:`KeyMaterialFields`) open an encrypted ``.msl`` upload;
-    ``decrypt_output`` makes its materialized copy plaintext.
-
-    Optional second file field ``maps`` (a ``/proc/<pid>/maps``-style listing,
-    at most 16 MiB) splits a raw dump upload into real regions. The upload is
-    stored under a temp name, so a sidecar is never auto-detected here.
+    Temporary uploads are removed after the request. The imported
+    result remains on the server.
     """
     selection = _resolve_selection(regions, exclude_regions)
     key_kwargs = _key_kwargs(passphrase, key_hex, kem_key_hex, decrypt_output)

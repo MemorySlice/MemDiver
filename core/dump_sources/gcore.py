@@ -12,8 +12,8 @@ Design notes:
   with ``filesz > 0``. Because PT_LOAD segments in an ELF core dump map
   1:1 to captured memory regions, this mirrors the semantics used by
   ``MslDumpSource.view="vas"`` and ``_RegionedRawSource.view="vas"``.
-- VAS offsets -> file offsets walk the PT_LOAD table. A gap in the
-  virtual-address space simply produces a short read.
+- Packed VAS offsets resolve through the PT_LOAD table. The stream omits
+  gaps in virtual addresses, so a read or search can cross segment joins.
 """
 
 from __future__ import annotations
@@ -189,7 +189,7 @@ class GCoreDumpSource:
     def find_all(
         self, needle: bytes, view: str = "raw", limit: int = 0,
     ) -> List[int]:
-        """Locate every occurrence of ``needle`` in the chosen view."""
+        """Locate occurrences in the selected view up to the requested limit."""
         self._ensure_open()
         if view == "raw":
             return _find_all_in_bytes(self._reader_raw_bytes(), needle, limit)
@@ -321,7 +321,7 @@ class GCoreDumpSource:
     # -- VA translation -----------------------------------------------------
 
     def va_to_file_offset(self, va: int) -> "int | None":
-        """Translate a virtual address to a core-file offset."""
+        """Translate a VA covered by a PT_LOAD file range to its file offset."""
         for seg in self._vas_segments:
             if seg.vaddr <= va < seg.vaddr + seg.filesz:
                 return seg.file_offset + (va - seg.vaddr)

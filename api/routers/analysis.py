@@ -1,4 +1,4 @@
-"""Analysis router — run the full analysis pipeline."""
+"""Analyze capture sets, inspect consensus results, and export findings."""
 
 from __future__ import annotations
 
@@ -36,6 +36,7 @@ from memdiver.api.models import (
     KeyPatternRequest,
     LocateKeyRequest,
     ManualExportRequest,
+    VerifyCoverageRequest,
     VerifyKeyRequest,
 )
 from memdiver.api.services.consensus_session import (
@@ -61,19 +62,10 @@ router = APIRouter()
 
 @router.post("/run", response_model=AnalysisRunResponse)
 def run_analysis(request: AnalyzeRequestAPI):
-    """Submit the full library-analysis pipeline as a task and return a task_id.
+    """Submit library analysis and return the task ID and status.
 
-    Previously this ran ``tools.analyze_library`` inline on the request
-    thread ("Runs synchronously for now"). The GIL-bound algorithm work
-    is now dispatched to the TaskManager's ProcessPool via
-    ``app.pipeline.analysis_task_runner.run_analysis`` — the same async pattern
-    as ``POST /api/analysis/batch`` and the pipeline endpoint. Progress
-    streams over ``/ws/tasks/{task_id}`` and the full ``AnalysisResult``
-    is downloadable as the ``analysis_result`` artifact.
-
-    The identical algorithm logic still lives in
-    ``mcp_server.tools.analyze_library`` (which the runner calls and the
-    MCP server continues to use synchronously), so no behavior is lost.
+    Follow progress over the task WebSocket. Download the completed
+    ``analysis_result`` artifact.
     """
     manager = _task_manager_or_503()
     # Field mapping lives in the single conversion seam (api.adapters) so the
@@ -202,25 +194,7 @@ def run_consensus(
 
 @router.post("/candidates")
 def analysis_candidates(req: AnalysisCandidatesRequest):
-    """Rank candidate regions across N dumps — with NO oracle and no capture.
-
-    The exploratory path the web UI previously could not reach at all: the only
-    filter form lived inside the Pipeline wizard, which hard-refuses to run
-    without an oracle or a pcap (``POST /api/pipeline/run``). That guard is
-    correct for *that* flow, which exists to drive a brute force, so this is a
-    separate route rather than a loosening of it — an analyst who cannot yet
-    confirm a key still gets a ranked list to look at.
-
-    Thin HTTP adapter over :func:`memdiver.app.tools_pipeline.analyze_candidates`,
-    the same producer the CLI ``analyze-candidates`` command and the MCP
-    ``analyze_candidates`` tool route through. Synchronous, like ``POST
-    /consensus`` beside it and for the same reason: the result is a region list
-    a human is waiting to read, not a long-running sweep with artifacts.
-
-    Deliberately NO ``try/except``: a ``CapabilityError`` out of the producer is
-    translated by the app's single global handler (``api.main``), which is what
-    keeps the error contract identical to every other producer-backed route.
-    """
+    """Rank candidate regions across captures without a verification oracle."""
     from memdiver.app.tools_pipeline import analyze_candidates
 
     km = decode_key_material(req.passphrase, req.key_hex, req.kem_key_hex) or {}
@@ -253,25 +227,11 @@ def analysis_candidates(req: AnalysisCandidatesRequest):
 
 @router.post("/locate-key")
 def analysis_locate_key(req: LocateKeyRequest):
-    """Locate a secret the caller ALREADY HOLDS across N dumps.
+    """Search the selected captures for a supplied secret or packet field.
 
-    Thin HTTP adapter over :func:`memdiver.app.tools_pipeline.locate_key`, the
-    same producer the CLI ``locate-key`` command and the MCP ``locate_key`` tool
-    route through. Synchronous, like ``POST /candidates`` beside it and for the
-    same reason: the result is a per-dump census a human is waiting to read.
-
-    ``secret_hex`` — NOT ``key_hex`` — carries the secret to search for; see the
-    wire-collision note on ``api.models.KeyMaterialFields``. ``pcap_field``
-    (``{pcap_path, field_id, client_random?}``) is the fourth, symbolic form:
-    the needle is read off a capture instead of pasted, exactly as the CLI's
-    ``--pcap-field`` and the MCP tool's ``pcap_field`` do. The producer
-    validates the mapping and existence-checks the capture; no containment is
-    added here, consistent with the other pcap routes (accepted risk O-15).
-
-    Deliberately NO ``try/except``: a ``CapabilityError`` out of the producer is
-    translated by the app's single global handler (``api.main``). A key that is
-    provably absent is a 200 with ``verdict == "absent"``, not an error — only
-    a malformed request (400) or a missing dump (404) leaves through the handler.
+    The search value uses ``secret_hex`` or another supported input form.
+    Container decryption has separate key material. Use the verdict
+    and per-capture coverage to interpret absence.
     """
     from memdiver.app.tools_pipeline import locate_key
 
@@ -290,13 +250,10 @@ def analysis_locate_key(req: LocateKeyRequest):
 
 
 def _contained_output_dir(output_dir: str | None, name: str) -> str | None:
-    """Contain a client-supplied export ``output_dir`` in the upload directory.
+    """Check an optional export directory and artifact name.
 
-    Same policy as ``output_path`` on ``/export-keylog`` below: a WRITE is
-    always contained at the HTTP boundary (the CLI / MCP producers keep writing
-    wherever the operator's shell can). ``name`` is joined onto the directory
-    by the producer, so it must also be a bare filename. ``None`` (the
-    frontend's inline-only flow) needs no upload directory at all.
+    An explicit path must be inside the upload directory.
+    The artifact name must be a bare filename.
     """
     if not output_dir:
         return None
@@ -318,17 +275,9 @@ def _contained_output_dir(output_dir: str | None, name: str) -> str | None:
 
 @router.post("/key-pattern")
 def analysis_key_pattern(req: KeyPatternRequest):
-    """Export a scanning signature anchored on an already-known secret.
+    """Export a signature for a known secret's neighborhood.
 
-    Thin HTTP adapter over
-    :func:`memdiver.app.tools_pipeline.export_key_pattern`. Same producer as the
-    CLI ``export-key-pattern`` command and the MCP ``export_key_pattern`` tool.
-
-    ``include_window_hex`` defaults to TRUE on this route only, because the web
-    UI renders the per-dump windows in ``CrossLibraryHex`` and cannot fetch the
-    bytes any other way. Same no-``try/except`` contract as the route above: a
-    key absent from every searched dump reaches the client as a 404 via
-    ``KeyNotFoundError``, and nothing was searched at all reaches it as a 400.
+    By default, include each capture's window bytes for the UI.
     """
     from memdiver.app.tools_pipeline import export_key_pattern
 
@@ -358,12 +307,7 @@ def consensus_range(
     length: int = 1024,
     manager: ConsensusSessionManager = Depends(get_consensus_manager),
 ):
-    """Get variance classifications for a byte range of a specific build.
-
-    ``consensus_id`` is the id returned by ``POST /consensus``; range queries
-    are scoped to that build so concurrent clients never read each other's
-    results.
-    """
+    """Return the byte classifications for a range in the selected consensus."""
     built = manager.get(consensus_id)
     if built is None:
         raise HTTPException(status_code=404, detail="No consensus computed yet")
@@ -390,13 +334,9 @@ def consensus_va_range(
     length: int = 1024,
     manager: ConsensusSessionManager = Depends(get_consensus_manager),
 ):
-    """Per-byte 4-state classifications for one dump's virtual-address window.
+    """Map a capture's virtual address range to consensus byte classes.
 
-    For an ALIGNED consensus the variance/classification arrays live in an
-    aligned-slab coordinate, not a viewable offset. This maps a dump's VA
-    window (``va``..``va+length``) back to those slab indices so the hex
-    viewer's ``va`` view can paint the overlay on the correct bytes. Entries
-    are ByteClass codes, or ``-1`` for VA gaps absent from the consensus.
+    Use -1 for an address with no correspondence.
     """
     built = manager.get(consensus_id)
     if built is None:
@@ -426,12 +366,7 @@ def consensus_va_overview(
     bins: int = 256,
     manager: ConsensusSessionManager = Depends(get_consensus_manager),
 ):
-    """Down-sampled change/variance heatmap over a dump's whole VA span.
-
-    Feeds the variance minimap: per-bin fraction of *changing* bytes
-    (class > invariant) and *high*-variance bytes (key-candidate), plus the
-    peak class level. Only meaningful for an ALIGNED consensus.
-    """
+    """Summarize change and variance across a capture's aligned address span."""
     built = manager.get(consensus_id)
     if built is None:
         raise HTTPException(status_code=404, detail="No consensus computed yet")
@@ -453,17 +388,7 @@ def consensus_va_overview(
 
 
 def _per_dump_key_material(req) -> dict:
-    """``{dump_path: open_dump kwargs}`` from the request's per-dump key list.
-
-    One decode per entry through the same ``decode_key_material`` every other
-    route uses, so malformed hex is the same 400 here as everywhere else.
-
-    Shared by both consensus POST bodies (``AlignedWindowRequest`` and
-    ``ConsensusRegionsRequest``), which carry the identical ``keys`` list: the
-    per-dump channel exists because a corpus routinely mixes plaintext captures
-    with containers encrypted under DIFFERENT keys, and that is as true of the
-    anchor a region page opens as of the peers a window reads.
-    """
+    """Decode the key material for each named capture."""
     by_path = {}
     for entry in req.keys:
         km = decode_key_material(entry.passphrase, entry.key_hex, entry.kem_key_hex)
@@ -473,14 +398,7 @@ def _per_dump_key_material(req) -> dict:
 
 
 def _aligned_window_anchor(req: AlignedWindowRequest) -> tuple[str | None, int | None]:
-    """Resolve ``anchor`` to ``(anchor_path, slab_offset)``, refusing to guess.
-
-    Each anchor mode REQUIRES its own field. Filling in a missing one would not
-    return a worse window, it would return a window in a DIFFERENT COORDINATE:
-    a dump-anchored request with no ``anchor_path`` falling through to a slab
-    anchor serves real bytes at an address nobody asked about, which is the
-    precise failure this route exists to eliminate. So both omissions are 400s.
-    """
+    """Require a path for a capture anchor or an offset for a slab anchor."""
     if req.anchor == "dump":
         if not req.anchor_path:
             raise HTTPException(
@@ -512,15 +430,9 @@ def _vector_cohort(consensus):
 
 
 def _consensus_source(req, manager):
-    """Resolve the request to ``(consensus vector or None, consensus_id)``.
+    """Resolve a registered build or allow a new build from supplied paths.
 
-    Exactly one of ``consensus_id`` / ``dump_paths``: neither and both are
-    400s, because "which correspondence is this answer in" must have exactly
-    one answer. An unknown ``consensus_id`` is a 404.
-
-    Shared by the two either/or consensus routes (``/consensus/aligned-window``
-    and ``/consensus/regions``) so the id/paths contract — and its two error
-    codes — cannot drift between them.
+    Require exactly one of a build ID or capture paths.
     """
     if bool(req.consensus_id) == bool(req.dump_paths):
         raise HTTPException(
@@ -536,32 +448,9 @@ def _consensus_source(req, manager):
 
 
 def _require_dumps_in_build(consensus, dumps) -> None:
-    """409 unless every entry of ``dumps`` belongs to ``consensus``'s build.
+    """Check that explicitly selected paths belong to the registered build.
 
-    A consensus is a statement ABOUT A SET OF DUMPS. Answer a window for a
-    selection the build never saw and every number in the response is a
-    confident lie: the classes were computed over other bytes, the gaps mark
-    other holes, and the cross-dump "differs" ring fires on differences
-    between dumps the analyst is not looking at. Silence is the worst outcome
-    here, because nothing downstream can detect it.
-
-    409 (conflict), not 404: the build exists and the dumps exist, they simply
-    do not belong together. That is a state the client fixes by re-running the
-    consensus over the current selection — which is exactly what the
-    ``NoConsensusPrompt`` empty state offers.
-
-    Matching is delegated to ``app.tools_consensus.dump_index_for``, the same
-    resolver ``_select_dumps`` uses for the real read, so a request cannot pass
-    this gate and then be rejected by the producer (or vice versa) over a
-    difference in path spelling. ``ConsensusVector.dump_index_for_path`` behind
-    it compares RESOLVED paths, so ``/a/c/../b.msl``, a symlinked parent and a
-    relative spelling all find the dump the build stored.
-
-    Skipped when there is no consensus (the selector IS the dump list), when
-    the caller named no subset (the whole build is implied), and when the build
-    recorded no paths at all — an incremental/upload fold holds bytes, not
-    files, so there is nothing to check against and ``_select_dumps`` already
-    reports that as its own 409.
+    Return HTTP 409 for a path outside the build.
     """
     from memdiver.app.tools_consensus import dump_index_for
 
@@ -588,48 +477,17 @@ def consensus_aligned_window(
     req: AlignedWindowRequest,
     manager: ConsensusSessionManager = Depends(get_consensus_manager),
 ):
-    """One window, read in EVERY dump at the address the consensus aligned.
+    """Read the corresponding window in each selected capture.
 
-    Invariant W1 — the whole point of this route. For every dump ``d`` and
-    every ``i`` in ``[0, length)``, ``dumps[d].bytes[i]`` is the byte ``d``
-    holds at the address the consensus put in correspondence with the anchor's
-    byte at ``offset + i``, and ``classes[i]`` is that correspondence's
-    ByteClass. Where no correspondence exists: ``i`` falls in a ``gaps`` run,
-    ``classes[i] == -1``, ``bytes[i] == 0x00``, and ``i`` is outside every
-    ``bytes_valid`` run. THE CLIENT NEVER RECEIVES A PEER COORDINATE IT HAS TO
-    APPLY — ``segments[].dumps[].va``/``offset`` are provenance only.
+    Use a capture anchor and view offset or a slab offset. Returned
+    arrays use window coordinates. Segment addresses are provenance.
+    Where no alignment corresponds, use class -1 and exclude the
+    position from valid-byte runs. The variant count uses present
+    bytes only, so a position with no bytes has zero variants.
 
-    ``variants`` (per index, like ``classes``) carries the cross-dump
-    comparison: ``variants[i]`` counts the distinct values the PRESENT dumps
-    hold at ``i`` — ``0`` = nobody present, ``1`` = every present dump agrees.
-    So "the dumps disagree here" is ``variants[i] >= 2``; a byte only one dump
-    holds counts ``1`` and is NOT a disagreement, because absence and change
-    are different findings. There is deliberately no separate ``differs``
-    field: it was exactly ``variants >= 2``, since a value is only counted
-    once per distinct byte among those present.
-
-    It is computed over exactly the dumps this request selected, which is why
-    it cannot be derived client-side from a byte cache that still holds
-    de-selected dumps.
-
-    POST, not GET: N dump paths plus N key triples do not fit a query string,
-    and key material must stay out of access logs, history and ``Referer``.
-
-    The anchor is ``anchor_path`` + ``view`` + ``offset`` (``anchor: "dump"``)
-    or ``slab_offset`` (``anchor: "slab"``); a missing anchor field is a 400,
-    never a fallback to the other mode — see ``_aligned_window_anchor``.
-
-    ``length`` is clamped twice — at ``MAX_CONSENSUS_WINDOW`` and at
-    ``length * n_dumps <= MAX_WINDOW_TOTAL_BYTES`` — and a clamp always sets
-    ``truncated`` and echoes ``requested_length``. It NEVER drops a dump: a
-    silently missing dump reads as "this dump has nothing there".
-
-    A peer nobody supplied a key for comes back as ``bytes: null`` with a
-    populated ``key_status``, and every OTHER dump still returns its bytes.
-
-    ``dumps`` must name dumps the ``consensus_id`` build actually covers; a
-    selection the build never saw is a 409, never a silent answer — see
-    ``_require_dumps_in_build``.
+    The byte limits can truncate the length while keeping every
+    selected capture. A locked capture reports key status separately.
+    Other members can still return bytes.
     """
     from memdiver.app.composition import build_tool_session
     from memdiver.app.tools_consensus import (
@@ -683,46 +541,12 @@ def consensus_regions(
     req: ConsensusRegionsRequest,
     manager: ConsensusSessionManager = Depends(get_consensus_manager),
 ):
-    """Every occurrence of a consensus class, paginated AND jumpable.
+    """List consensus regions with slab positions and optional navigation offsets.
 
-    The list behind "show me every key candidate": one page of regions, each
-    carrying its slab coordinates, its label, its per-class byte mix — and the
-    offset a hex viewer can be scrolled to.
-
-    THE OFFSET IS THE POINT. ``regions[].anchor_offset`` is the argument
-    ``hex-store.scrollToOffset`` takes, verbatim. Returning only a VA would
-    force the client to re-implement the slab -> VA -> offset translation for
-    each of the two coordinates it navigates in (the overlay walks ``"vas"``,
-    the single viewer ``"va"``) — the client-side coordinate arithmetic
-    ``app.tools_consensus`` exists to delete, and the origin of both shipped
-    overlay bugs. ``-1`` means "no honest answer" (never a plausible number,
-    the convention ``ConsensusVector.slab_to_va`` set), and the envelope's
-    ``anchor.jumpable`` states that ONCE for the page so a client can hide the
-    jump affordance instead of inferring a refusal from a sea of ``-1``s.
-
-    ``classes`` omitted is the NON-INVARIANT UNION. Real key material is
-    class-mixed — a measured 48-byte TLS 1.2 secret is 22 KEY_CANDIDATE + 18
-    POINTER + 8 STRUCTURAL bytes — so ``classes=["key_candidate"]`` does not
-    return that secret, it shatters it into 3-byte shards.
-
-    Pagination is a slab-offset CURSOR, not a page number: pass the previous
-    response's ``next_after`` as ``after``. ``total`` sizes the whole result
-    set and ``counts`` carries the whole-build histogram, so the chip counts
-    beside the list arrive with the first page.
-
-    POST, not GET, for the same two reasons as ``/consensus/aligned-window``:
-    N key triples do not fit a query string, and key material must stay out of
-    access logs, history and ``Referer``. The keys are load-bearing here too —
-    resolving a ``"vas"`` anchor offset means opening (and decrypting) the
-    anchor container.
-
-    A LOCKED anchor is reported (``jumpable: false``), never raised: the
-    regions themselves are read from the consensus, not from the container, so
-    a missing key costs the jump offsets and nothing else.
-
-    Deliberately NO ``try/except``: a ``CapabilityError`` out of the producer
-    goes through the app's single global handler (``api.main``), which is what
-    keeps the error contract identical to every other producer-backed route.
+    The default combines all non-invariant classes. Page with the
+    returned ``next_after`` cursor and keep the same sort order.
+    A locked anchor leaves the regions available but can prevent
+    navigation. An unresolvable anchor offset is -1.
     """
     from memdiver.app.composition import build_tool_session
     from memdiver.app.tools_consensus import (
@@ -799,13 +623,10 @@ def _reference_options(req, manager):
 @router.post("/consensus/propagation-support",
              response_model=ConsensusPropagationSupportResponse)
 def consensus_propagation_support(req: ConsensusPropagationSupportRequest):
-    """Preflight for ``POST /consensus``'s ``propagate`` flag under ``align_by=auto``.
+    """Check propagation support with automatic alignment.
 
-    Opens the dumps exactly as the build does and asks
-    ``engine.consensus_propagation.propagation_refusal`` -- the same checks the
-    build runs -- so the UI can disable and explain the option for a selection
-    it cannot support (native ``.msl``, raw dumps) instead of letting the build
-    fail. Nothing is built.
+    Open the selected sources and report the reason if propagation
+    is unavailable. This check does not build consensus.
     """
     from memdiver.engine.consensus_propagation import propagation_refusal
     from memdiver.engine.consensus_service import open_consensus_sources
@@ -846,12 +667,9 @@ def consensus_reference_check(
 
 @router.post("/consensus/anchor")
 def consensus_anchor(req: AnchorConsensusRequest):
-    """Consensus keyed by delta from each dump's own anchor (e.g. the key).
+    """Compare windows relative to a separate anchor in each capture.
 
-    Exactly one of ``anchors`` / ``needles``. Dump paths follow the same
-    policy as the neighbouring consensus routes (existence is checked by the
-    producer, a missing file is a 404); a ``CapabilityError`` goes through the
-    app's global handler, so there is deliberately no ``try/except`` here.
+    Supply explicit locations, per-capture byte needles, or a key log.
     """
     from memdiver.app.composition import build_tool_session
     from memdiver.app.tools_consensus import anchor_consensus_result
@@ -875,21 +693,10 @@ def consensus_anchor(req: AnchorConsensusRequest):
 
 @router.post("/run-file", response_model=AnalysisRunResponse)
 def run_file_analysis(request: AnalyzeFileRequest):
-    """Submit single-file analysis as a task and return a task_id.
+    """Submit single-file analysis and return a task ID.
 
-    Previously this read the dump and ran every requested algorithm
-    inline on the request thread. A 2026-04-13 benchmark recorded
-    ~102.5 s for ``entropy_scan`` on a 10 MB dump — long enough to trip
-    proxy/gateway timeouts. The GIL-bound work now runs on the
-    TaskManager's ProcessPool via
-    ``app.pipeline.analysis_task_runner.run_file`` (which preserves the exact
-    algorithm loop, including optional decryption key material). Progress
-    streams over ``/ws/tasks/{task_id}`` — one event per algorithm — and
-    the full ``AnalysisResult`` is downloadable as the ``analysis_result``
-    artifact.
-
-    The path existence check stays here so callers still get a fast 404
-    for a missing file instead of a task that fails asynchronously.
+    Return HTTP 404 before submission for a missing input. The
+    completed result is the ``analysis_result`` artifact.
     """
     path = Path(request.dump_path)
     if not path.is_file():
@@ -943,16 +750,9 @@ def list_patterns():
 
 @router.post("/batch", response_model=BatchRunResponse)
 def run_batch(request: BatchRunRequest):
-    """Submit a batch analysis task and return a task_id.
+    """Submit batch analysis and return a task ID.
 
-    Mirrors :func:`api.routers.pipeline.run_pipeline_endpoint`: the
-    request is translated into JSON-friendly worker params, dispatched
-    to the TaskManager's ProcessPool via
-    ``app.pipeline.batch_task_runner.run_batch``, and a ``task_id`` is
-    returned immediately. Progress streams over ``/ws/tasks/{task_id}``
-    and the aggregated batch result is downloadable as the
-    ``batch_result`` artifact via the same artifact contract the
-    pipeline endpoint uses.
+    The completed task includes a ``batch_result`` artifact.
     """
     manager = _task_manager_or_503()
     # Same single conversion seam as /run. Kept dict-based so each job's
@@ -995,18 +795,21 @@ def run_convergence(req: ConvergenceRequest):
     return serialize_convergence_result(result)
 
 
+@router.post("/verify-key/coverage")
+def verify_key_coverage(req: VerifyCoverageRequest):
+    from memdiver.app.tools_verify_key import verify_coverage
+
+    km = decode_key_material(req.passphrase, req.key_hex, req.kem_key_hex) or {}
+    try:
+        return verify_coverage(req.dump_path, req.offset, req.length, req.view, km)
+    except CapabilityError as exc:
+        reraise_if_memory_budget(exc)
+        raise HTTPException(status_code=exc.status, detail=exc.message) from exc
+
+
 @router.post("/verify-key")
 def verify_key(req: VerifyKeyRequest):
-    """Attempt decryption verification of a candidate key.
-
-    Thin HTTP adapter over ``app.tools_pipeline.verify_key_result`` — the same
-    producer the CLI ``verify`` command and the MCP ``verify`` tool use, so the
-    candidate-read + decryption check cannot drift across surfaces. The
-    producer's transport-agnostic ``CapabilityError`` is translated to an
-    ``HTTPException`` here (preserving this route's ``{"detail": ...}`` shape +
-    per-category status), rather than through the global handler, because the
-    404/400 contract predates that handler.
-    """
+    """Check candidate bytes in the selected view against ciphertext evidence."""
     from memdiver.app.tools_pipeline import verify_key_result
 
     km = decode_key_material(req.passphrase, req.key_hex, req.kem_key_hex) or {}
@@ -1023,6 +826,7 @@ def verify_key(req: VerifyKeyRequest):
             tag_hex=req.tag_hex,
             view=req.view,
             key_material=km,
+            **({"include_coverage": True} if req.include_coverage else {}),
         )
     except CapabilityError as exc:
         reraise_if_memory_budget(exc)
@@ -1033,24 +837,13 @@ def verify_key(req: VerifyKeyRequest):
         "offset": result["offset"],
         "cipher": result["cipher"],
         "key_hex": result["key_hex"],
+        **({"coverage": result["coverage"]} if "coverage" in result else {}),
     }
 
 
 @router.post("/auto-export")
 def auto_export(req: AutoExportRequest):
-    """Auto-detect key region and export as YARA/JSON/Volatility3.
-
-    Thin HTTP adapter over the ``app`` producer
-    :func:`memdiver.app.tools_pipeline.export_pattern`, which owns the
-    consensus → pattern pipeline so the CLI, API and MCP surfaces cannot
-    drift again. Prior to PR 4 this route had its own copy of the pipeline
-    that called ``cm.build(paths)`` (flat-bytes), producing file-relative
-    offsets for native MSL inputs that users could not map back to memory.
-
-    The producer returns the same ``{format, content, pattern, region}``
-    payload the pre-relocation service returned, so the response body is
-    unchanged.
-    """
+    """Select a region automatically and return the rendered pattern."""
     from memdiver.app.tools_pipeline import export_pattern
 
     km = decode_key_material(req.passphrase, req.key_hex, req.kem_key_hex)
@@ -1071,28 +864,10 @@ def auto_export(req: AutoExportRequest):
 
 @router.post("/manual-export")
 def manual_export(req: ManualExportRequest):
-    """Export a pattern from a caller-supplied offset + length.
+    """Render a pattern from the selected offset and length.
 
-    The manual counterpart to :func:`auto_export`, and a thin HTTP adapter over
-    the ``app`` producer
-    :func:`memdiver.app.tools_pipeline.manual_export_pattern` — the same single
-    implementation the CLI ``export`` command (without ``--auto``) and the MCP
-    ``manual_export_pattern`` tool route through, so the four surfaces cannot
-    drift. This route is why ``pipeline.manual_export_pattern`` could be
-    registered as a four-surface capability: before it, the only way to reach
-    the producer was the terminal.
-
-    ``req.offset`` is memory-relative for ``.msl`` inputs (the producer reads
-    through each dump's memory projection), which is the same space every other
-    offset in this API is expressed in. Encrypted containers decrypt with the
-    ``KeyMaterialFields`` on the body, decoded here exactly as the sibling
-    routes do.
-
-    Returns the producer's ``{format, content, pattern, region}`` payload
-    verbatim; a user-correctable failure (too few dumps, missing file, unknown
-    format, region too volatile) arrives as the producer's ``CapabilityError``
-    and is translated to an ``HTTPException`` carrying its own accurate status,
-    preserving this router's ``{"detail": ...}`` contract.
+    For Memory Slice input, the offset addresses packed captured
+    memory. Supply key material for encrypted inputs.
     """
     from memdiver.app.tools_pipeline import manual_export_pattern
 
@@ -1117,16 +892,10 @@ def export_keylog(
     req: ExportKeylogRequest,
     settings: Settings = Depends(get_api_settings),
 ):
-    """Emit a Wireshark-loadable NSS key log from recovered TLS secrets.
+    """Return an NSS key log for the supplied TLS secrets.
 
-    Thin HTTP adapter over the ``app`` producer
-    :func:`memdiver.app.tools_pipeline.keylog_result` — the single
-    implementation the CLI ``export-keylog`` command and the MCP
-    ``export_keylog`` tool also route through, so the headline artifact cannot
-    drift across surfaces. Returns ``{keylog, count, output_path}``; a malformed
-    hex / missing key surfaces as the producer's ``CapabilityError``, translated
-    here to an ``HTTPException`` (preserving this router's ``{"detail": ...}``
-    contract).
+    If an output path is provided, it must be below the upload
+    directory.
     """
     from memdiver.app.tools_pipeline import keylog_result
 

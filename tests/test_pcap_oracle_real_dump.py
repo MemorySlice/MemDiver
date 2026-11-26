@@ -1,26 +1,9 @@
-"""Heavy proof: recover a TLS key from a GENUINE process core and prove it
-decrypts a REAL captured pcap — no synthetic material, no browser 60s budget.
+"""Check TLS 1.3 capture verification on a recorded OpenSSL process dump.
 
-Unlike ``tests/test_pcap_oracle_e2e.py`` (which builds synthetic captures under
-known keys), this drives the *real* corpus:
-
-    real openssl ELF/process core .dump  --open_dump-->  bytes
-        -> locate the recovered SERVER_TRAFFIC_SECRET_0 (the dump genuinely
-           contains it)
-        -> app.tools_pipeline.brute_force(pcap_path=<real traffic.pcap>)
-        -> the first-party pcap oracle proves the recovered 32-byte key
-           decrypts the real captured TLS 1.3 records (confirmed_by == "pcap")
-
-The corpus is machine-local and NOT committed, so the whole module is gated on
-the run directory existing (see ``RUN_DIR``). Marked ``slow``.
-
-Approach note (honesty): the full-dump exhaustive brute-force over 11 MB is
-minutes-scale AND the "preferred" ``search_reduce`` front-end needs a
-multi-dump consensus variance array this single run/file doesn't provide. So we
-run the REAL ``brute_force`` engine + REAL pcap oracle over a bounded candidate
-window around the offset the dump's own read/find API reports — exercising the
-genuine recover->confirm vertical against the real dump and real pcap, in well
-under a second. A direct ``build_oracle(...).verify()`` assertion backs it up.
+Locate the known traffic secret using the dump source and give the
+pipeline a bounded range around that offset. Require confirmation
+against the corresponding capture. A direct oracle call checks the
+same secret. The tests skip when the local corpus run is missing.
 """
 
 import json

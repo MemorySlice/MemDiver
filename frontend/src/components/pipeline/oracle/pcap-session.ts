@@ -34,10 +34,10 @@ export function pcapSessionSummary(session: PcapSession): PcapSessionSummary {
 }
 
 /**
- * Whether the oracle can actually use this session. It needs at least one
- * application_data record to decrypt — a handshake-only session yields a
- * misleading "no session matched" error if selected. The backend always emits
- * ``has_app_records``, so it is the single source of truth here.
+ * Return whether the session contains outer application-data records.
+ *
+ * Check capture coverage separately to determine which records can
+ * supply verification challenges.
  */
 export function sessionHasAppRecords(session: PcapSession): boolean {
   return session.has_app_records;

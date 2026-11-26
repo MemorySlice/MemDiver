@@ -110,14 +110,18 @@ export function isMslPath(path: string): boolean {
   return path.toLowerCase().endsWith(".msl");
 }
 
-const REGION_COLORS: Record<RegionCategory, string> = {
-  heap: "var(--md-accent-orange)", stack: "var(--md-accent-purple)",
-  image_code: "var(--md-accent-blue)", image_data: "var(--md-accent-green)",
-  mapped_file: "var(--md-accent-cyan)", shared: "var(--md-accent-blue)",
-  unclassified: "var(--md-text-muted)", runtime: "var(--md-accent-red)",
+export const REGION_BAND_COLORS: Record<RegionCategory, string> = {
+  heap: "var(--md-band-heap)",
+  stack: "var(--md-band-stack)",
+  image_code: "var(--md-band-code)",
+  image_data: "var(--md-band-writable)",
+  mapped_file: "var(--md-band-readonly)",
+  shared: "var(--md-band-anonymous)",
+  unclassified: "var(--md-band-metadata)",
+  runtime: "var(--md-band-anonymous)",
 };
 
 export function regionBandColor(category: RegionCategory, selected: boolean): string {
-  const color = REGION_COLORS[category];
+  const color = REGION_BAND_COLORS[category];
   return selected ? color : `color-mix(in srgb, ${color} 25%, var(--md-bg-secondary))`;
 }

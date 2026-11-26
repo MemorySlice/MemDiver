@@ -10,10 +10,8 @@ import {
 import { prefilledMeanings, prefilledRelationships } from "./keylog-helpers";
 import { ValidateSection } from "./ObjectModelValidate";
 
-const inputClass =
-  "w-full px-1 py-0.5 text-xs rounded border border-[var(--md-border)] bg-[var(--md-bg-secondary)]";
-const buttonClass =
-  "px-2 py-1 text-xs rounded border border-[var(--md-border)] hover:bg-[var(--md-bg-hover)] disabled:opacity-40";
+const inputClass = "md-control-input w-full";
+const buttonClass = "md-control-button";
 const RELATIONSHIP_KINDS = ["owned_by", "same_object", "pointer"] as const;
 
 interface FieldDraft { meaning: string; label: string }

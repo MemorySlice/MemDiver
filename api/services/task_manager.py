@@ -1,87 +1,31 @@
-"""Lifecycle + execution substrate for long-running pipeline tasks.
+"""Run background tasks, retain their state, and stream progress.
 
-``TaskManager`` is the minimal real version of what was formerly a Phase B
-stub. It owns:
+A spawned process pool runs tasks. A synchronization manager
+supplies the progress queue and cancellation events. A one-job
+gate controls normal dispatch. The task record is written through
+an atomic replacement. Workers receive original parameters. Saved
+records redact designated secret fields.
 
-* An app-lifetime :class:`ProcessPoolExecutor` (spawn) that runs pipeline
-  work out-of-process so engine code cannot pickle-poison the FastAPI
-  event loop and long runs keep the API responsive.
-* A single long-lived :class:`multiprocessing.Manager` used to mint the
-  progress queues and cancel events that cross the process boundary.
-  The plan explicitly warns against spawning a Manager per task (each
-  Manager is its own daemon process, which would leak).
-* A dict of :class:`TaskRecord` objects persisted atomically to
-  ``<task_root>/<id>/record.json`` via ``tmp + os.replace`` so crashes
-  mid-write can never corrupt the index.
-* An :class:`asyncio.Semaphore` with capacity 1 so only one outer
-  pipeline task runs at a time. This eliminates nested-ProcessPool
-  contention between our outer pool and brute-force's inner pool on
-  macOS spawn, which is the biggest operational risk the plan calls out.
-
-Progress flows workers → mp.Queue → asyncio drain task →
-:class:`ProgressBus` → WebSocket clients. The drain task belongs to the
-FastAPI event loop and is spawned from :meth:`TaskManager.startup`.
-
-That flow is a SEPARATE channel from the pool's own result channel, which is
-what carries a runner's return value home. The terminal ``done`` / ``error``
-publish therefore has to wait for the progress channel to catch up, or the
-tail of the stream is published after the bus channel closes and no live
-client ever sees it. :func:`_worker_entry` posts a flush sentinel as its last
-act and :meth:`TaskManager._drain_barrier` waits for it — see those two for
-the full story.
+Worker results and progress arrive on separate channels. Before
+publishing a terminal event, wait for the worker's progress flush
+marker, up to the configured deadline.
 
 Shutdown
 --------
-Five facts make teardown harder than it looks. They are stated here once;
-everything below points back at this section rather than restating them.
+1. Use a private executor for queue polling. Python 3.11 waits
+   without a timeout for the default executor to close.
+2. Give running workers time to exit, then terminate survivors.
+   A nonblocking pool shutdown alone leaves in-flight work running.
+3. Signal cancellation before stopping the synchronization manager.
+   The cancellation events are manager proxies.
+4. The server drains connections before lifespan shutdown. The
+   CLI teardown also handles forced exit.
+5. A worker interrupted by Ctrl-C can return ``KeyboardInterrupt``.
+   Record it as the task failure. The server handles its own signal
+   separately.
 
-1. **Python 3.11 joins the default executor with no timeout.** uvicorn serves
-   under :class:`asyncio.Runner`, whose ``close()`` calls
-   ``loop.shutdown_default_executor()``; on 3.11 that method has no ``timeout``
-   parameter (it arrived in 3.12) and ends in an unconditional ``thread.join()``.
-   So a single thread of asyncio's *default* executor parked in an unbounded
-   blocking call hangs the whole process, with no traceback. This module
-   therefore owns its own drain executor and never borrows the default one.
-2. **A running pool worker is joined at interpreter exit.**
-   ``pool.shutdown(wait=False)`` does not stop work already in flight, and
-   ``concurrent.futures.process._python_exit`` later joins the executor-manager
-   thread, which joins every worker — again with no timeout. A worker left alive
-   at the end of teardown is not untidy, it is the same hang relocated.
-3. **Cancel events are Manager proxies.** They are served by the Manager child,
-   and :meth:`WorkerContext.is_cancelled` swallows proxy errors, so an event set
-   after the Manager died reaches nobody. Cancel must be signalled *before* the
-   Manager is stopped.
-4. **uvicorn drains connections before it runs the lifespan shutdown**, and on
-   ``force_exit`` it skips the lifespan shutdown entirely. So this class cannot
-   assume it will be given a chance to run at all; ``cli/dataset.py`` keeps a
-   ``finally`` backstop for that case.
-5. **A terminal Ctrl-C interrupts the WORKERS too.** It goes to the whole
-   foreground process group, and a worker interrupted mid-job returns the
-   ``KeyboardInterrupt`` as that job's exception. ``wrap_future`` re-raises it
-   inside the event loop, where -- a ``BaseException`` -- it escaped
-   ``_gated_submit`` and aborted uvicorn before any lifespan shutdown ran
-   (measured: a traceback and no teardown on every Ctrl-C during a job).
-   :meth:`TaskManager._gated_submit` therefore records it as that task's
-   failure; the server's own SIGINT is uvicorn's signal handler, never this.
-
-Failing any of these produced the defect this design exists to prevent: a server
-that could not be shut down, leaving ``kill -9`` as the only exit — which skips
-every ``atexit`` handler and leaks the pool's 5 POSIX semaphores.
-
-A worker's own children are the runner's business, with one consequence of
-fact 2 worth stating here: the SIGTERM/SIGKILL escalation of
-:func:`_reap_workers` ends the WORKER, not a subprocess it started in its own
-session. A runner that spawns one (``vol3_synth``'s ``vol`` over a full image)
-must therefore kill it on cancel -- the cooperative path, which is also what
-frees the one-job gate promptly -- and when the worker itself dies:
-``engine.vol3_subproc.run_cancellable`` (its lifeline).
-
-Secrets
--------
-``params`` reach the worker verbatim, but the RECORD -- persisted to
-``record.json`` and served by ``GET /api/tasks`` -- keeps a copy with every
-:data:`SECRET_PARAM_KEYS` value redacted at any depth (key material of an
-encrypted dump, a located secret, a full image's ground truth).
+A runner that starts subprocesses must close them during cancellation
+or worker exit.
 """
 
 from __future__ import annotations
@@ -185,10 +129,9 @@ EARLY_GATE_RELEASE_KINDS = frozenset({"vol3_synth"})
 
 
 def redact_secret_params(value: Any) -> Any:
-    """A copy of *value* with every :data:`SECRET_PARAM_KEYS` value redacted, at any depth.
+    """Redact values for designated secret keys at every nested level.
 
-    Dicts are walked into, lists and tuples element by element; an empty value
-    (``None``, ``""``, ``[]``...) is kept, so the record still says "none given".
+    Keep empty values so the record can show that no value was supplied.
     """
     if isinstance(value, dict):
         return {key: (REDACTED if key in SECRET_PARAM_KEYS and item else
@@ -323,12 +266,10 @@ def _optional_dict(value: Any) -> Optional[Dict[str, Any]]:
 
 
 def _task_failure(exc: BaseException) -> tuple[str, Optional[Dict[str, Any]]]:
-    """``(message, error_info)`` for a worker exception.
+    """Return a task error message and optional structured details.
 
-    A memory-budget refusal keeps its human message (not ``repr``) plus its
-    code / estimate / budget; a worker's ``KeyboardInterrupt`` is
-    ``"interrupted"``; every other failure keeps the historical ``repr(exc)``
-    with no structured info.
+    Keep memory budget details. Report a worker interrupt as
+    ``interrupted``. Use the exception representation for other failures.
     """
     if is_memory_budget_error(exc):
         return exc.message, memory_budget_fields(exc)  # type: ignore[attr-defined]
@@ -346,11 +287,9 @@ def _worker_entry(
     cancel_event: Any,
     task_id: str,
 ) -> Dict[str, Any]:
-    """Worker trampoline.
+    """Load the named runner and invoke it in the worker process.
 
-    ``runner_dotted`` is a "module.function" string so the parent process
-    doesn't have to pickle a live function object (spawn breaks that for
-    functions captured from closures or mutable modules).
+    Send the progress flush marker after the runner exits.
     """
     import importlib
 
@@ -413,11 +352,10 @@ class WorkerContext:
 
 
 class _ReleasableGate:
-    """``async with`` over the one-job semaphore whose release is idempotent.
+    """Hold the dispatch gate with an idempotent release.
 
-    Lets :meth:`TaskManager.cancel` free the gate EARLY (after
-    :data:`CANCEL_GATE_GRACE_S`) while the normal exit still releases it -- once.
-    Touched only on the event loop.
+    Use it on the event loop. Cancellation can release it before the
+    worker returns.
     """
 
     def __init__(self, lock: asyncio.Semaphore) -> None:
@@ -439,7 +377,7 @@ class _ReleasableGate:
 
 
 def _interrupted_worker(future: Future) -> bool:
-    """True when *future* holds a worker's ``KeyboardInterrupt`` (fact 5 of the module docstring)."""
+    """Return true when *future* holds a worker's ``KeyboardInterrupt`` (fact 5 of the module docstring)."""
     return (future.done() and not future.cancelled()
             and isinstance(future.exception(timeout=0), KeyboardInterrupt))
 
@@ -476,7 +414,7 @@ def _reap_workers(workers: List[Any], grace_s: float) -> None:
 
 
 class TaskManager:
-    """Real, minimal task manager. See module docstring for design."""
+    """Manage task execution, progress, cancellation, and persistence."""
 
     def __init__(
         self,
@@ -552,17 +490,7 @@ class TaskManager:
         )
 
     def _submit_to_pool(self, *args: Any) -> Future:
-        """``pool.submit(*args)``, on a fresh pool if a worker death broke the current one.
-
-        A worker that dies abruptly (SIGKILL, OOM / jetsam) marks the WHOLE
-        ``ProcessPoolExecutor`` broken: every later ``submit`` raises
-        ``BrokenProcessPool``, so one killed job left every following job stuck
-        RUNNING. That public exception -- not the private ``_broken`` flag --
-        is the signal: CPython has already terminated the broken pool's
-        workers, so the old pool is shut down without waiting and the submit is
-        retried ONCE on a fresh pool. A second refusal propagates (the caller
-        fails the task).
-        """
+        """Submit work, replacing a broken process pool and retrying once."""
         pool = self._pool
         if pool is None:
             raise RuntimeError("Task manager process pool is unavailable")
@@ -575,12 +503,7 @@ class TaskManager:
             return self._pool.submit(*args)
 
     def _busy_futures(self) -> List[Future]:
-        """Futures of submitted work that has not come back yet (one per held slot).
-
-        Includes a CANCELLED job's worker that is still running (its future is
-        not done), which is what can fill every slot after an early gate
-        release (:data:`CANCEL_GATE_GRACE_S`).
-        """
+        """Return unfinished worker futures, including those for cancelled tasks."""
         with self._lock:
             return [f for f in self._futures.values() if not f.done()]
 
@@ -590,15 +513,10 @@ class TaskManager:
             return record is None or record.status == TaskStatus.CANCELLED
 
     async def _await_free_worker(self, task_id: str) -> None:
-        """Wait, PENDING, until a pool worker is free to start *task_id*.
+        """Wait for a pool slot before marking a task running.
 
-        Returns at once in the normal case (the gate admits one job, so a slot
-        is free). After an early gate release the slots may all be held by
-        stuck cancelled workers; marking the job RUNNING then would claim a
-        start that has not happened -- it would only sit in the pool's queue.
-        Wakes when any busy worker finishes, re-checking cancel / closing at
-        least every :data:`WORKER_SLOT_RECHECK_S`. Also returns when the task is
-        cancelled or the manager is closing; the caller re-checks both.
+        Return early if the task is cancelled or the manager is closing.
+        The caller checks those states again before dispatch.
         """
         # One wrapper per busy future for the whole wait: re-wrapping on every
         # recheck would pile a callback per pass onto a stuck worker's future.
@@ -619,21 +537,10 @@ class TaskManager:
                                return_when=asyncio.FIRST_COMPLETED)
 
     def shutdown(self, *, grace_s: float = SHUTDOWN_GRACE_S) -> None:
-        """Bounded, ordered teardown of cancel events, drain, pool, manager.
+        """Signal cancellation before stopping the worker infrastructure.
 
-        The ORDER is load-bearing and every step has a ceiling:
-
-        1. Cancel events FIRST -- fact 3 in the module docstring.
-        2. Drain task next, so nothing new is published mid-teardown.
-        3. Bus subscribers released, so nothing is left parked on a channel.
-        4. Pool, with the worker handles captured before ``shutdown()`` nulls
-           them, then force-reaped -- fact 2.
-        5. Manager and drain executor last, in a ``finally`` so a raising pool
-           step cannot strand either one.
-
-        Stays SYNCHRONOUS: ``reset_task_manager`` and the test fixtures call it
-        from sync context. :meth:`aclose` is the async twin, and delegates here
-        so this sequence exists in exactly one place.
+        Stop the progress drain and close subscribers. Then shut down the
+        pool, synchronization manager, and drain executor.
         """
         self._closing = True
         self._signal_cancel_all()
@@ -648,13 +555,10 @@ class TaskManager:
             self._stop_drain_executor()
 
     async def aclose(self) -> None:
-        """Async twin of :meth:`shutdown`, for the FastAPI lifespan.
+        """Allow cooperative completion, then close the manager.
 
-        Spends the cooperative window ON the loop -- so an in-flight task can
-        still run its drain barrier and publish a real terminal event instead of
-        being resurrected as "backend restarted" on the next boot -- then defers
-        to :meth:`shutdown` for the ordered teardown itself. The drain task is
-        awaited rather than fire-and-forget.
+        Keep the progress drain active during the grace period. Await
+        drain cancellation before stopping the worker infrastructure.
         """
         self._closing = True
         # Signalled here as well as inside ``shutdown`` -- the runners have to
@@ -685,13 +589,7 @@ class TaskManager:
                 logger.debug("cancel event set failed", exc_info=True)
 
     async def _await_workers_idle(self, grace_s: float) -> None:
-        """Let cooperative runners finish, without blocking the event loop.
-
-        Waits on DISPATCHED work only. ``running_ids()`` also counts PENDING,
-        and because ``_run_lock`` admits one task at a time a queued task can
-        sit PENDING with no worker running at all -- waiting on that would spend
-        the entire window on nothing.
-        """
+        """Wait for dispatched workers during the grace period."""
         deadline = time.monotonic() + grace_s
         while time.monotonic() < deadline and self._has_live_futures():
             await asyncio.sleep(0.05)
@@ -711,13 +609,7 @@ class TaskManager:
             await task
 
     def _stop_pool(self, grace_s: float) -> None:
-        """Shut the pool down, then guarantee no worker outlives us.
-
-        ``ProcessPoolExecutor.shutdown()`` sets ``_processes`` to None, so the
-        handles are captured first. That attribute is private, hence the
-        ``getattr``: a CPython rename degrades to "no force-reap" rather than an
-        exception raised in the middle of teardown.
-        """
+        """Close the pool and reap available worker process handles."""
         pool, self._pool = self._pool, None
         if pool is None:
             return
@@ -757,10 +649,10 @@ class TaskManager:
         runner_dotted: str,
         stage_names: Optional[List[str]] = None,
     ) -> TaskRecord:
-        """Create a task record and dispatch it to the pool.
+        """Persist a pending task and schedule dispatch.
 
-        Returns immediately with the ``TaskRecord`` (status=PENDING).
-        Callers should track progress via the WebSocket or :meth:`get`.
+        The record redacts secret parameters. The worker receives the
+        original parameters.
         """
         if self._pool is None or self._mp_manager is None or self._loop is None:
             raise RuntimeError("TaskManager not started")
@@ -1015,20 +907,10 @@ class TaskManager:
         return self._task_root / task_id / "record.json"
 
     def _persist(self, record: TaskRecord) -> None:
-        """Atomic write via a *unique* tmp file + os.replace.
+        """Serialize the task record and replace its previous file atomically.
 
-        ``_persist`` runs off the lock from two threads — the event-loop drain
-        (``_handle_worker_event``) and the sync ``cancel`` handler that Starlette
-        dispatches to a worker thread. A shared ``record.json.tmp`` let their
-        writes interleave into torn JSON, or made the second ``os.replace`` raise
-        ``FileNotFoundError`` (the tmp already moved) → a 500 out of ``cancel``.
-        A per-write tmp makes each write self-contained; ``os.replace`` onto the
-        final path is atomic, so concurrent writers are simply last-writer-wins.
-
-        The primitive itself now lives in :func:`core.artifact_util.
-        atomic_write_text` so ``app/`` (which may not import ``api/``) can
-        share it; this method keeps owning the directory creation and the
-        JSON encoding.
+        Each concurrent write uses a separate temporary file. The last
+        replacement wins.
         """
         task_dir = self._task_root / record.task_id
         task_dir.mkdir(parents=True, exist_ok=True)
@@ -1036,11 +918,11 @@ class TaskManager:
         atomic_write_text(final, json.dumps(record.to_dict(), indent=2))
 
     def load_from_disk(self) -> None:
-        """Rebuild in-memory records and mark orphan RUNNING as FAILED.
+        """Restore saved task records at startup.
 
-        Called from :meth:`startup`. Stray ``record.json.tmp`` files from
-        interrupted writes are removed, and a record persisted before secret
-        redaction existed is rewritten redacted.
+        Mark pending and running records failed because their workers
+        did not survive restart. Remove leftover temporary records
+        and redact unredacted saved parameters.
         """
         if not self._task_root.is_dir():
             return
@@ -1085,13 +967,7 @@ class TaskManager:
     # ------------------------------------------------------------------
 
     async def _drain_progress(self) -> None:
-        """Pump worker progress events into the bus.
-
-        Runs on the event loop, calling the blocking ``queue.get`` on this
-        manager's OWN drain executor so the loop stays responsive. The read is
-        bounded at ``DRAIN_POLL_S``, so the thread is never parked indefinitely
-        and teardown can always join it (fact 1 in the module docstring).
-        """
+        """Read worker events on the private drain executor and publish them."""
         assert self._drain_queue is not None
         loop = asyncio.get_running_loop()
         # ``queue.Empty`` propagates through a ``SyncManager`` proxy because
@@ -1122,15 +998,9 @@ class TaskManager:
             self._handle_worker_event(payload)
 
     async def _drain_barrier(self, task_id: str) -> None:
-        """Wait until this task's worker events have all been drained.
+        """Wait for the task's flush marker before publishing its terminal event.
 
-        Called on the terminal path, just before ``done``/``error`` is
-        published. See the long note in :func:`_worker_entry` for why the
-        barrier is needed and why the sentinel is posted by the worker.
-
-        Deliberately forgiving: a missing or late sentinel logs and proceeds.
-        Losing the tail of a progress stream is a cosmetic bug; refusing to
-        finalise the task would be a hang.
+        If the wait expires, log the timeout and let the task finish.
         """
         barrier = self._flush_barriers.get(task_id)
         if barrier is None:
@@ -1185,13 +1055,10 @@ class TaskManager:
         msg: Optional[str],
         event_type: str,
     ) -> bool:
-        """Apply a worker event to ``record.stages``. Returns True if a
-        status-level transition occurred (``stage_start``/``stage_end`` on
-        a declared pipeline stage) so the caller knows it needs to persist.
+        """Update the declared stage from an event.
 
-        Engine sub-stages like ``search_reduce:variance`` are treated as
-        fine-grained progress updates on their parent row and never
-        create new rows.
+        A substage updates its parent's progress. Return true only when
+        the status of the named stage changes.
         """
         parent_stage = stage.split(":", 1)[0]
         existing = next(
@@ -1269,7 +1136,7 @@ def init_task_manager(
 
 
 def reset_task_manager() -> None:
-    """Test hook: drop the singleton so a fresh one can be installed."""
+    """Shut down and clear the process-wide task manager."""
     global _default_manager
     with _default_lock:
         if _default_manager is not None:

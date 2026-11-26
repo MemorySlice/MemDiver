@@ -1,4 +1,4 @@
-"""Artifact model — what a learned artifact is, how to find it, and why we believe it.
+"""Describe where to find a learned artifact, how to parse it, and the evidence.
 
 A pattern dict (``PatternGenerator.generate``) says only "these bytes, with
 these wildcards, surround a key". The artifact model (memo §7, plan T5.4)
@@ -128,7 +128,7 @@ class ArtifactModel:
         return tuple(f.name for f in self.layout.fields) if self.layout else ()
 
     def check(self) -> List[str]:
-        """Every inconsistency, as human-readable problems (empty = valid)."""
+        """List problems with locators, field references, and field bounds."""
         return _locator_problems(self) + _reference_problems(self)
 
     def to_dict(self) -> Dict[str, Any]:
@@ -161,7 +161,7 @@ class ArtifactModel:
 
 
 def model_from_pattern(pattern: Dict[str, Any], name: Optional[str] = None) -> ArtifactModel:
-    """Today's exporter input as a ``byte_pattern`` model (no layout, nothing asserted)."""
+    """Copy a pattern into a model with a ``byte_pattern`` locator."""
     return ArtifactModel(name=name or str(pattern.get("name", "memdiver_pattern")),
                          locator=Locator(kind="byte_pattern", pattern=dict(pattern)))
 

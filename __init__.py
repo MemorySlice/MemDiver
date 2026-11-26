@@ -1,30 +1,21 @@
-"""MemDiver — interactive platform for identifying and analyzing data structures in memory dumps.
+"""Analyze memory captures, compare byte ranges, and record evidence.
 
-Public library API
-==================
-The names re-exported here form MemDiver's supported programmatic surface. Everything
-else under ``memdiver.*`` is an internal implementation detail and may change without
-notice.
+The exports in this module are the supported Python interface.
+Use ``memdiver.services`` for the shared service functions.
 
-Quickstart::
+Open a capture with a context manager::
 
     from pathlib import Path
     import memdiver
 
-    # Open any supported dump (raw / ELF core / gdb-raw / lldb-raw / .msl),
-    # transparently decrypting an encrypted .msl when key material is supplied.
-    # key / passphrase / kem_private_key are bytes.
-    with memdiver.open_dump(Path("capture.msl"), passphrase=b"hunter2") as src:
-        data = src.read_range(0x1000, 256)
+    with memdiver.open_dump(Path("capture.msl")) as source:
+        data = source.read_range(0x1000, 256)
 
-    # Convert a raw/ELF-core/minidump dump into the .msl container format.
-    result = memdiver.import_dump(Path("core.1234"), Path("capture.msl"))
+For encrypted Memory Slice inputs, supply the key, passphrase, or
+KEM private key as bytes. Use ``import_dump`` to convert a supported
+capture to Memory Slice. Use ``MslReader`` to inspect container records.
 
-    # Parse an .msl container directly.
-    with memdiver.MslReader(Path("capture.msl")) as reader:
-        modules = reader.collect_modules()
-
-See ``docs/quickstart/library.md`` for the full guide.
+See ``docs/quickstart/library.md`` for the Python guide.
 """
 
 from importlib.metadata import PackageNotFoundError, version as _version
@@ -158,11 +149,10 @@ from memdiver.services import (
 )
 
 def open_case(path):
-    """Open an existing case directory and return its :class:`~memdiver.analysis.case.Case`.
+    """Open an existing analysis case.
 
-    The case holds Parquet tables and the analysis record; ``case.table(name)``
-    returns an Ibis table for notebooks, ``case.query(sql)`` runs read-only SQL.
-    Imported lazily so ``import memdiver`` stays cheap (DuckDB/Arrow load on use).
+    Use ``case.table(name)`` to access a table through Ibis and
+    ``case.query(sql)`` to run a read-only SQL query.
     """
     from memdiver.analysis.case import Case
 

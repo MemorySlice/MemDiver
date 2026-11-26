@@ -41,7 +41,7 @@ class WalkSpan:
 
 
 def main_heap_segment(region: MappedRegion) -> HeapSegment:
-    """*region* as a main-arena segment walked from its first byte."""
+    """Create a main-arena segment whose walk starts at the mapping base."""
     return HeapSegment(region.va, region.end, region.va, MAIN_ARENA_ID,
                        REGION_MAIN_HEAP, region.name)
 
@@ -71,11 +71,11 @@ def assemble_layout(kind: AllocatorKind, platform: TargetPlatform,
                     truncated_at: Optional[int],
                     extra_coverage: Mapping[str, Any],
                     evidence: Sequence[Evidence]) -> HeapLayout:
-    """Build the layout; the assembler computes the standard coverage keys.
+    """Build a heap layout with coverage, evidence, and any truncation diagnostic.
 
-    *walk_summary* becomes the leading ``walk`` evidence, scored with the
-    walked share of all bytes (the layout's confidence); *truncated_at* is
-    ``max_chunks`` when the walk stopped there, else ``None``.
+    Set the weight of the ``walk`` evidence to the fraction of bytes walked.
+    Pass the chunk limit as *truncated_at* if it stopped the walk.
+    Pass ``None`` when the walk did not reach a limit.
     """
     asm = LayoutAssembler(kind, platform)
     for arena in arenas:

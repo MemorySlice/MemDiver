@@ -1,10 +1,4 @@
-"""MCP tools: keyfinders + YARA check/scan + YARA rule library.
-
-Moved verbatim out of ``create_server`` (H12 move-only split); ``register``
-defines them in the order ``create_server`` always used. Every default is
-imported from its producer, never re-literalled, so this surface cannot
-drift from the library.
-"""
+"""Register MCP tools for structural key finders, YARA scans, and rule management."""
 
 from typing import Any, Dict, List, Optional
 
@@ -17,7 +11,7 @@ from ._context import ToolContext
 
 
 def register(mcp, ctx: ToolContext) -> None:
-    """Register the MCP tools for: keyfinders + YARA check/scan + YARA rule library."""
+    """Register the key finder and YARA tools on the MCP server."""
     @mcp.tool()
     def keyfinders_list() -> str:
         """List the key finders (structure-based key recognisers) and the ``params`` each reads."""
@@ -31,20 +25,19 @@ def register(mcp, ctx: ToolContext) -> None:
         case_dir: Optional[str] = None, limit: int = MCP_KEYFINDER_LIMIT,
         candidates_out: Optional[str] = None, annotate: bool = True,
     ) -> str:
-        """Scan the CAPTURED bytes of a dump (.msl, .mdview, raw) for key material.
+        """Scan captured bytes for structures recognized by the selected finders.
 
-        ``finders`` default ``["aes_schedule"]`` (``keyfinders_list`` names them).
-        ``view``/``offset``/``length`` pick the window in the view's coordinates
-        (``va`` default for .msl/.mdview, ``vas`` for .msl, ``raw`` for a flat file).
-        A structure straddling a capture gap is never found in invented zeros.
-        ``heap_policy``: ``off`` | ``annotate`` (chunk context) | ``mask`` (keep only
-        hits inside one chunk's user data) | ``user_data`` (like ``mask`` but freed
-        slots kept and flagged ``heap.freed``; @USER_DATA_ALLOCATORS@ only). Every row has ``addr`` + ``space`` +
-        ``location``; ``coverage`` says what was scanned and ``truncated`` whether
-        ``limit`` cut the rows. ``candidates`` feeds verify/brute_force. With
-        ``case_dir`` the hits become the ``key_hits`` case table (joinable to
-        ``heap_chunks``/``msl_regions`` by ``case_query``) and ``key_hit`` annotations.
-        Runs inline and blocks on a large capture.
+        Use ``view``, ``offset``, and ``length`` to set the window. The default
+        finder is ``aes_schedule``. Results include location, coverage,
+        truncation, and candidate records.
+
+        ``off`` skips heap context. ``annotate`` adds it. ``mask`` requires
+        the first byte to have the user-data role and the last byte to be
+        in the same parsed chunk. ``user_data`` also accepts freed payload
+        and flags freed chunks. This policy supports @USER_DATA_ALLOCATORS@.
+
+        A case directory stores the hit table and, when ``annotate`` is true,
+        the annotation entries.
         """
         return tools_keyfinders.keyfinders_scan_result(
             dump_path, tuple(finders or tools_keyfinders.DEFAULT_FINDERS), view,
@@ -54,13 +47,11 @@ def register(mcp, ctx: ToolContext) -> None:
     @mcp.tool()
     def yara_check(rule_source: Optional[str] = None, rule_name: Optional[str] = None,
                    case_dir: Optional[str] = None) -> str:
-        """Compile a YARA rule WITHOUT scanning: ``valid`` plus ``rule_names``.
+        """Compile inline or stored YARA source and report the result.
 
-        Give ``rule_source`` or a stored ``rule_name`` (+ ``case_dir``), not both.
-
-        A rule that does not compile is an answer, not an error: ``valid: false`` and
-        ``errors: [{line, message}]`` (1-based line). ``warnings`` flags a wildcard hex
-        string wider than the installed libyara will verify (it matches nothing).
+        Return rule names on success. Report compiler errors with line
+        numbers when available. Warnings can identify strings too wide
+        for libyara to validate.
         """
         return tools_yara.yara_check_result(rule_source, rule_name, case_dir)
 
@@ -71,17 +62,12 @@ def register(mcp, ctx: ToolContext) -> None:
         limit: int = MCP_YARA_LIMIT, timeout_s: int = tools_yara.DEFAULT_TIMEOUT_S,
         rule_name: Optional[str] = None, case_dir: Optional[str] = None,
     ) -> str:
-        """Scan the CAPTURED bytes of ONE dump (.msl, .mdview, raw) with a YARA rule.
+        """Scan the captured bytes of one dump with a YARA rule.
 
-        ``view``/``offset``/``length`` pick the window in the view's coordinates (``va``
-        default for .msl/.mdview, ``vas`` for .msl, ``raw`` for a flat file). Only captured
-        runs are read: a pattern straddling a capture gap is never found in invented
-        zeros. Rows carry rule, string_id, ``addr`` + ``space`` + ``location``, length,
-        ``matched_hex`` preview, ``va``, ``vas_offset``, ``region``; ``coverage`` says what
-        was scanned and ``truncated`` / ``complete`` / ``incomplete_reason`` whether the
-        rows are the whole truth. A non-compiling rule is INVALID_INPUT (use ``yara_check``
-        for the line). For a many-dump census use ``scan_yara_rule``. Give ``rule_source`` or
-        a stored ``rule_name`` (+ ``case_dir``), not both.
+        Use inline source or a stored rule name. Set the search window with
+        ``view``, ``offset``, and ``length``. Matches cannot span missing bytes.
+        Each row gives the rule, string ID, and location. Use the coverage and
+        completion fields to assess the result.
         """
         return tools_yara.yara_scan_dump_result(
             dump_path, rule_source, view, offset, length, limit, timeout_s,
@@ -101,10 +87,10 @@ def register(mcp, ctx: ToolContext) -> None:
     @mcp.tool()
     def yara_rule_get(name: str, case_dir: Optional[str] = None,
                       scope: Optional[str] = None) -> str:
-        """One stored YARA rule with its source.
+        """Return a stored rule with its source.
 
-        ``scope``: ``library`` | ``case`` (exactly that scope) | ``auto`` (default: the case,
-        when ``case_dir`` is given, wins over the library).
+        Use ``library`` or ``case`` to select one scope. The default checks the
+        selected case before the library.
         """
         return tools_yara_rules.yara_rule_get_result(name, case_dir, scope)
 
@@ -124,9 +110,9 @@ def register(mcp, ctx: ToolContext) -> None:
     @mcp.tool()
     def yara_rule_delete(name: str, scope: Optional[str] = None,
                          case_dir: Optional[str] = None) -> str:
-        """Remove a stored YARA rule from exactly ``scope`` (not found if only in the other one).
+        """Remove a rule from the selected scope and archive its last source.
 
-        An omitted ``scope`` is ``case`` when ``case_dir`` is given, else ``library``. The last
-        source is archived to history.
+        If no scope is supplied, use the case when given, or the user
+        library otherwise.
         """
         return tools_yara_rules.yara_rule_delete_result(name, scope, case_dir)

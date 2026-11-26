@@ -1,58 +1,19 @@
 /**
- * Typed client for the consensus-regions surface:
- *   `POST /api/analysis/consensus/regions`
+ * Page through consensus regions and resolve their locations in a dump view.
  *
- * One request returns ONE PAGE of "every occurrence of a consensus class",
- * offset-ordered and JUMPABLE — the list behind "show me every key candidate",
- * where clicking a row scrolls the hex viewer to that byte.
+ * Pass `anchor_offset` to the hex viewer without conversion. A value of
+ * `-1` means the service could not resolve the coordinate. A locked anchor
+ * can still return region rows. Use `anchor.jumpable` to control navigation.
  *
- * ── Fact 1: `anchor_offset` IS `hex-store.scrollToOffset`'s argument ─────────
- * Unmodified. Verbatim. The server performed the slab -> VA -> navigable-offset
- * conversion (`app.tools_consensus._region_locator`) precisely so that no
- * client ever has to, because the overlay navigates in `"vas"` while the single
- * viewer navigates in `"va"` and a VA alone would force every caller to
- * re-implement `_translate_va`.
+ * The region's `length` counts bytes in the aligned slab. A range can cross
+ * several source mappings. Use `anchorSpan(region)` for the displayed extent
+ * and `anchor_contiguous` to check whether it contains gaps.
  *
- * ANY client-side adjustment of this number is a bug. Not "risky" — a bug. The
- * two overlay defects this repo already shipped were both client-side
- * coordinate math (the consensus overlay painting in slab coordinates onto a
- * `.msl` VA view; the `vaSpanStart` rebasing racing the chunk fetch), and in
- * both cases the symptom was *plausible bytes in the wrong place*, which no
- * type checker and no smoke test catches. Pass the number through.
- *
- * ── Fact 2: `-1` means "no honest answer", NEVER 0 ──────────────────────────
- * The convention `ConsensusVector.slab_to_va` set, carried through every
- * anchor-derived field here. `anchor_offset === -1` is produced by, at least:
- * a raw/flat build queried in `"va"`, a LOCKED anchor container (reported, not
- * raised — a page of regions is still useful without a key), and a slab offset
- * outside `msl_layout`. `anchor.jumpable === false` is the page-level form of
- * exactly the same statement, sent once so a caller can hide the jump
- * affordance instead of inferring a refusal from a sea of `-1`s. Render `-1` as
- * "—", never as an address or an offset, and never subtract it from anything.
- *
- * ── Fact 3: a region is contiguous in SLAB space, not in the anchor's ───────
- * `msl_layout` rows are PER PAGE and `slab_to_va` is linear only WITHIN a row,
- * so a region spanning a row boundary is one run in slab space and two disjoint
- * runs in the anchor's own coordinate. That is why `anchor_offset_end` is
- * resolved from the region's LAST byte rather than from
- * `anchor_offset + length`, and why `anchor_contiguous` exists.
- *
- * NEVER render `length` as though it were a VA span. `length` is the SLAB
- * length. When describing the jump target — a highlight, a "48 bytes at
- * 0x…" label, a selection extent — use `anchorSpan(region)`
- * (`anchor_offset_end - anchor_offset`), which is the range that actually gets
- * selected, and consult `anchor_contiguous` to know whether that range IS the
- * region or merely CONTAINS it.
- *
- * ── `classes: null` is the NON-INVARIANT UNION, deliberately ────────────────
- * Not "every class", and emphatically not "key_candidate". Real key material is
- * class-MIXED. Measured on real data: a planted 48-byte TLS secret classifies
- * as 27 key_candidate + 18 pointer + 3 structural bytes, and the naive query
- * `classes=["key_candidate"], min_length=8` returns **total 0** — the secret is
- * shattered into shards shorter than any sane `min_length` and is lost
- * entirely. The union over STRUCTURAL/POINTER/KEY_CANDIDATE keeps it whole, so
- * it is the default, and `"non_invariant"` names it explicitly for a caller
- * that passes `classes` at all.
+ * A null class filter selects the structural, pointer, and key-candidate
+ * bands together. These are variance bands. A known 48-byte TLS key in
+ * the comparison corpus contained 27 key-candidate, 18 pointer, and 3
+ * structural bytes. Restricting the query to key-candidate bytes with a
+ * minimum length of 8 returned no matching regions.
  */
 
 import { request } from "./client";
@@ -63,15 +24,7 @@ import type {
 } from "./aligned-window";
 import type { ByteClassName } from "./candidates";
 
-/**
- * The anchor's navigable coordinate.
- *
- * The same three values as `AlignedWindowView` and `HexViewMode`, aliased
- * rather than redeclared so a `HexViewMode` can be handed straight to
- * `anchor_view` and a widening of one can never drift from the other. Unlike
- * `AlignedWindowAnchorView` this never carries `"slab"`: this route takes no
- * slab anchor, because a slab offset is not a coordinate a viewer can scroll.
- */
+/** The anchor's navigable dump view, shared with the hex viewer. */
 export type RegionAnchorView = AlignedWindowView;
 
 /** What coordinate the CONSENSUS itself was built in (`_coordinate_of`). */
@@ -84,14 +37,10 @@ export const NON_INVARIANT_UNION = "non_invariant" as const;
 export type RegionClassSpec = ByteClassName | typeof NON_INVARIANT_UNION;
 
 /**
- * The order one page of regions comes back in.
+ * Select the order of the returned page.
  *
- * `"offset"` is the historical order and the server default. The two length
- * orders exist for the question this route is actually asked — "show me the
- * 32-byte runs first" — and they change what the CURSOR counts in: under
- * `"offset"` `next_after` is a slab offset, under either length sort it is a
- * rank index. Neither is a number a client may interpret; see
- * {@link NO_HONEST_ANSWER}.
+ * For offset order, the cursor is a slab offset. For either length
+ * order it is a rank index. Pass the returned cursor back unchanged.
  */
 export type RegionSort = "offset" | "length_desc" | "length_asc";
 
@@ -108,20 +57,11 @@ export const DEFAULT_REGIONS_PER_PAGE = 200;
 export const MAX_REGIONS_PER_PAGE = 500;
 
 /**
- * The `-1` sentinel, spelled once.
+ * Interpret `-1` according to the field.
  *
- * It means three different things in three places and the SAME thing in all of
- * them — "there is no honest answer here":
- *   - `after: -1`        -> start from the beginning (no cursor yet)
- *   - `next_after: -1`   -> end of list (no further page)
- *   - `anchor_*: -1`     -> this anchor coordinate could not be resolved
- * It is never a plausible value, which is the whole point: a `0` would be.
- *
- * `-1` is also the ONLY value of a cursor a client may reason about. Since
- * {@link RegionSort}, the cursor's UNIT follows `sort`: a slab offset under
- * `"offset"`, a RANK INDEX into the sorted list under either length sort. Treat
- * it as OPAQUE — hand `next_after` straight back as the next `after`, compare
- * it to `-1`, and never do arithmetic on it or render it as an address.
+ * For `after`, it requests the first page. For `next_after`, it marks the
+ * end of the list. For an anchor coordinate, it indicates an unresolved
+ * location. For subsequent pages, pass `next_after` back unchanged.
  */
 export const NO_HONEST_ANSWER = -1;
 
@@ -173,10 +113,10 @@ export interface ConsensusRegionsRequest {
   include_anchor_offsets?: boolean;
   normalize?: boolean;
   /**
-   * Load-bearing, not decoration: resolving a `"vas"` anchor offset means
-   * OPENING — and therefore decrypting — the anchor container. Which is also
-   * why this route is POST: key material must stay out of access logs, shell
-   * history and `Referer`.
+   * Supply key material for the captures the request opens.
+   *
+   * Resolving packed offsets for an encrypted anchor requires its key.
+   * The endpoint accepts key material in the POST body.
    */
   keys?: AlignedWindowKey[];
   /** Re-send past the server memory guard (see `@/api/memory-budget`). */
@@ -194,10 +134,8 @@ export interface ConsensusRegionsAnchor {
   /** The requested view, echoed. */
   view: RegionAnchorView;
   /**
-   * The page-level form of Fact 2: `false` means EVERY row's `anchor_offset` is
-   * `-1` and the jump affordance should be hidden, not attempted. A locked
-   * anchor lands here rather than raising, because the regions themselves come
-   * from the consensus and are unaffected by the missing key.
+   * If false, every row has an unresolved anchor offset. A locked
+   * anchor can still return the consensus regions.
    */
   jumpable: boolean;
 }
@@ -209,10 +147,8 @@ export interface ClassRegion {
   /** Exclusive end in SLAB space. */
   slab_end: number;
   /**
-   * `slab_end - slab_start`. The SLAB length.
-   *
-   * NOT a VA span and NOT a selection extent. See Fact 3: use
-   * {@link anchorSpan} whenever describing the jump target.
+   * Length in the aligned slab. Use {@link anchorSpan} to measure the
+   * jump target in the anchor view.
    */
   length: number;
   /** The region's own class label — never inferred from `mean_variance`. */
@@ -230,22 +166,20 @@ export interface ClassRegion {
   /** The anchor's virtual address of the FIRST byte. `-1` = no honest answer. */
   anchor_va: number;
   /**
-   * `hex-store.scrollToOffset`'s argument, verbatim. `-1` = not jumpable.
-   * See Fact 1 — do not adjust this number for any reason.
+   * Pass this number directly to `hex-store.scrollToOffset`.
+   * A value of `-1` means the offset is unresolved.
    */
   anchor_offset: number;
   /**
-   * One past the anchor offset of the region's LAST byte. `-1` = unresolved.
-   *
-   * Resolved from the last byte, NOT from `anchor_offset + length`, because of
-   * Fact 3. `extendSelection` therefore takes `anchor_offset_end - 1`.
+   * Exclusive end in the anchor view, resolved from the last byte.
+   * A value of `-1` means the offset is unresolved.
    */
   anchor_offset_end: number;
   /**
-   * Does `[anchor_offset, anchor_offset_end)` EQUAL the region, or merely
-   * contain it? `false` means the slab run crossed an `msl_layout` page
-   * boundary and the anchor-space range is a superset — highlight it as an
-   * approximation, and say so.
+   * Indicate whether the anchor extent exactly covers the slab region.
+   *
+   * When false, the enclosing anchor extent can include gaps. Display
+   * the extent as approximate.
    */
   anchor_contiguous: boolean;
 }
@@ -267,14 +201,10 @@ export interface ConsensusRegionsResponse {
   /** The cursor this page was asked for, echoed. `-1` = this was page one. */
   after: number;
   /**
-   * The cursor for the NEXT page, or `-1` for END OF LIST.
+   * Return the cursor for the next page, or `-1` at the end.
    *
-   * `-1` here is not "offset zero" and not "unknown": the server sets it only
-   * when it actually saw one region past the page. Use {@link hasNextPage}.
-   *
-   * OPAQUE, and its unit follows `sort` — a slab offset under `"offset"`, a
-   * rank index under either length sort. Hand it back as the next `after`;
-   * `-1` is the only comparison a client is entitled to make on it.
+   * Pass this value back unchanged as `after`. Its unit follows the
+   * sort order.
    */
   next_after: number;
   /** Size of the WHOLE result set, not of this page. Stated against `returned`. */
@@ -289,18 +219,12 @@ export interface ConsensusRegionsResponse {
   regions: ClassRegion[];
 }
 
-/**
- * The either/or, as a type.
- *
- * A discriminated source makes "neither or both" — the route's two 400s —
- * unrepresentable at the call site instead of merely documented on two optional
- * fields.
- */
+/** Use a saved consensus ID or a list of dump paths. */
 export type ConsensusRegionsSource =
   | { consensusId: string }
   | { dumpPaths: readonly string[] };
 
-/** Everything about the QUERY, as opposed to the correspondence it runs over. */
+/** Filters, pagination and anchor options for a region query. */
 export interface ConsensusRegionsQuery {
   /** `null` (or omitted) = the non-invariant union. See the module doc. */
   classes?: RegionClassSpec[] | null;
@@ -317,18 +241,9 @@ export interface ConsensusRegionsQuery {
 }
 
 /**
- * Compose one request body.
- *
- * Every field the query cares about is sent EXPLICITLY, even where it equals
- * the server default, so the body reads as the query that actually ran — the
- * `buildCandidatesRequest` precedent. The one field that is conditionally
- * omitted is `keys`, which is empty far more often than not and whose presence
- * in a log line is the thing this route exists to avoid.
- *
- * `classes` is passed through UNCHANGED, `null` included: `null` is a real,
- * load-bearing value here (the non-invariant union) and defaulting it to
- * anything else would reintroduce the shattered-key bug the module doc
- * measures.
+ * Build the request with explicit query defaults. Both an omitted class
+ * filter and `null` request the union of non-invariant classes. Include
+ * the anchor path and key fields when the caller supplies them.
  */
 export function buildConsensusRegionsRequest(
   source: ConsensusRegionsSource,
@@ -356,29 +271,20 @@ export function buildConsensusRegionsRequest(
   return body;
 }
 
-/** Is there a further page? `next_after === -1` is END, not offset zero. */
+/** Return true if the response cursor permits another page. */
 export function hasNextPage(response: ConsensusRegionsResponse): boolean {
   return response.next_after !== NO_HONEST_ANSWER;
 }
 
-/**
- * Can this row be jumped to at all?
- *
- * The per-row form of `anchor.jumpable`. Checked against `< 0` rather than
- * `=== -1` so that any future sentinel in the same family still reads as a
- * refusal instead of as a wild offset.
- */
+/** Return whether the row has a nonnegative navigation offset. */
 export function isJumpable(region: Pick<ClassRegion, "anchor_offset">): boolean {
   return region.anchor_offset >= 0;
 }
 
 /**
- * The region's extent IN THE ANCHOR'S COORDINATE, or `-1` if unresolved.
- *
- * THE function to reach for when describing a jump target. `length` is the
- * SLAB length and is NOT interchangeable with this (Fact 3): where a region
- * crosses an `msl_layout` page boundary the two differ, and rendering `length`
- * as the highlighted span paints a range the viewer never selected.
+ * Return the region's extent in the anchor view, or `-1` if either end
+ * is unresolved. Use this extent to highlight the jump target across
+ * mapping boundaries.
  */
 export function anchorSpan(
   region: Pick<ClassRegion, "anchor_offset" | "anchor_offset_end">,

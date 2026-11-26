@@ -54,6 +54,11 @@ def _candidates(args: argparse.Namespace) -> List[str]:
 
 
 def _cmd_oracle(args: argparse.Namespace) -> int:
+    """List or select formats, or build a format-oracle specification.
+
+    If a specification also tests candidates, return 1 when the oracle
+    proves none of them. Write the structured result before returning.
+    """
     from memdiver.app import tools_format_oracle as fmt
 
     action = getattr(args, "oracle_action", None)

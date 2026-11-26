@@ -1,85 +1,14 @@
-"""Corpus-scale key proof: the pure aggregation half.
+"""Locate, pair, and summarize records for per-run capture verification.
 
-WHAT THIS MODULE IS
--------------------
-The survival sweep (:mod:`engine.survival_scan`) answers *"were the keylog's
-bytes still in memory?"*. This module is the other half of the claim: *"and did
-that recovered key actually decrypt the traffic THIS RUN captured?"* — the
-end-to-end proof, per run, against the run's own
-``run_data/traffic.pcap``.
+Match the capture and keylog by client random. Locate each keylog
+secret in the run's dumps. Keep one record per known secret, including
+a reason for skipped or unconfirmed results. Record the raw and
+canonical phases with the capture facts.
 
-It holds only the data model, the per-run locator and the aggregation +
-rendering. Everything that spends time — arming a capture with ``inspect_pcap``
-and confirming a key with ``brute_force`` — lives in
-:mod:`app.pipeline.corpus_pcap_runner`, because those are ``app`` producers and
-``engine`` may never import ``app`` (pinned by
-``tests/test_architecture_invariants.py::test_engine_layer_never_imports_up_into_app``).
-
-THE PER-RUN TRIPLE IS ATOMIC
-----------------------------
-A run's ``traffic.pcap`` only ever matches THAT RUN'S session. There is exactly
-one TLS session per run in the measured corpus (tshark-verified on
-libretls/openssl/matrixssl/mbedtls ``run_13_1``), so a capture from a different
-run shares no ``client_random`` with this run's keylog.
-:func:`pairing_check` asserts that intersection LOUDLY. Without it a
-mis-scanned directory — one capture accidentally paired with 2,598 runs —
-produces 2,598 zero-hit rows that read as *"the key does not survive"*. It is
-:data:`SKIP_PAIRING_MISMATCH` in a sweep and a
-:class:`core.service_errors.CapabilityError` (``PRECONDITION``) for a single
-deliberate run.
-
-EVERY FAILURE IS A TYPED ROW, NEVER A SILENT DROP
--------------------------------------------------
-:data:`SKIP_REASONS` is the closed vocabulary. A run that cannot be proven
-still emits one :class:`SecretProof` per keylog secret carrying the reason, so
-``len(run.proofs) == run.secrets_total`` whenever the keylog was readable and
-the denominator can never be deflated by a run quietly disappearing.
-
-TWO DENOMINATORS, NEVER COLLAPSED
----------------------------------
-:class:`ProofTotals` reports both and refuses to combine them:
-
-* ``confirmed / secrets_located`` — "when the secret WAS in memory, how often
-  did it decrypt its own capture". This is the *engine's* claim.
-* ``confirmed / secrets_total`` — "of every secret the keylog says existed, how
-  many were proven end to end". This is the *paper's* claim.
-
-**The gap between them IS the survival result.** :func:`render_markdown`
-therefore always ends with a mandatory ``## Not counted`` section listing every
-:data:`SKIP_REASONS` member with its count and example run paths, plus the
-:data:`BUCKET_NOT_CONFIRMED` bucket, so the difference between the numerator
-and the corpus total is always on the page.
-
-WHY ``describe_capture()`` AND NOT ``describe_sessions()``
-----------------------------------------------------------
-:class:`CaptureFacts` is built from the ``inspect_pcap`` payload, which reads
-:meth:`engine.resources.tls_pcap.TlsPcapResource.describe_capture`. Three
-silent-loss sites exist in the parse — ``max_records_per_direction=16``,
-``max_challenges``, and ``_build_session`` returning ``None`` for an
-out-of-table suite behind a bare ``logger.debug`` — and ``describe_sessions``
-reports none of them. A 2,598-run number that silently understates is worse
-than no number. ``describe_sessions`` stays frozen for the web UI;
-``describe_capture`` is the reporting superset.
-
-WHY THE PHASE AXIS IS CANONICAL
--------------------------------
-The raw phase vocabulary is ragged **per run**, not merely per library, so raw
-phases cannot be compared across the corpus. :attr:`SecretProof.canonical_phase`
-carries the :class:`core.phase_normalizer.PhaseNormalizer` label and
-:attr:`SecretProof.raw_phase` is retained beside it for traceability.
-
-WHY THIS DOES NOT REUSE ``engine.survival_scan.scan_dump_unit``
----------------------------------------------------------------
-That worker probes ONE dump and groups by ``secret_type``, keeping only the
-first offset per type and discarding WHICH secret matched. The proof needs the
-individual secret (its ``client_random`` pins the pcap session and its length
-derives ``key_sizes``) and it needs the FIRST DUMP IN THE RUN that carries it.
-The shapes do not fit, so :func:`locate_secret` here makes the same calls under
-the same rules — :func:`core.dump_source.find_first_in`, never ``read_all()``
-(not in the ``DumpSource`` contract; on gcore and the regioned sources it
-materialises the ``"vas"`` view, not the ``"raw"`` one searched here) and
-never :class:`core.dump_io.DumpReader` directly (``mmap.find`` defaults its
-start to the CURRENT FILE POSITION).
+Report confirmed secrets as a fraction of located secrets and as a
+fraction of all known keylog secrets. The report accounts for the
+difference in its Not counted section. The app layer runs the actual
+capture verification.
 """
 
 from __future__ import annotations
@@ -248,16 +177,11 @@ def pairing_check(
     keylog_client_randoms: Iterable[str],
     pcap_client_randoms: Iterable[str],
 ) -> PairingResult:
-    """Assert that a keylog and a capture describe the SAME session.
+    """Compare the keylog and capture client-random sets.
 
-    Both sides are normalised to lowercase hex before comparison, because the
-    keylog carries raw hex text and the capture carries ``bytes.hex()``.
-
-    Verified exact and non-vacuous on the real corpus for openssl ``run_12_1``,
-    openssl ``run_13_1`` and rustls ``run_13_7``: the two sets are EQUAL, as a
-    singleton. So this is a genuine equality test on the corpus, not a
-    permissive "any overlap" gesture — the weaker intersection rule is kept only
-    so a future multi-session capture is not rejected outright.
+    Normalize both sets to lowercase hex. Mark the pairing as valid when
+    they share at least one identifier. Record the shared values and the
+    values specific to each set.
     """
     left = {c.lower() for c in keylog_client_randoms if c}
     right = {c.lower() for c in pcap_client_randoms if c}
@@ -302,12 +226,12 @@ class CaptureFacts:
 
     @property
     def has_app_records(self) -> bool:
-        """True when at least one kept session carries application data."""
+        """Return true when at least one kept session carries application data."""
         return self.sessions_with_app_records > 0
 
     @property
     def has_unsupported_suite(self) -> bool:
-        """True when the parser dropped a session for an out-of-table suite."""
+        """Return true when the parser dropped a session for an out-of-table suite."""
         return any(
             reason == "unsupported_cipher_suite" and count > 0
             for reason, count in self.skipped_reasons
@@ -502,13 +426,10 @@ class SecretProof:
 
 @dataclass(frozen=True)
 class RunProof:
-    """One run's whole verdict — its triple, its capture facts, its cells.
+    """Record one run's capture facts, keylog status, and per-secret results.
 
-    ``secrets_total`` is the SECOND denominator's per-run contribution: every
-    secret the keylog said existed, whether or not anything could be done with
-    it. It is 0 only when the keylog itself could not be read
-    (:data:`SKIP_NO_KEYLOG`), which is precisely the case where the denominator
-    is unknown rather than zero.
+    The keylog status explains whether a zero secret count is a known
+    empty input or an unavailable keylog.
     """
 
     run_dir: str = ""

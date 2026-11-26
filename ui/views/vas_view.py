@@ -40,7 +40,10 @@ def _protection_str(prot: int) -> str:
 
 
 def _is_captured(entry_base: int, entry_size: int, regions) -> bool:
-    """Check if a VAS entry overlaps with any captured memory region."""
+    """Check for overlap with a stored Memory Region.
+
+    This is a range-level indicator. Check the page map for byte coverage.
+    """
     entry_end = entry_base + entry_size
     for r in regions:
         r_end = r.base_addr + r.region_size

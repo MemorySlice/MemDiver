@@ -1,4 +1,4 @@
-"""DumpIngestor - load dump files with optional metadata."""
+"""Find runs and load dumps from a dataset directory."""
 
 import logging
 from pathlib import Path
@@ -46,7 +46,10 @@ class DumpIngestor:
         max_runs: int = 10,
         template=None,
     ) -> List[RunDirectory]:
-        """Load run directories for a specific library."""
+        """Load up to *max_runs* for the selected TLS version, scenario, and library.
+
+        An absent library directory gives an empty list.
+        """
         lib_dir = self.root / f"TLS{tls_version}" / scenario / library
         if not lib_dir.is_dir():
             logger.warning("Library directory not found: %s", lib_dir)
@@ -68,7 +71,7 @@ class DumpIngestor:
         runs: List[RunDirectory],
         phase: str,
     ) -> List[Path]:
-        """Collect all dump file paths for a given phase across runs."""
+        """Collect the path for *phase* from each run that contains it."""
         paths = []
         for run in runs:
             dump = run.get_dump_for_phase(phase)

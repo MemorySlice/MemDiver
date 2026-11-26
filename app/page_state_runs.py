@@ -13,8 +13,9 @@ UNMAPPED. CAPTURED is never reported, and a byte with no correspondence in the
 dump (outside every segment it is read in) is never reported either — that is
 already an absence, not a page state.
 
-Only an ``.msl`` read in its ``"va"`` view has page states to report: the
-``"vas"`` stream contains CAPTURED pages only, and ``"raw"`` is the container.
+MSL captures and image views can report page states in the sparse VA
+view. The packed VAS stream contains captured bytes. The raw view
+addresses the underlying file.
 """
 
 from __future__ import annotations
@@ -91,7 +92,7 @@ def build_state_table(regions: Sequence[Any]) -> Tuple[StateRun, ...]:
 
 
 def cached_state_table(reader: Any) -> Tuple[StateRun, ...]:
-    """:func:`build_state_table` for ``reader``, built once per open reader."""
+    """Reuse the state table while the reader returns the same region list."""
     regions = reader.collect_regions()
     with _TABLE_LOCK:
         hit = _TABLE_CACHE.get(reader)
@@ -161,7 +162,7 @@ def merge_runs(runs: List[List[Any]]) -> List[List[Any]]:
 
 
 def is_image_view_source(source: Any) -> bool:
-    """True for a source that exposes a run table (``.mdview`` image view).
+    """Return true for a source that exposes a run table (``.mdview`` image view).
 
     Duck-typed on the public ``layer_runs()`` rather than a format string. A
     kernel view that dropped ``"va"`` from its ``SUPPORTED_VIEWS`` (span past
@@ -172,14 +173,14 @@ def is_image_view_source(source: Any) -> bool:
 
 
 def image_view_serves_va(source: Any) -> bool:
-    """True for an image view whose ``"va"`` view is actually offered."""
+    """Return true for an image view whose ``"va"`` view is actually offered."""
     from memdiver.core.dump_source import supported_views
 
     return is_image_view_source(source) and "va" in supported_views(source)
 
 
 def has_page_states(source: Any, view: str) -> bool:
-    """True when ``source`` read in ``view`` can carry non-CAPTURED bytes."""
+    """Return true when ``source`` read in ``view`` can carry non-CAPTURED bytes."""
     if view != "va":
         return False
     return getattr(source, "format_name", "") == "msl" or image_view_serves_va(source)
@@ -236,7 +237,7 @@ def window_page_state_runs(
 ) -> List[List[Any]]:
     """One dump's page-state runs in window index space.
 
-    :param source: The open ``.msl`` source, read in its ``"va"`` view.
+    :param source: An open MSL or image source read in its sparse VA view.
     :param span_start: Base VA of that view (``va`` offset 0).
     :param segment_reads: ``{window_offset: (va_offset, length)}`` for every
         segment this dump has a correspondence in.

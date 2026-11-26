@@ -1,13 +1,10 @@
 #!/usr/bin/env python3
-"""Report the guest's page-table depth as JSON (runs IN the guest).
+"""Report paging evidence as JSON from inside the Linux guest.
 
-x86_64 5-level paging (LA57) is decided by three independent signals:
-  cpuinfo_la57      the kernel clears the `la57` cpu flag unless it actually
-                    enabled 5-level paging (CPU support alone is not enough);
-  mmap_above_47bit  an mmap hint above 2^47 is honoured only with 5-level
-                    paging (user VA grows from 47 to 56 bits);
-  dmesg             boot-log lines mentioning 5-level paging, if any.
-On non-x86 architectures only the mmap probe is meaningful.
+On x86-64, report five levels if the kernel exposes the `la57` flag or
+a test mapping reaches address 2^47 or above. Otherwise report four.
+Include matching boot log lines for context. Leave page-table depth
+unset on other architectures.
 """
 
 from __future__ import annotations
@@ -22,6 +19,7 @@ HINT = 1 << 50
 
 
 def mmap_above_47bit() -> bool | None:
+    """Test where the kernel places a requested mapping. Return ``None`` on failure."""
     libc = ctypes.CDLL(None, use_errno=True)
     libc.mmap.restype = ctypes.c_void_p
     libc.mmap.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_int,

@@ -1,7 +1,7 @@
-"""System prompt of the agent chat. Byte-stable so prompt caching works.
+"""Build stable system instructions and per-chat user messages.
 
-No timestamps, paths or ids may ever enter :func:`build_system_prompt`; anything
-per-chat belongs in the first user message (:func:`render_first_message`).
+Attach case paths and selected playbooks to the user message.
+The system prompt stays the same for the same inputs.
 """
 
 from __future__ import annotations
@@ -42,12 +42,10 @@ def build_system_prompt(*, playbook_index: Mapping[str, str], start_text: str) -
 
 
 def render_scope(case_dir: Optional[str], dump_paths: Sequence[str]) -> str:
-    """The chat's scope (case dir, dumps) as a note for the first user message.
+    """Format case and dump paths for the first message.
 
-    Without it the model has no way to learn the paths the tools need (a local model
-    then invents placeholders such as ``/path/to/case``). ``""`` when there is no scope.
-    Each path is a JSON string, so a newline or quote in a file name cannot break out
-    of its line.
+    Encode each path as a JSON string on its own line. Return an empty
+    string when no paths are supplied.
     """
     lines = []
     if case_dir:

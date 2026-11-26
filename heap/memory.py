@@ -1,19 +1,12 @@
-"""Virtual-address reads over any dump source.
+"""Read captured memory at virtual addresses.
 
-Allocator parsers think in virtual addresses: follow ``fd``, read the size
-word at ``chunk - 8``. Dump sources think in view offsets. :class:`VaMemory`
-is the bridge:
+For a sparse ``va`` view, check the validity information for the entire
+requested range. For a mapped source with only the dense ``vas`` view,
+translate the address and check that the captured bytes are contiguous.
 
-* a source with a sparse ``"va"`` view (``.msl``) is read through
-  :func:`core.dump_source.read_range_with_validity`, so a page the dump never
-  captured yields ``None`` instead of synthesized ``0x00`` filler;
-* a source with a VA map but no ``"va"`` view (gcore, gdb/lldb regioned raw)
-  is read through its dense ``"vas"`` projection, after checking that the
-  whole requested range lies in contiguous captured runs;
-* a flat source with no VA map (``RawDumpSource``) is mapped linearly:
-  ``offset = va - base_va`` (``base_va`` defaults to 0).
-
-Every read either returns exactly ``n`` captured bytes or ``None``.
+For a flat source, subtract the base virtual address to get the raw
+file offset. The default base is zero. A read returns the requested
+number of bytes or ``None`` when any byte is unavailable.
 """
 
 from __future__ import annotations
@@ -60,6 +53,7 @@ class VaMemory:
 
     @property
     def source(self) -> Any:
+        """Return the dump source that supplies the bytes."""
         return self._source
 
     @property
@@ -111,22 +105,38 @@ class VaMemory:
         return None if data is None else struct.unpack(self._fmt[width], data)[0]
 
     def u16(self, va: int) -> Optional[int]:
+        """Read an unsigned 16-bit integer in target byte order.
+
+        Return ``None`` if any byte is unavailable.
+        """
         return self._unpack(va, 2)
 
     def u32(self, va: int) -> Optional[int]:
+        """Read an unsigned 32-bit integer in target byte order.
+
+        Return ``None`` if any byte is unavailable.
+        """
         return self._unpack(va, 4)
 
     def u64(self, va: int) -> Optional[int]:
+        """Read an unsigned 64-bit integer in target byte order.
+
+        Return ``None`` if any byte is unavailable.
+        """
         return self._unpack(va, 8)
 
     def ptr(self, va: int) -> Optional[int]:
-        """A target-pointer-sized word (4 or 8 bytes) at *va*."""
+        """Read a pointer-width integer at *va*, or return ``None`` for missing bytes."""
         return self._unpack(va, self.platform.pointer_size)
 
     # -- translation ------------------------------------------------------------
 
     def va_to_view_offset(self, va: int, view: str = "vas") -> Optional[int]:
-        """Offset of *va* in *view* of the source, ``None`` when unmapped."""
+        """Translate *va* to a coordinate in *view*, or return ``None``.
+
+        The sparse ``va`` view includes holes. Flat mode uses the base
+        address for all views. A coordinate does not imply captured bytes.
+        """
         if self._base_va is not None:
             offset = va - self._base_va
             return offset if offset >= 0 else None
@@ -135,7 +145,10 @@ class VaMemory:
         return self._table(view).to_offset(va)
 
     def view_offset_to_va(self, offset: int, view: str = "vas") -> Optional[int]:
-        """Virtual address of *offset* in *view*, ``None`` when unmappable."""
+        """Translate *offset* in *view* to a virtual address, or return ``None``.
+
+        Flat mode adds the base address without testing the capture length.
+        """
         if offset < 0:
             return None
         if self._base_va is not None:
@@ -148,10 +161,10 @@ class VaMemory:
                              view: str = "vas") -> List[_Run]:
         """Contiguous ``(view_offset, va, length)`` pieces of a view window.
 
-        The window ``[offset, offset + length)`` of *view* is split wherever
-        the view -> VA mapping jumps (a gap between captured runs), so within
-        each piece ``va = piece_va + (o - piece_offset)``. Unmapped offsets
-        are left out; pieces are in ascending view-offset order.
+        For packed views, return the intersections with captured runs
+        in ascending offset order. For the sparse ``va`` view, clip the
+        window to the view extent. The returned range can contain holes.
+        In flat mode, translate the full window without a size check.
         """
         if length <= 0 or offset < 0:
             return []

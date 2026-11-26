@@ -1,11 +1,4 @@
-"""Key-finder CLI: ``memdiver keys {list,scan}``.
-
-Thin adapters over the ``keyfinders.*`` producers in
-:mod:`memdiver.app.tools_keyfinders` (the same functions behind ``/api/keyfinders``
-and the MCP ``keyfinders_*`` tools). ``scan`` always executes inline. Output is the
-producer payload as JSON (stdout, or ``-o FILE``); a :class:`CapabilityError`
-propagates to the CLI backstop.
-"""
+"""List structure-based key finders or run one over a dump view."""
 
 import argparse
 import sys
@@ -55,6 +48,11 @@ def _cmd_keys_list(args: argparse.Namespace) -> int:
 
 
 def _cmd_keys_scan(args: argparse.Namespace) -> int:
+    """Search the selected byte view and write the finder result as JSON.
+
+    Heap annotations describe where a match was found. The result reports
+    truncation when the finder reaches the requested row limit.
+    """
     from memdiver.app.tools_keyfinders import DEFAULT_FINDERS, keyfinders_scan_result
     result = keyfinders_scan_result(
         args.dump, tuple(args.finders or DEFAULT_FINDERS), args.view, args.offset,

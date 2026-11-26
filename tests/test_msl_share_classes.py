@@ -182,7 +182,7 @@ def test_tampering_with_the_segment_is_detected_and_the_capture_still_verifies(t
 
 
 def test_a_reader_that_does_not_know_the_type_skips_it_by_block_length(tmp_path):
-    """Spec 4.3: unknown types are skipped via BlockLength; the walk lands on EoX + EOF."""
+    """Use BlockLength to skip an unknown block and reach End-of-Extension (§4.3)."""
     path = tmp_path / "s.msl"
     _write(path, True)
     raw, offset, seen = path.read_bytes(), _eoc_end(path), []
@@ -316,7 +316,7 @@ def test_sparse_runs_equal_the_per_page_reference_on_random_records():
 
 
 def test_a_huge_sparse_reservation_costs_its_records_and_encodes_identically(monkeypatch):
-    """A 64 GiB Go arena reservation with 3 resident pages: no 16M-slot list, same bytes."""
+    """Encode a 64 GiB arena with three resident pages without a per-page list."""
     from memdiver.vol3plugins import msl_shareclass as S
     huge = (64 << 30) // PAGE
     pages = [_page(BASE_A + 5 * PAGE, "private_dirty", 10),

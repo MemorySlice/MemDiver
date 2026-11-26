@@ -25,9 +25,8 @@ Per-block AEAD:
                  ct+tag = block.ciphertext || block.gcm_tag,
                  aad    = block_num (8 big-endian) || file_id (16) )
 
-A successful tag verify on block 0 ⇒ this candidate is the real master
-key. Wrong candidates fail with ``InvalidTag``; the ``except`` below
-returns False. ~150 µs per candidate on CPython, no filesystem mount.
+A successful tag check means the derived key authenticates block 0.
+The function returns False when the library raises ``InvalidTag``. ~150 µs per candidate on CPython, no filesystem mount.
 
 Requires ``pip install cryptography``.
 

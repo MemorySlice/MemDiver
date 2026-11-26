@@ -15,7 +15,7 @@ from tests.fixtures import synth_raw_regions
 
 @pytest.fixture
 def restore_registry():
-    """Snapshot the registry and put it back after the test."""
+    """Save the allocator registry and restore it at teardown."""
     registered_allocators()  # make sure built-ins are loaded first
     saved = dict(registry._ALLOCATOR_REGISTRY)  # noqa: SLF001
     yield

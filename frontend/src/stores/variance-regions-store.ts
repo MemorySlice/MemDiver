@@ -1,35 +1,13 @@
 /**
- * The consensus-REGIONS BROWSER: "show me every key candidate", one page at a
- * time, with a jump.
+ * Load classified regions and navigate to their anchor offsets.
  *
- *   category chip -> selectCategory -> loadMore
- *     -> POST /api/analysis/consensus/regions
- *       -> regions[] -> jumpToIndex -> hex-store.scrollToOffset
+ * Key a page by the consensus, anchor, byte view, category, size
+ * filters, and sort. A view change invalidates the page because
+ * the navigation offsets use that view's coordinates.
  *
- * ── Why a dedicated slice ───────────────────────────────────────────────────
- * NOT an extension of `consensus-store`, which already does four jobs (the
- * build handle, the page-classification cache, the VA overview, the
- * incremental adoption) and is shared with the SINGLE-dump viewer. NOT an
- * extension of `multi-hex-store`, which is a byte cache. This is a third
- * thing — a paginated, identity-keyed list with a cursor — and
- * `multi-hex-store` is itself the precedent for giving that its own store.
- *
- * ── The invalidation rule this file exists to enforce ───────────────────────
- * `requestKey` includes the LIVE `hex-store.viewMode`, alongside the consensus
- * id, the anchor path, the category and `min_length`. A `"vas"` <-> `"va"`
- * switch changes the coordinate `anchor_offset` is expressed in, so without
- * that term in the key the list keeps serving offsets in the PREVIOUS
- * coordinate: every jump lands on plausible bytes in the wrong place, which is
- * precisely the class of bug that produced this session's `---` bands. It is
- * the single most likely way this feature ships broken, and
- * `tests/frontend/stores/variance-regions-store.test.ts` pins it.
- *
- * ── The coordinate rule ─────────────────────────────────────────────────────
- * `region.anchor_offset` goes to `scrollToOffset` UNMODIFIED. The server did
- * the slab -> VA -> navigable conversion so that nothing here has to. No store
- * and no component may touch `recenterWindow` / `setWindowStart`: the mounted
- * `useHexScrollTarget` honours `scrollTarget` and slides the bounded window
- * itself, so there is exactly ONE implementation of "jump to this row".
+ * The server supplies the anchor offsets. Pass them to the hex
+ * store without rebasing them. The Differs category uses the
+ * loaded aligned windows and updates when those windows change.
  */
 
 import { create } from "zustand";
@@ -64,15 +42,10 @@ import {
 } from "@/stores/multi-hex-store";
 
 /**
- * What the browser can list.
+ * The byte classes and two list categories available in the browser.
  *
- * The four `ByteClassName`s, plus two aliases that are NOT classes:
- *   - `"non_invariant"` — the server-side UNION. The default, and the only
- *     category that finds a real key: a planted 48-byte TLS secret classifies
- *     as 27 key_candidate + 18 pointer + 3 structural, and
- *     `classes=["key_candidate"], min_length=8` returns total 0.
- *   - `"differs"` — cross-dump disagreement, which has NO server-side
- *     whole-dump enumeration. See `windowScoped`.
+ * The non-invariant category combines structural, pointer, and key-candidate
+ * regions. Differs lists disagreements from the loaded window.
  */
 export type VarianceBrowseCategory = ByteClassName | "non_invariant" | "differs";
 
@@ -80,17 +53,10 @@ export type VarianceBrowseCategory = ByteClassName | "non_invariant" | "differs"
 export const DEFAULT_BROWSE_CATEGORY: VarianceBrowseCategory = NON_INVARIANT_UNION;
 
 /**
- * A row in the browser list.
+ * A server region row or a disagreement run from the loaded window.
  *
- * Server rows are a `ClassRegion` verbatim. Window-derived `"differs"` rows are
- * the same shape with every field the loaded window cannot honestly answer set
- * to `-1` — including `classification`, which is `null` rather than a guess
- * when the window carries no class for the run.
- *
- * The widening is one-directional: a `ClassRegion` IS a `VarianceRegion`, so a
- * consumer that only ever sees server rows loses nothing, while a consumer that
- * renders the `"differs"` list is forced by the type to handle the one case
- * where there is no class to render.
+ * A window-derived row has no slab position or mean variance.
+ * Its classification is null when no class is available.
  */
 export interface VarianceRegion extends Omit<ClassRegion, "classification"> {
   classification: ByteClassName | null;
@@ -112,7 +78,7 @@ interface VarianceRegionsState {
   /** The order the list comes back in. See `RegionSort`. */
   sort: RegionSort;
 
-  /** Offset-ordered; `loadMore` APPENDS, it never replaces. */
+  /** Rows in the selected order. Loading another page appends its rows. */
   regions: VarianceRegion[];
   /**
    * Size of the WHOLE result set.
@@ -487,26 +453,11 @@ function clearedPage() {
 }
 
 /**
- * The generation of the most recently ISSUED request.
+ * Track the latest request generation.
  *
- * ── Why a generation and not an `AbortController` ───────────────────────────
- * Both fix the bug; this one fits where the bug is. `requestKey` alone cannot
- * express "a DIFFERENT episode of the same query": click Pointer -> Key
- * candidate -> Pointer before the first answer lands and requests #1 and #3
- * both carry `K(pointer)`, both pass the landing guard, and both `concat` their
- * page — the list shows page one twice, `regions.length` contradicts `total`,
- * and `jumpNext` walks duplicates. A monotonic counter captured at send time
- * and compared at landing time makes every episode distinct, which is exactly
- * what the guard was missing.
- *
- * An `AbortController` would additionally free the socket, which is worth
- * having — but `fetchConsensusRegions` takes no `AbortSignal` today, so it
- * would mean widening `@/api/consensus-regions` as well, and the duplicate rows
- * are a *landing* defect, not a transport one. The counter keeps the fix inside
- * the store that has the bug and needs no new plumbing to be exact.
- *
- * Module-level and never reset: `reset()` zeroing it would let a request issued
- * before the reset match a generation issued after it.
+ * A query can be selected again while a previous request for it
+ * is still in flight. Use the generation to distinguish those
+ * requests even if their query keys match.
  */
 let latestGeneration = 0;
 

@@ -1,14 +1,7 @@
-"""CLI flags for the consensus regime options of ``analyze-candidates`` (R3).
+"""Define CLI options for consensus alignment and entropy reduction.
 
-``--align-by`` / ``--frames`` / ``--propagate`` / ``--entropy-from`` map 1:1 onto
-the ``align_by`` / ``frames`` / ``propagate`` / ``entropy_from`` parameters of
-``app.tools_pipeline.analyze_candidates``. Every default leaves the output
-byte-identical. ``--align-by`` is the alignment REGIME; the existing
-``--alignment`` stays the integer byte alignment of the reduction.
-
-Choices come from the light ``memdiver.core`` constants so building the parser
-does not import numpy; the entropy choices mirror
-``engine.candidate_pipeline.ENTROPY_FROM_CHOICES`` (pinned by a test).
+Use ``--align-by`` to select an alignment method. The separate
+``--alignment`` flag sets the byte alignment for candidate reduction.
 """
 
 import argparse

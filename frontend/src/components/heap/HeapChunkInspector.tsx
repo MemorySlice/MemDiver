@@ -1,3 +1,4 @@
+import { heapClassLabel, heapUnit } from "@/components/heap/heap-vocabulary";
 /**
  * Details of the chunk selected in the heap panel: the common header fields,
  * then the allocator's own (`extra`) fields — ptmalloc prev_size/flags,
@@ -35,7 +36,7 @@ export function HeapChunkInspector({ dumpPath }: Props) {
   useHeapFreeListData(hasLink ? dumpPath : "");
 
   if (!chunk) {
-    return <p className="p-2 text-xs md-text-muted" data-testid="heap-inspector-empty">{t("inspector.empty")}</p>;
+    return <p className="p-2 text-xs md-text-muted" data-testid="heap-inspector-empty">{t("vocabulary.select")}</p>;
   }
 
   const linked = hasLink ? freeLists?.lists.find((list) => list.decoded && !list.corrupt && !list.cycle
@@ -43,6 +44,7 @@ export function HeapChunkInspector({ dumpPath }: Props) {
   const next = linked?.chunk_vas[linked.chunk_vas.indexOf(chunk.va) + 1];
 
   const owner = chunkAllocator(allocator, chunk);
+  const unit = heapUnit(owner, chunk);
   const flags = formatFlags(decodeChunkFlags(owner, chunk.flags));
   const extra = orderedExtraFields(allocator, chunk);
   const extraValue = (key: string, value: unknown) => {
@@ -58,7 +60,7 @@ export function HeapChunkInspector({ dumpPath }: Props) {
 
   return (
     <div className="p-2 text-xs space-y-2" data-testid="heap-inspector">
-      <h4 className="font-semibold md-text-secondary">{t("panels.inspector")}</h4>
+      <h4 className="font-semibold md-text-secondary">{t("vocabulary.inspector", { unit: t(`vocabulary.units.${unit}.title`) })}</h4>
       <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5">
         {row(t("chunks.columns.va"), formatAddress(chunk.va), "heap-inspector-va")}
         {row(t("chunks.columns.offset"), formatAddress(chunk.view_offset))}
@@ -70,7 +72,7 @@ export function HeapChunkInspector({ dumpPath }: Props) {
           `${formatAddress(chunk.user_va)} +${chunk.user_len.toLocaleString()}`,
         )}
         {flags && row(t("inspector.flags"), flags, "heap-inspector-flags")}
-        {chunk.bin !== null && chunk.bin !== "" && row(t("inspector.bin"), String(chunk.bin))}
+        {chunk.bin !== null && chunk.bin !== "" && row(t(heapClassLabel(owner)), String(chunk.bin))}
         {row(t("chunks.columns.confidence"), `${confidencePercent(chunk.confidence)}%`)}
       </dl>
       {extra.length > 0 && (
@@ -104,7 +106,7 @@ export function HeapChunkInspector({ dumpPath }: Props) {
           onClick={() => jumpHexToViewOffset(chunk.view_offset)}
           className="px-1.5 py-0.5 rounded border border-[var(--md-border)] hover:bg-[var(--md-bg-hover)]"
         >
-          {t("chunks.jumpTo")}
+          {t("vocabulary.jump")}
         </button>
       )}
     </div>

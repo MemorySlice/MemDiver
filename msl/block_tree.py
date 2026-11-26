@@ -42,7 +42,11 @@ class BlockNode:
 
 
 def list_blocks(reader) -> List[BlockNode]:
-    """List all blocks from an MslReader as BlockNode objects."""
+    """List block headers for navigation.
+
+    A read or parse error is logged. Any nodes collected before it are
+    still returned.
+    """
     nodes = []
     try:
         for hdr, _payload in reader.iter_blocks():
@@ -73,7 +77,7 @@ def group_blocks(nodes: List[BlockNode]) -> Dict[str, List[BlockNode]]:
 
 
 def _block_type_name(type_code: int) -> str:
-    """Map block type code to human-readable name via BlockType enum."""
+    """Return the enum name for a known type code."""
     from memdiver.msl.enums import BlockType
     try:
         return BlockType(type_code).name

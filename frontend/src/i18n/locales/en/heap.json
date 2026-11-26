@@ -1,4 +1,85 @@
 {
+  "vocabulary": {
+    "byState": "{{units}} by state",
+    "inspector": "{{unit}} inspector",
+    "start": "{{unit}} start",
+    "header": "{{unit}} header",
+    "select": "Select an allocation to inspect it.",
+    "jump": "Jump to address",
+    "jumpUnit": "Jump to {{unit}} at {{address}}",
+    "empty": "No allocations match the current filters.",
+    "regionOnly": "This analysis identifies malloc regions. Individual allocation boundaries are unavailable.",
+    "loading": "Loading allocations…",
+    "sizeClass": "Size class",
+    "units": {
+      "chunk": {
+        "title": "Chunk",
+        "many": "Chunks",
+        "count_one": "{{count}} chunk",
+        "count_other": "{{count}} chunks"
+      },
+      "allocation": {
+        "title": "Allocation",
+        "many": "Allocations",
+        "count_one": "{{count}} allocation",
+        "count_other": "{{count}} allocations"
+      },
+      "slot": {
+        "title": "Slot",
+        "many": "Slots",
+        "count_one": "{{count}} slot",
+        "count_other": "{{count}} slots"
+      },
+      "inferredSlot": {
+        "title": "Inferred slot",
+        "many": "Inferred slots",
+        "count_one": "{{count}} inferred slot",
+        "count_other": "{{count}} inferred slots"
+      },
+      "objectSlot": {
+        "title": "Object slot",
+        "many": "Object slots",
+        "count_one": "{{count}} object slot",
+        "count_other": "{{count}} object slots"
+      },
+      "largeObject": {
+        "title": "Large object allocation",
+        "many": "Large object allocations",
+        "count_one": "{{count}} large object allocation",
+        "count_other": "{{count}} large object allocations"
+      },
+      "metadata": {
+        "title": "Allocator metadata",
+        "many": "Metadata entries",
+        "count_one": "{{count}} allocator metadata",
+        "count_other": "{{count}} metadata entries"
+      },
+      "lfhBlock": {
+        "title": "LFH block",
+        "many": "LFH blocks",
+        "count_one": "{{count}} lfh block",
+        "count_other": "{{count}} LFH blocks"
+      },
+      "vsBlock": {
+        "title": "VS block",
+        "many": "VS blocks",
+        "count_one": "{{count}} vs block",
+        "count_other": "{{count}} VS blocks"
+      },
+      "block": {
+        "title": "Block",
+        "many": "Blocks",
+        "count_one": "{{count}} block",
+        "count_other": "{{count}} blocks"
+      },
+      "candidate": {
+        "title": "Candidate allocation",
+        "many": "Candidate allocations",
+        "count_one": "{{count}} candidate allocation",
+        "count_other": "{{count}} candidate allocations"
+      }
+    }
+  },
   "mode": {
     "name": "Heap analysis",
     "short": "Heap",
@@ -15,6 +96,7 @@
     "golang": "Go runtime (mheap)",
     "cpython": "CPython (pymalloc + malloc)",
     "segment_heap": "Windows segment heap",
+    "libmalloc": "macOS libmalloc",
     "nt_heap": "Windows NT heap",
     "generic": "Generic (heuristic)",
     "unknown": "Unknown allocator"
@@ -129,6 +211,7 @@
     "decoded": "Pointer-decoded",
     "unresolved": "{{count}} unresolved",
     "empty": "No free lists found.",
+    "unavailable": "Free-list decoding is unavailable for this allocator.",
     "summary": "{{lists}} lists, {{cycles}} cycles, {{corrupt}} corrupt",
     "loading": "Loading free lists…",
     "lengthValue_one": "{{count}} entry",

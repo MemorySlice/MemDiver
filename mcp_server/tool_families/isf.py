@@ -1,8 +1,4 @@
-"""MCP tools: ISF workbench (pakunoda probes, drafts, try-loop).
-
-Moved verbatim out of ``create_server`` (H12 move-only split); ``register``
-defines them in the order ``create_server`` always used.
-"""
+"""Register MCP tools for image probes, ISF drafts, and draft trials."""
 
 from typing import Any, Dict, List, Optional
 
@@ -12,20 +8,21 @@ from ._context import ToolContext
 
 
 def register(mcp, ctx: ToolContext) -> None:
-    """Register the MCP tools for: ISF workbench (pakunoda probes, drafts, try-loop)."""
+    """Register the ISF tools on the MCP server."""
     # -- ISF workbench: pakunoda probes, versioned ISF drafts in a case, the try-loop.
     @mcp.tool()
     def isf_probe(image_path: str, probe: str, arch: str = "auto",
                   params: Optional[Dict[str, Any]] = None, case_dir: Optional[str] = None,
                   draft: Optional[str] = None) -> str:
-        """Run one pakunoda probe on a full image: ``viability``, ``banner``, ``vmcoreinfo``,
-        ``kallsyms``, ``btf``, ``init_task``, ``page_table_root``, ``utsname``, ``ksymtab`` or
-        ``layout_legs``.
+        """Run a Pakunoda probe on a full memory image.
 
-        Rows carry ``Location`` dicts; ``counts``, ``truncated`` and ``timings`` qualify them.
-        ``params``: ``limit``, ``va_bits``, ``page_size``, ``type_hints_isf``. ``case_dir`` +
-        ``draft`` feed kallsyms/vmcoreinfo/btf/layout_legs findings into that draft. Runs
-        inline: kallsyms on a multi-GB image can take over a minute.
+        Available probes are ``viability``, ``banner``, ``vmcoreinfo``,
+        ``kallsyms``, ``btf``, ``init_task``, ``page_table_root``, ``utsname``,
+        ``ksymtab``, and ``layout_legs``. Check counts, truncation, and timing
+        fields. ``params`` can supply a row limit or paging and type hints.
+
+        Supply both ``case_dir`` and ``draft`` to import probe evidence into a
+        draft. Only kallsyms, vmcoreinfo, BTF, and layout legs can be imported.
         """
         return tools_isf.isf_probe_result(
             image_path, probe, arch=arch, params=params, case_dir=case_dir, draft=draft)
@@ -34,12 +31,12 @@ def register(mcp, ctx: ToolContext) -> None:
     def code_evidence(image_path: str, function: str, arch: Optional[str] = None,
                       max_bytes: int = 4096, isf: Optional[str] = None,
                       base: Optional[str] = None) -> str:
-        """Decode which struct fields a kernel function touches (code evidence).
+        """Report evidence of structure accesses in a kernel function.
 
-        Resolves ``function`` (a kallsyms name or ``0x`` VA) in a FULL kernel image, decodes
-        its body and returns one ``kernel_va`` ``Location`` per ``current``/deref access.
-        ``isf`` joins ``current`` accesses against that ISF's task_struct members;
-        ``base`` keeps one symbolic base (e.g. ``current``). Runs inline (~35 s session setup).
+        Specify a symbol name or virtual address. Set ``base`` to show one
+        symbolic base. An ISF can attach task structure field names to
+        accesses relative to the current task. Check coverage before
+        interpreting an absent access.
         """
         return tools_code_evidence.code_evidence_result(
             image_path=image_path, function=function, arch=arch, max_bytes=max_bytes,
@@ -65,10 +62,13 @@ def register(mcp, ctx: ToolContext) -> None:
                       version: Optional[str] = None, include_origins: bool = False,
                       limit: int = tools_isf.DEFAULT_LIMIT, search: Optional[str] = None,
                       offset: int = 0) -> str:
-        """Materialized summary of a draft; item rows only for ``only`` (``{section: [names]}``;
-        an empty list selects the whole section). ``search`` filters names by case-insensitive
-        substring; ``offset``/``limit`` page each section (``total``/``truncated`` reported).
-        ``version`` reads an older state; ``include_origins`` adds item and field provenance."""
+        """Show a summary of the current or specified draft version.
+
+        Use ``only`` to request sections and item names. An empty list requests
+        the full section. ``search`` filters item names, and ``offset`` and
+        ``limit`` page each section. Set ``include_origins`` for item and field
+        provenance.
+        """
         return tools_isf.isf_draft_get_result(
             case_dir, capture_id, name, only=only, version=version,
             include_origins=include_origins, limit=limit, search=search,
@@ -78,10 +78,10 @@ def register(mcp, ctx: ToolContext) -> None:
     def isf_draft_set(case_dir: str, capture_id: str, name: str, op: str,
                       args: Dict[str, Any], source: str = "manual", tier: str = "manual",
                       evidence: Optional[List[str]] = None, witnesses: int = 1) -> str:
-        """One draft operation: ``op`` is symbol | struct | field | base_type | enum | remove.
+        """Append a draft operation with its provenance.
 
-        ``args`` are the op's arguments (e.g. struct: ``{"struct": "task_struct", "size": 9792}``);
-        a missing one is INVALID_INPUT naming it. Appends an entry with its provenance.
+        Set ``op`` to ``symbol``, ``struct``, ``field``, ``base_type``,
+        ``enum``, or ``remove`` and supply the corresponding ``args``.
         """
         return tools_isf.isf_draft_set_result(
             case_dir, capture_id, name, op, args, source=source, tier=tier,
@@ -117,8 +117,10 @@ def register(mcp, ctx: ToolContext) -> None:
                        against_isf: Optional[str] = None,
                        only: Optional[Dict[str, List[str]]] = None,
                        limit: int = tools_isf.DEFAULT_LIMIT) -> str:
-        """Diff the draft against an older version OR an ISF file (exactly one); the direction
-        is ``against -> draft`` (``added`` = only in the draft)."""
+        """Compare the current draft with one older draft version or one ISF file.
+
+        An added item exists in the current draft only.
+        """
         return tools_isf.isf_draft_diff_result(
             case_dir, capture_id, name, against_version=against_version,
             against_isf=against_isf, only=only, limit=limit)
@@ -144,9 +146,12 @@ def register(mcp, ctx: ToolContext) -> None:
                 plugin: str = "linux.pslist", ground_truth: Optional[str] = None,
                 timeout_s: float = 120.0, min_recall: float = 0.95,
                 min_precision: float = 0.95) -> str:
-        """Try a draft (``case_dir`` + ``draft`` [+ ``version``]) OR an ISF file on the image with
-        a Volatility plugin; returns the verdict, comparison and implicated entries. A draft
-        try is appended to the case's analysis record as an ``isf_try`` entry."""
+        """Test a draft or an ISF file against an image with a Volatility plugin.
+
+        A draft requires ``case_dir`` and can name a version. The result includes
+        the verdict, comparison, and implicated entries. The case records
+        draft trials as ``isf_try`` entries.
+        """
         return tools_isf.isf_try_result(
             image_path, case_dir=case_dir, draft=draft, version=version,
             isf_path=isf_path, plugin=plugin, ground_truth=ground_truth,

@@ -25,24 +25,11 @@ def _convert_value(value: Any) -> Any:
 
 
 def serialize_hit(hit) -> Dict[str, Any]:
-    """Serialize a SecretHit to a JSON-compatible dict.
+    """Serialize a secret hit as an ordered, JSON-compatible dictionary.
 
-    APPEND-ONLY. ``frontend/src/api/types.ts`` consumes this exact shape, and
-    so does :func:`engine.project_db._finding_row_from_hit`; keys may be added
-    but never reordered, renamed or dropped.
-
-    THE SERIALIZER PROMOTES, THE READER DOES NOT DIG. ``_finding_row_from_hit``
-    reads ``value_hex``, ``canonical_phase``, ``cipher`` and ``confirmed_by``
-    at the TOP LEVEL of the hit dict. ``cipher`` / ``confirmed_by`` are produced
-    by the verification path inside ``metadata``, so on the serialized path
-    (``engine/batch.py`` -> ``serialize_result`` -> ``persist_report``, which
-    is supported but dormant — see :func:`serialize_report`) the reader found
-    neither and every confirmed key persisted with an empty
-    ``value_hex`` and no confirmation marker. The fix is HERE rather than in the
-    reader: the reader is shared with hit dicts that never had a ``metadata``
-    sub-dict at all (the brute-force / oracle producers pass these keys flat),
-    so teaching it to dig would only add a second spelling. The metadata copy is
-    KEPT as well -- this mirrors, it does not move.
+    Copy the verification labels from metadata into the top-level fields
+    for the project database. Keep the labels in metadata for round trips.
+    Append new fields after the existing keys to preserve the wire shape.
     """
     metadata = _convert_value(hit.metadata)
     return {
@@ -78,28 +65,10 @@ def serialize_static_region(region) -> Dict[str, Any]:
 
 
 def serialize_report(report) -> Dict[str, Any]:
-    """Serialize a LibraryReport to a JSON-compatible dict.
+    """Serialize a library report with its corpus axes and hits.
 
-    APPEND-ONLY, for the same reason as :func:`serialize_hit`.
-
-    The five appended keys are the corpus axes
-    :meth:`engine.project_db.ProjectDB.persist_report` reads. That writer's
-    axis columns were all default-valued because the serializer dropped the
-    keys — and, until :meth:`engine.pipeline.AnalysisPipeline.analyze_library`
-    was taught to populate them, because no production constructor set them
-    either. The tests hid both by hand-building the wide dict.
-
-    WHICH PATH IS LIVE. ``persist_report`` is SUPPORTED BUT DORMANT, not "the
-    ONLY production path into the project database" as this docstring and its
-    neighbours used to say. It has no production caller at all: it is reached
-    only from ``engine/batch.py``, and only when ``BatchRunner`` was handed a
-    ``project_db`` — which neither production construction
-    (``app/pipeline/batch_task_runner.py``, ``cli/dataset.py``) does, and
-    ``run_analysis_request`` builds its ``AnalysisPipeline`` with
-    ``project_db=None``. The writer that actually runs today is
-    ``engine.pipeline.AnalysisPipeline._persist_report``, which reads the same
-    axes straight off the :class:`engine.results.LibraryReport`. Both must
-    carry them, so this serializer stays in lockstep.
+    Preserve the existing key order. Append new fields at the end so the
+    front end and project database can continue to read the existing shape.
     """
     return {
         "library": report.library,
@@ -161,26 +130,10 @@ def summarize_result(result: Union["AnalysisResult", Dict[str, Any]]) -> Dict[st
 
 
 def deserialize_hit(data: Dict[str, Any]):
-    """Deserialize a dict into a SecretHit.
+    """Reconstruct a secret hit from a serialized dictionary.
 
-    Widened in lockstep with :func:`serialize_hit` -- a key added to one and
-    not the other is silently lost on every round trip.
-
-    ``cipher`` / ``confirmed_by`` are deliberately NOT read back: they are
-    mirrors of ``metadata`` entries, which round-trip through ``metadata``
-    itself, and :class:`engine.results.SecretHit` has no field for them.
-
-    WARNING FOR ANY FUTURE CALLER — a promote-then-not-read-back round trip
-    LOSES a top-level-only label. ``serialize_hit(deserialize_hit(d))`` turns
-    ``confirmed_by="pcap"`` into ``None`` whenever the label was stamped at
-    the top level WITHOUT a matching ``metadata`` entry, because this function
-    reconstructs the labels from ``metadata`` alone — a pcap proof would come
-    back out relabelled as a plain verifier guess. That is not live today
-    (this function has no production caller), but ``app/tools_pipeline.py``
-    already stamps ``hit["confirmed_by"]`` top-level-only on brute-force hit
-    dicts, so a caller that ever routes those through here would hit it. Fix
-    it by mirroring the label INTO ``metadata`` at the producer, not by
-    inventing a ``SecretHit`` field the writers do not read.
+    Verification labels round-trip through metadata. A label supplied only
+    at the top level is lost when the caller serializes this hit again.
     """
     from .results import SecretHit
     return SecretHit(
@@ -200,11 +153,10 @@ def deserialize_hit(data: Dict[str, Any]):
 
 
 def deserialize_report(data: Dict[str, Any]):
-    """Deserialize a dict into a LibraryReport.
+    """Reconstruct a library report and its hits.
 
-    Widened in lockstep with :func:`serialize_report`. Each fallback is the
-    column default, so a narrow (pre-axis) dict deserializes to exactly the
-    report it used to.
+    Apply the corpus-axis defaults when older data omits those fields.
+    Static regions are not reconstructed.
     """
     from .results import LibraryReport
     return LibraryReport(

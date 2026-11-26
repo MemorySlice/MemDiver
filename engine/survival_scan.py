@@ -1,220 +1,36 @@
-"""Per-dump presence probe: the one worker the corpus survival sweep runs.
+"""Record which keylog secret types are present in one dump.
 
-WHAT THIS MODULE IS
--------------------
-:func:`scan_dump_unit` opens ONE dump, loops the secrets THAT DUMP'S OWN RUN
-logged, and records — per ``secret_type`` — whether the verbatim keylog bytes
-are present. That is the whole job. It runs no decryption, derives no keys,
-scores no detector and writes no database.
+Read the keylog for the dump's own run. Group nonempty secrets by type.
+Probe each type with an early-exit search. Return the keylog status,
+available and searched type counts, and observations for persistence.
 
-Its return value, :class:`DumpScanResult`, has FIVE consumers and exactly one
-shape:
+Contract 1 — persistence
+------------------------
+Each observation follows the survival schema except for the identity and
+timestamp the database supplies. Keep the sweep unit key in the result
+envelope. The row identity uses the sweep ID, dump path, and secret type.
+Pass the same analysis run ID to this worker and to the database writer.
 
-1. the worker's return value across a process boundary;
-2. one ``results.jsonl`` line in the sweep ledger's sidecar;
-3. the ``result_bytes`` the ledger's watermark accounts for;
-4. the source of every ``survival`` row (:meth:`engine.project_db.ProjectDB.add_survival_batch`);
-5. the ``dumps_searched`` / :attr:`DumpScanResult.secret_types_available` inputs
-   of the survival matrix (CONTRACT 5 - it is NOT ``secrets_available``).
+Contract 2 — version
+--------------------
+The result envelope uses the sweep schema version. Increment that version
+for a change to the persisted fields or their meaning.
 
-A field discovered missing after a full 18,917-unit sweep means RE-RUNNING the
-sweep, not patching it. The contracts below are therefore frozen here, each
-with the reason it is shaped the way it is.
+Contract 3 — hit count
+----------------------
+A presence probe records at most one hit per type.
 
-CONTRACT 1 — ``DumpObservation`` IS the survival row
-----------------------------------------------------
-:class:`DumpObservation` carries EXACTLY
-``engine.project_db._all_columns("survival")`` minus ``{survival_id,
-created_at}`` — the two the writer computes itself (a deterministic identity
-digest and a timestamp). Nothing is invented and nothing is dropped;
-:data:`OBSERVATION_COLUMNS` names them in schema order and
-``tests/test_survival_scan.py`` asserts the two against the production constant
-so they cannot drift. :meth:`DumpObservation.to_row` is the ONE renderer, and
-its output is exactly what ``add_survival_batch`` accepts.
+Contract 4 — duration
+---------------------
+The result envelope records the time spent opening and probing the dump.
+It excludes the keylog parse. Attempts that do not reach the scan have
+a duration of zero.
 
-``to_row`` deliberately emits NO ``unit_key``. ``_survival_payload_row`` builds
-the primary key from ``unit_key or dump_path or dump_id``, so omitting it pins
-``survival_id`` to ``(sweep_id, dump_path, secret_type)`` — the very tuple of
-the ``survival_cell_unique`` index. The primary key and the unique index then
-agree by construction instead of being two different keys that can disagree,
-which is the failure mode ``add_survival_batch`` documents at length. The unit
-key still travels, on :attr:`DumpScanResult.unit_key`, for the ledger.
-
-CONTRACT 2 — the record version
--------------------------------
-:data:`OBSERVATION_RECORD_VERSION` is :data:`engine.sweep_plan.SWEEP_SCHEMA_VERSION`
-*by alias, not by copy* — stated explicitly, because this is the phase's only
-on-disk contract that would otherwise carry no version at all. Folding rather
-than siblings is the point: ``SWEEP_SCHEMA_VERSION`` is already inside
-:func:`engine.sweep_plan.config_digest`, so changing the observation shape
-forces a new ``config_digest``, which forces a full re-sweep instead of letting
-rows written under two shapes merge into one indistinguishable pile. THE RULE:
-**any change to** :data:`OBSERVATION_COLUMNS`, **to the envelope's fields, or
-to the meaning of any of them must bump** ``SWEEP_SCHEMA_VERSION``.
-
-That rule has already been exercised once, deliberately: version ``1`` -> ``2``
-added :attr:`DumpScanResult.elapsed_s` (CONTRACT 4) and the ``secret_types_*``
-counters (CONTRACT 5) BEFORE the first sweep wrote anything. Each was free at
-that moment and would have cost a full ~170 GB re-sweep an hour into the first
-run. Settle envelope questions HERE, never mid-sweep.
-
-CONTRACT 3 — ``hit_count`` is capped at 1
------------------------------------------
-This is a PRESENCE probe: one :func:`core.dump_source.find_first_in` per
-``secret_type``, which is a single ``.find()`` with an early exit. So
-``hit_count`` is 0 or 1 — never an occurrence count — and
-:data:`MAX_HIT_COUNT` is enforced in :meth:`DumpObservation.__post_init__`.
-The column keeps the schema's name (contract 1 admits no renaming), so the cap
-is documented and tested instead. DO NOT "fix" it by switching to ``find_all``:
-that turns each of 63,481 cells into a full scan to EOF over a 170 GB corpus.
-
-CONTRACT 4 — ``elapsed_s`` lives on the ENVELOPE, not on the row
----------------------------------------------------------------
-The sweep's progress UI needs a per-unit duration: ``engine/eta.py`` was cut
-because the frontend already smooths its own estimate
-(``frontend/src/stores/pipeline-store.ts``, ``nextThroughput``) and there is no
-server-side ETA anywhere, so the driver must publish ``elapsed_s`` alongside
-``tried``/``total`` in ``engine.progress.ProgressEvent.extra``. That number has
-to come from the worker: only the worker knows how long ITS scan took.
-
-It is :attr:`DumpScanResult.elapsed_s`, NOT a ``DumpObservation`` field,
-because CONTRACT 1 admits no choice — ``to_row()`` must equal
-``project_db._all_columns("survival")`` minus the two writer columns, and
-``survival`` has no timing column. A row field would therefore require a
-``survival`` schema change, which is not this module's to make. The envelope,
-by contrast, is versioned (CONTRACT 2), so adding the field cost exactly one
-``SWEEP_SCHEMA_VERSION`` bump taken while nothing had been written.
-
-WHAT IT MEASURES: the scan itself — :func:`core.dump_source.open_dump` plus the
-:func:`_probe` loop — and nothing else. Deliberately NOT the whole worker call:
-the keylog parse in front of it is per-RUN work amortised over that run's ~7
-dumps, and a driver comparing dumps by cost, or a progress ETA extrapolating
-from the units done so far, must not see one run's keylog parse attributed to
-whichever of its dumps happened to be scanned first. It is a
-:func:`time.perf_counter` delta (monotonic; a wall clock can step backwards
-mid-sweep and produce a negative duration), rounded to
-:data:`ELAPSED_PRECISION` decimals so a ``results.jsonl`` line stays stable.
-Paths that never opened the dump — no keylog, and the worker-level ``error``
-catch — report ``0.0``: no scan happened, so there is no scan to time.
-
-Note this is NOT the ``sweeps``/``sweep_units`` ledger's ``started_at`` /
-``finished_at``: those are driver-side wall clocks that include queueing and
-serialisation. Both are useful; they answer different questions.
-
-CONTRACT 5 — the denominator counts SECRET TYPES, not secret entries
---------------------------------------------------------------------
-Survival is a fraction, and its denominator must be at the SAME GRAIN as its
-numerator. The numerator is rows: one per ``(dump, secret_type)`` cell, because
-the unique index is ``(sweep_id, dump_path, secret_type)`` and
-:func:`_searchable_groups` collapses two secrets of one type into one group. So
-the denominator is a count of DISTINCT SECRET TYPES:
-
-:attr:`DumpScanResult.secret_types_available`
-    **THE SURVIVAL DENOMINATOR.** Distinct ``secret_type`` values this unit had
-    a searchable needle for — exactly the number of cells the unit could
-    contribute. Populated on every outcome that got as far as parsing a keylog,
-    including ``unreadable`` and ``unsupported_format``, so the matrix can say
-    how many cells a refused or unreadable unit *would* have carried.
-:attr:`DumpScanResult.secret_types_searched`
-    How many of those were actually probed: equal to
-    ``secret_types_available`` on :data:`SCAN_OUTCOME_OK`, and ``0`` on every
-    other outcome. "Could have looked" versus "did look".
-:attr:`DumpScanResult.secrets_available`
-    Raw keylog ENTRIES — ``len(secrets)``, mirroring
-    :attr:`core.keylog.KeylogParseResult.secrets_available` and
-    :attr:`engine.truth_labels.DumpTruth.secrets_available` value-for-value.
-    Provenance, NOT a denominator, despite what the first of those two calls
-    itself in its own docstring: at THIS grain "denominator" means cells, and
-    an entry is not a cell.
-
-The two diverge whenever a run's keylog declares one secret type twice, and
-whenever an entry is dropped for an empty needle
-(:attr:`DumpScanResult.secrets_skipped_empty`). On the measured corpus they
-never diverge: a TLS1.2 keylog declares exactly ``{CLIENT_RANDOM}`` and a
-TLS1.3 keylog exactly five types, with no repeats. That is precisely why this
-had to be settled BEFORE the sweep — today's data cannot tell the two apart, so
-a matrix wired to ``secrets_available`` would look correct until a corpus that
-repeats a type arrived, and would then silently over-state the denominator
-(under-stating every published survival fraction) with no symptom.
-
-NOTE FOR THE SWEEP DRIVER (plan item 3f-bis) — two VALUE, not schema, gaps
---------------------------------------------------------------------------
-Neither is fixable here; both are the driver's to close, and both are recorded
-here because this is the file its author will be reading.
-
-(a) ``run_id`` IS THE DRIVER'S TO MINT, AND MUST BE PASSED TWICE.
-    :meth:`engine.project_db.ProjectDB.add_survival_batch` takes ``run_id``
-    POSITIONALLY and ``_survival_payload_row`` writes that positional value
-    into the column — it never reads ``row["run_id"]``. This module copies the
-    ``run_id`` it was given onto every observation, so it reaches
-    ``results.jsonl``. If the driver passes one value to ``scan_dump_unit`` and
-    a different one (or none) to ``add_survival_batch``, the JSONL and the DB
-    disagree about which ``analysis_runs`` row the observations belong to, with
-    nothing raising. Pass THE SAME value both ways.
-
-(b) ``dump_id`` IS ALWAYS ``""`` HERE. Nothing in the scan resolves a ``dumps``
-    row, so every observation carries the empty default. That is harmless while
-    the matrix joins on ``dump_path`` (which is required and validated), but a
-    matrix that ever joins on ``dump_id`` gets one bucket for the whole corpus.
-    Closing it is a VALUE change — the column already exists — so the driver can
-    backfill it without a ``survival`` schema change; it would still be an
-    observation-shape change, and therefore still a
-    :data:`OBSERVATION_RECORD_VERSION` bump plus a re-sweep, once rows exist.
-
-WHY THESE PARTICULAR CALLS
---------------------------
-* :func:`core.dump_source.find_first_in`, never ``source.find_first``.
-  ``find_first`` is deliberately NOT on the ``runtime_checkable``
-  :class:`core.dump_source.DumpSource` Protocol (widening it would break
-  ``isinstance`` for every duck-typed source), and ``find_first_in`` is the
-  sanctioned entry point that falls back to ``find_all`` for sources predating
-  it.
-* Never ``read_all()``. It is NOT part of the ``DumpSource`` contract (a
-  duck-typed source may lack it), on gcore and the regioned-raw sources it
-  returns the ``"vas"`` view while ``find_first`` defaults to ``"raw"``, and it
-  materialises up to 85 MB per dump.
-* Never :class:`core.dump_io.DumpReader` directly. ``mmap.find(sub)`` defaults
-  its start to the mapping's CURRENT FILE POSITION, so a bare ``.find()`` after
-  anything that advanced the mapping reports a present secret as absent
-  (measured on a real corpus dump at offset 585148). That hazard is handled
-  only inside :func:`core.dump_io.find_first_offset`.
-* Never ``SearchCorrelator.search_all`` (``read_all``-based) and never
-  :func:`engine.truth_labels.locate_keylog_truth` (that is ``find_all`` — a
-  full scan per secret; presence wants one early-exiting find).
-* ``view`` is not forwarded unless a caller deliberately passes one, so every
-  source keeps its own default view (``"raw"`` for :class:`RawDumpSource`,
-  ``"vas"`` for :class:`MslDumpSource`). Passing ``view="raw"`` blindly would
-  silently switch an ``.msl`` unit from its VAS projection to container bytes.
-* Secrets resolve PER RUN, from ``<run_dir>/keylog.csv``, by construction —
-  there is no "first run" to inherit from, which is what dissolves the
-  ``AnalysisPipeline.analyze_library`` run-0-secrets defect here rather than
-  reproducing it. The keylog is read through
-  :func:`engine.truth_labels.keylog_secrets_for_run`, which returns a TYPED
-  parse status: ``core.keylog`` swallows every exception and returns ``[]``, so
-  without that status an unreadable keylog is indistinguishable from a run that
-  genuinely logged nothing — a silent zero in the denominator.
-
-MAPPING A ``SweepUnit`` ONTO THIS FUNCTION
-------------------------------------------
-The driver owns this mapping; it is spelled out so it cannot be guessed wrong::
-
-    scan_dump_unit(
-        unit.dump_path, unit.run_dir,
-        sweep_id=sweep_id,
-        unit_key=unit.unit_key,
-        run_id=run_id,                      # the analysis_runs row, driver-side
-        library=unit.library,
-        protocol_version=unit.protocol_version,
-        library_version=unit.library_version,
-        scenario=unit.scenario,
-        run_number=unit.run_number,
-        phase=unit.raw_phase,
-        canonical_phase=unit.canonical_phase,
-    )
-
-Note ``phase=unit.raw_phase``: ``survival.phase`` is the phase as written in
-the filename and ``survival.canonical_phase`` is the normalised label; both
-columns exist precisely because the corpus's phases are ragged and interleaved.
+Contract 5 — denominator
+------------------------
+Use the number of distinct types with a searchable keylog value. This
+count is available even when a permitted search cannot take place.
+The number of keylog entries can be larger when a type occurs twice.
 """
 
 from __future__ import annotations
@@ -439,7 +255,7 @@ class DumpObservation:
 
     @property
     def writes_row(self) -> bool:
-        """Whether ``add_survival_batch`` will actually persist this row.
+        """Check whether ``add_survival_batch`` will actually persist this row.
 
         ``error`` rows are accepted by that writer and dropped: an errored
         attempt is not an observation. This module never EMITS one (an errored

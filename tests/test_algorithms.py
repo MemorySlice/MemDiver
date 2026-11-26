@@ -78,15 +78,10 @@ def test_entropy_scan_empty():
 
 
 def test_merge_overlapping_non_adjacent_overlap():
-    """A later match overlapping an earlier (non-adjacent) kept match must be
-    merged, not survive and inflate the count.
+    """Collapse a cluster of overlapping matches to the strongest interval.
 
-    Layout: a wide high-confidence interval [0, 50) is kept; a second interval
-    [10, 30) is fully contained and must be dropped; a third interval [20, 40)
-    overlaps the first kept interval but does NOT overlap the most recently
-    inspected one ([10, 30) is discarded), yet still lies inside the cluster.
-    The buggy implementation compared only against ``merged[-1]`` and would
-    have wrongly retained the third interval.
+    The wide match covers both lower-confidence matches. Keep its
+    offset and length and report it once.
     """
     matches = [
         Match(offset=0, length=50, confidence=0.9, label="a"),
@@ -121,12 +116,7 @@ def test_merge_overlapping_keeps_higher_confidence():
 
 
 def test_registry_discover_skips_failing_algorithm(monkeypatch):
-    """One algorithm whose __init__ raises must not abort discovery of others.
-
-    Simulates pkgutil/importlib yielding a module that exposes a healthy and a
-    broken BaseAlgorithm subclass; the registry should register the healthy one
-    and skip the broken one rather than aborting the whole walk.
-    """
+    """Register healthy algorithms even if another constructor raises an exception."""
     import types
     import memdiver.algorithms.registry as registry_mod
 

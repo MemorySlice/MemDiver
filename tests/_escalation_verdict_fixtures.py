@@ -1,27 +1,16 @@
-"""Deterministic inputs that make a REAL pipeline run end with each escalation verdict.
+"""Build deterministic inputs for the four pipeline escalation verdicts.
 
-Shared by ``tests/test_pipeline_escalation_verdicts.py`` (backend, ``run_pipeline``
-inline) and ``tests/e2e/fixtures/escalation/generate.py`` (the committed dumps the
-``pipeline-escalation-verdicts`` Playwright spec runs through the web UI), so the
-two can never drift apart. Built on ``tests/test_pipeline_runner._make_raw_dump``:
-1 KiB raw dumps, the 32-byte key window at offset 256, dump 0 is the reference.
+The backend and browser tests share 1 KiB raw dumps, with a 32-byte
+key window at offset 256 in the reference. Each case enables escalation
+and makes the initial verification miss.
 
-Every case opts into ``escalate`` and makes brute-force miss, so the escalation
-stage runs and its verdict is the run's verdict:
-
-* ``recovered``  -- the key window alternates ``KEY`` / ``KEY+128`` across the four
-  dumps: per-byte variance exactly 64**2 = 4096 >= the shipped floor 3000, so the
-  default floor's candidate set contains it. Brute-force reduces at
-  ``min_variance=20000`` (above any byte's possible 4-dump variance), finds no
-  candidate, and the floor-free escalation finds the key inside the default set.
-* ``floor_too_high`` -- the existing diluted fixture: dumps 1..3 hold ``KEY+113``,
-  per-byte variance 3*113**2/16 ~ 2394 < 3000; brute-force at the default floor
-  misses it and the escalation finds it below the floor (tier ``phi0``).
-* ``absent``     -- the usual random-key dumps and an oracle that rejects every
-  candidate: the escalation sweeps the whole maximal set without a hit.
-* ``inconclusive`` -- an oracle that accepts everything and a reduce that leaves
-  brute-force no candidate: the escalation's oracle self-test sees random
-  buffers accepted, so it refuses to call a no-hit ABSENT (reason ``oracle``).
+* ``recovered`` uses a key-window variance of 4,096 with a deliberately
+  restrictive initial reduction. Escalation reaches the default tier.
+* ``floor_too_high`` uses a key-window variance below the default floor.
+  Escalation recovers the key in the lower tier.
+* ``absent`` uses an oracle that rejects every candidate.
+* ``inconclusive`` uses an oracle that also accepts random controls,
+  which prevents a reliable absence verdict.
 """
 
 from __future__ import annotations

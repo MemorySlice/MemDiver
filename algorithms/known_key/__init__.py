@@ -1,1 +1,1 @@
-"""Known-key algorithms - require ground truth secrets."""
+"""Search captured memory for known values."""

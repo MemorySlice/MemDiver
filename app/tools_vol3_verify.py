@@ -1,10 +1,4 @@
-"""``verify_vol3_plugin`` (D3: verifying the emitted plugin).
-
-Moved verbatim out of :mod:`memdiver.app.tools_pipeline` (move-only split, H12).
-Still importable from ``memdiver.app.tools_pipeline``, which re-exports every
-name defined here. A test that patches a name THIS module looks up must patch
-``memdiver.app.tools_vol3_verify``, not the facade.
-"""
+"""Verify a generated Volatility 3 plugin across a set of dumps."""
 
 from __future__ import annotations
 
@@ -348,7 +342,7 @@ def _verify_plugin_row(
 
 
 def _verify_row_degraded(run: Dict[str, Any]) -> bool:
-    """True when a verified row did NOT cover any bytes.
+    """Return true when a verified row did NOT cover any bytes.
 
     The quiet false-absence channel, and the same one
     :func:`_yara_row_degraded` guards: a view that sizes to 0 — an empty file,
@@ -570,22 +564,12 @@ def _verify_plugin_module_stem(source: str) -> str:
 def _verify_plugin_runtime(
     *, mode: str, vol_bin: Optional[str], vol_python: Optional[str],
 ) -> Dict[str, Any]:
-    """Resolve BOTH runtimes and describe them, before a single dump is opened.
+    """Describe both Volatility 3 runtimes before opening the dumps.
 
-    The returned block is the part of the payload that makes a verification
-    actionable, and it is not optional decoration. Three Volatility3 trees
-    commonly coexist on one machine and they disagree; on this one the PyPI
-    package MemDiver imports is 2.27.0 while the author's checkout answers
-    2.27.1 as a script (and 2.28.2 to a bare ``import``, from the same venv,
-    because an editable install's finder points at a sibling). A row that says
-    "1 hit at 370672" without saying which framework produced it cannot be
-    reproduced, so ``framework_version`` is resolved for both runtimes and
-    ``versions_agree`` states the answer rather than leaving it to be eyeballed.
-
-    The launcher's version is read by :func:`engine.vol3_subproc.probe_version`,
-    which probes WITH ``cwd`` set to the launcher's own directory. Do not
-    "simplify" that away: the script directory shadows the editable finder, so
-    it is the only invocation whose answer matches what ``vol.py`` will load.
+    Report the imported framework version and the launcher version as
+    separate values. Probe the launcher in its own directory so the probe
+    uses the same package resolution as a plugin run. Set
+    ``versions_agree`` to ``None`` when either version is unknown.
     """
     from memdiver.engine import vol3_subproc
     from memdiver.engine.vol3_verify import HAS_VOLATILITY3, framework_version
@@ -643,7 +627,7 @@ def _verify_plugin_diagnostics(
     include_hits: bool,
     pid: Optional[int],
 ) -> List[Diagnostic]:
-    """Everything qualifying the numbers above, in the order it should be read."""
+    """Report limits on interpreting plugin verification results."""
     diagnostics: List[Diagnostic] = []
 
     if verdict == VERIFY_NOT_RUN:

@@ -138,6 +138,29 @@ Every command prints a JSON payload, or writes it with `-o FILE`.
 result.
 :::
 
+## Compare processes from an image folder
+
+Select a folder of memory images in the import wizard. To extract captures
+for comparison or a Key Hunt, enter the kernel profile (ISF), the target
+process name, and the executable path inside the image. Select
+**Check captures**. Review matching PIDs, kernel profiles, and captured page
+counts before selecting images. Check ambiguous target matches and exclude
+images that cannot supply the target or have an incompatible profile.
+
+To prepare a Key Hunt, select at least two checked images. Each must have
+one matching PID and captured pages. Use the same profile for the selected
+images. Extract the matching processes. If extraction fails for an image,
+use its retry action and check the result.
+
+During the hunt, open **Image contributions** to see the PID and captured
+byte count for each input. The list shows whether MemDiver extracted or
+reused a process capture. For an excluded image, it gives the reason.
+
+In the kernel workspace, open **Process cross-check** to compare the PIDs
+reported by the available Volatility process sources. If a source is
+incomplete, a missing PID is marked unknown for that source. Review the
+source status before interpreting disagreements.
+
 ## Three ways to drive it
 
 **Web.** Start the server with `memdiver web`. In the **Memory image** panel

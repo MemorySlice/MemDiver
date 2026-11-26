@@ -193,7 +193,7 @@ def test_context_manager(tmp_path):
 
 
 def test_graceful_without_duckdb(tmp_path):
-    """When HAS_DUCKDB is False, all methods degrade to no-ops."""
+    """Return empty results from project database operations when DuckDB is unavailable."""
     with patch("memdiver.engine.project_db.HAS_DUCKDB", False):
         # Re-import not needed; we just instantiate and call open()
         # which checks HAS_DUCKDB at runtime
@@ -421,11 +421,9 @@ def _corpus_library(root, *, library="openssl", version="12", run_number=1):
 
 
 def _analyze_corpus_library(library_dir, project_db=None):
-    """Run the REAL pipeline over `_corpus_library`, verification on.
+    """Run the analysis pipeline with phase normalization and verification enabled.
 
-    ``normalize=True`` so a canonical phase is actually produced, and
-    ``verify_decryption=True`` so the hit is cryptographically confirmed —
-    the only path that fills the W5 proof ledger.
+    The proof ledger requires cryptographically confirmed hits.
     """
     from memdiver.engine.pipeline import AnalysisPipeline
     pipeline = AnalysisPipeline(project_db=project_db)
@@ -437,16 +435,11 @@ def _analyze_corpus_library(library_dir, project_db=None):
 
 @needs_duckdb
 def test_persist_report_from_the_real_serializer_lands_every_axis(tmp_path):
-    """The end-to-end shape check: real ANALYSIS -> real serializer -> real DB.
+    """Check the database rows produced by analysis and serialization.
 
-    This test used to hand-set every field it asserted (``value_hex``, the
-    axes, ``canonical_phase``) on a ``LibraryReport``/``SecretHit`` built for
-    the occasion, so all it proved was that the writer READ them. Nothing in
-    production WROTE any of them: no constructor of ``LibraryReport`` passed
-    an axis, and ``SecretHit.value_hex`` had zero producers. It now drives the
-    real :meth:`AnalysisPipeline.analyze_library` over a corpus-shaped tree,
-    so every value asserted below had to be produced before it could be
-    persisted.
+    Run the pipeline on a corpus-shaped fixture. Check the resulting
+    project and run axes, canonical phase, finding value, and proof
+    fields after persistence.
     """
     from memdiver.engine.results import AnalysisResult
     from memdiver.engine.serializer import serialize_result
@@ -528,11 +521,9 @@ def test_persist_report_writes_finding_axes(tmp_path):
 
 @needs_duckdb
 def test_persist_report_ground_truth_default_adds_no_rows_for_unverified(tmp_path):
-    """The flipped default is a no-op on the ordinary (unverified) path.
+    """Check that the default persistence path saves no truth labels for unverified hits.
 
-    This is the safety argument for defaulting ``persist_ground_truth_labels``
-    to True: only hits already carrying ``verified``/``confirmed`` are written,
-    and that is populated only when ``verify_decryption`` ran.
+    The ordinary run still writes its findings.
     """
     plain = [
         {"secret_type": "CLIENT_HANDSHAKE_TRAFFIC_SECRET",
@@ -566,13 +557,7 @@ def test_persist_report_ground_truth_default_records_confirmed(tmp_path):
 
 @needs_duckdb
 def test_persist_ground_truth_is_idempotent_across_reruns(tmp_path):
-    """Re-recording the same label must NOT inflate the truth denominator.
-
-    ``gt_id`` was a uuid, which makes ``ON CONFLICT`` inert, and
-    ``persist_ground_truth_labels`` now defaults to True — so simply analysing
-    the same dumps twice doubled the ledger every recall figure divides by.
-    The failure is invisible to the obvious check: both sides just get bigger.
-    """
+    """Check that persisting the same truth label twice keeps one row."""
     hit = {"secret_type": "CLIENT_RANDOM", "offset": 64, "length": 48,
            "value_hex": "1a" * 48, "verified": True,
            "dump_path": "/corpus/run0/pre_abort.dump"}
@@ -751,14 +736,7 @@ def _count(db, table):
 
 @needs_duckdb
 def test_add_survival_batch_twice_writes_one_row_per_cell(tmp_path):
-    """Re-running a sweep must not duplicate the observation ledger.
-
-    With a uuid primary key ``ON CONFLICT`` never fires, so a re-run or a resume
-    wrote a SECOND row for every cell. The damage is invisible to the obvious
-    check — ``runs_found <= runs_attempted <= runs_expected`` still holds with
-    both sides doubled — so the fractions look untouched while the counts behind
-    them are inflated.
-    """
+    """Check that repeating a survival batch keeps one row per observation."""
     with ProjectDB(tmp_path / "test.db") as db:
         rid = db.start_run(db.create_project("proj"))
         batch = [_survival_row(),
@@ -819,11 +797,7 @@ def test_survival_two_dumps_of_one_run_stay_separate_rows(tmp_path):
 
 @needs_duckdb
 def test_sweep_id_keeps_two_sweeps_of_one_dump_apart(tmp_path):
-    """``resolve_project_db()`` opens ONE global DB file.
-
-    Without ``sweep_id`` two corpora, or two sweep configurations over one
-    corpus, merge into a single indistinguishable pile of rows.
-    """
+    """Check that two sweep IDs can record different outcomes for the same dump."""
     with ProjectDB(tmp_path / "test.db") as db:
         rid = db.start_run(db.create_project("proj"))
         assert db.add_survival_batch(rid, [_survival_row()], sweep_id="ci-slice") == 1
@@ -850,9 +824,11 @@ def test_expected_secrets_sweep_id_separates_denominators(tmp_path):
 
 @needs_duckdb
 def test_survival_searched_without_present_is_rejected(tmp_path):
-    """A NULL ``present`` is worse than no row: it counts as attempted and as
-    neither found nor absent, because both ``WHERE present`` and
-    ``WHERE NOT present`` exclude NULL."""
+    """Reject a searched observation with no presence result.
+
+    The presence result must let the report count a searched row
+    as either found or absent.
+    """
 
     with ProjectDB(tmp_path / "test.db") as db:
         rid = db.start_run(db.create_project("proj"))
@@ -867,10 +843,7 @@ def test_survival_searched_without_present_is_rejected(tmp_path):
 
 @needs_duckdb
 def test_survival_unreadable_keeps_present_null_and_is_not_attempted(tmp_path):
-    """"Opened the dump and could not read it" is now expressible.
-
-    Before, a writer had to choose between a false absence claim and no row.
-    """
+    """Keep an unreadable observation with null presence outside the attempted total."""
     with ProjectDB(tmp_path / "test.db") as db:
         rid = db.start_run(db.create_project("proj"))
         row = _survival_row(status="unreadable", format_name="gcore")
@@ -888,8 +861,7 @@ def test_survival_unreadable_keeps_present_null_and_is_not_attempted(tmp_path):
 
 @needs_duckdb
 def test_survival_status_error_writes_no_row(tmp_path):
-    """An errored attempt is not an observation; recording one would let a
-    crash masquerade as evidence."""
+    """Exclude errored attempts from the observation ledger."""
     with ProjectDB(tmp_path / "test.db") as db:
         rid = db.start_run(db.create_project("proj"))
         rows = [_survival_row(status="error", present=None),
@@ -933,9 +905,10 @@ def test_survival_status_defaults_to_searched(tmp_path):
 
 @needs_duckdb
 def test_survival_records_format_and_searched_size(tmp_path):
-    """A ``✗`` from a region view / VAS projection searches a DIFFERENT byte
-    stream than a raw dump; without these two columns it is indistinguishable
-    from a real absence."""
+    """Store the input format and byte count of the searched view.
+
+    These fields identify the stream covered by the observation.
+    """
     with ProjectDB(tmp_path / "test.db") as db:
         rid = db.start_run(db.create_project("proj"))
         db.add_survival_batch(rid, [
@@ -960,9 +933,10 @@ def test_survival_format_columns_default_empty(tmp_path):
 
 @needs_duckdb
 def test_expected_secrets_records_dumps_in_run_and_keylog_status(tmp_path):
-    """33 corpus run directories hold zero ``.dump`` files and 31 of those have
-    a complete keylog. They must render as "no data WITH A REASON", not vanish
-    from the denominator."""
+    """Record an empty run and its successful keylog parse.
+
+    The report needs that row to account for a run with no dumps.
+    """
     with ProjectDB(tmp_path / "test.db") as db:
         rid = db.start_run(db.create_project("proj"))
         db.add_expected_secrets_batch(rid, [
@@ -1002,12 +976,10 @@ def test_expected_secrets_dumpless_columns_default(tmp_path):
 
 
 def _survival_row_that_fails_to_convert(**over):
-    """A survival row that passes the writer's own validation and then fails
-    inside DuckDB: `present` is a string, and the column is BOOLEAN.
+    """Build a row that reaches DuckDB and fails boolean conversion during the batch.
 
-    It has to get past `add_survival_batch` — the writer only rejects a MISSING
-    `present` — so that the failure happens during `executemany`, part-way
-    through the batch, rather than before a single row is written.
+    The row includes a presence value, so the writer's missing-value
+    check lets it reach the database.
     """
     return _survival_row(present="not-a-bool", **over)
 
@@ -1039,11 +1011,10 @@ def test_survival_batch_rolls_back_a_mid_batch_failure(tmp_path):
 
 @needs_duckdb
 def test_survival_mid_batch_failure_would_leave_a_row_without_the_transaction(tmp_path):
-    """Non-vacuity guard for the test above: prove the reproducer really does
-    commit a partial batch when nothing wraps it.
+    """Check that DuckDB can leave a partial batch without an explicit transaction.
 
-    Without this, deleting the writer's transaction wrapper would still leave
-    the rollback test green if DuckDB ever became atomic per-`executemany`.
+    The control confirms that the survival rollback test exercises
+    a failure after a row has been written.
     """
     import duckdb
 
@@ -1090,11 +1061,9 @@ def test_expected_secrets_batch_rolls_back_a_mid_batch_failure(tmp_path):
 # -- v3: the method vocabulary is CLOSED ----------------------------------
 
 def test_methods_vocabulary_is_pinned():
-    """``METHODS`` is an on-disk contract, not an implementation detail.
+    """Check the stored finding-method names and their constants.
 
-    Precision/recall is computed only over rows that were actually proven, and
-    that filter is a membership test against this tuple. Adding a member is a
-    deliberate act; renaming one silently reclassifies every stored row.
+    Reports use these values to select rows for scoring.
     """
     from memdiver.engine import project_db as pdb
 
@@ -1159,12 +1128,10 @@ def test_persist_ground_truth_rejects_an_unknown_method(tmp_path):
 # -- v3: the survival pass runs no decryption ------------------------------
 
 def test_survival_table_has_no_confirmed_by_column():
-    """The real invariant behind :data:`SURVIVAL_FORBIDDEN_CONFIRMED_BY`.
+    """Check that only ground truth has a confirmation-provenance column.
 
-    That tuple guards ``findings.metadata['confirmed_by']``. ``survival`` has no
-    such column AT ALL and must never gain one — the corpus survival pass proves
-    only "these keylog bytes are/are not in this dump"; it runs no decryption,
-    so it has no provenance to claim.
+    A survival observation records whether the logged bytes are present.
+    It does not perform decryption.
     """
     from memdiver.engine.project_db import _all_columns
 
@@ -1237,12 +1204,7 @@ def test_findings_persist_the_corpus_run_number(tmp_path):
 
 @needs_duckdb
 def test_sweep_control_plane_tables_accept_a_row(tmp_path):
-    """The ledger that fills these must only ever write ROWS.
-
-    A schema change discovered after 18,917 units have been swept means
-    re-running the sweep, not patching it — which is why the DDL lands here, in
-    the one item allowed to move the schema.
-    """
+    """Check that the sweep and unit tables accept planning and result rows."""
     from memdiver.engine.project_db import _all_columns, _insert_sql
 
     with ProjectDB(tmp_path / "test.db") as db:
@@ -1269,8 +1231,10 @@ def test_sweep_control_plane_tables_accept_a_row(tmp_path):
 
 @needs_duckdb
 def test_sweep_units_are_mutable_unlike_the_findings_tables(tmp_path):
-    """``sweeps`` / ``sweep_units`` are the documented exception to append-only:
-    a unit row is UPDATEd in place as it moves pending -> running -> done."""
+    """Update an existing sweep unit as it moves from pending to done.
+
+    The final state still has one unit row.
+    """
     from memdiver.engine.project_db import _all_columns, _insert_sql
 
     with ProjectDB(tmp_path / "test.db") as db:
@@ -1290,11 +1254,9 @@ def test_sweep_units_are_mutable_unlike_the_findings_tables(tmp_path):
 
 @needs_duckdb
 def test_pipeline_persist_report_writes_dump_rows(tmp_path):
-    """``AnalysisPipeline._persist_report`` fills the previously-unused dumps table.
+    """Check that pipeline persistence records the dump linked to its run.
 
-    ``add_dump`` had no production caller at all, so every persisted run used to
-    have zero dumps attached. The ``(run, dump)`` pairs the pipeline already
-    builds now supply real ``dump_id``s, ``run_number``s and sidecar paths.
+    Verify dump identity, path, format, size, and phase metadata.
     """
     from memdiver.core.models import DumpFile, RunDirectory
     from memdiver.engine.pipeline import AnalysisPipeline
@@ -1365,11 +1327,10 @@ def test_pipeline_persist_report_writes_dump_rows(tmp_path):
 
 @needs_duckdb
 def test_pipeline_persist_report_records_verified_hits_as_ground_truth(tmp_path):
-    """The ``verify_decryption`` path finally reaches the W5 ledger.
+    """Check that verified findings create a ground-truth row.
 
-    ``_persist_report`` wrote no ``ground_truth`` row at all, so the ONLY
-    pipeline path that produces cryptographically-confirmed key locations never
-    recorded one.
+    The row records the verified bytes, cipher, method, and dump
+    coordinates. The unverified hit remains a finding.
     """
     from memdiver.core.models import DumpFile, RunDirectory
     from memdiver.engine.pipeline import AnalysisPipeline
@@ -1426,11 +1387,7 @@ def test_pipeline_persist_report_records_verified_hits_as_ground_truth(tmp_path)
 
 @needs_duckdb
 def test_pipeline_persist_report_honours_a_custom_keylog_filename(tmp_path):
-    """``_keylog_path`` used to probe the built-in default and nothing else.
-
-    A corpus whose sidecar is not named ``keylog.csv`` therefore persisted
-    ``keylog_path = ""`` even though discovery had just read the real file.
-    """
+    """Check that persistence records the keylog filename used by discovery."""
     from memdiver.core.models import DumpFile, RunDirectory
     from memdiver.engine.pipeline import AnalysisPipeline
     from memdiver.engine.results import LibraryReport
@@ -1465,11 +1422,7 @@ def test_pipeline_persist_report_honours_a_custom_keylog_filename(tmp_path):
 
 @needs_duckdb
 def test_pipeline_persist_report_rolls_back_a_failed_write(tmp_path):
-    """One transaction: a failure part-way leaves no half-written project.
-
-    ``analyze_library`` swallows this exception, so without the rollback the
-    silent outcome was a project + run row carrying only some of their rows.
-    """
+    """Check that a failed persist rolls back the project, run, and dump rows."""
     from memdiver.core.models import DumpFile, RunDirectory
     from memdiver.engine.pipeline import AnalysisPipeline
     from memdiver.engine.results import LibraryReport
@@ -1557,20 +1510,11 @@ class _RollbackHostileConn:
 
 @needs_duckdb
 def test_pipeline_persist_report_does_not_swallow_a_failed_rollback(tmp_path):
-    """A ROLLBACK that itself fails must SURFACE, not vanish.
+    """Check that a rollback failure reaches the caller.
 
-    ``_persist_report`` used to issue a raw ``BEGIN`` on ``db._conn`` and wrap
-    its own ``ROLLBACK`` in ``except Exception: logger.debug(...)``. When that
-    rollback threw, the original error was re-raised and the rollback failure
-    disappeared — leaving the connection inside an OPEN TRANSACTION. Every
-    later ``_persist_report`` then died at ``BEGIN``, ``analyze_library``
-    swallowed that too, and the process silently lost all persistence for the
-    rest of its life behind one ``logger.warning``.
-
-    Routing through :meth:`ProjectDB._transaction` — the context manager the
-    class already uses for its own batch writers — is what makes the failure
-    visible. The assertion below is exactly that difference: the error that
-    escapes is the ROLLBACK's, not the write's.
+    A connection proxy raises during rollback. The caller must see
+    that exception because failure to roll back can leave the
+    transaction open.
     """
     from memdiver.core.discovery import RunDiscovery
     from memdiver.engine.pipeline import AnalysisPipeline
@@ -1599,13 +1543,9 @@ def test_pipeline_persist_report_does_not_swallow_a_failed_rollback(tmp_path):
 
 @needs_duckdb
 def test_analyze_library_persists_the_verified_key_bytes(tmp_path):
-    """The W5 proof ledger records real key bytes, not empty proofs.
+    """Check that the persisted finding and truth label carry the verified bytes.
 
-    ``SecretHit.value_hex`` had ZERO production writers, so every
-    ``ground_truth`` row the verify path wrote landed with ``key_hex = NULL``,
-    ``value_hex = ''`` and ``cipher = NULL``: the row count looked healthy and
-    the evidence was not in it. ``_verify_hits`` already held the bytes it
-    decrypted with — it read them, checked them, and threw them away.
+    Also check the cipher, confirmation method, and located offset.
     """
     library_dir = _corpus_library(tmp_path)
     with ProjectDB(tmp_path / "test.db") as db:
@@ -1631,14 +1571,7 @@ def test_analyze_library_persists_the_verified_key_bytes(tmp_path):
 
 @needs_duckdb
 def test_analyze_library_stamps_the_corpus_axes_on_the_report(tmp_path):
-    """The report a caller READS carries the axes, not just the DB row.
-
-    ``LibraryReport`` grew five axis fields and ``serialize_report`` emits
-    them, but neither production constructor passed any of them: a normalized
-    run whose phase held a canonical value still serialized
-    ``canonical_phase=''``, ``scenario=''``, ``protocol=''``,
-    ``library_version='unknown'``.
-    """
+    """Check that the serialized report and its hits carry the corpus axes and phase."""
     from memdiver.engine.serializer import serialize_report
 
     report = _analyze_corpus_library(_corpus_library(tmp_path))
@@ -1658,15 +1591,7 @@ def test_analyze_library_stamps_the_corpus_axes_on_the_report(tmp_path):
 
 @needs_duckdb
 def test_pipeline_persist_report_resolves_a_corpus_shaped_run(tmp_path):
-    """``_resolve_axes``' SUCCESS branch, which nothing else reaches.
-
-    Every other ``_persist_report`` test in this file puts its run directory
-    straight under ``tmp_path``, where ``axes_from_run_dir`` returns ``None``
-    and only the fallback runs. Here the tree conforms, so the real axes are
-    resolved — and a hand-built report carrying only the column defaults must
-    still get them, because ``_persisted_axes`` falls back to resolution for a
-    report nothing stamped.
-    """
+    """Resolve missing report axes from the corpus-shaped run path when persisting."""
     from memdiver.core.discovery import RunDiscovery
     from memdiver.engine.pipeline import AnalysisPipeline
     from memdiver.engine.results import LibraryReport
@@ -1696,10 +1621,9 @@ def test_pipeline_persist_report_resolves_a_corpus_shaped_run(tmp_path):
 
 @needs_duckdb
 def test_pipeline_persist_report_prefers_the_axes_the_report_carries(tmp_path):
-    """A stamped report is written as-is; the DB never re-resolves behind it.
+    """Persist the axes supplied by the report.
 
-    ``analyze_library`` resolves the axes once and stamps them on the report,
-    so the report a caller reads and the row written here cannot disagree.
+    The test uses report values that differ from the paths' axes.
     """
     from memdiver.core.discovery import RunDiscovery
     from memdiver.engine.pipeline import AnalysisPipeline
@@ -1815,12 +1739,9 @@ def test_producer_ledger_bridge_handles_a_non_corpus_dump(tmp_path):
 
 @needs_duckdb
 def test_producer_ledger_bridge_on_the_real_corpus_tree(tmp_path):
-    """Same bridge, against a dump that really exists on disk.
+    """Check that the ledger bridge resolves axes from a real corpus path.
 
-    The other two cases resolve axes from a path string. This one proves the
-    resolution also survives the filesystem probes ``axes_from_dump_path`` makes
-    (the run's ``meta.json`` / ``keylog.csv`` sidecars). Skips cleanly when the
-    private corpus is not present.
+    The private fixture also exercises lookup of the run's sidecar files.
     """
     if not Path(_CORPUS_DUMP).is_file():
         pytest.skip(f"corpus dump not present: {_CORPUS_DUMP}")
@@ -1846,17 +1767,11 @@ def test_producer_ledger_bridge_on_the_real_corpus_tree(tmp_path):
 
 @needs_duckdb
 def test_survival_without_dump_path_is_rejected_not_silently_collapsed(tmp_path):
-    """The defect this replaces would have destroyed the published result.
+    """Reject survival observations that omit the dump path.
 
-    The PRIMARY KEY was built from ``unit_key or dump_path or dump_id`` while
-    the UNIQUE index is ``(sweep_id, dump_path, secret_type)``. Those are
-    DIFFERENT KEYS: a caller supplying a distinct ``dump_id`` but no
-    ``dump_path`` got a distinct PK for every cell, so the PK never fired -- and
-    the index then collapsed all of them onto ``(sweep, '', secret_type)``.
-
-    On the real corpus shape (11,141 TLS1.3 dumps x 5 secret types + 7,776
-    TLS1.2 x 1 = 63,481 cells) SIX rows survived, 63,475 were dropped, and the
-    writer returned 63,481. No exception, no log line.
+    The ledger uses the path to distinguish observations for different
+    dumps in the same sweep. This check prevents observations with
+    the same secret type from collapsing into one row.
     """
 
     rows = []
@@ -1877,10 +1792,9 @@ def test_survival_without_dump_path_is_rejected_not_silently_collapsed(tmp_path)
 
 @needs_duckdb
 def test_survival_error_rows_may_omit_the_dump_path(tmp_path):
-    """``status='error'`` writes no row, so it has no cell to identify.
+    """Allow an errored entry to omit its dump path.
 
-    Rejecting it would make a caller that hands the writer a whole batch and
-    lets it drop the failures -- the documented usage -- impossible.
+    The batch writer skips that entry and stores the valid observation.
     """
     with ProjectDB(tmp_path / "test.db") as db:
         rid = db.start_run(db.create_project("proj"))
@@ -1895,13 +1809,9 @@ def test_survival_error_rows_may_omit_the_dump_path(tmp_path):
 
 @needs_duckdb
 def test_survival_resume_corrects_a_wrong_observation(tmp_path):
-    """A resume that CORRECTS a reading must win, not lose to the stale row.
+    """Check that a resumed sweep can correct an existing survival observation.
 
-    ``ON CONFLICT DO NOTHING`` keeps whatever is already on disk. That is only
-    equivalent to a re-insert when the re-submitted row is BYTE-IDENTICAL, which
-    a resume cannot guarantee: a first pass that recorded ``present = FALSE``
-    and a second that finds the secret four times had its correction accepted,
-    counted in the return value, and thrown away.
+    The updated row replaces the presence result, count, and first offset.
     """
     with ProjectDB(tmp_path / "test.db") as db:
         rid = db.start_run(db.create_project("proj"))
@@ -1976,11 +1886,10 @@ def test_expected_secrets_resume_corrects_a_stale_denominator_row(tmp_path):
 
 @needs_duckdb
 def test_survival_rejects_an_empty_sweep_id(tmp_path):
-    """Two sweeps over one dump merged, and the SECOND lost to the FIRST.
+    """Require an explicit sweep ID for survival observations.
 
-    ``resolve_project_db()`` opens ONE global database file, so a full-corpus
-    publication run written with ``sweep_id=''`` collided with a five-run CI
-    slice written earlier with ``sweep_id=''``.
+    A shared database needs separate IDs to store observations from
+    different sweeps of the same dump.
     """
 
     with ProjectDB(tmp_path / "test.db") as db:
@@ -2043,14 +1952,10 @@ def test_a_healthy_database_reports_no_degraded_indexes(tmp_path):
 
 @needs_duckdb
 def test_a_database_that_cannot_build_its_unique_index_says_so(tmp_path):
-    """``_ensure_indexes`` warns and continues -- correct, but not a signal.
+    """Check that the database reports a uniqueness index it cannot build.
 
-    A database that opened without ``survival_cell_unique`` runs WITHOUT the
-    uniqueness guarantee: every ``ON CONFLICT`` on that arbiter degrades, the
-    same (dump, secret_type) can hold two CONTRADICTORY rows, and the condition
-    is self-perpetuating -- once one duplicate exists the index can never build
-    again. One WARNING at ``open()`` is the only trace in the whole process
-    lifetime, and nothing downstream can branch on a log record.
+    The fixture inserts duplicate survival cells before reopening.
+    The database remains available and exposes the degraded index.
     """
     import duckdb
 
@@ -2087,15 +1992,7 @@ def test_a_database_that_cannot_build_its_unique_index_says_so(tmp_path):
 @needs_duckdb
 @pytest.mark.parametrize("smuggled", [0, None, []])
 def test_add_finding_rejects_a_falsy_non_string_method(tmp_path, smuggled):
-    """``if method and ...`` waved through every falsy value, not just ``""``.
-
-    ``method=0`` stored the STRING ``'0'`` -- a non-empty method outside the
-    closed vocabulary, missed by both ``WHERE method = ''`` and
-    ``WHERE method = 'oracle'``. ``method=None`` stored SQL NULL, which is
-    excluded by ``WHERE method = ''`` AND by ``WHERE method <> 'oracle'`` --
-    the exact NULL trap ``survival.status`` was introduced to close one table
-    over.
-    """
+    """Reject falsy non-string values in the finding method field."""
 
     with ProjectDB(tmp_path / "test.db") as db:
         rid = db.start_run(db.create_project("proj"))
@@ -2118,8 +2015,7 @@ def test_add_findings_batch_rejects_a_falsy_non_string_method(tmp_path, smuggled
 
 @needs_duckdb
 def test_the_empty_string_method_stays_legal(tmp_path):
-    """The exemption is for ``""`` alone -- it is the column default and means
-    "the writer did not classify this row", which every pre-v3 row holds."""
+    """Allow the empty method string for unclassified findings."""
     with ProjectDB(tmp_path / "test.db") as db:
         rid = db.start_run(db.create_project("proj"))
         assert db.add_finding(rid, "CLIENT_RANDOM", method="") != ""
@@ -2131,13 +2027,9 @@ def test_the_empty_string_method_stays_legal(tmp_path):
 
 @needs_duckdb
 def test_expected_identity_separates_library_versions_and_scenarios(tmp_path):
-    """``(library, protocol_version, run_number)`` is unique on TODAY's corpus.
+    """Keep distinct library builds and scenarios in the expected-secret ledger.
 
-    It stops being unique the day a second library build or a second scenario
-    per protocol lands -- a silent denominator collapse by a factor of
-    #versions x #scenarios (measured: 6 distinct runs folded to 1 row). And
-    ``survival`` keys on the full dump path, so it would NOT collapse with it:
-    the numerator and the denominator would then count different things.
+    The test writes six run identities for the same protocol and run number.
     """
     with ProjectDB(tmp_path / "test.db") as db:
         rid = db.start_run(db.create_project("proj"))
@@ -2157,9 +2049,7 @@ def test_expected_identity_separates_library_versions_and_scenarios(tmp_path):
 
 @needs_duckdb
 def test_expected_identity_honours_an_explicit_run_key(tmp_path):
-    """A caller with a better corpus-run identity than the axes may pass one,
-    and it OVERRIDES them -- two rows whose axes differ but whose ``run_key``
-    agrees are the same denominator cell."""
+    """Use an explicit run key when resolving duplicate denominator rows."""
     with ProjectDB(tmp_path / "test.db") as db:
         rid = db.start_run(db.create_project("proj"))
         assert db.add_expected_secrets_batch(rid, [
@@ -2174,8 +2064,7 @@ def test_expected_identity_honours_an_explicit_run_key(tmp_path):
 # -- C9: the sweep control plane has a writer API ------------------------
 
 def test_sweep_status_vocabularies_are_pinned():
-    """Both are on-disk contracts: a resume decides what to re-run by comparing
-    against them, so one typo'd status makes a finished unit look pending."""
+    """Check the stored state names for sweeps and sweep units."""
     from memdiver.engine.project_db import SWEEP_STATUSES, SWEEP_UNIT_STATUSES
 
     assert SWEEP_STATUSES == ("pending", "running", "completed", "failed",
@@ -2186,8 +2075,7 @@ def test_sweep_status_vocabularies_are_pinned():
 
 @needs_duckdb
 def test_start_sweep_records_the_filter_set(tmp_path):
-    """The filter set is what stops a five-run CI slice being published as a
-    2,600-run full-corpus result: both write the same SHAPE of rows."""
+    """Record the planned coverage and selection filters when a sweep starts."""
     with ProjectDB(tmp_path / "test.db") as db:
         sid = db.start_sweep(corpus_label="tls_dumps", corpus_id="digest",
                              config_digest="cfg", max_units=5,
@@ -2207,9 +2095,7 @@ def test_start_sweep_records_the_filter_set(tmp_path):
 
 @needs_duckdb
 def test_sweep_filters_are_json_not_comma_joined(tmp_path):
-    """A library or version token containing the separator would otherwise
-    re-parse into two filters -- a sweep that covered a different slice than
-    the one recorded."""
+    """Round-trip a filter containing a comma through the stored JSON list."""
     import json
 
     with ProjectDB(tmp_path / "test.db") as db:
@@ -2220,8 +2106,7 @@ def test_sweep_filters_are_json_not_comma_joined(tmp_path):
 
 @needs_duckdb
 def test_start_sweep_is_idempotent_and_keeps_created_at(tmp_path):
-    """A resume re-declares its sweep on startup; that must refresh the plan,
-    not mint a second sweep."""
+    """Refresh a resumed sweep's plan without changing its creation time."""
     with ProjectDB(tmp_path / "test.db") as db:
         db.start_sweep(sweep_id="sw", units_planned=5, status="pending")
         created = db._ibis.table("sweeps").execute() \
@@ -2236,10 +2121,11 @@ def test_start_sweep_is_idempotent_and_keeps_created_at(tmp_path):
 
 @needs_duckdb
 def test_sweep_unit_moves_through_its_states_in_place(tmp_path):
-    """The documented exception to append-only: a unit row is UPDATEd as it
-    moves pending -> running -> done, which is the whole point of a watermark.
-    Appending a row per transition would make "how far did this sweep get" a
-    max() over history instead of a lookup."""
+    """Check that one sweep-unit row records the start and finish.
+
+    The same row stores its attempt number, input digest, output
+    coordinates, and timestamps.
+    """
     with ProjectDB(tmp_path / "test.db") as db:
         sid = db.start_sweep(sweep_id="sw", units_planned=1)
         uid = db.record_sweep_unit_start(
@@ -2269,8 +2155,7 @@ def test_sweep_unit_moves_through_its_states_in_place(tmp_path):
 
 @needs_duckdb
 def test_a_retry_does_not_erase_the_previous_watermark(tmp_path):
-    """A retry that crashes before producing a watermark must not wipe the
-    one the previous attempt wrote."""
+    """Keep the previously recorded output coordinates when a retry starts."""
     with ProjectDB(tmp_path / "test.db") as db:
         sid = db.start_sweep(sweep_id="sw")
         db.record_sweep_unit_start(sid, "u1", attempt=1)
@@ -2284,8 +2169,7 @@ def test_a_retry_does_not_erase_the_previous_watermark(tmp_path):
 
 @needs_duckdb
 def test_record_sweep_unit_done_works_without_a_prior_start(tmp_path):
-    """A driver that crashed between claiming a unit and finishing it can still
-    record the outcome."""
+    """Record a failed unit without a prior start row."""
     with ProjectDB(tmp_path / "test.db") as db:
         sid = db.start_sweep(sweep_id="sw")
         db.record_sweep_unit_done(sid, "u1", status="failed")
@@ -2295,8 +2179,7 @@ def test_record_sweep_unit_done_works_without_a_prior_start(tmp_path):
 
 @needs_duckdb
 def test_finish_sweep_closes_the_row(tmp_path):
-    """A sweep left in ``running`` forever is indistinguishable from one still
-    in flight, and its partial ledger reads as a finished one."""
+    """Record the terminal sweep status and its finish time."""
     with ProjectDB(tmp_path / "test.db") as db:
         sid = db.start_sweep(sweep_id="sw")
         db.finish_sweep(sid, status="cancelled")
@@ -2345,10 +2228,7 @@ def test_sweep_writers_degrade_without_duckdb(tmp_path):
 # -- C10: "|" is not a safe separator for path components ----------------
 
 def test_row_identity_is_injective_over_separator_containing_parts():
-    """``"|".join`` is not injective once a component can contain ``"|"`` --
-    and these components are dump paths and library names, which can.
-    ``("a", "b|c", "t")`` and ``("a|b", "c", "t")`` hashed to the SAME id, so
-    two genuinely different cells silently became one row."""
+    """Check that separators inside an identity component preserve component boundaries."""
     from memdiver.engine.project_db import _row_identity
 
     assert _row_identity("a", "b|c", "t") != _row_identity("a|b", "c", "t")
@@ -2363,8 +2243,7 @@ def test_row_identity_is_injective_over_separator_containing_parts():
 
 @needs_duckdb
 def test_unit_key_overrides_the_cell_key_of_the_primary_key(tmp_path):
-    """``cell_key = unit_key or dump_path or dump_id`` -- the first branch had
-    no test, so a change that dropped it would not have been caught."""
+    """Check that an explicit unit key changes the survival row's primary identity."""
     ids = {}
     for name, extra in (("with.db", {"unit_key": "openssl/13/run_3/pre_abort"}),
                         ("without.db", {})):
@@ -2378,8 +2257,7 @@ def test_unit_key_overrides_the_cell_key_of_the_primary_key(tmp_path):
 
 @needs_duckdb
 def test_two_unit_keys_resolving_to_one_dump_stay_one_row(tmp_path):
-    """The SECONDARY-index conflict path: this is the direction the PK cannot
-    catch, and it is what a re-run with a changed unit-key scheme looks like."""
+    """Update a survival row when different unit keys refer to the same cell."""
     with ProjectDB(tmp_path / "test.db") as db:
         rid = db.start_run(db.create_project("proj"))
         db.add_survival_batch(
@@ -2397,12 +2275,9 @@ def test_two_unit_keys_resolving_to_one_dump_stay_one_row(tmp_path):
 
 
 def test_row_identity_refuses_without_blake3(monkeypatch):
-    """``_row_identity`` is fixed BLAKE3 (via ``msl.hashing.hash_bytes``).
+    """Require BLAKE3 to calculate the stored row identity.
 
-    It used to fall back to sha256 without blake3, which made the SAME cell
-    resolve to DIFFERENT ids on two machines and broke the ``ON CONFLICT``
-    dedup across them. blake3 is a hard dependency, so a broken install now
-    refuses instead of writing a second id scheme into the ledger.
+    The same components must produce the same ID across installations.
     """
     import blake3
 

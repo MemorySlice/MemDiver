@@ -1,23 +1,13 @@
-"""Shared FastAPI route walk for tests that enumerate the app's endpoints.
-
-A plain loop over ``app.routes`` is not enough on FastAPI versions that keep
-each ``include_router`` call as a lazy ``_IncludedRouter`` entry: such a walk
-stops at the top level and sees only a handful of routes. Every test that
-needs the real endpoint list goes through :func:`iter_app_routes` instead.
-"""
+"""Enumerate FastAPI endpoints in tests across router representations."""
 
 from __future__ import annotations
 
 
 def iter_app_routes(app):
-    """Yield ``(route, path, methods)`` for every endpoint on *app*, flattened.
+    """Yield each endpoint with its effective path and methods.
 
-    Newer FastAPI keeps each ``include_router`` call as one lazy
-    ``_IncludedRouter`` entry in ``app.routes`` (prefix applied on the fly);
-    its public ``fastapi.routing.iter_route_contexts`` expands those into one
-    context per real endpoint with the prefixed path. Older FastAPI has no
-    such helper because ``include_router`` already copied every route,
-    prefix and all, straight into ``app.routes``.
+    Expand deferred routers through FastAPI's route iterator when available.
+    Older FastAPI versions already expand routers in ``app.routes``.
     """
     try:
         from fastapi.routing import iter_route_contexts

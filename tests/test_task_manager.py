@@ -1,10 +1,6 @@
-"""Tests for api.services.task_manager.
+"""Check process-backed task execution, cancellation, and recovery.
 
-Covers B3 of Phase 25's web-UI integration plan: real TaskManager with a
-process pool, cancellation, persistence, and restart recovery.
-
-The runners themselves live in ``tests/_task_runners.py`` so spawn can
-pickle them by dotted path.
+Use top-level runner functions so spawned workers can import them.
 """
 
 from __future__ import annotations
@@ -332,15 +328,10 @@ def _standalone_manager(
     max_workers: int = 2,
     teardown_grace_s: float = SHUTDOWN_GRACE_S,
 ):
-    """A started TaskManager whose teardown the TEST drives and times.
+    """Start a task manager that the test can shut down directly.
 
-    The module-level ``task_manager`` fixture delegates here; the tests below
-    enter it directly because they need to drive and time the teardown
-    themselves, which a fixture does after the test body has ended.
-
-    ``teardown_grace_s`` shortens the cooperative window for the tests that
-    park a ``stubborn_runner``: that runner exists to ignore cancellation, so
-    every one of the real 5 seconds is spent reaching a foregone conclusion.
+    The optional grace period controls teardown for tests with a
+    worker that ignores cancellation.
     """
     mgr = TaskManager(
         task_root=tmp_path / "tasks",
@@ -395,24 +386,12 @@ FAST_GRACE_S = 0.2
 
 @pytest.mark.timeout(90)
 def test_default_executor_shuts_down_with_task_running(tmp_path: Path):
-    """THE reported bug, reduced to one call.
+    """Check that asyncio's default executor can shut down during an active task.
 
-    uvicorn serves under ``asyncio.Runner``, whose ``close()`` calls
-    ``loop.shutdown_default_executor()``. On Python 3.11 that joins its threads
-    with NO timeout -- the ``timeout`` parameter only arrived in 3.12. The old
-    ``await loop.run_in_executor(None, future.result)`` parked one of those
-    threads for a task's whole duration, and the old unbounded
-    ``run_in_executor(None, q.get)`` parked a second one permanently. So this
-    call used to block until the pipeline finished, which is why Ctrl-C did
-    nothing and ``kill -9`` was the only way out.
-
-    The ``timeout`` marker matters: a regression makes this HANG (the cancelled
-    ``shutdown_default_executor`` still joins its helper thread in a ``finally``),
-    so without it a broken build would stall rather than fail.
-
-    The grace window is shortened because it is the CONTEXTMANAGER's teardown
-    that pays it here; the assertion under test is only that
-    ``shutdown_default_executor()`` returns at all.
+    Submit a task that keeps running. The default executor must still
+    return from shutdown. The test timeout bounds a regression in
+    which shutdown waits for a blocking executor thread. The shortened
+    worker grace applies to fixture teardown.
     """
     with _standalone_manager(tmp_path, teardown_grace_s=FAST_GRACE_S) as (mgr, loop):
         _submit_stubborn(mgr, loop)
@@ -423,18 +402,10 @@ def test_default_executor_shuts_down_with_task_running(tmp_path: Path):
 
 @pytest.mark.timeout(90)
 def test_shutdown_returns_while_stubborn_task_runs(tmp_path: Path):
-    """Teardown is bounded even against a worker that ignores cancellation.
+    """Check the shutdown time bound with a worker that ignores cancellation.
 
-    ``pool.shutdown(wait=False)`` does not stop a running worker, and
-    ``concurrent.futures.process._python_exit`` later joins it with no timeout
-    of its own -- so a worker left alive here is a hang merely relocated to
-    interpreter exit.
-
-    The BOUND is the point of this test, so it is computed from the grace
-    actually in force rather than slept through at full price. ``_reap_workers``
-    applies each escalation to ALL workers before waiting on any of them, so the
-    worst case is ``grace + 2 * WORKER_TERM_TIMEOUT_S`` regardless of how many
-    workers there are.
+    The bound depends on the cooperative grace and the two worker
+    termination waits.
     """
     # The window is injected rather than slept through, so pin the production
     # default here -- it is what the server actually ships with.

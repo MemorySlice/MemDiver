@@ -18,7 +18,7 @@ PRIMARY = "[anon:scudo:primary]"
 
 
 class FakeMemory:
-    """In-memory VaMemory stand-in; pages in *missing* read as uncaptured."""
+    """Read bytes from memory. Report pages in *missing* as uncaptured."""
 
     def __init__(self, heap: sh.SynthHeap, missing: Iterable[int] = ()):
         self.heap = heap

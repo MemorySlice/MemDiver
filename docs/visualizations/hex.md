@@ -9,12 +9,19 @@ Color-coded hex / ASCII dump viewer. Virtualized rows via `@tanstack/react-virtu
 
 ## Color classifications
 
-| Class | Meaning |
-|---|---|
-| `INVARIANT` | identical across all runs (structural constants, `.rodata`) |
-| `STRUCTURAL` | low variance; typically pointers that survive ASLR |
-| `POINTER` | mid variance; ASLR-shifted pointers |
-| `KEY_CANDIDATE` | high variance; possible cryptographic material |
+These labels describe variance at each aligned byte position. The default
+thresholds are:
+
+| Class | Byte variance |
+|---|---:|
+| `INVARIANT` | 0 |
+| `STRUCTURAL` | Greater than 0 and at most 200 |
+| `POINTER` | Greater than 200 and at most 3,000 |
+| `KEY_CANDIDATE` | Greater than 3,000 |
+
+Check pointer values against the memory map. Verify key candidates with
+independent evidence, such as an oracle. A variance class alone cannot
+establish the type or content of a value.
 
 ## Overlays
 

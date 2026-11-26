@@ -1,11 +1,7 @@
-"""Analysis-record CLI: ``memdiver annotations {list,add,supersede,retract}``.
+"""Read or change versioned case annotations for a specified capture.
 
-Thin adapters over the ``annotations.*`` producers in
-:mod:`memdiver.app.tools_annotations` (the same functions behind the REST
-routes and the MCP tools). ``--case`` is REQUIRED until the Case abstraction
-with a default directory lands (plan T1.8). Output is the producer payload as
-JSON (stdout, or ``-o FILE``); a :class:`CapabilityError` propagates to the CLI
-backstop, which prints one line and exits with the category's code.
+Pass the case directory and capture identifier to each command.
+Write JSON to stdout or the requested output file.
 """
 
 import argparse

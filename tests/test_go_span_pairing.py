@@ -1,10 +1,8 @@
-"""Synthetic tests of Go span signature pairing (R2 step 3).
+"""Check Go span signature pairing across synthetic processes.
 
-Each member is a fake Go process: a module ``/usr/bin/app`` (r-x text + rw-
-data) at a member-specific base and an anonymous arena whose spans sit at
-member-specific addresses. Spans are real :class:`GoSpan` records, the heap a
-real :class:`GoHeap`, so slot states come from ``freeindex`` / ``allocBits``
-exactly as on a parsed dump.
+The fixtures place spans at different addresses in each member.
+They use Go heap records so live and free slots come from
+``freeindex`` and ``allocBits``.
 """
 
 from __future__ import annotations
@@ -45,7 +43,7 @@ class _Memory:
 
 
 class _GoProc:
-    """A fake Go process; *index* moves its module and arena."""
+    """Build a test process whose module and arena addresses depend on *index*."""
 
     def __init__(self, index: int) -> None:
         self.mod = 0x5550_0000_0000 + index * 0x10_0000_0000
@@ -56,7 +54,7 @@ class _GoProc:
 
     def span(self, page: int, live: Sequence[int], spanclass: int = CLASS_128_NOSCAN,
              elemsize: int = ELEM) -> GoSpan:
-        """A one-page span at arena page *page* whose slots *live* are allocated."""
+        """Add a one-page span at *page* with allocation bits set for *live*."""
         bits = bytearray(8)
         for i in live:
             bits[i // 8] |= 1 << (i % 8)
@@ -83,7 +81,7 @@ class _GoProc:
 
 
 def _fill_live(proc: _GoProc, span: GoSpan, slots: Sequence[int], tag: int = 7) -> None:
-    """Live slots: a module pointer, a zero word, then *tag* words (same shape everywhere)."""
+    """Give each live slot the same layout of pointer, zero, tag, and marker."""
     for i in slots:
         base = span.start + i * ELEM
         proc.word(base, proc.mod + 0x1100)
@@ -92,7 +90,7 @@ def _fill_live(proc: _GoProc, span: GoSpan, slots: Sequence[int], tag: int = 7) 
 
 
 def _key_spans(n: int, *, page_of=lambda i: 3 + 2 * i) -> Tuple[List[_GoProc], List[GoSpan]]:
-    """*n* members, each a 128-B span (slots 0..1 live) with a key in freed slot 4."""
+    """Build *n* members with 128-byte slots, live slots 0 and 1, and a key in free slot 4."""
     procs, spans = [], []
     for i in range(n):
         p = _GoProc(i)

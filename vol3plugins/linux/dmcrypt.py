@@ -901,14 +901,17 @@ def _decide_o3(recovery: Recovery, o3: Any, o2: Tuple[str, str, Optional[int]]
 
 def decide(recovery: Optional[Recovery], o2: Optional[Any] = None,
            defaulted_key_path: Sequence[str] = (), o3: Optional[Any] = None) -> Verdict:
-    """The single place a key becomes ``proven``.
+    """Return a volume-key verdict from the available checks.
 
-    proven = O1 passed, no contradicting ``crypt_config.key``, XTS half order settled and the
-    LUKS digest (O2) passed or is not applicable -- or O2 itself passed for a candidate -- or,
-    O2 not applicable, the page-cache proof (O3) passed for a candidate.  ``o2`` is ``key ->
-    (verdict, detail, address)`` (``prove_o2`` bound to a device), ``o3`` is ``key ->
-    (verdict, detail, evidence)`` (an ``O3Prover``); either may be None.  O3 never rejects a
-    key O2 proved, and ``n/a`` (nothing resident) never rejects anything.
+    A consistent full schedule with known key order can prove a key.
+    A matching LUKS digest can also prove a candidate. When the
+    digest check is unavailable, a matching page-cache check can
+    prove a candidate. Report a contradiction and preserve the
+    distinction between failed evidence and unavailable evidence.
+
+    The O2 callback checks the LUKS digest. The O3 callback checks
+    the page cache. An O3 failure does not overturn an O2 proof.
+    The key path's offset provenance can qualify the final verdict.
     """
     if recovery is None or not recovery.key:
         return Verdict(NONE, "none", None, "")
@@ -1085,12 +1088,11 @@ def parse_resident_header(read: Any, address: int, json_pages: Any) -> Optional[
 
 def build_luks_index(read: Any, hits: Sequence[Tuple[int, bytes]],
                      wanted: Optional[Sequence[str]] = None) -> LuksIndex:
-    """Turn scanner hits (address, needle) into a ``LuksIndex``.
+    """Index resident LUKS headers from scanner hits.
 
-    With ``wanted`` (de-dashed UUIDs of the devices to prove) only headers of those UUIDs are
-    parsed fully; without it the first ``MAX_LUKS_CANDIDATES`` headers are.  Either way at most
-    ``MAX_LUKS_CONTENTS_PER_UUID`` distinct header contents are kept per UUID (a hostile image
-    could otherwise plant many copies, each a 20M-iteration PBKDF2), with a warning when hit.
+    If UUIDs are supplied, fully parse headers only for those devices.
+    Otherwise apply the general candidate limit. Cap distinct header
+    contents per UUID and warn when the cap is reached.
     """
     json_pages = JsonPages(read, [a for a, n in hits if n == LUKS2_JSON_START and a % PAGE == 0])
     headers = [a for a, n in hits if n != LUKS2_JSON_START]
@@ -1111,13 +1113,11 @@ def build_luks_index(read: Any, hits: Sequence[Tuple[int, bytes]],
 
 
 def prove_o2(index: LuksIndex, dm_uuid: Optional[str], key: bytes) -> Tuple[str, str, Optional[int]]:
-    """``(verdict, detail, header address)``: verdict ``pass`` | ``fail`` | ``n/a``.
+    """Return the LUKS digest verdict, diagnostic, and header address.
 
-    ``fail`` needs a header of the device's own UUID that parsed (LUKS2: checksum-valid) and
-    actually ran its PBKDF2 to a clean mismatch: when every candidate refused (iteration count
-    over the cap, total budget spent) or could not decide (malformed digest entry, more digests
-    than are tried, unsupported hash) the key was never fully tested, which is ``n/a``, not a
-    wrong key.
+    Use only headers with the device UUID. Return failure when a
+    digest check completed and disagreed. Missing evidence, rejected
+    work factors, and unsupported digests leave the check unavailable.
     """
     uuid_hex = luks_uuid_from_dm(dm_uuid)
     if uuid_hex is None:
@@ -1225,7 +1225,7 @@ def plaintext_source(reader: SafeReader, layout: Dict[str, int], device: "DmDevi
 
 
 def _looks_random(data: bytes) -> bool:
-    """A wrong key decrypts to uniform noise; a right key on a stale page to structured bytes."""
+    """Use zero-byte frequency as a heuristic for random-looking data."""
     return data.count(0) <= len(data) // 64 and len(set(data)) >= 0.6 * min(256, len(data))
 
 
@@ -1759,7 +1759,7 @@ NOSYM_HINT = "--nosymbols recovers the keys from the physical layer alone (AES s
 
 
 class DmCrypt(interfaces.plugins.PluginInterface):
-    """Lists active dm-crypt devices and recovers each volume key, proven from memory."""
+    """List active dm-crypt devices and report the verification status of recovered keys."""
 
     _required_framework_version = (2, 0, 0)
     _version = (1, 0, 0)

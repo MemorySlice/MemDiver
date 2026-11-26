@@ -1,10 +1,7 @@
-"""Tests for core.process_guard.start_guarded_sync_manager.
+"""Check normal manager use and cleanup after the owner is killed.
 
-Two things have to hold at once: the ``initializer=`` route must not disturb
-the SyncManager the rest of the app relies on, and a manager whose owner is
-SIGKILLed must take itself down AND remove its ``pymp-*`` directory. The last
-test is the actual regression test for the orphan pile this module exists to
-stop; the others are its guardrails.
+The guarded initializer must preserve queue behavior. After SIGKILL
+ends the owner, its manager must exit and remove its temporary directory.
 """
 
 from __future__ import annotations

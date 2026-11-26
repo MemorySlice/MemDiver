@@ -1,25 +1,12 @@
-"""Tests for the opt-in oracle directory (``api/oracle_dir.py`` + config wiring).
+"""Check configuration and validation for the opt-in oracle directory.
 
-``oracle_dir`` is the directory user-supplied Python is stored in *and executed
-from*, so the properties pinned here are security properties, not conveniences:
+Oracle endpoints return HTTP 503 until a directory is configured.
+Validate the directory with the shared path checks and require mode
+``0o700``. An empty ``MEMDIVER_ORACLE_DIR`` leaves it unset.
 
-* it stays ``None`` — oracle endpoints stay 503 — until someone opts in;
-* the opt-in goes through the same validation gauntlet as ``upload_dir`` (no
-  system dirs, no world-writable temp roots, no ``sys.prefix``, no bare
-  ``$HOME``, writability *proven* rather than inferred);
-* the resulting directory is ``0o700``, because
-  ``engine.oracle._assert_safe_path`` refuses to load an oracle whose parent
-  directory is group/world-writable — a directory accepted here but rejected
-  there would only fail much later, from a stack trace;
-* ``MEMDIVER_ORACLE_DIR=""`` is *unset*, not "the server's CWD".
-
-Two seams are monkeypatched, both for the same reason they are in
-``tests/test_api_upload_dir.py``: ``XDG_DATA_HOME`` redirects
-``core.constants.memdiver_home()`` so the developer's real
-``~/.memdiver/config.json`` is never written, and ``upload_dir._temp_roots``
-is substituted because pytest's ``tmp_path`` itself lives under
-``tempfile.gettempdir()``, which validation rejects. One test deliberately does
-NOT patch the latter, so the real rule stays covered.
+Redirect settings writes to test data with ``XDG_DATA_HOME``. Most
+happy-path tests substitute the temporary-root list. A separate case
+checks rejection under the actual system temporary root.
 """
 
 from __future__ import annotations
@@ -225,7 +212,7 @@ def test_unconfigured_stays_none(isolated_home):
 
 
 def test_empty_env_var_is_treated_as_unset(isolated_home, monkeypatch, caplog):
-    """``MEMDIVER_ORACLE_DIR=""`` parses to Path(".") — the server CWD.
+    """Leave the oracle directory unset and warn when the variable is empty.
 
     Treating that as *enabled* would drop executable oracles into whatever
     directory the server happened to start in.

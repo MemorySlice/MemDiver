@@ -237,8 +237,11 @@ def _cluster(flags: InterpreterFlags, args: List[str], index: int) -> Tuple[Opti
 
 
 def identity(record: Record) -> Tuple[str, str]:
-    """(kind, value): build-id, else executable path, else comm; an interpreter's value
-    carries its script (``record.script``) so unrelated scripts never share an identity."""
+    """Return the strongest available executable identity.
+
+    Prefer the build ID, then the executable path, then the process name.
+    Append the recorded script name when it is available.
+    """
     kind, value = _base_identity(record)
     if record.script:
         value = "%s %s" % (value, record.script)
@@ -302,7 +305,10 @@ def compare_anon_vma_roots(a: Evidence, b: Evidence) -> Optional[str]:
 
 
 def at_random_is_evidence(value: Optional[str]) -> bool:
-    """16 bytes, not all zero (the Go runtime zeroes its copy)."""
+    """Accept a 32-character value unless it consists entirely of zeros.
+
+    The input is the hex representation of the bytes read from memory.
+    """
     return bool(value) and len(value) == AT_RANDOM_HEX and set(value.lower()) != {"0"}
 
 
@@ -492,8 +498,11 @@ def _unpool_inline(families: List[Tuple[Optional[int], List[Record]]]
 def group_siblings(records: Iterable[Record], include_parent: bool = False,
                    split_families: bool = True, min_members: int = 1,
                    shared_anon: Optional[SharedAnon] = None) -> List[Group]:
-    """Group address spaces by identity and family; keep groups with >= ``min_members``
-    analysed members. Groups come largest first, then by identity and family root."""
+    """Group address spaces by identity and optionally by family.
+
+    Require at least ``min_members`` analyzed members per group, with a
+    minimum of one. Order groups by total size, then identity and family root.
+    """
     groups = []
     for (kind, ident), items in by_identity(records).items():
         items = sorted(items, key=lambda r: r.pid)

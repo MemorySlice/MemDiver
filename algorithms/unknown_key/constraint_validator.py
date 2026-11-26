@@ -1,14 +1,8 @@
-"""Constraint-based validation of candidate cryptographic keys via KDF relationships.
+"""Check candidate keys for relationships defined by the protocol's KDF.
 
-Given a set of candidate key-material regions (typically from a prior
-change-point or differential analysis), this algorithm attempts to verify
-whether any pair of candidates is related through the protocol's Key
-Derivation Function, discovered via the KDF plugin registry.
-
-Confirmed KDF relationships boost the confidence of both endpoints, turning
-statistical candidates into cryptographically validated ones.
-
-All functions are stdlib-only (hmac, hashlib) with no external dependencies.
+The validator uses the key derivation function (KDF) from the protocol
+registry. It reports linked candidate pairs and can also search the dump
+for a derived value when a candidate has no validated pair.
 """
 
 from typing import Callable, Dict, List, Optional, Tuple
@@ -60,8 +54,8 @@ class ConstraintValidatorAlgorithm(BaseAlgorithm):
     prior algorithm such as ``change_point`` or ``entropy_scan``) and tests
     all pairwise KDF derivations to find cryptographically linked pairs.
 
-    If ``context.secrets`` contains ground-truth secrets from a keylog file,
-    candidates are also validated against those known values.
+    If ``context.secrets`` contains known secrets, the algorithm raises
+    the confidence of reported matches that equal those values.
     """
 
     name = "constraint_validator"
@@ -73,15 +67,10 @@ class ConstraintValidatorAlgorithm(BaseAlgorithm):
     # ------------------------------------------------------------------ #
 
     def run(self, dump_data: bytes, context: AnalysisContext) -> AlgorithmResult:
-        """Run constraint validation on candidate keys.
+        """Check the candidates in ``context.extra["candidates"]``.
 
-        Args:
-            dump_data: Raw memory dump bytes.
-            context:   Analysis context. Expected extra keys:
-                       - ``candidates``: ``List[Match]`` from a prior run.
-
-        Returns:
-            ``AlgorithmResult`` with validated matches and metadata.
+        Return matches and validation counts. If the candidate list is empty
+        or the protocol has no supported KDF, report the reason in the result.
         """
         candidates: List[Match] = context.extra.get("candidates", [])
         if not candidates:
@@ -298,14 +287,13 @@ class ConstraintValidatorAlgorithm(BaseAlgorithm):
     def _make_ssh2_probe(
         hash_candidates: List[bytes],
     ) -> Callable[[bytes], List[bytes]]:
-        """Build an SSH-2 probe closure bound to discovered (H, session_id).
+        """Build a probe that uses candidate SSH-2 exchange and session hashes.
 
         The returned closure treats its argument as the shared secret K and
         derives all six SSH-2 key types for every (H, session_id) pair drawn
         from *hash_candidates*, at each of the SSH hash sizes. The caller checks
-        whether any derived value is present in the dump -- a genuine link via
-        the real discovered hashes. Loops are bounded by the already-capped
-        *hash_candidates* list.
+        whether any derived value is present in the dump. The number of
+        derivations depends on the size of the supplied hash list.
         """
         derive_lengths = sorted(SSH2KDFPlugin._ssh_hash_sizes())
         # SSH-2 derive_key(..., L) returns the first L bytes of a single

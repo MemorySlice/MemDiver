@@ -1,6 +1,6 @@
 # Dataset layout
 
-MemDiver expects memory dumps organized by protocol version, scenario, library, and run.
+Use this directory layout for dataset and experiment workflows. To inspect a single capture, open the capture file directly.
 
 ```
 <dataset_root>/

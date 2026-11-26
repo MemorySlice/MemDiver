@@ -2,7 +2,7 @@
 
 ## Introduction
 
-Every claim in this documentation is checked by an automated gate. A *claim* has an ID, runs a real plugin under a real `vol`, and compares the output with a reference. The column *Checked against* in [the claims table](#the-claims) names that reference, in three kinds:
+The validation gate checks the numbered claims below. Each claim specifies the operation to run and the result to compare against a reference. Some claims run in MemDiver and others run under Volatility. The column *Checked against* in [the claims table](#the-claims) names that reference, in three kinds:
 
 - **guest ground truth**: data that does **not** come from the plugin: the guest's own `dmsetup table --showkeys`, `wg show all dump`, `/proc/keys`, `smaps_rollup`, the hashes of the files it planted, or the keys the planting script wrote into the capture sidecar before the dump;
 - **build-time keylog**: keys an implementation logged in-process while an in-repo sample was made. The verdict labels and addresses stored next to them in `samples.json` were recorded by MemDiver when the sample was built, so for those fields the claim is a regression check, not an independent one;
@@ -25,7 +25,15 @@ Every claim in this documentation is checked by an automated gate. A *claim* has
 | wireguard-go archive | 112 dumps | external (`MEMDIVER_WG_GO_CORPUS`) | 4 runs, 2 roles, 14 lifecycle dumps each, with in-process keylogs |
 | gocryptfs corpus | 95 sessions | external | used for the synthesis sweep (95 of 95 proven) |
 
-The reference captures were made with the capture rig in [`tools/vol3_capture/`](https://github.com/MemorySlice/MemDiver/tree/main/tools/vol3_capture) (a QEMU guest, a planting script, LiME, `pahole` for layouts). Under TCG emulation on an Apple-silicon host the 4-level capture took 53 minutes and the 5-level one 3 hours 23 minutes. Zenodo record for the six published x86_64 images (v1 4-level, v1 LA57, v2b, a superset of v2, v2c, v2b's content on LA57 plus the lineage cases, v2d, the code-patch ground truth plus the AES-192-XTS volumes, and v2e, the Serpent and Twofish volumes plus a VeraCrypt cascade; v2 itself is not published): TODO (maintainer fills in the DOI after upload).
+The [capture tools](https://github.com/MemorySlice/MemDiver/tree/main/tools/vol3_capture)
+use a QEMU guest, LiME, and `pahole` for layout evidence. In the recorded
+Apple-silicon TCG runs, the four-level capture took 53 minutes. The
+five-level capture took 3 hours 23 minutes.
+
+The external x86-64 corpus used for these checks consists of v1 four-level,
+v1 LA57, v2b, v2c, v2d, and v2e. The v2b capture includes the earlier v2
+cases. Use an existing corpus directory or supply the corpus record when
+you run the fetch target.
 
 ## Running the gate
 

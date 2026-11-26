@@ -16,7 +16,7 @@
     "colOffset": "Offset",
     "colSize": "Size",
     "colDesc": "Desc",
-    "removeTitle": "Remove",
+    "removeTitle": "Remove field {{number}}",
     "saving": "Saving..."
   },
   "list": {
@@ -36,7 +36,18 @@
     "applyAtOffset": "Apply at offset 0x{{offset}}",
     "applyNoCursor": "Position cursor on hex view first",
     "exportTitle": "Export JSON",
-    "deleteTitle": "Delete"
+    "deleteTitle": "Delete",
+    "search": "Filter by name or protocol",
+    "cursor": "Cursor",
+    "apply": "Apply",
+    "applying": "Applying…",
+    "applyFailed": "Could not apply the structure.",
+    "loadFailed": "Could not load the structure library.",
+    "deleteFailed": "Could not delete the structure.",
+    "exportFailed": "Could not export the structure.",
+    "retry": "Retry",
+    "noResults": "No structures match this filter.",
+    "confirmDelete": "Delete {{name}} from your structure library?"
   },
   "overlay": {
     "fields": "{{count}} fields",

@@ -121,11 +121,12 @@ COUNTER_COLUMNS = [("RssKB", int), ("PrivateDirtyKB", int), ("PrivateCleanKB", i
 # --- pure helpers (unit-tested without an image) -------------------------------------------
 
 def parse_build_id(data: bytes, base: int, read) -> Optional[str]:
-    """``NT_GNU_BUILD_ID`` of an ELF64 little-endian image mapped at ``base``.
+    """Read the build ID from a little-endian ELF64 executable in process memory.
 
-    ``data`` is the first mapped page (the ELF header); ``read(va, size)`` reads further
-    process memory (bytes or ``None``). The load bias is ``base`` minus the page-aligned
-    vaddr of the lowest ``PT_LOAD`` (0 for PIE, the link address for ET_EXEC).
+    Pass the first mapped page as *data*. The *read* callback reads
+    further bytes by virtual address and returns ``None`` if unavailable.
+    The load bias is *base* minus the page-aligned virtual address of
+    the lowest PT_LOAD segment. Use that bias to locate PT_NOTE records.
     """
     if len(data) < 64 or data[:4] != b"\x7fELF" or data[4] != 2 or data[5] != 1:
         return None
@@ -224,7 +225,10 @@ def counts_for_pss(vma: Any, page: frames.ClassifiedPage) -> bool:
 
 def pss_bytes(pairs: Iterable[Tuple[Any, frames.ClassifiedPage]],
               mapcount: Optional[Mapcount] = None) -> int:
-    """Pss in bytes (floored like the kernel's ``>> PSS_SHIFT``); no ``mapcount``: all 1."""
+    """Calculate proportional set size in bytes and round down.
+
+    If ``mapcount`` is omitted, use one mapping per page.
+    """
     units = sum(pss_units(mapcount(page.pfn) if mapcount else 1) * (page.length // frames.PAGE_SIZE)
                 for vma, page in pairs if counts_for_pss(vma, page))
     return units >> PSS_SHIFT
@@ -327,8 +331,11 @@ def task_ppid(task: Any) -> int:
 
 
 def vma_records(context: Any, task: Any, vmas: Optional[List[Any]] = None) -> List[VmaRecord]:
-    """The task's VMAs as records; an unreadable maple node ends the list (R2-8: the VMAs
-    read so far are kept, as :func:`process_scope.vma_sections` does)."""
+    """Convert supplied VMAs, or read them from the task when omitted.
+
+    Keep records found before a failed tree walk. Skip entries with
+    unreadable bounds or flags, and entries with an empty or inverted span.
+    """
     mm = task.mm
     brk = (_int_field(mm, "start_brk"), _int_field(mm, "brk"))
     records = []

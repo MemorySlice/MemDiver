@@ -1,25 +1,10 @@
-"""Gap-4 proof: the NSS key log MemDiver *exports* actually decrypts a real
-capture in real Wireshark/tshark — not a hand-rolled line, but the exact
-artifact produced by the product's ``keylog_result`` export path.
+"""Check an exported NSS keylog against a recorded TLS 1.3 session in tshark.
 
-Vertical under test::
-
-    tests/fixtures/tshark/secrets.json          (real TLS 1.3 openssl secrets)
-        -> app.tools_pipeline.keylog_result(...) (the REAL export producer)
-        -> session.keylog (SSLKEYLOGFILE / NSS format)
-        -> tshark -o tls.keylog_file:...         (real Wireshark decryption)
-        -> decrypted inner records appear that DON'T without the key log
-
-The capture (``tests/fixtures/tshark/traffic.pcap``) is a genuine TLS 1.3
-openssl session (cipher ``TLS_CHACHA20_POLY1305_SHA256``): one client and eight
-server application-data records. Raw TLS, no HTTP — so the decrypt signal is
-tshark exposing the *decrypted inner record content type* (``tls.record.
-content_type == 23``, application_data), which is only knowable once the
-records are decrypted with the key log. Without the key log tshark sees only the
-opaque outer type and reports zero content-type-23 records.
-
-Only skips when ``tshark`` is absent (or the optional dpkt/cryptography deps);
-it FAILS loudly if the exported key log does not decrypt the capture.
+Export the fixture secrets through the keylog producer. Verify that
+tshark reports decrypted inner application records when it reads the
+exported file. The control runs without the keylog. The capture uses
+ChaCha20-Poly1305 and carries one client and eight server application
+records.
 """
 
 import json
@@ -84,7 +69,7 @@ def _tshark_frames(display_filter: str, keylog: Path | None) -> list[str]:
 
 
 def test_exported_keylog_decrypts_real_capture_in_tshark(tmp_path):
-    """The exported NSS key log makes tshark decrypt records it otherwise can't."""
+    """The exported NSS key log makes tshark decrypt records it otherwise cannot."""
     keylog = _export_keylog(tmp_path)
 
     # The capture genuinely carries encrypted TLS application data (opaque

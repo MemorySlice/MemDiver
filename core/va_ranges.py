@@ -1,9 +1,4 @@
-"""A merged set of half-open virtual-address ranges with bisect lookups.
-
-Used to keep the positional consensus off the bytes an object-level pairing
-already explains (:mod:`memdiver.engine.consensus_propagation`): the set is
-built once from the paired objects' member extents and queried per page.
-"""
+"""Store and query merged half-open virtual-address ranges."""
 
 from __future__ import annotations
 
@@ -14,7 +9,10 @@ __all__ = ["VaRangeSet"]
 
 
 class VaRangeSet:
-    """Sorted, merged ``[start, end)`` ranges (overlapping / touching ones join)."""
+    """Merge overlapping or adjacent ranges in ascending address order.
+
+    Ignore empty and reversed ranges.
+    """
 
     def __init__(self, ranges: Iterable[Tuple[int, int]] = ()) -> None:
         merged: List[List[int]] = []
@@ -37,13 +35,15 @@ class VaRangeSet:
 
     @property
     def total_bytes(self) -> int:
+        """Count the bytes in the merged ranges without counting overlaps twice."""
         return sum(e - s for s, e in zip(self._starts, self._ends))
 
     def cut(self, va: int, end: int) -> Tuple[int, bool]:
-        """``(piece_end, inside)`` of the first piece of ``[va, end)``.
+        """Return the end and membership of the first piece starting at *va*.
 
-        The piece ``[va, piece_end)`` lies wholly inside the set (``inside``)
-        or wholly outside it; ``piece_end <= end``.
+        Stop at the next boundary that changes membership or at *end*,
+        whichever comes first. The Boolean result is true for a piece
+        inside the range set.
         """
         i = bisect.bisect_right(self._starts, va) - 1
         if i >= 0 and va < self._ends[i]:

@@ -15,7 +15,7 @@ def render_heatmap(
     presence_data: Dict[str, Dict[str, bool]],
     tls_version: str = "13",
 ) -> Any:
-    """Render a key presence heatmap showing which secrets survive at which phase.
+    """Render recorded key presence by library and secret type.
 
     Args:
         mo: marimo module.

@@ -53,9 +53,10 @@ class SSH2KDF:
         key_length: int,
         hash_algo: str = "sha256",
     ) -> bytes:
-        """Derive a single key of *key_length* bytes for *key_type_char*.
+        """Derive a key with the requested byte length.
 
-        *key_type_char* must be a single ASCII letter "A" through "F".
+        Supply the SSH key type letter ``A`` through ``F`` as
+        *key_type_char*. The caller selects the letter for its key role.
         """
         k_encoded = SSH2KDF._encode_mpint(shared_secret)
         x = key_type_char.encode("ascii")
@@ -169,7 +170,11 @@ class SSH2KDFPlugin(BaseKDF):
         return result
 
     def derive(self, secret: bytes, params: KDFParams) -> bytes:
-        """Derive a single SSH-2 key from shared secret bytes."""
+        """Derive one key from the shared secret and supplied parameters.
+
+        If the exchange hash is absent, use a zero-filled probe hash.
+        The session ID defaults to the exchange hash in use.
+        """
         key_type_char = params.extra.get("key_type_char", "A")
         exchange_hash = params.context or b"\x00" * 32
         session_id = params.extra.get("session_id", exchange_hash)
@@ -234,8 +239,8 @@ class SSH2KDFPlugin(BaseKDF):
         (IVs A/B are 8/12/16, HMAC keys E/F often 20, encryption keys C/D
         16/24/32), so derivation length follows the peer candidate.
 
-        Loops are bounded by ``discover_hash_candidates``' cap on the supplied
-        *hash_candidates* list.
+        The number of hash pairs depends on the supplied list. Use
+        :meth:`discover_hash_candidates` to cap candidate discovery.
         """
         if not hash_candidates:
             # Cannot validate an SSH-2 pair without discovered H / session_id.

@@ -1,12 +1,8 @@
-"""Tests for MslReader collectors wrapping decoders_ext.py.
+"""Round-trip the MSL extension blocks through the reader's collectors.
 
-These collectors expose the 5 spec-reserved decoders (0x0011-0x0015) +
-SYSTEM_CONTEXT (0x0050, incomplete vs spec §6.2). The decoders themselves
-use speculative layouts — see the warning docstring at the top of
-msl/decoders_ext.py.
-
-We round-trip through the shared test fixture which emits all 6 block
-types using the same guessed layouts the decoders expect.
+Check the five reserved extension types and SYSTEM_CONTEXT with a
+synthetic fixture. The fixture uses the same provisional layouts as
+the decoders. It checks their agreement with the writer.
 """
 
 import sys

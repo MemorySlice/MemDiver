@@ -208,6 +208,7 @@ interface HexRowProps {
   offsetBase?: number | null;
   /** Hex digits of the gutter; widen for addresses above 32 bits. */
   addressDigits?: number;
+  trailing?: ReactElement;
 }
 
 export const HexRow = memo(function HexRow({
@@ -232,6 +233,7 @@ export const HexRow = memo(function HexRow({
   getHeapCellAt,
   offsetBase = null,
   addressDigits = OFFSET_DIGITS_DEFAULT,
+  trailing,
 }: HexRowProps) {
   const { t } = useTranslation("hex");
   const hexCells: ReactElement[] = [];
@@ -524,6 +526,7 @@ export const HexRow = memo(function HexRow({
       <span className="hex-bytes">{hexCells}</span>
       <span className="hex-separator" />
       <span className="hex-ascii">{asciiCells}</span>
+      {trailing}
     </div>
   );
 });

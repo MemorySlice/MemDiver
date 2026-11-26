@@ -1,11 +1,9 @@
-"""ChaCha20 key finder: keys proven by the cipher state stored beside them (class D).
+"""Find candidate keys in captured ChaCha20 cipher states.
 
-A thin wrapper over the stdlib key scan ``vol3plugins/linux/secrets/keyscan.py``,
-restricted to its ChaCha families (``chacha-sigma``: ``expand 32-byte k`` led states such
-as libtomcrypt ``chacha_state``; ``chacha-openssl-prov``: OpenSSL 3 ``PROV_CHACHA20_CTX``).
-A key is ``proven`` when the cached key-stream block beside it re-computes from it, and
-``unverified`` when the state's structure says "cipher state" but the block is gone.
-AES is left to ``aes_schedule``; library self-test keys (``00 01 02 ...``) are dropped.
+Recognize the supported sigma-led and OpenSSL provider layouts.
+Confirm a candidate when it reproduces the captured keystream block.
+Report supported structural matches without a proof as unverified.
+The finder skips known test vectors.
 """
 
 from typing import Any, Dict, List, Optional, Sequence
@@ -41,7 +39,7 @@ def _match(data: Any, hit: Dict[str, Any]) -> Optional[Match]:
 
 
 def find_chacha_states(data: Any) -> List[Match]:
-    """Every ChaCha20 key in *data* (any buffer) proven or structurally implied, by offset."""
+    """Return supported ChaCha20 state matches in byte-offset order."""
     hits, _stats = scanner.scan([(0, bytes(data))], chacha=chacha,
                                 chacha_proof=chacha_state_proof)
     matches = [_match(data, h) for h in hits if not h["test_vector"]]
@@ -65,5 +63,5 @@ class ChachaStateAlgorithm(BaseAlgorithm):
 
     def estimate_working_set(self, size: int, context: Optional[AnalysisContext] = None,
                              sample: Optional[Sequence[bytes]] = None) -> int:
-        """One bytes copy of the input plus the scan's per-window big integers."""
+        """Budget additional space for the input buffer and scan intermediates."""
         return 2 * size + (64 << 20)

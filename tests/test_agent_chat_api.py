@@ -1,4 +1,4 @@
-"""Web API of the in-UI agent chat: status, settings, playbooks, chat lifecycle and the WS.
+"""Check the Assistant Web API and its chat event WebSocket.
 
 The WebSocket tests run the REAL stack with no model: ``MEMDIVER_AGENT_BACKEND=scripted``
 plays the Claude CLI side of the SDK protocol and executes tools on a REAL sandboxed
@@ -30,7 +30,7 @@ SECRET = "sk-ant-TEST-SECRET-VALUE-0123456789"
 
 @pytest.fixture
 def env(tmp_path: Path, monkeypatch):
-    """Isolated MemDiver home (XDG), upload dir and a scripted agent backend."""
+    """Use temporary MemDiver and upload directories with a scripted backend."""
     uploads = tmp_path / "uploads"
     uploads.mkdir()
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "xdg"))
@@ -327,7 +327,7 @@ def _types(events) -> list:
 
 
 def _ready(ws) -> list:
-    """The startup handshake: the backend's and the session's own ``ready``."""
+    """Read the backend and session readiness events."""
     ready = {"type": "status", "state": "ready"}
     seen: list = []
     while seen.count(ready) < 2:

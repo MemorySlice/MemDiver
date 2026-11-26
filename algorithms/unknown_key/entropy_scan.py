@@ -1,21 +1,15 @@
-"""Shannon entropy sliding window algorithm for detecting high-entropy key material.
+"""Find candidate key regions with a sliding-window Shannon entropy scan.
 
-The step-1 scan is vectorised: per-window histograms come from a numpy
-``bincount`` over a ``sliding_window_view`` in bounded slabs, entropies from
-:func:`entropy_from_freq_batch` (bit-identical to ``entropy_from_freq``), and
-overlapping candidates are merged into regions slab by slab (the open region
-is carried across slab boundaries), so peak memory is one slab plus the output
-regions -- never one entry per window above threshold -- and a ``Match``
-(with its data slice) is only built for each surviving region. ``dump_data`` may be any buffer (``bytes``, ``bytearray``,
-``mmap``, ``memoryview``).
+The default scan checks every byte offset. It processes one block of
+start offsets at a time and keeps one result per group of overlapping
+windows. An open group carries over to the next block. The scan accepts
+contiguous byte buffers such as ``bytes``, ``bytearray``, ``mmap``, and
+``memoryview``.
 
-The default step-1 path (:meth:`EntropyScanAlgorithm._scan_and_merge_estimated`,
-~20x faster) avoids the 256-bin work: a fixed-point sliding estimate
-(:mod:`memdiver.core.entropy_window`, error <= ``ESTIMATE_TOLERANCE``)
-settles every window that is not within the tolerance of the threshold or of
-its cluster's best, and only those few get the exact float. Output (offsets,
-lengths, entropy floats, merge winners) is bit-identical to the histogram
-path, which stays as the fallback for windows too large for the estimate.
+A fixed-point estimate rules out windows that cannot pass the threshold
+or win their group. The scan computes exact entropies when it needs them
+to decide a match or report its score. It uses exact histograms for all
+windows if any requested window size is outside the estimator's range.
 """
 
 from typing import List, Optional, Sequence, Tuple
@@ -60,7 +54,7 @@ Candidates = Tuple[np.ndarray, np.ndarray, np.ndarray]
 
 
 class EntropyScanAlgorithm(BaseAlgorithm):
-    """Detect high-entropy regions that likely contain cryptographic key material."""
+    """Report high-entropy regions as candidates for further key checks."""
 
     name = "entropy_scan"
     description = "Shannon entropy sliding window scan for key-sized regions"
@@ -407,7 +401,7 @@ def _slab_estimates(values: np.ndarray, start: int, stop: int,
 def _slab_candidates(values: np.ndarray, start: int, estimates: np.ndarray,
                      exists: np.ndarray, sizes: np.ndarray,
                      threshold: float) -> Tuple[np.ndarray, np.ndarray]:
-    """Exact ``entropy >= threshold`` mask over the slab grid.
+    """Return the row and column indices of windows that meet the threshold.
 
     Estimates at least the tolerance above the threshold pass, those more
     than the tolerance below fail; only the band in between is computed.

@@ -1,12 +1,8 @@
-"""Volatility 3 plugin synthesis: a located key -> a standalone, self-proving vol3 plugin.
+"""Build and verify Volatility 3 plugins from keys located in memory dumps.
 
-Moved verbatim out of :mod:`memdiver.app.tools_pipeline` (move-only refactor,
-no behaviour change) so synthesis has its own home as it grows. Every name is
-still importable from ``memdiver.app.tools_pipeline``, which re-exports them
-lazily (PEP 562 ``__getattr__``): this module imports the helpers it shares
-with the rest of the pipeline FROM ``tools_pipeline``, so that module must not
-import this one at import time. Patch names used by this code HERE
-(``memdiver.app.vol3_synth``); a patch on the facade does not reach it.
+The recipe describes the key locator and the oracle used to test each
+match. Synthesis renders the plugin, runs a self-test, and checks it
+against the requested verification targets.
 """
 
 from __future__ import annotations
@@ -102,11 +98,10 @@ _SYNTH_RUN_LOCK = threading.Lock()
 
 
 def vol3_plugin_dir() -> Dict[str, Any]:
-    """The installed ``memdiver/vol3plugins`` directory, for ``vol -p <dir>``.
+    """Return the installed plugin directory as ``{"path": ...}``.
 
-    Resolved through the import system's spec, so nothing inside the
-    directory is imported (``vol3plugins`` is the ``-p`` directory stock vol
-    loads; MemDiver itself is already imported by whoever calls this).
+    Use this directory with ``vol -p``. Resolve it from the package's import
+    spec without loading its plugins.
     """
     import importlib.util
 
@@ -292,20 +287,15 @@ def _synth_guard_dumps(paths: Sequence[Path], km: Dict[str, Any],
                        steps: Optional["_SynthSteps"] = None, *,
                        sources: Optional[KeyedSources] = None,
                        probe: bool = False) -> List[Optional[str]]:
-    """Existence + locked-container guard BEFORE the builder reads anything.
+    """Check capture paths, reject compressed captures, and check decryption.
 
-    A locked ``.msl`` reads back empty, which the builder would report as
-    "the key is in none of the supplied dumps" -- a confident wrong answer.
-    Every dump is opened through *sources* -- the run's pool, so the builder
-    reads the same open source; without one, a pool closed on return -- and
-    its ``format_name`` returned, so the verify step need not reopen (and,
-    for an encrypted ``.msl``, decrypt again) just to read it.
+    With an open source pool, retain the sources for the build and return
+    their format names. Call ``on_source`` after each successful check.
+    Without a supplied pool, close the sources before returning.
 
-    *probe* (the preflight of a background job) opens nothing and returns
-    ``[]``: each dump's key is probed (:func:`probe_dump_key`, block 0 only)
-    and a missing or wrong key refused with the same error and hint. A
-    ciphertext tampered beyond block 0 then fails the job instead.
-    *on_source* is not called (there is no source).
+    In probe mode, check the key against block zero of an encrypted MSL
+    container. Return an empty list and skip the source callback. Later
+    ciphertext errors can still cause a worker failure.
     """
     missing = [str(p) for p in paths if not p.exists()]
     if missing:
@@ -361,8 +351,8 @@ def _synth_oracle_summary(recipe: Any) -> Dict[str, Any]:
 
 
 def _synth_archive(directory: Path, history: Path, name: str) -> None:
-    """Copy the stored ``<name>.py`` and its ``.recipe.json`` / ``.yar`` into history, ONE tag for all."""
-    from memdiver.analysis.plugin_store import FILE_MODE, safe_file, sha256_text
+    """Archive the plugin and its recipe, YARA rule, and proof sidecars under one version tag."""
+    from memdiver.analysis.plugin_store import FILE_MODE, read_json_dict, safe_file, sha256_text
     from memdiver.core.artifact_util import atomic_write_text
 
     current = safe_file(directory, f"{name}.py")
@@ -370,7 +360,10 @@ def _synth_archive(directory: Path, history: Path, name: str) -> None:
         return
     text = current.read_text(encoding="utf-8")
     tag = sha256_text(text)[:12]
-    for suffix, body in ((".py", text), (".recipe.json", None), (".yar", None)):
+    proof = read_json_dict(safe_file(directory, f"{name}.proof.json")) or {}
+    if isinstance(proof.get("version"), int):
+        tag += f"-v{proof['version']}"
+    for suffix, body in ((".py", text), (".recipe.json", None), (".yar", None), (".proof.json", None)):
         source = safe_file(directory, f"{name}{suffix}")
         keep = safe_file(history, f"{name}-{tag}{suffix}")
         if keep.exists() or not source.is_file():
@@ -381,16 +374,12 @@ def _synth_archive(directory: Path, history: Path, name: str) -> None:
 
 def _synth_store(case_dir: str, recipe: Any, source_text: str,
                  yara_text: Optional[str] = None) -> Dict[str, Any]:
-    """Store the plugin in ``<case>/vol3/plugins``, its recipe (and ``.yar`` rule) beside it.
+    """Store the plugin and its sidecars in the case.
 
-    The ``.yar`` sidecar is safe in the ``vol -p`` directory: vol imports only
-    ``.py`` / ``.pyc`` files there, and the case source listing globs ``*.py``.
-    A version emitted without a rule drops the previous version's (archived) one.
-
-    A replaced version (plugin AND recipe, same tag) goes to
-    ``<case>/vol3/history`` -- outside the ``vol -p`` directory, see
-    :data:`SYNTH_STORE_DIR`. The recipe carries the key's sha256 only, so
-    nothing written here holds the key itself.
+    Archive the previous version in ``<case>/vol3/history``. Write the new
+    plugin and recipe to ``<case>/vol3/plugins`` with a YARA rule if present.
+    Remove the previous proof and any rule that does not belong to the new
+    version.
     """
     from memdiver.analysis.plugin_store import (
         FILE_MODE, MAX_SOURCE_BYTES, safe_directory, safe_file, sha256_text, store_error,
@@ -408,6 +397,8 @@ def _synth_store(case_dir: str, recipe: Any, source_text: str,
     _synth_archive(directory, history, name)
     plugin_path = safe_file(directory, f"{name}.py")
     recipe_path = safe_file(directory, f"{name}.recipe.json")
+    proof_path = safe_file(directory, f"{name}.proof.json")
+    proof_path.unlink(missing_ok=True)
     atomic_write_text(plugin_path, source_text, mode=FILE_MODE)
     atomic_write_text(recipe_path, recipe.to_json() + "\n", mode=FILE_MODE)
     yara_path = safe_file(directory, f"{name}.yar")
@@ -507,9 +498,10 @@ def _synth_proves(proven: Any, key_hex: Any, kind: str, key: Optional[bytes]) ->
 
 
 def _synth_proven_hits(hits: Sequence[Any], kind: Any, key: Any) -> List[Dict[str, Any]]:
-    """In-process hits an oracle proved AND whose key is the located key (no key bytes out).
+    """Return oracle-proven hit offsets and omit key bytes.
 
-    A multi-key synthesis passes a :class:`LabelJudge` as *kind* and ``{label: key}`` as *key*.
+    If an expected key is available, count only hits with that key.
+    For a multi-key recipe, the label judge makes this check for each label.
     """
     if isinstance(kind, LabelJudge):
         return kind.hits_proven(hits, key)
@@ -520,11 +512,11 @@ def _synth_proven_hits(hits: Sequence[Any], kind: Any, key: Any) -> List[Dict[st
 
 def _synth_rows_proven(rows: Sequence[Dict[str, Any]], kind: Any,
                        key: Any) -> List[Dict[str, Any]]:
-    """``vol`` JSON rows the oracle proved; when *key* is known only rows holding that key count.
+    """Filter Volatility JSON rows by oracle verdict and expected key.
 
-    Without an expected key the oracle verdict is the proof: the row's key
-    authenticated the vault sample taken from that image. A :class:`LabelJudge`
-    *kind* judges per label (*key*: ``{label: key or None}``).
+    With no expected key, accept the oracle verdict as evidence. For
+    a multi-key recipe, check the oracle and key separately by label.
+    Return offsets, verdicts, and available labels.
     """
     if isinstance(kind, LabelJudge):
         return kind.rows_proven(rows, key)
@@ -574,25 +566,23 @@ def _synth_error_code(exc: BaseException) -> str:
     return "synth.vol3_plugin.verify_failed"
 
 
-def _synth_verify_msl(source_text: str, *, paths: Sequence[Path], keys: Sequence[bytes],
+def _synth_verify_msl(source_text: str, *, paths: Sequence[Path], keys: Sequence[Optional[bytes]],
                       samples: Sequence[Optional[str]], kind: Any,
                       formats: Sequence[Optional[str]],
                       key_file: Optional[str], kem_key_file: Optional[str],
                       command: Callable[[Path, Sequence[str]], Any],
                       steps: Optional["_SynthSteps"] = None,
                       route: Optional[Callable[[int, Path, "_SynthSteps"],
-                                               Optional[Dict[str, Any]]]] = None
+                                               Optional[Dict[str, Any]]]] = None,
                       ) -> List[Dict[str, Any]]:
-    """Target ``"msl"``: every supplied dump, in-process.
+    """Verify each learning dump and return one verdict per dump.
 
-    *route* ``(index, path, steps)`` may prove a dump ELSEWHERE (an ``.mdview``
-    view goes to its image, :func:`_synth_route_views`); its verdict replaces
-    the in-process run, ``None`` keeps it.
+    Use the inlined sample for the first dump. A later dump can override
+    the sample. The route callback can provide a verdict from the backing
+    image of a process view. Otherwise, run the plugin in this interpreter.
 
-    Dump 0 is proven with the INLINED sample (what the plain ``vol_command``
-    uses); a later dump with its own sample gets it as ``oracle_sample``.
-    A failure of one dump is that dump's ``error`` verdict, never a raise --
-    except a cancel (*steps*), which stops the whole synthesis.
+    Convert an in-process run failure to an error verdict. Propagate
+    cancellation to stop synthesis.
     """
     steps = steps or _SynthSteps()
     verdicts = []
@@ -675,17 +665,12 @@ def _synth_refuse_semicolon(paths: Sequence[Any], what: str) -> None:
 def _synth_image_run(launcher: Any, display: Any, *, plugin_dirs: Sequence[Any], cache: str,
                      cancel: Optional[Callable[[], bool]] = None
                      ) -> Tuple[List[Dict[str, Any]], str]:
-    """One full-image ``vol`` run of the verdict's *display* spec -> (rows, stderr tail).
+    """Run the plugin in a Volatility subprocess and return JSON rows and stderr tail.
 
-    The run is the display with ``-q -r json``, the run's ``--cache-path``
-    and the RESOLVED *plugin_dirs* (vol runs in the launcher's directory).
-    The target is the recipe's own class name, not ``run_plugin``'s first
-    class in the file (a recipe-v2 plugin declares helper classes first).
-    Through ``vol3_subproc.run_vol``: memory bounded (stdout up to
-    :data:`SYNTH_VOL_STDOUT_CAP`, the last :data:`SYNTH_VOL_STDERR_TAIL`
-    bytes of stderr for the plugin's warnings), no ``__pycache__`` written,
-    the whole process group killed on timeout or *cancel* (-> ``Cancelled``).
-    Raises ``RuntimeError("vol exited <rc>: <stderr tail>")`` on a failure.
+    Use the recipe's target class, resolved plugin directories, and the
+    run's cache directory. Bound the collected output. The launcher
+    handles timeouts and cancellation for the process group. Raise if
+    Volatility exits with an error.
     """
     import dataclasses
 
@@ -755,28 +740,17 @@ def _synth_verify_full_image(*, plugin_dir: Path, target: str, image: Path,
                              attempts: Optional[Sequence[Tuple[Optional[int], Optional[bytes],
                                                                List[str]]]] = None
                              ) -> Dict[str, Any]:
-    """Target ``"full_image"``: stock ``vol`` in a subprocess.
+    """Verify a plugin against a full image with the stock Volatility launcher.
 
-    *attempts* ``[(dump index, expected key, oracle args)]`` replaces the
-    default :func:`_synth_image_attempts` (a routed ``.mdview`` proves only
-    its own key with its own sample).
+    If the caller supplies attempts, use those. Otherwise, try the
+    image sample first, then the distinct key and sample combinations
+    from the learning dumps. Reuse the JSON rows when attempts have
+    identical arguments. Stop at the first proven result.
 
-    The image may belong to any supplied dump's session, so each distinct
-    (key, oracle sample) is tried -- the inlined sample first -- until one
-    proves its own key. An image from ANOTHER session (a kernel image of a
-    live system) brings its own *image_sample*, tried before all of them.
-    *image_key* (ground truth), when given, filters EVERY attempt: only rows
-    holding that key count; without it a row of the image-sample attempt
-    counts when the oracle proves it. ``proven_by_image_sample`` says which
-    attempt proved. *command* gives each attempt's display spec (with the
-    symbol directories); the run is that spec (see :func:`_synth_image_run`).
-    ``--pid`` and ``--oracle-sample`` follow the target. ``pid_honoured`` comes
-    from the rows' ``Scope`` column, else the plugin's warnings: False when
-    the scan was not that process (physical fallback, or a ``.msl`` slice of
-    another pid), None when unknown or vol failed. Each attempt is bounded by
-    ``VOL3_SUBPROC_TIMEOUT_S``, so the worst case is (dumps + 1) x timeout.
-    vol writes no ``__pycache__`` into the plugin directory (``run_vol``).
-    *steps* reports each attempt; its cancel kills the running vol and raises.
+    Record the actual PID scope when Volatility reports it, from
+    row data first and warnings second. A scan of another process or
+    the physical layer does not confirm the requested PID. Return an
+    error verdict if the subprocess fails. Propagate cancellation.
     """
     steps = steps or _SynthSteps()
     image, plugin_dir = image.resolve(), plugin_dir.resolve()  # vol runs in launcher.cwd
@@ -898,10 +872,12 @@ def _synth_build_multikey_recipe(paths: Sequence[Path], labelled: _SynthLabelled
                                   is_cancelled: Optional[Callable[[], bool]] = None,
                                   opener: Optional[Callable[..., Any]] = None
                                   ) -> Tuple[Any, Dict[str, Any]]:
-    """ONE recipe for every labelled key (``architect.vol3_recipe_multikey``).
+    """Learn one recipe for the labels with usable locators.
 
-    A label without a common module-rooted pointer path falls back to a value-rooted
-    path, then to a labelled anchor (``fallbacks=True``)."""
+    Check module, static-data, and thread roots before trying anchor
+    patterns. Windows captures with parsed heaps try the heap-bounded
+    roots before using window-based paths.
+    """
     from memdiver.architect import vol3_recipe as vr
     from memdiver.architect.vol3_recipe_multikey import (LabelledKey,
                                                          recipe_from_labelled_pointer_paths)
@@ -955,7 +931,7 @@ def _synth_judge_labels(judge: LabelJudge, verdicts: Sequence[Dict[str, Any]]) -
 
 def _synth_sibling_sources(paths: Sequence[Path], km: Dict[str, Any],
                            opener: Optional[Callable[..., Any]]) -> bool:
-    """Whether the sources are >= 2 sibling process views (``auto`` may use pointer paths)."""
+    """Check whether the sources are >= 2 sibling process views (``auto`` may use pointer paths)."""
     from memdiver.core.dump_source import open_dump
 
     with ExitStack() as stack:
@@ -1226,23 +1202,16 @@ def _synth_inputs(*, dump_paths: Sequence[str], key_hex: Any = "",
                   oracle_params: Optional[Mapping[str, Any]] = None,
                   key_label: Optional[str] = None, keys: Any = None,
                   keys_kind: Optional[str] = None) -> _SynthInputs:
-    """Every check of a synthesis before the build, in the producer's order; the resolved inputs.
+    """Validate synthesis arguments and resolve the learning inputs.
 
-    The refusals :func:`synthesize_vol3_plugin` raises before it builds a
-    recipe -- and, with *run* ``None``, what :func:`preflight_synthesize_vol3_plugin`
-    (a surface submitting a background job) refuses up front with the same
-    code. The checks that need no dump run FIRST (launcher, image evidence,
-    ``;`` in paths, the key form and hex, a hit's shape, the per-dump list
-    lengths, the oracle samples), so a typo never costs a dump open.
+    Check arguments, launcher settings, keys, and oracle sample paths
+    before opening the learning dumps. With ``run``, retain the open
+    sources in a shared pool and read any keys specified by hit offsets.
+    Without ``run``, probe encrypted MSL keys and check hit syntax.
+    Defer reading those hits until the worker runs.
 
-    Then the dumps. With *run* (the synthesis' scope) each is opened ONCE,
-    into a :class:`KeyedSources` entered on *run* (``sources`` of the result:
-    the build reads the same open sources), lock-guarded, and a hit at an
-    offset is read. Without *run* nothing is opened: an ``.msl``'s key is
-    probed on block 0 and the hit is not read (``key_hexes`` stays ``None``).
-    *steps* is checked once per dump. *keys* (a multi-key synthesis) replaces
-    *key_hex* / *hit* / *key_label* / *full_image_key_hex*; its entries are
-    checked and their hits guarded and read the same way (``labelled``).
+    Multi-key entries replace the single-key inputs. Apply the same
+    checks to each label and any dump that contains its hit.
     """
     steps = steps or _SynthSteps()
     paths = [Path(p).expanduser() for p in dump_paths]
@@ -1358,7 +1327,7 @@ def _synth_prove_image(full_image: Optional[str],
 
 
 def _synth_isf_link_name(isf: Path) -> str:
-    """A collision-free ``linux/`` file name for *isf* (a digest of its resolved path)."""
+    """Return the Linux ISF file name derived from the resolved path's digest."""
     from memdiver.engine.vol3_subproc import isf_link_name
 
     return isf_link_name(isf)
@@ -1433,11 +1402,10 @@ def _synth_view_attempts(index: int, key: bytes, samples: Sequence[Optional[str]
 
 def _synth_route_views(prover: _SynthProver, views: Sequence[Optional[_SynthView]]
                        ) -> Callable[[int, Path, _SynthSteps], Optional[Dict[str, Any]]]:
-    """The ``route`` of :func:`_synth_verify_msl`: an ``.mdview`` is proven in its image.
+    """Route a process-view check to its backing image in Volatility.
 
-    A FileLayer over a descriptor would scan its JSON, not memory: the view's
-    image is run under stock ``vol`` with the view's ``--pid`` and ISF instead.
-    The source was learned from, so ``held_out`` is computed and comes out False.
+    Use the view's PID and ISF. Compare its capture identity with the
+    learning sources to record whether the verdict is held out.
     """
     from memdiver.engine.artifact_validation import capture_identity, is_held_out
 
@@ -1456,11 +1424,11 @@ def _synth_route_views(prover: _SynthProver, views: Sequence[Optional[_SynthView
 
 def _synth_image_sha(image: Path, views: Sequence[Optional[_SynthView]],
                      learned: frozenset, may_hash: bool = True) -> Optional[str]:
-    """The identity key of *image*: a view's recorded sha256, else hashed, else its path.
+    """Return the recorded image hash when available.
 
-    A hash is needed only when a learned source is image-derived (its identity
-    holds a sha256): a path could then never equal it and would claim
-    held-out falsely. Without *may_hash* that case is ``None`` (not established).
+    If a learned source is a view, hash the image when permitted so its
+    identity can be compared with the learned views. Return ``None`` when
+    a required hash is unavailable. Otherwise, use the resolved path.
     """
     for view in views:
         if view is not None and view.image == image and view.image_sha256:
@@ -1515,7 +1483,7 @@ def _synth_prove_held_out(prover: _SynthProver, *, image: Path, image_sha: str,
 
 
 def _synth_held_out_proven(verdicts: Sequence[Dict[str, Any]]) -> Optional[bool]:
-    """Whether every held-out proof proved; ``None`` when no verdict is held out."""
+    """Check whether every held-out proof proved; ``None`` when no verdict is held out."""
     held = [v for v in verdicts if v.get("held_out")]
     return all(v["proven"] for v in held) if held else None
 
@@ -1531,30 +1499,60 @@ def _synth_require_launcher(launcher: Any, vol_bin: Optional[str],
                             code="synth.vol3_plugin.no_launcher")
 
 
+def _verify_field_views(prover: _SynthProver, fields: Sequence[Mapping[str, Any]],
+                        steps: _SynthSteps) -> List[Dict[str, Any]]:
+    import hashlib
+
+    from memdiver.core.image.context import file_sha256
+    from memdiver.core.image.staging import is_image_archive, staged_image
+
+    results = []
+    for index, target in enumerate(fields):
+        path = Path(target["view_path"])
+        part = steps.within(index / len(fields), (index + 1) / len(fields))
+        part.step(0.0, f"verifying field capture {path.name}")
+        try:
+            digest = target.get("descriptor_sha256")
+            if digest and hashlib.sha256(path.read_bytes()).hexdigest() != digest:
+                raise _synth_invalid("The field process view changed during verification", "bad_view")
+            view = _synth_view(path, SYNTH_IMAGE_VIEW_FORMAT)
+            if digest and hashlib.sha256(path.read_bytes()).hexdigest() != digest:
+                raise _synth_invalid("The field process view changed during verification", "bad_view")
+            if view is None or not view.pid or view.isf is None or file_sha256(view.image) != view.image_sha256:
+                raise _synth_invalid("Field verification needs an unchanged profiled process view", "bad_view")
+            sample = _synth_paths(target["sample_path"])[0]
+            with staged_image(view.image) as physical:
+                verdict = prover.prove(
+                    physical, view.pid, prover.symbol_dirs(view.isf), part,
+                    image_sample=sample, attempts=[(None, None, ["--oracle-sample", sample])],
+                )
+            verdict.update(target="field_image", name=view.image.name,
+                           dump_path=str(view.image), view_path=str(path), pid=view.pid, held_out=True)
+            if is_image_archive(view.image):
+                # The temporary cache path cannot be reused outside this proof.
+                verdict.update(exec=None, vol_command="")
+            if verdict.get("pid_honoured") is not True and verdict["proven"]:
+                verdict.update(status=SYNTH_ERROR, proven=False, proven_hits=[],
+                               error="The requested process scope could not be confirmed")
+        except _SynthCancelled:
+            raise
+        except (CapabilityError, OSError, ValueError) as error:
+            verdict = _synth_verdict("field_image", path, proven_hits=[], rows=0, framework=None,
+                                     display=prover.command(path, ()), sample_override=False,
+                                     error=str(error), error_code=_synth_error_code(error))
+            verdict.update(exec=None, vol_command="", held_out=True)
+        results.append(verdict)
+    return results
+
+
 def preflight_synthesize_vol3_plugin(**kwargs: Any) -> None:
-    """Raise what :func:`synthesize_vol3_plugin` would refuse with up front, else nothing.
+    """Validate request inputs before the background synthesis starts.
 
-    Takes the producer's keyword arguments (those the checks do not use are
-    ignored). For a surface that runs the synthesis as a background job: the
-    caller gets the same 4xx code inline instead of a queued job failing later.
-
-    Runs on the request thread, so it opens NO dump: every check of
-    :func:`_synth_inputs` but the dumps' is the inline one; a dump is
-    checked for existence and an encrypted ``.msl``'s key probed on block 0
-    (one key derivation, no full AEAD pass). Contract (inline / job):
-
-    ====================  ===============================  ==================================
-    fault                 inline                           job (this preflight)
-    ====================  ===============================  ==================================
-    missing dump          404                              404
-    encrypted, no key     400 encrypted_dump_locked        400 encrypted_dump_locked
-    wrong key             400 encrypted_dump_locked        400 encrypted_dump_locked
-    tampered ciphertext   400 encrypted_dump_locked        202; the job fails with that code
-    hit outside its dump  400 synth.vol3_plugin.bad_hit    202; the job fails with that code
-    ====================  ===============================  ==================================
-
-    A job's failure carries the refusal's ``code`` / ``category`` on its
-    ``error`` event (``app.pipeline.vol3_synth_task_runner``).
+    Use the producer's keyword arguments. Check paths and probe the
+    first encrypted MSL block. Report missing captures and invalid
+    decryption keys at submission. The worker checks the rest of the
+    ciphertext and reads hit ranges, so those errors can first appear
+    in the job's error event.
     """
     import inspect
 
@@ -1595,117 +1593,82 @@ def synthesize_vol3_plugin(
     key_label: Optional[str] = None,
     keys: Optional[Sequence[Mapping[str, Any]]] = None,
     keys_kind: Optional[str] = None,
+    field_views: Sequence[Mapping[str, Any]] = (),
+    negative_control: Optional[Mapping[str, Any]] = None,
 ) -> Dict[str, Any]:
-    """A key located in N dumps -> a standalone Volatility 3 plugin, verified.
+    """Build a standalone Volatility 3 plugin and verify it on captures.
 
-    The single implementation behind "Export as Volatility 3 plugin". Flow:
-    locate the key and build a recipe (``architect.vol3_recipe
-    .recipe_from_located_key``), emit the plugin with the oracle source
-    inlined and self-test it, store it in the case, then RUN it on every
-    verify target and read its ``Proven`` column.
+    Locate each supplied key in the learning dumps, build a recipe,
+    and render the plugin with the oracle. Run the emission self-test
+    before verifying the plugin on captures. Store outputs in
+    ``<case>/vol3/plugins`` when given a case, with replacements archived
+    in ``<case>/vol3/history``. Otherwise, keep successful emission in
+    a temporary directory for the caller.
 
     Args:
-        dump_paths: The captures holding the key (``.msl`` or raw).
-        name: Plugin name (a Python identifier); the file is ``<name>.py``.
-        key_hex: One key for every dump, or one key per dump (several runs of
-            one program, each with its own key). Exclusive with *hit*.
-        hit: A located key, broadcast to every dump: ``{"key_hex"}`` or
-            ``{"offset", "length"}`` plus an optional ``"dump_path"`` /
-            ``"view"`` (bytes are read from the dump).
-        oracle_kind: A ``memdiver.oracles`` format; it alone decides ``Proven``.
-        oracle_sample_path: The oracle evidence (e.g. a gocryptfs cipher dir),
-            one for every dump or one per dump. The FIRST is inlined in the
-            plugin; a later dump's own sample is passed as ``oracle_sample``.
-            *oracle_params* are inlined in the recipe and need no override.
-        context: Bytes either side of the key the anchor is measured over.
-        case_dir: An existing case; the plugin + ``.recipe.json`` go to
-            ``<case>/vol3/plugins`` (replaced versions to ``<case>/vol3/history``).
-        verify_on: Verify targets (:data:`SYNTH_VERIFY_TARGETS`); ``()`` skips.
-        full_image / pid: Also run the plugin under the stock ``vol`` launcher
-            (*vol_bin* / *vol_python*) over a full memory image, ``--pid pid``.
-            Each supplied dump's (key, sample) is tried until one proves.
-        key_file / passphrase / kem_key_file / key_material: Decryption
-            material for encrypted ``.msl`` containers.
-        allow_high_entropy_context: Accept a high-entropy static run beside the
-            key (see ``architect.vol3_recipe``) when only one key is seen.
-        on_source: Called with each opened dump source, after the lock guard.
-        full_image_sample: The full image's OWN oracle evidence (e.g. the vault
-            recovered from that image's page cache), for an image of another
-            session than every dump; tried first as ``--oracle-sample``. Its
-            rows prove by the oracle alone unless *full_image_key_hex* (ground
-            truth, never echoed) is given: that key then filters EVERY attempt
-            (image sample and dumps' samples alike). Both are ignored, with a
-            warning diagnostic, without *full_image*.
-        symbol_dirs: ISF directory or directories for *full_image* (``-s ... --offline``,
-            also in the verdict's ``vol_command``); without them vol uses its
-            own lookup, and a plugin that cannot find the kernel ignores
-            ``--pid`` -- reported as ``pid_honoured: False`` + a warning.
-        is_cancelled / on_progress: For a background job. ``is_cancelled()`` is checked
-            between steps, per chunk of an in-process scan and every
-            ``vol3_subproc.CANCEL_POLL_S`` of a full-image ``vol`` run (whose
-            process group is then killed); true raises
-            ``engine.progress.Cancelled``, and a plugin emitted without a case
-            is removed. ``on_progress(fraction, message)`` gets the overall
-            fraction ``[0, 1]`` and a phase message (names, never key material).
-            Both default to ``None``: no checks, no reports, behaviour unchanged.
-        prove_pids: Held-out mode. Learn from the given sources (e.g. N-1
-            ``.mdview`` member views), then prove the plugin with ``--pid`` on
-            each of these pids in the full image (*full_image*, else the one
-            image the ``.mdview`` sources view; ISF from those views and
-            *symbol_dirs*). *full_image_sample* / *full_image_key_hex* are that
-            process's own evidence. Every verdict carries ``held_out``: True only
-            when the proved capture identity (image sha256, process, pid) is
-            none of the learned sources' (``engine.artifact_validation
-            .capture_identity``); proving on a learned pid is allowed and says
-            False. ``held_out_proven`` sums them up (None: nothing held out).
-        locator: How the plugin finds the key (``app.vol3_synth_locator``):
-            ``"anchor_regex"`` (the bytes around the key), ``"pointer_path"``
-            (the pointer chains from a module global to the key identical in
-            every source; process views only; falls back to the anchor with
-            a diagnostic) or ``"auto"`` (default: the anchor, else -- for >= 2
-            sibling process views -- the pointer path).
-        key_label: The key's role (e.g. ``enc_c2s``), shown as ``path <label>``
-            in the Detail of rows a pointer path found; default ``path#k``.
-        keys: Multi-key synthesis (``app.vol3_synth_keys``): ONE plugin for
-            several labelled keys, ``[{label, key_hex | hit, oracles? |
-            oracle_kind? + oracle_params?, full_image_key_hex?}, ...]``. It
-            replaces *key_hex* / *hit* / *key_label* / *full_image_key_hex*;
-            one pointer path set is learned per label (a label without a
-            common one is refused -- ``keys.refused`` -- and the rest are
-            emitted). Each label has an ordered oracle list (the first that
-            proves a row wins); *oracle_kind* becomes optional, the default
-            for labels without their own. Every verdict carries ``labels``
-            ``{label: {proven, hits, oracles}}`` and is proven when every
-            emitted label is; the result adds ``keys`` ``{labels, oracles, refused}``.
-        keys_kind: Default oracle lists by key role for *keys* (``"ssh"``:
-            ``enc_*`` -> derived-state aes, packet-residue; ``mac_*`` ->
-            derived-state hmac-sha256, packet-residue).
-
-    An ``.mdview`` source is never scanned as a file: its ``msl`` verdict is a
-    full-image run of the view's image with its ``--pid`` and ISF (``view_path``
-    names the view, ``held_out`` False).
+        dump_paths: Learning captures, including raw dumps, MSL, and
+            supported process views.
+        name: Plugin name, used for the Python file.
+        key_hex: A shared key or a sequence with one key per dump.
+            Supply exactly one of ``key_hex`` and ``hit``.
+        hit: A shared key in ``key_hex`` form or a location with
+            ``offset`` and ``length``. The location can also specify
+            ``dump_path`` and ``view``.
+        oracle_kind: Format oracle used to verify matches.
+        oracle_sample_path: A shared oracle sample path or one per dump.
+            The recipe inlines the first sample. Later dumps can pass
+            their own sample when the plugin runs.
+        oracle_params: Parameters saved with the oracle in the recipe.
+        context: Bytes on each side of the key to consider for an anchor.
+        case_dir: Directory of an existing case.
+        verify_on: Learning-dump verification targets. An empty sequence
+            skips this check. A process view is verified with its backing
+            image, PID, and ISF.
+        full_image: Additional full memory image to test with stock ``vol``.
+        pid: Process to request when checking ``full_image``.
+        vol_bin: Volatility executable for image verification.
+        vol_python: Python interpreter for launching Volatility.
+        key_file: File with the MSL decryption key.
+        passphrase: MSL passphrase for the learning reads.
+        kem_key_file: File with the MSL KEM private key.
+        key_material: Decoded decryption arguments for the learning reads.
+        allow_high_entropy_context: Permit the anchor builder to use
+            high-entropy context when only one key value is available.
+        on_source: Callback on each learning source after its lock check.
+        full_image_sample: Oracle evidence for the image itself. Try
+            this before samples from the learning dumps.
+        full_image_key_hex: Expected key for all full-image attempts.
+        symbol_dirs: ISF directories for the Volatility launch.
+        is_cancelled: Callback that requests cancellation when true.
+        on_progress: Callback with overall fraction and stage message.
+        prove_pids: PIDs to check separately in the provided full image
+            or in the single backing image of the process views. A check
+            is held out when its capture identity differs from the
+            learning sources.
+        locator: Select ``anchor_regex``, ``pointer_path``, or ``auto``.
+        key_label: Display label for pointer-path hits.
+        keys: Labelled key specifications for multi-key synthesis. Each
+            label can supply its own oracle list. The recipe tries
+            pointer paths, value roots, then anchors. The result reports
+            refused labels and the locators of emitted labels.
+        keys_kind: Role-based oracle defaults for labelled keys.
+        field_views: Additional process views with their own sample
+            paths. Require the profiled image and confirmed PID scope.
+            Supported for single-key synthesis.
+        negative_control: Single-key control with a ``dump_path``.
+            It passes when the plugin runs successfully and the oracle
+            proves no hit.
 
     Returns:
-        ``{source, recipe, oracle, self_test, verdicts, proven, proven_hits,
-        export_files, stored, vol_command, plugin_dir, diagnostics}``. A
-        ``full_image`` verdict also carries ``pid_honoured`` (None without
-        *pid* or when unknown), ``pid_scope`` (process | physical | msl |
-        msl_mismatch | None), ``image_sample`` (its own sample was supplied)
-        and ``proven_by_image_sample`` (that sample's attempt proved).
-        ``proven`` is True iff at least one target ran and every target proved
-        the located key. The key never reaches disk, the result or an error
-        message: the recipe keeps its sha256 only.
-
-    Raises:
-        CapabilityError: bad input (no dumps, both / neither key form, invalid
-            key hex -- redacted --, unknown oracle or verify target, mismatched
-            per-dump lists), the key absent from every dump (NOT_FOUND), an
-            anchor refused by the recipe guards (PRECONDITION), no ``vol``
-            launcher for *full_image* (UNSUPPORTED).
-        FileNotFoundServiceError: a dump, the case or the full image does not exist.
-        EncryptedDumpLockedError: an encrypted dump without its key.
-        engine.progress.Cancelled: *is_cancelled* turned true.
+        The source, recipe, oracle summary, self-test, verdicts, export
+        paths, and diagnostics. The full-image verdict includes the
+        observed PID scope when known. Multi-key verdicts include
+        per-label evidence. Overall ``proven`` requires at least one
+        verification verdict, a proven result for each verdict, and a
+        passing negative control if supplied.
     """
+    if keys and (field_views or negative_control):
+        raise _synth_invalid("Additional proof targets require single-key synthesis", "additional_proof_targets")
     steps = _SynthSteps(is_cancelled, on_progress)
     # The run's dump pool: each encrypted dump is decrypted ONCE for the guard,
     # a hit read and the recipe build, and closed before emit / verify (the
@@ -1727,7 +1690,7 @@ def synthesize_vol3_plugin(
         held_out_image = _synth_prove_image(full_image, views) if held_out_pids else None
         launcher = _synth_require_launcher(
             launcher, vol_bin, vol_python,
-            bool(held_out_pids) or (SYNTH_TARGET_MSL in verify_on and any(views)))
+            bool(field_views) or bool(held_out_pids) or (SYNTH_TARGET_MSL in verify_on and any(views)))
         # With *run* the inputs always carry the pool and every dump's key (a hit is read).
         if sources is None or key_hexes is None:  # narrows the types; cannot happen on this path
             raise RuntimeError("synthesis inputs lack the keyed sources or key hexes")
@@ -1759,6 +1722,8 @@ def synthesize_vol3_plugin(
     if multi is not None:  # every verify target is judged per label
         keys, image_key, judge = list(multi.keys), multi.image_keys, multi.judge
     verdicts: List[Dict[str, Any]] = []
+    control = None
+    legacy_steps = steps.within(0.0, 0.75) if field_views or negative_control else steps
     msl_span, image_span = _synth_spans(SYNTH_TARGET_MSL in verify_on,
                                         bool(full_image) or bool(held_out_pids))
     image_jobs = int(bool(full_image)) + int(bool(held_out_pids))
@@ -1769,8 +1734,8 @@ def synthesize_vol3_plugin(
             verdicts += _synth_verify_msl(
                 emitted.source, paths=paths, keys=keys, samples=samples, kind=judge,
                 formats=formats, key_file=key_file, kem_key_file=kem_key_file, command=command,
-                steps=steps.within(*msl_span), route=_synth_route_views(prover, views))
-        image_steps = steps.within(*image_span)
+                steps=legacy_steps.within(*msl_span), route=_synth_route_views(prover, views))
+        image_steps = legacy_steps.within(*image_span)
         if full_image:
             verdicts.append(_synth_verify_full_image(
                 plugin_dir=plugin_dir, target=target, image=Path(full_image).expanduser(),
@@ -1792,6 +1757,17 @@ def synthesize_vol3_plugin(
                 pids=held_out_pids, symbol_dirs=prover.symbol_dirs(isf),
                 image_sample=image_sample, image_key=image_key,
                 steps=image_steps.within(1.0 - 1.0 / image_jobs, 1.0))
+        if field_views:
+            verdicts += _verify_field_views(prover, field_views, steps.within(0.75, 0.95 if negative_control else 1.0))
+        if negative_control:
+            path = Path(negative_control["dump_path"])
+            negative = _synth_verify_msl(
+                emitted.source, paths=[path], keys=[None], samples=[None],
+                formats=["msl"], kind=judge, key_file=key_file, kem_key_file=kem_key_file,
+                command=command, steps=steps.within(0.95 if field_views else 0.75, 1.0),
+            )[0]
+            control = {**negative, "target": "negative_control",
+                       "passed": not negative["error"] and not negative["proven"]}
     except _SynthCancelled:
         if stored is None:  # the kept temporary emission dir: nobody will get its path
             import shutil
@@ -1809,14 +1785,14 @@ def synthesize_vol3_plugin(
         "oracle": _synth_oracle_summary(recipe),
         "self_test": emitted.self_test.to_dict() if emitted.self_test else None,
         "verdicts": verdicts,
-        "proven": bool(verdicts) and all(v["proven"] for v in verdicts),
+        "proven": bool(verdicts) and all(v["proven"] for v in verdicts) and (control is None or control["passed"]),
         "proven_hits": sum(len(v["proven_hits"]) for v in verdicts),
         "held_out_proven": _synth_held_out_proven(verdicts),
         "export_files": export_files,
         "stored": stored,
         # The command of the first PROVEN verdict (the one a user should re-run), else the
         # first dump's: with several targets the first .msl is not always the proven one.
-        "vol_command": next((v["vol_command"] for v in verdicts if v["proven"]),
+        "vol_command": next((v["vol_command"] for v in verdicts if v["proven"] and v["vol_command"]),
                             command(paths[0], ()).display_command()),
         "plugin_dir": str(plugin_dir),
         "diagnostics": _synth_diagnostics(
@@ -1827,6 +1803,8 @@ def synthesize_vol3_plugin(
             stored=stored, plugin_dir=plugin_dir) + _synth_pid_diagnostics(verdicts)
         + _synth_image_args_diagnostics(full_image, full_image_sample, full_image_key_hex),
     }
+    if control is not None:
+        result["negative_control"] = control
     if multi is not None:  # single-key results keep their exact shape
         result["keys"] = multi.summary
     return result

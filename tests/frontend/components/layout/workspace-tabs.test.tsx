@@ -57,35 +57,34 @@ const EXPLORE = ["entropy", "consensus", "live-consensus", "architect", "experim
 describe("tab order and membership (pinned to the pre-registry baseline)", () => {
   it("process workspace side tabs", () => {
     expect(sideIds(ctx({}))).toEqual(
-      ["bookmarks", "dumps", "format", "structures", "sessions", "import", "vol3", "keyfinders", "yara", "object", "agent"]);
+      ["bookmarks", "dumps", "format", "structures", "sessions", "import", "vol3", "keyfinders", "yara", "object"]);
     expect(sideIds(ctx({ mode: "heap" }))).toEqual(
-      ["bookmarks", "dumps", "format", "structures", "sessions", "import", "heap", "vol3", "keyfinders", "yara", "object", "agent"]);
+      ["bookmarks", "dumps", "format", "structures", "sessions", "import", "heap", "vol3", "keyfinders", "yara", "object"]);
     expect(sideIds(ctx({ activePath: "", msl: false }))).toEqual(
-      ["bookmarks", "dumps", "format", "structures", "sessions", "import", "agent"]);
+      ["bookmarks", "dumps", "format", "structures", "sessions", "import"]);
   });
 
   it("image workspace side tabs", () => {
     expect(sideIds(ctx({ kind: "image", kernelWithProfile: true }))).toEqual(
-      ["image", "processes", "vol3", "isf", "structures", "bookmarks", "sessions", "keyfinders", "yara", "agent"]);
+      ["image", "processes", "vol3", "isf", "structures", "bookmarks", "sessions", "keyfinders", "yara"]);
     expect(sideIds(ctx({ kind: "image", activePath: "", msl: false }))).toEqual(
-      ["image", "isf", "structures", "bookmarks", "sessions", "agent"]);
+      ["image", "isf", "structures", "bookmarks", "sessions"]);
   });
 
   it("bottom tabs per mode and workspace kind", () => {
     expect(bottomIds(ctx({}))).toEqual(VERIFY);
     expect(bottomIds(ctx({ mode: "exploration" }))).toEqual([...VERIFY, ...EXPLORE]);
     expect(bottomIds(ctx({ mode: "heap" }))).toEqual([...VERIFY, "heap", ...EXPLORE]);
-    expect(bottomIds(ctx({ kind: "image", mode: "exploration" }))).toEqual(VERIFY.slice(0, 4));
-    expect(bottomIds(ctx({ kind: "image", kernelWithProfile: true }))).toEqual([...VERIFY.slice(0, 4), "vol3-runs"]);
+    expect(bottomIds(ctx({ kind: "image", mode: "exploration" }))).toEqual(VERIFY);
+    expect(bottomIds(ctx({ kind: "image", kernelWithProfile: true }))).toEqual([...VERIFY, "vol3-runs"]);
   });
 
-  it("ids and test ids are unique, and only the action tab has no pane", () => {
+  it("ids and test ids are unique, and every registered tab has a pane", () => {
     for (const defs of [SIDE_TAB_DEFS, BOTTOM_TAB_DEFS]) {
       expect(new Set(defs.map((d) => d.id)).size).toBe(defs.length);
       expect(new Set(defs.map(tabTestId)).size).toBe(defs.length);
     }
-    expect(SIDE_TAB_DEFS.filter((d) => d.Pane === null).map((d) => d.id)).toEqual(["agent"]);
-    expect(SIDE_TAB_DEFS.filter((d) => d.opensAgent).map((d) => d.id)).toEqual(["agent"]);
+    expect(SIDE_TAB_DEFS.every((d) => d.Pane !== null)).toBe(true);
     expect(BOTTOM_TAB_DEFS.every((d) => d.Pane !== null)).toBe(true);
   });
 });

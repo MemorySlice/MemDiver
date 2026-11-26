@@ -21,9 +21,9 @@ beforeEach(() => {
 
 describe("overlay render store", () => {
   /**
-   * `class` is the reading the BACKEND consensus computed; the other two are
-   * client-side re-descriptions of the same window. Opening on one of those
-   * would show a colour the consensus never produced.
+   * Use the consensus class as the default overlay mode.
+   *
+   * Variants, Glyph, and Heap are separate selectable modes.
    */
   it("defaults to the consensus-class reading", () => {
     expect(useOverlayRenderStore.getState().renderMode).toBe("class");

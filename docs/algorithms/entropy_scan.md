@@ -2,7 +2,9 @@
 
 **Mode:** `unknown_key` &nbsp;·&nbsp; **File:** `algorithms/unknown_key/entropy_scan.py`
 
-Shannon-entropy sliding window over the dump. Emits a `Match` for every window whose entropy exceeds `entropy_threshold`.
+Measure Shannon entropy at each window position. Keep windows at or above the
+threshold. For each group of overlapping windows, report the window with
+the highest entropy. If entropy is equal, prefer the longer window.
 
 ## Parameters (read from `context.extra`)
 
@@ -14,4 +16,5 @@ Shannon-entropy sliding window over the dump. Emits a `Match` for every window w
 
 ## Output
 
-`Match.label = "high_entropy_{N}B"` where `N` is the window size. High-entropy regions are the primary seed for downstream candidate reduction.
+`Match.label = "high_entropy_{N}B"` where `N` is the window size. The recorded entropy is in bits per byte. Use these matches as inputs to
+candidate reduction or verification.

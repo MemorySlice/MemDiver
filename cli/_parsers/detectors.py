@@ -1,11 +1,4 @@
-"""CLI parsers: scan-yara / verify-plugin / score-detector.
-
-Moved verbatim out of ``cli.main._build_parser`` (H12 move-only split);
-``add_detector_parsers`` adds them to the top-level subparsers in their
-historical order.
-Parser defaults are imported from their producers so the flags advertise the
-SAME numbers/names the library applies.
-"""
+"""Register rule scanning, plugin verification, and detector scoring."""
 
 # ``DEFAULT_INCLUDE_HITS`` / ``VOL3_*`` are verify-plugin's equivalents: the
 # --count-only flag is again the NEGATION of the constant, and --mode /
@@ -37,7 +30,7 @@ from .._shared import VIEW_CHOICES, _decrypt_parent_parser
 
 
 def add_detector_parsers(sub) -> None:
-    """Add this family's subcommands to *sub*, in their historical order."""
+    """Add these commands to *sub* in CLI help order."""
     # scan-yara (RUN an emitted rule over N dumps -- the other half of export)
     sy = sub.add_parser(
         "scan-yara",

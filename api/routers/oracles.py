@@ -1,55 +1,12 @@
-"""HTTP endpoints for the BYO oracle registry.
+"""Manage, arm, and test verification oracles over HTTP.
 
-Contract (see the plan's B5 task):
+Uploads and copied examples require a configured oracle directory.
+They enter the registry unarmed. Built-in format oracles can be
+registered without an oracle directory. Arming checks that the
+observed digest still matches the registered oracle.
 
-* ``GET  /api/oracles/examples`` — list bundled example oracles from
-  ``docs/oracle/examples/*.py``, including sha256 + detected shape, plus the
-  parsed sibling ``.toml`` (if any) as a ``config_template`` the UI prefills
-  its form from, plus ``config_placeholders`` naming the template keys that
-  are questions rather than answers.
-* ``POST /api/oracles/examples/{filename}/load`` — copy a bundled example into
-  the oracle dir and register it through the *same* path an upload takes.
-  Bundled is not trusted.
-* ``POST /api/oracles/examples/{filename}/suggest-config`` — derive that
-  template's values from the dumps already selected, so the analyst does not
-  retype a path their own dataset declares. Underivable is a 200 with an empty
-  config, never an error.
-* ``GET  /api/oracles``            — list uploaded oracles.
-* ``POST /api/oracles/upload``     — multipart upload; only when
-  ``MEMDIVER_ORACLE_DIR`` is configured. Writes the file at
-  ``0o600``, computes sha256, detects Shape 1 vs Shape 2, returns the
-  registered :class:`OracleEntry` with ``armed: false``.
-* ``POST /api/oracles/{id}/arm``   — body echoes the sha256 the client
-  saw; server re-hashes on disk and refuses on mismatch.
-* ``POST /api/oracles/{id}/dry-run`` — run the oracle against a list
-  of base64-encoded sample candidates and report pass/fail counts. The
-  *caller* chooses the samples, so the result only means as much as they do.
-* ``POST /api/oracles/{id}/smoke-test`` — the server chooses the samples: one
-  positive control (the run's recorded master key) plus N candidates read at
-  random offsets from the dump, reported as a *verdict* rather than a raw
-  pass count. This exists because the web UI drove ``dry-run`` with sixteen
-  hard-coded synthetic strings, which no correct oracle could ever accept —
-  so a working oracle and a broken one scored identically.
-* ``DELETE /api/oracles/{id}``     — remove the file and the registry
-  entry. The oracle's ``__pycache__/`` is purged too.
-* ``GET  /api/oracles/formats``    — the shipped format oracles (kind,
-  candidate lengths, cost per call, the evidence they need, ``unique``).
-* ``POST /api/oracles/formats/suggest`` — which format oracle fits a dump,
-  with the sample derived from its run when possible and always the reason.
-* ``POST /api/oracles/formats/{kind}`` — register a first-party format oracle
-  as an UNARMED entry; arm / dry-run / smoke-test then work unchanged. Needs
-  no oracle dir: nothing is written.
-* ``GET  /api/oracles/status``     — is the oracle dir enabled, where, and
-  who decided (env var vs the user's own opt-in). Always 200.
-* ``POST /api/oracles/enable``     — the user's explicit consent to store and
-  execute oracle code, replacing the "set an env var and restart" ritual.
-
-When ``MEMDIVER_ORACLE_DIR`` is unset (and the user has not opted in) the
-endpoints that would write into the oracle dir -- *upload*, example *load* and
-orphan *prune* -- return **503** with an explanatory detail. *arm* / *delete*
-answer **404** instead, because with no oracle dir there are no entries to act
-on. ``examples`` and ``dry-run`` on example oracles keep working because they
-don't write.
+A dry run checks caller-supplied samples. A smoke test selects
+dump samples and can use a recorded positive control.
 """
 
 from __future__ import annotations
@@ -128,13 +85,7 @@ class LoadExampleRequest(BaseModel):
 
 
 class SuggestConfigRequest(BaseModel):
-    """Body for ``POST /api/oracles/examples/{filename}/suggest-config``.
-
-    The dumps the analyst has already chosen in the wizard, in the order the
-    wizard will fold them. Only the first is ever verified against (see
-    :mod:`memdiver.app.oracle_autoconfig`), so the order is part of the
-    question, not incidental.
-    """
+    """Select ordered source dumps for a bundled example's configuration suggestion."""
 
     source_paths: List[str] = Field(default_factory=list)
 
@@ -164,16 +115,7 @@ class DryRunRequest(BaseModel):
 
 
 class SmokeTestRequest(BaseModel):
-    """Body for ``POST /api/oracles/{id}/smoke-test``.
-
-    ``source_paths`` is REQUIRED with at least one entry. There is deliberately
-    no synthetic fallback: grading an oracle against made-up bytes is the very
-    defect this endpoint replaces, and silently degrading to it would hide the
-    fact that the test proved nothing.
-
-    ``negatives`` is capped so ``negatives + 1`` (the positive control) stays
-    within the 64-sample ceiling ``DryRunRequest`` already imposes.
-    """
+    """Select real dump samples and an optional positive control for a smoke test."""
 
     source_paths: List[str] = Field(..., min_length=1, max_length=64)
     key_size: int = Field(32, ge=1, le=512)
@@ -184,11 +126,9 @@ class SmokeTestRequest(BaseModel):
 
 
 class PositiveControlModel(BaseModel):
-    """The known-good candidate, and whether the oracle accepted it.
+    """Record whether the oracle accepted the positive control.
 
-    ``ok`` is tri-state. ``None`` means no ground truth was available to test
-    with -- distinct from ``False`` ("the oracle rejected its own key"), and a
-    client must not render the two the same way.
+    A null status means the control could not be tested.
     """
 
     present: bool
@@ -257,13 +197,7 @@ class EnableRequest(BaseModel):
 
 
 def _active_oracle_dir() -> Optional[Path]:
-    """Return the dir oracles are actually stored in, or ``None`` if disabled.
-
-    The live registry is asked first and ``Settings`` is only the fallback,
-    because the registry is what actually gates ``/upload`` — reporting
-    ``enabled: true`` from a setting the running registry never picked up would
-    send the UI straight back into the 503 this endpoint exists to prevent.
-    """
+    """Return the live registry directory, or the configured path before startup."""
     try:
         registry = _registry()
     except HTTPException:
@@ -314,17 +248,9 @@ def list_examples():
 
 @router.post("/examples/{filename}/load")
 def load_example_oracle(filename: str, request: Optional[LoadExampleRequest] = None):
-    """Register a bundled example as if the user had uploaded it themselves.
+    """Copy a bundled example into the oracle directory and register it unarmed.
 
-    Deliberately NOT a shortcut around :meth:`OracleRegistry.upload`: the
-    example's bytes are copied into the oracle dir and pushed through the
-    identical pipeline (0o600, ``__pycache__`` purge, capped sandbox probe
-    before any in-process import, shape detection). Shipping a file in the repo
-    is not a trust decision.
-
-    ``filename`` is matched against the enumerated example list inside the
-    registry rather than joined onto the examples directory, so a traversal
-    attempt is a 404 rather than a read.
+    Use the same validation as a user upload.
     """
     registry = _registry()
     try:
@@ -346,18 +272,10 @@ def load_example_oracle(filename: str, request: Optional[LoadExampleRequest] = N
 def suggest_example_config_endpoint(
     filename: str, request: Optional[SuggestConfigRequest] = None
 ):
-    """Derive an example's config from the dumps the analyst already picked.
+    """Suggest configuration from the selected captures.
 
-    The gocryptfs example asks for "a file encrypted by the same gocryptfs
-    instance whose master key we're recovering" — which, for a corpus dump, is
-    a sibling of the dump already selected and is declared in that run's
-    ``meta.json``. Asking the analyst to retype it is asking them to restate
-    something the dataset already knows.
-
-    Never an error when there is nothing to say: a dump outside any corpus
-    answers ``{"config": {}}`` with 200, because "I could not derive this, fill
-    it in yourself" is the field's ordinary state, not a failure. The only 404
-    is an unknown example filename, resolved the same way ``/load`` resolves it.
+    Return an empty configuration when a value cannot be derived.
+    An unknown example name raises a registry error.
     """
     registry = _registry()
     try:
@@ -414,17 +332,7 @@ def list_oracles():
 
 @router.delete("/orphans")
 def prune_orphan_oracles():
-    """Delete oracle files left behind with no metadata.
-
-    Declared BEFORE ``/{oracle_id}`` so the literal segment wins the route
-    match rather than being read as an oracle id.
-
-    These accumulate from before the registry persisted anything: the ``.py``
-    stayed on disk while the entry it belonged to lived only in a process that
-    has since exited. Boot-time code deliberately only logs them -- removing a
-    user's file because a schema check failed is not a decision a startup path
-    gets to make -- so this endpoint exists to do it on request.
-    """
+    """Remove files that have no matching registry metadata."""
     registry = _registry()
     # ``OracleDisabled`` must surface as the 503 every other writing endpoint
     # gives, not escape as an unhandled 500. ``prune_orphans`` re-checks it.
@@ -438,24 +346,16 @@ def prune_orphan_oracles():
 
 @router.get("/status")
 def oracle_status():
-    """Report whether oracle storage is enabled, and who decided that.
-
-    Always 200. "Disabled" is a state the UI renders (as a consent panel), not
-    an error — the 503 belongs on the endpoints that would actually write or
-    execute something.
-    """
+    """Report whether storage is enabled and where the setting came from."""
     return _status()
 
 
 @router.post("/enable")
 def enable_oracles(request: Optional[EnableRequest] = None):
-    """Turn on oracle storage and execution, persisting the user's consent.
+    """Validate and save the user's oracle directory choice.
 
-    Ordered strictly: refuse if pinned -> validate (which mkdirs, proves
-    writability and pins 0o700) -> persist the user config file -> mutate the
-    in-memory Settings -> point the live registry at it. A failed write must
-    never leave disk and memory disagreeing, and nothing is persisted for a
-    directory that turned out to be unusable.
+    Apply it to the live registry after saving. If the environment
+    controls the setting, return HTTP 409.
     """
     registry = _registry()  # 503 early, before anything is written
 
@@ -538,16 +438,10 @@ def dry_run_oracle(oracle_id: str, request: DryRunRequest):
 
 @router.post("/{oracle_id}/smoke-test", response_model=SmokeTestResponse)
 def smoke_test_oracle(oracle_id: str, request: SmokeTestRequest):
-    """Grade the oracle against a positive control plus real dump bytes.
+    """Check the oracle with samples from the selected dumps.
 
-    The counterpart to ``/dry-run``: that endpoint grades whatever the client
-    sends, which let the web UI smoke-test against 16 hard-coded synthetic
-    strings no real oracle could ever accept. Here the server composes the
-    samples, so the result actually distinguishes a working oracle from a
-    broken one.
-
-    Like ``/dry-run``, this does NOT require the oracle to be armed -- the
-    point is triage before committing to arming.
+    Include a recorded positive control when requested and available.
+    The check can run before arming.
     """
     registry = _registry()
     try:

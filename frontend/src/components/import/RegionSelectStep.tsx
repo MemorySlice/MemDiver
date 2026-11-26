@@ -264,10 +264,10 @@ function WizardRegionBand({ preview, selected }: { preview: ImportPreview; selec
   return (
     <figure className="space-y-2 rounded border border-[var(--md-border)] p-2">
       <figcaption className="sr-only">{t("step.addressBand")}</figcaption>
-      <div className="flex h-4 overflow-hidden rounded bg-[var(--md-bg-secondary)]" aria-hidden="true">
+      <div className="flex h-[18px] overflow-hidden bg-[var(--md-bg-secondary)]" aria-hidden="true">
         {segments.map((segment, index) => <span key={index} title={t(`category.${segment.category}.label`)}
           style={{ flex: `${segment.size} 1 0`, background: segmentColor(segment.category),
-            borderInlineStart: segment.gapBefore ? "2px double var(--md-border)" : undefined }} />)}
+            borderInlineStart: segment.gapBefore ? "2px double var(--md-border)" : "1px solid var(--md-bg-secondary)" }} />)}
       </div>
       <div className="flex flex-wrap gap-3 text-xs md-text-muted">
         {REGION_CATEGORIES.filter((kind) => preview.totals[kind]?.count).map((kind) => (

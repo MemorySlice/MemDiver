@@ -274,12 +274,7 @@ def test_memory_info_list_parsed(tmp_path) -> None:
 
 
 def test_system_info_and_misc_info(tmp_path) -> None:
-    """SystemInfo arch + OS version and MiscInfo pid are extracted.
-
-    os_major/os_minor are asserted (not just arch) so the SYSTEM_INFO field
-    offsets stay pinned: with the pre-fix @12/@16 read a 10.0 dump decoded as
-    0/<build> instead of 10/0.
-    """
+    """Read the architecture and OS version from SystemInfo and the PID from MiscInfo."""
     path = _write(tmp_path, _build_minidump(
         [(0x1000, b"xy")], arch=AMD64, pid=4321, os_major=10, os_minor=0))
 

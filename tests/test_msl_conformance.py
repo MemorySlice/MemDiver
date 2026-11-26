@@ -1,7 +1,7 @@
-"""Conformance tests against the Memory Slice Specification v1.0.0.
+"""Check selected conformance requirements for Memory Slice 1.x.
 
-These tests directly exercise the MUST/SHOULD-level requirements from
-specification sections §3.1, §3.4, §5.1, §7, §9 and §14.
+The v1.0.0 specification defines the requirements covered here.
+The tests exercise §§3.1, 3.4, 5.1, 7, 9, and 14.
 
 Spec source: https://github.com/MemorySlice/memslice-spec
 """

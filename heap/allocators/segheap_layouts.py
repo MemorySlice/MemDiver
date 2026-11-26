@@ -127,7 +127,7 @@ AMBIGUOUS_PROFILE_REASON = "ambiguous segment heap build: several profiles hold"
 
 
 def profile_holds(reader: WinReader, heap: int, profile: SegHeapProfile) -> bool:
-    """True when every self-pointer invariant of *profile* holds at *heap*."""
+    """Check that the layout’s required pointers refer back to the expected fields."""
     ctx0, ctx1 = profile.seg_context(heap, 0), profile.seg_context(heap, 1)
     return (reader.u64(ctx0 + CTX_HEAP) == heap
             and reader.u64(ctx1 + CTX_HEAP) == heap
@@ -138,7 +138,7 @@ def profile_holds(reader: WinReader, heap: int, profile: SegHeapProfile) -> bool
 
 def matching_profiles(reader: WinReader, heap: int,
                       profiles: Tuple[SegHeapProfile, ...] = PROFILES) -> List[SegHeapProfile]:
-    """Every profile whose invariants hold at *heap* (signature included)."""
+    """Return matching profiles after validating the heap signature."""
     if reader.u32(heap + SIGNATURE_OFFSET) != SEGMENT_HEAP_SIGNATURE:
         return []
     return [p for p in profiles if profile_holds(reader, heap, p)]

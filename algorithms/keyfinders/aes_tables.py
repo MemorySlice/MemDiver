@@ -25,12 +25,12 @@ XTIME_NP = np.frombuffer(XTIME, dtype=np.uint8)
 
 
 def schedule_words(nk: int) -> int:
-    """Total 32-bit words in the expanded schedule: 4 * (Nr + 1)."""
+    """Return four 32-bit schedule words per round plus the initial round key."""
     return 4 * (ROUNDS[nk] + 1)
 
 
 def expand_key(key: bytes) -> bytes:
-    """FIPS-197 KeyExpansion: the forward (encryption) schedule of *key*."""
+    """Expand a 16-, 24-, or 32-byte key into its AES encryption schedule."""
     nk = len(key) // 4
     words = [bytes(key[4 * i:4 * i + 4]) for i in range(nk)]
     for i in range(nk, schedule_words(nk)):

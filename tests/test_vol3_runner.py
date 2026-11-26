@@ -610,8 +610,7 @@ def test_forget_config_removes_every_leaf(phys_ctx):
 
 
 def test_timeout_inside_a_vol3_layer_scan_is_reported_not_swallowed(phys_ctx):
-    """vol3's layer scan catches the progress callback's exception and just stops
-    yielding; the run must still say it timed out (review finding #1)."""
+    """Report a timeout even when the Volatility layer stops scanning without raising."""
     from volatility3.framework.layers.scanners import BytesScanner
 
     def gen(self: Any) -> Any:

@@ -1,50 +1,18 @@
-"""Volatility 3 stackers for the capture formats MemDiver adds.
+"""Add Memory Slice stacking and a Linux LA57 fallback to Volatility 3.
 
-Stock vol loads this file as ``volatility3.plugins.memdiver_stackers`` (``vol -p <this dir>``).
-It is deliberately NOT named ``memdiver_layers.py``: ``app/tools_vol3_dev.py`` writes an LA57
-shim of that name into ``<cfg>_plugins/``, and two files that load as the same
-``volatility3.plugins.<name>`` cannot both be on ``-p`` (vol silently skips the second).
-``LayerStacker`` then offers every stacker here the file layer under ``-f``, ordered by
-``stack_order``. One stacker per format. Each stacker:
+Stock vol loads this module from its plugin path. The Memory Slice
+stacker checks the file magic before loading the stream and
+virtual-address layers.
 
-* decides from a few header bytes the base layer already holds, and returns ``None`` at
-  once for anything else, with no MemDiver import (``vol -p <dir> -h`` and every run on
-  a non-matching image stay as fast as stock vol);
-* imports its layers lazily, only after the header matched, and builds them from the
-  config defaults the layer documents.
+For x86-64 Linux builds without native LA57 support, the fallback
+tests the stock four-level layer against kernel landmarks. It tries
+a five-level layer when the landmarks fail or the kernel indicates
+LA57. It keeps the five-level layer only if it can read the
+landmarks.
 
-Stackers are never written into a saved config (only the layers they build are), so the
-stackers need no canonical class path. The two LA57 layer classes below are written into
-saved configs, so they get one, exactly as in ``msl_layer`` (see "Class path" there):
-:data:`CANONICAL_MODULE`, the name stock vol gives this file.
-
-LA57 fallback
--------------
-Volatility 3 2.27/2.28 has no 5-level (LA57) Intel layer. On an x86_64 kernel that runs
-5-level paging its automagic finds the right DTB and KASLR shifts, stacks a 4-level layer,
-and every plugin silently returns nothing. :class:`LinuxLA57IntelStacker` runs right after
-the stock Linux stackers. When the layer they built is a plain 4-level ``LinuxIntel32e``
-(or ``Intel32e`` from VMCOREINFO) that cannot read the kernel's own ``linux_banner`` and
-``init_task.comm`` back, while the same configuration walked with five levels can, it
-stacks the 5-level twin on top, so the plugin is handed the 5-level layer. It does nothing
-when the volatility3 in use already knows LA57 (upstream PR #1991, "Detect Linux LA57 from
-page tables and use 46-bit PFNs", adds ``intel.LinuxIntel32e_LA57``), and it never touches
-an image whose 4-level layer reads the kernel back, so 4-level results stay identical.
-Should both depths ever read the kernel back, the kernel's own ``__pgtable_l5_enabled``
-decides, as in PR #1991's tie case (read through the 4-level layer: the kernel-text mapping
-is the same under both depths).
-
-A config saved with ``--save-config`` names an LA57 class from this file, so replaying it
-with ``-c`` needs ``-p <this dir>`` again (without it, vol reports ``kernel.layer_name``
-unsatisfied). Pickling (``--parallelism processes``): a spawned worker cannot import
-``volatility3.plugins.memdiver_stackers`` (the ``-p`` directory is not on its plugin path),
-so the LA57 layers pickle through :func:`_rebuild_layer`, published under
-:data:`MEMDIVER_MODULE`, exactly as ``msl_layer`` does. The worker therefore needs MemDiver
-importable; without it the worker fails to unpickle (and stock vol waits for it).
-
-An error is reported as one log line by the layer that failed, and the exception is then
-raised. ``LayerStacker`` swallows it at a high verbosity level, which is the house
-pattern (compare ``AVMLStacker``).
+Use the same plugin directory when replaying a saved configuration
+that names an LA57 class. A spawned scan worker needs the MemDiver
+package to reconstruct its layer from a pickle.
 """
 
 import logging
@@ -76,11 +44,11 @@ def _starts_with(layer: interfaces.layers.DataLayerInterface, magic: bytes) -> b
 
 
 class MslStacker(interfaces.automagic.StackerLayerInterface):
-    """Stacks ``MslVasLayer`` and ``MslLayer`` on a file that starts with ``MEMSLICE``.
+    """Stack stream and process address layers over a Memory Slice file.
 
-    The layers open the capture with MemDiver's reader, or with the standard-library
-    ``msl_slim`` reader when MemDiver is not importable (see "Without MemDiver" in
-    ``msl_layer``); the stacked layers are the same either way.
+    A file with other magic is left to the next stacker. The layers use
+    the MemDiver reader when available. The standard-library reader can
+    handle plaintext, uncompressed captures without MemDiver.
     """
 
     stack_order = 10
@@ -162,12 +130,11 @@ def upstream_supports_la57() -> bool:
 
 def reads_kernel_back(layer: interfaces.layers.DataLayerInterface, table: Any,
                       aslr_shift: int) -> bool:
-    """Whether ``layer`` reads ``linux_banner`` and ``init_task.comm`` back.
+    """Check whether the layer reads the expected kernel landmark bytes.
 
-    The same read-back test as ``_self_test`` in MemDiver's ``core/image/paging.py``. A
-    4-level walk of a 5-level table (or the reverse) lands on the wrong tables, so on every
-    measured image exactly one depth passes. (PR #1991 instead checks that the kernel's
-    top-level table maps itself; both need the kernel's symbols.)
+    Require ``linux_banner`` to start with ``Linux version``. If the symbol
+    table includes both ``init_task`` and the ``task_struct`` type, also
+    require the task name to start with ``swapper``.
     """
     checks = [("linux_banner", 0, b"Linux version")]
     if "init_task" in table.symbols and "task_struct" in table.types:
@@ -187,7 +154,10 @@ def reads_kernel_back(layer: interfaces.layers.DataLayerInterface, table: Any,
 
 def l5_flag_set(layer: interfaces.layers.DataLayerInterface, table: Any,
                 aslr_shift: int) -> bool:
-    """Whether ``__pgtable_l5_enabled`` reads non-zero through ``layer`` (False if absent)."""
+    """Test whether the layer reads a nonzero value for ``__pgtable_l5_enabled``.
+
+    Return false if the symbol is absent or its address is unreadable.
+    """
     if L5_FLAG_SYMBOL not in table.symbols:
         return False
     va = table.get_symbol(L5_FLAG_SYMBOL).address + aslr_shift
@@ -199,10 +169,10 @@ def l5_flag_set(layer: interfaces.layers.DataLayerInterface, table: Any,
 
 def _kernel_table(context: interfaces.context.ContextInterface,
                   layer: interfaces.layers.DataLayerInterface) -> Optional[Any]:
-    """The symbol table the stock stacker loaded for ``layer``'s banner, else ``None``.
+    """Find the loaded symbol table for the layer's Linux banner.
 
-    Both stock Linux stackers store the banner in the layer config and leave the table
-    they loaded (``LintelStacker*``) in the symbol space, so no ISF is parsed twice.
+    Look up the banner's ISF location and match it against the existing
+    tables. Return None if there is no match.
     """
     from volatility3.framework.automagic import symbol_cache
 
@@ -234,7 +204,10 @@ def _build_twin(context: interfaces.context.ContextInterface,
 
 
 class LinuxLA57IntelStacker(interfaces.automagic.StackerLayerInterface):
-    """Restacks a 4-level Linux kernel layer as 5-level when only five levels read it.
+    """Replace a 4-level Linux layer when the fallback validates a 5-level walk.
+
+    Try five levels when the current walk fails the landmark check or when
+    the kernel flag indicates LA57. Use the new layer if its walk passes.
 
     The name ends in ``IntelStacker`` on purpose: MemDiver's in-process stacking
     (``core/image/context.py``) skips those stackers and picks the depth itself.
@@ -283,11 +256,10 @@ LA57_CLASSES: Dict[str, Type[intel.Intel]] = {cls.__name__: cls for cls in LA57_
 
 
 def _adopt_canonical_name() -> None:
-    """One module object and one class path for the LA57 layers (as in ``msl_layer``).
+    """Publish the class path that stock vol writes into saved configurations.
 
-    ``vol -p`` imports this file as :data:`CANONICAL_MODULE`; MemDiver imports it as
-    ``memdiver.vol3plugins.memdiver_stackers``. The first copy loaded owns the canonical
-    name, a later import under the other name gets that copy back.
+    Keep the rebuild function importable through the MemDiver package
+    for workers that unpickle an LA57 layer.
     """
     for layer_class in LA57_TWIN.values():
         layer_class.__module__ = CANONICAL_MODULE

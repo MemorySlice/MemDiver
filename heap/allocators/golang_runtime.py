@@ -5,8 +5,8 @@ field layouts per Go release, the span geometry rules (how ``nelems`` and
 ``limit`` follow from the size class), the ``mspan`` validation rules, the
 allocation-state rule of one object slot, and the ``.go.buildinfo`` header.
 
-PROVENANCE. Nothing here is hand-typed any more: the ``mspan`` layouts,
-size-class tables and arena-hint rules come from
+The generated ``mspan`` layouts, size-class tables, and arena-hint rules
+come from
 :mod:`~.golang_profiles`, which builds them from the generated
 ``golang_layouts_data`` module (DWARF + symbol bytes of real linux/amd64
 and linux/arm64 binaries, one per Go minor 1.18-1.26; see
@@ -80,7 +80,7 @@ MAX_READ_LENGTH = max(p.layout.read_length for p in PROFILES)
 
 
 def profile_for_minor(minor: Optional[int]) -> Optional[RuntimeProfile]:
-    """The default profile of Go ``1.<minor>`` (``None``: unknown/too old)."""
+    """Return the profile for Go ``1.<minor>``, or ``None`` if no profile covers it."""
     if minor is None:
         return None
     return next((p for p in PROFILES if p.covers(minor)), None)
@@ -137,7 +137,7 @@ class GoSpan:
 
     @property
     def object_size(self) -> int:
-        """Slot stride: ``elemsize``; a manual span without one is one slot."""
+        """Return the slot stride in bytes. Use the span size when ``elemsize`` is zero."""
         return self.elemsize if self.elemsize > 0 else self.span_bytes
 
     @property
@@ -150,14 +150,18 @@ class GoSpan:
         return self.start <= va < self.end
 
     def index_of(self, va: int) -> Optional[int]:
-        """Slot index holding *va*, ``None`` outside the slots (span tail)."""
+        """Return the slot index for *va*, or ``None`` outside the object slots."""
         if not self.contains(va):
             return None
         index = (va - self.start) // self.object_size
         return index if index < self.object_count else None
 
     def slot_state(self, index: int) -> str:
-        """``allocated`` / ``free`` / ``unknown`` (``mspan.isFree`` logic)."""
+        """Classify a slot using the allocation cursor and captured bitmap.
+
+        Return ``unknown`` for manual spans, invalid indices, or slots
+        whose state needs a bitmap byte that is unavailable.
+        """
         if self.kind == "manual" or not 0 <= index < self.object_count:
             return UNKNOWN
         if index < self.freeindex:
@@ -168,7 +172,7 @@ class GoSpan:
         return ALLOCATED if bits[index // 8] >> (index % 8) & 1 else FREE
 
     def header_length(self, profile: Optional[RuntimeProfile]) -> int:
-        """8 when this span's objects start with a malloc type header."""
+        """Return the size of the type header in bytes, or zero when it is absent."""
         has_header = (profile is not None and profile.malloc_headers
                       and self.kind == "small" and not self.noscan
                       and self.elemsize > MIN_SIZE_FOR_MALLOC_HEADER)
@@ -177,7 +181,7 @@ class GoSpan:
 
 def decode_mspan(raw: bytes, va: int, layout: MspanLayout,
                  little_endian: bool = True) -> Optional[GoSpan]:
-    """The record at *va* read with *layout* (``None``: *raw* too short)."""
+    """Decode the span fields using *layout*. Return ``None`` if *raw* is too short."""
     if len(raw) < layout.read_length:
         return None
     order: Literal["little", "big"] = "little" if little_endian else "big"
@@ -208,7 +212,7 @@ def profile_violations(span: GoSpan, arenas: Sequence[ArenaRange],
 def span_violations(span: GoSpan, arenas: Sequence[ArenaRange],
                     geometry: SpanGeometry,
                     classes: Optional[SizeClasses] = None) -> Tuple[str, ...]:
-    """Every rule *span* breaks; ``()`` means it is a valid live span."""
+    """Report failed checks for an in-use or manual span. An empty tuple means it passed."""
     classes = classes or DEFAULT_CLASSES
     broken = list(_placement_violations(span, arenas))
     if span.state not in (SPAN_IN_USE, SPAN_MANUAL):

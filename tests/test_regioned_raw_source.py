@@ -115,12 +115,7 @@ def _make_synthetic_gdb_raw(tmp_path: Path) -> Path:
 
 
 def test_find_all_empty_needle_returns_empty(tmp_path: Path) -> None:
-    """An empty needle must short-circuit, not yield one hit per byte (hang).
-
-    Regression: ``_RegionedRawSource.find_all`` previously forwarded an empty
-    needle to the byte-search loop, which advances one byte at a time and
-    effectively never terminates on a real dump.
-    """
+    """Return no results for an empty needle."""
     bin_path = _make_synthetic_gdb_raw(tmp_path)
     with GdbRawDumpSource(bin_path) as source:
         assert source.find_all(b"", view="raw") == []
@@ -131,11 +126,7 @@ def test_find_all_empty_needle_returns_empty(tmp_path: Path) -> None:
 
 
 def test_read_range_negative_offset_safe(tmp_path: Path) -> None:
-    """A negative offset must not return wrong-region tail bytes.
-
-    Regression for DumpReader.read_range negative-slice bug, exercised through
-    the regioned raw source's raw + vas paths.
-    """
+    """Check negative range offsets in raw and dense VAS views."""
     bin_path = _make_synthetic_gdb_raw(tmp_path)
     with GdbRawDumpSource(bin_path) as source:
         assert source.read_range(-1, 16, view="raw") == b""

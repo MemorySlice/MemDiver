@@ -197,6 +197,7 @@ export interface SessionInfo {
   name: string;
   display_name: string;
   created_at: string;
+  last_opened_at?: string | null;
   mode: string;
   input_mode: string;
   input_path: string;
@@ -204,7 +205,42 @@ export interface SessionInfo {
   dump_count?: number;
 }
 
+export interface ImageContributionIssue {
+  kind: "preflight" | "target_missing" | "target_ambiguous" | "profile_mismatch" | "no_pages" | "coverage_unknown" | "source_changed" | "extraction_failed";
+  message?: string | null;
+}
+
+export interface CaptureFolderSession {
+  path: string;
+  kind: "process-dumps" | "memory-images";
+  captures: {
+    path: string;
+    size: number;
+    mtime_ns?: string | null;
+    selected: boolean;
+    excluded: boolean;
+    check: "unchecked" | "ready" | "incompatible" | "failed";
+    pid?: number | null;
+    view_path?: string | null;
+    extraction_path?: string | null;
+    contribution_issue?: ImageContributionIssue | null;
+    captured_bytes?: number;
+    reused?: boolean;
+  }[];
+  profile_path?: string | null;
+  process_name?: string | null;
+  executable_path?: string | null;
+  last_view: "one" | "compare" | "hunt";
+  extraction_pending?: boolean;
+  extraction_task_id?: string | null;
+  include_ambiguous?: boolean;
+  selected_hunt_id?: string | null;
+  hunt_phase?: "localize" | "signature" | "plugin";
+  selected_finding?: number;
+}
+
 export interface SessionSnapshot {
+  capture_folder?: CaptureFolderSession | null;
   schema_version: number;
   memdiver_version: string;
   created_at: string;
@@ -298,10 +334,13 @@ export type { TaskStatus, StageRecord, ArtifactSpec, TaskRecord } from "./pipeli
 export interface PathInfo {
   memory_kind?: "image" | "dump" | "ambiguous";
   memory_format?: "msl";
+  image_count?: number;
+  image_count_truncated?: boolean;
   exists: boolean;
   is_file: boolean;
   is_directory: boolean;
   file_size: number;
+  mtime_ns?: string;
   extension: string;
   has_keylog: boolean;
   dump_count: number;
@@ -329,6 +368,7 @@ export interface DiscoveredDump {
   /** ``RunDiscovery``'s own classification, e.g. ``msl`` / ``gcore`` / ``raw``. */
   kind: string;
   size: number;
+  mtime_ns?: string | null;
   /** Name of the containing directory, which for a corpus is the run. */
   run: string;
 }
@@ -432,7 +472,13 @@ export interface ConvergenceSweepResult {
 }
 
 // --- Verification ---
+export interface VerificationCoverage {
+  captured: number;
+  requested: number;
+}
+
 export interface VerifyKeyResult {
+  coverage?: VerificationCoverage;
   verified: boolean | null;
   offset: number;
   cipher: string;
@@ -748,9 +794,10 @@ export interface ImportSelectionResult {
 // ---------------------------------------------------------------------------
 
 /**
- * Allocator families the backend can parse (`heap.model.AllocatorKind`).
- * Derived from the `HEAP_ALLOCATORS` tuple (which already lists `generic` and
- * `unknown`), so the vocabulary is spelled once.
+ * Allocator names accepted by the backend, including fallback values.
+ *
+ * Derive the type from `HEAP_ALLOCATORS` to keep the frontend
+ * vocabulary in one place.
  */
 export type HeapAllocatorKind = (typeof HEAP_ALLOCATORS)[number];
 

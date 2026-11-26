@@ -101,12 +101,7 @@ SURVIVAL_STATUSES = (
 
 def _validate_choice(value: str, allowed: Tuple[str, ...], where: str,
                      code: str) -> str:
-    """Return *value* if it is in the closed set *allowed*, else raise.
-
-    The shared shape behind every closed-vocabulary guard in this module. Unlike
-    :func:`_validate_method` there is NO exempt empty string here: a sweep row
-    has a real state from the moment it is written, and ``''`` would be an
-    extra, undocumented one.
+    """Return the string if it is in the allowed set. Raise on other values.
     """
     if not isinstance(value, str) or value not in allowed:
         raise CapabilityError(
@@ -120,27 +115,10 @@ def _validate_choice(value: str, allowed: Tuple[str, ...], where: str,
 
 def _validate_method(method: str, *, allowed: Tuple[str, ...] = METHODS,
                      where: str = "method") -> str:
-    """Return *method* if it is in *allowed* (or the EMPTY STRING), else raise.
+    """Return a recognized method string or the empty string.
 
-    An EMPTY STRING method stays legal: it is the column default and means "the
-    writer did not classify this row", which is what every pre-v3 row already
-    holds. Anything else must come from the closed :data:`METHODS` vocabulary —
-    the point of that vocabulary is that a reader can tell a cheap corpus-wide
-    observation from a cryptographically-confirmed one without string-sniffing,
-    and one typo'd writer is enough to make that untrue forever.
-
-    ONLY ``""`` IS EXEMPT, not every falsy value. The test used to be
-    ``if method and ...``, which waved through every other falsy object and let
-    two out-of-vocabulary values reach the column:
-
-    * ``method=0`` stored the STRING ``'0'`` — a non-empty method outside the
-      vocabulary, so ``WHERE method = ''`` (unclassified) and
-      ``WHERE method = 'oracle'`` (proven) both miss it;
-    * ``method=None`` stored SQL NULL — excluded by BOTH ``WHERE method = ''``
-      AND ``WHERE method <> 'oracle'``, i.e. exactly the NULL trap that
-      :data:`SURVIVAL_STATUS_SEARCHED` was introduced to close one table over.
-
-    A non-``str`` is therefore rejected outright rather than silently coerced.
+    The empty string is the database default for an unclassified row.
+    Other values must be strings in the allowed vocabulary.
     """
     if not isinstance(method, str):
         raise CapabilityError(
@@ -217,11 +195,7 @@ _DEFAULT_POINTER_MAX = 3000.0
 
 
 def _require_nonempty(value: str, *, where: str, code: str, why: str) -> str:
-    """Return *value* when it is a non-empty ``str``, else raise.
-
-    Shared by the two ledger writers' ``sweep_id`` / ``dump_path`` guards, both
-    of which fail SILENTLY rather than loudly when the field is empty — the row
-    still writes, it just merges with somebody else's.
+    """Return a nonempty string or raise a capability error.
     """
     if not isinstance(value, str) or value == "":
         raise CapabilityError(

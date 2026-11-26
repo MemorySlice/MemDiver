@@ -1,4 +1,4 @@
-"""Performance benchmarks for Phase B optimizations.
+"""Check variance and byte-search correctness and performance.
 
 These tests verify correctness AND measure speedup of numpy variance
 and Aho-Corasick search vs the original pure-Python implementations.

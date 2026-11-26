@@ -144,11 +144,7 @@ def test_va_to_file_offset_roundtrip() -> None:
 
 
 def test_reader_raw_bytes_is_mmap_not_copy(tmp_path) -> None:
-    """``_reader_raw_bytes`` returns the live mmap, never a full bytes copy.
-
-    Copying the whole core would defeat the mmap-only design and risk OOM on
-    multi-GB dumps; the returned object must be the mmap itself.
-    """
+    """Check that a raw core read returns the live memory mapping."""
     path = _build_core_two_segments(tmp_path, b"AAAA", b"BBBB")
     with GCoreDumpSource(path) as src:
         raw = src._reader_raw_bytes()  # noqa: SLF001

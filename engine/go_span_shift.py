@@ -1,32 +1,10 @@
-"""Shift-tolerant pairing of the Go spans an exact signature leaves unpaired.
+"""Compare unmatched Go spans at different slot offsets.
 
-:mod:`memdiver.engine.go_span_pairing` pairs a span only when its signature
-(spanclass, npages, per-slot live pattern) is identical in every member. Two
-sibling processes that allocated a different number of objects before the
-interesting ones break that: on the v2c gocryptfs image the master-key span
-of one daemon has 1 live slot and the key two slots earlier than in the
-other two daemons (slots 3/8 vs 5/10), so its signature exists nowhere else.
-
-This module pairs such spans by **similarity under a slot shift**: slot ``t``
-of span ``a`` is compared with slot ``t + s`` of span ``b`` for every
-``s`` in ``[-window, window]``, and the pair is scored
-(:func:`shift_score`) by
-
-* the live-slot pattern: ``+1`` for a slot live in both, ``-1`` for a slot
-  live in one and free in the other (an uncaptured slot scores nothing);
-* module-pointer keys: ``+1`` per word holding the same module-relative
-  pointer (PIE-independent) in both, ``-1`` per word holding different ones;
-* slot content: ``+1`` per equal non-zero pointer-masked word, live **or
-  free** -- a freed slot's residue is what a sibling that ran the same code
-  path left behind at the same allocation position.
-
-A pair is accepted only when it is the **mutual** best of its two spans, its
-score is at least :data:`MIN_SHIFT_SCORE` and it beats the runner-up -- any
-other ``(span, shift)`` of either side -- by at least
-:data:`MIN_SHIFT_MARGIN` (a tie is never accepted, so no tie-break order can
-leak into the result). With N members a span tuple is accepted only when
-every member pair accepted it with consistent shifts (a clique), which makes
-the result independent of the member order.
+Score each overlap by slot-state agreement, matching module pointers,
+and equal nonzero words after masking pointers. Include free-slot
+contents in the word comparison. Require a mutual best score, a
+minimum score, and a margin over other matches. With more than two
+members, require consistent shifts across every member pair.
 """
 
 from __future__ import annotations
@@ -57,7 +35,7 @@ _STATE_OF = {"allocated": _LIVE, "free": _FREE}
 
 @dataclass(frozen=True)
 class SlotProfile:
-    """One span's slots as arrays: state, pointer-masked words, module keys."""
+    """Store each slot's allocation state, masked words, and module-key hashes."""
 
     states: np.ndarray   # (slots,) int8: 1 live, 0 free, -1 unknown
     words: np.ndarray    # (slots, words) uint64, 0 = zero / pointer / uncaptured
@@ -73,7 +51,10 @@ def _key_hash(key: str) -> int:
 
 
 def _module_ids(shapes: Any, words: np.ndarray) -> np.ndarray:
-    """Per-word module-key hash of *words* (0 = not a module pointer)."""
+    """Hash each module pointer's module-relative key.
+
+    A zero entry means the word supplied no module key.
+    """
     ids = np.zeros(len(words), dtype=np.uint64)
     for i, key in shapes.module_keys(words).items():
         ids[i] = _key_hash(key)
@@ -82,7 +63,7 @@ def _module_ids(shapes: Any, words: np.ndarray) -> np.ndarray:
 
 def _slot_data(heap: Any, span: Any, member: Any,
                size: int) -> Tuple[List[Any], List[Optional[bytes]]]:
-    """Every slot and its *size* bytes (``None`` uncaptured); one read for a whole span."""
+    """Return its slots and data, with a separate read when a whole-span read fails."""
     objs = list(heap.iter_objects(span))
     whole = member.memory.read(span.start, len(objs) * size)
     if whole is not None:
@@ -91,10 +72,11 @@ def _slot_data(heap: Any, span: Any, member: Any,
 
 
 def slot_profile(heap: Any, span: Any, member: Any, shapes: Any) -> SlotProfile:
-    """The :class:`SlotProfile` of *span* (whole slots, free ones included).
+    """Build comparison arrays from the slots of an entire span.
 
-    *shapes* is the member's ``go_span_pairing._WordShapes`` (pointer masking
-    and module-relative keys). Module keys count on live slots only.
+    Read free slots as well as live slots. Record unreadable slots
+    with unknown state. *shapes* supplies the member's pointer mask
+    and module-relative keys. Keep module keys only for live slots.
     """
     words = span.object_size // WORD
     objs, data = _slot_data(heap, span, member, words * WORD)
@@ -112,7 +94,7 @@ def slot_profile(heap: Any, span: Any, member: Any, shapes: Any) -> SlotProfile:
 
 
 def _overlap(a: SlotProfile, b: SlotProfile, shift: int) -> Tuple[slice, slice]:
-    """Slots ``t`` of *a* and ``t + shift`` of *b* that both exist."""
+    """Return slices of both profiles that overlap at the given shift."""
     lo = max(0, -shift)
     hi = min(len(a), len(b) - shift)
     hi = max(lo, hi)
@@ -133,7 +115,11 @@ def _word_score(wa: np.ndarray, wb: np.ndarray, *, penalise: bool) -> int:
 
 
 def shift_score(a: SlotProfile, b: SlotProfile, shift: int) -> int:
-    """Similarity of *a* and *b* when slot ``t`` of *a* meets slot ``t + shift`` of *b*."""
+    """Score the overlapping slot pairs at the supplied shift.
+
+    Compare slot ``t`` of *a* with slot ``t + shift`` of *b*.
+    A shift with no overlap scores zero.
+    """
     ia, ib = _overlap(a, b, shift)
     if ia.stop <= ia.start:
         return 0
@@ -155,7 +141,7 @@ class _Match:
 
 def _score_tensor(left: Sequence[SlotProfile], right: Sequence[SlotProfile],
                   window: int) -> np.ndarray:
-    """``[a, b, s + window]`` = :func:`shift_score` of left *a* vs right *b* at shift *s*."""
+    """Score every pair of profiles at each shift in the window."""
     shifts = range(-window, window + 1)
     return np.array([[[shift_score(a, b, s) for s in shifts] for b in right]
                      for a in left], dtype=np.int64).reshape(len(left), len(right),
@@ -163,8 +149,10 @@ def _score_tensor(left: Sequence[SlotProfile], right: Sequence[SlotProfile],
 
 
 def _best_of(scores: np.ndarray, window: int) -> _Match:
-    """Best ``(target, shift)`` of a ``[target, shift]`` score matrix and its margin
-    over the runner-up (any other target or shift; a lone candidate's runner-up is 0)."""
+    """Select the top target and shift and report its lead.
+
+    Compare against the runner-up score or zero, whichever is greater.
+    """
     flat = scores.ravel()
     best = int(np.argmax(flat))
     runner_up = int(np.partition(flat, -2)[-2]) if flat.size > 1 else 0
@@ -179,10 +167,9 @@ def _accepted(match: _Match) -> bool:
 
 def _mutual_edges(left: Sequence[SlotProfile], right: Sequence[SlotProfile],
                   window: int) -> Dict[int, Tuple[int, int, int]]:
-    """``left index -> (right index, shift, score)`` for every accepted mutual best.
+    """Return pairs that meet the minimum score and lead in both directions.
 
-    Left slot ``t`` meets right slot ``t + shift``. Both directions read the
-    same score tensor, so swapping the two members only mirrors the result.
+    Map each accepted left index to its right index, shift, and score.
     """
     tensor = _score_tensor(left, right, window)
     edges = {}
@@ -211,7 +198,7 @@ class ShiftGroup:
 
 def _cliques(edges: Dict[Tuple[int, int], Dict[int, Tuple[int, int, int]]],
              n: int) -> Iterable[ShiftGroup]:
-    """Span tuples every member pair accepted, with consistent shifts."""
+    """Yield groups accepted by every member pair with consistent shifts."""
     for first, (second, shift01, score) in sorted(edges[(0, 1)].items()):
         spans, offsets, scores = [first, second], [0, shift01], [score]
         for m in range(2, n):

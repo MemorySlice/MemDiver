@@ -1,11 +1,8 @@
-"""Stable ``capture_id`` for a capture file, without re-hashing what is stored.
+"""Identify a capture by its stored or calculated hash.
 
-* ``.mdview`` -> the descriptor's ``image_sha256`` (the image it views).
-* ``.msl``    -> the End-of-Capture block's file hash, already in the file.
-* anything else (or an ``.msl`` without a recorded hash) -> ``file_sha256``.
-
-The result is lowercase hex, so it satisfies the analysis-record capture_id
-pattern ``^[A-Za-z0-9_.\\-:]{1,128}$``.
+An image view supplies its image hash. A Memory Slice file with a
+recorded End-of-Capture hash supplies that hash. Otherwise calculate
+the capture file's SHA-256.
 """
 
 from __future__ import annotations
@@ -17,7 +14,7 @@ _ZERO_HASH = bytes(32)
 
 
 def capture_id_for(path: Union[str, Path]) -> str:
-    """The ``capture_id`` of the capture file at ``path``."""
+    """Return the capture identity associated with *path*."""
     path = Path(path)
     suffix = path.suffix.lower()
     if suffix == ".mdview":

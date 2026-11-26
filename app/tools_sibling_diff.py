@@ -1,20 +1,13 @@
-"""``analysis.sibling_diff``: the differential over sibling processes of ONE image (plan R3).
+"""Compare sibling processes in one memory image.
 
-One call from an image to ranked candidates: pick a sibling group
-(:func:`memdiver.app.tools_image.image_siblings_result` finds them), open a process
-``.mdview`` per member, align them module_relative (every shape; the shape is reported,
-:func:`memdiver.core.image.sibling_diff.choose_regime`), build the consensus
-(``frames="private"`` and pointer propagation by default), rank the non-invariant classes
-(structural, pointer, key_candidate) with the entropy gate over ALL members, and return
-the top candidates with every member's VA and a taxonomy label. A second, small pass ranks
-the invariant high-entropy regions that are private in every member
-(``per_process_long_term``: per-process material that does not differ between siblings).
+Create a process view for each selected member. Use module-relative
+alignment by default. Compare private frames and propagate pointers
+by default. Rank non-invariant regions using entropy across all
+members. A separate pass reports invariant, high-entropy regions
+with private frames in every member.
 
-The rules (group/member selection, regime, taxonomy) live in
-:mod:`memdiver.core.image.sibling_diff`; this module is the orchestration. Errors are
-``CapabilityError`` with ``sibling_diff.*`` codes (plus the image/consensus codes of the
-steps it reuses). Writes one process ``.mdview`` per member (``case_dir``, default a case
-named after the image), like ``image_siblings(open_views=True)``.
+Ranks and taxonomy labels describe candidates. Inspect the recorded
+member addresses and alignment evidence before interpreting them.
 """
 
 from __future__ import annotations
@@ -82,10 +75,10 @@ def _rank(cm: Any, classes: Sequence[Any]) -> Any:
 
 def _share_index(image_ctx: ImageContext, pids: Sequence[int],
                  cm: Any = None) -> rules.ShareClassIndex:
-    """Frame share classes of the members, classified together (one walk).
+    """Index frame sharing for the selected members.
 
-    A ``frames="private"`` consensus already classified these pids through the open
-    views and carries it as ``cm.frame_classification``: reuse that walk, else classify.
+    Reuse an existing consensus classification, or classify the members
+    together if needed.
     """
     from memdiver.core.image.page_sharing import classify_processes
     result = (getattr(cm, "frame_classification", None)
@@ -119,7 +112,7 @@ def _labelled(result: Any, cm: Any, pids: Sequence[int], index: rules.ShareClass
 
 def _long_term(cm: Any, pids: Sequence[int], index: rules.ShareClassIndex,
                top: int) -> Dict[str, Any]:
-    """The invariant high-entropy regions private in every member (the second pass)."""
+    """Rank invariant regions with high entropy and private frames in every member."""
     from memdiver.core.variance import ByteClass
     rows = _labelled(_rank(cm, [ByteClass.INVARIANT]), cm, pids, index, invariant=True)
     private = [r for r in rows if r["taxonomy"] == rules.TAXONOMY_LONG_TERM]
@@ -142,7 +135,7 @@ def _non_invariant_classes() -> List[Any]:
 def _differential(image_ctx: ImageContext, view_paths: Sequence[str], pids: Sequence[int],
                   decision: rules.RegimeDecision, frames: str, propagate: bool,
                   top: int) -> Dict[str, Any]:
-    """Consensus + both ranking passes + taxonomy; the payload's analysis half."""
+    """Build consensus and report ranked candidates with frame-based labels."""
     clock = time.perf_counter()
     cm = _build(view_paths, decision.regime, frames, propagate)
     built = time.perf_counter()
@@ -166,18 +159,16 @@ def sibling_diff_result(image_path: str, isf: Optional[str] = None,
                         frames: str = FRAMES_PRIVATE, top: int = DEFAULT_TOP,
                         align_by: str = rules.ALIGN_BY_AUTO, propagate: bool = True,
                         case_dir: Optional[str] = None) -> "ServiceResult":
-    """Differential over the sibling processes of one image: ranked candidates per member VA.
+    """Compare one sibling group and return candidates with per-member addresses.
 
-    Select the group by ``comm`` (the only group of that comm with >= 2 members),
-    ``pids`` (members, taken as given) or ``group`` (index into ``image_siblings`` groups
-    for the same ``comm`` / ``include_parent``). Members default to sessions/workers; the
-    listener and intermediates join with ``include_parent``. The regime is module_relative
-    for every shape (``regime`` reports the shape and reason; ``align_by=virtual_address``
-    overrides). Returns the group, the alignment report
-    (with the propagation/precedence block), the top ``top`` candidates (non-invariant
-    classes, entropy over all members) with per-member VA, share class, score, class
-    counts, ``propagation`` path/state and a ``taxonomy`` label, and the
-    ``per_process_long_term`` regions (invariant, high entropy, private in every member).
+    Select by process name, explicit PIDs, or group index. Include the
+    listener and intermediate parents with *include_parent*. Use
+    *align_by* to override the default module-relative regime.
+
+    The response includes alignment evidence, candidate scores and
+    frame-sharing classes, and a separate list of invariant private
+    regions. Each ranked list is limited to *top* entries. Process views
+    are saved to the requested case or the default image-named case.
     """
     _validate(top, frames, align_by)
     _require_selector(comm, pids, group)

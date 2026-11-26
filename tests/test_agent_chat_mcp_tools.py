@@ -1,4 +1,4 @@
-"""McpToolClient against a REAL ``memdiver mcp`` child, and the tool_events helpers."""
+"""Check the MCP child client and tool event helpers."""
 
 from __future__ import annotations
 
@@ -98,6 +98,21 @@ def test_tool_result_event_error_flag_and_payload():
     assert tool_result_event("t", "boom", True).data["ok"] is False
     assert tool_result_event("t", '{"error": "sandbox"}', False).data["ok"] is False
     assert tool_result_event("t", '{"ok": 1}', False).data["ok"] is True
+
+
+def test_tool_result_event_only_identifies_a_successful_case_draft_write():
+    invocation = {"case_dir": "/case", "capture_id": "capture", "name": "header"}
+    result = '{"draft":"header", "entry":{"entry_id":"version-1"}}'
+    event = tool_result_event("t1", result, False, tool="isf_draft_set", arguments=invocation)
+    assert event.data["case_draft"] == {
+        "name": "header", "case_dir": "/case", "capture_id": "capture", "version": "version-1",
+    }
+    assert "case_draft" not in tool_result_event(
+        "t1", result, True, tool="isf_draft_set", arguments=invocation,
+    ).data
+    assert "case_draft" not in tool_result_event(
+        "t1", result, False, tool="isf_draft_get", arguments=invocation,
+    ).data
 
 
 def test_tool_result_event_truncated_and_utf8_bytes():

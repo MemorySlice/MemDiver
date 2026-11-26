@@ -1,61 +1,14 @@
-"""D3 — ``analysis.verify_plugin`` on all four surfaces.
+"""Check generated Volatility 3 plugins through all four MemDiver surfaces.
 
-MemDiver has been able to EMIT a Volatility3 plugin since the architect layer
-landed, and two engine modules could RUN one: ``engine/vol3_verify.py`` in this
-process and ``engine/vol3_subproc.py`` through a real ``vol`` launcher. Between
-the emitter and those two sat nothing — 794 lines, fully tested, reachable from
-NO surface at all — which is the identical hole ``engine/yara_scan.py`` sat in
-before D1 (``tests/test_yara_scan_surfaces.py``). ``verify_vol3_plugin`` is that
-missing middle, and this module is its four-surface proof.
+The suite checks plugin intake, execution at a known offset, the
+difference between a pattern match and key recovery, and runtime
+provenance. Both modes reject a locked MSL container. Use the
+in-process mode for MSL memory views. The subprocess checks record
+the launcher's path, working directory, and interpreter.
 
-The reason this capability exists at all is Phase B's hardest lesson: **never
-trust an emitted plugin you have not run.** Four real bugs there survived a
-fully green suite and were found only by executing things, because for most of
-this repo's life an emitted plugin was checked by ``ast.parse`` and substring
-assertions over its generated text — so one that could not even be IMPORTED
-passed everything.
-
-What these tests pin, in order:
-
-* the exactly-one-of guard over ``plugin_path`` / ``plugin_source`` — both
-  forms, and neither, refused BY NAME rather than resolved by precedence;
-* that a ~20 KB inline ``plugin_source`` mistakenly passed as ``plugin_path``
-  is a refusal and not an ``OSError``: ``Path.is_file()`` RAISES ENAMETOOLONG
-  above ``NAME_MAX`` rather than returning ``False``;
-* the closed loop: a plugin built by the REAL emitter (``emit_plugin_for_hit``)
-  imported, constructed through Volatility3's own requirement gate, and run to
-  a hit at a KNOWN planted offset. A hand-written plugin would prove the
-  harness works and say nothing about the product's own output;
-* the THREE-valued row model and the FOUR-valued verdict. ``"unsupported"`` is
-  the member that carries the capability: ``vol`` takes a bare file path and
-  never goes through MemDiver's container layer, so on an ``.msl`` it scans the
-  CONTAINER FILE and reports the key at the wrong offset (measured — see
-  :func:`test_subprocess_over_a_container_is_REFUSED_not_reported_as_zero`).
-  A confident wrong offset is worse than a zero, so such a row is refused;
-* **runtime provenance**, which is the part a reader must not have to guess at.
-  Three Volatility3 trees commonly coexist on one machine and they disagree; on
-  the machine this was developed on the in-process framework is 2.27.0 and the
-  author's own ``vol.py`` answers 2.27.1. Every row therefore carries its
-  ``mode_used`` and its RESOLVED ``framework_version``, and the payload carries
-  the launcher's path, cwd and interpreter;
-* that a locked encrypted ``.msl`` RAISES in BOTH modes rather than reporting a
-  confident zero — the ``test_g9_producers_surface_locked_dump`` class of silent
-  false negative, and the single most consequential assertion here;
-* the four surfaces routing to one producer, MCP and web byte-for-byte included;
-* and, on the real corpus, that the emitted plugin agrees with the YARA rule it
-  EMBEDS about where the key is. That disagreement was Phase B bug #4, caught
-  once by hand; here it is a standing test of BEHAVIOUR rather than of constants
-  (``tests/test_vol3_emit.py`` pins the constants).
-
-``volatility3`` is imported through ``pytest.importorskip``, unlike D1's hard
-``import yara``: it is an OPTIONAL extra (``memdiver[vol]``), so its absence is
-a forgotten install option rather than a broken environment. The producer says
-so too — it raises ``UNSUPPORTED``, not ``PRECONDITION``.
-
-The subprocess tests carry ``requires_vol3``, which auto-skips when no launcher
-resolves (``tests/conftest.py``). That is a CONDITIONAL gate and deliberately
-not ``slow``: putting the out-of-process proof behind a marker ``addopts``
-deselects would mean it never runs on the one machine that has the launcher.
+The in-process tests require the ``memdiver[vol]`` extra. The
+out-of-process tests with the ``requires_vol3`` marker run when a
+Volatility launcher is available.
 """
 
 from __future__ import annotations
@@ -300,15 +253,7 @@ def test_a_missing_dump_is_reported_before_anything_is_opened(tmp_path):
 
 
 def test_a_long_inline_source_passed_as_plugin_path_is_REFUSED_not_a_crash(tmp_path):
-    """The ENAMETOOLONG guard, and it is not hypothetical.
-
-    An emitted plugin's source is ~20 KB, far longer than ``NAME_MAX`` on every
-    ordinary filesystem, and ``Path.is_file()`` RAISES ``OSError`` for such a
-    value rather than returning ``False``. Without the guard the natural
-    mistake — putting the source text in ``plugin_path=`` — surfaces as a bare
-    traceback out of a path check instead of this module's own refusal. Same
-    guard, for the same measured reason, as ``_score_json_from_args``.
-    """
+    """Report a capability error when inline plugin source is passed as a file path."""
     plugin, dump, _, _ = planted(tmp_path)
     source = plugin.read_text()
     assert len(source) > 255, "premise: the source must exceed NAME_MAX"
@@ -332,13 +277,7 @@ def test_a_plugin_with_no_class_is_refused_by_name(tmp_path):
 # --------------------------------------------------------------------------- #
 
 def test_an_emitted_plugin_runs_and_hits_the_planted_offset(tmp_path):
-    """The assertion the whole capability is for.
-
-    Not "the generated text contains PluginInterface" — that was the old,
-    vacuous check — but: the source EXECS, Volatility3's own
-    ``PluginInterface.__init__`` requirement gate passes, ``run()`` returns a
-    TreeGrid, and the row's key offset is the one that was planted.
-    """
+    """Run the generated plugin and check the planted key offset in its scan row."""
     plugin, dump, key_offset, key_length = planted(tmp_path)
 
     payload = verify_vol3_plugin(
@@ -380,13 +319,10 @@ def test_the_inline_source_intake_reaches_the_same_hit(tmp_path):
 
 
 def test_key_recovered_is_the_claim_that_match_count_cannot_make(tmp_path):
-    """``match_count`` says it FIRED; ``key_recovered`` says it returned the KEY.
+    """Distinguish a pattern match from recovery of the expected bytes.
 
-    These are different facts and on a real corpus they disagree, because an
-    emitted pattern WILDCARDS the key: the window still matches a dump the key
-    was wiped from. That is measured on the ground-truth run below (8 of 8 fire,
-    2 of 8 recover); here it is forced synthetically by overwriting the key bytes
-    while leaving the anchor intact.
+    Overwrite the key while retaining the anchor. The pattern still
+    matches, but the run must report that it did not recover the key.
     """
     plugin, reference, key_offset, key_length = emitted_plugin(tmp_path, "KeyP")
     true_key = bytes(reference)[key_offset:key_offset + key_length]
@@ -526,13 +462,7 @@ def test_an_unreadable_dump_is_a_ROW_with_no_run_payload(tmp_path):
 
 
 def test_a_zero_byte_layer_is_INCONCLUSIVE_and_never_no_hit(tmp_path):
-    """The quiet false-absence channel.
-
-    A view that sizes to 0 is handed to the plugin, reports no error, finds
-    nothing, and would otherwise fall straight into ``dumps_no_hit``. Declaring
-    a plugin non-firing having compared ZERO bytes is the worst instance of a
-    silent all-clear, so it is its own verdict.
-    """
+    """Report a zero-byte scan layer as inconclusive."""
     plugin, _, _, _ = planted(tmp_path)
     empty = tmp_path / "empty.dump"
     empty.write_bytes(b"")
@@ -577,16 +507,7 @@ def test_rows_keep_the_supplied_order_and_the_counts_add_up(tmp_path):
 # --------------------------------------------------------------------------- #
 
 def test_every_verified_row_names_its_runtime_and_resolved_version(tmp_path):
-    """The single most important field in the payload.
-
-    Three Volatility3 trees commonly coexist on one machine and they disagree —
-    measured here: the in-process framework is 2.27.0 while the author's own
-    ``vol.py`` answers 2.27.1 (and a bare ``import volatility3`` in that same
-    venv answers 2.28.2, from an editable install pointing at a sibling). A row
-    that says "1 hit at 370672" without saying which framework produced it
-    cannot be reproduced, so ``mode_used`` and ``framework_version`` are per-ROW
-    and never optional.
-    """
+    """Report each verified dump's runtime and framework version."""
     from memdiver.engine.vol3_verify import framework_version
 
     plugin, dump, _, _ = planted(tmp_path)
@@ -631,11 +552,9 @@ def test_the_runtime_block_describes_BOTH_runtimes_and_the_launcher_fully(tmp_pa
 
 
 def test_auto_mode_prefers_in_process(tmp_path):
-    """The user's stated default: "by default the pypi version should be used".
+    """Prefer the in-process runtime in automatic mode.
 
-    It is also the only order that can serve a container, since the launcher
-    cannot address one at all — so the preference is a capability decision, not
-    just a performance one.
+    It can scan the decoded container view.
     """
     plugin, dump, _, _ = planted(tmp_path)
 
@@ -673,17 +592,10 @@ def test_vol_bin_and_vol_python_are_FIRST_CLASS_parameters(tmp_path, monkeypatch
 
 
 def test_an_explicit_vol_bin_is_reported_as_its_own_provenance(tmp_path):
-    """``source`` distinguishes "the caller told us" from "the environment did".
+    """Report that the launcher path came from an explicit argument.
 
-    A fake launcher is enough, because resolution only stats the file — and the
-    version it reports is then the HAZARD this whole block exists for, made
-    visible: ``probe_version`` asks the launcher's own INTERPRETER, with ``cwd``
-    set to the launcher's directory. Point ``vol_python`` at MemDiver's own
-    python and the answer is MemDiver's own framework, whatever ``vol.py``
-    itself contains. That is not a defect in the probe; it is precisely why the
-    interpreter is reported alongside the path, and why pointing at a checkout
-    without pointing at its venv is the mistake ``MEMDIVER_VOL3_PYTHON`` exists
-    to prevent.
+    The runtime description also records the interpreter used to
+    probe the framework version.
     """
     plugin, dump, _, _ = planted(tmp_path)
     fake = tmp_path / "checkout" / "vol.py"
@@ -728,12 +640,7 @@ def test_a_forced_subprocess_with_no_launcher_is_UNSUPPORTED(tmp_path, monkeypat
 
 
 def test_auto_with_NEITHER_runtime_names_BOTH_remedies(tmp_path, monkeypatch):
-    """One refusal, two ways to fix it.
-
-    ``mode="auto"`` is the only request that had two ways to be satisfied, so it
-    is the only place a composed message is right: install the extra, OR point
-    at an existing launcher.
-    """
+    """Report both install and launcher options when automatic mode has no runtime."""
     from memdiver.engine.vol3_subproc import VOL3_BIN_ENV, VOL3_PYTHON_ENV
 
     plugin, dump, _, _ = planted(tmp_path)
@@ -798,23 +705,12 @@ def test_in_process_verifies_a_container_in_VIEW_coordinates(plain_msl):
 
 
 def test_subprocess_over_a_container_is_REFUSED_not_reported_as_zero(plain_msl):
-    """MEASURED, and the measurement is why this is a refusal.
+    """Check that subprocess verification reports an unsupported MSL container.
 
-    ``vol`` gets a bare file path and never goes through MemDiver's container
-    layer. Run against the ground-truth ``.msl`` it does NOT return zero rows —
-    it returns one row at ``KeyOffset 371752`` where every MemDiver coordinate
-    says 370672 — skewed by the container's own header size, 1080 bytes for
-    that import (and not a constant: it tracks the header, not the format). A
-    confident wrong offset is
-    worse than a zero and far worse than a refusal, so the row is refused with
-    the reason attached and the verdict claims nothing.
-
-    The refusal is decided from the dump's FORMAT, before ``vol`` is spawned —
-    but note the ordering: with no launcher at all, a forced ``subprocess``
-    request never reaches this row and raises UNSUPPORTED instead (see
-    :func:`test_a_forced_subprocess_with_no_launcher_is_UNSUPPORTED`). The
-    runtime gate comes first because it is a fact about the REQUEST; this
-    refusal is a fact about one dump.
+    The bare Volatility launcher would use file offsets for this
+    container. Refuse the dump before invoking the launcher and return
+    an unsupported row without a scan result. The diagnostic points to
+    in-process verification.
     """
     plugin, msl, _, _ = plain_msl
 
@@ -860,16 +756,10 @@ def test_a_mixed_set_refuses_only_the_container_row(plain_msl, tmp_path):
 @pytest.mark.parametrize(
     "mode", [VOL3_MODE_AUTO, VOL3_MODE_IN_PROCESS, VOL3_MODE_SUBPROCESS])
 def test_a_locked_msl_RAISES_in_EVERY_mode(encrypted_msl, tmp_path, mode):
-    """The single most consequential assertion in this file.
+    """Raise the locked-capture error in every mode.
 
-    A locked ``.msl`` reads back EMPTY rather than failing, so without
-    ``raise_if_locked`` an in-process run reports a confident ``no_hit`` over
-    bytes nobody decrypted — no error, no diagnostic, nothing to audit — and a
-    subprocess run hands ``vol`` a container it cannot address. The guard runs
-    BEFORE the per-row mode split, which is what makes it impossible for one
-    mode to regress on its own; the parametrization asserts that rather than
-    assuming it. ``test_g9_producers_surface_locked_dump`` carries the same
-    ratchet at the architecture level.
+    A source opened without a usable key has no decrypted bytes
+    to verify. Check the error before choosing a runtime.
     """
     msl_path, _keyfile = encrypted_msl
     plugin, _, _, _ = planted(tmp_path)
@@ -902,11 +792,9 @@ def test_the_same_container_verifies_once_UNLOCKED(encrypted_msl, tmp_path):
 # --------------------------------------------------------------------------- #
 
 def test_count_only_REMOVES_hits_rather_than_emptying_it(tmp_path):
-    """An ABSENT key cannot be misread as an empty one.
+    """Omit the hits field in count-only mode.
 
-    ``hits: []`` would make a count-only row with thousands of firings
-    indistinguishable from a proven-clean one to ``len(run["hits"])``, which is
-    the same silent false absence ``run: None`` on an unsupported row prevents.
+    The result retains the full match count.
     """
     plugin, dump, _, _ = planted(tmp_path)
 
@@ -960,9 +848,7 @@ def test_route_returns_the_producer_payload(client, tmp_path):
 
 
 def test_route_is_NOT_on_the_architect_router():
-    """``architect`` is on ``EXEMPT_ROUTERS`` with the reason "NO APP-LAYER
-    PRODUCER", so a registered capability behind it would make that coarse
-    exemption illegal (``test_exempt_routers_are_not_capability_bearing``)."""
+    """Check that verification routes through the analysis router."""
     assert _ROUTE.startswith("/api/scan/")
 
 
@@ -980,9 +866,10 @@ def test_route_returns_200_for_a_measured_absence(client, tmp_path):
 
 
 def test_route_rejects_both_plugin_forms_through_the_GLOBAL_funnel(client, tmp_path):
-    """The modern error contract: no ``try``/``except`` in the route, so the
-    producer's ``CapabilityError`` is rendered as ``{error, code, category}``
-    with the category's own status — not as the legacy ``{"detail": ...}``."""
+    """Reject two plugin input forms through the global API error handler.
+
+    The response preserves the capability error category and status.
+    """
     plugin, dump, _, _ = planted(tmp_path)
 
     resp = client.post(_ROUTE, json={
@@ -1060,10 +947,7 @@ def test_mcp_tool_funnels_the_both_forms_error(mcp_tool, tmp_path):
 
 
 def test_mcp_and_web_payloads_are_BYTE_IDENTICAL(mcp_tool, client, tmp_path):
-    """Two transports over one producer. Byte-for-byte, not merely equivalent:
-    the MCP tool ``json.dumps`` the same dict FastAPI serialises, so any
-    per-surface shaping — a rounded float, a dropped key, a re-ordered row —
-    shows up here rather than in a UI."""
+    """Compare web and MCP verification responses after sorting their JSON keys."""
     plugin, reference, key_offset, _ = emitted_plugin(tmp_path, "ParityP")
     hit_dump = write_dump(tmp_path / "parity_hit.dump", {0: reference})
     miss_dump = write_dump(tmp_path / "parity_miss.dump", {})
@@ -1112,12 +996,7 @@ def test_cli_is_a_TOP_LEVEL_command_not_an_inspect_action():
 
 
 def test_cli_exits_zero_on_a_hit_and_prints_the_RUNTIME_line(tmp_path, capsys):
-    """Exit 0 = fired, and the runtime line goes to STDERR unconditionally.
-
-    Unconditionally because a verification that does not say which framework
-    answered is not reproducible — and on this machine the two runtimes answer
-    with different versions.
-    """
+    """Return exit code zero for a hit and report the runtime on stderr."""
     plugin, dump, key_offset, _ = planted(tmp_path)
 
     code, payload = _run_cli(
@@ -1137,8 +1016,7 @@ def test_cli_exits_zero_on_a_hit_and_prints_the_RUNTIME_line(tmp_path, capsys):
 
 
 def test_cli_exits_three_on_a_measured_absence(tmp_path):
-    """``3`` = ``_CLI_EXIT[NOT_FOUND]``: a MEASURED absence, and the full payload
-    is still written — a non-zero exit is a verdict, not a failure."""
+    """Return exit code three for a measured absence and emit the full result."""
     plugin, _, _, _ = planted(tmp_path)
     empty = write_dump(tmp_path / "cli_empty.dump", {})
 
@@ -1151,9 +1029,7 @@ def test_cli_exits_three_on_a_measured_absence(tmp_path):
 
 
 def test_cli_exits_two_when_a_container_forces_a_subprocess_refusal(plain_msl, tmp_path):
-    """``2`` is the caller-correctable code, and this is where it earns its keep:
-    the fix is in the invocation (drop to ``--mode in_process``), not in the
-    plugin."""
+    """Return exit code two when subprocess mode refuses a container."""
     plugin, msl, _, _ = plain_msl
 
     code, payload = _run_cli(
@@ -1237,14 +1113,9 @@ def test_the_capability_is_registered_on_all_FOUR_surfaces():
 
 
 def test_pid_is_passed_through_but_marked_UNPROVEN(tmp_path):
-    """Out of scope by design, and SAID so rather than quietly implied.
+    """Forward the PID and warn when the scan does not apply process scoping.
 
-    ``--pid`` needs a kernel image plus a matching ISF so the OS ``PsList`` can
-    hand back a process layer; neither this repo nor the machine it was
-    developed on has one, and the emitted plugin itself logs a warning and scans
-    the whole layer when its ``kernel`` requirement is unfilled. So the value is
-    forwarded and a WARNING diagnostic says the rows are not restricted — which
-    is the honest alternative to a test that cannot really exercise it.
+    The synthetic dump cannot provide a kernel process layer.
     """
     plugin, dump, _, _ = planted(tmp_path)
 
@@ -1267,14 +1138,9 @@ def test_pid_is_passed_through_but_marked_UNPROVEN(tmp_path):
 # --------------------------------------------------------------------------- #
 
 def test_the_plugin_and_its_own_embedded_yara_rule_agree_on_the_key(tmp_path):
-    """Phase B bug #4 was a vol3 export that disagreed with its embedded rule.
+    """Compare key offsets reported by the generated plugin and its YARA rule.
 
-    That was caught once, by hand, by running both. ``tests/test_vol3_emit.py``
-    pins the CONSTANTS the two share; this pins the BEHAVIOUR — the plugin is
-    run by ``verify_vol3_plugin`` and its own ``YARA_RULE`` is run by
-    ``scan_yara_rule`` over the same dump, and the two detectors must land on
-    the same key offset. Two independent engines (Volatility3's scanners and
-    libyara) reading one emission is a far stronger check than either alone.
+    Use the same emitted artifact and input bytes with both scanners.
     """
     plugin, dump, key_offset, _ = planted(tmp_path)
     rule = _embedded_yara_rule(plugin.read_text())
@@ -1338,14 +1204,9 @@ def _real_plugin(tmp_path: Path) -> Path:
 @pytest.mark.requires_dataset
 @pytest.mark.slow
 def test_the_real_plugin_finds_the_real_key_IN_PROCESS(tmp_path):
-    """The acceptance measurement, reproduced through the producer.
+    """Check that the recorded pattern matches all eight dumps.
 
-    Note the shape of the answer, which is the whole reason ``key_recovered``
-    exists: the plugin fires on ALL EIGHT dumps at offset 370,672, because the
-    emitted pattern wildcards the key and the surrounding zero run is identical
-    everywhere — but the key's own bytes are only there in the two ``*_abort``
-    dumps. ``match_count`` alone would report 8 of 8 survival for a secret that
-    survived in 2.
+    Only the two abort dumps contain the expected key bytes.
     """
     plugin = _real_plugin(tmp_path)
     dumps = _real_dumps()
@@ -1391,19 +1252,9 @@ def test_the_real_plugin_finds_the_real_key_IN_PROCESS(tmp_path):
 @pytest.mark.requires_vol3
 @pytest.mark.slow
 def test_the_real_plugin_finds_the_real_key_through_the_REAL_vol(tmp_path):
-    """The out-of-process half, and the ``ET_DYN`` / ``LayerStacker`` hazard.
+    """Check that stock Volatility reaches the recorded key in the flat ELF-shaped dump.
 
-    ``vol`` runs its ``LayerStacker`` automagic first, and MemDiver's flat dumps
-    begin ``7f 45 4c 46`` with ``e_type = ET_DYN``, so the stacker wraps the dump
-    in an ``Elf64Layer`` whose sections have no size. A plugin bound to
-    ``primary`` therefore reported ZERO hits on a dump that provably contains
-    the key. The emitted plugin walks ``layer.dependencies`` down to the lowest
-    layer, which is what makes the row below exist at all — and ``--virtual``,
-    which opts back into the stacked layer, still returns nothing (measured).
-
-    The version fact this asserts is the one the whole ``runtime`` block is for:
-    the framework reported here is the LAUNCHER's, which on the author's machine
-    is 2.27.1 while in-process is 2.27.0. Both find the key at the same offset.
+    The framework version in the result comes from the resolved launcher.
     """
     plugin = _real_plugin(tmp_path)
     dumps = _real_dumps()
@@ -1439,14 +1290,7 @@ def test_the_real_plugin_finds_the_real_key_through_the_REAL_vol(tmp_path):
 def test_the_two_runtimes_AGREE_on_the_real_key_and_say_if_they_disagree_on_version(
     tmp_path,
 ):
-    """The cross-runtime differential, which is the point of having two.
-
-    Measured on the author's machine: in-process framework 2.27.0, launcher
-    2.27.1 — DIFFERENT versions reaching the SAME offset. That is the good
-    outcome, and it is only legible because every row names its own framework.
-    The version-skew diagnostic fires when they differ and is silent when they
-    do not; either way the hits must match.
-    """
+    """Compare key offsets across runtimes and report any framework version difference."""
     plugin = _real_plugin(tmp_path)
     # One dump is enough for the differential and keeps this test to ~2 runs.
     dump = next(d for d in _real_dumps() if "post_abort" in d)

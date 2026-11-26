@@ -1,22 +1,9 @@
-"""Confidence calibration helpers for analysis algorithms.
+"""Score the relative strength of analysis matches.
 
-What "confidence" means here
-----------------------------
-Confidence is an *advisory* signal in the range 0.0 to 1.0 used to rank and
-optionally suppress algorithm results. It is **not** a calibrated probability
-that a result is correct -- it is a relative ordering hint so that more
-specific, more discriminating findings float above broad, noisy ones.
-
-Two scales coexist in this codebase:
-
-* The modern specificity/density based signal produced by ``regex_specificity``
-  and ``density_penalty`` (and combined at the call site).
-* The legacy count-based scale, preserved verbatim via ``count_confidence`` for
-  callers that have not yet migrated. ``count_confidence(n)`` with the default
-  ``saturation=10`` reproduces the historical ``min(total / 10.0, 1.0)`` numbers
-  exactly, so existing behavior is unchanged for those callers.
-
-All functions are pure (no I/O, no global state, no external dependencies).
+Count-based scores saturate at the configured count. Regular
+expression scores can use pattern specificity and match density.
+These scores are ranking signals. Verify the underlying evidence
+before interpreting a high score as a confirmed finding.
 """
 
 # Number of literal (non-metacharacter) bytes at or above which a pattern is
@@ -48,12 +35,11 @@ def count_confidence(n: int, *, saturation: int = 10) -> float:
 
 
 def regex_specificity(pattern: str) -> float:
-    """Return the 0..1 specificity of a regex string.
+    """Score the lexical specificity of a regular expression.
 
-    Counts literal (non-metacharacter) bytes, saturating at
-    ``LITERAL_SATURATION``; adds ``ANCHOR_BONUS`` if any of ``^``, ``$`` or
-    ``\\b`` appear. So ``"."`` -> ~0.0 and an 8+ character literal -> ~1.0.
-    An empty pattern returns 0.0.
+    Count non-metacharacter characters up to the configured limit.
+    Add a bonus when the string contains an anchor token. Empty
+    input scores zero.
     """
     if not pattern:
         return 0.0

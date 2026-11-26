@@ -1,4 +1,4 @@
-"""Structure overlay for annotating hex viewer with field boundaries.
+"""Decode and score structure overlays for the hex viewer.
 
 Given raw memory data and a StructureDef, produces FieldOverlay objects
 that map each field to its absolute offset, parsed value, and validation
@@ -95,7 +95,10 @@ def _compute_default_size(struct_def: StructureDef) -> int:
 
 
 def compute_max_size(struct_def: StructureDef) -> int:
-    """Maximum possible total size (using largest size_choice for each field)."""
+    """Estimate the read size using each field's largest supported size.
+
+    For a fixed-offset layout, use at least the declared structure size.
+    """
     total = 0
     for f in struct_def.fields:
         total += max(f.size_choices) if f.size_choices else f.size
@@ -211,10 +214,10 @@ def best_match_structure(
     library: StructureLibrary,
     protocol: str = "",
 ) -> Optional[Tuple[StructureDef, List[FieldOverlay], float]]:
-    """Try all structures in library, return best match with confidence.
+    """Return the highest-scoring structure with at least one passing constraint.
 
-    Probes variable-length fields and picks the variant with highest score
-    (tiebreaker: largest total size).
+    Use the requested protocol filter when supplied. Score by the fraction
+    of constrained fields that pass. A larger structure wins a score tie.
     """
     candidates = library.list_by_protocol(protocol) if protocol else library.list_all()
 

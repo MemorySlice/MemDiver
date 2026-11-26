@@ -1,14 +1,7 @@
-"""``run_cancellable`` on a host WITHOUT POSIX process groups (Windows).
+"""Check subprocess success, timeout, and cancellation without POSIX process groups.
 
-The POSIX path starts every vol under a lifeline watchdog in its own session
-(``pass_fds``, ``start_new_session``, ``os.killpg``, ``select`` on a pipe). None
-of that exists on Windows: CPython refuses ``pass_fds`` there, so before the
-plain path existed every vol3 verify/exec/synth -- and ``probe_version`` --
-failed on a Windows host. These tests emulate such a host on macOS/Linux: the
-``_has_process_groups`` seam answers ``False`` (as it does for ``os.name ==
-"nt"``), ``os.killpg`` is gone, and ``Popen`` refuses the POSIX-only keywords
-exactly as CPython's Windows ``_execute_child`` does. Real
-``python -c`` children are run for success, timeout and cancel.
+Emulate a Windows host and reject POSIX process arguments.
+Run real Python child processes in each case.
 """
 
 from __future__ import annotations

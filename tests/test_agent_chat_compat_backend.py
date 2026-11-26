@@ -148,7 +148,7 @@ def assert_single_result(harness: Harness, sends: int = 1) -> None:
 
 
 class FakeModel:
-    """Returns the given turns in order, then empty turns; records every request."""
+    """Record each request and return the scripted turns before empty turns."""
 
     def __init__(self, turns: List[ModelTurn]) -> None:
         self.turns, self.requests = list(turns), []
@@ -376,7 +376,7 @@ def test_model_error_gives_error_event_and_single_result(tmp_path, case):
 
 
 def test_empty_turn_keeps_string_content_in_history(tmp_path, case):
-    """Regression: an empty turn stored ``content: None``; OpenAI/DeepSeek then 400."""
+    """Send empty Assistant content as a string in subsequent requests."""
     _case_dir, env = case
     model = FakeModel([])  # every turn: no text, no tool calls
     harness = Harness()
@@ -416,7 +416,7 @@ class EmitHook(Harness):
 
 
 def test_interrupt_before_the_turn_task_exists_is_honoured(tmp_path, case):
-    """Regression: an interrupt landing before ``send`` created its inner task was lost."""
+    """Honor an interrupt received before the inner turn task starts."""
     _case_dir, env = case
     model = FakeModel([])
     backend = CompatAgentBackend(lambda _s: model)
@@ -457,7 +457,7 @@ class ClosingModel(FakeModel):
 
 
 def test_kill_releases_the_model_client(tmp_path, case):
-    """Regression: ``kill`` (the session's escalation) leaked the model's HTTP client."""
+    """Close the model HTTP client when the session forces shutdown."""
     _case_dir, env = case
     model = ClosingModel()
     harness = Harness()
@@ -499,7 +499,7 @@ def test_cancelled_close_still_releases_the_model_client(tmp_path, case):
 
 
 def test_close_is_bounded_when_the_mcp_child_hangs(tmp_path, case, monkeypatch):
-    """The graceful close finishes (child killed, model released) instead of hanging."""
+    """Stop an unresponsive child and release the model client during shutdown."""
     from memdiver.app.agent_chat import compat_backend
 
     monkeypatch.setattr(compat_backend, "MCP_CLOSE_TIMEOUT_SECONDS", 0.3, raising=False)

@@ -1,5 +1,7 @@
 import { create } from "zustand";
-import type { PathInfo, SessionSnapshot } from "@/api/types";
+import { usePipelineStore } from "@/stores/pipeline-store";
+import type { HuntReferenceLocation } from "@/api/pipeline";
+import type { CaptureFolderSession, PathInfo, SessionSnapshot } from "@/api/types";
 import { apiToUiInputMode } from "@/utils/input-mode";
 import { getPathInfo } from "@/api/client";
 import { useAnalysisStore } from "@/stores/analysis-store";
@@ -26,6 +28,10 @@ interface HexFocus {
   length: number;
   dumpPath?: string;
   view?: HexViewMode;
+  restoreSelection?: boolean;
+  openVerification?: boolean;
+  huntImage?: HuntReferenceLocation;
+  huntLocation?: HuntReferenceLocation;
 }
 
 /** All algorithms that can run on a single dump file. */
@@ -77,6 +83,7 @@ export const EXPLORATION_ALGORITHMS: readonly AlgorithmName[] = [
  */
 export const APP_MODES = ["verification", "exploration", "heap"] as const;
 export type AppMode = (typeof APP_MODES)[number];
+export type PendingWorkspaceTool = "key-hunt" | "consensus" | null;
 
 /**
  * A persisted mode string back to an `AppMode`. Unknown, missing or
@@ -107,6 +114,12 @@ interface AppState {
 
   // App view routing
   appView: "landing" | "wizard" | "workspace";
+  captureFolder: CaptureFolderSession | null;
+  captureIssues: Record<string, "missing" | "changed">;
+  checkCaptureFolder: (path?: string) => Promise<void>;
+  setCaptureFolder: (folder: CaptureFolderSession | null) => void;
+  pendingWorkspaceTool: PendingWorkspaceTool;
+  setPendingWorkspaceTool: (tool: PendingWorkspaceTool) => void;
 
   // Wizard
   wizardStep: number;
@@ -179,6 +192,41 @@ export const useAppStore = create<AppState>((set, get) => ({
   inputMode: "dataset",
   inputPath: "",
   appView: "landing",
+  captureFolder: null,
+  captureIssues: {},
+  setCaptureFolder: (captureFolder) => set({ captureFolder, captureIssues: {} }),
+  checkCaptureFolder: async (path) => {
+    const folder = get().captureFolder;
+    if (!folder) return;
+    const entries = folder.captures.filter((capture) =>
+      capture.selected && !capture.excluded && (!path || capture.path === path));
+    const results = await Promise.allSettled(entries.map((capture) => getPathInfo(capture.path)));
+    if (get().captureFolder !== folder) return;
+    const issues = new Map(Object.entries(path ? get().captureIssues : {}));
+    results.forEach((result, index) => {
+      const capture = entries[index];
+      if (result.status === "rejected" || !result.value.exists || !result.value.is_file) {
+        issues.set(capture.path, "missing");
+      } else if (result.value.file_size !== capture.size ||
+        (capture.mtime_ns != null && capture.mtime_ns !== result.value.mtime_ns)) {
+        issues.set(capture.path, "changed");
+      } else {
+        issues.delete(capture.path);
+      }
+    });
+    set({ captureIssues: Object.fromEntries(issues) });
+    if (path && !issues.has(path)) {
+      const dumps = useDumpStore.getState();
+      const repaired = dumps.dumps.find((dump) => dump.path === path);
+      if (repaired) dumps.markDumpResolution([{ id: repaired.id, missing: false }]);
+      if (issues.size === 0) {
+        const goal = folder.last_view;
+        set({ pendingWorkspaceTool: goal === "hunt" ? "key-hunt" : goal === "compare" ? "consensus" : null });
+      }
+    }
+  },
+  pendingWorkspaceTool: null,
+  setPendingWorkspaceTool: (pendingWorkspaceTool) => set({ pendingWorkspaceTool }),
   wizardStep: 0,
   wizardComplete: false,
   pathInfo: null,
@@ -269,6 +317,9 @@ export const useAppStore = create<AppState>((set, get) => ({
       wizardComplete: true,
       appView: "workspace",
       lastLoadedSnapshot: snap,
+      captureFolder: snap.capture_folder ?? null,
+      captureIssues: {},
+      pendingWorkspaceTool: null,
     });
     // Clear BEFORE hydrating. The previous implementation appended, so
     // restoring session B while A was open merged the two dump lists into one
@@ -350,6 +401,21 @@ export const useAppStore = create<AppState>((set, get) => ({
         useDumpStore.getState().markDumpResolution(patches);
       })();
     }
+    if (get().lastLoadedSnapshot === snap) await get().checkCaptureFolder();
+    if (get().lastLoadedSnapshot === snap) {
+      const folder = snap.capture_folder;
+      const goal = Object.keys(get().captureIssues).length === 0 ? folder?.last_view : null;
+      if (folder?.last_view === "hunt") {
+        const pipeline = usePipelineStore.getState();
+        pipeline.resetRun();
+        pipeline.updateForm({ sourcePaths: folder.extraction_pending ? [] : folder.captures
+          .filter((entry) => entry.selected && !entry.excluded).map((entry) => entry.extraction_path ?? entry.path) });
+        if (folder.selected_hunt_id) pipeline.setTaskId(folder.selected_hunt_id);
+        pipeline.setHuntPhase(folder.hunt_phase ?? "localize");
+        pipeline.setSelectedHit(folder.selected_finding ?? 0);
+      }
+      set({ pendingWorkspaceTool: goal === "hunt" ? "key-hunt" : goal === "compare" ? "consensus" : null });
+    }
   },
   setLastSavedDigest: (digest) => set({ lastSavedDigest: digest }),
   setHexFocus: (focus) => set({ hexFocus: focus }),
@@ -359,6 +425,9 @@ export const useAppStore = create<AppState>((set, get) => ({
   resetWizard: () => {
     set({
       appView: "landing",
+      captureFolder: null,
+      captureIssues: {},
+      pendingWorkspaceTool: null,
       wizardStep: 0,
       wizardComplete: false,
       inputPath: "",

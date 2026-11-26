@@ -1,4 +1,4 @@
-"""An aligned ``"va"`` window may START on a byte the anchor never captured.
+"""Read aligned windows that start in uncaptured anchor pages.
 
 The anchor's ``"va"`` view is the whole VA span; the single-dump view shows an
 inter-region gap as UNMAPPED and a FAILED / NOT_RESIDENT / UNMAPPED page as

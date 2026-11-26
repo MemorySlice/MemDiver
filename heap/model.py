@@ -51,16 +51,16 @@ class AllocatorKind(str, Enum):
     GOLANG = "golang"
     GENERIC = "generic"
     UNKNOWN = "unknown"
-    #: CPython's pymalloc (opt-in, never auto-detected; see
-    #: :mod:`memdiver.heap.allocators.cpython`). Appended last so every
-    #: existing member keeps its position.
+    #: CPython's pymalloc and supported native allocator chunks.
+    #: See :mod:`memdiver.heap.allocators.cpython`.
     CPYTHON = "cpython"
     #: The Windows segment heap (``_SEGMENT_HEAP``; see
-    #: :mod:`memdiver.heap.allocators.segheap`). Appended last, like CPYTHON.
+    #: :mod:`memdiver.heap.allocators.segheap`).
     SEGMENT_HEAP = "segment_heap"
     #: The Windows NT heap (``_HEAP`` backend + LFH + VirtualAllocdBlocks; see
-    #: :mod:`memdiver.heap.allocators.ntheap`). Appended last, like SEGMENT_HEAP.
+    #: :mod:`memdiver.heap.allocators.ntheap`).
     NTHEAP = "nt_heap"
+    LIBMALLOC = "libmalloc"
 
 
 class ChunkState(str, Enum):
@@ -100,10 +100,10 @@ _FREED_STATES = frozenset({ChunkState.FREE, ChunkState.CACHED,
 class HeapChunk:
     """One allocator chunk.
 
-    ``va``/``size`` span the whole chunk including its header;
-    ``user_va``/``user_len`` are the bytes handed to the program.
-    ``roles`` optionally overrides the default role derivation with
-    ``(offset_from_va, length, role)`` sub-ranges, applied in order.
+    ``va`` and ``size`` describe the whole chunk, including its header.
+    ``user_va`` and ``user_len`` describe its payload range. A payload
+    range can belong to a freed chunk or have unknown allocation state.
+    Apply ``roles`` overrides in order using byte offsets from ``va``.
     """
 
     va: int
@@ -121,9 +121,11 @@ class HeapChunk:
 
     @property
     def end(self) -> int:
+        """Return the first virtual address after this chunk."""
         return self.va + self.size
 
     def contains(self, va: int) -> bool:
+        """Check whether *va* falls within the chunk, including its header."""
         return self.va <= va < self.end
 
     def role_segments(self) -> List[_Segment]:
@@ -152,6 +154,7 @@ class HeapChunk:
                 for off, length, role in (self.roles or ())]
 
     def to_dict(self) -> Dict[str, Any]:
+        """Return the chunk fields in a JSON-compatible dictionary."""
         return {
             "va": self.va, "size": self.size, "state": self.state.value,
             "header_len": self.header_len, "user_va": self.user_va,
@@ -230,7 +233,7 @@ class HeapArena:
 
 @dataclass(frozen=True)
 class HeapRegion:
-    """A mapping owned by the allocator (arena, scudo region, mallocng group)."""
+    """A virtual address range attributed to the allocator."""
 
     va: int
     size: int
@@ -245,10 +248,11 @@ class HeapRegion:
 
 @dataclass(frozen=True)
 class FreeList:
-    """One walked free list. ``decoded`` = safe-linking was undone.
+    """Store the recorded addresses and status of a free-list walk.
 
-    ``arena_id`` names the owning :class:`HeapArena` when the parser tracks
-    arenas (``kind``/``index`` repeat across arenas), else ``None``.
+    The parser sets ``decoded`` when it decodes encoded allocator metadata.
+    Some parsers use ``cycle`` for any incomplete walk.
+    ``arena_id`` identifies the owner when arenas are tracked.
     """
 
     kind: str
@@ -292,7 +296,7 @@ class HeapLayout:
                                    dtype=np.uint64, count=len(self.chunks))
 
     def chunk_at(self, va: int) -> Optional[HeapChunk]:
-        """The chunk whose ``[va, va + size)`` contains *va*, else ``None``."""
+        """Find the chunk containing *va*, or return ``None``."""
         if va < 0 or not self.chunks:
             return None
         idx = int(np.searchsorted(self._starts, np.uint64(va), side="right")) - 1
@@ -348,7 +352,7 @@ class HeapLayout:
                 yield chunk
 
     def role_counts(self, lo: int, hi: int) -> Dict[str, int]:
-        """Byte count per role name (lower-case) in [lo, hi); NONE omitted."""
+        """Count bytes per lowercase role name in ``[lo, hi)``. Omit ``NONE``."""
         counts: Dict[str, int] = {}
         for _va, length, role in self.role_runs(lo, hi):
             key = role.name.lower()
@@ -426,12 +430,12 @@ class CensusBlock:
 
 
 def census_hex(value: Optional[int]) -> str:
-    """A census cell address: ``0x…``, or ``-`` when unknown."""
+    """Format a census address in hexadecimal. Use ``-`` when it is unknown."""
     return "-" if value is None else f"{value:#x}"
 
 
 def census_fraction(fraction: Optional[float]) -> str:
-    """A census percentage (``67.8%``), or ``-`` when unknown."""
+    """Format the fraction as a percentage or return ``-`` for ``None``."""
     return "-" if fraction is None else f"{fraction:.1%}"
 
 

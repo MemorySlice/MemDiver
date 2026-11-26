@@ -1,15 +1,9 @@
-"""Plugin fixtures: put, list, run (plan T2.8, D13).
+"""Store and run Volatility 3 fixtures with expected row predicates.
 
-The ``vol3.fixture_*`` capabilities. A fixture names a plugin (bundled, or a
-stored source), a ``.mdview`` and declarative row predicates
-(:mod:`memdiver.analysis.fixture_predicates`). Running one executes the plugin
-and records a ``fixture_verdict`` entry in the analysis record.
-
-Verdict vocabulary (the oracle smoke test's, narrowed to what a row check can
-prove): ``pass`` — every predicate held on a complete run; ``fail`` — a
-predicate was contradicted; ``indeterminate`` — nothing could be proven: the
-run was truncated or timed out, the view could not be opened, or the plugin
-could not run. ``predicates`` carries the per-predicate outcome either way.
+A fixture uses a bundled plugin or a stored source and a view descriptor.
+Completed runs pass if all predicates hold, or fail if a predicate
+does not hold. Truncated or unevaluable runs are indeterminate.
+Record the verdict when the view's capture ID is available.
 """
 
 from __future__ import annotations
@@ -37,7 +31,7 @@ def _case(case_dir: str) -> Any:
 def vol3_fixture_put_result(case_dir: str, name: str, *, view_path: str, expect: List[Dict[str, Any]],
                             plugin: str = "", source_name: Optional[str] = None,
                             args: Optional[Dict[str, Any]] = None) -> "ServiceResult":
-    """Store a fixture at ``<case>/fixtures/vol3/<name>.json`` (validated, versioned)."""
+    """Validate and store a versioned plugin fixture in the case."""
     from memdiver.analysis.fixture_store import FixtureStore
     stored = FixtureStore(_case(case_dir).dir).put(
         name, plugin=plugin, source_name=source_name, view_path=view_path,
@@ -46,7 +40,7 @@ def vol3_fixture_put_result(case_dir: str, name: str, *, view_path: str, expect:
 
 
 def _last_verdicts(case_dir: Any) -> Dict[str, Dict[str, Any]]:
-    """Newest live ``fixture_verdict`` per fixture name, one scan of every capture file."""
+    """Find the latest active verdict for each fixture across capture records."""
     from memdiver.analysis.record import FIXTURE_VERDICT
     from memdiver.analysis.record_store import AnalysisRecord
     record = AnalysisRecord(case_dir)
@@ -63,7 +57,7 @@ def _last_verdicts(case_dir: Any) -> Dict[str, Dict[str, Any]]:
 
 
 def vol3_fixture_list_result(case_dir: str) -> "ServiceResult":
-    """Every stored fixture definition, each with ``last_verdict`` (or ``None``)."""
+    """List stored fixtures and the latest verdict for each, if available."""
     from memdiver.analysis.fixture_store import FixtureStore
     case = _case(case_dir)
     verdicts = _last_verdicts(case.dir)
@@ -113,7 +107,7 @@ def _execute(case_dir: str, fixture: Dict[str, Any], view_path: str, limit: int,
 
 
 def _capture_id(view_path: str) -> Optional[str]:
-    """The view's capture id, or ``None`` when the view cannot be read."""
+    """Return the view's capture ID if it can be read."""
     from memdiver.analysis.capture_id import capture_id_for
     from memdiver.app.tools_image import _read_descriptor
     try:
@@ -141,12 +135,11 @@ def vol3_fixture_run_result(case_dir: str, name: str, *, view_path: Optional[str
                             limit: int = DEFAULT_FIXTURE_ROWS,
                             timeout_s: float = DEFAULT_FIXTURE_TIMEOUT_S,
                             register_run: bool = False) -> "ServiceResult":
-    """Run fixture ``name``, evaluate its predicates and file the verdict.
+    """Run a stored fixture and evaluate its expected row predicates.
 
-    ``view_path`` overrides the stored view (same fixture, another capture).
-    ``register_run`` also files the plugin table in the case and links the
-    verdict to that run. The verdict is recorded only when the view's capture id
-    is known (``recorded`` says whether it was).
+    Use the supplied view if present. Set *register_run* to store the
+    plugin table as well. The verdict is recorded when the capture ID
+    is known. The result reports whether that record was written.
     """
     from memdiver.analysis.fixture_store import FixtureStore
     case = _case(case_dir)

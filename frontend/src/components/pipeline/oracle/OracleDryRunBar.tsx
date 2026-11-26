@@ -1,43 +1,10 @@
 /**
- * Oracle smoke test — one positive control plus a row of decoys.
+ * Display an oracle smoke test using controls supplied by the server.
  *
- * WHY THIS IS NOT THE OLD DRY-RUN BAR
- * ------------------------------------
- * The previous version built its own 16 samples in the browser as an
- * arithmetic ramp (``bytes[j] = (i * 31 + j) & 0xff``) and posted them to
- * ``/dry-run``. Those bytes are not key material and never touched a dump, so
- * a CORRECT oracle scored 0 pass / 16 fail — and so did a completely broken
- * one. The bar was decorative: no arrangement of its dots could tell the two
- * apart, which is the only question a smoke test exists to answer.
- *
- * ``/smoke-test`` composes the samples server-side instead:
- *
- *  - a **positive control** — the dataset's recorded answer key, which the
- *    oracle is supposed to ACCEPT. This is the half the old bar could never
- *    test, and it is what catches "this oracle always says no".
- *  - **negatives (decoys)** — real bytes read out of the user's own dump at
- *    random offsets, which the oracle is supposed to REJECT. This is what
- *    catches "this oracle always says yes".
- *
- * Only the pair is diagnostic, so the server returns a ``verdict`` and this bar
- * leads with it rather than making the user count dots.
- *
- * HONESTY CONSTRAINT
- * ------------------
- * The positive control uses ground truth from the dataset's ``meta.json``. It
- * is a SELF-TEST OF THE ORACLE, not a pipeline finding — nothing was searched
- * for and nothing was recovered. A green control dot sitting anonymously in a
- * row of decoys would read as "we found the key", so the control is rendered
- * first, separated by a gap, under its own label, with its provenance spelled
- * out beneath it. ``positive.ok === null`` means no control was RUN (no ground
- * truth available); it renders as a neutral marker and never as a failure.
- *
- * A *failed* run is a different thing from a bad verdict, and neither the dots
- * nor the banner can express it: if the request is refused (misconfigured
- * oracle, execution disabled, oracle id gone) the server never grades a single
- * sample. That silence was the original reported bug — an HTTP 400 with a
- * perfectly readable message left every dot grey and the message only appeared
- * on a sibling tab. Hence the scoped failure line below.
+ * The positive control is the run's known key. Negative controls are
+ * other windows from the selected dump. Show each outcome and the
+ * server's verdict. An unavailable control and a refused request
+ * have separate displays.
  */
 
 import { useState } from "react";

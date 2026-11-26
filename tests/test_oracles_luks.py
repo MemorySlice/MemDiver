@@ -254,7 +254,7 @@ def test_pbkdf2_cost_estimate_uses_the_hash_table():
 
 @pytest.mark.parametrize("digest_bytes", [4, 15, 65, 128])
 def test_digest_length_outside_the_bounds_is_an_error_not_a_rejection(digest_bytes):
-    """A LUKS2 digest PBKDF2 is never run against says nothing about the key."""
+    """Report an invalid digest length as an error during LUKS2 verification."""
     doc = json.loads(luks.parse_luks2(_raw("luks2-default")).json_text)
     for digest in doc["digests"].values():
         digest["digest"] = base64.b64encode(bytes(range(digest_bytes))).decode()

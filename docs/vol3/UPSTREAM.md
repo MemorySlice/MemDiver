@@ -21,11 +21,11 @@ Across the 20-image x86_64 LiME corpus, PR #1991 fixes `pslist` on all 10 five-l
 
 `LinuxLA57IntelStacker` is a fallback so that the entry works on a judge's stock install. It is self-contained and **steps aside when Volatility supports five-level paging itself**: it checks for `intel.LinuxIntel32e_LA57` and does nothing when that class exists. It acts only on the exact stock four-level layer classes, so it cannot change the result on a four-level image. Details are in [Technical details](TECHNICAL_DETAILS.md#stackers-5-level-paging-la57).
 
-We did not write a third pull request. Two pull requests are open.
+This comparison records the two upstream changes evaluated during development.
 
 ## Validation data for the pull requests
 
-The corpus check script is [`scripts/la57_corpus_check.py`](https://github.com/MemorySlice/MemDiver/blob/main/scripts/la57_corpus_check.py). The table above (and the per-image results) is intended as a comment on pull request #1991, to be posted by the project maintainer under their own account. The comment is not reproduced here.
+The corpus check script is [`scripts/la57_corpus_check.py`](https://github.com/MemorySlice/MemDiver/blob/main/scripts/la57_corpus_check.py). Use the script to reproduce the table and the per-image results.
 
 ## Other upstream facts the suite relies on
 

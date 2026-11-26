@@ -230,38 +230,15 @@ class RunDiscovery:
     def _find_capture(
         run_path: Path, meta: Optional[DatasetMeta] = None
     ) -> Tuple[Optional[Path], str]:
-        """Locate the run's packet capture.
+        """Find a usable packet capture for the run.
 
-        A ``meta.json`` that declares a ``capture`` relative path is tried
-        first, so a corpus can name a capture this module has never heard of;
-        the hardcoded ``CAPTURE_SUBDIR`` x ``CAPTURE_FILENAMES`` probe follows.
+        Check the metadata declaration first, then conventional files under
+        ``run_data/``, then capture files beside the dumps. Return the first
+        present candidate. If none is usable, return the first unreadable
+        candidate, or ``(None, "absent")`` when there was no candidate.
 
-        Returns ``(path, status)`` where status is one of ``"present"``,
-        ``"absent"`` or ``"unreadable"``. A zero-byte or un-stat-able capture
-        reports ``"unreadable"`` (with its path) rather than ``"absent"`` so a
-        corpus denominator is never silently deflated.
-
-        A ``"present"`` candidate ALWAYS wins over an earlier unusable one:
-        every candidate is examined, and an ``"unreadable"`` verdict is only
-        returned when no candidate is usable. Returning on the first non-absent
-        verdict instead would let a zero-byte ``traffic.pcap`` both discard a
-        perfectly good ``traffic.pcapng`` and desynchronise this function from
-        :meth:`DatasetScanner._has_capture` (which skips the empty file and
-        counts the run), inflating ``DatasetInfo.runs_with_capture`` above the
-        number of runs that can actually be proven against their own traffic.
-
-        Never raises: like :func:`core.dataset_metadata.load_run_meta`, scan
-        paths must tolerate partial datasets, so an :class:`OSError` is logged
-        and downgraded.
-
-        NOTE: :meth:`DatasetScanner._has_capture` intentionally knows only the
-        hardcoded probe -- the fast scan is stat-only and must not read a
-        ``meta.json`` per run across thousands of runs. The two therefore agree
-        on every corpus that uses the conventional layout, and a corpus that
-        relocates its capture via ``meta.capture`` (or leaves it beside the
-        dumps, see the sibling probe below) is found by the per-run load (which
-        every consumer of ``capture_path`` goes through) while the fast scan's
-        ``runs_with_capture`` counter under-counts it.
+        A present file must be regular, nonempty, and pass the read-access
+        check. This probe does not parse the packet capture.
         """
         capture_dir = run_path / CAPTURE_SUBDIR
         declared = RunDiscovery._declared_capture_path(run_path, meta)
@@ -419,18 +396,11 @@ class RunDiscovery:
 
     @staticmethod
     def dump_file_for(path: Path) -> Optional[DumpFile]:
-        """Public seam for the file -> :class:`DumpFile` admission rule.
+        """Classify a path with the same filename rules as run discovery.
 
-        Returns the :class:`DumpFile` ``load_run_directory`` would build for
-        ``path``, or ``None`` when the filename is not a recognised dump.
-
-        This exists because the admission rule ("is this filename a dump, and
-        what phase does it carry?") is genuinely useful outside this class -
-        ``engine.sweep_plan`` counts a corpus by applying exactly this rule to
-        already-listed filenames, and any second implementation of it would be
-        free to drift out of agreement with discovery. It delegates to the
-        private :meth:`_dump_file_for`, which stays in place for the internal
-        call sites.
+        Return a :class:`DumpFile` with the phase encoded in the filename.
+        Return ``None`` if the name does not identify a supported dump.
+        This lets corpus counts and run discovery use the same rules.
         """
         return RunDiscovery._dump_file_for(path)
 
@@ -448,7 +418,7 @@ class RunDiscovery:
 
     @staticmethod
     def _looks_like_dataset_run(run_path: Path) -> bool:
-        """True when a non-conforming dir still looks like a dataset run."""
+        """Return true when a non-conforming dir still looks like a dataset run."""
         if (run_path / "meta.json").is_file():
             return True
         for suffix in DATASET_DUMP_SUFFIXES:
@@ -465,7 +435,11 @@ class RunDiscovery:
     @staticmethod
     def discover_library_runs(library_dir: Path, max_runs: int = 0,
                               keylog_filename: str = "keylog.csv", template=None) -> List[RunDirectory]:
-        """Find all run directories inside a library directory."""
+        """Load conventionally named runs in ascending run-number order.
+
+        If given a run directory, search its parent. A positive
+        ``max_runs`` limits the number of candidates loaded.
+        """
         if not library_dir.is_dir():
             return []
 
@@ -623,20 +597,11 @@ class DatasetScanner:
 
     @staticmethod
     def _has_capture(run_dir: Path) -> bool:
-        """Stat-only capture probe for the fast scan.
+        """Check the conventional capture filenames under ``run_data/``.
 
-        Deliberately does NOT call :meth:`RunDiscovery.load_run_directory`,
-        which would open the keylog and every dump; this stays at a handful of
-        stat calls per run so a 2600-run corpus scan keeps its current cost.
-
-        Counts a capture only when it is a NON-EMPTY regular file, so this
-        agrees with :meth:`RunDiscovery._find_capture`'s three-state verdict.
-        A zero-byte capture is ``"unreadable"`` there, and counting it as
-        present here would inflate ``DatasetInfo.runs_with_capture`` above the
-        number of runs that can actually be proven against their capture --
-        i.e. it would overstate the corpus denominator, which is the opposite
-        of the reason the three-state status exists. ``stat()`` costs the same
-        as ``is_file()`` (one syscall), so the agreement is free.
+        Count a run when one candidate is a nonempty regular file that
+        passes the read-access check. The per-run loader also checks
+        metadata declarations and files beside the dumps.
         """
         capture_dir = run_dir / CAPTURE_SUBDIR
         for name in CAPTURE_FILENAMES:

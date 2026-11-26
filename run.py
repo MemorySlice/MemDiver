@@ -1,11 +1,8 @@
-"""MemDiver - Memory Dump Analysis Platform.
+"""Run the MemDiver Marimo workspace.
 
-Entry point: marimo run run.py
-
-Wizard-driven flow:
-  1. Setup wizard collects input mode, data path, ground truth, analysis mode
-  2. Unified analysis workspace with accordion sections
-  3. Session save/load for persistence
+Start it with ``marimo run run.py``. Use the setup wizard to select
+input, ground truth, and analysis mode. The workspace then shows
+the views for that input. Sessions can be saved and restored.
 """
 
 import marimo
@@ -16,7 +13,7 @@ app = marimo.App(width="full", app_title="MemDiver")
 
 @app.cell
 def boot():
-    """Initialize core systems and wizard sentinel."""
+    """Load the application state and set up the wizard and workspace controls."""
     import marimo as mo
     import os
     import sys
@@ -63,7 +60,7 @@ def boot():
 
 @app.cell
 def wizard_header(get_wizard_done, mo):
-    """Render wizard header with logo."""
+    """Render the setup wizard header before launch."""
     mo.stop(get_wizard_done())
     from memdiver.ui.components.header import render_header as _render_header
     wiz_header = _render_header(mo)
@@ -72,7 +69,7 @@ def wizard_header(get_wizard_done, mo):
 
 @app.cell
 def wizard_session_load(Path, get_wizard_done, mo):
-    """Session load controls at top of wizard."""
+    """Show a file picker for restoring a saved session."""
     mo.stop(get_wizard_done())
     session_load_browser = mo.ui.file_browser(
         initial_path=str(Path.home()),
@@ -85,7 +82,7 @@ def wizard_session_load(Path, get_wizard_done, mo):
 
 @app.cell
 def wizard_step1(get_wizard_done, mo):
-    """Step 1: What are you analyzing?"""
+    """Select a single dump, run directory, or research dataset."""
     mo.stop(get_wizard_done())
     input_type_radio = mo.ui.radio(
         options={
@@ -100,7 +97,7 @@ def wizard_step1(get_wizard_done, mo):
 
 @app.cell
 def wizard_step2(Path, get_wizard_done, input_type_radio, mo, state):
-    """Step 2: Select your data."""
+    """Show the file or directory picker for the selected input type."""
     mo.stop(get_wizard_done())
     mo.stop(not input_type_radio.value)
     itype = input_type_radio.value
@@ -122,7 +119,7 @@ def wizard_step2(Path, get_wizard_done, input_type_radio, mo, state):
 
 @app.cell
 def wizard_step3(Path, data_picker, get_wizard_done, mo):
-    """Step 3: Ground truth (optional)."""
+    """Show ground-truth options and hints for the selected input."""
     mo.stop(get_wizard_done())
     mo.stop(not data_picker.value)
 
@@ -159,7 +156,7 @@ def wizard_step3(Path, data_picker, get_wizard_done, mo):
 
 @app.cell
 def wizard_step4(data_picker, get_wizard_done, mo):
-    """Step 4: Analysis mode."""
+    """Select testing or research mode."""
     mo.stop(get_wizard_done())
     mo.stop(not data_picker.value)
     mode_radio = mo.ui.radio(
@@ -175,7 +172,7 @@ def wizard_step4(data_picker, get_wizard_done, mo):
 
 @app.cell
 def wizard_launch(data_picker, get_wizard_done, mo, mode_radio):
-    """Launch button."""
+    """Show the launch button once the input and mode are selected."""
     mo.stop(get_wizard_done())
     mo.stop(not data_picker.value)
     mo.stop(not mode_radio.value)
@@ -203,7 +200,7 @@ def wizard_finalize(
     set_wizard_done,
     state,
 ):
-    """Process wizard completion or session load."""
+    """Restore a saved workspace or apply the wizard settings."""
     # Check for session load first
     _session_loaded = False
     if session_load_browser.value:
@@ -253,7 +250,7 @@ def wizard_layout(
     session_load_browser,
     wiz_header,
 ):
-    """Assemble wizard UI — only visible before launch."""
+    """Show the wizard controls available at the current step."""
     mo.stop(get_wizard_done())
 
     steps = [wiz_header, mo.md("---")]
@@ -287,7 +284,7 @@ def wizard_layout(
 
 @app.cell
 def workspace_toolbar(get_wizard_done, mo, mode_mgr):
-    """Toolbar: header + mode toggle + new analysis + save session."""
+    """Build the workspace header and mode, reset, and save controls."""
     from types import SimpleNamespace as _NS
     mo.stop(not get_wizard_done())
     from memdiver.ui.components.header import render_header as _render_header
@@ -304,7 +301,7 @@ def workspace_toolbar(get_wizard_done, mo, mode_mgr):
 
 @app.cell
 def handle_mode_toggle(get_wizard_done, mode_mgr, state, ws_toolbar):
-    """Sync workspace mode toggle to mode_mgr and state."""
+    """Apply the workspace mode switch to the mode manager and saved state."""
     if not get_wizard_done():
         ws_mode_state = mode_mgr.mode
     else:
@@ -317,7 +314,7 @@ def handle_mode_toggle(get_wizard_done, mode_mgr, state, ws_toolbar):
 
 @app.cell
 def handle_new_analysis(get_wizard_done, set_wizard_done, state, ws_toolbar):
-    """Reset to wizard when New Analysis clicked."""
+    """Reset analysis state and show the setup wizard."""
     if get_wizard_done() and ws_toolbar.new_btn.value > 0:
         state.reset_analysis()
         set_wizard_done(False)
@@ -326,7 +323,7 @@ def handle_new_analysis(get_wizard_done, set_wizard_done, state, ws_toolbar):
 
 @app.cell
 def handle_save_session(get_wizard_done, logger, mo, state, ws_toolbar):
-    """Save session to file."""
+    """Save a workspace snapshot and display its result."""
     save_toast = None
     if get_wizard_done() and ws_toolbar.save_btn.value > 0:
         try:
@@ -345,7 +342,7 @@ def handle_save_session(get_wizard_done, logger, mo, state, ws_toolbar):
 
 @app.cell
 def import_tool(Path, get_wizard_done, mo):
-    """MSL import tool controls."""
+    """Show the controls for importing a capture into Memory Slice."""
     mo.stop(not get_wizard_done())
     from memdiver.ui.controls.import_panel import create_import_controls
     import_widgets = create_import_controls(mo, str(Path.home()))
@@ -354,7 +351,7 @@ def import_tool(Path, get_wizard_done, mo):
 
 @app.cell
 def import_preview_tool(Path, get_wizard_done, import_widgets, logger, mo):
-    """Metadata-only region preview for the chosen import source."""
+    """Show the region preview for the selected import source."""
     mo.stop(not get_wizard_done())
     from memdiver.ui.controls.import_panel import load_preview, render_preview
     from memdiver.ui.locales import _
@@ -377,7 +374,7 @@ def import_preview_tool(Path, get_wizard_done, import_widgets, logger, mo):
 
 @app.cell
 def run_import_tool(Path, get_wizard_done, import_widgets, logger, mo):
-    """Execute MSL import."""
+    """Import the selected regions and report the output or any error."""
     mo.stop(not get_wizard_done())
     from memdiver.ui.controls.import_panel import (
         output_path_for, result_markdown, selection_spec,
@@ -415,7 +412,7 @@ def run_import_tool(Path, get_wizard_done, import_widgets, logger, mo):
 
 @app.cell
 def dataset_scan(Path, get_wizard_done, logger, mo, state):
-    """Scan dataset if in dataset mode."""
+    """Scan the configured dataset when dataset mode is active."""
     mo.stop(not get_wizard_done())
     dataset_info = None
     if state.input_mode == "dataset" and state.dataset_root:
@@ -439,7 +436,7 @@ def dataset_scan(Path, get_wizard_done, logger, mo, state):
 
 @app.cell
 def dataset_selectors(dataset_info, get_wizard_done, mo, state):
-    """Cascading selectors for dataset mode."""
+    """Build the protocol, version, scenario, library, and phase controls."""
     mo.stop(not get_wizard_done())
     if state.input_mode != "dataset" or dataset_info is None:
         ds_proto_dd = mo.ui.dropdown(options=["TLS"], value="TLS", label="Protocol")
@@ -478,7 +475,7 @@ def dataset_selectors(dataset_info, get_wizard_done, mo, state):
 
 @app.cell
 def dataset_analysis_controls(get_wizard_done, mo, mode_mgr, state):
-    """Algorithm + run button for dataset mode."""
+    """Build the algorithm and run controls for dataset analysis."""
     mo.stop(not get_wizard_done())
     mo.stop(state.input_mode != "dataset")
     from types import SimpleNamespace as _NS
@@ -499,7 +496,7 @@ async def dataset_run_analysis(
     project_db,
     state,
 ):
-    """Run dataset analysis."""
+    """Analyze the selected libraries and save the workspace after completion."""
     import asyncio
     mo.stop(not get_wizard_done())
     ds_result = None
@@ -566,7 +563,7 @@ def dataset_views(
     mode_mgr,
     state,
 ):
-    """Build dataset analysis view sections."""
+    """Show dataset findings and the views available for the current mode."""
     mo.stop(not get_wizard_done())
     mo.stop(state.input_mode != "dataset")
     ds_view_sections = {}
@@ -654,7 +651,7 @@ def dataset_views(
 
 @app.cell
 def file_load(Path, get_wizard_done, logger, mo, state):
-    """Load a single dump file."""
+    """Open the selected dump and read its bytes for the workspace views."""
     mo.stop(not get_wizard_done())
     file_data = None
     file_source = None
@@ -686,7 +683,7 @@ def file_views(
     mode_mgr,
     state,
 ):
-    """Build single-file view sections."""
+    """Populate the workspace sections for the loaded dump."""
     mo.stop(not get_wizard_done())
     mo.stop(state.input_mode != "single_file")
     file_view_sections = {}
@@ -698,7 +695,7 @@ def file_views(
 @app.cell
 def _():
     def _build_file_views(mo, state, file_data, file_source, mode_mgr, file_view_sections, Path):
-        """Build view sections for a loaded file."""
+        """Render byte, string, structure, and Memory Slice views from the loaded source."""
         # NOTE(single-source, by design — do NOT route through app/ producers): every section here renders from the already-loaded
         # in-memory `file_data` bytes and the live `file_source`/reader. The
         # matching app/ producers are path-based + serialized:
@@ -822,7 +819,7 @@ def _():
 
 @app.cell
 def dir_views(Path, RunDiscovery, get_wizard_done, mo, state):
-    """Build directory mode view sections."""
+    """Show the runs, phases, and first dump for a run directory."""
     mo.stop(not get_wizard_done())
     dir_view_sections = {}
     if state.input_mode == "run_directory":
@@ -856,7 +853,7 @@ def dir_views(Path, RunDiscovery, get_wizard_done, mo, state):
 
 @app.cell
 def workspace_sidebar(get_wizard_done, mo, mode_mgr, state):
-    """Persistent sidebar with metadata."""
+    """Show the analysis mode and input summary in the sidebar."""
     mo.stop(not get_wizard_done())
     _mode_color = "#4A90D9" if mode_mgr.is_research else "#808080"
     _mode_label = "Research" if mode_mgr.is_research else "Testing"
@@ -890,7 +887,7 @@ def workspace_layout(
     state,
     ws_toolbar,
 ):
-    """Assemble the unified workspace."""
+    """Show the workspace sections and import controls for the active input."""
     mo.stop(not get_wizard_done())
 
     from memdiver.ui.controls.analysis_panel import render_mode_banner

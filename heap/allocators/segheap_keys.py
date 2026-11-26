@@ -14,7 +14,7 @@ key.
 subsegments' encoded block offsets (:func:`.segheap_lfh.solve_lfh_key`).
 
 Only the derivation *outcome* is reported (variant, segment counts, how many
-subsegments agree); the key values themselves never leave the parser.
+subsegments agree); the coverage report does not include key values.
 """
 
 from __future__ import annotations
@@ -49,7 +49,7 @@ class HeapKeyResult:
     refusal: Optional[str] = None
 
     def summary(self) -> Dict[str, Any]:
-        """Key-free description for the census."""
+        """Report derivation evidence and any refusal without including the key."""
         return {"derived": self.key is not None, "variant": self.variant,
                 "page_segments": self.segments,
                 "distinct_candidates": self.distinct_candidates,
@@ -75,7 +75,7 @@ def _variant_decodes(reader: WinReader, vs_subsegments: Sequence[int],
 
 def derive_heap_key(reader: WinReader, segments: Sequence[PageSegment],
                     vs_subsegments: Sequence[int]) -> HeapKeyResult:
-    """The process HeapKey from *segments*, its variant chosen by *vs_subsegments*."""
+    """Return a heap key when the segments agree and one variant passes VS validation."""
     candidates = segment_candidates(segments)
     distinct = len(set(candidates))
     tested = len(vs_subsegments)

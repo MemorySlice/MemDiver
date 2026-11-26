@@ -1,9 +1,8 @@
 # Oracle interface
 
-A memdiver *oracle* is a short Python script that answers a single yes/no
-question per candidate: **is this byte string the real key?**
-
-You write the oracle. Memdiver owns the rest of the pipeline:
+An oracle is a Python script that tests a candidate. Its `verify` function
+returns `True` if the candidate meets the verification conditions. Supply
+the oracle to the pipeline to check candidates against your evidence.
 
 1. `consensus-begin/add/finalize` builds the variance matrix.
 2. `search-reduce` narrows the candidate set via alignment + entropy.
@@ -12,7 +11,7 @@ You write the oracle. Memdiver owns the rest of the pipeline:
    neighborhood variance slice from the stored Welford state.
 4. `emit-plugin` turns that neighborhood into a Volatility3 plugin.
 
-The oracle is invoked via `--oracle /abs/path/to/script.py`. Memdiver
+Pass the script with `--oracle /abs/path/to/script.py`. MemDiver
 prints the SHA-256 of the loaded file to stderr on startup and refuses
 to load oracles from group- or world-writable files or directories.
 Before importing the script in-process it replays the *load path* —
@@ -30,7 +29,7 @@ untrusted code.
 
 ## Two accepted shapes
 
-Memdiver auto-detects which shape you used and wraps both into a flat
+MemDiver detects the script interface and provides a
 `verify(bytes) -> bool` callable internally.
 
 ### Shape 1 — stateless function

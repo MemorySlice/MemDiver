@@ -232,6 +232,51 @@ describe("ImagePanel", () => {
     expect(pids()).toEqual(["30"]);
   });
 
+  it("switches process inventories and lets the user inspect and dismiss differences", async () => {
+    useImageStore.setState({ kernelViewPath: "/cases/k.mdview" });
+    api.listImageProcesses.mockImplementation(async (_view, _limit, source) => ({
+      processes: source === "psscan" ? [row(1, "systemd"), row(46, "other")] : [row(1, "systemd")],
+    }));
+    render(<ImagePanel section="processes" />);
+    await screen.findByTestId("process-row");
+    fireEvent.change(screen.getByLabelText("Process source"), { target: { value: "psscan" } });
+    await waitFor(() => expect(screen.getAllByTestId("process-row")).toHaveLength(2));
+    expect(api.listImageProcesses).toHaveBeenCalledWith("/cases/k.mdview", undefined, "psscan");
+    fireEvent.click(screen.getByText(/Cross-check with pslist/));
+    expect(screen.getByText("Only in psscan")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByText(/Cross-check with pslist/)).not.toBeInTheDocument();
+  });
+
+  it("compares all four inventories and distinguishes incomplete results from missing processes", async () => {
+    useImageStore.setState({ kernelViewPath: "/cases/k.mdview" });
+    api.listImageProcesses.mockImplementation(async (_view, _limit, source) => {
+      if (source === "pidhashtable") throw new Error("unavailable");
+      const processes = source === "psscan" ? [row(1, "systemd"), row(46, "scan-only")] : [row(1, "systemd")];
+      return { processes, count: processes.length };
+    });
+    render(<ImagePanel section="processes" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Process cross-check" }));
+    const dialog = within(screen.getByRole("dialog", { name: "Process cross-check" }));
+    const discrepant = await dialog.findByRole("row", { name: /46 scan-only/ });
+    expect(within(discrepant).getByText("Unknown")).toBeInTheDocument();
+    expect(within(discrepant).getAllByText("Missing")).toHaveLength(2);
+    expect(dialog.getByRole("row", { name: /1 systemd/ })).toBeInTheDocument();
+    fireEvent.click(dialog.getByRole("button", { name: /Only disagreements/ }));
+    expect(dialog.queryByRole("row", { name: /1 systemd/ })).not.toBeInTheDocument();
+    expect(discrepant).toBeInTheDocument();
+    const filter = dialog.getByRole("searchbox", { name: "Filter rows" });
+    fireEvent.change(filter, { target: { value: "systemd" } });
+    expect(dialog.queryByRole("row", { name: /46 scan-only/ })).not.toBeInTheDocument();
+    expect(dialog.getByRole("button", { name: "Export" })).toBeDisabled();
+    fireEvent.change(filter, { target: { value: "46" } });
+    expect(dialog.getByRole("row", { name: /46 scan-only/ })).toBeInTheDocument();
+    api.listImageProcesses.mockClear();
+    fireEvent.click(dialog.getByRole("button", { name: "Re-run" }));
+    expect(await dialog.findByRole("row", { name: /46 scan-only/ })).toBeInTheDocument();
+    expect(api.listImageProcesses).toHaveBeenCalledTimes(4);
+  });
+
   it("process row opens a process view and registers the descriptor", async () => {
     api.probeImage.mockResolvedValue({ ...PROBE, profile: { status: "found" } });
     useImageStore.setState({ kernelViewPath: "/cases/k.mdview" });

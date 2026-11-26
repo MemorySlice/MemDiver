@@ -1,36 +1,17 @@
-"""Benchmark the brute-force parallel path: does ``jobs > 1`` actually pay?
+"""Measure serial and parallel candidate-sweep time on a synthetic input.
 
-Answers one question with numbers: at the stride-1 default (~700k candidates on
-a real corpus dump) is a chunked process pool faster than the serial loop, and
-by how much? That ratio is the gate for whether ``jobs`` should default to
-auto-parallel instead of 1.
+The harness generates a reference, candidate range, and oracle.
+A prefix-only oracle emphasizes process startup and IPC costs.
+Use ``--oracle-work`` to add SHA-256 rounds and measure how useful
+work changes the result. The ratio depends on the machine, oracle,
+candidate count, and chunk size.
 
-Everything is synthetic — a generated reference buffer, a generated
-candidates.json, and a generated oracle script — so this runs on any clone with
-no private dataset.
+On the reference macOS arm64 machine on 2026-08-25, the TLS pcap
+oracle took about 173 microseconds per candidate. That was near
+the cost of ``--oracle-work 500`` on the same machine.
 
-CAVEAT, read before trusting the ratio: the default oracle here is a cheap
-byte-prefix comparison, far cheaper than the first-party pcap oracle (HKDF
-expand + AEAD open per candidate). A cheap oracle makes the pool's fixed
-IPC/spawn overhead look as large as possible relative to useful work, so it
-UNDERSTATES the parallel win. If serial still wins under this harness the
-conclusion is conservative in the right direction; if parallel wins here it
-will win by more in production. Use ``--oracle-work N`` to add N SHA-256 rounds
-per candidate and watch the crossover move.
-
-Calibration (2026-08-25, macOS arm64, 10 cores): the first-party tls-pcap
-oracle costs ~173 us per candidate on
-``tests/e2e/fixtures/pcap/session_tls13.pcap`` (HKDF expand + AEAD open), which
-is equivalent to roughly ``--oracle-work 500`` here. The free-oracle default
-(``--oracle-work 0``) is ~0.34 us per candidate — 500x cheaper than anything
-real. Judge the gate at a realistic oracle cost; ``--oracle-work 0`` measures
-the pool's fixed overhead, not the decision.
-
-Usage:
-    python tools/bench_brute_force_parallel.py --candidates 700000
-    python tools/bench_brute_force_parallel.py --candidates 700000 \\
-        --oracle-work 500 --chunks 1 256 1024 --json-out bench.json
-    python tools/bench_brute_force_parallel.py --self-test
+Run ``python tools/bench_brute_force_parallel.py --candidates 700000``.
+Use ``--self-test`` to check the harness without the full benchmark.
 """
 
 from __future__ import annotations
@@ -123,7 +104,7 @@ class BenchReport:
 
 
 def auto_job_count() -> int:
-    """The job count ``resolve_jobs``-style auto would pick: 2..4 cores."""
+    """Reserve one reported CPU and limit the worker count to one through four."""
     return max(1, min(4, (os.cpu_count() or 2) - 1))
 
 

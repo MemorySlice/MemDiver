@@ -39,36 +39,17 @@ _VA_SEARCH_CHUNK = 8 * 1024 * 1024
 
 @runtime_checkable
 class DumpSource(Protocol):
-    """Structural contract shared by every dump-format source.
+    """Define the read and metadata operations a dump source provides.
 
-    Historically each concrete source (:class:`RawDumpSource`,
-    :class:`MslDumpSource`, :class:`core.dump_sources.gcore.GCoreDumpSource`
-    and the ``_RegionedRawSource`` subclasses) re-implemented this contract
-    independently, documented only in prose. This Protocol makes it explicit
-    so callers can type against ``DumpSource`` and new sources have a checklist
-    to satisfy.
+    The runtime check verifies that members exist. Use type checking to
+    verify the signatures. Use :meth:`iter_ranges` or :meth:`read_range`
+    for bounded reads.
 
-    It is ``runtime_checkable``: ``isinstance(obj, DumpSource)`` succeeds for
-    any object exposing the members below (presence only — the check does not
-    inspect signatures). All built-in sources satisfy it.
-
-    Note on ``read_all``: every built-in source provides a ``read_all(view)``
-    convenience that materialises the whole view into ``bytes`` (its default
-    view: ``"raw"`` for :class:`RawDumpSource`, ``"vas"`` for
-    :class:`MslDumpSource`, gcore and the regioned-raw sources; the latter two
-    gained it for single-dump analysis, see
-    :mod:`memdiver.app.pipeline.analysis_buffer`). Views can be multi-GB, so
-    streaming via :meth:`iter_ranges` / slicing via :meth:`read_range` remains
-    preferred, and ``read_all`` is still NOT part of this universal structural
-    contract: duck-typed sources registered via :func:`register_dump_source`
-    may omit it, so general callers must feature-test with ``hasattr``.
-
-    Caveat — some engine paths still assume ``read_all``: the raw (non-MSL)
-    branch of the consensus builder (:func:`app.pipeline.pipeline_runner._build_consensus`)
-    calls ``read_all()`` on every source. A source lacking it therefore cannot
-    currently be fed into that raw-consensus path. This is a pre-existing engine
-    assumption, not a guarantee of this Protocol; migrating that path onto
-    :meth:`iter_ranges` is a tracked follow-up.
+    Built-in sources also provide ``read_all(view)`` to load an entire
+    view. It defaults to raw bytes for flat sources and packed capture
+    bytes for Memory Slice and other mapped sources. This operation is
+    optional for registered readers. Check that a reader supports it
+    before using a caller that requires a whole-view read.
     """
 
     # -- Identity / metadata ------------------------------------------------
@@ -193,34 +174,21 @@ def _append_merged_run(
 
 
 def supported_views(source: Any) -> Tuple[str, ...]:
-    """Which views *source* can actually serve, tolerant of older sources.
+    """List the byte views a reader can serve.
 
-    Reads the source's ``SUPPORTED_VIEWS`` class attribute when it has one and
-    falls back to ``("raw", "vas")`` — the two views every source has always
-    served — when it does not.
-
-    This is a module-level helper for the same reason :func:`find_first_in` is:
-    the :class:`DumpSource` Protocol is ``runtime_checkable``, so adding a
-    member to it would instantly break ``isinstance(obj, DumpSource)`` for
-    every duck-typed source registered via :func:`register_dump_source`. The
-    ``getattr`` fallback keeps those sources working and still lets a caller
-    ask the question before it hands a view to a source that cannot serve it —
-    the difference between a 400 that names the problem and a bare
-    ``ValueError`` escaping as a 500.
+    Inspect the reader's ``SUPPORTED_VIEWS`` declaration. Readers without
+    one use the legacy defaults ``raw`` and ``vas``.
     """
     declared = getattr(source, "SUPPORTED_VIEWS", None)
     return tuple(declared) if declared else ("raw", "vas")
 
 
 def distinct_views(source: Any) -> Tuple[str, ...]:
-    """The views of *source* that show DIFFERENT bytes — what a UI should offer.
+    """List the views that expose distinct byte streams.
 
-    :func:`supported_views` answers "may I ask for this view?"; a flat
-    :class:`RawDumpSource` says yes to all three because they alias one byte
-    stream. A view switch over aliases is noise, so a source whose views all
-    coincide declares ``DISTINCT_VIEWS`` (``("raw",)``); every other source
-    falls back to :func:`supported_views`. Read via ``getattr`` for the same
-    ``runtime_checkable`` Protocol reason as :func:`supported_views`.
+    Use the source's ``DISTINCT_VIEWS`` when provided. Otherwise return
+    its supported views. For a flat dump, present the raw view once
+    even though the reader accepts aliases.
     """
     declared = getattr(source, "DISTINCT_VIEWS", None)
     return tuple(declared) if declared else supported_views(source)
@@ -229,25 +197,11 @@ def distinct_views(source: Any) -> Tuple[str, ...]:
 def find_first_in(
     source: Any, needle: bytes, view: "str | None" = None,
 ) -> Optional[int]:
-    """Presence-only search over a dump *source*, tolerant of older sources.
+    """Find the first match in the selected view, or return ``None``.
 
-    Returns the first offset of ``needle`` in the requested *view*, or ``None``
-    when it does not occur. Uses the source's own ``find_first`` when it has
-    one (a single ``.find()`` with an early exit — the cheap path a
-    corpus-scale "is this secret present?" sweep needs); otherwise falls back
-    to the first element of ``find_all``, so a custom source registered via
-    :func:`register_dump_source` keeps working without implementing a new
-    method.
-
-    This fallback is the reason ``find_first`` is NOT part of the
-    :class:`DumpSource` Protocol: that Protocol is ``runtime_checkable``, so
-    widening it would break ``isinstance(obj, DumpSource)`` for every existing
-    duck-typed source. Prefer this helper over calling the method directly.
-
-    ``view`` is forwarded only when the caller supplies it, so each
-    implementation keeps its own default view (``"raw"`` for
-    :class:`RawDumpSource` and the region-table sources, ``"vas"`` for
-    :class:`MslDumpSource`).
+    Use the source's default view if *view* is omitted. Prefer its
+    ``find_first`` method. Older readers use the first result from
+    ``find_all``.
     """
     kwargs = {} if view is None else {"view": view}
     finder = getattr(source, "find_first", None)
@@ -260,20 +214,11 @@ def find_first_in(
 def find_all_in(
     source: Any, needle: bytes, view: "str | None" = None, limit: int = 0,
 ) -> List[int]:
-    """:meth:`DumpSource.find_all`, with an optional collection cap.
+    """Find matching offsets with an optional result limit.
 
-    ``limit`` bounds how many offsets are collected, so a caller that only
-    needs one page cannot be made to build a list of every hit first. That
-    matters most for a SHORT needle: a one-byte pattern over a multi-gigabyte
-    dump has hundreds of millions of matches, and the page cap has always been
-    applied by slicing a list that was already fully materialised.
-
-    Tolerant for the same reason :func:`find_first_in` is: the
-    :class:`DumpSource` Protocol is ``runtime_checkable``, so ``limit`` cannot
-    be added to it without breaking ``isinstance`` for every duck-typed source
-    registered via :func:`register_dump_source`. A source that does not accept
-    the argument is called without it and returns everything — correct, just
-    not bounded.
+    Pass *limit* through to readers that support it. A legacy reader
+    can return its full match list. Omit *view* to use the reader's
+    default.
     """
     kwargs: Dict[str, Any] = {} if view is None else {"view": view}
     if limit:
@@ -287,32 +232,16 @@ def find_all_in(
 def read_range_with_validity(
     source: Any, offset: int, length: int, view: "str | None" = None,
 ) -> Tuple[bytes, List[Tuple[int, int]]]:
-    """Read bytes from a dump *source* together with which of them are real.
+    """Read bytes and identify the captured ranges within the result.
 
-    Returns ``(data, runs)``. ``data`` is exactly what
-    :meth:`~DumpSource.read_range` would have returned; ``runs`` is a list of
-    ``(start_in_result, run_length)`` pairs — **result-relative**, i.e. indices
-    into ``data`` itself — covering precisely the bytes the dump actually
-    captured. Anything in ``data`` outside every run is filler the source
-    invented to keep the buffer ``length`` bytes long, so a caller can no
-    longer mistake a padded ``0x00`` for a captured ``0x00``.
+    Return ``(data, runs)``. Each run gives a start index in *data* and a
+    length in bytes. Bytes outside those runs are padding. Use the runs
+    to distinguish a captured zero from padding in a sparse address view.
 
-    Uses the source's own ``read_range_valid`` when it has one (today only
-    :class:`MslDumpSource`, whose sparse ``view="va"`` projection is the one
-    view that pads); otherwise falls back to ``read_range`` and claims
-    ``[(0, len(data))]``. That fallback is CORRECT rather than merely
-    tolerant: every other view returns short rather than padding, so the
-    bytes handed back are captured bytes by construction.
-
-    This fallback is the reason ``read_range_valid`` is NOT part of the
-    :class:`DumpSource` Protocol: that Protocol is ``runtime_checkable``, so
-    widening it would break ``isinstance(obj, DumpSource)`` for every existing
-    duck-typed source. Prefer this helper over calling the method directly.
-
-    ``view`` is forwarded only when the caller supplies it, so each
-    implementation keeps its own default view (``"raw"`` for
-    :class:`RawDumpSource` and the region-table sources, ``"vas"`` for
-    :class:`MslDumpSource`) — the same rule :func:`find_first_in` follows.
+    Use the reader's ``read_range_valid`` method when present. Otherwise,
+    treat the bytes returned by ``read_range`` as captured. A custom
+    reader that pads gaps must provide ``read_range_valid`` to report
+    them. Omitting *view* uses the reader's default.
     """
     kwargs = {} if view is None else {"view": view}
     reader = getattr(source, "read_range_valid", None)
@@ -323,7 +252,12 @@ def read_range_with_validity(
 
 
 class RawDumpSource:
-    """DumpSource for raw binary .dump files."""
+    """Read a flat binary capture without mapping metadata.
+
+    The raw, packed, and virtual view names all address the same
+    file bytes. Use the reader as a context manager to obtain size
+    metadata and release its file mapping after use.
+    """
 
     #: A flat dump has no region table, so all three views coincide —
     #: ``_check_view`` already accepts ``"va"`` as an alias of ``"raw"``.
@@ -341,32 +275,29 @@ class RawDumpSource:
 
     @property
     def path(self) -> Path:
+        """Return the path to the capture file."""
         return self._path
 
     @property
     def name(self) -> str:
+        """Return the capture file name."""
         return self._path.name
 
     @property
     def format_name(self) -> str:
+        """Return the raw format identifier."""
         return "raw"
 
     @property
     def size(self) -> int:
+        """Return the mapped byte length, or zero before opening."""
         return self._reader.size
 
     @staticmethod
     def _check_view(view: ViewMode) -> None:
-        """Reject an unknown view, as every other source already does.
+        """Accept raw, VAS, and VA as names for the same flat file bytes.
 
-        A flat dump has no region table, so its raw and virtual views coincide
-        and ``"vas"``/``"va"`` are accepted as aliases of ``"raw"``. What is NOT
-        acceptable is silently treating a TYPO as the default: this class backs
-        every plain ``.dump``/``.bin`` in the corpus, so a caller that passed
-        ``view="vsa"`` used to get raw-view results here while the very same
-        typo is a loud ``ValueError`` on MSL, gcore and the regioned sources.
-        A corpus sweep that mixes formats would then get silently
-        format-dependent behaviour from one argument.
+        Raise ``ValueError`` for any other view name.
         """
         if view not in ("raw", "vas", "va"):
             raise ValueError(
@@ -375,13 +306,16 @@ class RawDumpSource:
             )
 
     def size_for(self, view: ViewMode = "raw") -> int:
+        """Return the mapped byte length for a supported view or alias."""
         self._check_view(view)
         return self._reader.size
 
     def open(self) -> None:
+        """Open and map the capture file for reading."""
         self._reader.open()
 
     def close(self) -> None:
+        """Release the file and its mapping."""
         self._reader.close()
 
     def __enter__(self):
@@ -396,11 +330,13 @@ class RawDumpSource:
             self._reader.open()
 
     def read_all(self, view: ViewMode = "raw") -> bytes:
+        """Read the entire capture into memory, opening the file if needed."""
         self._check_view(view)
         self._ensure_open()
         return self._reader.read_all()
 
     def read_range(self, offset: int, length: int, view: ViewMode = "raw") -> bytes:
+        """Read up to *length* bytes from the given file offset."""
         self._check_view(view)
         self._ensure_open()
         return self._reader.read_range(offset, length)
@@ -408,62 +344,45 @@ class RawDumpSource:
     def find_all(
         self, needle: bytes, view: ViewMode = "raw", limit: int = 0,
     ) -> List[int]:
+        """List overlapping matches, with an optional cap on their count."""
         self._check_view(view)
         self._ensure_open()
         return self._reader.find_all(needle, limit)
 
     def find_first(self, needle: bytes, view: ViewMode = "raw") -> Optional[int]:
+        """Return the first matching file offset, or None."""
         self._check_view(view)
         self._ensure_open()
         return self._reader.find_first(needle)
 
     def iter_ranges(self) -> Iterator[Tuple[int, int, bytes]]:
+        """Yield the nonempty file as one range beginning at offset zero."""
         data = self.read_all()
         if data:
             yield (0, len(data), data)
 
     def metadata(self) -> Dict[str, Any]:
+        """Return the raw format identifier and the backing file path."""
         return {"format": "raw", "path": str(self._path)}
 
 
 class MslDumpSource:
-    """DumpSource for Memory Slice (.msl) files.
+    """Read container bytes or captured memory from a Memory Slice file.
 
-    Exposes three byte views of the same file: ``view="raw"`` reads the
-    .msl container bytes directly (file/block headers, payloads, hash
-    chain), ``view="vas"`` reads a flattened projection of captured
-    memory regions ordered by base address, and ``view="va"`` serves the
-    sparse full virtual-address span on demand. Scanners default to VAS;
-    UI endpoints pass ``view="raw"`` to inspect the container.
+    The ``raw`` view contains the file bytes. The default ``vas`` view
+    places captured runs end to end. The ``va`` view serves windows
+    at offsets from the start of the mapped virtual span.
 
-    SEARCHING THE ``"va"`` VIEW. That view is PADDED — gaps, FAILED and
-    UNMAPPED pages and truncated run tails are all synthesized ``0x00``
-    (see :meth:`_read_range_va`) — and its span can be terabytes wide, so
-    it is neither materialized nor scanned directly. :meth:`find_all` and
-    :meth:`find_first` confine themselves to
-    :meth:`_captured_va_segments` and match only bytes the dump really
-    captured, so a search for a run of zeroes can never come back with
-    padding offsets dressed up as findings. Offsets are VA-span-relative,
-    not absolute VAs.
+    Sparse virtual reads fill unavailable bytes with zeros. Use
+    :meth:`read_range_valid` to identify the bytes actually captured.
+    Searches in this view examine captured bytes and can cross
+    adjacent captured regions. Packed-view searches examine each run
+    separately.
 
-    REGION VIEW FILTER. ``region_filter`` (a
-    :class:`memdiver.msl.region_select.RegionSelection`, or a spec / note
-    string) makes the source behave as if only the included region
-    categories existed — non-destructively, the file is never rewritten.
-    Classification is :func:`memdiver.core.region_view_filter.
-    stored_region_infos`. With a filter active:
-
-    * ``"vas"`` (``read_all``, ``read_range``, ``iter_ranges``, ``find_*``,
-      ``size_for``, ``captured_runs``, ``va_to_vas_offset``) is the
-      CONCATENATION OF THE INCLUDED CAPTURED RUNS ONLY, in the usual
-      base-address order. Flat offsets are therefore re-numbered densely:
-      an offset in a filtered stream is NOT the same byte as that offset in
-      the unfiltered stream of the same file.
-    * ``"va"`` keeps its span (derived from every region, so VA-relative
-      offsets stay stable), but excluded regions read as uncaptured ``0x00``
-      filler and are never searched.
-    * ``"raw"`` (container bytes) and :meth:`get_reader` are unfiltered;
-      :meth:`included_regions` is the filtered region listing.
+    A region filter rebuilds packed offsets from the selected regions.
+    It keeps the sparse virtual span stable and leaves excluded ranges
+    unavailable. The raw file view and underlying reader stay accessible
+    for container inspection.
     """
 
     #: Views this source can serve. Read through
@@ -529,12 +448,10 @@ class MslDumpSource:
 
     @classmethod
     def borrow_reader(cls, path: Path, reader) -> "MslDumpSource":
-        """Construct an MslDumpSource around an already-open MslReader.
+        """Wrap an open reader without taking ownership of it.
 
-        The resulting source borrows the reader; close() is a no-op and the
-        reader's lifecycle stays with the caller. Used by the reader cache
-        service to hand out DumpSource handles backed by pooled readers
-        without double-opening the file.
+        Closing the returned source detaches the reader. The caller
+        remains responsible for closing the borrowed reader.
         """
         source = cls(Path(path))
         source._reader = reader
@@ -544,23 +461,33 @@ class MslDumpSource:
 
     @property
     def path(self) -> Path:
+        """Return the path to the Memory Slice container."""
         return self._path
 
     @property
     def name(self) -> str:
+        """Return the container file name."""
         return self._path.name
 
     @property
     def format_name(self) -> str:
+        """Return the Memory Slice format identifier."""
         return "msl"
 
     @property
     def size(self) -> int:
         # VAS size preserved as the default for scanner back-compat;
         # UI callers use size_for("raw") for the container size.
+        """Return the number of available bytes in the packed view."""
         return self.size_for("vas")
 
     def size_for(self, view: ViewMode = "vas") -> int:
+        """Return the byte length of the selected view.
+
+        Use the file size for raw, the virtual span for va, and the
+        available captured bytes for vas. Memory view sizes require
+        an open reader. The raw size can be read directly from the file.
+        """
         if view == "raw":
             try:
                 return self._path.stat().st_size
@@ -675,12 +602,10 @@ class MslDumpSource:
         )
 
     def captured_runs(self) -> Tuple[Tuple[int, int, int], ...]:
-        """``(va_start, run_length, vas_offset)`` for every captured run.
+        """List each captured run's virtual start, available length, and packed offset.
 
-        The run table WITHOUT the bytes. Callers that only need to know where
-        the captured runs are — VA <-> VAS translation, window planning — used
-        to derive it by walking :meth:`iter_ranges` and throwing every chunk
-        away, which copied the whole container to learn 107 triples.
+        The returned table accounts for the region filter and can be
+        used without reading the run bytes.
         """
         index = self._run_index()
         if index is None:
@@ -691,13 +616,10 @@ class MslDumpSource:
         )
 
     def va_span_start(self) -> Optional[int]:
-        """Base VA of the ``"va"`` view — ``metadata()["va_span_start"]``.
+        """Return the virtual base used by the sparse view.
 
-        The narrow accessor for the one metadata key window code actually
-        asks for. ``metadata()`` also computes ``vas_size``, and building the
-        whole dict to read one key off it is how a 0.0004 ms question became a
-        15 ms answer. ``None`` (not ``0``) when there is no open reader, which
-        is exactly what ``metadata()`` omitting the key means.
+        Return ``None`` if the reader is closed, or zero if the open
+        reader has no mapped regions.
         """
         if self._reader is None:
             return None
@@ -751,6 +673,7 @@ class MslDumpSource:
                 f"Unknown view: {view!r} (expected 'raw', 'vas' or 'va')")
 
     def open(self) -> None:
+        """Open the container reader with the supplied key material."""
         from memdiver.msl.reader import MslReader
         self._reader = MslReader(
             self._path, key=self._key, passphrase=self._passphrase,
@@ -770,6 +693,7 @@ class MslDumpSource:
         return self._reader.tag_status if self._reader is not None else TagStatus.NOT_ENCRYPTED
 
     def close(self) -> None:
+        """Release owned resources and detach any borrowed reader."""
         if self._raw_reader is not None:
             self._raw_reader.close()
             self._raw_reader = None
@@ -799,14 +723,23 @@ class MslDumpSource:
         self.close()
 
     def read_all(self, view: ViewMode = "vas") -> bytes:
-        """Whole *view*. With a view filter, ``"vas"`` is the concatenation of
-        the included captured runs only (see class docstring)."""
+        """Read the entire raw or packed view as bytes.
+
+        The packed view includes only selected captured runs.
+        Request bounded windows with :meth:`read_range` for sparse
+        virtual memory.
+        """
         if view == "raw":
             return self._ensure_raw_reader().read_all()
         self._require_vas(view)
         return b"".join(chunk for _, _, chunk in self.iter_ranges())
 
     def read_range(self, offset: int, length: int, view: ViewMode = "vas") -> bytes:
+        """Read a bounded window in raw, packed, or sparse coordinates.
+
+        Offsets are relative to the selected view. The sparse view can
+        return padding. Use :meth:`read_range_valid` for coverage.
+        """
         if view == "raw":
             return self._ensure_raw_reader().read_range(offset, length)
         if view == "va":
@@ -835,32 +768,13 @@ class MslDumpSource:
     def read_range_valid(
         self, offset: int, length: int, view: ViewMode = "vas",
     ) -> Tuple[bytes, List[Tuple[int, int]]]:
-        """Read a range and report WHICH of the returned bytes are captured.
+        """Return bytes and the captured ranges within the result.
 
-        Returns ``(data, runs)``. ``data`` is byte-for-byte what
-        :meth:`read_range` returns for the same arguments. ``runs`` is a list
-        of ``(start_in_result, run_length)`` pairs covering exactly the
-        CAPTURED bytes; every position in ``data`` outside every run is filler.
-
-        The runs are **result-relative** — offsets into ``data``, not virtual
-        addresses and not view offsets. A caller that has just been handed a
-        window of bytes wants to know which of *those* bytes to trust, and
-        making it re-derive that from ``offset`` (whose meaning already differs
-        per view: a VA-span-relative delta for ``"va"``, a flat projection
-        offset for ``"vas"``, a file offset for ``"raw"``) is exactly the
-        arithmetic this method exists to remove.
-
-        ``view="va"`` is the only view that can report partial coverage: it
-        pads the result to ``length`` so a window keeps its VA alignment, and
-        FAILED/UNMAPPED/gap positions stay ``0x00`` (see
-        :meth:`_read_range_va`). ``"vas"`` and ``"raw"`` return SHORT rather
-        than padding, so every byte they hand back is a real byte and the run
-        list is simply full coverage.
-
-        Adjacent captured runs are merged: two captured regions that happen to
-        abut in VA yield one run, not two, so the run list is a canonical
-        description of the result rather than an artifact of how the dump
-        happened to be chunked.
+        A captured range is a start index and a byte length relative
+        to the returned buffer. Sparse virtual reads can include
+        zero-filled gaps. The runs mark only the bytes copied from
+        the capture. Adjacent runs merge. Raw and packed reads
+        can return short buffers and mark the returned bytes valid.
         """
         if view != "va":
             data = self.read_range(offset, length, view)
@@ -923,7 +837,7 @@ class MslDumpSource:
         return self.read_range_valid(offset, length, view="va")[0]
 
     def _captured_va_segments(self) -> List[Tuple[int, int]]:
-        """Maximal ``(va_start, length)`` runs of genuinely CAPTURED VA space.
+        """Return contiguous captured runs as sparse-view offset and byte length.
 
         The ``"va"`` view is sparse and synthesized: :meth:`_read_range_va`
         zero-fills and copies only the captured runs in, so gaps, FAILED and
@@ -1000,12 +914,10 @@ class MslDumpSource:
                 pos += step
 
     def _find_all_va(self, needle: bytes, limit: int = 0) -> List[int]:
-        """Every ``"va"`` view offset of *needle*, in CAPTURED bytes only.
+        """Find needle offsets within captured bytes of the sparse VA view.
 
-        Offsets are VA-span-relative (the ``"va"`` view's own coordinate),
-        never absolute virtual addresses: the viewer renders a hit as
-        ``va_span_start + offset``, so returning a VA here would scroll it to
-        the wrong row. The invariant is
+        Add ``va_span_start`` to an offset to obtain its virtual address.
+        A positive limit caps the result count. The invariant is
         ``read_range(o, len(needle), view="va") == needle`` for every ``o``.
         """
         if not needle or self._reader is None:
@@ -1037,6 +949,11 @@ class MslDumpSource:
     def find_all(
         self, needle: bytes, view: ViewMode = "vas", limit: int = 0,
     ) -> List[int]:
+        """List matching offsets in the selected view.
+
+        See :meth:`find_first` for captured-run boundary rules.
+        A positive *limit* caps the number of results.
+        """
         if view == "raw":
             return self._ensure_raw_reader().find_all(needle, limit)
         if view == "va":
@@ -1052,20 +969,11 @@ class MslDumpSource:
         return offsets
 
     def find_first(self, needle: bytes, view: ViewMode = "vas") -> Optional[int]:
-        """First offset of ``needle`` in *view*, or ``None`` (presence query).
+        """Find the first match in *view*, or return ``None``.
 
-        Mirrors :meth:`find_all` exactly, view for view. The only difference
-        is the early exit - iteration stops at the first hit, so a present
-        secret costs one partial pass rather than a full projection.
-
-        The per-captured-run caveat applies to ``"vas"`` ONLY: that view
-        searches each ``iter_ranges`` chunk on its own, so a needle straddling
-        the boundary between two captured runs is reported by neither method.
-        ``"va"`` deliberately does NOT share that limitation — it joins runs
-        that are adjacent in VA (see :meth:`_captured_va_segments`), because
-        there those bytes really are contiguous. So ``"va"`` can legitimately
-        report MORE hits than ``"vas"``; the two are not a re-coordinate of
-        each other.
+        Packed-view matches stay within one captured run. Sparse
+        virtual-view matches can cross adjacent captured runs but
+        never include filler. Return offsets relative to the view.
         """
         if view == "raw":
             return self._ensure_raw_reader().find_first(needle)
@@ -1151,14 +1059,11 @@ class MslDumpSource:
         return None
 
     def iter_ranges(self) -> Iterator[Tuple[int, int, bytes]]:
-        """Yield ``(va_start, run_length, bytes)`` per captured run, in VAS order.
+        """Yield included captured runs in packed order.
 
-        Driven by the reader's cached run index, so the region table is walked
-        (and its PageStateMaps expanded) ONCE per reader rather than once per
-        call, and each run's bytes are copied exactly once — the old path read
-        a region's whole page data and then copied the slice out of it again.
-
-        Honours the view filter: excluded regions' runs are not yielded.
+        Each tuple contains the virtual start, nominal run length,
+        and the bytes available in the capture. A truncated run can
+        contain fewer bytes than its nominal length.
         """
         index = self._run_index()
         if index is None:
@@ -1169,6 +1074,7 @@ class MslDumpSource:
                    bytes(run_view(run, 0, run.avail)))
 
     def metadata(self) -> Dict[str, Any]:
+        """Describe the container and add capture metadata when the reader is open."""
         if self._reader is None:
             return {
                 "format": "msl",
@@ -1257,20 +1163,16 @@ def register_dump_source(
     *,
     priority: int = 0,
 ) -> None:
-    """Register a dump-source detector/factory pair for :func:`open_dump`.
+    """Register a detector and reader factory for :func:`open_dump`.
 
-    ``detector(path, header_bytes) -> bool`` decides whether *path* is this
-    format; ``header_bytes`` holds the file's first
-    :data:`_HEADER_PROBE_LEN` bytes. ``factory(path, **key_material)`` builds
-    the source and is invoked with the ``key`` / ``passphrase`` /
-    ``kem_private_key`` keywords ``open_dump`` received (accept ``**_`` to
-    ignore them).
+    The detector receives a path and up to the first header-probe
+    bytes. Its Boolean result selects the factory, which receives
+    the path and the key, passphrase, and KEM private key keywords.
+    Factories can accept unused keywords.
 
-    ``priority`` orders detection: higher is tried first, ties break by
-    registration order. The default (``0``) places a custom source after all
-    built-in specific detectors but ahead of the always-matching raw fallback,
-    which is the correct slot for a genuinely new format. Pass a higher value
-    to pre-empt a built-in detector.
+    Higher priority runs first. Equal priority uses registration
+    order. The default priority follows the specific built-in
+    detectors and precedes the raw fallback.
     """
     entry = _DumpSourceEntry(
         priority=priority,
@@ -1413,7 +1315,7 @@ _GZIP_MAGIC = b"\x1f\x8b"
 
 
 def _is_gzipped_msl(path: Path, header: bytes) -> bool:
-    """True when *path* is a gzip stream whose payload starts with the MSL magic.
+    """Return true when *path* is a gzip stream whose payload starts with the MSL magic.
 
     Any failure to decompress (truncated / corrupt gzip) answers ``False`` so
     the file keeps today's opaque-raw behaviour.
@@ -1450,32 +1352,17 @@ def open_dump(path: Path, *,
               passphrase: "bytes | None" = None,
               kem_private_key: "bytes | None" = None,
               region_filter: Any = None) -> "RawDumpSource | MslDumpSource | GdbRawDumpSource | LldbRawDumpSource | GCoreDumpSource | DumpSource":  # noqa: F821
-    """Auto-detect dump format and return appropriate DumpSource.
+    """Select and return a reader for the dump at *path*.
 
-    Detection runs through the extensible detector registry (see
-    :func:`register_dump_source`), which preserves the legacy dispatch order:
-      1. MSL container (magic bytes).
-      2. ELF core dump (``\\x7fELF`` with ``e_type == ET_CORE``) — handled
-         by :class:`core.dump_sources.gcore.GCoreDumpSource`. Checked
-         before filename-based regioned-raw detection so an unusually
-         named ELF core still takes the correct branch.
-      3. Regioned raw flavours by filename suffix (``.gdb_raw.bin`` /
-         ``.lldb_raw.bin``), optionally resolved from a ``.maps`` path.
-      4. Fallback: opaque :class:`RawDumpSource`.
+    Detection reads a file header and checks the registered detectors
+    in priority order. Use the returned reader as a context manager
+    to open and close its resources.
 
-    Custom sources registered via :func:`register_dump_source` are consulted
-    according to their priority (default: after the built-in specific
-    detectors, before the raw fallback).
-
-    Key material (key / passphrase / kem_private_key) is forwarded to
-    encrypted .msl containers (spec §10); it is ignored for other formats.
-
-    ``region_filter`` (``RegionSelection`` / spec / note string, see
-    :mod:`memdiver.core.region_view_filter`) is applied to any source that
-    exposes ``set_region_filter`` — today only :class:`MslDumpSource`. Raw,
-    ELF-core and regioned-raw sources carry no stored region classification
-    and IGNORE it (their full bytes are served). Invalid specs raise
-    ``ValueError`` before any file is opened.
+    Built-in readers handle image view descriptors, Memory Slice,
+    ELF cores, and regioned GDB and LLDB captures. A raw reader is
+    the fallback. Supply key material for an encrypted Memory Slice
+    file. *region_filter* can restrict the Memory Slice view. An
+    invalid filter is rejected before detection.
     """
     from .region_view_filter import coerce_region_filter
     region_filter = coerce_region_filter(region_filter)

@@ -1,28 +1,14 @@
-"""Synthetic Scudo ``.msl`` fixtures for the chunk-signature consensus.
+"""Build synthetic MSL captures for Android Scudo chunk consensus.
 
-Each run is a tiny native ``.msl`` whose read/write anonymous region carries
-REAL packed Scudo ``UnpackedHeader`` words on the size-class block grid, so
-``engine.scudo_chunk_consensus.extract_chunks`` recognises them exactly as it
-does a device dump. The runs model Scudo's randomisation deliberately:
+Each run changes the heap base, slot, and bytes of a matching chunk.
+The writable anonymous regions carry packed Scudo headers on the
+64-bit Android 17 size-class grid. Duplicate filler chunks exercise
+ambiguity, and a region omitted from the last run exercises missing
+signatures.
 
-* the heap region's base VA differs per run (ASLR / region placement);
-* the secret chunk sits at a DIFFERENT slot each run (block shuffle);
-* the secret's bytes differ each run (a freshly generated key).
-
-so a positional (``consensus-window``) overlay cannot pair the secret, while a
-chunk-signature overlay can. The region also holds two same-size filler chunks
-(an AMBIGUOUS signature, skipped) and a second small region present in every
-run but the last (a MISSING signature, skipped) -- the method's honest limits.
-
-Geometry is 64-bit Android 17 (AOSP ``android-17.0.0_r1``): class 3 is a
-64-byte block, class 1 a 32-byte block; see
-:mod:`memdiver.engine.scudo_chunk_consensus`.
-
-A second family of runs (:func:`write_neighbour_runs`) goes through
-``msl.writer.MslWriter`` instead of the hand-built blocks, because it needs
-what only the writer offers -- an ENCRYPTED container and FAILED pages inside
-a Scudo region -- and it carries THREE uniquely aligned chunks, so a window can
-cross from one aligned chunk into the next.
+:func:`write_neighbour_runs` uses the MSL writer to create encrypted
+fixtures and failed pages. Its three distinct aligned chunks let tests
+project a window across a chunk boundary.
 """
 
 from __future__ import annotations
@@ -97,7 +83,7 @@ _MODULE_BASE = 0x00400000
 
 
 def secret_slot(run: int) -> int:
-    """The secret's slot (block shuffle): a different one every run."""
+    """Choose a different slot for the secret in each run."""
     return (run * 7 + 3) % 40
 
 
@@ -111,7 +97,7 @@ def secret_user_va(run: int) -> int:
 
 
 def secret_value(run: int) -> bytes:
-    """This run's secret bytes -- distinct per run, high-variance."""
+    """Build secret bytes that vary between runs."""
     return bytes(((run * 37 + i * 5 + 17) & 0xFF) for i in range(SECRET_SIZE))
 
 
@@ -168,7 +154,7 @@ def _heap_page(run: int) -> bytes:
 
 
 def _extra_page() -> bytes:
-    """The class-1 region: one 8-byte chunk -> the soon-to-be-missing signature."""
+    """Build a class-1 page with one 8-byte chunk to omit from the final run."""
     page = bytearray(PAGE_SIZE)
     _place_chunk(page, 0, BLOCK_C1, 1, 8, bytes([0x5A] * 8))
     return bytes(page)
@@ -194,7 +180,7 @@ def _build_run(run: int, *, with_extra: bool) -> bytes:
 
 
 def generate_scudo_msl_runs(n_runs: int = 3) -> List[bytes]:
-    """``n_runs`` Scudo ``.msl`` blobs; the class-1 chunk is absent from the last."""
+    """Return ``n_runs`` Scudo captures. Omit the class-1 chunk from the last."""
     return [_build_run(run, with_extra=(run != n_runs - 1))
             for run in range(n_runs)]
 
@@ -280,7 +266,7 @@ def neighbour_secret_user_va(run: int, *, moved: bool = True) -> int:
 
 
 def neighbour_page(run: int, *, moved: bool = True) -> bytes:
-    """The secret, the NEW chunk in the very next slot, the CONST chunk apart.
+    """Place the new chunk next to the secret and the constant chunk farther away.
 
     The NEW chunk sits PHYSICALLY right behind the secret, so the bytes that
     follow the secret in memory are its 8 padding bytes and then a live header

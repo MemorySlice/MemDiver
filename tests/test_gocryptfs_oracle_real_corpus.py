@@ -1,39 +1,13 @@
-"""Real-corpus verification of the bundled gocryptfs oracle.
+"""Check the bundled gocryptfs oracle against recorded vault data.
 
-Why this module exists
-----------------------
-``docs/oracle/examples/gocryptfs.py`` is the Shape-2 oracle MemDiver ships and
-the paper's §7 case study depends on -- yet until now nothing in the repo had
-ever seen it return ``True``. Every "real sample" in ``tests/test_api_oracles.py``
-is ``_fake_gocryptfs_sample`` = ``bytes(range(64))``: enough bytes for
-``build_oracle`` to construct an instance, never enough to exercise ``verify()``.
+Use a real content file and the master key that its run recorded in
+``meta.json``. The AES-GCM test checks the file header, block authentication
+data, and derived content key together. Check that the recorded key is
+accepted and that incorrect candidates are rejected.
 
-That left the three things the oracle can actually get wrong completely
-uncovered:
-
-* the HKDF info string ``b"AES-GCM file content encryption"``,
-* the block-0 AAD layout ``block_num(8 big-endian) || file_id(16)``,
-* the ``version(2) || file_id(16)`` header offsets that locate the nonce.
-
-A mistake in any of them makes ``verify()`` return ``False`` for *every*
-candidate forever -- which is indistinguishable from "the master key is not in
-this dump". That is precisely the failure mode that would silently invalidate
-the case study, so it has to be pinned against real ciphertext.
-
-These tests take a real gocryptfs vault file from the capture corpus and the
-master key that run's ``meta.json`` recorded, and require the oracle to accept
-that key and reject near-misses. A pass can only happen when the KDF, the AAD
-and the offsets are all correct simultaneously.
-
-Running them
-------------
-Point ``MEMDIVER_FIXTURE_ROOT`` at a capture-corpus root holding gocryptfs runs
-(each run directory carrying a ``meta.json`` and a vault ``cipher/`` directory).
-Runs are located by globbing for ``meta.json``, so both the flat
-``<root>/gocryptfs/run_0001`` layout used by other fixture-backed tests and the
-nested ``<root>/gocryptfs/dataset_gocryptfs/run_0001`` layout of the full corpus
-work unchanged. Without the corpus -- or without the ``cryptography`` package --
-everything here skips rather than fails.
+Set ``MEMDIVER_FIXTURE_ROOT`` to a corpus with gocryptfs run metadata
+and vault content. Both flat and nested run directories work. The suite
+skips if the corpus or the cryptography package is unavailable.
 """
 
 from __future__ import annotations
@@ -135,12 +109,7 @@ def _build_verify(sample: Path):
 
 @_requires_aes_run
 def test_oracle_accepts_the_recorded_master_key():
-    """The headline assertion: the real key decrypts the real ciphertext.
-
-    This is the first test in the repo to make ``verify()`` return True, and it
-    can only pass when the HKDF info string, the block-0 AAD and the header
-    offsets are all simultaneously correct.
-    """
+    """Accept the recorded master key against the matching vault content."""
     meta, sample = _AES_RUN
     verify = _build_verify(sample)
 
@@ -149,11 +118,7 @@ def test_oracle_accepts_the_recorded_master_key():
 
 @_requires_aes_run
 def test_oracle_rejects_the_master_key_with_one_bit_flipped():
-    """A near-miss must fail: proves the GCM tag is really being checked.
-
-    Without this, a ``verify()`` that returned True unconditionally -- or that
-    ignored the tag -- would still pass the acceptance test above.
-    """
+    """Reject a candidate that differs from the recorded key by one bit."""
     meta, sample = _AES_RUN
     verify = _build_verify(sample)
 

@@ -90,3 +90,16 @@ def test_cli_forwards_the_view(tmp_path):
                "--cipher", CIPHER, "--view", "vas", "-o", str(out)]))
     assert rc == 0
     assert json.loads(out.read_text())["verified"] is True
+
+
+def test_mcp_reports_coverage_when_requested():
+    pytest.importorskip("mcp")
+    from memdiver.mcp_server.server import create_server
+
+    tool = create_server()._tool_manager.get_tool("verify")
+    args = dict(dump_path=str(CORE), offset=PLANTED["vas_offset"], length=16,
+                ciphertext_hex=CIPHERTEXT_HEX, cipher=CIPHER, view="vas")
+    assert "coverage" not in json.loads(tool.fn(**args))
+    result = json.loads(tool.fn(**args, include_coverage=True))
+    assert result["verified"] is True
+    assert result["coverage"] == {"captured": 16, "requested": 16}

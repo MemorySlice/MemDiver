@@ -1,10 +1,4 @@
-"""``consensus`` pipeline stage (writes variance.npy).
-
-Moved verbatim out of :mod:`memdiver.app.tools_pipeline` (move-only split, H12).
-Still importable from ``memdiver.app.tools_pipeline``, which re-exports every
-name defined here. A test that patches a name THIS module looks up must patch
-``memdiver.app.tools_consensus_stage``, not the facade.
-"""
+"""Build and save the variance and reference data for a consensus run."""
 
 from __future__ import annotations
 
@@ -282,16 +276,11 @@ def _consensus_incremental(
     is_cancelled: Optional[Callable[[], bool]],
     region_filter: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Incremental fold that mirrors ``pipeline_runner._build_consensus``.
+    """Build consensus incrementally and persist the Welford state.
 
-    NOTE: this deliberately duplicates the web runner's fold + Welford-persist
-    logic (a clean move of ``_build_consensus`` / ``_persist_welford_state``
-    into this module would require editing ``engine/pipeline_runner.py``, which
-    is out of scope for this step). The two must stay in lock-step: the raw
-    branch is validated against a direct :class:`WelfordVariance` computation in
-    the tests, guaranteeing byte-identical ``mean.npy`` / ``m2.npy`` /
-    ``state.json``; the ``.msl`` branch uses the identical
-    :class:`MslIncrementalBuilder` calls the web runner makes.
+    Fold raw captures through the flat estimator and native MSL captures
+    through :class:`MslIncrementalBuilder`. The web pipeline uses the same
+    state artifacts for later refinement.
     """
     from memdiver.app.composition import open_dump
     from memdiver.engine.consensus import ConsensusVector
@@ -299,8 +288,12 @@ def _consensus_incremental(
 
     n = len(paths)
     sources: List[Any] = []
+    reference_locations = None
+    fingerprints = []
     try:
         for p in paths:
+            stat = p.stat()
+            fingerprints.append({"path": str(p.resolve()), "size": stat.st_size, "mtime_ns": stat.st_mtime_ns})
             src = open_dump(p, region_filter=region_filter, **key_material)
             src.open()
             sources.append(src)
@@ -320,6 +313,7 @@ def _consensus_incremental(
             reference = builder.get_reference()
             total = builder.total_bytes
             mean_arr, m2_arr, n_welford = builder.welford_state()
+            reference_locations = builder.reference_locations()
             diagnostics = [d.to_dict() for d in builder.diagnostics]
         else:
             # Stream the fold: hand each source to add_source one at a time so
@@ -365,6 +359,9 @@ def _consensus_incremental(
     m2_path = out / "m2.npy"
     np.save(mean_path, mean_arr)
     np.save(m2_path, m2_arr)
+    if reference_locations is not None:
+        _dump_json({**fingerprints[0], "captures": fingerprints, "ranges": reference_locations},
+                   out / "reference_locations.json")
     state_path = out / "state.json"
     state = {
         "size": int(total),

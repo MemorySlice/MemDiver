@@ -1,8 +1,4 @@
-"""MCP tools: disassembly, detector fixtures, strings table.
-
-Moved verbatim out of ``create_server`` (H12 move-only split); ``register``
-defines them in the order ``create_server`` always used.
-"""
+"""Register MCP tools for disassembly, detector fixtures, and captured strings."""
 
 from typing import Any, Dict, List, Optional
 
@@ -13,7 +9,7 @@ from ._context import ToolContext
 
 
 def register(mcp, ctx: ToolContext) -> None:
-    """Register the MCP tools for: disassembly, detector fixtures, strings table."""
+    """Register the tools on the MCP server."""
     @mcp.tool()
     def disasm(dump_path: str, address: int, length: int, arch: str = "auto",
                view: Optional[str] = None, mode: Optional[str] = None,
@@ -36,15 +32,17 @@ def register(mcp, ctx: ToolContext) -> None:
         artifact_kind: str, artifact: str, fixtures: Optional[List[dict]] = None,
         params: Optional[Dict[str, Any]] = None, case_dir: Optional[str] = None,
     ) -> str:
-        """Run a detector's fixtures (positive controls + decoys): ``pass`` / ``fail`` / ``indeterminate``.
+        """Run positive and negative controls for a detector.
 
-        ``artifact_kind`` is ``keyfinder`` (``artifact`` = finder name, e.g. ``aes_schedule``,
-        which ships synthetic AES-schedule fixtures) or ``yara`` (``artifact`` = the rule SOURCE).
-        With no fixtures the verdict is ``indeterminate`` (reason_code ``no_fixtures``), never a
-        pass. ``fixtures`` replaces the default selection with inline ones:
-        ``{"name", "sample": {"hex"}, "expect": {"matches": [{"offset", "length"?, "label"?,
-        "key_hex"?}]} | {"no_match": true}, "artifact"?: rule name, "params"?}``. ``case_dir`` adds
-        the stored fixtures and stores the verdicts (``last_verdict``).
+          Set ``artifact_kind`` to ``keyfinder`` and supply a finder name, or
+          set it to ``yara`` and supply the rule source. A run without fixtures
+          returns ``indeterminate``. Inline ``fixtures`` replace the default
+          controls. Each fixture has a name, sample, and expected matches
+          or a ``no_match`` expectation.
+
+          A default run can include case fixtures and saves its verdicts if
+          a case directory is supplied. Inline fixtures and parameter
+          overrides leave the saved verdicts intact.
         """
         return tools_detector_fixtures.detector_fixtures_run_result(
             artifact_kind, artifact, fixtures, params, case_dir)
@@ -84,17 +82,16 @@ def register(mcp, ctx: ToolContext) -> None:
         encodings: Optional[List[str]] = None, case_dir: Optional[str] = None,
         limit: int = MCP_STRINGS_LIMIT,
     ) -> str:
-        """List the printable strings of the CAPTURED bytes of a dump, one row each.
+        """List printable strings in captured bytes.
 
-        ``encodings``: ``ascii`` / ``utf-8`` / ``utf16le`` (default ascii + utf16le).
-        ``view``/``offset``/``length`` pick the window in the view's coordinates
-        (``va`` default for .msl/.mdview, ``vas`` for .msl, ``raw`` for a flat file).
-        A string never crosses a capture gap. Every row has ``addr`` + ``space`` +
-        ``location``, ``encoding``, ``length``, ``value``, ``iocs`` (urls, emails,
-        ipv4, paths, ...) and its ``region``; ``truncated`` says whether ``limit``
-        cut the rows, ``coverage`` what was read. With ``case_dir`` the rows become
-        the ``strings`` case table; ``vol3_query`` with ``saved="strings_iocs"`` then
-        returns IOC columns. Runs inline and blocks on a large capture.
+          Use ``view``, ``offset``, and ``length`` to select the search window.
+          The default encodings are ASCII and UTF-16LE. A match cannot span
+          a capture gap. Rows include the location, encoding, value, and
+          indicators such as URLs or IP addresses.
+
+          Check ``coverage`` for the bytes read and ``truncated`` for a result
+          cut at the row limit. With ``case_dir``, save the rows to the
+          strings table.
         """
         region = tools_strings._region_of(offset, length)
         return tools_strings.strings_table_result(

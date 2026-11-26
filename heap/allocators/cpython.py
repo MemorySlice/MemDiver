@@ -5,17 +5,15 @@ decoders, version table) is the stdlib-only
 :mod:`memdiver.vol3plugins.linux.secrets.cpython_heap`, shared with the Volatility 3
 plugins; this module maps it onto the allocator-neutral :class:`HeapLayout`.
 
-AUTO-DETECTED. A CPython process is also a glibc (or musl) process. :func:`probe_cpython`
-scores 0 for a process without a mapped interpreter (no pool scan) and 0 for a Python
-process without validated pymalloc pools, so both still detect as their malloc
-allocator (``ptmalloc2`` on glibc). A Python process with a confirmed pymalloc arena
-scores 1.0 -- the same as glibc -- and the higher registry priority makes ``cpython``
-the verdict. ``allocator="cpython"`` (CLI ``--allocator cpython``, REST
-``?allocator=cpython``, MCP ``allocator="cpython"``) still forces it. (Until
-2026-11-20 the descriptor was opt-in and never ranked under ``"auto"``.)
+Automatic detection looks for a mapped CPython interpreter. It then
+checks the captured memory for valid pymalloc pools. Without valid
+pools, the detector scores zero. A confirmed arena scores 1.0, and
+the registry gives CPython priority over glibc on a tie.
 
-COMPOSITE LAYOUT. pymalloc serves requests of at most 512 bytes; larger ones (and the
-interpreter's own C allocations) are glibc chunks. The ``cpython`` layout holds both:
+Select ``allocator="cpython"`` to request this parser explicitly.
+The composite layout includes both pymalloc blocks and chunks from a
+supported native allocator. A standard pymalloc build serves requests
+of up to 512 bytes from its pools.
 
 * every validated pool as an ``ALLOCATOR_META`` header chunk (``bin =
   "pymalloc_pool_header"``), one chunk per carved block (``bin = "pymalloc_<size>"``,
@@ -28,8 +26,8 @@ interpreter's own C allocations) are glibc chunks. The ``cpython`` layout holds 
 Every block or malloc chunk holding a validated ``PyObject`` carries
 ``extra["type"]`` (``tp_name``), ``object_va`` / ``object_offset`` (past the GC and
 managed pre-header) and, when measurable, ``object_size``; ``bytes`` objects also
-``bytes_len``. Freed blocks carry ``extra["residue"] = True``: only their first word
-was overwritten, ``ob_type`` and the payload stay until the block is reused.
+``bytes_len``. Freed blocks carry ``extra["residue"] = True``: the free list uses the first word, and other bytes can survive
+until the allocator reuses the block.
 
 ``coverage["cpython"]`` is the census (version and its source, arenas, pools per
 block size, block states, top types live / freed, and how much of the captured
@@ -92,7 +90,7 @@ _Run = Tuple[int, int]
 
 
 def interpreter_regions(regions: Sequence[MappedRegion]) -> List[MappedRegion]:
-    """Mappings of a CPython interpreter image (``python3.X``, ``libpython3.X.so*``)."""
+    """Find mappings with recognized CPython interpreter module names."""
     return [r for r in regions if r.module_path
             and core.version_from_module_names([os.path.basename(r.module_path)])]
 
@@ -116,7 +114,7 @@ def find_python_version(memory: VaMemory, regions: Sequence[MappedRegion]
 
 def scan_regions(regions: Sequence[MappedRegion],
                  options: Optional[ParseOptions] = None) -> List[MappedRegion]:
-    """Writable anonymous mappings (``[heap]`` included) a pymalloc arena may live in."""
+    """Select non-file-backed mappings with write permission or unknown permissions."""
     return [r for r in regions if _is_anonymous_rw(r)
             and (options is None or options.selects(r))]
 
@@ -153,7 +151,7 @@ def _pieces(va: int, length: int) -> Iterator[_Run]:
 
 def captured_segments(memory: VaMemory, regions: Sequence[MappedRegion]
                       ) -> Iterator[Tuple[int, bytes]]:
-    """``(va, bytes)`` of every captured stretch inside *regions*, in bounded pieces."""
+    """Yield readable bytes with their starting virtual address in bounded pieces."""
     runs = captured_runs(memory)
     starts = [va for va, _ in runs]
     for region in regions:
@@ -218,7 +216,7 @@ class CPythonHeap:
         return self.pymalloc.layout
 
     def object_at(self, va: int) -> Optional[core.TypedBlock]:
-        """The pymalloc block holding *va* with its typed object, else ``None``."""
+        """Return the block at *va* with type information when available."""
         pool = self.pymalloc.pool_at(va)
         block = pool.block_at(va) if pool is not None else None
         if pool is None or block is None:
@@ -237,7 +235,7 @@ def _empty_heap(memory: VaMemory, note: str) -> CPythonHeap:
 
 def parse_cpython_heap(memory: VaMemory, regions: Sequence[MappedRegion],
                        options: Optional[ParseOptions] = None) -> CPythonHeap:
-    """Find, validate and group every pymalloc pool of the process in *memory*."""
+    """Find validated pymalloc pools in captured bytes and group them by arena."""
     platform = memory.platform
     if platform.pointer_size != 8 or platform.endianness != "little":
         return _empty_heap(memory, UNSUPPORTED_DIAGNOSTIC)
@@ -271,7 +269,7 @@ def _heap_notes(heap: CPythonHeap) -> List[str]:
 
 
 def cpython_heap_in_context(ctx: DetectContext) -> CPythonHeap:
-    """The :class:`CPythonHeap` of *ctx*, parsed once and shared with detection."""
+    """Return the CPython heap cached in the detection context."""
     heap = ctx.__dict__.get(_HEAP_CACHE_KEY)
     if heap is None:
         heap = parse_cpython_heap(ctx.memory, ctx.regions)
@@ -495,7 +493,7 @@ class _LayoutBuilder:
 
 
 def _malloc_kind(ctx: DetectContext) -> Optional[AllocatorKind]:
-    """The best auto-detected allocator other than CPython and the generic walker."""
+    """Return the highest-ranked positive candidate outside CPython and generic."""
     from memdiver.heap.detect import rank_candidates
 
     skip = (CPYTHON_ALLOCATOR_KIND, AllocatorKind.GENERIC)
@@ -562,7 +560,7 @@ def census_block(coverage: Mapping[str, Any]) -> Optional[CensusBlock]:
 
 def parse_cpython(memory: VaMemory, ctx: DetectContext,
                   options: ParseOptions) -> HeapLayout:
-    """:data:`~memdiver.heap.registry.ParseFn` entry point (pymalloc + malloc layout)."""
+    """Build a layout with pymalloc blocks and supported native allocator chunks."""
     if options.regions is None:
         heap = cpython_heap_in_context(ctx)
     else:

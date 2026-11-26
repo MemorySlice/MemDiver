@@ -1,4 +1,4 @@
-"""Library-surface parity proof (Phase 6, G6).
+"""Check the library facade, producer exports, and structured results.
 
 These tests pin the promise that MemDiver's Python *library* surface reaches the
 whole feature set — the same surface-agnostic ``app`` producers the CLI, web and
@@ -91,7 +91,7 @@ def test_key_producers_lifted_to_top_level():
 
 
 def test_toolsession_exported():
-    """``memdiver.ToolSession`` lets a caller drive the session-based producers."""
+    """Expose ToolSession from the package and the service facade."""
     assert "ToolSession" in memdiver.__all__
     assert isinstance(memdiver.ToolSession(), memdiver.services.ToolSession)
 
@@ -211,7 +211,7 @@ def test_region_selection_names_exported(name):
 
 
 def test_top_level_preview_import_is_the_primitive():
-    """Like import_dump: top level = msl primitive, services = session tool."""
+    """Keep the low-level preview in the package and the session preview in services."""
     assert memdiver.preview_import.__module__ == "memdiver.msl.import_preview"
     assert memdiver.services.preview_import.__module__ == "memdiver.app.tools"
     assert memdiver.RegionSelection is memdiver.services.RegionSelection

@@ -1,18 +1,12 @@
-"""Which allocator produced this dump? Ranked candidates with evidence.
+"""Rank allocators by evidence in a captured process.
 
-:func:`detect_allocator` runs every registered detector (:mod:`.registry`)
-over one shared :class:`~memdiver.heap.registry.DetectContext` and ranks the
-results. The built-in detectors (:mod:`.builtin`) score the cheap name /
-module / OS signals defined here — each one an :class:`Evidence` with a
-weight — and later combine them with a content probe of the heap bytes.
+Automatic detection evaluates registered allocators that allow it. The
+built-in detectors combine mapping names, module names, and platform
+evidence with allocator-specific content probes.
 
-The set of allocators is open: the authoritative list is whatever the registry
-holds (:func:`memdiver.heap.registry.registered_allocators`, or
-:func:`~memdiver.heap.registry.registered_kinds`), and each allocator's own
-detector documents the name / module / OS signals it scores (weights add up,
-capped at 1.0).
-
-No signal at all (a flat raw dump) yields :attr:`AllocatorKind.UNKNOWN`.
+Use :func:`memdiver.heap.registry.registered_allocators` to get the current
+descriptors. If no candidate has a positive score, the selected kind is
+:attr:`AllocatorKind.UNKNOWN`.
 """
 
 from __future__ import annotations
@@ -34,7 +28,7 @@ _BIONIC_MALLOC_REGION = "[anon:libc_malloc]"
 
 
 class Candidate(NamedTuple):
-    """One ranked allocator guess."""
+    """One allocator candidate with a score and supporting evidence."""
 
     kind: AllocatorKind
     score: float
@@ -43,7 +37,7 @@ class Candidate(NamedTuple):
 
 @dataclass(frozen=True)
 class DetectionResult:
-    """Ranked candidates (best first) and the verdict."""
+    """Store the candidates in rank order and the selected allocator."""
 
     candidates: List[Candidate]
     best: AllocatorKind
@@ -52,6 +46,7 @@ class DetectionResult:
     hinted: bool = False
 
     def to_dict(self) -> Dict[str, Any]:
+        """Return the detection result with scores rounded for display."""
         return {
             "best": self.best.value,
             "confidence": round(self.confidence, 4),
@@ -101,7 +96,7 @@ def detect_in_context(ctx: DetectContext,
 
 
 def rank_candidates(ctx: DetectContext) -> List[Candidate]:
-    """Every registered detector's score on *ctx*, best first.
+    """Return the scores of automatic detectors, highest first.
 
     Opt-in allocators (``AllocatorDescriptor.opt_in``) are not ranked: only
     an explicit hint selects them.

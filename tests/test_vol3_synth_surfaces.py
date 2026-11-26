@@ -399,6 +399,51 @@ def test_mcp_synthesize_refuses_a_plain_directory(mcp_tools, two_runs, tmp_path)
     _no_key(two_runs, out)
 
 
+def test_mcp_synthesis_admits_and_forwards_proof_targets(mcp_tools, tmp_path, monkeypatch):
+    import hashlib
+
+    from memdiver.app import tools_pipeline
+    from memdiver.core import sandbox_roots
+    from memdiver.core.image.view_descriptor import ProfileRef, ViewDescriptor, ViewKind
+
+    allowed = tmp_path / "allowed"
+    allowed.mkdir()
+    monkeypatch.setattr(sandbox_roots, "sandbox_roots", lambda *_: [allowed])
+    for name in ("image.raw", "profile.json", "sample", "negative.msl"):
+        (allowed / name).touch()
+    view = allowed / "field.mdview"
+    descriptor = ViewDescriptor("image.raw", "ab" * 32, ViewKind.PROCESS, pid=42,
+                                profile=ProfileRef("profile.json"))
+    descriptor.write(view)
+    calls = []
+
+    def fake(**kwargs):
+        calls.append(kwargs)
+        return {"proven": True}
+
+    monkeypatch.setattr(tools_pipeline, "synthesize_vol3_plugin", fake)
+    synthesize = mcp_tools["synthesize_vol3_plugin"].fn
+    sample = allowed / "sample"
+    control = {"dump_path": str(allowed / "negative.msl")}
+    args = dict(dump_paths=[str(allowed / "training.msl")], name=PLUGIN,
+                field_views=[{"view_path": str(view), "sample_path": str(sample)}],
+                negative_control=control)
+    assert json.loads(synthesize(**args)) == {"proven": True}
+    assert calls[0]["negative_control"] == control
+    assert calls[0]["field_views"] == [{
+        "view_path": str(view),
+        "sample_path": str(sample),
+        "descriptor_sha256": hashlib.sha256(view.read_bytes()).hexdigest(),
+    }]
+
+    outside = tmp_path / "outside.raw"
+    outside.touch()
+    ViewDescriptor(str(outside), "ab" * 32, ViewKind.PROCESS, pid=42,
+                   profile=ProfileRef("profile.json")).write(view)
+    assert json.loads(synthesize(**args))["code"] == "path.outside_sandbox"
+    assert len(calls) == 1
+
+
 # -- real corpus: CLI synthesize on run_0001 + run_0002, then vol3 exec of the result -
 
 @pytest.mark.skipif(not HAVE_CORPUS, reason="gocryptfs corpus not present")
@@ -503,3 +548,22 @@ def test_rest_422_never_echoes_the_submitted_values(client):
         assert resp.status_code == 422 and secret not in resp.text, extra
         for error in resp.json()["detail"]:
             assert {"type", "loc", "msg"} <= set(error) and not {"input", "ctx"} & set(error)
+
+
+def test_negative_control_failure_blocks_overall_proof(two_runs, tmp_path, case):
+    import shutil
+    from memdiver.app.tools_pipeline import synthesize_vol3_plugin
+
+    negative = tmp_path / "injected_control.msl"
+    shutil.copyfile(two_runs[0]["msl"], negative)
+    result = synthesize_vol3_plugin(
+        dump_paths=[row["msl"] for row in two_runs],
+        key_hex=[row["key"] for row in two_runs],
+        name="control_fixture", oracle_kind=fx.KIND,
+        oracle_sample_path=[row["vault"] for row in two_runs],
+        case_dir=str(case.dir), negative_control={"dump_path": str(negative)},
+    )
+    assert all(verdict["proven"] for verdict in result["verdicts"])
+    assert result["negative_control"]["proven"]
+    assert not result["negative_control"]["passed"]
+    assert not result["proven"]

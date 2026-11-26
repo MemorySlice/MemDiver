@@ -1,12 +1,12 @@
-"""Transport-free logic of the opt-in READ-path sandbox.
+"""Check server paths against configured read and write roots.
 
 ``api/path_policy.py`` (REST) and ``mcp_server/path_guard.py`` (MCP) both apply
 the policy described there; this module owns the parts that need no web
 framework: which argument names carry server paths, how to walk an argument
 tree for them, which roots are admitted implicitly, and the one denial message.
 
-The policy is OFF unless ``MEMDIVER_ALLOWED_ROOTS`` is set (callers pass an
-empty root list then, and every helper here admits everything).
+The argument checks are inactive when the caller passes no roots.
+Explicit write containment always requires an allowed root.
 """
 
 from __future__ import annotations
@@ -39,7 +39,7 @@ READ_PATH_KEYS = frozenset({
     # synthesize_vol3_plugin / vol3_exec (T3): oracle evidence, the full image
     # and its own evidence are opened; plugin_dirs are IMPORTED by ``vol -p``
     # and symbol_dirs read by ``vol -s``.
-    "oracle_sample_path", "full_image", "full_image_sample", "symbol_dirs",
+    "oracle_sample_path", "sample_path", "full_image", "full_image_sample", "symbol_dirs",
     "plugin_dirs",
     # The ``vol`` launcher and its interpreter are EXECUTED (verify-plugin,
     # synthesize, vol3 exec): a sandboxed deployment confines them like reads.
@@ -125,7 +125,7 @@ def denial_message(path: str | Path, roots: Iterable[Path]) -> str:
 
 
 def path_denial(message: str, status: int = 403) -> CapabilityError:
-    """The ONE coded error of a path-rule denial: PRECONDITION, ``path.outside_sandbox``.
+    """Build a precondition error with code ``path.outside_sandbox``.
 
     Every refusal (read or write, REST or MCP) is built here, so they all carry
     the same ``code``/``category``; *status* is 403 except where a route has
@@ -150,7 +150,7 @@ def admit(path: str | Path, roots: list[Path]) -> Path:
 
 
 def is_bare_case_name(name: "str | Path") -> bool:
-    """True when *name* is a bare case NAME (filed under the cases root), not a path.
+    """Return true when *name* is a bare case NAME (filed under the cases root), not a path.
 
     The ONE rule every surface shares (REST routers, the MCP guard,
     ``analysis.case.case_path``): non-blank, no ``/`` or ``\\`` separator (either
@@ -162,7 +162,7 @@ def is_bare_case_name(name: "str | Path") -> bool:
 
 
 def is_path_shaped(key: str, value: str) -> bool:
-    """True when *value* under *key* must be sandbox-checked."""
+    """Return true when *value* under *key* must be sandbox-checked."""
     if key not in NAME_OR_PATH_KEYS:
         return True
     return bool(value.strip()) and not is_bare_case_name(value)
@@ -223,7 +223,7 @@ def _mapping_keys(value: Any, depth: int) -> Iterator[str]:
 
 
 def iter_path_values(value: Any, key_matches: "bool | str") -> Iterator[str]:
-    """Yield every non-blank string under a READ_PATH_KEYS key, recursively."""
+    """Walk arguments and yield values and mapping keys that name read paths."""
     if isinstance(value, dict) and key_matches in PATH_MAPPING_KEYS:
         for key, child in value.items():
             yield from iter_path_values(key, key_matches)
@@ -246,7 +246,7 @@ def iter_path_values(value: Any, key_matches: "bool | str") -> Iterator[str]:
 
 
 def iter_write_values(value: Any) -> Iterator[str]:
-    """Yield every non-blank string under a WRITE_PATH_KEYS key, recursively."""
+    """Walk nested arguments and yield nonblank write-path fields."""
     if isinstance(value, dict):
         for key, child in value.items():
             if key in WRITE_PATH_KEYS and isinstance(child, str) and child.strip():

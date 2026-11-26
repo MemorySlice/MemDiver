@@ -3,9 +3,8 @@
 :func:`preview_import` sniffs a source exactly like
 :func:`msl.importer.import_dump` and lists the regions the matching importer
 would write — base, size, protection, stored region type, selection category,
-module path and captured bytes — without reading any page data. It reuses
-the importer's own pure helpers (page planning, protection/type mapping) so
-the preview cannot drift from what an import actually stores.
+module path and captured bytes — without retaining page payloads.
+The preview uses the importer's page planner and classification helpers.
 
 Limits (documented, intentional):
 
@@ -18,7 +17,8 @@ Limits (documented, intentional):
 * ``.msl`` files whose IMPORT_PROVENANCE says they came from a raw dump are
   UNCLASSIFIED throughout (their stored ANONYMOUS type is a writer default,
   not an observation); see :func:`region_select.classify_stored`.
-* Minidump regions carry no module path (the reader parses no module list).
+* Minidump previews do not attach module paths to region rows. The minidump
+  importer can preserve modules from the source module list.
 * Mapping names (``RegionInfo.name``) refine categories (Android heaps,
   stacks and the ``runtime`` category, see :mod:`msl.region_names`). Raw
   inputs take them from the maps path column, ELF cores from NT_FILE; an
@@ -71,7 +71,7 @@ PLATFORM_SOURCE_FORMAT = "format"         # implied by the source format
 
 @dataclass
 class ImportPreview:
-    """Regions a given source would import as, plus selection totals."""
+    """Report source regions, selection coverage, and layout evidence."""
 
     format: str
     is_msl: bool
@@ -114,7 +114,7 @@ class ImportPreview:
 
     def summarize(self, selection: Optional[RegionSelection]
                   ) -> Tuple[int, int, int, int]:
-        """(included_count, included_bytes, excluded_count, excluded_bytes)."""
+        """Return region counts and captured bytes for included and excluded regions."""
         selection = selection or RegionSelection.all()
         inc = [r for r in self.regions if selection.includes(r)]
         exc = [r for r in self.regions if not selection.includes(r)]

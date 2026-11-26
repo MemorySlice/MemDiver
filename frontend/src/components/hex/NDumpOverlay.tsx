@@ -20,13 +20,7 @@ interface NDumpOverlayProps {
 }
 
 /**
- * Per-byte colouring, read from the shared `VARIANCE_META` map.
- *
- * This pane used to carry its own palette, and it was WRONG: it painted
- * invariant green and pointer cyan, while the hex grid paints STRUCTURAL green
- * -- so green meant two different things depending on which pane you were
- * looking at. Going through the map is what makes that class of drift
- * impossible.
+ * Use the shared variance palette. An unknown class applies no style.
  */
 function byteStyle(code: number): CSSProperties {
   const category = varianceCategoryForCode(code);

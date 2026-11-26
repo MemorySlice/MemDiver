@@ -110,22 +110,18 @@ class FormatDescriptor:
 
 
 class FormatRegistry:
-    """Ordered collection of :class:`FormatDescriptor` objects.
-
-    Registration order is preserved and used by :meth:`detect` so that the
-    detection precedence exactly matches the historical hand-rolled logic.
-    """
+    """Store binary format descriptors and detect registered signatures in order."""
 
     def __init__(self) -> None:
         self._by_name: dict[str, FormatDescriptor] = {}
         self._order: list[FormatDescriptor] = []
 
     def register(self, descriptor: FormatDescriptor) -> FormatDescriptor:
-        """Register *descriptor* under its canonical name and every alias.
+        """Register *descriptor* under its name and aliases and return it.
 
-        Re-registering an existing canonical name replaces the descriptor in
-        place (order preserved) so late binding -- e.g. the navigator attaching
-        its nav builders -- stays idempotent.
+        A replacement takes the previous descriptor's detection position.
+        An alias removed from a replacement can still resolve to the
+        previous descriptor.
         """
         existing = self._by_name.get(descriptor.name)
         for name in descriptor.names:
@@ -145,11 +141,12 @@ class FormatRegistry:
         return list(self._order)
 
     def detect(self, header_bytes: bytes) -> str | None:
-        """Detect the format name for *header_bytes*, or ``None``.
+        """Return the first format that matches *header_bytes*.
 
-        Fixed magic signatures are checked first (in registration order),
-        then custom detectors (also in registration order), mirroring the
-        original ``format_detect`` precedence.
+        Check fixed signatures first, in registration order. Use any
+        classifier for a matching signature. If that classifier gives no
+        result, return the name from the signature. If no signature
+        matches, try custom detectors in registration order.
         """
         data = header_bytes
         for desc in self._order:
@@ -184,7 +181,7 @@ def classify_elf(data: bytes) -> str:
 
 
 def classify_pe(data: bytes, pe_offset: int) -> str:
-    """Classify a PE as ``pe32`` or ``pe64`` from the optional-header magic."""
+    """Return ``pe64`` for PE32+ optional-header magic and ``pe32`` otherwise."""
     coff_start = pe_offset + 4
     opt_start = coff_start + 20
     if len(data) >= opt_start + 2:
@@ -217,7 +214,7 @@ def _detect_fat_or_java(data: bytes) -> str | None:
 
 
 def _detect_asn1_der(data: bytes) -> str | None:
-    """Detect an ASN.1 DER SEQUENCE (common in PKCS / X.509)."""
+    """Recognize a DER SEQUENCE prefix with a two-byte length of at least 64."""
     if len(data) >= 4 and data[0] == 0x30 and data[1] == 0x82:
         seq_len = struct.unpack_from(">H", data, 2)[0]
         if seq_len >= 64:
@@ -339,12 +336,10 @@ _DEFAULT_REGISTRY: FormatRegistry | None = None
 
 
 def get_default_registry() -> FormatRegistry:
-    """Return the process-wide default :class:`FormatRegistry` (lazy singleton).
+    """Return the shared format registry and initialize it on first use.
 
-    On first build the registry is populated with the built-in formats and
-    then augmented with any advertised by installed packages under the
-    ``memdiver.formats`` entry-point group (additive; a silent, failure-isolated
-    no-op when none are installed).
+    Register built-in formats before loading the installed
+    ``memdiver.formats`` entry points.
     """
     global _DEFAULT_REGISTRY  # noqa: PLW0603
     if _DEFAULT_REGISTRY is None:

@@ -41,11 +41,10 @@ register_dump_source(_detect_myfmt, MyDumpSource, priority=50)
 ```
 
 `open_dump` iterates registered entries in **descending priority** (stable
-insertion-order tie-break). Built-ins occupy fixed tiers — MSL=100, ELF-core=90,
-gdb-suffix=80, lldb-suffix=70, and an always-matching raw fallback at the lowest
-priority — so a default-priority (`0`) source is tried after the specific
-built-ins but ahead of the raw fallback. Pick a priority that reflects how
-specific your detector is.
+insertion order for ties). The image-view detector has priority 110, then
+MSL 100, ELF core 90, GDB raw 80, and LLDB raw 70. The raw fallback matches
+any remaining file. Use the default priority of `0` to run after all the
+specific built-in detectors and before the fallback.
 
 The factory is called as `factory(path, key=..., passphrase=...,
 kem_private_key=...)`; accept and ignore the key-material kwargs (`**_`) if your

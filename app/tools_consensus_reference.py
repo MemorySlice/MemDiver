@@ -1,4 +1,4 @@
-"""Shared wire contract for the cross-capture reference diagnostic."""
+"""List and check reference fields across aligned capture objects."""
 
 import bisect
 import hashlib
@@ -38,7 +38,7 @@ _index_cache_lock = threading.Lock()
 
 @dataclass(frozen=True)
 class _ReferenceIndex:
-    """What a rows page or a check needs from a propagated build."""
+    """Store eligible reference rows, capture identities, and build metadata."""
 
     dump_paths: tuple[str, ...]
     region_filter: str | None
@@ -51,7 +51,7 @@ class _ReferenceIndex:
 
 
 def _index_of(consensus: ConsensusVector) -> _ReferenceIndex:
-    """The build's reference index, derived once and kept on the build."""
+    """Build the reference index once for a consensus vector."""
     if consensus.reference_index is None:
         rows = eligible_rows(consensus)
         consensus.reference_index = _ReferenceIndex(
@@ -63,7 +63,7 @@ def _index_of(consensus: ConsensusVector) -> _ReferenceIndex:
 
 
 def _key_material_digest(key_material) -> str | None:
-    """A cache-key stand-in for the build's key material (never the key itself)."""
+    """Hash the key material for use in the index cache key."""
     if not key_material:
         return None
     return hashlib.sha256(repr(sorted(key_material.items())).encode()).hexdigest()
@@ -74,11 +74,10 @@ def _reference_build(
     force=False, allocator="auto", mixed_ok=False, align_by="auto", frames="all",
     propagate=False,
 ) -> _ReferenceIndex:
-    """Build (or reuse) the propagated consensus over *dump_paths*.
+    """Build and cache the reference index for the supplied captures.
 
-    Every rows page and every check names its dumps again, so without the cache
-    each call rebuilt the whole propagated consensus. The key carries each
-    capture's file identity, so a rewritten dump is a miss, not a stale hit.
+    Key the cache by build options, key material digest, and capture
+    versions. The cache retains the index without the consensus slab.
     """
     paths = [str(Path(path).expanduser()) for path in dump_paths or []]
     if len(paths) < 2:
@@ -155,6 +154,12 @@ def reference_rows_result(
     *, consensus: ConsensusVector | None = None, after: int = -1, limit: int = 100,
     key_material_by_path=None, **build_options,
 ):
+    """List the object rows eligible for a reference check.
+
+    Page by slab offset. Use *after* of -1 to start and the returned
+    ``next_after`` to continue. The response includes the build ID and
+    the location of each row in the member captures.
+    """
     if after < -1 or not 1 <= limit <= 500:
         raise CapabilityError(
             "Use after >= -1 and a row limit between 1 and 500",
@@ -188,6 +193,13 @@ def reference_check_result(
     consensus: ConsensusVector | None = None,
     key_material_by_path=None, **build_options,
 ):
+    """Check a proposed reference from one aligned object row to another.
+
+    Use the build ID from the row list. *source_row* and *target_row*
+    are slab offsets. *byte_offset* is relative to the source row.
+    The result reports observed matches, mismatches, and unavailable
+    observations separately for each capture.
+    """
     index = _resolve_index(consensus, key_material_by_path, build_options)
     if build_id != index.build_id:
         raise _stale_build()

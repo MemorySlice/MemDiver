@@ -41,7 +41,11 @@ def _nav_builders() -> dict:
 
 
 def build_nav_tree(data: bytes, format_name: str) -> Optional[NavNode]:
-    """Parse format headers and build navigation tree."""
+    """Return the navigation tree for the requested format.
+
+    Return ``None`` when no builder is registered. If parsing raises a
+    format error, return a header node for up to the first 64 bytes.
+    """
     builders = _nav_builders()
     builder = builders.get(format_name)
     if builder is None:
@@ -54,7 +58,7 @@ def build_nav_tree(data: bytes, format_name: str) -> Optional[NavNode]:
 
 
 def _build_elf_tree(data: bytes, bits: int) -> Optional[NavNode]:
-    """Build ELF navigation tree for 32 or 64 bit."""
+    """List program and section headers for little-endian ELF32 or ELF64."""
     if bits == 64:
         hdr_size, fmt, label = 64, "<Q", "ELF-64 Header"
         ph_off, sh_off = 32, 40
@@ -144,7 +148,7 @@ def _build_pe_tree(data: bytes) -> Optional[NavNode]:
 
 
 def _build_macho_tree(data: bytes, bits: int) -> Optional[NavNode]:
-    """Build Mach-O navigation tree for 32 or 64 bit."""
+    """List load commands for little-endian 32-bit or 64-bit Mach-O."""
     hdr_size = 32 if bits == 64 else 28
     label = f"Mach-O {bits} Header"
     if len(data) < hdr_size:

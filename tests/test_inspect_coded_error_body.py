@@ -1,10 +1,8 @@
-"""REST + MCP inspect surfaces carry the coded error's ``code`` (additive).
+"""Check coded compressed-capture errors in REST and MCP inspection.
 
-A gzip-compressed ``.msl`` makes ``open_dump`` raise a coded INVALID_INPUT
-``CapabilityError`` (``dump.compressed_capture``). The CLI already shows the
-code; the REST/MCP inspect surfaces used to drop it from their legacy
-200-with-error-dict body. The body now adds ``code`` and keeps every existing
-key (``error`` + merged details) and the HTTP 200 status.
+Inspect a gzip-compressed MSL file. The legacy response retains its
+error fields and includes the capability error code. REST returns
+the compatibility status 200.
 """
 
 import gzip

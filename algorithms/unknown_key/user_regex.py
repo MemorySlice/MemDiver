@@ -1,4 +1,4 @@
-"""User-defined regex pattern scanning algorithm."""
+"""Search capture bytes using supplied regular expressions."""
 
 import re
 from typing import List
@@ -9,7 +9,11 @@ from memdiver.core.constants import UNKNOWN_KEY
 
 
 class UserRegexAlgorithm(BaseAlgorithm):
-    """Scan dump data using user-defined regex patterns."""
+    """Search with the byte patterns in ``context.extra["user_patterns"]``.
+
+    Report invalid and empty expressions as skipped. Score the
+    overall result by pattern specificity and match density.
+    """
 
     name = "user_regex"
     description = "Scan with user-defined regex patterns"

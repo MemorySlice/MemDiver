@@ -1,7 +1,7 @@
-"""vol3plugins/memdiver/discover.py (``memdiver.discover.Discover``), unit level.
+"""Check the discovery plugin's rows and refusal results.
 
-A fake vol context and a fake ``discover_keys_result`` stand in for the image; the real
-v2b Dropbear runs (vol 2.27.0 / 2.28.2) are recorded in the J6 report.
+Use a synthetic Volatility context and discovery result.
+The acquired-image runs are documented in the J6 report.
 """
 import os
 import subprocess

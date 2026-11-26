@@ -20,7 +20,7 @@ function drop(input: HTMLElement, entries: Record<string, string>, files: File[]
 describe("session landing file path drop", () => {
   it("fills the path for a local file URI", () => {
     render(<ThemeProvider><SessionLanding /></ThemeProvider>);
-    const input = screen.getByRole("textbox", { name: "Drop or enter a file path" });
+    const input = screen.getByRole("textbox", { name: "Drop a file or folder here, or enter a path" });
     drop(input, { "text/uri-list": "# drag\nfile:///captures/selected%20capture.msl" });
     expect(input).toHaveValue("/captures/selected capture.msl");
     expect(screen.getByRole("button", { name: /^Open$/ })).toBeEnabled();
@@ -28,7 +28,7 @@ describe("session landing file path drop", () => {
 
   it("offers Browse when a browser file has no usable server path", () => {
     render(<ThemeProvider><SessionLanding /></ThemeProvider>);
-    const input = screen.getByRole("textbox", { name: "Drop or enter a file path" });
+    const input = screen.getByRole("textbox", { name: "Drop a file or folder here, or enter a path" });
     drop(input, {}, [new File([], "known-name.msl")]);
     expect(input).toHaveValue("");
     expect(screen.getByRole("status")).toHaveTextContent("Browse for the file");

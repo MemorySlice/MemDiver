@@ -4,13 +4,14 @@ import { useAnalysisStore } from "@/stores/analysis-store";
 import { useHexStore } from "@/stores/hex-store";
 import { useDumpStore } from "@/stores/dump-store";
 import { useDumpRailStore } from "@/stores/dump-rail-store";
+import { usePipelineStore } from "@/stores/pipeline-store";
 import { useRegionSelectionStore } from "@/stores/region-selection-store";
 import { uiToApiInputMode, type UiInputMode } from "@/utils/input-mode";
 
 /**
  * Build the saveSession() payload from the live stores. Single source of
  * truth shared by Workspace autosave (Ctrl+S) and SessionManager manual save
- * so the field set can't drift between the two sites.
+ * so the field set cannot drift between the two sites.
  *
  * Two rules this file exists to enforce:
  *
@@ -75,9 +76,19 @@ export function buildSessionSnapshot(
       : "";
 
   const originDumpPath = toPath(dumpState.originDumpId);
+  const captureFolder = state.captureFolder;
+  const pipeline = usePipelineStore.getState();
+  const activeHunt = captureFolder?.last_view === "hunt";
+  const captureRecord = captureFolder && {
+    ...captureFolder,
+    selected_hunt_id: activeHunt ? pipeline.taskId : captureFolder.selected_hunt_id,
+    hunt_phase: activeHunt ? pipeline.huntPhase : captureFolder.hunt_phase,
+    selected_finding: activeHunt ? pipeline.selectedHit : captureFolder.selected_finding,
+  };
 
   return {
     session_name: sessionName,
+    capture_folder: captureRecord ?? undefined,
     input_mode: uiToApiInputMode(state.inputMode as UiInputMode),
     // `input_path` stays the single-dump legacy field SessionLanding renders.
     // Fall back to the origin dump so a workspace assembled entirely through

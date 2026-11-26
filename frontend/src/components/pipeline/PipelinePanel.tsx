@@ -1,30 +1,25 @@
 /**
- * Pipeline bottom-tab — wizard shell.
+ * Show Key Hunt setup, live progress, and results.
  *
- * Owns the whole state machine for the Phase 25 Web UI: the four
- * wizard stages (recipe → dumps → oracle → thresholds), a live
- * run dashboard while the task is executing, and a results view
- * once it reaches a terminal state.
- *
- * The wizard's source of truth is `usePipelineStore`. The user's
- * form values, current stage, active task id, and last-seen seq
- * are all persisted to localStorage via the `persist` middleware,
- * so switching to another bottom tab mid-run and coming back
- * restores the exact view — including re-subscribing to the live
- * WebSocket from whatever seq was last observed.
+ * Read setup and task state from the pipeline store. On return to a running
+ * task, use the saved task identifier and event sequence to reconnect.
+ * Completed runs expose localization, signature, and plugin results.
  */
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { cancelPipelineRun, getPipelineRun } from "@/api/pipeline";
 import { useFtueStore } from "@/ftue/store";
 import { useTaskProgress } from "@/hooks/useTaskProgress";
+import type { RegisteredVol3Target } from "@/api/vol3";
+import { SynthesizeDialog } from "@/components/vol3/SynthesizeDialog";
 import { FunnelChart } from "@/components/pipeline/run/FunnelChart";
 import { EmitRefusalNotice } from "@/components/pipeline/run/EmitRefusalNotice";
 import { EscalationVerdict } from "@/components/pipeline/run/EscalationVerdict";
-import { HitsList, PipelineRunDashboard, RunDiagnostics } from "@/components/pipeline/run/PipelineRunDashboard";
+import { HitsList, ImageHuntContribution, PipelineRunDashboard, RunDiagnostics } from "@/components/pipeline/run/PipelineRunDashboard";
 import { ArtifactsTabs } from "@/components/pipeline/results/ArtifactsTabs";
+import { SignaturePreview } from "@/components/pipeline/results/SignaturePreview";
 import { RefinePanel } from "@/components/pipeline/results/RefinePanel";
 import { SurvivorCurve } from "@/components/pipeline/results/SurvivorCurve";
 import { StageRecipe } from "@/components/pipeline/stages/StageRecipe";
@@ -33,7 +28,10 @@ import { StageOracle } from "@/components/pipeline/stages/StageOracle";
 import { StageThresholds } from "@/components/pipeline/stages/StageThresholds";
 import type { TaskProgressEvent } from "@/api/websocket";
 import type { WizardStage } from "@/stores/pipeline-store";
-import { usePipelineStore } from "@/stores/pipeline-store";
+import { useAppStore } from "@/stores/app-store";
+import { useOracleStore } from "@/stores/oracle-store";
+import { useImageStore } from "@/stores/image-store";
+import { DEFAULT_KEY_SIZES, usePipelineStore } from "@/stores/pipeline-store";
 
 // Wizard-stage order used by the stepper. Labels are resolved at
 // render time via t("panel.steps.<id>").
@@ -191,43 +189,123 @@ function ResumingBanner() {
   );
 }
 
-function ResultsView() {
+function ResultsView({ onOpenRegistered }: { onOpenRegistered?: (target: RegisteredVol3Target) => void }) {
+  const { t } = useTranslation("pipeline");
   const scudoRan = usePipelineStore((s) => s.scudoSummary !== null);
+  const hasFunnel = usePipelineStore((s) => s.funnel.raw > 0);
+  const hasSweep = usePipelineStore((s) => s.nsweepPoints.length > 0);
+  const activePhase = usePipelineStore((s) => s.huntPhase);
+  const [pluginOpened, setPluginOpened] = useState(activePhase === "plugin");
+  if (activePhase === "plugin" && !pluginOpened) setPluginOpened(true);
+  const selectedHit = usePipelineStore((s) => s.hits[s.selectedHit]);
+  const taskId = usePipelineStore((s) => s.taskId);
+  const threshold = usePipelineStore((s) => s.signatureThreshold);
+  const sourcePaths = usePipelineStore((s) => s.form.sourcePaths);
+  const setPhase = usePipelineStore((s) => s.setHuntPhase);
+  const isImage = useAppStore((s) => s.captureFolder?.kind === "memory-images");
+  const caseDir = useImageStore((s) => s.caseDir);
+  const label = (phase: typeof activePhase) =>
+    t(phase === "plugin" && isImage ? "phases.volatilityPlugin" : `phases.${phase}`);
   return (
-    <div className="p-4 space-y-4">
-      {/*
-       * The verdicts say why a Scudo run searched what it searched. They would
-       * otherwise leave the screen with the run dashboard, which is exactly
-       * when a zero-hit run needs them.
-       */}
-      {scudoRan && <FunnelChart />}
-      {/*
-       * The verified hits are the run's headline result -- a key proven against
-       * a real capture shows here as "Verified via pcap capture". `HitsList`
-       * is also mounted by the run dashboard while `stage === "running"`; the
-       * two stages are mutually exclusive, so the list never renders twice.
-       * It self-hides when there are no hits.
-       */}
-      <HitsList />
-      {/*
-       * ...and the diagnostics say what that hit list is worth. `HitsList`
-       * renders nothing on a zero-hit run, which used to leave this screen
-       * completely silent: a secret at a non-stride-aligned offset was never
-       * tested, yet the run still reported "succeeded". `RunDiagnostics`
-       * shows the search coverage (on every run, hit or not) and any backend
-       * warning such as `brute_force.partial_coverage`.
-       */}
-      <RunDiagnostics />
-      <EscalationVerdict />
-      <EmitRefusalNotice />
-      <SurvivorCurve />
-      <RefinePanel />
-      <ArtifactsTabs />
+    <div className="@container p-4 space-y-4">
+      <nav aria-label={t("phases.label")} className="grid gap-2 sm:grid-cols-3">
+        {(["localize", "signature", "plugin"] as const).map((phase) => (
+          <button type="button" key={phase} aria-pressed={phase === activePhase}
+            aria-controls={`hunt-phase-${phase}`}
+            className="md-panel rounded-lg px-3 py-2 text-left text-xs font-semibold hover:bg-[var(--md-bg-hover)] aria-pressed:border-[var(--md-accent-blue)]"
+            onClick={() => setPhase(phase)}>
+            {label(phase)}
+          </button>
+        ))}
+      </nav>
+      <section id="hunt-phase-localize" hidden={activePhase !== "localize"} aria-label={t("phases.localize")} className="space-y-4">
+        <EscalationVerdict />
+        {scudoRan && <FunnelChart />}
+        <ImageHuntContribution />
+        <HitsList />
+        <div className={hasSweep ? "grid items-start gap-3 @min-[760px]:grid-cols-2" : "space-y-3"}>
+          <div className="min-w-0 space-y-3">
+            {!scudoRan && hasFunnel && <FunnelChart />}
+            <RunDiagnostics />
+            <EmitRefusalNotice />
+          </div>
+          <SurvivorCurve />
+        </div>
+      </section>
+      <section id="hunt-phase-signature" hidden={activePhase !== "signature"} aria-labelledby="hunt-signature-title" className="@container">
+        <h3 id="hunt-signature-title" className="mb-2 text-sm font-semibold">{t("phases.signature")}</h3>
+        <div className="grid items-start gap-3 @[70rem]:grid-cols-[minmax(0,1fr)_minmax(17rem,23rem)]">
+          <SignaturePreview enabled={activePhase === "signature"} />
+          <RefinePanel />
+        </div>
+      </section>
+      <section id="hunt-phase-plugin" hidden={activePhase !== "plugin"} aria-labelledby="hunt-plugin-title" className="@container">
+        <h3 id="hunt-plugin-title" className="mb-2 text-sm font-semibold">{label("plugin")}</h3>
+        {pluginOpened && taskId && selectedHit?.verified && selectedHit.key_hex && !scudoRan &&
+          <SynthesizeDialog inline onOpenRegistered={onOpenRegistered} key={`${taskId}:${selectedHit.offset}:${selectedHit.size}:${threshold}`}
+            initialDumps={sourcePaths} initialSecretHex={selectedHit.key_hex} initialCaseDir={caseDir}
+            huntSignature={{ task_id: taskId, offset: selectedHit.offset,
+              length: selectedHit.size, threshold }} />}
+        <ArtifactsTabs />
+      </section>
     </div>
   );
 }
 
-export default function PipelinePanel() {
+function HuntSetup({ stage, onAdvance }: { stage: WizardStage; onAdvance: (next: WizardStage) => void }) {
+  const { t } = useTranslation("pipeline");
+  const form = usePipelineStore((state) => state.form);
+  const oracle = useOracleStore((state) => state.uploaded.find((entry) =>
+    entry.id === form.oracleId && entry.armed && entry.sha256 === form.oracleSha256));
+  const oracleReady = Boolean(oracle || form.pcapPath?.trim());
+  const scrollTarget = useRef<WizardStage | null>(null);
+  const formRef = useRef<HTMLDivElement>(null);
+  const advance = (next: WizardStage) => {
+    scrollTarget.current = next;
+    onAdvance(next);
+    if (next === stage) {
+      formRef.current?.querySelector<HTMLElement>(`[data-hunt-section="${next}"]`)?.scrollIntoView?.({ block: "start" });
+    }
+  };
+  useEffect(() => {
+    if (scrollTarget.current !== stage) return;
+    scrollTarget.current = null;
+    formRef.current?.querySelector<HTMLElement>(`[data-hunt-section="${stage}"]`)?.scrollIntoView?.({ block: "start" });
+  }, [stage]);
+
+  return <div ref={formRef} className="@container p-3">
+    <h2 className="mb-3 text-base font-semibold">{t("setup.title")}</h2>
+    <div className="grid items-start gap-3 @min-[760px]:grid-cols-[minmax(0,1fr)_13rem]">
+      <div className="min-w-0 space-y-3">
+        <section data-hunt-section="recipe" className="md-panel rounded-lg"><StageRecipe onAdvance={advance} /></section>
+        <section data-hunt-section="dumps" className="md-panel rounded-lg"><StageDumps onAdvance={advance} /></section>
+        <section data-hunt-section="oracle" className="md-panel rounded-lg"><StageOracle onAdvance={advance} /></section>
+        <section data-hunt-section="thresholds" className="md-panel rounded-lg">
+          <StageThresholds onAdvance={advance} runBlocked={!oracleReady || !form.sourcePaths.length} />
+        </section>
+      </div>
+      <aside className="md-panel order-first space-y-2 rounded-lg p-3 text-xs @min-[760px]:sticky @min-[760px]:top-0 @min-[760px]:order-none"
+        aria-label={t("setup.preview")}>
+        <h3 className="text-sm font-semibold">{t("setup.preview")}</h3>
+        <dl className="space-y-2">
+          <div><dt className="font-medium">{t("panel.steps.dumps")}</dt>
+            <dd className="md-text-secondary">{t("setup.captures", { count: form.sourcePaths.length })}</dd></div>
+          <div><dt className="font-medium">{t("panel.steps.oracle")}</dt>
+            <dd className="break-all md-text-secondary">{form.pcapPath?.trim() ? t("setup.pcap") : oracle?.filename ?? t("setup.chooseOracle")}</dd></div>
+          <div><dt className="font-medium">{t("panel.steps.thresholds")}</dt>
+            <dd className="md-text-secondary">{t("setup.keySizes", { sizes: (form.bruteForce.key_sizes ?? DEFAULT_KEY_SIZES).join(", ") })}</dd>
+            <dd className="md-text-secondary">{form.scudo ? t("setup.scudoReduction")
+              : form.reduce.order === "variance" ? t("setup.varianceRanked")
+                : t("setup.varianceFloor", { floor: form.reduce.min_variance ?? 3000 })}</dd>
+            <dd className="md-text-secondary">{t("setup.stride", { stride: form.bruteForce.stride ?? 1 })}</dd>
+          </div>
+        </dl>
+      </aside>
+    </div>
+  </div>;
+}
+
+export default function PipelinePanel({ onOpenRegistered }: { onOpenRegistered?: (target: RegisteredVol3Target) => void } = {}) {
   const stage = usePipelineStore((s) => s.stage);
   const status = usePipelineStore((s) => s.status);
   const taskId = usePipelineStore((s) => s.taskId);
@@ -367,15 +445,12 @@ export default function PipelinePanel() {
   return (
     <div className="h-full flex flex-col overflow-hidden">
       <HeaderBar />
-      <Stepper stage={stage} onJump={setStage} />
+      {(stage === "running" || stage === "results") && <Stepper stage={stage} onJump={setStage} />}
       <ResumingBanner />
       <div className="flex-1 overflow-auto">
-        {stage === "recipe" && <StageRecipe onAdvance={setStage} />}
-        {stage === "dumps" && <StageDumps onAdvance={setStage} />}
-        {stage === "oracle" && <StageOracle onAdvance={setStage} />}
-        {stage === "thresholds" && <StageThresholds onAdvance={setStage} />}
+        {stage !== "running" && stage !== "results" && <HuntSetup stage={stage} onAdvance={setStage} />}
         {stage === "running" && <PipelineRunDashboard />}
-        {stage === "results" && <ResultsView />}
+        {stage === "results" && <ResultsView onOpenRegistered={onOpenRegistered} />}
       </div>
     </div>
   );

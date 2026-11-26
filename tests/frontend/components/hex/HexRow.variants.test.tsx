@@ -207,11 +207,7 @@ describe("HexRow ramp never lands on a void cell", () => {
     expect(cell.className).toMatch(/hex-loading|byte-gap|byte-absent|byte-error/);
   });
 
-  /**
-   * The two MSL page states are NOT void — the backend really does send a
-   * zero-filled byte — so they compose with the ramp exactly as they compose
-   * with a consensus class.
-   */
+  /** A failed-page tint can coexist with the ramp when the fixture supplies a byte. */
   it("keeps the ramp on a page-state tint, which carries a real byte", () => {
     const { container } = renderRow({
       view: "va",

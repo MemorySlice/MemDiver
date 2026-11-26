@@ -1,46 +1,24 @@
-"""A slim, standard-library-only Memory Slice (``.msl``) reader.
+"""Read plaintext Memory Slice captures with the Python standard library.
 
-``msl_layer`` opens captures through MemDiver (``memdiver.open_dump``) whenever MemDiver is
-importable; that stays the preferred path. This module is its fallback for a Python that has
-stock Volatility 3 but no MemDiver: it reads exactly what ``msl_layer.MslSlice`` needs, with
-the same answers as MemDiver's ``msl.reader.MslReader`` (``tests/test_vol3plugins_msl_slim.py``
-compares both readers region by region and byte by byte on real captures).
+The Volatility 3 layers use this reader when MemDiver is unavailable.
+It reads little-endian, major-version 1 containers. It decodes
+uncompressed memory regions, process identity, capture-segment VAS
+maps, module records, thread contexts, key hints, import provenance,
+and End-of-Capture records. It merges supported continuation blocks.
 
-Supported (MSL spec v1.1.0, newest ``Memory_Slice_Specification-N.pdf``):
+Opening the reader rejects encrypted captures. By default it also
+rejects compressed blocks of any type it decodes. The verification
+path can open compressed blocks for hashing their stored bytes.
+It cannot decode their payloads.
 
-* plaintext containers, format major version 1, little-endian (the only legal byte order);
-* uncompressed MEMORY_REGION (0x0001) blocks with the four page states of section 7:
-  Captured, Failed, Unmapped, NotResident;
-* PROCESS_IDENTITY (0x0040) and capture-segment VAS_MAP (0x1001) blocks, continuation
-  blocks merged the way MemDiver merges them;
-* MODULE_ENTRY (0x0002), MODULE_LIST_INDEX (0x0010), THREAD_CONTEXT (0x0011), KEY_HINT
-  (0x0020), IMPORT_PROVENANCE (0x0030) and END_OF_CAPTURE (0x0FFF) blocks, decoded lazily
-  (a compressed one raises :class:`MslSlimUnsupported` only when asked for, so it never
-  stops a capture from stacking); the decoded objects carry the same attribute names as
-  MemDiver's (``tests/test_vol3plugins_msl_slim.py`` compares them block by block);
-* the capture-segment hash chain and the extension segments (spec 4.6) of a plaintext
-  container: :func:`verify_container` checks them with ``hashlib`` for SHA-256 and
-  SHA-512/256 and raises :class:`MslSlimHashUnavailable` for BLAKE3, the default, unless the
-  caller hands it a ``blake3`` module;
-* every other block type is skipped unread.
+Opening the reader does not verify integrity. Call
+:func:`verify_container` to check the capture hash chain and extension
+segments. SHA-256 and SHA-512/256 use the standard library. BLAKE3
+verification requires a ``blake3`` module from the caller.
 
-Not supported, each failing with :class:`MslSlimUnsupported` whose message says to
-``pip install memdiver``:
-
-* encrypted containers (header flag Encrypted): AES-256-GCM / XChaCha20-Poly1305 under
-  Argon2id, X25519 or ML-KEM and HKDF-BLAKE3 (spec 10). None of these is in the standard
-  library;
-* compressed region, identity or VAS-map blocks: the spec defines zstd and lz4 only
-  (``CompAlgo`` in the block flags), neither of which the standard library decodes.
-
-Integrity: opening a capture does NOT verify the PrevHash chain or the End-of-Capture
-FileHash (MemDiver's layer path does not either); call :func:`verify_container` for that.
-Extension segments after the End-of-Capture block (spec 4.6) are not read for data;
-MemDiver takes a VAS map from a *verified* segment, so a file carrying one can show a
-different ``region_map`` here (logged once).
-
-Import rule: module level imports the standard library only (no ``volatility3`` either), and
-the module never reads ``__file__``, so it can be imported on its own or pasted elsewhere.
+Data collectors read the capture segment. A VAS map that appears only
+in a verified extension can therefore affect MemDiver's region map
+while remaining outside this reader's map.
 """
 
 import hashlib
@@ -692,7 +670,10 @@ def decode_end_of_capture(hdr: BlockHeader, payload: bytes) -> EndOfCapture:
 
 
 def parse_file_header(raw: bytes) -> FileHeader:
-    """The file header, rejecting what MemDiver's reader rejects (spec 3.1, 3.4)."""
+    """Parse an MSL file header.
+
+    Check the minimum length, magic bytes, byte order and major version.
+    """
     if len(raw) < FILE_HEADER_SIZE:
         raise MslSlimError(f"file too small for an MSL header: {len(raw)} bytes")
     if raw[:8] != FILE_MAGIC:
@@ -765,11 +746,10 @@ def merged_payloads(headers: List[BlockHeader],
 
 
 class MslSlimReader:
-    """Read-only view of one plaintext ``.msl`` (a subset of MemDiver's ``MslReader`` API).
+    """Read a plaintext MSL capture through a subset of the ``MslReader`` API.
 
-    ``open()`` maps the file, parses the header and walks the capture-segment block chain
-    once, raising :class:`MslSlimError` / :class:`MslSlimUnsupported` for anything it
-    cannot serve. All later calls are pure lookups or bounded slices of the map.
+    Open the reader to map the file and index the capture-segment headers.
+    The collector methods decode and cache records on demand.
     """
 
     def __init__(self, path: str, allow_compressed: bool = False) -> None:
@@ -793,6 +773,11 @@ class MslSlimReader:
         self._end_of_capture: Optional[List[EndOfCapture]] = None
 
     def open(self) -> "MslSlimReader":
+        """Open the file mapping and index the capture segment.
+
+        Raise :class:`MslSlimUnsupported` for encryption and, by default,
+        for compressed blocks whose types this reader decodes.
+        """
         self._file = handle = open(self.path, "rb")
         try:
             size = os.fstat(handle.fileno()).st_size
@@ -813,6 +798,7 @@ class MslSlimReader:
         return self
 
     def close(self) -> None:
+        """Close the memory map and file handle."""
         if self._mmap is not None:
             self._mmap.close()
             self._mmap = None
@@ -874,7 +860,11 @@ class MslSlimReader:
                     f"{INSTALL_HINT}")
 
     def read_bytes(self, offset: int, length: int) -> bytes:
-        """``length`` file bytes from ``offset``, clamped to the end of the file."""
+        """Read file bytes up to the end of the mapping.
+
+        Return empty bytes for a closed mapping, negative offset or
+        nonpositive length.
+        """
         if self._mmap is None or length <= 0 or offset < 0:
             return b""
         return self._mmap[offset:min(offset + length, len(self._mmap))]
@@ -883,6 +873,7 @@ class MslSlimReader:
     read_view = read_bytes
 
     def read_block_payload(self, hdr: BlockHeader) -> bytes:
+        """Read payload bytes of an uncompressed block."""
         if hdr.compressed:
             raise MslSlimUnsupported(f"compressed block at 0x{hdr.file_offset:X}; {INSTALL_HINT}")
         return self.read_bytes(hdr.payload_offset, hdr.payload_length)
@@ -915,7 +906,10 @@ class MslSlimReader:
         return self._regions
 
     def captured_run_index(self) -> CapturedRunIndex:
-        """CAPTURED runs, ordered by region base address then page (MemDiver's vas order)."""
+        """Index captured runs by nominal stream offset and by virtual address.
+
+        Use :meth:`run_span` to get the available byte count of a run.
+        """
         if self._run_index is None:
             runs: List[CapturedRun] = []
             vas_offset = 0
@@ -990,29 +984,37 @@ class MslSlimReader:
         return self._blocks
 
     def collect_modules(self) -> List[ModuleEntry]:
+        """Return decoded module entries, skipping malformed records."""
         return self._cached("_modules", MODULE_ENTRY, decode_module_entry)
 
     def collect_module_list_index(self) -> List[ModuleListIndex]:
+        """Return decoded module indexes, including manifest-only records."""
         return self._cached("_module_indexes", MODULE_LIST_INDEX, decode_module_list_index)
 
     def collect_key_hints(self) -> List[KeyHint]:
+        """Return decoded key-hint records without reading the referenced bytes."""
         return self._cached("_key_hints", KEY_HINT, decode_key_hint)
 
     def collect_thread_contexts(self) -> list:
+        """Return thread contexts. Malformed payloads can appear as generic blocks."""
         return self._cached("_thread_contexts", THREAD_CONTEXT, decode_thread_context)
 
     def collect_import_provenance(self) -> List[ImportProvenance]:
+        """Return decoded descriptions of the imported source capture."""
         return self._cached("_provenance", IMPORT_PROVENANCE, decode_import_provenance)
 
     def collect_end_of_capture(self) -> List[EndOfCapture]:
+        """Return the decoded End-of-Capture record if available."""
         return self._cached("_end_of_capture", END_OF_CAPTURE, decode_end_of_capture)
 
     def collect_process_identity(self) -> List[ProcessIdentity]:
+        """Return decoded process identity records."""
         if self._identities is None:
             self._identities = self._collect(PROCESS_IDENTITY, decode_process_identity)
         return self._identities
 
     def collect_vas_map(self) -> List[VasMap]:
+        """Return decoded capture-segment virtual address maps in merge order."""
         if self._vas_maps is None:
             self._vas_maps = self._collect(VAS_MAP, decode_vas_map)
         return self._vas_maps
@@ -1089,7 +1091,11 @@ class SegmentCheck:
 
 @dataclass
 class VerifyReport:
-    """What :func:`verify_container` found; ``valid`` is the verdict (``not tampered``)."""
+    """Store the integrity findings from :func:`verify_container`.
+
+    ``valid`` means the checks recorded no errors. Check ``end_of_capture``
+    separately to tell whether the capture segment is complete.
+    """
 
     hash_algo: int
     blocks: List[BlockCheck] = field(default_factory=list)

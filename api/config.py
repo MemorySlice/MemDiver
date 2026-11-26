@@ -1,4 +1,4 @@
-"""Pydantic Settings for the MemDiver FastAPI backend."""
+"""Load and cache MemDiver API settings."""
 
 from __future__ import annotations
 
@@ -46,7 +46,7 @@ def _oracle_dir_from_user_config() -> Path | None:
 
 
 class Settings(BaseSettings):
-    """MemDiver API configuration with env-var and .env support."""
+    """Read API settings from the environment, a local dotenv file, and saved defaults."""
 
     model_config = SettingsConfigDict(
         env_prefix="MEMDIVER_",
@@ -129,7 +129,12 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _apply_defaults_and_config(self) -> "Settings":
-        """Load config.json defaults and resolve factory paths."""
+        """Resolve default paths and load the applicable saved settings.
+
+        Use project configuration as a dataset-root fallback. Use user
+        preferences for upload and oracle directories when the setting is
+        unset.
+        """
         if self.db_path == Path(""):
             self.db_path = _default_db_path()
         if self.session_dir == Path(""):
@@ -195,15 +200,9 @@ def get_settings() -> Settings:
 
 
 def env_pinned(var_name: str) -> bool:
-    """Return True if *var_name* pins a setting outside the UI's control.
+    """Check whether an environment or dotenv value controls a setting.
 
-    Checks the process environment *and* the ``.env`` file, because
-    pydantic-settings applies both ahead of the user config file — persisting a
-    value that would then be silently shadowed forever is worse than refusing.
-
-    Lives here rather than in a router because it now has two callers with the
-    same question about two different variables: the upload-dir settings router
-    (``MEMDIVER_UPLOAD_DIR``) and the oracle router (``MEMDIVER_ORACLE_DIR``).
+    Treat an empty value as unset.
     """
     if os.environ.get(var_name, "").strip():
         return True

@@ -1,12 +1,9 @@
 #!/usr/bin/env python3
-"""Generate placeholder PNGs for docs/_static/screenshots/ until Phase 5 lands.
+"""Write placeholder images for the documentation screenshot slots.
 
-Run once locally:
-    python docs/screenshots/generate_placeholders.py
-
-Outputs are checked in so the Sphinx build succeeds on a fresh clone with
-no running MemDiver stack.  Phase 5 (``docs/screenshots/capture.py``)
-replaces these with real Playwright captures.
+Run this script only when the documentation needs placeholder images.
+It replaces the files at the standard screenshot paths. Use
+``docs/screenshots/capture.py`` to restore browser screenshots.
 """
 
 from __future__ import annotations

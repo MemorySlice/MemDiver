@@ -37,9 +37,9 @@ What lives here
 
 The self-contained rule (enforced by ``tests/test_vol3plugins_secrets_aes.py``)
 --------------------------------------------------------------------------------
-Every file in this directory is also *source-inlined* into generated single-file plugins, so
-each one must keep working when pasted alone into another ``.py`` file under stock ``vol``
-with neither MemDiver nor ``cryptography`` installed:
+Generated single-file plugins can inline these primitives directly.
+Keep the modules self-contained so attached primitives run under
+stock Volatility with only the standard library:
 
 * module level imports the Python standard library only -- never ``memdiver``,
   ``volatility3`` or a sibling module, and no relative imports;

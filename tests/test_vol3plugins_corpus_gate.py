@@ -1,24 +1,22 @@
-"""``make validate``: the claim gate of the Volatility 3 plugin entry.
+"""Run the Volatility 3 checks used by ``make validate``.
 
-Every claim below is a pytest test named after its claim ID. A claim runs the real plugin under
-a real ``vol`` and compares its output with a reference. Most references are guest ground truth
-that does NOT come from the plugin (the guest's own tool output or the keys the planting script
-wrote into the sidecar before the dump). Where no such ground truth exists the claim says what
-it is checked against instead: ``build-time keylog`` (keys an implementation logged in-process
-while the in-repo sample was made; the verdict labels and addresses in ``samples.json`` were
-recorded by MemDiver at build time and are a regression reference) or ``self-consistency`` (the
-plugin's output on one process against its output on another).
-The in-repo sample claims need no environment variable; the capture claims skip cleanly
-without ``MEMDIVER_SECRETS_CORPUS`` (and FAIL with ``MEMDIVER_CORPUS_REQUIRED=1``, which
-``make validate CORPUS_FETCH=1`` sets). A claim table (claim[/case], vol version, result,
-seconds, reason) with a row for EVERY collected claim test, including ones whose fixtures
-errored or skipped, is printed at the end of the run; it ends with ``NOT A FULL VALIDATION``
-whenever a row did not pass. With ``MEMDIVER_CORPUS_REQUIRED=1`` the table also fails the SESSION
-(exit 1, ``STRICT VALIDATION FAILED`` line) when a claim row FAILED or ERRORed, which includes
-every corpus gap (``_corpus_missing``: a missing capture, or an SSH / wireguard-go corpus dir
-that is set but empty) and an absent stock vol. A row SKIPPED because an optional input is not
-configured (alt / bare vol tree, SSH / wireguard-go / image corpus env var, Docker) stays ``skipped`` with
-its reason and does not change the exit status.
+Each claim ID identifies a pytest test. Most plugin results are checked
+against guest tool output or the ground truth recorded before capture.
+Other checks use build-time key logs or compare results across processes.
+The addresses and verdict labels in ``samples.json`` are regression references
+that MemDiver recorded at build time.
+
+The committed sample data needs no corpus setting. Set
+``MEMDIVER_SECRETS_CORPUS`` to run checks against the capture corpus. The claim
+table lists the Volatility version, result, duration, and reason for every
+collected claim. A result other than a pass makes the table report
+``NOT A FULL VALIDATION``.
+
+``make validate CORPUS_FETCH=1`` sets ``MEMDIVER_CORPUS_REQUIRED=1``.
+In this mode a missing required capture or stock Volatility launcher causes
+a failure. An empty directory supplied for an optional corpus also causes a
+failure. An optional input that was omitted remains a skip. A failed,
+errored, or unreported claim makes the session exit with status 1.
 
 Claims
 ------
@@ -583,7 +581,7 @@ def _case_id(value) -> str:
 
 
 def _report_reason(report) -> str:
-    """One line: the skip reason or the failure message of a test report."""
+    """Return the skip reason or failure message on one line."""
     longrepr = report.longrepr
     if isinstance(longrepr, tuple):  # a skip: (path, line, "Skipped: <reason>")
         text = str(longrepr[2])
@@ -596,9 +594,12 @@ def _report_reason(report) -> str:
 
 
 class ClaimTable:
-    """Collects (claim, vol version, result, seconds, reason) of EVERY collected claim test from the
-    test reports and prints them last. A row starts as ``not run`` and only a passing call phase
-    makes it ``passed``; a setup error is ``ERROR``, a skip keeps its reason."""
+    """Collect and report one row per claim.
+
+    Record the framework version, result, elapsed time, and reason.
+    A successful call marks the claim passed. A setup failure or
+    skip retains its result and reason.
+    """
 
     def __init__(self, items=()) -> None:
         self.rows = {}
@@ -622,7 +623,7 @@ class ClaimTable:
             row["result"], row["reason"] = "skipped", _report_reason(report)
 
     def lines(self) -> list:
-        """The claim table, one string per line (header, rows, totals)."""
+        """Return one line per header, claim result, and total."""
         rows = sorted(self.rows.values(), key=lambda r: (r["claim"], r["vol"], r["result"]))
         width = max([len(r["claim"]) for r in rows] + [len("claim")])
         form = "%%-%ds %%-16s %%-8s %%8s  %%s" % width
@@ -644,20 +645,21 @@ class ClaimTable:
 
     @staticmethod
     def strict() -> bool:
-        """``MEMDIVER_CORPUS_REQUIRED=1``: a FAILED / ERROR / never-reported claim row fails the session."""
+        """Return whether ``MEMDIVER_CORPUS_REQUIRED`` equals ``1``."""
         return os.environ.get(CORPUS_REQUIRED_ENV) == "1"
 
     def not_passed(self) -> int:
         return sum(1 for row in self.rows.values() if row["result"] != "passed")
 
     def failed(self) -> int:
-        """Rows that FAILED, ERRORed or never got a report. A ``skipped`` row is not counted: in strict
-        mode every corpus gap fails through ``_corpus_missing``, so a remaining skip is an optional
-        vol tree, corpus or tool (Docker) that is not configured."""
+        """Return claims with failures, errors, or no report.
+
+        An optional skip remains separate from a strict-mode failure.
+        """
         return sum(1 for row in self.rows.values() if row["result"] in STRICT_FAILING_RESULTS)
 
     def pytest_sessionfinish(self, session) -> None:
-        """Strict mode: a claim row that FAILED, ERRORed or was never run fails the run; skips do not."""
+        """Fail a strict session on a failed, errored, or unreported claim."""
         if self.strict() and self.failed() and session.exitstatus == pytest.ExitCode.OK:
             session.exitstatus = pytest.ExitCode.TESTS_FAILED
 
@@ -677,7 +679,7 @@ def _claim_table(request):
 
 
 def _corpus_missing(what: str) -> None:
-    """Skip a claim for want of corpus data; FAIL it when the corpus must be complete (fetched)."""
+    """Skip a claim with missing data. Fail it when the corpus is required."""
     if os.environ.get(CORPUS_REQUIRED_ENV) == "1":
         pytest.fail("%s=1 (the fetched corpus must hold every published capture): %s"
                     % (CORPUS_REQUIRED_ENV, what), pytrace=False)
@@ -1045,7 +1047,7 @@ def test_C_SYN1_synthesize_and_prove(tree, vols, samples, fresh_plugin, claim):
 
 
 def _bare_python(vol_path: str):
-    """The interpreter of a console-script ``vol`` (its shebang), else None."""
+    """Return the console script's shebang interpreter path if the file exists."""
     first = Path(vol_path).read_bytes()[:256].split(b"\n", 1)[0]
     if first.startswith(b"#!"):
         python = first[2:].decode().strip().split()[0]
@@ -1394,7 +1396,7 @@ def _lime_segments(path: Path) -> list:
 
 
 def _lime_read(path: Path, segments: list, address: int, length: int) -> bytes:
-    """``length`` bytes at physical ``address``; the window must lie inside one LiME segment."""
+    """Read the requested physical bytes within one LiME segment."""
     for start, end, data in segments:
         if start <= address and address + length - 1 <= end:
             with open(path, "rb") as handle:
@@ -1522,10 +1524,11 @@ def test_C_WG4_lime_reader_and_independent_tag_check(tmp_path):
 
 
 def _proc_keys(text: str) -> dict:
-    """``{serial: (type, full description)}`` of a ``/proc/keys`` text. The type's summary after the
-    LAST ``": "`` (a keyring's key count, a user key's length, an X.509 key's algorithm) is dropped:
-    it changes between the guest's snapshot and the dump. Descriptions may contain ``:`` and ``": "``
-    themselves (``cryptsetup:<uuid>-d0``, ``<CN>: <SKID>``) and are kept whole."""
+    """Parse the type and full description of each key serial.
+
+    Drop the final ``: `` suffix that carries the snapshot-specific
+    count, length, or algorithm.
+    """
     rows = {}
     for line in text.splitlines():
         fields = line.split(None, 8)
@@ -1775,9 +1778,7 @@ def test_C_EC2_ecryptfs_tag3_and_exports(tree, stem, vols, symbol_dirs, claim):
 
 
 def _assert_five_level_paging(truth: dict, pslist_rows: list) -> None:
-    """The capture really runs 5-level paging, by its sidecar AND by the image itself: vol reports
-    kernel VAs masked to its layer's width, and a task_struct at or above 2**48 is untranslatable
-    with 4 levels (48-bit VAs). A 4-level image under the LA57 name fails both."""
+    """Check five-level paging against sidecar and image evidence."""
     paging = truth["kernel"]["paging"]
     assert (paging["page_table_levels"], paging["mmap_above_47bit"]) == (5, True), paging
     assert min(r["OFFSET (V)"] for r in pslist_rows) >= 1 << 48
@@ -2069,8 +2070,10 @@ def _fake_dmcrypt_capture(tmp_path: Path, name: str, key: str, status: str = "pr
 
 
 def test_C_LA57_verdicts_ignore_the_capture_keys_but_not_the_verdicts(tmp_path):
-    """Corpus-free: captures with different keys compare equal; a changed verdict does not, and a
-    capture's output checked against the OTHER capture's sidecar fails."""
+    """Compare paging-mode results independently of the particular captured keys.
+
+    Changes to verdicts and mismatched sidecars still fail.
+    """
     run_a, truth_a = _fake_dmcrypt_capture(tmp_path, "a", "11" * 64)
     run_b, truth_b = _fake_dmcrypt_capture(tmp_path, "b", "22" * 64)
     run_c, truth_c = _fake_dmcrypt_capture(tmp_path, "c", "33" * 64, status="unverified")
@@ -2806,7 +2809,7 @@ def _lineage_pairs(rows) -> dict:
 
 
 def _assert_lineage_pairs(found: dict, expected: dict, relation: dict) -> None:
-    """Every expected pair present, nothing else, each with its relation and a deciding evidence."""
+    """Check the expected process pairs, their relations, and their evidence."""
     assert set(found) == set(expected), sorted(set(found) ^ set(expected))
     for key, (want, _same_random) in sorted(expected.items()):
         got, decided_by = found[key]
@@ -2917,9 +2920,10 @@ def test_C_ZZ5_vol_tree_absent(tree, claim):
 
 
 def test_strict_mode_keeps_exit_0_when_only_optional_tree_skips_remain(tmp_path):
-    """A plain skip (here: an absent vol tree, not ``_corpus_missing``) never fails the session, not
-    even with MEMDIVER_CORPUS_REQUIRED=1: the row stays ``skipped`` with its reason and the table
-    still says it is not a full validation."""
+    """Keep an optional launcher skip nonfatal in strict mode.
+
+    The claim table still records that validation is incomplete.
+    """
     relaxed = _run_probe(tmp_path, _STRICT_PROBE)
     assert relaxed.returncode == 0, relaxed.stdout
     assert "NOT A FULL VALIDATION: 1 claim row(s)" in relaxed.stdout and "STRICT" not in relaxed.stdout
@@ -2940,8 +2944,7 @@ def test_C_ZZ6_corpus_capture(claim):
 
 
 def test_strict_mode_fails_the_session_on_a_corpus_gap(tmp_path):
-    """MEMDIVER_CORPUS_REQUIRED=1 and a capture missing from the corpus: ``_corpus_missing`` FAILS the
-    row, the session exits 1 and says how many rows failed (the tree skip is not counted)."""
+    """Fail strict-mode validation when a required capture is missing."""
     (tmp_path / "partial").mkdir()
     proc = _run_probe(tmp_path, _STRICT_CORPUS_GAP_PROBE, **{CORPUS_REQUIRED_ENV: "1",
                                                             "MEMDIVER_SECRETS_CORPUS": str(tmp_path / "partial")})
@@ -2995,8 +2998,7 @@ def _table_row(table: str, claim_label: str, vol: str) -> str:
 
 
 def test_claim_table_has_a_row_for_every_claim_even_a_fixture_error(tmp_path):
-    """Rows come from collection: a fixture error is ERROR (not missing), a missing capture is
-    ``skipped`` with its reason, C-LA57 rows name their plugin, a non-claim test has no row."""
+    """Record each claim even when its fixture fails or skips."""
     table = _run_claim_table_probe(tmp_path)
     for tree in ("alt", "stock"):
         assert "ERROR" in _table_row(table, "C-ZZ1", tree) and "fixture boom" in _table_row(table, "C-ZZ1", tree)
@@ -3324,7 +3326,7 @@ def _sib3_group_rank(member_ranks: dict) -> dict:
 
 
 def _sib3_rank_drift(measured: dict, pinned: dict, slack: int = SIB3_RANK_SLACK) -> list:
-    """``[(group, secret, measured, pinned)]`` of every key not within *slack* of its pin."""
+    """Report measured ranks outside the allowed distance from their references."""
     drift = []
     for group, secrets in sorted(pinned.items()):
         for secret, pin in sorted(secrets.items()):
@@ -3865,10 +3867,10 @@ def _rob1_module():
 
 @pytest.mark.parametrize("tree", sorted(TREES))
 def test_C_ROB1_every_cell_passes_or_names_its_refusal(tree, vols, tmp_path, claim):
-    """``scripts/vol3_matrix.py`` over the 5 public captures x every MemDiver plugin under this tree:
-    every cell is a pass or a NAMED refusal (never a traceback, an unexplained exit, a timeout or a
-    silent empty result), and no plugin proves anything on a capture whose sidecar lacks its target
-    feature (the negative controls: e.g. wireguard-go on every capture)."""
+    """Require a pass or a named refusal in every plugin matrix cell.
+
+    A negative-control capture must not yield a proof for an absent feature.
+    """
     claim("C-ROB1", tree)
     vol = _tree(vols, tree, claim)
     for stem in ROB1_STEMS.values():
@@ -3911,7 +3913,7 @@ _ACROSS_TREES: dict = {}
 
 
 def _assert_same_across_trees(claim_id: str, case, tree: str, value) -> None:
-    """Record *value* of *tree*; once both Volatility trees have run, the two values must be equal."""
+    """Record the result from *tree*. Compare the results once both trees run."""
     seen = _ACROSS_TREES.setdefault((claim_id, case), {})
     seen[tree] = value
     if len(seen) == 2:
@@ -4083,7 +4085,7 @@ def _ext1_pid(impl: str, truth: dict, full_rows: list) -> int:
 
 
 def _msl_runs(path: Path) -> list:
-    """``[(va_start, length, avail, bytes)]`` of every captured run of a slice: decoded once per slice."""
+    """Return each captured run with its address, size, available bytes, and data."""
     from memdiver.msl.reader import MslReader
     with MslReader(path) as reader:
         return [(r.va_start, r.length, r.avail, bytes(reader.run_view(r, 0, r.avail)))
@@ -4107,7 +4109,7 @@ def _msl_region_digest(path: Path, runs: list) -> str:
 
 
 def _assert_slice_equals_process_view(msl: Path, runs: list, image: Path, isf: Path, pid: int) -> int:
-    """Every captured run of the slice is, byte for byte, the image's process view at those VAs."""
+    """Compare each captured run with the image process view at its address."""
     from memdiver.core.image.context import file_sha256
     from memdiver.core.image.sources import Vol3LayerSource
     from memdiver.core.image.view_descriptor import ProfileRef, ViewDescriptor, ViewKind
@@ -4585,7 +4587,7 @@ def _pkt1_reverify(index: dict, directory: Path, keys: dict) -> dict:
 
 
 def _pkt1_tshark(pcap: Path):
-    """``(frames, "")`` from ``tshark -r`` (only a file-opens check; never a verdict input), or ``(None, reason)``."""
+    """Return the frame count from tshark or explain why tshark cannot read it."""
     exe = shutil.which("tshark")
     if exe is None:
         return None, "tshark not on PATH"
@@ -4615,8 +4617,10 @@ def _pkt1_pcap_blocks(rows: list) -> tuple:
 
 
 def _pkt1_run(vol, files, symbols, case, fresh: bool = False) -> tuple:
-    """Run the case's plugin dumping packets; returns ``(rows, out dir, packet dir, pcap path)``.
-    ``fresh``: the same command again (a second run into the same paths), not the memoised first run."""
+    """Run the case's packet export and return its rows and output paths.
+
+    Set fresh to run the same command again in the same output directory.
+    """
     packets, pcap = vol.work / ("pkt1-%s" % case.name), vol.work / ("pkt1-%s.pcapng" % case.name)
     args = [case.plugin, "--export", case.export, "--dump-packets", str(packets), "--dump-pcap", str(pcap)]
     rows, out, _res = vol.run(files[".lime"], args, symbols=symbols, fresh=fresh)
@@ -4892,10 +4896,12 @@ def _ssh5_rechecks(vol: Vol, lime: Path, symbols: Path, proven: list, rows: list
 @pytest.mark.parametrize("stem", SSH5_STEMS)
 @pytest.mark.parametrize("tree", sorted(TREES))
 def test_C_SSH5_live_session_keys_proven_and_rechecked(tree, stem, vols, claim):
-    """Optional (``MEMDIVER_IMAGE_CORPUS``, a private corpus that is not published: self-consistency plus an
-    independent ``cryptography`` re-check, no ground truth). Per image and tree: every proven row belongs to a
-    ``sshd`` / ``sshd-session`` child of ``sshd`` (the acquisition session), the proven-row count is the pinned
-    one, and each proven row's key re-verifies on its process's memory with a one-bit-off key matching nothing."""
+    """Check the independently verified SSH results for each optional capture.
+
+    The rows must belong to the expected server processes and match
+    the recorded count and proof type. Recheck each proof in the process
+    memory and require the flipped-key controls to fail.
+    """
     claim("C-SSH5", tree)
     started = time.monotonic()
     lime, isf = _ssh5_image(stem)
@@ -4935,8 +4941,11 @@ def test_C_SSH5_live_session_keys_proven_and_rechecked(tree, stem, vols, claim):
 
 
 def test_ssh5_recheck_helpers_accept_a_sealed_packet_and_reject_a_flipped_key():
-    """Self-test of the C-SSH5 re-check (no vol, no corpus): a packet sealed by the fixtures verifies, a one-bit-off
-    key matches nothing, and the cached-block window test agrees."""
+    """Check the independent verification helpers with synthetic packets.
+
+    The correct keys verify. Flipping a bit in either tested key
+    form prevents verification.
+    """
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
     key, pad = bytes(range(64)), bytes(40)
     memory = [(0x1000, pad + F.wire(key, seq=7) + pad)]
@@ -4991,8 +5000,10 @@ def _scan1_one_key_per_direction(found: set, c2s: set, s2c: set) -> bool:
 
 
 def _scan1_check_siblings(by_pid: dict, truth_keys: dict, groups: dict) -> dict:
-    """Per group, every member proves exactly its own c2s and s2c AES key and, together, all of the
-    group's ground-truth keys; returns ``{group: set of encodings}``. Messages never hold key bytes."""
+    """Check that each sibling proves its own two direction keys.
+
+    Also check that the combined results cover the group's expected keys.
+    """
     encodings = {}
     for group, pids in groups.items():
         c2s, s2c = truth_keys[(group, "enc_c2s")], truth_keys[(group, "enc_s2c")]
@@ -5068,8 +5079,10 @@ def _scan1_write_msl(path: Path, data: bytes) -> Path:
 
 @pytest.mark.parametrize("tree", sorted(TREES))
 def test_C_SCAN1_random_buffer_has_no_proven_row_and_a_planted_schedule_is_found(tree, vols, claim):
-    """A random ``.msl`` proves nothing; the same buffer with ONE planted AES-256 schedule proves exactly that
-    key (so the empty result is not a scan that cannot see)."""
+    """Check that random input yields no proof and a planted schedule yields one.
+
+    The second scan must prove exactly the known fixture key.
+    """
     import random
     from memdiver.vol3plugins.linux.secrets import aes
     claim("C-SCAN1", tree)
@@ -5151,8 +5164,7 @@ SSH6_MIN_PROCESSES = 50     # --all really walked the image's processes (v2b lis
 
 
 def _ssh6_client_host_key(stem: str) -> str:
-    """The Ed25519 host-key fingerprint the capture's OpenSSH client logged (``ssh -v``): ground truth
-    written in the guest by the client, not by the plugin."""
+    """Read the Ed25519 fingerprint logged by the capture's OpenSSH client."""
     tarball = CORPUS / (stem + ".secrets.tar.gz")
     if not tarball.is_file():
         _corpus_missing("MEMDIVER_SECRETS_CORPUS capture %s has no %s" % (stem, tarball.name))
@@ -5164,7 +5176,7 @@ def _ssh6_client_host_key(stem: str) -> str:
 
 
 def _ssh6_key_rows(rows: list) -> list:
-    """The key rows without the per-run text (``Detail`` of a summary row holds seconds)."""
+    """Return key rows with per-run timing text removed."""
     return sorted(tuple(r[c] for c in SSH6_KEY_COLUMNS) for r in rows if r["Verdict"] in SSH6_KEY_VERDICTS)
 
 
@@ -5411,8 +5423,10 @@ def _disc1_gocryptfs_live(master: bytes, kek: bytes) -> dict:
 
 
 def _disc1_members(truth: dict, stem: str, group: str) -> dict:
-    """``{pid: (target keys, other live keys)}`` of the group's members, from the sidecar (scoring only).
-    Targets: the 4 session keys (SSH) or the master key (gocryptfs, incl. the rig's main daemon)."""
+    """Read the expected target and other live keys for each process from the sidecar.
+
+    The values serve only as scoring references.
+    """
     members, confs = {}, (_disc1_vault_confs(stem) if group == "gocryptfs" else {})
     for record in truth["siblings"]:
         if record["group"] != group or record["role"] not in DISC1_MEMBER_ROLES:
@@ -5498,9 +5512,11 @@ def _disc1_is_live_aes256(data: bytes) -> bool:
 
 
 def _disc1_live_unnamed(disc1, stem: str, unnamed: list) -> list:
-    """The unnamed rows that are live AES keys by an INDEPENDENT check: the member's own process view
-    (``Vol3LayerSource``, no vol run) holds, at the row's VA, the key and its full AES-256 schedule,
-    re-expanded here (``_disc1_aes256_schedule``), and the bytes have the row's key_id. Memoised per capture."""
+    """Recheck unnamed reported keys in the corresponding process view.
+
+    Require the recorded key ID and the complete expected AES-256
+    schedule to agree. Cache the checked rows by capture.
+    """
     from memdiver.core.image.context import file_sha256
     from memdiver.core.image.sources import Vol3LayerSource
     from memdiver.core.image.view_descriptor import ProfileRef, ViewDescriptor, ViewKind

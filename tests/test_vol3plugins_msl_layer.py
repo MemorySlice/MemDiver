@@ -1,14 +1,9 @@
-"""The Volatility 3 ``.msl`` layers: ``vol3plugins/msl_layer.py`` + ``memdiver_stackers.py``.
+"""Compare the Volatility 3 MSL layers with MemDiver's memory views.
 
-Claim C-MSL1: for every captured run of a ``.msl``, the bytes ``MslLayer`` serves at the
-run's virtual address equal the bytes MemDiver's own ``"va"`` and ``"vas"`` views serve,
-and ``MslVasLayer`` offsets ARE MemDiver ``"vas"`` offsets. NotResident pages read as zeros;
-Failed/Unmapped pages raise ``InvalidAddressException``.
-
-Also covered: the stacker's no-MemDiver fast path (checked in a fresh interpreter),
-encrypted containers (locked = one clear line; key file / env var / passphrase open it),
-and the canonical class path that lets a config written in-process replay under stock
-``vol -p <dir> -c config.json``.
+Check the virtual address and packed offset for captured bytes.
+Nonresident pages read as zeros. Failed and unmapped pages raise
+an invalid-address error. Also exercise encrypted captures, the
+standalone reader, and replay of a saved config under stock vol.
 """
 
 import hashlib
@@ -65,7 +60,7 @@ PASSPHRASE = "correct horse battery"
 
 @pytest.fixture(autouse=True)
 def _fresh_layer_cache(monkeypatch):
-    """No cached capture or key variable leaks from one test into the next."""
+    """Clear cached layers and remove key settings between tests."""
     for env in (msl_layer.KEY_FILE_ENV, msl_layer.KEM_KEY_FILE_ENV, msl_layer.PASSPHRASE_ENV):
         monkeypatch.delenv(env, raising=False)
     yield
@@ -139,7 +134,7 @@ def _sample_offsets(length: int):
 
 
 def _assert_layer_parity(path: Path) -> int:
-    """C-MSL1 for every captured run of ``path``; returns the number of runs checked."""
+    """Compare bytes and address coverage for each captured run. Return its count."""
     ctx, top = _stack(path)
     vas = _vas_layer(ctx, top)
     with open_dump(path) as source:
@@ -357,7 +352,7 @@ def test_stacker_imports_memdiver_only_after_the_magic_matches(plain_slice, tmp_
 
 
 def test_match_across_captured_to_not_resident_edge_is_read_but_not_scanned(plain_slice):
-    """Pins the documented limitation (module docstring, "Known limitation")."""
+    """Read across the captured boundary, but keep scanning within captured runs."""
     path, _data = plain_slice
     ctx, top = _stack(path)
     pattern = EDGE_HEAD + bytes(4)

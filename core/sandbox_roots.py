@@ -1,19 +1,8 @@
-"""Assembly of the sandbox READ roots and the WRITE roots (REST and MCP share it).
+"""Resolve the read and write roots shared by REST and MCP.
 
-Admitted when ``MEMDIVER_ALLOWED_ROOTS`` is set: the configured roots, the
-upload directory, the dataset root (configured or loaded), the MemDiver home,
-the file browser favourites, the server's startup working directory and the
-system temp directory. Unset -> :func:`sandbox_roots` is empty (policy OFF).
-
-The write roots (MemDiver home + upload dir) are where the server may WRITE on
-behalf of a client; REST always confines writes to them, the MCP guard does so
-when the read sandbox is ON.
-
-Imports no web framework. The settings values are read through
-:func:`_settings` / :func:`_favourite_paths` (plus ``split_list_setting``), the
-ONE remaining edge to the ``memdiver.api`` package: ``Settings``
-(pydantic-settings, no FastAPI), its list-splitting helper and the favourites
-store still live there. ``api/read_roots.py`` re-exports this module.
+A configured read list enables the read policy. Add the runtime
+directories and file-browser favourites to that list. The write
+roots are the MemDiver home and the configured upload directory.
 """
 
 from __future__ import annotations

@@ -171,11 +171,10 @@ DEFAULT_ENTROPY_THRESHOLD = 4.0
 
 
 def rss_unit_divisor(system: Optional[str] = None) -> int:
-    """Bytes per ``ru_maxrss`` unit for ``system`` (``platform.system()``).
+    """Return the multiplier for converting ``ru_maxrss`` to bytes.
 
-    macOS/Darwin reports ``ru_maxrss`` in BYTES; Linux and the BSDs report it
-    in KILOBYTES. Getting this wrong is a silent 1024x error, so it is a named,
-    unit-tested function rather than an inline ternary.
+    Use 1 on Darwin and 1024 elsewhere. When ``system`` is empty, use
+    ``platform.system()``.
     """
     return 1 if (system or platform.system()) == "Darwin" else 1024
 

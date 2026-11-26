@@ -1,20 +1,9 @@
-"""Serialise Volatility 3's libmagic calls across threads (the SIGTRAP fix).
+"""Serialize file-type detection through a shared libmagic lock.
 
-vol3's ``ResourceAccessor.open`` (every ``FileLayer`` over an image, every ISF
-load) sniffs the file with ``magic.detect_from_fobj``. With python-magic that
-is ``magic.compat``, which runs every caller through TWO module-global
-``magic_t`` handles (``mime_magic`` / ``none_magic``) and no lock. libmagic
-handles are not thread-safe, so two web requests building a context at once
-(``GET /api/image/probe`` runs in Starlette's thread pool) corrupt libmagic's
-heap: measured as garbage type strings (a ``UnicodeDecodeError`` -> HTTP 500)
-and, within one round of 16 concurrent probes on the 4 GB v2b image, as
-``BUG IN CLIENT OF LIBMALLOC: memory corruption of free block`` -> SIGTRAP,
-which kills the whole backend.
-
-:func:`install_magic_lock` wraps the module-level ``detect_from_*`` functions
-(looked up as ``magic.detect_from_fobj`` at call time by vol3) with ONE
-process-wide lock. A detection reads a few KiB, so serialising it costs nothing
-measurable. Idempotent; a no-op when no ``magic`` module is importable.
+Volatility can reach the same libmagic handle from several threads.
+Guard the detector functions so one call uses the handle at a time.
+This avoids the concurrent access that caused corrupted results
+and process failures in the image probe.
 """
 
 from __future__ import annotations
@@ -48,7 +37,11 @@ def guard_module(module: Any) -> None:
 
 
 def install_magic_lock() -> None:
-    """Guard the ``magic`` module vol3 imports (call before building any vol3 context)."""
+    """Install the lock before creating Volatility 3 contexts.
+
+    Guard both the top-level module and its compatibility functions
+    when present. Repeated calls preserve an existing guard.
+    """
     try:
         import magic
     except ImportError:   # vol3 then falls back to its own non-magic path

@@ -1,13 +1,9 @@
-"""Discover's pointer-path pairing fallback and its OpenSSH ChaCha half pairs (synthetic only).
+"""Check discovery pairing and OpenSSH ChaCha proof with synthetic memory.
 
-* ``app/discover_pairing``: keys of different learners are one slot iff they share a
-  module-rooted pointer path; used by ``tools_discover._synthesize`` ONLY when rank pairing
-  gives no entry (a rank-paired input keeps exactly today's result, pinned below).
-* ``app/discover_chachapoly``: keyscan's unverified ``openssh-chacha_ctx`` halves, paired
-  main || header and proven by the memory-only packet-residue oracle.
-
-Every member here is a synthetic process: a module data page whose root slots lead through a
-heap object to the key, at a DIFFERENT heap address and object layout per process.
+Exercise pointer-path pairing when rank pairing yields no slot
+or when the recipe refuses the rank-paired keys. Each synthetic
+process uses a different heap address and object layout. Check
+that packet residue verifies the paired ChaCha context halves.
 """
 
 from __future__ import annotations
@@ -289,8 +285,7 @@ def test_an_input_that_rank_pairs_today_gives_exactly_todays_result(world, monke
 
 
 def test_entries_are_identical_to_synthesis_entries_whenever_rank_pairs(world, monkeypatch):
-    """The fallback is reached only through an EMPTY rank result: same learners, same slots
-    -> the entries ``synthesis_entries`` gives, untouched."""
+    """Check that a successful rank synthesis uses the rank entries directly."""
     world["procs"] = procs = _two_key_procs()
     enc_va = {pid: procs[pid].heap_va + bytes(procs[pid].heap).find(ENC[pid]) for pid in PIDS}
     world["rows"] = [{"rank": 4, "length": 64, "slab_offset": 0, "members": [

@@ -51,7 +51,7 @@ class SessionReport:
 
     @property
     def total_captured_bytes(self) -> int:
-        """Estimate total captured bytes from page count (assumes 4K pages)."""
+        """Estimate captured bytes using 4 KiB for each captured page."""
         return self.captured_page_count * 4096
 
     @property

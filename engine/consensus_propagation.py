@@ -1,40 +1,17 @@
-"""Pointer-propagated object rows appended to a VA / module-relative consensus.
+"""Add object correspondences to a VA or module-relative consensus.
 
-The positional consensus (:mod:`memdiver.engine.consensus_va`) only compares
-bytes that sit at the same key in every member. Sibling processes hold their
-session objects at DIFFERENT heap addresses, so those bytes are either missing
-from the slab or -- under ``heap:+offset`` keying -- compared against an
-unrelated object of the other allocation-order family.
+Start from writable module slots and aligned rows in private memory.
+Follow corresponding pointers to pair reachable objects. For parsed Go
+heaps, also pair span slots by signature, content, or a bounded shift.
+Skip byte ranges the positional slab already pairs at the same offsets.
 
-:func:`propagate_into` closes that gap after the positional build:
+The consensus build can give these object rows precedence over
+overlapping VA-identity rows. It rebuilds the positional slab before
+appending the object rows. The direct :func:`propagate_into` helper
+appends rows without that rebuild.
 
-1. every member becomes a :class:`~memdiver.engine.pointer_alignment.Member`
-   (memory + allocator + VMAs);
-2. roots are the writable module / ``.bss`` slots
-   (:func:`~memdiver.engine.pointer_alignment.module_slot_runs`) plus every
-   positional row that lies in private anonymous / heap memory;
-3. :func:`~memdiver.engine.pointer_alignment.propagate` pairs the objects those
-   slots reach in lockstep; a target tuple the positional slab already pairs
-   (same slab offset in every member) is skipped;
-4. on Go members, :func:`~memdiver.engine.go_span_pairing.pair_go_spans`
-   adds a second pairing source: every object slot (free ones included) of
-   the spans whose signature is unique in every member;
-5. **object-level correspondence beats positional correspondence for the
-   same bytes** (:func:`give_objects_precedence`): every VA a paired object
-   covers in ANY member leaves the VA-identity keyed (``va:`` / ``anon:va:``)
-   positional slab in EVERY member, and the slab is rebuilt without it -- so
-   one VA cannot be aligned two ways (the object row pairing member A's key
-   with member B's key, a positional row pairing A's key with whatever B
-   holds at the same address). A build whose objects overlap no such byte is
-   not rebuilt and stays byte-identical;
-6. the in-use objects, then the freed / cached copies (compared, never
-   followed), then the Go span slots are appended as layout rows after the
-   positional slab
-   (:func:`~memdiver.engine.object_consensus.append_object_rows`).
-
-Each appended row is described by a :class:`PropagatedRow` on
-``cm.object_rows``, which the candidate ranking uses to tell a reader HOW a
-region's bytes were paired (:class:`ObjectRowIndex`).
+The result includes in-use objects, stale copies, and Go slots. Each
+row records its pairing evidence for the candidate report.
 """
 
 from __future__ import annotations

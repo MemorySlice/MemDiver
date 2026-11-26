@@ -1,17 +1,13 @@
-"""C-REF1: the referee on the REAL acquired-secrets corpus (skips without it).
+"""Check Volatility referee scores on recorded captures.
 
-Needs ``MEMDIVER_SECRETS_CORPUS`` (captures + ``.secrets.json`` sidecars) and a stock ``vol``
-(``MEMDIVER_VOL3_VOL`` / ``MEMDIVER_VOL3_BIN`` / the one beside this interpreter);
-``MEMDIVER_VOL3_ALT_VOL_PY`` adds the second tree, and every check then holds on both.
+The dm-crypt plugin must report all three volume keys and zero
+false rows. The gocryptfs positive control must prove the known
+key. A copy of that plugin with its key offset shifted by eight
+bytes must exit cleanly with zero recall.
 
-* **The referee agrees with the gate.** Our ``linux.dmcrypt``, scored through the referee on
-  capture v4level, reaches recall 1.0 with 0 false rows against the sidecar's three volume
-  keys: what ``test_C_DM1_dmcrypt_keys_byte_exact`` asserts.
-* **A deliberately wrong plugin scores 0, and does not crash.** The synthesized gocryptfs
-  sample plugin, given the capture's own vault as its oracle sample, proves the master key
-  (positive control, recall 1.0). The same file with its key offset shifted by 8 bytes is
-  scored recall 0 with ``exit ok`` and no exception: the referee separates a right plugin
-  from a wrong one on the same data, which a "did it run" check cannot.
+Set ``MEMDIVER_SECRETS_CORPUS`` and provide stock Volatility.
+``MEMDIVER_VOL3_ALT_VOL_PY`` enables the same checks on a second
+checkout.
 """
 
 from __future__ import annotations

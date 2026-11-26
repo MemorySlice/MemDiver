@@ -1,21 +1,9 @@
-"""Analysis-record schema: one interpretation of a capture, versioned (plan T1.5, P1/D6/D9).
+"""Describe the versioned records attached to a capture.
 
-An :class:`AnalysisEntry` is anything concluded *about* a capture — a manual
-annotation, a vol3 plugin row, a key hit, an ISF-draft entry, a structure
-proposal, a table highlight rule, a fixture verdict. Entries are:
-
-* **filed per capture** — ``capture_id`` is the capture's identity (a full
-  image's sha256 or a ``.msl`` integrity hash); the record keeps one JSONL file
-  per capture under ``<case_dir>/annotations/<capture_id>.jsonl``;
-* **append-only** — nothing is edited or deleted. A correction is a new entry
-  whose ``supersedes`` names the old one; withdrawing an entry is a
-  :data:`RETRACTION` entry that supersedes it;
-* **located** — every address is a :class:`~memdiver.core.location.Location`
-  (P2), never a bare int;
-* **supported and attributed** — ``support`` says what backs the claim,
-  ``author`` says who made it (``human``, ``agent`` or ``tool:<name>``).
-
-Never written into ``.msl`` capture-time blocks (memo §2). Stdlib only.
+The case stores records by capture ID in a JSON Lines file. A correction
+appends a record with ``supersedes`` set to the previous entry ID. A
+retraction uses the same link to withdraw an entry. Each record can
+include typed locations and references to supporting evidence.
 """
 
 from __future__ import annotations
@@ -51,11 +39,10 @@ _CAPTURE_ID = re.compile(r"^[A-Za-z0-9_.\-:]{1,128}$")
 
 @dataclass(frozen=True)
 class Support:
-    """One piece of evidence behind an entry.
+    """Identify one source of evidence for an analysis entry.
 
-    ``kind`` is a slug naming the evidence type (e.g. ``vol3_run``, ``oracle``,
-    ``pcap``, ``ground_truth``, ``entry``, ``observation``); ``ref`` points at
-    it (a run id, an oracle name, another entry's id, a file path, ...).
+    Set ``kind`` to the evidence type and ``ref`` to a nonempty reference,
+    such as a run ID or a file path.
     """
 
     kind: str
@@ -130,7 +117,7 @@ class AnalysisEntry:
 
 
 def retraction_of(entry: AnalysisEntry, author: str, reason: str = "") -> AnalysisEntry:
-    """The entry that withdraws ``entry`` (it stays in the log, flagged superseded)."""
+    """Build a retraction that supersedes *entry*."""
     return AnalysisEntry(capture_id=entry.capture_id, kind=RETRACTION, author=author,
                          label=reason, supersedes=entry.id)
 

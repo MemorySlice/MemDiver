@@ -1,15 +1,7 @@
-"""HTTP-layer tests for api.routers.docs (prefix ``/api/docs``).
+"""Test Markdown serving and containment at the documentation root.
 
-The router serves the repo's bundled ``docs/*.md`` to the SPA's in-app
-documentation panel. Two things are worth pinning here:
-
-1. It really serves a REAL doc — the four SPA empty states that used to link
-   at the dead ``/docs/...`` path now resolve through this endpoint, so the
-   files they name must actually come back.
-2. It cannot be walked out of the docs tree. Every rejection test below is
-   written NON-VACUOUSLY: it asserts both the status code AND that the target
-   file's real content is absent from the response, so a future refactor that
-   started leaking bytes with a 400 attached would still fail.
+Check that requests return the actual bundled source. For refused paths,
+also check that the response omits the target file's content.
 """
 
 from __future__ import annotations
@@ -63,7 +55,7 @@ def client(isolated_env):
 
 
 def test_docs_root_points_at_the_repo_docs_tree():
-    """Three ``.parent`` hops from ``api/routers/docs.py`` land on ``docs/``.
+    """Resolve the documentation root and find the directory and index.
 
     Off-by-one here is invisible at import time and fatal at request time, so
     it gets its own assertion rather than being implied by the serving tests.
@@ -80,7 +72,7 @@ def test_docs_root_points_at_the_repo_docs_tree():
 
 @pytest.mark.parametrize("doc_path", LINKED_DOCS)
 def test_serves_a_real_doc(client, doc_path):
-    """Each page the SPA links to comes back verbatim."""
+    """Return the requested Markdown file verbatim."""
     res = client.get(f"/api/docs/{doc_path}")
     assert res.status_code == 200, res.text
     body = res.json()
@@ -90,7 +82,7 @@ def test_serves_a_real_doc(client, doc_path):
 
 
 def test_serves_a_top_level_doc(client):
-    """A page with no directory component works too (path param edge case)."""
+    """Serve an index page directly from the documentation root."""
     res = client.get("/api/docs/index.md")
     assert res.status_code == 200, res.text
     assert res.json()["content"] == (DOCS_ROOT / "index.md").read_text(encoding="utf-8")
@@ -127,7 +119,7 @@ def _repo_root() -> Path:
 
 
 def test_dotdot_traversal_is_rejected_and_leaks_nothing(client):
-    """``../../pyproject.toml`` — the canonical walk-out attempt.
+    """Refuse a traversal request and keep project configuration out of the response.
 
     Note the HTTP client collapses ``..`` segments before the request is even
     sent (``/api/docs/../../pyproject.toml`` leaves as ``/pyproject.toml``), so
@@ -144,7 +136,7 @@ def test_dotdot_traversal_is_rejected_and_leaks_nothing(client):
 
 
 def test_dotdot_traversal_to_a_md_file_is_rejected_and_leaks_nothing(client):
-    """``../README.md`` passes the extension rule, so something else must hold.
+    """Refuse a Markdown file outside the documentation root.
 
     The extension check cannot save us here and README.md genuinely exists one
     level up, so a leak would be real. It must not come back.
@@ -168,7 +160,7 @@ def test_dotdot_traversal_to_a_md_file_is_rejected_and_leaks_nothing(client):
     ],
 )
 def test_resolve_doc_rejects_dotdot_before_the_filesystem(doc_path):
-    """The guard itself, called with a path no HTTP client has normalised.
+    """Reject a parent path component in the resolver before filesystem access.
 
     This is the real traversal test: ``client.get()`` can never deliver a raw
     ``..`` to the route, so the only way to prove the rule holds is to call
@@ -181,7 +173,7 @@ def test_resolve_doc_rejects_dotdot_before_the_filesystem(doc_path):
 
 
 def test_resolve_doc_accepts_a_real_doc():
-    """Counterpart to the rejections: the guard is not refusing everything."""
+    """Resolve an existing Markdown page inside the documentation root."""
     assert resolve_doc("visualizations/consensus.md") == (
         DOCS_ROOT / "visualizations" / "consensus.md"
     ).resolve()
@@ -198,7 +190,7 @@ def test_encoded_dotdot_traversal_is_rejected(client):
 
 
 def test_absolute_path_is_rejected_and_leaks_nothing(client):
-    """An absolute path must never be honoured."""
+    """Refuse an absolute path and keep its contents out of the response."""
     pyproject = _repo_root() / "pyproject.toml"
     assert pyproject.is_file()
 
@@ -211,7 +203,7 @@ def test_absolute_path_is_rejected_and_leaks_nothing(client):
 
 
 def test_absolute_md_path_is_rejected(client):
-    """Absolute + ``.md``: only the is_absolute() rule stands between us and it."""
+    """Refuse an absolute path even when it names a Markdown file."""
     readme = _repo_root() / "README.md"
     marker = readme.read_text(encoding="utf-8")[:200]
 
@@ -221,7 +213,7 @@ def test_absolute_md_path_is_rejected(client):
 
 
 def test_non_md_extension_is_rejected_and_leaks_nothing(client):
-    """A ``.py`` inside the docs tree is still refused — prose only."""
+    """Refuse Python source requests inside the documentation root."""
     conf = DOCS_ROOT / "conf.py"
     assert conf.is_file(), "fixture assumption: docs/conf.py exists"
     marker = conf.read_text(encoding="utf-8")[:120]
@@ -271,7 +263,7 @@ def test_symlink_out_of_the_docs_tree_is_rejected(tmp_path, client, monkeypatch)
 
 
 def test_swagger_ui_still_owns_slash_docs(client):
-    """Registering under /api must leave the OpenAPI UI untouched."""
+    """Keep the Swagger UI at its original route after mounting the docs API."""
     res = client.get("/docs")
     assert res.status_code == 200
     assert "swagger" in res.text.lower()

@@ -1,8 +1,8 @@
-"""Self-contained format oracles: one module per on-disk secret format.
+"""Self-contained verifiers for candidate cryptographic material.
 
-A format oracle proves that a candidate key recovered from memory is THE key
-of some artefact, using only files or headers of that artefact (a vault
-config, one encrypted file, ...). It never looks at network traffic.
+A format oracle checks a candidate against a file sample or evidence
+from a process capture. Report proof only when the configured check
+succeeds. Report missing or unusable evidence separately.
 
 Every module in this package is discovered by ``memdiver.oracles`` through its
 ``KIND`` and is also copied verbatim into generated single-file Volatility 3

@@ -1,71 +1,14 @@
-"""Vol3 router — Volatility 3 plugins over ``.mdview`` views (``vol3.*`` capabilities).
+"""Run and manage Volatility 3 plugins through the API.
 
-The web face of :mod:`memdiver.app.tools_vol3` and :mod:`memdiver.app.tools_vol3_dev`:
+Use memory image views for in-process plugin runs. Import external
+results or register a run in a case to query and annotate its rows.
+The plugin source and fixture routes keep versioned case records.
+Loading user plugin source executes Python in the server process.
 
-* ``GET  /api/vol3/plugins``      — bundled plugins of an OS family.
-* ``POST /api/vol3/describe``     — a plugin's user requirements (name or ``source``).
-* ``POST /api/vol3/run``          — run a plugin over a view. SYNCHRONOUS while
-  ``timeout_s`` <= 30 and ``limit`` <= 10000 (the defaults); a longer budget, or
-  ``async: true``, submits a JOB and returns ``{"task_id", "status"}``. Progress
-  streams over ``/ws/tasks/{task_id}``; the payload is the ``vol3_result`` artifact.
-* ``POST /api/vol3/query``        — SQL or a saved query over a case; neither lists
-  the saved queries.
-* ``POST /api/vol3/annotate``     — file ``plugin_row`` entries for a registered run.
-* ``POST /api/vol3/scaffold``     — source text of a new plugin.
-* ``POST /api/vol3/check``        — load plugin ``source`` (and test it against a view).
-* ``POST /api/vol3/import``       — register an external vol3 output file as a case table.
-* ``POST /api/vol3/write-config`` — write a ``config.json`` reproducing a view's stack.
-* ``GET  /api/vol3/sources``      — stored user plugin sources of a case.
-* ``GET  /api/vol3/sources/{name}`` — one stored source.
-* ``PUT  /api/vol3/sources/{name}`` — store a source in the case and return its check.
-* ``GET  /api/vol3/fixtures``     — stored plugin fixtures of a case.
-* ``PUT  /api/vol3/fixtures/{name}`` — store a fixture (plugin/source, view, predicates).
-* ``POST /api/vol3/fixtures/{name}/run`` — run it; verdict pass|fail|indeterminate.
-* ``GET  /api/vol3/plugin-dir``   — the installed ``memdiver/vol3plugins`` (``vol -p``).
-* ``POST /api/vol3/discover``     — the blind run as a JOB (``discover_keys_result``):
-  differential -> memory-only oracle -> proven keys -> optional plugin. No
-  ``include_keys`` (a job's result is persisted); ``synth_options`` is limited to
-  ``app.discover_surface.REMOTE_SYNTH_OPTION_KEYS``.
-* ``POST /api/vol3/synthesize``   — located key -> standalone plugin, verified by its
-  oracle (``synthesize_vol3_plugin``). The key to synthesize for arrives as
-  ``secret_hex`` (and the full image's ground truth as ``full_image_secret_hex``);
-  ``key_hex`` / ``passphrase`` / ``kem_key_hex`` decrypt an encrypted ``.msl``
-  (see ``api.models.KeyMaterialFields``). No key is echoed. ``case_dir`` must be
-  an EXISTING case. At most 16 dumps, and a full-image run must fit a 3600 s
-  worst-case vol budget (``app.vol3_surface_limits``). INLINE without
-  ``full_image`` and ``async``; with either it is a JOB (kind ``vol3_synth``)
-  answering ``{"task_id", "status"}``. Before the job exists the router runs
-  the request bounds, the key-material decode, the case resolution and the
-  producer's own pre-flight (``preflight_synthesize_vol3_plugin``: oracle,
-  verify targets, the vol launcher, image / sample paths, ``;`` in paths, key
-  form, hex and per-dump lengths, a hit's shape, then the dumps: each must
-  exist and an encrypted ``.msl``'s key is probed on block 0 -- one key
-  derivation, no dump opened or decrypted on the request thread), so a bad
-  request is the same 4xx as inline. Only a ciphertext tampered beyond block 0
-  and a hit outside its dump need the full read: those are a 202 whose job
-  fails with the inline ``code`` on its ``error`` event; progress
-  streams over ``/ws/tasks/{task_id}``, ``DELETE /api/tasks/{id}`` cancels it
-  (killing a running vol), and the payload -- what the inline call returns -- is
-  the ``vol3_synth_result`` artifact (``GET /api/tasks/{id}/result``).
-* ``POST /api/vol3/exec``         — run a plugin by NAME under stock ``vol`` (a
-  subprocess; ``vol3_exec_result``). Synchronous within ``timeout_s`` (<= 900).
-  vol GLOBAL options in ``args`` (-p -s -l -u -v --cache-path --clear-cache
-  --offline --parallelism, abbreviations, bare ``--``) are refused; plugin flags
-  such as ``--output`` are allowed; plugin-specific path arguments are
-  NOT checked against the read sandbox.
-
-* ``POST /api/vol3/referee``      — score a plugin NAME against a corpus's ground-truth
-  sidecars (``referee_result``): recall, false rows, runtime, exit status per capture x
-  vol tree. ``spec`` is a column-spec object or a built-in plugin name; a plugin FILE,
-  ``plugin_dirs`` and launcher paths are CLI-only; at most 4 captures; ``timeout_s`` <= 900.
-
-``source_name`` + ``case_dir`` stand in for raw ``source`` on describe/run/check.
-
-SECURITY: a user plugin (``source``) runs UNSANDBOXED, in-process, with the server's
-privileges (D7). The server is meant to be bound to 127.0.0.1; the SHA-256 of every
-executed source is logged. Reads (``view_path``, ``case_dir``, ``path``) go through
-the opt-in read sandbox; every path the server WRITES (``out_path``, ``out_dir``,
-``case_dir`` of run/annotate/import) is contained like the case router's.
+Long runs can use background jobs. Discovery always uses a job.
+Synthesis submits a job for full images, additional proof targets,
+review-only requests, or an explicit asynchronous request. Check
+each target's result before interpreting a proof verdict.
 """
 
 from __future__ import annotations
@@ -89,8 +32,10 @@ from memdiver.app.vol3_surface_limits import (
     MAX_EXEC_TIMEOUT_S,
     REFEREE_MAX_CAPTURES,
     SYNTH_MAX_DUMPS,
+    SYNTH_MAX_FIELD_VIEWS,
     check_referee_request,
     check_synth_request,
+    synth_verification_targets,
 )
 from memdiver.app import (
     tools_case,
@@ -120,6 +65,7 @@ class DescribeRequest(StrictModel):
     plugin: str = ""
     source: Optional[str] = None
     source_name: Optional[str] = None
+    source_sha256: Optional[str] = None
     case_dir: Optional[str] = None
 
 
@@ -134,6 +80,7 @@ class RunRequest(StrictModel):
     column_map: Optional[Dict[str, Optional[str]]] = None
     source: Optional[str] = None
     source_name: Optional[str] = None
+    source_sha256: Optional[str] = None
     out_dir: Optional[str] = None
     async_: bool = Field(default=False, alias="async")
 
@@ -217,7 +164,7 @@ def _run_kwargs(req: RunRequest) -> Dict[str, Any]:
             "case_dir": _case_target(req.case_dir), "limit": req.limit,
             "timeout_s": req.timeout_s, "max_rows": req.max_rows,
             "column_map": req.column_map, "source": req.source,
-            "source_name": req.source_name, "out_dir": _contained(req.out_dir)}
+            "source_name": req.source_name, "source_sha256": req.source_sha256, "out_dir": _contained(req.out_dir)}
 
 
 def _is_long_run(req: RunRequest) -> bool:
@@ -235,12 +182,17 @@ def list_plugins(os_family: str = "linux"):
 def describe_plugin(req: DescribeRequest):
     """A plugin's user requirements."""
     return tools_vol3.vol3_describe_result(
-        req.plugin, req.source, source_name=req.source_name, case_dir=req.case_dir).payload
+        req.plugin, req.source, source_name=req.source_name, case_dir=req.case_dir,
+        source_sha256=req.source_sha256).payload
 
 
 @router.post("/run")
 def run_plugin(req: RunRequest):
-    """Run a plugin inline, or as a job for a long budget / ``async: true``."""
+    """Run a plugin inline or submit a job.
+
+    Use a job when requested or when the timeout or collection limit
+    exceeds the synchronous limits.
+    """
     kwargs = _run_kwargs(req)
     if _is_long_run(req):
         return submit_job(task_manager_or_503(), "vol3", _RUNNER, {"args": kwargs})
@@ -256,7 +208,7 @@ def query_case(req: QueryRequest):
 
 @router.post("/annotate")
 def annotate_run(req: AnnotateRequest):
-    """File one ``plugin_row`` entry per row of a registered run."""
+    """Append annotations for selected rows with a valid location."""
     return tools_vol3.vol3_annotate_result(
         _case_target(req.case_dir) or req.case_dir, req.table, req.run_id, req.column,
         rows=req.rows, label_column=req.label_column, author=req.author).payload
@@ -264,7 +216,7 @@ def annotate_run(req: AnnotateRequest):
 
 @router.post("/scaffold")
 def scaffold_plugin(req: ScaffoldRequest):
-    """Source text of a new plugin."""
+    """Generate source for a new plugin."""
     return tools_vol3_dev.vol3_scaffold_result(
         req.name, os_family=req.os_family, description=req.description,
         per_process=req.per_process).payload
@@ -305,6 +257,11 @@ def list_sources(case_dir: str):
     return tools_vol3_sources.vol3_source_list_result(_case(case_dir)).payload
 
 
+@router.get("/sources/{name}/versions")
+def source_versions(name: str, case_dir: str):
+    return tools_vol3_sources.registered_source_versions(_case(case_dir), name)
+
+
 @router.get("/sources/{name}")
 def get_source(name: str, case_dir: str, origin: Optional[str] = None):
     """One stored plugin source with its metadata (``origin`` picks a side on a name clash)."""
@@ -334,18 +291,33 @@ def put_fixture(name: str, req: FixturePutRequest):
 
 @router.post("/fixtures/{name}/run")
 def run_fixture(name: str, req: FixtureRunRequest):
-    """Run a fixture inline; the verdict is filed in the analysis record."""
+    """Run a stored fixture and save the verdict if the capture ID is available."""
     return tools_vol3_fixtures.vol3_fixture_run_result(
         _case(req.case_dir), name, view_path=req.view_path, limit=req.limit,
         timeout_s=req.timeout_s, register_run=req.register_run).payload
 
 
-class SynthesizeRequest(StrictModel, KeyMaterialFields):
-    """Body of ``POST /synthesize``: ``synthesize_vol3_plugin``'s parameters.
+class HuntSignatureRequest(StrictModel):
+    task_id: str
+    offset: int = Field(ge=0)
+    length: int = Field(ge=1, le=160)
+    threshold: float = Field(ge=0, le=16256.25)
 
-    ``secret_hex`` is the producer's ``key_hex`` (one for all dumps or one per
-    dump) and ``full_image_secret_hex`` its ``full_image_key_hex``: the inherited
-    ``key_hex`` keeps its container-decryption meaning (KeyMaterialFields).
+
+class FieldVerificationView(StrictModel):
+    view_path: str
+    sample_path: str
+
+
+class NegativeVerificationCapture(StrictModel):
+    dump_path: str
+
+
+class SynthesizeRequest(StrictModel, KeyMaterialFields):
+    """Select findings, evidence, and verification targets for synthesis.
+
+    The secret fields identify the findings. Inherited key material
+    opens encrypted capture containers.
     """
 
     dump_paths: List[str] = Field(min_length=1, max_length=SYNTH_MAX_DUMPS)
@@ -376,15 +348,59 @@ class SynthesizeRequest(StrictModel, KeyMaterialFields):
     vol_bin: Optional[str] = None
     vol_python: Optional[str] = None
     allow_high_entropy_context: bool = False
+    review_only: bool = False
+    hunt_signature: Optional[HuntSignatureRequest] = None
+    field_views: List[FieldVerificationView] = Field(default_factory=list, max_length=SYNTH_MAX_FIELD_VIEWS)
+    negative_control: Optional[NegativeVerificationCapture] = None
     async_: bool = Field(default=False, alias="async")
 
 
-class DiscoverRequest(StrictModel):
-    """Body of ``POST /discover``: ``discover_keys_result``'s parameters (always a job).
+class RegisterReviewedSourceRequest(StrictModel):
+    task_id: str
+    case_dir: str
+    expected_sha256: Optional[str] = None
+    expected_version: Optional[int] = None
 
-    Input: ``image_path`` + a group selector (``comm`` / ``pids`` / ``group``), or
-    ``dump_paths`` (>= 2). There is no ``include_keys``: a job's result is persisted, so
-    key bytes never ride on it (the rows carry ``key_id`` / ``fingerprint``).
+
+@router.post("/sources/register")
+def register_reviewed_source(req: RegisterReviewedSourceRequest):
+    import hashlib
+    import json
+
+    from memdiver.analysis.case import existing_case_dir
+    from memdiver.api.services.artifact_store import ArtifactStoreError
+    from memdiver.core.service_errors import invalid_input
+
+    case = existing_case_dir(_case(req.case_dir))
+    if case is None:
+        raise invalid_input("Registration requires an existing case", "plugin.review_case_required")
+    manager = task_manager_or_503()
+    run = manager.get(req.task_id)
+    if (run is None or run.kind != SYNTH_JOB_KIND or run.status.value != "succeeded"
+            or run.params.get("registration_case") != case):
+        raise invalid_input("Select a completed review for this case", "plugin.review_required")
+    spec = next((artifact for artifact in run.artifacts if artifact.name == "vol3_synth_result"), None)
+    if spec is None:
+        raise invalid_input("The reviewed artifact is unavailable", "plugin.review_missing")
+    try:
+        raw = manager.artifact_store._resolve(req.task_id, spec.relpath, require_file=True).read_bytes()
+    except (ArtifactStoreError, OSError) as error:
+        raise invalid_input("The reviewed artifact is unavailable", "plugin.review_missing") from error
+    if not spec.sha256 or hashlib.sha256(raw).hexdigest() != spec.sha256:
+        raise invalid_input("The reviewed artifact has changed", "plugin.artifact_changed")
+    return tools_vol3_sources.register_reviewed_source(
+        case, req.task_id, json.loads(raw), req.expected_sha256, req.expected_version)
+
+
+@router.delete("/sources/{name}")
+def remove_registered_source(name: str, case_dir: str, expected_sha256: str, expected_version: int):
+    return tools_vol3_sources.remove_registered_source(_case(case_dir), name, expected_sha256, expected_version)
+
+
+class DiscoverRequest(StrictModel):
+    """Select a sibling group or at least two capture inputs for discovery.
+
+    The saved result identifies keys by ID and fingerprint.
     """
 
     image_path: Optional[str] = None
@@ -448,11 +464,7 @@ def plugin_dir():
 
 
 def _synth_kwargs(req: SynthesizeRequest) -> Dict[str, Any]:
-    """The producer's kwargs (no container key material), the case resolved.
-
-    ``existing_case_dir`` refuses a missing case HERE, so a job is never
-    submitted for a request that could only fail.
-    """
+    """Resolve the case and prepare synthesis arguments before decoding job state."""
     from memdiver.analysis.case import existing_case_dir
 
     return {"dump_paths": list(req.dump_paths), "name": req.name, "key_hex": req.secret_hex,
@@ -469,34 +481,85 @@ def _synth_kwargs(req: SynthesizeRequest) -> Dict[str, Any]:
             "keys": req.keys, "keys_kind": req.keys_kind}
 
 
+def _validate_hunt_signature(req: SynthesizeRequest) -> None:
+    if req.hunt_signature is None:
+        return
+    from pathlib import Path
+
+    from memdiver.api.path_policy import allowed_roots
+    from memdiver.api.routers.pipeline import _resolve_consensus_state_path
+    from memdiver.app.hunt_signature import signature_matches
+    from memdiver.core.service_errors import invalid_input
+
+    selection = req.hunt_signature
+    manager = task_manager_or_503()
+    run = manager.get(selection.task_id)
+    if not run or run.kind != "pipeline" or run.status.value != "succeeded":
+        raise invalid_input("Select a completed hunt with a saved finding", "signature_run_missing")
+    state = _resolve_consensus_state_path(manager, selection.task_id, run)
+    if state is None:
+        raise invalid_input("This hunt has no saved consensus", "signature_alignment_missing")
+    expected = [Path(path).resolve() for path in run.params.get("source_paths", [])]
+    actual = [Path(path).resolve() for path in req.dump_paths]
+    if actual != expected:
+        raise invalid_input("Use the capture cohort from the selected hunt", "signature_cohort_changed")
+    if req.allow_high_entropy_context:
+        raise invalid_input("Hunt synthesis requires the adjacent-secret check", "signature_blocked")
+    result = signature_matches(state, selection.offset, selection.length, selection.threshold, allowed_roots())
+    if not result["captures"] or any(row["status"] != "match" for row in result["captures"]):
+        raise invalid_input("The selected pattern must match the aligned captures", "signature_match_failed")
+
+
+def _verification_targets(req: SynthesizeRequest) -> Dict[str, Any]:
+    from memdiver.api.path_policy import admit_read_path
+
+    return synth_verification_targets(
+        field_views=[entry.model_dump() for entry in req.field_views],
+        negative_control=req.negative_control.model_dump() if req.negative_control else None,
+        dump_paths=req.dump_paths,
+        keys=req.keys,
+        full_image=req.full_image,
+        full_image_sample=req.full_image_sample,
+        admit_read=admit_read_path,
+    )
+
 def _is_synth_job(req: SynthesizeRequest) -> bool:
-    """A full-image run (minutes of vol) or an explicit ``async`` is a job."""
-    return req.async_ or bool(req.full_image) or bool(req.prove_pids)
+    """Check whether this synthesis must run as a background job."""
+    return bool(req.review_only or req.async_ or req.full_image or req.prove_pids or req.field_views
+                or req.negative_control)
 
 
 @router.post("/synthesize")
 def synthesize_plugin(req: SynthesizeRequest):
-    """A key located in N dumps -> a standalone vol3 plugin, RUN and judged by ``Proven``.
+    """Build a plugin from the selected findings and check its evidence.
 
-    Inline, or a job for ``async: true`` / a ``full_image`` (see the module
-    docstring). ``case_dir`` (name or path) must be an existing case; a path is
-    contained like every case write. The key never reaches the response, and a
-    job's persisted record has every secret redacted (``TaskManager.submit``).
+    Prepare and validate the selected targets before submitting a job.
+    Review-only mode requires an existing case and leaves the plugin
+    for a separate registration step.
     """
     check_synth_request(req.dump_paths, req.full_image, req.full_image_sample)
+    _validate_hunt_signature(req)
     wire_km = {"passphrase": req.passphrase, "key_hex": req.key_hex,
                "kem_key_hex": req.kem_key_hex}
     km = decode_key_material(**wire_km) or {}  # malformed hex: a 400 now, not a failed job
-    kwargs = _synth_kwargs(req)
+    kwargs = {**_synth_kwargs(req), **_verification_targets(req)}
     if _is_synth_job(req):
+        registration_case = kwargs["case_dir"] if req.review_only else None
+        if req.review_only:
+            if registration_case is None:
+                from memdiver.core.service_errors import invalid_input
+                raise invalid_input("Review for registration requires an existing case", "plugin.review_case_required")
+            kwargs["case_dir"] = None
         tools_pipeline.preflight_synthesize_vol3_plugin(**kwargs, key_material=km)
         return submit_job(task_manager_or_503(), SYNTH_JOB_KIND, _SYNTH_RUNNER,
-                          {"kwargs": kwargs, "key_material_hex": wire_km})
+                          {"kwargs": kwargs, "key_material_hex": wire_km,
+                           **({"registration_case": registration_case} if req.review_only else {}),
+                           **({"source_hunt_id": req.hunt_signature.task_id} if req.hunt_signature else {})})
     return tools_pipeline.synthesize_vol3_plugin(**kwargs, key_material=km)
 
 
 def _discover_kwargs(req: DiscoverRequest) -> Dict[str, Any]:
-    """The producer's kwargs; the case is contained, the remote ``synth_options`` checked."""
+    """Validate the discovery inputs and prepare the job arguments."""
     check_discover_dumps(req.dump_paths)
     kwargs = req.model_dump(exclude={"synth_options"})
     kwargs["case_dir"] = _case_target(req.case_dir)
@@ -506,11 +569,9 @@ def _discover_kwargs(req: DiscoverRequest) -> Dict[str, Any]:
 
 @router.post("/discover")
 def discover_keys(req: DiscoverRequest):
-    """Blind run as a job: differential -> memory-only oracle -> proven keys -> plugin.
+    """Submit candidate discovery and verification as a background job.
 
-    Returns the task id; progress and cancel are the shared job channel, the result is the
-    ``vol3_discover_result`` artifact (and the terminal ``summary``). A request the
-    producer would refuse outright (no input, bad ``sources``) fails here, not in a job.
+    The task reports progress and writes a ``vol3_discover_result`` artifact.
     """
     kwargs = _discover_kwargs(req)
     if bool(kwargs["image_path"]) == bool(kwargs["dump_paths"]):
@@ -523,7 +584,10 @@ def discover_keys(req: DiscoverRequest):
 
 @router.post("/exec")
 def exec_plugin(req: ExecRequest):
-    """Run a plugin by NAME under the stock ``vol`` launcher; a failing plugin is ``ok: false``."""
+    """Run a named plugin with the selected Volatility launcher.
+
+    Report a plugin failure in the returned result.
+    """
     return tools_vol3_dev.vol3_exec_result(
         req.plugin, req.image_path, plugin_dirs=req.plugin_dirs,
         symbol_dirs=req.symbol_dirs, args=req.args,
@@ -534,10 +598,9 @@ def exec_plugin(req: ExecRequest):
 
 @router.post("/referee")
 def referee_plugin(req: RefereeRequest):
-    """Score a plugin NAME against a corpus's ground-truth sidecars (recall, false rows).
+    """Score a named plugin against the selected corpus sidecars.
 
-    Plugin files, ``plugin_dirs``, launcher paths and spec FILES are not accepted here
-    (CLI / library only); at most 4 captures per request. Synchronous.
+    At most four captures are accepted. The request runs synchronously.
     """
     check_referee_request(req.spec, req.timeout_s)
     return tools_vol3_referee.referee_result(

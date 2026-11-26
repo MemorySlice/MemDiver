@@ -1,32 +1,11 @@
-"""Tests for the v4 DIFFERENTIAL ledger in :mod:`engine.project_db`.
+"""Check persistence for consensus runs and candidate regions.
 
-``consensus_runs`` / ``candidate_regions`` are the first persistence the
-multi-dump variance workflow — the tool's core feature — has ever had. Until v4
-a comparison produced loose ``.npy`` / ``.json`` files plus a 30-minute
-in-process dict (``api/services/consensus_session.py``) that died with the
-server, so a ranked candidate list could not be re-read, re-filtered or cited.
+Different dump lists must produce different comparison IDs, including
+lists with separators in file names. Writing the same candidate batch
+again updates the records. A failed batch rolls back.
 
-Its own file rather than more of ``tests/test_project_db.py`` for the reason
-``tests/test_project_db_ground_truth.py`` is: this is one ledger with one
-identity scheme and one conflict policy, and the questions worth asking of it
-(is the id injective? does a re-run correct or duplicate? does a half-written
-candidate list survive?) are the same handful asked of every column.
-
-The three failure modes each have a test here, because each is SILENT:
-
-1. **A non-injective id.** The identity parts are DUMP PATHS, which routinely
-   contain whatever separator a naive join would pick. Two different dump sets
-   hashing to one id means the second comparison overwrites the first and the
-   caller still gets a plausible id back. See
-   :func:`test_a_pipe_join_would_collide_and_this_one_does_not`.
-2. **A re-run that duplicates instead of correcting.** Item A3 lands its
-   ranking by re-writing an already-persisted batch with scores filled in; if
-   that appends, every candidate list doubles while still looking sorted. See
-   :func:`test_rewriting_the_same_batch_corrects_rather_than_duplicating`.
-3. **A silent zero.** Every reader returns ``[]`` and every writer ``0`` on an
-   unavailable database, so a caller cannot distinguish "nothing to write" from
-   "nothing was written". See
-   :func:`test_readers_and_writers_degrade_without_duckdb`.
+When DuckDB is unavailable, check the empty read and write results.
+These tests also cover class vocabulary and candidate ordering.
 """
 
 from unittest.mock import patch
@@ -72,11 +51,7 @@ def _consensus(db, **over):
 
 
 def _candidates():
-    """Three candidates, including the real TLS 1.2 secret at 370,672.
-
-    Its bytes classify as 22 KEY_CANDIDATE + 18 POINTER + 8 STRUCTURAL — the
-    top class dominates, which is the whole claim the workflow rests on.
-    """
+    """Return three candidate rows with measured class counts for the TLS fixture."""
     return [
         {"offset": 370672, "length": 48, "byte_class": "key_candidate",
          "mean_variance": 4210.5, "mean_entropy": 7.9, "rank": 1,
@@ -155,10 +130,9 @@ def test_candidate_regions_round_trip(tmp_path):
 
 @needs_duckdb
 def test_unranked_candidates_sort_last_not_first(tmp_path):
-    """``rank = 0`` means UNRANKED, and rank 1 is the BEST candidate.
+    """Sort unranked candidates after ranked candidates.
 
-    A plain ascending sort would therefore put every un-scored row above the
-    best scored one — the exact inversion of what the reader is for.
+    Rank zero denotes an unranked row.
     """
     with ProjectDB(tmp_path / "t.duckdb") as db:
         cid = _consensus(db)
@@ -187,13 +161,10 @@ def test_the_same_comparison_yields_the_same_id(tmp_path):
     {"pointer_max": 4000.0},
 ])
 def test_every_identity_input_changes_the_id(tmp_path, change):
-    """Each identity component is genuinely part of the key.
+    """Check that changing each identity component creates a distinct comparison.
 
-    Order is in the key because the FIRST source supplies
-    ``ConsensusVector.reference_bytes`` — reordering the same files is a
-    different comparison. The boundaries are in it because they decide the
-    histogram outright, and the alignment method because a flat-offset result
-    and a module-aligned one are not comparable.
+    The order identifies the reference dump. The class boundaries and
+    alignment method identify how the dumps were compared.
     """
     with ProjectDB(tmp_path / "t.duckdb") as db:
         assert _consensus(db) != _consensus(db, **change)
@@ -202,14 +173,9 @@ def test_every_identity_input_changes_the_id(tmp_path, change):
 
 @needs_duckdb
 def test_a_pipe_join_would_collide_and_this_one_does_not(tmp_path):
-    """The injectivity case a ``"|"`` join loses.
+    """Check that path components containing a separator produce distinct IDs.
 
-    ``["/a", "/b|/c"]`` and ``["/a|/b", "/c"]`` are two genuinely different
-    two-dump comparisons that a separator join maps to the same string, hence
-    the same id — so the second silently overwrites the first while returning a
-    plausible-looking id. ``_row_identity`` length-prefixes each part
-    (``len:value``) and a length prefix cannot contain the ``:`` that ends it,
-    so the encoding decodes unambiguously whatever a path contains.
+    The identity encodes each component with its length.
     """
     with ProjectDB(tmp_path / "t.duckdb") as db:
         left = _consensus(db, dump_paths=["/a", "/b|/c"])
@@ -221,12 +187,7 @@ def test_a_pipe_join_would_collide_and_this_one_does_not(tmp_path):
 
 @needs_duckdb
 def test_candidate_ids_are_deterministic_and_scoped_to_their_run(tmp_path):
-    """Same (run, offset, length) -> same id; a different run -> a different one.
-
-    The scoping half matters most: without ``consensus_id`` in the key, two
-    comparisons' candidates share a namespace and the second overwrites the
-    first at every shared offset.
-    """
+    """Check that candidate IDs are stable within a comparison and scoped to it."""
     with ProjectDB(tmp_path / "t.duckdb") as db:
         a = ProjectDB._candidate_identity("run-a", 370672, 48)
         assert a == ProjectDB._candidate_identity("run-a", 370672, 48)
@@ -239,11 +200,9 @@ def test_candidate_ids_are_deterministic_and_scoped_to_their_run(tmp_path):
 
 @needs_duckdb
 def test_rewriting_the_same_batch_corrects_rather_than_duplicating(tmp_path):
-    """Item A3 lands by re-writing a persisted batch with scores filled in.
+    """Update candidate scores without duplicating rows.
 
-    If that appended, every candidate list would double while still looking
-    sorted. The invariant checked here is the one that cannot be faked:
-    ``COUNT(*) == COUNT(DISTINCT consensus_id, offset, length)``.
+    The stored candidates retain one row per comparison, offset, and length.
     """
     with ProjectDB(tmp_path / "t.duckdb") as db:
         cid = _consensus(db)
@@ -271,11 +230,9 @@ def test_rewriting_the_same_batch_corrects_rather_than_duplicating(tmp_path):
 
 @needs_duckdb
 def test_a_drained_raw_count_leaves_the_connection_usable_by_ibis(tmp_path):
-    """A raw query on ``db._conn`` followed by an ibis-backed read.
+    """Check that consuming the raw query result permits a subsequent Ibis read.
 
-    ``db._conn`` is the very connection ibis reads through. DuckDB 2.0 raises
-    ``ResourceInUseException`` on any further work while a result is still
-    unfinished, so a raw read must drain (``fetchall()``) before ibis runs.
+    Both operations use the same DuckDB connection.
     """
     with ProjectDB(tmp_path / "t.duckdb") as db:
         cid = _consensus(db)
@@ -292,10 +249,9 @@ def test_a_drained_raw_count_leaves_the_connection_usable_by_ibis(tmp_path):
 
 @needs_duckdb
 def test_reopening_an_existing_db_then_reading_through_ibis(tmp_path):
-    """The schema-version read at open must not leave a result pending.
+    """Read candidate rows through Ibis after reopening the database.
 
-    Opening an EXISTING database runs ``_read_schema_version`` on the shared
-    connection; the first ibis read right after it must still work.
+    The version query must leave the shared connection available.
     """
     db_path = tmp_path / "t.duckdb"
     with ProjectDB(db_path) as db:
@@ -310,11 +266,7 @@ def test_reopening_an_existing_db_then_reading_through_ibis(tmp_path):
 
 @needs_duckdb
 def test_re_declaring_a_comparison_corrects_its_histogram(tmp_path):
-    """A second pass over the same inputs updates the counts in place.
-
-    ``created_at`` is NOT restamped: it records when the comparison was first
-    recorded, and a re-run is not a new comparison.
-    """
+    """Update an existing comparison while keeping the first creation time."""
     with ProjectDB(tmp_path / "t.duckdb") as db:
         cid = _consensus(db)
         first_seen = db.consensus_runs(consensus_id=cid)[0]["created_at"]
@@ -333,11 +285,7 @@ def test_re_declaring_a_comparison_corrects_its_histogram(tmp_path):
 
 @needs_duckdb
 def test_byte_classes_come_from_the_enum(tmp_path):
-    """``BYTE_CLASSES`` is derived from :class:`core.variance.ByteClass`.
-
-    A hand-written tuple would be a second source of truth, and the day a fifth
-    class is added the DB would reject it while the classifier emitted it.
-    """
+    """Check that database class names come from the ByteClass enum."""
     assert BYTE_CLASSES == tuple(c.name.lower() for c in ByteClass)
     assert "key_candidate" in BYTE_CLASSES
 
@@ -374,8 +322,7 @@ def test_unknown_alignment_method_is_rejected(tmp_path):
 
 @needs_duckdb
 def test_unknown_class_count_key_is_rejected(tmp_path):
-    """A silently-dropped class turns a histogram into a smaller histogram
-    that still looks complete."""
+    """Reject a histogram with an unknown class count."""
     with ProjectDB(tmp_path / "t.duckdb") as db:
         with pytest.raises(CapabilityError) as exc:
             _consensus(db, class_counts={"invariant": 1, "unknown_class": 2})
@@ -384,8 +331,7 @@ def test_unknown_class_count_key_is_rejected(tmp_path):
 
 @needs_duckdb
 def test_the_readers_reject_an_unknown_vocabulary_value_too(tmp_path):
-    """A typo'd filter would otherwise return ``[]`` — which reads exactly like
-    "this project has no VA-aligned comparisons", the answer a caller acts on."""
+    """Reject unknown filter values in both consensus and candidate reads."""
     with ProjectDB(tmp_path / "t.duckdb") as db:
         _consensus(db)
         with pytest.raises(CapabilityError):
@@ -398,12 +344,7 @@ def test_the_readers_reject_an_unknown_vocabulary_value_too(tmp_path):
 
 @needs_duckdb
 def test_a_comparison_without_dump_paths_is_rejected(tmp_path):
-    """The same collapse ``survival.dump_path`` guards against.
-
-    With no paths, every comparison in a project sharing an alignment method
-    and a boundary set resolves to ONE ``consensus_id``, each run's histogram
-    overwriting the last, with every call still returning a plausible id.
-    """
+    """Reject a consensus comparison that has no dump paths."""
     with ProjectDB(tmp_path / "t.duckdb") as db:
         with pytest.raises(CapabilityError) as exc:
             db.add_consensus_run(project_id="proj-1", dump_paths=[])
@@ -493,7 +434,7 @@ def _candidate_that_fails_to_convert():
 
 @needs_duckdb
 def test_candidate_batch_rolls_back_a_mid_batch_failure(tmp_path):
-    """Half a ranked candidate list reads downstream as a whole one."""
+    """Roll back a partially written candidate batch when one insert fails."""
     with ProjectDB(tmp_path / "t.duckdb") as db:
         cid = _consensus(db)
         db.add_candidate_regions_batch(cid, _candidates()[:1])
@@ -511,10 +452,9 @@ def test_candidate_batch_rolls_back_a_mid_batch_failure(tmp_path):
 
 @needs_duckdb
 def test_the_mid_batch_reproducer_is_not_vacuous(tmp_path):
-    """Prove the reproducer really does commit a partial batch unwrapped.
+    """Check that the database can commit part of an unwrapped candidate batch.
 
-    Without this, the rollback test above would stay green if DuckDB ever
-    became atomic per-``executemany`` and the wrapper were deleted.
+    This control confirms that the rollback test exercises a partial write.
     """
     conn = duckdb.connect(str(tmp_path / "raw.duckdb"))
     try:
@@ -530,13 +470,9 @@ def test_the_mid_batch_reproducer_is_not_vacuous(tmp_path):
 # -- the degrade-gracefully contract --------------------------------------
 
 def test_readers_and_writers_degrade_without_duckdb(tmp_path):
-    """Documented silent-zero hazard: ``0`` / ``""`` / ``[]`` mean BOTH
-    "nothing to write" and "nothing was written".
+    """Check the unavailable-database results for consensus reads and writes.
 
-    The writers are held to the same discipline as ``add_survival_batch`` — and
-    the sentinel chains safely: an unavailable ``add_consensus_run`` returns
-    ``""``, which the candidate writer then REJECTS rather than filing rows
-    under an empty scope.
+    Writes return empty results. The read methods return empty collections.
     """
     with patch("memdiver.engine.project_db.HAS_DUCKDB", False):
         from memdiver.engine.project_db import ProjectDB as PDB

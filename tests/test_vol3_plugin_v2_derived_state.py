@@ -1,9 +1,7 @@
-"""The recipe-v2 template with a memory-only oracle (R9c).
+"""Check the generated v2 plugin with a memory-only oracle.
 
-* a format whose ``SAMPLE_KIND`` is ``"none"`` loads without ``--oracle-sample``;
-* ``ctx["find"]`` searches the target's readable memory (read once per target,
-  capped hits, within the oracle budget);
-* an ``undecided`` error verdict is shown as ``unverified``, never ``rejected``.
+A sample kind of none requires no sample file. Check the search
+budget and require an undecided result to appear as unverified.
 """
 
 from __future__ import annotations

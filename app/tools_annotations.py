@@ -1,13 +1,7 @@
-"""Analysis-record producers: list, add, supersede, retract annotations.
+"""Read and update a capture's versioned analysis record.
 
-The ``annotations.*`` capabilities. Each producer is a thin, surface-agnostic
-wrapper over :class:`memdiver.analysis.record_store.AnalysisRecord` and returns
-a :class:`~memdiver.core.service_result.ServiceResult` whose payload is plain
-JSON. Bad input is RAISED as a :class:`CapabilityError`.
-
-``case_dir`` is REQUIRED on every surface for now: the Case abstraction with a
-default directory (``~/.memdiver/cases/<name>``) arrives with plan task T1.8.
-Locations are dicts as produced by ``Location.to_dict()``.
+Supply a case directory and capture ID. Give locations in serialized
+``Location`` form. Each write appends a record.
 """
 
 from __future__ import annotations
@@ -51,7 +45,7 @@ def _parse_support(support: Optional[Sequence[Dict[str, Any]]]) -> List[Support]
 
 
 def _build_entry(capture_id: str, **fields: Any) -> AnalysisEntry:
-    """Construct an entry, turning schema ``ValueError``/``TypeError`` into input errors."""
+    """Build an annotation and report schema failures as invalid input."""
     try:
         return AnalysisEntry(capture_id=capture_id, **fields)
     except (TypeError, ValueError) as exc:
@@ -69,10 +63,10 @@ def annotations_list_result(
     case_dir: str, capture_id: str, kind: Optional[str] = None,
     include_superseded: bool = False,
 ) -> "ServiceResult":
-    """Current entries of a capture (or, with ``include_superseded``, every entry).
+    """List current entries for a capture, with an optional kind filter.
 
-    Each entry carries a ``superseded`` flag; retractions are listed only when
-    ``include_superseded`` is true.
+    Set ``include_superseded`` to include historical entries and
+    retractions. Each row reports whether a later record superseded it.
     """
     record = _record(case_dir)
     superseded = {e.supersedes for e in record.entries(capture_id) if e.supersedes}
@@ -104,7 +98,11 @@ def annotations_add_result(
 def annotations_supersede_result(
     case_dir: str, capture_id: str, entry_id: str, author: str, **new_fields: Any,
 ) -> "ServiceResult":
-    """Append an entry that replaces ``entry_id``; unspecified fields are inherited."""
+    """Append a replacement for *entry_id*.
+
+    Change only supported fields. Omitted fields and fields set to
+    ``None`` keep the previous values.
+    """
     unknown = sorted(set(new_fields) - set(SUPERSEDABLE_FIELDS))
     if unknown:
         raise _invalid(f"cannot change {unknown}; allowed: {list(SUPERSEDABLE_FIELDS)}",
@@ -133,7 +131,7 @@ def _merged_fields(old: AnalysisEntry, new_fields: Dict[str, Any]) -> Dict[str, 
 def annotations_retract_result(
     case_dir: str, capture_id: str, entry_id: str, author: str, reason: str = "",
 ) -> "ServiceResult":
-    """Withdraw ``entry_id`` by appending a retraction entry (the log is never edited)."""
+    """Append a retraction for *entry_id*."""
     record = _record(case_dir)
     target = record.get(capture_id, entry_id)
     try:

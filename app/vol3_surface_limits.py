@@ -1,17 +1,15 @@
-"""Request bounds the REST and MCP surfaces put on ``vol3.exec`` and ``synth.vol3_plugin``.
+"""Apply REST and MCP limits to plugin execution and synthesis requests.
 
-Both run a ``vol`` subprocess for a remote caller, who must not be able to hold
-a server worker for hours. ``vol3.exec`` and MCP's synthesis run inside the
-request; REST's synthesis with ``full_image`` (or ``async``) runs as a
-cancellable background job (``app.pipeline.vol3_synth_task_runner``), still
-bounded here so one job cannot occupy the one-job queue for hours. The CLI and
-the library keep the producers' own (unbounded) parameters: an operator at a
-shell owns the time.
+Execution and referee runs have timeout limits. Synthesis caps the
+capture count and estimated full-image verification time.
 """
 
 from __future__ import annotations
 
-from typing import Optional, Sequence
+from pathlib import Path
+from typing import Callable, Optional, Sequence
+
+from typing_extensions import TypedDict
 
 from memdiver.core.service_errors import CapabilityError, ErrorCategory
 
@@ -19,6 +17,8 @@ from memdiver.core.service_errors import CapabilityError, ErrorCategory
 MAX_EXEC_TIMEOUT_S = 900
 #: Most dumps one synthesize request may name.
 SYNTH_MAX_DUMPS = 16
+#: Most additional process views a synthesis request can verify.
+SYNTH_MAX_FIELD_VIEWS = 4
 #: Worst-case wall time of a synthesize request's full-image ``vol`` attempts.
 SYNTH_VOL_BUDGET_S = 3600
 
@@ -64,12 +64,11 @@ REFEREE_GT_VALUE_FLAGS = frozenset({"--pid"})
 
 
 def check_referee_plugin_args(plugin_args: object) -> None:
-    """Refuse a caller spec's ``plugin_args`` beyond the allow-lists above.
+    """Check referee plugin options against the accepted flags.
 
-    A free-form argument goes straight into the ``vol`` argv: ``--oracle-sample
-    /home/u/secret`` would make the server read any file and echo value prefixes back.
-    Allowed: :data:`REFEREE_VALUE_FREE_FLAGS`, and a :data:`REFEREE_GT_VALUE_FLAGS` flag
-    followed by one or more ``@gt:<path>`` items.
+    Allow flags without values from the configured set. The
+    ground-truth value flags require one or more sidecar references.
+    Raise a capability error if an argument is unsupported.
     """
     from memdiver.engine.vol3_referee import GT_ARG_PREFIX
 
@@ -122,3 +121,92 @@ def check_synth_request(dump_paths: Sequence[str], full_image: Optional[str],
                       f"{VOL3_SUBPROC_TIMEOUT_S} s = {worst} s, over the {SYNTH_VOL_BUDGET_S} s "
                       "budget of this surface; pass fewer dumps or use the CLI",
                       "synth.vol3_plugin.vol_budget")
+
+
+class FieldProofTarget(TypedDict):
+    """A process-view descriptor and a sample for its oracle."""
+
+    view_path: str
+    sample_path: str
+
+
+class NegativeProofTarget(TypedDict):
+    """A separate capture used to check for false positives."""
+
+    dump_path: str
+
+
+def synth_verification_targets(
+    *,
+    field_views: Sequence[FieldProofTarget],
+    negative_control: Optional[NegativeProofTarget],
+    dump_paths: Sequence[str],
+    keys: Optional[list[dict]],
+    full_image: Optional[str],
+    full_image_sample: Optional[str],
+    admit_read: Callable[[str], Path],
+) -> dict:
+    """Validate and resolve the extra proof inputs using the surface's read policy.
+
+    Check the descriptor, its image and profile, and the oracle sample.
+    Record the descriptor hash so synthesis can detect changes after admission.
+    """
+    import hashlib
+
+    from memdiver.app.tools_pipeline import VOL3_SUBPROC_TIMEOUT_S
+    from memdiver.core.image.view_descriptor import ViewDescriptor, ViewKind
+    from memdiver.core.service_errors import invalid_input, require_file
+
+    if not field_views and negative_control is None:
+        return {}
+    if keys:
+        raise invalid_input("Additional proof targets currently require a single-key synthesis",
+                            "plugin.single_key_proof_required")
+    if len(field_views) > SYNTH_MAX_FIELD_VIEWS:
+        raise invalid_input(f"Select at most {SYNTH_MAX_FIELD_VIEWS} field views",
+                            "plugin.too_many_field_views")
+    attempts = len(field_views)
+    if full_image:
+        attempts += len(dump_paths) + bool(full_image_sample)
+    if attempts * VOL3_SUBPROC_TIMEOUT_S > SYNTH_VOL_BUDGET_S:
+        raise invalid_input("The selected field verifications exceed the job time budget",
+                            "synth.vol3_plugin.vol_budget")
+
+    def checked(path: str) -> Path:
+        return require_file(str(admit_read(path)), param="target", label="verification target",
+                            code="plugin.target_missing", resolve=True)
+
+    fields = []
+    seen = set()
+    for entry in field_views:
+        view = checked(entry["view_path"])
+        try:
+            digest = hashlib.sha256(view.read_bytes()).hexdigest()
+            descriptor = ViewDescriptor.read(view)
+            if hashlib.sha256(view.read_bytes()).hexdigest() != digest:
+                raise ValueError("process view changed while it was being read")
+        except (ValueError, KeyError, OSError) as error:
+            raise invalid_input("Select a readable process-view descriptor", "plugin.target_view") from error
+        if descriptor.view is not ViewKind.PROCESS:
+            raise invalid_input("Field proof requires a profiled process view", "plugin.target_view")
+        image = checked(str(descriptor.image_path(view)))
+        profile = descriptor.isf_path(view)
+        if profile is None:
+            raise invalid_input("Field proof requires a profiled process view", "plugin.target_view")
+        checked(str(profile))
+        identity = (image, descriptor.pid)
+        if identity in seen:
+            raise invalid_input("Select distinct field processes", "plugin.target_duplicate")
+        seen.add(identity)
+        sample = admit_read(entry["sample_path"]).resolve()
+        if not (sample.is_file() or sample.is_dir()):
+            raise invalid_input("Select an existing field oracle sample", "plugin.target_missing")
+        fields.append({"view_path": str(view), "sample_path": str(sample),
+                       "descriptor_sha256": digest})
+    control = None
+    if negative_control:
+        negative = checked(negative_control["dump_path"])
+        if negative.suffix.lower() != ".msl" or negative in {Path(path).resolve() for path in dump_paths}:
+            raise invalid_input("Select a separate Memory Slice negative control", "plugin.negative_control")
+        control = {"dump_path": str(negative)}
+    return {"field_views": fields, "negative_control": control}

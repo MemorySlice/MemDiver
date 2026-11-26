@@ -1,10 +1,7 @@
-"""H13: the pattern-plugin callers of the deprecated v1 generator now emit recipe v2.
+"""Check that the pattern-export paths use recipe v2 by default.
 
-Covers the shared builder (``vol3_recipe.recipe_from_pattern``), each migrated caller
-(``export_service``, ``api/routers/architect``, ``experiment_orchestration``,
-``engine.vol3_emit``), the degenerate-anchor diagnostic that replaced a refusal on the
-no-oracle emit path, ``vol3_subproc.plugin_module_name`` on a v2 plugin, the scaffold
-class-name helper that no longer imports v1, and v1's ``DeprecationWarning``.
+Cover the shared builder and callers, anchor diagnostics, class
+discovery, and the explicit v1 deprecation warning.
 """
 
 from __future__ import annotations

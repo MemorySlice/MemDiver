@@ -1,25 +1,14 @@
 /**
  * Task progress WebSocket client.
  *
- * Matches the backend ProgressBus.Event schema from
- * api/services/progress_bus.py. Events are plain JSON objects with a
- * monotonically-increasing per-task ``seq``. The client:
+ * Events are JSON objects with an increasing sequence number per task.
+ * Before opening a socket, the client asks the HTTP events route for
+ * available events after its last sequence number. It passes that updated
+ * number as `since` to the socket so replay can continue from there.
  *
- *  - Connects to ``/ws/tasks/{taskId}?since=<seq>`` so a reconnect
- *    only receives events newer than whatever it last processed.
- *  - Auto-reconnects with exponential backoff (capped) when the
- *    server closes unexpectedly and the client has NOT seen a
- *    terminal ``done`` / ``error`` event yet.
- *  - Falls back to the HTTP backfill endpoint
- *    ``/api/tasks/{taskId}/events?since=<seq>`` before re-opening the
- *    socket, because the 512-event ring buffer on the server may
- *    have rolled past the client's last-seen seq.
- *
- * ``TaskProgressEvent`` is the superset discriminated union the backend
- * can emit; consumers pick out the fields they care about. The union
- * itself, its per-``type`` payload shapes, and the ``isTaskProgressEvent``
- * runtime validation guard live in ``./progress-events`` and are
- * re-exported here so existing imports keep resolving.
+ * By default the client reconnects with a capped delay after an
+ * unexpected close. A terminal `done` or `error` event stops reconnects.
+ * HTTP backfill is best effort and uses the server's retained history.
  */
 
 export type {
@@ -78,7 +67,8 @@ export interface TaskWebSocketOptions {
 }
 
 /**
- * Reconnecting WebSocket client for ``/ws/tasks/{taskId}``.
+ * Reconnecting WebSocket client for `/ws/tasks/{taskId}`.
+ * Use a new client for each task so its replay cursor starts in that task.
  *
  * Usage:
  *

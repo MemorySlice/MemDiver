@@ -1,8 +1,7 @@
 /**
- * Typed client for the analysis-record routes (`api/routers/annotations.py`):
- * list / add / retract entries of a capture. Only what the table-rule editor
- * needs; `case_dir` is required and WRITES must live under the upload dir or
- * `~/.memdiver`.
+ * List, add or retract analysis-record entries for a capture.
+ * Supply the case directory with each request. To write entries, use a
+ * case directory under the upload root or `~/.memdiver`.
  */
 import { request } from "./client";
 

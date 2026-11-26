@@ -1,4 +1,4 @@
-"""Private-frame restriction of sibling process views for consensus (plan S4, ``frames="private"``).
+"""Restrict consensus to captured frames classified as private to a member.
 
 N sibling processes of one full image stand in for N captures. A physical frame mapped by
 two or more of them has ONE content, so it cannot hold a value that differs between them:
@@ -70,7 +70,7 @@ def validate_frames_choice(frames: str) -> None:
 # -- the wrapper ------------------------------------------------------------------------
 
 class PrivateFrameSource:
-    """A view source restricted to the captured bytes that lie in private frames."""
+    """Expose a private-only run table and delegate byte reads to the source."""
 
     def __init__(self, source: Any, spans: Iterable[ClassSpan]) -> None:
         self._source = source
@@ -236,16 +236,13 @@ class PrivateFramesReport:
 def restrict_to_private_frames(
     sources: Sequence[Any], classifier: Optional[FrameClassifier] = None,
 ) -> Tuple[List[PrivateFrameSource], PrivateFramesReport]:
-    """Wrap N process views of ONE image in :class:`PrivateFrameSource`, classified together.
+    """Restrict compatible sources to their private captured runs.
 
-    Raises ``CapabilityError`` (:data:`FRAMES_UNAVAILABLE`) unless every source is an
-    opened process view (``.mdview``) of the same image with a distinct pid.
-
-    When every source is an image-extracted ``.msl`` (one carrying the
-    ``memdiver.shareclass/1`` block) and no ``classifier`` is given, the classes come from
-    the blocks (:func:`~memdiver.core.image.msl_private_frames.classify_msl_sources`), the
-    pid from each block's subject, and no image is reopened. Raw and mixed inputs take the
-    view path above unchanged.
+    Use open process views of one image with distinct PIDs. With the
+    default classifier, a group of open MSL extractions can instead use
+    their recorded share-class blocks. That path reads the PIDs from the
+    blocks and does not reopen the image. Unsupported groups raise
+    :data:`FRAMES_UNAVAILABLE`.
     """
     if classifier is None and all_image_extracted_msl(sources):
         return _restrict_msl_sources(sources)
@@ -261,7 +258,7 @@ def restrict_to_private_frames(
 
 
 def all_image_extracted_msl(sources: Sequence[Any]) -> bool:
-    """True when every source is an open ``.msl`` whose verified segments hold a share-class block."""
+    """Return true when every source is an open ``.msl`` whose verified segments hold a share-class block."""
     if not sources:
         return False
     return all(_msl_share_map(src) is not None for src in sources)

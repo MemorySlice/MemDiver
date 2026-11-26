@@ -246,11 +246,10 @@ describe("HexRow absence is coordinate-independent", () => {
   });
 
   /**
-   * The single-dump viewer's behaviour, unchanged: its adapter maps
-   * FAILED/UNMAPPED onto the tints and CAPTURED (or a not-yet-resolved page
-   * state) onto `loading`, which is exactly what the old `"va"`-gated block
-   * did — a zero-filled non-captured byte still tints, but no longer prints
-   * its fabricated `00`: it prints `--` (hex) and `.` (ASCII).
+   * Check how the single-dump viewer paints an absent page.
+   *
+   * Failed and unmapped pages keep their tints. The display shows
+   * `--` for hex and `.` for ASCII in place of padding bytes.
    */
   it("keeps the single-dump va behaviour byte for byte", () => {
     const { container } = renderRow({

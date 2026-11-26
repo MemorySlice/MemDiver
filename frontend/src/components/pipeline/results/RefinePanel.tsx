@@ -16,6 +16,7 @@ export function RefinePanel() {
   const { t } = useTranslation("pipeline");
   const taskId = usePipelineStore((s) => s.taskId);
   const hits = usePipelineStore((s) => s.hits);
+  const selectedHit = usePipelineStore((s) => s.selectedHit);
   const history = usePipelineStore((s) => s.convergenceHistory);
   const loading = usePipelineStore((s) => s.refineLoading);
   const addPoint = usePipelineStore((s) => s.addConvergencePoint);
@@ -44,9 +45,9 @@ export function RefinePanel() {
       // Update the hex store neighborhood overlay with fresh variance.
       // ``fields`` now arrives on the refine response (server-inferred);
       // no client-side recompute.
-      if (resp.hit_neighborhoods.length > 0) {
-        const nh = resp.hit_neighborhoods[0];
-        const hit = hits[0];
+      const hit = hits[selectedHit];
+      const nh = resp.hit_neighborhoods.find((row) => row.offset === hit?.offset);
+      if (nh && hit) {
         useHexStore.getState().setActiveNeighborhoodOverlay({
           hitOffset: hit.offset,
           hitSize: hit.size,

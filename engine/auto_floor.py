@@ -1,24 +1,14 @@
-"""Automated, ground-truth-free variance-floor selection (``memdiver auto-floor``).
+"""Order candidate verification by window variance and report an oracle verdict.
 
-Reframes ``phi_search`` from a *correctness gate* into a *search-ordering
-cursor*: the decryption oracle (AEAD tag ⇒ false-accept ≈ 2**-128) is the real
-correctness arbiter, so the variance floor only decides the ORDER in which
-candidates are oracle-tested — never whether a tested candidate is accepted.
-Every variance-estimation error therefore degrades to extra latency, not a miss.
+Generate candidates with the entropy and alignment filters. Test
+those candidates in descending variance order. Report ``RECOVERED``
+for a verified candidate in the default floor's set and
+``FLOOR_WAS_TOO_HIGH`` for a verified candidate outside that set.
+The default set also includes its density filter.
 
-The procedure computes the *maximal* candidate set once (the entropy+alignment
-set, i.e. variance floor disabled), ranks candidates by window variance, and
-oracle-tests best-first until a hit or exhaustion. It emits exactly one verdict:
-
-    RECOVERED           - key verified at variance >= the shipped default floor
-    FLOOR_WAS_TOO_HIGH  - key verified only BELOW the default floor (footnote-2)
-    ABSENT              - oracle rejected the ENTIRE maximal set (qualified by
-                          coverage + filter-recall when known)
-    INCONCLUSIVE        - a diagnostic gate failed (oracle / coverage / target)
-
-``phi*`` (the hit's variance) and a data-driven recommended floor ``phi0`` are
-reported so the analyst never has to guess a floor.  See the paper section
-"Robustness of the offset-correspondence assumption".
+A completed search with no hit can report ``ABSENT`` within the
+recorded assumptions. An unmet search precondition or incomplete
+coverage can make the result ``INCONCLUSIVE``.
 """
 from __future__ import annotations
 
@@ -116,6 +106,11 @@ class FloorPoint:
 
 @dataclass
 class AutoFloorResult:
+    """Report an oracle verdict and the variance floors investigated.
+
+    A negative verdict applies to the search assumptions in this result.
+    It does not establish that the capture contains no copy of the key.
+    """
     verdict: str
     key_hex: Optional[str] = None
     offset: Optional[int] = None

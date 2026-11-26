@@ -1,12 +1,8 @@
 import type { KeyMaterial } from "./types";
 
 /**
- * Wire fields (`passphrase`, `key_hex`, `kem_key_hex`) for the key material
- * the caller actually supplied; blank values are dropped. Callers put the
- * result in a POST body or multipart form, never in a query string.
- *
- * Its own module (not `client.ts`) so tests that mock `@/api/client` keep
- * the real encoding in `dump-import.ts`.
+ * Format the supplied key material for a POST body or multipart form.
+ * Keep passphrase whitespace, trim the hex fields and omit empty values.
  */
 export function keyMaterialWire(km?: KeyMaterial): Record<string, string> {
   return {

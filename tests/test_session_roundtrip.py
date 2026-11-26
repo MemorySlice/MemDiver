@@ -1,9 +1,6 @@
-"""Backend round-trip regression test for the /api/sessions/ endpoint.
+"""Round-trip a session with every data field set to a non-default value.
 
-Posts a SessionPayload with all 32 data fields populated with non-default
-values, then GETs the saved session back and asserts field equality. This
-is the guard against the silent-field-drop class of bug flagged in
-.claude-work/plans/curried-jumping-lantern.md (PR 1 Session round-trip).
+Post the payload and read it back. Compare the saved fields.
 """
 
 from __future__ import annotations

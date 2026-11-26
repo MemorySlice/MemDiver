@@ -4,16 +4,10 @@ import type { AlignmentReport } from "@/api/candidates";
 import { warningsNotCoveredBy } from "@/api/diagnostics";
 
 /**
- * How the N dumps were compared, and what that cost.
+ * Show how the server aligned the dumps and how much data it compared.
  *
- * The method is shown ALWAYS: an analyst reading a variance number has to know
- * whether byte 0 was compared to byte 0 (flat file offset) or to the same byte
- * of the same module (ASLR-invariant), because the two answer different
- * questions. The warnings are the loud half — non-empty exactly when the
- * comparison is questionable (the flat fallback ran on dumps of differing
- * size, or an aligned path kept too little to be representative). On an
- * equal-sized phase series the array is empty and the banner stays
- * informational rather than alarming, which is the whole point of it.
+ * Display the selected alignment method on every report. Display any
+ * warnings returned by the server.
  */
 export const CandidateAlignmentBanner = memo(function CandidateAlignmentBanner({
   report,

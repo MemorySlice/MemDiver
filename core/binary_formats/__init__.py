@@ -1,1 +1,1 @@
-"""Binary format structure definitions for ELF, PE, and Mach-O."""
+"""Describe binary formats and provide their detection and parsing support."""

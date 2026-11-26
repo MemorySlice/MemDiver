@@ -1,47 +1,17 @@
-"""Real-data gate of Go span pairing (R2 steps 3 + 4), captures v2b and v2c.
+"""Check Go span pairing on gocryptfs captures v2b and v2c.
 
-``MEMDIVER_SECRETS_CORPUS`` = absolute path of the acquired-secrets capture dir
-(unset -> skipped). The three gocryptfs daemons of each stem are built with
-``module_relative`` + ``propagate=True``, ranked with ``entropy_from="all"`` and
-the non-invariant classes query (structural, pointer, key_candidate), in EVERY
-member order. A ground-truth master-key occurrence is mapped into the slab with
-the member's own VA (``_walk_va_window``). Measured 2026-11-13 (``-s`` prints it).
+Set ``MEMDIVER_SECRETS_CORPUS`` to the directory with both captures,
+their symbol profiles, and their ground-truth files. For each capture,
+build module-relative consensus with propagation in every member order.
+Project each known master-key address into the slab and rank the
+non-invariant regions by entropy.
 
-Step 4 (object precedence + shift pairing):
-
-=====  =====  ===========================  ==============================  =====
-stem   pid    occurrence (VA)              covering row (only)             rank
-=====  =====  ===========================  ==============================  =====
-v2b    11970  0xc000096220 / 0xc0000964a0  go_span free #4 / #9            5/6
-v2b    12011  0xc0000ba220 / 0xc0000ba4a0  go_span free #4 / #9            5/6
-v2b    12056  0xc0000ba220 / 0xc0000ba4a0  go_span free #4 / #9            5/6
-v2c    11989  0xc00001a1a0 / 0xc00001a420  go_span free #3 / #8 @shift     11/12
-v2c    12032  0xc00001a2a0 / 0xc00001a520  go_span free #3 / #8 @shift     11/12
-v2c    12075  0xc00001a2a0 / 0xc00001a520  go_span free #3 / #8 @shift     11/12
-=====  =====  ===========================  ==============================  =====
-
-* v2b: the positional ``anon:va:`` rows of page 0xc0000ba000 no longer pair
-  12011/12056's key with 11970's unrelated bytes -- every VA a span row covers
-  in any member left the positional slab (object precedence).
-* v2c: 11989's key span (1 live slot, key in slots 3/8) now pairs with the
-  others' (3 live slots, key in 5/10) by similarity under a slot shift of +2
-  (``#3@shift=0,2,2``). Ranks 1-10 are other freed slots of the same key spans
-  (gocryptfs' derived-key residue) plus a span-13 residue, two positional rows
-  -- the master key itself ranks 11/12, one place short of the top-10 target.
-
-Step 3 (before) was: v2b 11/12, 4/9, 4/9; v2c 169/170, 14/19, 14/19, with:
-
-* v2b: the key span (spanclass 21, live slots 0-1) pairs by signature in all
-  three daemons and every key copy is covered by a ``span:21:..#4`` / ``#9``
-  row; 11970's copies rank 11/12 because six positional ``anon:va:`` rows of
-  page 0xc0000ba000 outrank them -- VA-identical keying pairs 12011/12056's
-  key span with 11970's unrelated bytes at the same VA. Without the Go arena's
-  ``anon:va:`` keys every copy ranks 5/6 in every order (scratch experiment):
-  span pairing must supersede the positional rows of the spans it pairs.
-* v2c: the key spans do not share a signature. 11989's span has 1 live slot,
-  12032/12075's have 3 (its allocation history is two objects shorter: its
-  keys sit in slots 3/8, theirs in 5/10), so exact signature pairing cannot
-  pair them; a similarity match with a slot shift would be needed.
+In the 2026-11-13 measurement, signature pairing and object precedence
+put both v2b copies at ranks 5 and 6 for every daemon. The v2c spans
+require a slot shift of two. Their copies reach ranks 11 and 12, just
+outside the top ten. The tests pin these ranks and the covering free
+slots. Positional rows must give way where the span rows cover the same
+bytes.
 """
 
 from __future__ import annotations

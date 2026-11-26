@@ -49,12 +49,10 @@ _logger = logging.getLogger("memdiver.api")
 
 
 def _capability_error_handler(request: Request, exc: CapabilityError) -> JSONResponse:
-    """Translate a propagating :class:`CapabilityError` into an HTTP response.
+    """Map a capability error to its structured HTTP status and body.
 
-    This is the API adapter's single global translation point: any core/app/
-    service layer that raises the transport-agnostic ``CapabilityError`` gets a
-    structured HTTP response here, so those layers never import ``fastapi``.
-    Internal-category errors are logged with a traceback for diagnostics.
+    Log internal errors and give memory budget failures their dedicated
+    response.
     """
     if exc.category is ErrorCategory.INTERNAL:
         _logger.exception("unhandled internal capability error: %s", exc.message)
@@ -88,7 +86,7 @@ def _validation_error_handler(request: Request, exc: RequestValidationError) -> 
 
 @asynccontextmanager
 async def _lifespan(app: FastAPI):
-    """Startup / shutdown lifecycle for the FastAPI app."""
+    """Start and close the task manager, oracle registry, and shared readers."""
     settings = get_settings()
     logger.info("MemDiver API starting on %s:%d", settings.host, settings.port)
     # NOTE: upload_dir is deliberately NOT created here. It is
@@ -169,7 +167,7 @@ async def _lifespan(app: FastAPI):
 
 
 def create_app() -> FastAPI:
-    """Build and return the configured FastAPI application."""
+    """Build the API with its configured routes, middleware, and frontend mounts."""
     # Logging is configured by ENTRYPOINTS, not as an import side-effect of
     # core. setup_logging() is idempotent (it never adds a duplicate handler),
     # so building the app more than once — as the test suite does — is safe.
@@ -250,7 +248,7 @@ def create_app() -> FastAPI:
 
     @app.get("/health")
     def health() -> dict:
-        """Liveness/readiness check. Always reachable, even with a token set."""
+        """Report that the HTTP application responds."""
         return {"status": "ok"}
 
     from memdiver.api.routers import (

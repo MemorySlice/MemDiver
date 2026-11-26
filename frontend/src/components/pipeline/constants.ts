@@ -1,10 +1,4 @@
-/**
- * Magic-string constants for pipeline artifacts + stage names.
- *
- * These match the names the backend registers in
- * ``engine/pipeline_runner.py``. Any new artifact the worker produces
- * must land here first so the UI has a single place to key off.
- */
+/** Names used by the pipeline worker for stage events and artifacts. */
 
 export const ARTIFACT_NAMES = {
   CONSENSUS_VARIANCE: "consensus_variance",

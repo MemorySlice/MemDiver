@@ -1,29 +1,10 @@
-"""Export compute — single source of truth for the pattern-export pipeline.
+"""Export byte patterns from two or more memory dumps.
 
-This module is the ``app``-layer home of the consensus → volatile-region →
-static-check → pattern-generate → export pipeline that backs the
-``memdiver export`` CLI command, the ``POST /api/analysis/auto-export`` HTTP
-route, and the ``export_pattern`` MCP tool. It was relocated here (from
-``api/services/analysis_service.py``) so the shared compute lives DOWN in the
-``app`` layer next to its producer (:func:`memdiver.app.tools_pipeline.export_pattern`)
-instead of the ``app`` producer importing UP into ``api/services``. The old
-module now re-exports these symbols as a backward-compatible shim.
-
-The two historical bugs this pipeline closed (documented on the original
-module) remain closed here — nothing in this move changed behavior:
-
-- The API used to call ``ConsensusVector.build(paths)`` — flat file bytes —
-  producing KEY_CANDIDATE offsets into the MSL binary layout rather than
-  memory, so the exported pattern was unusable for locating the key at
-  runtime.
-- The CLI called ``build_from_sources`` (the correct ASLR-aware path) but
-  forgot to open the DumpSource objects, crashing on every MSL input.
-
-Both are handled by :func:`auto_export_pattern`, which opens every source
-through a proper context-manager lifecycle, uses ``build_from_sources`` so the
-consensus offsets are memory-relative (ASLR-invariant), and derives the static
-mask and reference bytes from the consensus vector itself.
-"""
+The CLI, HTTP API, and MCP export tool share this implementation. The
+automatic path builds a consensus from open dump sources. Its offsets
+refer to the consensus projection. Use the manual path for a shared
+source offset or the located path for windows with different offsets.
+Close the sources before rendering the pattern."""
 
 from __future__ import annotations
 
@@ -44,17 +25,10 @@ logger = logging.getLogger("memdiver.app.export_service")
 
 
 class AnalysisServiceError(CapabilityError, ValueError):
-    """Base class for user-correctable service errors.
+    """Report an export error with a category and an HTTP status hint.
 
-    Carries an integer ``status`` hint so HTTP transports can translate
-    directly to an appropriate response code without the service layer
-    having to import from ``fastapi``.
-
-    Re-based onto the transport-agnostic :class:`CapabilityError` so the
-    same error carries an :class:`ErrorCategory` for non-HTTP transports,
-    while ``ValueError`` is retained in the bases to preserve the historic
-    ``except ValueError`` / ``isinstance(err, ValueError)`` contract.
-    """
+    The ValueError base preserves the public exception contract for callers
+    that catch invalid inputs as ValueError."""
 
     def __init__(
         self,
@@ -103,15 +77,11 @@ class NoVolatileRegionsError(AnalysisServiceError):
 
 
 class KeyNotFoundError(AnalysisServiceError):
-    """The requested key bytes were not located in any searched dump.
+    """Report that key location returned no match.
 
-    Distinct from :class:`NoVolatileRegionsError`: that one means the variance
-    analysis found nothing worth exporting, while this one means the caller
-    handed us a concrete secret and no dump we could actually read contained
-    it. Carrying the ``verdict`` keeps the honest three-valued answer of
-    :mod:`memdiver.engine.key_location` intact all the way to the surface —
-    ``"not_searched"`` must never be presented as a proven absence.
-    """
+    Use the verdict to distinguish a completed search from a search with
+    insufficient readable coverage. A verdict of ``not_searched`` leaves
+    the presence of the key unknown."""
 
     def __init__(
         self,
@@ -171,39 +141,20 @@ def auto_export_pattern(
     key_material: Dict[str, Any] | None = None,
     force: bool = False,
 ) -> Dict[str, Any]:
-    """Run the full auto-export pipeline and return the export payload.
+    """Export a pattern around the largest volatile region.
 
-    Args:
-        dump_paths: Paths to the N input dumps. Must contain at least 2.
-        fmt: Output format — one of ``SUPPORTED_FORMATS``.
-        name: Pattern name.
-        align: When True use ``get_aligned_candidates``; otherwise
-            ``get_volatile_regions``.
-        context: Static-anchor bytes of padding on each side of the
-            detected volatile region.
-        min_static_ratio: Minimum ratio of static bytes required for a
-            pattern to be emitted by ``PatternGenerator``.
-        key_material: Optional decryption kwargs (``key``/``passphrase``/
-            ``kem_private_key``) forwarded to ``open_dump`` so encrypted
-            ``.msl`` inputs can be read (spec §10).
-        force: Bypass the consensus memory-budget guard (otherwise a
-            ``CapabilityError`` ``code="memory_budget_exceeded"`` is raised
-            when the estimate exceeds the budget).
+    Open at least two dumps and build a consensus. With ``align=True``,
+    select from the aligned candidate list. Otherwise, select from volatile
+    regions at least 16 bytes long. Pad the selected region by ``context``
+    bytes on each side within the consensus bounds. Treat zero-variance
+    bytes as static and enforce ``min_static_ratio``.
 
-    Returns:
-        A dict with keys ``format``, ``content``, ``pattern`` and
-        ``region``, matching the shape the ``/auto-export`` HTTP route
-        returned before PR 4. The ``region`` sub-dict carries
-        ``offset``, ``length``, ``key_start``, ``key_end`` — all
-        memory-relative offsets into the consensus vector (i.e. into the
-        aligned-page space for native MSL inputs or into the flat-file
-        space for raw inputs).
+    Set ``key_material`` to the decryption arguments for ``open_dump``.
+    Set ``force`` to bypass the consensus memory-budget check.
 
-    Raises:
-        AnalysisServiceError: on user-correctable errors. Each subclass
-            exposes a ``status`` attribute that HTTP transports can map
-            directly to an HTTP status code.
-    """
+    Return ``format``, ``content``, ``pattern``, and ``region``. The
+    region contains ``offset``, ``length``, ``key_start``, and the
+    exclusive ``key_end`` in the consensus projection."""
     from memdiver.architect.pattern_generator import PatternGenerator
 
     paths = [Path(p) for p in dump_paths]
@@ -313,28 +264,17 @@ def manual_export_pattern(
     min_static_ratio: float = 0.3,
     key_material: Dict[str, Any] | None = None,
 ) -> Dict[str, Any]:
-    """Export a pattern from a user-specified offset + length.
+    """Export a pattern from the same byte range in each dump.
 
-    This is the manual counterpart to ``auto_export_pattern``. The user
-    already knows where the key is (e.g. from previous analysis or from
-    a reverse-engineering session) and passes the offset explicitly.
+    Read the requested range using each source's default view. For MSL,
+    the default is the flattened memory projection. For raw dumps, it
+    is the file byte stream. Supply decryption arguments in
+    ``key_material`` for encrypted MSL inputs.
 
-    The region is read through each dump's DumpSource memory projection
-    (``open_dump(...).read_range``): the flattened VAS view for ``.msl``
-    inputs and raw bytes for ``.dump`` inputs. This means the user's offset
-    is interpreted in the SAME space MemDiver presents offsets in (memory
-    for ``.msl``), and it lets ``key_material`` decrypt encrypted ``.msl``
-    containers — the previous implementation read raw file bytes via
-    ``StaticChecker.check`` and silently ignored any supplied key.
-
-    Args:
-        key_material: Optional decryption kwargs (``key``/``passphrase``/
-            ``kem_private_key``) forwarded to ``open_dump`` so encrypted
-            ``.msl`` inputs can be read (spec §10).
-
-    Raises the same ``AnalysisServiceError`` subclasses as the auto path
-    on user-correctable errors.
-    """
+    Compare the windows byte by byte and require ``min_static_ratio``.
+    The returned region treats its entire requested length as the key span.
+    Use :func:`located_export_pattern` to specify a key span within
+    a window or give each dump a different start offset."""
     from memdiver.architect.pattern_generator import PatternGenerator
     from memdiver.architect.static_checker import StaticChecker
 
@@ -410,64 +350,21 @@ def located_export_pattern(
     view: Optional[str] = None,
     return_regions: bool = False,
 ) -> Dict[str, Any]:
-    """Export a pattern from a PER-DUMP window around an already-located key.
+    """Export a pattern from windows around an already-located key.
 
-    This is the third export path, and the one the key-location workflow needs.
-    ``manual_export_pattern`` reads the SAME ``offset`` out of every dump, which
-    is only correct when the key sits at the same offset everywhere. Once a key
-    has actually been located per dump (see
-    :func:`memdiver.engine.key_location.locate_key_across_dumps`) each dump has
-    its OWN window start, and comparing byte ``i`` of window A against byte
-    ``i`` of window B is what makes the staticness measurement meaningful.
+    Give at least two ``(dump_path, window_start)`` pairs. Put the
+    reference dump first. Read ``length`` bytes from each start and
+    compare bytes at equal positions within the windows. The key span
+    starts at ``key_offset`` and has a length of ``key_length``.
+    Keep the span within the window.
 
-    It is ``manual_export_pattern``'s body with exactly two substantive
-    differences:
+    Supply decryption arguments in ``key_material``. Set ``view`` to
+    override the sources' default byte views. Format the pattern as
+    ``fmt`` and require ``min_static_ratio`` static bytes.
 
-    1. one window start PER DUMP instead of one shared ``offset``;
-    2. the real ``key_offset`` is forwarded to the renderer instead of the
-       hardcoded ``0`` the manual path uses (there the caller's offset IS the
-       key start, so the key begins at pattern offset 0; here the window is
-       padded with static-anchor context on both sides).
-
-    The ``ExitStack`` + ``open_dump`` lifecycle is unchanged, which is what
-    keeps ``.msl`` offsets memory-relative and lets encrypted containers
-    decrypt.
-
-    Args:
-        windows: ``(dump_path, window_start)`` pairs, **REFERENCE DUMP FIRST**
-            — the first window supplies ``reference_bytes``, so its order is
-            load-bearing, exactly as in ``StaticChecker.check_regions``.
-        length: Window length in bytes, identical for every dump (the byte-wise
-            comparison is positional).
-        key_offset: Where the key starts INSIDE the window, i.e.
-            ``key_absolute - window_start``.
-        key_length: Length of the key bytes inside the window.
-        min_static_ratio: Minimum static-byte ratio; below it
-            ``PatternGenerator.generate`` returns ``None`` and this raises
-            :class:`InsufficientStaticError`.
-        key_material: Optional decryption kwargs forwarded to ``open_dump``.
-        view: Byte view to read. Forwarded to ``read_range`` **only when
-            supplied**, so each source keeps its own default view (``"raw"``
-            for raw/regioned sources, ``"vas"`` for ``.msl``).
-        return_regions: Also return the raw window bytes, so a caller can build
-            the window hex view without a second read.
-
-    Returns:
-        ``{format, content, pattern, region, static_mask}`` — plus ``regions``
-        when *return_regions*. ``static_mask`` is returned unconditionally so a
-        caller can compute the staticness of the KEY SPAN itself
-        (``static_mask[key_offset:key_offset + key_length]``) without re-running
-        the check.
-
-    Raises:
-        TooFewDumpsError: for fewer than two windows. This is not a formality:
-            ``StaticChecker.check_regions([one_region])`` never enters its
-            comparison loop and returns ``[True] * len(reference)``, i.e. a
-            silent ``static_ratio == 1.0`` and a perfect-looking pattern
-            derived from a single dump. A one-dump "static" mask is meaningless.
-        AnalysisServiceError: on the other user-correctable errors, each
-            carrying a ``status`` an HTTP transport can map directly.
-    """
+    Return the format, rendered content, pattern, and reference region.
+    The result also includes the static mask. Set ``return_regions``
+    to include the read windows in input order."""
     from memdiver.architect.pattern_generator import PatternGenerator
     from memdiver.architect.static_checker import StaticChecker
 
@@ -557,21 +454,10 @@ def _render_content(
     key_offset: int | None = None,
     key_length: int | None = None,
 ) -> str:
-    """Dispatch pattern dict to the requested exporter.
+    """Render a pattern as YARA, JSON, or a Volatility 3 plugin.
 
-    ``key_offset``/``key_length`` locate the key bytes *inside* the exported
-    pattern, so a consumer of the rule knows which slice of a hit is the key
-    rather than only that the surrounding structure matched. Both are
-    forwarded to the YARA exporter, which emits them as meta lines only when
-    supplied.
-
-    Note that on the MANUAL export path the caller's offset IS the key start
-    (``key_start == offset``), so ``key_offset`` is 0 there -- the pattern has
-    no static-anchor context prepended. The auto path (which pads the detected
-    volatile region with ``context`` bytes on each side) and the located path
-    (:func:`located_export_pattern`, whose per-dump window is centred on an
-    already-located key) both produce a non-zero ``key_offset``.
-    """
+    The YARA and Volatility renderers receive the key offset and length
+    within the pattern. For a manual export, the key offset is zero."""
     if fmt == "yara":
         from memdiver.architect.yara_exporter import YaraExporter
 
@@ -592,13 +478,12 @@ def _render_content(
 
 def _render_vol3_plugin(pattern: Dict[str, Any], key_offset: Optional[int],
                         key_length: Optional[int]) -> str:
-    """The recipe-v2 plugin for *pattern* (``architect.vol3_recipe.recipe_from_pattern``).
+    """Render a Volatility 3 plugin from a version 2 pattern recipe.
 
-    ``key_offset``/``key_length`` become the recipe's decoder, so the plugin, its
-    embedded YARA rule and its ``.recipe`` agree on which slice of a hit is the key
-    (the v1 generator once reported the whole padded window as the key). Absent, the
-    pattern's own locator is used, else offset 0 and the whole pattern. A pattern the
-    recipe refuses (no anchor, key outside the pattern) is an INVALID_INPUT."""
+    Use the supplied key span for the recipe decoder. Without an
+    explicit span, use the pattern locator if available, or use the
+    entire pattern. Report recipe validation errors as
+    :class:`AnalysisServiceError`."""
     from memdiver.architect import vol3_recipe
 
     try:

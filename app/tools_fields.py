@@ -1,11 +1,4 @@
-"""App-layer producer for neighborhood field inference.
-
-Thin wrapper around :func:`engine.vol3_emit.extract_inferred_fields` (which
-itself calls ``PatternGenerator.infer_fields``) so every surface shares the
-same static / dynamic / key_material segmentation of a hit's neighborhood
-variance profile. This is the authoritative producer the frontend consumes
-instead of re-porting ``infer_fields`` in TypeScript.
-"""
+"""Infer fields from variance around a finding using the plugin emitter's rules."""
 
 from __future__ import annotations
 

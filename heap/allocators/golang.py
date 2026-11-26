@@ -1,37 +1,22 @@
-"""Go runtime heap: symbol-free ``mspan`` discovery and object lookup.
+"""Find Go runtime spans and object slots in captured process memory.
 
-Go keeps its heap metadata out of band: objects in the arena
-(``0xc000000000`` on amd64) carry no headers, and the ``mspan`` records that
-describe each span live in anonymous NON-arena memory. This parser finds
-them without symbols:
+The runtime stores allocation metadata in ``mspan`` records outside the
+heap arenas. This parser supports 64-bit runtime layouts. It can use
+captured build information, but it does not require symbols.
 
-1. ARENAS — anonymous ``rw-`` mappings at a Go arena hint
-   (:func:`~.golang_runtime.is_arena_hint`); a 64 MiB-aligned anonymous
-   mapping elsewhere counts only when at least
-   :data:`UNHINTED_ARENA_MIN_SPANS` validated spans start in it.
-2. VERSION — the ``\\xff Go buildinf:`` header in the executable's mapped
-   memory picks the default :class:`~.golang_runtime.RuntimeProfile`.
-3. SCAN — every captured non-arena anonymous ``rw-`` qword pair
-   ``(startAddr, npages)`` that looks like a span start is decoded under
-   every profile; a record counts only when it breaks none of the rules of
-   :func:`~.golang_runtime.profile_violations`. The profile that validates
-   the most records wins (the version's default on a tie), so an unknown
-   or experiment-modified build still gets the right layout.
-4. INDEX — the runtime's own ``heapArena.spans`` page -> ``*mspan`` table
-   is located by voting: each validated record's address, found where it
-   starts a run of equal qwords, votes for ``table = hit - 8 * page_index``.
-   Every entry of a located table is re-decoded and re-validated; those
-   spans are authoritative (``source="table"``), scan-only spans fill in
-   where no table was captured.
+First, identify candidate arenas and scan the captured anonymous writable
+mappings for span records. Validate each record against the mappings and
+runtime profiles. The profile with the most valid records wins. The build
+version's default profile breaks a tie.
 
-:class:`GoHeap` then answers :meth:`GoHeap.object_at` with the slot's
-allocation state from ``freeindex`` and ``allocBits`` (``mspan.isFree``).
-FREE slots are enumerated too (:meth:`GoHeap.iter_objects`): stale
-secrets sit in swept, freed slots.
+Next, use the validated records to locate the runtime's
+``heapArena.spans`` tables. Decode and validate the entries from those
+tables. Use scan-only records to fill gaps where valid table entries are
+unavailable. Keep an unhinted arena only if it has enough valid spans.
 
-A dump without runtime metadata (an arena-only ``.msl`` slice) yields an
-empty :class:`GoHeap` with a diagnostic, never a guess. Only 64-bit
-runtimes are supported.
+:class:`GoHeap` uses the allocation cursor and bitmap to classify slots.
+A capture with only arena bytes can return an empty heap with diagnostics
+because it lacks the span metadata.
 """
 
 from __future__ import annotations
@@ -80,7 +65,7 @@ _Run = Tuple[int, int]
 
 
 def captured_runs(memory: VaMemory) -> List[_Run]:
-    """VA-sorted, merged ``(va, length)`` of every byte the dump captured."""
+    """Return virtual-address runs for the captured bytes in ascending address order."""
     if memory.base_va is not None:
         return [(memory.base_va, int(getattr(memory.source, "size", 0)))]
     pieces = memory.view_window_segments(0, _WHOLE_VIEW, "vas")
@@ -107,7 +92,7 @@ class _Captured:
         self._dtype = np.dtype("<u8" if self.little else ">u8")
 
     def region_pieces(self, regions: Iterable[MappedRegion]) -> Iterator[Tuple[int, bytes]]:
-        """``(va, bytes)`` of every captured stretch inside *regions*."""
+        """Yield the virtual address and bytes of each readable run inside *regions*."""
         for start, length in self.clipped(regions):
             data = self.memory.read(start, length)
             if data is not None:
@@ -120,7 +105,7 @@ class _Captured:
         return self.memory.read(va, length)
 
     def clipped(self, regions: Iterable[MappedRegion]) -> Iterator[_Run]:
-        """Captured ``(va, length)`` stretches inside *regions* (no reads)."""
+        """Yield the intersections of captured runs and *regions* without reading bytes."""
         for region in regions:
             for va, length in self.runs:
                 start, stop = max(va, region.va), min(va + length, region.end)
@@ -128,7 +113,7 @@ class _Captured:
                     yield start, stop - start
 
     def resident_pages(self, regions: Iterable[MappedRegion]) -> Set[int]:
-        """8 KiB Go pages of *regions* with at least one captured byte."""
+        """Return the starts of Go pages that intersect captured bytes in *regions*."""
         pages: Set[int] = set()
         for start, length in self.clipped(regions):
             pages.update(range(start - start % PAGE_SIZE, start + length, PAGE_SIZE))
@@ -145,7 +130,7 @@ def _is_anonymous_rw(region: MappedRegion) -> bool:
 
 @dataclass(frozen=True)
 class _Regions:
-    """The mappings a Go heap parse cares about."""
+    """Store candidate arenas and the mappings to scan for runtime metadata."""
 
     hinted: Tuple[MappedRegion, ...]      # arena mappings at a Go arena hint
     unhinted: Tuple[MappedRegion, ...]    # other 64 MiB-aligned anonymous rw-
@@ -181,7 +166,7 @@ def _buildinfo_search_order(regions: Sequence[MappedRegion]) -> List[MappedRegio
 
 
 def find_go_version(memory: VaMemory, regions: Sequence[MappedRegion]) -> Optional[str]:
-    """The Go version in the first ``.go.buildinfo`` header found, or ``None``."""
+    """Return the first readable Go build version from captured module mappings."""
     return _find_version(_Captured(memory), regions)
 
 
@@ -259,7 +244,7 @@ def _choose_profile(records: Dict[int, bytes], ranges: Sequence[Tuple[int, int]]
 
 @dataclass
 class _TableIndex:
-    """What the located ``heapArena.spans`` tables say."""
+    """Store the located span tables, validated spans, and readable page entries."""
 
     bases: Dict[int, Tuple[int, int]] = field(default_factory=dict)  # key -> (va, votes)
     spans: List[GoSpan] = field(default_factory=list)
@@ -299,7 +284,7 @@ def _best_bases(votes: Counter) -> Dict[int, Tuple[int, int]]:
 
 
 def _read_paged(cap: _Captured, va: int, length: int) -> Iterator[Tuple[int, bytes]]:
-    """``(va, bytes)`` of *length* bytes at *va*, 4 KiB pieces on a gap."""
+    """Read the whole range if available. Otherwise yield readable 4 KiB pieces."""
     whole = cap.read(va, length)
     if whole is not None:
         yield va, whole
@@ -380,7 +365,7 @@ def _index_tables(cap: _Captured, bases: Dict[int, Tuple[int, int]],
 
 
 def _merge_spans(table: Sequence[GoSpan], scanned: Sequence[GoSpan]) -> Tuple[List[GoSpan], int]:
-    """Table spans plus every scan span not overlapping one; conflict count."""
+    """Keep table spans and add nonoverlapping scan spans. Count rejected overlaps."""
     merged = sorted(table, key=lambda s: s.start)
     known = {span.va for span in merged}
     conflicts = 0
@@ -451,6 +436,7 @@ class GoObject:
     alloc_state: str
 
     def offset_of(self, va: int) -> int:
+        """Return the byte displacement from the start of the slot."""
         return va - self.start
 
 
@@ -476,7 +462,7 @@ class GoHeap:
         self._starts = [s.start for s in self.spans]
 
     def span_at(self, va: int) -> Optional[GoSpan]:
-        """The span whose ``[start, start + npages * 8 KiB)`` holds *va*."""
+        """Return the span that contains *va*, or ``None``."""
         idx = bisect.bisect_right(self._starts, va) - 1
         if idx >= 0 and self.spans[idx].contains(va):
             return self.spans[idx]
@@ -489,7 +475,7 @@ class GoHeap:
         return None if index is None else self._object(span, index)
 
     def iter_objects(self, span: GoSpan) -> Iterator[GoObject]:
-        """Every slot of *span*, allocated and free alike, in address order."""
+        """Yield every slot in address order, including slots with unknown state."""
         for index in range(span.object_count):
             yield self._object(span, index)
 
@@ -507,7 +493,7 @@ class GoHeap:
 
     def to_heap_layout(self, max_chunks: int = 200_000,
                        selects: Optional[Callable[[MappedRegion], bool]] = None) -> HeapLayout:
-        """The heap as a :class:`HeapLayout`: one chunk per object slot."""
+        """Return one chunk per selected slot, up to *max_chunks*."""
         return _LayoutBuilder(self, max_chunks, selects).build()
 
 
@@ -602,9 +588,10 @@ def _chunk_extra(obj: GoObject) -> Dict[str, Any]:
 
 
 def parse_go_heap(memory: VaMemory, regions: Sequence[MappedRegion]) -> GoHeap:
-    """Discover and validate every ``mspan`` of the Go process in *memory*.
+    """Find and validate Go ``mspan`` records in the captured memory.
 
-    *regions* is the process's mapping list (:class:`MappedRegion`).
+    Pass the process mapping list as *regions*. The result includes
+    diagnostics when the capture has insufficient runtime metadata.
     """
     platform = memory.platform
     if platform.pointer_size != 8:
@@ -616,7 +603,7 @@ def parse_go_heap(memory: VaMemory, regions: Sequence[MappedRegion]) -> GoHeap:
 
 
 class _Parse:
-    """One parse: version -> scan -> profile -> tables -> spans -> coverage."""
+    """Validate runtime spans and calculate coverage for one capture."""
 
     def __init__(self, cap: _Captured, regions: _Regions,
                  all_regions: Sequence[MappedRegion]):
@@ -679,7 +666,7 @@ class _Parse:
 
 def parse_golang(memory: VaMemory, ctx: DetectContext,
                  options: ParseOptions) -> HeapLayout:
-    """:data:`~memdiver.heap.registry.ParseFn` entry point."""
+    """Build the requested layout from spans parsed across the capture."""
     heap = _cached_heap(memory, ctx)
     selects = options.selects if options.regions is not None else None
     return heap.to_heap_layout(options.max_chunks, selects)
@@ -701,7 +688,7 @@ def _cached_heap(memory: VaMemory, ctx: DetectContext) -> GoHeap:
 
 
 def go_heap_in_context(ctx: DetectContext) -> GoHeap:
-    """The :class:`GoHeap` of *ctx*, parsed once and shared with detection."""
+    """Return the cached :class:`GoHeap` shared with allocator detection."""
     return _cached_heap(ctx.memory, ctx)
 
 
@@ -747,7 +734,7 @@ DESCRIPTOR_OVERRIDES: Dict[AllocatorKind, Tuple[DetectFn, ParseFn]] = {
 
 
 def go_object_provider(layout: HeapLayout, ctx: DetectContext) -> Optional[Any]:
-    """Pointer-alignment objects of a Go process: its validated ``mspan`` slots.
+    """Use the Go parser’s validated slots for object alignment.
 
     The ``object_provider`` hook (:class:`~memdiver.heap.registry.AllocatorDescriptor`):
     a :class:`~memdiver.engine.pointer_alignment.GoHeapObjects` over the heap parsed

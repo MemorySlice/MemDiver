@@ -344,11 +344,12 @@ class Verdict:
 
 def decide(material: bool, checks: Dict[str, str], required: Sequence[str],
            guessed: Sequence[str] = ()) -> Verdict:
-    """The single place a record becomes ``proven``.
+    """Evaluate evidence for one item of key material.
 
-    proven = material present, no check failed, every ``required`` check passed and no guessed
-    (``derived``) offset on the key path.  A failed check is a ``conflict``.  ``required=()``
-    (transport keys) can never be proven.
+    Return none for absent material and conflict for a failed check.
+    Proof requires a nonempty set of required checks, a pass for each,
+    and supported offsets. Evaluate a transport direction with its own
+    packet check as the required check.
     """
     if not material:
         return Verdict(NONE, "none")
@@ -384,8 +385,11 @@ def direction_verdict(keypair: Keypair, direction: str, guessed: Sequence[str] =
 
 
 def keypair_verdict(keypair: Keypair, guessed: Sequence[str] = (), searched: bool = True) -> Verdict:
-    """Row verdict: ``proven`` iff every nonzero key is proven; the label names method and
-    directions only (stable across captures), the evidence lives in Detail / JSON."""
+    """Summarize the nonzero send and receive keys in one row.
+
+    A proven row requires proof for every nonzero direction. Keep
+    missing packet evidence and a skipped search distinguishable.
+    """
     verdict = decide(nonzero(keypair.send_key) or nonzero(keypair.recv_key), keypair.checks, ())
     if verdict.status != UNVERIFIED:
         return verdict
@@ -806,7 +810,7 @@ def keylog_lines(iface: Interface, peer: Peer, with_ephemeral: bool, with_psk: b
 
 
 class WireGuard(packet_dump.PacketDumpMixin, interfaces.plugins.PluginInterface):
-    """Lists WireGuard interfaces/peers and recovers their keys, proven from memory alone."""
+    """List WireGuard interfaces, peers and verification evidence for recovered keys."""
 
     _required_framework_version = (2, 0, 0)
     _version = (1, 0, 0)

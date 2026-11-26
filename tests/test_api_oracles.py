@@ -1,7 +1,7 @@
-"""Tests for api.services.oracle_registry + api.routers.oracles.
+"""Test registration, arming, dry-run and deletion of oracles.
 
-Covers Phase 25 B5: upload, arm-by-sha256, dry-run, delete, 503 when
-MEMDIVER_ORACLE_DIR is unset, and the pycache-poisoning mitigation.
+Check the hash and configuration contracts, disabled storage behavior,
+and validation of uploaded source.
 """
 
 from __future__ import annotations
@@ -388,7 +388,7 @@ def oracle_api(tmp_path, monkeypatch):
 
 
 def test_status_is_200_and_disabled_before_opt_in(oracle_api):
-    """Disabled is a state the UI renders, not an error — so never a 503 here."""
+    """Return HTTP 200 and a disabled status before configuration."""
     client, _registry, _tmp = oracle_api
     r = client.get("/api/oracles/status")
     assert r.status_code == 200, r.text
@@ -430,7 +430,7 @@ def test_enable_without_a_body_uses_the_default_dir(oracle_api):
 
 
 def test_enable_with_an_explicit_path_makes_upload_work(oracle_api):
-    """The whole point: the 503 goes away with no restart."""
+    """Permit uploads immediately after enabling the selected oracle directory."""
     client, _registry, tmp_path = oracle_api
     chosen = tmp_path / "chosen_oracles"
 
@@ -496,7 +496,7 @@ def test_enable_mutates_the_cached_settings_in_place(oracle_api):
 
 
 def test_enable_is_409_when_the_env_var_pins_the_value(oracle_api, monkeypatch):
-    """Persisting a value pydantic-settings would shadow forever is worse."""
+    """Return HTTP 409 when an environment variable sets the oracle directory."""
     client, _registry, tmp_path = oracle_api
     monkeypatch.setenv("MEMDIVER_ORACLE_DIR", str(tmp_path / "pinned"))
 
@@ -509,7 +509,7 @@ def test_enable_is_409_when_the_env_var_pins_the_value(oracle_api, monkeypatch):
 
 
 def test_enable_rejects_an_unsafe_path_without_persisting(oracle_api):
-    """Validate BEFORE persisting: a refusal must leave disk and memory alone."""
+    """Leave settings and stored preferences unchanged after refusing a path."""
     from memdiver.api.config import get_settings
     from memdiver.api.user_prefs import user_config_path
 
@@ -555,7 +555,7 @@ def test_prune_orphans_removes_a_stray_file_when_enabled(oracle_api):
 
 
 def test_registry_enable_keeps_already_registered_entries(registry, tmp_path):
-    """Why enable() is a method and not a call to init_oracle_registry().
+    """Preserve registered oracles when changing the registry directory.
 
     Rebuilding the singleton would construct a fresh OracleRegistry and drop
     ``_entries`` — uploaded oracles would vanish from the catalog while their
@@ -622,7 +622,7 @@ def gocryptfs_source(examples_dir):
 
 
 def test_upload_shape2_with_required_key_no_longer_rejected(registry):
-    """The regression in miniature: a required key must not block the upload."""
+    """Store an oracle as unarmed before supplying its required configuration."""
     entry = registry.upload(
         filename="needy.py", content=ORACLE_SHAPE2_REQUIRED_KEY.encode()
     )
@@ -635,7 +635,7 @@ def test_upload_shape2_with_required_key_no_longer_rejected(registry):
 def test_upload_bundled_gocryptfs_example_succeeds_with_no_config(
     registry, gocryptfs_source
 ):
-    """THE headline case: the bundled example must upload with no config.
+    """Store the bundled gocryptfs example before supplying configuration.
 
     Previously: OracleRegistryError("oracle failed to load: ...
     KeyError('sample_ciphertext')") and the stored file unlinked.
@@ -775,7 +775,7 @@ def test_find_unexpanded_placeholder_finds_the_braced_form(value, expected):
 
 
 def test_find_unexpanded_placeholder_is_deterministic_across_two_hits():
-    """sorted() so the same config always accuses the same key."""
+    """Report the first unexpanded placeholder in sorted configuration order."""
     config = {"zeta": "${Z}", "alpha": "${A}"}
     assert _find_unexpanded_placeholder(config) == ("alpha", "${A}")
 
@@ -788,7 +788,7 @@ def test_describe_config_keys_wording():
 def test_arm_gocryptfs_end_to_end_with_a_real_sample(
     registry, gocryptfs_source, tmp_path
 ):
-    """The whole point of the feature: a real config makes the real oracle arm."""
+    """Arm the gocryptfs oracle with valid sample ciphertext."""
     pytest.importorskip("cryptography")
     sample = _fake_gocryptfs_sample(tmp_path / "jxSMOg-V7hYDb5UsGpxWxg")
     entry = registry.upload(filename="gocryptfs.py", content=gocryptfs_source)
@@ -883,7 +883,7 @@ def test_set_config_on_an_unknown_oracle_raises(registry):
 
 
 def test_dry_run_uses_the_entrys_config(registry):
-    """dry_run hardcoded {} and therefore exploded on exactly these oracles."""
+    """Use the stored oracle configuration for the dry run."""
     entry = registry.upload(
         filename="needy.py",
         content=ORACLE_SHAPE2_REQUIRED_KEY.encode(),

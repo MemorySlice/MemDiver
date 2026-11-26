@@ -1,11 +1,11 @@
-"""The MemDiver share-class block of a ``.msl``: each page's physical-frame share class.
+"""Encode and decode the MemDiver MSL block for physical-frame share classes.
 
-A producer-defined Structural block (MSL spec v1.1.0, section 4.3), so it lives ONLY in an
-extension segment (section 4.6): written after the End-of-Capture block, chained from it,
-closed by an End-of-Extension block with its own SegmentHash. The capture segment, the
-evidence, is never touched; this block is DERIVED data (it says how the frames behind the
-captured pages were shared among a set of sibling processes when the image was taken, see
-``memdiver/frames.py``). Consumers that do not know the type skip it via BlockLength.
+A producer-defined Structural block belongs in an extension segment
+(MSL spec v1.1.0, sections 4.3 and 4.6). Append the extension after the
+End-of-Capture block and close it with an End-of-Extension block and its
+SegmentHash. This block records classifications derived from the image's
+page-frame evidence for a set of member processes. Consumers can use
+BlockLength to skip a type they do not recognize.
 
 Type number :data:`BLOCK_TYPE` (``0x1F5C``) is in the Structural range and is not defined by
 the specification (it defines 0x1001 VAS Map and 0x1003 Pointer Graph, and its prose names
@@ -75,7 +75,11 @@ class ShareClassFormatError(ValueError):
 
 
 class ShareRun(NamedTuple):
-    """``page_count`` pages of one class; PFNs ``first_pfn + i`` (``None``: no frame)."""
+    """Store pages with the same class and flags.
+
+    Frame numbers are consecutive from ``first_pfn``. If it is ``None``,
+    the run has no recorded frame numbers.
+    """
 
     page_count: int
     share_class: str
@@ -84,6 +88,8 @@ class ShareRun(NamedTuple):
 
 
 class RegionShareClasses(NamedTuple):
+    """Identify one region and store its page classifications as runs."""
+
     region_uuid: uuid.UUID
     base_addr: int
     runs: Tuple[ShareRun, ...]
@@ -94,6 +100,8 @@ class RegionShareClasses(NamedTuple):
 
 
 class ShareClassMap(NamedTuple):
+    """Store classifications for one process relative to the listed members."""
+
     subject_pid: int
     member_pids: Tuple[int, ...]
     regions: Tuple[RegionShareClasses, ...]
@@ -105,7 +113,7 @@ class ShareClassMap(NamedTuple):
 
 
 class PageClass(NamedTuple):
-    """One 4 KiB page of a :class:`ShareClassMap`, expanded."""
+    """The classification of one expanded page in a share-class map."""
 
     va: int
     share_class: str
@@ -304,7 +312,11 @@ def is_share_class_payload(payload: bytes) -> bool:
 
 
 def decode_payload(payload: bytes) -> ShareClassMap:
-    """Decode a block payload; :class:`ShareClassFormatError` when it is not ours or short."""
+    """Decode a block with the MemDiver share-class tag.
+
+    Raise :class:`ShareClassFormatError` for an incorrect tag, truncated
+    data or label text that cannot be decoded as ASCII.
+    """
     data = bytes(payload)
     if not is_share_class_payload(data):
         raise ShareClassFormatError("payload does not start with the %r tag" % TAG.decode())
@@ -356,10 +368,10 @@ def _read_region(data: bytes, offset: int, classes: Dict[int, str],
 
 
 def decode_blocks(blocks: Iterable[Tuple[int, bytes]]) -> Optional[ShareClassMap]:
-    """The LAST ``(block_type, payload)`` of ours in file order (later supersedes), else None.
+    """Return the last valid share-class block in file order, or None.
 
-    A block of :data:`BLOCK_TYPE` without the tag is another producer's, and a malformed
-    one of ours is logged: both are skipped, as an unknown block would be.
+    Skip payloads from other producers. Log a malformed share-class block
+    and keep the previous valid result.
     """
     found = None
     for block_type, payload in blocks:

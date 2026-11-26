@@ -18,8 +18,12 @@ ZERO_HASH = b"\x00" * 32
 
 
 def module_rows(reader: Any, plugin: str = "msl.modules") -> List[Dict[str, Any]]:
-    """Merged module records; an index entry is dropped when a MODULE_ENTRY has the same
-    base, size and path (the writer emits both for every module)."""
+    """Merge module records and sort by base address and path.
+
+    A MODULE_ENTRY takes precedence over an index entry with the same base
+    address, size and path. If the reader cannot decode either record type,
+    return an empty list.
+    """
     entries = collected(reader, "collect_modules", plugin)
     indexes = collected(reader, "collect_module_list_index", plugin)
     if entries is None or indexes is None:

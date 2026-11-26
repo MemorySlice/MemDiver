@@ -1,10 +1,8 @@
-"""Synthetic tests of shift-tolerant Go span pairing (R2 step 4).
+"""Check Go span pairing when corresponding objects shift by two slots.
 
-The v2c gocryptfs situation in miniature: one member allocated two objects
-fewer before the key, so its key span has 1 live slot and the key two slots
-earlier (slot 3) than in the others (3 live slots, key in slot 5). No exact
-signature pairs them; the shift stage must, with ``shift = +2``. Uses the fake
-Go processes of :mod:`tests.test_go_span_pairing`.
+One member has fewer live slots. Its anchor is at slot 3, and the
+others have the anchor at slot 5. Check that exact pairing finds no
+match and shifted pairing aligns the corresponding slots.
 """
 
 from __future__ import annotations

@@ -2,7 +2,9 @@
 
 **Mode:** `unknown_key` &nbsp;·&nbsp; **File:** `algorithms/unknown_key/structure_scan.py`
 
-Structural overlay scanner. The built-in key structures only require their bytes to be non-zero, so almost any offset of random data "matches" them; what identifies a key is the **shape** of the high-entropy region around it. The scan therefore:
+Search for structure definitions that fit the bytes in a dump. Most random
+bytes satisfy the built-in key structures' nonzero constraints. The scan
+uses the shape of the surrounding entropy region to prioritize candidates.
 
 1. **Finds exact high-entropy regions** — the step-1 entropy overview (`core.entropy_overview.stream_entropy_overview`) at `_SCAN_WINDOW = 32` and the window-aware default threshold (`core.entropy.default_entropy_threshold(32)` = 4.5), with the Entropy tab's region rules (`region_min_span` / `region_join_gap`). The dump (bytes or mmap) is streamed in 1 MiB views and never copied.
 2. **Keeps key-sized regions.** A region is a candidate for structure size `S` (`total_size`, or each `size_choices` total) only if its covered span lies in `[S − 8, S + 62]`. Above: every window of the region overlaps the structure, so each side extends at most `W − 1 = 31` bytes; in heap-like data the measured excess is 1–38 bytes (shape fit 1.0 up to `S + 38`, falling to 0.5 at the bounds). Below: an edge window of the key may miss the threshold (`W / 4`).
@@ -23,6 +25,10 @@ Limits: keys shorter than about 26 bytes rarely lift a 32-byte window to 4.5 bit
 
 `Match.label = "struct:<structure_name>"`. Feeds the "Structure overlay" detail-panel view in the React SPA. Region matches carry `size_class`, `region_offset`, `region_span`, `shape_fit`, `constraint_score` and `candidate_structures` (every structure of that size, since a random 48-byte block fits a TLS 1.2 master secret as well as a SHA-384 TLS 1.3 secret). Result metadata: `high_entropy_regions`, `candidate_regions`, `skipped_bulk_regions`, `skipped_bulk_bytes`, `magic_matches`, `matches_found`, `truncated`.
 
-## Note
+(note)=
+## Interpret matches
 
-The README's original "7 algorithms" count omitted this one. It is a first-class, default-enabled algorithm.
+A structure match identifies bytes that fit the selected definition.
+Use the candidate list to see which other definitions fit the same span.
+Check the surrounding structure or use an independent verification method
+before assigning the match to a specific object.

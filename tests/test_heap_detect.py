@@ -21,7 +21,7 @@ ANDROID = TargetPlatform("android", "arm64", 8, "little", "test")
 
 
 def _write_regioned(tmp_path: Path, names) -> Path:
-    """A gdb_raw ``.bin`` + ``.maps`` pair with one page per name."""
+    """Write a GDB raw dump and map with one page per region name."""
     lines = []
     for idx, name in enumerate(names):
         start = 0x10000000 + idx * 0x10000

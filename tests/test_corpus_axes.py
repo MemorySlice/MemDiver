@@ -157,8 +157,7 @@ class TestVersionAxis:
         assert axes.version_axis == VERSION_AXIS_PROTOCOL
 
     def test_meta_json_library_version_is_consulted(self, tmp_path, monkeypatch):
-        """The forward-compatibility hook: a ``meta.json`` build field wins
-        over the ``unknown`` fallback (no corpus run carries one today)."""
+        """Use the library version from run metadata when the field is present."""
         from memdiver.core import corpus_axes
 
         run_dir = tmp_path / "TLS13" / TLS13_SCENARIO / "openssl" / "openssl_run_13_9"

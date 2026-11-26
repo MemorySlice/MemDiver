@@ -2,7 +2,7 @@
   display: flex;
   align-items: center;
   height: 20px;
-  font-family: ui-monospace, monospace;
+  font-family: var(--font-mono);
   font-size: 12px;
   line-height: 20px;
   padding: 0 8px;
@@ -41,6 +41,15 @@
   text-align: center;
   cursor: default;
   border-radius: 1px;
+}
+
+.hex-consensus-grid .hex-ascii,
+.hex-consensus-grid .hex-separator {
+  display: none;
+}
+
+.hex-consensus-grid .hex-byte {
+  width: 20px;
 }
 
 .hex-char {
@@ -203,9 +212,9 @@
 .page-state-not-resident { background: var(--md-page-not-resident); }
 
 /* --- MSL "va" view per-byte page-state overlays --- */
-/* CAPTURED bytes render normally; only FAILED/UNMAPPED get a tint so the
-   zero-filled backend byte stream can be distinguished visually. Composed
-   after the consensus/variance/search overlays in HexRow. */
+/* Captured bytes use the ordinary byte style. Failed, Unmapped and
+   NotResident pages have distinct tints so the grid can show the
+   recorded page state even where no captured bytes are available. */
 .hex-byte.page-failed,
 .hex-char.page-failed {
   background: color-mix(in srgb, var(--md-page-failed) 30%, transparent);

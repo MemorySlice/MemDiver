@@ -3,15 +3,15 @@
 :func:`materialize_msl` copies an open ``.msl`` into a new file that holds
 only the MEMORY_REGION blocks a selection keeps. An encrypted source (opened
 with its key material) yields a copy re-encrypted under the same key wrapping
-with a fresh nonce, or — explicit opt-in — a plaintext copy. Everything else
-survives:
+with a fresh nonce. To write plaintext, explicitly select that mode.
+The rewrite handles metadata and extensions as follows:
 
 * file header identity — ``dump_uuid``, timestamp, clock source, os/arch/pid
   and the IMPORTED / INVESTIGATION flags are kept as in the source (a live
   capture stays a live capture; the rewrite is recorded in provenance, not by
   flipping IMPORTED);
-* every non-region block is copied as stored on disk (payload, flags, block
-  UUID and parent UUID), so parent references between copied blocks
+* other non-region capture blocks are copied with their stored payload, flags, block
+  UUID and parent UUID, so parent references between copied blocks
   (Module Entry -> Module List Index, tables -> System Context, continuation
   -> parent) stay valid without remapping;
 * KEY_HINT blocks are re-created against the new region UUIDs (located by
@@ -578,17 +578,16 @@ def materialize_msl(reader, src_path: Path, output_path: Path,
                     regions: Sequence[StoredRegion], keep: Sequence[bool],
                     selection_note: str,
                     decrypt_output: bool = False) -> MaterializeStats:
-    """Write *output_path*: *reader*'s ``.msl`` with only the kept regions.
+    """Write an MSL copy that includes the selected memory regions.
 
-    *regions* comes from :func:`stored_regions` on the same reader and *keep*
-    is parallel to it. *selection_note* (``selection_provenance_note``) is
-    appended last to the provenance note. The reader must stay open (region
-    bytes are streamed from it).
+    Keep *reader* open while this function streams the data. Pass the
+    *regions* returned by :func:`stored_regions` for that reader. Each
+    item in *keep* selects the region at the same position. Append
+    *selection_note* to the new provenance note.
 
-    An encrypted source must have been opened with valid key material. The
-    copy is then RE-ENCRYPTED with the same content key and key wrapping and
-    a fresh nonce, so the same key / passphrase / private key opens it.
-    *decrypt_output* (explicit opt-in) writes a plaintext copy instead.
+    An encrypted source requires a verified authentication tag. The copy
+    uses the same content key and wrapping with a fresh nonce. Set
+    *decrypt_output* to write the selected data as plaintext.
     """
     require_decrypted(reader, Path(src_path).name)
     encryption = output_encryption(reader, decrypt_output)

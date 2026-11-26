@@ -1,7 +1,7 @@
-"""Tests for engine.floor_policy — shared online floor-policy helpers.
+"""Check window variance, the recommended floor, and candidate-grid counts.
 
-window_variance is the ranking helper lifted verbatim from auto_floor;
-recommended_floor is the compute_phi0-based advisory with never-miss guards.
+The floor tests exercise the minimum sample and variance conditions
+that control whether the estimator can recommend a positive floor.
 """
 
 import sys

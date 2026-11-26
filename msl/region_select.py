@@ -1,37 +1,18 @@
-"""Region categories and import-time region selection.
+"""Classify memory regions for import and analysis filters.
 
-A *category* is a selection-only classification of a memory region. It is
-derived from the stored ``RegionType`` / ``Protection`` plus side information
-(thread stack ranges, module paths) and is never written back as such.
+Use the recorded region type and permissions. A thread stack can refine
+a private mapping. A trusted mapping name can identify an Android heap,
+a stack, or runtime data. Keep a shared mapping in the shared category
+when a heap name also applies.
 
-One exception keeps the stored type truthful: an ANONYMOUS region the
-importer identified as a thread stack (ELF core thread SP / minidump
-ThreadList) is written as ``RegionType.STACK``, so a converted ``.msl``
-still knows its stacks; :class:`RegionInfo` built by the importers and the
-preview already carries that stored type (:func:`stored_region_type`).
-Alignment keys (``core/region_align.py``) depend on the stored
-``region_type``; :func:`alignment_region_type` folds such derived STACK
-regions back into the ANONYMOUS key class, so keys stay byte-identical to
-``.msl`` files imported before stacks were recorded.
+The heap category includes private anonymous mappings to cover secondary
+arenas and large allocations. Some mappings in that category belong to
+other uses. To identify actual allocator blocks, use heap analysis.
 
-Why private anonymous memory counts as HEAP: no importer can see the
-allocator's bookkeeping, so it never emits ``RegionType.HEAP``. On Linux the
-glibc main arena lives in ``[heap]`` (anonymous in a core), and both
-secondary malloc arenas and large (``mmap``-threshold) chunks are plain
-anonymous mappings; on Windows every heap segment is ``MEM_PRIVATE``.
-Treating ANONYMOUS as HEAP therefore captures where secrets actually live,
-at the cost of also sweeping in other private anonymous mappings (JIT
-buffers, thread-local arenas) — acceptable for a "where are the keys" filter.
-
-Mapping names: when a region's name is known (``RegionInfo.name``: the maps
-path column, an NT_FILE path or a trusted VAS_MAP ``mapped_path``),
-:func:`memdiver.msl.region_names.classify_mapping_name` may override the
-category — Android heaps (``[anon:scudo:*]``) become HEAP, thread stacks
-(``[anon:stack_and_tls:*]``) STACK, and the zygote / boot-image ART runtime,
-GC metadata, JIT caches and kernel / device mappings RUNTIME. RUNTIME is not
-part of the default interactive selection. The stored ``region_type`` never
-changes, so alignment keys do not either. Precedence: the name override
-wins, except that a HEAP name on a stored SHARED_MEM region stays SHARED.
+The file records the region type. A stack identified in an anonymous
+mapping is stored as ``RegionType.STACK``. The alignment code treats
+these imported stacks as anonymous to preserve the keys used by older
+conversions. Other selection categories leave the stored type unchanged.
 """
 
 from __future__ import annotations
@@ -91,10 +72,12 @@ class RegionInfo:
 
     @property
     def is_writable(self) -> bool:
+        """Report whether the recorded permissions allow writing."""
         return bool(self.protection & Protection.WRITE)
 
 
     def to_dict(self) -> dict:
+        """Serialize the region metadata without reading the page bytes."""
         return {
             "base_addr": self.base_addr,
             "size": self.size,
@@ -205,7 +188,7 @@ def classify_stored(region_type: int, protection: int, base: int, size: int,
                     module_path: Optional[str] = None,
                     source_format: Optional[int] = None,
                     name: Optional[str] = None) -> RegionCategory:
-    """Category of a region already stored in an ``.msl``.
+    """Classify a region from an already stored Memory Slice capture.
 
     Like :func:`classify`, except that regions imported from a raw dump
     (IMPORT_PROVENANCE ``source_format`` == RAW_DUMP) are UNCLASSIFIED: the
@@ -283,10 +266,12 @@ class RegionSelection:
 
     @classmethod
     def all(cls) -> "RegionSelection":
+        """Return a selection that includes every region category."""
         return cls(ALL_CATEGORIES)
 
     @classmethod
     def default_interactive(cls) -> "RegionSelection":
+        """Select heap, stack, and unclassified regions for interactive import."""
         return cls(DEFAULT_INTERACTIVE_CATEGORIES)
 
     @property
@@ -294,6 +279,7 @@ class RegionSelection:
         return (self.categories == ALL_CATEGORIES and not self.writable_only)
 
     def includes(self, info: RegionInfo) -> bool:
+        """Test the category or module glob, then apply the writable filter."""
         selected = (info.category in self.categories
                     or _glob_matches(info.module_path, self.module_globs))
         if not selected:

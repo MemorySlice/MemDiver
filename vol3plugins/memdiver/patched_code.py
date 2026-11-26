@@ -1,19 +1,12 @@
-"""``memdiver.page_sharing --patched-code``: in-place code patches against the page cache.
+"""Compare private executable pages with their backing file pages.
 
-A file-backed ``r-x`` mapping normally maps the page-cache page of its file. A process that
-writes to its own text (an inline hook via ``mprotect``, a debugger's ``int3`` via
-``PTRACE_POKETEXT``, a text-poke) gets a private anonymous copy of that page instead. For each
-such page (share class ``private_dirty`` / ``private_file_cow`` in a file-backed ``r-x`` VMA)
-the page-cache copy of the same file page (``vm_file->f_mapping``, index ``vm_pgoff + (va -
-vm_start) / 4096``) is the reference, and the two are diffed byte by byte.
+The plugin examines private dirty or private file copy-on-write pages
+in file-backed read-execute mappings. It uses the page-cache copy of
+the same file page as the reference.
 
-Verdicts: ``patched`` (the bytes differ), ``identical-private`` (a private copy with the
-file's bytes), ``private-no-reference`` (the file page is not resident in the page cache:
-nothing to compare with, so NEVER reported as a patch). Shared and clean code pages map the
-page-cache page itself and are not rows.
-
-Import rule of this directory: standard library, ``volatility3`` and sibling modules only;
-Python 3.8 syntax.
+Report ``patched`` when the bytes differ or ``identical-private`` when
+they agree. Report ``private-no-reference`` when the reference page
+is unavailable. Shared and clean pages are outside this comparison.
 """
 import collections
 from typing import Any, Callable, Iterable, Iterator, List, Optional, Tuple
@@ -65,7 +58,7 @@ DIFF_CHUNK = 64
 
 
 def differing_ranges(original: bytes, memory: bytes) -> List[Tuple[int, int]]:
-    """``[start, end)`` offsets of the maximal runs where the two buffers differ."""
+    """Return maximal differing ranges within the buffers' common length."""
     length = min(len(original), len(memory))
     if original[:length] == memory[:length]:
         return []

@@ -1,11 +1,9 @@
-"""The frame walk shared by the thread-root learner and synthesized plugins (synthetic stacks).
+"""Check the shared frame walk and the version embedded in generated plugins.
 
-``engine.thread_frames`` holds the ONLY copy of the walk: the learner imports it and
-``architect.vol3_recipe.thread_runtime_source`` inlines the block between its markers into
-the plugin. These tests pin the walk (x86_64 ``rbp`` and arm64 ``x29`` chains, a broken
-chain, recursion, an out-of-stack frame pointer), the owner rule per architecture, the
-dead-stack refusal, the register decoding, and that the inlined block is self-contained,
-Python 3.8 clean and identical to the module's functions.
+Use synthetic x86-64 and ARM64 stacks. Cover invalid frames,
+recursion, live stack boundaries, and register decoding. Check
+that the embedded implementation is self-contained and can
+run on Python 3.8.
 """
 
 from __future__ import annotations

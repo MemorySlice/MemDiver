@@ -1,21 +1,8 @@
-"""Semantic producers: layout proposal and artifact-model build (``semantic.*``).
+"""Learn layout hypotheses and build, export, and validate artifact models.
 
-Productizes the learn-from-N-captures flow: anchor each capture on a verified
-value (needle or explicit anchor), build the anchor-relative consensus, propose
-field boundaries (``engine.layout_proposal``) and, on request, assemble a
-validated artifact model (``engine.artifact_builder``) written to a NEW
-``.json`` file.
-
-* :func:`propose_layout_result` -- the proposal, plus (with ``case_dir``) one
-  ``structure_proposal`` analysis-record entry per capture.
-* :func:`artifact_model_build_result` -- the proposal plus the caller's
-  meanings / relationships / applicability, built into a model that passes
-  ``ArtifactModel.check()`` or is refused with ``INVALID_INPUT``.
-
-Anchor resolution is shared with ``consensus.anchor``
-(``tools_consensus._anchored_sources``): the same needles/anchors, occurrence
-pick and cohort guard, so the two can never disagree about which instances
-correspond.
+The learning services compare captured bytes at corresponding locations.
+Validation uses separate captures and reports evidence against the
+supplied reference values.
 """
 
 from __future__ import annotations
@@ -42,7 +29,7 @@ _APPLICABILITY_KEYS = ("library", "library_version", "arch", "os", "states", "co
 
 @dataclass
 class _Learned:
-    """Everything one learn pass produced; sources are live only inside the stack."""
+    """Hold the result of one learning pass and the inputs used to produce it."""
 
     cohort: Optional[str]
     chosen: List[Any]
@@ -345,25 +332,19 @@ def propose_layout_result(
     related_labels: Optional[Sequence[str]] = None,
     detail: str = "summary",
 ) -> ServiceResult:
-    """Field-boundary hypotheses around a verified anchor, learned from N captures.
+    """Propose field boundaries around corresponding anchors in the captures.
 
-    ``detail="summary"`` (default) drops ``structure``, the top-level
-    ``alternatives`` and each field's ``evidence``/``alternatives`` (counts
-    are kept) and says so in ``omitted``; ``detail="full"`` is the complete
-    payload.
+    Supply one of *needles*, *anchors*, or *keylog*. An explicit location
+    requires *anchor_length*. With a key log, *anchor_label* selects the
+    secret and the result includes the resolution and suggested meanings.
+    Explicit *related* values can supplement the values from that session.
 
-    Exactly one of ``needles`` (``{dump_path: hex}``), ``anchors``
-    (``[{dump_path, va|offset}]``) or ``keylog`` (``{path} | {text} |
-    {per_dump}``, see :mod:`memdiver.app.keylog_input`), resolved exactly as
-    ``consensus.anchor``. With ``keylog`` the anchor is ``anchor_label``'s
-    secret, ``related`` is auto-built from the same session (explicit
-    ``related`` merges over it), ``anchor_length`` is the secret length, and the
-    result adds ``keylog_resolution`` + ``suggested_meanings``.
-    ``anchor_length`` defaults to the needle length (required with anchors).
-    ``related`` is ``{name: {dump_path: hex}}``: other verified values expected
-    at one constant delta. ``heap`` proposes object bounds from the allocator
-    chunk. With ``case_dir`` one ``structure_proposal`` entry per capture is
-    appended (ids under ``record_entries``).
+    Set *heap* to propose object bounds from the containing allocator
+    chunk. With *case_dir*, append a structure proposal for each capture
+    and report the record IDs.
+
+    The default summary reports counts for evidence and alternatives
+    that it omits. Set ``detail="full"`` for the complete proposal.
     """
     detail = _checked_detail(detail)
     with ExitStack() as stack:

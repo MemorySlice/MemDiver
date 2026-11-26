@@ -35,12 +35,7 @@ def test_zero_data_no_matches():
 
 
 def test_embedded_random_block():
-    """A 32-byte random block surrounded by zeros should trigger change points.
-
-    The CUSUM algorithm detects the entropy transition at the boundary of
-    the random block.  With a lowered entropy_threshold and step=1, at least
-    some change points should be detected near offset 200.
-    """
+    """Check that the CUSUM scan reports a change for a random block surrounded by zeros."""
     algo = ChangePointAlgorithm()
     random_block = os.urandom(32)
     data = b"\x00" * 200 + random_block + b"\x00" * 200

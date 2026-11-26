@@ -1,8 +1,4 @@
-"""MCP tools: additional inspect tools.
-
-Moved verbatim out of ``create_server`` (H12 move-only split); ``register``
-defines them in the order ``create_server`` always used.
-"""
+"""Expose byte reads, searches, and page coverage through MCP."""
 
 from typing import Optional
 
@@ -11,7 +7,7 @@ from ._context import ToolContext
 
 
 def register(mcp, ctx: ToolContext) -> None:
-    """Register the MCP tools for: additional inspect tools."""
+    """Register additional byte and address inspection tools."""
     _session = ctx.session
     _session_region_filter = ctx.session_region_filter
 
@@ -26,11 +22,12 @@ def register(mcp, ctx: ToolContext) -> None:
         kem_key_file: Optional[str] = None,
         region_filter: Optional[str] = None,
     ) -> str:
-        """Read raw bytes from a dump file, returned base64-encoded.
+        """Read bytes in the selected dump view and return Base64.
 
-        ``region_filter`` (``.msl`` only; e.g. ``"heap,stack"``) reads through
-        the region VIEW filter, so ``offset`` is a filtered-view offset;
-        omitted, the session's filter applies and ``"all"`` disables it.
+        For Memory Slice, set the region filter to select which
+        regions contribute to the packed view. Use offsets in that
+        filtered view. Omit the filter to use the session value, or
+        use all regions to clear it for this read.
         """
         return tools_inspect.read_hex_raw_result(
             _session, dump_path, offset, length, view,
@@ -55,17 +52,13 @@ def register(mcp, ctx: ToolContext) -> None:
         key_file: Optional[str] = None, passphrase: Optional[str] = None,
         kem_key_file: Optional[str] = None, pattern_format: str = "hex",
     ) -> str:
-        """Search a dump for every occurrence of a byte pattern.
+        """Search the selected byte view and return a page of matching offsets.
 
-        ``pattern_hex`` is the raw pattern TEXT (the name is historical) and
-        ``pattern_format`` says how to read it: ``hex`` (default), ``text``
-        (UTF-8), ``utf16le`` for wide strings, ``base64``, or ``u32le`` /
-        ``u32be`` / ``u64le`` / ``u64be`` for a numeric value or pointer.
-        ``auto`` resolves to hex for unambiguous whole-byte hex and to text
-        otherwise. The result echoes the resolved bytes as ``pattern_hex``.
-
-        ``view`` selects the MSL byte source: ``raw``, ``vas``, or ``va``
-        (the sparse full VA span, captured bytes only).
+        The historical ``pattern_hex`` field carries the input text.
+        Choose its encoding with ``pattern_format``, including hex,
+        UTF-8, UTF-16LE, Base64, or one of the integer encodings.
+        The result echoes the decoded pattern as hexadecimal.
+        Use ``cursor`` and ``max_results`` to page through results.
         """
         return tools_inspect.search_bytes_result(
             _session, dump_path, pattern_hex, view, max_results, cursor,
@@ -78,10 +71,11 @@ def register(mcp, ctx: ToolContext) -> None:
         passphrase: Optional[str] = None, kem_key_file: Optional[str] = None,
         view: str = "va",
     ) -> str:
-        """Surface the MSL three-state page model (CAPTURED/FAILED/UNMAPPED).
+        """Report captured and unavailable memory ranges for a dump or image view.
 
-        ``view`` is ``"va"`` (default) or ``"vas"`` (only the VA -> packed-offset
-        map; what a kernel ``.mdview`` offers for navigation).
+        Select the sparse virtual view or the virtual-address to
+        packed-offset mapping. A kernel image view can require the
+        packed mapping for navigation.
         """
         return tools_inspect.page_states_result(
             _session, msl_path, key_file, passphrase, kem_key_file, view=view,

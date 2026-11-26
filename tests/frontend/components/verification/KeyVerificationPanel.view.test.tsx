@@ -13,6 +13,7 @@ import "@/i18n";
 
 const verifyKey = vi.fn();
 vi.mock("@/api/client", () => ({
+  getVerificationCoverage: vi.fn().mockResolvedValue({ captured: 16, requested: 32 }),
   verifyKey: (...a: unknown[]) => verifyKey(...a),
   exportKeylog: vi.fn(),
   getPageStates: vi.fn(() => new Promise(() => {})),
@@ -51,6 +52,23 @@ describe("KeyVerificationPanel view", () => {
     render(<KeyVerificationPanel />);
     await verifyAtCursor();
     expect(verifyKey.mock.calls[0][0]).toMatchObject({ dump_path: "/core", offset: 0x1100, view: "vas" });
+  });
+
+  it("keeps the submitted source, range, view and measured coverage alongside the result", async () => {
+    act(() => {
+      useHexStore.getState().showView("vas");
+      useHexStore.getState().selectRange(256, 287);
+    });
+    verifyKey.mockResolvedValue({ verified: false, offset: 256, cipher: "AES-256-CBC",
+      coverage: { captured: 20, requested: 32 } });
+    render(<KeyVerificationPanel />);
+    expect(screen.getByText("0x100–0x11f · 32 B")).toBeInTheDocument();
+    expect(await screen.findByText("16 / 32 bytes captured")).toBeInTheDocument();
+    await verifyAtCursor();
+    fireEvent.change(screen.getByTestId("verify-length-input"), { target: { value: "16" } });
+    expect(await screen.findByText("20 / 32 bytes captured")).toBeInTheDocument();
+    expect(screen.getByText("0x100–0x11f · 32 B")).toBeInTheDocument();
+    expect(useVerificationStore.getState().context).toEqual({ path: "/core", view: "vas", offset: 256, length: 32 });
   });
 
   it("sends raw when the viewer shows raw", async () => {

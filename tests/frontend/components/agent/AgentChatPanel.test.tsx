@@ -16,6 +16,12 @@ vi.mock("@/api/agent", async (importOriginal) => {
 });
 
 import { getAgentSettings, getAgentStatus, putAgentSettings, type AgentStatus } from "@/api/agent";
+vi.mock("@/api/isf", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/api/isf")>(),
+  getIsfDraft: vi.fn(),
+}));
+
+import { getIsfDraft } from "@/api/isf";
 import { AgentChatPanel } from "@/components/agent/AgentChatPanel";
 import { useAgentStore } from "@/stores/agent-store";
 import { bundle, PROVIDERS } from "./fixtures";
@@ -66,6 +72,43 @@ describe("AgentChatPanel status banners", () => {
 });
 
 describe("AgentChatPanel conversation", () => {
+  it("adds an editable context prompt without starting a chat", async () => {
+    status({});
+    render(<AgentChatPanel docked contextPrompts={[{ label: "Review finding", text: "Review aligned address 0x20" }]} />);
+    const box = screen.getByRole("textbox", { name: "Message" });
+    await waitFor(() => expect(box).toBeEnabled());
+    fireEvent.change(box, { target: { value: "Existing notes" } });
+    fireEvent.click(screen.getByRole("button", { name: "Review finding" }));
+    expect(box).toHaveValue("Existing notes\n\nReview aligned address 0x20");
+    expect(screen.queryByTestId("user-bubble")).toBeNull();
+  });
+
+  it("reviews the exact draft version only after a successful write result", async () => {
+    status({});
+    vi.mocked(getIsfDraft).mockResolvedValue({
+      name: "header", capture_id: "capture", version: "version-1", applied: 1,
+      metadata: {}, size_bounds: {}, counts: { symbols: 0, user_types: 1, base_types: 0, enums: 0 },
+    });
+    render(<AgentChatPanel />);
+    const start = await screen.findByText("Start chat");
+    await waitFor(() => expect(start).toBeEnabled());
+    fireEvent.click(start);
+    await waitFor(() => expect(useAgentStore.getState().state).toBe("starting"));
+    emit({ type: "status", state: "ready" });
+    emit({ type: "approval_request", id: "approve", tool: "isf_draft_set", access: "write" });
+    emit({ type: "approval_resolved", id: "approve", allowed: true, message: "Allowed once" });
+    const draft = { case_dir: "/case", capture_id: "capture", name: "header", version: "version-1" };
+    emit({ type: "tool_call", id: "write", name: "isf_draft_set", access: "write" });
+    emit({ type: "tool_result", id: "write", ok: false, case_draft: draft });
+    expect(screen.queryByRole("button", { name: "Review case draft" })).toBeNull();
+    emit({ type: "tool_result", id: "write", ok: true, case_draft: draft });
+    fireEvent.click(screen.getByRole("button", { name: "Review case draft" }));
+    expect(await screen.findByRole("dialog", { name: "Case draft" })).toBeVisible();
+    expect(await screen.findByText("Structures")).toBeVisible();
+    expect(getIsfDraft).toHaveBeenCalledWith({ caseDir: "/case", captureId: "capture" }, "header",
+      { version: "version-1", only: { user_types: [] }, limit: 20 });
+  });
+
   it("starts, sends with Enter, streams, and answers an approval over the socket", async () => {
     status({});
     render(<AgentChatPanel />);

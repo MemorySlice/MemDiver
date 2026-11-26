@@ -11,12 +11,9 @@ from tests._emit_pins import embedded_recipe, emitted_requirements, synth_hit
 
 
 def _embedded_yara_meta(plugin_source: str) -> dict:
-    """Compile the plugin's embedded YARA_RULE and return its meta dict.
+    """Read and compile the embedded YARA rule and return its metadata.
 
-    Read via the AST (not a regex) so the extraction cannot drift from what
-    Python would see, then compiled for real -- the generated plugin wraps
-    its own ``yara.compile`` in ``except Exception: pass``, so a broken rule
-    would otherwise degrade silently to the BytesScanner path.
+    Use Python's syntax tree to extract the original rule string.
     """
     tree = ast.parse(plugin_source)
     for node in tree.body:
@@ -49,11 +46,11 @@ def test_emit_for_hit_writes_parseable_plugin(tmp_path):
 
 
 def test_emit_includes_key_offset_and_length(tmp_path):
-    """The plugin carries the key locator: v2 in its recipe decoder, v1 as constants.
+    """Check the key locator in both generated plugin formats.
 
-    H13 re-pin: the default (recipe v2) plugin has no ``KEY_OFFSET``/``KEY_LENGTH``
-    constants; the decoder of its embedded recipe is the locator. The v1 constants
-    stay pinned through the explicit ``template="v1"``."""
+    The v2 recipe contains the locator. The v1 plugin declares
+    offset and length as constants.
+    """
     ref, hit, _ = _synth_hit()
     out = emit_plugin_for_hit(hit, ref, "TestKey", tmp_path / "plugin.py")
     decoder = embedded_recipe(out.read_text())["decoder"]
@@ -64,7 +61,7 @@ def test_emit_includes_key_offset_and_length(tmp_path):
 
 
 def test_emit_yara_rule_carries_key_locator_metas(tmp_path):
-    """GAP C: the *embedded YARA rule* must carry the key locator too.
+    """Include the key offset and length in the embedded YARA rule.
 
     ``emit_plugin_for_hit`` knows the key's position exactly (the hit is what
     defined the neighborhood window), so the rule it emits must be
@@ -98,11 +95,10 @@ def test_emit_yara_key_locator_agrees_with_plugin_constants(tmp_path):
 
 
 def test_emit_includes_vtypes(tmp_path):
-    """The v1 plugin embeds a VTYPES dict with at least a key field.
+    """Check that the v1 plugin embeds the key field in its VTYPES dictionary.
 
-    H13: VTYPES is a v1-only feature (recipe v2 has no field model; the
-    inferred fields ship as the producer's ``<name>_fields.json``), so this pin
-    now names ``template="v1"`` explicitly and asserts the v2 default omits it."""
+    The v2 template uses a separate inferred-fields artifact.
+    """
     ref, hit, _ = _synth_hit()
     out = emit_plugin_for_hit(hit, ref, "TestKey", tmp_path / "plugin.py", template="v1")
     src = out.read_text()
@@ -113,20 +109,10 @@ def test_emit_includes_vtypes(tmp_path):
 
 
 def test_emit_pid_is_an_optional_int_requirement(tmp_path):
-    """``pid`` is declared as an OPTIONAL IntRequirement -- pinned via the AST.
+    """Check the v1 PID requirement by its own AST declaration.
 
-    Replaces ``test_emit_pid_required``, which was vacuous *and* wrong. It
-    asserted ``'name="pid"' in src`` and ``"optional=False" in src`` and its
-    name/docstring claimed "must require PID by default (optional=False)".
-    ``pid`` has always been ``optional=True``; the ``optional=False`` that
-    satisfied the second assertion belongs to the ``TranslationLayerRequirement``
-    on ``primary``, a different requirement on a different line of a ~7 KB
-    generated file. Every part of the old test disagreed with the code, and it
-    passed for years.
-
-    ``emitted_requirements`` parses ``get_requirements`` with the AST, so an
-    assertion about ``pid`` can no longer be satisfied by a line about
-    ``primary``.
+    It is an optional integer. Inspecting the declaration keeps the
+    primary layer's required flag separate.
     """
     ref, hit, _ = _synth_hit()
     out = emit_plugin_for_hit(hit, ref, "TestKey", tmp_path / "plugin.py", template="v1")
@@ -146,26 +132,12 @@ def test_emit_pid_is_an_optional_int_requirement(tmp_path):
 
 
 def test_emit_requirement_map_is_pinned(tmp_path):
-    """Full requirement map of the emitted plugin, pinned whole.
+    """Check every declared requirement in the generated v1 and v2 plugins.
 
-    Updated by B5.2, which added the two requirements the fixes needed:
-
-    * ``kernel`` -- a ``ModuleRequirement``, and ``optional=True`` is
-      LOAD-BEARING. ``--pid`` needs a real kernel module to enumerate processes
-      through, but a *mandatory* ``ModuleRequirement`` would make
-      ``PluginInterface.__init__`` fail its requirement gate on exactly the flat
-      process dumps this plugin exists to scan. Optional still gets FILLED by
-      vol3's ``KernelModule`` automagic when a kernel image plus symbols exist
-      (it calls ``requirement.unsatisfied()`` directly rather than
-      ``unsatisfied_children()``), and stays falsy otherwise.
-    * ``virtual`` -- opt back in to scanning the configured translation layer.
-      The default scan target is now the LOWEST (physical/file) layer.
-
-    Pinning the whole map rather than spot-checking one entry is what makes the
-    next change a deliberate edit instead of unobserved drift.
-
-    H13: the map above is the v1 plugin's (explicit ``template="v1"``); the v2
-    default's map is pinned whole at the end.
+    In v1, the optional kernel requirement permits flat-dump scans.
+    Volatility can fill it when the image has kernel symbols. The
+    ``virtual`` option selects the configured translation layer. The
+    default scan uses the lowest layer.
     """
     ref, hit, _ = _synth_hit()
     out = emit_plugin_for_hit(hit, ref, "TestKey", tmp_path / "plugin.py", template="v1")

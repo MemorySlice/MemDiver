@@ -1,21 +1,9 @@
-"""The N-sweep harness on a pcap-oracle run (P2.2).
+"""Check N-sweeps with file-based and capture-based verification.
 
-Until now ``app.tools_pipeline.n_sweep`` demanded an ``oracle_path`` *file* and
-loaded it itself, so a pcap run -- which deliberately carries
-``oracle_path=None`` -- could not reach the stage at all; the web UI hard-gated
-the checkbox off rather than let the worker fail mid-run. The producer now
-accepts the same two mutually-exclusive oracle sources ``brute_force`` accepts.
-
-What this module pins, in order:
-
-* the exactly-one guard (both sources / neither source),
-* the cap validation shared with ``brute_force`` / ``inspect_pcap``,
-* that a pcap run really reaches the FIRST-PARTY oracle with the right spec,
-* that the oracle-FILE route is untouched -- same load call, same sandbox, same
-  report -- which is the regression that matters most here,
-* the ``pipeline_runner`` wrapper + stage gate that carry the pcap fields, and
-* the real-corpus acceptance run (``requires_dataset``): nsweep on a pcap run
-  reaches the same confirmed key, at the same offset, as the oracle-file route.
+Require exactly one oracle source. Check the capture work limits,
+the first-party oracle configuration, and worker stage registration.
+The corpus test compares the confirmed key and offset with the
+file-based oracle result.
 """
 
 from __future__ import annotations
@@ -101,11 +89,7 @@ def test_n_sweep_rejects_both_oracle_sources(tmp_path):
 
 
 def test_n_sweep_rejects_neither_oracle_source(tmp_path):
-    """No source at all is an error, not a silently unverified sweep.
-
-    This is the branch the old signature made unreachable (``oracle_path`` was
-    required) and the one a mis-wired surface would hit first.
-    """
+    """Reject a sweep that supplies neither oracle source."""
     with pytest.raises(CapabilityError) as excinfo:
         tp.n_sweep(
             source_paths=[str(tmp_path / "dump.bin")],
@@ -120,13 +104,7 @@ def test_n_sweep_rejects_neither_oracle_source(tmp_path):
 @pytest.mark.parametrize("cap", ["pcap_max_records", "pcap_max_challenges"])
 @pytest.mark.parametrize("value", [0, -1])
 def test_n_sweep_rejects_a_cap_below_one(tmp_path, cap, value):
-    """The sweep refuses a sub-1 cap exactly as ``brute_force`` does.
-
-    A cap of 0 yields zero decryption challenges, so a genuine key reports as
-    unconfirmed from a run that otherwise looks successful -- the silent false
-    negative ``_validate_pcap_caps`` exists to prevent. Validation happens
-    before any dump is opened, so nothing is stubbed here.
-    """
+    """Reject a packet-capture cap below one before opening dumps."""
     with pytest.raises(CapabilityError) as excinfo:
         tp.n_sweep(
             source_paths=[str(tmp_path / "dump.bin")],
@@ -215,7 +193,7 @@ def test_pcap_run_omits_caps_the_caller_never_asked_for(tmp_path):
 def test_oracle_file_run_still_loads_the_user_script_under_the_sandbox(
     tmp_path, oracle_file
 ):
-    """REGRESSION: the BYO route is unchanged by the pcap branch.
+    """Load an oracle file with its original config and default sandbox policy.
 
     Same path, same TOML-derived config, and crucially no ``sandbox=False`` --
     a user-supplied script must still be replayed in the resource-capped
@@ -307,7 +285,7 @@ def test_pcap_and_oracle_file_routes_agree_on_the_fixture(
 def test_oracle_file_sweep_is_byte_identical_across_repeat_runs(
     tmp_path, fixture_sources, oracle_file
 ):
-    """REGRESSION pin for the default route: same inputs, same report bytes.
+    """Compare the result counts and report bytes from two identical runs.
 
     ``headline`` and ``timing_ms`` are wall-clock, so they are compared
     structurally rather than byte-wise; everything the analyst reasons about --
@@ -386,7 +364,7 @@ def test_pipeline_runner_nsweep_stage_forwards_the_pcap_fields(tmp_path):
 
 
 def test_pipeline_runner_nsweep_stage_still_stringifies_an_oracle_file(tmp_path):
-    """REGRESSION: the oracle-file run posts exactly what it always did."""
+    """Pass the oracle path as a string for an oracle-file sweep."""
     captured = _capture_stage_kwargs(tmp_path, oracle_path=Path("/c/oracle.py"))
 
     assert captured["oracle_path"] == "/c/oracle.py"
@@ -419,7 +397,7 @@ def test_nsweep_stage_is_enabled_on_a_pcap_run():
 
 
 def test_nsweep_stage_is_still_enabled_on_an_oracle_file_run():
-    """REGRESSION: the BYO-oracle gate is unchanged."""
+    """Enable the sweep when the job supplies an oracle script and sweep values."""
     from memdiver.app.pipeline.pipeline_runner import _nsweep_enabled
 
     assert _nsweep_enabled(
@@ -429,11 +407,7 @@ def test_nsweep_stage_is_still_enabled_on_an_oracle_file_run():
 
 
 def test_escalate_stage_remains_oracle_file_only_on_a_pcap_run(tmp_path):
-    """Scope guard: P2.2 moved nsweep, NOT escalate.
-
-    ``escalate`` still calls ``auto_floor`` with ``str(state.oracle_path)``, so
-    it must keep declining a pcap run rather than stringify ``None``.
-    """
+    """Keep the escalation stage disabled for a packet-capture oracle."""
     from memdiver.app.pipeline.pipeline_runner import _escalate_enabled
 
     hits = tmp_path / "hits.json"

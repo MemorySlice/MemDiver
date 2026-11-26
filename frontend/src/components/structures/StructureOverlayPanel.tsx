@@ -35,7 +35,7 @@ export function StructureOverlayPanel({ variant = "detail" }: Props) {
   const header = (
     <div className="flex items-center justify-between gap-2">
       <div className="flex items-center gap-2 min-w-0">
-        <h4 className="font-semibold md-text-accent truncate">
+        <h4 className="font-mono font-semibold text-[var(--md-accent-green)] truncate">
           {overlay.structureName}
         </h4>
         <span className="px-1.5 py-0.5 rounded bg-[var(--md-bg-hover)] font-mono text-[10px] md-text-secondary shrink-0">
@@ -62,7 +62,7 @@ export function StructureOverlayPanel({ variant = "detail" }: Props) {
   );
 
   const table = (
-    <table className="w-full text-[10px]">
+    <table className="w-full text-xs">
       <thead>
         <tr className="md-text-muted sticky top-0 md-bg-secondary">
           <th className="text-left p-0.5">{t("overlay.colField")}</th>
@@ -73,7 +73,7 @@ export function StructureOverlayPanel({ variant = "detail" }: Props) {
         </tr>
       </thead>
       <tbody>
-        {overlay.fields.map((f) => {
+        {overlay.fields.map((f, index) => {
           const isActive = activeFieldOffset === f.offset;
           return (
             <tr
@@ -89,7 +89,15 @@ export function StructureOverlayPanel({ variant = "detail" }: Props) {
               }`}
               onClick={() => handleRowClick(f.offset)}
             >
-              <td className="p-0.5 font-medium">{f.name}</td>
+              <td className="p-0.5">
+                <button type="button" aria-pressed={isActive}
+                  onClick={(event) => { event.stopPropagation(); handleRowClick(f.offset); }}
+                  className="inline-flex items-center gap-1.5 rounded px-1 py-0.5 text-left font-medium">
+                  <span aria-hidden className="h-2 w-2 shrink-0 rounded-sm"
+                    style={{ backgroundColor: `var(--md-field-${index % 8})` }} />
+                  {f.name}
+                </button>
+              </td>
               <td className="p-0.5 font-mono">0x{f.offset.toString(16)}</td>
               <td className="p-0.5">{f.length}</td>
               <td

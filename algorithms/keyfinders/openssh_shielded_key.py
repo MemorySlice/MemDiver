@@ -78,7 +78,11 @@ def _match(data: bytes, candidate: Dict[str, Any], base: int, key: Dict[str, Any
 
 
 def find_shielded_keys(data: Any) -> List[Match]:
-    """Every OpenSSH shielded key in *data* (a page-aligned VA-contiguous buffer), by offset."""
+    """Return recognized shielded key matches in offset order.
+
+    Supply a page-aligned buffer that covers one continuous virtual range.
+    A match includes a verdict for the recovered key.
+    """
     data = bytes(data)
     matches: List[Match] = []
     known: List[int] = []
@@ -112,5 +116,5 @@ class OpensshShieldedKeyAlgorithm(BaseAlgorithm):
 
     def estimate_working_set(self, size: int, context: Optional[AnalysisContext] = None,
                              sample: Optional[Sequence[bytes]] = None) -> int:
-        """One bytes copy of the input plus a few 16 KiB pre-key slices."""
+        """Budget twice the input size plus 1 MiB for scan overhead."""
         return 2 * size + (1 << 20)

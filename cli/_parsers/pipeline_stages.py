@@ -1,11 +1,4 @@
-"""CLI parsers: search-reduce / analyze-candidates / brute-force / n-sweep / auto-floor / emit-plugin / export.
-
-Moved verbatim out of ``cli.main._build_parser`` (H12 move-only split);
-``add_pipeline_stage_parsers`` adds them to the top-level subparsers in their
-historical order.
-Parser defaults are imported from their producers so the flags advertise the
-SAME numbers/names the library applies.
-"""
+"""Register candidate analysis, reduction, verification, and export stages."""
 
 from memdiver.app.tools_pipeline import DEFAULT_MAX_RETURNED_REGIONS, DEFAULT_RESOURCE_TYPE
 # Same reasoning for --neighborhood-pad: the flag must advertise the SAME pad
@@ -35,7 +28,7 @@ _NEIGHBORHOOD_PAD_HELP = (
 
 
 def add_pipeline_stage_parsers(sub) -> None:
-    """Add this family's subcommands to *sub*, in their historical order."""
+    """Add these commands to *sub* in CLI help order."""
     # search-reduce
     sr = sub.add_parser(
         "search-reduce",

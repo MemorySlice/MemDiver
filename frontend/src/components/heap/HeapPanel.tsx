@@ -1,3 +1,4 @@
+import { heapUnit, useHeapAllocator } from "@/components/heap/heap-vocabulary";
 /**
  * The heap-mode bottom panel: chunk table, size histogram and free-list tree
  * on the left, the selected chunk's inspector on the right, and the heap role
@@ -25,6 +26,7 @@ interface Props {
 
 export function HeapPanel({ dumpPath }: Props) {
   const { t } = useTranslation("heap");
+  const unit = heapUnit(useHeapAllocator(dumpPath));
   const [view, setView] = useState<HeapView>("chunks");
   useHeapOverviewData(dumpPath);
 
@@ -39,7 +41,7 @@ export function HeapPanel({ dumpPath }: Props) {
           aria-label={t("panels.views")}
           selected={view}
           onSelect={(id) => setView(id as HeapView)}
-          options={HEAP_VIEWS.map((id) => ({ id, label: t(`panels.${id}`), testId: `heap-view-${id}` }))}
+          options={HEAP_VIEWS.map((id) => ({ id, label: id === "chunks" ? t(`vocabulary.units.${unit}.many`) : t(`panels.${id}`), testId: `heap-view-${id}` }))}
         />
         <HeapLegend dumpPath={dumpPath} />
       </div>
@@ -49,7 +51,7 @@ export function HeapPanel({ dumpPath }: Props) {
           {view === "histogram" && <HistogramView dumpPath={dumpPath} />}
           {view === "freeLists" && <HeapFreeLists dumpPath={dumpPath} />}
         </div>
-        {view === "chunks" && <aside className="hidden 2xl:flex flex-col w-64 shrink-0 min-h-0 overflow-auto border-l border-[var(--md-border)]">
+        {view === "chunks" && <aside className="hidden xl:flex flex-col w-64 shrink-0 min-h-0 overflow-auto border-l border-[var(--md-border)]">
           <section aria-label={t("panels.histogram")} className="border-b border-[var(--md-border)]">
             <h4 className="px-3 pt-2 text-xs font-semibold">{t("panels.histogram")}</h4>
             <HistogramView dumpPath={dumpPath} />
@@ -59,7 +61,7 @@ export function HeapPanel({ dumpPath }: Props) {
             <HeapFreeLists dumpPath={dumpPath} />
           </section>
         </aside>}
-        <aside aria-label={t("panels.inspector")} className="w-full lg:w-72 shrink-0 border-t lg:border-t-0 lg:border-l border-[var(--md-border)] overflow-auto md-bg-secondary">
+        <aside aria-label={t("vocabulary.inspector", { unit: t(`vocabulary.units.${unit}.title`) })} className="w-full lg:w-72 shrink-0 border-t lg:border-t-0 lg:border-l border-[var(--md-border)] overflow-auto md-bg-secondary">
           <HeapChunkInspector dumpPath={dumpPath} />
         </aside>
       </div>
@@ -69,6 +71,7 @@ export function HeapPanel({ dumpPath }: Props) {
 
 function HistogramView({ dumpPath }: Props) {
   const { t } = useTranslation("heap");
+  const unit = heapUnit(useHeapAllocator(dumpPath));
   const buckets = useHeapStore((s) => selectHeapDump(dumpPath)(s).summary?.size_histogram);
   const status = useHeapStore((s) => selectHeapDump(dumpPath)(s).summaryStatus);
   const error = useHeapStore((s) => selectHeapDump(dumpPath)(s).summaryError);
@@ -80,5 +83,5 @@ function HistogramView({ dumpPath }: Props) {
       </p>
     );
   }
-  return <HeapSizeHistogram buckets={buckets} />;
+  return <HeapSizeHistogram buckets={buckets} units={t(`vocabulary.units.${unit}.many`)} />;
 }

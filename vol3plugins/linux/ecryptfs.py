@@ -696,7 +696,7 @@ class FileRecord:
 
 
 class Ecryptfs(interfaces.plugins.PluginInterface):
-    """Lists eCryptfs files and recovers each per-file encryption key (FEK), proven from memory."""
+    """List eCryptfs files and report verification evidence for recovered file keys."""
 
     _required_framework_version = (2, 0, 0)
     _version = (1, 1, 0)

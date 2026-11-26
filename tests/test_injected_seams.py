@@ -1,11 +1,7 @@
-"""Unit tests for the dependency-injection seams that decouple I/O from logic.
+"""Check that algorithms accept in-memory inputs.
 
-These exercise the pure, in-memory paths introduced for testability:
-
-* ``DifferentialAlgorithm._variance_from_buffers`` computes cross-run variance
-  from already-loaded byte buffers, with no file access.
-* ``PatternMatchAlgorithm(patterns=...)`` accepts injected pattern definitions,
-  skipping the disk load performed by the default no-arg constructor.
+Compute variance from supplied buffers. Run the pattern matcher
+with supplied definitions in place of its default definitions file.
 """
 
 import sys

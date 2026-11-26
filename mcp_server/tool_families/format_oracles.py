@@ -1,8 +1,4 @@
-"""MCP tools: format oracles as a BYO-oracle source.
-
-Moved verbatim out of ``create_server`` (H12 move-only split); ``register``
-defines them in the order ``create_server`` always used.
-"""
+"""Expose format-oracle selection and configuration through MCP."""
 
 from typing import List, Optional
 
@@ -12,7 +8,7 @@ from ._context import ToolContext
 
 
 def register(mcp, ctx: ToolContext) -> None:
-    """Register the MCP tools for: format oracles as a BYO-oracle source."""
+    """Register format-oracle discovery and configuration tools."""
     # -- format oracles as a BYO-oracle source (C1) ---------------------------
     @mcp.tool()
     def format_oracles() -> str:
@@ -26,13 +22,11 @@ def register(mcp, ctx: ToolContext) -> None:
 
     @mcp.tool()
     def suggest_format_oracle(dump_path: str) -> str:
-        """Which format oracle fits ``dump_path``, and WHY (``suggestion`` may be null).
+        """Suggest a format oracle from the capture and its metadata.
 
-        Signals, strongest first: the run's meta.json gocryptfs vault (the sample
-        is one of the vault's own files), an ``.msl`` KEY_HINT, the process
-        exe / module list (e.g. ``libssh.so`` -> ssh-kdf-consistency). Read
-        ``reason`` before using it; ``sample_needed`` says what evidence to find
-        when no sample could be derived.
+        Read ``reason`` for the evidence supporting the suggestion.
+        If the tool cannot derive a sample, ``sample_needed`` explains
+        which evidence to supply.
         """
         return tools_format_oracle.suggest_format_oracle_result(dump_path)
 

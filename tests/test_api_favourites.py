@@ -1,14 +1,7 @@
-"""Tests for the file browser's favourite directories and last-used directory.
+"""Test persisted favourites and the browser's last-used directory.
 
-The browse dialog opens on ``Path.home()`` every time, so getting back to a
-working directory means walking the tree again on every visit. Favourites fix
-that, and they are kept SERVER side precisely so they survive what the browser
-cannot promise: a different ``--port`` (``localStorage`` is keyed by origin), a
-cleared cache, or a second browser.
-
-Pinned here, in order: the validation matrix, the upsert-by-path identity, the
-"you can always delete a broken entry" rule, the last-dir resource, and the
-HTTP surface for all of it.
+Check path validation, update-by-path behavior, removal of missing
+directories, persistence across restarts and the HTTP responses.
 """
 
 from __future__ import annotations

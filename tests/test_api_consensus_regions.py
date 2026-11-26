@@ -1,15 +1,9 @@
-"""``POST /api/analysis/consensus/regions`` — the paginated, jumpable region list.
+"""Test HTTP pagination and navigation fields for consensus regions.
 
-Adapter tests. The compute is covered by ``test_consensus_class_regions.py``;
-what a route can get wrong is different, and each of those is asserted here:
-
-* the either/or contract (``consensus_id`` XOR ``dump_paths``) and its two
-  error codes — 400 for "neither or both", 404 for an id nobody registered;
-* that BOTH branches reach the same producer and return the same shape;
-* that the wire caps (``limit``) are enforced at the boundary rather than
-  silently clamped after a whole page has been built;
-* that the fields the UI cannot re-derive — ``classification``, ``counts``,
-  ``anchor.jumpable`` — actually arrive.
+Check that a request supplies either a consensus ID or dump paths.
+A missing or conflicting selector returns 400. An unknown ID returns
+404. Both valid input modes return the same region page apart from
+the ID. Check page limits, class counts and anchor navigation fields.
 """
 
 from __future__ import annotations
@@ -199,7 +193,7 @@ def test_an_anchor_outside_the_build_is_a_409(client, consensus_id, tmp_path):
 
 
 def test_limit_above_the_cap_is_refused_at_the_boundary(client, consensus_id):
-    """422 at the model, not a silent clamp after a page has been built."""
+    """Return HTTP 422 when the requested limit exceeds the page cap."""
     resp = client.post(_ROUTE, json={"consensus_id": consensus_id,
                                      "limit": MAX_REGIONS_PER_PAGE + 1})
     assert resp.status_code == 422, resp.text

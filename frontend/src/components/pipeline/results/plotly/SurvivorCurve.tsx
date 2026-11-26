@@ -17,11 +17,8 @@ import { SURVIVOR_TRACES } from "../survivor-traces";
 const PLOT_CONFIG = { displayModeBar: false, responsive: true } as const;
 
 /**
- * Log-y survivor curve for a Phase 25 n-sweep run.
- *
- * Shows one trace per reduce stage (variance / aligned / high_entropy),
- * plus the post-reduce candidate count and a marker at the first N
- * value at which the oracle produced a verified hit.
+ * Plot survivor counts on a logarithmic axis as the dump count increases.
+ * Trace the reduction stages and mark the first verified hit.
  */
 export function SurvivorCurve() {
   const { t } = useTranslation("pipeline");

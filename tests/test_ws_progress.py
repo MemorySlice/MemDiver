@@ -1,21 +1,10 @@
-"""Tests for api.ws.progress — task-progress WebSocket + HTTP events backfill.
+"""Check WebSocket progress and the HTTP replay endpoint.
 
-Two entry points share the :class:`ProgressBus` installed on the
-``TaskManager`` singleton during the FastAPI lifespan:
-
-* ``WebSocket /ws/tasks/{task_id}?since=<seq>`` replays retained events
-  then streams live updates until a terminal ``done``/``error``.
-* ``GET /api/tasks/{task_id}/events?since=<seq>`` returns the retained
-  slice in one shot (HTTP fallback for a reconnecting client).
-
-We reuse the ``isolated_env``/``client`` convention from
-``tests/test_api_dataset.py`` (redirect every settings dir into
-``tmp_path``). The ``client`` fixture enters the lifespan, so the
-singleton TaskManager (and its ProgressBus) is live; we reach into it via
-``get_task_manager()`` and publish :class:`Event`s under ``mgr._lock``
-exactly like ``tests/test_api_tasks.py``. The manager-uninitialized paths
-build a TestClient *without* entering the lifespan so no singleton is
-installed.
+Use the TaskManager's progress bus to publish events. The WebSocket
+replays events after the client's sequence number and streams new
+events through completion. The HTTP route returns the retained
+events in one response. Separate cases check a server with no
+initialized manager.
 """
 
 from __future__ import annotations
@@ -85,12 +74,7 @@ def _collect_until_close(ws) -> list[dict]:
 
 
 def test_ws_manager_not_initialized_sends_error(isolated_env):
-    """Connecting before a TaskManager is installed → accept + error frame.
-
-    Building the client *without* the lifespan context manager leaves the
-    module singleton uninitialised, so ``get_task_manager()`` raises and
-    the handler emits an explicit error frame before closing.
-    """
+    """Send an error frame when the application lifespan has not installed a task manager."""
     reset_task_manager()
     c = TestClient(create_app())  # no ``with`` → lifespan never runs
     with c.websocket_connect("/ws/tasks/whatever") as ws:
@@ -174,17 +158,7 @@ class _FakeWebSocket:
 
 
 def test_ws_live_loop_streams_subscribe_event_then_closes(client, monkeypatch):
-    """Backlog replay (non-terminal) falls through to the live ``subscribe``
-    loop, which streams a live event and closes on its terminal type.
-
-    This exercises the branch the earlier terminal-backlog tests can't
-    reach: once the replay ``for`` loop finishes without hitting a
-    ``done``/``error`` event, the handler moves on to
-    ``async for event in bus.subscribe(task_id)``. We monkeypatch the
-    bus's ``subscribe`` to a fake async generator yielding a single
-    terminal event so the live loop sends it and closes deterministically,
-    instead of racing a real background publisher.
-    """
+    """Replay the starting event, send the subscribed terminal event, then close the socket."""
     mgr = get_task_manager()
     task_id = "ws-live-task"
     with mgr._lock:  # noqa: SLF001 — test-only direct publish
@@ -209,15 +183,7 @@ def test_ws_live_loop_streams_subscribe_event_then_closes(client, monkeypatch):
 
 
 def test_ws_subscribe_exhausted_without_terminal_still_closes(client, monkeypatch):
-    """``subscribe`` exhausting without a terminal event must still close.
-
-    If the live-subscribe generator is torn down (e.g. bus/task cleanup)
-    before ever yielding a ``done``/``error`` event, the ``async for`` loop
-    ends on its own and falls off the end of the handler's ``try`` block.
-    Without an explicit close on that fall-through, the socket would be
-    left open with nothing left to send a terminal frame — a resource
-    leak. Assert the handler closes it anyway.
-    """
+    """Close the socket when the live event subscription ends without a terminal event."""
     mgr = get_task_manager()
     task_id = "ws-exhausted-task"
     with mgr._lock:  # noqa: SLF001 — test-only direct publish
@@ -238,13 +204,7 @@ def test_ws_subscribe_exhausted_without_terminal_still_closes(client, monkeypatc
 
 
 def test_ws_disconnect_during_live_send_stops_cleanly(client, monkeypatch):
-    """A client disconnect while sending a live event returns quietly.
-
-    ``send_json`` raising ``WebSocketDisconnect`` (as it does on Starlette
-    when the peer has gone away) must be swallowed by the handler's
-    ``except WebSocketDisconnect: return`` rather than propagating — no
-    ``close()`` call is expected since the socket is already gone.
-    """
+    """End the live handler if the peer disconnects during a send."""
     mgr = get_task_manager()
     task_id = "ws-disconnect-task"
     with mgr._lock:  # noqa: SLF001 — test-only direct publish
@@ -307,7 +267,7 @@ def test_http_events_unknown_task_is_empty(client):
 
 
 def test_http_events_503_when_manager_uninitialized(isolated_env):
-    """Without a live TaskManager the endpoint returns 503, not a hang."""
+    """Return HTTP 503 when the task manager is unavailable."""
     reset_task_manager()
     c = TestClient(create_app())  # no ``with`` → lifespan never runs
     r = c.get("/api/tasks/whatever/events", params={"since": 0})
@@ -322,11 +282,7 @@ def test_http_events_503_when_manager_uninitialized(isolated_env):
 ])
 def test_ws_task_ended_in_an_earlier_server_life_gets_its_terminal_frame(
         client, status, error, frame):
-    """A terminal record with no bus history (loaded from disk) must not park the socket.
-
-    It used to wait on ``subscribe`` forever: a UI following the job showed it
-    running for good, and the socket held the server's graceful shutdown.
-    """
+    """Send a terminal frame from the stored task record when bus history is absent."""
     from memdiver.api.services.task_manager import TaskRecord, TaskStatus
     mgr = get_task_manager()
     task_id = f"ws-earlier-life-{status}"
@@ -343,14 +299,7 @@ def test_ws_task_ended_in_an_earlier_server_life_gets_its_terminal_frame(
 
 @pytest.mark.timeout(30)
 def test_ws_client_going_away_ends_a_parked_live_stream(client):
-    """A closed socket ends the handler even while its task is still running.
-
-    The handler used to park on ``subscribe`` until the task ended. uvicorn's
-    shutdown closes every WebSocket and then waits for the handlers, so one
-    open tab held the whole shutdown (and the job's cancel) for the graceful
-    timeout. Driven directly: Starlette's TestClient cancels the handler on
-    exit, which would hide the difference.
-    """
+    """Remove the live subscriber when the socket closes while its task is still running."""
     mgr = get_task_manager()
     task_id = "ws-parked-live-task"
     with mgr._lock:  # noqa: SLF001 — test-only direct publish
@@ -415,8 +364,7 @@ def test_ws_cancelled_handler_cancels_its_stream_children(client):
 
 
 def test_ws_event_published_between_snapshot_and_stream_is_sent_once(client, monkeypatch):
-    """Events published after the replay snapshot was taken but before the live
-    stream starts are delivered -- exactly once, with no replayed duplicate."""
+    """Send events between the replay snapshot and live subscription exactly once."""
     mgr = get_task_manager()
     task_id = "ws-gap-task"
     with mgr._lock:  # noqa: SLF001

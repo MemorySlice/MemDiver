@@ -1,31 +1,15 @@
-"""The key-location spine (B1/B3) — ``analysis.locate_key`` + ``export.key_pattern``.
+"""Check known-key location and pattern export across the MemDiver surfaces.
 
-Two capabilities, four surfaces each. The question they answer is the one the
-rest of the pipeline cannot: *I ALREADY HOLD this secret — which of my dumps
-still contain it, and where?* Everything else in ``tools_pipeline`` either
-searches for unknown keys (``analyze_candidates``) or needs an oracle to confirm
-one (``brute_force``).
+A search can find the key, establish that it is absent, or report that
+it could not search the input. The tests cover the supported key input
+forms and the HTTP status for a measured absence.
 
-What these tests pin, in order:
+The export tests use a static mask computed over all searched dumps.
+Dumps without the key help turn the key bytes into wildcards. A rule
+that keeps the full key triggers a diagnostic.
 
-* both capabilities are wired on all four surfaces and are NOT documented gaps;
-* the THREE-VALUED verdict: ``found`` / ``absent`` / ``not_searched``, and in
-  particular that an all-unreadable dump set NEVER reads as ``absent``;
-* the three input forms produce IDENTICAL answers, and supplying zero or two of
-  them is refused rather than resolved by precedence;
-* the HTTP contract — 200 for a legitimate absence, 400/404 for real errors —
-  reaches the transport through the app's single global ``CapabilityError``
-  handler, with no ``try/except`` in either route;
-* and for B3, the load-bearing property of the export: the static mask is
-  measured over EVERY searched dump, so the dumps that do NOT hold the key are
-  what wildcard it. Masking over only the dumps that hold it produces a
-  100 %-static rule with the secret embedded verbatim — which the
-  ``key_fully_static`` diagnostic is there to catch.
-
-The synthetic fixtures are deliberate miniatures of the real corpus: the
-2-of-4 ``planted_dumps`` mirrors the measured 2-of-8 survival of the reference
-OpenSSL TLS 1.2 run, which the ``requires_dataset`` test at the bottom then
-proves for real.
+The synthetic fixtures place the secret in two of four dumps. The
+OpenSSL TLS 1.2 corpus test measures it in two of eight.
 """
 
 from __future__ import annotations
@@ -408,9 +392,11 @@ def test_all_unreadable_is_not_searched_and_never_absent(
 
 
 def test_a_view_shorter_than_the_needle_claims_nothing(planted_dumps, tmp_path):
-    """A truncated / half-decrypted view is ``too_small``, not ``absent``:
-    absence IS logically provable there, but such a view is almost always
-    broken, and a red cell drawn from it is the misattribution to avoid."""
+    """Report a view shorter than the needle as too small to search.
+
+    The per-dump presence field is null. Findings in other dumps still
+    contribute to the overall verdict.
+    """
     stub = tmp_path / "tiny.dump"
     stub.write_bytes(b"\x00\x01\x02\x03")
     payload = locate_key(
@@ -437,8 +423,10 @@ def test_offset_drift_is_reported(drifting_dumps):
 
 
 def test_multiple_occurrences_are_real_copies(tmp_path):
-    """A TLS library keeps copies of one secret in its key-schedule and
-    record-layer structs, so >1 hit is signal, not a search artefact."""
+    """Report both offsets when the same fixture contains two copies of the secret.
+
+    Check the total, first offset and multiple-match diagnostic.
+    """
     background = _background(71)
     paths = []
     for i in range(2):
@@ -503,8 +491,7 @@ def test_the_three_forms_produce_identical_census(planted_dumps):
     "0X" + SECRET_HEX.upper(),
 ])
 def test_hex_normalisation_matches_the_byte_search_box(planted_dumps, spelling):
-    """Copied verbatim from ``search_bytes_result`` so hex that works in the
-    hex viewer's search box works here — an analyst pastes the same string."""
+    """Find the key with hex prefixes, spaces, and either letter case."""
     payload = locate_key(dump_paths=planted_dumps, key_hex=spelling)
     assert payload["verdict"] == "found"
     assert payload["common_offset"] == 2048
@@ -563,8 +550,7 @@ def test_three_distinct_keylog_line_failures(planted_dumps, line, fragment):
 def test_secret_dict_shares_keylog_results_error_strings(
     planted_dumps, item, fragment
 ):
-    """The validation block was EXTRACTED from ``keylog_result``, not copied, so
-    the two producers cannot drift on what a canonical label is."""
+    """Keep invalid secret details consistent between key location and key log outputs."""
     from memdiver.app.tools_pipeline import keylog_result
 
     with pytest.raises(CapabilityError) as via_locate:

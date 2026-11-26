@@ -119,6 +119,7 @@ export interface Vol3RunRequest {
   source?: string;
   /** A source stored in `case_dir` (see `putVol3Source`). */
   source_name?: string;
+  source_sha256?: string;
   args?: Record<string, unknown>;
   case_dir?: string;
   limit?: number;
@@ -143,8 +144,8 @@ export const isJobTicket = (r: unknown): r is Vol3JobTicket => hasKey(r, "task_i
 export const listVol3Plugins = (osFamily = "linux") =>
   request<Vol3PluginList>(`/api/vol3/plugins?os_family=${encodeURIComponent(osFamily)}`);
 
-export const describeVol3Plugin = (plugin: string) =>
-  post<Vol3PluginDescription>("/api/vol3/describe", { plugin });
+export const describeVol3Plugin = (plugin: string, caseDir?: string, sourceSha256?: string) =>
+  post<Vol3PluginDescription>("/api/vol3/describe", caseDir ? { source_name: plugin, case_dir: caseDir, source_sha256: sourceSha256 } : { plugin });
 
 export const runVol3Plugin = (req: Vol3RunRequest) =>
   // Lossless: kernel addresses exceed 2^53 and must not be rounded by JSON.parse.
@@ -238,6 +239,15 @@ export interface Vol3SourceMeta {
   description?: string | null;
   oracle_kind?: string | null;
   recipe_path?: string | null;
+  proof?: { source_run: string; version: number } | null;
+}
+
+export interface RegisteredVol3Target {
+  caseDir: string;
+  name: string;
+  sha256: string;
+  version: number | null;
+  destination: "run" | "editor";
 }
 
 export type Vol3SourceOrigin = "user" | "synthesized";
@@ -262,6 +272,19 @@ export const listVol3Sources = (caseDir: string) =>
   request<{ sources: Vol3SourceMeta[]; count: number }>(
     `/api/vol3/sources?case_dir=${encodeURIComponent(caseDir)}`);
 
+export interface Vol3SourceVersion {
+  version: number;
+  active: boolean;
+  updated: string;
+  sha256: string;
+  source_run: string | null;
+}
+
+/** List the recorded versions of a source in the case. */
+export const listVol3SourceVersions = (caseDir: string, name: string) =>
+  request<{ versions: Vol3SourceVersion[] }>(
+    `/api/vol3/sources/${encodeURIComponent(name)}/versions?case_dir=${encodeURIComponent(caseDir)}`);
+
 /** `origin` picks the user source or the synthesized plugin when both share `name`;
  *  omitted, the server returns the user source first. */
 export const getVol3Source = (caseDir: string, name: string, origin?: Vol3SourceOrigin) =>
@@ -275,6 +298,19 @@ export const putVol3Source = (
   method: "PUT",
   body: JSON.stringify(compact({ case_dir: caseDir, source, view_path: viewPath })),
 });
+
+/**
+ * Register a reviewed synthesis result in the case.
+ * Supply the recorded hash and version when replacing an existing source.
+ */
+export const registerReviewedVol3Source = (taskId: string, caseDir: string, expected?: { sha256: string; version: number | null }) =>
+  post<Vol3SourceMeta>("/api/vol3/sources/register", compact({
+    task_id: taskId, case_dir: caseDir, expected_sha256: expected?.sha256, expected_version: expected?.version ?? undefined,
+  }));
+
+export const removeRegisteredVol3Source = (caseDir: string, name: string, sha256: string, version: number) =>
+  request<{ removed: boolean }>(`/api/vol3/sources/${encodeURIComponent(name)}?`
+    + new URLSearchParams({ case_dir: caseDir, expected_sha256: sha256, expected_version: String(version) }), { method: "DELETE" });
 
 // -- plugin fixtures (T2.8, D13) ---------------------------------------------
 
@@ -373,12 +409,6 @@ export const runVol3Query = (caseDir: string, body: { sql?: string; saved?: stri
 // `key_hex` keeps its container-decryption meaning (an encrypted `.msl`),
 // exactly like `locateKey`. No key is ever echoed back.
 
-/**
- * Offline fallback for the `memdiver.oracles` format kinds. The live source is
- * `GET /api/oracles/formats` (`listFormatOracles`); this list mirrors
- * `oracles/formats/*.py` `KIND` and is used only when that listing route fails.
- * An unknown kind is refused by the server with its list of known ones.
- */
 /** `derived-state` chains (`oracles/formats/derived_state.py` CHAINS). */
 export const DERIVED_STATE_CHAINS = [
   "aes", "hmac-sha256", "hmac-sha512", "hkdf-sha256", "chacha20-keystream",
@@ -388,6 +418,11 @@ export const PACKET_RESIDUE_PROTOCOLS = ["ssh", "wireguard"] as const;
 /** `keys_kind` presets (`app/vol3_synth_keys.py` KEYS_KINDS). */
 export const SYNTH_KEYS_KINDS = ["ssh"] as const;
 
+/**
+ * Initial list of format oracle kinds for the selectors.
+ * Replace it with the live list from `GET /api/oracles/formats`
+ * when the listing request succeeds.
+ */
 export const KNOWN_ORACLE_KINDS = [
   "gocryptfs-gcm", "luks", "xts-fsmagic", "aead-generic",
   "x25519-pubkey", "x25519-dh-consistency", "ssh-kdf-consistency", "derived-state",
@@ -474,6 +509,10 @@ export interface Vol3SynthesizeRequest {
   full_image_secret_hex?: string;
   symbol_dirs?: string[];
   allow_high_entropy_context?: boolean;
+  review_only?: boolean;
+  hunt_signature?: { task_id: string; offset: number; length: number; threshold: number };
+  field_views?: { view_path: string; sample_path: string }[];
+  negative_control?: { dump_path: string };
   /** Run as a background job: the answer is a {@link Vol3JobTicket}. */
   async?: boolean;
   // container decryption of an encrypted `.msl` (KeyMaterialFields)
@@ -527,6 +566,7 @@ export interface Vol3SynthDiagnostic {
 
 export interface Vol3SynthesizeResult {
   source: string;
+  review?: { task_id: string; case_dir: string };
   recipe: { name: string; class_name: string; description?: string; [k: string]: unknown };
   oracle: { kind: string; sample_bytes?: number; sample_sha256?: string };
   self_test: {
@@ -534,6 +574,7 @@ export interface Vol3SynthesizeResult {
     expected_offset?: number | null; expected_offset_reported?: boolean;
   } | null;
   verdicts: Vol3SynthVerdict[];
+  negative_control?: Vol3SynthVerdict & { passed: boolean };
   /** True iff at least one target ran and every target proved the key. */
   proven: boolean;
   proven_hits: number;

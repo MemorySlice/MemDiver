@@ -1,8 +1,6 @@
-"""``memdiver vol3 plugin-dir`` prints the bare path that ``vol -p "$(...)"`` needs.
+"""Test the plugin-directory command's plain and JSON output.
 
-Regression: the command used to print ``{"path": ...}`` JSON, so every documented
-``vol -p "$(memdiver vol3 plugin-dir)"`` passed a JSON blob as ``-p`` and stock vol
-silently listed zero MemDiver plugins.
+The default output is one absolute path for Volatility's -p option.
 """
 
 from __future__ import annotations

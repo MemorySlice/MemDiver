@@ -1,23 +1,8 @@
-"""Emitted YARA rules must COMPILE -- and must match what generated them.
+"""Check that exported YARA rules compile and match their source bytes.
 
-Every pre-existing assertion about the YARA exporter is a substring check
-(``assert "rule test_pattern" in rule``). A substring check cannot see a rule
-that libyara refuses to parse, so two latent bugs survived: a caller-supplied
-``rule_name`` was interpolated unsanitized (``my-rule.v2`` is not an
-identifier), and ``description`` was interpolated unescaped into a
-double-quoted meta string (one ``"`` ends the literal; a raw newline is a
-syntax error). Both reach the exporter straight from user input via
-``api/routers/architect.py`` and the CLI.
-
-So this module asserts against the real compiler. ``import yara`` is a hard
-import, deliberately NOT ``pytest.importorskip``: yara-python is a declared
-base dependency (see ``tests/test_install_contract.py``), so its absence is a
-broken environment that must fail loudly rather than quietly skip -- quiet
-skipping is how the dependency went undeclared in the first place.
-
-"Compiles" is still strictly weaker than "matches what generated it", so the
-closure test below exports a pattern built from known bytes, compiles it, and
-scans those same bytes with it.
+Use libyara to check generated rule names and metadata. The
+round-trip test builds a pattern from known bytes, exports it,
+compiles it, and scans the original bytes.
 """
 
 from __future__ import annotations
@@ -299,12 +284,7 @@ def _embedded_yara_rule(plugin_source: str) -> str:
 
 
 def test_volatility3_plugin_parses_and_its_embedded_rule_compiles():
-    """The plugin ships its rule inside `try/except Exception: pass`.
-
-    That swallow means an uncompilable embedded rule degrades silently to the
-    unverified BytesScanner path at runtime, so nothing downstream would ever
-    report it. Compile it here instead.
-    """
+    """Parse the generated plugin and compile its embedded YARA rule directly."""
     _, _, pattern = _closure_fixture()
     source = Volatility3Exporter.export(pattern)
     ast.parse(source)  # the plugin must be importable Python

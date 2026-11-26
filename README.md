@@ -46,36 +46,27 @@ It combines known-key search, entropy scanning, change-point detection, structur
 ## Install
 
 ```bash
-pip install memdiver                 # everything: CLI, library, web UI, MCP server,
-                                     # pcap oracle, dump collection, post-quantum KEM
+pip install memdiver                 # library, CLI, Web UI, MCP server, and pcap oracle
 pip install "memdiver[capture]"      # + MemSlicer and Frida Tools for live capture
 pip install "memdiver[marimo]"       # + Marimo notebook UI (memdiver ui) -- the opt-in notebook interface
-pip install "memdiver[all]"          # every interface (= the default install + marimo)
+pip install "memdiver[image]"        # + memory images and Linux ISF profiling
+pip install "memdiver[all]"          # + Marimo, Volatility 3, disassembly, and agent chat
 pip install "memdiver[docs]"         # + Sphinx toolchain for building the docs site
 pip install "memdiver[dev]"          # + pytest and contributor tooling
 ```
 
 Install the capture and Marimo extras in separate Python environments because they require incompatible WebSocket dependencies. Fridump and LLDB have separate installation requirements.
 
-The default install is the **complete product**: `memdiver web`, `memdiver mcp` and
-the pcap verification oracle all work with no extras. Only the Marimo notebook UI is
-opt-in, because it alone costs ~164 MB — more than four times every other interface
-combined.
+The base installation includes the library, CLI, Web UI, MCP server,
+and pcap oracle. The legacy extras `api`, `mcp`, `pcap`, `experiment`,
+and `crypto` add no dependencies.
 
-`memdiver[api]`, `[mcp]`, `[pcap]`, `[experiment]` and `[crypto]` still resolve as
-no-op aliases, so existing pinned commands keep working. Note that Python extras can
-only *add* dependencies, never subtract them, so there is deliberately no install
-smaller than the default.
-
-**What pip cannot install for you.** Three capabilities ship by default but need a
-native runtime piece, so a successful `pip install` does not by itself mean they will
-run. Each one reports the OS-level action rather than a misleading `pip install`
-hint:
+Use the table to check requirements for native tools and libraries.
 
 | Capability | Needs |
 | --- | --- |
 | ML-KEM / hybrid MSL encryption | the **liboqs C library**. `liboqs-python` builds it into `~/_oqs` on first use, so **cmake + a C compiler** must be present. Without them, ML-KEM reports unavailable and only `KeyEncap=None` and X25519 are offered. |
-| `memdiver experiment` (Frida) | an **attachable target process**, plus platform support for Frida. |
+| `memdiver experiment` (Frida) | The `capture` extra and permission to attach to the target process. |
 | `memdiver experiment` (LLDB) | **LLDB from your OS** — Xcode Command Line Tools on macOS, `apt install lldb` on Debian/Ubuntu. |
 Every command that needs something missing says exactly what to run — a `pip install`
 hint when a Python package is genuinely absent, and the OS-level action when the
@@ -217,7 +208,7 @@ Restart the MCP client — the 129 MemDiver tools (`scan_dataset`, `analyze_libr
 
 ## Power-user CLI
 
-All 35 subcommands exposed by [`cli/`](cli/):
+Commands exposed by [`cli/`](cli/):
 
 | Detection &amp; analysis | Consensus (Welford) | Pipeline (Phase-25) | Known secret &amp; detectors | Format conversion | Runtime shells |
 |---|---|---|---|---|---|
@@ -292,7 +283,7 @@ MemDiver ships a suite of Volatility 3 plugins that recover secrets from Linux m
 ## Architecture
 
 ```
-api/            FastAPI backend — 19 routers + WebSocket, OpenAPI docs at /docs
+api/            FastAPI backend and WebSocket, OpenAPI docs at /docs
 frontend/       React + Vite SPA (TypeScript, Tailwind, Zustand) — dockable workspace
 core/           Stdlib-only data layer (models, discovery, parsing, entropy, KDF, variance, ASLR alignment)
 engine/         Differential Engine — ConsensusVector (Welford), SearchCorrelator, DiffStore,
@@ -301,7 +292,7 @@ algorithms/     8 algorithms auto-discovered via pkgutil registry
 harvester/      Data ingestion — DumpIngestor, SidecarParser, MetadataStore
 architect/      Pattern Architect — static checker + generator + YARA / JSON / Volatility3 exporters
 msl/            Memory Slice (.msl) v1.1.0 — hand-rolled container with BLAKE3 integrity chain
-mcp_server/     MCP server — 129 tools + 8 playbook prompts + case resources for AI assistants
+mcp_server/     MCP server with tools, playbook prompts, and case resources
 ui/             Marimo research sandbox (houses the 5 deeper views)
 docs/           Sphinx site (Read the Docs theme), published to GitHub Pages via docs.yml
 ```

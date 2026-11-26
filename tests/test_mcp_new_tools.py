@@ -1,13 +1,9 @@
-"""Unit tests for the new MCP capability-parity tools (B2/B3/B5/B6).
+"""Check MCP tool functions for analysis, pattern export, and inspection.
 
-These call the PURE ``mcp_server.tools_*`` functions directly — never through
-MCPServer (the ``mcp`` SDK is not installed in CI) — covering:
-
-* B5 consensus → produces a variance.npy that search_reduce accepts.
-* B6 detect_format → returns the expected format on an .msl fixture.
-* B6 export_pattern → returns a rendered YARA/Vol3 pattern.
-* B3 auto_floor → returns a verdict dict (RECOVERED on a planted key).
-* B2 decryption params → let an encrypted-.msl inspect succeed.
+Call the functions without starting a server. Check that consensus
+produces a readable variance array, format detection identifies MSL,
+pattern export emits the requested formats, and inspection accepts
+decryption material.
 """
 
 import os

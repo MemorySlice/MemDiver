@@ -1,17 +1,8 @@
-"""API token authentication and bind-safety guardrails.
+"""Apply API authentication, bind rules, and request origin policy.
 
-Token auth is entirely OPT-IN: when ``MEMDIVER_API_TOKEN`` is unset the API
-stays open, preserving the historical no-auth behavior every existing test
-fixture and local single-user workflow relies on (see the localhost trust
-model note in ``api/main.py::create_app``). Once a token is configured, every
-data route — HTTP under ``/api``/``/ws``/``/notebook``, and the task-progress
-WebSocket — must present it via ``Authorization: Bearer <token>``,
-``X-API-Key: <token>``, or (WebSocket only) a ``?token=<token>`` query param.
-Only the health check, the OpenAPI/docs endpoints, and the static frontend
-bundle stay reachable without a token.
-
-All comparisons are constant-time (:func:`hmac.compare_digest`) so response
-timing cannot be used to brute-force the token.
+When an API token is configured, protected HTTP routes require a
+token header. WebSocket endpoints use the token query parameter.
+The health endpoint, API schema pages, and static files are exempt.
 """
 
 from __future__ import annotations
@@ -130,17 +121,9 @@ def _ws_query_token(scope: Scope) -> str | None:
 
 
 def guard_notebook_websocket(inner: ASGIApp, settings: Settings) -> ASGIApp:
-    """Wrap the mounted Marimo notebook so its kernel WebSocket can't bypass auth.
+    """Require the configured API token for the notebook WebSocket.
 
-    :class:`ApiTokenAuthMiddleware` is HTTP-only (``BaseHTTPMiddleware`` never
-    runs for websocket-scope connections), so the notebook's live
-    code-execution kernel WS would otherwise be reachable with no token — an
-    unauthenticated remote-code-execution surface whenever the server is bound
-    to a network interface with a token configured. When a token IS configured,
-    reject any notebook websocket that does not present a valid ``?token=`` at
-    the handshake. HTTP scope is left to the outer middleware, and when no token
-    is set (the loopback single-user default) this is a transparent pass-through
-    so the local notebook keeps working exactly as before.
+    HTTP requests use the main authentication middleware.
     """
 
     async def wrapped(scope: Scope, receive: Receive, send: Send) -> None:
@@ -160,15 +143,7 @@ def guard_notebook_websocket(inner: ASGIApp, settings: Settings) -> ASGIApp:
 
 
 class InsecureBindError(CapabilityError):
-    """Raised when refusing to bind a non-loopback host without a token.
-
-    A ``CapabilityError`` (category ``PRECONDITION``) so it flows through the
-    same funnel as every other surfaced error: the CLI ``web`` command routes
-    it to :func:`cli._shared.to_cli_exit` (``memdiver: ERROR — …`` + a
-    category exit code) instead of a bespoke print, and — were it ever raised
-    inside a request — the API's ``CapabilityError`` handler would map it to
-    HTTP 400. It is a misconfiguration precondition, not bad user input.
-    """
+    """Report a non-loopback bind rejected by the API policy."""
 
     def __init__(self, message: str, **kwargs: Any) -> None:
         kwargs.setdefault("category", ErrorCategory.PRECONDITION)
@@ -177,17 +152,7 @@ class InsecureBindError(CapabilityError):
 
 
 def enforce_bind_guardrail(host: str, settings: Settings) -> None:
-    """Refuse a non-loopback bind that has no auth and no explicit override.
-
-    MemDiver is meant to be reachable only from the operator's own machine
-    (see the localhost trust model note in ``api/main.py::create_app``):
-    request handlers deliberately trust free-form filesystem paths on that
-    assumption. Binding a non-loopback interface with neither an API token
-    nor ``MEMDIVER_ALLOW_INSECURE=1`` would expose every forensic data
-    route to the network with no auth at all, so that combination is refused
-    outright. Loopback hosts are always allowed regardless of token state,
-    matching the existing (pre-auth) default posture.
-    """
+    """Check that a non-loopback bind has a token or the explicit override."""
     if host in _LOOPBACK_HOSTS:
         return
     if settings.api_token:
@@ -207,12 +172,10 @@ def enforce_bind_guardrail(host: str, settings: Settings) -> None:
 
 
 def agent_chat_refusal(settings: Settings) -> str | None:
-    """Why the in-UI agent chat must refuse to run, or ``None`` when it may.
+    """Return a reason if chat is disabled for the configured bind.
 
-    The chat drives a model that can call tools which write files and run
-    caller-supplied code (after the analyst's approval) on this host, so it is
-    held to a stricter rule than the data routes: a non-loopback bind needs an
-    API token. ``MEMDIVER_ALLOW_INSECURE=1`` does NOT lift this.
+    A non-loopback server requires a token for chat, even if the
+    general bind override is enabled.
     """
     if (settings.host or "").strip().strip("[]").lower() in _LOOPBACK_HOSTS:
         return None
@@ -281,13 +244,10 @@ def _host_name(host_header: str) -> str:
 
 
 def allowed_host_names(settings: Settings) -> frozenset[str]:
-    """Return every Host name (port-less, lower-case) the API answers to.
+    """Return the permitted Host names without ports.
 
-    Loopback names, plus ``MEMDIVER_ALLOWED_HOSTS``, plus the bind host itself
-    when it is a non-loopback interface that passed
-    :func:`enforce_bind_guardrail` (token set, or the explicit insecure
-    override) — otherwise a deliberate network bind could not be reached.
-    ``"*"`` in ``MEMDIVER_ALLOWED_HOSTS`` disables the check (not recommended).
+    Include loopback names, configured names, and an approved
+    non-loopback bind host.
     """
     from memdiver.api.config import split_list_setting
 
@@ -340,13 +300,7 @@ _DEFAULT_DEV_FRONTEND_PORT = "5173"
 
 
 def dev_frontend_origins() -> tuple[str, ...]:
-    """Return the Vite dev server origins trusted in addition to ``cors_origins``.
-
-    Both ``http://localhost:<port>`` and ``http://127.0.0.1:<port>`` for the
-    port in ``MEMDIVER_FRONTEND_PORT`` / ``FRONTEND_PORT`` (default 5173). A
-    non-numeric value is ignored. Any other origin must be listed in
-    ``MEMDIVER_CORS_ORIGINS`` or be same-origin with the request's Host.
-    """
+    """Return the loopback Vite origins for the configured development port."""
     port = _DEFAULT_DEV_FRONTEND_PORT
     for name in _DEV_FRONTEND_PORT_ENVS:
         value = (os.environ.get(name) or "").strip()

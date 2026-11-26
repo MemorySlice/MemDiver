@@ -1,10 +1,9 @@
-"""Library exporters: existing MemDiver producers -> case data-lake tables.
+"""Register analysis results as tables in a MemDiver case.
 
-Each exporter reads one producer's output and registers ONE table through
-:meth:`Case.register_table`, filling the standard columns (``pid``, ``space``,
-``addr``, ``size``) and declaring ``addr``'s coordinate system in
-``locations``. They return the :class:`TableRef`. Nothing here is a surface:
-CLI/REST/MCP wiring calls these.
+Exporters fill the standard columns (``pid``, ``space``, ``addr``, ``size``)
+and declare the address space for ``addr`` in ``locations``. Each returns the
+reference to its primary table. A view export also registers a mapping
+table when the view supplies virtual memory areas.
 """
 
 from __future__ import annotations
@@ -49,8 +48,8 @@ def export_view_regions(case: Case, source: Any, *,
                         run_id: Optional[str] = None) -> TableRef:
     """Table ``view_runs``: one row per run of an open ``Vol3LayerSource``.
 
-    Returns the ``view_runs`` ref; a process view also gets ``proc_maps``
-    (see :func:`export_process_vmas`), found with ``case.runs("proc_maps")``.
+    Return the ``view_runs`` reference. When the view supplies virtual memory
+    areas, register ``proc_maps`` too. Find it with ``case.runs("proc_maps")``.
 
     Columns: standard + ``state`` (captured / failed / not_resident).
     ``space`` is the view's own address space; ``pid`` is set for process views.
@@ -103,8 +102,8 @@ def export_msl_regions(case: Case, msl_path: str, *,
     """Table ``msl_regions``: the VAS map of an ``.msl`` (space ``msl_va``).
 
     Columns: standard + ``region_type``, ``protection``, ``mapped_path``,
-    ``captured``. A capture with no VAS map falls back to its captured region
-    headers (``mapped_path`` null), so the table is never silently empty.
+    ``captured``. If the capture provides no VAS entries, use its captured
+    region headers and set ``mapped_path`` to null.
     """
     from memdiver.app.session import ToolSession
     from memdiver.app.tools_inspect import vas_regions_result
@@ -125,9 +124,9 @@ def export_msl_regions(case: Case, msl_path: str, *,
 
 
 def _captured_region_entries(msl_path: str) -> List[Dict[str, Any]]:
-    """VAS-entry-shaped rows from the region headers of an ``.msl`` with no VAS map.
+    """Build VAS rows from the captured region headers.
 
-    Only the regions the capture actually holds; ``mapped_path`` is unknown.
+    Set ``captured`` to true and ``mapped_path`` to null for each row.
     """
     from memdiver.msl.reader import MslReader
 

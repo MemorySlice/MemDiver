@@ -1,10 +1,7 @@
-"""Tests for app.pipeline.pipeline_runner.run_pipeline.
+"""Run the pipeline stages with a synthetic worker context.
 
-Exercises the full Phase 25 chain (consensus → reduce → brute-force →
-optional nsweep → optional emit-plugin) end-to-end inside a fake
-``WorkerContext`` that captures the progress events the TaskManager
-would publish. No ProcessPool here — we call ``run_pipeline`` directly
-so failures are trivial to debug.
+Check consensus, reduction, oracle validation, and optional stages.
+Capture the progress events and inspect the artifact paths directly.
 """
 
 from __future__ import annotations
@@ -173,10 +170,10 @@ def test_run_pipeline_consensus_reduce_brute_force(
 def test_run_pipeline_persists_consensus_state_contract(
     dumps_dir, oracle_path, artifact_dir
 ):
-    """The rewritten runner routes the consensus stage through the app producer
-    (persist_welford=True). This pins the contract /refine + /neighborhood +
-    brute-force state_path depend on: the ``consensus_state`` artifact, the exact
-    ``state.json`` key set, and the mean/m2 arrays it points at.
+    """Write the incremental consensus files used by later pipeline stages.
+
+    Check the registered artifact, state keys, and mean and M2 arrays
+    used for refinement and neighborhood reads.
     """
     ctx = _FakeCtx()
     params = {
@@ -472,7 +469,7 @@ def test_run_pipeline_escalate_recovers_diluted_key_reports_phi0(
 def test_run_pipeline_emit_plugin_skipped_when_no_hits(
     diluted_dumps_dir, oracle_path, artifact_dir
 ):
-    """When brute-force verifies nothing, emit_plugin takes the skip branch.
+    """Omit plugin output when the oracle verifies no candidates.
 
     Reaches ``_run_emit_plugin``'s empty-hits guard: it emits a ``skipped``
     stage_end and returns ``None`` WITHOUT invoking the plugin generator, so no
@@ -510,7 +507,7 @@ def test_run_pipeline_emit_plugin_skipped_when_no_hits(
 def test_run_pipeline_escalate_skipped_when_default_hits(
     dumps_dir, oracle_path, artifact_dir
 ):
-    """escalate=True is a no-op when brute-force already found a verified hit.
+    """Skip escalation when the initial oracle pass verifies a hit.
 
     Exercises ``_escalate_enabled``'s ``verified_count != 0`` short-circuit: the
     escalate stage is gated off, so no escalation summary/artifacts/dir appear
@@ -554,7 +551,7 @@ def test_run_pipeline_escalate_skipped_when_default_hits(
 
 
 def test_register_artifact_streamed_sha_matches_whole_file(artifact_dir):
-    """A multi-chunk artifact hashes byte-identically to a whole-file sha256."""
+    """Compare the streamed artifact hash with SHA-256 over the whole file."""
     import hashlib
 
     from memdiver.core.artifact_util import register_artifact
@@ -576,7 +573,7 @@ def test_register_artifact_streamed_sha_matches_whole_file(artifact_dir):
 
 
 def test_register_artifact_missing_relpath_yields_none_sha(artifact_dir):
-    """A relpath that is not a file records ``sha256 == None`` and size 0."""
+    """Record zero bytes and no SHA-256 hash for a missing artifact."""
     from memdiver.core.artifact_util import register_artifact
 
     artifacts: List[Dict[str, Any]] = []

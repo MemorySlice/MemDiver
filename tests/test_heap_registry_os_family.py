@@ -130,7 +130,7 @@ def test_builtin_os_families():
 
 
 def test_ranked_linux_allocators_score_zero_on_windows_even_with_their_names():
-    """A Windows process that names ``[heap]`` / maps a libc no longer scores ptmalloc2."""
+    """Give Linux allocators score zero for a Windows capture with Linux map names."""
     ctx = _ctx(X64_WINDOWS, ntdll=True, modules=["/usr/lib/libc.so.6"])
     by_kind = {c.kind.value: c for c in rank_candidates(ctx)}
     for kind, family in EXPECTED_OS_FAMILY.items():

@@ -1,18 +1,8 @@
 /**
- * In-app documentation slide-over.
+ * Display bundled documentation in the workspace.
  *
- * Fetches one `docs/`-relative markdown page from `GET /api/docs/{path}` and
- * renders it with `@/utils/markdown` — a React node tree, never an HTML
- * string, so nothing in a doc can execute.
- *
- * This replaces four dead `/docs/<path>.md` links: no environment has ever
- * served that path (FastAPI's Swagger UI owns `/docs`, and the Vite dev
- * server's `server.fs.allow` excludes the repo-root `docs/` tree), so every
- * click returned `Not Found`.
- *
- * Relative `.md` links between docs navigate INSIDE the panel via `docPath`
- * state, which is why the panel owns the path rather than taking it as a
- * fixed prop.
+ * Render Markdown as React nodes. Relative Markdown links change the
+ * current page inside the documentation panel.
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";

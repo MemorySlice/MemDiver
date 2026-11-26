@@ -1,35 +1,14 @@
-"""Portable path resolution for tests.
+"""Resolve datasets and artifact paths for tests and standalone scripts.
 
-Tests and standalone e2e scripts import `dataset_root()` to locate the
-private mempdumps dataset. Resolution order (first hit wins):
+Resolve the real corpus from the pytest ``--dataset-root`` option,
+``MEMDIVER_DATASET_ROOT``, or ``config.json``, in that order. If the
+option and environment variable are unset and no configured root is
+usable, try the local TLS corpus. Return ``None`` when no corpus is
+available so dataset-marked tests can skip.
 
-1. `--dataset-root=PATH` pytest CLI option (populated via conftest.py).
-2. `MEMDIVER_DATASET_ROOT` environment variable.
-3. `dataset_root` field in `config.json` (default value: ".").
-4. The local TLS-dump corpus, via `tests.fixtures.tls_ground_truth.tls_dumps_dir()`
-   (`MEMDIVER_TLS_DUMPS_DIR` or its built-in default) -- but ONLY when steps 1
-   and 2 were left unset. See `_tls_corpus_fallback` for why.
-5. None -> tests skip via the `requires_dataset` marker.
-
-Step 4 exists because the repo used to carry TWO independent corpus resolvers:
-this one (which gates the `requires_dataset` marker) and `tls_dumps_dir()`
-(which several `requires_dataset` test BODIES actually read). With
-`config.json["dataset_root"] == "."` -- correctly rejected in step 3 -- the two
-disagreed, so those tests reported "no dataset" while standing on the corpus
-their own bodies would have opened. Step 4 makes step 3's rejection fall
-through to the resolver the bodies use instead of straight to None.
-
-`dataset_file()` layers a per-resource HYBRID on top of that root: the real
-capture where it exists, the synthetic fixture otherwise, so the returned path
-always exists. Because that choice is silent, every resolution is also
-available WITH ITS PROVENANCE via `resolve_dataset_file()` /
-`dataset_file_source()` -- see `ResolvedDatasetPath`. A test whose assertions
-mean different things against the two trees must pin (and report) that source
-rather than trust a green result; `tests/test_e2e_real_dumps.py` is the worked
-example.
-
-Also exposes `REPO_ROOT`, `FIXTURES_DIR`, and `artifacts_dir()` for
-portable artifact output (screenshots, test outputs).
+For individual files, use the real copy if it exists. Otherwise,
+generate the synthetic fixture set and return the matching fixture
+path. Use ``resolve_dataset_file()`` to record which tree supplied it.
 """
 from __future__ import annotations
 

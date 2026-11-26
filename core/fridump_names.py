@@ -1,16 +1,9 @@
-"""Best-effort region names + protections for fridump chunks.
+"""Recover names and permissions for Fridump capture chunks.
 
-fridump writes only ``<base>_dump.data`` chunks: no names, no protections.
-To build an honest ``.maps`` sidecar we look the target's mappings up
-separately and annotate every chunk from the mapping(s) it lies in:
-
-1. local Linux pid: read ``/proc/<pid>/maps`` directly (``proc_maps``);
-2. otherwise (Android / remote / by name / macOS) attach a short Frida
-   session to the same target and, inside the target, read
-   ``/proc/self/maps`` (Linux/Android: ``proc_maps``) or fall back to
-   ``Process.enumerateRanges`` file paths + protections (``frida_ranges``);
-3. nothing available: chunks keep the conservative read-only perm, no name
-   (``none``) -- the capture manifest records that so a preview can warn.
+Try the local process map for a local PID. Otherwise, or when that map
+is unavailable, try a Frida session. Prefer the target's process maps
+and fall back to the ranges reported by Frida. Chunk segments outside
+known mappings use the caller's default permissions and an empty name.
 """
 from __future__ import annotations
 
@@ -69,7 +62,7 @@ def spans_from_maps_text(text: str) -> List[NamedSpan]:
 
 
 def spans_from_frida_ranges(ranges: Sequence) -> List[NamedSpan]:
-    """``[[base_str, size, 'rw-', path], ...]`` -> sorted spans."""
+    """Convert Frida range rows to mapping spans in address order."""
     spans = []
     for base, size, prot, path in ranges:
         start = int(str(base), 16) if str(base).startswith("0x") else int(base)
@@ -83,7 +76,7 @@ def _perm4(prot: str) -> str:
 
 
 def read_local_proc_maps(pid: int) -> Optional[str]:
-    """``/proc/<pid>/maps`` text on Linux, else ``None``."""
+    """Read a local Linux process map, or return ``None`` if unavailable."""
     if not sys.platform.startswith("linux"):
         return None
     try:
@@ -94,7 +87,7 @@ def read_local_proc_maps(pid: int) -> Optional[str]:
 
 
 def frida_device(device: CaptureDevice):
-    """The Frida device for *device* (mirrors memslicer's ``_get_frida_device``)."""
+    """Resolve the Frida device for the requested capture target."""
     import frida  # optional dependency
 
     if device.kind == "usb":
@@ -110,7 +103,7 @@ def frida_device(device: CaptureDevice):
 
 
 def frida_target_spans(target: CaptureTarget) -> Tuple[List[NamedSpan], str]:
-    """Attach briefly via Frida and return ``(spans, names_source)``."""
+    """Read mapping spans through Frida and report their source."""
     session = frida_device(target.device).attach(
         target.pid if target.pid is not None else target.name)
     try:
@@ -125,7 +118,7 @@ def frida_target_spans(target: CaptureTarget) -> Tuple[List[NamedSpan], str]:
 
 
 def collect_target_spans(target: CaptureTarget) -> Tuple[List[NamedSpan], str]:
-    """Best-effort mappings of *target*; ``([], "none")`` when unavailable."""
+    """Return the target's mappings and name source if available."""
     if target.device.is_local and target.pid is not None:
         text = read_local_proc_maps(target.pid)
         if text:
@@ -140,10 +133,10 @@ def collect_target_spans(target: CaptureTarget) -> Tuple[List[NamedSpan], str]:
 
 def annotate_chunk(base: int, size: int, spans: Sequence[NamedSpan],
                    default_perm: str) -> List[Tuple[int, int, str, str]]:
-    """Split ``[base, base+size)`` at mapping boundaries -> ``(start, end, perm, name)``.
+    """Split a captured chunk at known mapping boundaries.
 
-    Pieces outside every known mapping keep ``default_perm`` and no name, so
-    the pieces always tile the chunk exactly (sum of sizes == chunk size).
+    Supply spans sorted by address. Unmapped pieces use *default_perm*
+    and have an empty name.
     """
     end = base + size
     starts = [s.start for s in spans]

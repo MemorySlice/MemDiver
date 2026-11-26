@@ -1,4 +1,4 @@
-"""ISF drafts with per-entry provenance, stored in the analysis record (plan T4.1, D6/D10).
+"""Build versioned ISF drafts with evidence for each entry.
 
 A draft is a Volatility 3 ISF under construction for ONE capture (a full image,
 ``capture_id`` = its sha256). It is never stored as one big mutable document:
@@ -11,8 +11,9 @@ that log produces. Consequences:
   ``version`` is the id of the last APPLIED entry and is NOT unique per state:
   after a retraction ``materialize()`` and ``materialize(upto=<that id>)`` can
   share a ``version`` yet differ in content. ``state_id`` (sha256/16 hex of the
-  ordered applied entry ids) identifies the content; exports are named
-  ``<version>-<state_id>.isf.json`` and never overwrite different bytes;
+  ordered applied entry IDs) identifies the applied operations. The default
+  export path includes the version, state ID, and the first eight characters
+  of the exported content hash;
 * **provenance per entry** — every symbol, type, field, base type and enum in a
   materialized draft knows the operation that set it and that operation's
   :class:`Provenance` (source, tier, evidence, author);
@@ -543,8 +544,8 @@ class IsfDraft:
     """A materialized draft: ``TypeStore``-shaped sections + per-key origin.
 
     ``version`` is the id of the last applied entry (``None`` for an empty
-    draft); ``applied`` counts the operations replayed. ``state_id`` identifies
-    the exact materialized content (see the module docstring).
+    draft). ``applied`` counts the operations replayed. ``state_id`` identifies
+    the ordered replay operations. Exported content has its own digest.
     """
 
     name: str
@@ -722,11 +723,9 @@ def _field_body(struct: str, field_name: str, offset: int,
 class IsfDraftStore:
     """Drafts of one case directory, persisted through :class:`AnalysisRecord`.
 
-    Every mutating method appends exactly one entry (``kind=isf_draft``,
-    ``author=provenance.author``, ``support`` = one ``Support("evidence", e)`` per
-    evidence string, symbols located as ``Location(KERNEL_VA, address, capture_id)``)
-    and returns it. Draft names are slugs; ``create`` refuses an existing name,
-    every other op refuses an unknown one (CapabilityError, NOT_FOUND / INVALID_INPUT).
+    Most edits append one operation. A layout-claim import appends one
+    operation per claim. A retraction adds a withdrawal to the record.
+    Each draft name is unique within its capture.
     """
 
     def __init__(self, case_dir: Path) -> None:
@@ -786,6 +785,10 @@ class IsfDraftStore:
     def create(self, capture_id: str, name: str, *, arch: str, author: str = "human",
                banner: Optional[str] = None, base_metadata: Optional[Mapping[str, Any]] = None
                ) -> AnalysisEntry:
+        """Create one named draft for a capture and record its architecture.
+
+        Raise an error if the capture already has a draft with this name.
+        """
         _check_name("draft name", name)
         _check_nonempty("arch", arch)
         entries = self._all(capture_id)
@@ -798,6 +801,7 @@ class IsfDraftStore:
                             label=f"create ISF draft {name}")
 
     def list_drafts(self, capture_id: str) -> List[Dict[str, Any]]:
+        """List drafts and give the current version, state ID, and section counts."""
         entries = self._all(capture_id)
         out: List[Dict[str, Any]] = []
         for entry in entries:
@@ -812,6 +816,11 @@ class IsfDraftStore:
         return out
 
     def versions(self, capture_id: str, name: str) -> List[Dict[str, Any]]:
+        """List the operations of this draft in record order.
+
+        Each result includes provenance and indicates whether a later entry
+        withdrew the operation.
+        """
         entries = self._require_draft(capture_id, name)
         retracted = _retracted_ids(entries, name, len(entries))
         out: List[Dict[str, Any]] = []
@@ -826,7 +835,11 @@ class IsfDraftStore:
         return out
 
     def materialize(self, capture_id: str, name: str, *, upto: Optional[str] = None) -> IsfDraft:
-        """Replay the draft (module docstring rules); ``upto`` stops after that entry id."""
+        """Replay the draft and return its state with provenance.
+
+        Set *upto* to stop after the specified entry. Otherwise, replay
+        through the end of the record.
+        """
         entries = self._require_draft(capture_id, name)
         return self._replay(capture_id, name, entries, upto)
 
@@ -850,6 +863,11 @@ class IsfDraftStore:
 
     def retract(self, capture_id: str, name: str, entry_id: str, *, author: str = "human",
                 reason: str = "") -> AnalysisEntry:
+        """Append a retraction of one operation in this draft.
+
+        The operation remains in history. A draft creation and an operation
+        already retracted cannot be withdrawn.
+        """
         entries = self._require_draft(capture_id, name)
         target = next((e for e in _draft_entries(entries, name) if e.id == entry_id), None)
         if target is None:
@@ -871,6 +889,7 @@ class IsfDraftStore:
     def set_symbol(self, capture_id: str, name: str, symbol: str, address: int,
                    provenance: Provenance, *, type_descriptor: Optional[Mapping[str, Any]] = None
                    ) -> AnalysisEntry:
+        """Record the kernel virtual address and optional type of a symbol."""
         entries = self._require_draft(capture_id, name)
         _check_nonempty("symbol name", symbol)
         _check_address(address)
@@ -883,6 +902,7 @@ class IsfDraftStore:
 
     def set_struct(self, capture_id: str, name: str, struct: str, size: int,
                    provenance: Provenance, *, kind: str = "struct") -> AnalysisEntry:
+        """Record the size in bytes of a structure or union."""
         entries = self._require_draft(capture_id, name)
         return self._append(capture_id, name, OP_SET_STRUCT, provenance,
                             _struct_body(struct, size, kind),
@@ -890,7 +910,11 @@ class IsfDraftStore:
 
     def set_field(self, capture_id: str, name: str, struct: str, field_name: str, offset: int,
                   type_descriptor: Mapping[str, Any], provenance: Provenance) -> AnalysisEntry:
-        """Also creates the struct (size 0, flagged ``size_unknown`` in its origin) if absent."""
+        """Record a field's byte offset and type descriptor.
+
+        If the structure does not exist, create it with size 0 and mark
+        its size as unknown in its origin metadata.
+        """
         entries = self._require_draft(capture_id, name)
         body = _field_body(struct, field_name, offset, type_descriptor)
         return self._append(capture_id, name, OP_SET_FIELD, provenance, body,
@@ -898,6 +922,7 @@ class IsfDraftStore:
 
     def set_base_type(self, capture_id: str, name: str, base_type: str, *, size: int,
                       signed: bool, kind: str, endian: str, provenance: Provenance) -> AnalysisEntry:
+        """Record a base type with size in bytes, signedness, kind, and byte order."""
         entries = self._require_draft(capture_id, name)
         _check_nonempty("base type name", base_type)
         _check_int("size", size)
@@ -910,6 +935,7 @@ class IsfDraftStore:
 
     def set_enum(self, capture_id: str, name: str, enum: str, *, size: int, base: str,
                  constants: Mapping[str, int], provenance: Provenance) -> AnalysisEntry:
+        """Record an enumeration, its base type, and its named integer values."""
         entries = self._require_draft(capture_id, name)
         _check_nonempty("enum name", enum)
         _check_int("size", size)
@@ -919,6 +945,7 @@ class IsfDraftStore:
                             label=f"enum {enum}", entries=entries)
 
     def remove(self, capture_id: str, name: str, key: Key, provenance: Provenance) -> AnalysisEntry:
+        """Append an operation that removes one key from the current draft."""
         entries = self._require_draft(capture_id, name)
         normalized = _normalize_key(key)
         return self._append(capture_id, name, OP_REMOVE, provenance,
@@ -953,7 +980,7 @@ class IsfDraftStore:
 
     def import_pakunoda_result(self, capture_id: str, name: str, result: Any,
                                provenance: Provenance) -> AnalysisEntry:
-        """``result`` = a pakunoda ``PipelineResult`` (its TypeStore) or its ISF dict."""
+        """Import an ISF mapping or an object that exposes an ISF or type store."""
         if isinstance(result, Mapping):
             isf: Mapping[str, Any] = result
         elif getattr(result, "type_store", None) is not None:
@@ -1033,6 +1060,7 @@ class IsfDraftStore:
 
     # -- blobs ---------------------------------------------------------------
     def blob_path(self, sha256: str) -> Path:
+        """Return the case path for the JSON blob named by this SHA-256 digest."""
         return self.case_dir / DRAFTS_DIR / BLOBS_DIR / f"{sha256}.json"
 
     def _write_blob(self, data: bytes) -> str:
@@ -1058,16 +1086,13 @@ class IsfDraftStore:
         return self.export_draft(self.materialize(capture_id, name, upto=upto), out_path=out_path)
 
     def export_draft(self, draft: IsfDraft, *, out_path: Optional[Path] = None) -> Path:
-        """Write an already materialized draft as an ISF file; return its path.
+        """Write a materialized draft as an ISF file and return its path.
 
         Default target ``<case>/isf_drafts/<capture>/<name>/<version>-<state_id>-<sha8>.isf.json``:
-        content-addressed, so a file is never overwritten with different bytes
-        (a recorded ``.mdview`` sha or ``isf_try`` support stays true) even when
-        the same draft state exports differently (e.g. a newer MemDiver writes
-        different metadata). ``out_path`` writes exactly there, but only to a NEW
-        ``*.isf.json`` file outside the case's record/blob directories: an export
-        never overwrites anything (``isf_export_exists``) and never lands in the
-        append-only analysis record (``isf_export_target``).
+        The default name includes a prefix of the content digest.
+        An existing default file with identical bytes is returned as is.
+        An explicit ``out_path`` must name a new ``*.isf.json`` file outside
+        protected case record and blob directories.
         """
         data = json.dumps(draft.to_isf_dict(), sort_keys=True, separators=(",", ":"),
                           ensure_ascii=False)

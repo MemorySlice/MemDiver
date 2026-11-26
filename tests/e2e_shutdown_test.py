@@ -1,24 +1,9 @@
-"""End-to-end cover for the shutdown defect that forced ``kill -9``.
+"""Check server cleanup after SIGINT and SIGKILL.
 
-Killing the running server printed::
-
-    resource_tracker: There appear to be 5 leaked semaphore objects to clean up
-    [1]  46494 killed     memdiver
-
-The five semaphores are the fingerprint of exactly one un-finalized
-``ProcessPoolExecutor`` (``_call_queue`` contributes three, ``_result_queue``
-two) -- the app-lifetime pool in ``api/services/task_manager.py``. They leaked
-because SIGKILL skips every ``atexit`` handler, and SIGKILL was only ever needed
-because a graceful shutdown could not finish.
-
-These two tests drive the REAL console entry point, which is the only place all
-the pieces meet: the CLI, uvicorn's signal handling and graceful-shutdown
-timeout, the FastAPI lifespan, and the TaskManager teardown. The unit tests pin
-the individual mechanisms; this pins that they add up.
-
-Marked ``e2e`` (deselected by default, run with ``pytest -m e2e``) because it
-spawns a live backend, following the convention of the other ``e2e_*_test.py``
-modules. It needs no browser.
+Start the real console entry point to exercise the CLI, server
+lifespan, and worker teardown together. Check for semaphore leaks
+after SIGINT and for an orphaned manager after SIGKILL. The tests
+run with the ``e2e`` marker and need no browser.
 """
 
 from __future__ import annotations
@@ -83,11 +68,10 @@ def _kill_leftovers(proc: subprocess.Popen) -> None:
 
 
 def test_sigint_shuts_down_without_leaking_semaphores(tmp_path: Path):
-    """Ctrl-C returns promptly and leaks nothing.
+    """Check that SIGINT shuts down the server within the deadline.
 
-    Before the fix this hung forever: the TaskManager parked threads of
-    asyncio's DEFAULT executor, and ``loop.shutdown_default_executor()`` joins
-    those with no timeout on Python 3.11.
+    Check stderr for semaphore leak reports and verify that no new
+    multiprocessing temporary directories remain.
     """
     before = pymp_dirs()
     proc = _start_server(tmp_path, _free_port())
@@ -111,13 +95,9 @@ def test_sigint_shuts_down_without_leaking_semaphores(tmp_path: Path):
 
 
 def test_sigkill_leaves_no_orphaned_manager(tmp_path: Path):
-    """Even an ungraceful kill strands nothing -- no atexit handler can do this.
+    """Check that the manager exits after the server process receives SIGKILL.
 
-    This is the parent-death watchdog (``core/process_guard.py``) proven through
-    the real entry point rather than in isolation. Before it, a hard kill
-    orphaned the Manager server forever: it is not a daemon process and
-    ``Server.serve_forever`` has no parent check. Eight such orphans, up to 18
-    days old, and 147 stale temp dirs had accumulated on the dev machine.
+    Exercise the parent-death watchdog through the server entry point.
     """
     before = pymp_dirs()
     proc = _start_server(tmp_path, _free_port())

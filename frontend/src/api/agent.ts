@@ -97,7 +97,11 @@ export const startAgentChat = (body: StartChatBody) =>
 export const deleteAgentChat = (chatId: string) =>
   request<void>(`/api/agent/chats/${encodeURIComponent(chatId)}`, { method: "DELETE" });
 
-/** Absolute ws:// URL for a ticket's `ws_path`; carries the page's `?token=` when it has one. */
+/**
+ * Build an absolute WebSocket URL for the ticket.
+ * Use `wss:` for an HTTPS page. Copy the page token if the ticket path
+ * has no token.
+ */
 export function agentSocketUrl(wsPath: string): string {
   const proto = location.protocol === "https:" ? "wss:" : "ws:";
   let token: string | null = null;

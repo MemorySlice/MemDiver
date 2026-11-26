@@ -1,32 +1,11 @@
-"""In-app documentation router — serve the repo's ``docs/*.md`` to the SPA.
+"""Serve bundled Markdown pages to the web interface.
 
-Why this exists
----------------
-Four empty states in the SPA used to link at ``/docs/<path>.md``. Nothing has
-ever served that path: ``api/main.py`` mounts only ``/notebook`` and the
-``frontend/dist`` static catch-all, FastAPI's own Swagger UI owns the exact
-path ``/docs``, and the Vite dev server's ``server.fs.allow`` deliberately
-excludes the repo-root ``docs/`` tree. Every click returned ``Not Found``.
+``GET /api/docs/{doc_path}`` returns the requested path and Markdown as
+JSON. The route uses the API token guard when it is configured. FastAPI
+serves its Swagger UI at ``/docs``.
 
-So the markdown is served from ``/api/docs/{doc_path}`` instead — a sibling of
-every other ``/api/...`` router, which means it inherits the same token guard
-(``api/security.py``'s ``_ALWAYS_EXEMPT_PATHS`` is exact-match only and does
-NOT cover it, which is correct) and it is registered before the ``/``
-StaticFiles mount so the SPA build still owns every other path.
-
-Contract
---------
-``GET /api/docs/{doc_path:path}`` -> ``{"path": str, "content": str}``
-
-JSON rather than ``text/markdown`` so the frontend's one ``request<T>()``
-helper in ``frontend/src/api/client.ts`` (which always parses JSON) can call it
-unmodified, and so the 404 body can carry the published-docs fallback URL as a
-structured field instead of prose the client has to scrape.
-
-``docs/`` is shipped in the wheel (see ``MANIFEST.in`` /
-``[tool.setuptools.package-data]``), but an install can still be missing it —
-a source checkout pruned for size, a distro repackage. The 404 therefore names
-:data:`PUBLISHED_DOCS_URL` so the panel can always offer a working link.
+If a page is missing or unreadable, the response includes its published
+documentation URL.
 """
 
 from __future__ import annotations
@@ -56,20 +35,18 @@ _ALLOWED_SUFFIX = ".md"
 
 
 def _published_url_for(doc_path: str) -> str:
-    """The published-docs URL a ``docs/``-relative ``.md`` path maps to."""
+    """Convert a path relative to the docs directory to a published page URL."""
     if doc_path.endswith(_ALLOWED_SUFFIX):
         doc_path = doc_path[: -len(_ALLOWED_SUFFIX)] + ".html"
     return PUBLISHED_DOCS_URL + doc_path.lstrip("/")
 
 
 def resolve_doc(doc_path: str, root: Path | None = None) -> Path:
-    """Resolve ``doc_path`` inside ``root``, or raise ``HTTPException(400)``.
+    """Resolve a relative Markdown path below *root*.
 
-    Rejects, in order: an empty path, anything not ending in ``.md``, an
-    absolute path, any ``..`` segment, an NT drive/UNC prefix, and — the
-    load-bearing check — any resolved path that is not contained by the
-    resolved root. The last one is what actually holds: it catches symlinks
-    out of the tree and any encoding the four syntactic checks miss.
+    Raise HTTP 400 if the path is empty, has an invalid extension, is absolute,
+    contains a parent segment, or resolves outside *root*. Use the bundled
+    docs directory if *root* is omitted.
     """
     root = (root or DOCS_ROOT).resolve()
 
@@ -102,7 +79,10 @@ def resolve_doc(doc_path: str, root: Path | None = None) -> Path:
 
 @router.get("/{doc_path:path}")
 def read_doc(doc_path: str):
-    """Return one markdown document from the bundled ``docs/`` tree."""
+    """Return the requested UTF-8 Markdown page and its path.
+
+    Return HTTP 404 with a published URL if the file is missing or unreadable.
+    """
     resolved = resolve_doc(doc_path)
     if not resolved.is_file():
         raise HTTPException(

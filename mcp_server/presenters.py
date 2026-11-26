@@ -1,21 +1,8 @@
-"""MCP-surface presenters for the inspect tools.
+"""Convert MemDiver results and errors to MCP responses.
 
-This module deliberately imports only the stdlib and ``memdiver.core``
-service types — never the optional ``mcp`` SDK — so it can be imported and
-unit-tested without the ``mcp`` SDK's MCPServer installed. ``mcp_server/server.py``
-wraps every registered tool in :func:`present_mcp_tool`, so JSON encoding and
-error presentation happen once, at registration: a ``CapabilityError`` renders
-as :func:`mcp_error_payload` (the path-guard denial shape), except for the
-original inspect tools (:data:`LEGACY_ERROR_BODY_TOOLS`), whose pinned legacy
-``to_error_body()`` shape is kept.
-
-The MCP surface differs from other transports in one respect: an agent needs
-the lock signal inlined, so a locked/undecrypted dump is rendered as the same
-``{"error": <hint>, "tag_status": <value>}`` dict the legacy tools returned
-(via ``_tag_status_error``), rather than being folded into a side channel. The
-neutral core hint is augmented with the MCP-specific remedy: the agent-facing
-tool PARAMETERS (``key_file`` / ``passphrase`` / ``kem_key_file``), never the
-CLI dash-flags. That surface-specific guidance originates here, not in core.
+Tools can return structured results or already serialized JSON.
+Locked captures include the tag status and the MCP key argument names.
+The original inspect tools use the flat coded error body.
 """
 
 from __future__ import annotations
@@ -49,18 +36,7 @@ _KEY_PARAMS_HINT = "pass key_file / passphrase / kem_key_file"
 
 
 def mcp_error_funnel(fn):
-    """Backstop decorator translating a propagating ``CapabilityError`` to JSON.
-
-    Wraps an MCP tool body that does NOT already funnel via
-    ``present_inspect_mcp_call``. A ``CapabilityError`` escaping the tool is
-    rendered as ``json.dumps(err.to_dict())`` — the same structured
-    ``{"error", "code", "category"}`` payload the other transports emit — so an
-    agent receives a machine-readable error instead of an MCP stack trace. An
-    error carrying ``details`` adds them under ``details`` (and hoists
-    ``estimate_bytes`` / ``budget_bytes`` for ``memory_budget_exceeded``). The
-    success path is untouched: ``fn``'s own ``json.dumps(...)`` return value
-    passes straight through.
-    """
+    """Wrap a synchronous tool to render capability errors as structured JSON."""
 
     @functools.wraps(fn)
     def wrapper(*a, **k):
@@ -79,10 +55,9 @@ _HOISTED_DETAIL_KEYS = ("estimate_bytes", "budget_bytes")
 
 
 def mcp_error_payload(err: CapabilityError) -> dict:
-    """The MCP error body: ``err.to_dict()`` plus ``details`` when it has any.
+    """Return the error message, code, category, and any details.
 
-    ``{"error", "code", "category"}`` — the same keys a path-guard denial
-    returns — so ``"error"`` stays the agent-chat error sniff key.
+    Copy memory estimate and budget values to the top level when present.
     """
     payload = err.to_dict()
     if err.details:
@@ -94,12 +69,7 @@ def mcp_error_payload(err: CapabilityError) -> dict:
 
 
 def present_inspect_mcp(result) -> dict:
-    """MCP surface: inline the key/tag diagnostic (agents need the lock signal).
-
-    The neutral core hint is augmented with the MCP parameter guidance
-    (:data:`_KEY_PARAMS_HINT`) so the agent is told which tool arguments to
-    pass — the surface-specific remedy that core no longer carries.
-    """
+    """Return the result payload or a locked-capture diagnostic."""
     key = result.status.key
     if not key.decrypted:
         message = f"{key.hint}; {_KEY_PARAMS_HINT}"
@@ -108,14 +78,7 @@ def present_inspect_mcp(result) -> dict:
 
 
 def present_inspect_mcp_call(produce) -> dict:
-    """Run a ServiceResult producer and render its result (or hard error).
-
-    ``produce`` is a zero-arg callable invoking one of the ``*_result``
-    producers. A raised :class:`CapabilityError` is rendered as the legacy
-    ``{"error": <message>}`` dict, merging any ``.details`` (e.g. the
-    out-of-range offset/file_size/view/format context) so the observable JSON
-    matches the pre-refactor tool output byte-for-byte.
-    """
+    """Run a producer and return its payload or a flat coded error body."""
     try:
         return present_inspect_mcp(produce())
     except CapabilityError as e:
@@ -123,8 +86,7 @@ def present_inspect_mcp_call(produce) -> dict:
 
 
 def _render_tool_result(result: Any) -> str:
-    """JSON-encode a tool body's return: ``str`` passes through (already JSON),
-    a ``ServiceResult`` goes through :func:`present_inspect_mcp`, a dict as-is."""
+    """Serialize the result to JSON. A string passes through unchanged."""
     if isinstance(result, str):
         return result
     if isinstance(result, ServiceResult):
@@ -133,13 +95,10 @@ def _render_tool_result(result: Any) -> str:
 
 
 def present_mcp_tool(fn: Callable, *, legacy_error_body: bool = False) -> Callable:
-    """Registration-layer wrapper: encode + present every tool result ONCE.
+    """Wrap a tool to present its result and capability errors.
 
-    The tool body returns a ``ServiceResult``, a dict or a JSON string, or
-    raises :class:`CapabilityError`. The error renders as
-    :func:`mcp_error_payload` — or, for a :data:`LEGACY_ERROR_BODY_TOOLS`
-    member (``legacy_error_body=True``), as the pinned legacy
-    ``to_error_body()``.
+    Use a structured error by default. Set *legacy_error_body* to use
+    the flat body with merged details and an error code when available.
     """
     error_body = CapabilityError.to_coded_error_body if legacy_error_body else mcp_error_payload
 

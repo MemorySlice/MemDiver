@@ -138,7 +138,7 @@ def test_overlay_probes_largest_when_possible():
 
 
 def test_overlay_probes_falls_back_when_out_of_bounds():
-    """Exactly 32 bytes of buffer: 48 probe can't fit, picks 32."""
+    """Exactly 32 bytes of buffer: 48 probe cannot fit, picks 32."""
     sd = _polymorphic_secret()
     data = b"\xAA" * 32
     overlays, total = overlay_structure(data, base_offset=0, struct_def=sd)
@@ -231,12 +231,7 @@ def test_variant_label_sha_sizes():
 
 
 def test_serialize_overlay_result_unknown_field_no_crash():
-    """serialize_overlay_result skips overlays whose field is not in the struct.
-
-    field_by_name is Optional; externally-fed overlays may reference a field
-    name absent from struct_def. Such overlays must be skipped for the
-    resolved_sizes lookup rather than raising AttributeError on None.
-    """
+    """Keep unknown overlay fields in the output and leave the variant unset."""
     from memdiver.core.structure_overlay import serialize_overlay_result
 
     sd = _simple_struct()  # fields: magic, payload (no size_choices)

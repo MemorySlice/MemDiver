@@ -7,8 +7,8 @@ keys A..F from (K, H, session_id) and counts how many of them are among the foun
 
 * ``proven``   -- at least TWO distinct derived keys (letters) are found. Each match is a
   >= 96-bit prefix of an independent SHA-2 output sitting somewhere else in memory, so
-  two of them cannot happen by chance: (K, H, session_id) and those keys belong to the
-  session. Nothing outside memory is involved (no capture file, no traffic).
+  two such matches give stronger evidence that the candidate, exchange
+  hash, and session identifier agree with the resident keys. Nothing outside memory is involved (no capture file, no traffic).
 * ``rejected`` -- NO derived key matches although ``ctx["trusted"]`` says the found keys
   are certainly this session's keys (read from the same implementation structure as K):
   then K (or H/session_id) is not the session's.

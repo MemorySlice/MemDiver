@@ -26,7 +26,7 @@ if TYPE_CHECKING:  # pragma: no cover - typing only, no runtime import cycle
 # n-sweep
 # ─────────────────────────────────────────────────────────────────────
 def nsweep_headline(result: "NSweepResult") -> str:
-    """Prose one-liner summarizing an n-sweep run."""
+    """Summarize the first verified hit or report that no hit was found."""
     if result.first_hit_n is None:
         last = result.points[-1] if result.points else None
         if last:
@@ -67,7 +67,10 @@ def nsweep_markdown(result: "NSweepResult", plot_href: Optional[str] = None) -> 
 
 
 def nsweep_plotly_html(result: "NSweepResult") -> str:
-    """Build the standalone plotly HTML (survivors + timing) for an n-sweep run."""
+    """Build an HTML report with survivor and stage-time plots.
+
+    The HTML loads Plotly from its CDN.
+    """
     import plotly.graph_objects as go
     from plotly.subplots import make_subplots
 

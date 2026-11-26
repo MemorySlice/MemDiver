@@ -257,7 +257,7 @@ class TestSSH2DiscoverHashCandidates:
 
 
 class TestSSH2ValidatePairHonest:
-    """validate_pair with discovered H/session_id (the real fix)."""
+    """Check SSH pair validation with and without exchange hash candidates."""
 
     def _handshake(self):
         K = bytes(range(100, 132))           # shared secret
@@ -286,7 +286,7 @@ class TestSSH2ValidatePairHonest:
         ) == 0.0
 
     def test_no_false_positive_on_unrelated_blobs(self):
-        """Two unrelated random 32-byte blobs return 0.0 even with candidates."""
+        """Score unrelated 32-byte values as zero even with hash candidates."""
         plugin = SSH2KDFPlugin()
         _, H, session_id, _ = self._handshake()
         a = b"\x11" * 32

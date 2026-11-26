@@ -166,6 +166,7 @@ export const checkYaraRule = (rule_source: string) =>
 
 export const isYaraTicket = (r: unknown): r is YaraJobTicket => hasKey(r, "task_id");
 
+/** Scan the selected range and return results or a task ID for a background scan. */
 export const scanYara = (body: YaraScanRequest) =>
   postLossless<YaraScanResult | YaraJobTicket>("/api/yara/scan", body);
 

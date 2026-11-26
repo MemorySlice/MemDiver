@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 // See ErrorBoundary.test.tsx: needed so `tsc -b` sees jest-dom's augmentation.
 import "@testing-library/jest-dom/vitest";
 import "@/i18n";
+import { useState } from "react";
+import { Modal } from "@/components/common/Modal";
 
 import type { BrowseResult } from "@/api/types";
 import type { FavouriteDir } from "@/api/settings";
@@ -201,4 +203,30 @@ describe("FileBrowser reopens where it was", () => {
     await waitFor(() => expect(client.browsePath).toHaveBeenCalled());
     expect(await screen.findByTestId("file-browser")).toBeInTheDocument();
   });
+});
+
+it("closes just the nested browser on Escape and restores its launch button focus", async () => {
+  const onCloseParent = vi.fn();
+  function Parent() {
+    const [openBrowser, setOpenBrowser] = useState(false);
+    return <>
+      <Modal title="Storage" onClose={onCloseParent}>
+        <button type="button" onClick={() => setOpenBrowser(true)}>Choose folder</button>
+      </Modal>
+      {openBrowser && <FileBrowser directoriesOnly onSelect={vi.fn()} onClose={() => setOpenBrowser(false)} />}
+    </>;
+  }
+  render(<Parent />);
+  const launch = screen.getByRole("button", { name: "Choose folder" });
+  launch.focus();
+  fireEvent.click(launch);
+  const browser = screen.getByTestId("file-browser");
+  await waitFor(() => expect(within(browser).getByRole("button", { name: "Select This Directory" })).toBeEnabled());
+  const close = within(browser).getByRole("button", { name: "Close" });
+  expect(close).toHaveFocus();
+  fireEvent.keyDown(close, { key: "Escape" });
+  expect(screen.queryByTestId("file-browser")).toBeNull();
+  expect(screen.getByRole("dialog", { name: "Storage" })).toBeInTheDocument();
+  expect(onCloseParent).not.toHaveBeenCalled();
+  expect(launch).toHaveFocus();
 });

@@ -1,28 +1,9 @@
-"""The packaging contract in one place: what ``pip install memdiver`` provides,
-and what pip cannot provide at all.
+"""Installation hints for missing Python packages and native components.
 
-Three distinct conditions reach a user as a "missing dependency" message, and
-each needs a *different* action:
-
-1. A genuinely-optional extra is absent -- one of :data:`OPTIONAL_EXTRAS`:
-   ``capture`` (``frida-tools`` + ``memslicer``, the live-capture backends;
-   NOT in the base install, because Frida Tools and Marimo need incompatible
-   ``websockets`` versions), ``marimo``, ``vol`` (Volatility3, for running the
-   emitted plugins), ``image``, ``disasm``, ``agent``, and the tooling-only
-   ``dev``/``docs`` groups.
-2. A BASE package is absent -- a force-uninstall or an otherwise broken
-   environment. A ``memdiver[<extra>]`` hint is actively misleading here,
-   because since 0.6 those extras are empty back-compat aliases that install
-   nothing; the fix is a reinstall.
-3. The Python package IS installed but a NATIVE runtime piece is not: the
-   liboqs C library behind liboqs-python, an attachable target for frida
-   (once the ``capture`` extra is installed), or LLDB, which ships with the
-   operating system. No pip command can fix any of these, so the message must
-   name the OS-level action instead.
-
-Every user-facing install hint is built from this module so the contract moves
-in one edit when ``pyproject.toml`` changes, instead of drifting across the
-dozen call sites that report an absent dependency.
+For an optional package, name the extra that supplies it. For a missing
+base dependency, give the reinstall command. Some legacy extra names still
+resolve but add no dependencies. For an unusable native component, give
+the action for that component.
 """
 
 from __future__ import annotations
@@ -45,21 +26,16 @@ BASE_INSTALL_HINT = "pip install --force-reinstall memdiver"
 
 
 def extra_install_hint(extra: str) -> str:
-    """Return the shell command that installs *extra*.
-
-    Quoted because zsh -- the macOS default shell -- globs bare square
-    brackets and would fail the unquoted form with "no matches found".
-    """
+    """Return the install command for *extra* with the package spec in quotes."""
     return f'pip install "memdiver[{extra}]"'
 
 
 def missing_package_message(package: str, extra: str | None = None) -> str:
-    """Build the hint for an absent *Python* package (class 1 or class 2).
+    """Return the install hint for a missing Python package.
 
-    ``extra`` names the optional-dependencies group the package used to come
-    from. A group that no longer installs anything (:data:`NO_OP_EXTRAS`)
-    degrades to the base-reinstall wording, so a call site can keep passing the
-    name it always passed and still print the correct action.
+    If *extra* is empty or names a legacy alias in :data:`NO_OP_EXTRAS`,
+    return the base reinstall command. Otherwise, return the command for
+    the supplied extra.
     """
     if extra and extra not in NO_OP_EXTRAS:
         return (
@@ -112,11 +88,10 @@ CAPTURE_BACKEND_HINT = (
 
 
 def native_runtime_message(component: str, detail: str = "") -> str:
-    """Build the hint for a present-but-unusable NATIVE runtime piece (class 3).
+    """Return the installation hint for an unusable native component.
 
-    *detail* is an optional leading sentence naming what the user was trying to
-    do; the OS-level action from :data:`NATIVE_RUNTIMES` is appended so the
-    message always ends in something the user can run.
+    If *detail* is supplied, put it before the component's hint. For an
+    unknown component, refer to the operating system package manager.
     """
     action = NATIVE_RUNTIMES.get(
         component,

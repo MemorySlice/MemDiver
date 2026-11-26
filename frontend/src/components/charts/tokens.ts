@@ -1,15 +1,7 @@
 /**
- * Runtime resolver for CSS-variable design tokens.
+ * Read a CSS color token for chart libraries that need a resolved value.
  *
- * Plotly and other JS-driven chart libraries accept colour strings but do not
- * resolve `var(--md-accent-green)` themselves. Call `getToken("--md-accent-green")`
- * at render time to get the computed value (e.g. `"#3d7a28"` in light mode,
- * `"#6a9955"` in dark mode).
- *
- * Values are cached per invocation but invalidated on theme changes via the
- * `dark` / `high-contrast` class mutation on `<html>`. Call `tokens()` on each
- * render to stay theme-reactive — memoisation happens at the MutationObserver
- * level inside `watchTokens()` if you want it.
+ * Return the fallback when the value or browser environment is absent.
  */
 
 export function getToken(name: string, fallback = ""): string {

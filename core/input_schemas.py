@@ -1,4 +1,4 @@
-"""Request dataclasses for headless CLI operations."""
+"""Validate inputs for dataset scans and analysis jobs."""
 
 from dataclasses import dataclass
 from pathlib import Path
@@ -53,7 +53,7 @@ class ScanRequest:
 
 @dataclass
 class BatchRequest:
-    """Request to run multiple analysis jobs in sequence."""
+    """Describe one or more analysis jobs and their shared output format."""
 
     jobs: List[AnalyzeRequest]
     output_format: str = "json"

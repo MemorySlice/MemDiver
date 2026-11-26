@@ -1,56 +1,12 @@
-"""Truth-label locators — where the real keys actually are in a dump.
+"""Locate reference key intervals and retain their provenance.
 
-A detector report is only as trustworthy as the truth set it is scored
-against, so this module keeps the two available truth sources explicit and
-visibly distinct via :attr:`TruthInterval.source`:
+A key log supplies the bytes to locate in the selected dump view.
+The optional DuckDB ledger stores previously confirmed hits. Use
+ledger rows to corroborate keylog intervals with the same byte span.
 
-``"keylog"`` (:func:`locate_keylog_truth`) — **the authoritative truth set.**
-    Every corpus run ships a ``keylog.csv`` listing every secret that existed
-    in that TLS session (see :meth:`core.keylog.KeylogParser.parse`). Because
-    the secret *bytes* are known, the true byte offsets are computable exactly
-    by substring search over the dump — the truth set is therefore complete by
-    construction, and a detector that misses a key is genuinely charged a false
-    negative.
-
-``"ledger"`` (:func:`ledger_truth`) — **corroboration only.**
-    The DuckDB ``ground_truth`` table (written by
-    :meth:`engine.project_db.ProjectDB.persist_ground_truth`) records the hits
-    a *previous run of the tooling* confirmed. It is opt-in
-    (``persist_ground_truth=False`` by default), therefore sparse, and it only
-    ever contains offsets some earlier sweep already visited — so it is
-    stride-dependent. Recall measured against it is silently **inflated**: a
-    truth nobody ever recorded can never be counted as a miss. Use it to
-    cross-check keylog truth, never as the denominator of a recall claim.
-
-Both *locators* are pure compute: no file IO, no database access. Reading the
-keylog and opening the dump are the caller's job — except through the one
-convenience entry point below.
-
-:func:`corroborate` is how the ledger is meant to be used: it intersects a
-ledger set with the keylog set, reports :attr:`CorroboratedTruth.
-ledger_corroborated_truths`, and stamps a set-level ``truth_source`` tri-state
-(``"keylog"`` / ``"ledger"`` / ``"both"``) alongside the per-interval
-:attr:`TruthInterval.source`. Ledger-only intervals are *counted*, never merged
-into the returned set, so corroboration can never grow a recall denominator.
-
-:func:`truth_for_dump` (and :func:`keylog_secrets_for_run`) is the one place
-that does touch the filesystem: it wires ``keylog.csv`` -> secrets -> open dump
--> intervals for a single ``(run, dump)`` pair, and — the point of it — carries
-the keylog's parse status (:data:`core.keylog.KEYLOG_STATUSES`) out with the
-result. A keylog that failed to parse yields zero secrets, which a survival
-sweep would otherwise render exactly like a genuine post-KeyUpdate gap; the
-status is what keeps a parse failure and a real absence distinguishable.
-
-Why not :func:`core.dump_search.DumpSearcher.search_secrets`? That existing
-helper does find every occurrence of every secret, but it is ``DumpReader``-
-based, so it only ever sees the *raw* byte view — it cannot address the
-``"vas"``/``"va"`` projections that :class:`core.dump_source.MslDumpSource`
-exposes and that scanners actually run against, which would silently mis-locate
-truth for ``.msl`` inputs. It also materialises ``ctx``-byte context windows
-(0x100 bytes before *and* after every hit) into :class:`core.models.KeyOccurrence`
-objects; nothing in a precision/recall computation reads those bytes, and at
-corpus scale they are pure allocation. :func:`locate_keylog_truth` goes through
-the ``DumpSource`` ``find_all`` contract instead and keeps only the interval.
+:func:`truth_for_dump` reads the run's key log and opens the dump.
+It reports the keylog status and parser counters so a missing or
+unreadable key log remains distinct from a valid empty key log.
 """
 
 from __future__ import annotations
@@ -146,33 +102,11 @@ def locate_keylog_truth(
     *,
     view: Optional[str] = None,
 ) -> List[TruthInterval]:
-    """Locate every occurrence of every keylog *secret* inside *source*.
+    """Return each occurrence of each nonempty keylog secret in an open source.
 
-    Args:
-        source: An open :class:`core.dump_source.DumpSource` (anything with a
-            ``find_all(needle, view=...)`` method).
-        secrets: :class:`core.models.CryptoSecret` objects, e.g. from
-            :meth:`core.keylog.KeylogParser.parse`.
-        view: Byte view to search. Forwarded **only when supplied**, so each
-            source keeps its own default view (``"raw"`` for
-            :class:`~core.dump_source.RawDumpSource` and the region-table
-            sources, ``"vas"`` for :class:`~core.dump_source.MslDumpSource`) —
-            same contract as :func:`core.dump_source.find_first_in`.
-
-    Returns:
-        Every occurrence, as ``source="keylog"`` intervals sorted by
-        ``(start, secret_type)`` for determinism.
-
-    This uses ``find_all``, **not** ``find_first``: a secret legitimately
-    appears more than once in a live process (TLS libraries keep copies of the
-    same secret inside their own key-schedule and record-layer structs), and
-    **every one of those occurrences is a real truth** a detector could
-    legitimately fire on. Keeping only the first would understate recall for
-    every detector that happens to find a later copy.
-
-    Secrets with an empty ``secret_value`` are skipped: an empty needle matches
-    at every offset, which would flood the truth set and drive recall to
-    nonsense.
+    Pass *view* to ``find_all`` when supplied. Otherwise use the source's
+    default search view. Return keylog intervals sorted by start and
+    secret type.
     """
     kwargs = {} if view is None else {"view": view}
     intervals: List[TruthInterval] = []
@@ -213,26 +147,10 @@ def _ledger_key_hex(row: Mapping[str, Any]) -> str:
 
 
 def _ledger_length(row: Mapping[str, Any], key_hex: str) -> Tuple[int, bool]:
-    """Resolve a ledger row's byte extent as ``(length, overridden)``.
+    """Return the recorded length or the width indicated by the key bytes.
 
-    The key bytes win. A row's ``length`` is bookkeeping; the key it carries is
-    evidence, so the width implied by *key_hex* is used whenever the row's own
-    ``length`` is **absent or disagrees with that key**, and ``overridden`` says
-    which happened (only a disagreement counts as an override).
-
-    A disagreement is not cosmetic. :func:`corroborate` keys on
-    ``(start, length)``, so a row recorded as ``length=48`` around a 32-byte key
-    can never match the keylog interval ``(start, 32)`` describing those same
-    bytes: the corroboration is silently lost and ``ledger_only_truths`` — which
-    is supposed to mean "the ledger saw something keylog truth didn't" — is
-    inflated by a row that saw exactly what keylog truth saw. In the ledger-only
-    fallback the same row is scored as a 48-byte truth over a 32-byte key.
-
-    ``length=0`` beside a real key is the same class of disagreement and is
-    likewise recovered as the key width rather than dropped — the key implies a
-    perfectly good extent. Only a row whose extent *nothing* attests (no key
-    bytes, and a ``length`` that is absent or non-positive) is left ``<= 0``
-    for :func:`ledger_truth` to drop.
+    Use the key width when it is available. The second return value is
+    true when an explicit recorded length disagrees with that width.
     """
     key_width = len(key_hex) // 2
     length = row.get("length")
@@ -375,7 +293,7 @@ def _span(interval: TruthInterval) -> Tuple[int, int]:
 
 
 def _keys_agree(a: TruthInterval, b: TruthInterval) -> bool:
-    """Whether two intervals' key bytes are compatible.
+    """Check whether two intervals' key bytes are compatible.
 
     A ledger row may carry no key bytes at all (the column is nullable), so an
     empty ``key_hex`` on either side abstains rather than vetoing the match;
@@ -496,7 +414,7 @@ class DumpTruth:
 
     @property
     def truth_is_known(self) -> bool:
-        """True when the keylog parsed cleanly, so a zero really means zero."""
+        """Return true when the keylog parsed cleanly, so a zero really means zero."""
         return self.keylog_status == KEYLOG_STATUS_OK
 
     def to_dict(self) -> dict:

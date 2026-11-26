@@ -1,13 +1,10 @@
 /**
- * Typed client for the strings-table route (`api/routers/strings.py`):
+ * Read a strings table from captured bytes. Rows can include region
+ * details and indicators of compromise.
  *
- *   POST /api/strings/table — one row per string of the CAPTURED bytes, with
- *                             `addr` + `space`, region and IOC badges (`iocs`).
- *
- * Small dumps are answered inline; a large one (over 64 MiB of captured bytes,
- * decided server-side, with no way to refuse) returns `{task_id, status}` (a job),
- * surfaced as `StringsJobTicket`; the caller follows it over the task WebSocket
- * and reads `getStringsJobPayload`.
+ * The server starts a task if the scan would read more than 64 MiB
+ * of captured bytes. Follow its progress over the task WebSocket and
+ * read the result with `getStringsJobPayload`.
  */
 
 import { request } from "./client";
@@ -67,6 +64,7 @@ export interface StringsTableRequest {
 
 export const isJobTicket = (r: unknown): r is StringsJobTicket => hasKey(r, "task_id");
 
+/** Request a strings table or a task ID for a background scan. */
 export const getStringsTable = (
   body: StringsTableRequest,
   signal?: AbortSignal,

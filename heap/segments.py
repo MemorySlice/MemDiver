@@ -96,6 +96,7 @@ class ChunkBudget:
 
     @property
     def remaining(self) -> int:
+        """Return the number of additional chunks the budget can accept."""
         return max(0, self.max_chunks - self._used)
 
     @property
@@ -103,7 +104,7 @@ class ChunkBudget:
         return self.remaining == 0
 
     def take(self, n: int = 1) -> bool:
-        """Consume *n* chunks; ``False`` (and ``truncated``) when they don't fit."""
+        """Reserve *n* chunk slots. Set ``truncated`` and return ``False`` if they do not fit."""
         if n > self.remaining:
             self.truncated = True
             return False
@@ -132,15 +133,16 @@ class LayoutAssembler:
         self._bytes = {"total": 0, "walked": 0, "skipped": 0, "uncaptured": 0}
 
     def add_arena(self, arena: HeapArena) -> None:
+        """Record an arena for the assembled layout."""
         self._arenas.append(arena)
 
     def add_segment(self, segment: HeapSegment, chunks: Iterable[HeapChunk], *,
                     walked: int = 0, skipped: int = 0, uncaptured: int = 0,
                     total: Optional[int] = None) -> None:
-        """Record *segment* as a region and its *chunks*, stamped with its arena.
+        """Record a region, its chunks, and byte coverage for the layout.
 
-        *total* is what the segment adds to ``bytes_total`` (default: its
-        size), for segments whose accounted bytes are not the whole range.
+        Apply the segment's arena ID to chunks that lack one.
+        Use *total* to override the segment size in ``bytes_total``.
         """
         self._regions.append(HeapRegion(segment.va, segment.size, segment.name,
                                         segment.kind, segment.arena_id))
@@ -161,14 +163,14 @@ class LayoutAssembler:
         self._evidence.append(evidence)
 
     def mark_truncated(self, max_chunks: Optional[int] = None) -> None:
-        """Flag the walk as truncated; the shared diagnostic is added once."""
+        """Mark the walk as truncated and add its diagnostic if absent."""
         self.truncated = True
         message = truncation_diagnostic(max_chunks)
         if message not in self._diagnostics:
             self._diagnostics.append(message)
 
     def coverage(self) -> Dict[str, Any]:
-        """The standard coverage keys for everything added so far."""
+        """Return the coverage totals accumulated so far."""
         return {
             "regions": list(self._region_labels),
             "arenas": len(self._arenas),
@@ -189,7 +191,7 @@ class LayoutAssembler:
               confidence: Optional[float] = None,
               extra_coverage: Optional[Mapping[str, Any]] = None,
               extra_evidence: Sequence[Evidence] = ()) -> HeapLayout:
-        """The assembled layout; *extra_coverage* overrides standard keys."""
+        """Build the layout and apply *extra_coverage* after the standard counters."""
         coverage = {**self.coverage(), **dict(extra_coverage or {})}
         return HeapLayout(
             allocator=self.kind, version_hint=version_hint,

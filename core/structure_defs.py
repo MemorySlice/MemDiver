@@ -1,9 +1,4 @@
-"""Data structure definitions for describing memory layouts.
-
-Provides types for defining fixed-layout structures found in memory dumps.
-Unlike byte patterns (which match sequences), structure definitions describe
-the semantic layout of memory regions with typed fields and constraints.
-"""
+"""Represent and parse typed fields at offsets in a memory structure."""
 
 import logging
 import struct
@@ -43,7 +38,7 @@ _FIELD_FORMATS: Dict[FieldType, Tuple[str, int]] = {
 
 @dataclass(frozen=True)
 class FieldDef:
-    """Definition of a single field within a structure."""
+    """Describe one field's offset, type, size, and optional constraints."""
     name: str
     field_type: FieldType
     offset: int           # relative offset within structure
@@ -78,9 +73,10 @@ class StructureDef:
         return None
 
     def validate_data(self, data: bytes) -> Dict[str, bool]:
-        """Check each field's constraints against actual data.
+        """Check the parsed value of each constrained field.
 
-        Returns dict mapping field name to whether constraints passed.
+        Return a flag for each field name. A constrained field that extends
+        past the input fails. A field without constraints passes.
         """
         results = {}
         for f in self.fields:
@@ -93,7 +89,7 @@ class StructureDef:
 
 
 def _parse_field(data: bytes, field_def: FieldDef) -> Any:
-    """Parse a single field from raw data."""
+    """Read a field at its declared offset and size, or return ``None`` if short."""
     start = field_def.offset
     end = start + field_def.size
     if end > len(data):
@@ -117,8 +113,7 @@ def _parse_field(data: bytes, field_def: FieldDef) -> Any:
 
 
 def _equals(value: Any, expected: Any) -> bool:
-    """``equals`` check; a BYTES field's expected value may be a hex string
-    (e.g. the ELF magic ``"7f454c46"``, as JSON definitions store it)."""
+    """Compare values, accepting hexadecimal text as the expected byte value."""
     if isinstance(value, (bytes, bytearray)) and isinstance(expected, str):
         try:
             return bytes(value) == bytes.fromhex(expected)
@@ -163,9 +158,10 @@ def _check_constraints(value: Any, constraints: Dict[str, Any]) -> bool:
 
 
 def parse_structure(data: bytes, struct_def: StructureDef) -> Dict[str, Any]:
-    """Parse raw bytes according to a StructureDef.
+    """Return parsed values by field name.
 
-    Returns dict mapping field_name to parsed value.
+    Use each field's declared offset and size. A field that extends
+    past the input has value ``None``.
     """
     result = {}
     for f in struct_def.fields:

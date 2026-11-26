@@ -1,32 +1,12 @@
-"""Parity of the two sibling-grouping HOSTS (was: two implementations; open item "Open (S2/S3)").
+"""Compare sibling grouping in MemDiver and the Volatility plugin.
 
-The in-image differential groups instances of one binary inside ONE image and labels each
-group's shape. Since E2-SIBSHAPE the grouping and shape rules exist ONCE, in
-``vol3plugins/memdiver/sibling_shape.py`` (stdlib only, Python 3.8), fed with the kernel
-evidence of fork lineage that ``vol3plugins/memdiver/sibling_evidence.py`` reads. Two hosts
-call it:
+Both read kernel lineage evidence and use the shared grouping rules.
+Synthetic records test the adapters with the same inputs. Compare each
+member PID set and its shape under the default policy.
 
-* MemDiver: ``memdiver.core.image.siblings.group_siblings`` (capability ``image.siblings``),
-  records built from ``TaskFacts``;
-* plugin (stock vol): ``vol3plugins/memdiver/page_sharing.py --group``
-  (``sibling_groups``), records built from ``Member`` rows.
-
-What can still differ is how each host builds its records (identity, layout, evidence), so
-both are fed the SAME process records (adapters below) and must give the same answer
-``{frozenset(member pids): shape}``; then the real v2b capture is run through both.
-
-Every former disagreement (E1-SIBPARITY: 10 synthetic + 2 real strict xfails) is resolved:
-family split, listener out of the shape, singles kept, start_brk only diagnostic, build-id
-borrowed from the exe path and ``same_layout_unrelated`` gone (the layout no longer
-decides; kernel evidence does). The one remaining difference is BY DESIGN and not a
-parity failure: MemDiver also exposes the policy knobs ``split_families=False``,
-``include_parent`` and ``min_members``, the plugin runs the defaults only.
-
-Real parity: the v2b capture (``MEMDIVER_SECRETS_CORPUS``; unset -> skipped). MemDiver's
-facts come from one ``collect_task_facts`` walk; the plugin runs once with ``--group`` and
-once with ``--group --pairs`` under the stock ``vol`` (``MEMDIVER_VOL3_VOL``, else the
-``vol`` beside this interpreter, else PATH) with a fresh ``--cache-path``. Ground truth: the
-sidecar's ``siblings[]`` (``expected_shape``; the sidecar's ``reexec`` is ``mixed``).
+The v2b capture test compares both implementations with the
+capture sidecar. Set ``MEMDIVER_SECRETS_CORPUS`` for that test.
+Use ``MEMDIVER_VOL3_VOL`` to select the Volatility launcher.
 """
 
 import collections

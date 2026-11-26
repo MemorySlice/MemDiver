@@ -98,7 +98,7 @@ class AesCbcVerifier:
     def create_ciphertext(self, key: bytes, plaintext: bytes,
                           iv: bytes, *, nonce: bytes | None = None,
                           aad: bytes | None = None) -> bytes:
-        """Encrypt plaintext with AES-256-CBC + PKCS7 padding."""
+        """Encrypt with the configured AES-CBC key length and PKCS#7 padding."""
         if not HAS_CRYPTO:
             raise ImportError("cryptography package required")
         if len(key) != self.key_length:
@@ -134,12 +134,9 @@ class _AeadVerifier:
 
     def decrypt(self, key: bytes, ciphertext: bytes, nonce: bytes,
                 aad: bytes | None = None, tag: bytes | None = None) -> bytes | None:
-        """Return the recovered plaintext, or None if the key/tag is wrong.
+        """Return authenticated plaintext, or ``None`` if decryption is unavailable or fails.
 
-        The plaintext-returning counterpart to :meth:`verify` (which returns only
-        a bool); used by callers that must inspect the decrypted bytes (e.g. a
-        validator predicate). The tag may be passed separately or appended to
-        ``ciphertext``.
+        Supply the authentication tag separately or append it to the ciphertext.
         """
         if not HAS_CRYPTO:
             return None

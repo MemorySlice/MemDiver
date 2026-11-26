@@ -1,4 +1,4 @@
-"""The ChatModel port of the OpenAI-compatible backend, and its ``openai`` adapter.
+"""Stream one chat completion and collect text, tool calls, and usage.
 
 :class:`ChatModel` is one model call: messages + tools in, one :class:`ModelTurn` out,
 text streamed through ``on_text`` as it arrives. :class:`StreamAccumulator` (pure, no
@@ -9,8 +9,9 @@ SDK import) folds streamed chunks into a turn; :class:`OpenAICompatModel` drives
 Request rules (plan module 6): ``stream_options.include_usage`` is always requested,
 the output cap uses the preset's ``max_tokens_param``, ``reasoning_effort`` is sent
 only when the preset supports it, and ``tool_choice`` is NEVER sent (the model decides).
-Errors become :class:`CapabilityError` with ``agent.*`` codes; no message ever carries
-the API key.
+Provider errors become :class:`CapabilityError` with ``agent.*`` codes.
+The error formatter removes exact occurrences of configured keys at
+least four characters long.
 
 Context guards: a preset with ``context_probe="ollama"`` is checked BEFORE each request
 (:class:`OllamaContextProbe` reads the loaded model's runtime window from ``/api/ps``).
@@ -101,7 +102,7 @@ def _field(obj: Any, name: str) -> Any:
 
 
 def request_chars(messages: List[Dict[str, Any]], tools: List[Dict[str, Any]]) -> int:
-    """Size of the request payload in characters (the basis of every estimate)."""
+    """Count serialized characters in the message and tool lists."""
     return len(json.dumps(messages, default=str)) + len(json.dumps(tools, default=str))
 
 
@@ -150,7 +151,7 @@ class StreamAccumulator:
         call["arguments"] += _field(function, "arguments") or ""
 
     def result(self, request_chars: int) -> ModelTurn:
-        """The finished turn; usage estimated at chars/4 when the provider sent none."""
+        """Return the finished turn and provider usage if both counts are available."""
         text = "".join(self._text)
         calls = tuple(ToolCallRequest(c["id"], c["name"], c["arguments"])
                       for _, c in sorted(self._calls.items()))

@@ -1,40 +1,15 @@
-"""Module-relative page keys for VA-capable process views (``module_relative``).
+"""Key captured process pages for module-relative alignment.
 
-Two independently launched instances of one program map the same modules at
-different ASLR bases, so absolute-VA keys (``va:{va}``) line up almost nothing
-between them. This module re-keys each captured page by WHAT it is rather than
-WHERE it is, from the process's own VMA list:
+Use the lowest mapping start of each file as its module base. Key the
+adjacent anonymous BSS range and the process heap by offsets within
+their ranges. Also use the start address of a writable anonymous
+mapping when it qualifies in every member. Other anonymous mappings
+are left out of this comparison.
 
-* a page of a file-backed VMA -> ``mod:{path}:{va - module_base:#014x}``, where
-  ``module_base`` is the lowest ``vm_start`` among that file's VMAs (the
-  native ``.msl`` key style of ``core.region_align.build_dump_region_map``);
-* the anonymous VMA directly adjacent to a module's LAST file VMA (its
-  ``.bss``) -> ``mod:{path}:bss:+{va - bss_start:#014x}``;
-* ``[heap]`` -> ``heap:+{va - heap_start:#014x}``, heap start being the lowest
-  heap VMA start (the kernel's ``start_brk`` page);
-* a writable private anonymous VMA whose START VA is identical in EVERY member
-  of the alignment -> ``anon:va:{start:#x}:+{va - start:#014x}``. ASLR moves
-  modules and ``[heap]``, but a runtime that picks its arena address itself
-  (Go: ``0xc000000000``) places it at the same VA in every instance, so the
-  start VA is an ASLR-invariant key. Never ``[stack]``/``[vdso]``/``[vvar]``,
-  never file-backed, shared or non-writable memory (guard regions);
-* every other anonymous VMA (mmap arenas at random addresses, thread stacks,
-  ``[stack]``, ``[vdso]``) -> no key: the page is left OUT of the alignment.
-
-Why other anonymous memory is dropped rather than given an ordinal key: an
-ordinal (``anon:{size}:{n}``) only corresponds when both processes created
-their anonymous mappings in the same order and size, which independent
-launches do not guarantee (threads, arenas and lazily-loaded plugins race).
-A false correspondence silently classifies unrelated bytes as variance; a
-dropped page is counted in ``bytes_discarded`` and named by the
-:data:`MODULE_RELATIVE_UNKEYED` diagnostic, which is the honest failure mode.
-
-Offsets are zero-padded so :func:`core.region_align.align_dumps`' lexicographic
-key ordering is also numeric ordering within a module.
-
-The VMA listing comes from an image view's ``vmas()`` (``.mdview`` process
-view) or from an image-EXTRACTED ``.msl``'s effective VAS map (which
-``msl.image_extract`` writes one entry per VMA). No other source offers one.
+Read process mappings from image views, Memory Slice process
+extractions, or Memory Slice imports of minidumps with module lists.
+The coverage diagnostic records captured bytes for which these rules
+could not supply a key.
 """
 
 from __future__ import annotations
@@ -91,11 +66,11 @@ class AlignmentVma:
 
     @property
     def is_va_keyable_anon(self) -> bool:
-        """Writable private anonymous memory: what an identical start VA may key.
+        """Check if an anonymous mapping can use an identical start address.
 
-        ``[stack]`` / ``[vdso]`` / ``[vvar]`` (bracketed names) never qualify;
-        neither do ``[heap]`` (keyed by its own rule), file mappings, MAP_SHARED
-        mappings, or ``---`` guard regions (no ``w``).
+        Require write permission, a non-bracketed name, and no known
+        shared flag. File and heap mappings use other rules. An extracted
+        capture can lack the mapping flags used to identify shared pages.
         """
         return (not self.file_backed and not self.is_heap
                 and not self.name.startswith("[")
@@ -127,10 +102,11 @@ def module_basename(path: str) -> str:
 # -- VMA listings ------------------------------------------------------------------
 
 def alignment_vmas(source: Any) -> Optional[List[AlignmentVma]]:
-    """The VMA listing *source* can be module-relative keyed by, else ``None``.
+    """Return normalized process mappings for module-relative alignment.
 
-    ``None`` for every source that is not a process image view or an
-    image-extracted ``.msl`` -- they keep the alignment they always had.
+    Use a process image view, a Memory Slice process extraction, or a
+    Memory Slice minidump import with module records. If there is no
+    usable mapping list, return ``None``.
     """
     if getattr(source, "format_name", "") == "msl":
         return _extracted_msl_vmas(source) or _minidump_msl_vmas(source)
@@ -237,7 +213,7 @@ def _rwx_from_protection_bits(bits: int, *, cow_writable: bool = False) -> str:
 # -- layout comparison -------------------------------------------------------------
 
 def module_bases(vmas: Sequence[AlignmentVma]) -> Dict[str, int]:
-    """``{path: lowest vm_start}`` over the file-backed VMAs."""
+    """Map each recognized module path to its lowest mapped start."""
     bases: Dict[str, int] = {}
     for vma in vmas:
         if vma.is_module:
@@ -246,11 +222,10 @@ def module_bases(vmas: Sequence[AlignmentVma]) -> Dict[str, int]:
 
 
 def layouts_differ(listings: Sequence[Sequence[AlignmentVma]]) -> bool:
-    """True when some module common to every listing sits at different bases.
+    """Check if any module shared by all listings has different bases.
 
-    Different bases mean independent ASLR (separately launched processes);
-    forked siblings inherit their parent's layout and keep ``virtual_address``.
-    No common module at all is not evidence of anything: ``False``.
+    Return false if there is no common module. The result describes
+    mapping layout. Process lineage requires independent evidence.
     """
     bases = [module_bases(vmas) for vmas in listings]
     if not bases:
@@ -261,10 +236,10 @@ def layouts_differ(listings: Sequence[Sequence[AlignmentVma]]) -> bool:
 
 def va_identical_anon_starts(
         listings: Sequence[Optional[Sequence[AlignmentVma]]]) -> FrozenSet[int]:
-    """Start VAs at which EVERY listing has a :attr:`~AlignmentVma.is_va_keyable_anon` VMA.
+    """Find anonymous mapping starts that qualify in all listings.
 
-    Empty when any listing is missing (the alignment is refused for it anyway)
-    or there is none; one member's anonymous VMAs alone prove nothing.
+    A mapping must satisfy :attr:`AlignmentVma.is_va_keyable_anon`.
+    An empty or missing listing yields an empty set.
     """
     if not listings or not all(listings):
         return frozenset()
@@ -281,7 +256,7 @@ def va_identical_anon_starts_of(sources: Sequence[Any]) -> FrozenSet[int]:
 # -- keying ------------------------------------------------------------------------
 
 class ModuleRelativeKeyer:
-    """Page VA -> module-relative key (or ``None``) for one process's VMAs.
+    """Map addresses in one process to module-relative or mapping-relative keys.
 
     *anon_va_starts* are the start VAs that are keyable anonymous VMAs in every
     member of the alignment (:func:`va_identical_anon_starts`); a keyer cannot
@@ -298,6 +273,7 @@ class ModuleRelativeKeyer:
         self._starts = [span[0] for span in self._spans]
 
     def __call__(self, va: int) -> Optional[str]:
+        """Return the key for this virtual address, or None outside keyed spans."""
         i = bisect.bisect_right(self._starts, va) - 1
         if i < 0:
             return None
@@ -378,12 +354,10 @@ def _is_bss_of(vma: AlignmentVma, prev: Optional[AlignmentVma],
 
 def unkeyed_diagnostic(unkeyed_bytes: Sequence[int],
                        anon_va_keyed_bytes: Sequence[int] = ()) -> Optional[Any]:
-    """INFO ``Diagnostic`` naming the captured bytes left out per dump, if any.
+    """Report bytes with no key and bytes keyed by common anonymous starts.
 
-    *anon_va_keyed_bytes* (per dump) are the bytes keyed by an identical
-    anonymous start VA; they are reported beside the unkeyed count and only
-    appear in ``details`` when non-zero, so a run without any keeps the exact
-    pre-existing diagnostic.
+    Counts are in source order. A nonzero count in either category
+    produces an informational diagnostic.
     """
     unkeyed_any, anon_any = any(unkeyed_bytes), any(anon_va_keyed_bytes)
     if not (unkeyed_any or anon_any):

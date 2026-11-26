@@ -103,13 +103,15 @@ def _warnings(rule_source: str) -> List[Dict[str, Any]]:
 
 def yara_check_result(rule_source: Optional[str] = None, rule_name: Optional[str] = None,
                       case_dir: Optional[str] = None) -> "ServiceResult":
-    """Compile *rule_source* without scanning: ``valid`` plus the errors with their lines.
+    """Compile a YARA rule and return its validation result.
 
-    A rule that does not compile is an ANSWER, not a failure: ``valid: false`` and
-    ``errors: [{line, message}]`` (``line`` is 1-based, ``None`` if libyara names none).
-    Only an unusable request (empty or oversized source, yara-python missing) raises.
-    ``rule_name`` (+ ``case_dir``) checks a STORED rule instead of ``rule_source`` (give
-    exactly one); the result then echoes ``rule_name`` and ``scope``.
+    Supply either *rule_source* or *rule_name*. To select a stored rule,
+    supply its *rule_name* and *case_dir*. The response for a stored rule
+    includes its name and scope.
+
+    A compiler error gives ``valid: false`` and a list of diagnostics. Line
+    numbers start at 1. An unusable request or unavailable YARA dependency
+    raises a service error.
     """
     from memdiver.app.tools_yara_rules import resolve_rule_source
     from memdiver.engine.yara_scan import regexp_scan_limit, rule_names
@@ -155,18 +157,11 @@ def _row(plan: Any, regions: Any, seg: Any, window: int, rule: str, tags: Any,
 
 
 def _owns(offset: int, last: bool) -> bool:
-    """Does a window own a YARA match starting at its *offset*? (YARA's own seam rule.)
+    """Report whether this window owns a match start at *offset*.
 
-    Every window but the run's last owns the starts in ``[0, step)``; the next window
-    begins at ``step`` and owns those after. This is deliberately not
-    :func:`scan_plan.owns`: a YARA string matches only if the window holds it WHOLE
-    (libyara never reports a clipped match), and this rule leaves every owned start
-    at least ``WINDOW_OVERLAP`` bytes of data, so any string up to that width is
-    reported exactly once. ``scan_plan.owns`` moves the boundary to mid-overlap,
-    which leaves only ``WINDOW_OVERLAP // 2`` bytes: a string wider than that, starting
-    just past the next window's offset 0, would be clipped in the owner and disowned
-    by the window that sees it whole, i.e. lost. There are no ``lead`` bytes to skip
-    (the plan is built with align 1).
+    Each non-final window owns the starts before the next window's first
+    byte. The final window owns its full range. The overlap gives an owned
+    start enough bytes to verify a match up to the overlap width.
     """
     return last or offset < scan_plan.WINDOW_BYTES - scan_plan.WINDOW_OVERLAP
 

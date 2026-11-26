@@ -12,28 +12,12 @@ import {
 import { enterWorkspaceWithMsl, revealPcapDropzone } from "../fixtures/workspace";
 
 /**
- * C3 — pcap-oracle pipeline run, browser-driven end to end (@requires-pcap).
+ * Verify a planted TLS key with the packet-capture oracle through the browser.
  *
- * Drives the whole wizard: load the committed matched.msl, upload the matching
- * session_tls13.pcap as the oracle, run the pipeline, poll the header to a
- * terminal ``succeeded`` state, and prove a ``confirmed_by == "pcap"`` hit whose
- * ``key_hex`` equals the embedded secret.
- *
- * The proof is asserted twice, on purpose. First from the DOM: the results view
- * renders each hit with a provenance badge reading "Verified via pcap capture",
- * which is the user-visible Phase-1 claim. Then from the backend event stream,
- * which remains authoritative for ``key_hex``/``offset`` because those exact
- * bytes are never rendered in the hits list.
- *
- * Why two source paths: the web pipeline's consensus stage requires >= 2 dumps
- * ("Need at least 2 dumps"), whereas the fixture is a single (N=1) MSL. Folding
- * the same MSL twice yields N=2, which (< MIN_N_FOR_VARIANCE = 3) reduces on
- * entropy alone — the exact fallback the fixture's self-verify exercises — so the
- * embedded secret still survives to brute-force. The UI dedups identical paths,
- * so the second copy is a byte-identical .msl at a distinct temp path.
- *
- * Skips (rather than fails) when the launched backend lacks the ``pcap`` extra
- * (dpkt) — the pcap parse/oracle cannot run without it.
+ * Check the verification badge and the backend result. Use two
+ * paths to byte-identical MSL inputs. The low dump count makes
+ * reduction use the entropy fallback. Skip when the backend
+ * explicitly reports unavailable pcap support.
  */
 
 const MANIFEST = JSON.parse(readFileSync(pcapManifestPath, "utf8")) as {

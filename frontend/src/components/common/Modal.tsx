@@ -1,21 +1,7 @@
 /**
- * A centred modal with the accessibility contract that copy-paste keeps losing.
+ * Render a modal with shared backdrop, focus, and keyboard behavior.
  *
- * The repo had two bespoke dialogs before this one, and they disagree: only
- * `DocPanel` traps focus, handles Escape and restores focus on close;
- * `UploadDirPrompt` does none of the three. That is the usual outcome of
- * duplicating chrome by hand — the invisible half is the half that gets
- * dropped — and it is why the behaviour below is lifted from `DocPanel` rather
- * than written afresh.
- *
- * Scope is deliberately chrome only: backdrop, framing, and the focus/keyboard
- * contract. What goes inside is the caller's business, so this stays a shell
- * rather than becoming a configurable `ConfirmDialog` with an N-button API.
- *
- * `DocPanel` and `UploadDirPrompt` are NOT migrated onto this yet. Both have
- * dedicated tests and awkward shapes (a slide-over with in-panel navigation; a
- * `FileBrowser` stacked at the same z-index), so moving them is its own change
- * under its own test run.
+ * The caller supplies the body, footer, and optional initial focus.
  */
 
 import { useCallback, useEffect, useEffectEvent, useId, useRef } from "react";
@@ -38,6 +24,8 @@ export interface ModalProps {
   footer?: React.ReactNode;
   testId?: string;
   wide?: boolean;
+  maxWidth?: number;
+  topAligned?: boolean;
   icon?: string;
   iconClassName?: string;
   description?: string;
@@ -52,6 +40,8 @@ export function Modal({
   footer,
   testId = "modal",
   wide = false,
+  maxWidth,
+  topAligned = false,
   icon,
   iconClassName = "md-text-accent",
   description,
@@ -111,7 +101,7 @@ export function Modal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-[var(--space-4)]"
+      className={`fixed inset-0 z-50 flex justify-center bg-black/50 p-[var(--space-4)] ${topAligned ? "items-start sm:pt-10" : "items-center"}`}
       onClick={closeOnBackdrop ? onClose : undefined}
       onKeyDown={handleKeyDown}
       data-testid={`${testId}-overlay`}
@@ -125,6 +115,7 @@ export function Modal({
         onClick={(event) => event.stopPropagation()}
         className={`flex max-h-full w-full flex-col rounded-xl border shadow-xl text-[var(--text-sm)] ${wide ? "max-w-4xl md-session-redesign" : "max-w-lg"}`}
         style={{
+          maxWidth,
           background: "var(--md-bg-primary)",
           borderColor: "var(--md-border)",
           color: "var(--md-text-primary)",

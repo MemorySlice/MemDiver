@@ -1,86 +1,20 @@
-"""Work units and idempotency digests for a resumable full-corpus sweep.
+"""Plan a resumable sweep that checks each dump for the secrets in its run's keylog.
 
-A corpus sweep asks one question of every dump in the TLS corpus: *does this
-dump still contain its own run's keylog secrets?* At the measured corpus size
-(2,600 runs / 18,917 dumps / ~170 GB) that sweep cannot be a single
-non-restartable process, so this module supplies the two things resumability
-needs:
+Each dump is one work unit. Use :func:`enumerate_units` to list units and
+:func:`count_units` to get the total for progress reporting. Use a unit
+key, an input digest, and a configuration digest to decide whether to
+reuse a result.
 
-1. a LAZY enumeration of the work units (:func:`enumerate_units`) plus a cheap
-   separate count for a progress denominator (:func:`count_units`);
-2. the digests that make *skip-if-already-done* correct rather than merely
-   plausible - a stable per-unit key (:func:`unit_key`), an inputs digest that
-   notices the inputs changed (:func:`inputs_digest`) and a config digest that
-   notices the *settings* changed (:func:`config_digest`).
+The key uses the corpus label, run identifiers, and dump filename. The corpus
+label defaults to the root directory name and keeps the identity stable
+when the corpus moves to another path with the same name. The dump
+filename includes the raw phase and timestamp. The canonical phase is
+metadata because adding or removing a sibling dump can change it.
 
-The unit is ONE DUMP
---------------------
-Not one run, not one library: one dump file. That is the granularity at which
-a scan result exists, so it is the granularity at which work can be skipped.
-
-Why ``canonical_phase`` is NOT part of the unit key
---------------------------------------------------
-This is the single most important design point in the module.
-
-A unit key must be a function of the unit's *own* identity. ``canonical_phase``
-is not: :class:`core.phase_normalizer.PhaseNormalizer` derives it from the set
-of **sibling** dumps in the run - it sorts the run's dumps by timestamp and
-hands out the generic canonical suffixes *positionally*
-(``handshake_end``, then ``second_event``, then ``event_3`` ...; see
-``core.phase_normalizer._generic_suffix``). Adding one dump to a run can
-therefore re-map the canonical phase of dumps that were never touched.
-
-If ``canonical_phase`` were in the key, the appearance of an unrelated sibling
-file would silently change the key of every already-scanned dump in that run:
-a resumed sweep would re-scan work it had already completed and, worse, the
-ledger would grow orphan rows under keys nothing will ever look up again. A key
-that mutates when a *sibling* appears is not an idempotency key.
-
-The ``dump_filename`` used in the key instead carries the RAW phase plus a
-microsecond-resolution timestamp (``20251020_171845_606711_pre_server_key_update.dump``),
-so it is already unique within a run and depends on nothing but that one file.
-``canonical_phase`` is still carried on :class:`SweepUnit` (consumers group and
-filter by it) - it just never reaches the key.
-
-Why ``corpus_id`` is a label and not a path
--------------------------------------------
-``corpus_id`` defaults to ``Path(root).name`` (e.g. ``tls_dumps``). It is
-deliberately NOT the absolute root, and not a hash of the realpath: copying the
-corpus to an external drive, or mounting it at a different point, would then
-invalidate all 18,917 units for no reason at all - the bytes did not change.
-The absolute root is still recorded, as informational data
-(:attr:`SweepUnit.corpus_root`), so a ledger row can say where it was scanned
-from without that fact leaking into identity.
-
-Why an inputs digest must be recorded WITH its level
----------------------------------------------------
-:func:`inputs_digest` folds its own ``level`` into the hashed payload, so the
-same unchanged dump digests differently at ``"size"`` and at ``"content"``.
-That is deliberate - a digest computed under a weaker rule must never be
-mistaken for one computed under a stronger one - but it is also a trap: an
-operator who raises ``recheck_inputs`` from ``"size"`` to ``"content"`` changes
-all 18,917 digests at once, and a consumer that compares digests alone would
-read that as "every input changed" and silently re-sweep ~170 GB.
-
-So a consumer must record the LEVEL alongside the digest and compare
-level-aware. :func:`inputs_digest_with_level` returns both as an
-:class:`InputsDigest`, whose :meth:`InputsDigest.comparable_with` answers "were
-these two computed under the same rule?" before
-:meth:`InputsDigest.matches` is allowed to mean anything. A level change is
-"not comparable", which is a different fact from "the inputs changed".
-
-That distinction is enforced, not merely documented. A two-valued answer cannot
-carry three facts, so :meth:`InputsDigest.compare` returns a tri-state
-:class:`DigestComparison` (``MATCH`` / ``CHANGED`` / ``NOT_COMPARABLE``), and
-the convenient two-valued :meth:`InputsDigest.matches` RAISES
-:class:`IncomparableDigestError` on a level change rather than answering
-``False``. A ledger that branches on ``matches()`` alone would otherwise read a
-raised ``recheck_inputs`` as "every one of the 18,917 inputs changed" and
-re-sweep ~170 GB - the exact failure this class exists to prevent.
-
-Layering: this module is pure compute. ``engine`` may import ``core`` but never
-``app`` or ``presentation`` (AST-enforced by
-``tests/test_architecture_invariants.py``).
+Store input digests with their levels. :meth:`InputsDigest.compare`
+reports ``NOT_COMPARABLE`` when the levels differ.
+:meth:`InputsDigest.matches` raises :class:`IncomparableDigestError`
+in that case.
 """
 
 from __future__ import annotations
@@ -387,7 +321,7 @@ class InputsDigest:
             raise _unknown_level_error(self.level)
 
     def comparable_with(self, other: "InputsDigest") -> bool:
-        """True when ``other`` was computed under the SAME rule as this one.
+        """Return true when ``other`` was computed under the SAME rule as this one.
 
         A ``False`` here means "unknown", NOT "changed": the two digests answer
         different questions, so the honest response is to re-digest at the
@@ -410,7 +344,7 @@ class InputsDigest:
         return DigestComparison.CHANGED
 
     def matches(self, other: "InputsDigest") -> bool:
-        """True when both the level and the digest agree.
+        """Return true when both the level and the digest agree.
 
         The two-valued convenience over :meth:`compare`, for the common case
         where both digests are known to have been taken at the same level.
@@ -459,49 +393,21 @@ def inputs_digest(
     *,
     recheck_inputs: Optional[str] = None,
 ) -> str:
-    """Digest the *inputs* of ``unit`` so a stale result can be detected.
+    """Return the input digest at the selected level.
 
-    ``recheck_inputs`` is the named spelling of ``level``
-    (:data:`RECHECK_INPUTS_SETTING`) and wins when both are supplied; see
-    :func:`resolve_digest_level`. Prefer :func:`inputs_digest_with_level` when
-    the value is going to be STORED - a digest without its level is not a
-    comparable value (module docstring).
+    ``recheck_inputs`` takes precedence over ``level`` when both are supplied.
+    Use :func:`inputs_digest_with_level` to store a digest with its level.
 
-    Levels (see :data:`DIGEST_LEVELS`):
+    * ``off`` returns an empty string. Result reuse depends on the unit key and
+      configuration digest.
+    * ``size`` hashes the relative paths and sizes of the dump and any keylog.
+      Changes to timestamps or bytes that preserve those sizes leave the digest
+      unchanged.
+    * ``content`` also hashes the dump contents. Keylog coverage remains
+      limited to its relative path and size.
 
-    ``"off"``
-        Return ``""``. Skip-if-done then rests on the unit key plus the config
-        digest alone. Fastest, and correct for an immutable corpus.
-    ``"size"`` (default)
-        ``sha256`` over canonical JSON of the sorted ``[(relpath, st_size)]``
-        pairs for the dump AND the run's ``keylog.csv`` - both are inputs to the
-        scan, so a re-captured keylog must invalidate the result just as a
-        re-captured dump does. Paths are relative to the run directory, which is
-        what keeps the digest invariant under a corpus move.
-    ``"content"``
-        Everything ``"size"`` covers, plus a ``sha256`` of the dump's bytes.
-        Opt-in only: over the measured corpus that is ~170 GB of reads.
-
-    Why ``"size"`` deliberately EXCLUDES mtime
-    ------------------------------------------
-    An ``rsync``/``cp``/restore-from-backup of the corpus rewrites every mtime
-    while changing not one byte. An mtime-sensitive digest would invalidate all
-    18,917 results after such a move and force a full ~170 GB re-sweep for
-    nothing. Size still catches the failures that actually matter here - a
-    re-capture with different content length, and a truncated or partially
-    written dump - and the ``"content"`` level exists for callers that need
-    byte-exact certainty. The trade is explicit: a same-size rewrite is
-    invisible at ``"size"``.
-
-    Why ``level`` is part of the hashed payload
-    ------------------------------------------
-    So a ``"size"`` digest can never be mistaken for a ``"content"`` digest of
-    the same bytes. The cost is that changing the level changes every digest,
-    which a naive consumer would read as "every input changed" - hence
-    :class:`InputsDigest` and the level-aware comparison it forces.
-
-    Raises:
-        ValueError: for a ``level`` outside :data:`DIGEST_LEVELS`.
+    Relative paths keep the digest stable when the corpus moves. The digest
+    includes the level. An unknown level raises ``ValueError``.
     """
     effective = resolve_digest_level(level, recheck_inputs)
     if effective == "off":
@@ -913,7 +819,7 @@ def _protocol_dir_axes(dirname: str) -> Optional[Tuple[str, str]]:
 def _version_matches(
     axes: CorpusAxes, protocol_dirname: str, wanted: frozenset
 ) -> bool:
-    """True when ``axes`` satisfies a protocol-version filter.
+    """Return true when ``axes`` satisfies a protocol-version filter.
 
     Accepts both spellings a caller is likely to type: the bare version
     (``"13"``) and the protocol directory name (``"TLS13"``).
@@ -1065,12 +971,7 @@ def _count_matching_phases(filenames: Sequence[str], phase_filter: frozenset) ->
 
 
 def _digest_input_paths(unit: SweepUnit) -> List[Path]:
-    """The files whose state a ``"size"`` digest covers, for ``unit``.
-
-    The dump and the run's keylog: both are inputs to the scan, so a change to
-    either must invalidate a cached result. A run with no keylog (2 of the 2,600
-    measured runs) contributes only its dump.
-    """
+    """Return the dump path and the keylog path, when a keylog is available."""
     paths = [unit.dump_path]
     if unit.keylog_path is not None:
         paths.append(unit.keylog_path)

@@ -1,15 +1,9 @@
-"""Which locator a synthesized plugin finds its key with (``synthesize_vol3_plugin(locator=)``).
+"""Choose a pattern or pointer locator for plugin synthesis.
 
-* ``anchor_regex``: the byte pattern around the key
-  (``architect.vol3_recipe.recipe_from_located_key``), as before.
-* ``pointer_path``: the pointer chains from a module global to the key that
-  are identical in every source (``recipe_from_pointer_paths``). When no
-  such chain exists the anchor builder runs instead and a diagnostic says why.
-* ``auto`` (default): the anchor first; when it is refused (too few static
-  bytes: sibling sessions in different heap-layout families, a key followed
-  by its varying schedule) and the sources are >= 2 process views of
-  sibling processes, the pointer path. The diagnostic names the anchor's
-  refusal. When both fail, the anchor's error is raised with both reasons.
+Automatic selection tries the pattern first. Eligible process
+captures can use the pointer fallback if the pattern is refused.
+An explicit pointer request falls back to a pattern when no
+common pointer path exists.
 """
 
 from __future__ import annotations
@@ -32,11 +26,11 @@ def is_known_locator(locator: Optional[str]) -> bool:
 
 def choose_recipe(locator: Optional[str], anchor: Callable[[], Built],
                   pointer: Callable[[], Built], siblings: Callable[[], bool]) -> Built:
-    """Build with the requested *locator*; *anchor* / *pointer* are the two builders.
+    """Call the locator builder and return its recipe with diagnostics.
 
-    *siblings()* says whether the sources are >= 2 process views with VMA
-    listings (only asked when ``auto`` falls back). Builder errors are
-    ``vol3_recipe.RecipeError`` subclasses and propagate as such.
+    A fallback can add the initial failure reason to the result.
+    Automatic selection calls *siblings* only after a pattern
+    builder raises a recipe error.
     """
     locator = locator or LOCATOR_AUTO
     if locator == LOCATOR_ANCHOR:
@@ -83,7 +77,7 @@ def _note(extras: Dict[str, Any], code: str, severity: str, message: str) -> Non
 
 
 def sibling_process_sources(sources: Any) -> bool:
-    """>= 2 open sources, every one process memory with a VMA listing."""
+    """Check that at least two sources each have a usable process mapping list."""
     from memdiver.core.module_relative import alignment_vmas
 
     sources = list(sources)

@@ -1,17 +1,12 @@
-"""Built-in allocator descriptors, registered on first registry use.
+"""Build allocator descriptors for the built-in registry.
 
-Every descriptor detects by the name / module / OS signals of
-:mod:`.detect`, combined with the content probe of its parser module in
-``heap/allocators/``. Each parser module exports ``DESCRIPTOR_OVERRIDES``,
-a ``{kind: (probe, parse)}`` map that :data:`BUILTIN_SPECS` draws from.
-``levels`` lists the analysis levels each parser reaches (L0 detection,
-L1 region attribution, L2 chunk walk, L3 free-list walk). ``os_family`` and
-``user_data_ready`` are the descriptor flags of the same name: the lists that
-used to be spelled out by hand (``USER_DATA_ALLOCATORS``,
-``WINDOWS_HEAP_KINDS``, the CLI choices, the tool prose) derive from them.
-A parser module may also export ``OBJECT_PROVIDERS`` (``{kind:
-object_provider}``) and ``CENSUS_BLOCKS`` (``{kind: (census_block, ...)}``),
-the descriptor hooks of the same names; a module without them gets none.
+Each parser supplies a probe and a parse function. The descriptor
+combines the probe with name and platform evidence. It also declares
+coverage levels and downstream capabilities such as user-data filtering.
+
+Parsers can supply an object provider for alignment and census builders
+for text reports. The registry uses the descriptors to generate allocator
+choices and help text.
 """
 
 from __future__ import annotations
@@ -20,7 +15,7 @@ import logging
 from types import ModuleType
 from typing import Any, Callable, Dict, FrozenSet, List, NamedTuple, Optional, Tuple
 
-from memdiver.heap.allocators import (cpython, generic, golang, jemalloc,
+from memdiver.heap.allocators import (cpython, generic, golang, jemalloc, libmalloc,
                                       mallocng, ntheap, ptmalloc2, scudo, segheap)
 from memdiver.heap.detect import evidence_score, name_signals
 from memdiver.heap.model import AllocatorKind, Evidence
@@ -40,12 +35,10 @@ def _levels(*names: str) -> FrozenSet[str]:
 
 def name_detector(kind: AllocatorKind,
                   probe: Optional[ProbeFn] = None) -> DetectFn:
-    """A detect function scoring *kind*'s name signals, plus *probe*'s bytes.
+    """Build a detector that combines name evidence with an optional content probe.
 
-    The two scores combine as independent evidence:
-    ``1 - (1 - names) * (1 - probe)``. A probe that raises (e.g. no readable
-    memory behind the context) only loses its own contribution; the name
-    evidence still stands.
+    Combine the scores with ``1 - (1 - names) * (1 - probe)``.
+    If the probe raises, keep the name evidence and record the failure.
     """
 
     def detect(ctx: DetectContext) -> DetectScore:
@@ -72,6 +65,7 @@ def _run_probe(kind: AllocatorKind, probe: ProbeFn,
 
 
 class BuiltinSpec(NamedTuple):
+    """Define a built-in allocator's priority, capabilities, and parser hooks."""
     kind: AllocatorKind
     priority: int
     levels: FrozenSet[str]
@@ -88,7 +82,7 @@ class BuiltinSpec(NamedTuple):
 
 
 _PARSER_MODULES: Tuple[ModuleType, ...] = (ptmalloc2, scudo, mallocng, jemalloc, golang,
-                                           generic, cpython, segheap, ntheap)
+                                           generic, cpython, segheap, ntheap, libmalloc)
 
 
 def _parser_overrides() -> Dict[AllocatorKind, Tuple[ProbeFn, ParseFn]]:
@@ -172,12 +166,14 @@ BUILTIN_SPECS: List[BuiltinSpec] = [
     # (no real NT-primary process dump exists yet).
     _spec(AllocatorKind.NTHEAP, 45, _levels("L0", "L1", "L2", "L3"),
           os_family=OS_WINDOWS, partial=True, user_data_ready=True),
+    _spec(AllocatorKind.LIBMALLOC, 50, _levels("L0", "L1", "L2"), os_family=OS_ANY, partial=True),
     _spec(AllocatorKind.GENERIC, 0, _levels("L0", "L1"), os_family=OS_ANY,
           heuristic=True),
 ]
 
 
 def builtin_descriptor(spec: BuiltinSpec) -> AllocatorDescriptor:
+    """Build a registry descriptor with name evidence and a content probe."""
     return AllocatorDescriptor(
         kind=spec.kind, detect=name_detector(spec.kind, spec.probe),
         parse=spec.parse, priority=spec.priority, levels=spec.levels,
@@ -189,6 +185,6 @@ def builtin_descriptor(spec: BuiltinSpec) -> AllocatorDescriptor:
 
 
 def register_builtin_allocators() -> None:
-    """Register every built-in; an earlier (plugin) registration wins."""
+    """Register the built-ins while preserving any earlier descriptor for the same kind."""
     for spec in BUILTIN_SPECS:
         register_allocator(builtin_descriptor(spec), replace=False)

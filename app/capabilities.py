@@ -1,46 +1,16 @@
-"""Declarative registry of MemDiver capabilities and the surfaces that expose them.
+"""Map MemDiver capabilities to their producers and surfaces.
 
-Every user-facing capability is backed by ONE surface-agnostic producer in the
-``memdiver.app`` layer. Each surface (the Python library, the CLI, the FastAPI
-web app, the MCP server, and — eventually — the marimo UI) is meant to be a thin
-presenter that routes to that same producer, so the compute cannot fork.
+Each entry identifies the application function that produces the
+result and the surfaces that call it. These surfaces include the
+public Python library, CLI, web API, and MCP server.
 
-This module makes that mapping explicit and machine-checkable. It pairs each
-capability with its producer's dotted path and the set of surfaces *currently*
-routed to that producer. ``tests/test_architecture_invariants.py`` consumes it
-as a RATCHET: it asserts every capability is wired on every in-scope surface
-except a documented, non-stale set of gaps (:data:`KNOWN_PARITY_GAPS`), and that
-every producer path imports and is callable.
+The architecture tests compare the gaps in the registry with
+:data:`KNOWN_PARITY_GAPS`. The completeness tests also inspect
+application producers and HTTP routes for entries or documented
+exemptions.
 
-That ratchet iterates :data:`CAPABILITIES` and nothing else, so it is blind BY
-CONSTRUCTION to a producer that was never registered here — exactly the hole
-``pcap.inspect`` sat in (see its comment below). The complementary guard is
-``tests/test_capability_completeness.py``: it discovers every public producer in
-the app-layer producer modules and every route in ``api/routers/*.py`` by AST
-and requires each to be either reachable from :data:`CAPABILITIES` or on an
-annotated, shrink-only exemption list. Add a producer without registering it and
-that test fails.
-
-Scope note: the registry currently enumerates the presentation-separation
-producer families — inspect, xref/structure, the Phase-25 pipeline stages, and
-the Phase-5 ``verify`` / ``experiment`` capabilities — plus the dataset/analysis
-producers in ``app.tools``. Surfaces are recorded from the ACTUAL wiring
-(``cli.py`` subcommands, ``mcp_server/server.py`` tools, ``api/routers/*``, and
-re-export of the ``app`` producer through the public ``memdiver.services``
-facade for the library). ``marimo`` is a known-incomplete surface
-and is deliberately OUT of :data:`IN_SCOPE_SURFACES` for now, so the parity
-ratchet does not hold capabilities to it.
-
-The ``memdiver notebook <case>`` command (``ui/notebooks/case_explorer.py``)
-opens a marimo case explorer for analysts. It is an analyst companion, not a
-parity surface: no capability is registered for it and it does not change
-:data:`IN_SCOPE_SURFACES`.
-The in-UI agent chat (``app/agent_chat``, ``api/routers/agent_chat.py``) is likewise
-not a capability: it is a CLIENT of the MCP server (it drives a sandboxed
-``memdiver mcp`` child), so everything an agent does is already registered here
-through the MCP tools. Its router is an annotated exemption in
-``tests/test_capability_completeness.py``.
-"""
+Marimo is outside the parity check. The notebook opens a case
+explorer. Agent chat is a client of the MCP surface."""
 
 from __future__ import annotations
 
@@ -59,13 +29,11 @@ IN_SCOPE_SURFACES: FrozenSet[str] = frozenset({"library", "cli", "web", "mcp"})
 
 @dataclass(frozen=True)
 class Capability:
-    """One MemDiver capability, its backing ``app`` producer, and its wiring.
+    """Record a capability and the surfaces that call its producer.
 
-    :param name: Stable dotted capability id (e.g. ``"inspect.processes"``).
-    :param producer: Dotted path to the ``app`` producer that owns the compute
-        (e.g. ``"memdiver.app.tools_inspect.processes_result"``).
-    :param surfaces: The surfaces currently routed to ``producer``.
-    """
+    :param name: Stable dotted capability identifier.
+    :param producer: Dotted path to the application function.
+    :param surfaces: Surfaces that currently call the producer."""
 
     name: str
     producer: str
@@ -644,12 +612,11 @@ KNOWN_PARITY_GAPS: FrozenSet[Tuple[str, str]] = frozenset({
 
 
 def missing_wirings() -> FrozenSet[Tuple[str, str]]:
-    """Return every (capability, surface) that is in scope but not yet wired.
+    """Return the missing surface pairs for registered capabilities.
 
-    A pair is missing when ``surface`` is in :data:`IN_SCOPE_SURFACES` but not in
-    the capability's recorded ``surfaces``. This is the raw gap set the parity
-    ratchet compares against :data:`KNOWN_PARITY_GAPS`.
-    """
+    For each capability, report the in-scope surfaces absent from its
+    recorded wiring. The architecture tests compare these pairs with
+    :data:`KNOWN_PARITY_GAPS`."""
     gaps = set()
     for cap in CAPABILITIES:
         for surface in IN_SCOPE_SURFACES - cap.surfaces:

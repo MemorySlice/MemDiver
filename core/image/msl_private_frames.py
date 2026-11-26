@@ -1,14 +1,8 @@
-"""``frames="private"`` from extracted ``.msl`` files alone, no image needed (plan R14).
+"""Use recorded frame-share classes from extracted Memory Slice files.
 
-An ``.msl`` extracted from a full image (process extraction, the sibling-diff export)
-carries the ``memdiver.shareclass/1`` block: each page's frame share class
-relative to the member set it was classified with. This module turns that block into the
-:data:`~memdiver.core.image.private_frames.ClassSpan` list that
-:class:`~memdiver.core.image.private_frames.PrivateFrameSource` takes, so the private-frame
-restriction works on the ``.msl`` without reopening the image.
-
-The classes are relative to the block's member set: :func:`classify_msl_sources` refuses
-files whose blocks were classified against different sets, or that hold one process twice.
+The classes describe sharing relative to the member set in the
+capture metadata. Use them to select private frames without
+opening the original image.
 """
 
 from __future__ import annotations

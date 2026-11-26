@@ -1,4 +1,4 @@
-"""ToolSession — stateful context for tool calls across a session."""
+"""Keep reusable dataset and analysis settings between tool calls."""
 
 import logging
 from pathlib import Path
@@ -10,11 +10,7 @@ logger = logging.getLogger("memdiver.app.session")
 
 
 class ToolSession:
-    """Holds state that persists across tool calls within one session.
-
-    For MCP (single-user stdio): one global instance in server.py.
-    For future web gateway (multi-user): Dict[session_id, ToolSession].
-    """
+    """Store a dataset selection, scan cache, and region filter for one caller."""
 
     def __init__(self):
         self.dataset_root: Optional[Path] = None
@@ -63,7 +59,11 @@ class ToolSession:
         keylog_filename: str = "keylog.csv",
         protocols: Optional[List[str]] = None,
     ) -> dict:
-        """Return cached scan or trigger a new scan."""
+        """Return the dataset inventory for the requested protocols.
+
+        Reuse the last scan if the protocol selection matches. A
+        new scan uses the supplied key log filename.
+        """
         proto_key = tuple(sorted(protocols)) if protocols else None
         if self.scan_cache is not None and self._scan_protocols == proto_key:
             return self.scan_cache

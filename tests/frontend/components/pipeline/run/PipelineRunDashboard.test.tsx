@@ -1,9 +1,12 @@
-import { afterEach, describe, it, expect, beforeEach } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, it, expect, beforeEach, vi } from "vitest";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 // See ErrorBoundary.test.tsx: needed so `tsc -b` sees jest-dom's augmentation.
 import "@testing-library/jest-dom/vitest";
 import "@/i18n";
 
+import * as clientApi from "@/api/client";
+import * as pipelineApi from "@/api/pipeline";
+import { useAppStore } from "@/stores/app-store";
 import { useHexStore } from "@/stores/hex-store";
 import { usePipelineStore, type HitRecord } from "@/stores/pipeline-store";
 
@@ -48,7 +51,7 @@ describe("HitsList", () => {
     expect(row).toHaveAttribute("data-hit-offset", String(PCAP_HIT.offset));
     expect(row).toHaveTextContent("0x0008edbc");
 
-    const badge = screen.getByTestId("verification-badge");
+    const badge = within(screen.getByTestId("pipeline-hit-row")).getByTestId("verification-badge");
     expect(badge).toHaveAttribute("data-confirmed-by", "pcap");
     expect(badge).toHaveTextContent("Verified via pcap capture");
   });
@@ -57,7 +60,7 @@ describe("HitsList", () => {
     seedHits([{ ...PCAP_HIT, confirmedBy: "oracle" }]);
     render(<HitsList />);
 
-    const badge = screen.getByTestId("verification-badge");
+    const badge = within(screen.getByTestId("pipeline-hit-row")).getByTestId("verification-badge");
     expect(badge).toHaveAttribute("data-confirmed-by", "oracle");
     expect(badge).toHaveTextContent("Verified via oracle script");
   });
@@ -66,9 +69,68 @@ describe("HitsList", () => {
     seedHits([{ ...PCAP_HIT, verified: undefined, confirmedBy: null }]);
     render(<HitsList />);
 
-    const badge = screen.getByTestId("verification-badge");
+    const badge = within(screen.getByTestId("pipeline-hit-row")).getByTestId("verification-badge");
     expect(badge).toHaveAttribute("data-confirmed-by", "");
     expect(badge).not.toHaveTextContent("Verified via");
+  });
+
+  it("shows image PIDs and masks selected bytes even if a preview misclassifies them", async () => {
+    const previous = usePipelineStore.getState();
+    const previousFolder = useAppStore.getState().captureFolder;
+    const hit = { ...PCAP_HIT, size: 2 };
+    const preview = vi.spyOn(pipelineApi, "getHuntSignaturePreview").mockResolvedValue({
+      start: hit.offset - 1,
+      cells: ["ab", "de", "ad", "cd"].map((reference) => ({ type: "anchor", reference, variance: 0 })),
+      blocked: [], anchors: 4, threshold: 2000, num_dumps: 2,
+    });
+    const location = vi.spyOn(pipelineApi, "getHuntReferenceLocation").mockResolvedValue(null);
+    useAppStore.setState({ captureFolder: {
+      path: "/fixtures", kind: "memory-images", last_view: "hunt",
+      captures: [{ path: "/fixtures/image.lime", size: 1, selected: true, excluded: false, check: "ready", pid: 2211 }],
+    } });
+    usePipelineStore.setState({ taskId: "test", status: "succeeded", hits: [hit], selectedHit: 0 });
+    try {
+      render(<HitsList />);
+      expect(screen.getByRole("table", { name: "Images in this hunt" })).toHaveTextContent("2211");
+      expect(await screen.findByText("ab •• •• cd")).toBeVisible();
+      expect(screen.queryByText(/de ad/)).not.toBeInTheDocument();
+    } finally {
+      useAppStore.setState({ captureFolder: previousFolder });
+      usePipelineStore.setState(previous);
+      preview.mockRestore();
+      location.mockRestore();
+    }
+  });
+
+  it("copies the recorded Scudo source and packed coordinates directly from a hit", async () => {
+    const previous = usePipelineStore.getState();
+    const path = "/recorded/run.msl";
+    const record = vi.spyOn(pipelineApi, "getPipelineRun").mockResolvedValue({
+      task_id: "scudo-run", kind: "pipeline", status: "succeeded", stages: [], artifacts: [],
+      created_at: 0, started_at: 0, ended_at: 1, error: null, schema_version: 1,
+      params: { scudo: { allocator: "auto" }, source_paths: [path] },
+    });
+    const stat = vi.spyOn(clientApi, "getPathInfo").mockResolvedValue({
+      exists: true, is_file: true, file_size: 1024, mtime_ns: "123",
+    } as Awaited<ReturnType<typeof clientApi.getPathInfo>>);
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
+    usePipelineStore.setState({ taskId: "scudo-run", hits: [PCAP_HIT],
+      form: { ...previous.form, scudo: { allocator: "auto" }, sourcePaths: ["/other.msl"] } });
+    try {
+      render(<HitsList />);
+      fireEvent.click(screen.getByRole("button", { name: "Copy finding reference" }));
+      await waitFor(() => expect(writeText).toHaveBeenCalledOnce());
+      expect(JSON.parse(writeText.mock.calls[0][0])).toMatchObject({
+        path, view: "vas", offset: PCAP_HIT.offset, length: PCAP_HIT.size,
+        hunt: { id: "scudo-run", kind: "scudo", offset: PCAP_HIT.offset },
+      });
+    } finally {
+      vi.unstubAllGlobals();
+      usePipelineStore.setState(previous);
+      record.mockRestore();
+      stat.mockRestore();
+    }
   });
 
   it("renders one row per hit", () => {
@@ -183,10 +245,9 @@ describe("RunDiagnostics", () => {
 });
 
 /**
- * The stride default moved 8 -> 1, so a typical run went from ~110k to ~701k
- * candidates. A bare percentage bar can't tell the user whether "12%" means
- * one more minute or one more hour, so the dashboard shows the live rate and
- * an ETA derived from the counters the engine already emits.
+ * Check that the dashboard displays the live rate and estimated time remaining.
+ *
+ * Seed the progress state with known values to check the rendering.
  */
 describe("PipelineRunDashboard throughput row", () => {
   beforeEach(() => {

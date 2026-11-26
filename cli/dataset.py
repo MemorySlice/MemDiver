@@ -1,4 +1,4 @@
-"""Dataset/analysis/UI/web/MCP/batch/import CLI commands, extracted from cli.main (P3.1)."""
+"""Launch MemDiver interfaces and run dataset, batch, or import commands."""
 
 import argparse
 import json
@@ -231,7 +231,7 @@ def _cmd_batch(args: argparse.Namespace) -> int:
 
 
 def _cmd_import(args: argparse.Namespace) -> int:
-    """Import a dump file (raw .dump, ELF core, or minidump) to .msl format."""
+    """Convert or stage a source dump as a Memory Slice file."""
     from memdiver.msl.importer import import_dump
 
     from .import_keys import import_key_material, print_import_error

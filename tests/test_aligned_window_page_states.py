@@ -1,14 +1,9 @@
-"""Per-dump page-state runs on the aligned window (``dumps[].page_states``).
+"""Check non-captured page states in MSL aligned windows.
 
-Each pane of the side-by-side view is tinted with ITS OWN dump's MSL page
-states (spec §7), delivered in WINDOW INDEX space — the space ``bytes_valid``
-is in — so the client never does VA arithmetic for a peer. Pinned here:
-
-* runs are ``[offset, length, state]``, window-relative, ascending, merged;
-* only FAILED / NOT_RESIDENT / UNMAPPED (explicit, and inter-region gaps
-  inside the VA span) — CAPTURED never appears;
-* bytes with no correspondence in a dump are never tinted for that dump;
-* raw / flat coordinates and non-``.msl`` dumps carry no runs.
+Runs use window offsets and merge adjacent ranges with the same
+state. Peer states cover correspondence segments. The anchor
+also reports states in its VA-linear gaps. Captured pages and
+raw file coordinates contribute no non-captured page states.
 """
 
 from __future__ import annotations

@@ -45,7 +45,7 @@ HasherFactory = Callable[[], Any]
 
 
 def hash_bytes(data: bytes, factory: Optional[HasherFactory] = None) -> bytes:
-    """Digest of *data* with *factory* (default: BLAKE3)."""
+    """Hash *data* with the supplied factory or the default BLAKE3 factory."""
     hasher = (factory or _new_hasher)()
     hasher.update(data)
     return hasher.digest()
@@ -65,7 +65,7 @@ def hash_stream(chunks: Iterable[bytes],
 
 
 def hash_file(path, chunk_size: int = 1 << 20) -> bytes:
-    """BLAKE3 of a file via chunked reads. Default chunk size is 1 MiB."""
+    """Hash a file with BLAKE3. Read 1 MiB at a time by default."""
     hasher = _new_hasher()
     with open(path, "rb") as f:
         while True:

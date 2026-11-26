@@ -1,15 +1,12 @@
-"""The standard-library ``.msl`` reader ``vol3plugins/msl_slim.py`` (MemDiver-less fallback).
+"""Compare the standalone MSL reader with the MemDiver reader.
 
-Claim C-SLIM1: on every capture both readers can open, the slim reader and MemDiver's reader
-give ``msl_layer`` identical regions, page states, VAs, stream offsets, metadata, region
-maps and bytes, so the layers stacked on a ``.msl`` look the same to a plugin whichever
-reader is behind them. Checked on the small fixtures, a synthetic slice with every page
-state, every run of the gocryptfs corpus (structure plus sampled windows) and a sample of
-runs byte for byte.
+Compare metadata, page states, addresses, and byte windows on
+synthetic captures and the available gocryptfs corpus. Compare
+complete bytes on selected runs.
 
-Also: features the slim reader cannot serve (encryption, zstd/lz4) fail with one line naming
-``pip install memdiver``; corrupt and truncated input fails cleanly and fast; and the slim
-reader is chosen only when ``import memdiver`` fails.
+Check that the standalone reader reports unsupported encryption
+and codecs, and handles corrupt or truncated input. Exercise the
+fallback by blocking the MemDiver import.
 """
 
 import ast
@@ -415,7 +412,7 @@ def test_stock_vol_without_memdiver_stacks_with_the_slim_reader(all_states_slice
 
 
 def test_slim_module_imports_only_the_standard_library():
-    """Stricter than the vol3plugins rule: not even volatility3, so it stands alone."""
+    """Require every slim reader import to come from the Python standard library."""
     tree = ast.parse(Path(msl_slim.__file__).read_text(encoding="utf-8"))
     names = {alias.name.split(".")[0] for node in ast.walk(tree)
              if isinstance(node, ast.Import) for alias in node.names}
@@ -615,7 +612,7 @@ def test_slim_decodes_every_table_block_like_memdiver_on_samples(sample_msls, na
 
 
 def test_samples_cover_threads_and_modules(sample_msls):
-    """The parity above is not vacuous: threads (ssh) and modules (gocryptfs) are present."""
+    """Check thread data in the SSH sample and module data in the gocryptfs sample."""
     with msl_slim.MslSlimReader(str(sample_msls["ssh_libssh_client.msl"])) as slim:
         assert len(slim.collect_thread_contexts()) == 1
         assert slim.collect_thread_contexts()[0].registers

@@ -1,16 +1,9 @@
 /**
- * Typed client for the blind key discovery (`api/routers/vol3.py`):
+ * Start a Volatility discovery task and read its result metadata.
  *
- *   POST /api/vol3/discover — JOB: differential -> memory-only oracle -> proven keys.
- *
- * A job: `{task_id, status}` at once, the payload (`discover_keys_result`) arrives as the
- * terminal `done` event's `extra` (see `useImageJob`). The REST surface has no
- * `include_keys`: rows carry `key_id` (sha256 prefix) and `fingerprint`, never key bytes.
- *
- * `readKeyBytesAtVa` reads a proven key back from its member's own memory (the `va` view of
- * that member's dump) so the "Export as Volatility 3 plugin" flow can send one secret per
- * dump; it checks the bytes against the row's `key_id` before handing them out. The read goes through
-the hex store's own fetch, so a dump's passphrase / key material is sent like everywhere else.
+ * `POST /api/vol3/discover` returns a task ID and status. The terminal
+ * `done` event contains the discovery result. Rows identify each finding
+ * by `key_id` and fingerprint.
  */
 
 import { compact, getPageStates, postJson } from "./client";

@@ -183,9 +183,11 @@ class EvidenceReader(object):
 def collect_for(context: Any, kernel_name: str, subjects: Dict[int, "Subject"],
                 pids: Iterable[int], label: str = "memdiver"
                 ) -> Dict[int, "sibling_shape.Evidence"]:
-    """``pid -> Evidence`` of the ``pids`` that have a :data:`Subject` (both hosts' one
-    entry point). ``{}`` when no pid is wanted or the kernel types are unusable: the rule
-    then reads every pair as "no evidence"."""
+    """Read fork-lineage evidence for requested PIDs with available subjects.
+
+    Return a dictionary keyed by PID. Return an empty dictionary if
+    there are no subjects to read or the kernel types are unusable.
+    """
     wanted = [pid for pid in pids if pid in subjects]
     if not wanted:
         return {}

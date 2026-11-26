@@ -58,8 +58,7 @@ def test_parse_nt_file_synthetic() -> None:
 
 
 def test_open_real_gcore() -> None:
-    """Open a ``gcore.core`` (real capture or synthetic) and assert we parsed
-    plausible data."""
+    """Check segment, PID, file-mapping, and ELF header data from a core fixture."""
     core_path = dataset_file(
         "dataset_memory_slice/gocryptfs/dataset_gocryptfs/run_0001/gcore.core"
     )

@@ -1,7 +1,4 @@
-"""MCP server for MemDiver — thin wrappers over tools.py.
-
-The tool wrappers themselves live in :mod:`memdiver.mcp_server.tool_families`.
-"""
+"""Create the MemDiver MCP server and register its tools, prompts, and resources."""
 
 import logging
 from typing import Any, Dict, Optional
@@ -17,7 +14,7 @@ USER_DATA_ALLOCATORS_MARK = "@USER_DATA_ALLOCATORS@"
 
 
 def fill_allocator_prose(doc: Optional[str]) -> Optional[str]:
-    """*doc* with each allocator-list placeholder replaced by the registry's list."""
+    """Replace allocator list placeholders in *doc* with registered choices."""
     if not doc or "@" not in doc:
         return doc
     from memdiver.app.vocabulary import PIPELINE_ALLOCATOR_CHOICES
@@ -32,13 +29,10 @@ def fill_allocator_prose(doc: Optional[str]) -> Optional[str]:
 def _resolve_key_material_by_path(
     raw: Optional[Dict[str, Any]],
 ) -> Optional[Dict[str, Any]]:
-    """``{path: {key_file|passphrase|kem_key_file}}`` -> ``{path: open_dump kw}``.
+    """Resolve key material separately for each path.
 
-    Per-dump on purpose: an aligned window routinely spans a corpus that mixes
-    plaintext captures with containers encrypted under DIFFERENT keys, and one
-    flat key triple for the whole call would silently try dump A's key on dump
-    B. Entries naming no material at all are dropped so the producer sees a
-    mapping with only real keys in it.
+    Drop entries that supply no usable key material. Return ``None``
+    if no entries remain.
     """
     if not raw:
         return None
@@ -56,11 +50,7 @@ def _resolve_key_material_by_path(
 
 
 def create_server():
-    """Create and configure the MemDiver MCP server.
-
-    The 133 tools live in :mod:`memdiver.mcp_server.tool_families` (one module
-    per family); they are registered below in the order they always had.
-    """
+    """Create the MCP server with shared result handling and path checks."""
     from mcp.server.mcpserver import MCPServer
 
     from memdiver import __version__
@@ -103,7 +93,7 @@ def create_server():
     mcp.add_tool = _add_guarded_tool
 
     def _session_region_filter(region_filter: Optional[str]) -> Optional[str]:
-        """Explicit ``region_filter`` wins (``"all"`` = none); else the session's."""
+        """Use the supplied region filter, or the session filter if omitted."""
         return _session.region_filter if region_filter is None else region_filter
 
     register_tool_families(mcp, ToolContext(

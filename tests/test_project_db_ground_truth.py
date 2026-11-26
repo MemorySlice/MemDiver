@@ -1,8 +1,7 @@
-"""Tests for W5 ground-truth enrichment in engine.project_db.
+"""Check confirmation metadata and stored ground-truth labels.
 
-Covers value_hex + confirmed metadata on the default findings path, the
-opt-in ground_truth table (persist_ground_truth / list_ground_truth), and
-graceful no-op degradation when DuckDB is unavailable.
+The tests cover opt-in and opt-out behavior, direct writes, and
+an unavailable database.
 """
 
 import json
@@ -117,13 +116,7 @@ def test_ground_truth_opt_in_true(tmp_path):
 
 @needs_duckdb
 def test_ground_truth_opt_out(tmp_path):
-    """An explicit ``persist_ground_truth_labels=False`` still writes no labels.
-
-    ``persist_report`` now defaults the flag to True (the W5 ledger was
-    permanently empty while it was opt-in and nothing set it), so this asserts
-    the opt-out rather than the default. The new default is covered by
-    ``tests/test_project_db.py::test_persist_report_ground_truth_default_*``.
-    """
+    """Write no ground-truth labels when the caller disables persistence explicitly."""
     with ProjectDB(tmp_path / "t.db") as db:
         db.persist_report(_report([_confirmed_hit()]),
                           persist_ground_truth_labels=False)
@@ -239,11 +232,7 @@ def test_record_ground_truth_run_round_trips_every_axis(tmp_path):
 
 @needs_duckdb
 def test_record_ground_truth_run_stamps_axes_on_project_and_run(tmp_path):
-    """The axes also land on the project + analysis_runs rows it creates.
-
-    A ledger row is reachable by run_id, so a reader that starts from the run
-    (the corpus dashboard does) must see the same axes without joining back.
-    """
+    """Record the corpus axes on both the project and the associated run."""
     with ProjectDB(tmp_path / "t.db") as db:
         rid = db.record_ground_truth_run(
             [{"offset": 0, "length": 32, "key_hex": "bb" * 32}],
@@ -277,12 +266,7 @@ def test_record_ground_truth_run_stamps_axes_on_project_and_run(tmp_path):
 
 @needs_duckdb
 def test_record_ground_truth_run_without_axes_keeps_historical_defaults(tmp_path):
-    """An ad-hoc dump (no axes resolvable) still writes a usable row.
-
-    The axes are all optional, so the pre-existing call shape — hits +
-    confirmed_by only — must keep working and leave every axis column at its
-    documented default rather than NULL.
-    """
+    """Record a ground-truth hit with default axes for an ad hoc dump."""
     with ProjectDB(tmp_path / "t.db") as db:
         rid = db.record_ground_truth_run(
             [{"offset": 16, "length": 48, "key_hex": "cc" * 48}],
@@ -306,10 +290,9 @@ def test_record_ground_truth_run_without_axes_keeps_historical_defaults(tmp_path
 
 @needs_duckdb
 def test_persist_ground_truth_hit_dump_path_beats_the_batch_default(tmp_path):
-    """A hit carrying its own ``dump_path`` wins over the per-call default.
+    """Use the hit's dump path when it supplies one.
 
-    ``dump_path`` gained a per-call default alongside the other axes; the
-    documented "a hit dict wins" precedence must survive that.
+    Apply the batch default only to hits without a path.
     """
     with ProjectDB(tmp_path / "t.db") as db:
         pid = db.create_project("proj")

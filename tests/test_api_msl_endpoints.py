@@ -1,9 +1,8 @@
-"""Happy-path tests for the 10 new /api/inspect MSL table endpoints.
+"""Check MSL table responses from the Web API.
 
-Covers the spec-defined table blocks (/module-index, /processes,
-/connections, /handles) and the 6 speculative-layout ext endpoints
-(/thread-contexts, /file-descriptors, /network-connections, /env-blocks,
-/security-tokens, /system-context).
+Test module, process, connection, and handle tables. Also check thread
+contexts, file descriptors, network connections, environment blocks,
+security tokens, and system context.
 """
 
 from __future__ import annotations

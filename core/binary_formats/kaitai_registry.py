@@ -1,9 +1,7 @@
-"""Registry mapping detected format names to Kaitai Struct parsers.
+"""Load registered Kaitai Struct parsers on demand.
 
-Provides lazy loading of compiled Kaitai parsers so the rest of MemDiver
-never needs to import ``kaitaistruct`` directly.  If the runtime is not
-installed, all operations degrade gracefully (returning ``None`` or empty
-lists).
+If the Kaitai runtime is unavailable, parsing returns ``None`` and
+format listing returns an empty list.
 """
 
 from __future__ import annotations
@@ -17,11 +15,7 @@ logger = logging.getLogger("memdiver.kaitai_registry")
 
 
 def _build_format_map() -> dict[str, tuple[str, str]]:
-    """Derive the name -> (module_path, class_name) map from the registry.
-
-    Every descriptor that declares a Kaitai parser contributes an entry for its
-    canonical name and each alias, reproducing the former hardcoded table.
-    """
+    """Map canonical format names and aliases to their registered parsers."""
     format_map: dict[str, tuple[str, str]] = {}
     for descriptor in get_default_registry().all():
         if descriptor.kaitai is None:
@@ -87,7 +81,7 @@ class KaitaiFormatRegistry:
         return self._run_parser(parser_cls, data, format_name)
 
     def available_formats(self) -> list[str]:
-        """Return format names that have a registered Kaitai parser."""
+        """List registered parser names and aliases when the runtime is available."""
         if not kaitai_available():
             return []
         return list(_build_format_map().keys())

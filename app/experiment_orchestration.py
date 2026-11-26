@@ -1,10 +1,7 @@
-"""End-to-end experiment orchestration.
+"""Capture and analyse memory dumps from a controlled experiment.
 
-Owns the full experiment once: spawn target -> dump N x per tool -> consensus
--> decryption-verify -> emit plugin. Extracted verbatim from ``tools_pipeline``
-(P3.1); the public :func:`experiment_result` is the single implementation
-behind the CLI ``experiment`` command, the API experiment task runner, and the
-MCP ``experiment`` tool.
+The CLI, HTTP worker, and MCP tool share the capture, consensus,
+verification, and export stages.
 """
 
 from __future__ import annotations
@@ -35,7 +32,7 @@ def _experiment_capture(
     output_dir: Path,
     on_progress: Optional[Callable[..., None]],
 ) -> Any:
-    """Run the orchestrator, streaming a bracketing ``capture`` stage."""
+    """Capture the experiment runs and report dump counts by tool."""
     _emit(
         on_progress, "stage_start", stage="capture", pct=0.0,
         msg=f"capturing {num_runs} runs across {len(orch.available_tools)} tools",
@@ -68,14 +65,11 @@ def _experiment_consensus_phase(
     *,
     force: bool = False,
 ) -> Dict[str, Dict[str, Any]]:
-    """Fold each tool's dumps into a MEMORY-relative consensus vector.
+    """Build a consensus for each capture tool with at least two dumps.
 
-    Uses :func:`engine.consensus_service.build_consensus` (the ``open_dump``
-    projection) — NOT the raw-bytes ``ConsensusVector.build`` the API runner
-    used to call — so downstream offsets stay in the projection space (A5).
-    ``region_filter`` (``.msl`` only) analyses each tool's dumps through the
-    region view filter; downstream offsets are then filtered-view offsets.
-    ``force`` bypasses the consensus memory-budget guard.
+    Offsets refer to the consensus projection. With an MSL region filter,
+    the projection contains only the selected regions. Set ``force`` to
+    bypass the consensus memory-budget check.
     """
     from memdiver.engine.consensus_service import build_consensus
 
@@ -117,7 +111,7 @@ def _experiment_consensus_phase(
 
 def _experiment_scan_for_key(verify: Callable, aligned: Sequence[Any],
                              reference: bytes, ciphertext: bytes) -> bool:
-    """Byte-by-byte AES-CBC scan of the aligned regions for a matching key."""
+    """Test each 32-byte window within the aligned regions against the AES-CBC sample."""
     from memdiver.engine.verification import (
         HAS_CRYPTO,
         VERIFICATION_IV,
@@ -135,15 +129,10 @@ def _experiment_scan_for_key(verify: Callable, aligned: Sequence[Any],
 
 
 def _experiment_render_plugin(pattern: Any, export_format: str) -> Optional[str]:
-    """Render *pattern* in *export_format*.
+    """Render a YARA rule or a version 2 Volatility 3 plugin.
 
-    A ``key_offset``/``key_length`` the pattern dict carries (see
-    :func:`_experiment_emit_plugin`) becomes a YARA meta on the emitted rule,
-    so a detector emitted by ``experiment`` locates its key exactly like one
-    emitted by ``emit-plugin`` or ``export``. A pattern without them yields a
-    rule without them -- never an invented locator. ``volatility3``/``vol3`` is a
-    recipe-v2 plugin (``vol3_recipe.recipe_from_pattern``, decoder at that locator);
-    ``None`` (logged) when the recipe refuses the pattern.
+    Use the key span from the pattern when present. Return ``None`` for
+    other formats or if recipe validation fails. Log validation failures.
     """
     from memdiver.architect.yara_exporter import (
         YaraExporter,
@@ -170,11 +159,11 @@ def _experiment_render_plugin(pattern: Any, export_format: str) -> Optional[str]
 
 def _experiment_emit_plugin(cm: Any, volatile: Sequence[Any], tool_name: str,
                             output_dir: Path, export_format: str) -> Optional[Path]:
-    """Emit a plugin from the largest volatile region's MEMORY-relative slab.
+    """Export a pattern around the largest volatile region.
 
-    The static mask is derived from the consensus variance (a byte is static
-    iff its variance is 0) rather than re-reading raw file bytes — the A5 fix
-    the CLI already carried, now shared with the API runner.
+    Use up to 32 bytes of context on each side. Treat zero-variance
+    bytes as static. Use the volatile region as the key span in the
+    exported detector. Return the output path if export succeeds.
     """
     if not volatile:
         return None
@@ -223,9 +212,11 @@ def _experiment_verify_phase(
     on_progress: Optional[Callable[..., None]],
     force: bool = False,
 ) -> Dict[str, Dict[str, Any]]:
-    """Run decryption verification + plugin emission per tool.
+    """Verify candidates and attempt a detector export for each capture tool.
 
-    ``force`` is forwarded to the convergence sweep's memory-budget guard.
+    Check candidates from the reference projection with ciphertext made
+    from the first run's key. Export uses the largest volatile region.
+    If requested, run a convergence sweep with ``max_fp`` and ``force``.
     """
     from memdiver.engine.verification import (
         AesCbcVerifier,
@@ -293,30 +284,20 @@ def experiment_result(
     region_filter: Optional[str] = None,
     force: bool = False,
 ) -> Dict[str, Any]:
-    """Own the full experiment once: spawn -> dump N x per tool -> consensus ->
-    decryption-verify -> emit plugin.
+    """Capture a target repeatedly and analyse the dumps by capture tool.
 
-    The single implementation behind the CLI ``experiment`` command, the API
-    experiment task runner, and the MCP ``experiment`` tool — replacing the two
-    forked copies (the CLI's memory-relative analysis and the API runner's
-    raw-bytes analysis). The MEMORY-relative consensus is used uniformly, so
-    the API surface inherits the A5 offset fix.
+    Build one consensus per tool with at least two dumps. Verify key
+    candidates and attempt a detector export. Set ``convergence`` to
+    include a convergence sweep for each tool.
 
-    Progress streams through the optional ``on_progress(event, **fields)`` sink
-    (the API passes ``ctx.emit``); ``is_cancelled`` is polled between stages.
-    A missing/unusable backend raises ``CapabilityError`` so a surface can
-    degrade gracefully -- ``code="capture.extra_required"`` when the remedy is
-    the ``capture`` extra, ``code="missing_backend"`` otherwise (see
-    :func:`_capture_orchestrator`); a missing target raises
-    ``FileNotFoundServiceError``.
+    Pass ``on_progress(event, **fields)`` to receive stage events.
+    The cancellation callback is checked before capture and after capture.
+    A missing target raises ``FileNotFoundServiceError``. A backend
+    preflight failure raises ``CapabilityError``.
 
-    ``region_filter`` (``"heap,stack"`` / ``to_note()``; ``.msl`` only) is the
-    analysis-time region view filter for the consensus phase. When set, the
-    result carries it as ``region_filter`` because every reported offset is
-    then a filtered-view offset. ``None`` keeps the result byte-identical.
-
-    ``force`` bypasses the consensus memory-budget guard (``CapabilityError``
-    ``code="memory_budget_exceeded"`` otherwise).
+    Use ``region_filter`` to select the MSL regions in the consensus
+    projection. The result records the normalized filter when supplied.
+    Set ``force`` to bypass the consensus and sweep memory-budget checks.
     """
     from memdiver.core.region_view_filter import region_filter_note
 
@@ -364,7 +345,7 @@ def experiment_result(
 
 
 def _experiment_capture_warnings(metadata: Any) -> list:
-    """``run N [tool]: <warning>`` for every capture that skipped regions."""
+    """Prefix each capture warning with its run number and tool."""
     warnings = []
     runs = metadata.get("runs", []) if isinstance(metadata, dict) else []
     for run in runs:
@@ -379,7 +360,7 @@ CAPTURE_TOOLS = ("memslicer", "lldb", "fridump")
 
 
 def _capture_extra_required(message: str = CAPTURE_BACKEND_HINT) -> CapabilityError:
-    """The class-1 (optional ``capture`` extra) error of :mod:`core.install_hints`."""
+    """Build a precondition error with the capture installation hint."""
     return CapabilityError(
         message, category=ErrorCategory.PRECONDITION,
         status=412, code="capture.extra_required",
@@ -387,13 +368,13 @@ def _capture_extra_required(message: str = CAPTURE_BACKEND_HINT) -> CapabilityEr
 
 
 def _require_capture_extra(tools: Sequence[str] | None, available_tools: Sequence[Any]) -> None:
-    """Report the install remedy only when no requested backend is usable."""
+    """Raise the installation error if no backend is available and a requested tool needs the extra."""
     if not available_tools and set(tools or CAPTURE_TOOLS) & {"memslicer", "fridump"}:
         raise _capture_extra_required()
 
 
 def _import_dump_orchestrator() -> Any:
-    """``DumpOrchestrator``, or the class-2 (broken base install) error."""
+    """Import the dump orchestrator or raise a missing-backend error."""
     try:
         from memdiver.core.dump_driver import DumpOrchestrator
     except ImportError as exc:  # pragma: no cover - environmental
@@ -406,15 +387,11 @@ def _import_dump_orchestrator() -> Any:
 
 
 def _capture_orchestrator(tools: Sequence[str] | None) -> Any:
-    """Build the ``DumpOrchestrator`` for *tools* under the capture install contract.
+    """Create the orchestrator and check the requested capture backends.
 
-    The one capture-backend preflight shared by :func:`experiment_result`,
-    :func:`capture_result` and REST ``POST /api/experiment/run`` (which runs it
-    before submitting the background task, so the SPA gets the same 412 the
-    worker would fold into its missing-backend summary). Construction only
-    probes for the backends, so a probe that raises means the ``capture``
-    extra's pieces are unusable: the same ``capture.extra_required`` remedy as
-    when they are absent, with the cause prepended.
+    The capture command, experiment, and HTTP submission route share
+    this check. Report a backend probe failure with its cause and the
+    capture installation hint.
     """
     orchestrator_cls = _import_dump_orchestrator()
     try:
@@ -436,18 +413,16 @@ def capture_result(
     include_large_readonly: bool = False,
     timeout: Optional[float] = None,
 ) -> Dict[str, Any]:
-    """Capture ONE dump of an existing process (by pid or name, on a device).
+    """Capture one memory dump from an existing process.
 
-    The single producer behind CLI ``memdiver capture``, REST
-    ``POST /api/experiment/capture`` and MCP ``capture_dump``. ``target`` is
-    a pid (int or digits) or a process / Android package name; ``device`` is
-    ``local`` (default), ``usb``, ``usb:<frida-device-id>`` or
-    ``remote:<host>[:<port>]`` (see :mod:`core.capture_target`). Returns the
-    :class:`core.capture_manifest.CaptureReport` as a dict -- every region
-    that was not captured is listed under ``skipped`` (base/size/reason) and
-    digested in ``summary_warnings``. A backend that is not installed raises
-    ``CapabilityError`` with an installation hint. A backend that cannot
-    reach the target/device fails with ``ok: false`` and ``error``.
+    Give a PID or a process name. For Android, a package name is also
+    accepted. The device defaults to ``local``. Other forms are ``usb``,
+    ``usb:<frida-device-id>``, and ``remote:<host>[:<port>]``.
+
+    Return the capture report as a dictionary. Read ``skipped`` for
+    reported skipped regions and ``summary_warnings`` for their summary.
+    An unavailable backend raises ``CapabilityError``. A failed
+    capture can return ``ok=False`` with an error in the report.
     """
     from memdiver.core.capture_target import parse_target
     from memdiver.core.dump_driver import CaptureOptions

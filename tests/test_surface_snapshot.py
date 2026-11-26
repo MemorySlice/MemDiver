@@ -1,26 +1,13 @@
-"""Interface snapshots (S0): freeze the CLI, HTTP and MCP surfaces.
+"""Compare current CLI, HTTP, and MCP interfaces with their snapshots.
 
-A refactor that is meant to be behaviour-neutral must leave these three files
-byte-identical; an intended interface change shows up as a reviewable diff.
+The CLI snapshot records argparse commands and options. OpenAPI
+records routes, parameters, and schema fields. MCP records tool
+names and parameter schemas. OpenAPI omits the release version,
+and MCP omits descriptions.
 
-* ``cli.snapshot.txt``     every argparse command / option: option strings, dest,
-  choices, default, nargs, required, type, metavar, help, command help.
-* ``openapi.snapshot.txt`` every HTTP path + method: operation id, parameters
-  (name, location, required, schema), request/response schema refs, plus every
-  component schema's property names / required / types (``info.version`` is
-  omitted so a release bump is not an interface change).
-* ``mcp.snapshot.txt``     every MCP tool: name and parameter schema (names,
-  types, enums, defaults, required). Descriptions are deliberately NOT frozen
-  (prose edits are covered by the vocabulary parity tests).
-
-The files are ``*.snapshot.txt`` because ``.gitignore`` blanket-ignores
-``*.json``: a JSON snapshot would silently never be committed.
-
-Regenerate after an INTENDED interface change (then review the diff)::
+After an intentional interface change, regenerate the snapshots::
 
     MEMDIVER_UPDATE_SNAPSHOTS=1 python -m pytest tests/test_surface_snapshot.py
-
-(the plugin template is intentionally not part of any snapshot).
 """
 
 from __future__ import annotations

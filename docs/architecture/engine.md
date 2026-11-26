@@ -1,6 +1,8 @@
 # engine/
 
-The analysis orchestrator. Not an algorithm itself — it composes the 8 algorithm plugins, the consensus vector, the oracle, and the exporter into coherent pipelines.
+The engine combines analysis algorithms, consensus, verification oracles,
+and exporters. These components support both individual operations and
+end-to-end pipelines.
 
 ## Pipelines
 

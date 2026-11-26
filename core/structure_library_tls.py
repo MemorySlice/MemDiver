@@ -1,8 +1,8 @@
 """Built-in TLS 1.2 and TLS 1.3 structure definitions.
 
-TLS 1.3 per-secret structures are polymorphic over hash length (32 for
-SHA-256, 48 for SHA-384) via `FieldDef.size_choices`. TLS 1.2 structures
-follow RFC 5246 §§6.3, 8.1.
+TLS 1.3 secret definitions accept 32 bytes for SHA-256 or 48 bytes for
+SHA-384 through ``FieldDef.size_choices``. TLS 1.2 definitions follow
+RFC 5246 §§6.3 and 8.1.
 """
 
 from typing import List, Tuple

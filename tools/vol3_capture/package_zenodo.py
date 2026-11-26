@@ -168,7 +168,7 @@ def sanitise_meta(meta: dict, stem: str) -> dict:
 
 
 def overlap_keep(tokens, pattern: re.Pattern) -> int:
-    """Bytes carried between chunks: one less than the longest token or pattern match.
+    """Keep at least 64 bytes and one less than the longest possible match.
 
     Any match that STARTS in the emitted part of a buffer then ends inside that buffer, so a
     needle straddling a chunk boundary is seen whole exactly once (as a hit starting before
@@ -207,13 +207,12 @@ def overlapping_windows(src, keep: int, chunk: int = CHUNK):
 
 
 def redact_stream(src, sink, tokens, pattern: re.Pattern, chunk: int = CHUNK, protected=()) -> dict:
-    """Copy ``src`` to ``sink`` with every token overwritten in place; return offsets + sha256s.
+    """Copy the stream with same-length replacements for the selected tokens.
 
-    Matches across chunk boundaries are caught by carrying ``overlap_keep`` bytes (the longest
-    token or leak-pattern match, minus one). After the rewrite each emitted byte range is checked
-    against ``pattern``; a residue raises LeakError. ``protected`` is an iterable of absolute
-    ``(offset, length)`` ranges that must stay byte-identical: a redaction overlapping one raises
-    LeakError.
+    Use overlapping windows so a match can cross a read boundary.
+    Raise LeakError if a replacement would touch a protected range
+    or the emitted bytes still match the leak pattern. Return the
+    replacement offsets and both SHA-256 digests.
     """
     protected = sorted(protected)
     before, after = hashlib.sha256(), hashlib.sha256()
@@ -280,9 +279,10 @@ def _open_published(path: Path):
 
 
 def check_only(record: Path, pattern: re.Pattern, log=print) -> dict:
-    """Leak-check every file of a finished record READ-ONLY: ``{name: hits}`` of dirty files.
+    """Scan each file in a finished record directory without writing to it.
 
-    ``.xz`` / ``.gz`` files are scanned both as published (compressed) and decompressed.
+    Return a mapping of filenames to detected matches. Scan the stored
+    bytes and decompressed content of each ``.xz`` or ``.gz`` file.
     """
     dirty = {}
     for path in sorted(p for p in Path(record).iterdir() if p.is_file()):
@@ -365,10 +365,10 @@ def protected_pfns(sidecar: dict) -> list:
 
 
 def protected_ranges(sidecar: dict, image: Path) -> list:
-    """LiME file ranges ``(offset, PAGE)`` of every protected page the sidecar names (whole pages).
+    """Map recorded physical frames to complete LiME page ranges.
 
-    Only physical frames can be mapped to file offsets; the sidecar's VAs (kernel keys, process
-    secrets without a frame) cannot, so they are not protected here.
+    Only sidecar entries with physical frame numbers can contribute
+    ranges. Virtual addresses alone cannot identify the file bytes.
     """
     pfns = protected_pfns(sidecar)
     if not pfns:
@@ -653,8 +653,10 @@ def existing_record(out: Path) -> dict:
 
 
 def append_sums(out: Path, path_name: str, previous: list, digests: dict) -> None:
-    """Rewrite ``path_name``: every earlier line byte-identical (a name in ``digests`` takes the
-    new sha256 in place), then the new names, sorted."""
+    """Rewrite the checksum file in its original entry order, updating supplied checksums.
+
+    Append new names in sorted order.
+    """
     known = {name for _d, name in previous}
     lines = ["%s  %s\n" % (digests.get(name, digest), name) for digest, name in previous]
     lines += ["%s  %s\n" % (digests[name], name) for name in sorted(digests) if name not in known]
@@ -663,11 +665,11 @@ def append_sums(out: Path, path_name: str, previous: list, digests: dict) -> Non
 
 def build(corpus: Path, out: Path, stems, preset: str, words, host_paths, version: str, cff: Path,
           log=print, append: bool = False) -> dict:
-    """Package ``stems`` into ``out``; with ``append`` add them to the record already there.
+    """Package the requested capture stems into the output directory.
 
-    Appending never reads or rewrites an earlier capture's files: README.md and
-    zenodo_record.json are regenerated over all captures, and the earlier lines of both checksum
-    files stay byte-identical (only README.md / zenodo_record.json get their new sha256).
+    In append mode, read metadata from the previous record and preserve
+    its published capture files. Regenerate the README and Zenodo record
+    metadata for the combined set, then update the checksum files.
     """
     pattern = leak_pattern(words, host_paths)
     tokens = [t for w in words for t in variants(w)]

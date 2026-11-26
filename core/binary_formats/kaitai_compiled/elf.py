@@ -314,7 +314,7 @@ class Elf(KaitaiStruct):
 
     @property
     def header(self):
-        """The endian-aware ELF header (EndianElf instance)."""
+        """Return the decoded ELF header, or ``None`` if parsing failed."""
         return self._header
 
     @classmethod

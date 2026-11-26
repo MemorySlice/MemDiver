@@ -8,14 +8,7 @@ import { importDumpFile } from "@/api/dump-import";
 import { EmptyState } from "@/components/common/EmptyState";
 import { LiveConsensusIcon } from "@/components/common/Icons";
 
-/**
- * Consensus width used only when the session has no dumps at all.
- *
- * It used to be the hard-coded default for EVERY session, which silently
- * started a 1 MiB consensus over a 231 MB capture. The width now follows the
- * anchor dump; this constant is the last resort for an empty dump set, where
- * there is nothing to follow.
- */
+/** Default consensus width when no anchor size is available. */
 const FALLBACK_SIZE = 1048576;
 
 function Sparkline({ values }: { values: number[] }) {
@@ -53,16 +46,11 @@ function Sparkline({ values }: { values: number[] }) {
 }
 
 /**
- * What this live fold does NOT do, said out loud.
+ * Explain the limits of incremental consensus.
  *
- * The incremental path is flat-offset Welford (`build_incremental` /
- * `add_source`): every dump is truncated to the session width and compared
- * byte-for-byte at the same FILE offset. There is no ASLR/VA alignment, unlike
- * the batch `POST /api/analysis/consensus` path the Dumps tab runs. On `.msl`
- * captures that makes "the byte at offset X" a different byte in each dump, so
- * an analyst reading these variance numbers as ASLR-corrected would be reading
- * noise. Silent misalignment is the worst failure mode here, so the note is
- * always visible — it never blocks the action.
+ * The Welford fold compares positions in each dump's flat byte view.
+ * It does not apply address or module alignment. Show the applicable
+ * notes for MSL inputs, mixed sizes, or a width above the smallest dump.
  */
 function AlignmentNotes({
   selectedDumps,
@@ -111,22 +99,10 @@ function AlignmentNotes({
 }
 
 /**
- * Live view of the consensus over THE dumps of this session.
- *
- * This tab used to be a second, unrelated inbox: it hard-coded a 1 MiB width,
- * knew nothing about the dumps already loaded, and its only ingestion path was
- * a browser upload that could not name a server-side dump. So adding a dump
- * here put it "not in relation to the dump of that session" — structurally, not
- * by accident.
- *
- * Now there is ONE dump set:
- *   - the session is seeded from `getSelectedDumpPaths()` and sized from the
- *     anchor dump (still editable);
- *   - the dropzone survives, but an upload through it takes the SAME route as
- *     the Import tab (`importDumpFile`) and is then folded in BY SERVER PATH;
- *   - Finalize is no longer a dead end — the finalized `session_id` is a valid
- *     `consensus_id` (one shared `ConsensusSessionManager`), so it is handed to
- *     `consensus-store` and the hex overlay can light up.
+ * Build and show live consensus for the session's selected dumps.
+ * Start from the anchor width and let the user adjust it. Add uploads
+ * through the shared dump store and pass the finalized consensus ID to
+ * the overlay.
  */
 export function ConsensusBuilder() {
   const { t } = useTranslation("analysis");

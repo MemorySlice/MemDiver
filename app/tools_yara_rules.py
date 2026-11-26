@@ -1,14 +1,8 @@
-"""Stored YARA rules: list, get, put, delete in a library and in a case.
+"""Manage stored YARA rules in a user library or a case.
 
-The ``yara.rule_*`` capabilities. Rules live in two scopes
-(:class:`memdiver.analysis.yara_rule_store.YaraRuleStore`): the per-user LIBRARY
-(``<memdiver home>/yara_rules``) and a CASE (``<case>/yara_rules``). A case rule shadows a
-library rule of the same name; ``get`` and :func:`resolve_rule_source` look in the case
-first. ``yara_check`` / ``yara_scan_dump`` accept ``rule_name`` (+ ``case_dir``) in place of
-``rule_source``, resolved here, exactly as the vol3 tools resolve ``source_name``.
-
-Saving a draft that does not compile is allowed and flagged (``compiles: false`` plus the
-errors with their lines), so an editor never loses work to a syntax error.
+Automatic lookup checks the supplied case before the library. Check
+and scan accept a stored rule name in place of inline source.
+Saving a rule can preserve a draft with compiler errors.
 """
 
 from __future__ import annotations
@@ -58,7 +52,7 @@ AUTO = "auto"
 
 
 def _default_scope(scope: Optional[str], case_dir: Optional[str]) -> str:
-    """put/delete: an omitted scope is ``case`` when ``case_dir`` is given, else ``library``."""
+    """Choose the write scope, using the case when a case directory is supplied."""
     if scope is None or scope == "":
         return CASE if case_dir and str(case_dir).strip() else LIBRARY
     return scope
@@ -66,9 +60,10 @@ def _default_scope(scope: Optional[str], case_dir: Optional[str]) -> str:
 
 def _lookup(name: str, case_dir: Optional[str],
             scope: Optional[str] = None) -> Dict[str, Any]:
-    """The rule by ``scope``: ``library`` / ``case`` exactly, or ``auto`` (default).
+    """Look up a stored rule in the requested scope.
 
-    ``auto`` looks in the case first when ``case_dir`` is given and falls back to the library.
+    In automatic scope, try the supplied case first. Use the library if
+    the case has no rule by that name.
     """
     scope = scope or AUTO
     if scope not in (AUTO, *SCOPES):
@@ -87,10 +82,10 @@ def _lookup(name: str, case_dir: Optional[str],
 
 def resolve_rule_source(rule_source: Optional[str], rule_name: Optional[str],
                         case_dir: Optional[str]) -> Tuple[Optional[str], Optional[Dict[str, Any]]]:
-    """``(source, origin)``: ``rule_source`` as given, or the stored ``rule_name``'s text.
+    """Return inline rule source or load a stored rule by name.
 
-    Exactly one of the two is accepted. ``origin`` is ``{"rule_name", "scope"}`` when the
-    source came from the store, else ``None``.
+    A stored rule also returns its name and scope. Providing nonempty
+    inline source with a rule name raises an input error.
     """
     if rule_name is None or rule_name == "":
         return rule_source, None
@@ -101,12 +96,10 @@ def resolve_rule_source(rule_source: Optional[str], rule_name: Optional[str],
 
 
 def yara_rule_list_result(case_dir: Optional[str] = None) -> "ServiceResult":
-    """Metadata of every stored rule: the library's and, with ``case_dir``, the case's.
+    """List rule metadata from the user library and a supplied case.
 
-    Each row carries ``scope``. A case rule with a library namesake has ``shadows: true``
-    and the library row ``shadowed: true`` (``get`` and ``rule_name`` resolve the case one).
-    An unreadable rule is a row with an ``error`` field. A ``case_dir`` that does not exist
-    does not fail the list: the library rows come back with ``case_error`` set.
+    Mark names present in both stores as shadowing or shadowed. If the
+    case does not exist, return the library rows and ``case_error``.
     """
     library = _with_scope(_library_store().list(), LIBRARY)
     case: List[Dict[str, Any]] = []

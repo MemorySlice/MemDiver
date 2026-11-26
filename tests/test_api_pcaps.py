@@ -258,21 +258,10 @@ def test_validate_pcap_happy_path(client, isolated_env):
 
 
 def test_validate_pcap_accepts_a_server_side_path_outside_upload_dir(client, tmp_path):
-    """Arming a typed server-side capture must not be blocked by containment.
+    """Let validation reach the capture reader for a server-side path.
 
-    ``docs/oracle/pcap_oracle.md`` documents typing a server-side path as an
-    alternative to uploading, and the UI's manual "Arm / re-validate" control
-    routes through this endpoint. While it contained ``pcap_path`` to
-    ``upload_dir``, that documented flow was broken: an out-of-tree capture
-    could not be armed even though ``POST /api/pipeline/run`` -- the same
-    parameter, the same capture -- would happily run it.
-
-    Regression guard for that asymmetry. A read of an operator-chosen path is
-    the accepted, documented risk class for this localhost API (api/main.py,
-    handoff O-15); the write on ``POST /api/analysis/export-keylog`` is the
-    thing that IS contained. The capture here is deliberately not valid pcap,
-    so anything past the containment gate is fine -- what must NOT come back is
-    a containment rejection.
+    The fixture is intentionally invalid. Check specifically for the
+    absence of a containment rejection.
     """
     outside = tmp_path / "outside.pcap"
     outside.write_bytes(b"\xd4\xc3\xb2\xa1payload")

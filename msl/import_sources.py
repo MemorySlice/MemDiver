@@ -48,7 +48,7 @@ _FIND_WINDOW = 16 << 20
 
 
 class MappedFile:
-    """Read-only mmap of a source file plus one shared memoryview.
+    """Map a source file for read-only imports.
 
     Must stay open until ``MslWriter.write()`` returns (read_chunk slices
     the view lazily). Use as a context manager; an empty file maps to an

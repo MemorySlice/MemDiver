@@ -1,4 +1,4 @@
-"""Volatility3Exporter - generate self-contained Volatility3 plugins from patterns.
+"""Generate v1 Volatility 3 plugins from byte patterns and artifact models.
 
 DEPRECATED (v1 generator): pattern plugins are now recipe-v2 plugins
 (``architect.vol3_recipe.recipe_from_pattern`` + ``render``). Kept for artifact-model
@@ -411,11 +411,10 @@ those bytes adjacent in that layer. Every other field gets Status
 ``not_contiguous`` -- it is never guessed. A read that fails gives Status
 ``unreadable`` -- never zeros.
 
-The ANCHOR and every relationship OWNER field are the exception: when one lies
-outside every matched window it is read directly from the layer at ``base + offset`` and must pass its validators,
-or the candidate is dropped. A short (weak) alternative window therefore cannot
-turn every hit into an object row. A hit whose anchor is unreadable or violates
-its constraints is a prefilter false positive and is skipped entirely.
+The plugin reads the anchor and owner fields directly when they lie
+outside every matched window. It drops a candidate if the anchor is
+unreadable or fails its constraints. An owner failure can appear in the
+status of an assertion row.
 
 All windows are matched in ONE pass over the layer (``_WindowScanner``: each
 window's regex runs independently over every chunk, so matches of different
@@ -822,7 +821,7 @@ class $class_name(interfaces.plugins.PluginInterface):
 
 
 def _sanitize_class_name(name: str) -> str:
-    """Convert to valid Python class name (CamelCase)."""
+    """Convert name components to CamelCase and handle a leading digit."""
     sanitized = "".join(c if c.isalnum() else "_" for c in name)
     if sanitized and sanitized[0].isdigit():
         sanitized = "Scan" + sanitized
@@ -885,7 +884,7 @@ _REGEX_META = frozenset(b"\\^$.|?*+()[]{}")
 
 
 def _safe_name(name: str) -> str:
-    """A name safe inside a double-quoted literal and a docstring."""
+    """Replace quotes, backslashes, and nonprintable characters with underscores."""
     return "".join(c if c.isprintable() and c not in '"\\' else "_" for c in name)
 
 
@@ -944,7 +943,7 @@ def _export_structure(model: ArtifactModel, plugin_name: Optional[str],
 
 
 def _warn_deprecated(entry: str, successor: str) -> None:
-    """Surface remaining callers of the v1 generator (H13: superseded by recipe v2)."""
+    """Issue a deprecation warning at the caller of the v1 generator."""
     warnings.warn(f"{entry} (v1 vol3 plugin generator) is deprecated; use {successor}",
                   DeprecationWarning, stacklevel=3)
 
@@ -964,8 +963,9 @@ class Volatility3Exporter:
         Args:
             pattern: Pattern dict from PatternGenerator.generate(),
                 optionally enriched with *key_offset*, *key_length*,
-                *vtypes*, and *fields* by ``vol3_emit``.
-            plugin_name: Plugin class name (defaults to CamelCase of pattern name).
+                and *vtypes* by ``vol3_emit``.
+            plugin_name: Plugin class name. Defaults to ``MemDiverScan``
+                followed by the normalized pattern name.
             description: Human-readable description.
             yara_rule: Pre-built YARA rule string. Generated if not
                 provided, in which case the pattern's own

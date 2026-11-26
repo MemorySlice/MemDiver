@@ -1,4 +1,4 @@
-"""Drift guard: every hand copy of the heap allocator vocabulary vs its owner.
+"""Compare allocator names across the CLI, API, MCP server, and Web UI.
 
 The canonical vocabulary is ``memdiver.heap.model.AllocatorKind`` (a closed
 Enum). Adding an allocator used to be silent in ~26 places (CLI choices, API
@@ -56,6 +56,7 @@ USER_DATA_DECISION = {
     "cpython": True,
     "segment_heap": True,
     "nt_heap": True,
+    "libmalloc": False,
     "dlmalloc": False,
     "scudo": False,
     "mallocng": False,

@@ -5,7 +5,7 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import type { ProcessRow } from "@/api/image";
 import { filterAndSort, type ProcessSortKey } from "./process-sort";
 
-const ROW_HEIGHT = 24;
+const ROW_HEIGHT = 29;
 
 const GRID = "grid grid-cols-[minmax(2.5rem,auto)_minmax(2rem,auto)_minmax(3rem,1fr)_minmax(2rem,auto)_auto] gap-1 items-center px-1";
 type DisplayRow = { group: string; count: number } | { process: ProcessRow; depth: number };
@@ -29,7 +29,7 @@ function arrangeProcesses(rows: readonly ProcessRow[], arrangement: Arrangement,
   const children = new Map<number, ProcessRow[]>();
   const roots: ProcessRow[] = [];
   for (const row of rows) {
-    if (row.pid === row.ppid || !parents.has(row.ppid)) roots.push(row);
+    if (row.ppid === null || row.pid === row.ppid || !parents.has(row.ppid)) roots.push(row);
     else {
       if (!children.has(row.ppid)) children.set(row.ppid, []);
       children.get(row.ppid)?.push(row);
@@ -55,7 +55,7 @@ function arrangeProcesses(rows: readonly ProcessRow[], arrangement: Arrangement,
 }
 
 /** Virtualized pslist table with filter box, pid/name sorting and row actions. */
-export function ProcessTable({ rows, onOpen, onExtract, busy, selectedPid = null, onSelect }: {
+export function ProcessTable({ rows, onOpen, onExtract, busy, selectedPid = null, onSelect, defaultArrangement = "flat" }: {
   rows: readonly ProcessRow[];
   onOpen: (row: ProcessRow) => void;
   onExtract: (row: ProcessRow) => void;
@@ -63,12 +63,13 @@ export function ProcessTable({ rows, onOpen, onExtract, busy, selectedPid = null
   /** The pid selected across panels (D14), marked in the table. */
   selectedPid?: number | null;
   onSelect?: (row: ProcessRow) => void;
+  defaultArrangement?: Arrangement;
 }) {
   const { t } = useTranslation("image");
   const [filter, setFilter] = useState("");
   const [sortKey, setSortKey] = useState<ProcessSortKey>("pid");
   const [desc, setDesc] = useState(false);
-  const [arrangement, setArrangement] = useState<Arrangement>("flat");
+  const [arrangement, setArrangement] = useState<Arrangement>(defaultArrangement);
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
   const shown = useMemo(
     () => filterAndSort(rows, filter, sortKey, desc), [rows, filter, sortKey, desc]);
@@ -89,14 +90,21 @@ export function ProcessTable({ rows, onOpen, onExtract, busy, selectedPid = null
   const arrow = (key: ProcessSortKey) => (key === sortKey ? (desc ? " ▾" : " ▴") : "");
 
   return (
-    <div data-testid="process-table" className="space-y-1">
-      <input type="text" value={filter} onChange={(e) => setFilter(e.target.value)}
-        aria-label={t("processes.filter")} placeholder={t("processes.filter")}
-        className="w-full px-2 py-1 text-xs rounded border border-[var(--md-border)] bg-[var(--md-bg-secondary)]" />
-      <div role="group" aria-label={t("processes.arrangement")} className="flex flex-wrap gap-1">
+    <div data-testid="process-table" className="space-y-2">
+      <div className="relative">
+        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
+          strokeLinecap="round" className="pointer-events-none absolute left-2.5 top-2.5 size-4 md-text-muted">
+          <circle cx="10.5" cy="10.5" r="6" />
+          <path d="m15 15 5 5" />
+        </svg>
+        <input type="search" value={filter} onChange={(e) => setFilter(e.target.value)}
+          aria-label={t("processes.filter")} placeholder={t("processes.filter")}
+          className="h-9 w-full rounded-lg border border-[var(--md-border)] md-bg-secondary pl-8 pr-2 text-[13px]" />
+      </div>
+      <div role="group" aria-label={t("processes.arrangement")} className="flex gap-1 rounded-lg md-bg-tertiary p-[3px]">
         {(["tree", "byBinary", "flat"] as const).map((choice) => (
           <button type="button" key={choice} aria-pressed={choice === arrangement}
-            className={`rounded border border-[var(--md-border)] px-2 py-1 text-xs ${choice === arrangement ? "bg-[var(--md-bg-selected)]" : ""}`}
+            className={`min-h-7 flex-1 rounded-md px-1 text-xs ${choice === arrangement ? "md-bg-secondary font-semibold shadow-xs" : "md-text-secondary hover:bg-[var(--md-bg-hover)]"}`}
             onClick={() => { setArrangement(choice); if (scrollRef.current) scrollRef.current.scrollTop = 0; }}>
             {t(`processes.${choice}`)}
           </button>
@@ -128,8 +136,14 @@ export function ProcessTable({ rows, onOpen, onExtract, busy, selectedPid = null
                   else next.add(entry.group);
                   return next;
                 })}>
-                <span className="truncate font-semibold">{entry.group}</span>
-                <span className="shrink-0 md-text-secondary">{t("processes.groupCount", { count: entry.count })}</span>
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"
+                    strokeLinecap="round" strokeLinejoin="round" className="size-3 shrink-0">
+                    <path d={collapsed.has(entry.group) ? "m6 3 5 5-5 5" : "m3 6 5 5 5-5"} />
+                  </svg>
+                  <span className="truncate font-mono font-semibold">{entry.group}</span>
+                </span>
+                <span className="shrink-0 rounded-full md-bg-tertiary px-1.5 md-text-secondary">{t("processes.groupCount", { count: entry.count })}</span>
               </button>
             );
             const { process: row, depth } = entry;

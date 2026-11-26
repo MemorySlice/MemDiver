@@ -1,4 +1,4 @@
-"""Dataset discovery router — scan, protocols, phases, runs."""
+"""Scan datasets and list their protocols, phases, and runs."""
 
 from __future__ import annotations
 
@@ -56,16 +56,11 @@ def list_runs(
     offset: int = 0,
     session: ToolSession = Depends(get_tool_session),  # noqa: ARG001
 ) -> Dict[str, Any]:
-    """Enumerate run directories under ``root`` with their dumps + meta.json.
+    """List run directories under *root* with dump and metadata summaries.
 
-    Designed for the dataset-browsing UI: returns one entry per detected
-    run directory (anything that parses as a legacy ``<lib>_run_<ver>_<n>``
-    directory OR contains a ``meta.json`` / known dataset dump).
-
-    Candidate directories are enumerated cheaply first; only the requested
-    ``offset:offset+limit`` slice is loaded via the expensive per-run parse.
-    ``limit=None`` loads every run from ``offset`` onward (backward
-    compatible) while still reporting ``total``.
+    Sort detected paths and load only the requested page. The total is
+    the number of detected paths before loading. If *limit* is omitted,
+    load all paths from *offset*. Nonpositive limits return no rows.
     """
     root_path = Path(root)
     if not root_path.is_dir():
@@ -99,9 +94,9 @@ def list_runs(
 
 
 def _iter_run_dirs(root: Path) -> List[Path]:
-    """Return every immediate child of ``root`` that is a run directory.
+    """Return visible run directories directly below *root*.
 
-    Also returns ``root`` itself if it already looks like a single run.
+    Include *root* itself if it looks like a run.
     """
     from memdiver.core.discovery import RunDiscovery
 
@@ -120,7 +115,7 @@ def _iter_run_dirs(root: Path) -> List[Path]:
 
 
 def _load_run_entry(run_path: Path) -> Dict[str, Any] | None:
-    """Shape a single run directory as a JSON-serialisable dict."""
+    """Read a run summary without performing per-run secret extraction."""
     from memdiver.core.discovery import RunDiscovery
 
     try:
@@ -164,12 +159,7 @@ def _load_run_entry(run_path: Path) -> Dict[str, Any] | None:
 
 
 def _capture_to_dict(run: RunDirectory) -> Dict[str, Any]:
-    """Serialise the run's packet capture for the API response.
-
-    ``status`` carries the full three-state verdict, so the UI can distinguish
-    a run that has no capture ("absent") from one whose capture is there but
-    unusable ("unreadable") -- the latter is a corpus defect worth surfacing.
-    """
+    """Return the packet capture path and its present, absent, or unreadable status."""
     return {
         "path": str(run.capture_path) if run.capture_path else None,
         "status": run.capture_status,
@@ -177,10 +167,10 @@ def _capture_to_dict(run: RunDirectory) -> Dict[str, Any]:
 
 
 def _dump_to_dict(dump: DumpFile, size_by_kind: Dict[str, int] | None = None) -> Dict[str, Any]:
-    """Serialise a :class:`DumpFile` for the API response.
+    """Return dump path, kind, size, and phase.
 
-    Prefers the size declared in ``meta.json`` (via ``size_by_kind``) and only
-    falls back to ``stat()`` when meta carries no usable size for this kind.
+    Use a positive size from the run metadata when available. Otherwise
+    use the file size, or zero if it cannot be determined.
     """
     meta_size = (size_by_kind or {}).get(dump.kind)
     if meta_size is not None and meta_size > 0:

@@ -1,100 +1,25 @@
-"""Aligned-window producer — the ONE place N dumps are read in correspondence.
+"""Read corresponding bytes and list classified regions across captures.
 
-The problem this module exists to remove
-----------------------------------------
-A consensus vector puts N dumps into correspondence, but it expresses that
-correspondence in a coordinate (the aligned *slab*) that no dump can be read
-in. Every surface that wanted to show "the same bytes in all N dumps" therefore
-had to do its own slab -> VA -> navigable-offset arithmetic, and both shipped
-overlay bugs came from exactly that: one client applied a peer coordinate in
-the wrong view, another assumed ONE relocation delta per dump when adjacent
-aligned pages can carry different ones.
+A consensus aligns bytes in slab coordinates. An aligned window maps
+those bytes into the coordinate of the requested anchor. A ``vas``
+window follows the packed runs of captured bytes. A ``va`` window
+follows the virtual address span, including gaps.
 
-So the client never receives a peer coordinate it has to apply. It receives,
-per dump, a byte string ALREADY in window coordinates:
+Each dump returns bytes in window coordinates. A ``bytes_valid`` run
+marks captured bytes. A zero outside these runs is padding. Positions
+without a corresponding segment have class ``-1``. The ``variants``
+array counts distinct captured values at each position. At least two
+distinct values establish a disagreement. Per-segment offsets and
+virtual addresses show where the returned bytes came from.
 
-**Invariant W1.** For every dump ``d`` and every ``i`` in ``[0, length)``,
-``dumps[d].bytes[i]`` is the byte ``d`` holds at the address the consensus put
-in correspondence with the anchor's byte at ``offset + i``; ``classes[i]`` is
-that correspondence's ByteClass. Where no correspondence exists: ``i`` falls in
-a ``gaps`` run, ``classes[i] == -1``, ``bytes[i] == 0x00``, and ``i`` is
-outside every ``bytes_valid`` run.
+A sparse VA source with page-state data can also report uncaptured
+runs. Peer page states cover the segments that correspond. For a VA
+anchor, they cover the complete window, including gaps.
 
-``bytes_valid`` is a PRESENCE claim about the dump, not a byte count of the
-read: a source may PAD a sparse read to the full requested length (``.msl``'s
-``view="va"`` does), and a padded ``0x00`` must never read as "this dump holds
-``0x00`` here". The runs therefore come from
-:func:`~memdiver.core.dump_source.read_range_with_validity` and are per
-CAPTURED RUN, so ONE segment may contribute several of them — and a byte the
-dump never captured is outside all of them even though it sits inside a
-segment. The wire form is unchanged: ``[[start, len], ...]`` in window
-coordinates, ascending.
-
-Where the dumps DISAGREE
-------------------------
-``variants`` is computed HERE and nowhere else, because the per-dump read loop
-is the only place in the backend where all N dumps' bytes exist simultaneously:
-``ConsensusVector`` stores variance and classifications, not bytes, and
-``build_consensus`` closes its sources before it returns.
-
-``variants`` is per index like ``classes``: how many DISTINCT values the
-present dumps hold, ``0`` where nobody is present and ``1`` where every present
-dump agrees. It is therefore also the disagreement answer: an index is a
-DIFFER iff ``variants[i] >= 2``, which says at least two dumps are present
-there AND at least two present values disagree — a byte only one dump holds
-counts ``1``, because absence is a different finding and flagging it would fill
-the overlay with every unmapped hole in every dump. There is deliberately no
-second boolean field saying the same thing: two wire fields that must always
-agree are two fields that can drift. ``variants`` is weight-independent on
-purpose — the weighted-plurality "consensus byte" answers live to the
-operator's per-dump weights and so stays a client concern.
-
-Which coordinate a window is WALKED in
---------------------------------------
-``anchor_view="vas"`` is the dense stream of a dump's captured bytes, so VAS
-offset ``k+1`` is the byte after ``k`` even when the two sit in regions
-megabytes apart in VA. Such a window is therefore walked run-to-run
-(``ConsensusVector.project_vas_window``) and stays contiguous across a
-captured-run boundary; walking it VA-linearly would march into unmapped VA and
-report bytes every dump captured as a gap. ``anchor_view="va"`` — the
-single-dump overlay's own coordinate — remains VA-linear.
-
-``segments[].dumps[].va`` / ``.offset`` are PROVENANCE — where the bytes came
-from, for an operator who wants to go look — never something to apply. They are
-per SEGMENT per dump, not one scalar per dump: under ``module_offset``
-alignment two adjacent slab pages can carry different relocation deltas, so a
-single peer offset would be wrong in a way that reads as plausible bytes.
-
-Page states per dump
---------------------
-``dumps[].page_states`` is ``[[offset, length, state], ...]`` in WINDOW
-coordinates (the space of ``bytes_valid``): that dump's FAILED /
-NOT_RESIDENT / UNMAPPED bytes, CAPTURED never listed, adjacent same-state runs
-merged. Only an ``.msl`` read in its ``"va"`` view can carry any. A peer is
-tinted only inside segments it corresponds in; the anchor of a ``"va"`` window
-is tinted across the whole window, gaps included. See
-:mod:`memdiver.app.page_state_runs`.
-
-Why the peer bytes are re-read here
------------------------------------
-``engine.consensus_service.build_consensus`` closes its sources before it
-returns, and ``api.services.consensus_session.ConsensusSession`` keeps only the
-matrix — no sources, no key material. The peer bytes therefore CANNOT come from
-the stored build; every selected dump is re-opened exactly once (one
-``ExitStack``, so the anchor's own open is the same open its bytes are read
-from) and read while it is live.
-
-Why ``view`` is not the caller's choice per dump
-------------------------------------------------
-``MslDumpSource.va_to_file_offset`` deliberately answers with the *block
-header's* file offset rather than the byte's, so a ``view="raw"`` peer read
-lands on real bytes at the WRONG address — plausible-looking garbage, which is
-the exact failure this endpoint exists to prevent. Each source is therefore
-read in the view in which an offset names a BYTE for the coordinate in play
-(:func:`_peer_view`): for an ALIGNED build that is ``"va"`` for ``.msl`` and
-``"vas"`` for gcore / regioned raw; for a FLAT build it is the same flat stream
-the build compared; for the no-consensus path it is the raw file, which is the
-only thing that path ever claimed to compare.
+The producer reopens each selected dump for the window read. It uses
+the same flat projection as the build for a flat consensus. For an
+aligned build, it maps each segment independently. One translation
+per dump would miss relocation changes between adjacent segments.
 """
 
 from __future__ import annotations
@@ -191,50 +116,24 @@ COORDINATE_RAW_FILE = "raw_file"
 
 
 def _unknown_view_error(view: str) -> CapabilityError:
-    """The ONE refusal for a ``view`` an offset cannot name a byte in.
-
-    Built in one place because the same operator typo used to surface as two
-    different HTTP statuses depending on which entry point saw it: the two
-    producers raised :class:`CapabilityError` (INVALID_INPUT, which
-    ``api.main._capability_error_handler`` maps to **400**) while
-    :func:`_translate_va`'s fall-through raised a bare ``ValueError``, which
-    escapes that funnel entirely and reaches the client as an unhandled
-    **500** — "the server is broken" for what is a misspelled request field.
-
-    ``CapabilityError`` is therefore the correct type everywhere: a ``view``
-    outside :data:`NAVIGABLE_VIEWS` is invalid INPUT, and it is the only type
-    the transport-agnostic funnel can classify. No caller is affected today —
-    both ``ValueError`` sites are unreachable behind the entry-point guards
-    (see :func:`_require_navigable_view`) — and the one test that pins the
-    message (``tests/test_consensus_class_regions.py``) already expects
-    ``CapabilityError``.
-    """
+    """Build the invalid-input error for an unknown view name."""
     return CapabilityError(
         f"Unknown view: {view!r} (expected one of {NAVIGABLE_VIEWS})"
     )
 
 
 def _require_navigable_view(view: str) -> str:
-    """Guard form of :func:`_unknown_view_error`, for the request entry points.
-
-    Called where a ``view`` first arrives from a caller — :func:`_resolve_anchor`
-    and :func:`class_regions_from_vector` — so every deeper refusal is a
-    defence in depth rather than the primary check.
-    """
+    """Reject a view outside the supported set."""
     if view not in NAVIGABLE_VIEWS:
         raise _unknown_view_error(view)
     return view
 
 
 def _navigable_view(source: Any) -> str:
-    """The view of ``source`` in which an offset names a BYTE by address.
+    """Choose the source view for address-based reads.
 
-    ``.msl`` -> ``"va"`` (``_read_range_va`` serves the sparse VA span
-    directly); gcore / regioned raw -> ``"vas"`` (``va_to_vas_offset`` is
-    byte-accurate over the flat VAS stream); anything else -> ``"raw"``, which
-    for a flat dump is the only coordinate it has.
-
-    NEVER ``"raw"`` for an ``.msl``: see the module docstring.
+    Use VA for MSL and image views that support VA. Use VAS for other
+    sources with VA alignment. Use raw for flat sources.
     """
     if getattr(source, "format_name", "") == "msl":
         return "va"
@@ -288,24 +187,11 @@ def _translate_va(
     va: Optional[int] = None,
     offset: Optional[int] = None,
 ) -> Optional[int]:
-    """Convert between an absolute VA and a navigable offset in ``view``.
+    """Convert an absolute address to a view offset or invert that conversion.
 
-    Exactly one of ``va`` / ``offset`` is given; the other is returned, or
-    ``None`` when the address is not addressable in that view. BOTH directions
-    live in this one function on purpose: the anchor conversion runs
-    offset -> VA and every peer conversion runs VA -> offset, and a pair of
-    separately-maintained functions is how the two stop agreeing.
-
-    ``None`` rather than a plausible number: a wrong-but-plausible offset sends
-    a viewer to real bytes that mean nothing.
-
-    ``runs`` is ``source``'s already-materialized :func:`_vas_run_table` and is
-    REQUIRED, with no default: a caller that forgot it used to fall back to
-    re-walking (and, for an ``.msl``, re-decompressing) the container once per
-    segment, and nothing failed — it just got slow. ``None`` is the right value
-    for a view that needs no table, which is every view but ``"vas"``; the
-    callers resolve the view and the table from the same ``_peer_view`` answer,
-    so a ``"vas"`` translation always arrives with a real one.
+    Pass exactly one of ``va`` and ``offset``. For VA, use the linear
+    span. For VAS, pass the source's run table. Return ``None`` if the
+    translation is unavailable. Check capture presence separately.
     """
     if (va is None) == (offset is None):
         raise ValueError("_translate_va takes exactly one of va= / offset=")
@@ -344,15 +230,7 @@ def _translate_va(
 
 
 def _va_span_start(source: Any) -> Optional[int]:
-    """Base VA of the ``"va"`` view, or ``None`` when the source has none.
-
-    Prefers the source's own narrow accessor over ``metadata()``. The dict is
-    not free: an ``.msl``'s carries ``vas_size``, which on a cold source view
-    is a full pass over the container — a measured 15 ms to answer a question
-    that costs 0.0004 ms directly, paid once per pane per request. Sources
-    without the accessor keep the dict path, which is why the key is read
-    rather than assumed.
-    """
+    """Read the base VA from the source accessor or its metadata."""
     narrow = getattr(source, "va_span_start", None)
     if callable(narrow):
         start = narrow()
@@ -417,16 +295,7 @@ def _check_subset_cap(count: int) -> None:
 
 
 def dump_index_for(consensus: ConsensusVector, entry: Any) -> int:
-    """Index of ``entry`` (an int index or a dump path) in the build order.
-
-    PUBLIC on purpose, for the same reason ``app.composition.raise_if_locked``
-    is: ``api.routers.analysis._reject_dumps_outside_consensus`` has to resolve
-    a selector EXACTLY the way :func:`_select_dumps` does, or a request passes
-    the router's gate and is then rejected by the producer (or vice versa) over
-    a difference in path spelling. Sharing the resolver is right; a router
-    reaching for another module's private name to do it is worse than the
-    duplication it replaces.
-    """
+    """Resolve a build index or dump path, returning -1 for an unknown entry."""
     if isinstance(entry, bool):  # bool is an int; never a dump selector
         return -1
     if isinstance(entry, int):
@@ -452,18 +321,10 @@ def _flat_projection(
     length: int, start: int, size: int, n_dumps: int,
     classes: Optional[Sequence[int]],
 ) -> WindowProjection:
-    """The projection for a coordinate that IS the offset in every dump.
+    """Project one common flat segment and mark the remainder as a gap.
 
-    Both the flat (``file_offset``) consensus and the no-consensus fallback put
-    byte ``k`` of every dump in correspondence with byte ``k`` of every other,
-    so the window is ONE segment up to the shortest dump and a gap past it.
-    ``layout_row`` is ``-1`` (there is no aligned layout) and every ``vas``
-    entry is ``-1`` — the same "no virtual address" answer
-    :meth:`ConsensusVector.slab_to_va` gives, because there genuinely is none.
-
-    ``classes`` is ``None`` for the no-consensus path, which leaves every entry
-    ``-1``. It must NEVER default to ``0``: ``0`` is INVARIANT, a measurement
-    nobody made.
+    Use the same offset in each dump. Set classes to ``-1`` where
+    the build provides no classification.
     """
     covered = max(0, min(length, max(0, size - start)))
     segments: Tuple[AlignedSegment, ...] = ()
@@ -549,19 +410,10 @@ def _open_one(
     key_material_by_path: Optional[Dict[str, Any]],
     region_filter: Optional[str] = None,
 ) -> Any:
-    """Open ONE dump on ``stack``, inside its OWN key-material scope.
+    """Open one dump under its own decryption key scope.
 
-    The one-scope-per-dump rule, asserted in exactly one place.
-    ``key_material_scope`` binds ONE key material for the duration of the
-    scope, so N dumps with N different keys need N scopes — a single shared
-    scope would hand every dump the first one's key. The scope only has to be
-    active across the OPEN; the reads that follow use the source it produced,
-    which stays live until the caller's ``ExitStack`` unwinds.
-
-    ``region_filter`` is the view filter the consensus was built through (see
-    :func:`_effective_region_filter`): a filtered ``vas`` view is a dense
-    concatenation of the included runs, so re-reading under any OTHER filter
-    would serve bytes from the wrong offsets.
+    Keep the source open until the caller closes the stack.
+    Use the build's region filter when reading its projection.
     """
     from memdiver.app.reader_cache import key_material_scope
 
@@ -583,12 +435,7 @@ def _open_selected(
     key_material_by_path: Optional[Dict[str, Any]],
     region_filter: Optional[str] = None,
 ) -> List[Any]:
-    """Open every selected dump ONCE, re-entering the key scope per dump.
-
-    Per-dump open + key scope is :func:`_open_one`; this is the loop over the
-    selection, in selection order, so ``sources[i]`` pairs with
-    ``selected[i]``.
-    """
+    """Open selected dumps in selector order using the key material for each path."""
     return [
         _open_one(stack, path, key_material_by_path, region_filter)
         for _index, path in selected
@@ -598,14 +445,10 @@ def _open_selected(
 def _effective_region_filter(
     consensus: Optional[ConsensusVector], requested: Any = None,
 ) -> Optional[str]:
-    """The view filter every re-read must use, as a ``to_note()`` string.
+    """Select the filter for re-reading a window.
 
-    A built consensus is AUTHORITATIVE: its offsets were measured through the
-    filter it records (``ConsensusVector.region_filter``), so a caller's
-    differing filter cannot be honoured without misplacing every byte — it is
-    logged and ignored. A vector with no recorded filter (an unfiltered build,
-    or one predating the field) re-reads unfiltered, exactly as before.
-    Without a consensus the caller's filter is the only answer.
+    Use the filter recorded in the build when there is a consensus.
+    Otherwise, use the normalized request filter.
     """
     from memdiver.core.region_view_filter import region_filter_note
 
@@ -647,41 +490,12 @@ def _read_dump_window(
     include_bytes: bool,
     runs: Optional[Sequence[Tuple[int, int, int]]],
 ) -> Tuple[Dict[str, Any], Optional[bytes], List[Tuple[int, int]]]:
-    """Fill ONE dump's slice of the window from an already-open source.
+    """Read one dump's window and return its response block, bytes, and valid runs.
 
-    Returns ``(block, raw_bytes, valid_runs)``.
-
-    ``block`` is the per-dump block of the RESPONSE: the window-coordinate
-    bytes, the runs of it that are real (``bytes_valid``), the view its
-    provenance offsets are expressed in, and its key state. A LOCKED dump
-    yields ``bytes: None`` and an empty ``bytes_valid`` — and nothing else in
-    the window is affected, because one peer nobody has the key for must not
-    cost the operator every other peer's bytes.
-
-    ``raw_bytes`` / ``valid_runs`` are the SAME window handed back beside the
-    block rather than inside it, for :func:`_cross_dump_runs` — this loop is
-    the only point at which all N windows exist at once. ``valid_runs`` is the
-    RUN list, the same shape ``bytes_valid`` goes out as, not a dense mask:
-    the runs are what the read produced, and densifying is the reducer's job,
-    once, in numpy. They used to be smuggled through the block as ``_buffer``
-    and ``_valid`` and popped by convention before the response was built; a
-    forgotten pop shipped private fields on the wire. Returning them beside
-    the block makes that impossible instead of merely discouraged.
-    ``raw_bytes`` is ``None`` for a locked dump and for ``include_bytes=False``
-    — nothing was read, so there is nothing that could manufacture a
-    disagreement.
-
-    ``bytes_valid`` is a PRESENCE claim, so it comes from
-    :func:`~memdiver.core.dump_source.read_range_with_validity` rather than
-    from ``len(data)``: ``MslDumpSource._read_range_va`` PADS its result to the
-    full requested length, so a byte value is not evidence that the dump ever
-    captured that address. One segment may therefore contribute SEVERAL runs.
-
-    ``runs`` is this source's ``_vas_run_table``, threaded in so an ``.msl`` is
-    not re-decompressed once per segment. REQUIRED, with no default: the
-    fallback it replaced cost one full container walk PER SEGMENT and failed
-    nothing, so a caller that forgot it was invisible. ``None`` is the right
-    value for a peer whose view is not ``"vas"`` and needs no table.
+    Use one source offset per segment. Use the captured runs from the
+    reader to record which bytes are present. Locked peers keep their
+    key status and contribute no bytes. Skip byte reads when
+    ``include_bytes`` is false. Pass the run table for a VAS source.
     """
     from memdiver.core.service_result import KeyStatus
 
@@ -754,13 +568,7 @@ def _window_page_states(
     offsets: Dict[int, int],
     valid: Sequence[Tuple[int, int]],
 ) -> List[List[Any]]:
-    """This dump's non-CAPTURED page-state runs, in WINDOW coordinates.
-
-    Only segments the dump has a correspondence in (``offsets``) are looked
-    at, so a gap is never tinted — it is already an absence. Empty for any
-    source/view without page states (non-``.msl``, or a ``"vas"``/``"raw"``
-    read, whose bytes are all captured or container bytes).
-    """
+    """Return non-captured page-state runs for corresponding segments in window coordinates."""
     from .page_state_runs import has_page_states, window_page_state_runs
 
     if not has_page_states(source, view):
@@ -782,16 +590,7 @@ def _extend_anchor_page_states(
     reads: Sequence[Tuple[Dict[str, Any], Any, Any]],
     length: int,
 ) -> None:
-    """Tint the ANCHOR's whole window, gaps included, in a VA-linear window.
-
-    A peer's page states are only knowable where the consensus put it in
-    correspondence (a segment). The anchor needs no correspondence: in a
-    ``"va"`` window index ``i`` IS the anchor's ``anchor.offset + i`` by
-    construction. That matters because an aligned layout only has rows every
-    dump CAPTURED, so the anchor's own FAILED / NOT_RESIDENT / UNMAPPED pages
-    always fall in ``gaps`` and per-segment runs would never show them.
-    A ``"vas"`` anchor's stream holds captured bytes only — nothing to add.
-    """
+    """Report page states across the whole aligned VA anchor window, including gaps."""
     from .page_state_runs import has_page_states, window_page_state_runs
 
     if anchor["kind"] != "dump" or coordinate != COORDINATE_ALIGNED:
@@ -817,18 +616,7 @@ def _segment_offset_in(
     dump_index: int,
     runs: Optional[Sequence[Tuple[int, int, int]]],
 ) -> Optional[int]:
-    """Where ``segment``'s first byte lives in ``source``'s ``view``, or None.
-
-    Per SEGMENT, because adjacent aligned pages can have moved by different
-    amounts between runs; one scalar per dump would be wrong in a way that
-    reads as plausible bytes.
-
-    ``runs`` is ``source``'s :func:`_vas_run_table`, forwarded so a window with
-    many segments walks the container's region table once rather than once per
-    segment. REQUIRED, with no default, for the reason
-    :func:`_read_dump_window` gives; ``None`` is the right value for a view
-    that needs no table.
-    """
+    """Translate the segment start into this source view, using the supplied VAS table when needed."""
     if segment.layout_row < 0:
         # A flat coordinate: the segment's slab offset IS every dump's offset.
         return segment.slab_offset
@@ -862,43 +650,11 @@ def _cross_dump_runs(
     valids: Sequence[Sequence[Sequence[int]]],
     length: int,
 ) -> List[int]:
-    """How many DISTINCT values the selected dumps hold, per window index.
+    """Count distinct captured values at each position in the window.
 
-    Computed here and nowhere else because the per-dump ``blocks`` loop is the
-    only point in the backend at which all N dumps' bytes exist simultaneously:
-    ``ConsensusVector`` keeps variance and classifications, not bytes, and
-    ``build_consensus`` closes its sources before it returns.
-
-    :param buffers: One window-coordinate byte string per COMPARABLE dump —
-        locked peers and an ``include_bytes=False`` call contribute none, so a
-        dump whose bytes were never read can never manufacture a disagreement.
-    :param valids: The matching ``bytes_valid`` RUN lists, ``[[start, len]]``
-        in window coordinates. Presence comes from these and never from the
-        byte values: a source may PAD a sparse read with ``0x00`` (``.msl``'s
-        ``view="va"`` does), so a ``0x00`` inside no run is an absent byte.
-    :returns: ``variants``, per-index (mirroring ``classes``, not ``gaps``):
-        the number of DISTINCT byte values among the dumps present, ``0`` where
-        nobody is present and ``1`` where every present dump agrees.
-
-    It is also the DISAGREEMENT answer, and the only one on the wire: an index
-    is a differ iff ``variants[i] >= 2``. That is exactly "**at least two dumps
-    are PRESENT there AND at least two present values disagree**" — a column
-    with one present dump counts ``1`` and an empty one counts ``0``, so
-    ``>= 2`` can only be reached by two present dumps holding two values. A
-    byte only one dump holds is therefore NOT a differ: absence is a different
-    finding from disagreement, and counting it would flag every unmapped hole
-    in every dump and bury the real disagreements in false positives.
-
-    Deliberately weight-independent — it counts values, not a plurality —
-    because the weighted "consensus byte" must answer live to the operator's
-    per-dump weights and so cannot round-trip to the server per keystroke.
-
-    Vectorised, not a column loop: a 16 KiB window must not become 16384 Python
-    iterations. Absent entries are mapped to a sentinel ABOVE every byte value
-    (256, hence ``int16``) so that sorting each column parks them after every
-    real value; the first ``present[i]`` rows of sorted column ``i`` are then
-    exactly that column's present values in order, and its distinct count is
-    one plus the number of adjacent changes among those rows.
+    Use the validity runs to exclude padding. Zero means no captured
+    value and one means all available values agree. A count of two
+    or more identifies a disagreement.
     """
     if length <= 0:
         return []
@@ -968,13 +724,7 @@ def _segment_dicts(
 
 
 def _unclassified_report(paths: Sequence[str]) -> Tuple[Dict[str, Any], int]:
-    """Alignment report for the no-consensus path, from SIZES alone.
-
-    No bytes are read. The report is the real one — including the "without
-    ASLR correction" warning when the sizes differ — because a window served
-    with no consensus behind it is still a window whose correspondence the
-    client has to be able to judge.
-    """
+    """Build the raw-file alignment report from file lengths and return the common length."""
     sizes = []
     for path in paths:
         try:
@@ -992,13 +742,7 @@ def _coordinate_of(consensus: Optional[ConsensusVector]) -> str:
 
 
 def _require_classified(consensus: ConsensusVector) -> None:
-    """409 when the vector carries no classifications to overlay.
-
-    An incremental session that was never finalized is exactly this: a live
-    Welford state with a variance but no classification array. Serving it would
-    return a window whose every class is ``-1`` while claiming
-    ``classified: true`` — the silent lie this endpoint exists to avoid.
-    """
+    """Require a classification array before serving an overlay or region query."""
     if len(consensus.classifications) == 0:
         raise CapabilityError(
             "this consensus has no classifications yet; finalize the build "
@@ -1018,19 +762,11 @@ def _resolve_anchor(
     offset: int,
     slab_offset: Optional[int],
 ) -> Tuple[Dict[str, Any], Tuple[Tuple[int, int, int], ...]]:
-    """Resolve the request's anchor from the ALREADY-OPEN sources.
+    """Resolve the slab or dump anchor and return its VAS run table.
 
-    A dump anchor's navigable ``offset`` is converted to an absolute VA here —
-    through the same :func:`_translate_va` every peer conversion runs in the
-    other direction — so the projection only ever deals in VAs and slab
-    offsets. Reading it off the open source rather than re-opening the file is
-    what keeps the open count at one per selected dump.
-
-    Returns ``(anchor, anchor_runs)``. ``anchor_runs`` is the anchor source's
-    :func:`_vas_run_table`, computed HERE because this function already needs
-    it twice (the offset -> VA conversion and the addressability check) and
-    :func:`_project_window` needs the very same table to walk a ``"vas"``
-    window run-to-run. Empty for a slab anchor, which addresses no dump.
+    Use the already-open dump for a dump anchor. In an aligned build,
+    translate its offset to an absolute VA and check addressability.
+    A slab anchor requires no run table.
     """
     if anchor_path is None:
         start = 0 if slab_offset is None else int(slab_offset)
@@ -1082,21 +818,10 @@ def _anchor_offset_in_index_space(
     va: int,
     runs: Sequence[Tuple[int, int, int]],
 ) -> bool:
-    """Whether a window may START at the anchor's ``offset`` in ``view``.
+    """Check that the anchor offset is valid in its view.
 
-    The question is "does this offset exist in the anchor's index space", NOT
-    "did the anchor capture this byte". For an ``.msl`` ``"va"`` view the index
-    space is the whole VA span ``[0, size_for("va"))``: the single-dump view
-    shows every byte of it, an inter-region gap as UNMAPPED and a FAILED /
-    NOT_RESIDENT / UNMAPPED page as itself. A window starting on such a byte is
-    still a well-formed window — :meth:`ConsensusVector.project_va_window`
-    walks VA-linearly, reports the uncaptured stretch as ``gaps`` and picks up
-    the first aligned row inside the window as a segment. Refusing it used to
-    fail a whole 8 KiB chunk and hide exactly the page-state tints the view
-    exists to show.
-
-    Every other anchor keeps the captured-run test: a ``"vas"`` stream holds
-    captured bytes only, so an offset outside every run is past its end.
+    A linear VA span can start on an uncaptured page. For packed
+    coordinates, require a captured run at the address.
     """
     span = _va_view_span_size(source) if view == "va" else None
     if span is not None:
@@ -1105,12 +830,7 @@ def _anchor_offset_in_index_space(
 
 
 def _va_view_span_size(source: Any) -> Optional[int]:
-    """Size of an ``.msl``'s sparse ``"va"`` view, or ``None`` for any other.
-
-    Only ``.msl`` serves a ``"va"`` view whose positions are all displayable
-    (padded, page-state tinted); gcore / regioned sources reject the view in
-    ``size_for``, so they never reach it.
-    """
+    """Return the span size for MSL or an image view that supports sparse VA."""
     if getattr(source, "format_name", "") != "msl" and not _image_view_serves_va(source):
         return None
     return int(source.size_for("va"))
@@ -1119,25 +839,12 @@ def _va_view_span_size(source: Any) -> Optional[int]:
 def _va_is_addressable(
     source: Any, va: int, runs: Sequence[Tuple[int, int, int]],
 ) -> bool:
-    """Whether ``va`` falls inside a captured run of ``source``.
-
-    The ``"va"`` view is a sparse span, so ``span_start + offset`` is arithmetic
-    that always succeeds; this is the bounds check that makes it mean something.
-
-    ``runs`` is ``source``'s already-materialized :func:`_vas_run_table`, and
-    is required: the optional-with-recompute form it replaced re-walked the
-    whole container for any caller that forgot it, silently.
-    """
+    """Check whether the virtual address is inside a captured run."""
     return any(run_va <= va < run_va + run for run_va, run, _o in runs)
 
 
 def _require_anchor_unlocked(source: Any) -> None:
-    """A locked ANCHOR is fatal — unlike a locked peer, which is reported.
-
-    Everything in the window is measured from the anchor's coordinate, and a
-    locked container has no regions, so its VA span is ``(0, 0)`` and every
-    address derived from it would be fiction.
-    """
+    """Raise a locked-dump error when the anchor is unavailable for reading."""
     from memdiver.core.service_result import KeyStatus
 
     key = KeyStatus.from_source(source)
@@ -1242,36 +949,22 @@ def aligned_window_from_vector(
     session: Optional[ToolSession] = None,
     region_filter: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Project one window across every selected dump and read it back.
+    """Read one window across selected dumps using a built consensus.
 
-    :param consensus: The built vector whose correspondence the window is
-        expressed in, or ``None`` for the LABELLED no-consensus path
-        (``classified: false``, every class ``-1``).
-    :param anchor_path: Dump whose view ``offset`` is a coordinate in. ``None``
-        anchors on the aligned slab instead (``slab_offset``).
-    :param anchor_view: The anchor's navigable view. ``"raw"`` is refused for
-        an ``.msl`` anchor (see the module docstring).
-    :param offset: Offset of the window's first byte in the anchor's view.
-    :param slab_offset: Slab-coordinate anchor; mutually exclusive with
-        ``anchor_path``.
-    :param length: Requested window length; CLAMPED by the two window caps.
-    :param dumps: Subset selector — indices into the build order, or dump
-        paths. With ``consensus=None`` these ARE the dumps (paths only).
-    :param include_bytes: ``False`` returns coordinates and classes but no
-        base64 payload.
-    :param key_material_by_path: ``{dump_path: open_dump kwargs}``, applied one
-        dump at a time.
-    :param session: Accepted for producer-signature symmetry; this producer is
-        stateless and does not read it.
-    :param region_filter: View filter for the no-consensus path. With a
-        consensus, the filter the BUILD recorded is used (see
-        :func:`_effective_region_filter`); echoed as ``region_filter``.
-    :returns: The aligned-window payload — see Invariant W1 in the module
-        docstring. When the consensus carries a heap annotation
-        (``consensus.heap``), it also has ``heap_status``, ``heap_roles``
-        (one :class:`~memdiver.heap.model.HeapRole` code per window byte,
-        parallel to ``classes``; ``255`` = uncovered) and ``heap_role_names``
-        (``{code: name}`` legend).
+    Use a slab offset or a dump anchor with an offset in its selected
+    view. Select dumps by path or build index. With no consensus,
+    supply dump paths and use raw-file correspondence. The response
+    then has ``classified=False`` and class ``-1`` for every byte.
+
+    The per-window and total-byte limits clamp the requested length.
+    Use ``include_bytes=False`` for the coordinate and class data without
+    base64 byte payloads. Supply decryption arguments by dump path.
+    The build's region filter sets the re-read coordinates when present.
+
+    The result gives the actual length, gaps, segment coordinates, and
+    per-dump validity runs. If the build has a heap annotation, the
+    result also gives its status, one role code per window byte, and a
+    legend. Code 255 means uncovered.
     """
     del session  # stateless; the parameter exists for producer symmetry
     if anchor_path is not None and slab_offset is not None:
@@ -1392,27 +1085,16 @@ def aligned_window_result(
     allocator: str = "auto",
     mixed_ok: bool = False,
 ) -> "ServiceResult":
-    """Build a consensus over ``dump_paths`` and serve one aligned window.
+    """Build a consensus from dump paths and read an aligned window.
 
-    ``mixed_ok`` lifts the ``cohort.mixed`` refusal for dumps spanning several
-    experiment cohorts; the payload echoes the single ``cohort`` (or None).
+    Set ``classify=False`` to compare raw file offsets without building a
+    consensus. Use ``allocator`` to select heap annotation or turn it off.
+    Set ``mixed_ok`` to accept more than one experiment cohort.
 
-    ``allocator`` ("auto", an allocator name, or "off") drives the heap-role
-    annotation the window's ``heap_roles`` are read from; "off" omits them.
-
-    ``classify=False`` skips the build entirely and takes the labelled
-    no-consensus path: ``classified: false``, ``method: "file_offset"``, a real
-    coverage report from the file sizes, and every class ``-1`` — never ``0``,
-    because ``0`` is INVARIANT, a claim nobody measured.
-
-    NOTE(shared key material): ``engine.consensus_service.build_consensus``
-    takes ONE ``key_material`` mapping for ALL paths — it has no per-path
-    channel. The PEER READS here are per-path (each dump is opened inside its
-    own ``key_material_scope``), so a set of differently-keyed dumps reads back
-    correctly; only the BUILD is constrained. When the per-path mapping resolves
-    to a single distinct key material covering every path, it is forwarded;
-    when it does not, the build runs unkeyed rather than silently keying dump B
-    with dump A's key. :func:`_shared_key_material` says so in the log.
+    The build can use a shared key mapping when all dumps have the same
+    mapping. It builds without explicit key material when the mappings
+    differ or cover only some inputs. Window reads use the key material
+    for each path.
     """
     from memdiver.core.service_result import Resolution, ServiceResult, StatusBlock
 
@@ -1467,15 +1149,7 @@ def _alignment_diagnostics(consensus: Optional[ConsensusVector]) -> Tuple[Any, .
 def _shared_key_material(
     paths: Sequence[str], key_material_by_path: Optional[Dict[str, Any]],
 ) -> Optional[Dict[str, Any]]:
-    """The ONE key material ``build_consensus`` can take, or ``None``.
-
-    See the NOTE in :func:`aligned_window_result`: the build has a single
-    key-material channel for all N paths. When every path is covered and every
-    supplied mapping is equal, forwarding it is exactly right. Otherwise there
-    is no honest single answer, so nothing is forwarded — the build then reads
-    the locked containers as empty, which its own callers already surface,
-    rather than this producer inventing a key assignment.
-    """
+    """Return a shared key mapping only when the same mapping covers every build path."""
     present = [_key_material_for(key_material_by_path, p) for p in paths]
     supplied = [km for km in present if km]
     if not supplied:
@@ -1498,19 +1172,7 @@ def _shared_key_material(
 
 
 def _parse_class_spec(classes: Optional[Sequence[Any]]) -> Tuple[ByteClass, ...]:
-    """Coerce a surface-level class query to a ByteClass tuple.
-
-    Accepts the lower-case histogram names every surface already speaks
-    (``"invariant"``, ``"structural"``, ``"pointer"``, ``"key_candidate"``),
-    raw integer codes, and the alias ``"non_invariant"`` for the three-class
-    union. ``None`` IS that union — see :func:`class_regions_from_vector` for
-    why that is the only defensible default.
-
-    The name -> code translation is delegated to
-    :func:`~memdiver.engine.candidate_pipeline.resolve_byte_classes`, the one
-    place in the codebase that owns it, so a typo is rejected here with the
-    identical message ``analyze_candidates`` rejects it with.
-    """
+    """Resolve class names and codes, expanding the non-invariant union when requested or omitted."""
     if classes is None:
         return NON_INVARIANT_CLASSES
     items: List[Any] = (
@@ -1543,35 +1205,11 @@ def _va_offset_index(
     view: str,
     runs: Optional[Sequence[Tuple[int, int, int]]],
 ) -> Callable[[int], int]:
-    """A VA -> navigable-offset function for ``source``, built ONCE.
+    """Build a virtual-address lookup for a navigable view.
 
-    :func:`_translate_va` answers the same question, but a ``"vas"`` lookup
-    there WALKS the run table linearly per call. A window asks it a handful of
-    times; a region page asks it twice per row, so 200 rows over a container
-    with a large region table is millions of iterations for one request. This
-    materializes the table once, sorts it by VA and bisects — O(R log R) once
-    plus O(log R) per lookup instead of O(R) per lookup.
-
-    Sorted by ``va_start`` explicitly rather than trusted: :func:`_vas_runs`
-    guarantees ascending ``vas_offset`` (that is the ``_walk_vas_window``
-    contract) but NOT ascending VA, and bisecting an unsorted key would answer
-    plausible offsets for the wrong addresses.
-
-    The returned callable closes over plain integer lists, so it stays valid
-    after ``source`` is closed. ``-1`` — never a plausible number — for an
-    address the view cannot name, which is the same refusal
-    :meth:`ConsensusVector.slab_to_va` makes.
-
-    ``runs`` is ``source``'s :func:`_vas_run_table` and is REQUIRED for the
-    reason the rest of this module's ``runs`` parameters are: recomputing it
-    behind a forgetful caller costs a whole container walk and fails nothing.
-    ``None`` is the right value for the ``"va"`` view, which needs no table.
-
-    Only the two VA-bearing views arrive here. The sole caller
-    (:func:`_region_locator`) returns ``None`` for ``"raw"`` and for a ``"va"``
-    anchor with no span, and the entry point already ran
-    :func:`_require_navigable_view`, so the guards those cases used to need
-    were dead code standing between the reader and the two real answers.
+    Subtract the base for a linear VA view. For VAS, sort runs by
+    virtual address and search them by binary search. Return -1
+    when the address has no offset in the lookup.
     """
     if view == "va":
         span_start = _va_span_start(source)
@@ -1607,13 +1245,7 @@ def _open_anchor(
     key_material_by_path: Optional[Dict[str, Any]],
     region_filter: Optional[str] = None,
 ) -> Any:
-    """Open the anchor dump alone, with its own key material.
-
-    The same one-scope-per-dump open :func:`_open_selected` performs — now
-    literally the same code (:func:`_open_one`), so the rule cannot be
-    asserted in one place and drift in the other. A region page reads NO bytes
-    from any peer, so only the anchor is opened.
-    """
+    """Open the region query's anchor with its own key material and the build filter."""
     return _open_one(stack, anchor_path, key_material_by_path, region_filter)
 
 
@@ -1624,20 +1256,12 @@ def _region_locator(
     anchor_index: int,
     anchor_view: str,
 ) -> Optional[Callable[[int], Tuple[int, int]]]:
-    """``slab_offset -> (anchor_va, anchor_offset)``, or ``None`` if unanswerable.
+    """Build a lookup from slab offsets to anchor coordinates.
 
-    ``None`` is the envelope's ``jumpable: false``: the anchor genuinely has no
-    coordinate in which these slab offsets name a byte, so every row would
-    carry ``-1`` and a client that hid the "jump" affordance would be right to.
-
-    * ALIGNED build — the slab maps to a VA per dump
-      (:meth:`ConsensusVector.slab_to_va`), and the VA maps to an offset in the
-      anchor's view (:func:`_va_offset_index`). ``"raw"`` answers nothing.
-    * FLAT build — there are no virtual addresses at all, but the slab offset
-      IS every dump's offset in the very stream the build compared, so the
-      answer is the slab offset itself and ONLY in that stream's own view
-      (:func:`_peer_view`). Asking for ``"va"`` on a flat build is the case the
-      aligned-window route refuses outright; here it is simply not jumpable.
+    For aligned consensus, translate through the anchor's virtual
+    addresses. For flat consensus, use the offset in the stream
+    the build compared. Return ``None`` if the requested view has
+    no translation.
     """
     if coordinate == COORDINATE_ALIGNED:
         if anchor_view == "raw" or not consensus.msl_layout:
@@ -1672,15 +1296,11 @@ def _region_row(
     classifications: Any,
     locate: Optional[Callable[[int], Tuple[int, int]]],
 ) -> Dict[str, Any]:
-    """One region as the wire row, anchor coordinates and all.
+    """Describe a region and its anchor endpoints.
 
-    ``anchor_offset_end`` is resolved from the region's LAST byte rather than
-    from ``anchor_offset + length``: a region is contiguous in SLAB space, but
-    ``msl_layout`` rows are per page and :meth:`slab_to_va` is linear only
-    WITHIN a row, so a region spanning a row boundary can be two disjoint runs
-    in the anchor's own coordinate. ``anchor_contiguous`` states which it is,
-    so a caller that highlights ``[offset, offset_end)`` knows whether that
-    range is the region or merely contains it.
+    Translate the first and last bytes independently. The end offset
+    is exclusive. The contiguity flag compares the endpoint distance
+    with the region length.
     """
     start, end = int(region.start), int(region.end)
     anchor_va, anchor_offset = locate(start) if locate is not None else (-1, -1)
@@ -1756,59 +1376,23 @@ def class_regions_from_vector(
     session: Optional[ToolSession] = None,
     region_filter: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Every occurrence of a consensus class, paginated AND jumpable.
+    """Page through regions of the requested consensus classes.
 
-    The list behind "show me every key candidate": one page of regions, each
-    carrying not just its slab coordinates but the offset a hex viewer can be
-    scrolled to (``anchor_offset`` is ``scrollToOffset``'s argument verbatim).
+    Use names, integer codes, or the alias ``non_invariant``. The
+    default combines structural, pointer, and key-candidate bytes
+    so adjacent bytes from those classes can form one region.
+    Use length bounds to filter rows. A maximum of zero is unbounded.
 
-    WHY AN OFFSET AND NOT JUST A VA. The overlay navigates in ``"vas"`` while
-    the single viewer navigates in ``"va"``, so a VA alone would force every
-    client to re-implement :func:`_translate_va` — the client-side slab -> VA ->
-    offset arithmetic this module exists to delete, and the source of both
-    shipped overlay bugs. ``-1`` means "no honest answer" (the convention
-    :meth:`ConsensusVector.slab_to_va` set) and the envelope's
-    ``anchor.jumpable`` says so once for the whole page, so a client never has
-    to infer a refusal from a sea of ``-1``s.
+    Sort by slab offset or length. Use ``after=-1`` for the first
+    page. Pass back ``next_after`` to continue with the same sort.
+    The cursor is a slab offset for offset order and a rank for
+    length order.
 
-    ``anchor_offset`` is ``-1`` for: a raw/flat build queried in ``"va"``, a
-    LOCKED anchor (reported, never raised — a page of regions is still a useful
-    answer without a key), and a slab offset outside ``msl_layout``.
-
-    WHY ``classes=None`` IS THE NON-INVARIANT UNION. Real key material is
-    class-MIXED: a measured 48-byte TLS 1.2 secret classifies as 22
-    KEY_CANDIDATE + 18 POINTER + 8 STRUCTURAL bytes. A naive
-    ``classes=["key_candidate"]`` query therefore does not return that secret —
-    it SHATTERS it into 3-byte shards that every sane ``min_length`` discards.
-    The union over STRUCTURAL/POINTER/KEY_CANDIDATE keeps it whole (see
-    :meth:`ConsensusVector._class_runs`), so it is the default, and
-    ``"non_invariant"`` names it explicitly for a caller that passes classes.
-
-    :param classes: Class names, raw codes, or ``"non_invariant"``; ``None``
-        is the non-invariant union.
-    :param min_length: Shortest region to report, in bytes.
-    :param max_length: Longest region to report; 0 is unbounded.
-    :param sort: ``"offset"`` (slab order, the default), ``"length_desc"``
-        (longest first) or ``"length_asc"``. See the cursor note below.
-    :param after: EXCLUSIVE cursor — pass the previous page's ``next_after``;
-        ``-1`` starts from the beginning. Its UNIT depends on ``sort``: a slab
-        offset for ``"offset"``, a rank index for the length sorts, because
-        rank order and slab order are unrelated and a slab cursor cannot page
-        a ranked list. Treat it as OPAQUE: clients hand it back untouched and
-        only ever compare it to ``-1``, which is what makes the two meanings
-        safe to share one field.
-    :param limit: Rows per page, clamped to :data:`MAX_REGIONS_PER_PAGE`.
-    :param anchor_path: Dump whose coordinate the jump offsets are in.
-    :param anchor_view: That dump's navigable view.
-    :param include_anchor_offsets: ``False`` skips opening the anchor entirely
-        (no offsets, ``jumpable: false``) — the cheap path for a caller that
-        only wants counts.
-    :param key_material_by_path: ``{dump_path: open_dump kwargs}``; only the
-        anchor's entry is ever used, since no peer is read.
-    :param session: Accepted for producer-signature symmetry; unused.
-    :param region_filter: Ignored in favour of the filter the build recorded
-        (see :func:`_effective_region_filter`); the anchor is opened through
-        that filter and it is echoed as ``region_filter``.
+    If requested, translate each region into the anchor's view.
+    A locked anchor or unsupported coordinate leaves the page
+    available with ``jumpable=False``. Set
+    ``include_anchor_offsets=False`` to skip opening the anchor.
+    Use the offsets with the region filter recorded by the build.
     """
     del session  # stateless; the parameter exists for producer symmetry
     _require_classified(consensus)
@@ -1935,23 +1519,14 @@ def class_regions_result(
     allocator: str = "auto",
     mixed_ok: bool = False,
 ) -> "ServiceResult":
-    """Build a consensus over ``dump_paths`` and serve one page of regions.
+    """Build a consensus and serve one page of classified regions.
 
-    ``mixed_ok`` lifts the ``cohort.mixed`` refusal for dumps spanning several
-    experiment cohorts; the payload echoes the single ``cohort`` (or None).
+    Use ``mixed_ok`` to permit multiple experiment cohorts. The allocator
+    setting is passed to the build. The page reports byte classes.
 
-    ``allocator`` is forwarded to ``build_consensus`` (heap annotation;
-    "off" skips the heap analysis, which this page does not report).
-
-    The ``*_result`` half of the pair, for a caller that holds paths rather
-    than a built vector — the CLI and MCP surfaces, and the ``dump_paths``
-    branch of ``POST /consensus/regions``.
-
-    NOTE(shared key material): identical to :func:`aligned_window_result` —
-    ``build_consensus`` takes ONE ``key_material`` mapping for all paths, so
-    :func:`_shared_key_material` forwards the per-path mapping only when it
-    resolves to a single key covering every path, and otherwise builds unkeyed
-    rather than silently keying dump B with dump A's key.
+    The build uses a shared key mapping when all paths supply the
+    same mapping. The region lookup uses the anchor's key material.
+    Return partial status when requested anchor offsets are unavailable.
     """
     from memdiver.core.service_result import Resolution, ServiceResult, StatusBlock
 
@@ -2074,9 +1649,11 @@ def _anchor_instance_rows(consensus: Any) -> List[Dict[str, Any]]:
 
 
 def _anchor_bytes_payload(consensus: Any) -> Dict[str, Any]:
-    """Per-delta arrays. ``reference_hex`` is anchor-0's window; bytes it did
-    not capture are NEVER shown as ``00`` -- they are ``??`` in the hex and
-    outside every ``reference_captured`` run ``[[start, len], ...]``."""
+    """Return per-delta class, presence, and value counts.
+
+    Use the first anchor's window as the reference. Encode uncaptured
+    reference bytes as ``??`` in ``reference_hex``.
+    """
     from memdiver.engine.anchor_consensus import CLASS_NAMES
 
     ref = consensus.instances[0]
@@ -2210,24 +1787,19 @@ def anchor_consensus_result(
     anchor_label: Optional[str] = None,
     related_labels: Optional[Sequence[str]] = None,
 ) -> "ServiceResult":
-    """Consensus keyed by ``delta`` relative to each dump's own anchor.
+    """Compare windows at equal offsets from each capture's anchor.
 
-    Third anchor mode ``keylog`` (needs ``dump_paths``): ``{"path"}`` /
-    ``{"text"}`` (one shared NSS key log) or ``{"per_dump": {dump: path}}``.
-    Each dump is anchored on the key-log session whose ``anchor_label`` secret
-    occurs in it (default ``CLIENT_TRAFFIC_SECRET_0``, else ``CLIENT_RANDOM``'s
-    master secret); no match or several is ``unanchored``, never guessed. The
-    payload adds ``keylog_resolution`` and ``suggested_meanings``.
+    Supply exactly one anchor mode. Use explicit virtual addresses or
+    offsets, a hex needle per dump, or an NSS key log. For needles,
+    ``occurrence`` selects a zero-based match in each dump. The key-log
+    mode needs ``dump_paths`` and reports the session resolution and
+    suggested meanings. It reports missing and ambiguous matches.
 
-    ``mixed_ok`` lifts the ``cohort.mixed`` refusal for dumps spanning several
-    experiment cohorts; the payload echoes the single ``cohort`` (or None).
-
-    Exactly one of ``anchors`` (``[{dump_path, va} | {dump_path, offset}]``),
-    ``keylog`` or ``needles`` (``{dump_path: hex}``; every occurrence is an alternative,
-    ``occurrence`` picks the k-th per dump). Dumps lacking that occurrence are
-    listed under ``unanchored`` (resolution PARTIAL), never dropped silently;
-    ``alternatives`` reports each dump's occurrence count. Uncaptured bytes
-    never contribute zeros; see ``engine.anchor_consensus``.
+    At least two anchored instances are required. Use ``delta_start``
+    and ``length`` to choose the window. Only captured bytes contribute.
+    The result lists unanchored dumps, occurrence counts, and capped
+    searches. Set ``include_bytes`` for per-byte classes and reference
+    hex. Set ``mixed_ok`` to accept multiple experiment cohorts.
     """
     from memdiver.core.service_result import Resolution, ServiceResult, StatusBlock
     from memdiver.engine.anchor_consensus import (

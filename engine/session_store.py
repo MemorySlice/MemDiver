@@ -8,6 +8,8 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from memdiver.engine.capture_session import CaptureFolderSession
+
 logger = logging.getLogger("memdiver.engine.session_store")
 
 CURRENT_SCHEMA_VERSION = 2
@@ -95,6 +97,20 @@ class SessionSnapshot:
     # ``"regions=heap,stack"``); ``None`` analyses every region. Additive with
     # a default, so sessions saved before it existed load unchanged.
     region_filter: Optional[str] = None
+    capture_folder: Optional[Dict[str, Any]] = None
+
+
+def session_open_marker(path: Path) -> Path:
+    """Keep reopen metadata outside the portable session snapshot."""
+    return path.with_name(f".{path.name}.opened")
+
+
+def last_opened_at(path: Path) -> Optional[str]:
+    try:
+        timestamp = session_open_marker(path).stat().st_mtime
+    except OSError:
+        return None
+    return datetime.datetime.fromtimestamp(timestamp, datetime.timezone.utc).isoformat()
 
 
 class SessionStore:
@@ -106,6 +122,8 @@ class SessionStore:
         """Serialize snapshot to a .memdiver file."""
         data = {_MAGIC: True}
         data.update(asdict(snapshot))
+        if snapshot.capture_folder is not None:
+            data["capture_folder"] = CaptureFolderSession.model_validate(snapshot.capture_folder).model_dump()
         payload = json.dumps(data, indent=2, default=str)
         path = Path(path)
         if not path.suffix:
@@ -150,6 +168,8 @@ class SessionStore:
                 f"is older than supported {MIN_READABLE_SCHEMA_VERSION}"
             )
         data.pop(_MAGIC, None)
+        if data.get("capture_folder") is not None:
+            data["capture_folder"] = CaptureFolderSession.model_validate(data["capture_folder"]).model_dump()
         return SessionSnapshot(**{
             k: v for k, v in data.items()
             if k in SessionSnapshot.__dataclass_fields__
@@ -174,6 +194,7 @@ class SessionStore:
         if not path.is_file():
             raise FileNotFoundError(f"Session not found: {name}")
         path.unlink()
+        session_open_marker(path).unlink(missing_ok=True)
         logger.info("Session deleted: %s", path)
         return path
 
@@ -194,12 +215,11 @@ class SessionStore:
 
     @staticmethod
     def list_sessions(directory: Path = None) -> List[Dict[str, Any]]:
-        """List available session files with basic metadata.
+        """List saved session files and their metadata.
 
-        Uses lightweight parsing — extracts only header fields without
-        constructing full SessionSnapshot objects. ``dump_count`` is free:
-        the whole file is already gunzipped and parsed here, so reporting it
-        costs no extra I/O.
+        Read the stored JSON without constructing a session snapshot.
+        Include the dump count and the last-opened time when available.
+        Unreadable sessions appear with basic file information.
         """
         d = Path(directory) if directory else SessionStore.default_dir()
         if not d.exists():
@@ -216,6 +236,7 @@ class SessionStore:
                         "name": f.stem,
                         "display_name": data.get("session_name") or f.stem,
                         "created_at": data.get("created_at", ""),
+                        "last_opened_at": last_opened_at(f),
                         "mode": data.get("mode", ""),
                         "input_mode": data.get("input_mode", ""),
                         "input_path": data.get("input_path", ""),

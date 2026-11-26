@@ -179,29 +179,18 @@ def run_nsweep(
     cancel_event: Optional[object] = None,
     region_filter: Optional[object] = None,
 ) -> NSweepResult:
-    """Drive consensus → reduce → oracle across increasing N values.
+    """Measure consensus, reduction, and verification at each checkpoint in *n_values*.
 
-    One Welford accumulator grows across checkpoints, so total I/O is
-    O(N_max) not O(sum(N)). The oracle is loaded once and invoked for
-    every candidate at every checkpoint.
+    Reuse one Welford accumulator through the largest requested checkpoint.
+    The caller supplies the oracle. Each checkpoint verifies candidates
+    against the reference dump and records its timing and result.
 
-    Memory: no budget guard here, deliberately. Dumps are folded one at a
-    time, so the resident set does not grow with N: float32 Welford mean+M2
-    (8 B/position), the reference dump (1 B), the per-checkpoint variance
-    (4 B) and one dump in flight. That is the same O(size) footprint as the
-    guarded incremental consensus (``consensus.incremental_build_estimate``),
-    not the O(N x size) one-shot build the guard exists to stop.
+    Apply *region_filter* to sources that support it before reading bytes.
+    With no filter argument, keep the active filters on the opened sources.
 
-    When ``escalate`` is set and NO checkpoint found a hit, a floor-free
-    descending-variance sweep runs once at the terminal (max-N) checkpoint,
-    reusing that checkpoint's IN-MEMORY variance (no re-fold). The verdict +
-    ``hit_tier`` land on ``NSweepResult.escalation``.
-
-    ``region_filter`` (``RegionSelection`` / spec / ``to_note()`` string) is
-    applied to every source that supports a view filter (``.msl``) before the
-    first read; ``None`` leaves the sources as opened (a source opened with
-    ``open_dump(region_filter=...)`` keeps its own filter). The active filter
-    is recorded on ``NSweepResult.region_filter``.
+    With *escalate* enabled, reuse the last checkpoint's variance for one
+    floor-free sweep if no checkpoint found a hit. Store its result on
+    ``NSweepResult.escalation``.
     """
     from memdiver.engine.brute_force import brute_force_with_oracle
     from memdiver.engine.candidate_pipeline import reduce_search_space

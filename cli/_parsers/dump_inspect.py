@@ -1,9 +1,4 @@
-"""CLI parsers: the nested inspect <action> group.
-
-Moved verbatim out of ``cli.main._build_parser`` (H12 move-only split);
-``add_inspect_parsers`` adds them to the top-level subparsers in their
-historical order.
-"""
+"""Register the inspection commands and their decryption options."""
 
 from memdiver.core.needle import NEEDLE_FORMATS
 
@@ -11,7 +6,7 @@ from .._shared import VA_VIEW_CHOICES, VIEW_CHOICES, _decrypt_parent_parser
 
 
 def add_inspect_parsers(sub) -> None:
-    """Add this family's subcommands to *sub*, in their historical order."""
+    """Add these commands to *sub* in CLI help order."""
     # inspect — low-level dump / structured-MSL inspection views. Nested
     # `inspect <action>` group reusing the pure tools_inspect / tools_xref
     # functions behind the HTTP `/api/inspect` endpoints and the MCP server.

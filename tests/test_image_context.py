@@ -215,3 +215,33 @@ def test_image_context_carries_a_reentrant_lock():
     with ctx.lock:
         with ctx.lock:   # re-entrant: adapters nest vmas() inside runs()
             pass
+
+
+def test_archive_cache_closes_backing_file_before_releasing_lease(tmp_path, monkeypatch):
+    from contextlib import contextmanager
+    from types import SimpleNamespace
+
+    events = []
+
+    @contextmanager
+    def stage(path):
+        events.append(("stage", path.name))
+        yield path
+        events.append(("release", path.name))
+
+    def build(cls, path, _profile, _bits, _dtb):
+        layer = SimpleNamespace(destroy=lambda: events.append(("close", path.name)))
+        return ImageContext(path, SimpleNamespace(layers={"base": layer}), "base")
+
+    monkeypatch.setattr(context, "staged_image", stage)
+    monkeypatch.setattr(context, "file_sha256", lambda _: "fixture-sha")
+    monkeypatch.setattr(context, "_ARCHIVE_CACHE", ImageContextCache(maxsize=1))
+    monkeypatch.setattr(ImageContext, "_build", classmethod(build))
+
+    first = tmp_path / "first.lime.xz"
+    second = tmp_path / "second.lime.xz"
+    context.get_image_context(first, "fixture-sha")
+    context.get_image_context(second, "fixture-sha")
+
+    assert events == [("stage", first.name), ("close", first.name),
+                      ("release", first.name), ("stage", second.name)]

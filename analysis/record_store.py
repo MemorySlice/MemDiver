@@ -1,31 +1,16 @@
-"""Append-only JSONL store for :class:`~memdiver.analysis.record.AnalysisEntry`.
+"""Store analysis entries in append-only JSONL files.
 
-One file per capture: ``<case_dir>/annotations/<capture_id>.jsonl``. Nothing is
-ever rewritten or deleted; a correction is a new entry whose ``supersedes``
-names the old one, a withdrawal is a ``retraction`` entry.
+Each capture uses ``<case_dir>/annotations/<capture_id>.jsonl``. Add a
+correction with ``supersedes`` set to the old entry ID. Add a
+``retraction`` entry to withdraw an entry.
 
-Semantics (plan T1.5, D6/D9):
+The store checks IDs and supersedes references before it writes a batch.
+The per-file locks coordinate threads in a single process. A write failure
+can leave part of a batch on disk.
 
-* ``append`` writes exactly one line with a single ``write`` call on a file
-  opened in append mode, under a per-path lock, so concurrent threads never
-  interleave a line. It refuses a ``supersedes`` id that is not in that
-  capture's file.
-* ``append_many`` files a batch: it reads each capture's existing ids once,
-  runs the same duplicate / ``supersedes`` checks in batch order (a later
-  entry may supersede an earlier one of the same batch; a repeated id in the
-  batch is a ``duplicate_entry_id``), and only when EVERY entry passes writes
-  all lines with one ``write`` per file under the same per-path locks. A
-  failing entry raises the error the sequential ``append`` loop would have
-  raised for it, but nothing of the batch is written (all-or-nothing).
-  ``append(e)`` is ``append_many([e])[0]``.
-* Superseding an entry that is already superseded is ALLOWED: two entries may
-  supersede the same parent (a branch). :meth:`AnalysisRecord.latest` returns
-  every chain tip, so a branch yields two tips, and along any single chain the
-  last writer wins because only the tip is current.
-* A corrupt line raises :class:`CapabilityError` naming file and line number;
-  it is never skipped.
-* Cross-process appends rely on ``O_APPEND`` atomicity for single small writes;
-  the lock only serialises threads.
+Two entries can supersede the same parent. :meth:`AnalysisRecord.latest`
+returns the current entry on each branch, excluding retractions. A corrupt
+line raises :class:`CapabilityError` with the file and line number.
 """
 
 from __future__ import annotations
@@ -87,10 +72,11 @@ class AnalysisRecord:
         return self.append_many([entry])[0]
 
     def append_many(self, entries: Sequence[AnalysisEntry]) -> List[AnalysisEntry]:
-        """Validate the whole batch in order, then write it (all-or-nothing).
+        """Validate the batch before appending entries to each capture record.
 
-        Raises the same error, for the same entry, as ``for e in entries:
-        append(e)`` would, but then nothing of the batch has been written.
+        Resolve supersedes references in input order. A validation failure
+        leaves all records unchanged. A write failure can occur after a
+        previous capture record has been updated.
         """
         batch = list(entries)
         paths, path_error = self._paths_of(batch)
@@ -110,7 +96,7 @@ class AnalysisRecord:
 
     def _paths_of(self, batch: Sequence[AnalysisEntry]
                   ) -> Tuple[List[Path], Optional[CapabilityError]]:
-        """Each entry's file, stopping at the first invalid ``capture_id`` (its error)."""
+        """Return the file paths up to the first invalid ID and its error."""
         paths: List[Path] = []
         for entry in batch:
             try:
@@ -154,7 +140,7 @@ class AnalysisRecord:
 
 
 def _check_supersedes(existing: Set[str], entry: AnalysisEntry) -> None:
-    """Refuse a duplicate id or an unknown parent; on success ``existing`` gains the id."""
+    """Add the ID after checking for a duplicate or an unknown parent."""
     if entry.id in existing:
         raise _invalid(f"entry id {entry.id!r} already exists", "duplicate_entry_id")
     if entry.supersedes is not None and entry.supersedes not in existing:

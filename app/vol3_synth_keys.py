@@ -1,25 +1,9 @@
-"""Multi-key synthesis: several labelled keys of one program -> ONE plugin.
+"""Prepare labeled findings and compare proofs for multi-key synthesis.
 
-``synthesize_vol3_plugin(keys=[...])`` takes one entry per key role::
-
-    {"label": "enc_c2s",                    # the role; names the pointer path on rows
-     "key_hex": "<hex>" | ["<hex>", ...],   # one for all sources or one per source
-     "hit": {...},                          # ... or a located key (exclusive with key_hex)
-     "oracles": [{"kind", "params"?, "sample_path"?}, ...],   # ordered; optional
-     "oracle_kind": "...", "oracle_params": {...},            # one-oracle shorthand
-     "full_image_key_hex": "<hex>"}         # ground truth of the full / held-out image
-
-A label's oracle list is, in this order: its ``oracles``, its ``oracle_kind``,
-the *keys_kind* preset for its role (the label's prefix before ``_``; ``ssh``:
-:data:`KEYS_KIND_PRESETS`; for a key of one length :data:`KEYS_KIND_LENGTH_PRESETS` first,
-e.g. a 64-byte ssh ``enc`` key -> derived-state ``chacha20-keystream``), else the call's
-``oracle_kind`` / ``oracle_params``.
-The recipe is built by ``architect.vol3_recipe_multikey``. A verify target is
-judged per label (:class:`LabelJudge`): a label is proven there when a row
-reached by its pointer path is proven by one of its oracles (holding the
-expected key when one is known); the target is proven when every label is.
-
-No key leaves this module: errors name labels and lengths, never key bytes.
+Each label supplies a known key or a located hit. Oracle selection
+uses the label's explicit list or shorthand first. Otherwise use
+the matching preset or the call default. A target is proven when
+every required label has a proven hit.
 """
 
 from __future__ import annotations
@@ -75,7 +59,7 @@ class KeySpec:
 def parse_keys(keys: Any, *, keys_kind: Optional[str], oracle_kind: str,
                oracle_params: Optional[Mapping[str, Any]],
                oracle_sample_path: Any = None) -> List[KeySpec]:
-    """The checked entries of *keys* (see the module docstring); refuses with a code."""
+    """Validate key entries, require unique labels, and resolve their oracle chains."""
     if keys_kind and keys_kind not in KEYS_KIND_PRESETS:
         raise _invalid(f"unknown keys_kind {keys_kind!r}; known: {list(KEYS_KINDS)}",
                        "unknown_keys_kind")
@@ -93,7 +77,7 @@ def parse_keys(keys: Any, *, keys_kind: Optional[str], oracle_kind: str,
 
 def refuse_single_key_args(*, key_hex: Any, hit: Any, key_label: Optional[str],
                            full_image_key_hex: str, locator: Optional[str]) -> None:
-    """``keys`` replaces the single-key arguments; mixing them is refused."""
+    """Reject single-key options and the anchor-regex locator in multi-key mode."""
     mixed = [name for name, value in (("key_hex", key_hex), ("hit", hit),
                                       ("key_label", key_label),
                                       ("full_image_key_hex", full_image_key_hex)) if value]
@@ -142,7 +126,11 @@ def _checked_label(label: Any, index: int) -> str:
 
 def _entry_oracles(entry: Mapping[str, Any], label: str, keys_kind: Optional[str],
                    default: Optional[Dict[str, Any]]) -> Sequence[Mapping[str, Any]]:
-    """The label's ordered oracle list (own list, own shorthand, preset, call default)."""
+    """Resolve the oracle list in order of specificity.
+
+    Prefer the entry list or shorthand, then a length-specific or
+    role-specific preset, then the call default.
+    """
     if entry.get("oracles"):
         if not isinstance(entry["oracles"], (list, tuple)):
             raise _invalid(f"keys entry {label}: oracles must be a list", "keys_form")
@@ -211,12 +199,10 @@ def detail_labels(detail: Any) -> List[str]:
 
 
 class LabelJudge:
-    """Which label(s) a plugin row / in-process hit proves; the per-label verdict.
+    """Evaluate candidate proofs for individual labels.
 
-    *chains* ``{label: [oracle kind, ...]}`` (the recipe's ``label_oracles``).
-    *expected* (per verify attempt) is ``{label: key bytes or None}``: a row
-    proves a label only when it holds that key; ``None`` / a missing label
-    means the oracle alone decides (a memory-only proof of a held-out process).
+    Each label accepts proof from its configured oracle chain.
+    If an expected key is supplied, the candidate must match it.
     """
 
     def __init__(self, chains: Mapping[str, Sequence[str]]) -> None:
@@ -235,7 +221,7 @@ class LabelJudge:
 
     def rows_proven(self, rows: Sequence[Mapping[str, Any]],
                     expected: Optional[Mapping[str, Optional[bytes]]]) -> List[Dict[str, Any]]:
-        """``vol`` JSON rows: the row's Detail must name the label."""
+        """Return proof rows whose detail names a label and whose oracle matches it."""
         return [{"key_offset": int(row["KeyOffset"]), "pattern_offset": int(row["PatternOffset"]),
                  "proven": row.get("Proven"), "label": label}
                 for row in rows for label in detail_labels(row.get("Detail"))
@@ -244,7 +230,7 @@ class LabelJudge:
 
     def hits_proven(self, hits: Sequence[Any],
                     expected: Optional[Mapping[str, Optional[bytes]]]) -> List[Dict[str, Any]]:
-        """In-process hits carry no Detail: a label is known only by its expected key."""
+        """Return proof hits that match a label's expected key and oracle."""
         return [{"key_offset": hit.key_absolute_offset, "pattern_offset": hit.offset,
                  "proven": hit.proven, "label": label}
                 for hit in hits for label in self.chains
@@ -254,12 +240,12 @@ class LabelJudge:
     @staticmethod
     def image_attempts(image_keys: Optional[Mapping[str, Optional[bytes]]]
                        ) -> List[Tuple[Optional[int], Any, List[str]]]:
-        """ONE full-image run; rows are filtered by the image's ground truth when given."""
+        """Create one full-image attempt with optional expected keys."""
         return [(None, dict(image_keys) if image_keys else None, [])]
 
     def label_verdicts(self, proven_hits: Sequence[Mapping[str, Any]]
                        ) -> Dict[str, Dict[str, Any]]:
-        """``{label: {proven, hits, oracles}}`` of one verify target's proven hits."""
+        """Count proven hits and list their distinct oracle labels per role."""
         per_label = {}
         for label in self.chains:
             mine = [h for h in proven_hits if h.get("label") == label]

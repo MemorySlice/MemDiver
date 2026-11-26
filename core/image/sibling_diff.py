@@ -1,4 +1,4 @@
-"""Pure rules of the in-image sibling differential (plan R3, ``analysis.sibling_diff``).
+"""Select, align, and classify sibling processes from one image.
 
 N sibling processes of ONE image stand in for N captures. This module holds the
 decisions that need no image, so they are testable with plain values:
@@ -6,8 +6,8 @@ decisions that need no image, so they are testable with plain values:
 * **Group and member selection** (:func:`select_group`, :func:`select_members`) over the
   groups :func:`memdiver.core.image.siblings.discover_siblings` found. Members default to
   the sessions/workers (roles ``child`` / ``standalone``); the listener and the
-  intermediates (e.g. OpenSSH monitors) join only with ``include_parent``. An explicit pid
-  list is taken as given.
+  intermediates (e.g. OpenSSH monitors) join only with ``include_parent``.
+  An explicit PID list uses its supplied order after duplicates are removed.
 * **The alignment regime** (:func:`choose_regime`): ``module_relative`` (+ pointer
   propagation) for EVERY shape (user decision R3: on capture v2b it ranks the forked
   dropbear MAC keys 5/4, against 12/6 under ``virtual_address``). The shape is still
@@ -119,7 +119,11 @@ def _require_members(group: Any, pids: Sequence[int], code: str) -> None:
 
 def select_members(group: Any, *, pids: Optional[Sequence[int]] = None,
                    include_parent: bool = False) -> List[int]:
-    """The member pids to compare (``pids`` as given, else the default roles); >= 2."""
+    """Select at least two distinct analyzed PIDs.
+
+    Keep the supplied PID order, or use the members of the default roles
+    when the caller supplies no PIDs.
+    """
     if pids:
         _require_members(group, pids, "pids_not_in_group")
     chosen = list(dict.fromkeys(pids)) if pids else default_member_pids(group, include_parent)
@@ -135,7 +139,7 @@ def layout_signature(member: Any) -> Tuple[int, ...]:
 
 
 def layouts_differ(group: Any, pids: Sequence[int]) -> bool:
-    """Whether the selected members have more than one address-space layout."""
+    """Check whether the selected members have more than one address-space layout."""
     by_pid = {m.facts.pid: m for m in group.members}
     return len({layout_signature(by_pid[p]) for p in pids}) > 1
 
@@ -225,8 +229,11 @@ class ShareClassIndex:
 
 def region_share_classes(index: ShareClassIndex, first_vas: Sequence[int],
                          last_vas: Sequence[int]) -> List[Optional[str]]:
-    """Per member: the class of the region's first byte, or ``None`` when the first and
-    the last byte disagree (a region across a share-class boundary)."""
+    """Report a member's class when both endpoint bytes have that class.
+
+    Return ``None`` when the classes differ or are both unknown.
+    The check examines the two endpoints of each region.
+    """
     out: List[Optional[str]] = []
     for member, (first, last) in enumerate(zip(first_vas, last_vas)):
         head, tail = index.share_class(member, first), index.share_class(member, last)

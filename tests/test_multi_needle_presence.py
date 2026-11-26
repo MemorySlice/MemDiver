@@ -1,10 +1,7 @@
-"""One-pass multi-needle presence == the old per-needle ``search_needles`` loop.
+"""Compare one-pass presence lookup with separate searches for each value.
 
-``present_needles`` replaced a full dump pass PER candidate secret in
-``engine.keylog_anchors`` and ``app.tools_semantic``. These tests pin that the
-answer did not change: same needles present, for every view/source strategy,
-including needles straddling a window boundary, absent needles, needles that
-occur twice, mixed needle lengths and an encrypted ``.msl``.
+Check absent and repeated values, mixed lengths, window boundaries,
+and an encrypted capture.
 """
 
 from __future__ import annotations

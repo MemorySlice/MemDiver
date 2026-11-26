@@ -460,3 +460,15 @@ def test_memory_kind_uses_content_for_extensionless_inputs(client, isolated_env,
     response = client.get("/api/path/info", params={"path": str(file), "detect_memory_kind": True})
     assert response.json()["memory_kind"] == kind
     assert response.json().get("memory_format") == ("msl" if header == b"MEMSLICE" else None)
+
+
+def test_capture_preflight_does_not_accept_raw_as_memory_slice(client, tmp_path):
+    path = tmp_path / "renamed.msl"
+    path.write_bytes(b"raw data")
+    response = client.post("/api/path/capture-preflight", json={"paths": [str(path)]})
+    assert response.status_code == 200
+    checked = response.json()
+    assert not checked["can_align"]
+    assert not checked["platform_compatible"]
+    assert checked["binary_identity"] == "unverified"
+    assert checked["captures"][0]["error"]

@@ -3,7 +3,7 @@
 ``linux.dmcrypt``, ``linux.keyring``, ``linux.fscrypt``, ``linux.ecryptfs``, ``linux.wireguard``
 and ``linux.btf_layouts`` all read the vmlinux ISF the same way and walk the same kernel lists:
 
-* ``SafeReader``: bounded, exception-free reads with the kernel's pointer size/endianness;
+* ``SafeReader`` reads bytes and integers with the kernel's pointer size and byte order.
 * ``kernel_reader`` / ``symbol_address`` / ``kernel_release``: the per-plugin setup;
 * ``isf_offset`` / ``isf_size`` / ``isf_member_template``: one ISF member resolver (type and
   member aliases, nested ``outer.inner`` paths, anonymous unions descended);
@@ -38,7 +38,7 @@ _LOW48 = (1 << 48) - 1
 
 
 class SafeReader:
-    """Bounded, exception-free reads of one layer with the kernel's pointer size/endianness."""
+    """Read bytes and integers from a layer using kernel pointer size and byte order."""
 
     def __init__(self, layer: Any, pointer_size: int = 8, byteorder: str = "little") -> None:
         self.layer = layer
@@ -47,6 +47,7 @@ class SafeReader:
         self._prefix = "<" if byteorder == "little" else ">"
 
     def read(self, address: int, length: int) -> Optional[bytes]:
+        """Read unpadded bytes or return ``None`` for an invalid address or length."""
         if not address or length <= 0:
             return None
         try:
@@ -74,7 +75,11 @@ class SafeReader:
         return self._unpack("Q" if self.pointer_size == 8 else "I", address)
 
     def cstring(self, address: Optional[int], limit: int = 256) -> Optional[str]:
-        """NUL-terminated printable ASCII at ``address`` (pointer target) or None."""
+        """Read a nonempty, NUL-terminated printable ASCII string.
+
+        If the first read fails, try a 16-byte read. Return ``None`` for
+        unreadable data or data that does not contain such a string.
+        """
         data = self.read(address or 0, limit) if address else None
         if data is None and address:
             data = self.read(address, 16)  # string near a page end
@@ -116,6 +121,7 @@ def kernel_reader(context: Any, kernel_module_name: str) -> Tuple[Any, Any, Safe
 
 
 def arch_of(layer: Any) -> str:
+    """Infer the architecture from the layer class and its base class names."""
     names = {cls.__name__ for cls in type(layer).__mro__}
     if any("AArch64" in n or "Arm" in n for n in names):
         return "aarch64"
@@ -145,7 +151,10 @@ def kernel_release(vmlinux: Any, reader: SafeReader) -> str:
 
 
 def find_module(vmlinux: Any, name: str, limit: int = MAX_MODULES) -> Optional[Any]:
-    """The loaded kernel module ``name`` (``modules`` list walk, at most ``limit`` entries)."""
+    """Look for a module by name in entries 0 through ``limit`` of the kernel module list.
+
+    Return ``None`` if the lookup fails or no inspected entry matches.
+    """
     try:
         head = vmlinux.object_from_symbol("modules")
         module_type = vmlinux.symbol_table_name + constants.BANG + "module"
@@ -277,11 +286,11 @@ def isf_size(module: Any, key: str) -> Optional[int]:
 
 @dataclass
 class IsfLayout:
-    """Offsets (``"type.member" -> offset``) and sizes, with a provenance per offset.
+    """Store structure sizes, member offsets and the source of each resolved offset.
 
-    ``sources[key]`` is ``isf``, a fallback's own source (``table``, ``btf-memory`` ...) or
-    ``default`` (the built-in guess).  A bare layout (unit tests) has no sources and counts as
-    fully known.
+    Sources include ``isf``, a fallback source such as ``table`` or
+    ``btf-memory``, and ``default`` for a built-in guess.
+    The source map can be empty before resolution.
     """
 
     offsets: Dict[str, int] = field(default_factory=dict)
@@ -312,11 +321,10 @@ class IsfLayout:
 
 
 def is_list_head(node: int, head: int) -> bool:
-    """``node`` is ``head`` in its canonical or its width-masked form.
+    """Match a node to the head by the exact address or its low 48 bits.
 
-    vol3 hands out symbol addresses masked to the virtual-address width while pointers read
-    from memory are canonical (sign-extended); comparing the low 48 bits makes the head match
-    in either form, so it is never walked as a node.
+    The low-bit comparison handles a symbol address whose upper bits
+    differ from the sign-extended pointer read from memory.
     """
     return node == head or (node & _LOW48) == (head & _LOW48)
 

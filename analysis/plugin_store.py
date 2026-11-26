@@ -1,21 +1,13 @@
-"""Case-scoped store of user Volatility 3 plugin sources (plan T2.5, D7).
+"""Store user Volatility 3 plugin source files in a case.
 
-Sources live at ``<case>/plugins/<name>.py`` with a sidecar
-``<name>.meta.json`` (sha256 / size / created / updated / version). The store
-only reads and writes text; EXECUTING a source stays the caller's decision
-(``app/tools_vol3`` logs the sha256 first, D7).
+Source files live at ``<case>/plugins/<name>.py``. Each
+``<name>.meta.json`` sidecar records the source hash, size, timestamps,
+and version. The caller decides when to run a stored plugin.
 
-Safety posture (copied from the oracle registry, not shared with it, because
-that one keeps only a head excerpt of each file):
-
-* a name is an identifier (no separators, no dots), so it cannot name a path;
-* a source is size-capped;
-* a ``plugins/`` directory that is group/world-writable, or is a symlink that
-  leaves the case, is refused; so is a plugin file that is a symlink;
-* files are written atomically at ``0o600``.
-
-Nothing is ever deleted: overwriting a name first copies the previous source
-to ``plugins/history/<name>-<sha12>.py``.
+Use identifiers as names. The store limits source size and rejects
+symlinks and group- or world-writable store directories. It writes each
+file atomically with mode ``0o600`` and archives replaced sources under
+``plugins/history/<name>-<sha12>.py``.
 """
 
 from __future__ import annotations
@@ -46,7 +38,7 @@ def store_error(message: str, code: str,
 
 
 def validate_name(name: str, what: str = "plugin") -> str:
-    """The name when it is an identifier of at most 64 characters, else INVALID_INPUT."""
+    """Return an identifier up to 64 characters long or raise an input error."""
     if not isinstance(name, str) or not NAME_PATTERN.match(name):
         raise store_error(f"{what} name must be an identifier (letters, digits, underscore; "
                      f"max 64), got {name!r}", f"{what}.bad_name")
@@ -89,7 +81,7 @@ def safe_directory(case_dir: Path, subpath: str, *, create: bool) -> Path:
 
 
 def safe_file(directory: Path, filename: str) -> Path:
-    """``directory/filename`` unless it is a symlink (a regular file or absent)."""
+    """Return the joined path. Reject a symbolic link at that path."""
     path = directory / filename
     if path.is_symlink():
         raise store_error(f"refusing symlink {path}", "store.symlink", ErrorCategory.PRECONDITION)
@@ -97,7 +89,7 @@ def safe_file(directory: Path, filename: str) -> Path:
 
 
 def archive_previous(path: Path, history: Path, stem: str, suffix: str, text: str) -> None:
-    """Keep the replaced content of ``path`` under ``history`` (never lose user data)."""
+    """Archive the supplied text under a name that includes its hash prefix."""
     if history.is_symlink() or (
             history.exists() and history.resolve().parent != history.parent.resolve()):
         raise store_error(f"{history} is a symlink or escapes its directory",

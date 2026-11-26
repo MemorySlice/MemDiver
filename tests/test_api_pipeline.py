@@ -1,15 +1,8 @@
-"""End-to-end tests for api.routers.pipeline.
+"""Test pipeline submission, task state and artifacts over HTTP.
 
-Uses a real FastAPI TestClient with the lifespan running, so the
-ProcessPool + TaskManager + OracleRegistry substrate is exercised.
-Each test uploads + arms a small Shape-1 oracle, POSTs a pipeline
-request against four tiny synthetic dumps, polls until terminal,
-then asserts on the TaskRecord + downloadable artifacts.
-
-These tests spawn worker processes and take a couple of seconds
-each — they're slower than the pure-Python pipeline_runner tests
-but catch everything from Pydantic serialization to queue drain
-semantics.
+Run a real app lifespan. Integration cases upload and arm an oracle and
+run a small synthetic dataset. Adapter cases check artifact paths and
+refinement or neighborhood responses directly.
 """
 
 from __future__ import annotations
@@ -114,13 +107,15 @@ def _wait_terminal(client: TestClient, task_id: str, timeout: float = 30.0) -> d
 # ------------------------------------------------------------------
 
 
-def test_pipeline_full_round_trip(client, synthetic_dumps):
+@pytest.mark.parametrize("order", ["offset", "variance"])
+def test_pipeline_full_round_trip(client, synthetic_dumps, order):
     oracle_id, sha = _upload_and_arm(client)
     r = client.post("/api/pipeline/run", json={
         "source_paths": synthetic_dumps,
         "oracle_id": oracle_id,
         "reduce": {
             "min_variance": 100.0,
+            "order": order,
             "entropy_window": 16,
             "entropy_threshold": 3.5,
             "min_region": 8,
@@ -145,6 +140,13 @@ def test_pipeline_full_round_trip(client, synthetic_dumps):
         r = client.get(f"/api/pipeline/runs/{task_id}/artifacts/{spec['name']}")
         assert r.status_code == 200, (spec, r.text)
         assert len(r.content) == spec["size"]
+        if spec["name"] == "candidates":
+            payload = r.json()
+            assert payload["thresholds"]["order"] == order
+            assert payload["thresholds"]["min_variance"] == (0 if order == "variance" else 100)
+            if order == "variance":
+                observed = [region["mean_variance"] for region in payload["regions"]]
+                assert observed == sorted(observed, reverse=True)
 
 
 # ------------------------------------------------------------------
@@ -271,7 +273,7 @@ def test_download_fallback_rejects_in_tree_symlink(tmp_path, monkeypatch):
 
 
 def test_download_fallback_serves_regular_in_tree_file(tmp_path, monkeypatch):
-    """Sanity: the hardened fallback still serves a genuine regular file."""
+    """Serve a regular artifact from the task directory through the fallback."""
     from memdiver.api.routers import pipeline as pipeline_mod
     from memdiver.api.services.artifact_store import ArtifactSpec, ArtifactStore
 
@@ -494,7 +496,7 @@ def test_neighborhood_locates_state_from_taskrecord(tmp_path, monkeypatch):
 
 
 def test_neighborhood_pad_defaults_to_the_engine_constant(tmp_path, monkeypatch):
-    """The endpoint's window is the one brute-force would have attached.
+    """Match the engine default for the hit neighborhood extent.
 
     Both the default and an explicit non-default pad are checked, so the query
     param is proven live rather than accepted and ignored.
@@ -533,7 +535,7 @@ def test_neighborhood_pad_defaults_to_the_engine_constant(tmp_path, monkeypatch)
 
 
 def test_neighborhood_rejects_negative_pad(tmp_path, monkeypatch):
-    """A negative pad would invert the slice bounds -> 400, before any I/O."""
+    """Reject a negative neighborhood pad with HTTP 400 before file access."""
     import asyncio
 
     from fastapi import HTTPException
@@ -675,7 +677,7 @@ def test_run_puts_the_armed_config_in_the_worker_payload(client, synthetic_dumps
 
 
 def test_run_with_a_pcap_oracle_carries_no_oracle_config(client, synthetic_dumps, tmp_path):
-    """A pcap run builds its own config; the BYO key stays ``None``."""
+    """Submit no custom oracle configuration for a packet-capture run."""
     from types import SimpleNamespace
 
     from memdiver.api.services.task_manager import TaskManager
@@ -768,7 +770,7 @@ def _captured_run_params(client, synthetic_dumps, body_extra: dict) -> dict:
 
 
 def test_run_forwards_reduce_heap_policy_to_the_worker(client, synthetic_dumps):
-    """``reduce.heap_policy`` reaches the worker instead of being dropped."""
+    """Copy the requested heap policy into the worker reduction parameters."""
     params = _captured_run_params(
         client, synthetic_dumps, {"reduce": {"heap_policy": "mask"}})
     assert params["reduce_kwargs"]["heap_policy"] == "mask"
@@ -786,3 +788,21 @@ def test_run_rejects_an_unknown_heap_policy(client, synthetic_dumps):
         "reduce": {"heap_policy": "bogus"},
     })
     assert r.status_code == 422, r.text
+
+
+def test_image_extraction_snapshot_is_tied_to_the_run_inputs(tmp_path):
+    from fastapi import HTTPException
+
+    from memdiver.api.routers.pipeline import PipelineRunRequest, _build_worker_params
+
+    row = {"image": "/captures/image.lime", "artifact": "/artifacts/image.msl",
+           "pid": 42, "captured_bytes": 8192, "reused": True}
+    excluded = {"image": "/captures/missing.lime", "excluded": True, "failed": True,
+                "contribution_issue": {"kind": "target_missing"}}
+    request = PipelineRunRequest(source_paths=[row["artifact"]], image_extraction=[row, excluded])
+    params = _build_worker_params(request, None, tmp_path)
+    assert params["image_extraction"][0]["captured_bytes"] == 8192
+    assert params["image_extraction"][1]["excluded"] is True
+    assert params["image_extraction"][1]["contribution_issue"]["kind"] == "target_missing"
+    with pytest.raises(HTTPException, match="must match"):
+        _build_worker_params(request.model_copy(update={"source_paths": ["/other.msl"]}), None, tmp_path)

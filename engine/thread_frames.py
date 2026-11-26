@@ -1,22 +1,9 @@
-"""The frame walk of thread-rooted pointer paths, shared VERBATIM by learner and plugin.
+"""Read frame records from the live part of a thread's stack.
 
-A thread-rooted pointer path (``root: thread``, :class:`memdiver.engine.thread_paths.
-ThreadRootedPath`) starts at a slot of a thread's LIVE stack, ``[sp, stack top)``, named
-relative to an anchor the next process of the same build has as well:
-
-* ``frame``: a frame record ``[saved frame pointer, return address]`` of the frame-pointer
-  chain (x86_64 ``rbp``, arm64 ``x29``) whose return address is ``module + frame_return``;
-  the slot is ``record + slot_offset``. The record OWNING a slot is the nearest one at or
-  below it on arm64 (the record sits at the bottom of its frame) and the nearest one above
-  it on x86_64 (``rbp`` points at the top of the frame's locals);
-* ``sp``: ``sp + slot_offset`` (fragile: it holds only while the thread blocks in the same
-  place).
-
-Everything between the two ``memdiver-thread-runtime`` markers below is inlined verbatim
-into every synthesized plugin whose recipe has a thread path
-(``architect.vol3_recipe.thread_runtime_source``), so the learner and the plugin walk the
-same frames with the same code and cannot drift. That block is stdlib-free, Python 3.8
-safe and never imports anything.
+A frame anchor uses a captured return address and a slot offset.
+A stack-pointer anchor uses the saved stack pointer and a slot
+offset. The learner and generated plugins share the same runtime
+block to interpret the stack.
 """
 
 # memdiver-thread-runtime: begin

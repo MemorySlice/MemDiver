@@ -1,36 +1,13 @@
-"""C2 — protocol fields on the surfaces, and ``locate_key``'s symbolic form.
+"""Check capture field inspection and lookup by field ID.
 
-C1 built the extractor (``engine/resources/protocol_fields.py``); C2 makes it
-*reachable* and makes "use this capture's ``client_random``" something a caller
-can SAY rather than transcribe. Two producer changes, no new producer:
+``inspect_pcap(include_fields=True)`` adds fields and notes to each
+session and returns a field index. The default response keeps its
+existing shape and values.
 
-* ``inspect_pcap(include_fields=True)`` publishes the byte-addressed view;
-* ``locate_key(pcap_field={...})`` resolves a field id into the needle.
-
-What these tests pin, in order:
-
-1. **The default is byte-identical.** ``include_fields`` unset must return
-   exactly today's payload — the flag exists because switching it on costs a
-   second read of the capture, so every existing caller (the arm step, the run's
-   cap echo, the corpus sweep) has to be untouched. This is asserted as an
-   equality on the whole dict, not as a key-set check, because a changed VALUE
-   would be just as much a regression.
-2. **The flag's shape**: ``fields`` + ``field_notes`` per session, a top-level
-   ``field_index``, and the TLS 1.3 certificate note — the one absence that
-   would otherwise read as a parse failure.
-3. **The symbolic input form end to end**: a field id resolved off the wire
-   finds the same bytes in the same dumps as the pasted hex would, and reports
-   WHICH field of WHICH session it used.
-4. **Every refusal.** A non-searchable field, an unknown id, an ambiguous
-   capture, a missing key, an unknown key, and the exactly-one-of guard —
-   including the half that matters for ``export_key_pattern``, which shares the
-   resolver but must NOT accept ``pcap_field``.
-5. **Cross-surface parity**, so a producer that grew two parameters cannot leave
-   MCP / CLI / web behind.
-
-The committed TLS 1.3 fixture is sufficient throughout: no corpus, and the
-session-selection rules that need several sessions are proved against the pure
-helper, which is why the selection rule lives in one.
+``locate_key`` can read the selected field from a packet capture before
+searching the dump. The tests compare the result with an explicit hex
+search and check invalid fields, ambiguous sessions, and incompatible
+input forms. The committed TLS 1.3 capture supplies the field bytes.
 """
 
 from __future__ import annotations
@@ -111,13 +88,10 @@ def planted_dumps(tmp_path, fixture_client_random):
 
 
 def test_include_fields_off_is_byte_identical_to_today(fixture_pcap):
-    """``include_fields`` unset returns EXACTLY the pre-C2 payload.
+    """Keep the default capture response unchanged when field details are omitted.
 
-    Asserted as one equality over the whole dict — not a key-set comparison —
-    because a changed value would regress the arm step just as badly as a
-    changed shape. Two calls of the default are also compared to each other so
-    the assertion cannot pass by accident on a producer that became
-    non-deterministic.
+    Compare repeat calls with the explicit disabled form and check
+    that the response omits the field index and per-session fields.
     """
     baseline = inspect_pcap(pcap_path=fixture_pcap)
     again = inspect_pcap(pcap_path=fixture_pcap)
@@ -238,11 +212,10 @@ def test_searchable_is_derived_and_gates_the_short_fields(fixture_pcap):
 def test_pcap_field_finds_the_same_bytes_as_the_pasted_hex(
     planted_dumps, fixture_pcap, fixture_client_random,
 ):
-    """The point of the form: no transcription step, identical answer.
+    """Compare packet-field and hexadecimal searches for the same bytes.
 
-    Naming ``client_random`` must produce the census a caller would have got by
-    copying 64 hex characters out of the capture — same verdict, same offsets,
-    same needle digest — differing ONLY in the provenance it reports.
+    The verdict, locations, and needle digest agree. The result records
+    which input form supplied the bytes.
     """
     symbolic = locate_key(
         dump_paths=planted_dumps,
@@ -443,8 +416,7 @@ def test_a_single_session_capture_selects_itself():
 
 
 def test_several_sessions_with_no_selector_is_refused_not_guessed():
-    """The rule that matters most: defaulting to the first session would answer
-    about a DIFFERENT handshake, and the answer would look entirely healthy."""
+    """Require a session selector for a multi-session capture and list the available values."""
     sessions = [_session("11" * 32), _session("22" * 32)]
     with pytest.raises(CapabilityError) as excinfo:
         _select_pcap_field_session(sessions, "")

@@ -1,27 +1,8 @@
 /**
- * Oracle upload + arm workflow.
+ * Upload a Python oracle, show its digest and source preview, and arm it.
  *
- * Steps surfaced to the user, in order:
- *  1. Drop or browse for a ``.py`` file (≤1 MB).
- *  2. See the server-computed sha256 + detected Shape (1 stateless /
- *     2 stateful) and the first ~50 lines of source for a sanity check.
- *  3. Click "Arm oracle" — this POSTs the sha256 back, the server
- *     re-hashes on disk, and flips the ``armed`` flag if both match.
- *     An armed oracle is the only kind the pipeline's ``/run``
- *     endpoint will accept.
- *
- * Security posture: the server refuses uploads until an oracle directory
- * is configured, and enforces a 1 MB cap, 0o600 permissions, and pycache
- * purge. The client does nothing security-sensitive — we only show the data
- * the server returned.
- *
- * Because that directory is off by default, the dropzone alone used to be a
- * guaranteed 503: nothing in the UI said the feature was disabled, let alone
- * how to turn it on. So when the status says ``enabled: false`` the dropzone
- * is replaced by a consent panel that states plainly what is being allowed
- * (MemDiver executing Python the user supplies) and where the files land.
- * Enabling re-points the live registry server-side and answers with the fresh
- * status, so the dropzone appears without a reload.
+ * When oracle storage is disabled, show how to enable it before
+ * presenting the upload control.
  */
 
 import { useEffect, useRef, useState } from "react";
@@ -171,6 +152,11 @@ export function OracleUpload() {
     }
   }
 
+  function chooseOracle(entry: OracleEntry): void {
+    selectOracle(entry.id);
+    updateForm({ oracleId: entry.id, oracleSha256: entry.armed ? entry.sha256 : null });
+  }
+
   async function handleRemove(entry: OracleEntry): Promise<void> {
     const ok = await remove(entry.id);
     if (ok && selectedOracleId === entry.id) {
@@ -280,11 +266,11 @@ export function OracleUpload() {
                     ? "border-2 border-[var(--md-accent-blue)]"
                     : "hover:bg-[var(--md-bg-hover)]"
                 }`}
-                onClick={() => selectOracle(o.id)}
+                onClick={() => chooseOracle(o)}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" || e.key === " ") {
                     e.preventDefault();
-                    selectOracle(o.id);
+                    chooseOracle(o);
                   }
                 }}
               >

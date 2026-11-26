@@ -83,13 +83,10 @@ def _wait_terminal(client: TestClient, task_id: str, timeout: float = 30.0) -> D
 
 
 def test_batch_happy_path(client, fixture_library_dir):
-    """POST a minimal one-job batch and confirm task_id + early status.
+    """Submit one job and check the batch response.
 
-    We do not wait for completion here — running a real
-    ``analyze_library`` against a fixture is heavy, and the early
-    contract we care about is "submit returns 200 with a task_id and
-    a non-terminal status". A separate slow test could be added later
-    to assert the artifact lands.
+    A successful submission returns HTTP 200, a task ID and a status
+    that can already reflect worker completion.
     """
     payload = {
         "jobs": [
@@ -406,3 +403,19 @@ def test_run_consensus_reports_the_bands_its_classes_were_cut_at(
     # And they really do bound the rows they were reported with.
     for row in body["volatile_regions"]:
         assert row["mean_variance"] > body["thresholds"]["pointer_max"]
+
+
+def test_verification_coverage_reports_sparse_bytes_without_disclosing_them(client, tmp_path):
+    from tests.fixtures.generate_msl_aslr_fixtures import generate_aslr_msl_pair
+
+    capture = tmp_path / "sparse.msl"
+    capture.write_bytes(generate_aslr_msl_pair()[0])
+    body = {"dump_path": str(capture), "view": "va", "offset": 4096 - 16, "length": 32}
+    preview = client.post("/api/analysis/verify-key/coverage", json=body)
+    assert preview.status_code == 200, preview.text
+    assert preview.json() == {"captured": 16, "requested": 32}
+    result = client.post("/api/analysis/verify-key", json={
+        **body, "ciphertext_hex": "00" * 16, "include_coverage": True,
+    })
+    assert result.status_code == 200, result.text
+    assert result.json()["coverage"] == preview.json()

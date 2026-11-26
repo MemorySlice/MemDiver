@@ -1,28 +1,13 @@
-"""First-party builtin oracle: build a ResourceOracle from a resource spec.
+"""Build an engine oracle from a registered verification resource.
 
-Exposes the Shape-2 ``build_oracle(config) -> Oracle`` entry point the existing
-oracle loader (:mod:`memdiver.engine.oracle`) already understands, so a pcap
-(and, later, other) verification resource plugs into the brute-force pipeline
-with **no engine changes** and without the user writing Python. This is
-first-party/trusted code — the pcap it reads is data, not code — so callers may
-load it with the untrusted-code sandbox disabled.
+Built-in capture resources include TLS, DTLS, WireGuard, and OpenVPN.
+A capture config names the resource type and the capture path. TLS
+also accepts a client random and caps on records and challenges.
 
-Config keys (from the oracle TOML file or an in-process dict):
-
-    resource_type = "tls-pcap"   # the only built-in type; extensible below
-                                 # (in-tree, or out-of-tree via the
-                                 # "memdiver.oracles" entry-point group)
-    pcap = "/path/to/capture.pcap"
-    client_random = "<hex>"      # optional: restrict to one TLS session
-    max_records_per_direction = 16   # optional; must be >= 1 when present
-    max_challenges = 64              # optional cap on total challenges tried; >= 1
-
-Format oracles (``memdiver.oracles.formats``) are registered as
-``resource_type = "format:<KIND>"`` (``format:luks``, ``format:gocryptfs-gcm``,
-...), lazily on first use so importing this module stays cheap; their config
-keys are documented in :mod:`memdiver.engine.resources.format_oracle`.
-:func:`build_oracle` hands their adapter back directly instead of wrapping it
-in a TLS-shaped :class:`ResourceOracle`.
+Discover third-party factories from the ``memdiver.oracles`` entry-point
+group on first use. Keep the factory provenance for the oracle loader.
+Format oracles use ``format:<kind>`` and return their adapter directly.
+See :mod:`memdiver.engine.resources.format_oracle` for their configuration.
 """
 
 from __future__ import annotations
@@ -131,7 +116,7 @@ def registered_resource_types() -> Tuple[str, ...]:
 
 
 def is_registered_resource_type(name: str) -> bool:
-    """True when *name* names a resource type this process can build.
+    """Return true when *name* names a resource type this process can build.
 
     Deliberately NOT the trust predicate -- see
     :func:`is_first_party_resource_type` for that. This one answers "could a
@@ -350,12 +335,10 @@ def build_resource(config: Optional[dict]) -> Any:
 
 
 def build_oracle(config: Optional[dict]) -> Any:
-    """Oracle-loader Shape-2 entry point: config -> ResourceOracle.
+    """Build a Shape-2 oracle from the resource configuration.
 
-    A ``format:<KIND>`` resource already IS a Shape-2 oracle (a
-    :class:`~memdiver.engine.resources.format_oracle.FormatOracleAdapter` with a
-    boolean ``verify``), so it is returned directly; the TLS-shaped
-    :class:`ResourceOracle` (challenges, record keys) has nothing to add to it.
+    Return a format oracle adapter directly. Wrap other verification
+    resources in a :class:`ResourceOracle` with the configured challenge cap.
     """
     config = config or {}
     resource = build_resource(config)

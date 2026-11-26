@@ -24,12 +24,9 @@
 import type { ByteAbsence } from "@/stores/multi-hex-store";
 
 /**
- * The absence vocabulary as `HexRow` consumes it.
+ * The missing-byte states used by the grid.
  *
- * Wider than `ByteAbsence` by the two MSL page states, so the single-dump
- * viewer's `getPageStateAt` can flow through the same funnel instead of a
- * second, view-gated code path — that gate is why the page-state tints never
- * rendered in the `"vas"` coordinate at all.
+ * Include the page states Failed, Unmapped, and NotResident.
  */
 export type AbsenceKind = ByteAbsence | "unmapped" | "failed" | "not-resident";
 

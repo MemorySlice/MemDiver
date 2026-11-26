@@ -162,12 +162,10 @@ def _validated_key_sizes(key_sizes: Sequence[int]) -> Tuple[int, ...]:
 
 
 def _require_distinct_msl_files(paths: Sequence[str]) -> None:
-    """Every dump exists, is a native ``.msl``, and is named only once.
+    """Validate the native MSL paths and reject duplicates.
 
-    A dump named twice (a directory plus one of its files, a symlink beside
-    its target) would be compared with ITSELF: its per-run-unique chunks then
-    occur "in another dump" and are dropped as shared -- the secret of that
-    very run lost without a word. So it is refused on resolved paths.
+    Resolve paths before checking for duplicates. Including the same
+    capture twice would incorrectly count its chunks as shared evidence.
     """
     from memdiver.core.dump_source import open_dump
 
@@ -195,10 +193,9 @@ def _require_distinct_msl_files(paths: Sequence[str]) -> None:
 
 
 def _reference_index(paths: Sequence[str], reference_path: str) -> int:
-    """Position of ``reference_path`` among ``paths``, compared on resolved paths.
+    """Return the reference dump's index among the resolved input paths.
 
-    Checked BEFORE the consensus is built, so a typo costs nothing. The paths
-    are distinct (:func:`_require_distinct_msl_files`), so at most one matches.
+    Raise :class:`FileNotFoundServiceError` if the reference is absent.
     """
     target = Path(reference_path).resolve()
     for i, raw in enumerate(paths):
@@ -372,7 +369,7 @@ def _windows(regions: Sequence[Dict[str, Any]], key_sizes: Sequence[int],
 
 def _empty_reason(funnel: Dict[str, Dict[str, int]], total_chunks: int,
                   skipped: Counter) -> str:
-    """Say WHY the list is empty, top-down -- "0 regions" alone reads as broken."""
+    """Describe the first condition that explains an empty candidate list."""
     from memdiver.engine.scudo_candidates import KEEP_VERDICTS
 
     kept = sum(funnel[v]["chunks"] for v in KEEP_VERDICTS)

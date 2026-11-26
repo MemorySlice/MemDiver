@@ -2,7 +2,7 @@
 
 ## Introduction
 
-This document describes how the plugins find secrets and, above all, **what each proof establishes**. A recovered byte string is only evidence until something independent confirms it. The suite therefore separates two jobs. A *locator* proposes candidates (a structure walk, a pattern, an entropy scan). An *oracle* alone decides the proof status. A weak locator costs time; it can never produce a false proof.
+This document describes how the plugins find secrets and, above all, **what each proof establishes**. A recovered byte string is only evidence until something independent confirms it. The suite therefore separates two jobs. A *locator* proposes candidates (a structure walk, a pattern, an entropy scan). An *oracle* alone decides the proof status. A weak locator proposes more candidates. The oracle and the evidence it checks determine the strength of a proof.
 
 All numbers below come from the execution log of the project ([`docs/dev/contest_progress.md`](https://github.com/MemorySlice/MemDiver/blob/main/docs/dev/contest_progress.md)) or from the plugin source. Items not verified on real data are marked as such.
 

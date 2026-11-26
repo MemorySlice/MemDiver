@@ -1,6 +1,7 @@
 # docs/screenshots/
 
-Playwright-driven regeneration of the 11 baseline screenshots embedded in the Sphinx site.
+Use this Playwright harness to regenerate the baseline screenshots in
+the Sphinx documentation. The screenshot list is in `captions.json`.
 
 ## Contents
 
@@ -28,7 +29,9 @@ python docs/screenshots/capture.py --one 04_workspace_default
 python docs/screenshots/capture.py --verify-seed
 ```
 
-The driver starts `memdiver web --port 8088` in the background, waits for `/docs` to return 200, seeds `$MEMDIVER_DATASET_ROOT` into a tempdir, and tears the backend down in a `finally:` block.
+Build the frontend before capture. The driver seeds a temporary dataset,
+starts the Web server on port 8088, waits for the API, and stops the server
+after capture.
 
 ## Adding a new screenshot
 

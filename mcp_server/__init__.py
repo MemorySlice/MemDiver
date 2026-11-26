@@ -1,4 +1,4 @@
-"""MCP server for MemDiver — requires the 'mcp' package."""
+"""Provide MemDiver MCP tools when the optional MCP package is installed."""
 
 
 def _check_mcp_available() -> bool:

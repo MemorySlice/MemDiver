@@ -25,14 +25,14 @@ describe("HexLegend heap entries", () => {
     render(<HexLegend />);
     expect(screen.getByTestId("heap-legend")).toBeInTheDocument();
     for (const label of [
-      "Chunk header",
+      "Allocation header",
       "User data",
       "Free-list link",
       "Freed data",
       "Allocator metadata",
       "Top chunk",
       "Slack",
-      "Chunk start",
+      "Allocation start",
     ]) {
       expect(screen.getByText(label)).toBeInTheDocument();
     }

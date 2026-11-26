@@ -131,7 +131,7 @@ def _scaffold_description(description: str, class_name: str) -> str:
 
 def vol3_scaffold_result(name: str, *, os_family: str = "linux", description: str = "",
                          per_process: bool = True) -> "ServiceResult":
-    """Source text of a new plugin: kernel module, optional ``pid`` filter, one TreeGrid."""
+    """Render plugin source with a kernel module, optional PID filter, and one TreeGrid."""
     if os_family != "linux":
         raise invalid_input(f"scaffolds exist for os_family 'linux' only, not {os_family!r}",
                        "vol3.scaffold_os_unsupported")
@@ -215,8 +215,11 @@ def _unsatisfied_entries(image_ctx: Any, cls: Any) -> List[Dict[str, Any]]:
 def vol3_check_result(source: Optional[str] = None, view_path: Optional[str] = None, *,
                       source_name: Optional[str] = None,
                       case_dir: Optional[str] = None) -> "ServiceResult":
-    """Load ``source`` (or a stored ``source_name``); return its description, plus the
-    unsatisfied requirements for a view."""
+    """Load the plugin source and describe its requirements.
+
+    Supply source text or a stored source name. With a view, report
+    the requirements that its configured context does not meet.
+    """
     from memdiver.app.tools_vol3_sources import _resolve_source
     from memdiver.engine.vol3_runner import describe_plugin
     info, failure = _load_for_check(_resolve_source(source, source_name, case_dir) or "")
@@ -504,7 +507,7 @@ def _is_history_path(parts: Tuple[str, ...]) -> bool:
 
 
 def _holds_history(directory: Path) -> bool:
-    """True when *directory* is, is inside, or contains a ``vol3/history`` archive.
+    """Return true when *directory* is, is inside, or contains a ``vol3/history`` archive.
 
     Follows symlinks like vol's own import walk does (a link to a history dir
     counts), with a visited ``(st_dev, st_ino)`` set against link loops.

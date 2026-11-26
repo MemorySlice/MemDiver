@@ -1,15 +1,7 @@
-"""Shared candidate-grid stride-snapping math.
+"""Enumerate or count candidate windows at aligned byte offsets.
 
-Single source of truth for the ``(offset, size)`` grid that a region set
-feeds the decryption oracle. Both :func:`engine.brute_force.iter_candidate_slices`
-(the live brute-force loop) and :func:`engine.auto_floor._enumerate_candidates`
-(the maximal-set enumerator) delegate here so the two can never drift.
-
-The grid is snapped up to the first multiple of ``stride`` >= the region
-start, so that when ``stride == alignment`` the candidate offsets align with
-the same grid the alignment filter used to keep the region. Regions whose
-first kept byte is slightly unaligned (common when the aligned filter keeps
-block-edge bytes) still get their aligned interior offsets tested.
+Use the same grid for candidate evaluation and count estimates.
+Start at the first stride boundary inside each region.
 """
 
 from __future__ import annotations
@@ -47,12 +39,10 @@ def count_region_grid(
     stride: int,
     dump_len: int,
 ) -> int:
-    """Closed-form count of the pairs :func:`iter_region_grid` would yield.
+    """Count the windows that :func:`iter_region_grid` would yield.
 
-    Exactly equivalent to ``sum(1 for _ in iter_region_grid(...))`` but O(len(
-    key_sizes)) instead of O(candidates), so a stride-1 "how many windows exist
-    at all" count over a whole region set stays cheap even when that number runs
-    into the millions. The equivalence is pinned by a test.
+    Calculate the count from the boundaries for each key size
+    without visiting each window.
     """
     first_offset = ((r_start + stride - 1) // stride) * stride
     if first_offset >= r_end:

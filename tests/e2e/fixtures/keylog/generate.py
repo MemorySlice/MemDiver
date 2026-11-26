@@ -1,26 +1,9 @@
 #!/usr/bin/env python3
-"""Generate the committed keylog e2e fixture (``expected.json``).
+"""Generate the browser keylog test's expected JSON fixture.
 
-Captures the real TLS 1.3 ``client_random`` + the five NSS-labeled secrets from
-the ground-truth run
-
-    .../TLS13/100_iterations_Abort_KeyUpdate/openssl/openssl_run_13_1/keylog.csv
-
-in a shape a JS test can consume directly: build one keylog entry per secret and
-assert the exact NSS keylog output line
-
-    "<LABEL> <client_random> <secret>\\n"
-
-The ``expected_lines`` array pins the REAL production emitter output: each line
-is produced by ``memdiver.core.keylog.format_keylog_lines`` (the single
-source-of-truth NSS renderer) rather than a re-implemented format string, so the
-fixture can never drift from what the tool emits. All five secrets are included
-(handshake + traffic + exporter); ``CLIENT_TRAFFIC_SECRET_0`` and
-``SERVER_TRAFFIC_SECRET_0`` are both present as required.
-
-Deterministic + re-runnable. Run from anywhere:
-
-    /path/to/python tests/e2e/fixtures/keylog/generate.py
+Read the ClientHello random and five TLS 1.3 secrets from the
+OpenSSL corpus keylog. Run the production NSS formatter to store
+the corresponding output lines in ``expected.json``.
 """
 
 from __future__ import annotations

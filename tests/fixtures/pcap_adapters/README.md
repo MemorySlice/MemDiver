@@ -1,3 +1,5 @@
+# Packet capture adapter fixtures
+
 The DTLS, QUIC and WireGuard fixtures are the published Wireshark 4.6.7
 regression captures `dtls12-aes128ccm8-dsb.pcapng`,
 `quic-with-secrets.pcapng` and `wireguard-ping-tcp-dsb.pcapng` from

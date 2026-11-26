@@ -450,41 +450,15 @@ def _insert_sql(table: str, columns: Tuple[str, ...], *,
                 ignore_conflicts: bool = False,
                 conflict_target: Optional[Tuple[str, ...]] = None,
                 update_columns: Tuple[str, ...] = ()) -> str:
-    """Parameterised INSERT naming *columns* explicitly.
+    """Build a parameterized INSERT from internal table and column names.
 
-    Built by string join from frozen literal identifiers; every VALUE is bound
-    through a ``$n`` placeholder, so no caller data reaches the SQL text.
+    Values bind through positional ``$n`` parameters. Supply identifiers
+    from the schema constants, which ``_quote_ident`` wraps in double quotes.
 
-    SECURITY NOTE — bandit cannot see this SQL. B608 (hardcoded_sql_expressions)
-    only recognises SQL assembled with ``+``, ``%``, ``.format()`` or an
-    f-string; this module builds every statement with ``str.join`` over keyword
-    tokens, which that check does not model. A CLEAN BANDIT RUN IS THEREFORE NOT
-    EVIDENCE OF SAFETY HERE, and a blanket ``# nosec`` would only make the
-    silence look deliberate. The actual safety argument, which a reviewer must
-    check by hand on every change to this file, is twofold:
-
-    1. every VALUE is bound as a ``$n`` parameter — no caller data is ever
-       interpolated into a statement string; and
-    2. every IDENTIFIER comes from the frozen module-level literals
-       (:data:`_V1_COLUMNS`, :data:`_ADDED_COLUMNS`, :data:`_V2_TABLES`,
-       :data:`_SCHEMA_INDEXES`) and passes through :func:`_quote_ident`.
-
-    With *ignore_conflicts*, a row whose PRIMARY KEY or UNIQUE index already
-    exists is skipped instead of raising. That is only safe when the key is
-    DETERMINISTIC (see :func:`_row_identity`): with a random uuid key the clause
-    would never fire and a re-run would duplicate every row.
-
-    With *update_columns*, a conflicting row is UPDATEd from the incoming one
-    instead — ``DO NOTHING`` keeps the STALE row, so a resume that CORRECTS an
-    earlier observation (``present = FALSE`` re-observed as ``TRUE``) has its
-    correction silently discarded. Only the named columns are overwritten; the
-    identity columns keep their stored values, so the update can never move a
-    row to a different cell. *conflict_target* names the arbiter index —
-    DuckDB requires one as soon as a table has more than one UNIQUE/PRIMARY KEY
-    constraint (verified: ``Binder Error: Conflict target has to be provided
-    for a DO UPDATE operation when the table has multiple UNIQUE/PRIMARY KEY
-    constraints``), and a target that does not exist as an index is a bind
-    error, not a silent fallback.
+    If ``update_columns`` is set, update only those columns on a conflict.
+    Supply a matching conflict target if the table has multiple unique
+    constraints. Otherwise, ``ignore_conflicts`` skips a conflicting row.
+    Use deterministic row keys for repeatable inserts.
     """
     names = ", ".join(_quote_ident(c) for c in columns)
     holes = ", ".join("$" + str(i) for i in range(1, len(columns) + 1))

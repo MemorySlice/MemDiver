@@ -1,16 +1,17 @@
-"""Declarative row predicates for plugin fixtures (plan T2.8, D13).
+"""Check the rows that a plugin returns against fixture predicates.
 
-A predicate is a one-key JSON object evaluated over a plugin run's rows
-(``list[dict]`` keyed by column name):
+A predicate is a JSON object with one predicate kind. Each row maps
+column names to values.
 
 * ``{"min_rows": N}`` / ``{"max_rows": N}``
 * ``{"row_where": {"COMM": "sshd", "PID": 22176}, "count_at_least": 1,
-  "count_at_most": N}`` — rows whose columns ALL equal the given values; the
-  count must lie within the bounds (``count_at_least`` defaults to 1)
+  "count_at_most": N}`` counts rows that match all specified values.
+  The minimum defaults to one, or to zero if the predicate supplies only
+  an upper bound.
 * ``{"column_all": {"column": "PID", "op": ">=", "value": 0}}`` — every row
 * ``{"column_any": {...}}`` — at least one row
 
-``op`` is one of ``== != < <= > >= contains``. Pure and stdlib-only.
+Valid operators are ``== != < <= > >= contains``.
 """
 
 from __future__ import annotations
@@ -27,7 +28,10 @@ def _bad(message: str) -> ValueError:
 
 
 def _column(row: Row, name: str) -> "tuple[bool, Any]":
-    """``(present, value)``; an exact column name first, then case-insensitive."""
+    """Return whether the column exists and its value.
+
+    Use an exact name match first. Then compare names without regard to case.
+    """
     if name in row:
         return True, row[name]
     lowered = name.lower()
@@ -96,7 +100,7 @@ _KINDS = ("min_rows", "max_rows", "row_where", "column_all", "column_any")
 
 
 def validate_predicate(predicate: Any) -> str:
-    """The predicate's kind, or ``ValueError`` naming what is wrong with it."""
+    """Return the predicate kind. Raise ``ValueError`` for an invalid predicate."""
     if not isinstance(predicate, dict):
         raise _bad(f"a predicate is an object, got {type(predicate).__name__}")
     kinds = [k for k in predicate if k in _KINDS]
@@ -155,7 +159,10 @@ def _eval_column(kind: str, predicate: Dict[str, Any], rows: Sequence[Row]) -> D
 
 
 def evaluate_predicate(predicate: Dict[str, Any], rows: Sequence[Row]) -> Dict[str, Any]:
-    """``{"predicate", "ok", "detail"}`` for one predicate over ``rows``."""
+    """Return the predicate, its pass or fail status, and a diagnostic.
+
+    A ``row_where`` result also includes the number of matching rows.
+    """
     kind = validate_predicate(predicate)
     evaluators: Dict[str, Callable[[], Dict[str, Any]]] = {
         "min_rows": lambda: _eval_row_count(kind, predicate, rows),

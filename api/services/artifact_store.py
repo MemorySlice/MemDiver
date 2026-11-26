@@ -1,24 +1,8 @@
-"""On-disk artifact store for long-running pipeline tasks.
+"""Store and download artifacts written by background tasks.
 
-Every task that TaskManager launches gets its own directory under
-``settings.task_root``. Stages drop results into that directory (a
-candidates.json, a Vol3 plugin.py, an nsweep report.html, etc.) and
-:class:`ArtifactStore` handles:
-
-* Creating the per-task dir with a locked-down ``0o700`` permission
-  (artifacts can contain oracle code and partial key material).
-* Registering artifacts so they're discoverable via a stable name.
-* Opening an artifact path with aggressive traversal and symlink
-  guards (``resolve(strict=True)`` on both the base and the target
-  plus a ``realpath`` cross-check; on macOS ``/tmp`` is a symlink to
-  ``/private/tmp`` so the normal ``is_relative_to`` check needs
-  resolving both sides before comparing).
-* Enforcing a total-store quota by garbage-collecting the oldest
-  *terminal* tasks (never touching a RUNNING or PENDING task).
-
-The store itself does not know anything about task status; callers
-provide a ``terminal_ids`` / ``running_ids`` view when invoking
-:meth:`gc` so the GC policy stays pluggable.
+Each task has a directory and can register named artifacts. The
+download path is checked against the store root. Quota cleanup
+uses caller-supplied terminal and running task IDs.
 """
 
 from __future__ import annotations
@@ -38,11 +22,7 @@ _DEFAULT_QUOTA_BYTES = 5 * 2**30  # 5 GiB
 
 @dataclass
 class ArtifactSpec:
-    """A single artifact registered under a task directory.
-
-    ``relpath`` is always relative to the task dir so clients can build
-    a download URL via ``/api/pipeline/runs/{task_id}/artifacts/{name}``.
-    """
+    """Describe an artifact name, relative path, media type, size, and optional digest."""
 
     name: str
     relpath: str
@@ -85,7 +65,7 @@ class ArtifactStore:
         return self._root
 
     def task_dir(self, task_id: str) -> Path:
-        """Return (and create) the per-task directory with locked-down perms."""
+        """Return the task directory and create it with mode 0700 if needed."""
         self._assert_safe_task_id(task_id)
         path = self._root / task_id
         if not path.is_dir():
@@ -118,11 +98,10 @@ class ArtifactStore:
         media_type: str = "application/octet-stream",
         sha256: Optional[str] = None,
     ) -> ArtifactSpec:
-        """Record an artifact that exists inside the task directory.
+        """Register metadata for a path in the task directory.
 
-        Does NOT write bytes — the stage that produced the artifact
-        already wrote them via :meth:`resolve_write_path`. This call
-        stores the metadata so it can be surfaced in TaskRecord.
+        Record zero size if the path is not a file. The caller supplies
+        the digest if it has one.
         """
         self._validate_relpath(task_id, relpath)
         full = self._resolve(task_id, relpath)
@@ -141,22 +120,14 @@ class ArtifactStore:
         return list(self._specs.get(task_id, []))
 
     def resolve_write_path(self, task_id: str, relpath: str) -> Path:
-        """Return an absolute path inside the task dir suitable for writing.
-
-        Creates parents as needed; validates that the target cannot
-        escape the task dir.
-        """
+        """Validate the relative path and create its parent directories for writing."""
         self._validate_relpath(task_id, relpath)
         target = self._root / task_id / relpath
         target.parent.mkdir(parents=True, exist_ok=True)
         return target
 
     def open(self, task_id: str, name: str) -> Path:
-        """Return an absolute, validated path for the named artifact.
-
-        Used by the download endpoint. Performs every anti-traversal
-        check the plan calls out and refuses intermediate symlinks.
-        """
+        """Resolve a registered artifact name to a file within the store."""
         specs = self._specs.get(task_id, [])
         spec = next((s for s in specs if s.name == name), None)
         if spec is None:
@@ -185,10 +156,9 @@ class ArtifactStore:
         running_ids: Iterable[str],
         atime: Callable[[Path], float] = lambda p: p.stat().st_mtime,
     ) -> List[str]:
-        """Delete oldest terminal tasks until under quota.
+        """Apply the quota to terminal task directories in access-time order.
 
-        ``running_ids`` is never touched. If the store is already under
-        quota this is a no-op.
+        Exclude running task IDs. Return the IDs removed from the store.
         """
         if self._max_total <= 0:
             return []
@@ -254,16 +224,11 @@ class ArtifactStore:
                 raise InvalidArtifactName(f"invalid component in relpath: {relpath!r}")
 
     def _resolve(self, task_id: str, relpath: str, *, require_file: bool = False) -> Path:
-        """Validate a (task_id, relpath) pair and return an absolute path.
+        """Resolve and validate an artifact path.
 
-        Guards:
-        * ``task_id`` and every component of ``relpath`` must not contain
-          ``..`` or absolute segments.
-        * The resolved target must live under ``root_real`` (compared via
-          ``realpath`` so macOS ``/tmp`` → ``/private/tmp`` aliasing does
-          not matter).
-        * The target itself must not be a symlink, and ``require_file``
-          additionally asserts the target is a regular file.
+        Require a valid task ID and relative path, reject a symlink at the
+        target, and check that the resolved path is inside the store root.
+        Require a regular file when *require_file* is true.
         """
         self._validate_relpath(task_id, relpath)
         base = self._root / task_id

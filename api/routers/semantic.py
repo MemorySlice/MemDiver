@@ -1,16 +1,9 @@
-"""Semantic router -- layout proposal and artifact-model build (``semantic.*``).
+"""Propose layouts and build, export, or validate artifact models.
 
-The web face of :mod:`memdiver.app.tools_semantic`:
-
-* ``POST /api/semantic/propose-layout`` -- field-boundary hypotheses around a
-  verified anchor, learned from N dumps (optionally filed in a case record).
-* ``POST /api/semantic/model-build`` -- the same, built into an artifact model
-  written to a NEW ``.json`` at ``out_path``.
-
-Dump existence is checked by the producer (a missing file is a 404); every path
-the server WRITES (``case_dir``, ``out_path``) is contained like the case
-router's. A ``CapabilityError`` goes through the app's global handler, so there
-is deliberately no ``try/except`` here.
+Proposals describe field boundaries around anchors from multiple
+captures. Model build saves a new JSON file. Export saves a plugin, and
+validation checks the plugin against held-out captures. The API checks
+write targets against the configured roots.
 """
 
 from __future__ import annotations
@@ -33,8 +26,11 @@ router = APIRouter()
 
 
 class ProposeLayoutRequest(KeylogAnchorFields, MixedCohortFields):
-    """Exactly ONE of ``needles`` (``{dump_path: hex}``) or ``anchors``
-    (``[{dump_path, va}]`` / ``[{dump_path, offset}]``)."""
+    """Supply anchors by value, by location, or through a key log.
+
+    Use exactly one of ``needles``, ``anchors``, and ``keylog``. Each explicit
+    anchor names a capture and a virtual address or offset.
+    """
 
     model_config = ConfigDict(extra="forbid")
 
@@ -74,7 +70,11 @@ class ModelExportRequest(BaseModel):
 
 
 class ModelValidateRequest(BaseModel):
-    """``held_out``: ``[{dump_path, keylog_path | expected}]``, one source each."""
+    """List held-out captures and provide expected values for validation.
+
+    Each capture can supply a key-log path or explicit expected values.
+    A shared key log can supply captures that have neither.
+    """
 
     model_config = ConfigDict(extra="forbid")
 
@@ -88,8 +88,11 @@ class ModelValidateRequest(BaseModel):
 
 
 def _trusted_plugin_path(plugin_path: Optional[str]) -> Optional[str]:
-    """A ``plugin_path`` the server will EXEC: inside the read sandbox (403 when
-    outside) and, like oracles, never group/world-writable (D7 posture)."""
+    """Resolve a supplied plugin path and check where the server can load it.
+
+    Apply the read policy. Refuse a group-writable or world-writable file
+    or parent directory.
+    """
     if not plugin_path:
         return None
     resolved = admit_read_path(plugin_path)
@@ -143,7 +146,7 @@ def model_export(req: ModelExportRequest):
 
 @router.post("/model-validate")
 def model_validate(req: ModelValidateRequest):
-    """Score the model's plugin on held-out captures (synchronous; no task WS)."""
+    """Validate the model's plugin on held-out captures in the request."""
     return tools_semantic.artifact_model_validate_result(
         build_tool_session(), model_path=req.model_path, held_out=req.held_out,
         labels=req.labels, plugin_path=_trusted_plugin_path(req.plugin_path),

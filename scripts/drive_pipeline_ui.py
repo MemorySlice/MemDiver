@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""End-to-end Playwright tests for the Phase 25 Pipeline bottom tab.
+"""Run Playwright checks for the Pipeline tab.
 
 Assumes both servers are already running:
   - FastAPI backend on :8080 (``memdiver`` or ``uvicorn api.main:app``)
@@ -13,10 +13,8 @@ For UI-only scenarios (funnel animation, survivor curve extension,
 oracle_hit marker, tour chain), we bypass the real pipeline by
 injecting synthetic TaskProgressEvents directly into the
 ``usePipelineStore.ingestEvent`` reducer via ``page.evaluate``. This
-keeps the tests hermetic — no real dumps, no real oracle, no real
-ProcessPool — while still exercising every production code path that
-the reducer, the funnel renderer, the survivor curve, the hit list,
-and the artifact tabs ship.
+lets the checks exercise the reducer, funnel renderer, survivor curve,
+hit list and artifact tabs with controlled input events.
 
 The final test (T10) is a minimal happy-path smoke that clicks through
 the wizard to Stage-Oracle, verifying the recipe button is wired into

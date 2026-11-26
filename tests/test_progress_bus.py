@@ -133,14 +133,9 @@ def test_subscribe_terminates_on_error_event():
 
 
 def test_subscriber_parked_in_get_exits_on_close():
-    """A subscriber suspended in ``q.get()`` must be woken by ``close_task``.
+    """Check that closing a task wakes a subscriber waiting for an event.
 
-    Without the close sentinel this hangs forever: the ``channel.closed``
-    pre-check only runs *before* the ``await``, so a subscriber that parked
-    first never re-evaluates it. In the real app that parked subscriber is a
-    WebSocket handler, and uvicorn waits on it before starting its own
-    shutdown — hence the short ``wait_for`` here standing in for "the process
-    can actually exit".
+    The subscriber must finish within the timeout and return no events.
     """
 
     async def scenario():
@@ -232,9 +227,11 @@ def test_default_ring_size_is_512():
 
 
 def test_subscribe_registers_synchronously_so_no_event_falls_in_the_gap():
-    """An event published right after ``subscribe()`` returns -- before the
-    first ``__anext__`` -- must still reach the subscriber (it used to attach
-    only on the first loop turn and lose it)."""
+    """Check that an event sent immediately after subscribing reaches the subscriber.
+
+    Publish before the first iterator read. The subscriber registration
+    must already exist when subscribe returns.
+    """
 
     async def scenario():
         bus = ProgressBus()

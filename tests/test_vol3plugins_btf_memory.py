@@ -1,9 +1,8 @@
-"""``secrets/btf_memory.py``: kernel-module struct layouts from in-memory (split) BTF.
+"""Check kernel-module layouts from in-memory BTF.
 
-Synthetic BTF blobs are built here (base + split, bitfields, anonymous members, typedef
-chains, enums, hostile input), plus a fake kernel memory holding ``btf_vmlinux`` /
-``btf_modules`` for the symbol walk and the signature scan.  The real-capture tests run
-``linux.btf_layouts`` through stock ``vol`` and skip when the captures are absent.
+Use synthetic base and split BTF for decoding and a fake
+kernel for layout recovery. Optional capture tests invoke
+the layouts plugin under stock Volatility.
 """
 
 import json

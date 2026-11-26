@@ -115,7 +115,7 @@ def preview_rows(preview: Dict[str, Any], selected_values: Iterable[str]
 
 
 def load_preview(path: Path) -> Dict[str, Any]:
-    """Metadata-only preview of *path* (no region payloads are read)."""
+    """Return region metadata and selection totals for *path*."""
     from memdiver.msl.import_preview import preview_import
     return preview_import(path).to_dict()
 

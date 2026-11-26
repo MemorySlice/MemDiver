@@ -1,3 +1,4 @@
+import { SessionIcon } from "@/components/common/SessionIcon";
 import { forwardRef } from "react";
 import { useTranslation } from "react-i18next";
 import type { BrowseEntry } from "@/api/types";
@@ -68,7 +69,7 @@ export const FileBrowserEntryList = forwardRef<HTMLDivElement, FileBrowserEntryL
                 className={ENTRY_CLASS}
               >
                 <span className={entry.is_dir ? "text-[var(--md-accent-blue)]" : "md-text-secondary"}>
-                  {entry.is_dir ? "\u{1F4C1}" : "\u{1F4C4}"}
+                  <SessionIcon name={entry.is_dir ? "kind-directory" : "kind-process-dump"} />
                 </span>
                 <span className="flex-1 truncate">{entry.name}</span>
                 {!entry.is_dir && (

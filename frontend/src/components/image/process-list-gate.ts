@@ -4,12 +4,11 @@ import type { ImageViewFactsState } from "@/hooks/useImageViewFacts";
 export type ProcessListGate = "none" | "wait" | "physical" | "needProfile" | "list";
 
 /**
- * Whether a view may be asked for its process list. The view's facts decide:
- * only `kernel` / `process` views WITH a profile can list. `primed` is the
- * profile flag the panel's own open-view job recorded (a fast path that skips
- * the wait). A failed facts request, or an older server without the `view`
- * block, falls back to asking: the backend's `kernel_view_required` answer is
- * then turned into the note.
+ * Decide whether to request a process list for the selected view.
+ *
+ * Kernel and process views need a profile. Reuse a known profile
+ * state. When the view facts are unavailable, let the process-list
+ * endpoint report whether the view is supported.
  */
 export function processListGate(
   viewPath: string, facts: ImageViewFactsState, primed: boolean | undefined,

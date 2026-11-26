@@ -1,9 +1,6 @@
-"""MCP tools: Phase 25 pipeline stage tools.
+"""Expose the analysis pipeline stages as MCP tools.
 
-Moved verbatim out of ``create_server`` (H12 move-only split); ``register``
-defines them in the order ``create_server`` always used. Every default is
-imported from its producer, never re-literalled, so this surface cannot
-drift from the library.
+Tool defaults come from the shared analysis services.
 """
 
 import json
@@ -24,7 +21,7 @@ from ._context import ToolContext
 
 
 def register(mcp, ctx: ToolContext) -> None:
-    """Register the MCP tools for: Phase 25 pipeline stage tools."""
+    """Register analysis pipeline tools on this MCP server."""
     _session_region_filter = ctx.session_region_filter
 
     # ------------------------------------------------------------------
@@ -55,61 +52,22 @@ def register(mcp, ctx: ToolContext) -> None:
         propagate: bool = False,
         entropy_from: str = "first",
     ) -> str:
-        """Rank candidate regions across N dumps — NO oracle, NO capture needed.
+        """Rank candidate regions across captures without an oracle.
 
-        The one call for the exploratory question "I have N dumps of one
-        process, I do not know whether there is a key or where": consensus →
-        class / length / entropy / density filters → ranked candidates. Use it
-        BEFORE ``brute_force`` — that tool needs an oracle or a pcap to confirm
-        a hit, this one confirms nothing and is reachable without either.
+        Set classes to choose variance bands and use ``min_variance`` to
+        override the default floor for those bands. Results include scores,
+        component scores, and alignment evidence. The inline limit keeps the
+        highest-ranked rows. ``num_regions`` counts all selected regions.
 
-        The regions come back INLINE under ``regions``, each with ``rank``,
-        ``score`` and the ``score_components`` the score is the weighted sum of.
-        The list is capped at ``max_returned`` best-ranked rows (0 = uncapped);
-        ``num_regions`` is always the true total.
+        The allocator (@ALLOCATOR_CHOICES@) controls heap annotation.
+        ``annotate`` adds chunk context, ``mask`` filters metadata,
+        and ``user_data`` keeps user data, freed payload, and mixed roles
+        (@USER_DATA_ALLOCATORS@). ``off`` skips heap analysis.
 
-        ``classes`` names ByteClass bands ("invariant", "structural",
-        "pointer", "key_candidate"). Prefer ALL THREE non-invariant bands: real
-        key material is class-MIXED (a measured 48-byte TLS 1.2 secret is 22
-        KEY_CANDIDATE + 18 POINTER + 8 STRUCTURAL), so a KEY_CANDIDATE-only
-        query returns fragments from inside the key instead of the key. Leave
-        ``min_variance`` unset — it resolves against ``classes`` so a class
-        query is not silently re-narrowed by the historical 3000 floor.
-
-        Read ``alignment`` for how the dumps were put into correspondence and
-        ``warnings`` / ``diagnostics`` before trusting the numbers: an empty
-        ``regions`` list is a legitimate answer and always says which gate
-        emptied it. Supply ``key_file`` / ``passphrase`` / ``kem_key_file`` for
-        encrypted ``.msl`` inputs.
-
-        ``region_filter`` (``.msl`` only; a comma list of region categories
-        such as ``"heap,stack"``, or a ``"regions=..."`` note) analyses through the region VIEW filter, so offsets are
-        filtered-view offsets; omitted, the session's filter applies and
-        ``"all"`` explicitly disables it.
-
-        ``force_memory`` overrides the memory-budget guard: an over-budget
-        consensus build is refused with code ``memory_budget_exceeded``
-        (``estimate_bytes`` / ``budget_bytes`` in the error) unless
-        ``force_memory=true``.
-
-        ``heap_policy`` controls allocator-metadata handling: "annotate" (the
-        default, non-destructive) tags each candidate with the heap chunk it
-        sits in (``chunk`` / ``residual`` fields) without changing the ranking;
-        "mask" removes allocator metadata (chunk headers, free-list links)
-        from the candidates before reduction and reports the cost under
-        ``stages.heap_masked``; "user_data" keeps ONLY bytes inside chunk user
-        data (freed slots kept, flagged ``heap.freed``, overlapping chunks in
-        ``heap.chunks``; cost under ``stages.heap_outside_user_data``;
-        @USER_DATA_ALLOCATORS@ only); "off" disables heap analysis entirely.
-        ``allocator`` (@ALLOCATOR_CHOICES@) picks the heap parser; "auto" detects.
-
-        ``align_by`` picks the consensus regime ("auto", "virtual_address",
-        "module_relative", "module_offset", "file_offset"; ``alignment`` is
-        the integer byte alignment). ``frames="private"`` compares only frames
-        private to one member (process views of one image). ``propagate``
-        appends pointer-propagated heap objects (regions gain
-        ``propagation``). ``entropy_from="all"`` scores entropy over every
-        member, so ranks do not depend on dump order. Defaults are unchanged.
+        Use ``align_by`` for capture correspondence and ``alignment`` for
+        byte alignment. Private frames require process views of one image.
+        Set ``entropy_from="all"`` to use each member's bytes to score
+        entropy. These rows identify candidates for verification.
         """
         return json.dumps(tools_pipeline.analyze_candidates(
             dump_paths=dump_paths,
@@ -155,35 +113,16 @@ def register(mcp, ctx: ToolContext) -> None:
         kem_key_file: Optional[str] = None,
         heap_policy: HeapPolicyName = "annotate",
     ) -> str:
-        """Reduce consensus variance to a RANKED candidate region list.
+        """Select candidate regions from saved variance and reference bytes.
 
-        The regions come back inline under ``regions`` — each with ``rank``,
-        ``score`` and the ``score_components`` the score is the weighted sum of
-        — so this tool is usable without reading ``candidates_path`` back off
-        disk. The inline list is capped at ``max_returned`` best-ranked rows (0
-        = uncapped); ``regions_truncated`` says whether the cap bit and
-        ``num_regions`` is always the true total.
+        The default variance floor can exclude lower variance classes.
+        Set ``min_variance`` when selecting those classes. Use ``order``
+        to select output ordering. The inline limit keeps the highest
+        ranks. The saved candidate artifact contains all selected regions.
 
-        ``classes`` narrows to named variance bands ("key_candidate",
-        "pointer", "structural", "invariant") ON TOP OF ``min_variance``, whose
-        3000.0 default already excludes everything below KEY_CANDIDATE — pass
-        ``min_variance=0.0`` alongside a multi-class query. ``order`` is
-        "offset" or "rank". ``max_region`` mirrors ``min_region``.
-
-        Supply ``key_file`` / ``passphrase`` / ``kem_key_file`` when the
-        reference is an encrypted ``.msl``.
-
-        ``region_filter`` (``.msl`` only) overrides the view filter the
-        upstream stage recorded in its artifact; omitted, the recorded filter
-        is reused so offsets stay consistent, and ``"all"`` disables it.
-
-        ``heap_policy`` uses the heap layout persisted beside the variance
-        artifact: "annotate" (default, non-destructive) tags candidates with
-        their heap chunk; "mask" removes allocator metadata from the
-        candidates (count under ``stages.heap_masked``); "user_data" keeps only
-        chunk user-data bytes, freed slots flagged (count under
-        ``stages.heap_outside_user_data``;
-        @USER_DATA_ALLOCATORS@ only); "off" disables it.
+        Use the saved region filter unless a filter is supplied. Heap
+        annotation or masking uses the saved heap role data. The
+        ``user_data`` policy is available with @USER_DATA_ALLOCATORS@.
         """
         return json.dumps(tools_pipeline.search_reduce(
             variance_path=variance_path,
@@ -229,41 +168,16 @@ def register(mcp, ctx: ToolContext) -> None:
         key_file: Optional[str] = None, passphrase: Optional[str] = None,
         kem_key_file: Optional[str] = None,
     ) -> str:
-        """Iterate surviving candidates through an oracle.
+        """Check saved candidate regions with a verification oracle.
 
-        Supply exactly one oracle source: ``oracle_path`` (a BYO decryption
-        oracle script) or ``pcap_path`` (a pcap/pcapng of the same TLS session,
-        routed through MemDiver's first-party trusted pcap oracle to prove a
-        recovered key decrypts real captured records). ``tls_client_random``
-        (hex) optionally restricts pcap matching to one session.
-        ``pcap_max_records`` / ``pcap_max_challenges`` size the pcap oracle's
-        verification work (records per direction / total challenges); leave both
-        unset to keep the defaults, and read ``inspect_pcap``'s ``caps`` +
-        ``records_truncated`` to see what a capture actually loses to them.
+        Supply exactly one source, ``oracle_path`` or ``pcap_path``.
+        Inline oracle configuration takes priority over TOML. For a
+        packet capture, select the resource and any session or work
+        limits.
 
-        ``resource_type`` picks the registered verification resource (default
-        ``"tls-pcap"``). Change it only when a capture holds a protocol another
-        installed resource handles — the error you get on a multi-protocol
-        capture names the choices, and ``inspect_pcap(detect_protocols=True)``
-        lists them before you run.
-
-        A BYO oracle's configuration comes either from ``oracle_config_path``
-        (a TOML file) or inline as ``oracle_config`` (the already-parsed
-        mapping), which saves writing a file for a one-shot run. The inline
-        mapping wins when both are given; neither confers trust — a BYO oracle
-        stays sandboxed.
-
-        Supply ``key_file`` / ``passphrase`` / ``kem_key_file`` to brute-force
-        against an *encrypted* ``.msl`` reference; ``variance_threshold`` sets
-        the static-byte cutoff surfaced in the stage's preview.
-        ``neighborhood_pad`` (default 64 bytes per side) is the context width
-        attached to each hit and therefore baked into every emitted vol3/YARA
-        artifact — leave it at the default unless you mean to change what the
-        tool emits.
-
-        ``region_filter`` (``.msl`` only) overrides the view filter the
-        upstream stage recorded in its artifact; omitted, the recorded filter
-        is reused so offsets stay consistent, and ``"all"`` disables it.
+        Supply key material for an encrypted reference. A region filter
+        overrides the saved filter. The selected view determines offsets.
+        Set ``neighborhood_pad`` to control the context saved with a hit.
         """
         return json.dumps(tools_pipeline.brute_force(
             candidates_path=candidates_path,
@@ -314,35 +228,15 @@ def register(mcp, ctx: ToolContext) -> None:
         kem_key_file: Optional[str] = None,
         mixed_ok: bool = False,
     ) -> str:
-        """Run the N-scaling harness and emit the Plotly survivor report.
+        """Check candidates at each requested capture count and write sweep reports.
 
-        ``mixed_ok`` allows dumps from different experiment cohorts (declared
-        in each run's ``meta.json``); by default such a mix is refused with
-        code ``cohort.mixed``. The result echoes the single ``cohort``.
+        Use one verification oracle, from a script or packet capture.
+        An inline configuration takes priority over a TOML file. The
+        session region filter applies when omitted. Set it to ``all``
+        to disable filtering.
 
-        Supply exactly one oracle source, the same pair ``brute_force`` takes:
-        ``oracle_path`` (a BYO decryption oracle script) or ``pcap_path`` (a
-        pcap/pcapng of the same TLS session, routed through MemDiver's
-        first-party trusted pcap oracle). The sweep re-runs whichever one it was
-        given at every N. ``tls_client_random`` (hex) optionally restricts pcap
-        matching to one session, and ``pcap_max_records`` /
-        ``pcap_max_challenges`` size the pcap oracle's verification work.
-        ``resource_type`` picks the registered verification resource (default
-        ``"tls-pcap"``), the same knob ``brute_force`` takes.
-
-        A BYO oracle's configuration comes from ``oracle_config_path`` (a TOML
-        file) or inline as ``oracle_config``, exactly as for ``brute_force``;
-        the inline mapping wins when both are given.
-
-        Set ``escalate`` to run a floor-free sweep at the terminal N when no
-        checkpoint found a hit; its verdict surfaces under ``escalation``.
-        Supply ``key_file`` / ``passphrase`` / ``kem_key_file`` for encrypted
-        ``.msl`` sources.
-
-        ``region_filter`` (``.msl`` only; a comma list of region categories
-        such as ``"heap,stack"``, or a ``"regions=..."`` note) analyses through the region VIEW filter, so offsets are
-        filtered-view offsets; omitted, the session's filter applies and
-        ``"all"`` explicitly disables it.
+        If ``escalate`` is set and no checkpoint proves a hit, check the
+        last checkpoint without the variance floor.
         """
         return json.dumps(tools_pipeline.n_sweep(
             source_paths=source_paths,
@@ -425,19 +319,16 @@ def register(mcp, ctx: ToolContext) -> None:
         region_filter: Optional[str] = None,
         force_memory: bool = False, mixed_ok: bool = False,
     ) -> str:
-        """The whole pipeline in ONE call: N dumps + one oracle -> verdict (+ plugin).
+        """Run the analysis pipeline and save its artifacts.
 
-        consensus -> search_reduce -> brute_force -> escalate (after a miss) ->
-        [n_sweep when ``nsweep_n_values``] -> emit_plugin, written to ``output_dir``
-        (the web pipeline's stages and artifacts). Exactly one oracle:
-        ``oracle_path`` (+ ``oracle_config`` / ``oracle_config_path``), a
-        first-party format oracle ``oracle_kind`` (+ ``oracle_sample_path`` /
-        ``oracle_params``; see ``format_oracles``), or ``pcap_path``.
-        ``emit_template="proven"`` (format oracles only, else a named refusal in
-        ``emit.refusal``) emits a plugin that proves the key itself.
-        Read ``verdict_label`` (Recovered / Floor too high / Absent / Inconclusive,
-        or null), ``verdict_source``, ``verified_count``, ``hits``, ``plugin_path``
-        and ``emit``. Seconds to minutes.
+        Supply exactly one oracle source: a script, a built-in format
+        oracle, or a packet capture. Optional stages include escalation,
+        N-sweep, and plugin generation. The proven plugin template
+        requires a first-party format oracle. An unavailable template
+        is reported under ``emit.refusal``.
+
+        Read the verdict source, verification count, and hit evidence
+        with the verdict label.
         """
         return json.dumps(tools_pipeline_run.pipeline_run(
             dump_paths=dump_paths, output_dir=output_dir,

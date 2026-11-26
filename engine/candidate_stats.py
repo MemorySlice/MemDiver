@@ -324,16 +324,11 @@ def floor_ladder(wvar: np.ndarray, ladder: Sequence[float] = DEFAULT_LADDER,
 
 
 def kneedle_descending(ladder: Sequence[float], counts: Sequence[int]) -> float:
-    """Return the DEEPEST floor just ABOVE the heap-noise explosion.
+    """Return the higher floor beside the largest increase in candidate count.
 
-    As phi descends the candidate count is non-decreasing; the heap-noise onset
-    is the step with the largest count gain. We return the higher-phi side of
-    that step — the deepest practical floor that still excludes the explosion,
-    while retaining everything above it (incl. a diluted key in the bulk).
-
-    Corrects the user's original 'highest floor with stable candidates' rule,
-    which would lock onto fresh clutter at the ceiling and exclude the diluted
-    key (which lives below it, in the bulk).
+    The ladder lowers the floor in steps. Choose the last floor before the
+    steepest increase. If there is no qualifying increase, return the
+    lowest floor in the ladder.
     """
     phis = np.asarray(ladder, dtype=np.float64)
     counts = np.asarray(counts, dtype=np.float64)

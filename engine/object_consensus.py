@@ -1,21 +1,8 @@
-"""Object-level consensus: lay paired objects end to end into one synthetic slab.
+"""Build consensus over paired byte ranges across captures.
 
-An *object alignment* pairs one byte range per dump (a Scudo chunk paired by
-header signature, a heap object paired by pointer propagation, ...) instead of
-pairing dumps by position. Whatever produced the pairing, the consensus it
-feeds is built the same way, and that shared step lives here:
-
-* every :class:`~memdiver.core.region_align.AlignedSlice` becomes one
-  ``msl_layout`` row ``(slab_offset, length, [va per dump])``;
-* its bytes occupy a contiguous slab range whose ``variance`` is the per-byte
-  variance across the dumps and whose ``reference_bytes`` are the first dump's
-  bytes -- exactly the shape :meth:`ConsensusVector._adopt_aligned` produces for
-  a positional build, so the 4-state classification, ranking, overlay and the
-  per-member VA jumps work on it unchanged.
-
-Extracted from :func:`memdiver.engine.scudo_chunk_consensus._assemble_vector`;
-the Scudo build calls :func:`build_object_vector` and its output is pinned
-byte-identical (``tests/test_object_consensus.py``).
+Each aligned slice contributes one slab range and a layout row with
+the address in each capture. The slab stores the first capture's bytes
+as the reference and per-byte variance across all member captures.
 """
 
 from __future__ import annotations
@@ -60,10 +47,10 @@ def _segment_variance(data: Sequence[bytes]) -> np.ndarray:
 def _lay_out(
     slices: Sequence[AlignedSlice], base: int = 0,
 ) -> Tuple[np.ndarray, bytes, List[LayoutRow], List[ObjectSegment]]:
-    """Variance, reference bytes, layout rows and segments of the slab.
+    """Compute slab variance, reference bytes, layout rows, and segment summaries.
 
-    Rows and segments are numbered from slab offset *base* (0 = a slab of
-    their own); the arrays always cover the slices only.
+    Start layout and segment offsets at *base*. The returned arrays
+    contain only the supplied slices.
     """
     total = slab_length(slices)
     variance = np.zeros(total, dtype=np.float32)
@@ -114,14 +101,11 @@ def build_object_vector(
 
 def append_object_rows(cm: ConsensusVector,
                        slices: Sequence[AlignedSlice]) -> List[ObjectSegment]:
-    """Append the paired *slices* after *cm*'s existing slab, in order.
+    """Add paired slices to the end of the slab in input order.
 
-    The positional slab keeps its offsets; the new rows start at the old
-    ``cm.size`` and join ``cm.msl_layout``, so the VA <-> slab walks (overlay,
-    ``class_window_va``, per-member VA jumps) resolve them like any other
-    row. ``variance`` / ``reference_bytes`` / ``size`` grow accordingly; the
-    caller re-classifies (``build_from_sources`` does so last). The coordinate
-    caches are dropped because they described the old layout.
+    Update variance, reference bytes, size, and layout while keeping
+    existing offsets. Clear the cached coordinate indexes. The caller
+    must recompute classifications.
     """
     base = int(cm.size)
     variance, reference, layout, segments = _lay_out(slices, base)

@@ -1,27 +1,9 @@
-"""Strings table producer: every string of the CAPTURED bytes, one row each.
+"""Extract printable strings from captured bytes and report their locations.
 
-The ``strings.table`` capability. It reuses :func:`memdiver.core.strings.extract_strings`
-(ASCII / UTF-8) and its UTF-16LE sibling per captured run, with the same scan plan
-(:mod:`memdiver.app.scan_plan`) the key finders use:
-
-* **P2, every address carries its coordinate system.** A row's ``addr`` is in the
-  scanned ``view`` and names its ``space`` plus a full ``location`` dict.
-* **P3, coverage is part of the answer; absent bytes are never zeros.** Only
-  CAPTURED runs are read, one VA-contiguous run at a time, so a string is never
-  joined across a capture gap. ``coverage`` reports what was scanned; a ``limit``
-  that cuts the result sets ``truncated`` and stops the scan.
-* **Interpretations live in the case.** With ``case_dir`` the rows become the
-  ``strings`` table; the ``strings_iocs`` saved query
-  (:mod:`memdiver.analysis.queries.strings`) then extracts IOC columns in DuckDB.
-
-Rows also carry ``iocs`` (the IOC kinds that match, from the same patterns) so a
-surface can badge them without a case. The badges are computed from the STORED
-(possibly cut) ``value``, so they always agree with what the ``strings_iocs`` query
-extracts from the case table: an IOC beyond the cut is not badged (``value_truncated``
-tells the reader the row is partial). A ``value`` longer than
-:data:`MAX_VALUE_CHARS` is cut and says so (``value_truncated``); ``length``
-stays the true character count. A string longer than the window overlap that
-straddles two read windows is reported clipped (``coverage.clipped_strings``).
+Search one captured run at a time. Report missing data, short reads,
+and row truncation in the result. A long string can be clipped at a
+read boundary. The value preview has its own truncation flag.
+Indicators are derived from the stored preview.
 """
 
 from __future__ import annotations
@@ -97,12 +79,7 @@ def _matches(data: bytes, encodings: Sequence[str], min_len: int) -> list:
 
 
 def _ioc_fields(stored: str) -> Dict[str, Any]:
-    """A row's IOC columns, every pattern run ONCE over *stored*.
-
-    Same answers as ``ioc_kinds`` / ``ioc_ambiguity`` / ``oid_like_values`` of
-    :mod:`memdiver.analysis.queries.strings`, which would each re-run the ``ipv4``
-    pattern; here the ``ipv4`` hits of one :func:`ioc_matches` pass feed all three.
-    """
+    """Match indicators in the stored value and report ambiguous OID-like addresses."""
     from memdiver.analysis.queries.strings import OID_LIKE, ioc_matches, oid_prefix_of
 
     matches = ioc_matches(stored)
@@ -147,7 +124,7 @@ def _window_rows(plan: Any, seg: Any, window: int, data: bytes, last: bool,
 def _scan_segment(plan: Any, seg: Any, encodings: Sequence[str], min_len: int,
                   regions: Any, limit: int, scan: _Scan,
                   progress: Optional[ProgressFn], total: int) -> bool:
-    """Scan one captured run; ``False`` once the row limit stopped the scan."""
+    """Scan one run and return false if the row limit stops collection."""
     scan.runs_scanned += 1
     for win in scan_plan.read_windows(plan, seg):
         scan.short_reads += int(win.short)   # never pad: scan what came back
@@ -221,7 +198,7 @@ OPEN_END = 1 << 62
 
 
 def _region_of(offset: Optional[int], length: Optional[int]) -> Optional[Tuple[int, int]]:
-    """``(offset, length)`` for the surfaces' two optional flags, ``None`` for neither."""
+    """Convert optional offset and length to an open-ended or bounded region."""
     if offset is None and length is None:
         return None
     return (offset or 0, OPEN_END if length is None else length)
@@ -229,7 +206,7 @@ def _region_of(offset: Optional[int], length: Optional[int]) -> Optional[Tuple[i
 
 def _scan_size(dump_path: str, view: Optional[str] = None,
                region: Optional[Tuple[int, int]] = None) -> int:
-    """Captured bytes a scan would read (run tables only); used to pick sync/job."""
+    """Estimate captured bytes from the run table without reading their content."""
     offset, length = region if region else (None, None)
     return scan_plan.scan_size(dump_path, view, offset, length, check=_check_view)
 
@@ -240,17 +217,12 @@ def strings_table_result(
     encodings: Sequence[str] = DEFAULT_ENCODINGS, limit: int = DEFAULT_LIMIT,
     case_dir: Optional[str] = None, progress: Optional[ProgressFn] = None,
 ) -> "ServiceResult":
-    """One row per printable string in the CAPTURED bytes of a dump.
+    """Return printable strings in the selected view and region.
 
-    ``view`` / ``region`` ``(offset, length)`` select the window in the view's
-    coordinates (default ``va`` for an ``.msl`` / ``.mdview``, ``raw`` for a flat
-    file; ``vas`` is also offered for an ``.msl``). ``encodings``: ``ascii``,
-    ``utf-8``, ``utf16le``. Each row: ``addr`` + ``space`` + ``location``,
-    ``encoding``, ``length`` (characters), ``byte_length``, ``value``, ``iocs``,
-    ``va``, ``vas_offset`` and ``region`` (``start``/``end``/``perms``/``path``
-    when known). Strings never cross a capture gap. ``truncated`` says whether
-    ``limit`` cut the rows; ``coverage`` says what was read. With ``case_dir`` the
-    rows become the ``strings`` table (query it with the ``strings_iocs`` saved query).
+    Each row includes its location, encoding, character and byte
+    lengths, value, and indicator metadata. Strings cannot cross
+    capture gaps. Read coverage and truncation with the rows.
+    With *case_dir*, save the rows as the case's strings table.
     """
     from memdiver.core.dump_source import open_dump
 

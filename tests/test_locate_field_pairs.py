@@ -1,32 +1,12 @@
-"""C3 — ``analysis.locate_field_pairs`` on all four surfaces.
+"""Check packet-capture field lookup across several dump and capture pairs.
 
-``locate_key`` already searches N dumps — for ONE needle. That is the right
-question for a single session under investigation and the wrong one for a
-corpus: 40 runs of the same client each negotiated their own handshake, so one
-client random answers about 39 runs it was never in. ``locate_field_across_pairs``
-asks the question that scales instead: *for each dump, is the ``field_id`` of the
-capture that belongs to THAT dump present in it, and where?*
+Supply explicit pairs or discover a capture for each supplied dump.
+A pair with no capture is unpaired. A capture with no usable field is
+unresolved. Only a search can establish a measured absence.
 
-What these tests pin, in order:
-
-* the exactly-one-of guard over ``pairs`` / ``dump_paths`` — both forms, and
-  neither, are refused BY NAME rather than resolved by precedence;
-* the three-valued pair model, which is the whole capability: a dump with no
-  capture is a typed ``pairing: "unpaired"`` ROW and a capture that yields no
-  usable field is ``"field_unresolved"``, and NEITHER is a zero-hit row.
-  "Absent" (we looked and it is not there) and "never searched" (we could not
-  look) must stay distinguishable, or every survival ratio computed from the
-  result is over a silently deflated denominator;
-* the ``status``/``location`` biconditional, ``_pair_row``'s lifted version of
-  ``DumpKeyLocation``'s ``status``/``present`` rule;
-* that the discovery form reuses the ONE run-discovery walker, and that the
-  sibling probe appended to it cannot change a conventional run's answer;
-* the four surfaces routing to one producer, and the real corpus proving the
-  whole thing on a run of ten dumps and a real capture, with NO key log read.
-
-The synthetic captures are handshake-only (ClientHello + ServerHello +
-ChangeCipherSpec), so this module needs ``dpkt`` but not ``cryptography``: the
-field extractor parses handshakes, and no record is ever decrypted here.
+The fixtures use handshake-only captures and require dpkt. The corpus
+checks use each run's own capture. The library, CLI, web, and MCP tests
+check how each surface exposes pairing and location results.
 """
 
 from __future__ import annotations
@@ -184,9 +164,7 @@ def _random(seed: int) -> bytes:
 # --------------------------------------------------------------------------- #
 
 def test_both_input_forms_is_refused_naming_both(tmp_path):
-    """No precedence: a caller sending both forms believes something specific
-    about which capture each dump is matched against, and honouring one
-    silently would produce a confident census read from the wrong capture."""
+    """Reject the request when it supplies both input forms. Name both forms in the error."""
     run = make_run(tmp_path, "run_1", _random(1))
     with pytest.raises(CapabilityError) as excinfo:
         locate_field_across_pairs(
@@ -201,8 +179,7 @@ def test_both_input_forms_is_refused_naming_both(tmp_path):
 
 
 def test_neither_input_form_is_refused_naming_both():
-    """The other half of the same guard — and it names the two forms rather
-    than saying "missing argument", so the fix is readable from the message."""
+    """Reject the request when it supplies neither input form. Name both forms in the error."""
     with pytest.raises(CapabilityError) as excinfo:
         locate_field_across_pairs()
     assert excinfo.value.category is ErrorCategory.INVALID_INPUT
@@ -212,9 +189,7 @@ def test_neither_input_form_is_refused_naming_both():
 
 @pytest.mark.parametrize("kwargs", [{"pairs": []}, {"dump_paths": []}])
 def test_an_empty_supplied_sequence_is_a_precondition(kwargs):
-    """``pairs=[]`` is SUPPLIED-but-empty, not "not supplied": it passes the
-    exactly-one-of guard and fails on the count, so the message is about the
-    empty list rather than about which form to use."""
+    """Report an empty supplied list as a count precondition error."""
     with pytest.raises(CapabilityError) as excinfo:
         locate_field_across_pairs(**kwargs)
     assert excinfo.value.category is ErrorCategory.PRECONDITION
@@ -311,10 +286,11 @@ def test_a_missing_explicit_capture_is_not_found(tmp_path):
 # --------------------------------------------------------------------------- #
 
 def test_discovery_pairs_each_dump_with_its_own_run_capture(tmp_path):
-    """THE capability. Three runs, three different client randoms, three
-    captures — and each dump is searched for ITS run's random, not for one
-    needle picked for all of them. A single-needle search would find one of
-    the three and report the other two absent."""
+    """Search each dump for the ClientHello random from its own run.
+
+    Use three runs with distinct captures and distinct random values.
+    Each paired search must find the value for that run.
+    """
     runs = [make_run(tmp_path, f"run_{i}", _random(i)) for i in (1, 2, 3)]
     dumps = [str(run / "phase_a.dump") for run in runs]
 
@@ -419,10 +395,10 @@ def test_find_capture_for_never_raises_on_a_missing_directory():
 # --------------------------------------------------------------------------- #
 
 def test_an_unpaired_dump_is_a_typed_row_not_an_absence(tmp_path):
-    """A dump with no capture had NO NEEDLE, so nothing was searched. It is a
-    row with ``pairing: "unpaired"``, an empty ``needle_hex`` and a NULL
-    ``location`` — never a zero-hit row, which would claim an absence over
-    bytes nobody read."""
+    """Report a dump without a capture as unpaired and unsearched.
+
+    The row has an empty needle and no location result.
+    """
     orphan = write_dump(tmp_path / "lonely" / "a.dump", _random(1))
 
     payload = locate_field_across_pairs(dump_paths=[str(orphan)])
@@ -461,10 +437,11 @@ def test_an_unreadable_capture_is_unpaired_not_absent(tmp_path):
 
 
 def test_an_unpaired_dump_does_not_deflate_the_denominator(tmp_path):
-    """The reason the row exists. Two dumps, one paired and holding the field,
-    one unpaired: the honest survival statement is 1 of 1 SEARCHED with the
-    second UNKNOWN, and every count in ``counts`` is over a stated
-    denominator."""
+    """Count only searched pairs in the survival denominator.
+
+    One of the two dumps has a usable capture and contains the field.
+    The other is unpaired, so the result is one hit in one search.
+    """
     paired = make_run(tmp_path, "run_1", _random(1))
     orphan = write_dump(tmp_path / "lonely" / "b.dump", _random(2))
 
@@ -483,10 +460,11 @@ def test_an_unpaired_dump_does_not_deflate_the_denominator(tmp_path):
 
 
 def test_a_mismatched_pair_is_a_measured_absence(tmp_path):
-    """The counter-case to "unpaired": a dump paired with a capture whose
-    client random it genuinely does not contain WAS searched, so it is an
-    absence — a real finding over a known denominator, and it must not be
-    confused with the unsearched rows above."""
+    """Report measured absence for a searched pair without the field.
+
+    The dump and capture are both available. Searching the dump for
+    that capture's field gives zero hits.
+    """
     dump = write_dump(tmp_path / "a.dump", _random(1))
     other = write_capture(tmp_path / "other.pcap", _random(2))
 
@@ -506,8 +484,7 @@ def test_a_mismatched_pair_is_a_measured_absence(tmp_path):
 
 
 def test_partial_survival_is_reported_as_evidence(tmp_path):
-    """The normal shape of a real value across a process lifecycle, and the
-    shape the reference corpus actually has (6 of 10)."""
+    """Report partial survival when two of four searched pairs contain the field."""
     present = [make_run(tmp_path, f"live_{i}", _random(i)) for i in (1, 2)]
     absent = [make_run(tmp_path, f"wiped_{i}", _random(i), present=False)
               for i in (3, 4)]
@@ -544,10 +521,7 @@ def test_a_capture_without_the_field_is_field_unresolved_not_a_zero_hit(tmp_path
 
 
 def test_a_non_searchable_field_is_refused_per_pair(tmp_path):
-    """C2's searchable gate, reused verbatim: a 2-byte ``cipher_suite`` occurs
-    everywhere in any real dump, so a hit on it carries no information. The
-    refusal becomes a row rather than an exception, so one bad field does not
-    discard the census for the rest of the set."""
+    """Report field resolution failure for a field that cannot be searched."""
     run = make_run(tmp_path, "run_1", _random(1))
 
     payload = locate_field_across_pairs(
@@ -618,8 +592,7 @@ def test_client_random_selects_one_session_of_a_multi_session_capture(tmp_path):
 
 
 def test_every_row_honours_the_status_location_biconditional(tmp_path):
-    """``location`` is non-NULL if and ONLY IF ``status == "searched"``, over a
-    set containing all three statuses at once."""
+    """Return a location result exactly when the row was searched."""
     searched = make_run(tmp_path, "run_1", _random(1))
     orphan = write_dump(tmp_path / "lonely" / "b.dump", _random(2))
     no_field = make_run(tmp_path, "run_3", _random(3))
@@ -663,8 +636,7 @@ def test_one_capture_for_n_dumps_is_reported_as_a_shared_capture(tmp_path):
 
 
 def test_agreeing_offsets_report_a_common_offset(tmp_path):
-    """The genuinely new cross-pair fact: independent sessions landing their
-    field at the SAME offset is what makes an offset-based rule generalise."""
+    """Report the common offset when the paired searches agree."""
     runs = [make_run(tmp_path, f"run_{i}", _random(i)) for i in (1, 2, 3)]
 
     payload = locate_field_across_pairs(
@@ -676,8 +648,7 @@ def test_agreeing_offsets_report_a_common_offset(tmp_path):
 
 
 def test_drifting_offsets_report_no_common_offset(tmp_path):
-    """...and when they do not agree, no single offset generalises, which is
-    reported rather than papered over with a first/modal value."""
+    """Report offset drift and omit the common offset when paired results disagree."""
     first = tmp_path / "run_1"
     write_dump(first / "a.dump", _random(1), offset=_PLANT_OFFSET)
     write_capture(first / "run_data" / "traffic.pcap", _random(1))
@@ -964,15 +935,10 @@ def test_cli_accepts_inline_pairs_json(tmp_path):
 
 
 def test_cli_accepts_an_inline_pairing_longer_than_a_path(tmp_path):
-    """The inline form must survive a pairing too long to be a path at all.
+    """Accept an inline pairing after the filesystem path check fails.
 
-    ``Path(raw).is_file()`` RAISES ``OSError`` ENAMETOOLONG rather than
-    returning ``False`` once the value exceeds the filesystem's limits, so
-    before the guard a legitimate multi-pair ``--pairs '[{...}]'`` — the very
-    case the flag's "far too long to type" doc describes — died with a
-    traceback instead of parsing. Eight pairs of real absolute paths clears
-    ``PATH_MAX`` comfortably; the assertion on the length keeps the test from
-    passing vacuously if a future tmp layout got shorter.
+    Supply eight pairs of absolute paths as JSON. Require a string longer
+    than 255 characters and check that the explicit search finds all eight.
     """
     pairs = []
     for index in range(8):
@@ -1011,9 +977,7 @@ def test_cli_rejects_pairs_that_are_not_a_list(tmp_path):
 
 
 def test_cli_refuses_pairs_together_with_positional_dumps(tmp_path):
-    """--pairs drops the positional dumps to ``None`` rather than passing an
-    empty list, so the producer sees exactly one form... and a caller giving
-    BOTH still reaches the producer's own both-forms refusal."""
+    """Use the explicit pairs when the CLI also receives positional dump paths."""
     dump = write_dump(tmp_path / "cli_both.dump", _random(1))
     capture = write_capture(tmp_path / "cli_both.pcap", _random(1))
     inline = json.dumps([{"dump_path": str(dump), "pcap_path": str(capture)}])

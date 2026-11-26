@@ -34,7 +34,11 @@ def register_value(register: Any) -> Any:
 
 
 def role_register(thread: Any, role: int) -> Optional[int]:
-    """Value of the register flagged ``role`` (else one of its conventional names)."""
+    """Find an integer register for the program counter, stack pointer or frame pointer.
+
+    Try the specified role bit before checking conventional register names.
+    Return ``None`` if both checks fail.
+    """
     for register in thread.registers:
         if register.flags & role and register.width <= MAX_INTEGER_WIDTH:
             return register_value(register)
@@ -46,6 +50,7 @@ def role_register(thread: Any, role: int) -> Optional[int]:
 
 
 def registers_text(thread: Any) -> str:
+    """Format each register as a space-separated ``name=hex`` field."""
     parts = []
     for register in thread.registers:
         value = register_value(register)
@@ -55,6 +60,7 @@ def registers_text(thread: Any) -> str:
 
 
 def flags_text(flags: int) -> str:
+    """Return comma-separated names of recognized thread flags, or ``-``."""
     return ",".join(name for bit, name in THREAD_FLAGS if flags & bit) or "-"
 
 

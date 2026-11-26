@@ -1,14 +1,4 @@
-"""Protocol descriptors and registry for multi-protocol support.
-
-This module stays in core as the STABLE-CODE registry: protocol names,
-versions, and secret-type keys are domain data, not UI text. The embedded
-English ``display_labels``/``short_labels`` dicts are the DEFAULT (English)
-display catalog kept here alongside their codes for convenience. Localization,
-when added, would override these at the presentation layer
-(``memdiver.presentation.labels``) rather than in core. The presentation label
-helpers read this registry via a presentation->core import (the correct
-direction); core must never import from presentation.
-"""
+"""Register protocol names, versions, secret type codes, and default labels."""
 
 import logging
 from dataclasses import dataclass, field
@@ -19,7 +9,7 @@ logger = logging.getLogger("memdiver.core.protocols")
 
 @dataclass
 class ProtocolDescriptor:
-    """Describes a cryptographic protocol's metadata for discovery and display."""
+    """Describe a protocol's versions, secret types, and display labels."""
     name: str
     versions: List[str]
     secret_types: Dict[str, Set[str]]
@@ -65,7 +55,7 @@ class ProtocolRegistry:
     def lookup_label(
         self, secret_type: str, version: str, short: bool = False,
     ) -> Optional[str]:
-        """Search all protocols for a display label matching (secret_type, version)."""
+        """Return the first matching label in registry order, or ``None``."""
         method = "get_short_label" if short else "get_display_label"
         for desc in self._protocols.values():
             label = getattr(desc, method)(secret_type, version)

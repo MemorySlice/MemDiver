@@ -111,10 +111,31 @@
     "infoTitle": "What each mode adds",
     "changed": "Switched to {{name}}. Algorithm selection reset to mode defaults.",
     "undo": "Undo",
-    "features": {
-      "verification": "Analysis, results, strings, key verification and the pipeline.",
-      "exploration": "Entropy, consensus, live consensus, variance, convergence, VAS, Architect and experiments.",
-      "heap": "Allocator overview, chunks, size histogram and free lists."
+    "comparison": {
+      "panels": {
+        "label": "Bottom panel",
+        "verification": "Analysis, Results, Strings, Verify Key and Key hunt runs",
+        "exploration": "Adds Entropy, Consensus, Live Consensus, Variance, Convergence, VAS, Architect and Experiment",
+        "heap": "Adds chunks, size histogram, free lists and chunk inspector"
+      },
+      "algorithms": {
+        "label": "Algorithms",
+        "verification": "Entropy scan, Pattern match, Change point, Structure scan, User regex and Exact match",
+        "exploration": "Adds Differential and Constraint validator when their inputs are available",
+        "heap": "Same as Exploration"
+      },
+      "dumps": {
+        "label": "Dumps sidebar",
+        "verification": "Select and inspect dumps",
+        "exploration": "Adds scoped consensus, ASLR normalization and consensus overlay",
+        "heap": "Adds the Heap overview"
+      },
+      "hex": {
+        "label": "Hex viewer",
+        "verification": "Shared viewer and comparison tools",
+        "exploration": "Adds consensus controls above the hex viewer",
+        "heap": "Adds the heap layer, enabled by default"
+      }
     },
     "verification": "Validate known patterns with focused algorithms and quick feedback.",
     "exploration": "Full discovery toolkit — all algorithms, entropy visualization, cross-dump consensus.",

@@ -2,7 +2,7 @@ import { useTranslation } from "react-i18next";
 
 import type { AgentStatus } from "@/api/agent";
 
-export function AgentStatusBanner({ status, error }: { status: AgentStatus | null; error: string | null }) {
+export function AgentStatusBanner({ status, error, onRefresh }: { status: AgentStatus | null; error: string | null; onRefresh?: () => Promise<void> }) {
   const { t } = useTranslation("agent");
   const note = "text-xs p-2 rounded border";
   if (error) return <p role="alert" className={note} style={{ borderColor: "var(--md-accent-red)" }}>{t("status.unreachable", { error })}</p>;
@@ -26,6 +26,28 @@ export function AgentStatusBanner({ status, error }: { status: AgentStatus | nul
           )}
         </div>
       )}
+      {!status.available && onRefresh && <div className="space-y-3 text-xs">
+        <h3 className="text-sm font-semibold">{t("status.setupTitle")}</h3>
+        <ol className="space-y-2">
+          <li className="md-panel space-y-1 rounded-lg border border-[var(--md-border)] p-3">
+            <h4 className="font-semibold">{t("status.setupInstallTitle")}</h4>
+            <p>{t("status.setupInstall")}</p>
+          </li>
+          <li className="md-panel space-y-1 rounded-lg border border-[var(--md-border)] p-3">
+            <h4 className="font-semibold">{t("status.setupCredentialsTitle")}</h4>
+            <p>{t(claudeProvider ? "status.setupClaudeCredentials" : "status.setupCredentials")}</p>
+          </li>
+          <li className="md-panel space-y-1 rounded-lg border border-[var(--md-border)] p-3">
+            <h4 className="font-semibold">{t("status.setupRestartTitle")}</h4>
+            <p>{t("status.setupRestart")} <code>memdiver web</code></p>
+          </li>
+        </ol>
+        <button type="button" className="rounded border border-[var(--md-border)] px-2 py-1"
+          onClick={() => void onRefresh()}>{t("status.setupRefresh")}</button>
+        <p className="md-panel rounded-lg border border-[var(--md-border)] p-3">
+          {t("status.setupExternal")} <code>memdiver mcp</code>
+        </p>
+      </div>}
       {status.available && !status.credentials && status.backend === "sdk" && claudeProvider && (
         <p role="alert" className={note} style={{ borderColor: "var(--md-accent-orange)" }}>{t("status.noCredentials")}</p>
       )}

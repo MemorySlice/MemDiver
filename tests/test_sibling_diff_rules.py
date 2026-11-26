@@ -1,8 +1,7 @@
-"""Pure rules of the in-image sibling differential (core/image/sibling_diff.py, plan R3).
+"""Check the sibling selection, alignment, and frame-class rules.
 
-Group/member selection, the regime chosen from the sibling SHAPE (never VA for a
-separately exec'd group, even with identical layouts: capture v2c lineage L1), and the
-taxonomy of a region from its members' frame share classes. No image needed.
+Cover separately executed processes with identical layouts.
+The tests use synthetic data and need no memory image.
 """
 
 from types import SimpleNamespace
@@ -92,8 +91,10 @@ def test_layouts_differ_over_the_selected_members_only():
     ("conflict", False, R.REASON_CONFLICT_TIE_BREAK),
 ])
 def test_default_regime_is_module_relative_for_every_shape(shape, differ, reason):
-    """User decision R3: module_relative (+ propagation) for every shape, forked included;
-    the shape and a reason are still reported."""
+    """Check that every group shape uses module-relative alignment by default.
+
+    The report still identifies the shape and the selected reason.
+    """
     decision = R.choose_regime(shape, differ)
     assert (decision.regime, decision.reason) == ("module_relative", reason)
     assert "recommended" not in decision.to_dict()

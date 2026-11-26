@@ -1,20 +1,10 @@
-"""S4 real-data run of ``frames="private"`` consensus on capture v2b (plan S4, in-image differential).
+"""Check private-frame consensus on sibling process views in capture v2b.
 
-``MEMDIVER_SECRETS_CORPUS`` = absolute path of the acquired-secrets capture dir (unset ->
-skipped). Stem ``ubuntu-24.04-secrets-x86-4level-v2b_6.8.0-136-generic``; ground truth is
-the sidecar's ``siblings[]`` (per member: the VA of every occurrence of a per-session
-secret, all 32-byte keys).
-
-Per group (sessions only, listeners/monitors left out) it builds the consensus over the
-members' process views with ``frames="all"`` and ``frames="private"`` and prints, with
-``-s``: the alignment method, bytes compared, the excluded share-class breakdown, and for
-every ground-truth secret occurrence: its share class, whether its bytes are in the
-compared slab at all, and how many of them are KEY_CANDIDATE.
-
-Asserted (measured, not assumed):
-  * ``frames="all"`` equals the default build;
-  * private compares fewer bytes than all, under the expected regime per group;
-  * every ground-truth occurrence lies in a private frame (C-SIB1 seen from the consensus).
+Compare all-frame consensus with private-frame consensus for the
+session processes. The default must agree with the explicit
+all-frame build. The private build must compare fewer bytes.
+Use the sidecar to check that each known secret occurrence is
+in a private frame. Set ``MEMDIVER_SECRETS_CORPUS`` for the capture.
 """
 
 import collections

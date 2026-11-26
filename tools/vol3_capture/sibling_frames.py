@@ -84,7 +84,7 @@ def decode_kpageflags(flags: int) -> list[str]:
 
 
 def parse_maps(text: str) -> list[dict]:
-    """/proc/<pid>/maps lines -> [{start, end, perms, offset, inode, path}]."""
+    """Parse mapping bounds, permissions, file offsets, inodes and paths."""
     out = []
     for line in text.splitlines():
         parts = line.split(None, 5)
@@ -103,7 +103,7 @@ def rw_private_or_shared(mapping: dict) -> bool:
 
 
 def parse_smaps_rollup(text: str) -> dict:
-    """``Key:   N kB`` lines -> {key: N}; the range header is kept as ``range``."""
+    """Read counters in kB and keep the mapping range if the header supplies it."""
     out: dict = {}
     for line in text.splitlines():
         if ":" not in line:

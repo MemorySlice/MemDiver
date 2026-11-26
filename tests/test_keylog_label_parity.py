@@ -1,16 +1,7 @@
-"""Frontend<->backend parity for the canonical NSS key-log secret labels.
+"""Check the NSS key-log labels across the composer and the exporter.
 
-The composer UI keeps a hand-maintained mirror of the secret-type labels the
-exporter understands in ``frontend/src/api/keylog-labels.ts`` (there is no build
-step wiring the TS enum to Python). This test ties that mirror to the backend
-truth so a label added/renamed/removed on one side but not the other fails CI
-loudly instead of silently offering the composer a label the exporter rejects
-(or hiding a label it accepts).
-
-Backend truth for the TLS protocol's secret-type keys lives in two places that
-must themselves agree:
-  * ``core/protocols.py``          — ``TLS_DESCRIPTOR.secret_types`` (the registry)
-  * ``core/keylog_templates.py``   — ``TLS12_TEMPLATE`` + ``TLS13_TEMPLATE``
+Compare the frontend labels with the TLS protocol descriptor and
+the TLS 1.2 and TLS 1.3 exporter templates.
 """
 
 from __future__ import annotations

@@ -1,7 +1,7 @@
-"""MSL-specific consensus building with ASLR-aware region alignment.
+"""Build MSL consensus over aligned captured pages.
 
-Separated from consensus.py to stay within the 200-line file limit.
-Delegates region alignment to core/region_align.py.
+Align pages by region key and page offset before computing variance.
+The result records how many input bytes the comparison covers.
 """
 
 from __future__ import annotations
@@ -254,6 +254,22 @@ class MslIncrementalBuilder:
                 for e in self._layout
             ])
         return self._aligned
+
+    def reference_locations(self) -> List[Tuple[int, int, str, int, int]]:
+        """Contiguous ranges in the first source that back the aligned slab."""
+        source = self._sources[0]
+        regions = build_dump_region_map(0, source.get_reader(), metadata_only=True,
+                                        region_filter=_source_filter(source, self._region_filter)).regions
+        ranges: List[Tuple[int, int, str, int, int]] = []
+        for entry in self._layout:
+            va = regions[entry.key].source_base_addr + entry.page_offset
+            if ranges:
+                start, size, region, base, region_offset = ranges[-1]
+                if region == entry.key and start + size == entry.slab_offset and base + size == va:
+                    ranges[-1] = (start, size + entry.page_size, region, base, region_offset)
+                    continue
+            ranges.append((entry.slab_offset, entry.page_size, entry.key, va, entry.page_offset))
+        return ranges
 
     def _materialize_slab(self, dump_index: int) -> bytearray:
         """Read one source's aligned slab straight from its page references.

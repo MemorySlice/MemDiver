@@ -1,43 +1,14 @@
-"""Derive a bundled oracle example's config from the dumps already selected.
+"""Suggest oracle settings from the selected captures.
 
-A BYO oracle example ships a `.toml` template with a hole in it: the gocryptfs
-one needs ``sample_ciphertext``, "a file encrypted by the same gocryptfs
-instance whose master key we're recovering". In the web wizard the analyst has
-already pointed at the dumps of that instance, and the corpus declares the
-vault right beside them (``meta.json``'s ``vault_cipher_dir``), so asking the
-analyst to retype an absolute path is asking them to restate something the
-dataset already knows.
+Bundled examples can use a ``[memdiver]`` table to declare autofill rules
+and a required cipher. The oracle configuration excludes that table.
+The example config uses metadata from the first selected dump because
+the candidate bytes are taken from that reference.
 
-This module reads the example's reserved ``[memdiver]`` table -- automation
-metadata that is NOT part of the oracle's own config -- and turns it into a
-suggestion the presenter can prefill. Two measured facts shape every decision
-here:
-
-1. **Only ``source_paths[0]`` is ever verified.** ``engine/nsweep.py:165-167``
-   binds ``reference = sources[0].read_all()[:size]`` once, outside the N loop,
-   and every hit's key bytes are sliced out of that one array
-   (``engine/brute_force.py:628-634``); the web pipeline likewise caches
-   ``reference_bytes`` from the first folded source
-   (``app/pipeline/pipeline_runner.py:278,297``). Each corpus run has its own
-   password and therefore its own master key, so a ciphertext taken from any
-   run but the first dump's would decrypt under a key that is never a candidate:
-   zero hits, no error, no clue why. The reference run is the ONLY run whose
-   vault may be used, and a selection spanning several runs is warned about
-   rather than silently averaged.
-
-2. **The bundled gocryptfs oracle is AES-only.** It hardcodes AES-256-GCM
-   (``CONTENT_KEY_INFO = b"AES-GCM file content encryption"``), while 47 of the
-   95 corpus runs are ``xchacha`` -- it raises ``InvalidTag`` for every one of
-   them (the paper's "cipher-mode mismatch -> INCONCLUSIVE"). Prefilling a
-   ciphertext for an xchacha run would manufacture a run that fails everywhere,
-   and that failure is indistinguishable from "the key is not in this dump".
-   So a declared ``requires_cipher`` that the run does not match blocks the
-   suggestion outright and says so, instead of handing back a config that is
-   guaranteed to lie.
-
-Nothing here raises: an absent ``meta.json``, an undeclared vault, an
-unreadable directory or an unknown strategy all mean "nothing to suggest", and
-the analyst simply fills the field by hand as before.
+If the run declares a different cipher from the example's requirement,
+the suggestion explains the mismatch. An unavailable metadata file or
+sample can leave fields empty. Format-oracle suggestions also check
+image views, key hints, and process identity.
 """
 
 from __future__ import annotations
@@ -256,7 +227,7 @@ def cipher_mismatch_reason(required: Optional[str], meta: DatasetMeta) -> Option
 def _warn_on_mixed_runs(
     source_paths: Sequence[str], reference: DatasetMeta, suggestion: ConfigSuggestion
 ) -> None:
-    """Say out loud that a multi-run selection uses ONE run's vault (fact 1)."""
+    """Warn when the metadata names more than one distinct run ID."""
     run_ids = {
         meta.run_id
         for meta in (RunDiscovery.meta_for_dump(path) for path in source_paths)
@@ -317,7 +288,7 @@ def _vault_content_file(
 
 
 def _is_content_file(entry: Path, exclude: Sequence[str]) -> bool:
-    """True for a plain, non-hidden vault file that is not gocryptfs metadata."""
+    """Check for a regular, nonhidden file outside the configured exclusions."""
     return (
         entry.is_file()
         and not entry.name.startswith(".")
@@ -458,16 +429,11 @@ class FormatSuggestion:
 def suggest_format_oracle(
     dump_path: "str | Path", *, image_sample: bool = True, work_dir: "str | Path | None" = None,
 ) -> Tuple[Optional[FormatSuggestion], str]:
-    """Suggest the format oracle for *dump_path*: ``(suggestion, reason)``.
+    """Return the first format-oracle suggestion and its reason.
 
-    ``suggestion`` is ``None`` when no signal names a kind; ``reason`` then
-    says what was looked at. Never raises on unreadable inputs -- each signal
-    that cannot be read is skipped and named in the reason.
-
-    For an ``.mdview`` process view the suggestion's sample is recovered from
-    the image's own page cache (``app.image_vault_sample``): three vol runs, so
-    ``image_sample=False`` skips it. The dump lands under *work_dir* (default:
-    a fresh temp dir).
+    Try image page-cache evidence when enabled, then a declared vault,
+    key hints, and process identity. Skip a signal if it cannot be read.
+    When no signal supplies a suggestion, report the checks that missed.
     """
     path = Path(dump_path).expanduser()
     looked: List[str] = []

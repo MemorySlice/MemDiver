@@ -1,7 +1,4 @@
-"""Pure tool functions for MemDiver — cross-references and structures.
-
-get_cross_references, identify_structure.
-"""
+"""Resolve dump cross-references, structure overlays, and pointer references."""
 
 import logging
 from dataclasses import replace
@@ -69,7 +66,7 @@ def identify_structure(
 
 
 def get_cross_references_result(session: ToolSession, msl_path: str) -> ServiceResult:
-    """ServiceResult producer for :func:`get_cross_references`."""
+    """Return captured cross-reference records for the dump UUID."""
     path = Path(msl_path)
 
     from memdiver.msl.xref_resolver import XrefResolver
@@ -119,10 +116,10 @@ def identify_structure_result(
     protocol: str = "",
     view: Optional[ViewMode] = None,
 ) -> ServiceResult:
-    """ServiceResult producer for :func:`identify_structure`.
+    """Identify a known structure at the requested offset.
 
-    ``view`` names the byte view ``offset`` addresses (a hex-viewer cursor is
-    in the viewer's current view); ``None`` keeps the source default.
+    *view* selects the coordinate system for *offset*. The default uses
+    the source's default byte view.
     """
     from memdiver.core.structure_library import get_structure_library
     from memdiver.core.structure_overlay import (

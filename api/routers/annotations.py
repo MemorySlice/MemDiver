@@ -1,19 +1,9 @@
-"""Annotations router — the versioned analysis record of a capture.
+"""Read and update a capture's versioned annotation record.
 
-The web face of the ``annotations.*`` capabilities; every route is a thin
-adapter over its shared producer in :mod:`memdiver.app.tools_annotations`:
-
-* ``GET  /api/annotations``           — current (or all) entries of a capture.
-* ``POST /api/annotations/add``       — append a new entry.
-* ``POST /api/annotations/supersede`` — replace an entry (fields inherited).
-* ``POST /api/annotations/retract``   — withdraw an entry.
-
-``case_dir`` is REQUIRED (the Case abstraction with a default arrives with
-T1.8). Reads go through the opt-in read-path sandbox (``case_dir`` is in
-``READ_PATH_KEYS``). WRITES are always contained: the case directory must live
-inside the upload directory or the MemDiver home (``~/.memdiver``), exactly the
-always-on write policy the export endpoints apply. Errors use the modern
-contract: a producer's ``CapabilityError`` reaches the global handler.
+Each route takes a case directory and capture ID. When the read sandbox
+is enabled, list requests use its permitted roots. Add, supersede, and
+retract requests require the case directory to be inside a write root.
+The service appends a record for each update.
 """
 
 from __future__ import annotations
@@ -81,11 +71,10 @@ def _write_roots() -> List[Path]:
 
 
 def contained_case_dir(case_dir: str) -> str:
-    """Return ``case_dir`` resolved, or raise 403 if no write root contains it.
+    """Resolve *case_dir* within a configured write root.
 
-    Thin REST adapter over the shared :func:`~memdiver.core.path_sandbox.contain_write_target`:
-    the coded ``CapabilityError`` propagates to the app's global handler, which
-    renders ``{"detail", "error", "code", "category"}`` for a path denial.
+    On path denial, the API error handler returns HTTP 403 with the error
+    code and category.
     """
     return contain_write_target(case_dir, _write_roots(),
                                 field="case_dir / out_path", example_name="out/result")
@@ -94,7 +83,10 @@ def contained_case_dir(case_dir: str) -> str:
 @router.get("")
 def list_annotations(case_dir: str, capture_id: str, kind: Optional[str] = None,
                      include_superseded: bool = False):
-    """Current entries of ``capture_id`` (all of them with ``include_superseded``)."""
+    """List entries for *capture_id* and filter by *kind* if supplied.
+
+    Set *include_superseded* to include historical entries.
+    """
     return tools_annotations.annotations_list_result(
         case_dir, capture_id, kind, include_superseded).payload
 
@@ -109,7 +101,7 @@ def add_annotation(req: AddRequest):
 
 @router.post("/supersede")
 def supersede_annotation(req: SupersedeRequest):
-    """Append an entry replacing ``entry_id``; omitted fields are inherited."""
+    """Append a replacement for the requested entry and inherit omitted fields."""
     changes = req.model_dump(exclude_none=True, include=set(
         tools_annotations.SUPERSEDABLE_FIELDS))
     return tools_annotations.annotations_supersede_result(

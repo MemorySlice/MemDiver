@@ -1,38 +1,9 @@
 /**
- * Example oracle picker.
+ * Show bundled oracle examples and let the analyst register one.
  *
- * Fetches the bundled oracles from ``docs/oracle/examples/`` via
- * ``GET /api/oracles/examples`` and renders them as selectable cards.
- *
- * Each card offers two routes, because analysts want both:
- *
- *  - **Copy it yourself** — clicking the card reports the example to the
- *    parent stage via {@link Props.onSelect}, which surfaces the "copy it from
- *    ``docs/oracle/examples/``, edit it, upload it" hint. This is the right
- *    path when the example is a starting point rather than an answer.
- *  - **Use this example** — registers the bundled file server-side through
- *    ``POST /api/oracles/examples/{filename}/load``, so it becomes a real,
- *    runnable oracle without a round trip through the file system. The card
- *    used to offer only the first route, which read as a dead end: the user
- *    asked for the example and got directions to it.
- *
- * A Shape 1 example takes no configuration and is registered immediately. A
- * Shape 2 example is built from a config, so it reveals a small editor seeded
- * from the example's ``config_template`` first.
- *
- * A template seed is a hint, not an answer, and the editor now says so with
- * the only thing a form can say it with — emptiness. The bundled gocryptfs
- * template names ``${MEMDIVER_FIXTURE_ROOT}/...``: nothing in the product ever
- * expands that, and the file it names exists on nobody's machine. Seeded into
- * the input's *value* it read as a real answer and was submitted verbatim, so
- * every "Load + arm" on a fresh install failed on the server. Such a value now
- * seeds the input's ``placeholder`` instead, and the load buttons stay
- * disabled until the row is answered.
- *
- * The answer itself is rarely something the analyst has to go find: the file a
- * gocryptfs oracle needs is a sibling of the dump they already picked on the
- * dumps step. ``suggestExampleConfig`` derives it from ``sourcePaths`` and the
- * result is prefilled here, with its provenance shown beside it.
+ * Load stateless examples directly. For examples that require
+ * configuration, show the template fields and any suggestions from the
+ * selected dump. Placeholder values remain empty until answered.
  */
 
 import { useEffect, useRef, useState } from "react";

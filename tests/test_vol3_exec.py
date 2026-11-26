@@ -1,10 +1,7 @@
-"""``vol3.exec``: ``engine.vol3_subproc.run_named_plugin`` + ``app.tools_vol3_dev.vol3_exec_result``.
+"""Check Volatility execution with a stub launcher and stock Volatility.
 
-Most tests drive a FAKE ``vol.py`` launcher (``vol_bin=`` + ``vol_python=``) that
-echoes its argv / environment as JSON rows, so argv order, bounds, refusals and
-the ``ok: false`` path run without Volatility 3. Two tests run the real stock
-``vol`` (on ``PATH``): ``msl.info`` over a synthetic ``.msl`` and over the
-gocryptfs corpus ``run_0001`` (skipped without it).
+The stub reports arguments and environment. The real launcher
+runs msl.info against synthetic and recorded MSL inputs.
 """
 
 from __future__ import annotations

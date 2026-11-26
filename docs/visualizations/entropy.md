@@ -5,7 +5,11 @@
 **SPA** (bottom tab `entropy`) · **Marimo** sandbox
 :::
 
-Shannon entropy vs byte offset. For each of ~1500 buckets of window positions the chart draws the min–max band over **every** window in the bucket (step 1) and the maximum as a line, so a lone 32-byte key shows as a spike instead of falling between samples. Shaded bands mark high-entropy regions: runs of windows at or above the threshold covering at least 32 bytes.
+The chart plots Shannon entropy against byte offset. In full resolution
+it measures every window and groups the results into approximately 1,500
+buckets. The band shows each bucket's minimum and maximum. The line shows
+the maximum. Shading marks regions of at least 32 bytes where the measured
+entropy meets the threshold.
 
 **Threshold.** The default is window-aware: 4.5 bits/byte at the default 32-byte window (the same value `entropy_scan` uses), scaled with the expected entropy of random bytes for other windows (16 → 3.63, 64 → 5.31, 256 → 6.61, 1024 → 7.20). A window of *w* bytes can reach at most log2(min(*w*, 256)) bits/byte (5.0 for 32, drawn as a dashed line); the former fixed default 7.5 was unreachable below 182-byte windows and never reported anything. An explicit `threshold` is used as given; if it is unreachable the response says so (`threshold_reachable: false`, warning `threshold_unreachable`) and the chart shows a warning.
 

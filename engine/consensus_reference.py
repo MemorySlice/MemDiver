@@ -23,6 +23,7 @@ ReferenceStatus = Literal[
 
 @dataclass(frozen=True)
 class ReferenceRow:
+    """Describe an aligned object row and its address and length in each member."""
     slab_offset: int
     length: int
     label: str
@@ -32,6 +33,7 @@ class ReferenceRow:
 
 
 def require_reference_propagation(enabled: bool) -> None:
+    """Raise a capability error when the consensus lacks propagation."""
     if not enabled:
         raise CapabilityError(
             "Reference checks require a propagation-enabled consensus",
@@ -48,6 +50,11 @@ NO_HEAP_BOUNDED_ROWS = "consensus.reference_no_heap_bounded_rows"
 
 
 def eligible_rows(consensus: ConsensusVector) -> dict[int, ReferenceRow]:
+    """List the heap-bounded object rows that have matching layout entries.
+
+    Return a dictionary keyed by slab offset. A non-propagated build
+    raises a capability error.
+    """
     require_reference_propagation(consensus.alignment_report.propagation is not None)
     return {
         row.slab_offset: ReferenceRow(
@@ -61,11 +68,9 @@ def eligible_rows(consensus: ConsensusVector) -> dict[int, ReferenceRow]:
 
 
 def _row_vas(consensus: ConsensusVector, slab_offset: int) -> tuple[int, ...] | None:
-    """The member VAs of the layout row that STARTS at *slab_offset*, else ``None``.
+    """Return member addresses for the layout row starting at *slab_offset*.
 
-    Keyed on the slab offset, never on position: a layout row appended after
-    the object rows, or an object row filtered out, must not shift every VA
-    onto its neighbour's row.
+    Return ``None`` if no row starts at that offset.
     """
     index = consensus._layout_row_for_slab(slab_offset)
     if index < 0:
@@ -77,12 +82,11 @@ def _row_vas(consensus: ConsensusVector, slab_offset: int) -> tuple[int, ...] | 
 def empty_reason(
     consensus: ConsensusVector, rows: dict[int, ReferenceRow],
 ) -> dict[str, Any] | None:
-    """Why a propagated build offers no reference rows, when the answer is known.
+    """Explain an empty reference list when all propagated rows lack heap bounds.
 
-    A Windows minidump pairs its heap by a fixed window (no NT / segment heap
-    block bounds the objects), so every propagated row is window-bounded and
-    none is reference-checked. An empty list with no reason would read as "no
-    objects were paired", which is not what happened.
+    A fixed comparison window can align bytes without establishing
+    an object's full extent. This diagnostic reports such rows
+    separately from eligible allocator- or Go-span-bounded rows.
     """
     object_rows = consensus.object_rows
     if rows or not object_rows or any(
@@ -103,6 +107,11 @@ def empty_reason(
 def select_reference(
     rows: dict[int, ReferenceRow], source_row: int, byte_offset: int, target_row: int,
 ) -> tuple[ReferenceRow, ReferenceRow]:
+    """Resolve source and target rows by slab offset.
+
+    Require enough bytes in the source row for an entire pointer at
+    *byte_offset*. Raise a capability error for an invalid selection.
+    """
     if source_row not in rows or target_row not in rows:
         raise CapabilityError(
             "Select source and target slab offsets from this build's reference rows",
@@ -121,7 +130,13 @@ def compare_reference(
     source: ReferenceRow, byte_offset: int, target: ReferenceRow,
     readers: Sequence[MemoryReader],
 ) -> list[tuple[ReferenceStatus, int | None]]:
-    """Return each member's status and interior offset, if observed in the target."""
+    """Read a reference in each source and compare its target offset.
+
+    If the first member points inside its target, use that offset as
+    the comparison value. Report an unavailable comparison value when
+    the first member supplies none. Null values, unreadable fields,
+    and pointers outside the target have separate statuses.
+    """
     reference = None
     results: list[tuple[ReferenceStatus, int | None]] = []
     for index, reader in enumerate(readers):

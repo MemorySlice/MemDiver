@@ -493,7 +493,7 @@ class TestLldbWriteRegions:
         assert sum(r.size for r in regions) == len(data)
 
     def test_uses_only_real_sb_api(self):
-        """Regression: SBProcess has no GetNumMemoryRegions; must use GetMemoryRegions()."""
+        """Use GetMemoryRegions to enumerate LLDB regions."""
         src = _dd.inspect.getsource(_dd.lldb_write_regions)
         assert "GetNumMemoryRegions" not in src
         lldb = _real_lldb_module()

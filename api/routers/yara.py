@@ -1,22 +1,13 @@
-"""YARA editor router — check a rule, scan one dump's captured bytes (``yara.*``).
+"""Check, store, and run YARA rules against individual captures.
 
-The web face of :mod:`memdiver.app.tools_yara`:
+The check route reports compiler errors in a successful response with
+``valid`` set to false. The scan route reads captured bytes in the requested
+view or window. Results include coverage and completion fields. Scans
+above the synchronous byte limit and requests with ``async`` set to true
+return a task ID and status.
 
-* ``POST /api/yara/check`` — compile a rule; a rule that does not compile is a 200 with
-  ``valid: false`` and ``errors: [{line, message}]``.
-* ``POST /api/yara/scan``  — scan the CAPTURED bytes of one dump (optionally a window of
-  it) with the rule. ``coverage`` / ``truncated`` / ``complete`` qualify the rows.
-  SYNCHRONOUS while the bytes to read stay within ``SYNC_MAX_BYTES``; a bigger scan, or
-  ``async: true``, submits a JOB and returns ``{"task_id", "status"}``. Progress streams
-  over ``/ws/tasks/{task_id}``; the result is ``GET /api/tasks/{id}/result``.
-* ``GET /api/yara/rules`` · ``GET|PUT|DELETE /api/yara/rules/{name}`` — stored rules in the
-  per-user library or a case (``scope``, ``case_dir``); check and scan accept ``rule_name``
-  (+ ``case_dir``) in place of ``rule_source``.
-
-Distinct from ``/api/scan/yara`` (a corpus census over N dumps with no window, no capture
-gaps and no virtual addresses). Reads (``dump_path``) go through the opt-in read sandbox;
-a case rule WRITE (``case_dir``) is contained like the case router's. The library lives in
-the MemDiver home, so it takes no client path.
+The rule routes manage the per-user library and case rule stores. Check
+and scan requests can supply a stored rule name or inline rule source.
 """
 
 from __future__ import annotations
@@ -77,7 +68,7 @@ def _is_long_scan(req: ScanRequest) -> bool:
 
 @router.post("/scan")
 def scan_dump(req: ScanRequest):
-    """Scan inline, or as a job for a large capture / ``async: true``."""
+    """Scan captured bytes or submit a job when requested or above the byte limit."""
     kwargs = _scan_kwargs(req)
     if _is_long_scan(req):
         return submit_job(task_manager_or_503(), "yara", _RUNNER, {"args": kwargs})
@@ -92,20 +83,20 @@ class RulePutRequest(StrictModel):
 
 @router.get("/rules")
 def list_rules(case_dir: Optional[str] = None):
-    """Stored rules of the library and, with ``case_dir``, of the case (metadata only)."""
+    """List metadata for library rules and, if supplied, rules in the case directory."""
     return tools_yara_rules.yara_rule_list_result(_case_target(case_dir)).payload
 
 
 @router.get("/rules/{name}")
 def get_rule(name: str, case_dir: Optional[str] = None, scope: Optional[str] = None):
-    """One stored rule; ``scope`` library|case|auto (default auto: the case wins)."""
+    """Return a stored rule. The default scope checks the case before the library."""
     return tools_yara_rules.yara_rule_get_result(
         name, _case_target(case_dir), scope).payload
 
 
 @router.put("/rules/{name}")
 def put_rule(name: str, req: RulePutRequest):
-    """Store a rule in the library or a case, then compile-check it (a bad draft is saved)."""
+    """Check and store a rule, including a draft that fails compilation."""
     return tools_yara_rules.yara_rule_put_result(
         name, req.rule_source, req.scope, _case_target(req.case_dir)).payload
 
@@ -113,6 +104,6 @@ def put_rule(name: str, req: RulePutRequest):
 @router.delete("/rules/{name}")
 def delete_rule(name: str, scope: Optional[str] = None,
                 case_dir: Optional[str] = None):
-    """Remove a rule from its scope; its last source stays in the scope's history."""
+    """Remove a rule from the selected scope and retain its last source in history."""
     return tools_yara_rules.yara_rule_delete_result(
         name, scope, _case_target(case_dir)).payload

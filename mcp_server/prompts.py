@@ -1,14 +1,8 @@
-"""MCP prompts: the agent playbooks for MemDiver's semantic workbench (P6 T6.1).
+"""Register reusable MemDiver workflows as MCP prompts.
 
-Each prompt renders a numbered, copy-able procedure that names the EXACT tools
-(and their key parameters), what to check in each result, and the traps that
-were hit on real data. Conventions the structural test relies on:
-
-* a tool is always written as ``tool_name(...)`` in backticks (so a rename or a
-  typo fails ``tests/test_mcp_prompts_resources.py``);
-* a parameter is written as ``param=value`` and never followed by ``(``.
-
-Imports no ``mcp`` SDK symbol: ``register_prompts`` takes the server instance.
+The workflows name tools and show which result fields support
+each step. Tool references use backticked call syntax so tests
+can check them against the registry.
 """
 
 from __future__ import annotations

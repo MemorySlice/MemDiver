@@ -230,13 +230,11 @@ def search_needles(sources: Dict[str, Any], needles: Dict[str, bytes], *,
 def anchors_from_needles(sources: Dict[str, Any], needles: Dict[str, bytes], *,
                          view: str = "va", max_hits: Optional[int] = None,
                          ) -> Dict[str, List[Anchor]]:
-    """Every occurrence of each capture's needle, as alternative anchors.
+    """Return candidate anchors in offset order, up to the cap for each capture.
 
-    Several hits per capture are ALL returned (occurrence k in address order,
-    the basis says so; a capped search says "of >=N (search capped)");
-    choosing which one corresponds across captures is the caller's decision,
-    recorded in each anchor's ``basis``. Use :func:`search_needles` to get the
-    per-capture truncation flag.
+    A capped search records the lower bound in each anchor's basis. Use
+    :func:`search_needles` for a separate truncation flag. The caller selects
+    which occurrences correspond across captures.
     """
     return {p: r.anchors for p, r in search_needles(
         sources, needles, view=view, max_hits=max_hits).items()}

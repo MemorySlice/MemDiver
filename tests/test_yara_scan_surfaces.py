@@ -1,42 +1,15 @@
-"""D1 — ``analysis.yara_scan`` on all four surfaces.
+"""Check YARA scanning across the library, CLI, web, and MCP.
 
-MemDiver could EMIT a YARA rule from the day the architect layer landed, and
-``engine/yara_scan.py`` could RUN one. Between the two sat nothing: the engine
-module was 793 lines, fully tested, and reachable from NO surface, so every
-detector the product emitted was unevaluated by construction — you could
-publish a rule and never learn whether it fires on the corpus it came from.
-``scan_yara_rule`` is that missing middle, and this module is its four-surface
-proof.
+Pass inline rule source or rule files. The suite checks that a rule
+emitted by MemDiver finds a pattern at its known offset and that one
+compilation can serve several dumps.
 
-What these tests pin, in order:
+The result distinguishes a match, a complete scan with no matches, an
+inconclusive scan, and an input that could not be scanned. A locked
+encrypted MSL file raises an error. Count-only results keep counts and
+diagnostics and omit individual matches.
 
-* the exactly-one-of guard over ``rule_source`` / ``rule_paths`` — both forms,
-  and neither, are refused BY NAME rather than resolved by precedence, because
-  silently preferring one hands the caller a confident census produced by rules
-  they did not intend;
-* the closed loop itself: a rule built by the REAL emitter chain
-  (``PatternGenerator.generate`` -> ``YaraExporter.export``) matching at a
-  KNOWN planted offset. Hand-written rule text would prove the scanner works
-  and say nothing about whether the product's own output is scannable;
-* ONE compile for N dumps — the whole point of the engine's content-addressed
-  rule cache, and what makes the per-dump rows comparable;
-* the two-valued row model and the FOUR-valued verdict, which together are the
-  capability. "Scanned and clean" (we looked at every byte and it is not there)
-  must stay distinguishable from "scanned but degraded" (libyara ran out of
-  budget, or a chunk errored) and from "never scanned at all". Collapse any of
-  those into a zero and every detection rate computed from the result is over a
-  silently deflated denominator;
-* that a locked encrypted ``.msl`` RAISES rather than scanning. This is the
-  single most consequential assertion in the file: a locked container reads back
-  EMPTY instead of failing, so without the guard every locked dump comes back as
-  a perfectly ordinary ``verdict: "clean"`` with no diagnostic and nothing to
-  audit afterwards;
-* the four surfaces routing to one producer, MCP and web byte-for-byte included.
-
-``import yara`` is a hard import, deliberately NOT ``pytest.importorskip``:
-yara-python is a declared BASE dependency (see ``tests/test_install_contract.py``
-and ``pyproject.toml``), so its absence is a broken environment that must fail
-loudly. Quiet skipping is how a dependency goes undeclared in the first place.
+The tests import yara-python directly because it is a base dependency.
 """
 
 from __future__ import annotations
@@ -259,9 +232,7 @@ def test_producer_404s_a_missing_dump(tmp_path):
 
 
 def test_producer_404s_a_missing_rule_file_before_reading_any_dump(tmp_path):
-    """Existence is checked over BOTH sides up front, so a typo is reported
-    before N dumps are swept — the same posture ``locate_field_across_pairs``
-    takes over its (dump, capture) pairs."""
+    """Reject a missing rule file before scanning the dump set."""
     dump = write_dump(tmp_path / "a.dump", {})
 
     with pytest.raises(FileNotFoundServiceError) as excinfo:
@@ -272,8 +243,7 @@ def test_producer_404s_a_missing_rule_file_before_reading_any_dump(tmp_path):
 
 
 def test_producer_propagates_a_libyara_compile_error(tmp_path):
-    """The engine's own words, uncategorised and unwrapped. All four surfaces
-    report a bad rule identically because none of them re-phrases it."""
+    """Report a libyara compile failure with the invalid-input category and a YARA code."""
     dump = write_dump(tmp_path / "a.dump", {})
 
     with pytest.raises(CapabilityError) as excinfo:
@@ -288,12 +258,7 @@ def test_producer_propagates_a_libyara_compile_error(tmp_path):
 # --------------------------------------------------------------------------- #
 
 def test_an_emitted_rule_matches_at_the_planted_offset(tmp_path):
-    """THE point of the capability: the product's own output is scannable.
-
-    The rule comes out of ``PatternGenerator`` -> ``YaraExporter``, the window
-    is planted at a known non-zero offset, and the match's ``offset`` must be
-    that offset exactly.
-    """
+    """Scan with the generated rule and check the exact planted match offset."""
     rule, reference = emitted_rule(11, name="closed_loop")
     dump = write_dump(tmp_path / "a.dump", {_PLANT_OFFSET: reference})
 
@@ -309,9 +274,7 @@ def test_an_emitted_rule_matches_at_the_planted_offset(tmp_path):
 
 
 def test_the_match_carries_the_key_metas_so_the_key_is_locatable(tmp_path):
-    """``offset`` is the matched WINDOW's start, not the key's. The emitted
-    ``key_offset`` / ``key_length`` metas are what turn a window hit into a key
-    location, and the producer must carry them through untouched."""
+    """Check that the match offset and key metadata locate the planted key span."""
     rule, reference = emitted_rule(12)
     _, _, key_at, key_len = _keyish_window(12)
     dump = write_dump(tmp_path / "a.dump", {_PLANT_OFFSET: reference})
@@ -433,8 +396,7 @@ def test_the_rule_cache_serves_the_second_scan_of_the_same_source(tmp_path):
 
 
 def test_a_clean_scan_is_a_MEASURED_absence_and_says_so(tmp_path):
-    """``"clean"`` is the ONE verdict that may be read as an absence, and it is
-    reachable only when every scanned byte really was compared."""
+    """Report a clean verdict after scanning the entire fixture with zero matches."""
     rule, _ = emitted_rule(23)
     dump = write_dump(tmp_path / "a.dump", {})
 
@@ -452,9 +414,7 @@ def test_a_clean_scan_is_a_MEASURED_absence_and_says_so(tmp_path):
 
 
 def test_an_unreadable_dump_is_a_TYPED_ROW_not_an_absence(tmp_path):
-    """A directory where a dump was expected. It becomes a row with
-    ``status="unreadable"`` and ``scan=None`` — NOT a zero-match row, and not an
-    omission: dropping it would shrink the denominator every rate is over."""
+    """Report an unreadable directory as a row with no scan result."""
     rule, _ = emitted_rule(24)
     not_a_dump = tmp_path / "a_directory"
     not_a_dump.mkdir()
@@ -521,8 +481,7 @@ def _repeated(reference: bytes, count: int, *, stride: int = 4096) -> dict:
 
 
 def test_max_matches_truncates_and_SAYS_it_truncated(tmp_path):
-    """The cap is reported, never hidden: with it in force ``matches_total`` is
-    a floor rather than a total, and the diagnostic says so."""
+    """Report a truncated match list and the configured cap."""
     rule, reference = emitted_rule(31)
     dump = write_dump(tmp_path / "a.dump", _repeated(reference, 3))
 
@@ -607,18 +566,10 @@ def test_every_scanned_row_carries_all_three_degraded_channels(tmp_path):
 
 
 def test_producer_surfaces_scan_errors_from_a_rule_without_pattern_length(tmp_path):
-    """The engine's quiet degraded state, made loud.
+    """Report the chunk overlap diagnostic when the rule length is unknown.
 
-    A rule with no ``pattern_length`` meta leaves the automatic chunk overlap
-    nothing to size itself from, so it sits at the flat 4 KiB floor and a wider
-    pattern becomes missable at a boundary. The engine records that in
-    ``ScanResult.errors``; this producer must carry it into the payload AND
-    count it, because a caller reading a rendered result cannot ignore what it
-    never sees.
-
-    The rule is still built by the real emitter — ``YaraExporter`` omits the
-    meta (rather than emitting a false ``0``) when the pattern dict carries no
-    ``length``, which is exactly this path.
+    Use an emitted rule with the pattern length omitted. Keep the
+    diagnostic on the dump row and count the affected dump.
     """
     rule, _ = emitted_rule(36, drop_length=True)
     # An ``.msl`` so the CHUNKED strategy runs: the filepath strategy hands the
@@ -640,12 +591,7 @@ def test_producer_surfaces_scan_errors_from_a_rule_without_pattern_length(tmp_pa
 
 
 def test_a_degraded_zero_is_INCONCLUSIVE_never_clean(tmp_path):
-    """The silent-miss guard, and the reason the verdict is four-valued.
-
-    Nothing matched, but the one scan that produced that zero could not
-    guarantee boundary recall. Folding this into ``dumps_clean`` is exactly how
-    a scan reports an unproven zero as an all-clear.
-    """
+    """Report an inconclusive verdict when a scan with a diagnostic finds no match."""
     rule, _ = emitted_rule(37, drop_length=True)
     msl = write_msl_fixture(tmp_path / "capture.msl")
 
@@ -662,20 +608,7 @@ def test_a_degraded_zero_is_INCONCLUSIVE_never_clean(tmp_path):
 
 
 def test_a_ZERO_BYTE_scan_is_inconclusive_never_clean(tmp_path):
-    """The quietest degraded channel, and the hole this test was written for.
-
-    A view that sizes to 0 runs the chunk loop zero times (or, on the filepath
-    strategy, stats 0 bytes), so the row comes back with ``scanned_bytes: 0``,
-    NO ``errors`` entry and NO timeout — and before ``_yara_row_degraded``
-    accounted for it, it fell straight through into ``dumps_clean``. Declaring
-    a dump clean having compared zero bytes against the rules is the same false
-    all-clear the four-valued verdict exists to prevent, and it is the worst
-    instance of it: not "we missed a chunk" but "we looked at nothing".
-
-    An empty file is the smallest faithful reproduction; a garbage ``.msl``
-    whose container projects no bytes into the requested view arrives at the
-    identical row.
-    """
+    """Count an empty file as a zero-byte scan and report an inconclusive verdict."""
     rule, _ = emitted_rule(40)
     empty = tmp_path / "empty.dump"
     empty.write_bytes(b"")
@@ -723,14 +656,7 @@ def test_a_scanned_dump_with_bytes_still_reports_zero_zero_byte_rows(tmp_path):
 
 
 def test_a_timed_out_zero_is_also_inconclusive(tmp_path, monkeypatch):
-    """``timed_out`` is the other half of the degraded channel: at least one
-    chunk's bytes were never handed to libyara at all.
-
-    A real libyara timeout is not reproducible in a unit test (it needs a
-    multi-GB dump and a pathological rule), so the engine's OUTPUT is
-    substituted here — the producer's roll-up is what is under test, and it must
-    treat a timed-out zero exactly as it treats an errored one.
-    """
+    """Use a simulated timeout to check the inconclusive roll-up for zero matches."""
     from memdiver.app import tools_pipeline
     from memdiver.engine import yara_scan as engine_yara_scan
 
@@ -757,8 +683,7 @@ def test_a_timed_out_zero_is_also_inconclusive(tmp_path, monkeypatch):
 
 
 def test_a_match_alongside_a_timeout_still_counts_as_matched(tmp_path, monkeypatch):
-    """Degradation qualifies a ZERO. A dump that matched AND timed out has a
-    real (if incomplete) match list, so it must not be demoted."""
+    """Retain an observed match and record the timeout on the same scan."""
     from memdiver.engine import yara_scan as engine_yara_scan
 
     rule, reference = emitted_rule(39)
@@ -785,14 +710,7 @@ def test_a_match_alongside_a_timeout_still_counts_as_matched(tmp_path, monkeypat
 # --------------------------------------------------------------------------- #
 
 def test_a_locked_msl_RAISES_rather_than_scanning_clean(encrypted_msl, tmp_path):
-    """THE assertion. A locked encrypted ``.msl`` reads back EMPTY instead of
-    failing, so without the guard this call returns a perfectly ordinary
-    ``verdict: "clean"`` over bytes nobody decrypted — a silent false negative
-    with no diagnostic and nothing to audit afterwards.
-
-    ``tests/test_architecture_invariants.py::test_g9_producers_surface_locked_dump``
-    enumerates the producers that must do this; ``scan_yara_rule`` is in it.
-    """
+    """Raise the locked-dump error when the MSL key is unavailable."""
     rule, _ = emitted_rule(41)
     msl_path, _keyfile = encrypted_msl
 
@@ -801,8 +719,7 @@ def test_a_locked_msl_RAISES_rather_than_scanning_clean(encrypted_msl, tmp_path)
 
 
 def test_one_locked_dump_aborts_the_whole_set(encrypted_msl, tmp_path):
-    """Not degraded into a row, unlike an unreadable dump: a forgotten key means
-    every answer in the set is suspect, so it is a raise rather than N rows."""
+    """Raise for a locked dump even when the set also has a readable dump."""
     rule, reference = emitted_rule(42)
     msl_path, _keyfile = encrypted_msl
     readable = write_dump(tmp_path / "ok.dump", {_PLANT_OFFSET: reference})
@@ -1045,17 +962,7 @@ def test_mcp_tool_funnels_the_non_positive_cap(mcp_tool, tmp_path):
 
 
 def test_mcp_and_web_return_byte_identical_payloads(mcp_tool, client, tmp_path):
-    """Cross-surface parity, and the load-bearing test of this whole file.
-
-    Both adapters dispatch through the ONE producer, so identical input must
-    yield the identical payload — not merely a compatible one. Any future change
-    that inlines the compile or the roll-up in one adapter fails here.
-
-    ``elapsed_s`` is dropped from both sides before comparing: it is a wall-clock
-    measurement, so it is the one key that MUST differ between two runs, and
-    keeping it would make this assertion vacuous-by-failure rather than
-    meaningful.
-    """
+    """Compare the MCP and HTTP scan payloads after removing elapsed time."""
     rule, reference = emitted_rule(65)
     dumps = [
         write_dump(tmp_path / "parity_hit.dump",
@@ -1122,8 +1029,7 @@ def test_cli_exits_zero_on_matched(tmp_path, capsys):
 
 
 def test_cli_exits_three_on_a_proven_clean_scan(tmp_path):
-    """Exit 3 is ``_CLI_EXIT[NOT_FOUND]``, reused rather than reinvented — and
-    the full payload is still written, because a non-zero exit is a verdict."""
+    """Return exit code 3 and the clean verdict payload after a complete scan."""
     rule, _ = emitted_rule(72)
     dump = write_dump(tmp_path / "cli_clean.dump", {})
 
@@ -1152,8 +1058,7 @@ def test_cli_exits_two_when_nothing_was_scanned(tmp_path):
 
 
 def test_cli_exits_two_on_an_inconclusive_scan(tmp_path):
-    """Exit 2, NOT 3: an unproven zero is precisely not an absence, and the fix
-    is in the invocation (a bigger --timeout, a wider --overlap-bytes)."""
+    """Return exit code 2 and the inconclusive verdict payload for an incomplete scan."""
     rule, _ = emitted_rule(74, drop_length=True)
     msl = write_msl_fixture(tmp_path / "cli_capture.msl")
 
@@ -1309,15 +1214,7 @@ def _many_matches(tmp_path: Path, seed: int, *, count: int = 6):
 
 
 def test_the_default_is_include_matches_and_it_is_the_old_payload(tmp_path):
-    """The regression pin: passing ``include_matches`` explicitly at its default
-    must produce the SAME payload as not passing it at all — values, not merely
-    keys. A new parameter whose default perturbs the payload is a silent
-    breaking change to three surfaces and a library API at once.
-
-    ``elapsed_s`` is the one key that must differ between two runs (it is a
-    wall-clock measurement), so it is dropped from both sides for the reason
-    :func:`test_mcp_and_web_return_byte_identical_payloads` drops it.
-    """
+    """Compare implicit and explicit match-list defaults after removing elapsed time."""
     assert DEFAULT_INCLUDE_MATCHES is True
     rule, dump, count = _many_matches(tmp_path, 91)
 
@@ -1372,12 +1269,7 @@ def test_count_only_keeps_every_count_and_flag_and_drops_only_the_lists(tmp_path
 
 
 def test_count_only_omits_the_matches_key_rather_than_emptying_it(tmp_path):
-    """ABSENT, never ``[]``. This is the load-bearing assertion of the section:
-    an empty list would make a count-only row with hundreds of thousands of
-    hits indistinguishable from a proven-clean one to any caller that checks
-    ``len(scan["matches"])`` — the same silent false absence the ``scan: None``
-    nesting exists to prevent. A ``KeyError`` is a question; ``[]`` is a
-    confident wrong answer."""
+    """Check that count-only preserves the match count and omits the match list."""
     rule, dump, count = _many_matches(tmp_path, 93)
 
     payload = scan_yara_rule(
@@ -1394,15 +1286,10 @@ def test_count_only_omits_the_matches_key_rather_than_emptying_it(tmp_path):
 
 
 def test_count_only_is_MUCH_smaller_on_the_wire_than_the_full_form(tmp_path):
-    """The size claim, measured on a synthetic planted dump rather than by
-    re-scanning the corpus (``tests/test_detector_loop_corpus.py`` already pays
-    ~21 s for the real pad-64 sweep, and this shape is what that sweep's 4.0 GB
-    is made of).
+    """Compare serialized result sizes on a synthetic many-match dump.
 
-    Each omitted match costs 300+ JSON bytes, dominated by ``matched_hex``, so
-    the count-only payload's size is independent of the match count while the
-    full form's grows linearly with it. Asserting the RATIO rather than an
-    absolute byte count keeps this honest if a field is ever added elsewhere.
+    The full payload exceeds twice the size of the count-only result.
+    The count-only result still reports the full match count.
     """
     rule, dump, count = _many_matches(tmp_path, 94, count=40)
 
@@ -1446,11 +1333,7 @@ def test_count_only_ALWAYS_carries_its_diagnostic(tmp_path):
 
 
 def test_count_only_UNDER_A_CAP_still_says_the_total_is_a_floor(tmp_path):
-    """The interaction decision, pinned. ``include_matches`` and ``max_matches``
-    are ORTHOGONAL — asking for counts does not silently uncap a scan the caller
-    sized on purpose — so a count-only run under a cap reports a floor, and it
-    must say so twice as loudly as the full form does: there is not even a match
-    list whose length betrays the cap."""
+    """Check that a capped count-only scan reports its count as a lower bound."""
     rule, dump, count = _many_matches(tmp_path, 96)
     assert count > 2
 
@@ -1478,9 +1361,7 @@ def test_count_only_UNDER_A_CAP_still_says_the_total_is_a_floor(tmp_path):
 
 
 def test_count_only_does_not_change_a_degraded_verdict(tmp_path):
-    """The four-valued verdict is computed from counts and flags, none of which
-    count-only touches, so an inconclusive result stays inconclusive rather
-    than becoming a clean-looking small payload."""
+    """Preserve the inconclusive verdict and zero-byte diagnostic in count-only mode."""
     rule, _ = emitted_rule(97)
     empty = write_dump(tmp_path / "count_empty.dump", {}, size=0)
 
@@ -1512,8 +1393,7 @@ def test_count_only_leaves_an_unreadable_row_exactly_as_it_was(tmp_path):
 
 
 def test_route_accepts_include_matches_false(client, tmp_path):
-    """The web surface, whose response IS the payload: a 4 GB body is not a
-    response, it is an outage."""
+    """Check that HTTP count-only returns counts and omits matches."""
     rule, dump, count = _many_matches(tmp_path, 99)
 
     resp = client.post(_ROUTE, json={
@@ -1560,9 +1440,7 @@ def test_mcp_tool_accepts_include_matches_false(mcp_tool, tmp_path):
 
 def test_mcp_and_web_stay_byte_identical_in_the_count_only_form(
         mcp_tool, client, tmp_path):
-    """The cross-surface invariant, re-asserted in the new shape. Adding a
-    parameter to one adapter and not the other is exactly how the two drift,
-    and this is where that would show."""
+    """Compare count-only payloads from MCP and HTTP after removing elapsed time."""
     rule, reference = emitted_rule(102)
     dumps = [
         write_dump(tmp_path / "count_parity_hit.dump",

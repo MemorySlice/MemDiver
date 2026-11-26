@@ -1,21 +1,12 @@
-"""``memdiver.ssh`` after Paramiko's NEWKEYS, ``--comm`` and peer binding, on synthetic memory.
+"""Check Paramiko session proofs, process selection, and peer binding.
 
-Pinned:
+After NEWKEYS, the synthetic fixture clears the shared-secret field.
+Check that the proof can use the remaining encoded exchange data.
+The tests also cover cookie availability, precedence under the
+verification limit, and the union of process name and PID filters.
 
-* Paramiko sets ``Transport.K = None`` at NEWKEYS (the int object is freed: a pymalloc free-list
-  link over its refcount), but the encoded K its exchange-hash ``Message`` held stays resident.
-  An encoded K x the live ``H`` bytes object is a Tier A proof (``cpython:encoded-K+bytes``);
-  those tuples come FIRST (an exchange-hash tail first of all), so the 50,000-tuple cap of
-  ``prove`` cuts the int x bytes tuples, never them. The KEXINIT cookie is located through the
-  attribute storage that references the H object; a freed KEXINIT gives none.
-* ``--comm`` selects processes by name, a union with ``--pid``; without it the default set.
-* Within one run, a process without a K of its own binds keys to another process's Tier A
-  proof: C/D only as cipher state (an AES schedule) or an unbound row, E/F only when their bytes
-  are present AND the session's C or D is bound here. ``peer-bound:<pid>``, Tier C -- never
-  ``oracle:ssh-kdf-consistency``, never Tier A. A process with its own proof is never re-read.
-
-The real-data claims (v2b/v2c: every Paramiko client proves A-F equal to the sidecar, the v2b
-Paramiko server binds C-F to its libssh client) are C-SSH7 in ``test_vol3plugins_corpus_gate.py``.
+Peer results use a distinct evidence label. A process with its own
+proof keeps it. The corpus suite's C-SSH7 claim covers the captures.
 """
 import struct
 from types import SimpleNamespace

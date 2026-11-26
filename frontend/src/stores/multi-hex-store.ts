@@ -1,33 +1,13 @@
 /**
- * Per-dump byte cache backing the N-pane (multi-dump) hex viewer.
+ * Share the byte cache, in-flight requests, and memory budget across hex panes.
  *
- * ONE store keyed by dump path — not a store per pane. Dedupe, the in-flight
- * set and the byte budget are therefore global and bounded: with a store per
- * pane each of those would be replicated N times, and the memory ceiling would
- * grow linearly with the number of dumps the user happens to have selected.
+ * Keys identify the dump and requested window. Read bytes by window index
+ * because the server has already aligned them. Segment addresses are source
+ * coordinates for display.
  *
- * ── Invariant W1 ─────────────────────────────────────────────────────────────
- * `/api/analysis/consensus/aligned-window` returns every dump's bytes ALREADY
- * re-indexed into the anchor's window index space (see `@/api/aligned-window`).
- * This store therefore stores and serves bytes by window index and NEVER does
- * coordinate arithmetic on `va` / `offset` to place them. Two real bugs in this
- * repo came from client-side coordinate math; `segments[].dumps[].va/offset`
- * are provenance for display only.
- *
- * Absence is carried by a separate presence mask (`valid`), because a byte the
- * dump does not hold arrives as `0` — indistinguishable from a real `0x00`
- * without the mask. `getByteAt` reports what the window holds; `isPresentAt` is
- * the sole authority on whether that byte exists at all, and every caller that
- * renders or compares bytes must consult it.
- *
- * ── Why there is no byte ──────────────────────────────────────────────────────
- * `isPresentAt` answers "is there a byte"; `absenceAt` answers "WHY not", and
- * the four answers are different findings that must never be painted alike:
- * the window has not arrived yet, the request for it failed, the alignment put
- * nothing at this index for ANY dump, or this one dump does not hold it. Only
- * the last two are analysis results; the first two are the UI's own problems,
- * and showing them in the same grey `--` is how a transport failure gets read
- * as evidence about memory.
+ * Use `isPresentAt` before rendering or comparing a value. An absent position
+ * can hold a synthetic zero in the cache. Use `absenceAt` to distinguish
+ * loading, transport failure, an alignment gap, and an uncaptured byte.
  */
 
 import { create } from "zustand";
@@ -53,14 +33,8 @@ import {
 } from "@/utils/page-state-runs";
 
 /**
- * The byte ceiling for the WHOLE cache, side maps included.
- *
- * "Included" is the correction, not decoration: `chunkCost` used to sum only
- * `data + valid`, so the per-offset window arrays (`classes`, `variants`) were
- * held but never counted. At N=2 that was 16,384 uncounted bytes per retained
- * offset on top of the 16,384 counted ones — a documented 24 MiB that really
- * peaked well past it. `evictToBudget` now charges them, so this figure is
- * what the tab actually holds.
+ * Shared byte budget for cached windows. Count byte data, validity masks,
+ * classification and variant arrays, and the stored page-state runs.
  */
 const DEFAULT_BUDGET_BYTES = 24 * 1024 * 1024;
 
@@ -117,11 +91,10 @@ export interface PaneChunk {
   /** Per-byte 0/1 presence mask, same length as `data`. */
   valid: Uint8Array;
   /**
-   * This dump's non-captured MSL page states in this chunk, as runs RELATIVE
-   * TO THE CHUNK START (window index space, like `valid`). Optional because a
-   * chunk built before the field existed — or by a test — simply has none.
-   * Lives on the chunk so it is evicted, pruned and identity-checked with the
-   * bytes it describes, with no second cache to keep in step.
+   * Non-captured page-state runs reported for this dump and chunk.
+   *
+   * Each run has a window-relative offset. Eviction and request
+   * identity checks apply to the states and bytes together.
    */
   pageStates?: PageStateRun[];
   fetchedAt: number;
@@ -156,25 +129,11 @@ export interface MultiHexState {
   classChunks: Map<number, Int8Array>;
 
   /**
-   * Distinct present byte values per window index, one array per chunk.
+   * Distinct captured byte values at each window index.
    *
-   * Decoded here, beside `classes`, so the per-chunk shape lives in ONE place
-   * — the `Variants` render mode that will read it is a later task, and a
-   * decoder bolted on next to a renderer is how the two drift apart.
-   *
-   * ALSO the server's cross-dump disagreement answer: `differsAt` is
-   * `variants[i] >= 2`. The response used to carry a redundant boolean
-   * `differs` run list beside this one and the store decoded it into a second
-   * map; both are gone, because two structures that must always agree are two
-   * structures that can drift.
-   *
-   * Present only for chunks whose response actually carried the field, because
-   * "the server did not say" and "the server said one value here" are
-   * different facts and `differsAt` falls back differently for each.
-   *
-   * `Uint8Array`: a distinct-value count over at most `MAX_PANES` (6) dumps
-   * cannot exceed 6, and unlike `classChunks` there is no negative sentinel —
-   * `0` already means "nobody is present here".
+   * A count of two or more means disagreement. Zero means no dump has
+   * a captured byte there. A missing array means the response omitted
+   * the counts. In that case the client can compare loaded bytes.
    */
   variantChunks: Map<number, Uint8Array>;
 
@@ -296,10 +255,9 @@ export interface MultiHexState {
    */
   absenceAt(path: string, offset: number): ByteAbsence | null;
   /**
-   * The non-captured MSL page state `path` reports at window index `offset`,
-   * or `undefined` (captured, not an `.msl`, not a "va" window, or the chunk
-   * is not held under the live identity). Answered from the aligned window's
-   * own `page_states`, so it needs no VA arithmetic and survives re-anchoring.
+   * Return the page state reported at this dump's window offset.
+   *
+   * Return undefined when the active chunk does not provide a state.
    */
   pageStateAt(path: string, offset: number): AlignedWindowPageState | undefined;
   getClassAt(offset: number): number | undefined;
@@ -344,27 +302,11 @@ export interface MultiHexState {
 }
 
 /**
- * The cache key for one chunk.
+ * Identify a cache by the anchor, view, dump selection, and consensus.
  *
- * `selectionKey` — the sorted, joined selected paths — is load bearing and NOT
- * decoration. `classes` and therefore `differsAt` are computed by the backend
- * across the WHOLE selected set: add or remove one dump and every class in the
- * window can change, even though the anchor, the view and the offset did not.
- * Omitting `selectionKey` here would serve the previous selection's classes
- * under the new one — the single most likely bug in this file, and the reason
- * `tests/frontend/stores/multi-hex-store.test.ts` pins it explicitly.
- *
- * `consensusId` is load bearing for exactly the same reason, one gesture along.
- * `OverlayAlignSwitch` rebuilds over the SAME dumps in the OTHER coordinate:
- * `runConsensus` mints a new id, and `delta-fit` vs `raw offsets` puts different
- * bytes, different classes and different variant counts at the same window
- * index. With the id out of the identity nothing about the key moved, every
- * visible chunk was already cached, `ensureLoaded` returned early — and the
- * panes went on painting the previous build while `alignment` (written only by
- * `applyResponse`) never updated, so the switch snapped back and looked dead.
- *
- * `null` — no build, the `dump_paths` fallback — is spelled distinctly rather
- * than as an empty term, so "no consensus" can never collide with a real id.
+ * The selection key is independent of dump order. A rebuilt consensus
+ * can change the aligned bytes with the same selected paths, so its
+ * identifier is part of the key.
  */
 function identityFor(
   anchorPath: string,
@@ -961,17 +903,10 @@ export const useMultiHexStore = create<MultiHexState>((set, get) => ({
   },
 
   /**
-   * The SERVER's answer where there is one; the client's only as a fallback.
+   * Check for disagreement at one offset.
    *
-   * The server's answer is `variants >= 2` — the same predicate the producer
-   * used to ship a second time as a boolean `differs` run list, and the reason
-   * that field is gone. It computes over exactly the dumps the request asked
-   * for. The client reducer below cannot: `byPath` keeps the chunks of dumps
-   * that have since LEFT the selection (deliberately — a flip back to a
-   * previous selection should hit the cache), so folding it over
-   * `byPath.keys()` reported disagreement between a pane on screen and a dump
-   * nobody selected. The fallback is therefore scoped to `lastRequest.paths`,
-   * and exists only for a backend that does not send `variants` at all.
+   * Use the server's distinct-value count when available. Otherwise
+   * compare captured values from the current request's selected paths.
    */
   differsAt: (offset) => {
     const state = get();

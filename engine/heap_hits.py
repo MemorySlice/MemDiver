@@ -68,7 +68,12 @@ def _arena_entry(layout: Any, chunk: Any) -> Dict[str, str]:
 
 def heap_hit_annotations(source: Any, offsets: Sequence[int],
                          view: Optional[str], allocator: str) -> Tuple[HitHeap, ...]:
-    """One heap dict (or ``None``) per offset in *offsets*, in order."""
+    """Return one heap annotation per offset, in input order.
+
+    Interpret each offset in *view*, or in the raw view when it is
+    omitted. Unmapped offsets and offsets outside chunks return
+    ``None``. If heap analysis fails, return ``None`` for every hit.
+    """
     from memdiver.heap.analyze import analyze_heap
     from memdiver.heap.memory import VaMemory
 

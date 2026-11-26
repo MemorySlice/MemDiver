@@ -1,25 +1,9 @@
 /**
- * Stage 2 — oracle workbench composition.
+ * Configure the pipeline's verification source.
  *
- * Three sub-tabs:
- *  - **Upload** — drop a .py, arm it by sha256. This is the path that
- *    produces an armed oracle the pipeline actually runs.
- *  - **Examples** — browse bundled templates under
- *    ``docs/oracle/examples/``. "Use this example" registers one
- *    server-side (with its config, for Shape 2) so it becomes an armed
- *    oracle without leaving the page; the hint to copy the template and
- *    upload an edited copy stays available beside it.
- *  - **Help** — collapsible Shape 1 vs Shape 2 explainer.
- *
- * An oracle smoke test sits below the active tab so the user can verify
- * their oracle actually DISCRIMINATES before committing to a full
- * 9000-candidate run. The samples are composed server-side from the dumps
- * picked on the previous stage -- this stage only forwards ``sourcePaths``
- * and the sweep's first key size.
- *
- * Layout note: the Back/Next row is pinned to the bottom of the scrolling
- * stage panel. It used to sit below the whole pcap block, far off-screen, and
- * users reported the stage as having no way forward at all.
+ * Upload or load an oracle, review example configuration, and arm
+ * the chosen oracle. The smoke test uses server-supplied controls.
+ * A capture can also supply verification.
  */
 
 import { useState } from "react";

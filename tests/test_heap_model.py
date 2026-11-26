@@ -102,7 +102,7 @@ def test_role_runs_unknown_state_is_user_data():
 
 
 def test_role_runs_coalesce_adjacent_same_role():
-    """Header-only chunks back to back merge into one CHUNK_HEADER run."""
+    """Merge adjacent header-only chunks into one ``CHUNK_HEADER`` run."""
     a = _chunk(BASE, 0x10, user_len=0)
     b = _chunk(BASE + 0x10, 0x10, user_len=0)
     assert list(_layout(a, b).role_runs(BASE, BASE + 0x20)) == [

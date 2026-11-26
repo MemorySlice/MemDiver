@@ -1,18 +1,13 @@
-"""Memory-image producers: probe, profile, open (``.mdview``), processes, extract.
+"""Inspect full-memory images and extract their process address spaces.
 
-The ``image.*`` capabilities (plan T1.7). Thin, surface-agnostic wrappers over
-:mod:`memdiver.core.image` that return a :class:`ServiceResult` with a plain-JSON
-payload and RAISE a :class:`CapabilityError` on bad input. Volatility 3 and
-pakunoda are the optional ``memdiver[image]`` extra and load lazily.
+The image services return a :class:`ServiceResult` with a JSON-compatible
+payload. Invalid input raises :class:`CapabilityError`. Volatility 3 and
+pakunoda load when needed from the optional ``memdiver[image]`` extra.
 
-Cost model (why REST/MCP run some of these as jobs):
-
-* ``image_probe_result`` never hashes the image and never runs pakunoda; banners
-  (a raw scan that may read the whole image) are opt-in.
-* ``image_profile_result`` may run pakunoda (~15 s, mmaps the whole image).
-* ``image_open_view_result`` hashes the image (cached by path/size/mtime, but the
-  first pass over a multi-GB file is slow).
-* ``image_extract_process_result`` walks every VMA of a process.
+A probe can read the whole image when it scans for kernel banners. Profile
+resolution can run pakunoda. Opening a view can hash the entire image on its
+first use. Process extraction walks the process memory areas. REST and MCP
+can submit these longer operations as background jobs.
 """
 
 from __future__ import annotations
@@ -42,6 +37,7 @@ from memdiver.core.image.profiles import (
     scan_linux_banners,
 )
 from memdiver.core.image.pakunoda_view import require_va_bits
+from memdiver.core.image.staging import staged_image
 from memdiver.core.image.view_descriptor import (
     SUFFIX,
     PagingSpec,
@@ -133,7 +129,12 @@ def _probe_profile(image: Path, isf: Optional[Path]) -> Dict[str, Any]:
 
 def image_probe_result(image_path: str, banners: bool = False,
                        isf: Optional[str] = None) -> "ServiceResult":
-    """Size, physical layer chain, optional banners and the cached-profile status."""
+    """Report file size, physical layers, and cached profile status.
+
+    Set *banners* to scan the image for Linux banners. The probe reports a
+    cached image hash if one is available. It does not build a profile or
+    calculate a new image hash.
+    """
     image = _image_file(image_path)
     isf_file = _isf_file(isf)
     image_ctx = ImageContext.build(image, None)
@@ -143,9 +144,10 @@ def image_probe_result(image_path: str, banners: bool = False,
         "image_sha256": _known_sha256(image),
         "profile": _probe_profile(image, isf_file), "versions": _tool_versions()}
     if banners:
-        payload["banners"] = [b.decode("utf-8", errors="replace")
-                              for b in plausible_banners_first(
-                                  scan_linux_banners(image, PROBE_BANNER_LIMIT))]
+        with staged_image(image) as physical:
+            payload["banners"] = [banner.decode("utf-8", errors="replace")
+                                  for banner in plausible_banners_first(
+                                      scan_linux_banners(physical, PROBE_BANNER_LIMIT))]
     return ServiceResult.ok(payload)
 
 
@@ -162,17 +164,17 @@ def image_profile_result(image_path: str, isf: Optional[str] = None,
                          allow_pakunoda: bool = True,
                          progress: Optional[Callable[[str, float], None]] = None,
                          cancel: Optional[Callable[[], bool]] = None) -> "ServiceResult":
-    """Resolve the kernel profile (explicit -> cache -> pakunoda -> vol3 dirs).
+    """Resolve a kernel profile from the explicit ISF, cache, pakunoda, or Volatility 3 directories.
 
-    pakunoda extraction takes ~15 s and maps the whole image; surfaces with a
-    request/response cycle run this as a job. ``progress(stage, elapsed_s)`` /
-    ``cancel()`` are forwarded to pakunoda; a cancel raises ``CapabilityError``
-    with ``code="cancelled"``.
+    Pakunoda can read the entire image. The optional callbacks report
+    ``progress(stage, elapsed_s)`` and check for cancellation. Cancellation
+    raises :class:`CapabilityError` with code ``cancelled``.
     """
     image = _image_file(image_path)
     sha = file_sha256(image)
     chain = _full_chain(_isf_file(isf), allow_pakunoda, progress, cancel)
-    hit = chain.resolve(image, sha)
+    with staged_image(image) as physical:
+        hit = chain.resolve(physical, sha)
     return ServiceResult.ok({"image": str(image), "image_sha256": sha,
                              **_resolution_dict(hit, chain)})
 
@@ -204,9 +206,11 @@ def _profile_for_view(image: Path, sha: str, isf: Optional[Path]) -> ProfileRef:
 
 
 def _check_profile_loads(descriptor: ViewDescriptor, target: Path) -> None:
-    """Build the profiled view's context NOW (through the shared cache, so the work is
-    reused by the first read): a profile vol3 cannot load refuses the descriptor with
-    ``profile_build_failed`` + the implicated entries instead of failing every later read."""
+    """Build and cache the profiled view's context before writing its descriptor.
+
+    Raise ``profile_build_failed`` with any implicated entries if Volatility 3
+    cannot load the profile.
+    """
     if descriptor.profile is None or descriptor.view is ViewKind.PHYSICAL:
         return
     try:
@@ -282,9 +286,10 @@ def _discovered_paging(image: Path, paging: Optional[Dict[str, Any]]) -> PagingS
         return spec
     from memdiver.app.tools_isf import isf_probe_result
     wanted_bits = given.get("va_bits")
-    found = isf_probe_result(str(image), "page_table_root",
-                             arch=str(given.get("arch") or "auto"),
-                             params={"va_bits": wanted_bits} if wanted_bits else None).payload
+    with staged_image(image) as physical:
+        found = isf_probe_result(str(physical), "page_table_root",
+                                 arch=str(given.get("arch") or "auto"),
+                                 params={"va_bits": wanted_bits} if wanted_bits else None).payload
     rows = found.get("rows") or []
     if not rows or not rows[0].get("verified"):
         raise CapabilityError(
@@ -434,7 +439,11 @@ def _list_tasks(image_ctx: ImageContext, capture_id: str, limit: int) -> List[Di
 
 def image_processes_result(view_path: str,
                            limit: int = DEFAULT_PROCESS_LIMIT) -> "ServiceResult":
-    """The task list of a kernel or process view (``pslist``); never silently empty."""
+    """List tasks from a profiled kernel or process view with ``pslist``.
+
+    Return up to *limit* tasks. An empty task list raises the
+    ``pslist_empty`` precondition error.
+    """
     path, descriptor = _read_descriptor(view_path)
     if descriptor.view is ViewKind.PHYSICAL or descriptor.profile is None:
         raise invalid_input("listing processes needs a kernel or process view with a profile",
@@ -457,6 +466,38 @@ def _kernel_banner(image_ctx: ImageContext) -> str:
             return str(banner.cast("string", max_length=1024, errors="replace")).strip()
     except Exception:  # noqa: BLE001 - provenance only; extraction must not fail on it
         return ""
+
+
+def image_process_source_result(view_path: str, limit: int, source: str) -> "ServiceResult":
+    """Read an alternate Linux process inventory through the bounded plugin runner."""
+    from memdiver.app.tools_vol3 import vol3_run_result
+
+    if limit < 1:
+        raise invalid_input("limit must be >= 1", "invalid_limit")
+    path, descriptor = _read_descriptor(view_path)
+    if descriptor.view is ViewKind.PHYSICAL or descriptor.profile is None:
+        raise invalid_input("listing processes needs a kernel or process view with a profile",
+                            "kernel_view_required")
+    plugins = {"pstree": "linux.pstree.PsTree", "psscan": "linux.psscan.PsScan",
+               "pidhashtable": "linux.pidhashtable.PIDHashTable"}
+    limit = min(limit, DEFAULT_PROCESS_LIMIT)
+    output = vol3_run_result(str(path), plugins[source], limit=limit, max_rows=limit,
+                             timeout_s=30).payload
+    columns = [column["name"].casefold() for column in output["columns"]]
+    processes = []
+    seen = set()
+    for row in output["rows"]:
+        fields = dict(zip(columns, row["values"]))
+        pid = fields.get("pid")
+        if not isinstance(pid, int) or pid in seen or fields.get("tid", pid) != pid:
+            continue
+        seen.add(pid)
+        processes.append({"pid": pid, "ppid": fields.get("ppid"),
+                          "comm": fields.get("comm") or str(pid), "uid": fields.get("uid"),
+                          "has_mm": None, "task_offset": None, "location": None})
+    return ServiceResult.ok({"view_path": str(path), "capture_id": descriptor.capture_id,
+                             "row_source": source, "count": len(processes), "processes": processes,
+                             "truncated": output["truncated"], "stop_reason": output["stop_reason"]})
 
 
 def _note_fields(descriptor: ViewDescriptor, meta: Dict[str, Any],
@@ -510,7 +551,8 @@ def _extract_payload(result: Any, view_path: Path, ranges: Sequence[Any]) -> Dic
 
 def image_extract_process_result(view_path: str, out_path: str,
                                  share_pids: Optional[Sequence[int]] = None,
-                                 threads: bool = False) -> "ServiceResult":
+                                 threads: bool = False,
+                                 checkpoint: Optional[Callable[[], None]] = None) -> "ServiceResult":
     """Extract the process of a process view into an ``.msl`` at ``out_path``.
 
     With a kernel profile the page share classes are appended as the ``.msl`` share-class
@@ -538,6 +580,8 @@ def image_extract_process_result(view_path: str, out_path: str,
     with open_dump(path) as source:
         extra = _frame_classes_kwarg(image_ctx, source, descriptor.pid, share_pids)
         extra.update(_threads_kwarg(image_ctx, descriptor.pid, threads))
+        if checkpoint:
+            extra["checkpoint"] = checkpoint
         result = extract(source, target,
                          note_fields=_note_fields(descriptor, source.metadata(), image_ctx),
                          physical_ranges=ranges, **extra)
@@ -578,11 +622,102 @@ def _share_class_summary(result: Any, extra: Dict[str, Any]) -> Optional[Dict[st
 _SHARE_CLASS_FIELDS = ("private_file_cow", "shared_lineage", "shared_file", "shmem")
 
 
-def _profiled_context(image: Path, isf: Optional[str]) -> "tuple[ImageContext, ProfileRef]":
+def _profiled_context(image: Path, isf: Optional[str],
+                      read_roots: Optional[List[Path]] = None) -> "tuple[ImageContext, ProfileRef]":
     """The cached kernel context of an image (explicit ISF or the cached profile)."""
     sha = file_sha256(image)
     profile = _profile_for_view(image, sha, _isf_file(isf))
-    return get_image_context(image, sha, Path(profile.isf), profile.sha256), profile
+    profile_path = Path(profile.isf)
+    if read_roots is not None:
+        profile_path = admit(profile_path, read_roots)
+    return get_image_context(image, sha, profile_path, profile.sha256), profile
+
+
+def _process_page_availability(context: ImageContext, pid: int) -> Dict[str, int]:
+    from memdiver.core.image.adapters import ProcessAdapter
+    from memdiver.core.image.run_index import RunState
+
+    adapter = ProcessAdapter(context, pid)
+    counts = {state.value: 0 for state in RunState}
+    try:
+        for run in adapter.runs():
+            counts[run.state.value] += run.length
+    finally:
+        adapter.close()
+    return counts
+
+
+def image_capture_folder_result(
+    path: str, *, isf: Optional[str] = None, process_name: Optional[str] = None,
+    binary_path: Optional[str] = None, include_ambiguous: bool = False,
+    read_roots: Optional[List[str]] = None, progress: Optional[Callable[[float, str], None]] = None,
+    cancel: Optional[Callable[[], bool]] = None,
+) -> "ServiceResult":
+    """List the memory images in a folder and check each image independently.
+
+    Supply *isf* to check a kernel profile across the images. Supply
+    *process_name* to list matching PIDs. An optional *binary_path* limits
+    this to processes with that executable path. Report page availability
+    when the executable path identifies exactly one PID.
+    """
+    from memdiver.core.image.capture_folder import capture_images
+
+    folder = Path(path).expanduser().resolve()
+    if not folder.is_dir():
+        raise invalid_input("Capture folder does not exist", "capture_folder_required")
+    roots = [Path(root) for root in read_roots] if read_roots is not None else None
+    if roots is not None:
+        admit(folder, roots)
+        if isf:
+            admit(isf, roots)
+    if binary_path and not process_name:
+        raise invalid_input("A binary path needs a process name", "capture_process_name_required")
+    images, truncated = capture_images(folder, include_ambiguous=include_ambiguous)
+    captures: List[Dict[str, Any]] = []
+    for index, image in enumerate(images):
+        if cancel and cancel():
+            raise CapabilityError("Capture folder check cancelled", category=ErrorCategory.PRECONDITION,
+                                  code="cancelled")
+        if progress:
+            progress(index / len(images), image.name)
+        entry: Dict[str, Any] = {"path": str(image), "size": None, "mtime_ns": None, "profile_sha256": None,
+                                 "banner": None, "pids": [], "page_availability": None, "error": None}
+        captures.append(entry)
+        try:
+            if roots is not None:
+                image = admit(image, roots)
+            stat = image.stat()
+            entry["size"] = stat.st_size
+            entry["mtime_ns"] = str(stat.st_mtime_ns)
+            if isf or process_name:
+                from memdiver.core.image.siblings import collect_task_facts
+
+                context, profile = _profiled_context(image, isf, roots)
+                entry["profile_sha256"] = profile.sha256 or file_sha256(Path(profile.isf))
+                entry["banner"] = _kernel_banner(context) or None
+                if not _list_tasks(context, "", 1):
+                    raise invalid_input("Kernel profile returned no tasks", "pslist_empty")
+                if process_name:
+                    facts, _, duplicate_pids = collect_task_facts(context, comm=process_name)
+                    entry["pids"] = [task.pid for task in facts if task.comm == process_name
+                                     and (not binary_path or task.exe_path == binary_path)]
+                    entry["pids"] += [pid for pid, kept in duplicate_pids.items() if kept in entry["pids"]]
+                    if binary_path and len(entry["pids"]) == 1:
+                        entry["page_availability"] = _process_page_availability(context, entry["pids"][0])
+        except CapabilityError as exc:
+            entry["error"] = exc.message
+        except Exception as exc:  # A bad capture must not discard the rest of the inventory.
+            entry["error"] = str(exc) or type(exc).__name__
+
+    hashes = {entry["profile_sha256"] for entry in captures}
+    banners = {entry["banner"] for entry in captures if entry["banner"]}
+    checked = bool(isf or process_name)
+    compatible = (bool(captures) and not truncated and len(hashes) == 1 and None not in hashes
+                  and len(banners) <= 1 and not any(entry["error"] for entry in captures))
+    unique_process = compatible and all(len(entry["pids"]) == 1 for entry in captures)
+    return ServiceResult.ok({"path": str(folder), "captures": captures, "truncated": truncated,
+                             "profile_compatible": compatible if checked else None,
+                             "target_unambiguous": unique_process if process_name else None})
 
 
 def _member_accounting(result: Any, pid: int) -> Dict[str, Any]:
@@ -602,8 +737,11 @@ def _member_accounting(result: Any, pid: int) -> Dict[str, Any]:
 
 
 def _evidence_row(evidence: Any) -> Optional[Dict[str, Any]]:
-    """What the fork-lineage evidence of one member looked like (no raw AT_RANDOM bytes:
-    they seed the stack canary and pointer guard; the pair rows say same/diff)."""
+    """Summarize the member's fork-lineage evidence.
+
+    The response reports whether random data was available. Pair
+    comparisons report agreement and omit the raw random bytes.
+    """
     if evidence is None:
         return None
     from memdiver.vol3plugins.memdiver.sibling_shape import at_random_is_evidence

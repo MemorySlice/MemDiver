@@ -1,8 +1,8 @@
-"""Verify-once + seek decryption of encrypted .msl containers (msl/aead_seek.py).
+"""Compare seek decryption with one-shot decryption.
 
-The default reader path verifies the AEAD tag in one bounded streamed pass and
-then decrypts plaintext ranges on demand. Every observable result must equal
-the legacy one-shot path (``MEMDIVER_MSL_DECRYPT_ONESHOT=1``).
+The default reader verifies the AEAD tag before serving plaintext
+ranges. Compare its results with the reader configured through
+``MEMDIVER_MSL_DECRYPT_ONESHOT=1``.
 """
 
 import hashlib

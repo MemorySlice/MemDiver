@@ -30,7 +30,7 @@ Triple = Tuple[str, str, str]  # (label, owner_hex, value_hex)
 
 @dataclass
 class CaptureRun:
-    """The plugin's rows on one capture, with what was and wasn't scanned."""
+    """The plugin's rows on one capture, with what was and was not scanned."""
 
     capture: str
     rows: List[Dict[str, Any]] = field(default_factory=list)

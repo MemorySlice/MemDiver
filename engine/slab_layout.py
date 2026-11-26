@@ -1,15 +1,9 @@
-"""Persist an aligned consensus's slab-to-VA layout so hits map back to VAs.
+"""Save the mapping from aligned result offsets to capture addresses.
 
-An aligned build (VA / module-relative / private-frames / propagated rows) lays
-its compared bytes end to end in a dense *slab*; ``variance.npy``,
-``reference.bin`` and every downstream hit offset are slab offsets. Without the
-layout those offsets cannot be turned back into a virtual address in any dump.
-
-:func:`write_slab_layout` saves ``cm.msl_layout`` (rows ``(slab_offset, length,
-[va per dump])``) as ``slab_layout.json`` beside the variance;
-:func:`slab_offset_to_va` maps a slab offset back to the VA in one dump. The
-mapping itself is :meth:`ConsensusVector.slab_to_va` on a vector rebuilt from
-the saved rows, so there is one inverse, not a second spelling of it.
+Aligned results store their compared ranges back to back. Each
+saved row records the result offset and length and one address
+per source. Use the saved layout to translate an offset in
+``variance.npy``, the reference bytes, or a later finding.
 """
 
 from __future__ import annotations
@@ -26,9 +20,10 @@ SLAB_LAYOUT_FILENAME = "slab_layout.json"
 
 def write_slab_layout(cm: Any, out_dir: Union[str, Path],
                       dump_paths: Sequence[str]) -> Optional[Path]:
-    """Write ``slab_layout.json`` for an aligned *cm*; ``None`` for a flat build.
+    """Write the layout JSON and return its path.
 
-    ``dump_paths`` (in build order) names what ``dump_index`` refers to.
+    List *dump_paths* in build order. A consensus without layout
+    rows returns ``None`` and writes no file.
     """
     if not cm.msl_layout:
         return None
@@ -44,7 +39,7 @@ def write_slab_layout(cm: Any, out_dir: Union[str, Path],
 
 
 def load_slab_layout(path: Union[str, Path]) -> Any:
-    """A :class:`ConsensusVector` carrying only the saved layout (for mapping)."""
+    """Load a vector with only the length and layout needed for translation."""
     from memdiver.engine.consensus import ConsensusVector
 
     payload = json.loads(Path(path).read_text())
@@ -58,5 +53,9 @@ def load_slab_layout(path: Union[str, Path]) -> Any:
 
 def slab_offset_to_va(path: Union[str, Path], dump_index: int,
                       slab_offset: int) -> int:
-    """VA in dump *dump_index* of slab byte *slab_offset*, or -1 (no mapping)."""
+    """Translate an aligned byte offset to an address in one source.
+
+    *dump_index* uses the saved build order. Return -1 when the
+    offset has no mapping in that source.
+    """
     return int(load_slab_layout(path).slab_to_va(dump_index, slab_offset))

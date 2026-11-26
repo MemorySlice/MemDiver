@@ -29,7 +29,7 @@ def image(tmp_path) -> Path:
 
 
 def _install_fake(monkeypatch, stages=("scan", "emit"), cancelled=False):
-    """Fake ``pakunoda``; records the kwargs it received."""
+    """Install a test pakunoda module that records its keyword arguments."""
     seen = {}
     mod = types.ModuleType("pakunoda")
     mod.__version__ = "9.9.9"

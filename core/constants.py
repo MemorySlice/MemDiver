@@ -6,10 +6,10 @@ from typing import Literal
 
 
 def memdiver_home() -> Path:
-    """Return the MemDiver user data directory (~/.memdiver).
+    """Return the user data directory and create it when necessary.
 
-    Respects XDG_DATA_HOME on Linux.
-    Creates the directory if it doesn't exist.
+    Use ``$XDG_DATA_HOME/memdiver`` if the environment variable is set.
+    Otherwise, use ``~/.memdiver``.
     """
     xdg = os.environ.get("XDG_DATA_HOME")
     if xdg:

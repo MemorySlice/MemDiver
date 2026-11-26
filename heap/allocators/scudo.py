@@ -1,15 +1,15 @@
 """Scudo (LLVM standalone, Android >= 11) primary-region parser.
 
-Every scudo chunk starts with a 16-byte header area (``getHeaderSize()`` =
+A Scudo chunk has a 16-byte header area (``getHeaderSize()`` =
 ``roundUp(sizeof(PackedHeader), 16)``) that precedes the user pointer. Its
 first u64 is the packed ``Chunk::UnpackedHeader`` (``chunk.h``), LSB-first::
 
     ClassId:8 | State:2 | OriginOrWasZeroed:2 | SizeOrUnusedBytes:20
               | Offset:16 | Checksum:16
 
-State 0 = Available (freed), 1 = Allocated, 2 = Quarantined. The checksum is
-keyed by a per-process cookie a dump reader never has, so headers are judged
-on STRUCTURE instead:
+State 0 means available, 1 means allocated, and 2 means quarantined.
+The parser cannot verify the checksum without the process cookie. It checks
+the fields and their relation to neighboring slots.
 
 * a valid state, a non-zero ClassId (0 is the internal BatchClass), Offset 0
   (no realignment in the primary) and a non-zero size;
@@ -23,7 +23,7 @@ Each walked slot gets a structural confidence; slots below
 as ``UNKNOWN``. The stride is inferred purely from the bytes: the Android
 size-class map changes between releases, so it is not used to override them.
 
-LIMITATIONS (by design, this release):
+Coverage limits:
 
 * ``[anon:scudo:secondary]`` mappings are listed as regions but their
   ``LargeBlock::Header`` is not decoded (a diagnostic says so);
@@ -229,7 +229,7 @@ def _mode(values: np.ndarray) -> int:
 
 
 def _infer_run(class_id: int, offsets: np.ndarray) -> Optional[_ClassRun]:
-    """Stride and phase of *class_id*'s headers, if they repeat convincingly."""
+    """Infer stride and phase when the matching headers meet the minimum hit rate."""
     if len(offsets) < _MIN_ANCHORS:
         return None
     stride = _mode(np.diff(offsets))
@@ -245,7 +245,7 @@ def _infer_run(class_id: int, offsets: np.ndarray) -> Optional[_ClassRun]:
 
 
 def _class_runs(image: _RegionImage) -> List[_ClassRun]:
-    """Non-overlapping class runs, strongest first then sorted by offset."""
+    """Keep nonoverlapping runs by anchor count, then return them in offset order."""
     runs = [run for cid, offs in _candidates_by_class(image).items()
             if (run := _infer_run(cid, offs)) is not None]
     accepted: List[_ClassRun] = []
@@ -276,7 +276,7 @@ def _size_fits(header: ScudoHeader, stride: int) -> bool:
 
 def structural_score(header: ScudoHeader, class_id: int, stride: int,
                      neighbour_agrees: bool) -> float:
-    """How much a header at a stride slot looks like a real scudo header."""
+    """Score a header by class, state, offset, size, and neighboring evidence."""
     if header.state not in _STATES or header.class_id != class_id:
         return _GARBAGE_SCORE
     score = 0.4
@@ -454,13 +454,11 @@ def _primary_images(memory: VaMemory, ctx: DetectContext,
 
 
 def probe_scudo(ctx: DetectContext) -> DetectScore:
-    """Content probe: do scudo headers repeat on a stride in the heap regions?
+    """Score repeated Scudo headers in selected writable mappings.
 
-    Looks at the first :data:`_PROBE_BYTES` of each ``[anon:scudo:primary]``
-    region (or, without such names, each anonymous writable region).
-    A Windows process (``ntdll.dll`` mapped or platform ``windows``) scores 0
-    without reading memory: its private heap bytes only resemble scudo
-    headers by chance.
+    Inspect a bounded prefix of each candidate region, up to the region
+    limit. Prefer named primary regions. Use eligible anonymous mappings
+    when primary names are unavailable. Refuse Windows targets.
     """
     if is_windows_target(ctx):
         return _windows_refusal()
@@ -487,7 +485,7 @@ def _probe_score(anchors: int, slots: int) -> DetectScore:
 
 def parse_scudo(memory: VaMemory, ctx: DetectContext,
                 opts: ParseOptions) -> HeapLayout:
-    """Walk every scudo primary region (and list the secondary ones)."""
+    """Walk selected Scudo primary regions and report secondary regions separately."""
     builder = _LayoutBuilder(max_chunks=opts.max_chunks)
     images, notes = _primary_images(memory, ctx, opts)
     builder.diagnostics.extend(notes)

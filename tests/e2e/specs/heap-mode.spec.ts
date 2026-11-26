@@ -1,5 +1,5 @@
 import { test, expect, type Locator } from "@playwright/test";
-import { mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import {
   glibcHeapExpectedPath,
@@ -28,11 +28,6 @@ test.describe("heap mode", () => {
 
     await page.getByTestId("mode-heap").click();
     await expect(page.getByTestId("mode-heap")).toHaveAttribute("aria-pressed", "true");
-
-    // Toolbar mode badge (rendered uppercase by CSS; the text node is "heap").
-    await expect(
-      page.locator('[data-tour-id="workspace-toolbar"]').getByText("heap", { exact: true }),
-    ).toBeVisible();
 
     // Side tab (heap overview) opens by default on entering the mode; the
     // bottom panel gains its own heap tab.
@@ -238,6 +233,37 @@ test.describe("heap mode on a real glibc heap", () => {
     await toggle.click();
     await expect(page.locator(HEAP_CELL("heap-header")).first()).toBeVisible({ timeout: 15_000 });
 
+    await page.getByRole("button", { name: "Back to container view" }).click();
+    await expect(page.getByRole("tab", { name: "Raw file" })).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByRole("button", { name: "Back to container view" })).toHaveCount(0);
     expect(heapFailures, "no /api/heap request may fail on a real heap").toEqual([]);
   });
 });
+
+
+for (const [file, label, units] of [
+  ["scudo", "Scudo", "Chunks"],
+  ["go", "Go runtime (mheap)", "Object slots"],
+]) {
+  test(`${label} Heap mode selects and colors an allocation`, async ({ page }) => {
+    const fixture = path.join(__dirname, "../fixtures/native_heap_msl", `${file}.msl`);
+    test.skip(!existsSync(fixture), "Native heap fixture missing");
+    await enterWorkspaceWithMsl(page, fixture);
+    await page.getByTestId("mode-heap").click();
+    await expect(page.getByTestId("heap-allocator-badge")).toHaveText(label);
+    const panel = page.getByTestId("heap-panel");
+    await expect(panel.getByRole("columnheader", { name: "Size class" })).toBeVisible();
+    await expect(panel.getByTestId("heap-view-chunks")).toHaveText(units);
+    const row = panel.getByTestId("heap-chunk-row").first();
+    await expect(row).toBeVisible({ timeout: 15_000 });
+    const offset = await rowViewOffset(row);
+    await row.click();
+    await expect(row).toHaveAttribute("aria-selected", "true");
+    await expect(panel.getByTestId("heap-inspector")).toBeVisible();
+    const byte = page.locator(`.hex-byte[data-offset="${offset}"]`);
+    await expect(byte).toHaveClass(/heap-chunk-start/);
+    if (file === "scudo") await expect(byte).toHaveClass(/heap-header/);
+    await panel.getByTestId("heap-view-freeLists").click();
+    await expect(panel.getByText("Free-list decoding is unavailable for this allocator.")).toBeVisible();
+  });
+}

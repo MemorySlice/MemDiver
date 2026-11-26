@@ -301,32 +301,7 @@ test.describe("multi-dump side-by-side panes", () => {
   });
 
 
-  /**
-   * RED against the current build — it pins a real product bug, and must not be
-   * relaxed to make the suite green.
-   *
-   * `chunkRangeForRows` (frontend/src/components/hex/multi-window-utils.ts:89)
-   * widens the visible rows by `prefetchChunksForPaneCount(n)` chunks on EACH
-   * side and clamps only the LOW end at 0. With two panes that is 2 chunks of
-   * 8 KiB ahead, so an 8192-byte addressable window makes the loader ask for
-   * offsets 8192 and 16384, which
-   * `POST /api/analysis/consensus/aligned-window` rejects:
-   *
-   *   400 {"error":"anchor offset does not name an addressable byte",
-   *        "category":"INVALID_INPUT"}
-   *
-   * Two consequences, both user-visible:
-   *
-   *  1. `multi-hex-store.ensureLoaded`'s catch block scopes the failure to
-   *     "the panes it was requested for" — which is EVERY selected pane — so
-   *     one out-of-range prefetch makes both pane headers read
-   *     "Could not load <name>: {\"error\":…}" while the bytes on screen are
-   *     perfectly correct. The raw JSON envelope is shown verbatim.
-   *  2. Nothing clears that error once a later in-range chunk lands.
-   *
-   * It is not a small-file artefact: the same prefetch runs off the end of any
-   * dump as soon as the user scrolls to the last screen.
-   */
+  /** Verify that prefetch stays inside the dump bounds and leaves both panes error-free. */
   test("the pane loader must not request a window past the end of the dump", async ({
     page,
   }) => {

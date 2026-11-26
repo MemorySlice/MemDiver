@@ -1,28 +1,12 @@
-"""Run Volatility 3 plugins inside MemDiver over an :class:`ImageContext` (plan T2.1).
+"""Run Volatility 3 plugins against an existing image context.
 
-Three operations, all transport-free (producers in ``app/tools_vol3.py`` wrap them):
+List bundled plugins, describe their user arguments, or run a plugin
+with the current layers and symbol tables. Hold the image context
+lock while the plugin runs.
 
-* :func:`list_plugins` — the bundled plugins of one OS family (``linux.*``);
-* :func:`describe_plugin` — a plugin's *user* requirements as a JSON-schema-like
-  list (the ones the context satisfies — kernel module, layers, symbol tables,
-  version pins — are hidden);
-* :func:`run_plugin` — construct the plugin against the context's already
-  stacked kernel (``construct_plugin`` with no automagic: the context was
-  built by MemDiver, including the LA57 self-test that vol3's own stacker gets
-  wrong) and collect the TreeGrid into a :class:`PluginRunResult`.
-
-A :class:`PluginRunResult` keeps the coordinate system of every address column
-(P2): ``"(V)"`` columns are kernel VAs, ``"(P)"`` physical, address-named
-``Hex`` columns of a plugin with a ``PID`` column are process VAs of that row's
-pid. vol3 object offsets are DE-canonical; every kernel VA is canonicalized
-before it leaves this module. Absent cells (``UnreadableValue`` ...) become
-``None`` with a reason — never ``0`` (P3). The result converts to a
-``pyarrow.Table`` for the case data lake (vol3 2.27 has no Parquet renderer)
-and to analysis-record entries (D4).
-
-vol3 contexts are not thread-safe: every call here holds ``ImageContext.lock``.
-The engine module that EMITS plugins (``engine/vol3_verify.py``) keeps its own
-hand-built path; this module never changes it, it only reuses its loader.
+Result columns record the address space when known. Canonicalize kernel
+virtual addresses and preserve absent cells as ``None`` with a reason.
+Export result rows to Arrow or to case annotations.
 """
 
 from __future__ import annotations
@@ -603,14 +587,11 @@ def run_plugin(image_ctx: Any, info: PluginInfo, args: Optional[Dict[str, Any]] 
                capture_id: Optional[str] = None, out_dir: Optional[Path] = None,
                progress: Optional[Callable[[float, str], None]] = None,
                cancel: Optional[Callable[[], bool]] = None) -> PluginRunResult:
-    """Run one plugin against ``image_ctx`` under a row cap and a wall-clock budget.
+    """Run a plugin with a row limit, deadline, and optional cancellation.
 
-    The budget is checked between rows and inside vol3's progress callback
-    (scanners report progress), so a long scan stops too; a stopped run is
-    returned with ``truncated=True`` and its ``stop_reason`` — never as a
-    silently short success. ``cancel`` (polled at most every
-    ``CANCEL_POLL_INTERVAL_S``) stops the run the same way with reason
-    ``"cancelled"``.
+    Check for interruption during row collection, progress callbacks,
+    and layer reads after plugin construction. Return the collected rows
+    and a stop reason when a run stops early.
     """
     coerced = coerce_arguments(info.cls, args)
     started = time.monotonic()

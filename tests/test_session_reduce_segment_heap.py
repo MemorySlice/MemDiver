@@ -1,16 +1,9 @@
-"""The Windows segment heap feeds the incremental session reduce automatically.
+"""Check Windows segment-heap roles in incremental candidate reduction.
 
-``consensus-begin --size N --allocator auto`` + ``consensus-add`` on a Windows
-``.msl`` now records segment-heap projections (it used to record
-``unsupported_allocator``: the segment heap was not reduce-ready), and
-``search-reduce`` merges them under every heap policy. The NT heap stays out of
-the session reduce: no real process whose process heap is an NT heap has been
-checked yet.
-
-Synthetic only: four Windows ``.msl`` dumps built from
-:mod:`tests._heap_segheap_fixtures` differ only in 48 planted bytes inside one
-busy LFH block; the NT-only dumps carry a process-heap-sized NT heap image from
-:mod:`tests._heap_winheap_fixtures`. Every VA and byte is invented.
+Automatic recording projects the segment heap into each session
+dump. The reducer merges those projections under each supported
+heap policy. The separate NT-only fixture checks its unsupported
+projection status. All addresses and payloads are synthetic.
 """
 
 import json

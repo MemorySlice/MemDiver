@@ -23,17 +23,18 @@ CAPTURED = int(msl_slim.PageState.CAPTURED)
 
 
 class HintPlacement(NamedTuple):
-    """Where a hint's bytes live: ``pieces`` is ``[(va, length)]`` in PageData order."""
+    """Hold ``(va, length)`` pairs in PageData order and any placement error."""
 
     pieces: Tuple[Tuple[int, int], ...]
     problem: str
 
 
 def place_hint(region: Optional[Any], offset: int, length: int) -> HintPlacement:
-    """Map PageData ``[offset, offset+length)`` of ``region`` to virtual-address pieces.
+    """Map the hinted PageData range to virtual-address pieces.
 
-    The key may straddle two Captured runs that are not adjacent in the address space, so
-    the answer is a list. ``problem`` says why there are no pieces.
+    A key can cross captured runs that lie apart in virtual memory. If the
+    length is absent or zero, map one byte to locate the start. A nonempty
+    ``problem`` means the result may contain partial data or no data.
     """
     if region is None:
         return HintPlacement((), "region UUID not in this capture")

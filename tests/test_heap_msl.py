@@ -1,9 +1,7 @@
-"""End-to-end heap analysis of ``.msl`` dumps built with :class:`MslWriter`.
+"""Check heap analysis over MSL captures written by ``MslWriter``.
 
-MSL is MemDiver's primary dump format, so the heap layer must see the
-VAS_MAP mapping names (``[heap]``, ``[anon:scudo:primary]``, module paths)
-even when the file is IMPORTED without a ``region_names=1`` provenance note
-(the writer default), where region classification ignores them.
+The heap parser receives VAS mapping names even when the capture
+has no region-name provenance marker.
 """
 
 import pytest

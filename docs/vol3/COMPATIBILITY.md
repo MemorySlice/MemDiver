@@ -42,7 +42,7 @@ Distribution notes: on an Alma 8 image with stock 2.27 `linux.dmcrypt` exits 0 w
 | x86_64, 4-level paging | tested, stock Volatility |
 | x86_64, 5-level paging (LA57) | tested with this suite's stacker. Without it, stock 2.27.0 and 2.28.2 fail **silently**: every Linux plugin prints an empty table and exits 0, with no error. Measured on capture v2c: `linux.pslist` 0 rows (197 with `-p` this suite), `linux.pagecache.Files` 0 rows (35,040 with `-p` this suite, every planted file listed). See [Upstream](UPSTREAM.md) |
 | AArch64 | **stock Volatility 3 has no AArch64 Linux layer** (checked on 2.27.0, the development branch and PR #1991). The only one we know is the third-party `volatility3-arm64` fork of eurecom-s3. The AArch64 capture was used for development with that fork and is not part of the judged claims. The page-cache proof `O3` does not apply on AArch64 |
-| Windows and macOS guests | not supported; no Windows plugin exists in this suite |
+| Windows and macOS kernel images | Outside the Linux kernel plugin coverage described here. For Windows process captures, see [Windows heap analysis](../user_guide/heap.md#windows-nt-heap). |
 
 For the process plugins and `msl.*`, the architecture of the captured process is irrelevant to Volatility: they read a `.msl` layer. The samples include arm64 process captures (Docker) of libssh, wolfSSH and wireguard-go.
 

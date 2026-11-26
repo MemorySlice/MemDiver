@@ -1,10 +1,4 @@
-"""``verify_key_result`` (decryption verification at an offset).
-
-Moved verbatim out of :mod:`memdiver.app.tools_pipeline` (move-only split, H12).
-Still importable from ``memdiver.app.tools_pipeline``, which re-exports every
-name defined here. A test that patches a name THIS module looks up must patch
-``memdiver.app.tools_verify_key``, not the facade.
-"""
+"""Check candidate bytes at an offset against supplied ciphertext evidence."""
 
 from __future__ import annotations
 
@@ -25,6 +19,34 @@ from ._pipeline_common import _raise_if_locked
 # ----------------------------------------------------------------------
 
 
+def _read_candidate(source, offset, length, view, include_coverage):
+    if view is not None:
+        from memdiver.app.tools_inspect import _require_supported_view
+
+        _require_supported_view(source, view)
+    if include_coverage:
+        from memdiver.core.dump_source import read_range_with_validity
+
+        candidate, runs = read_range_with_validity(source, offset, length, view)
+        return candidate, sum(count for _, count in runs)
+    return (source.read_range(offset, length) if view is None
+            else source.read_range(offset, length, view=view)), None
+
+
+def verify_coverage(dump_path: str, offset: int, length: int, view: Optional[str],
+                    key_material: Optional[Dict[str, Any]] = None) -> dict:
+    """Return counts only for a bounded verification preview."""
+    from memdiver.app.composition import open_dump
+
+    if not Path(dump_path).is_file():
+        raise FileNotFoundServiceError(f"Dump not found: {dump_path}")
+    with open_dump(Path(dump_path), **(key_material or {})) as source:
+        source.open()
+        _raise_if_locked(source)
+        _, captured = _read_candidate(source, offset, length, view, True)
+    return {"captured": captured, "requested": length}
+
+
 def verify_key_result(
     *,
     dump_path: str,
@@ -39,24 +61,16 @@ def verify_key_result(
     view: Optional[str] = None,
     key_material: Optional[Dict[str, Any]] = None,
     on_source: Optional[Callable[[Any], None]] = None,
+    include_coverage: bool = False,
 ) -> Dict[str, Any]:
-    """Verify a candidate key read at ``offset`` decrypts a known ciphertext.
+    """Check a candidate read from the capture at *offset*.
 
-    ``view`` names the byte view ``offset`` addresses (``"raw"`` / ``"vas"`` /
-    ``"va"``) — e.g. the hex viewer's current view when the offset is its
-    cursor. ``None`` keeps the historical read (the source's default view).
-    A view the dump cannot serve is an UNSUPPORTED capability error.
+    Use the supplied view or the capture source's default view. Supply key
+    material if the dump is encrypted. The verifier checks authentication
+    or expected plaintext according to the cipher. The result includes the
+    candidate bytes only when verification succeeds.
 
-    The single implementation behind the CLI ``verify`` command, the HTTP
-    ``POST /api/analysis/verify-key`` route, and the MCP ``verify`` tool. The
-    candidate is read through the DumpSource memory projection (VAS for
-    ``.msl``), so a memory-relative offset is interpreted in the space it was
-    derived in; encrypted containers are decrypted with ``key_material``.
-
-    Raises :class:`CapabilityError` (or a subclass) for every hard error — a
-    missing dump (NOT_FOUND), an unknown cipher / malformed hex / oversized
-    range (INVALID_INPUT), or a locked encrypted dump — so each surface maps it
-    to its own idiom. Returns a canonical dict each surface reshapes.
+    Set ``include_coverage`` to report captured and requested byte counts.
     """
     from memdiver.app.composition import open_dump
     from memdiver.engine.verification import (
@@ -88,13 +102,7 @@ def verify_key_result(
         if on_source is not None:
             on_source(source)
         _raise_if_locked(source)
-        if view is None:
-            candidate = source.read_range(offset, length)
-        else:
-            from memdiver.app.tools_inspect import _require_supported_view
-
-            _require_supported_view(source, view)
-            candidate = source.read_range(offset, length, view=view)
+        candidate, captured = _read_candidate(source, offset, length, view, include_coverage)
 
     if len(candidate) < length:
         raise CapabilityError(
@@ -127,4 +135,5 @@ def verify_key_result(
         "length": length,
         "cipher": cipher,
         "key_hex": candidate.hex() if verified else None,
+        **({"coverage": {"captured": captured, "requested": length}} if include_coverage else {}),
     }

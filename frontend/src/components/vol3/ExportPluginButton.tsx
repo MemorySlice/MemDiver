@@ -15,11 +15,13 @@ const defaultButtonClass =
  * the dialog OPENS, so a row's latest values are used.
  */
 export function ExportPluginButton({
-  dumps, secretHex, caseDir, onSynthesized, className, testId = "export-vol3-plugin", ariaLabel, disabled,
+  dumps, secretHex, caseDir, onSynthesized, className, huntSignature, label, testId = "export-vol3-plugin", ariaLabel, disabled,
 }: {
   dumps?: () => readonly string[];
   secretHex?: () => string | undefined;
   caseDir?: string;
+  huntSignature?: SynthesizeDialogProps["huntSignature"];
+  label?: string;
   onSynthesized?: SynthesizeDialogProps["onSynthesized"];
   className?: string;
   testId?: string;
@@ -34,12 +36,12 @@ export function ExportPluginButton({
       <button type="button" className={className ?? defaultButtonClass} data-testid={testId}
         aria-label={ariaLabel} disabled={disabled}
         onClick={(e) => { e.stopPropagation(); setOpen({ dumps: (dumps ?? contextDumpPaths)(), secret: secretHex?.() }); }}>
-        {t("synth.button")}
+        {label ?? t("synth.button")}
       </button>
       {open && (
         // A click inside the dialog must not reach a host row's own click handler.
         <span role="presentation" onClick={(e) => e.stopPropagation()}>
-          <SynthesizeDialog initialDumps={open.dumps} initialSecretHex={open.secret}
+          <SynthesizeDialog initialDumps={open.dumps} initialSecretHex={open.secret} huntSignature={huntSignature}
             initialCaseDir={caseDir ?? workspaceCase} onSynthesized={onSynthesized}
             onClose={() => setOpen(null)} />
         </span>

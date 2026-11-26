@@ -1,10 +1,4 @@
-"""The one factory for new Volatility 3 contexts (installs the libmagic guard first).
-
-Every ``contexts.Context()`` MemDiver builds goes through :func:`new_vol3_context`,
-so no vol3 context -- and so no ``FileLayer`` / ISF open that sniffs with libmagic --
-can be created before :func:`~memdiver.core.image.vol3_magic_guard.install_magic_lock`
-has run (see that module for the SIGTRAP it prevents).
-"""
+"""Create Volatility 3 contexts after installing the shared libmagic lock."""
 
 from __future__ import annotations
 

@@ -1,7 +1,7 @@
-"""ptmalloc2 / dlmalloc boundary-tag walker: geometry, flavours, paged reads,
-the chunk-header walk with resync and fencepost detection, and the slot model.
+"""Walk ptmalloc2 and dlmalloc chunk headers in captured memory.
 
-Split out of :mod:`.ptmalloc2`, which documents the algorithm and limitations.
+Recover after unreadable or invalid headers where possible. Record gaps,
+coverage, and glibc fenceposts. See :mod:`.ptmalloc2` for parser limits.
 """
 
 from __future__ import annotations
@@ -41,13 +41,13 @@ _Roles = Tuple[Tuple[int, int, HeapRole], ...]
 
 
 def _align_up(va: int, align: int) -> int:
-    """*va* rounded up to a multiple of *align* (a power of two)."""
+    """Round *va* up to a multiple of *align*. The alignment must be a power of two."""
     return (va + align - 1) & ~(align - 1)
 
 
 @dataclass(frozen=True)
 class _Geometry:
-    """Word size, endianness and the alignment derived from them."""
+    """Store target word size and byte order and derive chunk geometry."""
 
     ptr: int
     endian: str
@@ -91,7 +91,7 @@ _DLMALLOC = _Flavor(AllocatorKind.DLMALLOC,
 
 
 class _PagedReader:
-    """Word reads by VA through a small LRU cache of page-sized reads."""
+    """Read target words through a bounded cache of captured pages."""
 
     def __init__(self, memory: VaMemory, geo: _Geometry):
         self._memory = memory
@@ -125,7 +125,7 @@ class _PagedReader:
         return self.uint(va, self._geo.ptr)
 
     def words(self, va: int, count: int) -> Optional[List[int]]:
-        """*count* consecutive words at *va* (``None`` unless all captured)."""
+        """Read *count* consecutive words at *va*. Return ``None`` if any bytes are missing."""
         data = self.read(va, count * self._geo.ptr)
         if data is None:
             return None
@@ -179,7 +179,7 @@ def _plausible(word: int, va: int, end: int, geo: _Geometry, flavor: _Flavor) ->
 
 def _header_word(reader: _PagedReader, va: int, end: int, geo: _Geometry,
                  flavor: _Flavor) -> Optional[int]:
-    """The size word at *va* when it forms a plausible header, else ``None``."""
+    """Read the size word of the chunk at *va*. Return ``None`` for an invalid header."""
     word = reader.word(va + geo.ptr)
     if word is None or not _plausible(word, va, end, geo, flavor):
         return None
@@ -188,7 +188,11 @@ def _header_word(reader: _PagedReader, va: int, end: int, geo: _Geometry,
 
 def _resync(reader: _PagedReader, start: int, end: int, geo: _Geometry,
             flavor: _Flavor) -> int:
-    """First aligned VA >= *start* whose header and successor are plausible."""
+    """Find a plausible aligned header at or after *start*.
+
+    Accept a header when its chunk ends at *end* or its successor is
+    also plausible. Return *end* if no candidate passes.
+    """
     va = geo.align_up(start)
     while va + geo.header <= end:
         word = _header_word(reader, va, end, geo, flavor)
@@ -226,17 +230,12 @@ def _walk_region(reader: _PagedReader, region: MappedRegion, geo: _Geometry,
 
 def is_fencepost(word_at: Callable[[int], Optional[int]], va: int, word: int,
                  end: int, ptr: int) -> bool:
-    """``True`` when *word* (the size word at *va*) starts a glibc fencepost.
+    """Check whether the chunk at *va* starts a glibc fencepost.
 
-    glibc (``malloc/malloc.c`` ``sysmalloc``): when a non-main heap (or a
-    non-contiguous main heap) is abandoned, the old top is followed by a
-    chunk of size ``CHUNK_HDR_SZ`` (``2 * SIZE_SZ``) with PREV_INUSE and then
-    a header whose size is ``0 | PREV_INUSE``; nothing valid follows it.
-    The old top is then ``_int_free``d; unless it lands in a tcache or
-    fastbin that clears the first fencepost's PREV_INUSE (``set_foot`` also
-    stores the old top's size in its ``prev_size``). So *word* must have
-    size ``2 * ptr`` (any flag bits) and the following header, which must
-    lie inside ``[va, end)``, must have size 0 with PREV_INUSE set.
+    A fencepost starts with a chunk of size two target words. Its successor
+    must fit before *end* and have a zero size with ``PREV_INUSE`` set.
+    The original chunk's flag bits can vary because freeing the old top
+    chunk can clear its successor's ``PREV_INUSE`` bit.
     """
     header = 2 * ptr
     if word & ~_FLAG_BITS != header:
@@ -265,7 +264,7 @@ def _ends_with_fencepost(reader: _PagedReader, va: int, word: Optional[int], end
 
 def _skip_bad_header(reader: _PagedReader, va: int, word: Optional[int], end: int,
                      geo: _Geometry, flavor: _Flavor, walk: _Walk) -> int:
-    """Record why *va* is unusable and return where the walk resumes."""
+    """Count uncaptured or invalid bytes and return the next address to try."""
     if word is None:
         hole_end = min((va & ~(_PAGE - 1)) + _PAGE, end)
         walk.uncaptured += hole_end - va
@@ -351,6 +350,7 @@ class _Heap:
         self._extents = [(r.va, r.end) for r in regions]
 
     def free_candidate(self, chunk_va: int) -> Optional[int]:
+        """Return a known chunk address eligible for a free-list walk."""
         slot = self.by_va.get(chunk_va)
         return chunk_va if slot is not None and not slot.reserved else None
 
@@ -361,11 +361,11 @@ class _Heap:
         return next((s for s in self.slots if s.bin == "top"), None)
 
     def first_slot_in(self, lo: int, hi: int) -> Optional[_Slot]:
-        """The first walked slot whose chunk starts in ``[lo, hi)``."""
+        """Return the first slot that starts in ``[lo, hi)``, or ``None``."""
         return next((s for s in self.slots if lo <= s.raw.va < hi), None)
 
     def top_of(self, spans: Sequence[WalkSpan]) -> Optional[_Slot]:
-        """The first top chunk among *spans* (slot ``i`` is walked chunk ``i``)."""
+        """Return the first top chunk in *spans*, or ``None``."""
         return next((s for span in spans for s in self.slots[span.first:span.stop]
                      if s.bin == "top"), None)
 

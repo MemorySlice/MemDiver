@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Robustness matrix (claim C-ROB1): every MemDiver vol3 plugin x image x vol tree, with negative controls.
+"""Run the selected Volatility plugins across images and Volatility builds with negative controls.
 
 Runs ``vol -p <plugins> -f <image> <plugin>`` through ``engine.vol3_subproc`` for each cell and
 judges it by ONE rule:
@@ -367,7 +367,7 @@ def cell_key(tree: str, image: Image, plugin: PluginSpec) -> str:
 
 
 class ResultStore:
-    """The JSON results file: loaded once, rewritten atomically after every cell."""
+    """Load a JSON results file and replace it atomically after each update."""
 
     def __init__(self, path: Path) -> None:
         self.path, self._lock = path, threading.Lock()
@@ -407,10 +407,10 @@ PSLIST_FIELDS = ("PID", "PPID", "COMM")
 
 
 class MatrixRunner:
-    """The real runner: ``run_vol`` with a private symbols dir and ``--cache-path`` per (tree, image).
+    """Run Volatility with a per-image symbols directory and a per-tree, per-image cache.
 
-    One ``linux.pslist`` run per (tree, image) feeds the ``--pid``/``--comm`` selectors and the SSH-session
-    rule; its (PID, PPID, COMM) rows are kept in the :class:`ResultStore` so a resumed run never repeats it.
+    Save successful process listings for selectors and acquisition-session
+    checks. A resumed matrix can retry listings that failed before.
     """
 
     def __init__(self, launchers: Dict[str, "sub.Vol3Launcher"], work: Path, timeout: int,
@@ -431,7 +431,11 @@ class MatrixRunner:
             cache_path=str(cache))
 
     def pslist(self, image: Image, tree: str) -> List[dict]:
-        """The (PID, PPID, COMM) rows of the image's ``linux.pslist`` run (``[]`` when it lists none)."""
+        """Return PID, PPID and command name from a successful process listing.
+
+        Return an empty list when the listing fails or returns no rows.
+        Only successful listings enter the persisted cache.
+        """
         key = "%s|%s" % (tree, image.stem)
         if key in self.store.pslists:  # one pslist per (tree, image); a group's cells run in turn
             return self.store.pslists[key]
@@ -548,7 +552,11 @@ def pending_groups(trees: Sequence[str], images: Sequence[Image], plugins: Seque
 def run_matrix(trees: Sequence[str], images: Sequence[Image], plugins: Sequence[PluginSpec],
                runner: Runner, store: ResultStore, workers: int = MAX_WORKERS,
                allowlist: FrozenSet[Tuple[str, str]] = PROVEN_ALLOWLIST) -> int:
-    """Run every missing cell; returns how many ran. One worker per (tree, image) group."""
+    """Run every missing cell and return the count.
+
+    Each tree and image pair runs its plugins in sequence. The worker
+    pool can run different pairs concurrently.
+    """
     groups = pending_groups(trees, images, plugins, store)
 
     def work(group):

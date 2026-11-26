@@ -1,9 +1,4 @@
-"""Parser for Linux ``/proc/<pid>/maps`` formatted files.
-
-Used to pair ``gdb_raw.maps``/``lldb_raw.maps`` sidecar files with their
-corresponding ``.bin`` raw memory dumps so that a flat file offset can be
-projected back onto the original virtual-address space.
-"""
+"""Parse mapping sidecars in the Linux process maps format."""
 
 from dataclasses import dataclass
 from pathlib import Path
@@ -101,7 +96,11 @@ def _parse_line(line: str) -> "MapRegion | None":
 
 
 def parse_maps_text(text: str) -> List[MapRegion]:
-    """Parse a ``/proc/<pid>/maps`` style blob into ``MapRegion`` entries."""
+    """Parse mappings in input order and classify them by path.
+
+    Skip blank lines and lines with too few fields. Malformed
+    address or numeric fields can raise ``ValueError``.
+    """
     regions: List[MapRegion] = []
     for line in text.splitlines():
         entry = _parse_line(line)

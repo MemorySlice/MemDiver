@@ -25,6 +25,14 @@
     "figure": "Figure"
   },
   "verification": {
+    "source": "Source",
+    "addressSpace": "Address space",
+    "defaultView": "Source default",
+    "byteRange": "Byte range",
+    "coverage": "Byte coverage",
+    "coverageCount": "{{captured}} / {{requested}} bytes captured",
+    "coverageChecking": "Checking coverage…",
+    "coverageUnavailable": "Coverage unavailable",
     "loadDumpHint": "Load a dump file to verify candidate key bytes against a known ciphertext.",
     "heading": "Key Verification",
     "description": "Decrypts a known ciphertext with the selected byte range as the candidate key. For CBC ciphers such as <0>AES-256-CBC</0> the result is matched against MemDiver's plaintext probe; for AEAD ciphers (GCM, ChaCha20-Poly1305) the nonce, AAD, and tag authenticate a real record.",

@@ -2,7 +2,10 @@
 
 **Mode:** `unknown_key` &nbsp;·&nbsp; **File:** `algorithms/unknown_key/differential.py`
 
-Byte-level variance across ≥2 dumps, DPA-inspired. Regions whose byte values change between runs but whose length matches a target key size (32, 48) are candidate keys.
+Compare at least two dumps from the same phase. MemDiver measures variance
+at corresponding byte offsets. It reports high-variance regions with sizes
+near 32 or 48 bytes. Changes in layout can also produce high variance.
+Use the result to select candidates for verification.
 
 ## Parameters (read from `context.extra`)
 
@@ -10,7 +13,8 @@ Byte-level variance across ≥2 dumps, DPA-inspired. Regions whose byte values c
 |---|---|
 | `dump_paths: List[Path]` | required, ≥2 |
 
-Class constants: `TARGET_KEY_LENGTHS = [32, 48]`, `LENGTH_TOLERANCE = 8`, `MAX_GAP_BYTES = 4`.
+The length tolerance is 8 bytes on either side of each target size. The
+algorithm can join high-variance runs across gaps of up to 4 bytes.
 
 ## Output
 

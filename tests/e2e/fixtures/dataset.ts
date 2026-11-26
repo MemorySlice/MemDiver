@@ -31,16 +31,10 @@ export const GCORE = path.join(RUN_0001, "gcore.core");
 export const datasetAvailable = existsSync(MSL);
 
 /**
- * How many `run_*` dirs the real corpus actually holds, counted from disk.
+ * Count local corpus runs from disk for the pagination assertions.
  *
- * The pagination specs used to assert a hardcoded `toHaveCount(100)`. That is a
- * fact about a PRIVATE corpus, not about the product, so it went red the moment
- * the corpus changed size (it is 95 today) — and a permanently-red spec hides
- * the real regressions it was written to catch. Counting here keeps the strong
- * assertion ("every run accumulated", not "more than a page") while being
- * immune to the corpus growing or shrinking.
- *
- * 0 when the dataset is absent; those specs skip on `datasetAvailable` anyway.
+ * Return zero when the corpus is unavailable. Corpus tests use
+ * the availability flag to skip in that case.
  */
 export const datasetRunCount = datasetAvailable
   ? readdirSync(DATASET_DIR).filter((n) => /^run_\d+$/.test(n)).length

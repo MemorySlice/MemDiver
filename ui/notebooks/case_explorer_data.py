@@ -1,8 +1,7 @@
-"""Pure data helpers behind the case-explorer notebook (no marimo import).
+"""Read process tables, locations, and byte coverage for the case notebook.
 
-Kept out of the template so they can be unit-tested and reused. Nothing here
-fabricates data: a missing table, view or byte comes back as an explicit
-message or an absent marker, never an exception or a zero.
+Keep unavailable tables or views explicit. Use the captured-byte mask
+to distinguish an unavailable byte from a captured zero.
 """
 
 from __future__ import annotations
@@ -103,7 +102,7 @@ def kernel_view_paths(case_dir: Path) -> List[Path]:
 
 
 def hexdump(data: bytes, present: Sequence[bool], start: int, width: int = 16) -> str:
-    """Hexdump where bytes that were not captured print as ``--``, never ``00``."""
+    """Format the bytes and show unavailable positions as ``--``."""
     lines = []
     for off in range(0, len(data), width):
         chunk, flags = data[off:off + width], present[off:off + width]
@@ -115,7 +114,11 @@ def hexdump(data: bytes, present: Sequence[bool], start: int, width: int = 16) -
 
 
 def read_hex(view_path: Path, address: int, length: int = MAX_HEX_BYTES) -> Dict[str, Any]:
-    """Read up to ``length`` bytes at ``address`` from a ``.mdview`` and dump them."""
+    """Read the selected address and return a hex dump with coverage.
+
+    Clamp the requested length to the supported range. Report captured
+    and requested byte counts separately.
+    """
     from memdiver.core.dump_source import open_dump
 
     length = max(1, min(int(length), MAX_HEX_BYTES))

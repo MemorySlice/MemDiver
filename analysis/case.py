@@ -1,4 +1,4 @@
-"""Case data lake: every tabular output of a case is a Parquet table (plan T1.8, D11).
+"""Store case tables as Parquet and expose the analysis record to queries.
 
 A *case* is a directory::
 
@@ -9,11 +9,9 @@ A *case* is a directory::
     views/ plugins/ isf/
 
 Every registered table carries the **standard columns** ``capture_id,
-image_sha256, pid, space, addr, size, run_id``. Addresses are ``uint64`` --
-never ``int64`` -- because kernel VAs (``0xffff...``) overflow a signed
-column. The column -> :class:`~memdiver.core.location.AddressSpace` mapping is
-stored as Parquet key-value metadata (``memdiver.locations``) so a table
-carries its own coordinate systems (P2).
+image_sha256, pid, space, addr, size, run_id``. The ``uint64`` address type
+can hold kernel virtual addresses. Parquet metadata at
+``memdiver.locations`` maps address columns to their address spaces.
 
 Two read paths exist: :meth:`Case.query` is the hardened, read-only SQL
 surface for agents and transports; :meth:`Case.table` is the trusted
@@ -86,7 +84,7 @@ def case_path(dir_or_name: "str | Path") -> Path:
 
 
 def _is_ambiguous_backslash_name(text: str) -> bool:
-    """True for ``lab\\run1`` on POSIX: not a bare name, yet no real path either.
+    """Return true for ``lab\\run1`` on POSIX: not a bare name, yet no real path either.
 
     ``\\`` is refused in bare names (cross-platform parity with REST) but is no
     separator here, so treating it as a path would file the case relative to the
@@ -283,7 +281,7 @@ def _apply_standard(table: pa.Table, consts: Dict[str, Optional[str]]) -> pa.Tab
 
 def _resolve_locations(table: pa.Table, locations: Dict[str, str],
                        renamed: Dict[str, str]) -> Dict[str, str]:
-    """Validate spaces/columns; cast location columns to uint64."""
+    """Validate address spaces and return the mapping with final column names."""
     valid = {s.value for s in AddressSpace}
     out: Dict[str, str] = {}
     for col, space in (locations or {}).items():
@@ -476,7 +474,7 @@ class Case:
                       and any(p.glob("*/*.parquet")))
 
     def runs(self, name: str) -> List[TableRef]:
-        """Runs of ``name`` (oldest first), read from the sidecars."""
+        """Read runs with Parquet files from sidecars in path order."""
         if not _is_table_name(name):  # never let a caller's name walk out of tables/
             return []
         refs: List[TableRef] = []
@@ -493,7 +491,11 @@ class Case:
         return refs
 
     def schema(self) -> Dict[str, Any]:
-        """Per table: columns+types (newest run), locations, run count, rows."""
+        """Describe the tables and annotations.
+
+        Use the last run in path order for each table's columns, types,
+        and address spaces. Include counts across all runs.
+        """
         out: Dict[str, Any] = {"case": self.name, "tables": {}}
         for name in self.tables():
             out["tables"][name] = self._table_schema(name)

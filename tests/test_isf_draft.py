@@ -1,4 +1,4 @@
-"""ISF drafts: operation log, replay, blobs, diff, export (plan T4.1)."""
+"""Check ISF draft edits, replay, binary data, comparisons, and export."""
 
 import json
 import os
@@ -402,7 +402,7 @@ def test_diff_added_removed_struct_before_after_are_none():
 
 
 def test_exported_metadata_is_valid_under_vol3_schema(tmp_path):
-    """Regression (P4 gate): extra top-level metadata keys made vol3 refuse every draft."""
+    """Export metadata fields accepted by the Volatility 3 ISF schema."""
     schemas = pytest.importorskip("volatility3.schemas")
     store = IsfDraftStore(tmp_path)
     store.create(CAP, "d", arch="x86_64", banner="Linux version 5.10")
@@ -412,7 +412,7 @@ def test_exported_metadata_is_valid_under_vol3_schema(tmp_path):
 
 
 def test_untyped_layout_claims_are_kept_but_not_exported(tmp_path):
-    """Regression (P4 gate): exported void members broke vol3's task_struct.is_valid."""
+    """Keep untyped field claims in the draft and omit them from the exported ISF."""
     lc = pytest.importorskip("pakunoda.core.layout_claims")
     store = IsfDraftStore(tmp_path)
     store.create(CAP, "d", arch="x86_64")

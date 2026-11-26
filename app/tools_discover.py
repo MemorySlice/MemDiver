@@ -1,47 +1,29 @@
-"""``discover_keys``: the blind run -- differential, memory-only oracle, proven keys, plugin.
+"""Rank memory differences and verify candidate keys within each capture.
 
-One call from a sibling group of an image (or N dumps) to keys PROVEN without ground truth:
+Discovery uses a group of process views or two or more dumps.
+The differential ranks regions and maps them to each member's
+virtual addresses. The candidate sources are windows from those
+regions and the structure checks from keyscan. Both are enabled
+by default. The oracle checks candidates against evidence from
+the same member.
 
-1. **Differential.** :func:`memdiver.app.tools_sibling_diff.sibling_diff_result` ranks the
-   candidate regions of the group with every member's VA (``members[].va`` / ``va_last``);
-   N ``.msl`` / ``.mdview`` dumps get the same rows from the same consensus + ranking +
-   region-to-member-VA code (``_build`` / ``_rank`` / ``_labelled``, ``cm.slab_to_va``).
-2. **Candidates** from ``differential`` (key-sized windows of the ranked regions,
-   :func:`memdiver.engine.candidate_oracle.candidate_sweep`) and/or ``keyscan`` (block K:
-   ``vol3plugins/linux/secrets/keyscan.scan`` over each member's memory, the AES / ChaCha20
-   keys whose own stored state re-computes from them; its unverified OpenSSH ``chacha_ctx``
-   halves become 64-byte ``chacha20-poly1305`` keys when packet residue proves the pair,
-   :mod:`memdiver.app.discover_chachapoly`, unless ``residue=False``). Default: both.
-3. **Oracle.** An explicit ``oracle_kind`` / ``oracle_params`` (``derived-state`` -> that
-   chain; ``packet-residue`` -> the default derived-state chains plus residue; any other
-   format -> that one oracle, with its sample), else
-   :func:`memdiver.app.oracle_autoconfig.suggest_format_oracle` on the first member: the
-   default derived-state chains, the suggestion's memory-only ``alternatives`` (extra
-   derived-state chains; ``packet-residue`` turns residue on unless ``residue=False``) and
-   the primary format when a sample was found (a gocryptfs daemon's vault from the image's
-   page cache). Every window is checked ONLY against the memory of the member it came from.
-4. **Result** per member: the proven keys (VA, length, chain + oracle detail, role label,
-   region rank, sources, key kind), what was tested, plus the group's key slots (the same
-   ``rank+offset/length`` and key kind in several members: "the same key"), J2's agreement
-   signal and the low-entropy flag, and a group verdict ``recovered`` / ``none_proven`` /
-   ``inconclusive`` (a budget ran out, keyscan stopped or a member had no memory).
-5. **Synthesis** (``synthesize=True``): the members with a proven key, minus the held-out
-   one, learn; :func:`memdiver.app.vol3_synth.synthesize_vol3_plugin` gets one key per
-   learner (``key_hex=[...]``, or ``keys=[...]`` for several slots), ``prove_pids=[held
-   out]`` and ``locator="auto"``. Labels need no ground truth: the kind from the proving
-   chain (``aes`` -> ``enc``, ``hmac`` -> ``mac``, 64-byte ChaCha -> ``enc``; residue's own
-   ``enc``/``mac`` role) numbered in rank order (``enc_1``, ``mac_1``, ...; no structure or
-   residue mode here names a direction). When no rank slot is proven in every learner, the
-   learners' keys are paired by a shared module-rooted pointer path instead
-   (:mod:`memdiver.app.discover_pairing`; ``synthesis["pairing"]`` is ``rank`` or
-   ``pointer_path``); so are they, once, when the recipe builder refuses the rank slots'
-   keys (:data:`RANK_RECIPE_REFUSALS`, ``synthesis["rank_refused"]``; the rank error stands
-   if that try fails). A synthesis from rank slots is otherwise exactly as before. Fewer
-   than two learners, or no slot proven in every learner, is a named refusal in
-   ``synthesis`` (the discovery is kept).
+The report gives each proof's address, length, source, oracle,
+and region rank when available. Group slots use region rank,
+offset, length, and key kind. Low-entropy proofs alone do not
+produce a recovered verdict. Search limits and missing memory
+can lead to an inconclusive result.
 
-Key bytes never leave this module unless asked (``include_keys``): rows carry ``key_id``
-(sha256 prefix) and ``fingerprint`` (first 4 bytes + length).
+Optional plugin synthesis reserves one member for verification.
+It needs at least two other members with verified keys. It first
+tries rank slots covered by every learner. If these yield no
+entry, it tries shared pointer paths. For supported Windows
+captures, the pointer-path stages try heap-bounded module roots
+and static-data anchors before using window-based paths.
+Some recipe refusals also allow one attempt with different
+pointer-paired keys. See :mod:`memdiver.app.discover_pairing`.
+
+By default, rows omit the full key bytes. They still include a
+key identifier and a fingerprint with a short byte prefix.
 """
 
 from __future__ import annotations
@@ -344,11 +326,12 @@ def _merge_keyscan(proven: List[Dict[str, Any]], scanned: Sequence[Dict[str, Any
 
 
 def _annotate(proven: List[Dict[str, Any]]) -> None:
-    """Key kind, fingerprint, and ``schedule_of``: a longer proof whose bytes START with a
-    shorter proof at the same VA (an AES schedule led by its key) names that key.
+    """Add the key kind, fingerprint, and schedule relationship to each proof.
 
-    ``fingerprint`` is in the key's natural byte order, as the vol plugins print it; a
-    keyscan key held word-swapped also gets ``fingerprint_stored`` (memory's order)."""
+    If the natural-order fingerprint differs from the stored-order
+    fingerprint, report both. Mark a longer proof as a schedule of
+    the shortest proven prefix at the same address.
+    """
     from memdiver.vol3plugins.memdiver.keyscan import fingerprint
     for row in proven:
         row["key_kind"] = _key_kind(row)
@@ -376,7 +359,7 @@ def _member_report(member: Member, swept: Dict[str, Any], scanned: Optional[List
 
 
 def _keys_of(member: Mapping[str, Any]) -> List[Dict[str, Any]]:
-    """The member's distinct proven keys (schedules led by a proven key left out)."""
+    """Return proven rows except schedules that begin with a shorter proven key at the same address."""
     return [row for row in member.get("proven", ()) if row.get("schedule_of") is None]
 
 
@@ -412,9 +395,13 @@ def key_slots(members: Sequence[Mapping[str, Any]]) -> List[Dict[str, Any]]:
 
 
 def group_verdict(members: Sequence[Mapping[str, Any]]) -> Tuple[str, str]:
-    """``recovered`` (a proven key that is not low-entropy), else ``inconclusive`` when a
-    budget ran out / keyscan stopped / a member had no memory / no member tested a single
-    window, else ``none_proven``."""
+    """Return the discovery verdict and its reason.
+
+    Report recovery if any proof qualifies after the low-entropy check.
+    Otherwise, report an inconclusive result for missing memory, an
+    exhausted budget, an incomplete scan, or zero tested windows.
+    Report ``none_proven`` when the completed checks yielded no proof.
+    """
     if any(not row["low_entropy"] for m in members for row in _keys_of(m)):
         return VERDICT_RECOVERED, "a key was proven by an oracle from memory alone"
     short = [str(m["pid"]) for m in members if m.get("budget_exhausted")
@@ -453,8 +440,11 @@ def _learners(members: Sequence[Mapping[str, Any]],
 
 
 def _held_out(members: Sequence[Mapping[str, Any]], hold_out: Optional[int]) -> Mapping[str, Any]:
-    """The held-out member: by member id first (dump index over N dumps, the pid over an
-    image), else the ONE member whose process pid (``.mdview`` view / ``.msl`` header) it is."""
+    """Select the member to reserve for verification.
+
+    Default to the last member. Match an explicit value to the
+    member identifier first, then to a unique captured process PID.
+    """
     if hold_out is None:
         return members[-1]
     by_id = next((m for m in members if m["pid"] == hold_out), None)
@@ -510,10 +500,7 @@ def _row_oracle(row: Mapping[str, Any], choice: OracleChoice) -> Optional[Dict[s
 
 def _wire_labels_and_oracles(members: Sequence[Dict[str, Any]], slots: Sequence[Dict[str, Any]],
                              choice: OracleChoice) -> None:
-    """Additive wire fields, by the synthesis' own rules, so no surface recomputes them: each
-    proven row's ``oracle`` (``{kind, params[, sample_path]}``, the spec that re-proves it)
-    and each key slot's role ``label`` (per kind in slot order) and ``oracle`` (its first
-    member's row's)."""
+    """Add the oracle specification to each proof and label each slot by kind and order."""
     for member in members:
         for row in member["proven"]:
             row["oracle"] = _row_oracle(row, choice)
@@ -652,9 +639,11 @@ def _plugin_path(result: Mapping[str, Any]) -> Optional[str]:
 def _after_rank_refusal(run: _SynthRun, choice: OracleChoice,
                         rank_entries: Sequence[Dict[str, Any]],
                         exc: CapabilityError) -> Dict[str, Any]:
-    """The rank slots' synthesis raised: when the recipe builder refused them, the
-    pointer-path pairing's slots (other keys or forms) get one try; otherwise -- or when
-    that pairing names the same keys, nothing, or fails too -- *exc* stands, as before."""
+    """Retry selected recipe errors with pointer-paired keys.
+
+    Use the original error when there is no alternative pairing or
+    when the retry raises a capability error.
+    """
     if exc.code not in RANK_RECIPE_REFUSALS:
         raise exc
     pointer = _pointer_path_entries(run.learners, choice, run.options.get("is_cancelled"))
@@ -683,9 +672,7 @@ class _PointerEntries:
 
 def _pointer_path_entries(learners: Sequence[Mapping[str, Any]], choice: OracleChoice,
                          is_cancelled: Optional[Callable[[], bool]] = None) -> _PointerEntries:
-    """One labelled entry per pointer-path slot (:mod:`memdiver.app.discover_pairing`: keys
-    of different learners sharing a module-rooted path), labelled as rank slots are, in the
-    slots' path order; and the pairing's summary."""
+    """Build labelled synthesis entries from the ranked pointer slots and include their pairing summary."""
     pairing, bounded = _pointer_pairing(learners, is_cancelled)
     label = _Labeller()
     entries = [{"label": label(slot.kind), "slot": slot.name,
@@ -696,12 +683,12 @@ def _pointer_path_entries(learners: Sequence[Mapping[str, Any]], choice: OracleC
 
 def _pointer_pairing(learners: Sequence[Mapping[str, Any]],
                      is_cancelled: Optional[Callable[[], bool]]) -> Tuple[Any, bool]:
-    """``(pairing, heap_bounded)``. Windows minidump learners whose heaps parse pair first by
-    heap-bounded module-rooted, then value-rooted (static-anchor) paths; the window paths of
-    :func:`~memdiver.app.discover_pairing.pointer_pairing` are their fallback (summary
-    ``root_kind`` ``module_window``, the bounded stages' reason under ``heap_bounded``). Any
-    other input pairs exactly as before (no ``root_kind``). A heap-bounded pairing's entries
-    always synthesize as labelled keys, so the recipe runs the same precedence per label."""
+    """Try Windows heap-bounded pairing and then window-based paths.
+
+    Return the pairing and whether the heap-bounded stage produced it.
+    If that stage ran without slots, include its summary with the
+    window-based result.
+    """
     from memdiver.app.discover_pairing import pointer_pairing, windows_bounded_pairing
     from memdiver.engine.pointer_paths import ROOT_MODULE_WINDOW
     bounded = windows_bounded_pairing(learners, _keys_of, is_cancelled=is_cancelled)
@@ -802,7 +789,7 @@ def _execute(run: _Run, on_progress: Progress,
 
 
 def _differential_agreement(members: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """J2's slot agreement (rows annotated in place) over the differential's proofs."""
+    """Annotate differential proofs with slot agreement and return the agreement summary."""
     return co.slot_agreement([{"pid": m["pid"], "proven": [
         r for r in m["proven"] if SOURCE_DIFFERENTIAL in r["sources"]]} for m in members])
 
@@ -822,7 +809,7 @@ def _discover_differential(image_path: Optional[str], dump_paths: Optional[Seque
 
 
 def _auto_image_sample(image_sample: Optional[bool], diff: Differential) -> bool:
-    """Recover a page-cache vault only for a vault daemon's group (it costs three vol runs)."""
+    """Use the explicit setting or enable image-sample recovery for known vault daemon groups."""
     if image_sample is not None:
         return image_sample
     return diff.image is not None and any(m.comm in VAULT_DAEMONS for m in diff.members)
@@ -859,23 +846,23 @@ def discover_keys_result(
     on_progress: Progress = None,
     is_cancelled: Optional[Callable[[], bool]] = None,
 ) -> ServiceResult:
-    """Blind run: differential -> memory-only oracle -> proven keys -> (optional) plugin.
+    """Find and verify candidate keys in a group of captures.
 
-    Input: *image_path* + a group selector (*comm* / *pids* / *group*, as
-    ``sibling_diff_result``; *isf*, *include_parent*, *case_dir*, *align_by*, *propagate*
-    too), or *dump_paths* (>= 2 ``.msl`` / ``.mdview``; member ``pid`` = dump index,
-    ``process_pid`` from a process view). *sources*: ``differential`` / ``keyscan``.
-    Oracle: *oracle_kind* + *oracle_params* (+ *oracle_sample_path*), else the suggestion;
-    *image_sample* None = recover a vault sample only for a vault daemon's group; *residue*
-    None = as suggested. Sweep: *unaligned*, *lengths*, *budget_s* (seconds per member, also
-    keyscan's; None / <= 0 = unlimited), *max_regions*. *include_keys* adds ``key_hex``.
-    *synthesize*: plugin *synth_name* from the proven keys of every member but the held-out
-    one (*hold_out*: a member id -- the dump index over N dumps, the pid over an image --
-    or, when no member has that id, the process pid of exactly one member; default the
-    last member; ``synthesis["plugin_path"]`` names the emitted plugin, kept in a temp
-    dir unless ``synth_options["case_dir"]`` stores it in a case); *synth_options* go to
-    ``synthesize_vol3_plugin`` (``case_dir``, ``vol_bin``, ``symbol_dirs``, ``verify_on``,
-    ...). *on_progress(fraction, message)* / *is_cancelled()* for a job (``Cancelled``).
+    Provide an image and a group selector, or at least two dump paths.
+    For dumps, the member identifier is the zero-based dump index.
+    Select differential windows, keyscan, or both in ``sources``.
+    Set the oracle kind and parameters explicitly or use the
+    suggestion for the first member. The search budget is per member.
+    Use ``include_keys`` to include key bytes as hex in the report.
+
+    Set ``synthesize`` to build a Volatility plugin from the shared
+    verified slots. ``hold_out`` selects a member by identifier or by
+    a unique process PID. It defaults to the last member. Pass
+    additional synthesis settings in ``synth_options``.
+
+    Return per-member proofs, agreement, shared slots, and a group
+    verdict. If requested, include the synthesis result or the
+    reason that there were too few learners or no common slot.
     """
     chosen = _checked_sources(sources)
     started = time.perf_counter()

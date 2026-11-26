@@ -17,29 +17,10 @@ import {
 } from "@/utils/needle";
 
 /**
- * The search group, extracted from `HexToolbar` and taught more than hex.
+ * Preview the bytes the search will use.
  *
- * ── Why this is its own component ───────────────────────────────────────────
- * `HexToolbar`'s layout comment is load-bearing: its three `shrink-0` groups
- * already filled the toolbar, and the file-name span once measured ZERO pixels
- * because it was the only flexible item left. A format selector plus a preview
- * line added to that same flex row would re-break it. Here they live on their
- * own sub-row inside one group instead of competing for the toolbar's main
- * axis.
- *
- * ── Why the preview is not a nicety ─────────────────────────────────────────
- * `dead` is a word and a byte pair. Any auto-detection is guessing, so instead
- * of guessing silently this shows the bytes it WILL search for, before it
- * searches — and names the other reading beside them. A wrong guess you can
- * see costs one click; a wrong guess you cannot see costs an afternoon, and in
- * a forensics tool it can be mistaken for the dump not containing the secret.
- *
- * ── Why `auto` is resolved HERE and not on the wire ─────────────────────────
- * The request always carries a CONCRETE format. If the server re-resolved
- * `auto` itself, the preview and the search would be two independent readings
- * of the same string and could disagree — which is precisely the failure the
- * preview exists to prevent. `core/needle.py` still understands `auto` for the
- * CLI and MCP surfaces, where there is no preview to disagree with.
+ * When the format is automatic, resolve it before sending the
+ * request so the server searches the same bytes as the preview.
  */
 
 /** Below this, a needle matches so much that the hit list stops being useful. */

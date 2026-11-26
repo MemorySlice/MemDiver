@@ -1,11 +1,8 @@
-"""Consumers of a FILTERED consensus read back through the SAME view filter.
+"""Check that filtered consensus consumers use the original region view.
 
-A filtered ``vas`` view is a dense concatenation of the included runs, so its
-offsets differ from the unfiltered view. Every consumer that re-opens a dump
-after a filtered consensus (aligned windows, class-region jump offsets,
-pipeline stages reading a reference, n-sweep, hex reads) must therefore open
-it with the filter the consensus used. These tests pin that contract, plus the
-REST session auto-apply precedence and the CLI flag parsing.
+A dense filtered VAS has different offsets from the full view.
+The tests cover window reads, region jumps, and pipeline inputs,
+as well as API and CLI filter selection.
 """
 
 from __future__ import annotations

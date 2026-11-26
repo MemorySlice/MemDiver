@@ -58,7 +58,7 @@ def _plugin_info(plugin: str, source: Optional[str]) -> Any:
 
 
 def vol3_plugins_result(os_family: str = "linux") -> "ServiceResult":
-    """The bundled plugins of one OS family with description and version."""
+    """List the bundled plugins for one OS family, with descriptions and versions."""
     plugins = [{**p.to_dict(), "pid_argument": _pid_argument(p)} for p in _runner().list_plugins(os_family)]
     return ServiceResult.ok({"os_family": os_family, "plugins": plugins,
                              "count": len(plugins)})
@@ -66,17 +66,18 @@ def vol3_plugins_result(os_family: str = "linux") -> "ServiceResult":
 
 def vol3_describe_result(plugin: str, source: Optional[str] = None, *,
                          source_name: Optional[str] = None,
-                         case_dir: Optional[str] = None) -> "ServiceResult":
-    """A plugin's user requirements (a bundled plugin, ``source`` text or a stored ``source_name``)."""
+                         case_dir: Optional[str] = None,
+                         source_sha256: Optional[str] = None) -> "ServiceResult":
+    """Describe the requirements for a bundled plugin or a user-supplied source."""
     from memdiver.app.tools_vol3_sources import _resolve_source
-    resolved = _resolve_source(source, source_name, case_dir)
+    resolved = _resolve_source(source, source_name, case_dir, source_sha256)
     return ServiceResult.ok(_runner().describe_plugin(_plugin_info(plugin, resolved)))
 
 
 # -- run -----------------------------------------------------------------------
 
 def _pid_argument(info: Any) -> Optional[str]:
-    """Name of the plugin's pid-list argument, or ``None`` when it has none."""
+    """Return the plugin's PID-list argument name, or ``None`` if absent."""
     for req in _runner().user_requirements(info.cls):
         if type(req).__name__ == "ListRequirement" and req.name in _PID_ARGUMENTS:
             return req.name
@@ -214,6 +215,7 @@ def vol3_run_result(view_path: str, plugin: str, args: Optional[Dict[str, Any]] 
                     source: Optional[str] = None, out_dir: Optional[str] = None,
                     progress: Optional[Callable[[float, str], None]] = None,
                     source_name: Optional[str] = None,
+                    source_sha256: Optional[str] = None,
                     cancel: Optional[Callable[[], bool]] = None) -> "ServiceResult":
     """Run a plugin over a ``.mdview``; register the table when ``case_dir`` is given.
 
@@ -222,7 +224,7 @@ def vol3_run_result(view_path: str, plugin: str, args: Optional[Dict[str, Any]] 
     from memdiver.analysis.capture_id import capture_id_for
     from memdiver.app.tools_vol3_sources import _resolve_source
 
-    info = _plugin_info(plugin, _resolve_source(source, source_name, case_dir))
+    info = _plugin_info(plugin, _resolve_source(source, source_name, case_dir, source_sha256))
     path, descriptor = _read_descriptor(view_path)
     final_args, defaults = _with_process_default(info, args, descriptor)
     image_ctx = _context_for(descriptor, path)
@@ -350,7 +352,10 @@ def _truncation_warnings(case_dir: str, sql: str) -> List[str]:
 def vol3_query_result(case_dir: str, sql: Optional[str] = None, saved: Optional[str] = None,
                       params: Optional[Sequence[Any]] = None,
                       limit: int = DEFAULT_QUERY_LIMIT) -> "ServiceResult":
-    """Run raw SQL or a built-in saved query; with neither, list the saved queries."""
+    """Run SQL or a built-in saved query over the case.
+
+    If both arguments are omitted, list the saved queries.
+    """
     if sql and saved:
         raise invalid_input("give exactly one of sql or saved (or neither to list "
                        "the saved queries)", "vol3.query_source")

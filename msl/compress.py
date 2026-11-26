@@ -75,7 +75,7 @@ def _import_lz4_frame():
 def _is_legacy_payload(payload: bytes, algo: CompAlgo) -> bool:
     """True if *payload* is a legacy bare codec stream (no size prefix).
 
-    The rule is deterministic and cannot misclassify a spec payload:
+    The test uses the codec magic and the position of the size prefix:
 
     * LZ4: legacy iff it starts with the lz4 *frame* magic and byte 4 is
       non-zero. Byte 4 of an lz4 frame is FLG, whose version bits must be

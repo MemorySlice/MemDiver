@@ -1,17 +1,11 @@
-"""Heap-role projections persisted in an incremental (Welford) consensus session.
+"""Store and merge heap role projections for incremental consensus.
 
-``consensus-begin`` opts a session in (``state["heap"]``); every
-``consensus-add`` then projects the dump's heap onto the flat-view slab while
-the dump is open and writes ``<state stem>.heap/<index:04d>.npz`` plus one
-record in ``state["heap"]["dumps"]``. A later reduce merges the stored
-projections with :func:`load_session_heap` (or, for a session without them,
-analyses the reference dump alone via :func:`reference_heap`).
-
-Recording a heap never breaks the fold: every failure becomes a record with
-``status == "error"``. A session begun with allocator ``"off"`` carries no
-``"heap"`` key at all, so its state JSON is byte-identical to the historical
-one. Engine / heap imports stay function-local, as everywhere in ``app``
-(only the shared ``ALLOCATOR_OFF`` constant is imported at module level).
+A session with heap recording enabled projects each newly added dump
+into the flat-view slab. The session records the outcome and stores
+each available projection in ``<state stem>.heap/<index:04d>.npz``.
+A projection failure becomes an error record and the byte fold can
+continue. Reduction reuses compatible session projections or computes
+heap roles from the reference dump. Allocator ``off`` disables recording.
 """
 
 from __future__ import annotations
@@ -195,10 +189,10 @@ def _save_projection(projection: Any, state_path: Path, index: int) -> str:
 
 def record_dump_heap(state: Dict[str, Any], state_path: Path, source: Any,
                      size: int, *, index: int) -> Optional[Dict[str, Any]]:
-    """Project one OPEN dump into the session; the appended record or None.
+    """Project an open dump and append its heap record to the session.
 
-    No-op (``None``) for a session without a ``"heap"`` block. Never raises:
-    any failure is recorded as ``status == "error"`` with an ``error`` text.
+    Return ``None`` when heap recording is disabled. If projection or storage
+    fails, append an error record containing the exception details.
     """
     block = state.get(STATE_HEAP_KEY)
     if block is None:
@@ -417,13 +411,12 @@ def select_reduce_heap(state: Dict[str, Any], reference_path: str,
                        state_path: Optional[Path] = None,
                        key_material: Optional[Dict[str, Any]] = None,
                        ) -> Optional[Any]:
-    """Heap roles for a reduce over a Welford session's variance.
+    """Select heap roles for candidate reduction with an incremental consensus.
 
-    ``None`` for ``"off"``. The session's merged projections
-    (``source="session"``) when it recorded them with a compatible
-    allocator; otherwise the reference dump alone (``source="reference"``,
-    with ``fallback_reason`` in the report). Never raises for a failed
-    analysis: that is an unavailable result whose status says why.
+    Return ``None`` for allocator ``off``. Reuse the session's projections if
+    its allocator is compatible. Otherwise, use the reference dump and
+    report the fallback reason. Analysis failures return an unavailable
+    result with a status and diagnostic details.
     """
     if not _heap_enabled(allocator):
         return None

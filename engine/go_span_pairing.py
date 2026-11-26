@@ -1,39 +1,13 @@
-"""Signature pairing of Go spans across sibling processes (R2's second pairing source).
+"""Pair slots in parsed Go heap spans across sibling processes.
 
-Pointer propagation (:mod:`memdiver.engine.pointer_alignment`) pairs an object
-only when the members reach it through the same pointer chain. Go processes
-often hold their secrets where no chain leads: the gocryptfs master key sits in
-a FREED slot of a 128-byte noscan span (stale residue), and no live pointer
-points at a freed slot. This module pairs such objects by the span they live
-in instead, generalising the Scudo "signature present once in every dump" rule
-(:func:`memdiver.engine.scudo_chunk_consensus.align_chunks`):
+Describe each span by its geometry, slot states, and the word shapes
+of its live objects. Pair signatures that occur once in each member.
+Use pointer-masked content to resolve some repeated signatures.
+Try bounded slot shifts for the spans that remain unmatched.
 
-* a span's **signature** is ``(spanclass, npages, pattern)``; the pattern lists,
-  per object slot, whether the slot is live and, for a live slot, every word's
-  shape: ``0`` (zero), a module-relative key such as ``mod:/usr/bin/x:0x..``
-  (a pointer into a module, PIE-independent), ``1`` (any other non-zero word),
-  or ``?`` for a slot that is not captured. Freed slots contribute only their
-  position: their bytes are residue, which differs between members by design;
-* a signature present **exactly once in every member** pairs its spans;
-* a signature present in every member but more than once somewhere is split
-  by the pointer-masked content of its live slots, as Scudo's content
-  alignment does (:func:`memdiver.engine.scudo_chunk_consensus._content_align`);
-  a content group present once in every member pairs, the rest is skipped and
-  counted;
-* spans still unpaired after both steps are paired by similarity under a
-  slot shift (:mod:`memdiver.engine.go_span_shift`): a sibling that allocated
-  a different number of objects first holds the same allocation sequence a few
-  slots earlier or later; slot ``p + offset[m]`` of member ``m`` then forms
-  row ``p``, path ``span:<spanclass>:<hash>#<p>@shift=<offset per member>``;
-* every object slot of a paired span -- **free slots included** -- becomes one
-  :class:`~memdiver.engine.pointer_alignment.PairedObject` at depth 0, path
-  ``span:<spanclass>:<signature-hash>#<index>``, ``extent_source="go_span"``
-  and the slot's state (``in_use`` / ``free`` / ``unknown``), so a key in a
-  freed slot is explained as "key copy in a freed Go slot".
-
-Objects the positional slab already pairs, and member addresses the pointer
-propagation already claimed (containment evidence wins), are skipped and
-counted. The result depends only on the members' contents, not on their order.
+Include free slots in paired spans so a comparison can describe
+allocator residue. Preserve existing positional and pointer-based
+pairings. The output reports emitted rows and skipped candidates.
 """
 
 from __future__ import annotations
@@ -78,7 +52,7 @@ AlignedPredicate = Callable[[Tuple[int, ...]], bool]
 
 
 def go_heap_of(member: Member) -> Optional[Any]:
-    """The member's parsed Go heap, ``None`` unless its allocator is Go."""
+    """Return the parsed Go heap when the member uses Go heap objects."""
     objects = member.objects
     return objects.heap if isinstance(objects, GoHeapObjects) else None
 
@@ -154,7 +128,11 @@ def _slot_bytes(heap: Any, span: Any, member: Member) -> Iterable[Tuple[Any, Opt
 
 def span_signature(heap: Any, span: Any, member: Member,
                    shapes: Optional[_WordShapes] = None) -> Tuple[str, bytes]:
-    """``(signature hash, pointer-masked live content)`` of *span* in *member*."""
+    """Return a span's signature hash and pointer-masked live bytes.
+
+    Include span geometry, slot state, and word shape in the signature.
+    Use a separate marker for an allocated slot whose bytes are missing.
+    """
     shapes = shapes or _WordShapes(member)
     pattern, content = [], bytearray()
     for obj, data in _slot_bytes(heap, span, member):
@@ -346,11 +324,11 @@ def _shift_pairs(per_member: Sequence[Sequence[_SpanView]],
 
 
 def _supported(verdict: Tuple[int, int]) -> bool:
-    """Not refuted: contradictions must outnumber confirmations AND reach
-    :data:`MIN_POINTER_CONTRADICTIONS` (one is noise-level: the propagation
-    itself has conflicts, and a span with a mixed history -- the v2c key span,
-    whose sibling moved two live objects to another span -- legitimately
-    disagrees on a live slot while its residue slots line up)."""
+    """Keep the shift pair unless enough pointer objects contradict it.
+
+    Reject the pair when contradictions reach the configured minimum and
+    outnumber confirmations.
+    """
     confirm, contradict = verdict
     return not (contradict > confirm and contradict >= MIN_POINTER_CONTRADICTIONS)
 
@@ -428,16 +406,16 @@ def pair_go_spans(members: Sequence[Member], *,
                   already_aligned: Optional[AlignedPredicate] = None,
                   claimed_by: Iterable[PairedObject] = (),
                   shift_window: int = DEFAULT_SHIFT_WINDOW) -> SpanPairing:
-    """Pair the Go spans of *members* by signature; one row per object slot.
+    """Pair object slots from parsed Go spans in at least two members.
 
-    Returns an empty :class:`SpanPairing` (``report["enabled"] = False``)
-    unless every member has a parsed Go heap. *claimed_by* are the pointer
-    propagation's objects: a slot starting at one of their member addresses
-    is skipped, and a shift pair they refute (at least
-    :data:`MIN_POINTER_CONTRADICTIONS` contradictions, outnumbering the
-    confirmations) is dropped. *shift_window* bounds the slot shift of the similarity stage
-    (:mod:`memdiver.engine.go_span_shift`; ``0`` turns it off).
-    ``report["objects"]`` counts the emitted slots.
+    Start with exact signatures and content groups. Set *shift_window*
+    to bound the subsequent similarity search in slots, or set it to zero
+    to disable that stage. Skip slots already aligned or claimed by
+    pointer propagation. Reject a shifted pair when pointer evidence
+    refutes it by the configured minimum and outweighs its confirmations.
+
+    The report counts emitted slot rows and omitted candidates. It
+    indicates disabled pairing when any member lacks a parsed Go heap.
     """
     t0 = time.perf_counter()
     heaps = [go_heap_of(m) for m in members]

@@ -1,20 +1,12 @@
-"""Target platform and memory map of a dump, whatever its format.
+"""Identify the target platform and describe the captured mappings.
 
-MemDiver's dump sources each know their platform in a different way — the
-``.msl`` file header (``os_type``/``arch_type``/``endianness``), the ELF core
-``e_machine`` plus NT_FILE paths, a regioned dump's ``.maps`` names — and a
-flat raw dump knows nothing at all. Allocator parsers need one answer
-(pointer size, endianness, "is this Android?"), so this module asks each
-source the way it can be asked and falls back to an ASSUMED x86_64
-little-endian target.
+Platform probes read the Memory Slice header, ELF core metadata, sidecar
+mapping names, or image view metadata. If no probe succeeds, use an
+assumed x86-64 little-endian platform.
 
-:func:`memory_map_of` does the same for the mapping list: one
-:class:`MappedRegion` shape over MSL region blocks, ``.maps`` sidecars and
-PT_LOAD tables and the VMAs of an image process view
-(:class:`~memdiver.core.image.sources.Vol3LayerSource`).
-
-Nothing here raises for an unknown or unopened source: the answers are
-:data:`ASSUMED_PLATFORM` and ``[]``. Sources are expected to be open.
+:func:`memory_map_of` converts source mappings to :class:`MappedRegion`
+records. It returns an empty list if mapping information is unavailable.
+Open the source before probing it.
 """
 
 from __future__ import annotations
@@ -41,6 +33,7 @@ class TargetPlatform:
 
     @property
     def is_android(self) -> bool:
+        """Check whether the target OS is Android."""
         return self.os == "android"
 
 
@@ -60,6 +53,7 @@ class MappedRegion:
 
     @property
     def end(self) -> int:
+        """Return the first virtual address after the mapping."""
         return self.va + self.size
 
 
@@ -95,7 +89,7 @@ def _perms_string(readable: bool, writable: bool, executable: bool) -> str:
 
 
 def _arch_from_names(names: Iterable[Optional[str]], os_name: str) -> str:
-    """CPU guessed from mapping paths; Android with ``lib64`` means arm64."""
+    """Infer architecture from mapping names. Use arm64 for Android lib64 paths."""
     present = [n for n in names if n]
     for name in present:
         for fragment, arch in _ARCH_PATH_HINTS:
@@ -191,11 +185,11 @@ def _regioned_platform(source: Any) -> Optional[TargetPlatform]:
 
 
 def _image_platform(source: Any) -> Optional[TargetPlatform]:
-    """Linux (or Android, by VMA names) of an image process view.
+    """Infer the platform of a process view from paging and mapping metadata.
 
-    The CPU is the descriptor's explicit ``paging.arch`` when it names one;
-    otherwise the VMA paths decide, defaulting to x86_64, the only CPU the
-    process-view adapters (Volatility 3 Linux, x86 paging) can read.
+    Use a recognized architecture from the paging descriptor first.
+    Otherwise infer it from mapping names. A view without process
+    mappings supplies no platform evidence.
     """
     vmas = _image_vmas(source)
     if not vmas:  # not a process view: a physical / kernel view has no OS to name
@@ -225,7 +219,7 @@ _PLATFORM_PROBES: Tuple[Callable[[Any], Optional[TargetPlatform]], ...] = (
 
 
 def platform_of(source: Any) -> TargetPlatform:
-    """Best-known :class:`TargetPlatform` of *source* (never raises)."""
+    """Return the inferred platform, or :data:`ASSUMED_PLATFORM` if no probe can identify it."""
     for probe in _PLATFORM_PROBES:
         found = _safe_call(probe, source)
         if found is not None:
@@ -275,7 +269,7 @@ def _msl_vas_entries(reader: Any) -> List[Tuple[int, int, str]]:
 
 
 def _msl_vas_maps(reader: Any) -> list:
-    """The effective VAS map (last one wins, spec 5.8) as a 0/1-item list."""
+    """Return a list containing the effective VAS map, or an empty list."""
     vas_map = reader.effective_vas_map()
     return [vas_map] if vas_map is not None else []
 
@@ -437,7 +431,7 @@ _MAP_PROBES: Tuple[Callable[[Any], Optional[List[MappedRegion]]], ...] = (
 
 
 def memory_map_of(source: Any) -> List[MappedRegion]:
-    """Every mapping of *source*, sorted by VA; ``[]`` when unknown."""
+    """Return known mappings sorted by virtual address. Return an empty list if unavailable."""
     for probe in _MAP_PROBES:
         found = _safe_call(probe, source)
         if found is not None:
@@ -446,7 +440,7 @@ def memory_map_of(source: Any) -> List[MappedRegion]:
 
 
 def module_paths(source: Any) -> List[str]:
-    """Distinct file paths mapped into the process (modules), first-seen order."""
+    """Return distinct module paths in first-seen order."""
     paths = [r.module_path for r in memory_map_of(source) if r.module_path]
     reader = _safe_call(_msl_reader, source)
     if reader is not None:

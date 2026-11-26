@@ -1,15 +1,7 @@
-"""Key-finder router — recognise key material by structure (``keyfinders.*`` capabilities).
+"""List key finders and scan captured memory for candidate keys.
 
-The web face of :mod:`memdiver.app.tools_keyfinders`:
-
-* ``GET  /api/keyfinders``      — the key finders and the ``params`` each reads.
-* ``POST /api/keyfinders/scan`` — scan the CAPTURED bytes of a dump. SYNCHRONOUS while
-  the bytes to read stay within ``SYNC_MAX_BYTES``; a bigger scan, or ``async: true``,
-  submits a JOB and returns ``{"task_id", "status"}``. Progress streams over
-  ``/ws/tasks/{task_id}``; the payload is the ``keyfinders_result`` artifact.
-
-Reads (``dump_path``, ``case_dir``) go through the opt-in read sandbox; the paths the
-server WRITES (``case_dir``, ``candidates_out``) are contained like the case router's.
+Run the scan inline within the byte limit. Larger scans and explicit
+asynchronous requests return a task identifier and status.
 """
 
 from __future__ import annotations

@@ -15,10 +15,10 @@ if TYPE_CHECKING:
 
 
 def deprecated_kwarg(cls, old_name: str, new_name: str):
-    """Patch a dataclass __init__ to accept a deprecated kwarg name.
+    """Let a dataclass constructor accept a deprecated keyword.
 
-    When callers pass *old_name* as a keyword argument, it is silently
-    mapped to *new_name* (unless *new_name* is also provided).
+    Map *old_name* to *new_name* when the caller supplies only the old
+    name. If both names are supplied, leave validation to the constructor.
     """
     orig_init = cls.__init__
 
@@ -33,7 +33,10 @@ def deprecated_kwarg(cls, old_name: str, new_name: str):
 
 @dataclass
 class CryptoSecret:
-    """A parsed cryptographic secret from a keylog file."""
+    """Store a cryptographic secret and its protocol identifier.
+
+    Equality and hashing use the secret type and value.
+    """
     secret_type: str
     identifier: bytes
     secret_value: bytes
@@ -79,13 +82,7 @@ class KeyOccurrence:
 
 @dataclass
 class DumpFile:
-    """Metadata for a single dump file.
-
-    ``kind`` tags the dump flavour so downstream code (discovery, API
-    responses, UI) can branch without re-sniffing magic bytes. Valid
-    values: ``"msl"``, ``"gdb_raw"``, ``"lldb_raw"``, ``"gcore"``,
-    ``"raw"``.
-    """
+    """Identify a dump file, its recorded phase, and its capture format."""
     path: Path
     timestamp: str
     phase_prefix: str
@@ -104,11 +101,10 @@ class DumpFile:
 
 @dataclass
 class RunDirectory:
-    """A single run directory containing dumps and keylog.
+    """Group a run's dump files, secrets, and capture status.
 
-    ``meta`` is populated from ``meta.json`` when present (see
-    :func:`core.dataset_metadata.load_run_meta`). Legacy runs without a
-    ``meta.json`` leave it ``None`` — discovery code must tolerate both.
+    The metadata is optional. A capture can be present, absent, or
+    unreadable.
     """
     path: Path
     library: str

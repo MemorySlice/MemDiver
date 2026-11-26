@@ -1,7 +1,9 @@
-import { useMemo, useState } from "react";
+import { useKeyFinderStore } from "@/stores/keyfinder-store";
+import { CopyFindingReference } from "@/components/finding-reference/FindingReferenceControls";
+import { useEffect, useMemo, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { useTranslation, Trans } from "react-i18next";
-import { verifyKey, exportKeylog } from "@/api/client";
+import { getVerificationCoverage, verifyKey, exportKeylog } from "@/api/client";
 import { downloadTextFile } from "@/utils/download";
 import { normalizeHex, isHex } from "@/utils/hex";
 import { NSS_KEYLOG_LABELS, CLIENT_RANDOM_HEX_LEN } from "@/api/keylog-labels";
@@ -19,7 +21,8 @@ import {
   shortClientRandom,
 } from "@/components/pipeline/oracle/pcap-session";
 import { useHexStore } from "@/stores/hex-store";
-import type { HexViewMode } from "@/stores/hex-store";
+import type { VerificationCoverage } from "@/api/types";
+import { VerificationContextSummary } from "./VerificationContextSummary";
 import { resolveRequestView, VIEW_LABEL_KEYS } from "./request-view";
 import { VERIFY_CIPHERS } from "./verify-ciphers";
 import { useDumpStore } from "@/stores/dump-store";
@@ -59,7 +62,7 @@ export function KeyVerificationPanel() {
   // and bookmarked). A single-view dump keeps sending no view.
   const viewMode = useHexStore((s) => s.viewMode);
   const hasDistinctViews = useHexStore((s) => s.availableViews.length > 1);
-  const [verifiedView, setVerifiedView] = useState<HexViewMode | null>(null);
+  const onlyView = useHexStore((s) => s.availableViews.length === 1 ? s.availableViews[0] : undefined);
 
   const {
     ciphertextHex,
@@ -70,6 +73,7 @@ export function KeyVerificationPanel() {
     cipher,
     isVerifying,
     result,
+    context,
     error,
     setCiphertextHex,
     setIvHex,
@@ -91,6 +95,7 @@ export function KeyVerificationPanel() {
       cipher: s.cipher,
       isVerifying: s.isVerifying,
       result: s.result,
+      context: s.context,
       error: s.error,
       setCiphertextHex: s.setCiphertextHex,
       setIvHex: s.setIvHex,
@@ -119,6 +124,13 @@ export function KeyVerificationPanel() {
 
   const [offsetInput, setOffsetInput] = useState<string>("");
   const [lengthInput, setLengthInput] = useState<string>("");
+  const verifyRequest = useKeyFinderStore((state) => state.verifyRequestSeq);
+  const [previousVerifyRequest, setPreviousVerifyRequest] = useState(verifyRequest);
+  if (verifyRequest !== previousVerifyRequest) {
+    setPreviousVerifyRequest(verifyRequest);
+    setOffsetInput("");
+    setLengthInput("");
+  }
 
   // Armed pcap sessions (from the Pipeline oracle stage) offer their real TLS
   // client_randoms as prefill options — the one field memory alone cannot yield.
@@ -157,8 +169,31 @@ export function KeyVerificationPanel() {
   const nonceValid = isOptionalHexValid(cleanNonce);
   const aadValid = isOptionalHexValid(cleanAad);
   const tagValid = isOptionalHexValid(cleanTag);
-  const offsetValid = Number.isFinite(effectiveOffset) && effectiveOffset >= 0;
-  const lengthValid = Number.isFinite(effectiveLength) && effectiveLength > 0;
+  const offsetValid = Number.isSafeInteger(effectiveOffset) && effectiveOffset >= 0;
+  const lengthValid = Number.isSafeInteger(effectiveLength) && effectiveLength > 0 &&
+    Number.isSafeInteger(effectiveOffset + effectiveLength);
+  const view = resolveRequestView({ typedOffset: offsetInput.trim().length > 0,
+    prefillFromViewer, hasDistinctViews, viewMode });
+  const currentContext = { path: dumpPath, view: view ?? onlyView, offset: effectiveOffset, length: effectiveLength };
+  const keyMaterial = useDumpStore((state) => state.getKeyMaterialByPath(dumpPath));
+  const coverageKey = JSON.stringify([dumpPath, effectiveOffset, effectiveLength, view]);
+  const canPreview = !!dumpPath && offsetValid && lengthValid && effectiveLength <= 4096;
+  const [preview, setPreview] = useState<{ key: string; coverage: VerificationCoverage | null }>();
+  useEffect(() => {
+    if (!canPreview) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      void getVerificationCoverage({
+        dump_path: dumpPath, offset: effectiveOffset, length: effectiveLength, view,
+        ...keyMaterial,
+      }, controller.signal).then((coverage) => {
+        if (!controller.signal.aborted) setPreview({ key: coverageKey, coverage });
+      }).catch(() => {
+        if (!controller.signal.aborted) setPreview({ key: coverageKey, coverage: null });
+      });
+    }, 200);
+    return () => { window.clearTimeout(timer); controller.abort(); };
+  }, [canPreview, coverageKey, dumpPath, effectiveOffset, effectiveLength, keyMaterial, view]);
 
   const canVerify =
     !!dumpPath &&
@@ -174,18 +209,13 @@ export function KeyVerificationPanel() {
   async function runVerify() {
     if (!canVerify) return;
     startVerify();
-    const view = resolveRequestView({
-      typedOffset: offsetInput.trim().length > 0,
-      prefillFromViewer,
-      hasDistinctViews,
-      viewMode,
-    });
     try {
       const res = await verifyKey({
         dump_path: dumpPath,
         offset: effectiveOffset,
         view,
         length: effectiveLength,
+        include_coverage: true,
         ciphertext_hex: cleanCiphertext,
         iv_hex: cleanIv.length > 0 ? cleanIv : undefined,
         nonce_hex: cleanNonce.length > 0 ? cleanNonce : undefined,
@@ -194,8 +224,7 @@ export function KeyVerificationPanel() {
         cipher,
         ...useDumpStore.getState().getKeyMaterialByPath(dumpPath),
       });
-      setResult(res);
-      setVerifiedView(view ?? null);
+      setResult(res, currentContext);
     } catch (e) {
       setError(e instanceof Error ? e.message : t("verification.requestFailed"));
     }
@@ -208,12 +237,12 @@ export function KeyVerificationPanel() {
   };
 
   const handleBookmark = () => {
-    if (!result || result.verified !== true) return;
+    if (!result || result.verified !== true || !context || context.path !== dumpPath) return;
     addBookmark({
       offset: result.offset,
-      length: effectiveLength,
+      length: context.length,
       label: t("verification.bookmarkLabel", { cipher: result.cipher }),
-      ...(verifiedView ? { view: verifiedView } : {}),
+      ...(context.view ? { view: context.view } : {}),
     });
   };
 
@@ -285,8 +314,15 @@ export function KeyVerificationPanel() {
         </p>
       </div>
 
+      <VerificationContextSummary context={currentContext} coverage={preview?.key === coverageKey ? preview.coverage : undefined}
+        checking={canPreview && preview?.key !== coverageKey} />
       <div className="grid grid-cols-2 gap-2">
-        <label className="block">
+        <CopyFindingReference getLocation={() => {
+        if (useHexStore.getState().dumpPath !== dumpPath) throw new Error("Wait for the verification source to load.");
+        return { path: dumpPath, view: currentContext.view ?? viewMode, offset: effectiveOffset, length: effectiveLength, verify: true };
+      }} />
+
+      <label className="block">
           <span className="text-[10px] md-text-muted">
             {t("verification.offset")}
             {hasDistinctViews && (
@@ -424,6 +460,7 @@ export function KeyVerificationPanel() {
 
       {result && (
         <div className="md-panel p-2 space-y-1">
+          {context && <VerificationContextSummary context={context} coverage={result.coverage} />}
           {result.verified === true ? (
             <p className="text-[11px]" data-testid="verify-result-verified">
               <span className="md-text-accent font-semibold">{t("verification.keyVerified")}</span>{" "}
@@ -455,7 +492,7 @@ export function KeyVerificationPanel() {
           {result.verified === true && (
             <div className="flex flex-wrap gap-1 pt-1">
               <button onClick={handleCopyKey} className={BTN}>{t("verification.copyKeyHex")}</button>
-              <button onClick={handleBookmark} className={BTN}>{t("verification.bookmarkOffset")}</button>
+              <button onClick={handleBookmark} className={BTN} disabled={!context || context.path !== dumpPath}>{t("verification.bookmarkOffset")}</button>
               <button
                 onClick={handleAddToKeylog}
                 className={BTN}

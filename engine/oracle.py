@@ -1,24 +1,12 @@
-"""BYO decryption oracle loader.
+"""Load a Python oracle and return a candidate verification callable.
 
-Loads a user-supplied Python file that exposes either:
+An oracle can export ``verify(candidate)`` or a factory named
+``build_oracle(config)`` that returns an object with a verify method.
+The loader prefers the factory if both exports exist.
 
-    Shape 1 — stateless function:
-        def verify(candidate: bytes) -> bool: ...
-
-    Shape 2 — stateful factory (amortizes KDF/socket setup):
-        def build_oracle(config: dict) -> Oracle:
-            return MyOracle(config)
-
-        class MyOracle:
-            def verify(self, candidate: bytes) -> bool: ...
-            def close(self): ...   # optional
-
-Memdiver auto-detects the shape and always hands the caller a flat
-``verify(bytes) -> bool`` callable.
-
-Security: ``--oracle`` runs arbitrary Python with the caller's privileges,
-equivalent to ``find -exec``. This loader prints the sha256 of the loaded
-module to stderr and refuses to load oracles from world-writable paths.
+Loading executes user-supplied Python with the caller's privileges.
+The loader checks file and directory permissions and logs the loaded
+file's SHA-256 digest at warning level.
 """
 
 from __future__ import annotations
@@ -330,14 +318,11 @@ def _sandbox_probe(
     cpu_s: int,
     mem_bytes: int,
 ) -> tuple[str, str | None]:
-    """Classify an oracle load, reusing a cached ``ok`` for an unchanged file.
+    """Probe an oracle load and cache successful validation of the same file.
 
-    Thin caching wrapper over :func:`_sandbox_probe_spawn`: a successful
-    validation of a file whose ``(path, mtime_ns, size, cpu_s, mem_bytes)`` is
-    unchanged returns the cached ``("ok", None)`` without spawning. Every other
-    outcome (``err``/``hang``/``crash``) is always re-probed and never cached,
-    and a changed/replaced file misses the key and re-validates. If the file
-    cannot be stat'd the cache is skipped and the spawn runs normally.
+    The cache uses the resolved path, modification time, size, content
+    digest, and CPU and memory caps. A changed or unreadable file is
+    validated again. Failures are checked again on the next call.
     """
     key = _sandbox_cache_key(path, cpu_s, mem_bytes)
     if key is not None and key in _SANDBOX_OK_CACHE:

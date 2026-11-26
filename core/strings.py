@@ -1,10 +1,4 @@
-"""String extraction from raw byte buffers.
-
-Scans binary data for contiguous runs of printable characters and returns
-them as StringMatch objects. Supports ASCII and UTF-8 modes.
-
-All functions are stdlib-only with no external dependencies.
-"""
+"""Extract ASCII, UTF-8, and ASCII-subset UTF-16LE strings from byte buffers."""
 
 import logging
 import re
@@ -16,7 +10,10 @@ logger = logging.getLogger("memdiver.core.strings")
 
 @dataclass(frozen=True)
 class StringMatch:
-    """A printable string found in a byte buffer."""
+    """Record a string's value, source offset, encoding, and length.
+
+    Equality and hashing use the offset and value.
+    """
     offset: int
     value: str
     encoding: str  # "ascii" or "utf-8"
@@ -40,19 +37,12 @@ def extract_strings(
     min_length: int = 4,
     encoding: str = "ascii",
 ) -> List[StringMatch]:
-    """Extract printable strings from a byte buffer.
+    """Return printable runs in offset order.
 
-    Scans for contiguous runs of printable characters at or above min_length.
-    ASCII mode: bytes in 0x20-0x7E plus tab/newline/CR.
-    UTF-8 mode: attempts decode on runs containing bytes > 0x7F.
-
-    Args:
-        data: Raw byte buffer to scan.
-        min_length: Minimum string length to report (default 4).
-        encoding: "ascii" or "utf-8" (default "ascii").
-
-    Returns:
-        List of StringMatch sorted by offset.
+    ASCII accepts bytes 0x20 through 0x7E, tab, line feed, and carriage
+    return. UTF-8 also accepts valid multibyte sequences and falls back
+    to ASCII runs in a failed decode. *min_length* counts characters.
+    The reported length counts bytes.
     """
     if not data:
         return []
@@ -124,7 +114,7 @@ def _emit_utf8_run(
     data: bytes, start: int, end: int,
     min_length: int, matches: List[StringMatch],
 ) -> None:
-    """Try to decode a byte run as UTF-8; fall back to ASCII portions."""
+    """Add the decoded UTF-8 run or its printable ASCII portions."""
     chunk = data[start:end]
     try:
         value = chunk.decode("utf-8", errors="strict")
@@ -145,12 +135,10 @@ def _emit_utf8_run(
 
 
 def extract_utf16le_strings(data: bytes, min_length: int = 4) -> List[StringMatch]:
-    """Extract UTF-16LE strings of printable ASCII characters (``c 00 c 00 ...``).
+    """Extract UTF-16LE runs in the printable ASCII subset.
 
-    ``offset`` is the byte offset of the first character, ``length`` the number
-    of characters (so the byte extent is ``2 * length``). Only the ASCII-printable
-    subset of UTF-16 is recognised, which is what Windows paths and ``wchar_t``
-    identifiers in a dump are made of; the scan is alignment-free.
+    The offset counts bytes. The length counts characters, each spanning
+    two bytes. Matches can start at odd or even byte offsets.
     """
     if not data:
         return []

@@ -1,4 +1,4 @@
-"""E2E tests for the 4 workspace fixes using Playwright."""
+"""Check workspace startup, wizard navigation, and analysis in Playwright."""
 
 import os
 import sys
@@ -128,15 +128,9 @@ def test_wizard_navigation(page):
 
 
 def _poll_task_result(task_id, timeout=420):
-    """Poll GET /api/tasks/{id}/result until the task reaches a terminal state.
+    """Poll the task result endpoint until the job succeeds or fails.
 
-    The 420 s budget is sized from a measured benchmark, not guessed. The
-    ``/api/analysis/run-file`` docstring (``api/routers/analysis.py``) records
-    ~102.5 s for ``entropy_scan`` alone on a 10 MB dump (2026-04-13), and
-    :func:`test_algorithm_results_api` submits FOUR algorithms over a real
-    dataset dump. The previous 120 s therefore gave four algorithms barely more
-    than the wall-clock of one, so the test passed in isolation and failed under
-    load -- which read as a flake but was an under-sized budget.
+    Allow 420 seconds for analysis of the corpus dump with several algorithms.
     """
     terminal = {"succeeded", "failed", "cancelled", "error"}
     deadline = time.time() + timeout
@@ -159,13 +153,10 @@ def _download_analysis_result(task_id):
 
 
 def test_algorithm_results_api():
-    """Test 3: Analysis API produces results from multiple algorithms.
+    """Check that a background analysis returns multiple algorithm results.
 
-    ``POST /api/analysis/run-file`` was refactored to run on the TaskManager's
-    ProcessPool: it returns a ``task_id`` and streams progress, and the full
-    ``AnalysisResult`` is downloadable as the ``analysis_result`` artifact once
-    the task succeeds. This test submits, waits for completion, then downloads
-    the result — the assertions on algorithm coverage are unchanged.
+    Wait for the submitted task to succeed and download its
+    ``analysis_result`` artifact. Check that it contains entropy-scan results.
     """
     req_data = json.dumps({
         "dump_path": DUMP_PATH,

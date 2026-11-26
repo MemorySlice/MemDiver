@@ -1,13 +1,4 @@
-"""Decode HTTP key-material fields into ``open_dump()`` kwargs (spec §10).
-
-Thin HTTP-surface adapter over the canonical decoder in
-:mod:`memdiver.core.key_material`: it turns the wire representation used by
-``POST /api/inspect/tag-status`` (``passphrase`` / ``key_hex`` / ``kem_key_hex``)
-into the ``key`` / ``passphrase`` / ``kem_private_key`` byte kwargs that
-:func:`core.dump_source.open_dump` and :class:`msl.reader.MslReader` accept.
-Reused by every inspect/analysis endpoint that can open an encrypted container
-so the request shape never drifts between routes.
-"""
+"""Decode REST decryption fields for the shared dump reader."""
 
 from __future__ import annotations
 

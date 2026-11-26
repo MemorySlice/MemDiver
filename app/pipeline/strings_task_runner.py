@@ -1,16 +1,4 @@
-"""TaskManager worker entry for a long ``strings.table``.
-
-A scan over a multi-GB capture outlives a sensible HTTP request, so REST submits
-it as a job when the captured bytes to read exceed the inline budget or the
-caller sets ``async``. The worker reuses the shared producer
-:func:`memdiver.app.tools_strings.strings_table_result`, forwards its progress
-callback as ``progress`` events, writes the producer payload as the
-``strings_result`` artifact (``strings/result.json``) and sends it as the
-terminal ``summary``.
-
-Top-level and lazily importing so the spawn worker can pickle it and an import
-problem surfaces as a reported task failure.
-"""
+"""Extract strings from a capture in a background task."""
 
 from __future__ import annotations
 
@@ -23,8 +11,7 @@ STAGE = "strings"
 
 
 def run_strings_job(params: Dict[str, Any], ctx) -> Dict[str, Any]:
-    """Worker entry. ``params``: ``args`` (``strings_table_result`` kwargs),
-    ``task_root`` / ``artifact_dir``. Returns ``{"artifacts": [...], "summary": {...}}``."""
+    """Extract strings from a capture and return the result artifact and summary."""
     from memdiver.app.tools_strings import strings_table_result
     from memdiver.core.service_errors import CapabilityError
     args = dict(params.get("args", {}))

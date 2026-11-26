@@ -1,10 +1,4 @@
-"""``brute_force`` pipeline stage.
-
-Moved verbatim out of :mod:`memdiver.app.tools_pipeline` (move-only split, H12).
-Still importable from ``memdiver.app.tools_pipeline``, which re-exports every
-name defined here. A test that patches a name THIS module looks up must patch
-``memdiver.app.tools_brute_force``, not the facade.
-"""
+"""Validate candidate bytes with the configured oracle and report the outcomes."""
 
 from __future__ import annotations
 
@@ -160,7 +154,7 @@ def _validate_resource_type(resource_type: str) -> None:
 
 
 def _pcap_oracle_trusted(config: Dict[str, Any]) -> bool:
-    """Whether *config*'s resource may skip the untrusted-code load sandbox.
+    """Check whether *config*'s resource may skip the untrusted-code load sandbox.
 
     THE one place the trusted-load decision is made for the builtin resource
     oracle, shared by :func:`brute_force` (``oracle_trusted=``) and
@@ -374,13 +368,7 @@ def _window_label(key_sizes: Sequence[int]) -> str:
 
 
 def _smaller_stride_hint(stride: int) -> str:
-    """Suggest only strides strictly SMALLER than the current one.
-
-    The remedy for partial coverage is a finer grid, so a hardcoded example is
-    wrong as soon as the user picked an unusual stride: at ``stride=3``,
-    "try --stride 4" is coarser, not finer. Offer the halved stride (when that
-    is still above 1) and always 1, which is full coverage by definition.
-    """
+    """Suggest a smaller stride when one is available."""
     halved = stride // 2
     if halved > 1:
         return f"--stride {halved} or 1"
@@ -455,66 +443,27 @@ def brute_force(
     is_cancelled: Optional[Callable[[], bool]] = None,
     region_filter: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Iterate surviving candidates through an oracle and persist hits.json.
+    """Validate candidate windows with an oracle and write ``hits.json``.
 
-    ``region_filter``: the region view filter the reference is read through;
-    ``None`` reuses the one ``candidates.json`` recorded. When active it is
-    recorded in ``hits.json`` (hit offsets are filtered-view offsets).
+    Reuse the region filter recorded in ``candidates.json`` unless the caller
+    supplies a filter. The artifact records an active filter, and its hit
+    offsets are relative to that filtered view.
 
-    Two oracle sources are supported, mutually exclusive:
-      * ``oracle_path`` — a user-supplied BYO decryption oracle script (sandboxed).
-        Hits it confirms are labelled ``confirmed_by="oracle"``.
-        Its configuration arrives either as ``oracle_config_path`` (a TOML file,
-        what the CLI's ``--oracle-config`` and the MCP tool pass) or, when the
-        caller already holds the parsed mapping, as ``oracle_config`` — the web
-        surface threads the armed registry entry's config through directly
-        rather than writing a temporary TOML. The dict wins when both are given.
-        Supplying a config does NOT confer trust: the BYO oracle keeps the
-        strict sandboxed validation in ``engine.brute_force``.
-      * ``pcap_path`` — a pcap/pcapng of the same TLS session; MemDiver's
-        first-party pcap oracle proves a recovered key decrypts the real captured
-        records (TLS 1.3, TLS 1.2 GCM, and older CBC suites). ``tls_client_random``
-        (hex) optionally restricts matching to one session. Requires the ``pcap``
-        extra. Hits it confirms are labelled ``confirmed_by="pcap"``.
+    Supply one oracle source. For a packet-capture oracle,
+    *pcap_max_records* limits the application-data records per direction
+    and *pcap_max_challenges* limits retained challenges. The defaults
+    are 16 records per direction and no challenge cap. Inspect the capture
+    with the same limits to identify truncated verification coverage.
+    *resource_type* selects a registered capture resource and defaults
+    to ``tls-pcap``.
 
-    ``pcap_max_records`` / ``pcap_max_challenges`` size the pcap oracle's work:
-    the first caps how many encrypted application-data records each direction of
-    a session contributes, the second caps the total challenges the oracle keeps.
-    Both are silent truncations of verification coverage, so both are explicit
-    knobs rather than buried defaults; ``None`` (the default) leaves today's
-    behaviour exactly as it was — 16 records per direction, no challenge cap.
-    Passing the same two caps to ``inspect_pcap`` reports them back plus the
-    ``records_truncated`` / ``challenges_truncated`` flags for that capture, so
-    the truncation a cap will cause is visible before the sweep runs.
+    Set *persist_ground_truth* to record confirmed hits in the project
+    database when it is available. The rows record the source path and
+    any corpus axes resolved from it. *neighborhood_pad* controls the
+    per-side context read from *state_path* around a confirmed hit.
 
-    ``resource_type`` names the registered verification resource the capture is
-    read through (``engine.resources.builtin_oracle.RESOURCE_FACTORIES``). It
-    defaults to the first-party ``"tls-pcap"``, so behaviour is unchanged, and it
-    is a real parameter rather than a literal for one reason: when a capture
-    turns out to hold more than one protocol this build can decrypt, the refusal
-    DEMANDS an explicit ``resource_type`` (see
-    :func:`_pcap_protocol_refusal`) — and an error that demands what the caller
-    has no way to supply is not an error, it is a dead end. Trust is NOT
-    inherited from it: an out-of-tree type keeps the load sandbox (see
-    :func:`_pcap_oracle_trusted`).
-
-    ``persist_ground_truth`` (opt-in, default off) records the confirmed hits in
-    the project database's ``ground_truth`` ledger (labelled ``"pcap"`` or
-    ``"oracle"``) — the trusted denominator for later corpus/precision stats. It
-    no-ops gracefully when the DuckDB backend is unavailable. Each row is
-    stamped with the corpus axes resolved from ``reference_path`` (library,
-    protocol version, library version, scenario, run number, raw phase, dump
-    path), so the ledger can be sliced by axis; a dump outside the corpus layout
-    records its path and leaves the rest at the ledger's defaults.
-
-    ``neighborhood_pad`` (default 64 bytes per side) sets how much context is
-    sliced around each hit from the ``state_path`` Welford state. It flows
-    straight into the emitted vol3 plugin / YARA rule, so the default is pinned;
-    widen it only when the emitted signature is deliberately being regenerated.
-
-    Encrypted ``.msl`` references are decrypted when key material is supplied;
-    a plain ``reference.bin`` opens raw. ``on_progress`` / ``is_cancelled`` are
-    optional surface hooks; unset they are no-ops.
+    Supply key material for an encrypted MSL reference. The optional
+    progress and cancellation callbacks report and control the run.
     """
     from memdiver.engine.brute_force import run_brute_force
     from memdiver.engine.progress import Cancelled

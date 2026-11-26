@@ -1,19 +1,9 @@
-"""Disassembly producer: decode the CAPTURED bytes at an address into rows.
+"""Decode captured byte ranges as instructions.
 
-The ``disasm`` helper. Bytes come through the dump-source layer in the address
-space the view itself uses (kernel VA for a kernel ``.mdview``, process VA for a
-process view, MSL VA for an ``.msl``, file offset for a flat file), and the two
-semantic-workbench rules hold:
-
-* **P2, every address carries its coordinate system.** Each row has a full
-  ``location`` dict next to its hex ``addr``.
-* **P3, absent bytes are never zeros.** Each captured stretch is disassembled
-  on its own, so an instruction is never decoded across a gap; the gaps are
-  returned in ``coverage`` with their reasons.
-
-Bytes capstone cannot decode become a one-unit ``.byte`` row (``stop_reason``
-set) and decoding resumes after it; ``stops`` lists every such place. Nothing is
-skipped silently. ``capstone`` is an optional extra, imported lazily.
+Use native addresses for the supplied view. Each row carries its
+address space. Decode captured stretches separately. Coverage
+reports gaps. An undecodable unit is returned as a ``.byte`` row
+and its position is included in the stop list.
 """
 
 from __future__ import annotations
@@ -85,7 +75,7 @@ _LAYER_ARCH = (("aarch64", "aarch64"), ("32e", "x86_64"), ("5level", "x86_64"),
 
 
 def _arch_of_profiled_view(source: Any) -> str:
-    """The arch of a profiled view from the paging layer vol3 built for it; never a guess."""
+    """Identify the architecture from the profile's Volatility paging layer."""
     from memdiver.app.tools_image import _context_for
     try:
         image_ctx = _context_for(source.descriptor, Path(source.path))
@@ -121,7 +111,11 @@ def _detected_arch(source: Any) -> Optional[str]:
 
 
 def resolve_arch(source: Any, arch: str, mode: Optional[str]) -> Tuple[str, Optional[str]]:
-    """``(arch, mode)`` to disassemble with; ``auto`` reads the view / ``.msl`` metadata."""
+    """Resolve the requested architecture and mode.
+
+    Automatic mode uses the source metadata. An explicit instruction
+    mode applies to ARM.
+    """
     name = (arch or "auto").lower()
     thumb = name == "thumb"
     if name == "auto":
@@ -256,16 +250,16 @@ def disasm_result(dump_path: str, address: int, length: int, *, arch: str = "aut
                   view: Optional[str] = None, mode: Optional[str] = None,
                   max_insns: int = DEFAULT_MAX_INSNS,
                   case_dir: Optional[str] = None) -> "ServiceResult":
-    """Disassemble ``length`` bytes at ``address`` of a dump, captured stretches only.
+    """Disassemble captured bytes in the requested address range.
 
-    ``address`` is in the view's own space (kernel/process VA for ``.mdview``,
-    MSL VA for ``.msl``, file offset for a flat file). ``arch``: ``auto`` or one
-    of :data:`ARCHES`; ``mode="thumb"`` selects Thumb for arm. ``view`` is
-    accepted for surface symmetry; only the view's native address space is read.
-    Rows: ``addr`` (hex), ``location``, ``bytes`` (hex), ``mnemonic``, ``op_str``,
-    ``size``. ``truncated`` is set when ``max_insns`` cut the output; ``stops``
-    lists undecodable positions (also present as ``.byte`` rows); ``coverage``
-    reports the gaps. With ``case_dir`` the rows become the ``disasm`` table.
+    Use the source's native address space. A process or kernel view
+    uses virtual addresses. Memory Slice uses its stored addresses,
+    and a flat file uses file offsets. The *view* parameter is
+    accepted for compatibility.
+
+    The result reports instructions, undecodable bytes, and gaps.
+    The row limit can truncate the result. With *case_dir*, save rows
+    in the case's disassembly table.
     """
     from memdiver.core.dump_source import open_dump
 

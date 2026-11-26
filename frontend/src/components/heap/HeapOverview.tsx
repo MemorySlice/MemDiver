@@ -9,6 +9,7 @@
 
 import { useState } from "react";
 import type { TFunction } from "i18next";
+import { heapUnit } from "./heap-vocabulary";
 import { useTranslation } from "react-i18next";
 import { useShallow } from "zustand/react/shallow";
 
@@ -56,6 +57,7 @@ export function HeapOverview({ dumpPath }: Props) {
   const loading = entry.detectionStatus === "loading" || entry.summaryStatus === "loading";
   const error = entry.summaryError ?? entry.detectionError;
   const kind: HeapAllocatorKind | null = summary?.allocator ?? detection?.best ?? null;
+  const unit = heapUnit(kind);
   const confidence = summary?.confidence ?? detection?.confidence ?? 0;
   const platform = summary?.platform ?? detection?.platform ?? null;
   const evidence = summary?.evidence?.length
@@ -97,7 +99,7 @@ export function HeapOverview({ dumpPath }: Props) {
           <dd>{summary?.version_hint ?? t("overview.versionUnknown")}</dd>
           {summary && (
             <>
-              <dt className="md-text-muted">{t("overview.chunkCount")}</dt>
+              <dt className="md-text-muted">{t(`vocabulary.units.${unit}.many`)}</dt>
               <dd>{summary.chunk_count.toLocaleString()}</dd>
               <dt className="md-text-muted">{t("overview.metadataBytes")}</dt>
               <dd>{formatBytes(summary.metadata_bytes)}</dd>
@@ -108,7 +110,7 @@ export function HeapOverview({ dumpPath }: Props) {
         </dl>
       )}
 
-      {summary && <StateCounts counts={summary.counts_by_state} bytes={summary.bytes_by_state} />}
+      {summary && <StateCounts unit={unit} counts={summary.counts_by_state} bytes={summary.bytes_by_state} />}
       {summary && <RegionList dumpPath={dumpPath} regions={summary.regions} />}
       {(summary || detection) && <EvidenceList evidence={evidence} />}
       {detection && detection.candidates.length > 1 && (
@@ -154,7 +156,7 @@ function platformText(t: Translate, platform: HeapPlatform | null): string {
   });
 }
 
-function AllocatorSelector({ dumpPath, value }: { dumpPath: string; value: HeapAllocatorChoice }) {
+export function AllocatorSelector({ dumpPath, value }: { dumpPath: string; value: HeapAllocatorChoice }) {
   const { t } = useTranslation("heap");
   const setAllocator = useHeapStore((s) => s.setAllocator);
   return (
@@ -232,17 +234,18 @@ function HeapErrorNotice({ dumpPath, message }: { dumpPath: string; message: str
 }
 
 interface StateCountsProps {
+  unit: string;
   counts: Partial<Record<string, number>>;
   bytes: Partial<Record<string, number>>;
 }
 
-function StateCounts({ counts, bytes }: StateCountsProps) {
+function StateCounts({ counts, bytes, unit }: StateCountsProps) {
   const { t } = useTranslation("heap");
   const present = HEAP_CHUNK_STATES.filter((s) => (counts[s] ?? 0) > 0);
   if (present.length === 0) return null;
   return (
     <section>
-      <h4 className="font-semibold md-text-muted mb-1">{t("overview.countsByState")}</h4>
+      <h4 className="font-semibold md-text-muted mb-1">{t("vocabulary.byState", { units: t(`vocabulary.units.${unit}.many`) })}</h4>
       <ul className="space-y-0.5" data-testid="heap-state-counts">
         {present.map((state) => (
           <li key={state} className="flex justify-between gap-2" data-heap-state={state}>

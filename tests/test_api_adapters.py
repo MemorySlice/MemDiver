@@ -209,8 +209,7 @@ def test_scan_request_field_correspondence():
 
 
 def test_batch_run_request_rejects_unknown_output_format():
-    """Wire validation: an unknown output_format is a synchronous 422
-    (ValidationError), not an async worker failure."""
+    """Reject an unknown output format when constructing the batch request."""
     with pytest.raises(ValidationError):
         BatchRunRequest(
             jobs=[BatchJobDTO(library_dirs=["/a"], phase="p", protocol_version="12")],

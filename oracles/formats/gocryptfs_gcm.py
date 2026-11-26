@@ -4,8 +4,7 @@ Proves a candidate gocryptfs key by AEAD-opening block 0 of one encrypted
 content file of the vault. Nothing is mounted and neither the password nor
 scrypt is involved: the candidate is the 32-byte master key as it sits in the
 gocryptfs process (or, with ``candidate_is="content"``, the content key that
-gocryptfs derives from it). A tag that verifies is the proof; a wrong key
-fails the tag with probability 1 - 2**-128.
+gocryptfs derives from it). A tag that verifies is the proof; a tag mismatch rejects the candidate for that sample.
 
 On-disk layout of an encrypted content file (gocryptfs on-disk format v2)::
 

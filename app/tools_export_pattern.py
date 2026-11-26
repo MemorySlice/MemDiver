@@ -1,9 +1,7 @@
-"""``export_pattern`` / ``manual_export_pattern``.
+"""Export a pattern from dump bytes.
 
-Moved verbatim out of :mod:`memdiver.app.tools_pipeline` (move-only split, H12).
-Still importable from ``memdiver.app.tools_pipeline``, which re-exports every
-name defined here. A test that patches a name THIS module looks up must patch
-``memdiver.app.tools_export_pattern``, not the facade.
+Select the region automatically or supply its offset and length.
+The same producers serve the command line, HTTP, and MCP.
 """
 
 from __future__ import annotations
@@ -42,20 +40,14 @@ def export_pattern(
     key_material: Optional[Dict[str, Any]] = None,
     force: bool = False,
 ) -> Dict[str, Any]:
-    """Auto-detect a volatile region across N dumps and export a pattern.
+    """Find a volatile region across the dumps and export a pattern.
 
-    Thin wrapper over :func:`memdiver.app.export_service.auto_export_pattern`,
-    covering ``yara`` / ``json`` / ``volatility3`` formats — the same
-    pipeline the CLI ``export --auto`` and the HTTP ``/auto-export`` route
-    use. When ``output_dir`` is given the rendered pattern is written to a
-    file there; the content is always returned inline too.
+    Choose YARA, JSON, or Volatility 3 format. The response includes
+    the rendered content. Supply *output_dir* to write it to disk.
 
-    Encrypted ``.msl`` inputs are decrypted when key material is supplied —
-    either as ``key_file`` / ``passphrase`` / ``kem_key_file`` (the MCP idiom,
-    read from disk here) or as a pre-decoded ``key_material`` dict of
-    ``open_dump`` kwargs (the web / CLI idiom, already decoded by that surface).
-
-    ``force`` bypasses the consensus memory-budget guard.
+    For encrypted MSL inputs, supply decoded *key_material* or pass
+    the key file, passphrase, or KEM key file arguments. Setting
+    *force* bypasses the consensus memory budget check.
     """
     # AnalysisServiceError (raised by auto_export_pattern) is already a
     # CapabilityError subclass carrying its own accurate category/status
@@ -102,18 +94,12 @@ def manual_export_pattern(
     kem_key_file: Optional[str] = None,
     key_material: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    """Export a pattern from a user-specified ``offset`` + ``length``.
+    """Export a pattern from the specified offset and length.
 
-    The manual counterpart to :func:`export_pattern`: the caller already knows
-    where the key lives and supplies the region explicitly. Thin wrapper over
-    :func:`memdiver.app.export_service.manual_export_pattern`; the region is read
-    through each dump's memory projection so ``.msl`` offsets are memory-relative
-    and encrypted containers decrypt with the supplied key material. Mirrors
-    :func:`export_pattern`'s payload shape and CapabilityError contract.
-
-    Encrypted ``.msl`` inputs are decrypted when key material is supplied —
-    either as file params (the MCP idiom) or as a pre-decoded ``key_material``
-    dict of ``open_dump`` kwargs (the CLI idiom).
+    Read the region through each dump's memory projection. MSL offsets
+    are relative to that projection. Encrypted MSL inputs require key
+    material as for :func:`export_pattern`. The response uses the same
+    format and can include a written pattern path.
     """
     # AnalysisServiceError (raised by the compute) is already a CapabilityError
     # subclass with its own accurate category/status; it is allowed to
@@ -256,12 +242,9 @@ def _attach_scan_limit_diagnostic(
 
 
 def _require_bare_name(name: str) -> None:
-    """Raise INVALID_INPUT unless *name* is a bare filename stem.
+    """Require a bare filename stem for the pattern name.
 
-    ``name`` is joined onto ``output_dir`` to form the written file, so a value
-    carrying a separator or ``..`` would land OUTSIDE the directory the caller
-    chose (``name="../../.bashrc"``). Enforced in the producer because every
-    surface (CLI, MCP, HTTP) shares this join.
+    Raise an invalid-input error for a name with path components.
     """
     if (not name or name in (".", "..") or "/" in name or "\\" in name
             or "\x00" in name):
@@ -274,13 +257,9 @@ def _require_bare_name(name: str) -> None:
 def _export_payload(
     result: Dict[str, Any], *, name: str, output_dir: Optional[str],
 ) -> Dict[str, Any]:
-    """Shape an export-compute result into the producer's return payload.
+    """Return the pattern data and rendered content.
 
-    Shared by the auto (:func:`export_pattern`) and manual
-    (:func:`manual_export_pattern`) producers so their observable output — the
-    inline ``content`` plus the optional written ``pattern_path`` — cannot
-    drift. The full ``pattern`` dict is carried through so the web
-    ``/auto-export`` response body stays identical to the pre-relocation shape.
+    Include the written path when the export service saved a file.
     """
     payload: Dict[str, Any] = {
         "format": result["format"],

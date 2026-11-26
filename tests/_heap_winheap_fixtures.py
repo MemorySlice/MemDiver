@@ -1,4 +1,4 @@
-"""A synthetic Windows process with BOTH a segment heap and an NT heap.
+"""Build a synthetic Windows process with a segment heap and an NT heap.
 
 The segment heap comes from :mod:`tests._heap_segheap_fixtures` (a sparse,
 page-granular memory); the NT heap is a byte-exact

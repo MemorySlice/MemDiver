@@ -1,19 +1,10 @@
-"""End-to-end proof for TlsPcapResource.
+"""Check packet parsing and TLS oracle verification together.
 
-Builds a *genuine* synthetic TLS 1.2 AES-128-GCM session as a real ``.pcap`` on
-disk — Ethernet/IP/TCP frames carrying a ClientHello, a ServerHello, both
-ChangeCipherSpecs, and one application_data record encrypted with keys derived
-from a known master secret via ``derive_tls12_keys`` — then feeds it through
-``TlsPcapResource`` and a ``ResourceOracle`` and asserts:
-
-  * the handshake facts (client/server random, cipher code, version) are
-    extracted correctly onto the emitted challenge, and
-  * the *correct* master secret verifies True while a wrong one verifies False.
-
-That is the real contract: the parser's output must be shaped so the untouched
-oracle confirms a memory-recovered key against captured bytes.
-
-Skips cleanly when dpkt (the ``[pcap]`` extra) or cryptography is absent.
+Create a synthetic TLS 1.2 capture with a complete handshake and
+one encrypted application-data record. Check the handshake
+metadata on the challenge and require the known secret to verify.
+A wrong candidate must fail verification. The suite also exercises
+TLS 1.3 sequence windows and coverage diagnostics.
 """
 
 import socket
@@ -272,7 +263,7 @@ def _session_flow(
     server_ccs: bool = True,
     server_record_count: int = 0,
 ):
-    """One TLS 1.2 session's two record flights, with the CCS knobs BUG 1 needs.
+    """Build client and server TLS 1.2 record flights with optional ChangeCipherSpec messages.
 
     ``client_ccs`` / ``server_ccs`` decide whether that direction sends a
     ChangeCipherSpec at all: without one, its application-data records are not
@@ -301,12 +292,7 @@ def _write_multi_record_capture(path: str, record_count: int, **session_kwargs) 
 
 
 def test_describe_sessions_shape_is_unchanged(tmp_path):
-    """The frozen contract: ``describe_sessions`` keys/types must not drift.
-
-    The web router (``POST /api/pcaps/validate``) and the React frontend read
-    this dict, so ``describe_capture`` had to be built *around* it rather than by
-    changing it. This test is the guard on that promise.
-    """
+    """Check the field names and types in the session descriptions."""
     pcap = tmp_path / "session.pcap"
     _write_capture(str(pcap))
 
@@ -374,11 +360,7 @@ def test_describe_capture_wraps_describe_sessions(tmp_path):
 
 
 def test_describe_capture_reports_unsupported_cipher_suite(tmp_path):
-    """A session dropped for an out-of-table suite appears in ``skipped``.
-
-    Previously this loss was a ``logger.debug`` line only: the whole session
-    vanished from every surface with nothing to say it had been there.
-    """
+    """Report a skipped session when the capture uses an unsupported cipher suite."""
     pcap = tmp_path / "unsupported.pcap"
     _write_unsupported_suite_capture(str(pcap))
 
@@ -587,12 +569,7 @@ def _write_short_random_server_hello_capture(path: str) -> None:
 
 
 def test_short_random_server_hello_surfaces_as_no_server_hello(tmp_path):
-    """dpkt rejects the record outright, so the reason is not ``short_random``.
-
-    The parser's own ``short_random`` guard is therefore unreachable through a
-    real capture — the report's docstring says as much rather than advertising a
-    reason a caller can never see.
-    """
+    """Report a missing ServerHello when the parser rejects its short random."""
     pcap = tmp_path / "short-random.pcap"
     _write_short_random_server_hello_capture(str(pcap))
 
@@ -602,11 +579,7 @@ def test_short_random_server_hello_surfaces_as_no_server_hello(tmp_path):
 
 
 def test_defensive_short_random_guard_reports_its_own_reason(tmp_path, monkeypatch):
-    """If a future dpkt DID hand back a short random, the reason is right.
-
-    Covers the defensive branch the docstring keeps but does not promise: the
-    guard is exercised by forcing the hello shape dpkt refuses to produce.
-    """
+    """Report a short random if the parser supplies a ServerHello with that shape."""
     import memdiver.engine.resources.tls_pcap as tls_pcap
 
     class _ShortHello:
@@ -627,12 +600,7 @@ def test_defensive_short_random_guard_reports_its_own_reason(tmp_path, monkeypat
 
 
 def test_defensive_no_cipher_suite_guard_reports_its_own_reason(tmp_path, monkeypatch):
-    """Same for ``no_cipher_suite``: the bundled dpkt always yields an int code.
-
-    ``TLSServerHello.unpack`` falls back to ``get_unknown_ciphersuite(code)`` for
-    an unlisted suite, so the attribute is never absent; an out-of-table suite
-    surfaces as ``unsupported_cipher_suite`` instead.
-    """
+    """Report a missing cipher suite if the parsed ServerHello has no suite code."""
     import memdiver.engine.resources.tls_pcap as tls_pcap
 
     monkeypatch.setattr(tls_pcap, "_server_hello_cipher_code", lambda hello: None)
@@ -678,12 +646,7 @@ def test_unopenable_capture_raises_parse_error(tmp_path):
 
 
 def test_client_random_filter_reports_the_session_it_skips(tmp_path):
-    """A pinned run must not report coverage for a session it never touches.
-
-    ``challenges()`` skips every session whose client_random is not the one the
-    caller pinned, so counting that session's records as returned would claim
-    coverage the oracle will never attempt.
-    """
+    """Exclude filtered sessions from the reported challenge coverage."""
     pcap = tmp_path / "session.pcap"
     _write_multi_record_capture(str(pcap), record_count=3)
 
@@ -710,16 +673,7 @@ def test_client_random_filter_reports_the_session_it_skips(tmp_path):
 
 @pytest.mark.parametrize("bad_cap", [0, -1])
 def test_constructor_rejects_a_record_cap_below_one(tmp_path, bad_cap):
-    """The resource refuses the cap itself, not only its callers.
-
-    ``build_oracle`` validates the config it is handed, but a library caller
-    constructs ``TlsPcapResource`` directly and reaches neither that loader nor
-    the producer layer's ``_validate_pcap_caps``. A cap of 0 emits no records,
-    so the oracle confirms nothing and a genuine key is reported as
-    "0 confirmed" by a run that looks successful; a negative cap slices the
-    record list from the wrong end. Rejected at construction, before any capture
-    is opened -- the path here need not even exist.
-    """
+    """Reject a nonpositive record limit before opening the capture."""
     with pytest.raises(ValueError) as excinfo:
         TlsPcapResource(str(tmp_path / "missing.pcap"),
                         max_records_per_direction=bad_cap)
@@ -738,13 +692,9 @@ def test_constructor_keeps_a_valid_record_cap(tmp_path):
 
 
 def test_the_constructor_rejects_an_explicit_none_record_cap() -> None:
-    """``None`` is a caller bug here, not "uncapped".
+    """Reject an explicit None as the per-direction record limit.
 
-    ``max_records_per_direction`` is annotated ``int`` with a default of 16, so
-    "no cap supplied" is spelled by omitting the argument. Letting ``None``
-    through would defer the failure to the ``emitted < cap`` comparison during
-    record emission, surfacing as an unrelated ``TypeError`` from deep inside
-    the parser rather than as a rejected argument.
+    Omitting the argument uses the resource's default.
     """
     with pytest.raises(ValueError) as excinfo:
         TlsPcapResource("/nonexistent.pcap", max_records_per_direction=None)

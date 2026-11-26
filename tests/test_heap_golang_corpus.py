@@ -1,19 +1,13 @@
-"""Real-data acceptance of the symbol-free Go heap parser on captures v2b and v2c.
+"""Check symbol-free Go heap parsing on the v2b and v2c gocryptfs captures.
 
-``MEMDIVER_SECRETS_CORPUS`` = absolute path of the acquired-secrets capture dir (unset ->
-skipped). For every gocryptfs daemon in a stem's sidecar (``siblings[]``, group
-``gocryptfs``) the process view is opened as ``test_private_frames_corpus_gate.py`` does,
-its Go heap parsed from the dump alone (stripped go1.22.2 binary: no symbols), and:
+Each daemon uses a stripped Go 1.22.2 binary. Use the dump alone
+to resolve each known master-key address to a freed 128-byte
+object with span class 21. Check the bytes at object offset 32.
 
-  * every ground-truth master-key VA resolves to a 128-byte object of spanclass 21
-    (size class 10, noscan) at offset 32, in a FREED slot (the key copies are stale
-    residue: allocBits clear, freeindex below them);
-  * the bytes there are the master key;
-  * the validated spans cover >= 95 % of the resident in-use arena pages (in-use per
-    the runtime's own ``heapArena.spans`` index), and every ``pageInUse`` span start
-    matches a validated in-use span.
-
-Run with ``-s`` to see the per-daemon numbers.
+Validated spans must cover at least 95 percent of the resident
+in-use arena pages. Every start marked by ``pageInUse`` must match
+a validated in-use span. Set ``MEMDIVER_SECRETS_CORPUS`` to run the
+tests. Use ``-s`` to see the per-daemon measurements.
 """
 
 import json

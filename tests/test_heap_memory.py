@@ -1,4 +1,4 @@
-"""Tests for heap/memory.py: VA reads over every dump source + strip_tag."""
+"""Check virtual-address reads and pointer tag removal across dump readers."""
 
 import struct
 from pathlib import Path

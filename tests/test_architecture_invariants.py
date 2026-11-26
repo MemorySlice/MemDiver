@@ -1,24 +1,11 @@
-"""Cross-cutting architecture invariants for the presentation-separation refactor.
+"""Check shared service boundaries and presentation across MemDiver.
 
-This module is the holistic "did we actually achieve the goal" check described
-in the refactor plan's Context section: MemDiver is exposed through several
-surfaces (library, CLI, FastAPI/Web UI, MCP server) that share the same core
-compute but must disagree on *presentation* — without a behavior flag (the old
-``report_key_status: bool``) leaking into core logic ever again.
+Use static checks to enforce import direction and error handling in
+service layers. Verify that capability registry entries resolve and
+that the CLI, web API, and MCP expose the expected parameters.
 
-Three kinds of guard live here:
-
-1. Static/AST guards pinning the "no bad signalling" rules repo-wide:
-   ``report_key_status`` is never PASSED at a production call site,
-   ``HTTPException``/real ``print()`` calls never appear in the service
-   layers, and the un-migrated legacy dict-returning functions in
-   ``app/tools_inspect.py`` are unreachable from any production surface.
-2. An envelope-delegation guard: ``_tag_status_error`` (legacy) now delegates
-   to ``KeyStatus.from_source`` rather than duplicating its hint text.
-3. The plan's end-to-end proof: ONE core producer call on an encrypted
-   ``.msl`` opened WITHOUT a key, fed to all three inspect presenters plus
-   read directly off the ``ServiceResult`` itself, demonstrating one
-   status-carrying result -> four correct surface behaviors.
+The encrypted-capture tests check the shared key-status result and
+the different ways library, CLI, API, and MCP callers receive it.
 """
 
 from __future__ import annotations
@@ -60,10 +47,7 @@ def _parse(path: Path) -> ast.Module:
 
 
 def _name_or_attr_usages(dirs, target_name: str):
-    """Yield ``(path, lineno)`` for every AST reference to ``target_name``,
-    whether as a bare name (``HTTPException(...)``) or an attribute
-    (``fastapi.HTTPException(...)``). AST-based so docstrings/comments that
-    merely mention the word never produce a false positive."""
+    """Find source lines that reference the name directly or as an attribute in the syntax tree."""
     hits = []
     for path in _py_files(*dirs):
         try:
@@ -97,13 +81,7 @@ _CALL_SITE_PATTERN = re.compile(r"report_key_status\s*=")
 
 
 def test_report_key_status_never_passed_in_production_surfaces():
-    """No production surface passes ``report_key_status=...`` at a call site.
-
-    Mirrors ``grep -rn "report_key_status" api/ cli.py mcp_server/server.py
-    mcp_server/presenters.py`` from the plan's flagship proof: the only
-    matches allowed anywhere are docstring mentions (no ``=``) or the
-    deprecated parameter's own definition inside app/tools_inspect.py.
-    """
+    """Check that production adapters omit the deprecated report_key_status argument."""
     offenders = []
     for path in _PRODUCTION_SURFACE_FILES:
         for lineno, line in enumerate(path.read_text().splitlines(), start=1):
@@ -142,9 +120,7 @@ def test_report_key_status_kept_only_as_deprecated_param_in_app_layer():
 
 
 def test_no_httpexception_in_service_layers():
-    """``core/``, ``engine/``, ``app/``, ``api/services/`` never reference
-    ``HTTPException`` — that is an HTTP-framework concern confined to the
-    routers/adapters, translated at the single API exception handler."""
+    """Check that service-layer code does not reference the HTTP exception type."""
     hits = _name_or_attr_usages(
         ["core", "engine", "app", str(Path("api") / "services")], "HTTPException"
     )
@@ -154,13 +130,7 @@ def test_no_httpexception_in_service_layers():
 
 
 def test_no_real_print_calls_in_service_layers():
-    """No genuine ``print()`` call in ``core/``, ``engine/``, ``app/``.
-
-    AST-based (rather than textual grep) so docstring code examples
-    (``core/phase_normalizer.py``'s ``Usage::`` block) and substring
-    coincidences (``_log_module_fingerprint(`` in ``engine/oracle.py``) are
-    never mistaken for a real print() call.
-    """
+    """Check the syntax tree for print calls in core, engine, and app."""
     hits = []
     for path in _py_files("core", "engine", "app"):
         try:
@@ -186,16 +156,10 @@ def test_no_error_dict_return_in_app_tools_pipeline():
 
 
 def test_app_layer_never_imports_up_into_api():
-    """The ``app`` layer owns the shared compute/infra; it must never import UP
-    into the ``api`` layer.
+    """Check that the application layer has no imports from the HTTP API.
 
-    Every producer and every piece of shared infrastructure lives in ``app`` (or
-    below it: ``core`` / ``engine`` / ``msl`` / ``architect``). The transports in
-    ``api`` are thin presenters that import DOWN into ``app``. An ``app`` module
-    that imports ``memdiver.api.*`` (e.g. the old ``api.services.analysis_service``
-    / ``api.services.reader_cache`` dependencies) is an inverted dependency; this
-    test locks that inversion closed. Only the shims in ``api/services`` remain,
-    and they import DOWN into ``app`` — never the reverse.
+    The API adapters call application producers. Check imports inside
+    functions as well as imports at module level.
     """
     offenders = []
     for path in _py_files("app"):
@@ -234,19 +198,7 @@ def test_app_layer_never_imports_up_into_api():
 
 
 def test_engine_layer_never_imports_up_into_presentation():
-    """The ``engine`` layer is pure numeric/compute; it must never import UP into
-    the ``presentation`` layer.
-
-    ``presentation`` holds the surface-agnostic text/markdown/plotly builders and
-    is allowed to depend DOWN on ``engine`` (result types under ``TYPE_CHECKING``
-    plus a lazy ``SIGMA_K2`` constant — the correct direction). The reverse edge
-    is an inverted dependency: it used to be masked by deferred in-function
-    ``from memdiver.presentation.reports import ...`` calls inside the engine's
-    report delegators. P1.2 relocated those writers UP into ``app.reports`` (which
-    may import both layers); this test locks the inversion closed so a new engine
-    report method can't quietly re-open the cycle. Mirrors
-    ``test_app_layer_never_imports_up_into_api``.
-    """
+    """Check that the engine has no imports from presentation."""
     offenders = []
     for path in _py_files("engine"):
         try:
@@ -282,18 +234,7 @@ def test_engine_layer_never_imports_up_into_presentation():
 
 
 def test_engine_layer_never_imports_up_into_app():
-    """The ``engine`` layer is pure compute; it must never import UP into ``app``.
-
-    ``app`` (the surface-agnostic service layer) depends DOWN on ``engine`` — the
-    correct direction. The reverse edge used to exist: the pipeline runner and
-    task runners lived in ``engine/`` yet reached up into ``app.tools_pipeline`` /
-    ``app.artifact_cache`` via deferred in-function imports that masked the cycle.
-    P1.1 relocated that orchestration layer UP into ``app.pipeline`` so the
-    direction is now ``app.pipeline → app.tools_pipeline → engine``. This test
-    locks the inversion closed so no new engine module can re-open it. Mirrors
-    ``test_app_layer_never_imports_up_into_api`` and
-    ``test_engine_layer_never_imports_up_into_presentation``.
-    """
+    """Check that the engine has no imports from the application layer."""
     offenders = []
     for path in _py_files("engine"):
         try:
@@ -329,13 +270,7 @@ def test_engine_layer_never_imports_up_into_app():
 
 
 def test_legacy_error_dict_functions_unreachable_from_production():
-    """app/tools_inspect.py keeps un-migrated legacy functions that still
-    ``return {"error": ...}`` dicts (``read_hex``, ``get_session_info``, etc.)
-    purely for backward-compat test coverage — the same carve-out the plan
-    grants ``report_key_status``. The invariant that actually matters is that
-    no production surface calls them directly; every production caller goes
-    through the ``*_result`` producers + presenters instead.
-    """
+    """Check that production adapters use the result producers for dump inspection."""
     legacy_names = [
         "read_hex", "_read_hex_raw", "_resolve_va", "search_bytes",
         "get_session_info", "get_page_states", "get_processes",
@@ -876,14 +811,11 @@ def test_capability_registry_producers_import_and_are_callable():
 
 
 def test_cross_surface_capability_parity():
-    """RATCHET: every capability is wired on every in-scope surface, except a
-    documented, non-stale set of gaps.
+    """Check that the registry wiring gaps match the documented baseline.
 
-    Mirrors ``_KNOWN_APP_ERROR_DICT_LEAKS``: the raw gap set (in-scope surfaces
-    a capability is NOT yet wired on) must equal ``KNOWN_PARITY_GAPS`` exactly.
-    A NEW gap (an unwired capability/surface not in the baseline) fails the
-    forward check; a STALE gap (a documented gap that has since been wired)
-    fails the reverse check, so the baseline can only shrink."""
+    A new gap fails the test. A resolved gap must be removed from
+    the baseline.
+    """
     from memdiver.app.capabilities import (
         IN_SCOPE_SURFACES,
         KNOWN_PARITY_GAPS,
@@ -1115,7 +1047,7 @@ _MCP_PARAM_RENAMES = {"force": "force_memory"}
 def test_mcp_pipeline_tools_expose_all_producer_params():
     """Signature parity: every MCP pipeline tool forwards every parameter of its
     backing app producer (minus internal orchestration hooks), so a producer
-    gaining a parameter can't silently leave the MCP surface behind."""
+    gaining a parameter cannot silently leave the MCP surface behind."""
     import inspect
 
     pytest.importorskip("mcp")

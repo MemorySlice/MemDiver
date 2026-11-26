@@ -324,7 +324,7 @@ def test_meta_declared_parent_traversal_is_rejected(tmp_path):
 
 
 def test_meta_loads_before_capture_probe(tmp_path):
-    """Regression guard for the ordering bug: meta must precede the probe.
+    """Load run metadata before looking for the configured packet capture.
 
     If ``load_run_meta`` ran after ``_find_capture`` the declaration could
     never be consulted, so assert the probe actually received the meta.
@@ -479,7 +479,7 @@ def test_fast_scan_captures_keyed_per_library(tmp_path):
 
 
 def test_fast_scan_probe_does_not_load_runs(tmp_path, monkeypatch):
-    """The scan probe must stay stat-only across thousands of runs."""
+    """Count captures in a fast scan without loading run directories."""
     root = _make_dataset(tmp_path, captured_runs={1})
 
     def _boom(*args, **kwargs):
@@ -491,7 +491,7 @@ def test_fast_scan_probe_does_not_load_runs(tmp_path, monkeypatch):
 
 
 def test_serialize_dataset_info_carries_capture_counters(tmp_path):
-    """The two new fields reach every surface via the existing payload."""
+    """Include the capture count and counts per library in the dataset payload."""
     from memdiver.engine.serializer import serialize_dataset_info
 
     root = _make_dataset(tmp_path, captured_runs={2})

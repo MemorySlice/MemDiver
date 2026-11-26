@@ -4,7 +4,7 @@
  * Returns:
  *   - `plotly`: layout fragment consumed by Plotly-based charts (shape
  *     identical to the legacy `usePlotlyTheme()` return value so call
- *     sites don't churn).
+ *     sites do not churn).
  *   - `plotlyColors`: accent + variance palette for Plotly charts.
  *   - `svg`: `chartTokens()` result — the SVG-friendly token map used by
  *     hand-rolled SVG charts (ConvergenceChart, ConsensusChart, and the

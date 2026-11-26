@@ -1,17 +1,12 @@
-"""Build a flat-VAS consensus (variance.npy + reference.bin + meta.json) from N
-gocryptfs runs, for the Phase-A experiment / auto-floor validation.
+"""Build a flat VAS consensus from a gocryptfs corpus.
 
-Memory-bounded: folds one ~185 MB VAS slab at a time with a chunked Welford
-update into float32 accumulators, shrinking to the min VAS width across runs.
-The run_0001 master key lands at flat offset 0x57a220 in this coordinate.
+Fold one dump at a time and keep the shortest VAS width seen.
+Write the variance, reference bytes, and metadata for the
+Phase A experiment. For the reference run used by the experiment,
+the master key starts at VAS offset 0x57a220.
 
-Usage:
-    python scripts/build_gocryptfs_consensus.py \
-        --dataset ".../mempdumps/dataset_memory_slice/gocryptfs/dataset_gocryptfs" \
-        --n 20 --out artifacts/gocryptfs_consensus
-Then:
-    python scripts/phase_a_experiment.py --consensus-dir artifacts/gocryptfs_consensus \
-        --key-offset 0x57a220
+Run this script with ``--dataset``, ``--n``, and ``--out``.
+Pass the output directory to ``phase_a_experiment.py``.
 """
 from __future__ import annotations
 

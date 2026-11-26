@@ -1,4 +1,4 @@
-"""Heap-role plumbing shared by the pipeline producers in ``tools_pipeline``.
+"""Store heap roles from consensus and load them for candidate reduction.
 
 The consensus stage persists ``cm.heap`` as ``heap_roles.npz`` beside
 ``variance.npy`` plus a ``"heap"`` block in ``consensus.json``; the reduce
@@ -237,7 +237,11 @@ def load_heap_beside(variance_path: str, heap_policy: str) -> HeapInputs:
 
 
 def heap_inputs_from_consensus(cm: Any, heap_policy: str) -> HeapInputs:
-    """Heap inputs from an in-memory consensus (same rules as the npz path)."""
+    """Use heap runs and chunks from a successful in-memory annotation.
+
+    Masking and user-data filtering require a usable annotation.
+    Other policies can proceed when it is absent.
+    """
     if heap_policy == "off":
         return _NO_HEAP
     from memdiver.engine.consensus_heap import STATUS_OK

@@ -54,11 +54,10 @@ def _states(region) -> List[PageState]:
 
 
 def test_full_fidelity_three_state(tmp_path) -> None:
-    """With a MemoryInfoList: CAPTURED vs FAILED; reserved/free left absent.
+    """Check the imported states from a MemoryInfoList.
 
-    UNMAPPED is a live-acquisition TOCTOU state a static Minidump cannot
-    witness, so imports never synthesize it: reserved/free ranges become
-    absent (no region) rather than UNMAPPED.
+    Captured committed pages are CAPTURED. Unread committed pages
+    are FAILED. Reserved and free ranges have no emitted regions.
     """
     committed_data = bytes((i % 253 for i in range(PAGE)))
     descriptors = [(0x10000, committed_data)]  # backs only the first region

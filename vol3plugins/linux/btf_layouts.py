@@ -65,7 +65,10 @@ def _reader(layer: Any, pad: bool):
 
 
 def _physical_ranges(layer: Any) -> List[Tuple[int, int]]:
-    """Mapped ranges of the physical layer under the kernel's virtual layer (merged, sorted)."""
+    """List physical mappings, merging consecutive adjacent ranges.
+
+    If the layer cannot list mappings, return its full address range.
+    """
     ranges: List[Tuple[int, int]] = []
     try:
         for offset, length, *_rest in layer.mapping(0, layer.maximum_address, ignore_errors=True):
@@ -79,6 +82,7 @@ def _physical_ranges(layer: Any) -> List[Tuple[int, int]]:
 
 
 def physical_layer(context: interfaces.context.ContextInterface, virtual_layer: Any) -> Optional[Any]:
+    """Find the layer named by the virtual layer's ``memory_layer`` setting."""
     name = virtual_layer.config.get("memory_layer") if hasattr(virtual_layer, "config") else None
     return context.layers[name] if name in context.layers else None
 
@@ -87,7 +91,7 @@ _BASE_CACHE: Dict[str, Any] = {}  # the parsed vmlinux base of the current conte
 
 
 def _base_cache(context: Any, kernel_module_name: str) -> Dict[str, Any]:
-    """Per-context cache so several modules of one image parse the vmlinux BTF once."""
+    """Reuse parsed base BTF for the most recent context and kernel module."""
     if _BASE_CACHE.get("context") is not context or _BASE_CACHE.get("kernel") != kernel_module_name:
         _BASE_CACHE.clear()
         _BASE_CACHE.update(context=context, kernel=kernel_module_name)
@@ -130,9 +134,11 @@ def btf_method_requirement() -> requirements.ChoiceRequirement:
 
 def recover_trusted(context: Any, kernel_module_name: str, module: str, structs: Sequence[str],
                     method: Optional[str]) -> Optional[btf_memory.RecoveredLayouts]:
-    """A TRUSTED memory-BTF recovery, or None (method ``off``, nothing found, partial, ambiguous).
+    """Return only a recovery that satisfies the BTF trust checks.
 
-    Every reason for None is logged at INFO: the caller then keeps its table/derived path.
+    Return ``None`` if recovery is disabled, lacks a context, fails or
+    produces an untrusted result. Log recovery failures and untrusted
+    results at INFO.
     """
     method = _CONSUMER_METHODS.get(method or "auto")
     if method is None or context is None:  # "off" (or an unknown value): never read memory

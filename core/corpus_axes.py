@@ -1,4 +1,4 @@
-"""Canonical corpus-axis vocabulary: how one dump path decomposes into axes.
+"""Derive corpus labels from a run directory and dump name.
 
 Every corpus-scale workstream (survival matrix, regression detection, corpus
 proof) needs to agree on *what a dump is an instance of*: which protocol,
@@ -31,16 +31,9 @@ conform to that layout; callers read that as "not a corpus run".
 
 The version axis
 ----------------
-Today the corpus varies the *protocol* version (TLS 1.2 vs TLS 1.3) and holds
-each library at a single build, so every real run resolves to
-``(version_axis="protocol_version", library_version="unknown")``. A future
-multi-build corpus will vary the *library* version instead. Rather than
-hard-coding ``protocol_version`` as the only version concept, every axes record
-carries both a ``library_version`` and a ``version_axis`` label naming which
-dimension is the one being varied. The resolution hook for the future case
-already exists (see :func:`_resolve_library_version`), so downstream consumers
-group by ``version_axis`` and need no code change when the corpus grows a build
-dimension.
+A recorded or supplied library build selects the ``library_version`` axis.
+An unknown build selects ``protocol_version``. Each record carries both
+versions so consumers can group by the selected axis.
 """
 
 from __future__ import annotations
@@ -101,7 +94,7 @@ class CorpusAxes:
             ``"100_iterations_Abort_KeyUpdate"``.
         run_number: Run index from the run directory name.
         run_dir: The run directory itself.
-        keylog_path: ``run_dir/keylog.csv`` when it exists, else ``None``.
+        keylog_path: ``run_dir/keylog.csv`` when the file check succeeds.
         phase: The RAW phase as written in the dump filename, prefix included,
             e.g. ``"pre_server_key_update"``. Empty when unknown (a run-level
             record, or a dump filename carrying no phase markers).
@@ -240,21 +233,11 @@ def with_canonical_phase(axes: CorpusAxes, canonical_phase: str) -> CorpusAxes:
 
 
 def resolve_protocol_dir(dirname: str) -> Optional[Tuple[str, str]]:
-    """Public seam for the protocol-DIRECTORY -> ``(protocol, version)`` rule.
+    """Resolve a protocol directory name to a protocol and version.
 
-    ``"TLS13"`` -> ``("TLS", "13")``; ``None`` for a directory name this
-    registry does not recognise.
-
-    This exists for the same reason
-    :meth:`core.discovery.RunDiscovery.dump_file_for` does: the rule is
-    genuinely useful outside this module - ``engine.sweep_plan``'s cheap
-    counting pass needs the protocol resolution WITHOUT the per-run
-    ``meta.json`` and keylog syscalls that :func:`axes_from_run_dir` bundles
-    with it - and any second implementation of it would be free to drift out of
-    agreement with the axes resolution, which is how a corpus denominator stops
-    matching its enumeration. It delegates to the private
-    :func:`_resolve_protocol_dir`, which stays in place for the internal call
-    site.
+    For example, ``"TLS13"`` returns ``("TLS", "13")``. An unknown name
+    returns ``None``. This uses the same name registry as
+    :func:`axes_from_run_dir` and does not read run metadata or key logs.
     """
     return _resolve_protocol_dir(dirname)
 
@@ -321,14 +304,9 @@ def _resolve_library_version(run_dir: Path, override: Optional[str]) -> str:
 
 
 def _is_readable_file(path: Path) -> bool:
-    """``path.is_file()`` that cannot raise.
+    """Check for a regular file and return false on a filesystem error.
 
-    ``Path.is_file()`` only swallows ENOENT/ENOTDIR/EBADF/ELOOP, so a parent
-    directory the process cannot traverse (EACCES) or a component over the
-    platform name limit (ENAMETOOLONG) propagates. Every entry point in this
-    module documents "returns None, never raises" because a corpus sweep walks
-    thousands of directories it does not control -- one unreadable run must be
-    skipped, not fatal.
+    This check does not open the file.
     """
     try:
         return path.is_file()

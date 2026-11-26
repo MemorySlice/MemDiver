@@ -27,9 +27,10 @@ export type VarianceCategory = (typeof VARIANCE_CATEGORIES)[number];
 
 export interface VarianceMeta {
   /**
-   * Backend `ByteClass` code (core/variance.py), or `null` for `differs` —
-   * which is not a class at all but a CLIENT-side observation ("the aligned
-   * dumps hold different values here") computed without the consensus vector.
+   * ByteClass code from the consensus, or null for Differs.
+   *
+   * Differs uses the aligned window's disagreement counts or the
+   * client fallback for older responses.
    */
   code: number | null;
   /** The class `HexRow` puts on a painted cell; styled by `hex.css`. */
@@ -40,7 +41,7 @@ export interface VarianceMeta {
   colorVar: string;
   /** Existing i18n key in the `hex` namespace. */
   labelKey: string;
-  /** i18n key for the longer explanation; the strings land in a later task. */
+  /** i18n key for the longer explanation. */
   descriptionKey: string;
   /**
    * The band boundary a legend quotes for this class, as a field of the build's

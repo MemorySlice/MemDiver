@@ -1,3 +1,5 @@
+import { notifyError } from "@/utils/errorNotifier";
+import { useKeyFinderStore } from "@/stores/keyfinder-store";
 import { useEffect, useRef } from "react";
 import { useAppStore } from "@/stores/app-store";
 import { useHexStore } from "@/stores/hex-store";
@@ -49,14 +51,28 @@ export function HexFocusBridge() {
     }
     if (hexFocus.view) {
       if (!availableViews.length) {
-        if (target && loadFailed) setHexFocus(null);
+        if (target && loadFailed) {
+          if (hexFocus.restoreSelection) notifyError("The referenced source could not be opened.", "finding-reference");
+          setHexFocus(null);
+        }
         return;
       }
       if (!availableViews.includes(hexFocus.view)) {
+        if (hexFocus.restoreSelection) notifyError("The referenced address space is unavailable.", "finding-reference");
         setHexFocus(null);
         return;
       }
       showView(hexFocus.view);
+    }
+    if (hexFocus.restoreSelection) {
+      const hex = useHexStore.getState();
+      if (hexFocus.offset + hexFocus.length > hex.fileSize) {
+        notifyError("The referenced range exceeds this address space.", "finding-reference");
+        setHexFocus(null);
+        return;
+      }
+      hex.selectRange(hexFocus.offset, hexFocus.offset + hexFocus.length - 1);
+      if (hexFocus.openVerification) useKeyFinderStore.getState().requestVerifyTab();
     }
     scrollToOffset(hexFocus.offset);
     setHexFocus(null);

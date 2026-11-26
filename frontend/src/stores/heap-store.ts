@@ -14,7 +14,7 @@
  * `HEAP_ROLE_WINDOW_SIZE`, keyed by (dumpPath, view, windowStart), indexes them
  * (`@/utils/heap-roles`) and answers per-byte lookups by binary search. Every
  * window arrival bumps `roleWindowsVersion`, which is the ONE value a viewer
- * subscribes to in order to rotate its getter identity and repaint.
+ * subscribes to to rotate its getter identity and repaint.
  *
  * ── Staleness ────────────────────────────────────────────────────────────────
  * Changing a dump's allocator invalidates everything derived from it. A

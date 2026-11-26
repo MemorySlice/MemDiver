@@ -1,4 +1,4 @@
-"""JSON schema validation for user-defined structure definitions."""
+"""Validate user-defined structure records and convert them to and from dictionaries."""
 
 from __future__ import annotations
 import json
@@ -16,7 +16,7 @@ _NUMERIC_ONLY_CONSTRAINTS = {"min", "max"}
 
 
 def validate_structure_json(data: dict) -> Tuple[bool, List[str]]:
-    """Validate a JSON structure definition. Returns (valid, error_messages)."""
+    """Check a structure definition and return a validity flag and errors."""
     errors: List[str] = []
 
     # Required fields

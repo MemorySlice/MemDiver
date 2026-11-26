@@ -1,25 +1,10 @@
-"""Tests for engine/survival_scan.py — the corpus sweep's per-dump worker.
+"""Check the per-dump survival scan and its ledger contract.
 
-The module freezes a write-once contract (a field discovered missing after an
-18,917-unit sweep means re-running the sweep), so these tests pin the contract
-itself, not just the happy path:
-
-* ``DumpObservation.to_row()`` against the PRODUCTION ``survival`` column list,
-  in both directions, so the dataclass and the schema cannot drift;
-* ``status`` / ``present`` for all three statuses, including that ``error``
-  writes no row;
-* the ``hit_count <= 1`` cap that ``find_first`` guarantees;
-* the empty-needle guard (no absence is claimed for a needle never searched);
-* the non-raw format refusal, its explicit opt-in, and that it is NOT recorded
-  as ``unreadable`` (CONTRACT 3 of ``project_db``'s status vocabulary);
-* ``elapsed_s`` on the ENVELOPE, measured around the scan and not the keylog
-  parse (CONTRACT 4);
-* the survival DENOMINATOR being a distinct-``secret_type`` count rather than a
-  raw entry count, proven on a keylog that declares one type twice (CONTRACT 5);
-* picklability of the worker AND of its return value, since both cross a
-  process boundary;
-* one corpus-gated proof on a REAL dump, against the offset
-  ``tests/test_truth_labels.py`` already pins.
+Compare persisted fields with the production table columns. Check
+result statuses, the one-hit limit, empty needles, and the opt-in
+for non-raw formats. The duration covers scanning, and the survival
+count uses distinct secret types. The worker and result must
+survive pickling. A corpus test checks a known occurrence.
 """
 
 from __future__ import annotations
@@ -199,12 +184,7 @@ def test_observation_is_frozen():
 # --------------------------------------------------------------------------- #
 
 def test_record_version_is_folded_under_the_sweep_schema_version():
-    """Not a sibling constant: a shape change must force a re-sweep.
-
-    ``SWEEP_SCHEMA_VERSION`` is inside ``config_digest``, so aliasing it here
-    is what makes an observation-shape change invalidate every stored digest
-    instead of letting two shapes merge into one pile.
-    """
+    """Check that an observation format change invalidates the sweep configuration digest."""
     assert OBSERVATION_RECORD_VERSION == SWEEP_SCHEMA_VERSION
     assert DumpScanResult().record_version == SWEEP_SCHEMA_VERSION
     assert DumpScanResult().to_dict()["record_version"] == SWEEP_SCHEMA_VERSION
@@ -219,7 +199,7 @@ def test_hit_count_cap_is_one():
 
 
 def test_hit_count_above_the_cap_is_rejected():
-    """A larger value means someone swapped find_first for find_all."""
+    """Reject counts above one because a presence probe reports only the first hit."""
     with pytest.raises(ValueError, match="presence probe"):
         observation(present=True, first_offset=0, hit_count=2)
 
@@ -379,11 +359,9 @@ def test_observations_are_in_deterministic_secret_type_order(tmp_path):
 # --------------------------------------------------------------------------- #
 
 def test_searchable_groups_drops_an_empty_needle_and_counts_it():
-    """A needle never searched must not become `present = FALSE`.
+    """Exclude an empty needle from searches and count it as skipped.
 
-    ``find_first_offset`` already refuses ``b""`` (it returns ``None``, not
-    offset 0), so an empty secret cannot fake a HIT -- but recording it as a
-    miss would be a positive claim of absence for a search that never ran.
+    The scan has no presence or absence result for that needle.
     """
     groups, skipped = _searchable_groups([
         CryptoSecret(secret_type=CTS0, identifier=b"\xab", secret_value=b""),
@@ -481,13 +459,10 @@ def test_a_non_raw_format_is_refused_and_writes_no_row(tmp_path, monkeypatch):
 
 
 def test_a_refused_format_is_not_recorded_as_unreadable(tmp_path, monkeypatch):
-    """"Not attempted" (no row), never ``unreadable`` (a row saying we failed).
+    """Record no observation when the source format is refused.
 
-    ``project_db``'s comment used to list "unsupported format" under
-    ``SURVIVAL_STATUS_UNREADABLE``, contradicting this module. This module
-    wins: ``unreadable`` asserts we opened the RIGHT byte stream and it would
-    not yield, while a refused format means we never established which stream a
-    search would have covered — a stronger claim than the evidence supports.
+    An unreadable observation instead records a failed read of a
+    supported view.
     """
     key = b"K" * 32
     run = make_run(tmp_path, secrets=[(CTS0, key)], blob=b"\x00" * 8 + key)
@@ -543,7 +518,7 @@ def test_elapsed_s_is_on_the_envelope_and_never_on_a_row():
 
 
 def test_elapsed_s_reaches_the_results_jsonl_line(tmp_path):
-    """3f publishes it in ``ProgressEvent.extra`` beside ``tried``/``total``."""
+    """Keep the scan duration in the serialized result."""
     import json
 
     key = b"K" * 32
@@ -558,11 +533,9 @@ def test_elapsed_s_reaches_the_results_jsonl_line(tmp_path):
 
 
 def test_elapsed_s_excludes_the_per_run_keylog_parse(tmp_path, monkeypatch):
-    """It times open+probe only, so one run's parse is not charged to one dump.
+    """Check that the duration covers opening and scanning the dump.
 
-    The keylog parse is per-RUN work amortised over that run's ~7 dumps.
-    Charging it to whichever dump was scanned first would skew both a cost
-    comparison and the progress ETA that divides by this number.
+    The worker parses the keylog separately from the timed dump operation.
     """
     key = b"K" * 32
     run = make_run(tmp_path, secrets=[(CTS0, key)], blob=b"\x00" * 8 + key)
@@ -603,7 +576,7 @@ def test_elapsed_s_is_rounded_and_never_negative(tmp_path):
 
 
 def test_an_unreadable_unit_still_reports_the_time_it_spent(tmp_path):
-    """The dump WAS opened, so there is a scan to time."""
+    """Report a duration for an attempt to scan a zero-byte dump."""
     key = b"K" * 32
     run = make_run(tmp_path, secrets=[(CTS0, key)], blob=b"")
 
@@ -646,15 +619,9 @@ def test_an_errored_unit_reports_no_elapsed_time(tmp_path, monkeypatch):
 # --------------------------------------------------------------------------- #
 
 def test_a_repeated_secret_type_makes_the_two_counts_diverge(tmp_path):
-    """THE decision this contract exists for.
+    """Count distinct secret types as the unit denominator.
 
-    Two entries of one type produce ONE cell, because the unique index is
-    ``(sweep_id, dump_path, secret_type)``. A matrix using the ENTRY count as
-    its denominator would divide a 1-row numerator by 2 and under-state the
-    fraction. On today's corpus the two never diverge (a TLS1.2 keylog declares
-    exactly ``{CLIENT_RANDOM}`` and a TLS1.3 keylog exactly five types, with no
-    repeats), which is why it had to be settled before the sweep rather than
-    discovered from the data.
+    Two keylog entries of one type produce one observation cell.
     """
     a, b = b"A" * 32, b"B" * 32
     run = make_run(tmp_path, secrets=[(CTS0, a), (CTS0, b)],
@@ -712,11 +679,7 @@ def test_an_empty_needle_leaves_the_denominator_at_the_row_grain(tmp_path,
 
 
 def test_the_denominator_survives_a_unit_that_was_never_searched(tmp_path):
-    """"Could have looked" and "did look" are different numbers.
-
-    An unreadable unit still knows how many cells it WOULD have carried, so the
-    matrix can render the gap instead of silently shrinking the corpus.
-    """
+    """Report the expected secret-type count for a dump that could not be read."""
     run = make_run(tmp_path, secrets=[(CTS0, b"a" * 32), (STS0, b"z" * 32)],
                    blob=b"")
 

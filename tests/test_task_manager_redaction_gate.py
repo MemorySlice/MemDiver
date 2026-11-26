@@ -1,12 +1,8 @@
-"""TaskManager: secrets never reach a task RECORD; a cancel frees the one-job gate.
+"""Check task record redaction and release of cancelled worker slots.
 
-* ``redact_secret_params`` walks dicts and lists at any depth and keeps empties;
-* ``submit`` persists and serves the redacted copy while the worker gets the
-  real params; ``load_from_disk`` rewrites a record written before redaction;
-* a cancelled cooperative worker frees the gate as soon as it returns; one that
-  ignores its cancel stops blocking the queue after ``CANCEL_GATE_GRACE_S``.
-
-The runners live in ``tests/_task_runners.py`` so spawn can import them.
+Persist and serve redacted parameters while passing the original
+parameters to the worker. Reloading upgrades old records. Check
+both cooperative and stubborn cancelled tasks.
 """
 
 from __future__ import annotations

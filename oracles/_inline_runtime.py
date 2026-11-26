@@ -21,10 +21,9 @@ and their module-level names (``KIND``, ``build_oracle``, helpers) would
 collide in a shared namespace. So a plugin keeps the blocks inside one raw
 string and :func:`load_inlined` executes each block in its own fresh module
 object, after re-checking its hash: the code that runs is byte for byte the
-code that was hashed, and nothing leaks between oracles. (That re-check covers
-the inlined BLOCKS only; the runtime and the plugin template around them, which
-run as plain code, are covered by ``verify_inlined`` over the whole file and by
-the blocks' hashes matching the repository.) Primitives that an
+code that was hashed, and nothing leaks between oracles. The load-time check covers the module being loaded.
+Use ``verify_inlined`` to check the marked blocks in a complete source file.
+Code outside those blocks is outside that check. Primitives that an
 oracle lists in ``REQUIRES_PRIMITIVES`` are loaded the same way and bound as
 globals of the oracle module under their own names.
 """

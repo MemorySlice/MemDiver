@@ -1,13 +1,8 @@
-"""Run table of one address-space view: which stretches are captured, and why not the rest.
+"""Index captured and unavailable ranges in an image view.
 
-A view of a memory image (physical, kernel, one process) is sparse. Its
-:class:`RunIndex` lists the stretches the view knows about, each with a
-:class:`RunState`; anything outside every run is unmapped. From that one table
-it derives the three byte views a :class:`~memdiver.core.dump_source.DumpSource`
-serves — the sparse ``"va"`` span, the packed ``"vas"`` stream of captured
-bytes — and the :class:`~memdiver.core.location.Coverage` of any read.
-
-Pure arithmetic: no I/O, no Volatility.
+The table derives the sparse address span and the packed stream of
+captured bytes. It also derives read coverage with a reason for each
+gap. Addresses outside every run are unmapped.
 """
 
 from __future__ import annotations
@@ -60,7 +55,10 @@ class CapturedRun:
 
 
 class RunIndex:
-    """Sorted, merged run table with VA <-> VAS translation and coverage."""
+    """Index runs by address and translate captured bytes to and from packed offsets.
+
+    Merge adjacent runs of the same state. Reject overlapping input runs.
+    """
 
     def __init__(self, runs: Iterable[LayerRun]) -> None:
         self._runs: Tuple[LayerRun, ...] = _merge_runs(runs)
@@ -91,7 +89,10 @@ class RunIndex:
         return last.vas_offset + last.length if last else 0
 
     def pieces(self, start: int, length: int) -> Iterator[Tuple[int, int, Optional[RunState]]]:
-        """Partition ``[start, start+length)`` into ``(start, length, state)``; ``None`` = unmapped."""
+        """Yield the requested range as address, length, and state tuples.
+
+        Use ``None`` for unmapped pieces.
+        """
         cursor, end = start, start + length
         idx = max(bisect.bisect_right(self._starts, start) - 1, 0)
         for run in self._runs[idx:]:
@@ -109,7 +110,7 @@ class RunIndex:
             yield cursor, end - cursor, None
 
     def coverage(self, start: int, length: int) -> Coverage:
-        """Coverage of a read of ``[start, start+length)``, with a reason per gap."""
+        """Report coverage for an address range with a reason for each gap."""
         gaps = (CoverageGap(s, n, _gap_reason(state))
                 for s, n, state in self.pieces(start, length)
                 if state is not RunState.CAPTURED)

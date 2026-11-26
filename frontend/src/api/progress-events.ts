@@ -74,13 +74,10 @@ interface ProgressEventBase {
 // ---- per-type `extra` payload shapes --------------------------------------
 
 /**
- * `progress` events for the search_reduce sub-stages carry funnel counts;
- * the `brute_force:progress` sub-stage carries candidate counters instead.
+ * Counters carried by stage progress events.
  *
- * Producer for `tried` / `hits` / `total`: `engine/brute_force.py:319-321`
- * (serial loop) and the mirrored emit at `:411-412` (parallel loop). Both
- * counters are what the frontend divides to derive a candidates/sec rate and
- * an ETA -- see `Throughput` in `stores/pipeline-store.ts`.
+ * Search reduction can report its survivor counts. Brute-force
+ * progress reports candidate counts for the rate and ETA display.
  */
 export interface ProgressStageExtra {
   survivor_bytes?: number;
@@ -113,14 +110,10 @@ export interface BruteForceHitPayload {
   /** True when the backend proved this key rather than merely scoring it. */
   verified?: boolean;
   /**
-   * How the key was proven, e.g. "pcap" / "oracle" / "verifier".
+   * Label the evidence that confirmed the key.
    *
-   * Deliberately a plain ``string`` and NOT a string-literal union: the
-   * backend already emits labels outside the trio above (e.g.
-   * "manual_review", see tests/test_project_db_ground_truth.py). Do not
-   * "tighten" this to ``HitConfirmedBy`` -- that would turn any future
-   * backend label into a compile error instead of letting the UI fall
-   * back gracefully on an unrecognised one.
+   * Common labels are `pcap`, `oracle`, and `verifier`. Preserve other
+   * labels supplied by the server.
    */
   confirmed_by?: string;
 }
@@ -212,14 +205,10 @@ export interface OracleHitExtra {
   /** True when the backend proved this key rather than merely scoring it. */
   verified?: boolean;
   /**
-   * How the key was proven, e.g. "pcap" / "oracle" / "verifier".
+   * Label the evidence that confirmed the key.
    *
-   * Deliberately a plain ``string`` and NOT a string-literal union: the
-   * backend already emits labels outside the trio above (e.g.
-   * "manual_review", see tests/test_project_db_ground_truth.py). Do not
-   * "tighten" this to ``HitConfirmedBy`` -- that would turn any future
-   * backend label into a compile error instead of letting the UI fall
-   * back gracefully on an unrecognised one.
+   * Common labels are `pcap`, `oracle`, and `verifier`. Preserve other
+   * labels supplied by the server.
    */
   confirmed_by?: string;
 }
@@ -365,13 +354,8 @@ export function isScudoReduceStageEnd(
 // ---- runtime validation boundary -------------------------------------------
 
 /**
- * Minimal structural check that a value parsed off the wire is shaped
- * like a TaskProgressEvent: a known ``type`` literal plus the required
- * common scalar fields. This intentionally does NOT validate every
- * variant's ``extra`` shape -- the reducer already guards each field
- * defensively with ``typeof``/``Array.isArray`` checks before use. Its
- * job is to stop garbage/unknown ``type`` values and malformed common
- * fields from ever reaching a handler.
+ * Check the event type, task ID, sequence number and timestamp.
+ * Consumers also check the fields they use from the event-specific payload.
  */
 export function isTaskProgressEvent(value: unknown): value is TaskProgressEvent {
   if (typeof value !== "object" || value === null) return false;

@@ -1,21 +1,9 @@
-"""Referee producer: score a Volatility 3 plugin against a corpus's ground-truth sidecars.
+"""Compare Volatility 3 plugin output with corpus ground truth.
 
-The ``vol3.referee`` capability. Runs ANY plugin (a vol name such as ``linux.dmcrypt``,
-or a plugin FILE) over every capture of a corpus directory that has a
-``<stem>.secrets.json`` sidecar, under each Volatility tree (stock, plus an alternative
-tree such as 2.28.2), and reports per capture x tree: recall, false rows (proven rows
-that no ground truth explains), runtime and exit status. The row-to-ground-truth mapping
-is a small column spec (:mod:`memdiver.engine.vol3_referee`); our own plugins have
-built-ins (:mod:`memdiver.engine.vol3_referee_specs`). No scoring logic lives here.
-
-A plugin FILE (or ``plugin_dirs``) is code ``vol`` IMPORTS and runs; the server surfaces
-(REST, MCP) therefore accept plugin NAMES only, resolved from the installed
-``memdiver/vol3plugins``. Corpus paths are never baked in: they arrive as a parameter
-(the corpus tests read ``MEMDIVER_SECRETS_CORPUS``).
-
-Environment (library / CLI): ``MEMDIVER_VOL3_VOL`` / ``MEMDIVER_VOL3_BIN`` pick the stock
-tree (default: the ``vol`` beside this interpreter, else on ``PATH``);
-``MEMDIVER_VOL3_ALT_VOL_PY`` adds a second tree.
+Use a column specification to map plugin rows to claims in capture
+sidecars. Report recall, unexplained rows, runtime, and exit status
+per capture and launcher. REST and MCP use plugin names. Trusted
+library or CLI callers can also select plugin files.
 """
 
 from __future__ import annotations
@@ -77,17 +65,17 @@ _PLUGIN_CLASS = re.compile(r"^class\s+(\w+)\s*\([^)\n]*PluginInterface", re.M)
 
 
 def _plugin_vol_name(path: Path) -> str:
-    """``<module>.<Class>`` of a plugin file: the ``PluginInterface`` class, not just the first class.
+    """Find the plugin interface class and return its qualified name.
 
-    A synthesized plugin declares helper classes before the plugin, which
-    :func:`vol3_subproc.plugin_module_name` (first class wins) would name instead.
+    If no matching class declaration is found, use the generic
+    plugin-name resolver.
     """
     match = _PLUGIN_CLASS.search(path.read_text())
     return f"{path.stem}.{match.group(1)}" if match else vol3_subproc.plugin_module_name(path)
 
 
 def _resolve_target(plugin: str, plugin_dirs: Sequence[str], allow_files: bool) -> PluginTarget:
-    """A plugin FILE runs from its directory; a NAME from the installed vol3plugins (+ the builtin's file)."""
+    """Resolve a plugin name or an explicitly allowed plugin file."""
     from memdiver.app.vol3_synth import vol3_plugin_dir
 
     if not plugin or not str(plugin).strip():
@@ -108,7 +96,7 @@ def _resolve_target(plugin: str, plugin_dirs: Sequence[str], allow_files: bool) 
 
 
 def _spec_from_text(text: str) -> dict:
-    """A built-in spec by name, else a spec FILE."""
+    """Read a built-in referee specification or load it from a file."""
     builtin = lookup_builtin_spec(text)
     if builtin is not None:
         return builtin
@@ -137,7 +125,7 @@ def _resolve_spec(spec: Any, target: PluginTarget, plugin: str) -> RefereeSpec:
 
 
 def _launcher_for(item: Any, vol_python: Optional[str]) -> Any:
-    """A Vol3Launcher for a launcher object or a ``vol`` / ``vol.py`` path."""
+    """Resolve a launcher object or executable path."""
     if isinstance(item, vol3_subproc.Vol3Launcher):
         return item
     path = str(item)
@@ -162,7 +150,11 @@ def _stock_tree(vol_python: Optional[str]) -> Tuple[str, Any]:
 
 
 def _alt_tree(alt_vol: Optional[str], vol_python: Optional[str]) -> Optional[Tuple[str, Any]]:
-    """The alternative tree: an explicit *alt_vol* must exist; the environment's is optional."""
+    """Resolve the optional alternative launcher.
+
+    An explicit launcher must resolve. Ignore an unavailable environment
+    default.
+    """
     chosen = alt_vol or os.environ.get(ALT_ENV, "")
     if not chosen or (not alt_vol and not Path(chosen).is_file()):
         return None
@@ -203,24 +195,16 @@ def referee_result(plugin: str, corpus: str, spec: Any = None,
                    alt_vol: Optional[str] = None, vol_python: Optional[str] = None,
                    allow_plugin_files: bool = False,
                    workers: Optional[int] = None) -> ServiceResult:
-    """Score *plugin* against the ground-truth sidecars of every capture in *corpus*.
+    """Score a plugin on selected corpus captures and launchers.
 
-    *plugin* is a vol plugin name (``linux.dmcrypt``) or a plugin file. *spec* is the
-    column spec: ``None`` (the built-in for that plugin), a built-in plugin name, a
-    ``.json`` / ``.toml`` file, or a dict (see :mod:`memdiver.engine.vol3_referee`).
-    *vol_trees* are ``vol`` / ``vol.py`` paths (default: the stock tree, plus
-    ``alt_vol`` or ``MEMDIVER_VOL3_ALT_VOL_PY`` as the second tree). *pid_filter* adds ``--pid`` to the plugin run;
-    *capture_filter* keeps captures whose stem contains any of the strings; *timeout* is
-    per run, in seconds; *max_captures* refuses a corpus selecting more captures;
-    *allow_plugin_files* defaults to ``False``: a plugin FILE (or ``plugin_dirs``) is code
-    ``vol`` imports, so only a caller that trusts its input (the CLI, a library test) passes
-    ``True``. *workers* bounds the parallel (capture x tree) runs (default ``min(2, cpus)``).
+    Supply a built-in specification, a specification file, or a mapping.
+    Use capture and PID filters to select the inputs. The timeout applies
+    to each plugin run. Set *max_captures* and *workers* to limit the
+    capture count and concurrent runs.
 
-    The payload holds one record per capture x tree (``recall``, ``false_rows``,
-    ``seconds``, ``exit_status``, per-claim detail), the ``summary`` per tree, the
-    ``skipped`` captures (no sidecar / no image) and the rendered ``table``. A plugin that
-    fails, times out or finds nothing is a record (recall 0), never an exception. Raises
-    :class:`CapabilityError` for a bad spec / plugin / corpus and for no launcher.
+    Return per-capture comparison rows, per-launcher summaries, skipped
+    captures, and a text table. Plugin failures and timeouts appear in
+    the results. Invalid setup raises a capability error.
     """
     if timeout is None or timeout <= 0:
         raise invalid_input("timeout must be positive", "vol3.referee.timeout")

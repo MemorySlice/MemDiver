@@ -2,22 +2,33 @@ import { useCallback, useEffect, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { useTranslation } from "react-i18next";
 import { WizardImageSetup } from "./WizardImageSetup";
+import { WizardImageFolder } from "./WizardImageFolder";
 import { FileBrowser } from "@/components/wizard/FileBrowser";
-import { getPathInfo } from "@/api/client";
+import { discoverDumps, getPathInfo, postJson, readableFailure } from "@/api/client";
+import { probeImage, type ImageProbe } from "@/api/image";
+import { listOracles, type OracleEntry } from "@/api/oracles";
+import { runPipeline, type PipelineRunRequest } from "@/api/pipeline";
+import { withForceMemory, withMemoryBudgetOverride } from "@/api/memory-budget";
 import { useAppStore, VERIFICATION_ALGORITHMS, EXPLORATION_ALGORITHMS } from "@/stores/app-store";
 import { useDebounced } from "@/hooks/useDebounced";
+import { AllocatorSelector } from "@/components/heap/HeapOverview";
+import { useHeapStore } from "@/stores/heap-store";
 import { ModeBanner } from "@/components/analysis/ModeBanner";
 import { Modal } from "@/components/common/Modal";
 import { SessionLanding } from "@/components/landing/SessionLanding";
 import { SessionIcon } from "@/components/common/SessionIcon";
+import { categoriesToSpec } from "@/components/import/region-categories";
 import { formatBytes } from "@/utils/format-bytes";
 import { getAlgorithmAvailability, type AlgorithmAvailability } from "@/api/algorithms";
-import { readableFailure } from "@/api/client";
-import type { ImportPreview, PathInfo } from "@/api/types";
+import { GOCRYPTFS_RECIPE } from "@/components/pipeline/stages/StageRecipe";
+import { DEFAULT_SCUDO, usePipelineStore } from "@/stores/pipeline-store";
+import type { DiscoverDumpsResult, ImportPreview, PathInfo } from "@/api/types";
 import { StepRegions, type WizardDecryption } from "@/components/wizard/StepRegions";
 import { applyRegionSelection } from "@/components/wizard/apply-region-selection";
 import { useRegionSelectionStore } from "@/stores/region-selection-store";
 import { notifyError } from "@/utils/errorNotifier";
+import { useDumpStore } from "@/stores/dump-store";
+import { baseName } from "@/utils/path";
 import { useImageStore } from "@/stores/image-store";
 import i18n from "@/i18n";
 
@@ -27,6 +38,8 @@ const STEP_INDICATOR_KEYS: Record<string, string> = {
   "Select Data": "step.indicator.selectData",
   "Regions": "import:step.indicator",
   "Directory Type": "step.indicator.directoryType",
+  "Image captures": "imageFolder.title",
+  Goal: "step.goal.title",
   "Analysis": "step.indicator.analysis",
   "Kernel profile": "image:wizard.profileTitle",
   "View": "image:wizard.viewTitle",
@@ -35,7 +48,7 @@ const STEP_INDICATOR_KEYS: Record<string, string> = {
 function StepIndicator({ steps, current, summaries }: { steps: string[]; current: number; summaries: Record<string, string> }) {
   const { t } = useTranslation("wizard");
   return (
-    <ol className="mb-5 flex flex-wrap gap-2 border-b border-[var(--md-border)] py-3">
+    <ol className="mb-5 flex flex-wrap gap-2 border-b border-[var(--md-border)] pb-3">
       {steps.map((step, index) => (
         <li key={step} aria-current={index === current ? "step" : undefined}
           className={`flex items-center gap-2 rounded-lg border px-3 py-2 ${index === current ? "border-[var(--md-accent-blue)]" : "border-transparent"}`}>
@@ -90,6 +103,18 @@ function StepSelectData({ error, override, setOverride, onInspect }: {
       : detected?.memory_kind === "dump" ? "process-dump" : undefined;
   const format = detected?.memory_format === "msl" ? t("step.selectData.memSliceFormat")
     : detected?.extension || undefined;
+  const imageSummaryPath = detected?.is_file && (override === "image" || (override === "auto" && detectedKind === "memory-image"))
+    ? restingPath : "";
+  const [imageSummary, setImageSummary] = useState<{ path: string; probe: ImageProbe }>();
+  useEffect(() => {
+    if (!imageSummaryPath) return;
+    let current = true;
+    void probeImage(imageSummaryPath, false).then((probe) => {
+      if (current) setImageSummary({ path: imageSummaryPath, probe });
+    }).catch(() => {});
+    return () => { current = false; };
+  }, [imageSummaryPath]);
+  const imageProbe = imageSummaryPath && imageSummary?.path === imageSummaryPath ? imageSummary.probe : null;
   const overrideChoices: { value: InputOverride; label: string }[] = [
     { value: "auto", label: t("step.selectData.detect") },
     { value: "dump", label: t("step.selectData.processDump") },
@@ -102,10 +127,7 @@ function StepSelectData({ error, override, setOverride, onInspect }: {
 
   return (
     <div className="space-y-4">
-      <h2 className="text-lg font-semibold md-text-accent">{t("step.selectData.title")}</h2>
-      <p className="text-sm md-text-secondary">
-        {t("step.selectData.description")}
-      </p>
+      <h2 className="text-sm font-semibold">{t("step.selectData.pathLabel")}</h2>
 
       <div className="flex gap-2">
         <input
@@ -118,10 +140,9 @@ function StepSelectData({ error, override, setOverride, onInspect }: {
         />
         <button
           onClick={() => setShowBrowser(true)}
-          className="px-4 py-2 rounded font-medium md-text-on-accent transition-all"
-          style={{ background: "var(--md-accent-blue)" }}
+          className="rounded border border-[var(--md-border)] md-bg-secondary px-4 py-2 font-medium transition-colors hover:md-bg-hover"
         >
-          {t("step.selectData.open")}
+          {t("landing:browse")}
         </button>
       </div>
 
@@ -132,32 +153,43 @@ function StepSelectData({ error, override, setOverride, onInspect }: {
           {detectedKind ? t("step.selectData.detected", { type: t(`landing:kind.${detectedKind}`) })
             : t("step.selectData.ambiguous")}
           {detected.memory_format === "msl" && <span> · {format}</span>}
+          {detected.is_directory && Boolean(detected.image_count) && <span> · {t("imageFolder.count", { count: detected.image_count })}</span>}
+          {detected.is_directory && Boolean(detected.dump_count) && <span> · {t("landing:context.dumps", { count: detected.dump_count })}</span>}
+          {detected.has_keylog && <span> · {t("landing:context.keylog")}</span>}
         </p>}
-        {(!detected?.is_directory || override !== "auto") && (
-          <div className="ml-auto flex flex-wrap items-center gap-2 text-sm" role="group" aria-label={t("step.selectData.treatAs")}>
-            <span className="md-text-secondary">{t("step.selectData.treatAs")}</span>
-            <div className="flex flex-wrap gap-1 rounded-lg border border-[var(--md-border)] bg-[var(--md-bg-secondary)] p-1">
-              {overrideChoices.map(({ value, label }) => (
-                <button type="button" key={value} aria-pressed={override === value}
-                  className={`rounded px-2 py-1 text-xs ${override === value
-                    ? "bg-[var(--md-bg-primary)] font-semibold text-[var(--md-text-primary)] shadow-sm"
-                    : "md-text-secondary hover:bg-[var(--md-bg-hover)]"}`}
-                  onClick={() => setOverride(value)}>{label}</button>
-              ))}
-            </div>
+        <div className="ml-auto flex flex-wrap items-center gap-2 text-sm" role="group" aria-label={t("step.selectData.treatAs")}>
+          <span className="md-text-secondary">{t("step.selectData.treatAs")}</span>
+          <div className="flex flex-wrap gap-1 rounded-lg border border-[var(--md-border)] bg-[var(--md-bg-secondary)] p-1">
+            {overrideChoices.map(({ value, label }) => (
+              <button type="button" key={value} aria-pressed={override === value}
+                className={`rounded px-2 py-1 text-xs ${override === value
+                  ? "bg-[var(--md-bg-primary)] font-semibold text-[var(--md-text-primary)] shadow-sm"
+                  : "md-text-secondary hover:bg-[var(--md-bg-hover)]"}`}
+                onClick={() => setOverride(value)}>{label}</button>
+            ))}
           </div>
-        )}
+        </div>
       </div>
       {detected?.is_file && Number.isFinite(detected.file_size) && (
         <dl className="grid gap-2 sm:grid-cols-2">
-          {format && <div className="rounded border border-[var(--md-border)] p-3">
+          {(format || imageProbe) && <div className="rounded border border-[var(--md-border)] p-3">
             <dt className="text-xs md-text-muted">{t("step.selectData.format")}</dt>
-            <dd className="mt-1 font-mono text-sm">{format}</dd>
+            <dd className="mt-1 font-mono text-sm">{imageProbe?.physical_layer_chain.join(" → ") || format}</dd>
           </div>}
           <div className="rounded border border-[var(--md-border)] p-3">
             <dt className="text-xs md-text-muted">{t("step.selectData.size")}</dt>
             <dd className="mt-1 font-mono text-sm">{formatBytes(detected.file_size)}</dd>
           </div>
+          {imageSummaryPath && <>
+            <div className="rounded border border-[var(--md-border)] px-3 py-2">
+              <dt className="text-xs md-text-muted">{t("image:probe.banner")}</dt>
+              <dd className="break-words font-mono text-xs">{imageProbe?.banners?.[0] || imageProbe?.profile.banner || t("image:probe.bannerNone")}</dd>
+            </div>
+            <div className="rounded border border-[var(--md-border)] px-3 py-2">
+              <dt className="text-xs md-text-muted">{t("image:probe.sha256")}</dt>
+              <dd className="break-all font-mono text-xs">{imageProbe?.image_sha256 || t("image:probe.sha256Unknown")}</dd>
+            </div>
+          </>}
         </dl>
       )}
 
@@ -203,7 +235,7 @@ function StepSelectData({ error, override, setOverride, onInspect }: {
   );
 }
 
-function StepDirectoryType() {
+function StepDirectoryType({ onCaptureInventory }: { onCaptureInventory: (data: DiscoverDumpsResult | null) => void }) {
   const { t } = useTranslation("wizard");
   const { inputMode, setInputMode, pathInfo } = useAppStore(
     useShallow((s) => ({
@@ -213,6 +245,21 @@ function StepDirectoryType() {
     })),
   );
   const detectedMode = pathInfo?.detected_mode;
+  const path = useAppStore((s) => s.inputPath);
+  const [preflight, setPreflight] = useState<{ path: string; data?: DiscoverDumpsResult; message?: string }>();
+  const currentPreflight = preflight?.path === path ? preflight : undefined;
+  useEffect(() => {
+    let current = true;
+    onCaptureInventory(null);
+    void discoverDumps(path, ["msl", "gcore", "gdb_raw", "lldb_raw", "raw", "minidump"], true)
+      .then((data) => {
+        if (!current) return;
+        setPreflight({ path, data, message: data.error });
+        if (!data.error) onCaptureInventory(data);
+      })
+      .catch((error) => { if (current) setPreflight({ path, message: readableFailure(error) }); });
+    return () => { current = false; };
+  }, [onCaptureInventory, path]);
 
   // Auto-select on mount based on backend detection
   useEffect(() => {
@@ -247,11 +294,32 @@ function StepDirectoryType() {
           {pathInfo.has_keylog && t("step.directoryType.withKeylog")}
         </p>
       )}
+      <div className="md-panel rounded-lg p-3">
+        <h3 className="mb-2 text-sm font-semibold">{t("step.directoryType.inventory")}</h3>
+        {!currentPreflight && <p role="status" className="text-sm md-text-muted">{t("step.directoryType.scanning")}</p>}
+        {currentPreflight?.message && <p role="alert" className="text-sm">{currentPreflight.message}</p>}
+        {currentPreflight?.data && !currentPreflight.message && (
+          <>
+            <p className="text-sm md-text-secondary">{t("step.directoryType.inventoryCount", { count: currentPreflight.data.total })}</p>
+            <ul className="mt-2 max-h-40 divide-y divide-[var(--md-border)] overflow-y-auto text-xs">
+              {currentPreflight.data.dumps.slice(0, 20).map((dump) => (
+                <li key={dump.path} className="flex items-center gap-2 py-1.5">
+                  <span className="min-w-0 flex-1 truncate font-mono" title={dump.path}>{baseName(dump.path)}</span>
+                  <span className="md-text-secondary">{dump.kind}</span>
+                  <span className="font-mono md-text-secondary">{formatBytes(dump.size)}</span>
+                </li>
+              ))}
+            </ul>
+            {(currentPreflight.data.truncated || currentPreflight.data.dumps.length > 20) && <p className="mt-2 text-xs md-text-muted">{t("step.directoryType.partialInventory")}</p>}
+          </>
+        )}
+      </div>
       <div className="flex gap-3">
         {options.map((o) => (
           <button
             key={o.value}
             onClick={() => setInputMode(o.value)}
+            aria-pressed={inputMode === o.value}
             className={`flex-1 text-left p-4 rounded-lg border transition-colors ${
               inputMode === o.value
                 ? "border-[var(--md-accent-blue)] bg-[var(--md-bg-selected)] md-selected-surface"
@@ -267,6 +335,99 @@ function StepDirectoryType() {
         ))}
       </div>
     </div>
+  );
+}
+
+type FolderRecipe = "blank" | "gocryptfs" | "scudo";
+
+type FolderGoal = "hunt" | "compare" | "one" | "analysis";
+
+interface ProcessCaptureCheck {
+  captures: { path: string; format: string | null; executable: string | null; error: string | null }[];
+  binary_identity: "mismatch" | "unverified" | "match";
+  platform_compatible: boolean;
+  can_align: boolean;
+  shared_regions: number;
+}
+
+function FolderGoalStep({ goal, onGoal, inventory, capture, onCapture, multiFormatSupported,
+  quickStart, onQuickStart, oracles, oracleId, onOracle, recipe, onRecipe, submitting }: {
+  goal: FolderGoal;
+  onGoal: (goal: FolderGoal) => void;
+  inventory: DiscoverDumpsResult | null;
+  capture: string;
+  onCapture: (path: string) => void;
+  multiFormatSupported: boolean;
+  quickStart: boolean;
+  onQuickStart: (start: boolean) => void;
+  oracles: OracleEntry[];
+  oracleId: string;
+  onOracle: (id: string) => void;
+  recipe: FolderRecipe;
+  onRecipe: (recipe: FolderRecipe) => void;
+  submitting: boolean;
+}) {
+  const { t } = useTranslation("wizard");
+  const count = inventory?.dumps.length ?? 0;
+  const goals: FolderGoal[] = ["hunt", "compare", "one"];
+  return (
+    <fieldset disabled={submitting} className="space-y-2">
+      <legend className="mb-2 text-lg font-semibold">{t("step.goal.title")}</legend>
+      <div className="grid gap-2 sm:grid-cols-3">
+      {goals.map((choice) => (
+        <label key={choice} className="md-panel flex items-start gap-3 rounded-lg p-3 has-checked:border-[var(--md-accent-blue)] has-disabled:opacity-50">
+          <input type="radio" name="capture-goal" className="mt-1" checked={goal === choice}
+            disabled={choice === "one" ? count < 1 : count < 2 || !multiFormatSupported}
+            onChange={() => onGoal(choice)} />
+          <span><strong className="block text-sm">{t(`step.goal.${choice}.label`)}</strong>
+            <span className="text-xs md-text-secondary">{t(`step.goal.${choice}.description`)}</span></span>
+        </label>
+      ))}
+      </div>
+      {goal === "hunt" && <fieldset className="md-panel space-y-3 rounded-lg p-3">
+        <legend className="px-1 text-sm font-semibold">{t("step.goal.hunt.settings")}</legend>
+        <div className="flex flex-wrap gap-2">
+          {[false, true].map((start) => <label key={String(start)}
+            className="flex items-center gap-2 rounded border border-[var(--md-border)] px-2 py-1 text-sm has-checked:border-[var(--md-accent-blue)]">
+            <input type="radio" name="hunt-start" checked={quickStart === start} onChange={() => onQuickStart(start)} />
+            {t(start ? "step.goal.hunt.immediate" : "step.goal.hunt.review")}
+          </label>)}
+        </div>
+        <div className="grid gap-2 sm:grid-cols-2">
+        <label className="grid gap-1 text-sm">
+          {t("step.goal.hunt.recipe")}
+          <select className="rounded border border-[var(--md-border)] md-bg-secondary p-2"
+            value={recipe} onChange={(event) => onRecipe(event.target.value as FolderRecipe)}>
+            {(["blank", "gocryptfs", "scudo"] as const).map((option) => <option key={option} value={option}>
+              {t(`pipeline:stages.recipe.${option}Title`)}
+            </option>)}
+          </select>
+        </label>
+        <label className="grid gap-1 text-sm">
+          {t("step.goal.hunt.oracle")}
+          <select value={oracleId} onChange={(event) => onOracle(event.target.value)}
+            className="rounded border border-[var(--md-border)] md-bg-secondary p-2">
+            <option value="">{t(oracles.length ? "step.goal.hunt.chooseOracle" : "step.goal.hunt.noOracle")}</option>
+            {oracles.map((oracle) => <option key={oracle.id} value={oracle.id}>{oracle.filename}</option>)}
+          </select>
+        </label>
+        </div>
+      </fieldset>}
+      <label className="inline-flex items-center gap-2 rounded px-1 py-1 text-sm">
+        <input type="radio" name="capture-goal" checked={goal === "analysis"} onChange={() => onGoal("analysis")} />
+        {t("step.goal.analysis.label")}
+      </label>
+      {goal === "one" && <label className="grid gap-1 text-sm">
+        {t("step.goal.capture")}
+        <select className="rounded border border-[var(--md-border)] bg-[var(--md-bg-secondary)] p-2 font-mono"
+          value={inventory?.dumps.some((dump) => dump.path === capture) ? capture : inventory?.dumps[0]?.path || ""} onChange={(event) => onCapture(event.target.value)}>
+          {inventory?.dumps.map((dump) => <option key={dump.path} value={dump.path}>{dump.run}/{baseName(dump.path)}</option>)}
+        </select>
+      </label>}
+      {(inventory?.truncated ?? false) && goal !== "analysis" && <p className="text-xs md-text-muted">
+        {t("step.goal.limited", { count })}
+      </p>}
+    </fieldset>
   );
 }
 
@@ -295,6 +456,8 @@ function StepAnalysis() {
   const modeParam = isSingleFile ? "file" : (inputMode ?? undefined);
 
   const mode = useAppStore((s) => s.mode);
+  const dumpPath = useAppStore((s) => s.inputPath.trim());
+  const allocator = useHeapStore((s) => s.dumps[dumpPath]?.allocator ?? "auto");
   const allAlgos = mode === "verification" ? VERIFICATION_ALGORITHMS : EXPLORATION_ALGORITHMS;
 
   // Algorithm availability is decided server-side (GET
@@ -332,7 +495,12 @@ function StepAnalysis() {
       <h2 className="text-lg font-semibold md-text-accent">{t("step.analysis.title")}</h2>
 
       <ModeBanner idPrefix="wizard-mode" />
-      <div className="space-y-3">
+      {mode === "heap" && isSingleFile && dumpPath && (
+        <div className="md-panel rounded-lg p-3 text-sm">
+          <AllocatorSelector dumpPath={dumpPath} value={allocator} />
+        </div>
+      )}
+      <div className="grid gap-3 sm:grid-cols-2">
         {/* Auto-Analyze option */}
         <button
           onClick={() => setAnalysisApproach("auto")}
@@ -348,10 +516,28 @@ function StepAnalysis() {
           </div>
         </button>
 
-        {/* Algorithm checkboxes (only visible when auto is selected) */}
+        {/* Inspect Only option */}
+        <button
+          onClick={() => setAnalysisApproach("inspect")}
+          className={`w-full text-left p-4 rounded-lg border transition-colors ${
+            analysisApproach === "inspect"
+              ? "border-[var(--md-accent-blue)] bg-[var(--md-bg-selected)] md-selected-surface"
+              : "border-[var(--md-border)] hover:bg-[var(--md-bg-hover)]"
+          }`}
+        >
+          <div className="font-medium">{t("step.analysis.inspect.label")}</div>
+          <div className="text-sm md-text-secondary mt-1">
+            {t("step.analysis.inspect.desc")}
+          </div>
+        </button>
+      </div>
         {analysisApproach === "auto" && (
-          <div className="ml-4 space-y-1.5">
-            {allAlgos.map((algo) => {
+          <div className="grid gap-3 sm:grid-cols-2">
+            {[true, false].map((available) => {
+              const algorithms = allAlgos.filter((algo) => (availabilityMap[algo] ?? ALGO_AVAILABLE_PENDING).available === available);
+              return algorithms.length > 0 && <fieldset className="md-panel rounded-lg p-2" key={String(available)}>
+                <legend className="px-1 text-xs font-semibold">{t(available ? "step.analysis.ready" : "step.analysis.needsInputs")}</legend>
+                {algorithms.map((algo) => {
               const availability = availabilityMap[algo] ?? ALGO_AVAILABLE_PENDING;
               const checked = selectedAlgorithms.includes(algo);
               return (
@@ -382,25 +568,12 @@ function StepAnalysis() {
                   </div>
                 </label>
               );
+                })}
+              </fieldset>;
             })}
           </div>
         )}
 
-        {/* Inspect Only option */}
-        <button
-          onClick={() => setAnalysisApproach("inspect")}
-          className={`w-full text-left p-4 rounded-lg border transition-colors ${
-            analysisApproach === "inspect"
-              ? "border-[var(--md-accent-blue)] bg-[var(--md-bg-selected)] md-selected-surface"
-              : "border-[var(--md-border)] hover:bg-[var(--md-bg-hover)]"
-          }`}
-        >
-          <div className="font-medium">{t("step.analysis.inspect.label")}</div>
-          <div className="text-sm md-text-secondary mt-1">
-            {t("step.analysis.inspect.desc")}
-          </div>
-        </button>
-      </div>
 
       {/* Info note */}
       <p className="text-xs md-text-muted flex items-center gap-1.5">
@@ -462,6 +635,58 @@ export function Wizard() {
   const [override, setOverride] = useState<InputOverride>(() => useImageStore.getState().wizardImageMode ? "image" : "auto");
   // The "Memory image" choice must not outlive the wizard (Back to sessions).
   useEffect(() => () => useImageStore.getState().setWizardImageMode(false), []);
+  const [inventory, setInventory] = useState<DiscoverDumpsResult | null>(null);
+  const [capture, setCapture] = useState("");
+  const [chosenFormat, setFormat] = useState("");
+  const [excludedCaptures, setExcludedCaptures] = useState<Set<string>>(() => new Set());
+  const availableFormats = [...new Set(inventory?.dumps.map((dump) => dump.kind) ?? [])];
+  const selectedFormat = availableFormats.includes(chosenFormat) ? chosenFormat :
+    availableFormats.includes("msl") ? "msl" : availableFormats[0];
+  const formatCaptures = inventory?.dumps.filter((dump) => dump.kind === selectedFormat) ?? [];
+  const selectedInventory = inventory && {
+    ...inventory,
+    dumps: formatCaptures.filter((dump) => !excludedCaptures.has(dump.path)),
+  };
+  const [captureCheck, setCaptureCheck] = useState<{
+    paths: string;
+    result?: ProcessCaptureCheck;
+    error?: string;
+  }>();
+  const [checkingCaptures, setCheckingCaptures] = useState(false);
+  const selectionKey = JSON.stringify(selectedInventory?.dumps.map((dump) => dump.path) ?? []);
+  const currentCheck = captureCheck?.paths === selectionKey ? captureCheck : undefined;
+  const checkedCohort = Boolean(currentCheck?.result?.can_align && currentCheck.result.binary_identity !== "mismatch");
+  const checkSelectedCaptures = async () => {
+    setCheckingCaptures(true);
+    try {
+      const result = await postJson<ProcessCaptureCheck>("/api/path/capture-preflight", {
+        paths: selectedInventory?.dumps.map((dump) => dump.path) ?? [],
+      });
+      setCaptureCheck({ paths: selectionKey, result });
+    } catch (error) {
+      setCaptureCheck({ paths: selectionKey, error: readableFailure(error) });
+    } finally {
+      setCheckingCaptures(false);
+    }
+  };
+  const [requestedGoal, setGoal] = useState<FolderGoal>(() => useAppStore.getState().pendingWorkspaceTool === "key-hunt" ? "hunt" : "analysis");
+  const [quickStart, setQuickStart] = useState(false);
+  const [recipe, setRecipe] = useState<FolderRecipe>("blank");
+  const [armedOracles, setArmedOracles] = useState<OracleEntry[]>([]);
+  const [oracleId, setOracleId] = useState("");
+  useEffect(() => {
+    if (requestedGoal !== "hunt") return;
+    let current = true;
+    void listOracles().then(({ oracles }) => {
+      if (current) setArmedOracles(oracles.filter((oracle) => oracle.armed));
+    }).catch((error) => {
+      if (current) setFinishError(readableFailure(error));
+    });
+    return () => { current = false; };
+  }, [requestedGoal]);
+  const captureCount = selectedInventory?.dumps.length ?? 0;
+  const requiredCaptures = requestedGoal === "one" ? 1 : requestedGoal === "analysis" ? 0 : 2;
+  const goal = captureCount < requiredCaptures || (requiredCaptures > 1 && selectedFormat !== "msl") ? "analysis" : requestedGoal;
   const [regionPreview, setRegionPreview] = useState<ImportPreview | null>(null);
   // Encrypted-.msl key inputs: component state only (outlives the Regions
   // step, never persisted), sent in the import-path POST body.
@@ -475,16 +700,16 @@ export function Wizard() {
   // path to preview, so it only appears once the path is known to exist.
   const inspected = inspection?.path === inputPath.trim() ? inspection?.info : undefined;
   const isDirectory = (wizardStep === 0 ? inspected : pathInfo)?.is_directory ?? false;
+  const directoryInfo = wizardStep === 0 ? inspected : pathInfo;
+  const imageFolder = isDirectory && (override === "image" ||
+    (override === "auto" && Boolean(directoryInfo?.image_count) && !directoryInfo?.dump_count));
   const hasRegions = pathInfo?.exists === true;
-  const showingImage = wizardStep === 0 ? override === "image" || (override === "auto" && inspected?.memory_kind === "image") : imageMode;
-  const steps = showingImage
+  const showingImage = !imageFolder && (wizardStep === 0 ? override === "image" || (override === "auto" && inspected?.memory_kind === "image") : imageMode);
+  const steps = imageFolder ? ["Select Data", "Image captures", "Goal"] : showingImage
     ? ["Select Data", "Kernel profile", "View"]
-    : [
-        "Select Data",
-        ...(hasRegions || (wizardStep === 0 && !!inputPath.trim()) ? ["Regions"] : []),
-        ...(isDirectory ? ["Directory Type"] : []),
-        "Analysis",
-      ];
+    : isDirectory
+      ? ["Select Data", "Directory Type", "Goal", ...(goal === "analysis" ? ["Analysis"] : [])]
+      : ["Select Data", ...(hasRegions || (wizardStep === 0 && !!inputPath.trim()) ? ["Regions"] : []), "Analysis"];
 
   // Map wizard step index to component
   const currentStepName = steps[wizardStep] ?? steps[0];
@@ -522,7 +747,7 @@ export function Wizard() {
         setPathError(t("validation.pathNotExist", { path }));
         return;
       }
-      if (override === "image" && !info.is_file) {
+      if (override === "image" && !info.is_file && !info.is_directory) {
         setPathError(t("image:wizard.pathNotFile"));
         return;
       }
@@ -534,7 +759,10 @@ export function Wizard() {
       }
       setWizardStep(1);
     } catch {
-      setPathError(t("validation.validateFailed"));
+      const store = useAppStore.getState();
+      if (path === store.inputPath.trim() && store.appView === "wizard") {
+        setPathError(t("validation.validateFailed"));
+      }
     } finally {
       setValidating(false);
     }
@@ -552,6 +780,7 @@ export function Wizard() {
       completeWizard();
       return;
     }
+    app.setPendingWorkspaceTool(null);
     setFinishing(true);
     setFinishError(null);
     try {
@@ -566,6 +795,9 @@ export function Wizard() {
       });
       regions.setRegionFilter(outcome.regionFilter);
       if (outcome.imported) {
+        const heap = useHeapStore.getState();
+        const allocator = heap.dumps[app.inputPath.trim()]?.allocator;
+        if (app.mode === "heap" && allocator) heap.setAllocator(outcome.imported.path, allocator);
         app.setInputPath(outcome.imported.path);
         notifyImportWarnings(outcome.imported);
       }
@@ -577,15 +809,103 @@ export function Wizard() {
     }
   }, [hasRegions, completeWizard, regionPreview, decryption, t]);
 
-  const goForward = useCallback(async () => {
+  const selectQuickStart = (start: boolean) => {
+    setQuickStart(start);
+    setFinishError(null);
+  };
+
+  const openFolderGoal = async () => {
+    const app = useAppStore.getState();
+    const all = selectedInventory?.dumps ?? [];
+    const selected = goal === "one"
+      ? [all.find((dump) => dump.path === capture) ?? all[0]].filter(Boolean)
+      : all;
+    if (!selected.length || ((goal === "compare" || goal === "hunt") && !checkedCohort)) return;
+    const sourcePaths = selected.map((dump) => dump.path);
+    const pipeline = usePipelineStore.getState();
+    const oracle = armedOracles.find((entry) => entry.id === oracleId);
+    const defaults = usePipelineStore.getInitialState().form;
+    const recipeForm = recipe === "gocryptfs" ? { ...defaults, ...GOCRYPTFS_RECIPE } : recipe === "scudo" ? {
+      ...defaults, scudo: DEFAULT_SCUDO,
+      bruteForce: { ...defaults.bruteForce, stride: 1, exhaustive: true },
+    } : defaults;
+    if (goal === "hunt" && quickStart) {
+      if (!oracle) return;
+      const body: PipelineRunRequest = {
+        source_paths: sourcePaths,
+        oracle_id: oracle.id,
+        ...(recipeForm.scudo ? { scudo: recipeForm.scudo } : { reduce: recipeForm.reduce }),
+        brute_force: recipeForm.bruteForce,
+        ...(recipeForm.nsweep ? { nsweep: recipeForm.nsweep } : {}),
+      };
+      setFinishing(true);
+      setFinishError(null);
+      try {
+        const task = await withMemoryBudgetOverride((force) => runPipeline(withForceMemory(body, force)));
+        pipeline.resetRun();
+        pipeline.updateForm({ ...recipeForm, sourcePaths, oracleId: oracle.id, oracleSha256: oracle.sha256 });
+        pipeline.setTaskId(task.task_id);
+        pipeline.setLastRunRequest(body);
+        pipeline.setStage("running");
+      } catch (error) {
+        setFinishError(readableFailure(error));
+        return;
+      } finally {
+        setFinishing(false);
+      }
+    }
+    const dumps = useDumpStore.getState();
+    const loaded = new Map(dumps.dumps.map((entry) => [entry.path, entry.id]));
+    const ids = selected.map((dump) => loaded.get(dump.path) ?? dumps.addDump({
+      path: dump.path, name: baseName(dump.path), size: dump.size, format: dump.kind === "msl" ? "msl" : "raw",
+    }));
+    const selectedPaths = new Set(selected.map((dump) => dump.path));
+    app.setCaptureFolder({
+      kind: "process-dumps",
+      path: app.inputPath.trim(),
+      last_view: goal === "analysis" ? "one" : goal,
+      executable_path: currentCheck?.result?.captures[0]?.executable,
+      captures: (inventory?.dumps ?? []).map((dump) => ({
+        path: dump.path,
+        size: dump.size,
+        selected: selectedPaths.has(dump.path),
+        excluded: excludedCaptures.has(dump.path),
+        mtime_ns: dump.mtime_ns,
+        check: selectedPaths.has(dump.path) && checkedCohort ? "ready" : "unchecked",
+      })),
+    });
+    dumps.setSelectedDumps(ids);
+    dumps.setActiveDump(ids[0]);
+    if (goal === "compare") app.setMode("exploration");
+    if (goal === "hunt" && !quickStart) {
+      pipeline.resetRun();
+      pipeline.updateForm({ ...recipeForm, sourcePaths, oracleId: oracle?.id ?? null, oracleSha256: oracle?.sha256 ?? null });
+    }
+    if (goal === "one") {
+      app.setInputMode("file");
+      app.setInputPath(selected[0].path);
+      dumps.setViewMode("single");
+    } else {
+      app.setInputMode("directory");
+    }
+    app.setAnalysisApproach("inspect");
+    const regions = useRegionSelectionStore.getState();
+    regions.setRegionFilter(categoriesToSpec(regions.wizardCategories));
+    app.setPendingWorkspaceTool(goal === "hunt" ? "key-hunt" : goal === "compare" ? "consensus" : null);
+    completeWizard();
+  };
+
+  const goForward = async () => {
     if (currentStepName === "Select Data") {
       await validateAndAdvance();
+    } else if (currentStepName === "Goal" && goal !== "analysis") {
+      await openFolderGoal();
     } else if (wizardStep < steps.length - 1) {
       setWizardStep(wizardStep + 1);
     } else {
       await finishWizard();
     }
-  }, [wizardStep, steps.length, setWizardStep, finishWizard, currentStepName, validateAndAdvance]);
+  };
 
   const isLast = wizardStep === steps.length - 1;
   /**
@@ -596,14 +916,17 @@ export function Wizard() {
    * after the user has explicitly chosen "Inspect Only" promised the one thing
    * that step exists to decline.
    */
-  const finalActionKey =
+  const finalActionKey = currentStepName === "Goal" && goal !== "analysis"
+    ? goal === "hunt" && quickStart ? "step.goal.hunt.startAction" : `step.goal.${goal}.action` :
     analysisApproach === "inspect" ? "nav.openWorkspace" : "nav.startAnalysis";
   const nextDisabled =
     currentStepName === "Select Data"
       ? !inputPath.trim() || validating
       : currentStepName === "Regions"
         ? regionCount === 0
-        : finishing;
+        : finishing || (currentStepName === "Goal" && !imageFolder &&
+          (((goal === "hunt" || goal === "compare") && !checkedCohort) ||
+            (goal === "hunt" && quickStart && !armedOracles.some((oracle) => oracle.id === oracleId))));
 
   const kind = showingImage ? "memory-image" : isDirectory ? "directory" : "process-dump";
   const pathSummary = pathInfo?.is_file ? `${inputPath.split(/[\\/]/).at(-1)} · ${formatBytes(pathInfo.file_size)}` : "";
@@ -623,16 +946,16 @@ export function Wizard() {
       <div inert aria-hidden="true"><SessionLanding background /></div>
       <Modal title={t("titleWithKind", { kind: t(`landing:kind.${kind}`) })}
         icon={`kind-${kind}`} iconClassName={`session-kind-tile session-kind-${kind}`}
-        description={t(`step.intro.${kind}`)} wide onClose={() => setAppView("landing")}
+        description={t(`step.intro.${kind}`)} wide maxWidth={960} topAligned onClose={() => { if (!finishing) setAppView("landing"); }}
         testId="new-session-wizard" closeOnBackdrop={false}
         footer={<div className="flex w-full flex-wrap items-center gap-2">
           <span className="mr-auto text-xs md-text-muted">{regionPreview && t("summary", {
             count: kept.length,
             bytes: formatBytes(keptBytes),
           })}</span>
-          {wizardStep > 0 && <button onClick={goBack} className="rounded border border-[var(--md-border)] px-3 py-2">{t("common:back")}</button>}
-          <button onClick={() => setAppView("landing")} className="rounded px-3 py-2">{wizardStep === 0 ? t("nav.backToSessions") : t("common:cancel")}</button>
-          {!(imageMode && currentStepName === "View") && <button onClick={goForward} disabled={nextDisabled}
+          {wizardStep > 0 && <button disabled={finishing} onClick={goBack} className="rounded border border-[var(--md-border)] px-3 py-2">{t("common:back")}</button>}
+          <button disabled={finishing} onClick={() => setAppView("landing")} className="rounded px-3 py-2">{wizardStep === 0 ? t("nav.backToSessions") : t("common:cancel")}</button>
+          {!(imageMode && currentStepName === "View") && !(imageFolder && wizardStep > 0) && <button onClick={goForward} disabled={nextDisabled}
             className="rounded bg-[var(--md-accent-blue)] px-4 py-2 font-semibold md-text-on-accent disabled:opacity-50">
             {validating || finishing ? t("working")
               : isLast ? t(finalActionKey) : t("common:next")}
@@ -642,7 +965,61 @@ export function Wizard() {
         {currentStepName === "Select Data" && <StepSelectData error={pathError} override={override} setOverride={setOverride} onInspect={setInspection} />}
         {currentStepName === "Regions" && <StepRegions onPreviewChange={setRegionPreview}
           decryption={decryption} onDecryptionChange={setDecryption} />}
-        {currentStepName === "Directory Type" && <StepDirectoryType />}
+        {imageFolder && (currentStepName === "Image captures" || currentStepName === "Goal") &&
+          <WizardImageFolder key={inputPath} path={inputPath.trim()} step={currentStepName} includeAmbiguous={override === "image"} />}
+        {currentStepName === "Directory Type" && (
+          <div className="space-y-4">
+            <StepDirectoryType onCaptureInventory={setInventory} />
+            {availableFormats.length > 0 && <label className="grid gap-1 text-sm">
+              {t("step.goal.format")}
+              <select className="rounded border border-[var(--md-border)] bg-[var(--md-bg-secondary)] p-2 font-mono"
+                value={selectedFormat} onChange={(event) => { setFormat(event.target.value); setCapture(""); }}>
+                {availableFormats.map((format) => <option key={format} value={format}>{format}</option>)}
+              </select>
+            </label>}
+            {formatCaptures.length > 0 && <fieldset className="space-y-2">
+              <legend className="text-sm font-semibold">{t("step.goal.captures")}</legend>
+              <div className="max-h-48 overflow-y-auto">
+                {formatCaptures.map((dump) => <label key={dump.path} className="flex items-center gap-2 py-1 text-sm">
+                  <input type="checkbox" checked={!excludedCaptures.has(dump.path)}
+                    onChange={(event) => {
+                      const checked = event.target.checked;
+                      setExcludedCaptures((current) => {
+                        const next = new Set(current);
+                        if (checked) next.delete(dump.path);
+                        else next.add(dump.path);
+                        return next;
+                      });
+                    }} />
+                  <span className="break-all font-mono" title={dump.path}>{dump.run}/{baseName(dump.path)}</span>
+                </label>)}
+              </div>
+            </fieldset>}
+            {selectedFormat === "msl" && captureCount > 1 && <div className="space-y-2 text-sm">
+              <button type="button" className="rounded border border-[var(--md-border)] px-3 py-1.5 hover:md-bg-hover disabled:opacity-50"
+                disabled={checkingCaptures} onClick={() => void checkSelectedCaptures()}>
+                {t(checkingCaptures ? "step.goal.checking" : "step.goal.checkCaptures")}
+              </button>
+              {currentCheck?.error && <p role="alert">{currentCheck.error}</p>}
+              {currentCheck?.result && <div role="status" className="space-y-1">
+                <p>{t(currentCheck.result.can_align ? "step.goal.aligned" : "step.goal.noAlignment", {
+                  count: currentCheck.result.shared_regions,
+                })}</p>
+                <p>{t(`step.goal.binary.${currentCheck.result.binary_identity}`)}</p>
+                {currentCheck.result.captures.filter((row) => row.error).map((row) =>
+                  <p key={row.path}>{baseName(row.path)} · {row.error}</p>)}
+              </div>}
+            </div>}
+          </div>
+        )}
+        {currentStepName === "Goal" && !imageFolder && <div className="space-y-2">
+          {(goal === "hunt" || goal === "compare") && !checkedCohort &&
+            <p role="status" className="text-sm md-text-secondary">{t("step.goal.checkBeforeContinuing")}</p>}
+          <FolderGoalStep goal={goal} onGoal={setGoal} multiFormatSupported={selectedFormat === "msl"}
+            inventory={selectedInventory} capture={capture} onCapture={setCapture} quickStart={quickStart}
+            onQuickStart={selectQuickStart} oracles={armedOracles} oracleId={oracleId} onOracle={setOracleId} recipe={recipe} onRecipe={setRecipe}
+            submitting={finishing} />
+        </div>}
         {currentStepName === "Analysis" && <StepAnalysis />}
         {imageMode && wizardStep > 0 && <WizardImageSetup key={inputPath} path={inputPath.trim()} step={currentStepName} />}
         {finishing && <p role="status" className="mt-3 text-sm md-text-muted">{t("import:step.finishing")}</p>}

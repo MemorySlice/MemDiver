@@ -16,12 +16,12 @@ const MIN_SIBLINGS = 2;
  * Sibling groups of the image: instances of one binary that can stand in for N captures.
  * Walking every member's page tables is expensive, so nothing runs until "Find siblings".
  */
-export function SiblingsSection() {
+export function SiblingsSection({ onFound }: { onFound?: (result: SiblingsResult) => void }) {
   const { t } = useTranslation("image");
   const imagePath = useImageStore((s) => s.imagePath).trim();
   const isfPath = useImageStore((s) => s.isfPath);
   const caseDir = useImageStore((s) => s.caseDir);
-  const job = useImageJob<SiblingsResult>();
+  const job = useImageJob<SiblingsResult>(onFound);
   const result = job.state.result;
   const find = () => void job.start(() => startSiblingsJob({
     image_path: imagePath, isf: isfPath || undefined, case_dir: caseDir.trim(), open_views: true,

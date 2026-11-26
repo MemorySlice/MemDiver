@@ -1,10 +1,4 @@
-"""Helpers and diagnostic codes shared by the pipeline producer modules.
-
-Moved verbatim out of :mod:`memdiver.app.tools_pipeline` (move-only split, H12).
-Everything here is still importable from ``memdiver.app.tools_pipeline``, which
-re-exports it. ``logger`` keeps the ``memdiver.app.tools_pipeline`` name so log
-records are unchanged.
-"""
+"""Share reference readers, validation helpers, and diagnostics across pipeline producers."""
 
 from __future__ import annotations
 
@@ -118,23 +112,12 @@ def _read_reference_bytes(
     on_source: Optional[Callable[[Any], None]] = None,
     region_filter: Optional[str] = None,
 ) -> bytes:
-    """Read a reference dump's bytes through the key-aware ``open_dump`` path.
+    """Read the reference dump in the coordinate space used by the pipeline.
 
-    Unifies the CLI's key-aware read with the pipeline producers' historical
-    ``Path(...).read_bytes()``: a plain artifact (``reference.bin`` / ``.npy``)
-    opens as a :class:`RawDumpSource` whose ``read_all()`` equals the raw file
-    bytes, so unkeyed callers are byte-identical to before; an encrypted
-    ``.msl`` supplied with key material is decrypted through the same call, and
-    the offsets stay in the space they were derived in (VAS for ``.msl``).
-
-    ``on_source`` — when given — is invoked on the opened source before the
-    read, letting a surface report AEAD/tag status (the CLI passes its
-    ``_warn_tag_status``) without the producer importing any presentation code.
-
-    ``region_filter`` reads an ``.msl`` reference through the region view
-    filter its consensus used (the offsets are filtered-view offsets). A
-    filtered read bypasses the shared reference cache, which is keyed by path
-    alone; ``None`` keeps the historical (cached) read.
+    Forward key material and the region filter to the dump opener. The
+    optional callback runs on the open source before the read. The shared
+    reference cache serves only reads that omit key material, a filter,
+    and the callback.
     """
     from memdiver.app.composition import open_dump
 
@@ -158,18 +141,14 @@ def _read_reference_bytes(
 
 
 def _is_msl_source(source: Any) -> bool:
-    """True for a native MSL source (mirrors ``pipeline_runner._is_msl``)."""
+    """Return true when the source reports the MSL format."""
     return getattr(source, "format_name", "") == "msl"
 
 
 def _select_hit(hits_path: Path, hit_index: int) -> Dict[str, Any]:
-    """Load hits.json and pick one hit, reproducing the validation errors
-    :func:`engine.vol3_emit.emit_plugin_from_hits_file` raises verbatim.
+    """Read the requested hit from a hits JSON file.
 
-    Lets the ``emit_plugin`` producer forward a ``progress_callback`` to the
-    :func:`emit_plugin_for_hit` leaf (which the file-level wrapper cannot) and
-    reuse the selected hit for the inferred-fields artifact, without changing
-    the errors an unkeyed caller sees for an empty / out-of-range hits file.
+    Raise ``ValueError`` for an empty result or an index outside the hit list.
     """
     payload = json.loads(Path(hits_path).read_text())
     hits = payload.get("hits", [])
@@ -320,21 +299,11 @@ KEY_PATTERN_MIN_ANCHOR_BITS = 0.0
 def _crypto_secret_from_dict(
     item: Any, *, index: Optional[int] = None,
 ) -> Any:
-    """Validate one JSON secret dict into a :class:`CryptoSecret`.
+    """Validate and convert a JSON secret to a ``CryptoSecret``.
 
-    Extracted VERBATIM from :func:`keylog_result`'s inline loop body (the three
-    guards and their exact wording are unchanged) so the key-location producers
-    validate a ``secret=`` argument identically. Two producers with two copies
-    of "is this secret_type canonical?" is how one of them ends up accepting a
-    label Wireshark cannot load, or rejecting one it can.
-
-    ``index`` names the item inside a list (``secrets[3] ...``); leave it
-    ``None`` for a single ``secret=`` argument (``secret ...``). Everything
-    after the label is byte-identical between the two spellings.
-
-    Raises:
-        CapabilityError: INVALID_INPUT for a missing required key, a
-            non-canonical ``secret_type`` label, or malformed hex.
+    Pass the item's index to identify it in an error message. A missing
+    field, an unsupported secret type, or malformed hex raises an
+    ``INVALID_INPUT`` capability error.
     """
     from memdiver.core.keylog import ALL_SECRET_TYPES
     from memdiver.core.models import CryptoSecret

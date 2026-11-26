@@ -1,27 +1,19 @@
-"""A scripted stand-in for an OpenAI-compatible model: TEST / DEMO model, NO NETWORK.
+"""Replay a model script without a network connection.
 
-:class:`ScriptedChatModel` implements :class:`chat_model.ChatModel` from the SAME script
-JSON as :mod:`scripted_transport` (``{"turns": [[step, ...], ...]}``, one inner list per
-user message), so :class:`compat_backend.CompatAgentBackend` runs its real loop, gate and
-MCP child with no key and no model. It imports neither ``claude_agent_sdk`` nor ``openai``.
+:class:`ScriptedChatModel` uses the same JSON format as
+:mod:`scripted_transport`. Each list in ``turns`` supplies steps for one user
+message. The compatibility backend still runs its usual tool loop and gate.
 
-Mapping steps to model turns. The scripted CLI transport plays every step as its own
-event, but a model turn that carries no tool call ENDS the compat loop, so a text step
-cannot be a turn of its own when a tool step follows it. Steps are therefore grouped the
-way a real model answers: a run of ``{"text"}`` steps (joined by a blank line) plus the
-``{"tool", "input"}`` step that follows it form ONE turn; every further tool step is its
-own turn. Once the steps of the current user message are used up, the model answers an
-empty turn (no text, no calls), which ends the loop. More user messages than script turns
-get the text ``(script exhausted)``.
+A model turn joins consecutive text steps with blank lines and includes the
+next tool step, if present. A turn with no tool call ends the loop. If no
+steps remain for the current user message, the model returns an empty turn.
+If the message has no entry in the script, the model returns
+``(script exhausted)``.
 
-The model is stateless: the user message and the position inside it are derived from the
-``messages`` it is given (user messages counted; assistant messages since the last user
-message), so an interrupted turn simply resumes nowhere -- the next user message starts
-its own steps.
-
-Compat-only optional step keys (ignored by the CLI transport): ``"id"`` (the provider
-call id, may be ``""`` or repeated) and ``"arguments"`` (the raw argument string, sent
-verbatim instead of ``json.dumps(input)``; e.g. ``"[1]"`` or ``"not json"``).
+The model counts user messages and subsequent assistant messages to locate
+the next step. It also keeps a counter for generated tool-call IDs. The
+compatibility model accepts a step's optional ``id`` and ``arguments`` fields
+as supplied when they are strings.
 """
 
 from __future__ import annotations
@@ -43,7 +35,7 @@ TurnPlan = Tuple[str, Optional[Step]]
 
 
 def group_steps(steps: List[Step]) -> List[TurnPlan]:
-    """Group a user message's steps into model turns (see the module docstring)."""
+    """Group text and tool steps into the model turns for one user message."""
     plans: List[TurnPlan] = []
     texts: List[str] = []
     for step in steps:
@@ -58,7 +50,7 @@ def group_steps(steps: List[Step]) -> List[TurnPlan]:
 
 
 def _position(messages: List[Dict[str, Any]]) -> Tuple[int, int]:
-    """``(user message index, assistant turns since it)``."""
+    """Return the zero-based user message index and the subsequent assistant turn count."""
     users = 0
     since = 0
     for message in messages:
@@ -80,7 +72,7 @@ def _tool_call(step: Step, index: int) -> ToolCallRequest:
 
 
 class ScriptedChatModel:
-    """:class:`chat_model.ChatModel` replaying a script; usage is a chars/4 estimate."""
+    """Replay a script and estimate token usage from character counts."""
 
     def __init__(self, script: Mapping[str, Any]) -> None:
         self._turns: List[List[Step]] = [list(t) for t in script.get("turns", [])]

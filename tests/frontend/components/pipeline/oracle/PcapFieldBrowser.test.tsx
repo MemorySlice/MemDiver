@@ -1,19 +1,9 @@
 /**
- * The protocol field browser — C2's discovery surface.
+ * Check field loading and selection in the packet field browser.
  *
- * What is worth pinning here is not the markup but the three judgements the
- * component makes:
- *
- *  - it is **lazy**: ``include_fields`` costs a second server-side read of the
- *    capture, so nothing is requested until the panel is opened, and re-opening
- *    reuses what was fetched;
- *  - it renders ``searchable`` as a **permission**, because a field without it
- *    matches everywhere in a real dump and ``locate_key`` refuses it — showing
- *    which ids are usable is what stops that refusal being a surprise;
- *  - with several sessions parsed and none picked, it **asks instead of
- *    guessing**, mirroring the backend refusal for the same reason: another
- *    session's ``client_random`` is a perfectly valid-looking needle from the
- *    wrong handshake.
+ * Load the field list only after the panel opens. Cache it across
+ * reopening. Show which fields can be used as memory search inputs.
+ * Require a selection when the capture has more than one session.
  */
 
 import { describe, it, expect, beforeEach, vi } from "vitest";

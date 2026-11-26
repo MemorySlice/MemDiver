@@ -1,15 +1,9 @@
 /**
- * Typed client for the memory-image routes (`api/routers/image.py`):
+ * Probe memory images, resolve profiles, open views, and extract processes.
  *
- *   GET  /api/image/probe            — cheap facts, never hashes / runs pakunoda
- *   POST /api/image/profile          — JOB: resolve the kernel profile
- *   POST /api/image/open-view        — JOB: write a `.mdview` descriptor
- *   GET  /api/image/processes        — pslist rows of a kernel / process view
- *   POST /api/image/extract-process  — JOB: process view -> `.msl`
- *
- * A job returns `{task_id, status}` at once; progress streams over the task
- * WebSocket (`useTaskProgress`) and the producer payload arrives as the
- * terminal `done` event's `extra`.
+ * Profile resolution, view creation, and extraction return a task ticket.
+ * Subscribe to the task to receive progress. The terminal `done` event
+ * carries the result in `extra`.
  */
 
 import { compact, postJson, request } from "./client";
@@ -47,6 +41,62 @@ export interface ProfileResult extends ProfileStatus {
   sha256?: string;
 }
 
+/**
+ * List the images checked in a folder and the evidence for each.
+ * A null compatibility result means the check could not establish it.
+ */
+export interface CaptureFolderResult {
+  path: string;
+  captures: Array<{
+    path: string;
+    size: number | null;
+    mtime_ns?: string | null;
+    profile_sha256: string | null;
+    banner: string | null;
+    pids: number[];
+    page_availability?: { captured: number; failed: number; not_resident: number } | null;
+    error: string | null;
+  }>;
+  truncated: boolean;
+  profile_compatible: boolean | null;
+  target_unambiguous: boolean | null;
+}
+
+/** Check profiles, process matches, and readable pages in an image folder. */
+export const startCaptureFolderJob = (args: {
+  path: string;
+  isf?: string;
+  process_name?: string;
+  binary_path?: string;
+  include_ambiguous: boolean;
+}) => postJson<ImageJobTicket>("/api/image/capture-folder", compact(args));
+
+export type ExtractFolderCapture = { path: string } & (
+  | { error: string; error_code?: string }
+  | { error: null; pid: number; view_path: string; output_path: string; size: number;
+      mtime_ns: string; captured_bytes: number; state_bytes: Record<string, number>; reused: boolean }
+);
+
+/**
+ * Report one extraction result per selected image.
+ * Check each row when `complete` is false. Successful rows remain usable.
+ */
+export interface ExtractFolderResult {
+  path: string;
+  captures: ExtractFolderCapture[];
+  complete: boolean;
+}
+
+/** Extract a process with the same recorded name and executable path from each image. */
+export const startExtractFolderJob = (args: {
+  path: string;
+  captures: string[];
+  isf: string;
+  process_name: string;
+  binary_path: string;
+  include_ambiguous: boolean;
+}) => postJson<ImageJobTicket>("/api/image/extract-folder", args);
+
 export interface OpenViewResult {
   view_path: string;
   capture_id: string;
@@ -61,13 +111,15 @@ export interface Location {
 
 export interface ProcessRow {
   pid: number;
-  ppid: number;
+  ppid: number | null;
   comm: string;
   uid: number | null;
-  has_mm: boolean;
-  task_offset: number;
-  location: Location;
+  has_mm: boolean | null;
+  task_offset: number | null;
+  location: Location | null;
 }
+
+export type ProcessSource = "pslist" | "pstree" | "psscan" | "pidhashtable";
 
 export interface ProcessList {
   view_path: string;
@@ -75,6 +127,8 @@ export interface ProcessList {
   row_source: string;
   count: number;
   processes: ProcessRow[];
+  truncated?: boolean;
+  stop_reason?: string | null;
 }
 
 export interface ExtractResult {
@@ -126,9 +180,10 @@ export const cancelImageJob = (taskId: string) =>
 export const startOpenViewJob = (args: OpenViewArgs) =>
   postJson<ImageJobTicket>("/api/image/open-view", compact(args));
 
-export const listImageProcesses = (viewPath: string, limit?: number) => {
+export const listImageProcesses = (viewPath: string, limit?: number, source: ProcessSource = "pslist") => {
   const qs = new URLSearchParams({ view_path: viewPath });
   if (limit !== undefined) qs.set("limit", String(limit));
+  if (source !== "pslist") qs.set("source", source);
   return request<ProcessList>(`/api/image/processes?${qs}`);
 };
 

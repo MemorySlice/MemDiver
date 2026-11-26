@@ -1,4 +1,4 @@
-"""SSH session-key recovery from one process's memory, with honest proof tiers.
+"""Recover SSH session-key candidates from one process and report the available evidence.
 
 This module is the analysis behind the ``memdiver.ssh.SSHKeys`` Volatility 3 plugin. It
 works on plain bytes (a :class:`Memory` of ``(virtual address, bytes)`` segments), knows
@@ -135,9 +135,11 @@ class Memory(object):
         return data[offset:offset + length]
 
     def read_upto(self, va, length):
-        """Up to ``length`` bytes at ``va``, clamped to the end of its segment; ``None`` when
-        ``va`` itself is not readable. For a struct or key that may end a segment, where
-        :meth:`read` of the full span fails as a unit."""
+        """Read up to *length* bytes within the segment that contains *va*.
+
+        Return ``None`` if the address is unreadable or the requested length
+        is nonpositive. A short result ends at the segment boundary.
+        """
         index = bisect_right(self._starts, va) - 1
         if index < 0 or length <= 0:
             return None

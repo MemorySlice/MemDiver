@@ -1,7 +1,7 @@
-"""R2-B ground-truth validation for run_0001.
+"""Validate the four capture formats from the reference run ``run_0001``.
 
-Exercises the headless dump-source pipeline + a slice of the MCP tool
-surface against the four dump flavours of a real dataset run:
+Check the headless dump readers and selected MCP operations on the
+same run in four formats.
 
   - memslicer.msl     -> MslDumpSource
   - gdb_raw.bin       -> GdbRawDumpSource
@@ -15,7 +15,8 @@ For each dump we:
   3. translate one hit to a VA where possible
   4. benchmark extract_strings_tool() wall-clock (first page)
 
-Prints a machine-readable JSON blob to stdout plus a human summary.
+Print a summary to standard output. Write the JSON report to
+``scripts/ground-truth-run0001.json``.
 
 Run:
     python scripts/ground-truth-run0001.py
@@ -55,12 +56,11 @@ class _StubSession:
 
 
 def _inverse_va_for_msl(source, raw_offset: int):
-    """MSL (raw view): best-effort — locate the payload block that contains
-    ``raw_offset`` and return its region base as a VA anchor.
+    """Return the region base and metadata for the block that contains the file offset.
 
-    The MSL container is compressed per-block, so a raw file hit cannot be
-    byte-for-byte inverted to a VA. We instead return the region_base
-    whose block payload covers this raw offset.
+    The region base is an address for the whole region. The file offset can
+    point into block metadata or compressed data. Return ``(None, None)``
+    if the offset falls outside every region block.
     """
     reader = source.get_reader()
     for region in reader.collect_regions():

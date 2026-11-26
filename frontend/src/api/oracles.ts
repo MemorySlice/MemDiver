@@ -8,15 +8,7 @@
 
 import { ApiError, postJson, request } from "./client";
 
-/**
- * Repo-relative directory the bundled example oracles are served from.
- *
- * Single source of truth for the UI copy that tells an analyst where to find
- * the templates. It mirrors the `examples_dir` the backend builds in
- * `api/main.py` (`<repo>/docs/oracle/examples`); the two drifted once already,
- * with the UI naming a directory that has never existed on disk, so the literal
- * lives here rather than being retyped in each component.
- */
+/** Repository-relative directory for the bundled example oracles. */
 export const ORACLE_EXAMPLES_DIR = "docs/oracle/examples/";
 
 /** Bundled example oracle from docs/oracle/examples/ served read-only. */
@@ -29,27 +21,19 @@ export interface OracleExample {
   summary: string;
   head_lines: string[];
   /**
-   * The example's sibling ``.toml``, parsed — or ``null`` when it ships without
-   * one. The reserved ``memdiver`` table is stripped server-side, so every key
-   * here is a key ``build_oracle(cfg)`` actually reads.
+   * Parsed configuration template from the sibling TOML file.
    *
-   * Values are hints, NOT defaults to submit blind: the bundled gocryptfs
-   * template carries a path that names no real file. The UI seeds its config
-   * form from these and makes the user answer the ones listed in
-   * ``config_placeholders``.
+   * The server removes the reserved automation table. Use
+   * `config_placeholders` to identify values that require input.
+   * A missing template gives `null`.
    */
   config_template: Record<string, unknown> | null;
   /**
-   * Which ``config_template`` keys are questions rather than answers.
+   * Names of template values that require input.
    *
-   * The server decides this — the union of keys whose value is a ``${VAR}``
-   * and keys the example declares under its reserved ``[memdiver.autofill]``
-   * table — because the shape of the value cannot be trusted to give it away:
-   * ``/absolute/path/to/your/vault/cipher/<any-encrypted-file>`` is every bit
-   * as fake as ``${MEMDIVER_FIXTURE_ROOT}/...`` and looks like a real path.
-   *
-   * Optional only so a response from an older server cannot break the picker;
-   * the current API always sends it (``[]`` when nothing is a placeholder).
+   * The server includes keys with placeholders and keys declared in
+   * the reserved autofill table. An empty list means it found none.
+   * Earlier server versions can omit this field.
    */
   config_placeholders?: string[];
 }
@@ -95,12 +79,10 @@ export interface OracleStatus {
 }
 
 /**
- * One graded sample from either the legacy dry-run or the smoke test.
+ * Report the oracle result for one sample.
  *
- * ``error`` is the oracle's own exception rendered as a string. It is a
- * *separate* outcome from ``ok: false`` — a candidate the oracle rejected and
- * an oracle that crashed look identical in the counts but mean opposite things,
- * so the UI must be able to say which happened for each sample.
+ * An accepted sample has `ok: true`. If `error` is present, the call
+ * raised an error. The aggregate counts rejections and errors separately.
  */
 export interface OracleSampleResult {
   index: number;
@@ -110,18 +92,13 @@ export interface OracleSampleResult {
 }
 
 /**
- * The positive control: the one sample that is supposed to PASS.
+ * Report the known control sample used to test the oracle.
  *
- * Composed server-side from the dataset's recorded answer key (meta.json), so
- * it proves the oracle recognises the right key — it is a self-test of the
- * oracle, never a pipeline finding. The UI is required to say so.
+ * With `present: true`, `ok` is true if the oracle accepted the control.
+ * If false, read `error` to distinguish an exception from a rejection.
  *
- * ``ok`` is TRI-STATE and the distinction is load-bearing:
- *  - ``true``  — the oracle accepted the known-good key.
- *  - ``false`` — the oracle rejected it. The oracle is wrong (or misconfigured).
- *  - ``null``  — no control was run at all, because there was no ground truth
- *    to run one with. This is NOT a failure and must never render as one;
- *    ``reason`` carries the server's sentence explaining the absence.
+ * With `present: false`, `ok` is null and `reason` can explain why the
+ * server did not run a control.
  */
 export interface SmokeTestPositive {
   present: boolean;
@@ -163,19 +140,13 @@ export interface SmokeTestDump {
 }
 
 /**
- * The server's one-word reading of the bar. This is the whole point of the
- * endpoint: the old client-composed dry-run scored 0/16 for a CORRECT oracle
- * and 0/16 for a broken one, so the dots had no diagnostic power at all.
+ * The server's smoke-test verdict, in decision order.
  *
- *  - ``discriminates``       — control passed, negatives rejected. Usable.
- *  - ``never_accepts``       — control failed: the oracle says no to the known
- *                              key, so a real sweep would find nothing.
- *  - ``accepts_noise``       — negatives were accepted: the oracle says yes to
- *                              arbitrary dump bytes, so a sweep would drown in
- *                              false positives.
- *  - ``no_positive_control`` — negatives behaved, but with no ground truth the
- *                              "it accepts the key" half was never tested.
- *  - ``inconclusive``        — errors or too little signal to say either way.
+ * - `accepts_noise` means at least one negative was accepted.
+ * - `no_positive_control` means the test did not run a known-key sample.
+ * - `discriminates` means the oracle accepted the known key and rejected at least one negative.
+ * - `inconclusive` means the known key passed but no negative was rejected.
+ * - `never_accepts` means the oracle failed to accept the known key.
  */
 export type SmokeTestVerdict =
   | "discriminates"
@@ -352,11 +323,11 @@ export const suggestExampleConfig = (filename: string, sourcePaths: string[]) =>
   );
 
 /**
- * Flip the ``armed`` flag after the server re-hashes the file on disk.
+ * Confirm the displayed digest and validate the oracle configuration.
  *
- * ``config`` is re-sent for a Shape 2 oracle because arming actually BUILDS it:
- * a wrong value is rejected here, with 400 and a readable detail naming the
- * offending key, not at run time.
+ * The server checks the SHA-256 digest against the file and validates
+ * the configuration before it marks the oracle armed. Supply `config`
+ * to update the stored configuration as part of the request.
  */
 export const armOracle = (
   oracleId: string,
@@ -386,18 +357,11 @@ export const dryRunOracle = (oracleId: string, samplesB64: string[]) =>
   );
 
 /**
- * Compose the samples SERVER-side and grade the oracle against them.
+ * Run an oracle test with samples selected by the server.
  *
- * The difference from ``dryRunOracle`` is where the bytes come from. The
- * dry-run takes whatever the caller hands it, and the caller had no key
- * material to hand it — the wizard synthesised an arithmetic ramp, which a
- * correct oracle rejects exactly as hard as a broken one does. Here the server
- * reads real bytes out of ``source_paths[0]`` for the negatives and, when the
- * dataset records an answer key, prepends the known-good key as a positive
- * control. Only that pairing can tell "works" from "always says no".
- *
- * ``dryRunOracle`` is deliberately left in place: the dry-run endpoint still
- * exists and still serves callers who genuinely have their own samples.
+ * The server reads negative samples from the first dump. When requested
+ * and available, it runs a known-key control first. The verdict reports
+ * whether the oracle distinguished that control from the negatives.
  */
 export const smokeTestOracle = (oracleId: string, body: SmokeTestRequest) =>
   request<SmokeTestResult>(

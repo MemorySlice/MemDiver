@@ -1,12 +1,7 @@
-"""Transport-dispatch test for ``mcp_server.server.main``.
+"""Check how the MCP entry point selects stdio and SSE transports.
 
-mcp 2.x moved the SSE listener's host/port from the server constructor to
-``MCPServer.run()``. This pins the exact ``run()`` call ``main()`` makes for
-each transport — without binding a socket or blocking on stdio — and checks
-the SSE keywords are ones the installed SDK's SSE runner actually accepts, so
-an SDK signature change fails here instead of at ``memdiver mcp --sse``.
-
-Skipped where the optional ``mcp`` SDK is absent.
+Capture the arguments to ``MCPServer.run()`` without starting a
+listener. Check the SSE argument names against the installed SDK.
 """
 
 import inspect

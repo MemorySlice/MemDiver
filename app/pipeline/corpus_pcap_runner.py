@@ -1,59 +1,18 @@
-"""Corpus-scale key proof: the orchestration half.
+"""Verify recorded TLS secrets against the capture from the same corpus run.
 
-For each run this drives the run's OWN triple —
-``(dumps, keylog.csv, run_data/traffic.pcap)`` — through four ordered steps:
+Read the keylog, inspect the capture's challenge coverage, and check
+the ClientHello random values. Locate each logged secret in the run's
+dumps and verify the located bytes against the capture. Limit each
+verification to that secret's observed offset and length.
 
-1. read the run's keylog with a TYPED parse status (never a swallowed ``[]``);
-2. **arm** the capture with :func:`app.tools_pipeline.inspect_pcap` BEFORE
-   anything is spent, so an unsupported suite, a session-less capture or an
-   empty challenge stream becomes a *reported* skip instead of an invisible one;
-3. assert the keylog/capture ``client_random`` pairing LOUDLY
-   (:func:`engine.corpus_proof.pairing_check`);
-4. locate each secret with :func:`engine.corpus_proof.locate_secret` and prove
-   it with :func:`app.tools_pipeline.brute_force` against that same capture.
+The sweep defaults to five runs per library. It records typed skip
+reasons and retains one proof row per parsed secret. A key absent
+from the keylog has no proof row. For example, the measured TLS 1.3
+corpus recorded initial traffic secrets and omitted rotated
+post-KeyUpdate keys.
 
-It lives in ``app/`` and not in ``engine/`` for one reason: it calls
-``app.tools_pipeline``, and ``engine`` may never import ``app`` (pinned by
-``tests/test_architecture_invariants.py::test_engine_layer_never_imports_up_into_app``).
-The data model, the aggregation and the rendering are all in the pure
-:mod:`engine.corpus_proof`.
-
-THE SETTINGS THAT ARE NOT NEGOTIABLE
-------------------------------------
-``stride=1``. A stride-4 grid is not a cheaper approximation, it is a wrong
-answer: measured TLS 1.2 master-secret offsets include boringssl **113858**
-(``≡ 2 mod 4``) and wolfssl **30933** (``≡ 1 mod 4``), both of which a stride-4
-grid misses entirely — the run then ends "successfully" with zero hits and the
-key is recorded as not surviving. Here the grid is a single window anyway (see
-:func:`_confirm_secret`), so stride only has to be a divisor of nothing; it is
-pinned at 1 so a future widening of the region cannot silently reintroduce the
-bug.
-
-``key_sizes`` is DERIVED from the secret's own length via
-:func:`engine.corpus_proof.derive_key_sizes` — 48 for a TLS 1.2
-``CLIENT_RANDOM`` master secret, 32 for the TLS 1.3 secrets. The oracle gates
-on candidate length before it derives anything, so a hardcoded ``(32,)`` proves
-nothing at all across the whole TLS 1.2 half of the corpus.
-
-``max_runs_per_library`` defaults to :data:`DEFAULT_MAX_RUNS_PER_LIBRARY` (5).
-A full-corpus pass is hours of work and has to be an explicit choice, not
-something a caller trips over.
-
-RE-ANALYSABLE WITHOUT RE-RUNNING
---------------------------------
-:func:`write_outcomes` persists every run record to ``outcomes.json`` and
-:func:`report_from_outcomes` rebuilds a report from it, so the markdown (or any
-other view) can be regenerated from a finished sweep without touching a byte of
-the corpus again. The totals are always recomputed from the rows.
-
-WHAT KEYLOGS DO NOT CONTAIN
----------------------------
-Keylogs never record post-KeyUpdate secrets — only ``*_TRAFFIC_SECRET_0``, in
-1298/1298 TLS 1.3 runs of the measured corpus. A ``post_server_key_update``
-dump therefore has NO GROUND TRUTH for the rotated key. There is nothing to
-locate and nothing to prove, so no row is invented for it: this module only
-ever proves secrets the keylog actually logged. That absence is *not observed*,
-never a failed proof.
+Save the run records to ``outcomes.json`` to regenerate the report
+without scanning the corpus again.
 """
 
 from __future__ import annotations
@@ -273,20 +232,11 @@ def _confirm_secret(
     pcap_max_records: Optional[int],
     pcap_max_challenges: Optional[int],
 ) -> Tuple[bool, str, str, str]:
-    """Prove ONE located secret against the capture.
+    """Verify the bytes at one located offset against the run's capture.
 
-    Returns ``(confirmed, confirmed_by, skip_reason, detail)``.
-
-    The candidate grid is a SINGLE window: the region is exactly
-    ``[offset, offset + len(secret))`` and ``key_sizes`` is exactly that length,
-    so ``iter_candidate_slices`` yields one candidate — the located bytes
-    themselves. That is what makes a corpus-scale proof affordable at
-    ``stride=1``: the expensive part of a brute force is the grid, and here the
-    grid has already been collapsed by :func:`engine.corpus_proof.locate_secret`.
-
-    ``tls_client_random`` pins the oracle to THIS secret's session, so a
-    multi-session capture can never confirm a key against traffic it did not
-    protect.
+    The candidate range equals the secret length, so the oracle receives one
+    candidate. The ClientHello random limits verification to the recorded
+    session. Return confirmation, confirming evidence, skip reason, and detail.
     """
     from memdiver.app.tools_pipeline import brute_force
 

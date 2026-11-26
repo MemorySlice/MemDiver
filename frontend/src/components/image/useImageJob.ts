@@ -43,6 +43,7 @@ export function useImageJob<T>(
   onResult?: (result: T) => void,
   /** Read the result from the stored task payload (lossless) instead of the `done` event. */
   loadPayload?: (taskId: string) => Promise<T | null>,
+  onProgressDetail?: (extra: unknown) => void,
 ) {
   const [taskId, setTaskId] = useState<string | null>(null);
   const [state, setState] = useState<ImageJobState<T>>(IDLE);
@@ -64,6 +65,7 @@ export function useImageJob<T>(
       const stage = typeof extra.pakunoda_stage === "string" ? extra.pakunoda_stage : null;
       const elapsedS = typeof extra.elapsed_s === "number" ? extra.elapsed_s : null;
       if (cancelled.current) return;
+      onProgressDetail?.(event.extra);
       if (stage !== null && elapsedS !== null) setStageAnchor({ elapsedS, receivedAt: Date.now() });
       else if (stage === null) setStageAnchor(null);
       setState((s) => ({ ...s, pct, msg, stage, elapsedS }));

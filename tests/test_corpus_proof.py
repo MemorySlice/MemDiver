@@ -1,21 +1,10 @@
-"""Corpus-scale key proof: the pure model + the per-run orchestration.
+"""Check the proof model and per-run TLS corpus orchestration.
 
-Covers, in order:
-
-* the two pure helpers whose values are load-bearing —
-  :func:`engine.corpus_proof.derive_key_sizes` (48 / 32, DERIVED) and
-  :func:`engine.corpus_proof.pairing_check` (the atomic-triple assertion);
-* EVERY member of the :data:`engine.corpus_proof.SKIP_REASONS` vocabulary,
-  driven end to end through :func:`app.pipeline.corpus_pcap_runner.prove_run`
-  against a synthetic corpus built here (genuine AES-128-GCM records under keys
-  derived from a known master secret, so a confirmation is a real decryption);
-* the two denominators never collapsing, and the mandatory ``## Not counted``
-  section being complete;
-* a bounded REAL-corpus proof — an actual ``confirmed_by == "pcap"`` hit from a
-  run's own ``run_data/traffic.pcap``.
-
-The real-corpus item is ``requires_dataset`` but deliberately NOT ``slow``:
-only a full-corpus pass earns that marker.
+Use synthetic captures to verify key lengths, keylog-to-capture
+pairing, every skip reason, and successful decryption. Check that
+the report keeps distinct totals for runs and secrets and lists
+the excluded results. The corpus test confirms a known secret
+against its own run capture.
 """
 
 from __future__ import annotations
@@ -292,12 +281,7 @@ def test_derive_key_sizes_rejects_an_empty_secret():
 
 
 def test_key_sizes_reach_brute_force_derived_and_stride_is_one(tmp_path, monkeypatch):
-    """The proof call passes ``key_sizes=(len(secret),)`` and ``stride=1``.
-
-    Pinned by intercepting ``brute_force``: a hardcoded ``(32,)`` proves nothing
-    on the TLS 1.2 half of the corpus, and a stride-4 grid misses the measured
-    boringssl 113858 / wolfssl 30933 offsets.
-    """
+    """Check that the proof uses the logged secret length and a stride of one."""
     from memdiver.app import tools_pipeline
     from memdiver.app.pipeline import corpus_pcap_runner
 
@@ -443,11 +427,7 @@ def test_skip_secret_absent(tmp_path):
 
 
 def test_skip_no_dumps_is_not_secret_absent(tmp_path):
-    """31 corpus runs have a complete keylog and capture but ZERO dumps.
-
-    Calling their secrets "absent" would be a positive claim over bytes that
-    were never read; dropping them would delete 31 runs from the denominator.
-    """
+    """Keep a run with no dumps in the totals and report its skip reason."""
     run_dir = _make_run(tmp_path, dumps=0)
     proof = _prove(run_dir)
     cell = _only(proof)
@@ -851,12 +831,10 @@ def test_engine_corpus_proof_never_imports_app_or_presentation():
 
 @pytest.mark.requires_dataset
 def test_real_run_key_decrypts_its_own_capture():
-    """Bounded, real: one corpus run proven against its OWN traffic.pcap.
+    """Check packet confirmation on one available run per library.
 
-    NOT marked ``slow``: only a full-corpus pass earns that. This walks at most
-    a handful of libraries' first run each and asserts a genuine
-    ``confirmed_by == "pcap"`` -- a real AEAD decryption of really captured
-    bytes, under a key really recovered from a real memory dump.
+    Require real traffic to confirm a key recovered from the matching
+    memory dump. Check the accounting for the sampled runs.
     """
     root = dataset_root()
     if root is None:

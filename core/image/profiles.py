@@ -1,12 +1,10 @@
-"""Kernel-profile (ISF) resolution for memory images (plan D3, task T1.4).
+"""Resolve a kernel profile for a memory image.
 
 A :class:`ProfileChain` asks a fixed sequence of :class:`ProfileProvider`
-objects for the symbol profile of one image: explicit ``isf=`` -> MemDiver ISF
-cache -> analysis-record draft -> pakunoda extraction -> Volatility 3's own
-symbol directories. The first provider that answers wins. A provider answers
-``None`` for "not mine / not found" and never raises for that; the reason is
-kept on the provider (``last_reason``) and in the chain's ``attempts`` so a
-total miss produces one diagnosable error instead of silence.
+objects for an ISF. The default order is an explicit ISF, a selected
+draft, the MemDiver cache, pakunoda extraction, and local Volatility 3
+symbols. The first provider that returns a profile wins. A provider miss
+returns ``None`` and records its reason. Cancellation can stop the chain.
 
 pakunoda (Apache-2.0) and volatility3 are the optional ``memdiver[image]``
 extra and are imported lazily, inside ``resolve``. pakunoda is a third-party
@@ -251,7 +249,10 @@ _PLAUSIBLE_BANNER = re.compile(rb"^Linux version \d+\.\d+\S* \(")
 
 
 def plausible_banners_first(banners: Sequence[bytes]) -> List[bytes]:
-    """``banners`` with real kernel banners first; scan order kept within each group."""
+    """Put strings with a plausible kernel banner prefix first.
+
+    Preserve input order within each group.
+    """
     return sorted(banners, key=lambda b: _PLAUSIBLE_BANNER.match(b) is None)
 
 
@@ -332,11 +333,11 @@ def default_chain(explicit_isf: Optional[Path] = None,
                   cancel: Optional[Callable[[], bool]] = None, *,
                   draft_case_dir: Optional[Path] = None, draft: Optional[str] = None,
                   draft_upto: Optional[str] = None) -> ProfileChain:
-    """The D3 chain: explicit -> cache -> draft -> pakunoda -> vol3 symbol dirs.
+    """Build the default chain of kernel profile providers.
 
-    ``progress`` / ``cancel`` are pakunoda's job controls (stage callback, cancel predicate).
-    A selected draft (``draft_case_dir`` + ``draft``) goes BEFORE the cache: the
-    user asked for that draft, and a cached extraction must not shadow it.
+    Try an explicit ISF first, followed by a selected draft if provided.
+    Then try the cache, pakunoda, and local Volatility symbols. The
+    progress and cancellation callbacks apply to pakunoda extraction.
     """
     selected = DraftProvider(draft_case_dir, draft, draft_upto)
     if draft_case_dir is not None and draft:

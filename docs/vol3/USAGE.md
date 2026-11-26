@@ -42,7 +42,10 @@ Handles LUKS1, LUKS2 and VeraCrypt volumes opened through dm-crypt. Cipher strin
 ### Requirements
 
 - A Linux kernel image and its ISF. x86_64 is the judged architecture (4-level and 5-level paging). AArch64 works only through a third-party Volatility fork.
-- Offsets of `crypt_config` and the device-mapper core structures. Sources, in order: the kernel's own in-memory BTF (trusted only when the symbol walk and all cross-checks pass), an exact entry in the built-in table, `--offsets`. A guessed offset on the key path never produces `proven`.
+- Offsets for `crypt_config` and the device-mapper core. An explicit
+  `--offsets` file takes precedence. Otherwise, the plugin uses validated
+  BTF from the capture when available, then the built-in table. A guessed
+  offset on the key path prevents a proven result.
 - No crypto library. For the page-cache proof the plugin needs the loop or block device pages to be resident.
 
 ### Options
@@ -96,7 +99,30 @@ vol -p "$P" -s symbols --offline -f ubuntu.lime -o out linux.dmcrypt --export cr
 | `Oracle` | the proof label, for example `O1+O2+O3:luks-digest+xfs` |
 | `Offset(V)` | virtual address of the `crypt_config` |
 
-The proof labels combine up to three oracles. `O1`: the key equals round key 0 of the AES schedule inside the transform, or rebuilds the Serpent or Twofish context found there. `O2`: PBKDF2 of the key equals the digest in the LUKS header found in memory. `O3`: ciphertext pages of the backing device decrypt to the resident plaintext page, or to a recognised filesystem head. VeraCrypt has no header digest that memory can check, so it is proven by `O1+O3`. A cascade is proven as a chain: the bottom layer's ciphertext, decrypted bottom to top with each layer's key, must equal the top layer's page cache. A pass proves every layer, with the label `O1+O3:<evidence>:cascade(<n>)` (for example `O1+O3:pagecache-pair:cascade(3)`); a mismatch gives `conflict:pagecache` on all layers; a layer without a key leaves the others `unverified:partial-key`. The `Status` column (verbose) is one of `proven`, `unverified` (optionally `:xts-order`, `:defaulted-offsets` or `:partial-key`), `conflict` (optionally `:pagecache`), `rejected:luks-digest`, `rejected:pagecache` or `none`. `unverified:partial-key` means the AES schedules hold only part of the volume key (tcw, lmk, elephant and `authenc` keep IV-seed, whitening, Elephant or MAC bytes outside every cipher transform); the verbose `Detail` column names what is missing, and only an `O2` or `O3` pass on a full-length key can prove it. `conflict:pagecache` means `O1` passed but the page-cache pair decrypted to noise, which a dirty plaintext page over a stale backing page can cause; such a key is neither proven nor rejected.
+The proof label records the checks that passed.
+
+- **O1, transform state.** Verify the AES key schedule against the candidate
+  key, or rebuild the captured Serpent or Twofish context. The label
+  distinguishes a complete AES context from an encryption-only schedule.
+- **O2, LUKS digest.** Compare the candidate's PBKDF2 digest with the digest
+  in the resident LUKS header for this device.
+- **O3, page cache.** Decrypt a backing-device unit and compare it with
+  resident plaintext. If the first unit is available, a validated filesystem
+  header can also provide evidence.
+
+For a cascade, the plugin decrypts the bottom layer's ciphertext through
+each layer in order. A successful check can prove all layers. The label
+includes the chain depth, for example `O1+O3:pagecache-pair:cascade(3)`.
+A mismatch gives `conflict:pagecache` when the check cannot identify which
+layer is wrong. If a layer lacks a key, the other layers can report
+`unverified:partial-key`.
+
+The verbose `Status` column distinguishes proven, unverified, conflict,
+rejected, and no-key results. The `Detail` column explains the evidence
+or refusal. A partial key can lack bytes such as an IV seed or MAC key
+that the transform does not hold. It takes an O2 or O3 pass on a full-length
+candidate to prove such a key. A page-cache conflict can occur when a
+dirty plaintext page has a stale backing page.
 
 ### Exports
 
@@ -536,11 +562,38 @@ memdiver image sibling-diff ubuntu.lime --isf kernel.isf.json --comm dropbear
 
 ### memdiver vol3 discover
 
-`memdiver vol3 discover` is the blind run: the sibling differential above, then a memory-only oracle over the ranked windows, ending in keys that are PROVEN without any ground truth. Give one sibling group of an image (`--image IMAGE` with `--comm NAME`, `--pids 11642,11653` or `--group N`; also `--isf`, `--include-parent`, `--align-by`, `--no-propagate`, `--top`, `--case DIR`) or N positional `.msl` / `.mdview` dumps. `--source differential|keyscan` (repeatable; default both) chooses the candidate sources. `--oracle-kind`, `--oracle-param KEY=VALUE`, `--oracle-sample PATH`, `--image-sample/--no-image-sample` and `--residue/--no-residue` override the suggested oracle; `--unaligned`, `--length BYTES`, `--budget SECONDS` (per member) and `--max-regions` bound the sweep. `--synthesize NAME` also emits plugin `NAME` from the proven keys of every member except `--hold-out PID`, which proves it (`--synth-case`, `-s DIR`, `--vol-bin`, `--vol-python` go to the synthesis). `--include-keys` adds the key bytes to the rows (default: `key_id` and `fingerprint` only); `--json` prints the payload without the stderr summary.
+Use `memdiver vol3 discover` to compare a group of process captures and
+verify candidates with a memory-only oracle. The command does not need a
+ground-truth key.
 
-`--hold-out` takes a member id: the 0-based dump index with N dumps, the PID with `--image`. It also accepts the process PID of a `.msl` / `.mdview` member when exactly one member has it; a value that is both an index and a PID selects the index. The synthesis result carries `synthesis.plugin_path`, and the CLI prints that path on stderr. Without `--synth-case` the plugin is written to a system temp directory: move it out of there when it was derived from private data.
+- Supply positional `.msl` or `.mdview` captures. For one memory image, use
+  `--image IMAGE` and select a group with `--comm`, `--pids`, or `--group`.
+  The image options also include `--isf`, `--include-parent`, `--align-by`,
+  `--no-propagate`, `--top`, and `--case`.
+- Use `--source differential|keyscan` to choose candidate sources. Repeat
+  the option to select both, which is the default. Set `--length`, the
+  per-member `--budget`, and `--max-regions` to bound the search. Use
+  `--unaligned` to allow unaligned candidates.
+- Use `--oracle-kind`, `--oracle-param`, and `--oracle-sample` to override
+  the suggested verifier. The image-sample and residue flags control which
+  evidence sources discovery can use.
+- Use `--synthesize NAME` to build a plugin from the verified findings.
+  Select the verification member with `--hold-out`. On an image, this is a
+  PID. For positional captures, use the zero-based index. A captured PID
+  also works when it identifies one member and does not match an index.
+- By default the rows contain `key_id` and `fingerprint`. Use
+  `--include-keys` to include key bytes. Use `--json` to suppress the
+  summary on stderr.
 
-Windows targets: on a minidump-derived `.msl`, pointer paths are searched in a fixed 0x800-byte window. The library function `windows_heap_bounded_member(source)` (`engine/pointer_alignment.py`; not on the CLI or API) bounds them by real Windows heap blocks instead, and synthesis tries those bounded stages first. On real Windows OpenSSH dumps the bounded search finds no module-rooted path (the object chain above each key is referenced only from thread stacks; the window paths that prove are adjacency paths that rely on the same allocation order in every session). See [Pointer paths on minidump .msl](../user_guide/heap.md#pointer-paths-on-minidump-msl).
+The result records the plugin path in `synthesis.plugin_path`. Set
+`--synth-case` to place it in a case. Otherwise it is in a temporary
+directory. Synthesis also accepts `-s DIR`, `--vol-bin`, and
+`--vol-python`.
+
+Windows minidump slices can use decoded heap blocks to constrain pointer
+paths. The fallback uses a fixed 0x800-byte window. See
+[Pointer paths on minidump .msl](../user_guide/heap.md#pointer-paths-on-minidump-msl)
+for the distinction and the recorded validation results.
 
 ```bash
 memdiver vol3 discover --image ubuntu.lime --isf kernel.isf.json --comm dropbear \
@@ -700,7 +753,34 @@ Measured 2026-11-20 on capture v2b, the Dropbear group (4 forked sessions), `--c
 
 `--synthesize-dir DIR` learns a plugin from the blind keys of every member except the held-out one and proves it on the held-out member (see [Synthesis](SYNTHESIS.md)). It never overwrites: an existing target gives a refused row `output_exists`, checked before discovery starts.
 
-Keys of different members normally pair by their slot in the differential (rank and offset). Minidump slices (Windows) have no heap MemDiver parses, so the same key lands in a different region in each process; when no slot is proven in every learner (or the plugin builder refuses the rank slot's keys), the keys pair by shared pointer path instead: two keys are one label when the same module-rooted path (module, root offset, hops, final offset) reaches both (an AES key and its word-swapped form count as one key). A member with two keys that no common path tells apart is refused with `discover.ambiguous_pointer_path`. The `plugin` row's `Detail` ends with `pairing rank` or `pairing pointer_path`. When every learner is a Windows minidump `.msl` whose segment / NT heap parses, the pointer pairing first uses the heap's real blocks: heap-bounded module-rooted paths, then heap-bounded value-rooted paths (static-data anchors such as OpenSSH's `sshenc.cipher` pointer into ssh.exe's cipher table, `[ssh.exe+X]@T+0x18 -> key+0x0`), and only then the 0x800-window module paths. A static anchor that reaches several keys of every learner alike (both directions of one cipher) makes ONE label (the summary's slot names `keys_per_learner` and `peer_key_ids`; the plugin finds and proves all of them); learners holding different numbers of such keys are refused with `discover.ambiguous_static_anchor` and fall back to the window. The summary's `pointer_path.root_kind` is `module`, `value` or `module_window` (the bounded stages' reason under `heap_bounded`); on every other input the pairing and its summary are unchanged. keyscan's unverified OpenSSH `chacha_ctx` halves (OpenSSH's own ChaCha20, no cached key-stream block) are joined into the 64-byte `chacha20-poly1305@openssh.com` key and proven by packet residue (CLI: not with `--no-residue`).
+Discovery first tries to pair candidates by rank and offset in the
+differential. If no common rank slot passes verification in every learner,
+or the plugin builder rejects that slot, discovery tries shared pointer
+paths. An AES key and its word-swapped representation count as one key.
+The plugin row reports `pairing rank` or `pairing pointer_path` in `Detail`.
+
+When every learner is a Windows minidump slice with a parsed heap,
+discovery tries these paths in order:
+
+1. Module-rooted paths bounded by decoded heap blocks.
+2. Value-rooted paths bounded by decoded heap blocks. A static-data anchor,
+   such as OpenSSH's pointer to a cipher table entry, can identify a group
+   of corresponding keys.
+3. Module-rooted paths bounded by a 0x800-byte window.
+
+The summary reports `pointer_path.root_kind` as `module`, `value`, or
+`module_window`. See `heap_bounded` for the bounded-stage results. When a
+static anchor reaches the same number of keys in every learner, one label
+represents the group. See `keys_per_learner` and `peer_key_ids` in the slot.
+If learner counts differ, discovery records
+`discover.ambiguous_static_anchor` and tries the window. If no common path
+can distinguish keys in one member, it refuses the result with
+`discover.ambiguous_pointer_path`.
+
+For OpenSSH ChaCha20-Poly1305, discovery can join unverified halves reported
+by keyscan and verify the 64-byte key against packet residue. Use
+`--no-residue` to disable that verification.
+
 
 ### Limits
 

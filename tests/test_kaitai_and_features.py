@@ -364,16 +364,11 @@ class TestArchitectEndpoints:
         assert resp.json()["category"] == "PRECONDITION", resp.text
 
     def test_export_yara(self, client):
-        """The exported rule must actually COMPILE, not merely return 200.
+        """Check that a YARA export compiles and matches its sample.
 
-        This test previously posted ``wildcard_hex``/``byte_length`` -- key names
-        that exist nowhere in the product (``PatternGenerator.generate`` emits
-        ``wildcard_pattern`` and ``length``, which is what the frontend reads).
-        The exporter therefore saw no byte string and emitted ``$key = {  }``:
-        an UNCOMPILABLE rule that this test passed anyway, because asserting
-        ``status_code == 200`` and ``"content" in data`` cannot tell a valid
-        detector from an empty one. Compiling the result is the assertion that
-        makes the endpoint's output meaningful.
+        Submit the same wildcard pattern and length fields that the pattern
+        generator emits. Compile the returned source with libyara and check
+        the expected match.
         """
         import yara
 

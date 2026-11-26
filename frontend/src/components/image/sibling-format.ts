@@ -2,7 +2,7 @@ import type { SiblingGroup, SiblingMember } from "@/api/image-siblings";
 
 const BUILD_ID_SHORT_LENGTH = 8;
 
-/** The first hex digits of an ELF build-id, enough to tell binaries apart; `null` when unknown. */
+/** Shorten an ELF build ID for display. Return `null` if the ID is unknown. */
 export const shortBuildId = (buildId: string | null | undefined): string | null =>
   buildId ? buildId.slice(0, BUILD_ID_SHORT_LENGTH) : null;
 

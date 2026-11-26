@@ -1,17 +1,4 @@
-"""Report-artifact writers for the pipeline producers.
-
-These compose engine result data (``result.to_dict()``) with the pure
-text/HTML builders in :mod:`memdiver.presentation.reports` and perform the
-file IO. They live in the ``app`` layer — the use-case layer that is allowed
-to depend on both ``engine`` (down) and ``presentation`` (side) — so the
-engine modules stay pure compute and never import *up* into presentation.
-
-Relocated here from ``engine/{nsweep,auto_floor,candidate_stats}.py`` to break
-the ``engine → presentation`` layering cycle (P1.2). Output is byte-for-byte
-identical to the pre-relocation writers; ``report.json`` in particular keeps
-``headline`` in its original key position (it is read back by the pipeline
-runner and consumed by the frontend).
-"""
+"""Write analysis reports and render their presentation text."""
 
 from __future__ import annotations
 
@@ -42,12 +29,10 @@ def write_nsweep_artifacts(
     *,
     headline: Optional[str] = None,
 ) -> dict:
-    """Write report.json, report.md, report.html under ``output_dir``.
+    """Write the JSON, Markdown, and HTML sample-count reports.
 
-    ``headline`` (the presentation one-liner) is computed once by the caller
-    and re-injected into ``report.json`` at its original key position so the
-    file stays byte-identical to the pre-relocation writer even though
-    ``NSweepResult.to_dict()`` is now pure (headline-free).
+    Use *headline* when supplied. Otherwise derive it from
+    the result. Return the paths of the three files.
     """
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)

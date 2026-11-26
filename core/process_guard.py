@@ -1,50 +1,9 @@
-"""Parent-death watchdog for the helper processes MemDiver spawns.
+"""Stop helper processes when their original parent exits.
 
-``api.services.task_manager`` keeps two long-lived children alive for the whole
-app lifetime: a spawn :class:`~concurrent.futures.ProcessPoolExecutor` and a
-single :class:`multiprocessing.managers.SyncManager` that mints the progress
-queues and cancel events crossing the process boundary. Both are *supposed* to
-die with the server, and under a graceful shutdown they do.
-
-Under ``SIGKILL`` they do not, and the Manager is the bad one. CPython starts
-its server child without ``daemon=True`` and
-:meth:`multiprocessing.managers.Server.serve_forever` has no parent-liveness
-check, so a killed parent leaves a Manager that waits on an AF_UNIX socket
-nobody will ever connect to again, forever. It is not even visibly wrong: the
-process is idle and silent. Measured on one developer machine before this
-module existed: 8 orphaned manager processes reparented away from their dead
-owner, the oldest 18 days old, plus 147 abandoned ``pymp-*`` temp directories
-under the per-user temp root, one per orphan that had ever been created.
-
-The fix rides on the one public hook CPython already plumbs into that child.
-:meth:`multiprocessing.managers.BaseManager.start` takes
-``initializer``/``initargs`` and ``BaseManager._run_server`` calls the
-initializer *inside the manager child, before the server object exists*.
-:class:`~concurrent.futures.ProcessPoolExecutor` accepts the same pair. So one
-module-level function, :func:`guard_child_process`, can be handed to both and
-arm a watchdog thread that notices the parent's death and exits the child.
-
-:meth:`multiprocessing.context.BaseContext.Manager` is hardcoded to
-``SyncManager(ctx=self)`` followed by a bare ``start()`` and exposes no way to
-pass an initializer, so :func:`start_guarded_sync_manager` inlines those two
-lines rather than going through ``ctx.Manager()``.
-
-This module lives in ``core`` because it has to be importable *early*, from a
-freshly spawned interpreter, before any MemDiver subsystem is set up, and
-``core`` is the only layer low enough to sit under every caller that needs it
-(``app`` already pulls ``engine``). That is the whole reason; ``core`` is not
-otherwise special here and is not dependency-free (``core.entropy`` and
-``core.variance`` import numpy).
-
-NOTE - measured import cost. Handing this module's function to a spawn
-``initializer=`` does not give the child a cheap import. The child imports
-``memdiver.core.process_guard``, which executes the parent ``memdiver``
-package first, and ``memdiver/__init__.py`` is an eager public-API facade:
-measured 0.48 s and 874 modules (numpy, polars, duckdb, ibis included), about
-87 MB of RSS the Manager child would otherwise never pay. The root cause is
-that facade, not this module; making it lazy (PEP 562 module ``__getattr__``)
-is the fix if the cost ever starts to matter. Pool workers under ``engine``
-already import ``memdiver``, so they pay nothing extra.
+Use the process initializer to start a watchdog in the child.
+On platforms with process reparenting, a changed parent ID triggers
+cleanup and exit. The guarded synchronization manager installs
+the same initializer before starting its server.
 """
 
 from __future__ import annotations
@@ -73,20 +32,10 @@ DEFAULT_POLL_INTERVAL_S: float = 5.0
 
 
 def _terminate_orphan() -> None:
-    """Exit the current process, running multiprocessing's exit finalizers first.
+    """Run multiprocessing exit finalizers, then exit the process.
 
-    The finalizer pass is not optional housekeeping. A bare :func:`os._exit`
-    would end the orphan but leak its ``pymp-*`` directory, which is exactly
-    half the observed damage: the process count would drop to zero and the
-    directory litter would keep growing. That directory is removed by a
-    :class:`multiprocessing.util.Finalize` registered inside
-    ``multiprocessing.util.get_temp_dir()`` (the manager child calls it when it
-    mints its own listener address), and that finalizer only ever runs via the
-    ``atexit``-registered ``_exit_function``.
-
-    ``os._exit`` rather than ``sys.exit`` because this runs on a watchdog
-    thread, where ``SystemExit`` would unwind that thread and leave the server
-    loop on the main thread running.
+    The finalizers can remove the manager's temporary socket directory.
+    Exit from the watchdog thread with ``os._exit`` to stop the process.
     """
     try:
         # Private, and absent from typeshed's stub, but it is the only
@@ -129,15 +78,9 @@ def install_parent_death_watchdog(
     _getppid: Callable[[], int] = os.getppid,
     _on_orphan: Callable[[], None] = _terminate_orphan,
 ) -> Optional[threading.Thread]:
-    """Arm a daemon thread that exits this process when its parent dies.
+    """Start a daemon thread to watch the original parent process ID.
 
-    Returns the watcher thread, or ``None`` if no watchdog was installed. The
-    leading-underscore arguments are test seams: they let the reparenting and
-    the exit be exercised in-process without a real kill.
-
-    This function never raises. It is called as a spawn initializer, where an
-    escaping exception aborts the child while the parent is still blocked in
-    ``reader.recv()`` waiting for an address that will now never arrive.
+    Return the thread, or ``None`` on Windows or if setup fails.
     """
     if sys.platform == "win32":
         # Windows has no reparenting and no AF_UNIX listener directory, so
@@ -161,26 +104,14 @@ def install_parent_death_watchdog(
 
 
 def guard_child_process() -> None:
-    """Spawn-initializer entry point: arm the watchdog in this child.
-
-    Must stay module-level: ``spawn`` pickles the initializer by reference, so
-    a nested function or a lambda would fail to resolve in the child, which
-    surfaces as the parent hanging in ``reader.recv()`` rather than as a
-    readable error.
-
-    No try/except here - :func:`install_parent_death_watchdog` is total by
-    construction and absorbs its own failures.
-    """
+    """Install the parent-death watchdog in a spawned child."""
     install_parent_death_watchdog()
 
 
 def start_guarded_sync_manager(ctx) -> SyncManager:
-    """``ctx.Manager()`` with a parent-death watchdog armed in the child.
+    """Start a synchronization manager with the watchdog initializer.
 
-    Inlines what :meth:`multiprocessing.context.BaseContext.Manager` does, so
-    that ``initializer=`` can be passed to ``start()``. ``BaseManager.__init__``
-    accepts ``ctx=``, so the caller's start method (spawn) is honoured exactly
-    as ``ctx.Manager()`` honours it.
+    Use the caller's multiprocessing context.
     """
     manager = SyncManager(ctx=ctx)
     manager.start(initializer=guard_child_process)

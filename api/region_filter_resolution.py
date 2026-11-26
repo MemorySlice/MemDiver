@@ -1,17 +1,8 @@
-"""Which region view filter an analysis request runs under.
+"""Resolve the analysis region filter sent with a REST request.
 
-ONE rule, applied at every REST entry point that accepts ``region_filter``:
-
-1. The request set ``region_filter`` explicitly -> that value wins. This
-   includes ``"all"`` and ``null``, both of which mean "no filter" (the model
-   validator has already normalised ``"all"`` to ``None``).
-2. Otherwise, the request names a saved session (``session_name``) -> that
-   session's persisted ``region_filter`` applies.
-3. Otherwise -> no filter (the historical behaviour).
-
-"Set explicitly" is pydantic's ``model_fields_set``: a field the client sent,
-as opposed to one left at its default. That is the only way to tell an
-explicit ``"all"`` (normalised to ``None``) from an omitted field.
+Use an explicit filter first. Sending all regions or null clears a
+saved filter for this request. When the field is omitted, use the
+named session's filter if there is one.
 """
 
 from __future__ import annotations
@@ -60,12 +51,11 @@ def _default_session_dir() -> Path:
 def request_region_filter(
     request: Any, session_dir: Optional[Path] = None,
 ) -> Optional[str]:
-    """Resolve the filter for a request carrying ``RegionFilterFields``.
+    """Return the canonical region filter for the request.
 
-    Only touches the session store when the request did NOT set the field and
-    DID name a session, so an unfiltered request without ``session_name`` is
-    exactly as cheap as before. ``session_dir`` defaults to the API settings'
-    session directory.
+    Read the session store only if the request omitted the filter
+    and named a session. Use the configured session directory
+    unless *session_dir* is supplied.
     """
     explicitly_set = "region_filter" in getattr(request, "model_fields_set", set())
     session_name = getattr(request, "session_name", None)

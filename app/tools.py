@@ -1,8 +1,4 @@
-"""Pure tool functions for MemDiver — dataset discovery and analysis.
-
-Each function takes a ToolSession + explicit params and returns a dict.
-The MCP server and future web gateway both call these directly.
-"""
+"""Scan datasets, run analysis, and import dumps for a tool session."""
 
 import logging
 from pathlib import Path
@@ -30,16 +26,11 @@ def scan_dataset(
     keylog_filename: str = "keylog.csv",
     protocols: Optional[List[str]] = None,
 ) -> dict:
-    """Scan a dataset directory for available protocols, libraries, and phases.
+    """Scan a dataset directory for protocols, libraries, and lifecycle phases.
 
-    The payload is :func:`engine.serializer.serialize_dataset_info` applied to
-    the :class:`core.discovery.DatasetInfo` produced by the scan, so it also
-    carries the packet-capture inventory: ``runs_with_capture`` (how many runs
-    own a capture) and ``captures`` (per ``"ver/scenario/library"`` counts).
-    Both ride the existing return dict — no new producer, no new capability.
-
-    ``session.set_dataset`` raises :class:`FileNotFoundServiceError` for a
-    missing root; that propagates to the caller's transport funnel.
+    The result includes the number of runs with a packet capture and the
+    capture counts by version, scenario, and library. Raise
+    :class:`FileNotFoundServiceError` if the root is missing.
     """
     session.set_dataset(root)
     return session.get_or_scan(keylog_filename, protocols)
@@ -363,6 +354,6 @@ def _import_key_material(key_material: Optional[dict], key_file: Optional[str],
 
 
 def _is_key_error(exc: ValueError) -> bool:
-    """True for the importer's missing/wrong-key materialize refusals."""
+    """Return true for the importer's missing/wrong-key materialize refusals."""
     text = str(exc)
     return "key material required" in text or "decryption failed" in text

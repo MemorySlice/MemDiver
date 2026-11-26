@@ -1,4 +1,4 @@
-"""Consensus (region-report + incremental Welford session) CLI commands, extracted from cli.main (P3.1)."""
+"""Compare multiple captures or manage an incremental consensus session."""
 
 import argparse
 import json
@@ -82,16 +82,11 @@ def _payload_alignment_diagnostics(payload: dict) -> list:
 
 
 def _cmd_consensus(args: argparse.Namespace) -> int:
-    """Build consensus matrix from dump files and output region analysis.
+    """Build consensus from the dumps and report regions and byte classes.
 
-    NOTE(single-source): the CLI ``consensus`` command is a REGION-REPORT
-    surface (volatile/static/aligned regions + optional convergence), distinct
-    from the pipeline-origination ``app.tools_pipeline.consensus`` producer the
-    MCP ``consensus`` tool uses (which writes ``variance.npy`` / ``reference.bin``
-    to feed ``search_reduce``). Both already share the ONE compute leaf,
-    ``engine.consensus_service.build_consensus`` (called below with the same
-    key-material + ``on_source`` contract), so there is no forked orchestration
-    to collapse here — only the per-surface region/artifact shaping differs.
+    Use the shared consensus builder. The output is a region summary.
+    Incremental sessions and pipeline runs have their own state and
+    artifact commands.
     """
     from memdiver.engine.cohorts import require_single_cohort
     from memdiver.engine.consensus_service import build_consensus
@@ -587,18 +582,10 @@ def _consensus_finalize_scudo(state: dict, args: argparse.Namespace) -> int:
 
 
 def _cmd_consensus_window(args: argparse.Namespace) -> int:
-    """Read ONE window in every dump at the address the consensus aligned.
+    """Read corresponding ranges from each dump in an aligned window.
 
-    The terminal sibling of ``POST /api/analysis/consensus/aligned-window`` and
-    the MCP ``aligned_window`` tool — the same
-    ``app.tools_consensus.aligned_window_result`` producer, so the slab -> VA ->
-    navigable-offset arithmetic exists in exactly one place and the CLI cannot
-    grow a second, differently-wrong copy of it.
-
-    The decrypt flags apply to EVERY dump here (one process, one operator, one
-    keyring is the terminal case); the per-dump ``key_material_by_path``
-    channel the producer takes is exercised by the web and MCP surfaces, where
-    a request really can mix differently-keyed containers.
+    Use the shared service to resolve the window coordinates.
+    The command's decryption options apply to every supplied dump.
     """
     from memdiver.app.composition import build_tool_session, has_key_material
     from memdiver.app.tools_consensus import aligned_window_result
@@ -671,21 +658,14 @@ def _cmd_consensus_reference(args: argparse.Namespace) -> int:
 
 
 def _cmd_consensus_regions(args: argparse.Namespace) -> int:
-    """List EVERY occurrence of a consensus class, paginated and jumpable.
+    """List regions in the selected consensus byte classes.
 
-    The terminal sibling of ``POST /api/analysis/consensus/regions`` and the
-    MCP ``consensus_regions`` tool — the same
-    ``app.tools_consensus.class_regions_result`` producer, so the slab -> VA ->
-    navigable-offset arithmetic exists in exactly one place.
+    The default query selects all non-invariant classes together. In one
+    measurement, a 48-byte TLS secret included 22 key-candidate bytes,
+    18 pointer-class bytes, and 8 structural bytes. A single class
+    query can split such a range.
 
-    ``--classes`` omitted is the NON-INVARIANT UNION, not "key_candidate": real
-    key material is class-MIXED (a measured 48-byte TLS 1.2 secret is 22
-    KEY_CANDIDATE + 18 POINTER + 8 STRUCTURAL bytes), so a per-class query
-    shatters a real secret into shards no ``--min-length`` keeps.
-
-    The decrypt flags apply to the anchor dump here (one process, one operator,
-    one keyring is the terminal case); the per-dump ``key_material_by_path``
-    channel the producer takes is exercised by the web and MCP surfaces.
+    The decryption options apply to the anchor dump.
     """
     from memdiver.app.composition import build_tool_session, has_key_material
     from memdiver.app.tools_consensus import class_regions_result

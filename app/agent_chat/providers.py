@@ -1,15 +1,8 @@
-"""Model-provider presets of the agent chat (pure data; the environment is injected).
+"""Provide server-side presets for agent chat.
 
-``anthropic`` is the existing Claude Agent SDK path; every other preset speaks the
-OpenAI-compatible Chat Completions protocol. This module imports only the standard
-library so :mod:`contracts` can import it (not the other way round).
-
-Security: :func:`resolve_endpoint` is server-side only. Its result (base URL and API
-key) is never serialized; :func:`provider_public_info` is what the browser sees.
-
-Default prices are USD per 1M tokens, **as of 2026-11**. They ignore cached-input
-discounts, so the budget overestimates the real cost (errs safe). DeepSeek uses its
-peak-hour prices for the same reason.
+The Claude SDK preset uses the SDK. The other presets use a
+Chat Completions-compatible endpoint. Endpoint settings and keys
+are resolved on the server. Public provider metadata omits them.
 """
 
 from __future__ import annotations
@@ -34,7 +27,7 @@ PLACEHOLDER_API_KEY = "not-needed"
 
 @dataclass(frozen=True)
 class ProviderPreset:
-    """One selectable provider: where it lives, how to talk to it, what it costs."""
+    """Describe a selectable model provider and its defaults."""
 
     id: str
     kind: str
@@ -99,7 +92,7 @@ PROVIDER_IDS = tuple(PROVIDERS)
 
 
 def get_preset(provider_id: str) -> ProviderPreset:
-    """The preset named ``provider_id``, or ``ValueError``."""
+    """Return the named preset, or raise ``ValueError``."""
     try:
         return PROVIDERS[provider_id]
     except (KeyError, TypeError):
@@ -120,7 +113,10 @@ def _unavailable_reason(preset: ProviderPreset, env: Mapping[str, str]) -> Optio
 
 def provider_availability(preset: ProviderPreset,
                           env: Mapping[str, str]) -> Tuple[bool, Optional[str]]:
-    """``(available, reason)``; ``anthropic`` is always True (the API checks the SDK)."""
+    """Return availability and a reason if the provider is disabled.
+
+    The SDK preset is available here. The API checks for the SDK separately.
+    """
     if preset.kind == KIND_CLAUDE_SDK:
         return True, None
     reason = _unavailable_reason(preset, env)
@@ -143,7 +139,7 @@ def resolve_endpoint(preset: ProviderPreset, env: Mapping[str, str]) -> Tuple[st
 
 
 def provider_public_info(preset: ProviderPreset, env: Mapping[str, str]) -> Dict[str, Any]:
-    """What the browser may see about a preset: never the base URL or the key."""
+    """Return the provider metadata exposed to the browser."""
     available, reason = provider_availability(preset, env)
     return {
         "id": preset.id, "kind": preset.kind, "default_model": preset.default_model,
@@ -156,7 +152,7 @@ def provider_public_info(preset: ProviderPreset, env: Mapping[str, str]) -> Dict
 
 
 def price_known(preset: ProviderPreset, prices: Tuple[float, float]) -> bool:
-    """Whether a cost estimate with ``prices`` means anything (local or all-zero: no)."""
+    """Check for a nonlocal provider and at least one positive price."""
     return not preset.local and any(p > 0 for p in prices)
 
 

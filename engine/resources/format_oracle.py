@@ -74,7 +74,7 @@ def format_module(kind: str) -> Any:
 
 
 def module_is_unique(module: Any) -> bool:
-    """Whether the format's built oracle declares ``unique`` (one key per sample).
+    """Check whether the format's built oracle declares ``unique`` (one key per sample).
 
     ``unique`` is an attribute of the BUILT oracle (see the format contract);
     every in-repo format sets it as a class attribute, so the module's classes
@@ -224,13 +224,11 @@ def _luks_sample(module: Any, path: Path) -> bytes:
 
 
 def load_format_sample(kind: str, sample_path: "str | Path") -> bytes:
-    """Read *sample_path* as the evidence for format *kind*.
+    """Load evidence for a format oracle from a file or supported vault directory.
 
-    A path holding a ready ``make_sample`` blob is used as is. For two formats
-    the natural artefact is packed here so nobody has to run ``make_sample`` by
-    hand: a gocryptfs vault directory or content file (``gocryptfs.conf`` found
-    in the vault root), and a raw LUKS1/LUKS2 header. Every other format's
-    sample is the file's bytes.
+    Accept packed samples. Pack a gocryptfs vault or content file with
+    its vault configuration. Pack raw LUKS headers for the LUKS oracle.
+    Other formats receive the file bytes.
     """
     module = format_module(kind)
     path = Path(sample_path).expanduser()

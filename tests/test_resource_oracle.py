@@ -163,15 +163,7 @@ def test_empty_resource_never_confirms():
 
 @pytest.mark.parametrize("bad_cap", [0, -1])
 def test_build_oracle_rejects_a_challenge_cap_below_one(tmp_path, bad_cap):
-    """``max_challenges`` below 1 is refused, never reinterpreted.
-
-    Guards the exact regression the fix at ``builtin_oracle.build_oracle``
-    closed: the old ``int(raw_cap) if raw_cap else None`` made a cap of ``0``
-    *falsy*, so "verify nothing" silently became "uncapped", while ``-1``
-    reached ``challenges[:-1]`` and dropped the tail of the challenge list. Both
-    produce this codebase's signature failure mode -- a real key reported as
-    "0 confirmed" by a run that looks successful -- so both must raise.
-    """
+    """Reject zero and negative challenge limits at oracle construction."""
     from memdiver.engine.resources.builtin_oracle import build_oracle
 
     capture = tmp_path / "capture.pcap"
@@ -190,13 +182,9 @@ def test_build_oracle_rejects_a_challenge_cap_below_one(tmp_path, bad_cap):
 
 
 def test_build_oracle_distinguishes_an_absent_cap_from_a_cap_of_zero():
-    """Omitting the key -- the one legitimate way to be uncapped -- still works.
+    """Use the full challenge stream when the challenge limit is omitted.
 
-    The counterpart to the rejection above, and the half the old truthiness test
-    could not tell apart: with no ``max_challenges`` key the whole challenge
-    stream survives, while a valid cap truncates to exactly that many. Uses a
-    throwaway resource type so the assertion is on the challenge accounting
-    itself rather than on a pcap fixture.
+    A positive limit keeps exactly that many challenges in the fixture.
     """
     from memdiver.engine.resources import builtin_oracle
 
@@ -225,15 +213,7 @@ def test_build_oracle_distinguishes_an_absent_cap_from_a_cap_of_zero():
 
 @pytest.mark.parametrize("bad_cap", [0, -1])
 def test_build_oracle_rejects_a_record_cap_below_one(tmp_path, bad_cap):
-    """``max_records_per_direction`` below 1 is refused at the same entry point.
-
-    The twin of the ``max_challenges`` guard above, and the half that was
-    missing: the record cap was passed straight through ``int(...)`` into
-    ``TlsPcapResource``, which did not check it either, so a config-file-driven
-    oracle (an ``oracle.toml`` with ``max_records_per_direction = 0``) emitted
-    zero records and reported a real key as "0 confirmed". The producer layer
-    guards both caps, but a TOML oracle never passes through a producer.
-    """
+    """Reject zero and negative per-direction record limits at oracle construction."""
     from memdiver.engine.resources.builtin_oracle import build_oracle
 
     capture = tmp_path / "capture.pcap"
@@ -252,12 +232,9 @@ def test_build_oracle_rejects_a_record_cap_below_one(tmp_path, bad_cap):
 
 
 def test_build_oracle_distinguishes_an_absent_record_cap_from_a_cap_of_zero(tmp_path):
-    """Omitting the record cap leaves the resource default in force.
+    """Use the resource default when the record limit is omitted.
 
-    The non-vacuity companion to the rejection above (mirroring the
-    ``max_challenges`` pair): proves the guard rejects a *value*, not the key's
-    presence, and that a legitimate cap still reaches the resource. Asserted on
-    the resource the factory builds, so no pcap needs to parse.
+    A positive limit is forwarded to the resource.
     """
     from memdiver.engine.resources.builtin_oracle import build_resource
 
@@ -273,15 +250,7 @@ def test_build_oracle_distinguishes_an_absent_record_cap_from_a_cap_of_zero(tmp_
 
 
 def test_both_cap_layers_agree_on_the_bound_and_the_wording():
-    """The oracle-loader guard and the producer guard must not drift apart.
-
-    Two layers reject the same mistake -- ``builtin_oracle`` for a
-    config-driven oracle, ``app.tools_pipeline._validate_pcap_caps`` for every
-    surface's producer -- and a user who hits one and then the other must read
-    the same sentence. Compared for exact equality on the same cap name, so a
-    reworded or re-bounded message on either side fails here rather than
-    quietly producing two dialects of the same error.
-    """
+    """Check that producer and oracle configuration reject invalid limits consistently."""
     from memdiver.app.tools_pipeline import _validate_pcap_caps
     from memdiver.core.service_errors import CapabilityError
     from memdiver.engine.resources.builtin_oracle import _require_positive_cap
@@ -295,11 +264,7 @@ def test_both_cap_layers_agree_on_the_bound_and_the_wording():
 
 
 def test_a_valid_cap_passes_through_and_none_means_uncapped():
-    """The helper converts, it does not merely check -- and ``None`` survives.
-
-    ``None`` is the only legitimate way to say "no cap supplied"; turning it
-    into a number here would silently impose a cap the caller never asked for.
-    """
+    """Convert valid limit values and preserve an omitted limit as None."""
     from memdiver.engine.resources.builtin_oracle import _require_positive_cap
 
     assert _require_positive_cap("max_challenges", None) is None

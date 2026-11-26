@@ -384,13 +384,10 @@ def test_parse_with_status_still_reports_the_structural_diagnostics(caplog):
 # --------------------------------------------------------------------------- #
 
 def test_an_unrecognised_secret_type_is_malformed_not_merely_filtered():
-    """REGRESSION: a wholly corrupted key log reported ``ok`` with zero secrets.
+    """Count an unrecognized key-log label as malformed.
 
-    ``_is_well_formed_keylog_line`` checked the two hex fields but never the
-    type token, while ``_parse_line`` rejects the line on exactly that token. So
-    every garbled type was classified "well formed, filtered by the template"
-    and the file came back ``ok`` — and ``ok`` means "this session really did
-    log this many secrets", i.e. a genuine zero.
+    Supply three rows with invalid labels and valid hex fields. Check
+    partial status and a malformed count of three.
     """
     path = _write_real_shape_csv([
         f"CLIENT_TRAFFIC_SECRET_0garbage1 {_CR_HEX} {_SECRET_HEX}",
@@ -434,11 +431,9 @@ def test_a_filtered_type_and_an_unknown_type_are_told_apart():
 # --------------------------------------------------------------------------- #
 
 def test_a_mid_parse_failure_never_reports_clean_counters(monkeypatch, caplog):
-    """REGRESSION: two genuinely lost secrets both read as ``rows_malformed=0``.
+    """Count the record lost when parsing stops partway through.
 
-    The exception path returned the counters accumulated before the failure, so
-    a truncated read handed back numbers a consumer reads as a clean parse. The
-    row that was lost is charged, so the damage is at least visible.
+    Check partial status, one available secret, and one malformed row.
     """
     path = _write_real_shape_csv([
         f"CLIENT_RANDOM {_CR_HEX} {_SECRET_HEX}",

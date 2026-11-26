@@ -1,9 +1,9 @@
-"""PEM private-key scanner: ``-----BEGIN <X> PRIVATE KEY-----`` ... ``-----END <X> PRIVATE KEY-----``.
+"""Find private-key PEM blocks and report evidence from their bodies.
 
-Finds RSA / EC / DSA / OPENSSH / ENCRYPTED / plain PKCS#8 ``PRIVATE KEY`` blocks in
-any buffer, base64-decodes the body and checks it: RSA (PKCS#1) and plain PKCS#8
-bodies go through the :mod:`.rsa_der` parser (``n == p * q``); OpenSSH keys must carry
-the ``openssh-key-v1`` magic; other kinds just have to decode. The match covers the PEM text.
+Check matching PEM delimiters, then try to decode the Base64 body.
+For RSA and plain PKCS#8, try the RSA structure checks. For OpenSSH,
+check the format marker. Preserve delimiter matches with
+undecodable or unverified bodies at lower confidence.
 """
 
 import base64
@@ -66,7 +66,7 @@ def _pem_match(data: Any, m: "re.Match[bytes]") -> Match:
 
 
 def find_pem_private_keys(data: Any) -> List[Match]:
-    """Every PEM private-key block in *data*, ordered by offset."""
+    """Return PEM delimiter matches with body-check results in offset order."""
     return [_pem_match(data, m) for m in _PEM.finditer(data)]
 
 

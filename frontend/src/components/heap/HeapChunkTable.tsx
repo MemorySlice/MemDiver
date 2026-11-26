@@ -1,3 +1,5 @@
+import { heapClassLabel, heapUnit, useHeapAllocator } from "@/components/heap/heap-vocabulary";
+import { chunkAllocator } from "./chunk-fields";
 /**
  * The paged, filtered, virtualized chunk table of the heap panel.
  *
@@ -78,6 +80,8 @@ export function HeapChunkTable({ dumpPath }: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- needsFetch is deliberately read, not a trigger
   }, [dumpPath, pageKey, page, view, reset, inFlight]);
 
+  const allocator = useHeapAllocator(dumpPath);
+  const unit = heapUnit(allocator);
   const chunks = response?.chunks ?? [];
   const pages = Math.max(1, response?.pages ?? 1);
 
@@ -108,15 +112,15 @@ export function HeapChunkTable({ dumpPath }: Props) {
         <span role="columnheader">{t("chunks.columns.offset")}</span>
         <span role="columnheader" className="text-right">{t("chunks.columns.size")}</span>
         <span role="columnheader">{t("chunks.columns.state")}</span>
-        <span role="columnheader">{t("chunks.columns.bin")}</span>
+        <span role="columnheader">{t(heapClassLabel(allocator))}</span>
         <span role="columnheader" className="text-right">{t("chunks.columns.confidence")}</span>
       </div>
       {chunksStatus === "loading" && !response ? (
-        <p role="status" className="p-2 md-text-muted">{t("chunks.loading")}</p>
+        <p role="status" className="p-2 md-text-muted">{t("vocabulary.loading")}</p>
       ) : response && chunks.length === 0 ? (
-        <p className="p-2 md-text-muted">{t("chunks.empty")}</p>
+        <p className="p-2 md-text-muted">{t(allocator === "libmalloc" ? "vocabulary.regionOnly" : "vocabulary.empty")}</p>
       ) : (
-        <ChunkRows chunks={chunks} selectedVa={selectedVa} onSelect={onSelect} />
+        <ChunkRows allocator={allocator} chunks={chunks} selectedVa={selectedVa} onSelect={onSelect} />
       )}
       <div className="flex items-center gap-2 px-2 py-1 border-t border-[var(--md-border)]">
         <button
@@ -139,7 +143,7 @@ export function HeapChunkTable({ dumpPath }: Props) {
           ›
         </button>
         {response && (
-          <span className="ml-auto md-text-muted">{t("chunks.total", { count: response.total })}</span>
+          <span className="ml-auto md-text-muted">{t(`vocabulary.units.${unit}.count`, { count: response.total })}</span>
         )}
       </div>
     </div>
@@ -147,12 +151,13 @@ export function HeapChunkTable({ dumpPath }: Props) {
 }
 
 interface RowsProps {
+  allocator: ReturnType<typeof useHeapAllocator>;
   chunks: HeapChunk[];
   selectedVa: number | null;
   onSelect: (chunk: HeapChunk) => void;
 }
 
-function ChunkRows({ chunks, selectedVa, onSelect }: RowsProps) {
+function ChunkRows({ allocator, chunks, selectedVa, onSelect }: RowsProps) {
   const { t } = useTranslation("heap");
   const parentRef = useRef<HTMLDivElement>(null);
   // eslint-disable-next-line react-hooks/incompatible-library -- TanStack Virtual; rows read it fresh each render
@@ -168,6 +173,7 @@ function ChunkRows({ chunks, selectedVa, onSelect }: RowsProps) {
       <div style={{ height: virtualizer.getTotalSize(), position: "relative" }}>
         {virtualizer.getVirtualItems().map((item) => {
           const chunk = chunks[item.index];
+          const unit = heapUnit(chunkAllocator(allocator, chunk), chunk);
           const selected = chunk.va === selectedVa;
           return (
             <button
@@ -177,7 +183,7 @@ function ChunkRows({ chunks, selectedVa, onSelect }: RowsProps) {
               data-testid="heap-chunk-row"
               data-va={chunk.va}
               aria-selected={selected}
-              title={t("chunks.jumpTo")}
+              title={t("vocabulary.jumpUnit", { unit: t(`vocabulary.units.${unit}.title`), address: formatAddress(chunk.va) })}
               onClick={() => onSelect(chunk)}
               className={`${GRID} absolute left-0 w-full text-left items-center font-mono hover:bg-[var(--md-bg-hover)] ${
                 selected ? "md-selected-surface" : ""

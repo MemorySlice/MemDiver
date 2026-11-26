@@ -3,7 +3,7 @@ import { tab } from "../fixtures/selectors";
 import { datasetAvailable } from "../fixtures/dataset";
 import { enterWorkspaceWithMsl } from "../fixtures/workspace";
 
-test.describe("Pipeline bottom tab mounts", { tag: "@requires-dataset" }, () => {
+test.describe("Key hunt workspace", { tag: "@requires-dataset" }, () => {
   test.skip(!datasetAvailable, "Dataset not present.");
   test("mounts without errors", async ({ page }) => {
     const errors: string[] = [];
@@ -14,7 +14,12 @@ test.describe("Pipeline bottom tab mounts", { tag: "@requires-dataset" }, () => 
     await enterWorkspaceWithMsl(page);
     await page.locator(tab("pipeline")).first().click();
     await expect(page.locator(tab("pipeline")).first()).toBeVisible();
-    await page.waitForTimeout(800);
+    const main = page.locator('[data-tour-id="workspace-main"]');
+    await expect(main.getByRole("heading", { name: "Key hunt", exact: true })).toBeVisible();
+    await main.getByRole("button", { name: "Memory view", exact: true }).click();
+    await expect(main.getByRole("heading", { name: "Key hunt", exact: true })).toBeHidden();
+    await main.getByRole("button", { name: "Key hunt", exact: true }).click();
+    await expect(main.getByRole("heading", { name: "Key hunt", exact: true })).toBeVisible();
     expect(errors).toEqual([]);
   });
 });

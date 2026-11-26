@@ -1,14 +1,8 @@
-"""Unit tests for the step-2a ServiceResult producers in tools_inspect.
+"""Check result and error handling in the inspection producers.
 
-The nine ``<publicname>_result`` producers ALWAYS carry a status block: where
-the legacy ``get_*`` / ``read_hex`` siblings returned an error dict for an
-encrypted-but-unkeyed container, the producers still perform the read and
-report the lock purely through ``status.key`` / ``status.resolution``. Hard
-errors (missing file, wrong format) are RAISED as CapabilityError subclasses.
-
-These call the PURE ``mcp_server.tools_inspect`` producers directly (never via
-MCPServer) and reuse the encrypted-.msl fixture style from
-``tests/test_mcp_new_tools.py`` (MslWriter + MslEncryptionConfig(raw_key=...)).
+The producers carry key and resolution status in a ``ServiceResult``.
+Hard errors raise typed capability errors. The tests call the producers
+directly and use synthetic encrypted MSL files.
 """
 
 import os
@@ -121,11 +115,11 @@ def test_read_hex_result_vas_without_key_reports_missing_key(session, encrypted_
 def test_read_hex_locked_vas_nonzero_offset_reports_missing_key(
     session, encrypted_msl, fn_name
 ):
-    """Regression (code-review): a locked ``vas`` view must surface the key lock
-    BEFORE the offset-bounds check. ``size_for("vas")`` is 0 for an unkeyed
-    encrypted dump, so a nonzero offset previously raised a misleading
-    ``OffsetOutOfRangeError`` on CLI/MCP instead of reporting ``missing_key``
-    (the legacy ``read_hex`` ran the tag-status guard first)."""
+    """Report the missing key when a locked VAS has a nonzero offset.
+
+    The locked view has size zero. Check for the key status before
+    interpreting the offset against the view size.
+    """
     msl_path, _ = encrypted_msl
     result = getattr(tools_inspect, fn_name)(
         session, msl_path, offset=64, length=64, view="vas")
@@ -452,13 +446,9 @@ _VA_GATED_PRODUCERS = ["read_hex_result", "read_hex_raw_result", "search_bytes_r
 def test_va_view_on_a_region_backed_source_raises_unsupported_format(
     session, request, fn_name, fixture_name,
 ):
-    """Not a bare ValueError — that is the whole point.
+    """Report an unsupported VA view with a typed capability error.
 
-    ``pytest.raises(ValueError)`` would pass against the pre-guard behaviour
-    (``UnsupportedFormatError`` is not a ValueError, but the old code's
-    ValueError is), so the assertion has to name the capability type
-    explicitly and additionally deny ValueError, or this test cannot fail for
-    the reason it exists.
+    The error identifies the requested view and lists supported views.
     """
     dump_path = request.getfixturevalue(fixture_name)
     fn = getattr(tools_inspect, fn_name)
@@ -607,14 +597,10 @@ def test_search_bytes_result_echoes_the_resolved_bytes_not_the_typed_text(
 def test_search_bytes_result_auto_echoes_both_the_request_and_the_resolution(
     session, multiformat_dump
 ):
-    """``auto`` must report what it RESOLVED to, plus what was asked.
+    """Report the requested auto format and resolved hexadecimal format.
 
-    "What did this actually search for?" is the question a multi-format box has
-    to keep answering: echoing ``auto`` back in ``pattern_format`` would tell
-    the caller only what they already typed. ``deadbeef`` is the interesting
-    input because it is valid hex AND a valid word — the two fields together
-    are what make the choice visible (and one-click reversible) instead of a
-    silent guess.
+    The input is valid as both hexadecimal digits and text. Check the
+    selected format and the exact match offset.
     """
     dump_path, offsets = multiformat_dump
     result = tools_inspect.search_bytes_result(
@@ -673,13 +659,7 @@ def test_search_bytes_result_wrong_format_finds_nothing(session, tmp_path):
 def test_search_bytes_result_count_is_exact_for_a_normal_search(
     session, multiformat_dump
 ):
-    """``count_exact`` is the promise that ``count`` is a TOTAL, not a floor.
-
-    Every sane query must carry ``True``; the flag only drops for a scan that
-    hit the OOM valve (next test). Without this control, hard-wiring it to
-    ``False`` — which would make every hit count in the UI read "1,000,000+" —
-    would go unnoticed.
-    """
+    """Mark the count as exact when the search stays below its hit cap."""
     dump_path, _ = multiformat_dump
     result = tools_inspect.search_bytes_result(
         session, dump_path, pattern_hex=_MULTIFORMAT_HEX_RUN)
@@ -733,14 +713,7 @@ def test_search_bytes_result_count_is_a_lower_bound_at_the_scan_valve(
 def test_search_bytes_result_invalid_needle_raises_capability_error(
     session, multiformat_dump, pattern, fmt, message
 ):
-    """Bad input is the CALLER's, and every surface already knows how to
-    present a CapabilityError: the web route turns it into a 200 error body,
-    the CLI into a non-zero exit, MCP into an ``{"error": ...}`` dict. A raw
-    ValueError or OverflowError escaping here is a 500 on the web surface and a
-    traceback on the others — so the category is asserted too, not just the
-    type: only INVALID_INPUT tells a UI to blame the search box rather than the
-    dump.
-    """
+    """Return the invalid-input error category for a malformed search pattern."""
     dump_path, _ = multiformat_dump
     with pytest.raises(CapabilityError, match=message) as exc_info:
         tools_inspect.search_bytes_result(
@@ -788,15 +761,7 @@ def test_search_bytes_result_defaults_to_hex_not_auto(session, multiformat_dump)
 def test_search_bytes_result_legacy_hex_callers_are_byte_for_byte_unchanged(
     session, multiformat_dump
 ):
-    """A caller that passes only ``pattern_hex`` gets exactly the old payload.
-
-    ``pattern_hex`` kept its historical name when it became the raw pattern
-    TEXT, so every pinned script and every stored query keeps working — the
-    0x-prefix and whitespace spellings included. Comparing an explicit
-    ``pattern_format="hex"`` call against the bare one locks the default in
-    place: flipping it to ``auto`` would not fail the assertions above for this
-    input, but would fail this one the moment the default stopped being hex.
-    """
+    """Match the explicit hex response when the default input has a prefix and spaces."""
     dump_path, offsets = multiformat_dump
     bare = tools_inspect.search_bytes_result(
         session, dump_path, pattern_hex=" 0xDE AD be ef ")

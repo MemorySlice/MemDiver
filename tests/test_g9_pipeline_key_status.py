@@ -1,24 +1,9 @@
-"""G9 regression: pipeline producers surface a locked encrypted dump.
+"""Check pipeline errors for locked and empty decrypted captures.
 
-The four pipeline producers in :mod:`memdiver.app.tools_pipeline` open
-potentially-encrypted ``.msl`` dumps. An encrypted ``.msl`` opened without a
-usable key does NOT raise on read — it reads back empty (size 0). Before the
-G9 fix, that empty read was misattributed:
-
-* ``consensus``      -> "empty or mismatched dumps"      (PRECONDITION)
-* ``export_pattern`` -> "No KEY_CANDIDATE regions found" (NoVolatileRegionsError)
-* ``n_sweep``        -> silent bogus negative (first_hit_n=None)
-* ``auto_floor``     -> bogus verdict on empty reference
-
-Each producer now checks :meth:`KeyStatus.from_source` on the opened source(s)
-BEFORE that empty/negative handling and raises
-:class:`EncryptedDumpLockedError` (a ``CapabilityError`` subclass, code
-``encrypted_dump_locked``). A genuinely-empty-but-DECRYPTED input must STILL
-yield the existing empty-result error — the last test guards against
-over-triggering.
-
-The encrypted-``.msl`` fixture mirrors ``tests/test_architecture_invariants``
-and skips when the AES-256-GCM backend is absent.
+Consensus, pattern export, N-sweep, and automatic floor selection
+must report a locked encrypted MSL as ``encrypted_dump_locked``.
+They can distinguish that state from an empty view after successful
+decryption. The fixture needs the AES-256-GCM backend.
 """
 
 from __future__ import annotations
@@ -45,7 +30,7 @@ def _write_encrypted_msl(path: Path, key: bytes, *, data=b"\xCD" * 4096) -> None
 
 @pytest.fixture
 def locked_msl(tmp_path):
-    """Two encrypted ``.msl`` files; producers open them WITHOUT a key => locked."""
+    """Create two encrypted captures that the producers open without a key."""
     from memdiver.msl import crypto
     from memdiver.msl.enums import EncAlgo
 

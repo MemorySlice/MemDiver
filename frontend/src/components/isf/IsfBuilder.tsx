@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useId, useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ApiError, readableFailure } from "@/api/client";
@@ -23,6 +23,7 @@ const isCaseNotFound = (e: unknown) => e instanceof ApiError && e.body.includes(
 /** ISF Builder: draft a Volatility symbol table by hand, probe the image, try it, keep the history. */
 export function IsfBuilder() {
   const { t } = useTranslation("isf");
+  const caseDirId = useId();
   const storedImage = useImageStore((s) => s.imagePath);
   const caseDir = useImageStore((s) => s.caseDir);
   const probeSha = useImageStore((s) => s.probes[s.imagePath.trim()]?.image_sha256 ?? null);
@@ -94,17 +95,17 @@ export function IsfBuilder() {
   const draft = selected && draftRef && listed.some((d) => d.name === selected) ? selected : null;
 
   return (
-    <div data-testid="isf-builder" className="p-2 space-y-3 overflow-auto h-full text-xs">
-      <h3 className="font-semibold md-text-accent">{t("title")}</h3>
-      <label className="block space-y-0.5"><span className="md-text-secondary">{t("caseDir")}</span>
+    <div data-testid="isf-builder" className="h-full overflow-auto p-3 space-y-4 text-sm">
+      <h3 className="font-semibold">{t("title")}</h3>
+      <div className="space-y-1"><label htmlFor={caseDirId} className="block md-text-secondary">{t("caseDir")}</label>
         <span className="flex gap-1">
-          <input type="text" value={typedCaseDir} className={inputClass} data-testid="isf-case-dir"
+          <input id={caseDirId} type="text" value={typedCaseDir} className={`${inputClass} font-mono`} data-testid="isf-case-dir"
             placeholder={t("caseDirPlaceholder")}
             onChange={(e) => setTypedCaseDir(e.target.value)} onBlur={commitCaseDir}
             onKeyDown={(e) => { if (e.key === "Enter") commitCaseDir(); }} />
           <button type="button" className={buttonClass} data-testid="isf-case-load"
             onClick={commitCaseDir}>{t("caseDirLoad")}</button>
-        </span></label>
+        </span></div>
       {viewImage === "" && storedImage === "" && (
         <label className="block space-y-0.5"><span className="md-text-secondary">{t("imagePath")}</span>
           <input type="text" value={typedImage} className={inputClass} data-testid="isf-image-path"

@@ -1,20 +1,9 @@
-"""Tests for api/services/reader_cache.py — the MslReader LRU cache.
+"""Check MSL reader reuse, eviction, invalidation, and shutdown.
 
-Covers the correctness properties the PR 3 plan calls out:
-
-- Same-path acquire returns the identical reader instance (warm reuse).
-- LRU eviction respects refcounts: idle entries are closed immediately,
-  in-use entries are marked evicted and closed on last release (deferred
-  close). No TOCTOU race where an in-use reader is closed out from under
-  an active reader.
-- shutdown() closes all idle entries and flags in-use ones for deferred
-  close; subsequent acquires reopen cleanly.
-- invalidate() drops a specific path, useful for "file was replaced".
-- Concurrent acquire/release from multiple threads is safe.
-- The cached_dump_source context manager auto-detects MSL vs raw and
-  only caches MSL inputs; raw inputs still work end-to-end.
-- MCP tool functions see the reuse benefit — integration-level proof
-  that the rewired call sites actually share the cache.
+Repeated reads reuse the cached reader. Closing an active entry
+waits for the last release. The tests cover concurrent access and
+the cached source context manager. Raw files use the ordinary
+source path. MCP reads can reuse cached MSL readers.
 """
 
 from __future__ import annotations
@@ -255,13 +244,9 @@ def test_cached_dump_source_msl_path_uses_cache(msl_path):
 
 
 def test_cached_dump_source_reuses_the_pooled_run_index(msl_path):
-    """Successive requests must SHARE the captured-run index, not rebuild it.
+    """Reuse the captured-run index across independently opened source views.
 
-    ``cached_dump_source`` hands out a fresh ``MslDumpSource`` view per
-    request — ``borrow_reader`` resets ``_size`` and ``_va_span_cache`` — so an
-    index parked on the view would be cold every request and the whole-container
-    walk it replaced would be back. Parking it on the POOLED READER is what
-    makes it warm; this pins that placement.
+    The index lives on the pooled MSL reader.
     """
     with cached_dump_source(msl_path) as first:
         first_index = first._run_index()
@@ -354,7 +339,7 @@ def test_mcp_tool_read_hex_on_raw_does_not_cache(tmp_path):
 
 
 def test_default_max_size_is_32():
-    """Sanity: the module constant should match the plan spec."""
+    """Check the default cache capacity of 32 readers."""
     assert DEFAULT_MAX_SIZE == 32
 
 
@@ -364,10 +349,7 @@ def test_invalid_max_size_rejected():
 
 
 def test_api_shim_reexports_the_same_app_objects_and_singleton():
-    """The MslReader cache moved DOWN into ``memdiver.app.reader_cache``; the old
-    ``api.services.reader_cache`` module is now a re-export shim. Both module
-    paths must expose the SAME objects AND resolve to the SAME process-wide
-    cache instance — a duplicate identity would break mmap reuse."""
+    """Check that the old and current cache modules expose the same singleton and objects."""
     from memdiver.api.services import reader_cache as shim
     from memdiver.app import reader_cache as app_rc
 

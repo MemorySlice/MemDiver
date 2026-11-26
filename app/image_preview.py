@@ -1,19 +1,18 @@
-"""Import preview of an ``.mdview`` image view (the wizard's region step).
+"""Describe the memory regions of an image view for the import wizard.
 
-``msl.import_preview.preview_import`` sniffs a file's bytes, and an ``.mdview``
-is a 4 KB descriptor — it would be listed as one opaque raw region. The
-regions of an image view are the VMAs of a process view, so they are read from
-the open source and classified with the SAME category rules an import uses
-(:func:`memdiver.msl.import_preview.region_infos`). A physical or kernel view
-has no VMA layout and nothing to select: the preview says so with a
-machine-readable ``selection_applicable`` flag the UI turns into its own text.
+A view descriptor identifies an image and an address space. Open the process
+view to read its virtual memory areas. Classify them with the same rules
+that :func:`memdiver.msl.import_preview.region_infos` uses for imports.
+Kernel and physical views have no process region list.
 """
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+from memdiver.core.image.adapters import UNRESOLVED_NAME
 from memdiver.core.image.run_index import RunState
 from memdiver.app.key_material import open_dump_source
 from memdiver.core.image.view_descriptor import ViewDescriptor, ViewKind
@@ -80,14 +79,13 @@ def _paging_block(descriptor: ViewDescriptor) -> Optional[Dict[str, Any]]:
 
 
 def view_block(descriptor: ViewDescriptor, path: "str | Path") -> Dict[str, Any]:
-    """The active view of an ``.mdview``: ``kind``, descriptor ``pid`` (or ``None``),
-    ``capture_id`` and ``view_path`` — so a UI knows the view's pid without a pid argument.
+    """Return the active view and the evidence needed to identify it.
 
-    The view's other facts ride along so one request answers "what can this view
-    do": ``has_profile``, ``profile`` (origin / sha256 / ISF file name, or ``None``;
-    ``to_dict()`` omits it when absent, this block always carries the key),
-    ``paging`` (manual paging spec or ``None``), and the resolved ``image_path``
-    with its ``image_sha256``."""
+    Include the view kind, PID, capture ID, and descriptor path. Report
+    the resolved image path and digest. If a profile is present, include
+    its origin, digest, and ISF file name. Include the paging configuration
+    when present.
+    """
     return {"kind": descriptor.view.value, "pid": descriptor.pid,
             "capture_id": descriptor.capture_id, "view_path": str(path),
             "has_profile": descriptor.profile is not None,
@@ -111,23 +109,27 @@ def _payload(kind: ViewKind, regions: List[Any],
 
 def image_view_preview(path: "str | Path",
                        selection: Optional[RegionSelection]) -> Dict[str, Any]:
-    """``ImportPreview.to_dict()`` for an ``.mdview``, plus two keys.
+    """Return the import preview and descriptor metadata for an image view.
 
-    ``view_kind`` is the descriptor's view (``process`` / ``kernel`` /
-    ``physical``); ``selection_applicable`` is False when there are no VMAs to
-    choose between, so the UI can say that instead of showing an empty table.
-    Only a process view is opened (its VMAs are the regions); the other two are
-    answered from the descriptor, so previewing never pays an ISF load.
+    A process preview opens the view to list its mappings and captured bytes.
+    A kernel or physical preview reads only the descriptor and returns an
+    empty region list. Every preview sets ``selection_applicable`` to false
+    because region selection applies when extracting to Memory Slice.
     """
     descriptor = ViewDescriptor.read(Path(path))
     kind = descriptor.view
     if kind is not ViewKind.PROCESS:
         return {**_payload(kind, [], selection), "view": view_block(descriptor, path)}
     with open_dump_source(str(path), {}) as source:
-        raw = _vma_regions(source.vmas(), source.layer_runs())
-    return {**_payload(kind, region_infos(raw, ()), selection),
+        vmas = source.vmas()
+        raw = _vma_regions(vmas, source.layer_runs())
+    regions = [replace(region, name=vma.name)
+               if vma.name and vma.name != UNRESOLVED_NAME else region
+               for region, vma in zip(region_infos(raw, ()), vmas, strict=True)]
+    return {**_payload(kind, regions, selection),
             "view": view_block(descriptor, path)}
 
 
 def is_image_view_path(path: "str | Path") -> bool:
+    """Check the path suffix for ``.mdview`` without opening the file."""
     return Path(path).suffix == ".mdview"

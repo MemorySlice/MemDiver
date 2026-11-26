@@ -1,9 +1,7 @@
-"""Struct-walk helpers: check layout hypotheses on a kernel view without vol3 symbols (T4.5).
+"""Check layout hypotheses on a kernel view without Volatility symbols.
 
-Everything reads through a ``ViewReader`` (``read(va, length) -> bytes`` that
-RAISES on bytes the image does not hold, e.g. ``NoIsfKernelAdapter``). A failed
-read is recorded as a gap with its reason, never as zeros, and every result
-carries the facts needed to tell a complete answer from a truncated one.
+Use a ``ViewReader`` that reads by virtual address and raises when bytes
+are unavailable. Walks and field reads can report the reason for a gap.
 """
 
 from __future__ import annotations
@@ -21,7 +19,7 @@ _PRINTABLE_MIN, _PRINTABLE_MAX = 0x20, 0x7E
 
 
 class ViewReader(Protocol):
-    """Anything that reads captured bytes by VA and raises on anything else."""
+    """Read captured bytes by virtual address and raise on a missing range."""
 
     def read(self, address: int, length: int) -> bytes: ...
 
@@ -111,13 +109,13 @@ def find_list_cycles(view: ViewReader, region_va: int, length: int, *, ptr_size:
                      min_len: int = 3, max_len: int = 4096, stride: int = 8,
                      endian: str = "little", max_work: int = 200_000,
                      sample: int = 4) -> CycleScan:
-    """Offsets ``o`` in ``[0, length)`` where ``*(region_va+o)`` heads a closed ring.
+    """Find candidate list heads at the requested stride within the region.
 
-    The ring is followed as a ``list_head`` (next at offset 0) and must return to
-    ``region_va+o`` within ``max_len`` nodes, with at least ``min_len`` nodes. Total
-    pointer reads are bounded by ``max_work``; ``truncated`` says it was hit. A chain
-    still unclosed after ``max_len`` nodes is reported (never dropped) as a candidate
-    with ``ring_len_exceeds_max: True`` (``ring_len`` is then only a lower bound).
+    Report closed rings with at least ``min_len`` nodes. A walk that hits
+    ``max_len`` can also produce a candidate with ``ring_len_exceeds_max``.
+    In that case, ``ring_len`` is a lower bound and closure is unconfirmed.
+    The scan checks its walk budget before each candidate offset. An
+    individual walk can exceed the remaining budget.
     """
     found: List[Dict[str, Any]] = []
     budget, scanned, unreadable, truncated = max_work, 0, 0, False
@@ -238,13 +236,13 @@ def _decode(raw: bytes, t: Mapping[str, Any], types: _Types) -> Any:
 
 
 def render_struct(view: ViewReader, va: int, draft: Any, struct: str) -> Dict[str, Any]:
-    """Decode ``struct`` at ``va`` using ``draft`` (an ``IsfDraft`` or an ISF dict).
+    """Decode ``struct`` at ``va`` with an ISF draft or dictionary.
 
     Each field reports ``raw_hex`` and, for ints/pointers/enums/bitfields/char
     arrays, a decoded ``value``; unknown or unsized types carry raw bytes (or
-    nothing, if unsized) and ``value`` None. ``coverage`` is ``full`` / ``partial`` /
-    ``none`` (per field: ``full`` / ``gap`` / ``unsized``); an unreadable field
-    carries ``gap_reason`` and NO bytes, never zeros.
+    nothing, if unsized) and ``value`` None. Each unreadable field has
+    ``gap_reason`` and a null ``raw_hex``. Overall coverage is ``full``,
+    ``partial``, or ``none``, based on fields with known sizes.
     """
     types = _Types(draft)
     definition = types.user.get(struct)

@@ -10,10 +10,7 @@ import { offsetToHex } from "@/utils/hex-codec";
 import { VARIANCE_META } from "@/utils/variance-classes";
 import { CandidateHeapCells, CandidateHeapHeaders } from "./CandidateHeapCells";
 
-/** Class -> colour, read from the shared variance map so one colour means one
- * class everywhere -- the Consensus tab's histogram, the hex grid and this
- * table. The local copy this replaces was off by one (structural painted blue,
- * pointer cyan), so the table and the hex viewer disagreed about every row. */
+/** Use the shared variance color for each byte class. */
 const CLASS_COLOR: Record<ByteClassName, string> = {
   invariant: VARIANCE_META.invariant.colorVar,
   structural: VARIANCE_META.structural.colorVar,
@@ -30,17 +27,11 @@ interface Props {
 }
 
 /**
- * The ranked candidate list.
+ * Display the backend's candidate order and ranks.
  *
- * Rows arrive already ranked by the backend, which also stamps `rank`
- * whichever order the list came back in — so this renders the order it is
- * given rather than re-sorting and risking a second, disagreeing ranking.
- *
- * A row is clickable AND focusable: clicking (or pressing Enter/Space on) it
- * jumps the hex viewer to that offset through the same `scrollToOffset` path
- * the variance minimap uses -- but ONLY when `jumpable`. Under an aligned
- * consensus the offset is a slab index, so the jump is disabled rather than
- * scrolling confidently to the wrong bytes.
+ * Enable mouse and keyboard jumps when the candidate offsets address
+ * the current hex view. Aligned slab indices cannot be used as direct
+ * dump offsets.
  */
 export const CandidateTable = memo(function CandidateTable(
   { regions, onJump, jumpable }: Props,

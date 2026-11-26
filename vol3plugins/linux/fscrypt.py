@@ -27,7 +27,7 @@ Kernel versions
 ---------------
 Proven on real images: x86_64 v6.8 (``hmac_ctx`` pads, both policy versions, 4- and 5-level
 paging).  Implemented from the kernel sources but exercised on synthetic memory only: the
-v6.6 ``fscrypt_info`` name, the <= v6.6 ``hmac_pads`` layout, the v6.16 ``bytes[]`` /
+pre-v6.6 ``fscrypt_info`` name, the <= v6.6 ``hmac_pads`` layout, the v6.16 ``bytes[]`` /
 ``is_hw_wrapped`` secret (hardware-wrapped keys: identifier context 8; a mismatch there is
 ``unverified``, never ``rejected``), the v6.17 ``hmac-sha512-lib`` driver and the v6.18
 ``struct hmac_sha512_key`` embedded in the secret.
@@ -502,10 +502,11 @@ def _inode_notes(record: MasterKey, notes: List[str]) -> Tuple[int, int]:
 
 
 def decide(record: MasterKey, guessed: Sequence[str] = ()) -> Tuple[str, str]:
-    """``(status, detail)`` for a key whose ``hkdf``/``inodes`` are filled.
+    """Return the key verdict and evidence after checking its identifier and inodes.
 
-    A contradiction gives ``rejected`` and a passed oracle ``oracle:<kinds>`` -- both only on
-    ISF offsets; on guessed offsets either outcome is ``unverified``.
+    A contradiction produces a rejection on trusted offsets. A passed
+    oracle can prove a key on those offsets. If the evidence relies on
+    guessed offsets, report it as unverified.
     """
     oracles: List[str] = []
     notes = [record.detail] if record.detail else []
@@ -547,7 +548,7 @@ def midstates_hex(state: Tuple[int, ...]) -> str:
 
 
 class Fscrypt(interfaces.plugins.PluginInterface):
-    """Lists fscrypt master keys of every superblock keyring and proves them from memory."""
+    """List fscrypt master-key records and their verification results."""
 
     _required_framework_version = (2, 0, 0)
     _version = (1, 0, 0)

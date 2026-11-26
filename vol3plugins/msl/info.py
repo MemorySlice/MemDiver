@@ -16,10 +16,10 @@ PAGE_STATE_LABELS = (("CAPTURED", "Captured"), ("NOT_RESIDENT", "NotResident"),
 
 
 def msl_reader(context: interfaces.context.ContextInterface, layer_name: str) -> Optional[Any]:
-    """The ``MslReader`` behind ``layer_name`` (an MslLayer or MslVasLayer), else ``None``.
+    """Return the shared reader behind the named MSL layer.
 
-    Uses the layers' public read-only ``reader`` property (``region_map`` marks them as
-    msl_layer layers); the reader is shared, so callers must not close it.
+    Return ``None`` for a layer without the MSL reader and region-map
+    attributes. The layer manages the reader's lifetime.
     """
     layer = context.layers[layer_name]
     if not (hasattr(layer, "region_map") and hasattr(layer, "reader")):
@@ -44,11 +44,11 @@ def memdiver_missing(plugin: str) -> bool:
 
 def msl_reader_or_report(context: interfaces.context.ContextInterface, layer_name: str,
                          plugin: str) -> Optional[Any]:
-    """The reader *plugin* reads, or ``None`` after logging why it cannot run.
+    """Return the reader for the primary layer or log an error and return ``None``.
 
     The reader is MemDiver's ``MslReader`` or, without MemDiver, ``msl_slim``'s
-    ``MslSlimReader`` (same attribute names for what the plugins read). A primary layer
-    that is not an MSL layer leaves the plugin an empty table; this is where that is decided.
+    ``MslSlimReader``. Both expose the same attributes that these plugins use.
+    The plugins return an empty table if the primary layer lacks an MSL reader.
     """
     reader = msl_reader(context, layer_name)
     if reader is None:
@@ -102,14 +102,14 @@ def page_state_pages(regions: List[Any]) -> Dict[str, int]:
 
 
 def integrity_status(reader: Any) -> str:
-    """One word-or-sentence verdict on the hash chain, for the ``Integrity`` row.
+    """Return the hash-chain verdict for the ``Integrity`` row.
 
     MemDiver's ``verify_chain`` when ``reader`` is MemDiver's reader (it also covers
     encrypted captures); else ``msl_slim.verify_container`` on the file, which needs the
     ``blake3`` package for the default BLAKE3 chain and says so when it is absent. A
-    chain that cannot be checked (unknown HashAlgo, BLAKE3 without ``blake3``) is
-    ``not verified``, never ``BROKEN``; an intact chain without an End-of-Capture block
-    is ``incomplete``.
+    chain that cannot be checked reports ``not verified``. A chain with errors
+    reports ``BROKEN``. An intact chain without an End-of-Capture block reports
+    ``incomplete``.
     """
     try:
         report = _integrity_report(reader)

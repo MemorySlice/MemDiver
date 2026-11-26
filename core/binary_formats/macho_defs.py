@@ -1,4 +1,4 @@
-"""Mach-O binary format structure definitions."""
+"""Define the little-endian 64-bit Mach-O header overlay."""
 from memdiver.core.structure_defs import StructureDef, FieldDef, FieldType
 
 MACH_HEADER_64 = StructureDef(

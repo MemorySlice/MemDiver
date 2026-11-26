@@ -18,10 +18,8 @@ import { goToYaraHit, paintYaraHits, planYaraHighlights } from "./yara-hits";
 import { useSavedRules } from "./useSavedRules";
 import { useYaraScan, type YaraScanState } from "./useYaraScan";
 
-const inputClass =
-  "w-full px-2 py-1 text-xs rounded border border-[var(--md-border)] bg-[var(--md-bg-secondary)]";
-const buttonClass =
-  "px-2 py-1 text-xs rounded border border-[var(--md-border)] hover:bg-[var(--md-bg-hover)] disabled:opacity-40";
+const inputClass = "md-control-input w-full";
+const buttonClass = "md-control-button";
 
 /** A check answer is keyed by the source it describes, so an edit retires it by derivation. */
 interface Checked { source: string; result: YaraCheckResult }
@@ -180,8 +178,8 @@ export function YaraPanel() {
 
   const shownNote = note ?? skippedNote;
   return (
-    <div data-testid="yara-panel" className="p-2 space-y-3 overflow-auto h-full text-xs">
-      <h3 className="font-semibold md-text-accent">{t("title")}</h3>
+    <div data-testid="yara-panel" className="h-full overflow-auto p-3 space-y-4 text-sm">
+      <h3 className="font-semibold">{t("title")}</h3>
       {!dumpPath && <p className="md-text-muted" data-testid="yara-no-dump">{t("noDump")}</p>}
       <section className="space-y-1" aria-label={t("saved.title")}>
         <h4 className="md-text-secondary">{t("saved.title")}</h4>
@@ -196,20 +194,29 @@ export function YaraPanel() {
           loadedKey={loaded ? `${loaded.scope}:${loaded.name}` : null} />
       </section>
       <SourceEditor value={source} onChange={setSource} errorLine={errorLine} ariaLabel={t("editor.label")} />
-      <div className="flex gap-2 items-center">
-        <input type="text" value={name} onChange={(e) => setName(e.target.value)} className={inputClass}
-          aria-label={t("editor.name")} placeholder={t("editor.namePlaceholder")} data-testid="yara-name" />
-        <select value={scope} onChange={(e) => setScope(e.target.value as RuleScope)}
-          aria-label={t("saved.scope.label")} data-testid="yara-scope" className={inputClass} style={{ width: "auto" }}>
-          <option value="library">{t("saved.scope.library")}</option>
-          <option value="case">{t("saved.scope.case")}</option>
-        </select>
+      <div className="flex flex-wrap items-end gap-2">
+        <label className="grid min-w-32 flex-1 gap-1">
+          <span className="md-text-secondary">{t("editor.name")}</span>
+          <input type="text" value={name} onChange={(e) => setName(e.target.value)} className={inputClass}
+            placeholder={t("editor.namePlaceholder")} data-testid="yara-name" />
+        </label>
+        <label className="grid gap-1">
+          <span className="md-text-secondary">{t("saved.scope.label")}</span>
+          <select value={scope} onChange={(e) => setScope(e.target.value as RuleScope)}
+            data-testid="yara-scope" className={inputClass}>
+            <option value="library">{t("saved.scope.library")}</option>
+            <option value="case">{t("saved.scope.case")}</option>
+          </select>
+        </label>
         <button type="button" className={buttonClass} data-testid="yara-save" title={t("saved.saveHint")}
           disabled={!hasSource || name.trim() === "" || scopeNeedsCase || busy} onClick={() => void save()}>
           {t("saved.save")}</button>
       </div>
-      <input type="text" value={caseDir} onChange={(e) => setCaseDir(e.target.value)} className={inputClass}
-        aria-label={t("saved.caseDir")} placeholder={t("saved.caseDir")} data-testid="yara-case-dir" />
+      <label className="grid gap-1">
+        <span className="md-text-secondary">{t("saved.caseDir")}</span>
+        <input type="text" value={caseDir} onChange={(e) => setCaseDir(e.target.value)}
+          className={`${inputClass} font-mono`} placeholder={t("saved.caseDir")} data-testid="yara-case-dir" />
+      </label>
       {saved.caseError && (
         <p role="alert" data-testid="yara-case-error" style={{ color: "var(--md-accent-orange)" }}>
           {t("saved.caseError", { message: saved.caseError })}</p>
@@ -229,7 +236,7 @@ export function YaraPanel() {
       <div className="flex gap-2">
         <button type="button" className={buttonClass} data-testid="yara-compile"
           disabled={!hasSource || busy} onClick={() => void compile()}>{t("check.button")}</button>
-        <button type="button" className={buttonClass} data-testid="yara-run"
+        <button type="button" className="md-control-primary" data-testid="yara-run"
           disabled={!hasSource || dumpPath === "" || busy} onClick={() => void run()}>
           {busy ? t("run.running") : t("run.button")}</button>
       </div>

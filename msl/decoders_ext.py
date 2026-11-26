@@ -1,35 +1,16 @@
-"""Extended block decoders for additional MSL block types.
+"""Decode thread context, system context, and extension records.
 
-THREAD_CONTEXT (0x0011) is decoded per spec 1.1 Section 5.7 (Tables 19a/19b):
-the layout is normative, matches memslicer's ``write_thread_context`` byte
-for byte, and the result is :class:`types.MslThreadContext`.
+Thread Context uses the format in section 5.7, tables 19a and 19b.
+System Context uses section 6.2, table 20. MemDiver can read an optional
+local System Context tail with uptime and a short OS version.
 
-WARNING — SPECULATIVE LAYOUTS
------------------------------
-The decoders for block types 0x0012 (FILE_DESCRIPTOR), 0x0013
-(NETWORK_CONNECTION), 0x0014 (ENVIRONMENT_BLOCK), and 0x0015
-(SECURITY_TOKEN) use GUESSED layouts — the Memory Slice Specification
-(§4.3, Table 9) RESERVES these type codes and explicitly states that
-producers MUST NOT emit them until their payloads are defined in a future
-spec version. Conformant MSL files therefore never contain them, and the
-layouts below have not been validated against any authoritative reference.
+The File Descriptor, Network Connection, Environment Block, and Security
+Token decoders are provisional. Their type codes are reserved in the
+specification and the layouts have no authoritative reference. Treat
+any decoded record from these types as tentative.
 
-If/when a future spec version defines these block types, re-verify every
-decoder in this file against the new spec tables and update both the
-layouts and any tests.
-Until then, these decoders are latent: `MslReader.collect_*()` methods will
-return empty lists on real captures, and any non-empty result must be treated
-as speculative. The SYSTEM_CONTEXT (0x0050) decoder implements the full spec
-§6.2 Table 20 layout (BootTime, TargetCount, TableBitmap, AcqUser, Hostname,
-Domain, OSDetail, CaseRef). Two memdiver-local deviation fields (`uptime_ns`,
-`os_version`) are appended at the payload tail for clock-skew insurance and
-short OS label retention; pure-spec readers stop at block_header.length
-after CaseRef and ignore the deviation tail.
-
-All decoders here wrap the layout logic in try/except and fall back to
-MslGenericBlock on any failure. This is the correct strategy for guessed
-layouts, because the alternative (hard failure) would reject any conformant
-real-world data that uses a future layout we haven't seen yet.
+Unusable payloads can fall back to a generic block that preserves the
+raw bytes.
 """
 
 import logging
@@ -412,7 +393,7 @@ def verify_pointer_graph_integrity(graph: "MslPointerGraph",
     Returns True when:
       - the block did not carry a trailer (no claim to verify), OR
       - the stored BLAKE3 matches a fresh hash of (header + nodes + edges).
-    Returns False only when a trailer was present and the hash doesn't
+    Returns False only when a trailer was present and the hash does not
     match. Returns None (unverifiable, not a mismatch) when the trailer
     cannot be recomputed because the ``blake3`` package is missing.
     Caller supplies the raw on-disk payload (not the decoded

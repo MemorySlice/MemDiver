@@ -1,15 +1,8 @@
-"""The challenge model shared by every verification resource.
+"""Describe what to decrypt and how to judge the result.
 
-A :class:`DecryptionChallenge` is one concrete "does this key decrypt this?"
-question: the ciphertext, how to build the AEAD/CBC inputs, how to derive the
-real cipher key from a raw candidate secret, and how to judge success. Keeping
-all three of those pluggable is what lets one :class:`~memdiver.engine.resources.oracle.ResourceOracle`
-serve TLS-pcap records today and, unchanged, an encrypted-file resource later:
-  * ``success`` chooses tag-validity (AEAD), plaintext equality, or a custom
-    validator predicate (the seam an encrypted-file resource uses — e.g. a magic
-    -byte / header check).
-  * ``derivation`` is optional: when ``None`` the candidate IS the key (the raw
-    encrypted-file case); when set it describes the protocol KDF context.
+A challenge can use the candidate as a cipher key or provide the
+context needed to derive one. Success can require an authenticated
+tag, known plaintext, or a validation predicate.
 """
 
 from __future__ import annotations

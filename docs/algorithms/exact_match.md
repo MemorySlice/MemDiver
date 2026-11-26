@@ -2,7 +2,8 @@
 
 **Mode:** `known_key` &nbsp;·&nbsp; **File:** `algorithms/known_key/exact_match.py`
 
-Literal byte-search for known secrets. Requires `context.secrets` (parsed from `keylog.csv`).
+Search for each byte sequence in `context.secrets`. For dataset runs, these
+values normally come from `keylog.csv`.
 
 ## Inputs
 

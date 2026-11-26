@@ -5,9 +5,9 @@ import { useDumpStore } from "@/stores/dump-store";
 import { baseName } from "@/utils/path";
 
 /**
- * Shape returned by `POST /api/dumps/upload` and `POST /api/dumps/import-path`.
- * The selection fields are present only when a region selection was applied
- * (or a warning raised), so an import without options keeps the old shape.
+ * Result of `POST /api/dumps/upload` or `POST /api/dumps/import-path`.
+ * The server adds selection fields when it applies a filter or reports
+ * a selection warning.
  */
 export interface DumpUploadResult extends ImportSelectionResult {
   source: string;
@@ -64,14 +64,9 @@ async function failureDetail(res: Response): Promise<string> {
 }
 
 /**
- * Upload one capture. The server converts it to `.msl` and answers with the
- * SERVER-SIDE path of the result — which is what every analysis endpoint
- * consumes. A browser `File` is not addressable by the backend, so this
- * round-trip is what turns a dropped file into something the session can
- * actually reason about.
- *
- * `opts` restricts the import to some region categories; omitted, everything
- * is imported (and an `.msl` upload is staged verbatim).
+ * Upload a capture and return the server path to the imported `.msl`.
+ * Use the optional selection to restrict the import to region categories.
+ * With no options, the server stages an existing `.msl` as received.
  */
 export async function uploadDump(
   file: File,
@@ -90,12 +85,7 @@ export async function uploadDump(
 
 /** Register a converted `.msl` in the dump store and describe it. */
 function registerImported(data: DumpUploadResult): ImportedDump {
-  // The label comes from the server-side name, which is now
-  // `<dropped stem>-<uuid8>.msl` — recognisable AND unique. Using `file.name`
-  // instead was tried and reverted: importing run_0001 and run_0002 of the same
-  // tool (both literally named `memslicer.msl`) then produced two panes with
-  // identical labels. The old bug was the opposite extreme — an unrecognisable
-  // `tmpvqb05sie.msl` — and the server-side rename is what fixed that.
+  // Use the output basename to distinguish uploads with the same source name.
   const name = baseName(data.output);
   const id = useDumpStore.getState().addDump({
     path: data.output,
@@ -126,12 +116,8 @@ function registerImported(data: DumpUploadResult): ImportedDump {
 }
 
 /**
- * Upload a capture AND register the converted `.msl` in the dump store.
- *
- * Every dropzone in the app must end here, so that a dump dropped anywhere
- * joins the ONE dump set the rest of the session works from. `addDump` also
- * puts the new dump into `selectedDumpIds`, so it immediately participates in
- * the analysis rather than living in a private, unrelated inbox.
+ * Upload a capture, then add the resulting `.msl` to the shared dump store.
+ * The store selects the new dump for analysis.
  */
 export async function importDumpFile(
   file: File,

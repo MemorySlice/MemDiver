@@ -1,8 +1,4 @@
-"""MCP tools: image.* memory-image views.
-
-Moved verbatim out of ``create_server`` (H12 move-only split); ``register``
-defines them in the order ``create_server`` always used.
-"""
+"""Register MCP tools for memory images and process views."""
 
 from typing import Any, Dict, List, Optional
 
@@ -12,7 +8,7 @@ from ._context import ToolContext
 
 
 def register(mcp, ctx: ToolContext) -> None:
-    """Register the MCP tools for: image.* memory-image views."""
+    """Register the memory image tools on the MCP server."""
     # -- image.* : memory-image views. The MCP server has no TaskManager (it is
     # a stdio process), so the slow steps run inline and the call blocks: the
     # first ``image_open_view``/``image_profile`` on a multi-GB image hashes it
@@ -20,22 +16,21 @@ def register(mcp, ctx: ToolContext) -> None:
     @mcp.tool()
     def image_probe(image_path: str, banners: bool = False,
                     isf: Optional[str] = None) -> str:
-        """Cheap facts about a memory image: size, physical layer chain, profile status.
+        """Report image size, physical layers, and profile status.
 
-        Never hashes the image and never runs pakunoda; ``profile.status`` is
-        ``unknown`` until ``image_profile``/``image_open_view`` has hashed it.
-        ``banners=true`` also scans the raw image for Linux banners (may read
-        all of it).
+          The probe uses cached metadata or the supplied ISF. It does not
+          calculate an image hash or run Pakunoda. Set ``banners`` to scan
+          for Linux banners. This scan can read the full image.
         """
         return tools_image.image_probe_result(image_path, banners, isf)
 
     @mcp.tool()
     def image_profile(image_path: str, isf: Optional[str] = None,
                       allow_pakunoda: bool = True) -> str:
-        """Resolve the kernel profile (ISF): explicit -> cache -> pakunoda -> vol3 dirs.
+        """Resolve a kernel profile using the supplied ISF, cache, Pakunoda, or Volatility directories.
 
-        Slow on a first run (pakunoda ~15 s, maps the whole image); the result
-        is cached so ``image_open_view`` finds it.
+          The first call can read the entire image to hash it and resolve
+          the profile. Set ``allow_pakunoda`` to false to skip that provider.
         """
         return tools_image.image_profile_result(image_path, isf, allow_pakunoda)
 
@@ -45,15 +40,17 @@ def register(mcp, ctx: ToolContext) -> None:
                         out_path: Optional[str] = None, no_profile: bool = False,
                         paging: Optional[Dict[str, Any]] = None, draft: Optional[str] = None,
                         draft_version: Optional[str] = None) -> str:
-        """Write a ``.mdview`` descriptor for a view of the image; returns its path.
+        """Write a physical, kernel, or process view descriptor and return its path.
 
-        ``view`` is ``physical``, ``kernel`` or ``process`` (needs ``pid``). The
-        descriptor opens like any dump (hex/search/regions tools accept it). A
-        kernel/process view needs a profile: run ``image_profile`` first, or pass
-        ``draft`` (+ ``draft_version``, with ``case_dir``) to use an ISF draft, or
-        ``no_profile`` for a kernel view without any ISF (``paging``:
-        ``{pgd_phys, arch, va_bits, ...}``; without ``pgd_phys`` a verified root is found).
-        Default location: ``<case_dir>/views/``.
+          Supply a PID for a process view. Kernel and process views usually
+          use an ISF. To use a case ISF draft, supply ``draft`` and
+          ``case_dir``, with ``draft_version`` if needed. For a kernel view
+          without a profile, set ``no_profile`` and supply paging options
+          or let MemDiver discover the paging root.
+
+          Use ``out_path`` to write a new descriptor at a specific path.
+          The default is the selected case's views directory, or an
+          image-named case if no case is supplied.
         """
         return tools_image.image_open_view_result(
             image_path, view, pid, isf, case_dir, out_path, no_profile=no_profile,
@@ -61,9 +58,10 @@ def register(mcp, ctx: ToolContext) -> None:
 
     @mcp.tool()
     def image_processes(view_path: str) -> str:
-        """List the tasks (pid, ppid, comm, uid, has_mm, kernel_va Location) of a view.
+        """List tasks from a profiled kernel or process view.
 
-        Zero tasks is reported as an error (wrong profile or paging depth).
+          If no tasks are found, return an error. An incorrect profile or
+          paging depth can cause an empty task list.
         """
         return tools_image.image_processes_result(view_path)
 

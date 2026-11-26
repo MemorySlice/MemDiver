@@ -1,27 +1,15 @@
 #!/usr/bin/env python3
-"""Fetch the public x86 secrets-capture corpus and lay it out for ``make validate`` (stdlib only).
+"""Download and verify the public corpus for make validate.
 
-Sources (exactly one):
+Give either a Zenodo ``--record`` or a local ``--mirror``. Verify
+the source checksums before laying out the files. Decompress
+XZ inputs and verify the decompressed checksums when available.
 
-* ``--record <id | https://zenodo.org/records/<id> | DOI URL>``: downloads every file of the
-  Zenodo record (``https://zenodo.org/api/records/<id>``) into ``<target>/_download/``;
-* ``--mirror <dir>``: a local copy of the record (read in place, nothing is copied twice).
-
-Then: every file listed in ``SHA256SUMS`` must be present and match, otherwise NOTHING is laid
-out (exit 2). ``.xz`` files are decompressed (``lzma``) and every other data file is copied
-into ``<target>/``, under exactly the names the gate expects
-(``<stem>.{lime,isf.json,secrets.json,secrets.tar.gz,meta.json,ps_at_dump.txt,...}``); each
-laid-out file is checked against ``SHA256SUMS.decompressed`` when the record has one. Files
-already laid out with the right sha256 are kept (a re-run is cheap). The last line printed is
-``export MEMDIVER_SECRETS_CORPUS=<target>``.
-
-Every file of ``REQUIRED_FILES`` (the six published captures, each with what its claims need,
-plus the v2b containers for the mount proof) must have been laid out AND sha256-verified by this
-run, otherwise exit 2 with the missing names; a stale file left in ``<target>`` by an earlier run
-never counts. A record whose file list already lacks a required file is refused before anything
-is downloaded, hashed or decompressed. ``--allow-partial`` relaxes that to "at least one complete capture" (for a private
-or synthetic record). With ``--record``, files in ``_download`` that fail ``SHA256SUMS`` (e.g. a
-truncated earlier download) are deleted and downloaded once more before giving up.
+The current run must supply every required output. A file
+left by an earlier run counts only if this run verifies it.
+Use ``--allow-partial`` when the source contains at least one
+complete capture but omits other required files. After success,
+the last line sets ``MEMDIVER_SECRETS_CORPUS`` to the target path.
 """
 
 import argparse
@@ -80,7 +68,11 @@ def sha256_file(path: Path) -> str:
 
 
 def parse_sums(text: str) -> dict:
-    """``{name: sha256}`` of a ``sha256sum`` file; rejects path separators and malformed lines."""
+    """Read a checksum list as filenames mapped to lowercase SHA-256 values.
+
+    Raise :class:`FetchError` for empty lists, malformed entries or names
+    that refer to paths outside the flat file list.
+    """
     sums = {}
     for number, line in enumerate(text.splitlines(), 1):
         if not line.strip():
@@ -197,7 +189,11 @@ def _write_atomic(target: Path, reader) -> str:
 
 
 def lay_out(source: Path, target: Path, sums: dict, expected: dict, log=print) -> list:
-    """Decompress / copy every data file of ``sums`` into ``target``; returns the laid-out names."""
+    """Decompress or copy data files into the target directory.
+
+    Use supplied output checksums to verify decompressed files. Return the
+    names of files written and files kept after checksum verification.
+    """
     target.mkdir(parents=True, exist_ok=True)
     done = []
     for name in sorted(n for n in sums if n not in RECORD_ONLY):
@@ -220,11 +216,7 @@ def lay_out(source: Path, target: Path, sums: dict, expected: dict, log=print) -
 
 
 def stems_ready(target: Path, names) -> list:
-    """Capture stems that have every file the gate needs among ``names``.
-
-    ``names`` are the files THIS run laid out and verified: a file that merely exists in
-    ``target`` (left there by an earlier run, never checked now) does not count.
-    """
+    """List the capture stems with every required file verified in this run."""
     laid_out = set(names)
     stems = {n[:-len(".lime")] for n in laid_out if n.endswith(".lime")}
     return sorted(s for s in stems
@@ -232,12 +224,7 @@ def stems_ready(target: Path, names) -> list:
 
 
 def download_verified(files: dict, source: Path, opener=_open, log=print) -> dict:
-    """Download the record into ``source`` and verify it; re-download failing files ONCE.
-
-    A corrupt or truncated file in ``source`` (an interrupted earlier run) would otherwise be
-    skipped by every later run and fail verification forever. Every file is hashed once; only
-    the re-downloaded files are hashed a second time.
-    """
+    """Verify the downloaded record and retry files that fail their checksums once."""
     download(files, source, opener, log)
     sums = parse_sums((source / SUMS).read_text())
     bad = bad_files(source, sums)
@@ -272,7 +259,11 @@ def refuse_incomplete(record_names, required) -> None:
 
 def fetch(target: Path, record: str = None, mirror: Path = None, opener=_open, log=print,
           required=REQUIRED_FILES) -> list:
-    """Fetch, verify and lay out; every name of ``required`` must be laid out by this run."""
+    """Fetch a record or read a mirror, verify its files and copy them to the target.
+
+    Require the current run to supply every required output and at least
+    one complete capture. Return the stems of complete captures.
+    """
     if (record is None) == (mirror is None):
         raise FetchError("give exactly one of --record or --mirror")
     if mirror is not None:

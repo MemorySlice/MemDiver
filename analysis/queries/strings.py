@@ -1,4 +1,4 @@
-"""IOC saved query over the ``strings`` case table (plan T3.6).
+"""Search the case's ``strings`` table for indicators of compromise (IOCs).
 
 One pattern table drives BOTH the DuckDB saved query (``regexp_extract_all``
 columns over ``strings.value``) and :func:`ioc_kinds`, the Python-side badge list
@@ -10,10 +10,11 @@ lookbehind, so a pattern that needs a left boundary consumes it and reports the
 single capture group (``regexp_extract_all(..., 1)`` / ``re.findall`` both return
 group 1). A pattern with no group reports the whole match.
 
-Three kinds are two-stage: ``IOC_PATTERNS`` finds a greedy *candidate* token and
-``IOC_FILTERS`` then keeps only candidates that satisfy every rule (``full`` =
-whole candidate matches, ``has`` = pattern occurs, ``not`` = pattern must not
-occur). The SQL applies the same rules with ``list_filter``. Rejected on purpose:
+For IPv4, Unix paths, hex runs, and Base64, ``IOC_PATTERNS`` finds a
+candidate token first. ``IOC_FILTERS`` keeps tokens that pass every rule.
+``full`` checks the entire token, ``has`` checks for a match, and ``not``
+requires zero matches. The SQL applies the same rules with ``list_filter``.
+The filters check these properties:
 
 * ``ipv4``: not exactly four dot-separated octets 0-255 without leading zeros, so
   dotted OIDs / versions with 3, 5+ parts (``1.2.840.113549``, ``3.0.13.1.2``) and
@@ -82,7 +83,7 @@ _RULES = {k: tuple((m, re.compile(p)) for m, p in rules) for k, rules in IOC_FIL
 
 
 def _keeps(kind: str, candidate: str) -> bool:
-    """Whether ``candidate`` satisfies every filter rule of ``kind`` (always, if it has none)."""
+    """Check whether ``candidate`` satisfies every filter rule of ``kind`` (always, if it has none)."""
     checks = {"full": lambda rx: rx.fullmatch(candidate), "has": lambda rx: rx.search(candidate),
               "not": lambda rx: not rx.search(candidate)}
     return all(checks[mode](rx) for mode, rx in _RULES.get(kind, ()))
@@ -93,12 +94,12 @@ def _found(kind: str, value: str) -> List[str]:
 
 
 def ioc_kinds(value: str) -> List[str]:
-    """The IOC columns that match somewhere in ``value``."""
+    """Return the IOC kinds with at least one match in ``value``."""
     return [kind for kind in _COMPILED if _found(kind, value)]
 
 
 def ioc_matches(value: str) -> Dict[str, List[str]]:
-    """``kind -> matched substrings`` for the kinds that match (Python-side twin of the SQL)."""
+    """Map each matching IOC kind to the substrings it matched."""
     found = {kind: _found(kind, value) for kind in _COMPILED}
     return {kind: hits for kind, hits in found.items() if hits}
 

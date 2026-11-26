@@ -72,7 +72,7 @@ def heap_census(heap: SegmentHeap, process: SegmentHeapProcess) -> Dict[str, Any
 
 
 def private_runs(ctx: DetectContext) -> List[_Span]:
-    """Captured ``(lo, hi)`` inside the process's private mappings (cached per context)."""
+    """Cache captured runs intersected with private mappings, if available."""
 
     def clip() -> List[_Span]:
         captured = [(va, va + n) for va, n in captured_runs(ctx.memory)]
@@ -94,7 +94,7 @@ def explained(chunks: Sequence[HeapChunk], ctx: DetectContext) -> Dict[str, Any]
 
 def census(process: SegmentHeapProcess, chunks: Sequence[HeapChunk],
            ctx: DetectContext) -> Dict[str, Any]:
-    """The whole ``coverage["segment_heap"]`` payload."""
+    """Summarize discovery evidence, chunk states, and explained captured bytes."""
     discovery = process.discovery
     peb = discovery.peb
     states = Counter(c.state.value for c in chunks)
@@ -121,7 +121,7 @@ def census(process: SegmentHeapProcess, chunks: Sequence[HeapChunk],
 
 
 def confidence(process: SegmentHeapProcess, payload: Dict[str, Any]) -> float:
-    """Walked share of the heaps: 0 without heaps, lowered by every refused key."""
+    """Rate parse confidence from heap presence, key recovery, and unknown states."""
     if not process.heaps:
         return 0.0
     score = 0.95

@@ -1,10 +1,11 @@
 """``msl.pagemap``: the page-state runs of a ``.msl`` capture, one row per run of pages.
 
-Spec section 7 (Table 35) defines four states per page. They are not interchangeable:
-Captured pages hold data; Failed (mapped but unreadable) and Unmapped (absent at read time)
-hold none; NotResident (mapped, never touched) holds none either but its content is known to
-be zero. On an imported capture the states were assigned by convention, not observed live
-(header capability bit PAGE_STATES_INFERRED), and the ``Basis`` column says so.
+Section 7 (Table 35) of the MSL specification defines four page states.
+Captured pages hold stored bytes. Failed pages were mapped but could not be
+read. Unmapped pages were absent when the producer tried to read them.
+NotResident pages represent zero-filled memory and have no stored bytes.
+For imported captures, the ``Basis`` column shows when the source states are
+inferred (the PAGE_STATES_INFERRED header bit).
 
 When the capture carries MemDiver's share-class block (``memdiver.shareclass/1``, a
 producer-defined Structural block in a verified extension segment, see ``msl_shareclass``),
@@ -35,7 +36,11 @@ STATE_CONTENT = {"Captured": "stored", "Failed": "none (unreadable)",
 
 
 def select_regions(regions: List[Any], wanted: Optional[str]) -> List[Tuple[int, Any]]:
-    """``(file index, region)`` pairs; ``wanted`` is a decimal index or a block UUID (prefix)."""
+    """Return indexed regions that match the optional filter.
+
+    A digits-only filter selects a zero-based file index. Other filters
+    select every region with a matching block UUID prefix.
+    """
     pairs = list(enumerate(regions))
     if not wanted:
         return pairs

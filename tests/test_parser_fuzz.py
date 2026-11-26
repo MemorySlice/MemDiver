@@ -1,26 +1,10 @@
-"""Hypothesis-based fuzz suite for MemDiver's untrusted-input parsers.
+"""Check that malformed dump data produces the parser's supported errors.
 
-Every parser reachable from an "import an attacker-supplied dump" path is
-exercised here with mutated and random bytes. The contract each parser must
-honour is TIGHT: malformed input may raise ONLY ``(ValueError,
-NotImplementedError)`` — never ``struct.error``, ``IndexError``,
-``OverflowError``, or any other raw exception. That is the CLEAN-EXCEPTION
-contract these tests actually enforce via ``_assert_only_accepted``: any other
-escaping exception (including a ``MemoryError``) FAILS LOUDLY rather than being
-swallowed, signalling either an un-hardened boundary or a genuine bug the
-maintainer must see.
-
-Process-terminating faults — a segfault, an OOM-kill, or an infinite hang —
-cannot be caught by an ``except`` and are therefore NOT asserted here; they are
-bounded separately by keeping fuzz inputs small and by the tested
-``MAX_REGION_PAGES`` allocation cap (see ``test_check_region_pages_cap``).
-
-File-based parsers (``MinidumpReader``, ``ElfCoreReader``,
-``extract_secrets_from_path``, the importer entry points) need a real file on
-disk. To avoid mixing pytest's function-scoped ``tmp_path`` fixture with
-``@given`` (which trips hypothesis' ``function_scoped_fixture`` health-check),
-each test writes bytes to a module-level ``tempfile.NamedTemporaryFile`` helper
-and cleans up in a ``finally``.
+Hypothesis generates small byte strings and mutates valid fixtures.
+The wrapper permits ``ValueError`` and ``NotImplementedError``.
+Other escaping exceptions fail the test. A separate check covers
+the maximum region page count. Tests that need a file use a temporary
+file for each example and delete it in cleanup.
 """
 from __future__ import annotations
 

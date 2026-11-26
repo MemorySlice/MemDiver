@@ -1,22 +1,8 @@
-"""``core.needle`` — turning what an analyst typed into bytes to search for.
+"""Check conversion of search input to bytes.
 
-The parse step is the only part of byte search that was ever format-specific
-(``DumpSource.find_all`` has always taken plain ``bytes``), so this module is
-where a search box that accepts hex, text, wide strings, base64 and integers
-either works or quietly searches for the wrong thing.
-
-TWO KINDS OF TEST LIVE HERE, and the split matters:
-
-* the SHARED table (``tests/fixtures/needle_vectors.json``), replayed below and
-  replayed again by ``tests/frontend/utils/needle.test.ts``. The web search box
-  previews the resolved bytes locally — a round trip per keystroke is not an
-  option — so ``core/needle.py`` and ``frontend/src/utils/needle.ts`` are one
-  contract written twice. The table is the only thing that turns a drift
-  between them into a failing test rather than a preview that disagrees with
-  the search it just ran.
-* Python-only behaviour: error categories, the exception TYPE the surfaces
-  funnel on, and the de-duplication of the three hex parsers this module
-  replaced.
+Run the fixtures that the web preview also uses so the displayed
+bytes match the backend search. The Python tests also check input
+error types and equivalent hex forms.
 """
 
 from __future__ import annotations
@@ -96,19 +82,13 @@ def test_invalid_input_is_refused_as_invalid_input(case):
 
 @pytest.mark.parametrize("word", ["dead", "cafe", "face", "beef", "decade"])
 def test_hex_looking_words_resolve_to_hex_and_offer_text(word):
-    """``dead`` is a word AND a byte pair. There is no reading that is right
-    every time, so ``auto`` keeps what the box has always done — pure hex
-    input is hex — and names the other reading instead of silently picking it.
-    """
+    """Resolve hexadecimal-looking words as bytes and offer text as an alternative."""
     assert detect_needle_format(word) == "hex"
     assert "text" in plausible_alternatives(word)
 
 
 def test_base64_is_never_auto_detected_only_offered():
-    """Its charset is a superset of ordinary words, so auto-detecting it would
-    make ``auto`` unpredictable — the one thing it must not be. It stays one
-    click away instead.
-    """
+    """Resolve a Base64-looking input as text and offer Base64 as an alternative."""
     blob = "aGVsbG8gd29ybGQxMjM0"
     assert detect_needle_format(blob) == "text"
     assert "base64" in plausible_alternatives(blob)
@@ -173,11 +153,7 @@ def test_normalize_hex_and_looks_like_hex_agree_with_parse():
     ("", "hex"), ("   ", "hex"), ("", "text"), ("  ", "auto"), ("", "base64"),
 ])
 def test_empty_needle_is_refused_rather_than_silently_finding_nothing(text, fmt):
-    """``find_all_offsets`` returns ``[]`` for an empty needle — it must, or
-    ``mmap.find(b"", ...)`` clamps and loops forever. So an empty pattern that
-    reached the scan would come back as a confident "0 hits" for a query that
-    was never searchable. Refuse it where the user can still see why.
-    """
+    """Reject an empty pattern before scanning."""
     with pytest.raises(CapabilityError, match="[Ee]mpty byte pattern"):
         parse_needle(text, fmt)
 
@@ -212,8 +188,7 @@ def test_a_value_too_wide_for_the_format_says_so():
 
 
 def test_decimal_and_prefixed_spellings_agree():
-    """``base=0``: an analyst reads a pointer off one pane as hex and a length
-    off another as decimal, and should not have to convert either."""
+    """Encode decimal and hexadecimal spellings of the same integer as the same bytes."""
     assert parse_needle("0x10", "u32be") == parse_needle("16", "u32be")
 
 
@@ -245,9 +220,7 @@ def test_region_analysis_delegates_and_keeps_its_none_contract():
 
 
 def test_locate_key_needle_delegates_but_keeps_its_own_wording():
-    """``_needle_from_key_hex`` was a VERBATIM copy whose docstring said so.
-    It delegates now — but the caller pasted a KEY, and saying "byte pattern"
-    would send them looking at the wrong field."""
+    """Normalize formatted hexadecimal key bytes and retain the key-specific error wording."""
     from memdiver.app.tools_pipeline import _needle_from_key_hex
 
     assert _needle_from_key_hex(" 0xDE AD ") == b"\xde\xad"

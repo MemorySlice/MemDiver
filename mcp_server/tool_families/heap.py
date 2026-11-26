@@ -1,10 +1,4 @@
-"""MCP tools: heap.* allocator-aware heap analysis.
-
-Moved verbatim out of ``create_server`` (H12 move-only split); ``register``
-defines them in the order ``create_server`` always used. Every default is
-imported from its producer, never re-literalled, so this surface cannot
-drift from the library.
-"""
+"""Register MCP tools for allocator-aware heap analysis."""
 
 from typing import List, Optional
 
@@ -25,7 +19,7 @@ from ._context import ToolContext
 
 
 def register(mcp, ctx: ToolContext) -> None:
-    """Register the MCP tools for: heap.* allocator-aware heap analysis."""
+    """Register the heap tools with the current session."""
     _session = ctx.session
 
     # -- heap.* : allocator-aware heap analysis -----------------------------
@@ -40,15 +34,15 @@ def register(mcp, ctx: ToolContext) -> None:
         key_file: Optional[str] = None, passphrase: Optional[str] = None,
         kem_key_file: Optional[str] = None,
     ) -> str:
-        """Identify which heap allocator produced a dump. START HERE for heap work.
+        """Identify the heap allocator that best matches a dump.
 
-        Returns ranked ``candidates`` (each with a confidence and the
-        ``evidence`` behind it), the ``best`` verdict and the detected
-        ``platform`` (os/arch/pointer_size). Supported allocators: @ALLOCATORS@
-        (``generic`` is the heuristic fallback). ``allocator`` other
-        than ``auto`` is echoed back as the verdict (``hinted: true``).
-        ``base_va`` sets the VA of a flat raw dump without a ``.maps`` sidecar.
-        Works on ``.msl`` (pass key material if encrypted) and raw dumps.
+        The result lists candidates in rank order with confidence and
+        evidence. It also includes the best match and the detected platform.
+        Choose an allocator to supply the verdict directly (``hinted: true``).
+        Supported allocators are @ALLOCATORS@. The generic parser is a
+        heuristic fallback. Use ``base_va`` for a flat raw
+        dump without a ``.maps`` sidecar. Supply key material for encrypted
+        Memory Slice dumps.
         """
         return tools_heap.heap_detect_result(
             _session, dump_path, allocator, base_va=base_va,
@@ -62,19 +56,16 @@ def register(mcp, ctx: ToolContext) -> None:
         key_file: Optional[str] = None, passphrase: Optional[str] = None,
         kem_key_file: Optional[str] = None,
     ) -> str:
-        """Whole-heap overview: the cheap first look before paging chunks.
+        """Summarize the heap before reading individual chunks.
 
-        Parses the heap with ``allocator`` (``auto`` detects; @ALLOCATORS@)
-        and returns the heap ``regions``, chunk counts and bytes per state
-        (in_use/free/cached/quarantined), a power-of-two ``size_histogram``,
-        ``role_bytes`` (bytes per role: chunk_header, user_data, free_link,
-        free_data, allocator_meta, top, slack), ``metadata_bytes``, ``free_list_count``, ``coverage``
-        and parser ``diagnostics``. ``partial``/``heuristic`` flag an
-        allocator whose parse is incomplete or guessed. ``regions`` limits
-        parsing to the named mappings; ``max_chunks`` caps the walk.
-        ``allocator="cpython"`` (auto-detected on validated pools) parses a Python
-        process: pymalloc blocks typed by ``tp_name`` plus its glibc chunks,
-        freed blocks flagged ``residue``, census in ``coverage.cpython``.
+        The result includes regions, a power-of-two size histogram, counts
+        and byte totals by state, byte totals by role, metadata bytes, free
+        list count, coverage, and parser diagnostics. Use the ``partial``
+        and ``heuristic`` flags to assess the limits of the parser.
+        Set ``regions`` to select mappings and ``max_chunks`` to limit the walk.
+        Allocators are @ALLOCATORS@. Use ``auto`` to detect the allocator.
+        A CPython result can include object types and a census in
+        ``coverage.cpython``.
         """
         return tools_heap.heap_summary_result(
             _session, dump_path, allocator, base_va=base_va,
@@ -94,17 +85,20 @@ def register(mcp, ctx: ToolContext) -> None:
         regions: Optional[List[str]] = None, key_file: Optional[str] = None,
         passphrase: Optional[str] = None, kem_key_file: Optional[str] = None,
     ) -> str:
-        """One page of the parsed chunk table (va, size, state, user_va, ...).
+        """Return one page of chunks that match the supplied filters.
 
-        Use to enumerate allocations, e.g. every free chunk of a key-sized
-        class. Filters: ``state`` (in_use/free/cached/quarantined; cached =
-        parked in tcache/fastbin, so freed though still marked in use), ``min_size``/``max_size``
-        and ONE window -- ``va_start``/``va_end`` (half-open VAs) OR
-        ``offset``/``length`` in ``view`` (``vas`` dense captured memory,
-        ``raw`` file bytes, ``va`` sparse .msl VA view); never both. Each row
-        carries ``view_offset`` so it can be opened with ``read_hex``.
-        ``page`` is 0-based; ``page_size`` max 2000. Allocators as for
-        ``heap_summary`` (``auto`` detects).
+        Filter by ``state``, ``min_size``, or ``max_size``. A cached chunk
+        has been freed by the program and remains marked in use by the
+        allocator. A chunk with unknown state has insufficient evidence
+        for an allocation-state verdict.
+
+        Select one address window using ``va_start`` and ``va_end`` for a
+        half-open virtual address range, or ``offset`` and ``length`` for
+        a range in ``view``. Available views include ``vas`` for dense
+        capture bytes, ``raw`` for file bytes, and ``va`` for sparse
+        Memory Slice virtual memory. Use a row's ``view_offset`` with
+        ``read_hex`` when that offset exists. Page numbering starts at 0.
+        The maximum page size is 2000. See ``heap_summary`` for allocators.
         """
         return tools_heap.heap_chunks_result(
             _session, dump_path, allocator, state=state, min_size=min_size,
@@ -122,16 +116,11 @@ def register(mcp, ctx: ToolContext) -> None:
         regions: Optional[List[str]] = None, key_file: Optional[str] = None,
         passphrase: Optional[str] = None, kem_key_file: Optional[str] = None,
     ) -> str:
-        """Which heap chunk owns an address, and what role does that byte play?
+        """Report the parsed chunk and byte role at one address.
 
-        Give exactly ONE of ``va`` or ``offset`` (in ``view``: vas/raw/va).
-        Use it on a candidate key hit (e.g. from ``search_bytes`` or
-        ``locate_key``) to tell user data from allocator metadata. Returns
-        ``found``, the containing ``chunk``, the byte's ``role``
-        (chunk_header, user_data, free_link, free_data [stale payload in a
-        freed chunk], allocator_meta, top, slack, none), ``offset_in_chunk``/``offset_in_user`` and the ``prev``/``next``
-        neighbour chunks (nearest below/above when ``found`` is false).
-        Allocators as for ``heap_summary`` (``auto`` detects).
+        Pass exactly one virtual address or an offset in the selected view.
+        The result also gives the nearest chunks above and below the address
+        and the offsets within the chunk and user data, when available.
         """
         return tools_heap.heap_chunk_at_result(
             _session, dump_path, allocator, va=va, offset=offset, view=view,
@@ -146,15 +135,11 @@ def register(mcp, ctx: ToolContext) -> None:
         regions: Optional[List[str]] = None, key_file: Optional[str] = None,
         passphrase: Optional[str] = None, kem_key_file: Optional[str] = None,
     ) -> str:
-        """Walk the allocator's free lists (tcache bins, fastbins, ...).
+        """List the free lists that the allocator parser recovered.
 
-        Use to find freed-but-not-wiped allocations (residual secrets) and to
-        spot heap corruption. Returns every list (or only those of ``kind``;
-        ``kinds`` lists what exists) with ``head_va``, the ``chunk_vas`` in
-        link order, ``decoded`` (safe-linking undone), a ``cycle`` flag and a
-        ``corrupt`` flag when an entry is not a parsed chunk start
-        (``unresolved_vas``). Allocators as for ``heap_summary`` (``auto``
-        detects); lists exist only where the allocator keeps them.
+        Use ``kind`` to filter the lists. A row gives the linked addresses and
+        reports cycles or missing parsed chunk starts. An unresolved address
+        can indicate a bad link, missing capture bytes, or a walk limit.
         """
         return tools_heap.heap_free_lists_result(
             _session, dump_path, allocator, kind=kind, base_va=base_va,
@@ -170,18 +155,13 @@ def register(mcp, ctx: ToolContext) -> None:
         regions: Optional[List[str]] = None, key_file: Optional[str] = None,
         passphrase: Optional[str] = None, kem_key_file: Optional[str] = None,
     ) -> str:
-        """Role of every heap byte in a window, as coalesced runs.
+        """Report coalesced heap byte roles and chunk starts in a view window.
 
-        Use to colour a hex window or to see at a glance which bytes of a
-        region are allocator metadata vs. user data. The window is
-        ``offset``/``length`` in ``view`` (``vas`` dense captured memory,
-        ``raw`` file bytes, ``va`` sparse .msl VA view); ``length`` max
-        1 MiB. Returns ``runs`` (``{offset, length, role}`` in view offsets,
-        sorted, non-overlapping; role is chunk_header, user_data, free_link,
-        free_data, allocator_meta, top or slack -- bytes in no chunk are
-        omitted), ``chunk_starts`` (view offsets of chunk starts in the
-        window) and the allocator's ``partial``/``heuristic`` flags.
-        Allocators as for ``heap_summary`` (``auto`` detects).
+        Choose ``vas`` for packed capture bytes, ``raw`` for file bytes, or ``va``
+        for sparse virtual memory where available. The window length must be
+        at most 1 MiB. Runs use offsets in the selected view and omit ranges
+        without an assigned role. Check ``partial`` and ``heuristic`` for parser
+        limits.
         """
         return tools_heap.heap_roles_result(
             _session, dump_path, allocator, view=view, offset=offset,

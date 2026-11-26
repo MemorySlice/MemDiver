@@ -1,9 +1,4 @@
-"""Row-building helpers (ids, stamps, hit rows) of the project database.
-
-Moved verbatim out of ``engine/project_db.py``; every name defined here
-is re-exported from :mod:`memdiver.engine.project_db`, which stays the
-import path callers use.
-"""
+"""Build finding rows and record identifiers for the project database."""
 
 import datetime
 import json
@@ -14,14 +9,10 @@ from memdiver.engine._project_db_vocab import METHOD_CONSENSUS_SEARCH
 from memdiver.msl.hashing import hash_bytes
 
 def _json_array(values: Optional[Sequence[object]]) -> str:
-    """Render a sequence as a JSON array string (``'[]'`` when empty).
+    """Encode values as a JSON array of strings.
 
-    JSON, not a separator join, for the same reason
-    :meth:`ProjectDB._json_filter` uses it: the values stored this way are DUMP
-    PATHS and free-text alignment warnings, either of which can contain any
-    separator a join might pick, and a re-parse would then silently split one
-    entry into two. A ``str`` is passed through verbatim so a caller holding
-    pre-rendered JSON is not double-encoded.
+    Return an empty array for ``None``. Pass through a string unchanged
+    when the caller already has serialized JSON.
     """
     if values is None:
         return "[]"
@@ -31,75 +22,41 @@ def _json_array(values: Optional[Sequence[object]]) -> str:
 
 
 def _now_iso() -> str:
-    """UTC ISO-8601 stamp — the format every ``*_at`` column on this schema holds."""
+    """Return the current UTC time in ISO 8601 format."""
     return datetime.datetime.now(datetime.timezone.utc).isoformat()
 
 
 def _new_id() -> str:
-    """Random 32-hex id, for rows whose key is NOT derived (see :func:`_row_identity`)."""
+    """Return a random ID of 32 hexadecimal characters."""
     return uuid.uuid4().hex
 
 
 def _row_identity(*parts: str) -> str:
-    """Deterministic 32-hex row id derived from the row's IDENTITY *parts*.
+    """Derive a stable row ID from the ordered identity parts.
 
-    Why the two ledger tables cannot use :data:`_new_id`
-    ---------------------------------------------------
-    A uuid primary key makes ``ON CONFLICT DO NOTHING`` inert, so re-running a
-    sweep — or resuming one — writes a SECOND row for every cell and every
-    denominator entry. The damage is invisible to the obvious check: the
-    invariant ``runs_found <= runs_attempted <= runs_expected`` still holds with
-    both sides doubled, so the published fractions look untouched while the
-    counts behind them are inflated.
+    Length prefixes preserve the boundaries between parts, including
+    paths and names that contain punctuation. The ID uses the first 32
+    hexadecimal characters of the BLAKE3 digest. Stable IDs let the ledger
+    deduplicate rows when a sweep repeats or resumes.
 
-    blake3 (via :mod:`msl.hashing`, which the repo already depends on) rather
-    than md5: this is a repo-wide convention, and a collision here silently
-    OVERWRITES one row with another instead of merely colliding.
-
-    The parts are LENGTH-PREFIXED, not ``"|"``-joined. A plain separator join
-    is not injective as soon as a component can contain the separator — and
-    these components are dump paths and library names, which certainly can:
-    ``("a", "b|c", "t")`` and ``("a|b", "c", "t")`` hashed to the same id, so
-    two genuinely different cells became one row. ``len:value`` cannot be
-    re-parsed ambiguously whatever the values contain.
-
-    Raises :class:`memdiver.msl.hashing.HashAlgoUnavailable` without the
-    ``blake3`` package: a substitute digest would give the same cell a
-    different id on another machine and break the ``ON CONFLICT`` dedup.
+    Raise ``HashAlgoUnavailable`` if BLAKE3 is unavailable.
     """
     joined = "".join(str(len(p)) + ":" + p for p in parts)
     return hash_bytes(joined.encode("utf-8")).hex()[:32]
 
 
 def _confirmed_by(hit: dict) -> Optional[str]:
-    """Provenance label for a hit: the explicit one, else ``"verifier"`` if verified."""
+    """Return the explicit provenance label or ``verifier`` for a verified hit."""
     return hit.get("confirmed_by") or ("verifier" if hit.get("verified") else None)
 
 
 def _finding_row_from_hit(hit: dict, *, method: str = METHOD_CONSENSUS_SEARCH,
                           kind: str = "secret") -> dict:
-    """Build a ``findings``-table row dict from a serialized hit dict.
+    """Build a findings row from a serialized hit.
 
-    Shared by :meth:`ProjectDB.persist_report` and
-    ``pipeline.AnalysisPipeline._persist_report`` so both persistence paths
-    carry ``value_hex`` plus confirmed-key metadata identically (rather than
-    diverging on whether the key bytes and confirmation marker are kept).
-
-    The ``metadata`` field records whether the hit is a confirmed ground-truth
-    key: ``confirmed`` (bool from ``verified``), ``confirmed_by`` (explicit
-    label, else ``"verifier"`` when verified), and ``cipher``. ``None`` values
-    are dropped.
-
-    Every label a :class:`engine.results.SecretHit` carries — ``secret_type``,
-    ``library``, ``phase``, ``dump_path``, ``verified``, and the corpus run
-    number it calls ``run_id`` — is forwarded to its own column as well.
-    ``finding_type`` keeps the historical ``secret_type`` value verbatim so
-    ``finding_counts`` and ``query_findings(finding_type=)`` are unaffected;
-    ``secret_type`` is the properly-named duplicate.
-
-    *method* defaults to :data:`METHOD_CONSENSUS_SEARCH` because both callers
-    persist hits produced by :class:`engine.correlator.SearchCorrelator`; a hit
-    dict carrying its own ``method`` overrides it.
+    Keep the evidence value and the verification metadata. Copy the secret
+    type to both persisted type fields. Store ``run_id`` as the corpus run
+    number. A method or kind supplied by the hit overrides its default.
     """
     metadata = {
         "confirmed": bool(hit.get("verified")),

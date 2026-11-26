@@ -1,10 +1,8 @@
 /**
- * Typed client for `POST /api/experiment/capture` -- dump ONE running process
- * (by pid or process / Android package name) with memslicer, lldb or fridump.
+ * Capture one running process with memslicer, lldb or fridump.
+ * Select the process by PID, process name or Android package name.
  *
- * The route is synchronous: the response IS the capture report. Request and
- * response shapes live here (the `./locate-key` precedent) so a backend change
- * lands in one file rather than in every component that fetches.
+ * `POST /api/experiment/capture` waits for the capture and returns its report.
  */
 
 import { request } from "./client";
@@ -79,8 +77,9 @@ export function composeDeviceString(kind: DeviceKind, detail: string): string | 
 }
 
 /**
- * Parse the optional max-region-size field. Empty -> `null` (no cap);
- * a positive integer -> that number; anything else -> `undefined` (invalid).
+ * Parse the optional maximum region size. Return `null` for an empty field.
+ * Accept positive decimal integers in the JavaScript safe integer range.
+ * Return `undefined` for other input.
  */
 export function parseMaxRegionSize(raw: string): number | null | undefined {
   const trimmed = raw.trim();

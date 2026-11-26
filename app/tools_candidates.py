@@ -1,10 +1,4 @@
-"""``analyze_candidates`` (exploratory N-dump candidates).
-
-Moved verbatim out of :mod:`memdiver.app.tools_pipeline` (move-only split, H12).
-Still importable from ``memdiver.app.tools_pipeline``, which re-exports every
-name defined here. A test that patches a name THIS module looks up must patch
-``memdiver.app.tools_candidates``, not the facade.
-"""
+"""Rank candidate regions in a set of related dumps."""
 
 from __future__ import annotations
 
@@ -40,16 +34,10 @@ from .tools_search_reduce import DEFAULT_MAX_RETURNED_REGIONS, _bounded_regions
 # ----------------------------------------------------------------------
 
 def _dominant_byte_class(class_counts: Dict[str, int]) -> str:
-    """Name the most volatile ByteClass a region actually contains.
+    """Return the highest byte class present in the region.
 
-    Mirrors ``ConsensusVector._region_label``: a region is named for the
-    HIGHEST band present, never the most numerous one. Real key material is
-    class-mixed — the measured 48-byte TLS 1.2 secret is 22 KEY_CANDIDATE + 18
-    POINTER + 8 STRUCTURAL — so labelling by plurality would file it under
-    ``pointer`` and hide it from every ``byte_class="key_candidate"`` query.
-
-    Returns ``""`` for a region with no counts at all, which happens only in
-    the entropy-only fallback where the pipeline declines to classify.
+    Use the class order even when a lower class has more bytes.
+    Return an empty string if the reduction supplied no class counts.
     """
     from memdiver.core.variance import ByteClass
 
@@ -87,14 +75,7 @@ def _empty_result_diagnostic(
     min_region: int,
     max_region: int,
 ) -> Diagnostic:
-    """Say WHICH gate emptied the candidate list, reading the funnel top-down.
-
-    An empty list is a legitimate answer — most byte positions in a process are
-    invariant across a phase series — but "0 regions" on its own is
-    indistinguishable from a broken filter chain, which is the failure mode
-    that made the pre-A4 Consensus tab useless. Naming the first stage whose
-    survivor count reached zero turns the empty result into an instruction.
-    """
+    """Report the first reduction stage that reduced the candidate count to zero."""
     total = stages.get("total_bytes", 0)
     invariant = class_counts.get("invariant", 0)
     if not total:

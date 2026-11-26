@@ -1,21 +1,14 @@
-"""R4b real-data gate: the ``pointer_path`` locator on sibling SSH sessions (captures v2b/v2c).
+"""Check pointer-path plugins on held-out SSH sessions in the v2b and v2c captures.
 
-``MEMDIVER_SECRETS_CORPUS`` = absolute path of the acquired-secrets capture dir (unset ->
-skipped); stock ``vol`` must be installed. The byte-pattern anchor cannot be learned from
-the OpenSSH sessions (two heap-layout families; an AES key is followed by its varying
-schedule), and the memory-only ``derived-state`` oracle proves ANY live AES key of sshd
-(six are live), so the key's ROLE must come from structure: the pointer path
+Learn paths from three v2b sessions. For OpenSSH, check that the
+generated plugin labels and verifies the matching key in the
+held-out session and in the v2c image. The sidecar supplies the test
+reference. For dropbear, check the held-out MAC candidate against
+the sidecar and require an unverified result when the supporting
+derived state is absent.
 
-    sshd+0xe1f90 -> +0x0 -> +0x158 (c2s) / +0x160 (s2c) -> +0x20 (enc) / +0x40 (mac) -> key
-
-* **OpenSSH held-out:** learned from 11794, 11892, 11848 (both layout families) with the
-  ground-truth key of one kind, proven with ``--pid 11948`` in the full v2b image by
-  ``derived-state`` (``aes`` / ``hmac-sha256``); the ground-truth key only filters rows.
-  Every proven row carries the kind's label.
-* **Cross-image:** the same plugin, run on v2c (LA57, other ASLR, other keys), proves each
-  of the four OpenSSH sessions' own key under the right label.
-* **dropbear:** learned on 3 sessions, run on the 4th; MAC keys have no resident derived
-  state, so the row is ``unverified`` and checked against ground truth (GT-checked).
+Set ``MEMDIVER_SECRETS_CORPUS`` and install stock Volatility to run
+the capture tests.
 """
 
 from __future__ import annotations

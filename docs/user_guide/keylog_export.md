@@ -1,9 +1,7 @@
 # Key-log export
 
-Once you have recovered TLS secrets, MemDiver can emit a **Wireshark-loadable NSS
-key log** — the `SSLKEYLOGFILE` format — so a capture of the same session
-decrypts in Wireshark/tshark. This turns a recovered key into a shareable,
-independently-verifiable artifact.
+Export recovered TLS secrets in the NSS key-log format. Wireshark or tshark
+can use this log to decrypt the corresponding TLS session.
 
 Each key-log line is one secret:
 
@@ -29,9 +27,9 @@ you how many were skipped so a missing secret is never silent.
 :::{admonition} Where does `client_random` come from?
 :class: important
 
-The `client_random` is a TLS **handshake** value — it lives in the capture, not
-in the process memory MemDiver scans. Memory forensics recovers the *secret
-bytes*; the capture supplies the *client random* that ties them to a session.
+The `client_random` is a TLS handshake value. Use the value from the same
+session as the recovered secret. The packet capture provides this value
+even if the process dump does not contain it.
 
 The composer bridges this: if you have **armed a pcap** in the pipeline oracle
 stage (see [](../oracle/pcap_oracle.md)), each row offers a *prefill from pcap
@@ -76,7 +74,7 @@ Export is a single producer exposed everywhere:
 | **Web** | Composer → `POST /api/analysis/export-keylog` |
 | **CLI** | `memdiver export-keylog --secrets secrets.json -o session.keylog` |
 | **MCP** | `export_keylog` tool |
-| **Library** | `tools_pipeline.keylog_result(secrets=[…], output_path=…)` |
+| **Library** | `memdiver.services.keylog_result(secrets=[…], output_path=…)` |
 
 The CLI reads a JSON file — a list of `{secret_type, client_random, secret}`
 dicts (`client_random` and `secret` are hex):

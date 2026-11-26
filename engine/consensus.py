@@ -1,11 +1,9 @@
-"""ConsensusVector - per-byte variance analysis across multiple dumps.
+"""Compare corresponding byte positions across multiple dumps.
 
-Core of the 'Elimination via Variance' approach: bytes that are identical
-across all runs are structural; bytes with high variance are key candidates.
-
-The output is a 1D variance vector (one float per byte offset), computed via
-Welford's online recurrence or a chunked two-pass estimator — the implicit
-N×d observation matrix is never materialized.
+The result contains one variance value per aligned byte. Use high variance
+to select candidates for independent verification. The builders calculate
+variance with Welford's online recurrence or a chunked two-pass calculation.
+Both avoid storing a matrix with one row per dump.
 """
 
 import bisect
@@ -578,57 +576,37 @@ class ConsensusVector:
         propagate: bool = False, propagation_depth: Optional[int] = None,
         drop_heap_keys: Optional[bool] = None,
     ) -> None:
-        """Build consensus from DumpSource objects.
+        """Build a variance vector from at least two open dump sources.
 
-        Picks the strongest correspondence the sources can supply, and records
-        which one that was in :attr:`alignment_report`:
+        By default, native Memory Slice captures use module offsets.
+        Sources that support virtual-address alignment use virtual addresses.
+        If every source exposes a mapping list and a common module has
+        different bases, use module-relative offsets. Other sources use
+        file offsets. Check :attr:`alignment_report` for the selected method
+        and comparison coverage. An aligned build with no shared bytes
+        returns an empty result.
 
-        * every source a native ``.msl`` -> ASLR-invariant module+offset;
-        * every source carrying a VA map (gcore, regioned raw, image views,
-          image-extracted ``.msl``) -> virtual address, or ``module_relative``
-          when every source is a process view (or image-extracted ``.msl``)
-          and their module bases differ (independently launched processes,
-          see :func:`choose_alignment`);
-        * anything else — raw, mixed, imported ``.msl`` — -> the flat-offset
-          fallback, unchanged.
+        Set *alignment* to ``file_offset``, ``virtual_address``,
+        ``module_relative``, or ``module_offset`` to require a method.
+        An unsupported choice raises ``CapabilityError``. The builder
+        checks its peak memory estimate against *budget*. Set *force* to
+        bypass that check.
 
-        An aligned path that finds nothing in common yields an empty consensus
-        and says so in the report; it does not silently retry flat, because
-        "these dumps share no mapped page" and "these dumps agree byte for
-        byte from offset 0" are different answers.
+        Set ``frames="private"`` to exclude shared frames before alignment.
+        This requires sources that can supply the frame classification.
+        The alignment report records the frame counts separately from
+        bytes discarded during alignment.
 
-        ``force`` / ``budget`` gate the memory estimate of whichever path
-        runs (see :meth:`build`): the flat fallback and both aligned paths
-        stream position slabs and check their predicted peak first.
-
-        ``alignment`` overrides the automatic choice for VA-capable sources:
-        ``"auto"`` (default, the behaviour above), ``"virtual_address"`` or
-        ``"module_relative"``. An unknown value, or one the sources cannot
-        supply, raises ``CapabilityError`` before anything is read.
-
-        ``frames``: ``"all"`` (default, unchanged) or ``"private"`` -- every
-        source a process view of ONE image; the views are classified together
-        (:mod:`memdiver.core.image.private_frames`) and only bytes in frames
-        private to one member are compared. Shared frames cannot hold a
-        per-instance value; their bytes and classes are reported in a
-        ``consensus_private_frames`` diagnostic (they are excluded BEFORE
-        alignment, so they are not part of ``bytes_discarded``). Sources that
-        cannot be classified raise ``CapabilityError``
-        ``consensus.frames_unavailable``.
-
-        ``propagate``: ``False`` (default, unchanged) or ``True`` -- after the
-        positional VA / ``module_relative`` build, pair the heap objects the
-        aligned slots reach through pointers, in lockstep across the members,
-        and append them as extra layout rows (freed copies included, compared
-        but never followed); see :mod:`memdiver.engine.consensus_propagation`.
-        ``propagation_depth`` caps the pointer hops (default
-        ``DEFAULT_PROPAGATION_DEPTH`` = 5); ``drop_heap_keys`` leaves
-        ``[heap]`` out of the positional ``module_relative`` slab (default
-        ``DEFAULT_DROP_HEAP_KEYS``; ignored without ``propagate``). The report
-        lands in ``alignment_report.propagation`` and the rows in
-        :attr:`object_rows`. Other regimes, or sources without a VMA listing,
-        raise ``CapabilityError`` ``consensus.propagation_unavailable``.
-        Propagation reads the sources as given, also under ``frames="private"``.
+        Set *propagate* to pair objects reached through corresponding
+        pointers after virtual-address or module-relative alignment.
+        The object rows take precedence over positional rows for the same
+        bytes. Propagation reads the original sources, including when
+        positional alignment uses private frames. It can compare freed
+        objects but does not follow pointers from them. Check
+        :attr:`object_rows` and the propagation report for details.
+        *propagation_depth* bounds pointer hops and defaults to 5.
+        *drop_heap_keys* can exclude positional heap keys from a
+        module-relative build with propagation enabled.
         """
         validate_alignment_choice(alignment)
         from memdiver.core.image.private_frames import (
@@ -756,18 +734,10 @@ class ConsensusVector:
     # ------------------------------------------------------------------
 
     def dump_index_for_path(self, dump_path: str) -> int:
-        """Index of ``dump_path`` within this build's source order, or -1.
+        """Return the index of a dump path in this build, or ``-1``.
 
-        Compared on RESOLVED paths, so ``/a/c/../b.msl``, a symlinked parent
-        and a relative spelling all find the build that stored ``/a/b.msl``.
-        Pure ``Path`` equality collapses ``.`` but cannot collapse ``..`` or a
-        symlink without touching the filesystem, so it answered -1 for paths
-        naming the very dump that was built.
-
-        NOTE: this widens what ``/consensus/va-range`` and
-        ``/consensus/va-overview`` accept — requests those endpoints used to
-        reject as "not one of this consensus' dumps" now resolve to a dump
-        index. That is the intent: the caller named the right file.
+        Use resolved paths so that relative paths and symbolic links can match
+        the same dump.
         """
         target = Path(dump_path)
         literal = str(target)
@@ -1136,25 +1106,12 @@ class ConsensusVector:
         vas_offset: int,
         length: int,
     ) -> "WindowProjection":
-        """Resolve ``[vas_offset, +length)`` in a dump's DENSE VAS stream.
+        """Project a range in the dense VAS stream of the anchor dump.
 
-        The VAS sibling of :meth:`project_va_window`: same segments, gaps and
-        classes, but the window is walked run-to-run through the dump's
-        captured bytes instead of VA-linearly, so a window that crosses a
-        captured-run boundary stays contiguous. See :meth:`_walk_vas_window`
-        for why VA-linear is wrong here and for the ``vas_runs`` contract.
-
-        :attr:`WindowProjection.start` is a VAS OFFSET here, not a virtual
-        address — the coordinate the window was requested in, as for every
-        other ``project_*``.
-
-        Reusing :meth:`_project` unchanged is load-bearing: it buys the
-        segments/gaps partition of ``[0, length)``, non-overlapping segments,
-        and segments never wider than one layout row — which is what keeps a
-        peer read inside a page every dump captured.
-
-        (A ``class_window_vas`` would compose the same way, from the same
-        walk, if a caller ever needs just the classes. None does today.)
+        A VAS offset counts captured bytes across virtual-address gaps.
+        ``WindowProjection.start`` records that offset. Each matched segment
+        stays within one layout row and has coordinates in every dump.
+        The segments and gaps partition the requested range.
         """
         return self._project(
             anchor_index, vas_offset, length,
@@ -1398,20 +1355,11 @@ class ConsensusVector:
         self, byte_class: ByteClassSpec, *,
         min_length: int = 1, max_length: int = 0, after: int = -1,
     ) -> Iterator[StaticRegion]:
-        """:meth:`get_regions`, LAZILY — the paginated retrieval path.
+        """Yield matching regions in slab-offset order.
 
-        Yields the same rows in the same offset order, but computes each row's
-        ``mean_variance`` (and its label) only for the regions it actually
-        yields. That is the difference between a bounded page and a whole-slab
-        reduction: ``get_regions`` materializes EVERY region before any limit
-        can apply, so a ``min_length=1`` STRUCTURAL query over an 11 MB slab
-        costs ~10^5–10^6 numpy ``.mean()`` calls even when the caller wants
-        200 rows.
-
-        ``after`` is an exclusive cursor in SLAB coordinates: runs starting at
-        or before it are skipped, so paging by "the last ``start`` I saw"
-        cannot repeat or drop a row even if the filters change between pages.
-        The default ``-1`` is before every valid start, i.e. no skipping.
+        Compute each row's variance and label as it is yielded. Set ``after``
+        to the last returned start offset to continue an unchanged query.
+        The default value of ``-1`` starts at the first matching region.
         """
         classes = normalize_byte_classes(byte_class)
         after = int(after)
@@ -1447,36 +1395,15 @@ class ConsensusVector:
         descending: bool = True, offset: int = 0,
         limit: int = 200,
     ) -> List[StaticRegion]:
-        """One page of regions ordered by LENGTH rather than by slab offset.
+        """Return a page of matching regions ordered by length.
 
-        The "show me the biggest key candidates first" query. An analyst
-        hunting a secret of a known size does not want to walk 17,000 regions
-        in address order, and a client-side sort of the rows already loaded
-        would rank one page against itself and call it the top of the list —
-        true only by accident.
+        Equal-length regions are ordered by ascending slab offset. The
+        ranking retains up to ``offset + limit + 1`` candidates. One extra
+        row in the result signals that another page is available.
 
-        SORTS WITHOUT MATERIALIZING. Built on :meth:`_kept_runs`, which yields
-        ``(start, end)`` with no variance reduction and no labelling, so the
-        heap walks cheap tuples; only the ``offset + limit + 1`` survivors are
-        turned into :class:`StaticRegion` (the ``+ 1`` is the one row past the
-        page that lets a caller report ``truncated`` without counting twice).
-        Ordering a whole slab through :meth:`get_regions` would reintroduce
-        exactly the ~10^5-10^6 ``.mean()`` calls :meth:`iter_regions` exists
-        to avoid.
-
-        TIE-BREAK. The key is ``(length, start)``, a TOTAL order, so paging is
-        deterministic and equal-length regions never reshuffle between pages.
-        The two directions are not mirror images: descending negates ``start``
-        so that ties still surface the LOWEST offset first, which is the
-        reading order of every other list in this app.
-
-        :param descending: Longest first when ``True``, shortest first
-            otherwise.
-        :param offset: How many ranked rows to skip — a RANK cursor, not a
-            slab offset. Sorted pagination cannot use the slab-offset cursor
-            :meth:`iter_regions` takes, because rank order and slab order are
-            unrelated.
-        :param limit: Rows per page.
+        :param descending: Return longest regions first if true.
+        :param offset: Number of ranked rows to skip.
+        :param limit: Number of rows per page before looking one row ahead.
         """
         classes = normalize_byte_classes(byte_class)
         offset = max(0, int(offset))
@@ -1613,7 +1540,7 @@ class _PositionalBuild(NamedTuple):
 
 
 def _drops_heap_keys(propagate: bool, drop_heap_keys: Optional[bool]) -> bool:
-    """Whether the positional slab leaves ``[heap]`` unkeyed for this build."""
+    """Check whether the positional slab leaves ``[heap]`` unkeyed for this build."""
     if not propagate:
         return False
     if drop_heap_keys is None:
@@ -1684,7 +1611,7 @@ _UNAVAILABLE_HINTS = {
 
 
 def _explicit_alignment_available(sources, alignment: str) -> bool:
-    """Whether *sources* can supply the explicitly requested regime."""
+    """Check whether *sources* can supply the explicitly requested regime."""
     if alignment == ALIGNMENT_FILE_OFFSET:
         return True
     if alignment == ALIGNMENT_MODULE_OFFSET:
@@ -1716,16 +1643,12 @@ def _va_regime(sources) -> str:
 
 
 def _aligns_by_va(sources) -> bool:
-    """Every source VA-alignable; an ``.msl`` joins only beside an image view.
+    """Check whether the sources can share virtual-address alignment.
 
-    An image view (``.mdview``) is an address space like an ``.msl``, so
-    ``.msl`` + ``.mdview`` align by absolute VA. That includes an IMPORTED
-    ``.msl``: the one ``image extract`` writes from that very view is imported
-    by definition (MSL spec: image-derived), and comparing it with its view is
-    the workspace's main use. A native-``.msl``-only set never reaches here
-    (module+offset runs first). An image-EXTRACTED ``.msl`` is VA-capable on
-    its own (:func:`_va_capable`); any other imported ``.msl`` WITHOUT an
-    image view keeps its flat fallback.
+    Use it when every source supports it independently. Also permit Memory
+    Slice sources mixed with a compatible image view, which lets a process
+    view align with its own extraction. A native Memory Slice cohort uses
+    module offsets by default before this test runs.
     """
     if all(_va_capable(s) for s in sources):
         return True

@@ -103,7 +103,7 @@ def _two_class_dump(size: int = 1024, key_offset: int = 256,
 
 
 def test_classes_none_is_byte_identical_to_the_pre_filter_behaviour():
-    """Pinned to the values this call produced before ``classes`` existed."""
+    """Keep the stage counts when no byte-class filter is selected."""
     data, variance = _synth_dump(1024, 256, 32)
     result = reduce_search_space(variance, data, num_dumps=5)
     assert result.stages.total_bytes == 1024
@@ -240,7 +240,7 @@ _FOUR_REGION_KWARGS = dict(
 
 
 def test_order_offset_reproduces_the_pre_ranking_ordering():
-    """Pinned to where the runs were PLANTED, not to what the ranker returns."""
+    """Return surviving regions in their original offset order."""
     data, variance = _four_region_dump()
     result = reduce_search_space(variance, data, **_FOUR_REGION_KWARGS)
     assert [(r.offset, r.length) for r in result.regions] == [
@@ -262,6 +262,22 @@ def test_order_rank_sorts_by_descending_score():
     scores = [r.score for r in result.regions]
     assert scores == sorted(scores, reverse=True)
     assert [r.rank for r in result.regions] == [1, 2, 3, 4]
+
+
+def test_order_variance_omits_floor_and_sorts_surviving_regions():
+    data, variance = _four_region_dump()
+    variance[1280:1296] = 19000
+    result = reduce_search_space(
+        variance, data, order="variance",
+        **{**_FOUR_REGION_KWARGS, "min_variance": 20000.0},
+    )
+    assert result.thresholds["min_variance"] == 0
+    assert result.regions[0].offset <= 1280 < result.regions[0].offset + result.regions[0].length
+    assert [r.mean_variance for r in result.regions] == sorted(
+        [r.mean_variance for r in result.regions], reverse=True,
+    )
+    assert any(r.offset <= 768 < r.offset + r.length for r in result.regions)
+    assert [r.rank for r in result.regions] == list(range(1, len(result.regions) + 1))
 
 
 def test_a_key_sized_region_outranks_a_long_one_that_is_otherwise_identical():
@@ -293,7 +309,7 @@ def test_ranking_is_reproducible_across_runs():
 
 
 def test_rank_is_stamped_in_both_orders():
-    """An offset-ordered consumer still gets the ranking, and can sort itself."""
+    """Return identical rank values in offset order and rank order."""
     data, variance = _four_region_dump()
     offsets = reduce_search_space(variance, data, **_FOUR_REGION_KWARGS)
     ranked = reduce_search_space(variance, data, order="rank", **_FOUR_REGION_KWARGS)
@@ -523,7 +539,7 @@ class TestMinVarianceResolvesAgainstClasses:
             assert self._reduce(**kwargs).thresholds["min_variance"] is not None
 
     def test_the_structural_band_is_reachable_which_the_old_floor_forbade(self) -> None:
-        """The regression in one assertion.
+        """Retain the structural range under an explicit structural class filter.
 
         A STRUCTURAL byte has variance 100, far below the 3000 floor, so under
         the old default this query returned nothing at all -- the class filter

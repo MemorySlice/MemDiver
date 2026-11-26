@@ -1,23 +1,14 @@
-"""ASLR-aware region alignment for cross-dump variance analysis.
+"""Align captured pages for cross-dump comparison.
 
-Normalizes memory regions to module-relative offsets so that byte-level
-variance analysis works across ASLR-relocated dumps. Only CAPTURED pages
-participate in alignment.
+Use :func:`build_dump_region_map` for module offsets and anonymous region
+keys derived from Memory Slice metadata. Use :func:`build_va_page_index`
+for absolute virtual addresses or module-relative offsets. The latter
+uses process mappings to align modules whose load addresses differ.
 
-Two key schemes share the one intersection routine (:func:`align_dumps`):
-
-* ``mod:``/``anon:`` keys from :func:`build_dump_region_map` — module+offset,
-  ASLR-invariant, available when the dump carries a module table (``.msl``).
-* ``va:`` keys from :func:`build_va_page_index` — absolute virtual address,
-  available whenever the dump carries a VA map at all (an ELF core's PT_LOAD
-  table, a regioned raw dump's ``/proc/<pid>/maps`` sidecar).
-* ``mod:``/``heap:`` page keys from :func:`build_va_page_index` with
-  ``keying=module_relative`` — module-relative offsets derived from a process
-  view's VMA list (:mod:`core.module_relative`), for independently launched
-  processes whose ASLR bases differ.
-
-:class:`AlignmentCoverage` reports what either scheme (or the flat-offset
-fallback that uses neither) actually managed to compare.
+:func:`align_dumps` compares only keys and page offsets present in every
+source. Check :class:`AlignmentCoverage` for the compared and discarded
+byte counts. The coverage record also describes comparisons by file
+offset when a caller uses that method.
 """
 
 import bisect
@@ -70,7 +61,7 @@ ALIGNMENT_METHODS = (
 
 @dataclass(frozen=True)
 class NormalizedRegion:
-    """A memory region identified by an ASLR-invariant key."""
+    """A memory region indexed by the selected alignment key."""
     key: str
     captured_pages: Mapping[int, bytes]  # page_offset_in_region -> page_data
     page_size: int
@@ -269,9 +260,8 @@ class _ReaderHandle:
     """One region map's access to its reader, plus the one decompressed block.
 
     A region map outlives the ``with`` block that opened its reader in some
-    callers (the old maps held copied bytes). A closed reader is therefore
-    transparently re-opened -- privately, same path and key material, closed
-    when the handle is collected -- instead of serving empty pages.
+    callers. The handle can reopen a closed unencrypted reader. Keep
+    an encrypted reader open until all lazy reads finish.
 
     Compressed MEMORY_REGION blocks have no random access, so the most
     recently decompressed payload is kept; at most one per handle.
@@ -755,9 +745,8 @@ class AlignmentCoverage:
     The gap between them is what alignment threw away — the number that says
     whether a variance figure covers the dumps or only a corner of them.
 
-    Shared by all three alignment methods so their provenance reconciles the
-    same way: the module+offset and virtual-address paths build it from the
-    aligned slices, the flat-offset fallback from the raw buffer lengths.
+    Aligned paths use the slice sizes. The flat-offset path uses the
+    input buffer lengths and the compared prefix size.
     """
 
     bytes_compared: int
@@ -783,7 +772,7 @@ class AlignmentCoverage:
 
     @property
     def sizes_differed(self) -> bool:
-        """True when the dumps did not all offer the same number of bytes."""
+        """Return true when the dumps did not all offer the same number of bytes."""
         return len(set(self.bytes_available)) > 1
 
     @property
@@ -834,7 +823,7 @@ class AlignmentCoverage:
 
 
 def captured_byte_count(region_map: DumpRegionMap) -> int:
-    """Total captured bytes a dump offered to alignment."""
+    """Sum the nominal sizes of the pages a region map offers to alignment."""
     return sum(
         len(region.captured_pages) * region.page_size
         for region in region_map.regions.values()
@@ -860,8 +849,8 @@ class VaPageIndex:
     ``region_map`` carries no page bytes (the same metadata-only idiom
     :func:`build_dump_region_map` uses), so intersecting N dumps costs
     metadata rather than N dump-sized byte dicts. ``file_offsets`` maps each
-    key to the offset of that page in the dump's RAW stream, which is how
-    :func:`read_va_slab` materialises only the pages that survived.
+    key to a packed VAS offset for captured-run sources or a raw file
+    offset for other sources.
     """
 
     region_map: DumpRegionMap
@@ -903,7 +892,7 @@ def va_page_key(page_va: int) -> str:
 
 
 def _aligns_by_run_table(source: Any) -> bool:
-    """True for a source that publishes ``captured_runs`` for VA alignment.
+    """Return true for a source that publishes ``captured_runs`` for VA alignment.
 
     ``.msl`` and image views (``.mdview``) hand over ``(va, length,
     vas_offset)`` per CAPTURED run, to be read back through the ``"vas"``
@@ -1044,12 +1033,8 @@ def read_va_slab(
 ) -> bytes:
     """Materialise one dump's aligned bytes, in slice order.
 
-    Reads through the source's RAW stream at the offsets
-    :func:`build_va_page_index` recorded, rather than through its VA/VAS view:
-    ``iter_ranges`` already handed us raw offsets, and sources default their
-    ``size_for`` / ``read_range`` / ``find_*`` views inconsistently — resolving
-    the view here explicitly is what keeps the bytes we size and the bytes we
-    read the same stream.
+    Read packed VAS offsets for sources that publish captured runs.
+    For other sources, read the requested view, which defaults to raw.
     """
     chunks: List[bytes] = []
     for aslice in slices:
@@ -1066,7 +1051,7 @@ def read_va_slab(
 
 
 class _VaPageData:
-    """Reads a VA page's bytes through its dump's RAW stream, on demand.
+    """Read aligned pages on demand through the view used to index them.
 
     One per dump, shared by every page of that dump's :class:`VaPageIndex`;
     reads at the same offsets :func:`read_va_slab` uses.

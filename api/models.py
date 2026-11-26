@@ -49,19 +49,11 @@ class AnalyzeRequestAPI(BaseModel):
 
 
 class KeyMaterialFields(BaseModel):
-    """Mixin of optional decryption fields for encrypted ``.msl`` inputs.
+    """Supply optional decryption material for a Memory Slice container.
 
-    Same shape as ``POST /api/inspect/tag-status``: ``passphrase`` (utf-8),
-    ``key_hex`` (raw symmetric key, hex), ``kem_key_hex`` (KEM private key,
-    hex). All optional — omit for plaintext dumps (spec §10).
-
-    WIRE-FIELD COLLISION, read before adding a field. On this wire ``key_hex``
-    means THE CONTAINER DECRYPTION KEY and nothing else. The key-location
-    requests below carry a *TLS secret to search for*, which is a completely
-    different value with the same natural name — so they spell it
-    ``secret_hex`` and the route maps it to the producer's ``key_hex=``
-    parameter. Reusing ``key_hex`` for both would let one field decrypt the
-    container in one request and be searched for as a needle in the next.
+    Use a UTF-8 passphrase, a hexadecimal symmetric key, or a
+    hexadecimal KEM private key. Search and synthesis requests use
+    separate fields for the secret under analysis.
     """
 
     passphrase: str | None = None
@@ -70,25 +62,20 @@ class KeyMaterialFields(BaseModel):
 
 
 def validate_region_filter(value):
-    """Shared validator: ``"heap,stack"`` / note / ``None`` -> note or ``None``.
+    """Normalize the region selection to the stored note, or ``None``.
 
-    Normalises to the persisted :meth:`RegionSelection.to_note` form; an
-    all-category selection becomes ``None``. Unknown names raise
-    ``ValueError`` (a 422 from Pydantic).
+    An all-category selection is unfiltered. An invalid selection
+    raises ``ValueError``.
     """
     from memdiver.core.region_view_filter import region_filter_note
     return region_filter_note(value)
 
 
 class RegionFilterFields(BaseModel):
-    """Mixin: the analysis-time region view filter + its session default.
+    """Select an analysis-time region filter or inherit it from a saved session.
 
-    ``region_filter`` (``"heap,stack"`` / ``to_note()``; ``.msl`` only) is
-    normalised to the persisted ``to_note()`` form; ``"all"`` becomes
-    ``None``. ``session_name`` names a saved session whose persisted
-    ``region_filter`` applies when the request does NOT set the field — an
-    explicitly sent value (including ``"all"`` / ``null``) always wins. See
-    ``api.region_filter_resolution.request_region_filter``.
+    An explicit value takes priority, including null or ``all`` to
+    disable filtering.
     """
 
     #: Analysis-time region view filter (``"heap,stack"``), ``.msl`` only.
@@ -103,12 +90,10 @@ class RegionFilterFields(BaseModel):
 
 
 class MemoryOverrideFields(BaseModel):
-    """Mixin: opt-in override for the memory-budget guard.
+    """Allow a request to override the memory budget check.
 
-    Budget-gated routes refuse (HTTP 507, ``code: memory_budget_exceeded``)
-    when the estimated peak memory exceeds the configured budget. Sending
-    ``force_memory: true`` re-runs the same request with the guard bypassed
-    (forwarded to the producer as ``force=True``).
+    A request that exceeds the budget returns HTTP 507 unless the
+    caller sets ``force_memory``.
     """
 
     force_memory: bool = Field(
@@ -121,12 +106,10 @@ class MemoryOverrideFields(BaseModel):
 
 
 class HeapAllocatorFields(BaseModel):
-    """Mixin: the heap allocator a consensus build annotates heap roles with.
+    """Select the parser for consensus heap annotations.
 
-    The name is an enum in the JSON schema (``app.vocabulary``, derived from
-    the allocator registry): ``auto``, every registered kind, or ``off``. An
-    unknown name is a 422 (request validation) before the producer runs; the
-    producer still validates for the CLI and library callers.
+    Use ``auto`` to detect it or ``off`` to skip annotation. The other
+    choices come from the registered allocators.
     """
 
     allocator: PipelineAllocatorName = Field(
@@ -152,12 +135,7 @@ class KeylogAnchorFields(BaseModel):
 
 
 class MixedCohortFields(BaseModel):
-    """Mixin: opt-in override for the experiment-cohort mix guard.
-
-    Dumps whose ``meta.json`` declare different cohorts are refused
-    (``cohort.mixed``) rather than merged into one variance accumulator;
-    ``mixed_ok: true`` lifts that for the request.
-    """
+    """Allow an explicit override of the declared cohort check."""
 
     mixed_ok: bool = Field(
         default=False,
@@ -197,41 +175,18 @@ class ConsensusPropagationSupportResponse(BaseModel):
 
 
 class AlignedWindowKey(KeyMaterialFields):
-    """Decryption material for ONE dump of an aligned-window request.
-
-    The window's N dumps are not a single keyed unit: a corpus routinely mixes
-    plaintext captures with containers encrypted under different keys, and a
-    flat ``key_hex`` for the whole request would silently try dump A's key on
-    dump B. Each entry names its ``dump_path`` and carries the same three
-    ``KeyMaterialFields`` every other route accepts.
-    """
+    """Supply decryption material for one named capture in an aligned window."""
 
     dump_path: str
 
 
 class AlignedWindowRequest(RegionFilterFields, MemoryOverrideFields, HeapAllocatorFields,
                            MixedCohortFields):
-    """Request body for ``POST /api/analysis/consensus/aligned-window``.
+    """Select a window in an aligned capture set.
 
-    POST rather than GET for two reasons that are not style: N dump paths plus
-    N key triples do not fit a query string, and key material must stay out of
-    access logs, shell history and ``Referer`` headers.
-
-    Exactly ONE of ``consensus_id`` (a build registered by ``POST /consensus``)
-    or ``dump_paths`` (build one now, or serve the labelled no-consensus
-    window) — neither and both are 400s, because "which correspondence is this
-    window in" has to have exactly one answer.
-
-    The anchor dump is ``anchor_path``, NOT ``dump_path``. It is spelled that
-    way because it is the ANCHOR — the one dump whose coordinate the request is
-    phrased in — and because ``dump_paths`` (the whole set) already lives on
-    this model: two fields one character apart meaning "the anchor" and "every
-    dump" is a footgun, and a request that misspells one as the other would
-    silently fall through to a slab anchor at offset 0 and answer a different
-    question in a different coordinate. It also matches the producer kwarg
-    (``aligned_window_result(anchor_path=...)``). There is deliberately NO
-    ``dump_path`` alias: an unknown field is dropped by pydantic, so an alias
-    would re-open exactly the ambiguity the rename closes.
+    Use a registered consensus ID or supply capture paths. The
+    anchor path identifies the capture whose view coordinates
+    the offset uses. Key material can be supplied per capture.
     """
 
     consensus_id: str | None = None
@@ -292,25 +247,11 @@ class XrefPointersRequest(BaseModel):
 
 class ConsensusRegionsRequest(RegionFilterFields, MemoryOverrideFields, HeapAllocatorFields,
                               MixedCohortFields):
-    """Request body for ``POST /api/analysis/consensus/regions``.
+    """Select ranges from a registered or newly built consensus.
 
-    Every occurrence of a consensus class, paginated and JUMPABLE — the list
-    behind "show me every key candidate", where clicking a row scrolls the hex
-    viewer to that byte.
-
-    POST, not GET, for the two reasons :class:`AlignedWindowRequest` gives and
-    they apply verbatim: N key triples do not fit a query string, and key
-    material must stay out of access logs, shell history and ``Referer``. The
-    keys are not decoration — resolving a ``"vas"`` anchor offset means OPENING
-    (and therefore decrypting) the anchor container.
-
-    Exactly ONE of ``consensus_id`` / ``dump_paths``, for the same reason:
-    "which correspondence are these regions in" has to have exactly one answer.
-
-    ``classes`` omitted is the NON-INVARIANT UNION, not "every class" and not
-    "key_candidate". Real key material is class-mixed, so a per-class query
-    shatters a real secret into shards; ``"non_invariant"`` names the union
-    explicitly. See ``app.tools_consensus.class_regions_from_vector``.
+    Use a consensus ID or supply capture paths. Omit classes to
+    select structural, pointer, and key candidate bytes together.
+    An anchor path and view can supply navigation offsets.
     """
 
     consensus_id: str | None = None
@@ -410,14 +351,10 @@ class ConsensusReferenceCheckResponse(BaseModel):
 
 class AnalysisCandidatesRequest(KeyMaterialFields, RegionFilterFields, MemoryOverrideFields,
                                 HeapAllocatorFields):
-    """Request body for the exploratory candidate search (no oracle, no pcap).
+    """Select and rank candidate regions without an oracle.
 
-    Mirrors ``app.tools_pipeline.analyze_candidates`` 1:1 so the web surface
-    cannot express less than the CLI or MCP one. ``min_variance`` stays
-    ``None`` by default on purpose: the producer resolves it against
-    ``classes`` (3000 with no class named, 0 with one), and a wire default of
-    3000 here would silently re-impose the KEY_CANDIDATE floor on every
-    multi-class query the UI sends.
+    The producer chooses the default variance floor based on the
+    requested classes.
     """
 
     dump_paths: list[str]
@@ -451,18 +388,10 @@ class AnalysisCandidatesRequest(KeyMaterialFields, RegionFilterFields, MemoryOve
 
 
 class KeySecretFields(KeyMaterialFields):
-    """The three LITERAL spellings of "here is the secret", shared by both routes.
+    """Accept a search secret as hex, a key-log line, or a typed secret object.
 
-    ``secret_hex`` is the producer's ``key_hex`` parameter renamed for the wire:
-    see the collision note on :class:`KeyMaterialFields`. The inherited
-    ``key_hex`` keeps its container-decryption meaning, so one request can both
-    decrypt an encrypted ``.msl`` and search it for a secret.
-
-    Exactly one form must be supplied — of these three, plus ``pcap_field`` on
-    :class:`LocateKeyRequest` alone (four there). The check is NOT duplicated here
-    as a validator: the producer owns it, so the CLI, MCP and library surfaces
-    get the identical error, and a 400 out of the app's global
-    ``CapabilityError`` handler is exactly what a 422 from here would have been.
+    The producer checks that the request supplies one form.
+    Locate-key can also supply a packet capture field.
     """
 
     secret_hex: str = ""
@@ -471,23 +400,10 @@ class KeySecretFields(KeyMaterialFields):
 
 
 class LocateKeyRequest(KeySecretFields, HeapAllocatorFields):
-    """Request body for ``POST /api/analysis/locate-key``.
+    """Search one or more captures for a known value.
 
-    Mirrors every caller-facing parameter of ``app.tools_pipeline.locate_key``:
-    the producer's ``key_hex`` arrives as ``secret_hex`` (see
-    :class:`KeyMaterialFields`), and ``key_file`` / ``kem_key_file`` /
-    ``passphrase`` / ``key_material`` / ``on_source`` are replaced by the
-    inherited hex key-material fields the route decodes itself.
-    ``tests/test_api_locate_key.py`` pins that mapping so a new producer
-    parameter cannot silently go missing here again.
-
-    Four mutually-exclusive input forms: the three of :class:`KeySecretFields`
-    plus ``pcap_field``, which lives HERE rather than on the shared mixin
-    because ``export_key_pattern`` (and so :class:`KeyPatternRequest`) does not
-    accept it.
-
-    ``dump_paths`` may hold a SINGLE dump — locating a key in one dump is a
-    complete answer, unlike every other N-dump route.
+    Supply one of the literal secret fields or a packet capture field.
+    Separate key material opens encrypted containers.
     """
 
     dump_paths: list[str]
@@ -504,16 +420,10 @@ class LocateKeyRequest(KeySecretFields, HeapAllocatorFields):
 
 
 class KeyPatternRequest(KeySecretFields):
-    """Request body for ``POST /api/analysis/key-pattern``.
+    """Generate a pattern from the area around a supplied secret.
 
-    Two deliberate per-surface default divergences from the producer, of the
-    documented ``order`` kind (``"offset"`` in the producer, ``"rank"`` on the
-    surfaces):
-
-    * ``format`` is ``"yara"`` here, not the producer's ``"volatility3"``.
-    * ``include_window_hex`` defaults to TRUE here alone. The web UI renders the
-      per-dump windows in ``CrossLibraryHex``, which needs the actual bytes; the
-      CLI/MCP/library callers do not and should not pay for them.
+    The default output is YARA. Window bytes are included by default
+    for the comparison view.
     """
 
     dump_paths: list[str]
@@ -552,6 +462,7 @@ class VerifyKeyRequest(KeyMaterialFields):
     offset: int
     length: int = 32
     ciphertext_hex: str
+    include_coverage: bool = False
     iv_hex: str | None = None
     nonce_hex: str | None = None
     aad_hex: str | None = None
@@ -559,6 +470,13 @@ class VerifyKeyRequest(KeyMaterialFields):
     cipher: str = "AES-256-CBC"
     # Byte view ``offset`` addresses ("raw" / "vas" / "va"); None = the dump's
     # default view (the historical behaviour).
+    view: Literal["raw", "vas", "va"] | None = None
+
+
+class VerifyCoverageRequest(KeyMaterialFields):
+    dump_path: str
+    offset: int = Field(ge=0)
+    length: int = Field(ge=1, le=4096)
     view: Literal["raw", "vas", "va"] | None = None
 
 
@@ -573,25 +491,11 @@ class AutoExportRequest(KeyMaterialFields, MemoryOverrideFields):
 
 
 class ManualExportRequest(KeyMaterialFields):
-    """Request body for exporting a pattern from a caller-supplied region.
+    """Generate a pattern from a caller-selected offset and length.
 
-    The manual counterpart to :class:`AutoExportRequest`: the caller already
-    knows WHERE the key lives (from ``/api/analysis/candidates``, from a
-    previous run, or from a reverse-engineering session) and hands the region
-    over explicitly, so there is no consensus pass and no ``align`` / ``context``
-    knob to turn — those only mean something while the region is still being
-    searched for.
-
-    ``offset`` is interpreted in the same space MemDiver presents offsets in
-    (memory-relative for ``.msl`` inputs, raw-file for ``.dump``), because the
-    producer reads through each dump's memory projection. ``min_static_ratio``
-    is exposed here — unlike on the auto route — because on this path the user
-    chose the region and is the one who has to decide how much of it must be
-    invariant for a usable signature.
-
-    Deliberately NO ``output_dir``: like the sibling ``/auto-export`` route this
-    returns the rendered pattern in the response body rather than writing it to
-    an arbitrary server-side path.
+    Use the capture's packed memory offset for Memory Slice or a
+    file offset for raw captures. The route returns the pattern in
+    the response.
     """
 
     dump_paths: list[str]
@@ -615,15 +519,10 @@ class ExportKeylogRequest(BaseModel):
 
 
 class BatchJobDTO(BaseModel):
-    """JSON-friendly DTO for one batch job.
+    """Store serializable inputs for one batch job.
 
-    Mirrors the fields of ``core.input_schemas.AnalyzeRequest`` but with
-    ``library_dirs: list[str]`` instead of ``list[Path]`` so it
-    serializes cleanly across the wire and across the multiprocessing
-    queue boundary. The worker (``app.pipeline.batch_task_runner.run_batch``)
-    re-hydrates each DTO into a real ``AnalyzeRequest``, which is the
-    point at which dataclass __post_init__ validates the directories
-    exist.
+    The worker converts directory strings to paths and validates
+    them when building the analysis request.
     """
 
     library_dirs: list[str] = Field(..., min_length=1)
@@ -647,9 +546,7 @@ class BatchRunRequest(BaseModel):
     @field_validator("output_format")
     @classmethod
     def _validate_output_format(cls, v: str) -> str:
-        """Reject unknown formats at the wire boundary (HTTP 422) instead of
-        deferring to an async worker failure. Shares ``OUTPUT_FORMATS`` with
-        ``core.input_schemas.BatchRequest`` so the two cannot drift."""
+        """Require a supported batch output format before submitting a job."""
         if v not in OUTPUT_FORMATS:
             raise ValueError(f"output_format {v!r} not in {set(OUTPUT_FORMATS)}")
         return v
@@ -663,14 +560,10 @@ class BatchRunResponse(BaseModel):
 
 
 class AnalysisRunResponse(BaseModel):
-    """Response for a freshly-submitted ``run`` / ``run-file`` analysis task.
+    """Return the newly submitted analysis task ID and status.
 
-    Both endpoints now dispatch the GIL-bound algorithm work onto the
-    TaskManager's ProcessPool (mirroring ``POST /api/analysis/batch`` and
-    the pipeline endpoint) instead of blocking the request thread. The
-    caller subscribes to ``/ws/tasks/{task_id}`` for progress and fetches
-    the full ``AnalysisResult`` from the ``analysis_result`` artifact on
-    completion.
+    Read progress from its WebSocket and the result from the
+    ``analysis_result`` artifact.
     """
 
     task_id: str

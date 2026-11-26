@@ -1,10 +1,13 @@
+import { PluginVersionHistory } from "./PluginVersionHistory";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import {
-  execVol3Plugin, getVol3PluginDir, vol3ErrorOf,
-  type Vol3ExecResult, type Vol3SynthesizeResult, type Vol3SynthStatus, type Vol3SynthVerdict, type Vol3Verdict,
+  execVol3Plugin, getVol3PluginDir, listVol3Sources, registerReviewedVol3Source, vol3ErrorOf,
+  type RegisteredVol3Target, type Vol3SourceMeta, type Vol3ExecResult, type Vol3SynthesizeResult, type Vol3SynthStatus, type Vol3SynthVerdict, type Vol3Verdict,
 } from "@/api/vol3";
+import { Modal } from "@/components/common/Modal";
+import { PluginEditor } from "./PluginEditor";
 import { SynthExecResult } from "./SynthExecResult";
 import { VerdictBadge } from "./VerdictBadge";
 import { buttonClass } from "./styles";
@@ -37,11 +40,45 @@ type ExecState =
  * Proven count, diagnostics, the source, and "Run under vol" per target, which
  * reruns the target's own `vol_command` through `POST /api/vol3/exec`.
  */
-export function SynthesizeResult({ result }: { result: Vol3SynthesizeResult }) {
+export function SynthesizeResult({ result, onRegistered, onOpenRegistered }: {
+  result: Vol3SynthesizeResult;
+  onRegistered?: () => void;
+  onOpenRegistered?: (target: RegisteredVol3Target) => void;
+}) {
   const { t } = useTranslation("vol3");
   const [pluginDir, setPluginDir] = useState<string | null | undefined>(undefined);
   const [exec, setExec] = useState<ExecState>({ status: "idle" });
   const [copied, setCopied] = useState(false);
+  const [registering, setRegistering] = useState(false);
+  const [registered, setRegistered] = useState<Vol3SourceMeta | null>(null);
+  const [replacement, setReplacement] = useState<Vol3SourceMeta | null>(null);
+  const [editorTarget, setEditorTarget] = useState<RegisteredVol3Target | null>(null);
+  const [registrationError, setRegistrationError] = useState<string | null>(null);
+  const storedPath = registered?.path ?? result.stored?.path;
+  const register = async () => {
+    if (!result.review || registering) return;
+    setRegistering(true);
+    setRegistrationError(null);
+    try {
+      if (!replacement) {
+        const catalog = await listVol3Sources(result.review.case_dir);
+        const existing = catalog.sources.find((item) => item.name === result.recipe.name && item.origin === "synthesized");
+        if (existing) {
+          setReplacement(existing);
+          return;
+        }
+      }
+      const entry = await registerReviewedVol3Source(result.review.task_id, result.review.case_dir, replacement ?? undefined);
+      setRegistered(entry);
+      setReplacement(null);
+      onRegistered?.();
+    } catch (error) {
+      setReplacement(null);
+      setRegistrationError(vol3ErrorOf(error).message);
+    } finally {
+      setRegistering(false);
+    }
+  };
 
   useEffect(() => {
     let live = true;
@@ -73,15 +110,41 @@ export function SynthesizeResult({ result }: { result: Vol3SynthesizeResult }) {
   const fileName = `${result.recipe.name}.py`;
   return (
     <section className="space-y-2 text-xs" data-testid="synth-result" aria-label={t("synth.result.title")}>
+      {result.review && result.proven && <div className="space-y-1">
+        {registered ? <p role="status" className="rounded-md md-bg-success-subtle p-2 font-semibold md-text-success">
+          {t("synth.registered", { version: registered.version })}</p> : <>
+          {replacement && <p role="status">{t("synth.replacePrompt", { name: replacement.name, version: replacement.version ?? "—" })}</p>}
+          <button type="button" className={buttonClass} disabled={registering} onClick={() => void register()}>
+            {t(replacement ? "synth.confirmReplacement" : "synth.register")}
+          </button>
+          {replacement && <button type="button" className={buttonClass} disabled={registering}
+            onClick={() => setReplacement(null)}>{t("common:cancel")}</button>}
+        </>}
+        {registered && <div className="flex flex-wrap gap-2">
+          {onOpenRegistered && <button type="button" className={buttonClass} onClick={() => onOpenRegistered({
+            caseDir: result.review!.case_dir, name: registered.name, sha256: registered.sha256,
+            version: registered.version, destination: "run",
+          })}>{t("synth.openCatalog")}</button>}
+          <button type="button" className={buttonClass} onClick={() => {
+            const target: RegisteredVol3Target = {
+              caseDir: result.review!.case_dir, name: registered.name, sha256: registered.sha256,
+              version: registered.version, destination: "editor",
+            };
+            if (onOpenRegistered) onOpenRegistered(target);
+            else setEditorTarget(target);
+          }}>{t("synth.openRegisteredEditor")}</button>
+        </div>}
+        {registrationError && <p role="alert" className="md-text-error">{registrationError}</p>}
+      </div>}
       <div className="flex flex-wrap items-center gap-2">
         <VerdictBadge verdict={result.proven ? "pass" : "fail"}
           label={result.proven ? t("synth.status.proven") : t("synth.status.not_proven")} />
         <span data-testid="synth-proven-count">{t("synth.result.provenHits", { n: result.proven_hits })}</span>
         <span className="font-mono md-text-secondary">{result.recipe.name}.{result.recipe.class_name}</span>
       </div>
-      {result.stored
-        ? <p className="md-text-muted break-all" data-testid="synth-stored">{t("synth.result.stored", { path: result.stored.path })}</p>
-        : <p className="md-text-muted" data-testid="synth-not-stored">{t("synth.result.notStored")}</p>}
+      {storedPath
+        ? <p className="md-text-muted break-all" data-testid="synth-stored">{t("synth.result.stored", { path: storedPath })}</p>
+        : !registered && <p className="md-text-muted" data-testid="synth-not-stored">{t("synth.result.notStored")}</p>}
       {result.self_test && (
         <p data-testid="synth-self-test" className="md-text-secondary">
           {result.self_test.error
@@ -100,14 +163,15 @@ export function SynthesizeResult({ result }: { result: Vol3SynthesizeResult }) {
           {result.verdicts.map((v, i) => (
             <tr key={`${v.target}:${v.dump_path}:${i}`} data-testid="synth-verdict" data-status={v.status}>
               <td className="px-1 py-0.5"><VerdictBadge verdict={BADGE[v.status] ?? "indeterminate"}
-                label={t(`synth.status.${v.status}`, { defaultValue: v.status })} /></td>
+                label={v.status === "not_proven" && v.rows > 0 ? t("synth.proof.anchorOnly")
+                  : t(`synth.status.${v.status}`, { defaultValue: v.status })} /></td>
               <td className="px-1 py-0.5">{t(`synth.target.${v.target}`, { defaultValue: v.target })}</td>
               <td className="px-1 py-0.5 font-mono" title={v.dump_path}>{shortPath(v.dump_path)}</td>
               <td className="px-1 py-0.5">{v.rows}</td>
               <td className="px-1 py-0.5">{v.proven_hits.length}</td>
               <td className="px-1 py-0.5">
                 <button type="button" className={buttonClass} data-testid="synth-run-under-vol"
-                  disabled={exec.status === "running" || pluginDir === undefined}
+                  disabled={exec.status === "running" || pluginDir === undefined || (!v.exec && !v.vol_command)}
                   aria-label={t("synth.result.runAria", { name: shortPath(v.dump_path) })}
                   onClick={() => void runUnderVol(v, i)}>{t("synth.result.run")}</button>
               </td>
@@ -115,6 +179,12 @@ export function SynthesizeResult({ result }: { result: Vol3SynthesizeResult }) {
           ))}
         </tbody>
       </table>
+      {(result.negative_control || result.review) && <p role="status" className="md-text-secondary">
+        {!result.negative_control ? t("synth.proof.controlSkipped") : result.negative_control.error
+          ? t("synth.proof.controlError", { name: result.negative_control.name })
+          : t(result.negative_control.passed ? "synth.proof.controlPassed" : "synth.proof.controlFailed",
+            { name: result.negative_control.name })}
+      </p>}
       {result.verdicts.some((v) => v.error) && (
         <ul className="space-y-0.5" data-testid="synth-verdict-errors">
           {result.verdicts.filter((v) => v.error).map((v, i) => (
@@ -163,6 +233,10 @@ export function SynthesizeResult({ result }: { result: Vol3SynthesizeResult }) {
           {exec.code ? `${exec.code}: ` : ""}{exec.message}</p>
       )}
       {exec.status === "done" && <SynthExecResult result={exec.result} />}
+      {editorTarget && <Modal wide title={t("synth.openRegisteredEditor")} onClose={() => setEditorTarget(null)}>
+        <PluginEditor caseDir={editorTarget.caseDir} target={editorTarget} viewPath="" running={false} onRun={() => {}} />
+      </Modal>}
+      {result.review && <PluginVersionHistory caseDir={result.review.case_dir} name={result.recipe.name} version={registered?.version} />}
     </section>
   );
 }

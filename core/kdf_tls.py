@@ -37,7 +37,11 @@ class TLS12KDF(BaseKDF):
         key_lengths: Optional[List[int]] = None,
         hash_algo: str = "sha256",
     ) -> List[CryptoSecret]:
-        """TLS 1.2 has no traffic secret expansion."""
+        """Return no expansions through the generic plugin interface.
+
+        Use :func:`derive_tls12_keys` when the handshake randoms and
+        cipher suite are available.
+        """
         return []
 
     def validate_pair(
@@ -48,10 +52,10 @@ class TLS12KDF(BaseKDF):
         hash_algo: str = "sha256",
         hash_candidates: Optional[List[bytes]] = None,
     ) -> float:
-        """Test TLS 1.2 PRF relationship between two 48-byte candidates.
+        """Check both directions of a TLS 1.2 master-secret probe.
 
-        *hash_candidates* is accepted for interface compatibility (SSH-2 needs
-        it) and ignored here: TLS 1.2 PRF needs no dump-discovered hash inputs.
+        The probe uses zero-filled client and server randoms.
+        It leaves the dump and hash candidate arguments unused.
         """
         probe_random = b"\x00" * 32
 
@@ -154,10 +158,10 @@ class TLS13KDF(BaseKDF):
         hash_algo: str = "sha256",
         hash_candidates: Optional[List[bytes]] = None,
     ) -> float:
-        """Test TLS 1.3 HKDF relationship between two 32-byte candidates.
+        """Check both directions of TLS 1.3 HKDF candidate probes.
 
-        *hash_candidates* is accepted for interface compatibility (SSH-2 needs
-        it) and ignored here: TLS 1.3 HKDF needs no dump-discovered hash inputs.
+        Test extract directly and expand with the empty transcript hash.
+        The probe leaves the dump and hash candidate arguments unused.
         """
         # Try HKDF-Extract both ways.
         prk = TLS13HKDF.hkdf_extract(salt=candidate_a, ikm=candidate_b, hash_algo=hash_algo)

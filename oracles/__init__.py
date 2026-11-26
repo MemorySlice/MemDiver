@@ -1,17 +1,13 @@
-"""Self-contained format oracles: prove a recovered key from vault files alone.
+"""Discover format verifiers and normalize their results.
 
-Each module in :mod:`memdiver.oracles.formats` proves a candidate key against
-the on-disk artefact it protects (a vault header, one encrypted file, ...),
-never against network traffic. The modules follow a paste-safe contract
-(documented in ``oracles/formats/__init__.py``) so that
-:mod:`memdiver.oracles.embed` can copy them verbatim into generated
-single-file Volatility 3 plugins.
+Each module declares its registry name in ``KIND``. Depending on the
+format, the verifier checks a candidate against a file sample or evidence
+from the capture. :func:`verdict_from` distinguishes proof, rejection,
+and a verification error.
 
-This package is the in-repo registry: formats are discovered by the ``KIND``
-they declare, and :func:`verdict_from` turns whatever a format returns into
-an :class:`OracleVerdict`. It deliberately imports nothing heavy from
-MemDiver. (It is unrelated to the ``memdiver.oracles`` entry-point GROUP in
-``engine/resources/builtin_oracle.py``, which only shares the name.)
+The module contract allows the generator to embed the verifier in a
+standalone Volatility 3 plugin. See ``oracles/formats/__init__.py`` for
+the required attributes and dependency rules.
 """
 from __future__ import annotations
 
@@ -61,15 +57,16 @@ class OracleVerdict:
 
     @property
     def proven(self) -> bool:
+        """Report whether the evidence verified the candidate."""
         return self.status == "proven"
 
 
 def verdict_from(obj: Any, kind: str = "") -> OracleVerdict:
     """Normalise a format module's return value into an :class:`OracleVerdict`.
 
-    Accepts an ``OracleVerdict``, the contract's plain dict, or a legacy bool
-    (``True`` -> proven). Anything malformed becomes an ``error`` verdict
-    rather than an exception, so one broken oracle cannot abort a sweep.
+    An existing verdict passes through unchanged. The legacy values
+    ``True`` and ``False`` become ``proven`` and ``rejected``, respectively.
+    Return an ``error`` verdict for malformed values so the sweep can continue.
     """
     if isinstance(obj, OracleVerdict):
         return obj
@@ -131,17 +128,21 @@ def bind_primitives(module: ModuleType) -> None:
 
 
 def list_formats() -> list[str]:
-    """Sorted ``KIND`` of every discovered format module."""
+    """Return the registered format names in alphabetical order."""
     return sorted(_discover())
 
 
 def missing_contract(module: ModuleType) -> list[str]:
-    """Contract names ``module`` does not expose (empty when it complies)."""
+    """List the required attributes that *module* does not expose."""
     return [name for name in FORMAT_CONTRACT if not hasattr(module, name)]
 
 
 def get_format(kind: str) -> ModuleType:
-    """The format module declaring ``KIND == kind``, checked against the contract."""
+    """Return the format module for *kind* after checking its contract.
+
+    Raise :class:`UnknownFormatError` for an unknown name, or
+    :class:`FormatContractError` if the module lacks required attributes.
+    """
     formats = _discover()
     if kind not in formats:
         raise UnknownFormatError(f"no oracle format {kind!r}; known: {sorted(formats)}")

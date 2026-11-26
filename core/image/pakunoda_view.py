@@ -1,4 +1,4 @@
-"""No-ISF kernel view: the kernel address space from a page-table root alone (plan T4.3).
+"""Build a kernel view from a page-table root and paging format.
 
 A kernel view normally needs a profile (ISF) so vol3 can find ``_text``/``_end``
 and the direct map. This view needs only what the ISF workbench can recover
@@ -46,7 +46,7 @@ AMBIGUOUS_VA_BITS: Dict[str, Tuple[int, ...]] = {
 
 @dataclass(frozen=True)
 class Leaf:
-    """One final translation: ``size`` bytes at kernel VA ``va`` -> physical ``phys``."""
+    """Describe a kernel virtual range and its physical start when known."""
 
     va: int
     size: int
@@ -104,7 +104,7 @@ def default_kernel_va_start(arch: Optional[str], va_bits: int) -> int:
 
 
 class TableWalk:
-    """Enumerate the leaves of one page-table tree below ``kernel_va_start``.
+    """Enumerate leaves from the root entry that contains ``kernel_va_start``.
 
     ``read_phys(addr, n)`` returns ``n`` bytes or ``None`` when the image lacks
     them; ``captured(phys, size)`` splits a physical range into
@@ -179,7 +179,7 @@ class TableWalk:
 
 
 def coalesce(leaves: Sequence[Leaf]) -> List[LayerRun]:
-    """Adjacent same-state leaves merged into runs (physically scattered is fine)."""
+    """Merge consecutive virtual leaves when they are adjacent and share a state."""
     runs: List[LayerRun] = []
     for leaf in leaves:
         if runs and runs[-1].end == leaf.va and runs[-1].state is leaf.state:
@@ -191,7 +191,10 @@ def coalesce(leaves: Sequence[Leaf]) -> List[LayerRun]:
 
 
 def captured_pieces(physical_runs: Sequence[LayerRun]) -> Any:
-    """``captured(phys, size)`` over the image's physical runs (sorted by start)."""
+    """Build a function that splits physical ranges into captured pieces and gaps.
+
+    Supply the captured physical runs in ascending start order.
+    """
     starts = [r.start for r in physical_runs]
 
     def pieces(phys: int, size: int) -> Iterator[Tuple[int, int, bool]]:

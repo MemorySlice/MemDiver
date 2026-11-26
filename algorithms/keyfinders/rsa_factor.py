@@ -6,7 +6,8 @@ integer as little-endian 64-bit limbs (the integer's little-endian bytes on x86_
 aarch64). The public modulus ``n`` is usually in the same memory (SubjectPublicKeyInfo,
 an X.509 certificate, an ``ssh-rsa`` wire blob) or known from outside (``rsa_moduli``),
 so the private key is recognised by *dividing*: any window of ``len(n)/2`` bytes ``p``
-with ``1 < p < n`` and ``n % p == 0`` is a prime factor of ``n``.
+with ``1 < p < n`` and ``n % p == 0`` is a factor of ``n``. A separate
+probable-prime check records whether the factor is likely prime.
 
 Windows are tried little-endian (default stride 8: limb aligned) and big-endian
 (stride 1). A vectorised prefilter drops even candidates, ones whose top limb is zero,
@@ -122,7 +123,11 @@ def collect_moduli(data: Any, extra: Sequence[Union[int, str]] = (),
                    scan_public_keys: bool = True, min_bits: int = DEFAULT_MIN_BITS,
                    max_bits: int = DEFAULT_MAX_BITS,
                    max_moduli: int = DEFAULT_MAX_MODULI) -> Moduli:
-    """Candidate moduli: caller-supplied first, then public keys found in *data*."""
+    """Collect distinct odd moduli within the requested size and count limits.
+
+    Keep caller-supplied values first. If enabled, look for public key records
+    in the buffer and keep the first source for each modulus.
+    """
     found: Moduli = {}
     for value in extra:
         found.setdefault(_as_int(value), {"source": "extra", "offset": None, "e": None})
@@ -298,15 +303,15 @@ def find_rsa_prime_factors(data: Any, moduli: Sequence[Union[int, str]] = (),
                            max_moduli: int = DEFAULT_MAX_MODULI,
                            moduli_info: Optional[Moduli] = None,
                            max_run: int = DEFAULT_MAX_RUN) -> List[Match]:
-    """Prime factors of known / in-memory RSA moduli, found as raw integer windows.
+    """Find raw integer windows that divide known or captured RSA moduli.
 
     ``moduli_info`` (modulus -> provenance, as :func:`collect_moduli` returns) adds
     moduli harvested elsewhere, e.g. from other captured runs of the same dump; the
     ones this buffer holds itself keep their own provenance.
 
-    ``max_run`` drops windows holding that many identical consecutive bytes (a heuristic
-    no random prime trips; 0 disables). The odd / top-limb / small-prime-coprime
-    prefilters are exact.
+    ``max_run`` rejects windows with a run of that many identical bytes.
+    Set it to zero to disable this heuristic. The match records the result
+    of the probable-prime check separately from the divisibility result.
     """
     unknown = [o for o in byte_orders if o not in BYTE_ORDERS]
     if unknown or min(le_stride, be_stride) < 1:
@@ -350,5 +355,5 @@ class RsaFactorAlgorithm(BaseAlgorithm):
 
     def estimate_working_set(self, size: int, context: Optional[AnalysisContext] = None,
                              sample: Optional[Sequence[bytes]] = None) -> int:
-        """Per-slab offset/mask arrays (~48 B per slab byte at stride 1), independent of size."""
+        """Estimate the offset and mask arrays for one block of the scan."""
         return 48 * min(size, _SLAB)

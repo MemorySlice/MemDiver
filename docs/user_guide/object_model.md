@@ -6,15 +6,14 @@ myst:
 
 # Object model: learn from N dumps, find in one
 
-You hold a few dumps from the same program and you know a secret that is in
-each of them, for example from a key log. The question is not "where is this
-key?" (that is [](locate_key.md)). It is: **what object holds it, and can I
-find the next one in a single image that I know nothing about?**
+Use an object model to describe the memory around a verified value. Start
+with captures from the same program and known values, such as secrets
+from a key log. Use [Locate a known key](locate_key.md) to find the values
+in the source captures.
 
-An **object model** is the answer. MemDiver learns the model from N dumps,
-writes it as a Volatility 3 plugin and then **tests the plugin on dumps it never
-saw**. You get a plugin that runs on one image with no corpus and no agent,
-together with a number that says how far to trust it.
+MemDiver uses those locations to propose a layout. Export the model as a
+Volatility 3 plugin. Test the plugin on separate captures to measure how
+well the layout identifies objects in later images.
 
 ```text
 learn on N dumps -> model (JSON) -> exported vol3 plugin -> held-out validation -> verdict

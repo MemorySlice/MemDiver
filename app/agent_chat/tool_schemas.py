@@ -1,17 +1,9 @@
-"""MemDiver MCP tools as OpenAI function definitions (pure; no SDK, no network).
+"""Convert MemDiver MCP tools to Chat Completions function definitions.
 
-The OpenAI-compatible backend offers the model the same MCP tools the Claude SDK
-path sees, translated to Chat Completions ``tools`` entries:
-
-- ``never`` tools (``mcp_server.tool_policy.NEVER_AUTO``) are dropped;
-- the list is sorted by name, so the request prefix stays byte-stable (prompt caching);
-- schemas are sanitized for non-strict function calling: pydantic's Optional shape
-  ``anyOf: [X, {"type": "null"}]`` collapses to ``X``, ``default: null`` and every
-  ``title`` are removed, and the top level is always an object with ``properties``.
-
-Tool sets (``providers.TOOL_SET_CHOICES``) trade coverage for context: ``full`` is
-everything, ``compact`` keeps every tool but cuts descriptions to one sentence and
-drops parameter descriptions, ``minimal`` offers only :data:`MINIMAL_TOOLS` (compact).
+Sort tools by name and omit tools marked ``never``. Clean the
+parameter schemas for non-strict function calls. The compact tool
+set shortens descriptions and removes parameter descriptions.
+The minimal set also limits which tools are offered.
 """
 
 from __future__ import annotations
@@ -86,7 +78,7 @@ def _clean_properties(properties: Any) -> Any:
 
 
 def sanitize_schema(schema: Mapping[str, Any]) -> Dict[str, Any]:
-    """A cleaned deep copy of ``schema`` whose top level is ``{type: object, properties}``."""
+    """Copy and clean the schema and give it a top-level object type and properties."""
     cleaned = _clean(copy.deepcopy(dict(schema or {})))
     properties = cleaned.get("properties")
     cleaned["type"] = "object"
@@ -135,9 +127,10 @@ def _offered(listed: Iterable[ListedTool], tool_access: Mapping[str, str],
 
 def build_tools(listed: Iterable[ListedTool], tool_access: Mapping[str, str],
                 tool_set: str) -> List[Dict[str, Any]]:
-    """The ``tools`` list for ``tool_set`` (``full|compact|minimal``), sorted by name.
+    """Build the requested tool set, sorted by name.
 
-    A tool missing from ``tool_access`` is still offered: the gate treats it as WRITE.
+    Include unclassified tools. The permission gate treats them as write
+    tools.
     """
     if tool_set not in TOOL_SET_CHOICES:
         raise ValueError(f"unknown tool set: {tool_set}")

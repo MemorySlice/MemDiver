@@ -1,4 +1,4 @@
-"""KeylogParser - parse keylog CSV files into CryptoSecret objects."""
+"""Read corpus key-log CSV files and write plaintext NSS key logs."""
 
 import csv
 import logging
@@ -107,7 +107,7 @@ class KeylogParseResult:
 
 
 def _is_well_formed_keylog_line(line: str, known_types=None) -> bool:
-    """True when *line* has the NSS shape **and** names a secret type we know.
+    """Return true when *line* has the NSS shape **and** names a secret type we know.
 
     Used only to tell a *malformed* row (``partial``) apart from one the
     caller's template legitimately filtered out (still ``ok``): both make
@@ -160,8 +160,8 @@ def parse_keylog_with_status(
         ``unreadable``  The file exists but yielded nothing usable — no CSV
                         header, no ``line`` column, or an error before the first
                         secret was recovered.
-        ``partial``     Secrets were recovered but content was lost: at least
-                        one malformed row, or an error part-way through.
+        ``partial``     At least one malformed row, or a read error after
+                        the parser recovered secrets.
 
     The corpus this was written for is clean (2598/2598 headers exactly
     ``id,line``; 7790/7790 secret lines exactly three whitespace-separated
@@ -313,18 +313,10 @@ class KeylogParser:
 
     @staticmethod
     def parse(keylog_path: Path, template=None) -> List[CryptoSecret]:
-        """Parse a keylog CSV into secrets, swallowing every failure.
+        """Return the secrets recovered from a key-log CSV.
 
-        Contract unchanged and deliberately lossy: a missing, unreadable or
-        half-read file all return a (possibly empty) list, because every current
-        caller only wants "whatever secrets exist". When the *reason* matters —
-        an empty list must not be mistaken for "this session had no secrets" —
-        call :func:`parse_keylog_with_status` instead, which this delegates to.
-
-        The log surface is part of that unchanged contract: this path emits at
-        most the two historical warnings (file not found, error parsing), so
-        ``log_structure_warnings=False`` keeps the newer structural diagnostics
-        at DEBUG. They belong to the status API, whose caller asked about them.
+        A missing or unreadable file can return an empty list.
+        Use :func:`parse_keylog_with_status` for the status and row counts.
         """
         return parse_keylog_with_status(
             keylog_path, template=template, log_structure_warnings=False).secrets

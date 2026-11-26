@@ -71,7 +71,7 @@ def test_consensus_classification_counts():
 
 
 def test_consensus_too_few_dumps():
-    """Should handle < 2 dumps gracefully."""
+    """Return an empty consensus when the build receives no dumps."""
     cm = ConsensusVector()
     cm.build([])
     assert cm.size == 0

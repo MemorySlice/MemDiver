@@ -89,6 +89,7 @@ describe("SynthesizeDialog form", () => {
     fireEvent.click(screen.getByTestId("synth-submit"));
     await screen.findByTestId("synth-result");
     expect(api.synthesizeVol3Plugin).toHaveBeenCalledWith({
+      review_only: true,
       passphrase: "pw", dump_paths: [RUN1, RUN2], name: "memdiver_gocryptfs", oracle_kind: "gocryptfs-gcm",
       secret_hex: [KEY1, KEY2], oracle_sample_path: ["/data/run_0001/cipher", CIPHER2], context: 64,
       case_dir: "my-case", verify_on: ["msl"], allow_high_entropy_context: undefined, async: true,

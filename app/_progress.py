@@ -1,10 +1,4 @@
-"""Shared progress-streaming helpers for the pipeline tool functions.
-
-Small, state-free adapters that translate an optional ``on_progress`` sink into
-the event shapes the surfaces expect. Extracted from ``tools_pipeline`` (P3.1)
-so the experiment orchestration module can reuse them without a back-edge
-import into ``tools_pipeline``.
-"""
+"""Adapt engine progress and cancellation to the application service callbacks."""
 
 from __future__ import annotations
 
@@ -27,16 +21,11 @@ def _emit(on_progress: Optional[Callable[..., None]], event: str, **fields: Any)
 def _progress_bridge(
     on_progress: Optional[Callable[..., None]], stage_prefix: str
 ) -> Optional[Callable[[Any], None]]:
-    """Adapt an ``on_progress`` sink into an engine ``progress_callback``.
+    """Convert engine progress updates into application progress events.
 
-    Mirrors :func:`app.pipeline.pipeline_runner._bridge`: each
-    :class:`engine.progress.ProgressEvent` the leaf emits is translated into an
-    ``on_progress("progress", stage=..., pct=..., msg=..., extra=...)`` call,
-    prefixing the stage with ``stage_prefix:`` only when it has no ``:`` of its
-    own — the exact rule the web runner uses. A later step that routes the web
-    pipeline through these producers therefore streams a byte-identical event
-    sequence. Returns ``None`` when there is no sink so the leaf keeps its
-    ``noop_progress`` default and CLI/MCP behaviour is unchanged.
+    Prefix stage names that do not already have a prefix.
+    Represent indeterminate progress with an absent fraction.
+    Return ``None`` when no sink is supplied.
     """
     if on_progress is None:
         return None

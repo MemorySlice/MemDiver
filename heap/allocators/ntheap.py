@@ -1,16 +1,15 @@
 """Windows NT heap (``_HEAP``): backend entries, LFH blocks and large blocks.
 
-DISCOVERY. Every 64 KiB-aligned captured base whose u32 at ``+0x10`` is
-``0xFFEEFFEE`` and at ``+0x98`` is ``0xEEFFEEFF`` is an NT heap *candidate*
-(plus the ``PEB.ProcessHeaps`` entries when a TEB is stored). A candidate is
-parsed only after its self-pointers hold (:func:`.ntheap_backend.validate_heap`);
-a refused heap is reported by name (``coverage["ntheap"]["refused"]``) and
-contributes no chunk. A ``.msl`` of an ARM64 process keeps no TEB, so the scan
-is the primary path.
+Scan 64 KiB-aligned captured addresses for the NT heap signatures.
+When a Thread Environment Block is available, also get candidates from
+``PEB.ProcessHeaps``. Validate each candidate's self-pointers before
+parsing it. The ``coverage["ntheap"]["refused"]`` list records candidates
+that failed validation. For an ARM64 minidump without a TEB, discovery
+depends on the scan.
 
-GATING. Runs only on a 64-bit little-endian target that maps ``ntdll.dll`` (or
-whose platform says ``windows``); everything else scores 0 without reading
-memory (:func:`.winheap_common.gate_refusal`).
+The parser requires a 64-bit little-endian Windows target. A Windows
+platform tag or a mapping named ``ntdll.dll`` identifies the target.
+See :func:`.winheap_common.gate_refusal`.
 
 CHUNKS (``extra["component"]`` = ``backend`` / ``lfh`` / ``large``):
 
@@ -94,7 +93,7 @@ def _candidates(ctx: DetectContext, reader: W.WinReader) -> Tuple[List[int], Opt
 
 
 def scan_nt_heaps(ctx: DetectContext) -> NtHeapScan:
-    """Find, validate and walk every NT heap of *ctx* (no caching)."""
+    """Find and walk validated NT heaps in the supplied capture. Do not cache the result."""
     reader = W.reader_in_context(ctx)
     candidates, process_heap = _candidates(ctx, reader)
     heaps = [parse_nt_heap(reader, va) for va in candidates]
@@ -199,7 +198,7 @@ def _large_chunks(heap: NtHeap) -> List[HeapChunk]:
 
 
 def heap_chunks(heap: NtHeap, lfh: Optional[LfhWalk]) -> List[HeapChunk]:
-    """Every chunk of one validated heap; LFH subsegments replace their host entry."""
+    """Build chunks for one validated NT heap. Use LFH blocks in place of their host entry."""
     per_sub = [_subsegment_chunks(heap, sub) for sub in (lfh.subsegments if lfh else [])]
     spans = sorted((chunks[0].va, chunks[-1].end) for chunks in per_sub if chunks)
     backend = [c for c in _backend_chunks(heap) if not W.overlaps_any(spans, c.va, c.end)]
@@ -257,7 +256,7 @@ def _lfh_stats(lfh: LfhWalk) -> Dict[str, Any]:
 
 
 def committed_bytes(heap: NtHeap) -> int:
-    """Heap-owned committed bytes: segments minus UCRs, plus large-block commits."""
+    """Estimate committed heap bytes from segments and validated large blocks."""
     segments = sum(max(s.last_valid_entry - s.va - s.uncommitted_bytes, 0) for s in heap.segments)
     return segments + sum(b.commit_size for b in heap.large_blocks)
 
@@ -290,7 +289,7 @@ def _notes(scan: NtHeapScan, heaps: Sequence[NtHeap]) -> List[str]:
 
 
 def build_layout(scan: NtHeapScan, ctx: DetectContext, options: ParseOptions) -> HeapLayout:
-    """Map an :class:`NtHeapScan` onto the allocator-neutral :class:`HeapLayout`."""
+    """Build a layout from selected NT heaps and apply the chunk limit."""
     heaps = [h for h in scan.valid if _selected(h, ctx, options)]
     chunks: List[HeapChunk] = []
     for heap in heaps:
@@ -390,7 +389,7 @@ def _process_heap_like(heap: NtHeap, scan: NtHeapScan) -> bool:
 
 
 def probe_ntheap(ctx: DetectContext) -> DetectScore:
-    """Content probe: 0 off Windows; else the validated-``_HEAP`` evidence."""
+    """Score validated NT heaps on supported Windows targets."""
     refusal = W.gate_refusal(ctx)
     if refusal is not None:
         return refusal
@@ -404,7 +403,7 @@ def probe_ntheap(ctx: DetectContext) -> DetectScore:
 
 
 def parse_ntheap(memory: VaMemory, ctx: DetectContext, options: ParseOptions) -> HeapLayout:
-    """:data:`~memdiver.heap.registry.ParseFn` entry point."""
+    """Build an NT heap layout and combine compatible segment heap chunks."""
     refusal = W.gate_refusal(ctx)
     if refusal is not None:
         return W.refused_layout(NTHEAP_ALLOCATOR_KIND, ctx, refusal)

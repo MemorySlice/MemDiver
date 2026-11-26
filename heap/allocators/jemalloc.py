@@ -1,22 +1,13 @@
-"""jemalloc 5.x — PARTIAL parser: region attribution + slot-stride inference.
+"""Identify jemalloc mappings and infer slot boundaries.
 
-jemalloc keeps every piece of metadata out of band (``edata_t`` extents,
-the radix tree ``rtree``, slab bitmaps in the arena's base allocations), so
-a small-size-class slab is nothing but ``reg_size``-strided regions with no
-inline header. This parser does NOT walk the rtree or the extent metadata;
-it:
+MemDiver uses mapping names first. If a jemalloc library is mapped but
+no mapping has a recognized name, it can inspect anonymous writable
+mappings. It compares byte changes and word transitions with the small
+size classes of jemalloc 5.x.
 
-* attributes mappings to jemalloc from their names (``jemalloc``,
-  pre-11 bionic ``[anon:libc_malloc]``) — or, when ``libjemalloc*`` is
-  mapped but no region is named, every anonymous writable mapping;
-* infers one slot stride per mapping from the jemalloc 5.x small size-class
-  table, by scoring how well each candidate stride's slot boundaries line
-  up with the content's change points (byte-value changes and
-  zero/non-zero word transitions);
-* emits the inferred slots as headerless :class:`HeapChunk` s in state
-  ``UNKNOWN`` with confidence <= 0.6.
-
-A mapping whose stride cannot be inferred is reported as a region only.
+The parser does not read the extent tree or slab allocation bitmaps.
+It reports inferred slots with unknown allocation state and confidence
+at most 0.6. When no stride fits, it reports only the mapping.
 """
 
 from __future__ import annotations
@@ -179,7 +170,7 @@ def _region_guess(mem: VaMemory, region: MappedRegion) -> Optional[StrideGuess]:
 
 def parse_jemalloc(mem: VaMemory, ctx: DetectContext,
                    options: ParseOptions) -> HeapLayout:
-    """Partial jemalloc layout: attributed regions + inferred slab slots."""
+    """Report attributed regions and inferred slots with unknown allocation state."""
     regions = owned_regions(ctx, options)
     chunks: List[HeapChunk] = []
     strides: Dict[str, int] = {}
@@ -210,7 +201,7 @@ def parse_jemalloc(mem: VaMemory, ctx: DetectContext,
 
 
 def probe_jemalloc(ctx: DetectContext) -> DetectScore:
-    """Content probe: a size-class slot grid in a jemalloc-attributed region."""
+    """Score the first attributed region with an inferred slot grid."""
     for region in owned_regions(ctx):
         guess = _region_guess(ctx.memory, region)
         if guess is not None:
@@ -221,7 +212,7 @@ def probe_jemalloc(ctx: DetectContext) -> DetectScore:
     return DetectScore(0.0, [])
 
 
-#: ``kind -> (parse, probe)``, the order of :class:`heap.builtin.BuiltinSpec`.
+#: ``kind -> (probe, parse)``, the order of :class:`heap.builtin.BuiltinSpec`.
 DESCRIPTOR_OVERRIDES = {AllocatorKind.JEMALLOC: (probe_jemalloc, parse_jemalloc)}
 
 __all__ = ["SMALL_SIZE_CLASSES", "PARTIAL_DIAGNOSTIC", "StrideGuess",

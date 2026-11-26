@@ -1,10 +1,4 @@
-"""MCP tool families: one module per family, each exposing ``register(mcp, ctx)``.
-
-``create_server`` calls :func:`register_tool_families`, which registers the
-families in :data:`FAMILIES` order: the exact tool order the single
-``create_server`` closure block always had (tool order is part of the
-``list_tools`` surface).
-"""
+"""Register groups of MCP tools in a stable order."""
 
 from . import (
     annotations,

@@ -245,11 +245,12 @@ class PymallocBlock(NamedTuple):
 
 
 class PymallocPool:
-    """A validated pool: its header, its captured bytes and its walked free list.
+    """Store a validated pool, its captured bytes, and its free-list walk.
 
-    ``data`` holds the pool's bytes from the header on (shorter than the pool when the
-    capture ends early). ``free_offsets`` are the free-list blocks' offsets in walk order;
-    ``freelist_note`` says why the walk stopped early (``None`` = it reached ``NULL``).
+    The capture can hold only part of the pool. The free offsets retain
+    walk order. A free-list note records why the walk could not finish.
+    When the list is incomplete, a carved block absent from it can
+    have an unknown allocation state.
     """
 
     def __init__(self, header: PoolHeader, data: bytes):

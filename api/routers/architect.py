@@ -1,4 +1,4 @@
-"""Architect router — static checking, pattern generation, and export."""
+"""Check static bytes and generate or export scanning patterns."""
 
 from __future__ import annotations
 
@@ -41,18 +41,11 @@ router = APIRouter()
 
 
 class CheckStaticRequest(KeyMaterialFields):
-    """Request body for static byte checking across dumps.
+    """Select a byte range across at least two dumps.
 
-    Inherits the optional ``passphrase`` / ``key_hex`` / ``kem_key_hex``
-    decryption fields (spec §10) from :class:`KeyMaterialFields`, the same
-    shape ``POST /api/analysis/consensus`` and ``POST /api/inspect/tag-status``
-    use. Without them an encrypted ``.msl`` reads back empty, and the route
-    would report an empty region as a result rather than as a locked
-    container.
-
-    ``offset`` is a MEMORY offset for ``.msl`` inputs — the flattened-VAS
-    coordinate every other MemDiver surface presents — and a plain file
-    offset for raw dumps. See :func:`check_static`.
+    The offset addresses packed captured memory for Memory Slice inputs
+    and file bytes for raw inputs. Supply key material for encrypted
+    captures.
     """
 
     dump_paths: list[str]
@@ -70,7 +63,7 @@ class GeneratePatternRequest(BaseModel):
 
 
 class ExportRequest(BaseModel):
-    """Request body for pattern export (YARA or JSON)."""
+    """Select a pattern and its export format."""
 
     pattern: dict
     format: str = "yara"
@@ -89,18 +82,10 @@ def _read_static_regions(
     length: int,
     key_material: Dict[str, Any],
 ) -> List[bytes]:
-    """Read ``[offset, offset+length)`` from each dump's memory projection.
+    """Read the same range from each capture's default memory view.
 
-    All sources are held open together inside one :class:`ExitStack` and the
-    bytes are copied out before any of them closes, mirroring
-    ``app.export_service.manual_export_pattern``.
-
-    Raises:
-        EncryptedDumpLockedError: if any input is an encrypted container that
-            the supplied key material cannot open. Such a source does not
-            raise on read — it reads back EMPTY — which
-            :meth:`StaticChecker.check_regions` would then report as an empty
-            (vacuously all-static) region instead of a locked dump.
+    An encrypted capture that cannot be opened raises
+    ``EncryptedDumpLockedError``.
     """
     with ExitStack() as stack:
         regions = []
@@ -117,24 +102,9 @@ def _read_static_regions(
 
 @router.post("/check-static")
 def check_static(req: CheckStaticRequest):
-    """Check which bytes are static across multiple dump files.
+    """Compare a range across dumps and report static bytes and anchors.
 
-    The region is read through each dump's ``DumpSource`` memory projection
-    (``open_dump(...).read_range``) — the flattened VAS view for ``.msl``
-    inputs, raw bytes for ``.dump`` / ``.bin`` inputs — so ``req.offset`` is
-    interpreted in the SAME space MemDiver presents offsets in, and supplied
-    key material decrypts encrypted ``.msl`` containers.
-
-    This previously called ``StaticChecker.check``, which reads RAW FILE
-    bytes and slices them at ``offset``. For a ``.msl`` input that silently
-    compared container bytes — magic header, block metadata, ciphertext — at
-    a numeric position the rest of the product labels a memory offset: wrong
-    bytes, HTTP 200, no error. And with no key fields on the request an
-    encrypted container yielded ciphertext or nothing at all. Same bug and
-    same fix as ``app.export_service.manual_export_pattern``;
-    :meth:`StaticChecker.check_regions` is the shared byte-comparison core,
-    so the staticness semantics (including the shorter-region tail rule) are
-    unchanged.
+    Return the static mask, reference bytes, and static-byte ratio.
     """
     paths = []
     for p in req.dump_paths:
@@ -201,7 +171,7 @@ def generate_pattern(req: GeneratePatternRequest):
 
 @router.post("/export")
 def export_pattern(req: ExportRequest):
-    """Export a pattern as YARA rule or JSON signature."""
+    """Render the posted pattern as YARA, JSON, or a Volatility 3 plugin."""
     fmt = req.format.lower()
 
     # The key locator is whatever the *posted pattern* already carries: this
@@ -234,17 +204,7 @@ def export_pattern(req: ExportRequest):
 
 def _render_export(req: "ExportRequest", fmt: str,
                    key_offset, key_length) -> Dict[str, Any]:
-    """Render the requested artifact for ``fmt``.
-
-    Raises:
-        ValueError: from an exporter, for a pattern carrying no usable byte
-            string. The caller re-raises it as an INVALID_INPUT
-            ``CapabilityError``.
-        UnsupportedFormatError: for a format name that is not one of
-            ``yara`` / ``json`` / ``volatility3``. Already a
-            ``CapabilityError``, so it propagates straight to the global
-            handler (UNSUPPORTED -> 400).
-    """
+    """Render the pattern in the selected format or raise an unsupported-format error."""
     if fmt == "yara":
         content = YaraExporter.export(
             req.pattern, rule_name=req.rule_name, description=req.description,

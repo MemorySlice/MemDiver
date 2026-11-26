@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { browsePath } from "@/api/client";
+import { Modal } from "@/components/common/Modal";
 import type { BrowseEntry } from "@/api/types";
 import { useBrowserStore, normalizePath } from "@/stores/browser-store";
 import { FileBrowserFavourites } from "./FileBrowserFavourites";
@@ -22,6 +23,7 @@ interface FileBrowserProps {
   allFiles?: boolean;
   memoryFiles?: boolean;
   allowDirectorySelection?: boolean;
+  directoriesOnly?: boolean;
 }
 
 function deriveFilter(editPath: string | null, currentPath: string): string {
@@ -41,6 +43,7 @@ export function FileBrowser({
   allFiles = false,
   memoryFiles = false,
   allowDirectorySelection = true,
+  directoriesOnly = false,
 }: FileBrowserProps) {
   const { t } = useTranslation("wizard");
   const [currentPath, setCurrentPath] = useState<string>("");
@@ -135,8 +138,8 @@ export function FileBrowser({
 
   const filter = deriveFilter(editPath, currentPath);
   const displayEntries = useMemo(
-    () => (filter ? entries.filter((e) => e.name.toLowerCase().startsWith(filter)) : entries),
-    [entries, filter],
+    () => entries.filter((entry) => (!directoriesOnly || entry.is_dir) && entry.name.toLowerCase().startsWith(filter)),
+    [entries, filter, directoriesOnly],
   );
 
   const toggleCurrentFavourite = () => {
@@ -152,94 +155,57 @@ export function FileBrowser({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
-      <div
-        data-testid="file-browser"
-        role="dialog"
-        aria-modal="true"
-        aria-label={t("browser.title")}
-        onKeyDown={(event) => {
-          if (event.key === "Escape" && !(event.target instanceof HTMLInputElement)) {
-            event.stopPropagation();
-            onClose();
+    <Modal title={t("browser.title")} onClose={onClose} closeOnBackdrop={false} testId="file-browser"
+      icon="kind-directory"
+      footer={<>
+        <button type="button" onClick={onClose} className="md-control-button">{t("common:cancel")}</button>
+        {allowDirectorySelection && <button type="button" onClick={handleSelectCurrentDir}
+          disabled={!currentPath} className="md-control-primary">{t("browser.selectDirectory")}</button>}
+      </>}>
+      <FileBrowserPathBar
+        value={editPath ?? (currentPath || t("browser.loading"))}
+        onChange={setEditPath}
+        onFocus={() => { if (editPath === null) setEditPath(currentPath); }}
+        onBlur={() => { if (editPath === currentPath) setEditPath(null); }}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            if (filter && displayEntries.length === 1) {
+              handleEntryClick(displayEntries[0]);
+              return;
+            }
+            if (editPath?.trim()) loadDirectory(editPath.trim());
+          } else if (e.key === "Tab" && !e.shiftKey && filter && displayEntries.length > 0) {
+            e.preventDefault();
+            const norm = normalizePath(currentPath);
+            const name = displayEntries[0].name;
+            setEditPath(norm === "/" ? `/${name}` : `${norm}/${name}`);
+          } else if (e.key === "Escape" && filter) {
+            e.stopPropagation();
+            setEditPath(null);
+            (e.target as HTMLInputElement).blur();
+          } else if (e.key === "ArrowDown" && displayEntries.length > 0) {
+            e.preventDefault();
+            focusFirstEntry();
           }
         }}
-        className="w-full max-w-lg mx-4 rounded-lg shadow-xl border border-[var(--md-border)]"
-        style={{ background: "var(--md-bg-secondary)", maxHeight: "70vh" }}
-      >
-        {/* Header */}
-        <div className="flex items-center justify-between p-3 border-b border-[var(--md-border)]">
-          <h3 className="text-sm font-semibold md-text-accent">{t("browser.title")}</h3>
-          <button
-            onClick={onClose}
-            className="px-2 py-0.5 text-sm rounded hover:bg-[var(--md-bg-hover)] transition-colors"
-            title={t("common:close")}
-          >
-            x
-          </button>
-        </div>
+        isFavourite={isFavourite}
+        canFavourite={!!currentPath}
+        onToggleFavourite={toggleCurrentFavourite}
+      />
 
-        <FileBrowserPathBar
-          value={editPath ?? (currentPath || t("browser.loading"))}
-          onChange={setEditPath}
-          onFocus={() => { if (editPath === null) setEditPath(currentPath); }}
-          onBlur={() => { if (editPath === currentPath) setEditPath(null); }}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") {
-              e.preventDefault();
-              if (filter && displayEntries.length === 1) {
-                handleEntryClick(displayEntries[0]);
-                return;
-              }
-              if (editPath?.trim()) loadDirectory(editPath.trim());
-            } else if (e.key === "Tab" && !e.shiftKey && filter && displayEntries.length > 0) {
-              e.preventDefault();
-              const norm = normalizePath(currentPath);
-              const name = displayEntries[0].name;
-              setEditPath(norm === "/" ? `/${name}` : `${norm}/${name}`);
-            } else if (e.key === "Escape") {
-              setEditPath(null);
-              (e.target as HTMLInputElement).blur();
-            } else if (e.key === "ArrowDown" && displayEntries.length > 0) {
-              e.preventDefault();
-              focusFirstEntry();
-            }
-          }}
-          isFavourite={isFavourite}
-          canFavourite={!!currentPath}
-          onToggleFavourite={toggleCurrentFavourite}
-        />
+      <FileBrowserFavourites onNavigate={loadDirectory} />
 
-        <FileBrowserFavourites onNavigate={loadDirectory} />
-
-        <FileBrowserEntryList
-          ref={listRef}
-          loading={loading}
-          error={error}
-          parentPath={parentPath}
-          displayEntries={displayEntries}
-          filter={filter}
-          onNavigateParent={loadDirectory}
-          onEntryClick={handleEntryClick}
-        />
-
-        {/* Footer */}
-        <div className="flex items-center justify-between p-3 border-t border-[var(--md-border)]">
-          <button
-            onClick={onClose}
-            className="px-3 py-1.5 text-sm rounded border border-[var(--md-border)] hover:bg-[var(--md-bg-hover)] transition-colors"
-          >
-            {t("common:cancel")}
-          </button>
-          {allowDirectorySelection && <button
-            onClick={handleSelectCurrentDir}
-            disabled={!currentPath}
-            className="px-3 py-1.5 text-sm rounded bg-[var(--md-accent-blue)] md-text-on-accent hover:opacity-90 transition-opacity disabled:opacity-40"
-          >
-            {t("browser.selectDirectory")}
-          </button>}
-        </div>
-      </div>
-    </div>
+      <FileBrowserEntryList
+        ref={listRef}
+        loading={loading}
+        error={error}
+        parentPath={parentPath}
+        displayEntries={displayEntries}
+        filter={filter}
+        onNavigateParent={loadDirectory}
+        onEntryClick={handleEntryClick}
+      />
+    </Modal>
   );
 }

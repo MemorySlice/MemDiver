@@ -1,27 +1,12 @@
-"""The exploratory candidate path (A4) — ``analysis.candidates`` on four surfaces.
+"""Check candidate analysis across the library, CLI, web, and MCP.
 
-The capability under test answers the question the rest of the pipeline could
-not: *I have N dumps of one process, I do not know whether there is a key or
-where — show me what to look at.* Every other route to a candidate list either
-starts from a precomputed ``variance.npy`` or hard-refuses without an oracle or
-a capture (``POST /api/pipeline/run``), so before this producer existed the web
-UI could not reach a candidate list at all.
+The producer ranks regions from the supplied dumps. The tests check
+input errors, a valid result with no candidates, and a diagnostic
+when a project database is unavailable. Repeating a comparison updates
+its saved entries.
 
-What these tests pin, in order:
-
-* the capability is wired on all four surfaces and is NOT a documented gap;
-* the HTTP route returns ranked regions INLINE with no oracle and no pcap;
-* the error contract — N < 2 is PRECONDITION (matching the three sibling
-  producers that make the same check), a bad enum is INVALID_INPUT, a missing dump
-  is NOT_FOUND — reaches the transport as 400 / 404 through the app's single
-  global ``CapabilityError`` handler, with no ``try/except`` in the route;
-* an all-invariant input is a legitimate EMPTY answer plus a diagnostic naming
-  the gate that emptied it, never an error;
-* an absent project database degrades to "not saved" and says so;
-* a persisted ``consensus_id`` round-trips, and a re-run corrects its rows
-  rather than duplicating them;
-* and, on the real corpus, the ranked list contains the run's real TLS 1.2
-  master secret byte-exactly, with no keylog supplied.
+The corpus check uses a TLS 1.2 run and confirms that the ranked
+locations cover its known secret. The producer receives only the dumps.
 """
 
 from __future__ import annotations

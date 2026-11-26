@@ -10,7 +10,7 @@ import { PLOTLY_CONFIG, PLOTLY_STYLE } from "@/components/charts/chart-config";
 import { useChartTheme } from "@/hooks/useChartTheme";
 import { bucketLabel, type HeapSizeHistogramProps } from "../histogram-types";
 
-export const HeapSizeHistogram = memo(function HeapSizeHistogram({ buckets }: HeapSizeHistogramProps) {
+export const HeapSizeHistogram = memo(function HeapSizeHistogram({ buckets, units }: HeapSizeHistogramProps) {
   const { t } = useTranslation("heap");
   const { plotly: theme, plotlyColors: colors } = useChartTheme();
 
@@ -21,9 +21,9 @@ export const HeapSizeHistogram = memo(function HeapSizeHistogram({ buckets }: He
       type: "bar" as const,
       marker: { color: colors.accentCyan },
       hovertext: buckets.map((b) => t("histogram.bucket", { min: b.min_size, max: b.max_size })),
-      name: t("histogram.yAxis"),
+      name: units ?? t("histogram.yAxis"),
     }],
-    [buckets, colors.accentCyan, t],
+    [buckets, colors.accentCyan, t, units],
   );
 
   if (buckets.length === 0) {
@@ -39,7 +39,7 @@ export const HeapSizeHistogram = memo(function HeapSizeHistogram({ buckets }: He
           height: 260,
           margin: { l: 50, r: 20, t: 10, b: 60 },
           xaxis: { ...theme.xaxis, title: { text: t("histogram.xAxis") }, type: "category" },
-          yaxis: { ...theme.yaxis, title: { text: t("histogram.yAxis") } },
+          yaxis: { ...theme.yaxis, title: { text: units ?? t("histogram.yAxis") } },
           showlegend: false,
           bargap: 0.1,
         }}

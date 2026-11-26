@@ -1,9 +1,9 @@
-"""Memory-image CLI: ``memdiver image {probe,profile,open,processes,extract,siblings,sibling-diff}``.
+"""Inspect full memory images and extract process captures.
 
-Thin adapters over the ``image.*`` producers in :mod:`memdiver.app.tools_image`
-(the same functions behind the REST routes and the MCP tools). Unlike REST, the
-CLI runs the slow steps inline. Output is the producer payload as JSON (stdout,
-or ``-o FILE``); a :class:`CapabilityError` propagates to the CLI backstop.
+The CLI calls the shared image services and waits for the result. It writes
+the result as JSON to stdout or to the path supplied with ``-o``. Profile
+resolution writes progress to stderr. The top-level CLI handler reports
+capability errors and maps them to exit statuses.
 """
 
 import argparse

@@ -113,7 +113,7 @@ def test_extension_start_with_nothing_after_eoc(msl_path):
 
 
 def test_extension_start_without_eoc_is_none(tmp_path):
-    """A file cut before its EoC has no extension area at all."""
+    """Return no extension start when the End-of-Capture block is missing."""
     data = generate_msl_file()
     header_size = data[9]
     # Keep only Block 0 (the walk stops before any EoC).
@@ -211,7 +211,7 @@ def test_parse_block_header_short_buffer_raises(msl_path):
 
 
 def test_key_hint_references_region(msl_path):
-    """Key Hint's region_uuid should match the Memory Region's block_uuid."""
+    """Check that the key hint names the UUID of its memory region."""
     with MslReader(msl_path) as reader:
         regions = reader.collect_regions()
         hints = reader.collect_key_hints()

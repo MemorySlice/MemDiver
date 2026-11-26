@@ -1,10 +1,4 @@
-"""``vol3_recipe.LOCATOR_SPECS`` / ``POINTER_PATH_ROOT_CHECKS`` cannot drift from the template.
-
-The builder declares each locator kind (and pointer-path root) once, in a table; the v2
-template (left untouched so plugins stay byte-identical) keeps its own literal
-``IMPLEMENTED_LOCATORS`` and its own ``if/elif`` dispatch. These tests parse the template
-TEXT and compare, so adding a kind on one side only fails here.
-"""
+"""Compare recipe locator registration with the generated template's dispatch."""
 
 from __future__ import annotations
 

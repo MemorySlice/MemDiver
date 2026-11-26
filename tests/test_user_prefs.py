@@ -1,12 +1,7 @@
-"""Tests for the shared user preferences file.
+"""Check that features can share the user preferences file.
 
-``memdiver_home()/config.json`` is written by three unrelated features — the
-upload directory, the setup wizard's ``skip_duckdb_setup`` flag and the file
-browser's favourites. That sharing is the whole risk: a write that replaced the
-file instead of merging into it would silently delete another feature's
-settings, and a write that was not atomic could truncate the file for all of
-them at once. These tests pin both properties, plus the tolerance that keeps a
-corrupt file from breaking every request that reads it.
+A write preserves other settings and updates the file atomically.
+A corrupt file must leave the reader available.
 """
 
 from __future__ import annotations
@@ -45,7 +40,7 @@ def test_write_then_read_round_trips(prefs_home):
 
 
 def test_write_preserves_other_features_keys(prefs_home):
-    """THE property this module exists for: one setting may not evict another."""
+    """Preserve other preferences when updating one setting."""
     user_prefs.write_pref("upload_dir", "/data/uploads")
     user_prefs.write_pref("skip_duckdb_setup", True)
 

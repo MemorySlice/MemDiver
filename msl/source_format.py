@@ -32,10 +32,9 @@ def _is_memdiver(tool_name: Optional[str]) -> bool:
 
 
 def note_origin_format(note: Optional[str]) -> Optional[SourceFormat]:
-    """First ``source_format=<origin>`` field of *note* (MSL / REGIONED_RAW).
+    """Read the first recognized source format in the provenance note.
 
-    The FIRST occurrence wins: materialize appends its own ``source_format=msl``
-    after the original note, so the earliest value is the real origin.
+    The original entry precedes entries appended by a filtered rewrite.
     """
     for segment in (note or "").replace(";", "; ").split("; "):
         key, sep, value = segment.partition("=")
@@ -114,8 +113,8 @@ def reader_is_image_extracted(reader) -> bool:
     """True for an imported ``.msl`` that MemDiver extracted from a memory image.
 
     Such a file was written from a process view's VMA list, so it carries a
-    faithful VAS map and aligns by address like the view it came from. Other
-    imports (ELF core, minidump, regioned raw) keep their flat fallback.
+    VAS map and can align by address like the source view. Minidump imports
+    have their own module-based alignment path.
     """
     if not reader.file_header.imported:
         return False

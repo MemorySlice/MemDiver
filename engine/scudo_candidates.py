@@ -5,11 +5,9 @@ The problem this module exists to remove
 ``search-reduce`` reduces a POSITIONAL consensus: a Welford variance indexed
 by slab position, the same region-relative offset in every dump (region keys
 take ASLR out, nothing takes out what an allocator does inside a region).
-After an Android cold boot Scudo has placed every heap allocation at a
-different region, slot and virtual address (see
-:mod:`memdiver.engine.scudo_chunk_consensus`), so position ``p`` of one dump
-and position ``p`` of the next hold unrelated bytes. The variance is then high
-almost everywhere and the reduction stops reducing.
+An Android cold boot can move allocations to different regions and slots.
+The same offset can then contain unrelated bytes in two captures. A
+positional comparison can report high variance across much of the heap.
 
 :func:`~memdiver.engine.scudo_chunk_consensus.build_chunk_consensus` already
 puts the dumps' Scudo primary chunks in correspondence by allocator signature
@@ -37,11 +35,9 @@ verdict                              condition                                  
 :data:`VERDICT_CONTENT_SHARED`       masked content recurs in another dump      no
 ===================================  =========================================  ===============
 
-Why exactly these are kept: a value generated afresh every run differs in
-every run. A chunk whose bytes agree in every dump (signature-unique with zero
-variance), whose pointer-masked bytes agree in every dump (content-invariant),
-or whose masked content recurs in another dump (content-shared: a repeated or
-partial content group) cannot hold one. What is left is a signature-unique
+This reduction assumes the target value changes between runs. It drops
+signature-unique chunks with zero variance and chunks with recurring
+pointer-masked content. What is left is a signature-unique
 chunk whose bytes vary at all, the dynamic residue (the one per-run-unique
 chunk content alignment could pair) and every dynamic candidate (the per-run-
 unique chunks it could not pair). Two details of that rule are deliberate:

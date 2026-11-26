@@ -1,9 +1,8 @@
 # Go runtime layouts
 
-MemDiver parses Go heaps without symbols (`heap/allocators/golang.py`). To do
-that it needs, per Go release, the byte layout of `runtime.mspan`, the
-size-class tables and a few runtime constants. None of these are typed by
-hand any more: this tool reads them from real Go binaries and writes
+MemDiver parses Go heaps without symbols. The parser uses the
+`runtime.mspan` layout, size classes, and runtime constants for each supported
+release. This tool reads those values from compiled Go binaries and writes
 `heap/allocators/golang_layouts_data.py`, which
 `heap/allocators/golang_profiles.py` turns into the parser's version profiles.
 

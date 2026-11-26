@@ -1,17 +1,7 @@
-"""Which plugin arguments vol reads as GLOBAL options (``refuse_global_options``).
+"""Check which arguments Volatility consumes as global options.
 
-The refusal must match vol's own two-parse argv handling exactly (see the notes
-on ``engine.vol3_subproc._FIRST_PARSE_OPTIONS``): refuse what vol ACTS on as a
-global even after the plugin name, accept what vol hands to the plugin. Three
-layers of proof:
-
-* table tests over the resolver (both directions, values and clusters too);
-* a drift guard that re-reads every available vol's ``cli/__init__.py`` source
-  (2.27.0 on PATH, 2.28.2 via ``MEMDIVER_VOL3_ALT_VOL_PY``) for the options it
-  defines before its first ``parse_known_args`` and the ``partial_args.<dest>``
-  it acts on;
-* the real ``vol`` on PATH running a probe plugin that echoes ``--output`` /
-  ``--filter`` / ``--save`` / ``--hide`` back, through MemDiver's exec path.
+Exercise the option table, compare it with available Volatility
+launchers, and run a probe plugin through the execution adapter.
 """
 
 from __future__ import annotations

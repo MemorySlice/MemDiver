@@ -1,1 +1,1 @@
-"""ISF workbench: versioned, provenance-carrying ISF drafts (plan P4)."""
+"""Manage symbol-file drafts with a version history and per-entry evidence."""

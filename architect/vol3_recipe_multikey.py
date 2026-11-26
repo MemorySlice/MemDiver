@@ -1,4 +1,4 @@
-"""Multi-key recipes: several labelled keys of one program, found and proven by ONE plugin.
+"""Build one Volatility plugin recipe for several labelled keys.
 
 A session often holds more than one secret (SSH: ``enc`` and ``mac`` keys per
 direction), and some oracles need several of them in the same pass: the
@@ -33,9 +33,9 @@ input runs the chain exactly as before and records nothing new.
 
 Thread-rooted paths (``engine.thread_paths``: a live thread-stack slot named by a frame
 record's return address, else by its offset from the SP) come after the value-rooted ones
-and before the window / the anchor: on Windows as the third heap-bounded stage, elsewhere
-between the value path and the anchor -- and there only when EVERY source carries thread
-registers (MSL Thread Context blocks); without any, the chain is exactly as before. A label
+and before the window or anchor fallback. On Windows they form the third heap-bounded
+stage. For other captures, the search tries them when any source records thread
+registers. A common path requires usable thread context in every source. A label
 found that way is ``thread_path`` with ``root_kind`` ``thread`` (frame-anchored) or
 ``thread_sp`` (SP-relative only, fragile: a warning diagnostic says so).
 
@@ -139,7 +139,7 @@ def recipe_from_labelled_pointer_paths(
     opener: Optional[Callable[..., Any]] = None,
     fallbacks: bool = False,
 ) -> Tuple[PluginRecipe, Dict[str, Any]]:
-    """ONE recipe whose ``pointer_path`` locator reaches every label's key.
+    """Build one recipe for all labels whose keys can be located.
 
     *labelled* holds one :class:`LabelledKey` per role (labels unique). The
     sources are process memory with a VMA listing, as for
@@ -258,9 +258,12 @@ class _IndexedSources:
         return self._bounded
 
     def stages(self, sources: int) -> List[Any]:
-        """The root precedence (``engine.pointer_paths.pointer_precedence``) of one label:
-        heap-bounded (Windows), module-rooted, value-rooted, thread-rooted (not on Windows,
-        and only when some source carries thread registers)."""
+        """Return the ordered pointer searches for one label.
+
+        Try heap-bounded Windows paths when available, then module and value
+        paths. With no heap-bounded stage, add a thread search that can run
+        when a source carries thread registers.
+        """
         from memdiver.engine.pointer_paths import StageNames, pointer_precedence
 
         try:
@@ -277,7 +280,7 @@ class _IndexedSources:
             thread_when=self._has_threads)
 
     def _has_threads(self) -> bool:
-        """Whether any source carries thread registers (``False`` when none opens)."""
+        """Check whether any source carries thread registers (``False`` when none opens)."""
         try:
             return any(source.threads is not None for source in self._built())
         except NoPointerPathError:
@@ -461,7 +464,7 @@ def _recipe_with_fallbacks(paths: Sequence[str], labelled: Sequence[LabelledKey]
 
 
 def _label_roots(kept: Sequence[_LearnedLabel]) -> Dict[str, Any]:
-    """``{"label_roots": {label: root kind}}`` when the Windows precedence ran, else ``{}``."""
+    """Return the root kinds recorded for kept labels, if any."""
     roots = {k.item.label: k.root for k in kept if k.root is not None}
     return {"label_roots": roots} if roots else {}
 

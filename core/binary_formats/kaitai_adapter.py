@@ -1,10 +1,4 @@
-"""Adapter converting Kaitai Struct parsed objects to field overlays.
-
-Bridges Kaitai Struct's parsed object tree (with ``_debug`` metadata) into
-MemDiver's flat overlay list so the Hex Viewer can highlight parsed fields.
-
-No Kaitai-specific imports at module level -- works without ``kaitaistruct``.
-"""
+"""Convert Kaitai debug spans into hex-view field overlays."""
 
 from __future__ import annotations
 
@@ -18,7 +12,7 @@ _MAX_BYTES_DISPLAY = 8
 
 
 class KaitaiFieldOverlay:
-    """Single field overlay produced from a Kaitai-parsed object."""
+    """Describe the byte range and display value of one parsed field."""
 
     __slots__ = (
         "field_name",
@@ -62,7 +56,7 @@ class KaitaiFieldOverlay:
 
 
 def _is_kaitai_struct(obj: Any) -> bool:
-    """Check if *obj* is a KaitaiStruct instance without importing the class."""
+    """Recognize a Kaitai object by its type name or debug metadata."""
     return type(obj).__name__ == "KaitaiStruct" or hasattr(obj, "_debug")
 
 
@@ -93,11 +87,10 @@ class KaitaiOverlayAdapter:
         base_offset: int = 0,
         path_prefix: str = "",
     ) -> list[KaitaiFieldOverlay]:
-        """Recursively extract field overlays from a Kaitai object.
+        """Return field overlays sorted by offset.
 
-        Returns a flat list of overlays sorted by offset.  *base_offset* is
-        added to debug positions; *path_prefix* tracks the dot-separated
-        hierarchy path.
+        Add *base_offset* to field positions and use *path_prefix* to
+        identify fields in nested structures.
         """
         overlays = self._collect_fields(obj, base_offset, path_prefix)
         overlays.sort(key=lambda o: o.offset)
@@ -109,7 +102,7 @@ class KaitaiOverlayAdapter:
         base_offset: int,
         path_prefix: str,
     ) -> list[KaitaiFieldOverlay]:
-        """Internal recursive collector (no sorting)."""
+        """Collect overlays from debug entries with positive spans."""
         debug = getattr(obj, "_debug", None)
         if not isinstance(debug, dict):
             return []
@@ -188,18 +181,10 @@ class KaitaiOverlayAdapter:
         parent_length: int,
         path: str,
     ) -> list[KaitaiFieldOverlay]:
-        """Handle array fields, recursing into struct elements.
+        """Collect struct fields and add an overlay for primitive items.
 
-        Struct elements expose their own per-element debug spans, so they are
-        recursed into and produce correctly-positioned overlays.
-
-        Primitive elements (ints, enums, bytes) are NOT given per-element
-        offsets by the Kaitai runtime at this call site -- the only span
-        available is the whole-array span (parent_offset, parent_length).
-        Emitting one zero-width overlay per element collapses every element
-        onto a single hex highlight, which is misleading. Instead emit a
-        single array-level overlay covering the real array span so the hex
-        view highlights the actual bytes the array occupies.
+        Struct items use their own debug offsets. Primitive items share a
+        single overlay across the parent array's recorded span.
         """
         overlays: list[KaitaiFieldOverlay] = []
         primitive_count = 0

@@ -1,6 +1,9 @@
 # Agent chat panel
 
-The agent chat panel is a chat column in the web workspace where you ask Claude (or another model, see [Using other models](#using-other-models-openai-deepseek-ollama-vllm)) questions about the open case and dumps. The model works through MemDiver's own MCP tools (the same ones an external agent gets, see [](mcp_reference.md)); the panel is a **client of the MCP server**, not a new analysis surface. It uses the Claude Agent SDK, but removes every built-in tool: the model has **no shell, no file and no web tools**, only `mcp__memdiver__*` tools.
+Open **Assistant** to ask a model about the active case, capture, or
+finding. The Assistant uses MemDiver's [MCP tools](mcp_reference.md).
+It offers no general shell, file, or Web tool. To connect a different
+provider, see [Using other models](#using-other-models-openai-deepseek-ollama-vllm).
 
 The panel is an optional extra and is off until the SDK is installed and credentials are configured on the server.
 
@@ -23,7 +26,7 @@ Signing in with a claude.ai account is not supported: third-party applications m
 
 ## Security model
 
-- **Read tools run automatically; write tools need your approval.** The READ/WRITE split is derived from each tool's parameters (`mcp_server/tool_policy.py`): a tool with a write-path parameter, a case parameter (outside the read-only case tools) or a parameter that executes, compiles or loads caller-supplied code or rules, or picks an executable (`CODE_EXEC_KEYS`: `source`, `plugin_path`, `plugin_source`, `oracle_path`, `source_name`, `vol_bin`, `vol_python`, `rule_source`, `rule_paths`, `rules`) is WRITE. A few tools without such a parameter are listed explicitly with a reason (`image_profile` runs pakunoda and writes the ISF cache; `analyze_candidates` writes the project database). `set_region_filter` stays READ: it only changes in-memory session state. A tool the policy does not know is treated as WRITE. Currently 65 tools are READ and 55 are WRITE (including `capture_dump`, which is never offered).
+- **Read tools run automatically; write tools need your approval.** The READ/WRITE split is derived from each tool's parameters (`mcp_server/tool_policy.py`): a tool with a write-path parameter, a case parameter (outside the read-only case tools) or a parameter that executes, compiles or loads caller-supplied code or rules, or picks an executable (`CODE_EXEC_KEYS`: `source`, `plugin_path`, `plugin_source`, `oracle_path`, `source_name`, `vol_bin`, `vol_python`, `rule_source`, `rule_paths`, `rules`) is WRITE. A few tools without such a parameter are listed explicitly with a reason (`image_profile` runs pakunoda and writes the ISF cache; `analyze_candidates` writes the project database). `set_region_filter` stays READ: it only changes in-memory session state. A tool the policy does not know is treated as WRITE.
 - **Approval scopes.** An approval card shows the full tool input and offers **Allow once**, **Allow for this chat** (that tool, until the chat ends) and **Deny**, with an optional note to the model. "Allow for this chat" is keyed by tool name only, so it is offered **only for WRITE tools that do not run caller-supplied code**. Tools with a `CODE_EXEC_KEYS` parameter (`verify_vol3_plugin`, `vol3_run`, `brute_force`, `scan_yara_rule`, ...) are once-only: the card has no chat button, the server sends `scopes: ["once"]`, and a chat-scoped answer is treated as once, so every call with new code or a new binary prompts again. Unanswered approvals are denied when the chat closes.
 - With the optional result budget (`MEMDIVER_MCP_RESULT_BUDGET`), an oversized structured error keeps its `error` and `code` but has its long strings truncated and carries `_result_budget`; small errors are unchanged.
 - **`capture_dump` is never available** to the chat, even with approval. Start captures from the Capture UI.
@@ -60,6 +63,18 @@ The prompt's output and budget rules are adapted from ideas in [leanrea](https:/
 - **Start from playbook** lists the MCP playbooks, fills in their arguments and puts the rendered text in the composer. The chosen playbook text travels in the first user message, not the system prompt.
 - Tool calls appear as collapsible cards labelled read or write. Results that name a dump plus a `va` or `offset` get an **Open in hex** link (up to 10 per result); it works only for dumps open in the workspace.
 
+### Finding and image context
+
+When you open the Assistant with a selected finding, the context card
+shows the capture, coordinate, and byte count. Use **Review finding
+evidence** or **Compare the signature neighborhood** to start from that
+context. For an active image view, use **Review image evidence**. Remove
+a context card to leave it out of suggested prompts.
+
+When the Assistant saves an ISF draft, select **Review case draft** to
+inspect the stored version and the counts of its entries. Use the
+[ISF workbench](isf_workbench.md) to try and validate the draft.
+
 ## Using other models (OpenAI, DeepSeek, Ollama, vLLM)
 
 Besides Claude, the panel can drive any model that speaks the OpenAI-compatible **Chat Completions** API with tool calling. The panel, the approval cards, the sandbox and the evidence rules are the same; only the model changes. MemDiver runs the tool loop itself for these providers.
@@ -95,7 +110,8 @@ Save, then start a new chat: a running chat keeps the settings it was started wi
 
 ### Tool sets
 
-MemDiver has about 120 MCP tools, and their descriptions are sent with **every** request. That fits large hosted models, but it can fill a small local model's context window on its own:
+MemDiver sends the selected tool descriptions with each request. Choose
+a smaller tool set when the model has a limited context window.
 
 | Tool set | What the model gets | Approximate size |
 |---|---|---|
@@ -139,7 +155,7 @@ Max turns and Max budget apply **per message you send**, as with Claude; each mo
 
 - **Interrupt** stops the conversation, but a tool that is already running keeps running in the MCP server until it finishes; its result is discarded. Ending the chat stops it.
 - A conversation that outgrows the model's context window is not compacted: it fails with `agent.context_overflow`. Start a new chat or use a smaller tool set.
-- Only the Chat Completions API is supported. Newer OpenAI flagship models (GPT-6.x) need the Responses API for tools and are not supported yet; they fail with `agent.model_not_found`.
+- The compatibility backend uses the Chat Completions API. Select a model that supports tool calls through that API.
 
 ### Troubleshooting other models
 
@@ -151,7 +167,7 @@ Errors appear in the chat as `Error <code>: <message>`; API keys are removed fro
 | `agent.unavailable` (503 on Start chat), `agent.provider_unavailable` | The selected provider's key (or `MEMDIVER_AGENT_OPENAI_BASE_URL` for custom) is not set on the server. Set it and restart. |
 | `agent.provider_unreachable` | No answer or a timeout. Is Ollama/vLLM running on the default port? Is the custom URL right? |
 | `agent.auth_failed` | The provider rejected the key, or the key may not use this model. |
-| `agent.model_not_found` | The model name is wrong or not pulled/served (check with **Load models**). For OpenAI's newest models: they need the Responses API, which is not supported. |
+| `agent.model_not_found` | Check **Load models** for the exact name. Confirm that the provider serves the model with the Chat Completions API. |
 | `agent.context_overflow` | The request is larger than the model's context window. Start a new chat, use tool set `minimal`, or pick a model with a larger window. |
 | `agent.context_truncated` | Ollama: the request (~N tokens) does not fit the loaded model's context window, checked before sending. Other providers: the provider read far fewer tokens than were sent. Use tool set `minimal`, start a new chat, or raise `OLLAMA_CONTEXT_LENGTH` (or `num_ctx`). |
 | `agent.rate_limited` | Rate limit hit, or the account is out of credit. Wait or top up. |

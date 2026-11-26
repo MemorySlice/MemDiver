@@ -1,17 +1,11 @@
-"""Real-data gate of the image.siblings capability (plan S2) on capture v2b.
+"""Check sibling groups against capture v2b.
 
-``MEMDIVER_SECRETS_CORPUS`` = absolute path of the acquired-secrets capture dir (unset ->
-skipped). Stem ``ubuntu-24.04-secrets-x86-4level-v2b_6.8.0-136-generic``. Ground truth is
-the sidecar's ``siblings[]`` (group, pid, ppid, role, build_id, smaps_rollup), taken in the
-guest at the sibling snapshot.
-
-Measured 2026-11-12: every sidecar member is found with the sidecar's build-id; dropbear is
-one ``forked`` family (listener 11623 + 4 sessions); gocryptfs is the pooled ``independent``
-group (the 3 planted mounts + an older mount, pid 9945, that the sidecar does not list);
-OpenSSH 9.6 is ``mixed`` (each monitor->session pair is forked, pairs are independent
-re-execs). Since E2-SIBSHAPE the relations come from kernel evidence of fork lineage
-(``mm->exe_file`` + shared ``anon_vma`` roots, ``AT_RANDOM`` confirming), not the layout. Private_Dirty equals smaps_rollup exactly for all 17 members; Rss is 4 kB above
-it (the PFNMAP ``[vvar]`` page, which smaps skips).
+Compare process membership, build IDs, and accounting with the
+capture sidecar. In the 2026-11-12 measurement, dropbear formed
+a forked family. gocryptfs formed an independent group, and OpenSSH
+formed a mixed group of forked pairs. Private dirty bytes agreed
+for all 17 recorded members. RSS included an additional 4 KiB
+``[vvar]`` mapping. Set ``MEMDIVER_SECRETS_CORPUS`` for this test.
 """
 
 import json

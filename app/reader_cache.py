@@ -152,7 +152,7 @@ class MslReaderCache:
         """Return the cache entry for `path`, creating it if absent.
 
         Increments the entry's refcount. Must be matched by `_release`.
-        Called under self._lock.
+        Acquires the cache lock before opening or reusing a reader.
         """
         from memdiver.msl.reader import MslReader
 
@@ -363,13 +363,9 @@ def cached_msl_reader(path: Path) -> "Iterator[MslReader]":
 def cached_dump_source(path: Path) -> Iterator[object]:
     """Yield a DumpSource for any dump path, caching MSL readers.
 
-    For `.msl` inputs: yields a lightweight `MslDumpSource` whose
-    underlying reader is borrowed from the module cache. The proxy's
-    close is a no-op — the cache owns the reader lifecycle.
-
-    For raw dumps: yields a normal `open_dump()` result, which wraps a
-    `RawDumpSource` with its own lazy-open mechanism (no caching needed
-    since raw opens are already cheap).
+    An MSL source borrows its reader. An active key scope gives it a
+    private reader. For other formats, open the format's normal source
+    for this context and close it on exit.
     """
     from memdiver.core.dump_source import MslDumpSource, open_dump
     from memdiver.msl.enums import FILE_MAGIC

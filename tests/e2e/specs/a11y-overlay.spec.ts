@@ -1,38 +1,10 @@
 /**
- * The a11y gap this file exists to close.
+ * Check accessibility of the aligned overlay with a real consensus.
  *
- * `a11y-axe.spec.ts`, `a11y-accessible-name.spec.ts` and
- * `a11y-focus-ring.spec.ts` all iterate `fixtures/a11y.ts`'s `TABS` — a list of
- * SIDE and BOTTOM tabs reached by one click from a freshly mounted workspace.
- * The aligned overlay is not on that list and cannot be: it is a MAIN VIEW, and
- * getting to it needs two dumps, a coordinate switch and a finished consensus
- * build. So its controls — the six category chips, the rail's eye and weight
- * buttons, the Byte|Regions tablist and the three segmented switches — have
- * never been axe-checked. The suite's 51/51 was real and simply did not reach
- * here.
- *
- * ── Why a separate file rather than an eighteenth `TABS` entry ──────────────
- * `navigateToTab` is "mount the workspace, click one tab", and every one of the
- * three specs is one `test()` per tab sharing that. The overlay's setup is a
- * ~90 s consensus build, so folding it into `TABS` would make THREE specs pay
- * it (they each mount their own page) and would push a `TabDef` into carrying a
- * bespoke async setup that no other entry has. Here the build is paid ONCE and
- * all three checks read the same screen — which is also stricter, since they
- * then agree about what was on it.
- *
- * The BASELINE machinery is reused verbatim (`fixtures/a11y-baseline.json`,
- * keyed `axe`/`accessibleName`/`focusRing` by tab id) under the ids
- * `overlay` and `overlay-contrast`, so `npm run test:a11y:seed` re-seeds these
- * exactly like the rest and a newly introduced violation is a failure here for
- * the same reason it is there.
- *
- * ── Contrast is checked, not disabled ───────────────────────────────────────
- * The three tab specs `disableRules(["color-contrast"])`. Today's controls are
- * the first ones in this app to paint text on `--md-bg-accent` (the selected
- * segment of three separate segmented groups) and muted counts inside a
- * pressed chip, so a contrast-only pass over the overlay is the single most
- * likely place for a real, new violation. It gets its own baseline key so it
- * can be tightened independently of the general sweep.
+ * Build the overlay once. Reuse it for axe, contrast, accessible-name,
+ * focus-ring, and keyboard navigation checks. The overlay is a workspace
+ * view reached after loading and aligning two dumps. Store exceptions
+ * under its own baseline keys.
  */
 import AxeBuilder from "@axe-core/playwright";
 import { test, expect, type BrowserContext, type Page } from "@playwright/test";
@@ -267,19 +239,11 @@ test.describe("a11y: the aligned overlay (chips, rail, detail tabs, switches)", 
   });
 
   /**
-   * A visible focus ring on EVERY new control, checked one control at a time.
+   * Check the focus ring on each overlay control.
    *
-   * Not a Tab walk, and that is a finding rather than a shortcut: the overlay
-   * pane is a KEYBOARD TRAP (see the `test.fixme` below), so a walk gets stuck
-   * on the pane wrapper and reports a clean bill of health for controls it
-   * never reached — the same vacuous pass the three tab specs' empty
-   * `focusRing` baseline is hiding today.
-   *
-   * `:focus-visible` still engages here: Chromium keeps the modality of the
-   * LAST user interaction, so one real `Tab` press before the sweep makes every
-   * subsequent programmatic `.focus()` match the pseudo-class. That is asserted
-   * rather than assumed — `focusVisible` is reported per control, and a false
-   * would mean this test is measuring `:focus` and proving nothing.
+   * Send one keyboard event before focusing the controls individually.
+   * Require :focus-visible on each control. The separate navigation
+   * test checks that Tab and Shift+Tab can leave the byte grid.
    */
   test("visible focus ring on the overlay's controls", async () => {
     const targets = [

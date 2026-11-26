@@ -1,4 +1,4 @@
-"""DerivedKeyExpander - compute derived keys via the KDF registry."""
+"""Select a registered key derivation function for each supported secret type."""
 
 import logging
 from typing import List, Optional

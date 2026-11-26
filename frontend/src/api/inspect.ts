@@ -1,10 +1,7 @@
 /**
- * The one client for `GET /api/inspect/hex-raw`.
- *
- * Every raw byte read in the app goes through here, so every read carries the
- * dump's own credentials: the passphrase / key_hex / kem_key_hex the analyst
- * typed for an encrypted `.msl`. A read that forgot them would come back as an
- * "encrypted dump" error for a dump the user already unlocked.
+ * Read dump bytes through `GET /api/inspect/hex-raw`.
+ * This endpoint takes the saved key material for the selected dump as
+ * query parameters.
  */
 import i18n from "@/i18n";
 import { decodeBase64 } from "@/utils/hex-codec";
@@ -62,7 +59,10 @@ export async function fetchHexRawJson<T = Record<string, unknown>>(
   return (await res.json()) as T;
 }
 
-/** One page of bytes plus the stream's size; an unreadable page is empty rather than an error. */
+/**
+ * Read one page of bytes and the stream size. Return empty bytes and a
+ * size of zero for a non-success HTTP status.
+ */
 export async function fetchHexRawPage(
   dumpPath: string,
   offset: number,

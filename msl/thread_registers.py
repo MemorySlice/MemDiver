@@ -36,7 +36,7 @@ CONTEXT_SEGMENTS = 0x4
 
 
 class DecodedRegisters(NamedTuple):
-    """Decoder result: ordered register entries + "register file incomplete"."""
+    """Carry the ordered registers and report an incomplete source register file."""
     registers: List[MslThreadRegister]
     partial: bool
 

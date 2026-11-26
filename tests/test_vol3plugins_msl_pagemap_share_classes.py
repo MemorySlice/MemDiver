@@ -1,4 +1,4 @@
-"""R14: ``msl.pagemap`` with the ``memdiver.shareclass/1`` block, and without it.
+"""Check page-map output with and without an MSL share-class block.
 
 With a verified block, each page-state run is split by frame share class and three columns
 follow (``ShareClass``, ``FirstPFN``, ``ShareFlags``), identically through MemDiver's reader

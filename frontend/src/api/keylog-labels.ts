@@ -1,17 +1,8 @@
 /**
- * Canonical Wireshark NSS key-log secret labels.
+ * TLS secret labels for the NSS key log composer.
  *
- * Mirrored from the backend so the composer offers exactly the labels the
- * exporter understands:
- *   - core/protocols.py  TLS_DESCRIPTOR.secret_types (lines 83-90)
- *   - core/keylog_templates.py  TLS12_TEMPLATE (line 27) + TLS13_TEMPLATE (lines 36-41)
- *
- * Each NSS key-log line has the shape: "<LABEL> <client_random> <secret>".
- *
- * NOTE: this list mirrors the backend's TLS labels only (the composer is
- * TLS-focused). The backend ``keylog_result`` accepts the wider
- * ``ALL_SECRET_TYPES`` superset (TLS ∪ SSH2 ∪ AES), so this is intentionally a
- * strict subset — kept honest by ``tests/test_keylog_label_parity.py``.
+ * Each TLS line contains `<LABEL> <client_random> <secret>`.
+ * The backend exporter also accepts SSH2 and AES secret types.
  */
 export const NSS_KEYLOG_LABELS = [
   "CLIENT_HANDSHAKE_TRAFFIC_SECRET",

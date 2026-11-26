@@ -1,4 +1,4 @@
-"""Windows segment heap refusals: every failed self-check refuses, never misparses."""
+"""Check that invalid segment heap metadata prevents chunk decoding."""
 from __future__ import annotations
 
 from memdiver.heap.allocators import segheap, segheap_keys, segheap_layouts as L

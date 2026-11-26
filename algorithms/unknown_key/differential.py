@@ -1,10 +1,8 @@
-"""Differential Memory Analysis algorithm (DPA-inspired).
+"""Find key-sized regions with high variance across comparable memory dumps.
 
-Analyzes byte-position variance across N runs of the same TLS library at the
-same lifecycle phase. Cryptographic key material produces high variance across
-runs (different keys each time), while structural data (code, vtables, string
-constants) remains stable. This contrast allows locating key-sized regions
-without knowing the ground-truth secrets.
+Compare dumps from the same application and lifecycle phase. The analysis
+uses corresponding byte offsets. Layout changes can also increase variance.
+Use an independent check to verify each candidate.
 """
 
 from array import array
@@ -117,7 +115,7 @@ class DifferentialAlgorithm(BaseAlgorithm):
 
     @staticmethod
     def _resolve_dump_paths(context: AnalysisContext) -> List[Path]:
-        """Extract and validate dump paths from the analysis context."""
+        """Keep the paths in the analysis context that name existing files."""
         raw_paths = context.extra.get("dump_paths", [])
         paths: List[Path] = []
         for p in raw_paths:
@@ -226,35 +224,12 @@ class DifferentialAlgorithm(BaseAlgorithm):
         max_gap: int,
         classifications: array,
     ) -> List[Tuple[int, int]]:
-        """Merge runs separated by at most *max_gap* non-candidate bytes.
+        """Join adjacent runs across small gaps that contain no invariant bytes.
 
-        Cryptographic key bytes are expected to have uniformly high variance,
-        but with only ~10 samples individual bytes can randomly dip below the
-        classification threshold.  Bridging small gaps prevents a single low-
-        variance byte from splitting a 48-byte key into several tiny fragments.
-
-        Gaps that contain any ``invariant`` byte (zero variance) are never
-        bridged.  Invariant bytes are identical across all dumps and represent
-        true structural boundaries (e.g. padding, length fields, zero-filled
-        regions), so merging across them would combine unrelated high-variance
-        regions into oversized candidates.
-
-        Args:
-            runs: Sorted (start, end) pairs from :func:`find_contiguous_runs`.
-            max_gap: Maximum number of gap bytes to bridge between runs.
-            classifications: Per-byte classification array used to detect
-                invariant boundaries in gap regions.
-
-        Returns:
-            A new list of (start, end) pairs with nearby runs merged.
-
-        Note:
-            Sibling interval-merge: entropy_scan.EntropyScanner._merge_overlapping.
-            Deliberately NOT shared -- semantics diverge on both axes: this routine
-            bridges gaps up to ``max_gap`` (gated on invariant bytes) and FUSES
-            bounds into a spanning (prev_start, end); the sibling merges strict
-            overlaps only (gap tolerance 0) and KEEPS a representative interval's
-            original bounds. Unifying would require a behaviour-changing merge.
+        Supply sorted start and end offsets from :func:`find_contiguous_runs`.
+        A joined range extends from the first run's start to the last run's
+        end. A gap larger than ``max_gap`` or containing a byte with zero
+        variance starts a new range.
         """
         if not runs:
             return []

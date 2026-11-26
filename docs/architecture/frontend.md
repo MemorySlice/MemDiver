@@ -9,7 +9,7 @@ React + Vite + TypeScript + Tailwind + Zustand SPA. Built bundle ships under `fr
 - `react-resizable-panels` for the IDA-style dockable layout.
 - `react-plotly.js` for charts; `@tanstack/react-virtual` for hex rows.
 - `driver.js` for first-time-user tours.
-- `i18next` + `react-i18next` for every user-facing string.
+- `i18next` and `react-i18next` load translations for UI text.
 
 ## Top-level views
 
@@ -67,4 +67,7 @@ Hex-grid navigation (arrows, `PageUp`/`PageDown`, `Home`/`End`, `Tab`, `Esc`, `n
 
 ## Internationalisation
 
-`frontend/src/i18n/index.ts` sets up i18next with react-i18next. Every `locales/en/*.json` file is loaded at build time and becomes a namespace named after the file (`analysis`, `app`, `candidates`, `charts`, `common`, `dumps`, `hex`, `investigation`, `landing`, `layout`, `misc`, `msl`, `pipeline`, `results`, `session`, `structures`, `ui`, `wizard`); `common` is the default namespace. English is the only shipped locale (`lng` and `fallbackLng` are both `en`), and there is no language switcher yet. Components call `useTranslation("<namespace>")`; new UI text goes into the matching JSON file rather than into the component. No lint rule enforces this yet.
+`frontend/src/i18n/index.ts` loads each `locales/en/*.json` file as a namespace.
+The file name gives the namespace, and `common` is the default. English is
+the shipped locale. To add UI text, add a key to the relevant namespace and
+read it with `useTranslation`.

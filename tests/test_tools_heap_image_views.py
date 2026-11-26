@@ -1,8 +1,7 @@
-"""heap.* over image views: a PHYSICAL ``.mdview`` is refused up front.
+"""Check that heap analysis refuses physical image views.
 
-A physical view reports a "va" map, but its addresses are physical frames; the
-allocator walkers follow virtual pointers, so heap analysis over it would read
-unrelated pages. Process and kernel views carry real virtual addresses.
+Allocator metadata contains virtual pointers. The tests check
+the refusal before the parser reads through those pointers.
 """
 
 from __future__ import annotations

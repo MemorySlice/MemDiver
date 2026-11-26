@@ -1,11 +1,7 @@
-"""Response pieces of the entropy producer (``tools_inspect.entropy_result``).
+"""Build sampled and full-resolution entropy responses.
 
-Kept out of ``tools_inspect`` so the producer stays a thin orchestration:
-threshold resolution (window-aware default, reachability warning), the
-region-width rule, the two profiling paths (sampled / full resolution) and
-their JSON shapes. Every field added here is ADDITIVE to the historical
-response (``overall_entropy``, ``high_entropy_regions``, ``profile_sample``,
-``stats``, ``step``, ``window``, ``view``), whose meaning is unchanged.
+Report the effective threshold, qualifying regions, samples,
+summary statistics, and bucket envelope.
 """
 
 from typing import Callable, Dict, List, Literal, Optional, Sequence, Tuple
@@ -52,12 +48,10 @@ ReadFn = Callable[[int, int], bytes]
 
 
 def resolve_threshold(window: int, threshold: Optional[float]) -> Dict[str, object]:
-    """The threshold to use plus the fields that explain it.
+    """Return the threshold and its reachability for this window size.
 
-    ``None`` -> :func:`default_entropy_threshold` (window-aware). An explicit
-    value is used AS GIVEN, even when no window can reach it; the response
-    then says so (``threshold_reachable: false`` + a ``threshold_unreachable``
-    warning code) instead of silently reporting no regions.
+    Use the window-based default if the threshold is omitted. Keep a
+    supplied value and warn when a window cannot reach it.
     """
     source = "default" if threshold is None else "explicit"
     value = default_entropy_threshold(window) if threshold is None else float(threshold)
@@ -83,8 +77,7 @@ def region_min_span(window: int, step: int) -> int:
 
 
 def region_join_gap(window: int, step: int) -> int:
-    """Runs closer than this (in window starts) are one region: their windows'
-    covered bytes overlap (see :func:`merge_close_runs`)."""
+    """Return the join distance for windows with overlapping byte ranges."""
     return window - step
 
 
@@ -144,7 +137,7 @@ def _stats(minimum: float, maximum: float, mean: float) -> Dict[str, float]:
 def sampled_payload(overall: float, profile: EntropyProfile, data_len: int,
                     window: int, step: int, threshold: float,
                     buckets: Optional[int]) -> Dict:
-    """Response of the sampled (``step >= 1``) profile -- the historical path."""
+    """Build the response from a sampled window profile."""
     regions = profile_regions(profile, threshold, window, step)
     offsets, values = profile.as_arrays()
     picks = sample_indices(offsets.shape[0])
@@ -163,7 +156,7 @@ def sampled_payload(overall: float, profile: EntropyProfile, data_len: int,
 
 
 def full_payload(overview: EntropyOverview) -> Dict:
-    """Response of the full-resolution (step-1) overview."""
+    """Build the response from an overview computed at a one-byte step."""
     return {
         "overall_entropy": round(overview.overall_entropy, 4),
         **_regions_payload(overview.regions, overview.window, 1),
@@ -181,7 +174,7 @@ def full_payload(overview: EntropyOverview) -> Dict:
 
 def compute_full_payload(read: ReadFn, data_len: int, window: int, threshold: float,
                          buckets: Optional[int]) -> Dict:
-    """Stream the whole range once at step 1 (see ``core.entropy_overview``)."""
+    """Compute the full-resolution entropy response in a streaming pass."""
     positions = max(0, data_len - window + 1)
     overview = stream_entropy_overview(
         read, data_len, window, threshold,
@@ -191,7 +184,7 @@ def compute_full_payload(read: ReadFn, data_len: int, window: int, threshold: fl
 
 
 def wants_full_resolution(resolution: str, data_len: int) -> bool:
-    """Whether to run the step-1 pass for this request."""
+    """Check whether to run the step-1 pass for this request."""
     if resolution == "full":
         return True
     return resolution == "auto" and data_len <= FULL_RESOLUTION_AUTO_BYTES

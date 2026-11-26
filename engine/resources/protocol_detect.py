@@ -1,49 +1,12 @@
-"""What protocol is this capture, actually? — detection that reports, never guesses.
+"""Identify protocols from the packet capture's TCP and UDP payloads.
 
-``TlsPcapResource`` answers exactly one question ("give me the TLS challenges in
-this capture") and, when the answer is no, says so in four words: *no complete
-TLS handshake found*. For a user who handed MemDiver a QUIC capture, a
-cleartext HTTP capture, or a capture of the wrong connection entirely, that
-sentence is true and useless — it describes what was *looked for*, not what is
-*there*.
+Group both flow directions into one connection. Classify each
+connection from its payload and count connections by protocol.
+Unrecognized payloads are reported as opaque TCP or UDP.
 
-This module supplies the missing half. It reads the same capture through the
-same flow grouping the TLS parser uses (:func:`~memdiver.engine.resources
-.tls_pcap.read_flows`), plus a UDP peek the TLS path deliberately does not have,
-and reports one :class:`ProtocolCandidate` per protocol it can name. The caller
-(``app.tools_pipeline``) turns that into an error that says what was found and
-whether anything installed can decrypt it — and, when *several* things can,
-refuses to pick one.
-
-Three properties are load-bearing:
-
-* **It never raises.** A garbage file, a truncated capture, a capture of ARP
-  frames only — every one of those answers with an empty tuple. This runs on the
-  failure path, so a detector that threw would replace a bad-but-true error
-  message with a traceback about the diagnostic itself.
-* **``decryptable`` is read from the LIVE registry**
-  (``builtin_oracle.RESOURCE_FACTORIES``, via
-  :func:`~memdiver.engine.resources.builtin_oracle.is_registered_resource_type`),
-  never from a list written here. The registry is extensible out-of-tree through
-  the ``memdiver.oracles`` entry-point group, so a third-party QUIC oracle makes
-  ``quic`` report ``decryptable=True`` with no edit to this file. A hardcoded
-  answer would tell that user their capture cannot be handled while the code to
-  handle it is installed and registered.
-* **It does not touch the TLS parsing path.** ``_extract_tcp`` drops UDP (it
-  gates on ``isinstance(tcp, dpkt.tcp.TCP)``), which is why QUIC/DTLS detection
-  below runs its own reader pass rather than widening that function. Widening it
-  would put non-TCP payloads into the stream reassembler that feeds real
-  challenge generation — a change to *verification* in service of a *diagnostic*.
-
-Layering: pure engine. Imports nothing from ``app/`` or ``api/`` (the ratchets
-in ``tests/test_architecture_invariants.py`` enforce that). Unlike
-``protocol_fields.py`` it *does* use dpkt, because unlike that module it reads
-files rather than being handed bytes.
-
-Detection is intentionally shallow — a header sniff per connection, not a
-dissector. It has to be right about "this is not TLS, it is QUIC"; it does not
-have to be right about which HTTP version. Anything it cannot name is reported
-as opaque ``tcp``/``udp`` rather than guessed at.
+The resource registry determines whether a detected protocol has an
+available verifier. Detection provides diagnostics. It does not
+attempt to decrypt traffic.
 """
 
 from __future__ import annotations
@@ -198,15 +161,11 @@ class ProtocolCandidate:
 
 
 def detect_protocols(pcap_path: Any) -> Tuple[ProtocolCandidate, ...]:
-    """Report every protocol *pcap_path* was found to carry.
+    """Return protocol candidates for *pcap_path*.
 
-    Returns candidates ordered decryptable-first, then by descending connection
-    count, then by name — a stable order, so a caller can render the tuple
-    without re-sorting and a test can assert on position.
-
-    NEVER raises. An unreadable file, a capture with no IP traffic, or a missing
-    dpkt all answer with an empty tuple: this function exists to *explain* a
-    failure, so a failure of its own must not replace the explanation.
+    Sort protocols with a verifier first, then by decreasing connection
+    count and name. Return an empty tuple for unreadable captures, captures
+    without recognized network traffic, or a missing dpkt installation.
     """
     if not HAS_PCAP:
         # dpkt is a base dependency; if it is genuinely absent the caller has

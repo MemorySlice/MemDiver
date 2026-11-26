@@ -31,6 +31,7 @@ vi.mock("@/api/client", () => ({
   listPhases: vi.fn(() => new Promise(() => {})),
   listProtocols: vi.fn(() => new Promise(() => {})),
   listPatterns: vi.fn(() => new Promise(() => {})),
+  getVerificationCoverage: vi.fn().mockResolvedValue({ captured: 16, requested: 32 }),
   verifyKey: vi.fn(() => new Promise(() => {})),
   exportKeylog: vi.fn(() => new Promise(() => {})),
   getPageStates: vi.fn(() => new Promise(() => {})),

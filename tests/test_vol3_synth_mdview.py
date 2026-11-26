@@ -1,10 +1,7 @@
-"""R4 step 1: ``.mdview`` proof routing and held-out proofs in ``synthesize_vol3_plugin``.
+"""Verify a process-view descriptor through its image and PID.
 
-Unit tests with fakes (no vol, no image). An ``.mdview`` source must never be
-scanned as a file (a FileLayer over its JSON descriptor): its proof is a
-full-image run of the view's image with the view's ``--pid`` and ISF. A
-held-out proof is labelled ``held_out`` only when the proved capture identity
-is none of the learned sources'.
+Use the descriptor's symbol profile. A held-out label requires
+a capture identity absent from the learning set.
 """
 
 from __future__ import annotations

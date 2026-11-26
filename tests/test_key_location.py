@@ -1,28 +1,10 @@
-"""Tests for engine/key_location.py — the honest N-dump key-location compute.
+"""Check multi-dump location results for a known byte sequence.
 
-The module's whole reason to exist is the THREE-VALUED per-dump answer, so
-these tests pin the model and not just the happy path:
-
-* every ``__post_init__`` invariant of :class:`DumpKeyLocation`, constructed
-  directly (mirroring ``tests/test_survival_scan.py``'s style), because each
-  guard catches a WRITER bug that would otherwise reach a UI as a confident
-  red cell;
-* the headline claim: an ALL-UNREADABLE set reports ``not_searched`` and NEVER
-  ``absent``;
-* the empty-needle guard, without which an empty secret reads as "absent
-  everywhere" — the exact silent zero the module prevents;
-* that ``EncryptedDumpLockedError`` PROPAGATES rather than degrading to one
-  ``unreadable`` row, since a forgotten key poisons every answer in the set
-  while a bad file poisons only its own;
-* the occurrence CENSUS (a TLS library keeps copies of one secret in its
-  key-schedule and record-layer structs, so 2+ hits is ordinary) and its
-  truncation, where ``hit_count`` stays the true total;
-* :func:`app.export_service.located_export_pattern`'s per-dump windows and its
-  refusal to build a single-dump "100% static" pattern.
-
-The functional fixtures are a miniature of the real corpus: four dumps sharing
-a low-entropy background, with a high-entropy 48-byte secret planted at offset
-2048 in the first two only.
+The fixture plants a 48-byte value in two of four dumps. Tests check
+occurrence counts, location limits, and result validation. A fully
+unreadable input set reports ``not_searched``. A locked encrypted dump
+raises its error. The export tests check source-specific windows and
+the minimum number of captures needed for an invariant pattern.
 """
 
 from __future__ import annotations
@@ -199,13 +181,10 @@ def test_verdict_absent_requires_at_least_one_searched_dump():
 
 
 def test_absent_cannot_be_claimed_even_from_an_illegally_forced_row():
-    """``verdict`` is DERIVED, so ``absent`` over nothing searched is not
-    merely rejected — it is unreachable.
+    """Report an unsearched result for an invalid unreadable row marked absent.
 
-    This forces a row past ``DumpKeyLocation.__post_init__`` into the state the
-    invariant forbids (``present=False`` on an unreadable row) and shows the
-    result still refuses to call it an absence, because ``searched`` keys off
-    ``status`` while ``absent`` keys off ``present``.
+    Construct the row without its usual validation. The aggregate still
+    takes search coverage from the row status.
     """
     bogus = DumpKeyLocation.__new__(DumpKeyLocation)
     for field, value in (

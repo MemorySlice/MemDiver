@@ -1,21 +1,10 @@
 #!/usr/bin/env node
 /**
- * Guards the `useShallow` selector sweep (B3).
+ * Find store hooks that subscribe to the entire store.
  *
- * `const x = useSomeStore()` subscribes a component to EVERY field of that
- * store, so it re-renders on every unrelated `set()`. The hex store alone
- * `set()`s on each chunk fetch, prefetch, cursor move and scroll, so one
- * unscoped read is a per-tick re-render storm.
- *
- * The fix is a selector:
- *   - one field   ->  useSomeStore((s) => s.field)
- *   - many fields ->  useSomeStore(useShallow((s) => ({ ... })))
- *
- * zustand v5 removed the second `equalityFn` argument, so an object-returning
- * selector WITHOUT `useShallow` re-renders infinitely inside
- * `useSyncExternalStore` — this linter does not catch that (see the mount
- * smoke tests in `tests/frontend/components/store-selector-mount.test.tsx`), it
- * only catches the unscoped whole-store read.
+ * A field selector limits the subscription to one value. Use
+ * `useShallow` for a selector that returns an object. The mount smoke
+ * tests separately check unstable selector outputs.
  */
 import { readFileSync } from "node:fs";
 import { dirname, relative, resolve } from "node:path";

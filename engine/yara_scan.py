@@ -1,36 +1,11 @@
-"""Compile MemDiver-emitted YARA rules and scan dump sources with them.
+"""Compile YARA rules and scan memory dump sources.
 
-MemDiver has been able to *emit* YARA rules since the architect layer landed
-(:class:`architect.yara_exporter.YaraExporter`), but never to *scan* with them:
-the only ``yara.compile`` call in the tree lived inside the generated
-Volatility3 plugin template and was never executed in-process. An emitted
-detector you cannot run is a detector you cannot evaluate, so this module
-closes the loop.
+Scan a raw file directly. For other views, scan chunks from the opened
+source so offsets use the selected coordinates. Report each match in
+that view. The rule's optional key metadata gives the key length and
+the key offset from the match's start.
 
-Two things are worth knowing before reading further.
-
-**What a match means.** ``architect.pattern_generator.PatternGenerator`` builds
-``wildcard_pattern`` as one flat byte string in which volatile bytes are ``??``
-and static bytes are literal hex. The rule therefore matches the *window that
-contains* the key, and libyara reports the window's start offset -- not the
-key's. The optional ``key_offset`` / ``key_length`` metas that
-:meth:`YaraExporter.export` now emits carry the key's position *within* that
-window; they are lifted onto every :class:`RuleMatch` so a later containment
-metric can score "did the window actually cover the key?" without re-parsing
-the rule. This module deliberately does no scoring of its own.
-
-**Two scan strategies, chosen by dump format.** A plain raw dump is scanned by
-handing libyara the file path, because for a raw dump the file offset *is* the
-default view offset, so libyara's own zero-copy mapping is both correct and the
-fastest thing available. Every other format (``.msl``, gcore, regioned raw) is
-scanned chunk-by-chunk through :meth:`DumpSource.read_range`, because those
-bytes have to be decrypted and/or VAS-projected first: for a gcore core the
-file offset is *not* the VAS offset, and for an encrypted ``.msl`` the on-disk
-bytes are not the plaintext at all. See :func:`scan_source`.
-
-Layering: this module is pure compute over ``core.*``. It may import ``core``
-and must never import ``app`` or ``presentation`` (AST-enforced by
-``tests/test_architecture_invariants.py``), and it carries no CLI flag strings.
+Report timeouts, read errors, and truncated results with the matches.
 """
 
 from __future__ import annotations
@@ -113,22 +88,14 @@ _STRATEGY_CHUNKED = "chunked"
 
 @dataclass(frozen=True)
 class RuleMatch:
-    """One string instance of one rule, at one absolute offset in a view.
+    """Describe an instance of a rule string in the selected scan view.
 
-    ``offset``/``length`` describe the *matched window*, in the coordinate
-    space of :attr:`ScanResult.view`. ``key_offset``/``key_length`` are lifted
-    verbatim from the rule's meta block when the emitter supplied them and are
-    relative to the start of the pattern, i.e. the key is expected at
-    ``offset + key_offset``. Both are ``None`` for a rule that carries no such
-    meta; this module does not guess them.
+    ``offset`` and ``length`` describe the matched window. When present,
+    ``key_offset`` is relative to the start of that window and
+    ``key_length`` is the key width from rule metadata.
 
-    ``matched_hex`` is libyara's ``matched_data``, which libyara itself caps at
-    its ``max_match_data`` configuration value (512 bytes by default). For a
-    pattern longer than that cap, ``len(bytes.fromhex(matched_hex))`` is
-    therefore SHORTER than ``length``; ``length`` is always the true match
-    width. MemDiver's emitted key-window patterns are far below the cap, so the
-    two agree in practice, but a caller reconstructing bytes from
-    ``matched_hex`` must compare against ``length`` rather than assume.
+    libyara can cap the number of returned match bytes. Use ``length``
+    for the full match width and ``matched_hex`` for the bytes available.
     """
 
     rule: str
@@ -997,25 +964,14 @@ def scan_chunked(
     max_matches: Optional[int] = DEFAULT_MAX_MATCHES,
     timeout_s: int = DEFAULT_TIMEOUT_S,
 ) -> ScanResult:
-    """Scan any dump source chunk-by-chunk through :meth:`read_range`.
+    """Scan an opened dump source in chunks and return the match offsets.
 
-    :func:`scan_source` routes here for every format whose bytes need work
-    before a pattern means anything. It is public in its own right for two
-    reasons: a caller may want the projected-view coordinates even for a raw
-    dump, and a differential check ("do the chunked offsets equal the filepath
-    offsets for this same file?") is the cheapest available proof that the
-    rebase arithmetic is correct.
+    A pattern that crosses a boundary can be missed when the overlap is
+    too small. Automatic overlap uses the declared pattern width when
+    available and reports when it falls back or is capped.
 
-    Limitation, stated rather than hidden: a rule string longer than the
-    effective overlap can straddle a chunk boundary with neither chunk holding
-    it whole, and such a match is simply not found. The automatic overlap sizes
-    itself from the rules' ``pattern_length`` meta precisely to avoid this, but
-    a rule set without that meta, or an explicit undersized *overlap_bytes*,
-    reopens the gap. Both of those now land in :attr:`ScanResult.errors` rather
-    than passing unremarked.
-
-    *max_matches* must be positive; ``None`` asks for no cap at all (see
-    :func:`_validate_max_matches`).
+    Supply a positive *max_matches* to cap the returned matches.
+    Use ``None`` for an uncapped result.
     """
     _require_yara()
     _validate_max_matches(max_matches)

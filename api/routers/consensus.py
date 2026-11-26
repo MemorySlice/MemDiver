@@ -1,4 +1,10 @@
-"""REST API for incremental consensus sessions (Welford-backed)."""
+"""Build an incremental consensus from fixed-width capture prefixes.
+
+Start a session with a width and optional region filter. Server paths
+use the session's region filter. Uploads supply raw bytes. Finalizing
+reports classification counts, variance statistics, and the active
+filter.
+"""
 
 from __future__ import annotations
 
@@ -100,10 +106,10 @@ def _read_server_side_dump(
 
 
 async def _read_upload_prefix(file: UploadFile, size: int) -> bytearray:
-    """Read the first *size* bytes of an upload in chunks, into one buffer.
+    """Read the upload prefix in chunks into one buffer.
 
-    Replaces ``await file.read()`` + ``bytes(data[:size])``, which held the
-    whole upload plus a truncated copy; the remainder is never read.
+    Return HTTP 400 if the upload is shorter than *size*. Leave the
+    remaining upload bytes unread.
     """
     buf = bytearray(size)
     view = memoryview(buf)

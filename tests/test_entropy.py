@@ -144,11 +144,7 @@ def test_find_high_entropy_min_width_filter():
 
 
 def _shannon_reference(data: bytes) -> float:
-    """The pure-Python implementation `shannon_entropy` replaced.
-
-    Kept here, in the test, as the oracle: the point of the change was speed,
-    so the only thing that must not move is the answer.
-    """
+    """Compute Shannon entropy with the reference pure-Python implementation."""
     total = len(data)
     if total == 0:
         return 0.0
@@ -244,17 +240,10 @@ def test_widening_the_step_preserves_high_entropy_coverage():
 
 
 def test_default_threshold_is_unreachable_for_window_32():
-    """Documents a PRE-EXISTING defect, deliberately left unchanged here.
+    """Check the maximum entropy for a 32-byte window.
 
-    `entropy_result` defaults to window=32 and threshold=7.5, but a 32-sample
-    window holds at most 32 distinct values, so its entropy cannot exceed
-    log2(32) = 5.0 bits/byte. `high_entropy_regions` is therefore always empty
-    with the API defaults, on every dump, and always has been.
-
-    Changing the default threshold or window changes user-visible output and is
-    a product decision, not a side effect of the performance work this test
-    accompanies. This test pins the current behaviour so the fix is deliberate
-    when it comes.
+    A window of 32 samples has at most 32 distinct values and a maximum
+    entropy of 5 bits per byte. A threshold of 7.5 produces no regions.
     """
     data = os.urandom(200_000)
     profile = compute_entropy_profile(data, window=32, step=16)

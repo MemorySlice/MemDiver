@@ -1,4 +1,4 @@
-"""PatternGenerator - create wildcard patterns from hex regions."""
+"""Build byte patterns from a reference range and a static mask."""
 
 import logging
 import math
@@ -22,17 +22,13 @@ class PatternGenerator:
         name: str = "unnamed_pattern",
         min_static_ratio: float = 0.3,
     ) -> Optional[dict]:
-        """Generate a pattern dict from reference bytes and static mask.
+        """Return a byte pattern and its static-byte counts.
 
-        Args:
-            reference_bytes: Bytes from the reference dump.
-            static_mask: Per-byte static/volatile flags.
-            name: Pattern name.
-            min_static_ratio: Minimum ratio of static bytes required.
-
-        Returns:
-            Pattern dict with hex_pattern, wildcard_pattern, metadata.
-            None if insufficient static bytes.
+        Supply one mask value per reference byte. A true value keeps
+        the byte literal in ``wildcard_pattern``. A false value writes
+        ``??``. The returned ``hex_pattern`` contains all reference bytes.
+        Empty inputs or a static ratio below *min_static_ratio* return
+        ``None``.
         """
         if not reference_bytes or not static_mask:
             return None
@@ -105,7 +101,7 @@ class PatternGenerator:
         static_mask: List[bool],
         min_anchor_length: int = 4,
     ) -> Dict[str, Union[int, float]]:
-        """Measure how DISTINCTIVE a pattern's static anchors actually are.
+        """Measure the byte diversity of a pattern's static anchors.
 
         ``min_static_ratio`` in :meth:`generate` answers "is there enough
         static material to build a rule from?". It cannot answer the question
@@ -185,8 +181,8 @@ class PatternGenerator:
     ) -> List[dict]:
         """Segment variance into structural fields and dynamic regions.
 
-        Walks the variance array and groups contiguous bytes by whether
-        their variance is below *threshold* (static) or above (dynamic).
+        Group consecutive bytes with variance at or below *threshold* as
+        static. Group bytes above the threshold as dynamic.
         The known key region is labeled ``key_material`` regardless of
         individual byte variance.
 

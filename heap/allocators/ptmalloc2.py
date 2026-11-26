@@ -11,8 +11,8 @@ ptmalloc2 (levels L0-L3):
 * flags are PREV_INUSE (1), IS_MMAPPED (2, never set inside a heap) and
   NON_MAIN_ARENA (4); a chunk is free when its successor's PREV_INUSE is
   clear, the last chunk of the heap is ``top``;
-* the first chunk is ``tcache_perthread_struct`` (ALLOCATOR_META); its size
-  gives the version hint (0x290: ``uint16_t counts`` glibc >= 2.30, 0x250:
+* when the first chunk matches a supported ``tcache_perthread_struct`` size,
+  it is classified as allocator metadata. Its size gives the version hint (0x290: ``uint16_t counts`` glibc >= 2.30, 0x250:
   ``char counts`` 2.26-2.29). Its bins are walked with plain and with
   safe-linked (``(pos >> 12) ^ ptr``, glibc >= 2.32) ``next`` pointers and
   the decoding that forms in-heap chains wins. Tcache'd chunks are CACHED
@@ -22,8 +22,8 @@ ptmalloc2 (levels L0-L3):
   self-linked or point into the heap. When found, fastbins (CACHED, ``fd``
   FREE_LINK) and the unsorted / small / large bins are walked.
 
-dlmalloc (levels L0-L2): the same walker; bit 2 is CINUSE so a chunk's own
-head says whether it is in use. Free chunks are labelled ``smallbin`` /
+dlmalloc (levels L0-L2) uses the same walker. The chunk's own size word
+uses the ``0x2`` flag for ``CINUSE``. Free chunks are labelled ``smallbin`` /
 ``treebin`` by size; ``malloc_state`` is not decoded.
 
 Corrupt headers are skipped by resyncing to the next aligned header whose
@@ -207,7 +207,7 @@ def _probe(ctx: DetectContext, flavor: _Flavor) -> DetectScore:
 
 
 def probe_ptmalloc2(ctx: DetectContext) -> DetectScore:
-    """Content probe: plausible consecutive ptmalloc2 headers in ``[heap]``."""
+    """Score candidate ptmalloc2 regions by consecutive plausible headers."""
     return _probe(ctx, _PTMALLOC2)
 
 
@@ -377,7 +377,7 @@ def _first_slot(heap: _Heap, span: WalkSpan) -> Optional[_Slot]:
 
 def _arena_evidence(heap: _Heap, walk: _Walk, threads: ArenaDiscovery,
                     lists: _Lists) -> Tuple[Evidence, ...]:
-    """NON_MAIN_ARENA flag agreement (in-use/cached chunks), with thread arenas only."""
+    """Check arena flags on walked slots after discovering a thread arena."""
     if not threads.arenas:
         return ()
     evidence, diagnostic = arena_flag_check(
@@ -486,7 +486,7 @@ def _main_arena(heap: _Heap, walk: _Walk, arena_top: Optional[int],
 
 def parse_ptmalloc2(memory: VaMemory, ctx: DetectContext,
                     opts: ParseOptions) -> HeapLayout:
-    """Walk glibc ptmalloc2 heap regions (chunks, tcache, main_arena bins)."""
+    """Walk glibc heaps and decode supported cache and bin lists."""
     return _parse(memory, ctx, opts, _PTMALLOC2)
 
 

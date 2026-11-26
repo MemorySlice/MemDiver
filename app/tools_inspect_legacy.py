@@ -1,11 +1,8 @@
-"""Deprecated back-compat shims extracted from :mod:`tools_inspect` (P3.1).
+"""Expose the original dictionary-returning inspection functions.
 
-These thin adapters predate the ``*_result`` ServiceResult producers, which are
-now the real public surface. Each shim delegates to its sibling producer in
-:mod:`memdiver.app.tools_inspect` and flattens the result back to the historical
-bare-``dict`` return shape (optionally gating on key/tag status). They are kept
-here, and re-exported from :mod:`tools_inspect`, purely so existing callers keep
-working unchanged; new code should call the ``*_result`` producers directly.
+Each adapter calls its corresponding inspection service and returns
+its payload. Use the ``*_result`` functions for a result that carries
+operation and key status.
 """
 
 import logging
@@ -215,11 +212,9 @@ def search_bytes(
     kem_key_file: Optional[str] = None,
     report_key_status: bool = True,
 ) -> dict:
-    """Search a dump for every occurrence of a hex byte pattern.
+    """Search a dump for occurrences of a hexadecimal byte pattern.
 
-    .. deprecated:: Prefer :func:`search_bytes_result`, which always carries key/tag status in a ServiceResult; the ``report_key_status`` flag is retained only for backward compatibility.
-
-    Thin adapter over :func:`search_bytes_result`; see it for the behavioral contract.
+    .. deprecated:: Use :func:`search_bytes_result` for a result that carries key and tag status.
     """
     try:
         result = search_bytes_result(

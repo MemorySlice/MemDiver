@@ -1,31 +1,8 @@
-"""ISF producers: pakunoda probes on a full image, and ISF drafts (plan T4.2).
+"""Probe full images and manage Intermediate Symbol File drafts.
 
-Library layer only. Two families of ``*_result`` producers, each returning a
-:class:`~memdiver.core.service_result.ServiceResult` whose payload is plain JSON:
-
-* :func:`isf_probe_result` runs ONE pakunoda probe on a memory image and, when
-  given ``case_dir`` + ``draft``, feeds the finding into that
-  :class:`~memdiver.isf.draft.IsfDraftStore` draft.
-* ``isf_draft_*_result`` wrap the draft store (create / list / get / set /
-  import / retract / versions / diff / validate / export).
-
-Honesty rules:
-
-* **Coordinates are explicit.** A physical offset is a ``Location`` with space
-  ``physical``, a kernel address one with ``kernel_va``; ``capture_id`` is the
-  image sha256.
-* **Big outputs say so.** kallsyms (100k symbols), BTF (10k types) and layout
-  claims return counts plus a ``limit``-row sample with ``truncated`` set; the
-  draft import always receives the complete set.
-* **init_task is verified, not guessed.** The base comes from pakunoda's
-  ``probes.find_init_task``, given the kallsyms runtime symbols and the swept
-  vmcoreinfo note, and is trusted only when it reports ``verified`` (page-table
-  walk or exact self-reference agreement). The older banner-delta derivation
-  (``init_task`` VA minus the banner's VA->phys delta) can land on a stale,
-  never-booted kernel copy; it was retired 2026-10-27 and is no longer computed
-  (the ``banner_delta`` / ``disagreement`` payload keys remain, always ``None``).
-  The layout legs REFUSE an unverified base (``isf.init_task_unverified``); ``init_task`` still
-  reports it, with a warning.
+Pakunoda probes return address and layout evidence. A probe can add
+claims to a case draft. Draft operations can also import, validate,
+compare, and export an ISF.
 """
 
 from __future__ import annotations
@@ -799,6 +776,7 @@ def _materialized_summary(draft: IsfDraft) -> Dict[str, Any]:
 def isf_draft_create_result(case_dir: str, capture_id: str, name: str, arch: str, *,
                             author: str = "human", banner: Optional[str] = None,
                             base_metadata: Optional[Mapping[str, Any]] = None) -> ServiceResult:
+    """Create a named ISF draft and return its first analysis record entry."""
     entry = _store(case_dir, create=True).create(_capture(capture_id), name, arch=arch, author=author,
                                     banner=banner, base_metadata=base_metadata)
     return ServiceResult.ok({"draft": name, "capture_id": _capture(capture_id),
@@ -806,6 +784,7 @@ def isf_draft_create_result(case_dir: str, capture_id: str, name: str, arch: str
 
 
 def isf_draft_list_result(case_dir: str, capture_id: str) -> ServiceResult:
+    """List the ISF drafts recorded for a capture."""
     capture = _capture(capture_id)
     drafts = _store(case_dir).list_drafts(capture)
     return ServiceResult.ok({"capture_id": capture, "drafts": drafts, "count": len(drafts)})
@@ -939,7 +918,11 @@ def isf_draft_set_result(case_dir: str, capture_id: str, name: str, op: str,
                          args: Mapping[str, Any], *, source: str = "manual",
                          tier: str = "manual", evidence: Sequence[str] = (),
                          author: str = "human", witnesses: int = 1) -> ServiceResult:
-    """One draft operation. ``op`` in symbol|struct|field|base_type|enum|remove."""
+    """Apply one operation to an ISF draft.
+
+    Supported operations are ``symbol``, ``struct``, ``field``,
+    ``base_type``, ``enum``, and ``remove``.
+    """
     if op not in _OP_ARGS:
         raise invalid_input(f"unknown op {op!r}; choose one of: {', '.join(_OP_ARGS)}", "isf_unknown_op")
     _require_args(op, args)
@@ -975,6 +958,11 @@ def isf_draft_import_result(case_dir: str, capture_id: str, name: str, isf_path:
                             source: str = "isf_import", tier: str = "imported",
                             evidence: Sequence[str] = (), author: str = "human"
                             ) -> ServiceResult:
+    """Import definitions from an ISF JSON file into an existing draft.
+
+    Use *only* to select specific definitions. The result includes the
+    counts imported and the SHA-256 digest of the source file.
+    """
     isf, raw = _load_isf_file(isf_path)
     sha = hashlib.sha256(raw).hexdigest()
     prov = Provenance(source, tier, (f"file sha256 {sha}", *evidence), author)
@@ -986,6 +974,7 @@ def isf_draft_import_result(case_dir: str, capture_id: str, name: str, isf_path:
 
 def isf_draft_retract_result(case_dir: str, capture_id: str, name: str, entry_id: str, *,
                              author: str = "human", reason: str = "") -> ServiceResult:
+    """Withdraw one draft operation and return the retraction entry ID."""
     entry = _store(case_dir).retract(_capture(capture_id), name, entry_id,
                                      author=author, reason=reason)
     return ServiceResult.ok({"draft": name, "retracted": entry_id,
@@ -994,6 +983,7 @@ def isf_draft_retract_result(case_dir: str, capture_id: str, name: str, entry_id
 
 def isf_draft_versions_result(case_dir: str, capture_id: str, name: str, *,
                               limit: int = DEFAULT_LIMIT) -> ServiceResult:
+    """List up to *limit* operations in record order with provenance."""
     versions = _store(case_dir).versions(_capture(capture_id), name)
     shown, cut = _sample(versions, limit)
     return ServiceResult.ok({"draft": name, "versions": shown, "total": len(versions),
@@ -1005,8 +995,11 @@ def isf_draft_diff_result(case_dir: str, capture_id: str, name: str, *,
                           against_isf: Optional[str] = None,
                           only: Optional[Mapping[str, Sequence[str]]] = None,
                           limit: int = DEFAULT_LIMIT) -> ServiceResult:
-    """Draft (current) vs the draft at ``against_version`` or vs an ISF file; direction
-    is ``against -> draft`` (``added`` = only in the draft)."""
+    """Compare the current draft with a previous version or an ISF file.
+
+    The result describes the change from the comparison source to the
+    current draft. An added item exists only in the current draft.
+    """
     if bool(against_version) == bool(against_isf):
         raise invalid_input("give exactly one of against_version or against_isf",
                        "isf_diff_target")
@@ -1042,6 +1035,11 @@ def _readiness_row(item: Any) -> Dict[str, Any]:
 def isf_draft_validate_result(case_dir: str, capture_id: str, name: str, *,
                               check_schema: bool = False,
                               limit: int = DEFAULT_LIMIT) -> ServiceResult:
+    """Validate the current draft and report plugin readiness.
+
+    Set *check_schema* to include schema validation. *limit* bounds the
+    reported errors and warnings. The response includes their full counts.
+    """
     require_pakunoda()
     from pakunoda.generators.isf_validator import document_plugin_readiness, validate_isf
     capture = _capture(capture_id)
@@ -1069,6 +1067,11 @@ def isf_draft_validate_result(case_dir: str, capture_id: str, name: str, *,
 def isf_draft_export_result(case_dir: str, capture_id: str, name: str, *,
                             version: Optional[str] = None,
                             out_path: Optional[str] = None) -> ServiceResult:
+    """Export an ISF draft and report the file size and SHA-256 digest.
+
+    Set *version* to export through that operation. An explicit *out_path*
+    must be a new ISF JSON file outside the case record and blob directories.
+    """
     path = _store(case_dir).export_isf(
         _capture(capture_id), name, upto=version,
         out_path=Path(out_path).expanduser() if out_path else None)  # new *.isf.json only

@@ -9,13 +9,7 @@
 import { OFFSET_DIGITS_DEFAULT, offsetGutterWidthPx } from "@/utils/hex-codec";
 import { BYTES_PER_ROW } from "./window-utils";
 
-/**
- * Hard ceiling on simultaneously rendered panes.
- *
- * Not a styling preference: each pane is an independently virtualized byte
- * grid, and past six the aligned-window response, the per-pane row memoization
- * and the horizontal scroll all degrade at once.
- */
+/** Maximum number of panes rendered in one virtual row grid. */
 export const MAX_PANES = 6;
 
 /** Fetch granularity, matching the single-dump viewer (512 rows of 16 bytes). */
@@ -86,28 +80,11 @@ export function offsetToChunkStart(offset: number, chunkSize: number = CHUNK_SIZ
 }
 
 /**
- * The chunk starts covering rows `[startRow, endRow]`, widened by
- * `prefetchChunks` on each side and clamped at BOTH ends.
+ * Return fetch chunk starts for the inclusive range of visible rows.
  *
- * `endRow` is INCLUSIVE (it is the last visible row), so the chunk holding its
- * last byte is always included.
- *
- * ── Why the upper clamp is not optional ──────────────────────────────────────
- * `prefetchChunksForPaneCount` widens the range by up to 2 chunks (16 KiB) on
- * each side. Clamping only the low end means that as soon as the user reaches
- * the LAST screen of ANY dump — not just a small one — the loader asks
- * `POST /api/analysis/consensus/aligned-window` for an offset past the end,
- * and the backend correctly answers
- * `400 {"error":"anchor offset does not name an addressable byte"}`.
- * The bytes on screen are fine; the only thing the request produces is an
- * error banner over a perfectly good window.
- *
- * `addressableSize` is the anchor's addressable size IN THE CURRENT VIEW —
- * `hex-store.fileSize`, which tracks raw/VAS/VA — not the file's size on disk.
- * Pass `undefined` (or a non-finite value) when it is genuinely not known yet;
- * that keeps the old, unclamped behaviour rather than silently fetching
- * nothing. A size of `0` means "no addressable byte at all", which is an empty
- * range, not an unknown one.
+ * Extend the range for prefetch. If the current view size is known,
+ * clamp the range to its addressable bytes. A zero-size view has no
+ * chunks to request.
  */
 export function chunkRangeForRows(
   startRow: number,

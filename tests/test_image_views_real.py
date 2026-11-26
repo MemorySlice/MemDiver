@@ -1,8 +1,7 @@
-"""Real-image proof for ``.mdview`` views (LiME + ground-truth ISF), gated on a corpus.
+"""Check image views against LiME captures and their reference ISFs.
 
-Set ``MEMDIVER_IMAGE_CORPUS`` to the pakunoda ``dumps/acquired`` directory. Like
-``requires_dataset``/``requires_vol3`` this is a CONDITIONAL gate (clean skip
-without the corpus), not a ``slow`` cost gate; with the corpus it takes ~15 s.
+Set ``MEMDIVER_IMAGE_CORPUS`` to the pakunoda acquired-image directory.
+The tests skip if that corpus is unavailable.
 """
 
 import json

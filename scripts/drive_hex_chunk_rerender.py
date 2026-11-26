@@ -1,18 +1,8 @@
 #!/usr/bin/env python3
-"""Regression test for the hex viewer chunk-rerender bug.
+"""Check that the hex viewer refreshes when background reads supply bytes.
 
-Before the chunkVersion fix, HexViewer's Zustand selectors only
-subscribed to `cursorOffset`, `selection`, `scrollTarget`, etc., never
-to `chunks`. When `ensureChunksLoaded` mutated the chunk map in the
-background, no visible selector fired, HexViewer never re-rendered,
-and HexRow's React.memo kept showing "--" for freshly loaded offsets.
-Real users never saw it because any mouse/keyboard interaction
-triggered an unrelated subscriber and cascaded a re-render. A
-headless Playwright sitting still did.
-
-This test proves the fix works by loading an MSL session with NO
-user interaction and asserting the row at offset 0 renders the
-`MEMSLICE` magic bytes (not the `hex-loading` placeholder).
+Load an MSL session and wait for the row at offset 0 to show `MEMSLICE`.
+Send no keyboard or mouse events while the viewer loads.
 
 Prerequisites
 -------------

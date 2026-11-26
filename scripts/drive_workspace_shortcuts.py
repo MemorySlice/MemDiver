@@ -1,12 +1,10 @@
 #!/usr/bin/env python3
 """End-to-end Playwright regression test for MemDiver workspace shortcuts.
 
-Locks Ctrl+B (toggle sidebar), Ctrl+G (focus offset input), Ctrl+N (new
-session) and Ctrl+S (autosave) into place so future refactors cannot
-silently reopen Gap G in current_gabs.md.
+Check Ctrl+B to toggle the sidebar, Ctrl+G to focus the offset input,
+Ctrl+N to start a session and Ctrl+S to save.
 
-Modeled after scripts/drive_tours.py. Run via the webapp-testing skill's
-with_server.py helper while the FastAPI backend + Vite dev server are up.
+Run with the FastAPI backend and Vite development server up.
 """
 import time
 from pathlib import Path
@@ -21,7 +19,7 @@ URL = "http://localhost:5173"
 
 def _force_workspace_no_tours(page):
     """Land on the workspace with FTUE tours pre-marked seen so they
-    don't intercept keystrokes. Mirrors drive_tours.force_workspace but
+    do not intercept keystrokes. Mirrors drive_tours.force_workspace but
     suppresses popovers."""
     page.goto(URL)
     page.wait_for_load_state("networkidle")

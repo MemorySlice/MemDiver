@@ -203,7 +203,7 @@ def busy_bitmap(reader: WinReader, sub: LfhSubsegment) -> Tuple[Optional[Tuple[b
 
 
 def walk_lfh(reader: WinReader, lfh: int, mask: bytes) -> LfhWalk:
-    """Every validated subsegment of the ``_LFH_HEAP`` at *lfh*, blocks placed."""
+    """Report validated LFH subsegments and locate their blocks when possible."""
     walk = LfhWalk(lfh)
     zones, complete = list_walk(reader, lfh + L.LFH_SUBSEGMENT_ZONES, MAX_ZONES)
     if not complete:

@@ -97,11 +97,11 @@ function ProvenCells({ slots, checked, pid, onExport, exportingSlotId, exportBus
 }
 
 /**
- * Ranked sibling-differential candidates, seen from ONE member at a time.
- * Every row carries a per-member virtual address, so a click can jump the hex view
- * to that member's own bytes (slab offsets are never used). After "Find and prove keys"
- * each row says whether an oracle proved a key in it; proven keys outside the shown
- * regions get rows of their own.
+ * Display ranked candidates for one sibling group member.
+ *
+ * Use each row's member address for navigation. After discovery,
+ * show the verification result and add separate rows for proven
+ * keys outside the ranked regions.
  */
 export const SiblingCandidateTable = memo(function SiblingCandidateTable(
   { result, onJump, discovery, onExport, exportingSlotId, exportBusy }: Props,

@@ -155,12 +155,12 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    """Public alias for sphinx-argparse and external tooling."""
+    """Build the argument parser for the CLI and its generated reference."""
     return _build_parser()
 
 
 def main():
-    """MemDiver CLI entry point."""
+    """Parse arguments, run the selected command, and exit with its status."""
     parser = _build_parser()
     args = parser.parse_args()
     if args.command is None or args.command == "web":

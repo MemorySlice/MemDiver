@@ -1,4 +1,4 @@
-"""Inspect CLI commands (hex/entropy/strings/byte-search/xref/etc), extracted from cli.main."""
+"""Inspect dump bytes, coverage, metadata, and cross-references."""
 
 import argparse
 import sys
@@ -30,12 +30,11 @@ def _new_tool_session():
 
 
 def _emit_inspect(result: dict, output: str | None) -> int:
-    """Write an inspect result as JSON; exit non-zero when it carries an error.
+    """Write the inspection result as JSON and return its exit status.
 
-    When the error stems from an undecryptable encrypted container the tool
-    layer tags it with ``tag_status`` (missing/wrong key). Surface that on
-    stderr so an operator is not left staring at an empty-looking result and
-    mistaking a key failure for a genuinely empty capture (O-3).
+    Return 1 when the result has an error. For a missing key or a failed
+    decryption, also write the error to stderr to distinguish a locked
+    container from an empty capture.
     """
     if isinstance(result, dict) and result.get("tag_status") in ("missing_key", "corrupted"):
         print(f"memdiver: ERROR — {result.get('error')}", file=sys.stderr)
@@ -55,22 +54,11 @@ def _inspect_key_kwargs(args: argparse.Namespace) -> dict:
 
 
 def present_inspect_cli(result) -> tuple[dict, int, str | None]:
-    """Present an inspect ``ServiceResult`` as the CLI's observable triple.
+    """Return the JSON payload, exit status, and optional stderr message.
 
-    Returns ``(machine_payload, exit_code, stderr_msg)``:
-
-    * **Locked** (``not result.status.key.decrypted``) — an encrypted container
-      opened with a missing / wrong key. The neutral core hint is augmented HERE
-      with the CLI-specific remedy (:data:`_KEY_FLAGS_HINT`), so the machine
-      payload is ``{"error": <core hint>; <flags>, "tag_status": …}``, the exit
-      code is ``1`` and the stderr message is that same augmented string.
-    * **OK** — the producer's payload passes through untouched, exit code ``0``,
-      no stderr message.
-
-    This is the explicit CLI presenter that lets the handlers drop the
-    ``report_key_status`` default: the producer always carries the key state in
-    ``result.status`` and this function renders the CLI-flavoured guidance
-    (the ``--key-file`` flags) that core deliberately no longer carries.
+    A locked result includes the key status and the applicable CLI flags in
+    its error message. It returns status 1. Other results return the
+    producer payload with status 0 and no stderr message.
     """
     key = result.status.key
     if not key.decrypted:
@@ -80,13 +68,10 @@ def present_inspect_cli(result) -> tuple[dict, int, str | None]:
 
 
 def _present_inspect_cli_call(produce) -> tuple[dict, int, str | None]:
-    """Run a ServiceResult producer and present it for the CLI.
+    """Run a producer and translate capability errors into inspection results.
 
-    Hard errors are RAISED by the producers as ``CapabilityError`` subclasses
-    (missing file, wrong format, out-of-range offset, invalid pattern). Convert
-    them back into the SAME error tuple the legacy ``{"error": …}`` dict path
-    produced — the message plus any structured ``details`` — so the machine
-    payload and exit code stay byte-for-byte unchanged.
+    Preserve the structured error fields in the JSON payload. Return
+    status 1 and the error message for stderr.
     """
     from memdiver.core.service_errors import CapabilityError
     try:
@@ -138,7 +123,7 @@ def _cmd_inspect_strings(args: argparse.Namespace) -> int:
 
 
 def _cmd_inspect_byte_search(args: argparse.Namespace) -> int:
-    """Find every occurrence of a byte pattern, in any supported spelling."""
+    """Search the selected view for a parsed byte pattern."""
     from memdiver.mcp_server.tools_inspect import search_bytes_result
     machine_payload, _exit_code, _stderr_msg = _present_inspect_cli_call(
         lambda: search_bytes_result(_new_tool_session(), args.dump_path,
@@ -151,7 +136,7 @@ def _cmd_inspect_byte_search(args: argparse.Namespace) -> int:
 
 
 def _cmd_inspect_page_states(args: argparse.Namespace) -> int:
-    """Surface the MSL three-state page model (MSL only)."""
+    """Report the recorded page states of an MSL file."""
     from memdiver.mcp_server.tools_inspect import page_states_result
     machine_payload, _exit_code, _stderr_msg = _present_inspect_cli_call(
         lambda: page_states_result(_new_tool_session(), args.msl_path,
@@ -231,7 +216,7 @@ def _cmd_inspect_xref(args: argparse.Namespace) -> int:
 
 
 def _cmd_xref_pointers(args: argparse.Namespace) -> int:
-    """Who points here; the sibling of ``POST /api/inspect/xref/pointers``."""
+    """Find references to an address or span in the selected dump."""
     from memdiver.app.tools_xref import xref_pointers_result
     from memdiver.core.service_errors import CapabilityError
     try:

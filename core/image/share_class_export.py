@@ -1,14 +1,8 @@
-"""Frame share classes of one process, ready for the ``.msl`` share-class block (plan R14).
+"""Prepare a process's frame-share classes for Memory Slice export.
 
-:func:`member_frame_classes` classifies the extracted process inside its member set (the
-process alone by default, its sibling group when ``share_pids`` names one) through
-:func:`memdiver.core.image.page_sharing.classify_processes`, reusing the open view's
-adapter (its cached ``page_frames()`` walk). The extractor writes the result as the
-``memdiver.shareclass/1`` block (:mod:`memdiver.msl.image_extract`).
-
-The sibling-diff export extracts every member of one group in turn; the group classification is
-kept for the next call (one entry, keyed by image, profile and member set), so N members
-cost N walks, not N squared.
+Classify pages relative to the selected member set. Keep the most
+recent group result so a series of exports from the same image
+and profile can reuse it.
 """
 
 from __future__ import annotations

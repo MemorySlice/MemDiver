@@ -1,29 +1,6 @@
-"""TaskManager worker entry for batch analysis.
+"""Run batch analysis in a task worker and write a downloadable result.
 
-Mirrors :mod:`app.pipeline.pipeline_runner` for the Phase B
-``POST /api/analysis/batch`` endpoint. The router translates a
-:class:`BatchRunRequest` into a JSON-friendly ``params`` dict and
-hands it to ``TaskManager.submit(runner_dotted="memdiver.app.pipeline.batch_task_runner.run_batch")``.
-This module then reconstructs a :class:`core.input_schemas.BatchRequest`
-from those params, drives the existing :class:`engine.batch.BatchRunner`,
-and writes the aggregated result JSON into the per-task artifact
-directory so it can be served via
-``GET /api/analysis/runs/{task_id}/artifacts/{name}`` (same artifact
-contract as the pipeline endpoint).
-
-Design notes:
-
-* ``run_batch`` is a top-level function so the spawn-context worker
-  trampoline can pickle it. No closures, no captured state.
-* We force ``use_processes=False`` on the inner ``BatchRunner`` because
-  this function already runs inside a TaskManager worker process and
-  nesting a second ProcessPool on macOS spawn is exactly the failure
-  mode :mod:`api.services.task_manager` flagged. Thread-level
-  parallelism is fine — every batch job is dominated by I/O and
-  GIL-releasing numpy work.
-* Progress is emitted through the same ``ctx.emit`` mp-queue contract
-  ``app.pipeline.pipeline_runner`` uses, so the WebSocket consumer treats
-  batch tasks identically.
+Run inner jobs with threads and send progress through the task context.
 """
 
 from __future__ import annotations
@@ -70,15 +47,10 @@ logger = logging.getLogger("memdiver.app.pipeline.batch_task_runner")
 
 
 def _job_dict_to_request(job: Dict[str, Any], *, force_memory: bool = False):
-    """Translate a JSON-friendly job dict into a real ``AnalyzeRequest``.
+    """Convert serialized job inputs and validate the request.
 
-    Pydantic models on the router side serialize ``Path`` as ``str``,
-    so we re-hydrate ``library_dirs`` here. The dataclass __post_init__
-    validates that each library_dir exists; any failure surfaces as a
-    pickled exception that ``TaskManager._on_error`` reports.
-
-    ``force_memory`` (the batch-level default) bypasses the consensus
-    memory-budget guard; a job's own ``force_memory`` key overrides it.
+    Convert library directories to paths. A job-specific memory override
+    takes priority over the batch setting.
     """
     from memdiver.core.input_schemas import AnalyzeRequest
 
@@ -97,30 +69,11 @@ def _job_dict_to_request(job: Dict[str, Any], *, force_memory: bool = False):
 
 
 def run_batch(params: Dict[str, Any], ctx) -> Dict[str, Any]:
-    """Top-level worker entry for batch analysis.
+    """Run the jobs in a batch task and save the summary and artifact.
 
-    ``params`` keys:
-
-    * ``task_root`` (str, required): root dir under which the
-      TaskManager has provisioned ``<task_id>/`` for our artifacts.
-      The router copies this from ``manager.artifact_store.root`` so
-      the worker doesn't need to know the store API.
-    * ``artifact_dir`` (str, optional): explicit override for tests.
-    * ``jobs`` (list[dict], required): one ``AnalyzeRequest`` per job
-      in JSON-friendly form (``library_dirs`` as ``list[str]``).
-    * ``output_format`` (str, default ``"json"``): forwarded to
-      :class:`core.input_schemas.BatchRequest` for output_format
-      validation parity with the CLI.
-    * ``workers`` (int, default 1): inner thread count.
-    * ``force_memory`` (bool, default False): bypass the consensus
-      memory-budget guard for every job (a job dict may override it).
-
-    Returns the dict shape ``TaskManager._on_success`` expects:
-
-        {
-          "artifacts": [<ArtifactSpec dicts>],
-          "summary": { ... batch totals ... }
-        }
+    Require a nonempty job list. Set ``workers`` to select the number of
+    inner threads. Write a single JSON object or JSON Lines as requested.
+    The result gives batch totals and the registered artifact.
     """
     from memdiver.core.input_schemas import BatchRequest
     from memdiver.engine.batch import BatchRunner

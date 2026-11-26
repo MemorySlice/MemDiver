@@ -58,7 +58,7 @@ async function openFileBrowser(page: Page): Promise<void> {
   await expect(page.getByPlaceholder("Enter path to file or directory")).toBeVisible({
     timeout: 15_000,
   });
-  await page.getByRole("button", { name: /^Open$/ }).click();
+  await page.getByRole("button", { name: /^Browse…$/ }).click();
   await expect(page.getByTestId("file-browser")).toBeVisible({ timeout: 10_000 });
 }
 

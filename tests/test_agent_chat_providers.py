@@ -179,7 +179,7 @@ def test_provider_switch_keeps_explicit_values():
 
 
 def test_provider_switch_with_model_still_resets_tool_set_and_prices():
-    """Regression: naming ``model`` in a provider switch kept the old prices/tool set."""
+    """Clear old tool and price settings when switching provider with a model name."""
     s = AgentSettings().merged({"provider": "openai", "tool_set": "compact",
                                 "price_input_per_mtok": 9.0})
     switched = s.merged({"provider": "ollama", "model": "qwen3:8b"})
@@ -188,7 +188,7 @@ def test_provider_switch_with_model_still_resets_tool_set_and_prices():
 
 
 def test_compat_model_name_refuses_a_trailing_newline():
-    """Regression: ``$`` admitted ``"model\n"``."""
+    """Reject a provider model name with a trailing newline."""
     with pytest.raises(ValueError, match="1-128 characters"):
         AgentSettings().merged({"provider": "vllm", "model": "qwen3\n"})
 

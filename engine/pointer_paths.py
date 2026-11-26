@@ -1,35 +1,11 @@
-"""Learn pointer paths from a module root to a known key (the ``pointer_path`` locator).
+"""Learn reference paths across captures with known target bytes.
 
-A synthesized plugin that finds a key by the bytes AROUND it fails when those
-bytes vary: sibling sessions fall into different heap-layout families, and an
-AES key is always followed by its (varying) schedule. The key is, however,
-reached from the program's own globals through the same chain of pointers in
-every session, e.g. for OpenSSH's ``enc_c2s``::
-
-    sshd+0xe1f90 -> +0x0 -> +0x158 -> +0x20 -> key+0x0
-
-This module learns such chains from captures with a KNOWN key (ground truth
-per source) by a targeted reverse search, one source at a time:
-
-* the source's writable memory is read once; every 8-aligned qword pointing
-  into private anonymous / heap memory is indexed by value (:class:`_Index`);
-* from the key's address, the referrers are the slots whose value points into
-  the SAME allocator object at or before the target (ptmalloc2 chunk / Go
-  slot, :meth:`~memdiver.engine.pointer_alignment.ObjectProvider.object_at`);
-  a source whose allocator is unknown uses a fixed window instead;
-* a referrer slot inside a module (``ModuleRelativeKeyer`` ``mod:`` key,
-  ``.bss`` included) is a ROOT: the path is complete; a slot in private memory
-  becomes the next target, up to :data:`DEFAULT_MAX_DEPTH` dereferences.
-
-A path is recorded pointer-relative, which is what a plugin can follow without
-an allocator: ``p = *(module_base + root_offset)``; ``p = *(p + hop)`` per
-hop; ``key = p + final_offset``. ``module_base`` is the lowest VMA start of
-the module's file; a module is identified by its file BASENAME (container
-paths differ) plus its GNU build-id when the ELF header is captured.
-
-:func:`learn_common_paths` keeps only the paths whose (module, root offset,
-hops, final offset, key length) are identical in EVERY source and whose
-build-ids do not contradict each other.
+Search captured writable memory for the target and its referrers.
+Use allocator object boundaries when available. An unsupported heap
+can use a bounded search window. A module-rooted path records a
+module-relative start, offsets for the intervening references, and a
+final offset to the target. The learner compares candidate signatures
+and checks that known build IDs agree.
 """
 
 from __future__ import annotations
@@ -101,6 +77,7 @@ class PointerPath:
         return len(self.hops) + 1
 
     def describe(self) -> str:
+        """Format the module-relative root and each offset for display."""
         steps = "".join(f" -> +{h:#x}" for h in self.hops)
         return f"{self.module}+{self.root_offset:#x}{steps} -> key+{self.final_offset:#x}"
 
@@ -113,7 +90,7 @@ class PointerPath:
 
 @dataclass
 class SourcePaths:
-    """Every path found in one source, plus what the search counted."""
+    """Report paths found within the search bounds for one capture."""
 
     paths: List[PointerPath]
     key_vas: List[int]
@@ -132,6 +109,7 @@ class LearnedPaths:
     root_kind: Optional[str] = None
 
     def summary(self) -> Dict[str, Any]:
+        """Return path descriptions, per-source counts, and the result reason."""
         summary = {"paths": [p.describe() for p in self.paths], "per_source": self.per_source,
                    "reason": self.reason}
         if self.root_kind is not None:
@@ -346,10 +324,11 @@ def _with_build_ids(member: Member, paths: Sequence[PointerPath],
 def paths_to_key(member: Member, key: bytes, *, max_depth: int = DEFAULT_MAX_DEPTH,
                  max_fanout: int = DEFAULT_MAX_FANOUT,
                  window: int = DEFAULT_WINDOW, index: Optional[_Index] = None) -> SourcePaths:
-    """Every module-rooted pointer path to any occurrence of *key* in one source.
+    """Find module-rooted references to observed occurrences of *key*.
 
-    *index* is the source's :class:`IndexedMember` index, reused across keys
-    (default: built here from *member*)."""
+    The bounds limit the depth, fanout, and unparsed object's search
+    window. Pass an existing *index* to reuse the source's search data.
+    """
     index = _Index(member) if index is None else index
     key_vas = index.find(bytes(key))
     search = _ReverseSearch(member, index, len(key), max_depth=max_depth,
@@ -371,7 +350,10 @@ def _common_build_id(paths: Sequence[PointerPath]) -> Tuple[bool, Optional[str]]
 def learn_common_paths(per_source: Sequence[SourcePaths], *,
                        max_kept: int = DEFAULT_MAX_KEPT,
                        kind: str = "module-rooted") -> LearnedPaths:
-    """The paths identical in EVERY source (build-ids compatible), shortest first."""
+    """Keep common signatures whose known module build IDs agree.
+
+    Sort the retained paths by rank and return up to *max_kept*.
+    """
     summary = [{"paths": len(s.paths), "key_occurrences": len(s.key_vas), **s.counts}
                for s in per_source]
     if not per_source:
@@ -418,6 +400,7 @@ class IndexedMember:
 
     @classmethod
     def of(cls, member: Member) -> "IndexedMember":
+        """Build a reusable reference index for a member without reading thread context."""
         return cls(member, _Index(member))
 
     @classmethod
@@ -428,8 +411,10 @@ class IndexedMember:
         return cls(member, _Index(member), thread_facts(source, member))
 
     def rebound(self, member: Member) -> "IndexedMember":
-        """*member* (another object model of the SAME source: same VAs and memory) with
-        this index and these threads, which depend on nothing else."""
+        """Replace the object model while retaining the source index and thread facts.
+
+        The new member must use the same memory and virtual addresses.
+        """
         return replace(self, member=member)
 
 
@@ -515,9 +500,11 @@ class ValueRootedPath:
 
     @property
     def depth(self) -> int:
+        """Count the dereferences from the value-rooted slot to the target pointer."""
         return len(self.hops) + 1
 
     def describe(self) -> str:
+        """Format the module value anchor and path offsets for display."""
         steps = "".join(f" -> +{h:#x}" for h in self.hops)
         sign = "-" if self.root_offset < 0 else "+"
         return (f"[{self.module}+{self.value_offset:#x}]@T{sign}{abs(self.root_offset):#x}"
@@ -615,10 +602,11 @@ def value_rooted_paths_to_key(member: Member, key: bytes, *,
                               tag_window: int = DEFAULT_TAG_WINDOW,
                               max_tags: int = DEFAULT_MAX_TAGS,
                               index: Optional[_Index] = None) -> SourcePaths:
-    """Every value-rooted pointer path to any occurrence of *key* in one source.
+    """Find references that use a value anchor in a live allocator object.
 
-    Needs an allocator (the tag must sit in the referrer's live object). A tag
-    occurring more than *max_tags* times in the source is dropped."""
+    The anchor must be inside the object that holds the referrer.
+    Discard anchors that occur more than *max_tags* times.
+    """
     index = _Index(member) if index is None else index
     key_vas = index.find(bytes(key))
     search = _ValueRootSearch(member, index, len(key), max_depth=max_depth,
@@ -672,13 +660,12 @@ ROOT_THREAD_SP = "thread_sp"
 def windows_bounded_members(sources: Sequence[Any],
                             default: Optional[Sequence[IndexedMember]] = None
                             ) -> Optional[List[IndexedMember]]:
-    """Every source's heap-bounded Windows member, indexed; ``None`` unless EVERY source is a
-    Windows minidump ``.msl`` whose heap parses (``pointer_alignment.windows_heap_bounded_member``).
+    """Build heap-bounded members for eligible Memory Slice minidump imports.
 
-    Every source is checked to be a minidump before any heap is parsed. *default* -- the
-    sources' :meth:`IndexedMember.of_source` members, in order -- lends each bounded member
-    its pointer index and threads (same VAs and memory, so the same index), which saves
-    building them again."""
+    Require a module list and a supported heap layout for every source.
+    Return ``None`` if any source is ineligible. If supplied, *default*
+    provides corresponding members' pointer indexes and thread facts.
+    """
     from memdiver.core.module_relative import is_minidump_module_msl
     from memdiver.engine.pointer_alignment import windows_heap_bounded_member
 
@@ -727,6 +714,7 @@ class RootStage:
     applies: Callable[[], bool] = _always
 
     def describe(self, learned: LearnedPaths) -> str:
+        """Label the reason from a search stage that found no path."""
         return f"{self.name}: {learned.reason}" if self.name else str(learned.reason)
 
 
@@ -750,7 +738,7 @@ class PrecedenceResult:
 
     @property
     def ran(self) -> bool:
-        """Whether any stage applied at all."""
+        """Check whether any stage applied at all."""
         return self.found is not None or bool(self.failed)
 
     @property
@@ -768,6 +756,7 @@ class PrecedenceResult:
         return replace(self.found, root_kind=self.root_kind)
 
     def failure_of(self, name: str) -> Optional[StageFailure]:
+        """Return the first recorded failure with this stage name, or None."""
         return next((f for f in self.failed if f.stage.name == name), None)
 
     def joined_reason(self) -> str:
@@ -886,19 +875,17 @@ def pointer_precedence(default: Members, bounded: Optional[Sequence[IndexedMembe
                        is_cancelled: Optional[Callable[[], bool]] = None,
                        learners: Optional[Mapping[str, Learner]] = None,
                        thread_when: Optional[Callable[[], bool]] = None) -> List[RootStage]:
-    """THE root precedence over a set of sources, as ordered stages.
+    """Return the ordered reference search stages for the input members.
 
-    With *bounded* (every source a Windows minidump whose heap parses): the heap-bounded
-    stages as one (:func:`learn_windows_bounded_paths`; root kind by what it finds), then the
-    window module stage over *default* (root kind ``module_window``), then -- with *value* --
-    the value stage over *default*. Without: the module stage (no root kind recorded),
-    [the value stage], then the thread stage, which applies only when some source carries
-    thread registers (and learns only when every source does). The Windows window members
-    get no thread stage: the bounded stages already tried thread roots there.
+    When *bounded* is available, try the Windows heap-bounded
+    search before the default module search. Enable the subsequent
+    default value search with *value*. Without bounded members,
+    add the thread search, which applies by default when any member
+    records thread facts and still requires usable facts in all members.
 
-    *learners* replaces a stage's learner by the :class:`StageNames` field it is under
-    (``bounded`` / ``module`` / ``value`` / ``thread``), *thread_when* the thread stage's
-    ``applies``; the order and the root kinds stay this function's."""
+    Use *learners* to replace individual stage functions and
+    *thread_when* to override the default thread-stage condition.
+    """
     stages = []
     if bounded is not None:
         stages.append(RootStage(names.bounded, lambda keys: learn_windows_bounded_paths(

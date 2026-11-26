@@ -1,13 +1,7 @@
-"""Heap CLI commands: ``memdiver heap {detect,summary,chunks,at,free-lists,roles}``.
+"""Report allocator evidence, chunk coverage, free lists, and byte roles.
 
-Thin CLI adapters over the ``heap.*`` ServiceResult producers in
-:mod:`memdiver.app.tools_heap` — the same functions behind the web API and
-the MCP server, so the surfaces cannot drift. Errors and the key state are
-presented exactly like ``inspect`` (:func:`._present_inspect_cli_call`).
-
-Output is a human-readable report by default; ``--json`` (or ``-o FILE``)
-emits the producer payload unchanged. Errors are printed to stderr in text
-mode and as the usual ``{"error": …}`` JSON in ``--json`` mode.
+Print text by default. Use JSON mode or an output path for the service
+payload. Report locked containers through the inspection error contract.
 """
 
 import argparse
@@ -198,6 +192,7 @@ def _summary_header(payload: dict) -> List[str]:
 
 
 def render_summary(payload: dict) -> List[str]:
+    """Format heap coverage, chunk states, sizes, and detector evidence."""
     bytes_by_state = payload.get("bytes_by_state", {})
     state_rows = [[state, count, bytes_by_state.get(state, 0)]
                   for state, count in payload.get("counts_by_state", {}).items()]
@@ -213,7 +208,7 @@ def render_summary(payload: dict) -> List[str]:
 
 
 def _census_lines(payload: dict) -> List[str]:
-    """Every allocator census in the payload's ``coverage``, as its registered block.
+    """Format the allocator census blocks present in ``coverage``.
 
     The blocks come from the allocators' ``census_blocks`` hooks
     (:func:`memdiver.heap.registry.census_builders`), so no allocator is named here.
@@ -232,7 +227,7 @@ _FACT_LABEL_WIDTH = 9
 
 
 def render_census_block(block: CensusBlock) -> List[str]:
-    """``Title:``, one indented line per fact, then each table that has rows."""
+    """Format a census heading, its facts, and any tables with rows."""
     lines = ["", f"{block.title}:"]
     lines += [f"  {label + ':':<{_FACT_LABEL_WIDTH}} {value}" if label else f"  {value}"
               for label, value in block.facts]

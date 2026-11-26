@@ -1,17 +1,7 @@
-"""MemDiver pipeline orchestration layer.
+"""Expose worker entry points and stage registration for analysis jobs.
 
-The TaskManager spawn-worker entry points and the multi-stage pipeline runner.
-Relocated here from ``engine/`` in the P1.1 layering fix so the dependency
-direction is ``app.pipeline → app.tools_pipeline → engine`` (engine never
-imports app). The former ``engine.pipeline_runner`` / ``engine.*_task_runner``
-modules now live as ``app.pipeline.*`` submodules.
-
-Worker entry functions (``run_pipeline``, ``run_analysis``, ``run_file``,
-``run_batch``, ``run_experiment``) are dispatched by dotted-path string via
-``importlib`` in a spawned subprocess, so callers reference the concrete
-submodule (e.g. ``memdiver.app.pipeline.pipeline_runner.run_pipeline``), not
-this package re-export. The names below are re-exported only for the
-convenience of direct importers of the stage-registry API.
+The task manager resolves a worker by the dotted path of its submodule.
+The package also exports the pipeline stage registry.
 """
 
 from memdiver.app.pipeline.pipeline_runner import (

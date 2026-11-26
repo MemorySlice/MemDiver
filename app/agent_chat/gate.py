@@ -1,12 +1,8 @@
-"""Approval gate of the agent chat: READ tools pass, WRITE tools wait for the analyst.
+"""Apply per-chat tool permissions.
 
-Implements :class:`contracts.PermissionGate`. The tool access map (``read|write|never``)
-is injected by the API layer (from ``mcp_server.tool_policy``); this module imports
-neither ``api`` nor ``mcp_server``.
-
-Concurrency: the gate is bound to the event loop running when ``decide`` is first
-awaited; ``resolve`` and ``close`` must be called from that same loop (the chat's WS
-handler does). It is not thread-safe.
+Allow read tools, prompt for write tools, and deny unavailable tools.
+Some write tools require approval for every call. Use the same event
+loop for decisions, responses, and closure.
 """
 
 from __future__ import annotations
@@ -34,7 +30,7 @@ _NEVER = "this tool is never available in the chat; start captures from the Capt
 
 
 class ApprovalGate:
-    """Per-chat permission gate with once/chat-scoped approvals."""
+    """Track pending requests and approvals for the current chat."""
 
     def __init__(self, tool_access: Mapping[str, str], emit: Emit, *,
                  id_factory: Optional[Callable[[], str]] = None,
@@ -66,7 +62,7 @@ class ApprovalGate:
         return await self._ask(tool, tool_input, access)
 
     def _once_only(self, tool: str) -> bool:
-        """Tools that run caller-supplied code / pick an executable: never chat-scoped."""
+        """Check if the tool requires approval for each call."""
         return self._access.get(tool) == WRITE_ONCE
 
     def _scopes_for(self, tool: str) -> list:
@@ -101,7 +97,7 @@ class ApprovalGate:
 
     def resolve(self, request_id: str, allow: bool, message: str = "",
                 scope: str = "once") -> bool:
-        """Answer a pending request; False for an unknown/already-answered id."""
+        """Answer a pending request. Return false if it is unknown or already resolved."""
         tool = self._pending_tool.get(request_id)
         if tool is None or not self._settle(request_id, Decision(bool(allow), message)):
             return False
@@ -112,11 +108,7 @@ class ApprovalGate:
         return True
 
     def cancel_pending(self, message: str = "interrupted") -> int:
-        """Deny every pending approval (the analyst interrupted the turn); returns how many.
-
-        Without this an interrupted turn leaves a live Allow/Deny card whose answer would
-        be refused as an unknown id.
-        """
+        """Deny pending approvals and return the number resolved."""
         cancelled = 0
         for request_id in list(self._pending):
             if self._settle(request_id, Decision(False, message)):
@@ -137,7 +129,7 @@ class ApprovalGate:
         task.add_done_callback(self._pending_events.discard)
 
     async def close(self) -> None:
-        """Deny every pending approval; later write calls are denied too."""
+        """Deny pending approvals and close the gate to new approval requests."""
         self._closed = True
         for request_id in list(self._pending):
             self._settle(request_id, Decision(False, "chat closed"))

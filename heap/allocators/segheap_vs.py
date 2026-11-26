@@ -26,7 +26,7 @@ from memdiver.heap.allocators import segheap_layouts as L
 from memdiver.heap.allocators.winheap_common import FieldReader, WinReader
 
 _UNUSED_PRESENT_BIT = 1 << 8
-#: More chunks than this in one subsegment is a corrupt walk.
+#: Maximum number of chunks to walk in one subsegment.
 MAX_VS_CHUNKS = 1 << 16
 
 
@@ -58,7 +58,7 @@ class VsChunk:
 
 @dataclass
 class VsSubsegment:
-    """One VS subsegment and its walk."""
+    """Store decoded VS chunks and any reason the walk stopped early."""
 
     va: int
     area_end: int
@@ -74,7 +74,7 @@ def decode_vs_header(raw: int, chunk: int, heap_key: int) -> VsHeader:
 
 
 def header_plausible(header: VsHeader, prev16: Optional[int], chunk: int, end: int) -> bool:
-    """The per-chunk self-checks (see the module docstring)."""
+    """Check header flags, size, predecessor size when known, and the range end."""
     return (header.size16 > 0 and header.allocated in (0, 1) and header.top == 0
             and (prev16 is None or header.prev16 == prev16)
             and chunk + header.size <= end)
@@ -92,7 +92,7 @@ def vs_area(reader: WinReader, sub: int) -> Optional[int]:
 
 
 def first_header_decodes(reader: WinReader, sub: int, heap_key: int) -> Optional[bool]:
-    """Does the first chunk of *sub* decode under *heap_key*? ``None``: not testable."""
+    """Check the first decoded header. Return ``None`` if the check cannot run."""
     end = vs_area(reader, sub)
     chunk = sub + L.VS_SUBSEGMENT_HEADER
     raw = reader.u64(chunk)
@@ -102,7 +102,10 @@ def first_header_decodes(reader: WinReader, sub: int, heap_key: int) -> Optional
 
 
 def walk_vs_subsegment(reader: WinReader, sub: int, heap_key: int) -> Optional[VsSubsegment]:
-    """Walk every chunk of the VS subsegment at *sub* (``None``: bad signature)."""
+    """Walk valid VS chunks until a read, validation, or budget limit stops the walk.
+
+    Return ``None`` if the subsegment header is unreadable or invalid.
+    """
     end = vs_area(reader, sub)
     if end is None:
         return None

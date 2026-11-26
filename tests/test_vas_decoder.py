@@ -202,11 +202,7 @@ def test_decode_vas_map_truncated_entry_raises():
 
 
 def test_decode_vas_map_bogus_huge_count_raises():
-    """A bogus huge entry_count cannot drive billions of iterations.
-
-    The per-entry guard raises MslParseError on the very first short entry
-    instead of looping ``entry_count`` times.
-    """
+    """Reject a truncated VAS map even if it declares a large entry count."""
     payload = struct.pack("<II", 0xFFFFFFFF, 0)  # header only, no entries
     hdr = _make_block_header()
     with pytest.raises(MslParseError):

@@ -15,7 +15,11 @@ DEFAULT_USER_DIR = Path.home() / ".memdiver" / "structures"
 
 
 def load_user_structures(directory: Path = DEFAULT_USER_DIR) -> List[StructureDef]:
-    """Load all .json structure definitions from directory."""
+    """Load valid JSON definitions from *directory* in file name order.
+
+    Skip invalid or unreadable files and log their failures. Return an
+    empty list when the directory is absent.
+    """
     if not directory.is_dir():
         return []
 
@@ -37,7 +41,11 @@ def load_user_structures(directory: Path = DEFAULT_USER_DIR) -> List[StructureDe
 
 
 def save_user_structure(struct_def: StructureDef, directory: Path = DEFAULT_USER_DIR) -> Path:
-    """Save a structure definition as JSON. Returns the output path."""
+    """Write the definition to a JSON file named for the structure.
+
+    Create the destination directory as needed. Replace a file with
+    the same name and return the path.
+    """
     directory.mkdir(parents=True, exist_ok=True)
     data = structure_def_to_json(struct_def)
     path = directory / f"{struct_def.name}.json"

@@ -1,21 +1,8 @@
-"""Memory-budget foundation: measure available RAM, derive a budget, gate work.
+"""Measure available memory and check analysis work against a budget.
 
-Stdlib-only (``psutil`` is used opportunistically when importable but is not a
-dependency). ``core`` never imports ``api``: callers that hold the API
-``Settings`` pass them (or just ``cap_bytes``) in; anything with a
-``max_rss_mb`` attribute works.
-
-Public API:
-
-* :func:`available_memory_bytes` -> :class:`MemoryReading` (bytes + how measured)
-* :func:`resolve_memory_budget` -> :class:`MemoryBudget` (budget + provenance)
-* :func:`memory_budget_bytes` -> ``int`` (convenience wrapper)
-* :class:`MemoryEstimate` + :func:`check_budget` (raise / force-warn)
-* :func:`adaptive_chunk_positions` (slab size for streaming consensus)
-* :func:`format_bytes` (binary human units)
-
-Every probe takes injectable readers (``read_file`` / ``run_command`` /
-``psutil_module``) so parsing is testable without depending on the host.
+The host probe can use psutil when installed. Callers can inject file
+readers and command runners for tests. The budget combines a host
+measurement with any configured caps.
 """
 
 from __future__ import annotations
@@ -59,12 +46,13 @@ CommandRunner = Callable[[Sequence[str]], Optional[str]]
 
 @dataclass(frozen=True)
 class MemoryReading:
-    """Available memory and how it was measured.
+    """Record available bytes and the measurement source.
 
-    ``source`` is one of ``psutil``, ``meminfo``, ``vm_stat``, ``sysctl``,
-    ``total`` (physical RAM fallback, overestimates what is free), optionally
-    suffixed ``+cgroup`` when a container limit lowered the figure, or
-    ``unknown`` (``bytes == 0``) when nothing could be measured.
+    Sources include ``psutil``, ``meminfo``, and ``vm_stat``. The ``total``
+    fallback reports physical memory and can overestimate the available
+    bytes. An ``unknown`` reading means no host measurement succeeded.
+    The ``+cgroup`` suffix indicates that the cgroup limit reduced or
+    supplied the estimate.
     """
 
     bytes: int
@@ -72,6 +60,7 @@ class MemoryReading:
 
     @property
     def is_approximate(self) -> bool:
+        """Return true for physical-total and unknown readings."""
         return self.source.startswith(("total", "unknown"))
 
 
@@ -86,6 +75,7 @@ class MemoryBudget:
     cap_source: Optional[str] = None
 
     def describe(self) -> str:
+        """Describe the budget, measurement source, safety fraction, and active cap."""
         parts = [
             f"{format_bytes(self.bytes)} "
             f"(available {format_bytes(self.reading.bytes)} via "
@@ -111,11 +101,7 @@ class MemoryEstimate:
 
 
 def format_bytes(n: Union[int, float]) -> str:
-    """Format a byte count in binary units (``512 B``, ``1.5 MiB``, ``2.00 GiB``).
-
-    Kept local rather than reusing ``ui.components.html_builder.format_size``
-    because ``core`` must not import the ``ui`` layer.
-    """
+    """Format a byte count in binary units such as B, MiB, or GiB."""
     n = float(n)
     sign = "-" if n < 0 else ""
     n = abs(n)
@@ -203,9 +189,11 @@ def parse_vm_stat(text: str) -> Optional[int]:
 
 
 def parse_cgroup_limit(max_text: Optional[str], current_text: Optional[str]) -> Optional[int]:
-    """Return remaining cgroup-v2 headroom (``memory.max - memory.current``).
+    """Calculate remaining bytes under a cgroup v2 memory limit.
 
-    ``None`` when unlimited (``max``) or unreadable.
+    Subtract current use from the finite limit and clamp at zero.
+    Treat missing or invalid current use as zero. Return ``None``
+    for an unlimited, missing, or invalid limit.
     """
     if max_text is None:
         return None
@@ -285,12 +273,11 @@ def available_memory_bytes(
     run_command: CommandRunner = _run_command,
     psutil_module: Any = _AUTO,
 ) -> MemoryReading:
-    """Measure memory currently available to this process.
+    """Estimate the memory available to this process in bytes.
 
-    Order: psutil (if importable) -> Linux ``/proc/meminfo`` -> macOS
-    ``vm_stat`` (then ``sysctl hw.memsize`` as total) -> ``sysconf`` total.
-    On Linux a lower cgroup-v2 ``memory.max`` headroom wins (containers).
-    Never raises; ``bytes == 0`` / ``source == "unknown"`` if nothing works.
+    Try psutil, a platform probe, then total physical memory. On Linux,
+    use the lower of the host estimate and available cgroup v2 memory.
+    If no reading succeeds, return zero with source ``unknown``.
     """
     platform = platform or sys.platform
     if psutil_module is _AUTO:
@@ -344,13 +331,13 @@ def resolve_memory_budget(
     reading: Optional[MemoryReading] = None,
     env: Optional[Mapping[str, str]] = None,
 ) -> MemoryBudget:
-    """Budget = min(available x safety_fraction, configured caps).
+    """Choose the smallest positive cap and apply the host safety fraction.
 
-    Configured caps (the smallest present wins): explicit ``cap_bytes``,
-    ``settings.max_rss_mb`` (any object with that attribute, e.g. the API
-    ``Settings``; passed in so ``core`` never imports ``api``), and the
-    ``MEMDIVER_MEMORY_BUDGET_MB`` environment variable. If available memory
-    is unknown, the cap alone is used (0 if there is no cap either).
+    Accept an explicit *cap_bytes*, ``settings.max_rss_mb``, and
+    ``MEMDIVER_MEMORY_BUDGET_MB``. Both settings with an MB suffix use
+    MiB. Compare the smallest cap with the nonzero host reading after
+    multiplying it by *safety_fraction*. If the reading is zero, use
+    the cap alone or return a zero budget when there is no cap.
     """
     if not 0 < safety_fraction <= 1:
         raise ValueError(f"safety_fraction must be in (0, 1], got {safety_fraction}")
@@ -397,13 +384,13 @@ def check_budget(
     budget: Union[MemoryBudget, int, None] = None,
     suggestions: str = DEFAULT_BUDGET_SUGGESTIONS,
 ) -> Optional[str]:
-    """Refuse an operation whose estimated peak exceeds the memory budget.
+    """Check the operation's estimated peak memory against the budget.
 
-    Returns ``None`` when within budget. Over budget: raises
-    :class:`CapabilityError` (PRECONDITION, code ``memory_budget_exceeded``)
-    unless ``force``, in which case the warning is logged and returned.
-    ``budget`` may be a :class:`MemoryBudget`, a raw byte count, or ``None``
-    (resolved from the host and environment).
+    Pass a budget record or a byte limit. Omitting it resolves the
+    host budget. A limit of zero or less disables the check.
+    Return ``None`` when the estimate fits. If it exceeds the limit,
+    raise :class:`CapabilityError` with code ``memory_budget_exceeded``.
+    With *force*, log and return the warning so the caller can proceed.
     """
     if budget is None:
         budget = resolve_memory_budget()
@@ -448,11 +435,12 @@ def adaptive_chunk_positions(
     budget_fraction: float = DEFAULT_CHUNK_BUDGET_FRACTION,
     page_size: int = mmap.PAGESIZE,
 ) -> int:
-    """Positions per slab so ``n_sources * chunk * bpp <= budget_fraction * budget``.
+    """Choose a page-aligned position count for a streaming slab.
 
-    The result is page-aligned (rounded down) and clamped to
-    ``[min_chunk, max_chunk]`` (both rounded to pages, min at least one page),
-    so a tiny budget still yields ``min_chunk`` rather than zero.
+    Divide the selected budget fraction by the memory cost per
+    position across all sources. Round down to a page boundary and
+    apply the rounded minimum and maximum. The minimum is at least
+    one page and can exceed the budget for a very small limit.
     """
     if n_sources < 1 or bytes_per_position_per_source <= 0:
         raise ValueError("n_sources and bytes_per_position_per_source must be positive")

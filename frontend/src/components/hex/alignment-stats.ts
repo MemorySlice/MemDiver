@@ -10,14 +10,10 @@
 import type { AlignedWindowAlignment } from "@/api/aligned-window";
 
 /**
- * `bytes_discarded` as a share of everything the dumps offered.
+ * Return discarded input bytes as a fraction of all input bytes.
  *
- * Mirrors `core/region_align.AlignmentCoverage.discarded_fraction` exactly,
- * including its denominator: the backend's own invariant is
- * `sum(bytes_available) == bytes_compared * n_sources + bytes_discarded`, so
- * dividing by `compared + discarded` (the tempting one-liner) would UNDERSTATE
- * the loss by a factor of the dump count. The field is not on the wire, so the
- * identity is restated here rather than guessed at.
+ * The number of input bytes equals compared bytes per source times
+ * the source count, plus the discarded bytes.
  */
 export function discardedFraction(alignment: AlignedWindowAlignment): number {
   const offered = alignment.bytes_compared * alignment.n_sources + alignment.bytes_discarded;

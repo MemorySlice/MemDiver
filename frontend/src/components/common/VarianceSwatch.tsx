@@ -1,17 +1,10 @@
 import type { ReactNode } from "react";
 
 /**
- * One legend entry: a decorative colour chip, and the word it stands for.
+ * Display a variance label beside a decorative color swatch.
  *
- * The chip is ALWAYS `aria-hidden`. It carries no information the label does
- * not already carry, so announcing it gives a screen-reader user a bare,
- * nameless element between every two words of the legend. That was true at
- * eight of this app's eleven swatch sites and silently untrue at the other
- * three — which is the whole argument for the attribute living in one place
- * rather than in eleven `<span>`s that each have to remember it.
- *
- * `inline-flex items-center gap-1` is the shared spacing idiom; the minimap's
- * older `mr-1` spelling folds into it here.
+ * Assistive technology receives the label. The decorative chip has
+ * aria-hidden.
  */
 export interface VarianceSwatchProps {
   /** The `.md-variance-swatch` modifier, e.g. `variance-pointer`. */

@@ -1,6 +1,6 @@
 # CLI quickstart
 
-MemDiver exposes a single console script `memdiver` with 52 subcommands. The most common entry points:
+Use the `memdiver` console command. Run `memdiver --help` to list the available commands.
 
 ```bash
 # One-shot analysis on a library directory
@@ -218,8 +218,8 @@ plugin against declarative row predicates (`min_rows`, `max_rows`, `row_where`,
 ## Looking at the heap
 
 `heap` finds the allocator that owns a dump's heap (glibc ptmalloc2,
-dlmalloc, Scudo, musl mallocng, jemalloc, or a generic fallback) and walks
-its chunks:
+for example) and reports the chunks it can identify. See the
+[allocator support table](../user_guide/heap.md#supported-allocators).
 
 ```bash
 # Which allocator, how sure, chunk counts by state and a size histogram
@@ -242,9 +242,9 @@ raw dump that has no memory map, the same decryption flags as `inspect`, and
 
 The consensus-backed commands also use the heap. `consensus`,
 `consensus-window`, `consensus-regions`, `analyze-candidates` and `locate-key`
-take `--allocator {auto,ptmalloc2,dlmalloc,scudo,mallocng,jemalloc,generic,off}`
+take `--allocator NAME`
 (default `auto`; `off` turns heap analysis off). `analyze-candidates` and
-`search-reduce` also take `--heap-policy {annotate,mask,off}`:
+`search-reduce` also take `--heap-policy {annotate,mask,user_data,off}`:
 
 ```bash
 # Default: tag each candidate with its heap chunk, ranking unchanged
@@ -330,7 +330,7 @@ memdiver consensus dumps/ --force-memory -o consensus.json
 
 `consensus` (MCP / library) and `memdiver consensus` (CLI) accept `align_by`/`--align-by`, `frames`/`--frames private` and `propagate`/`--propagate`, the same options as `analyze-candidates`. Non-default values are echoed in the result and in `consensus.json`, and the slab-to-VA layout is written to `slab_layout.json` (`slab_layout_path`, null for a flat build); `memdiver.engine.slab_layout.slab_offset_to_va` turns a hit offset back into its VA. These options need the batch path and are refused together with `persist_welford` (code `consensus.options_need_batch`). The web runner is unchanged.
 
-New `--heap-policy user_data` (CLI, MCP, REST, key finders) uses the heap as a filter: it keeps only bytes inside heap chunk user data; freed slots are kept and flagged `heap.freed`; each candidate lists its overlapping chunks in `heap.chunks[]`; the removed bytes are counted in `stages.heap_outside_user_data`. ptmalloc2 only; other allocators and empty heap maps are refused. Measured 2026-11-20 on the in-repo samples (single dumps, entropy-only): wolfSSH client 3,504 → 1,888 candidate bytes (-46 %), libssh client 9,560 → 9,392, with the same known keys covered as under `annotate`. Go heaps are not enabled (no real-data proof yet). The Web UI policy selector does not offer it yet.
+New `--heap-policy user_data` (CLI, MCP, REST, key finders) uses the heap as a filter: it keeps only bytes inside heap chunk user data; freed slots are kept and flagged `heap.freed`; each candidate lists its overlapping chunks in `heap.chunks[]`; the removed bytes are counted in `stages.heap_outside_user_data`. See [heap filtering support](../user_guide/heap.md#consensus-integration) for supported allocators. An empty heap map cannot supply this filter. Measured 2026-11-20 on the in-repo samples (single dumps, entropy-only): wolfSSH client 3,504 → 1,888 candidate bytes (-46 %), libssh client 9,560 → 9,392, with the same known keys covered as under `annotate`.
 
 See [Memory budget](../user_guide/cli_reference.md) for details.
 

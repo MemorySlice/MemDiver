@@ -1,31 +1,13 @@
-"""``class_regions_from_vector`` — every occurrence of a class, and how to JUMP there.
+"""Select consensus regions by class and report their navigation offsets.
 
-The producer behind "the analyst clicks *Key candidate* and gets every
-occurrence, then clicks a row to scroll the hex viewer there". Two things can
-go wrong, and this module separates them:
+The fixture builds a consensus from two ASLR-shifted MSL dumps.
+It replaces the class profile with known runs so the tests can check
+grouping, length filters, and pagination. The actual layout and dumps
+remain available to check navigation offsets in each view.
 
-* **the LIST** — which runs are regions at all. That is class-union grouping
-  plus the length filters plus the pagination cursor, and it is asserted on a
-  hand-built class profile so every expected offset is derivable by reading
-  this file.
-* **the JUMP** — ``anchor_offset``, the argument ``scrollToOffset`` takes. That
-  is slab -> VA -> navigable-offset, and it is asserted on a REAL aligned
-  ``.msl`` pair, because the properties that matter (a VA span that starts at
-  one region and a second region megabytes away, a region crossing a layout-row
-  boundary) do not exist in a fabricated layout.
-
-The fixture is therefore a hybrid: a real two-region ASLR pair, really built,
-with its variance/classification arrays REPLACED by a profile chosen so each
-case below is a single readable assertion. The layout, the dump paths and the
-sources on disk stay real, so every coordinate answer is computed the same way
-production computes it.
-
-THE DOMAIN FACT THE DEFAULTS ENCODE. Real key material is class-MIXED: a
-measured 48-byte TLS 1.2 secret classifies as 22 KEY_CANDIDATE + 18 POINTER +
-8 STRUCTURAL bytes. ``_SECRET`` below is exactly that shape, and
-``test_union_keeps_a_mixed_class_secret_in_one_region`` is the reason
-``classes=None`` defaults to the non-invariant union rather than to
-``key_candidate``.
+One measured 48-byte TLS 1.2 secret contains 22 key-candidate bytes,
+18 pointer bytes, and 8 structural bytes. The fixture copies that mix
+to check that the default union keeps one region across all three classes.
 """
 
 from __future__ import annotations
@@ -150,8 +132,7 @@ def test_classes_accepts_names_and_raw_integer_codes(aligned):
 
 
 def test_non_invariant_alias_is_the_three_class_union(aligned):
-    """The alias exists so a caller that PASSES classes can still say "the
-    union" without spelling three names and getting one of them wrong."""
+    """Check that the alias returns the same regions as the three explicit classes."""
     aliased = class_regions_from_vector(
         aligned, classes=["non_invariant"], min_length=1)
     spelled = class_regions_from_vector(
@@ -164,7 +145,7 @@ def test_non_invariant_alias_is_the_three_class_union(aligned):
 
 
 def test_omitting_classes_is_the_non_invariant_union(aligned):
-    """The DEFAULT, and the domain fact behind it — see the module docstring."""
+    """Use the three non-invariant classes when the caller omits classes."""
     default = class_regions_from_vector(aligned, min_length=1)
 
     assert default["classes"] == [
@@ -197,12 +178,11 @@ def test_an_empty_class_list_is_refused_rather_than_defaulted(aligned):
 
 
 def test_union_keeps_a_mixed_class_secret_in_one_region(aligned):
-    """22 KEY_CANDIDATE + 18 POINTER + 8 STRUCTURAL is ONE 48-byte row.
+    """Check that the class union keeps the full 48-byte secret together.
 
-    Mirrors ``test_get_regions_multi_class_query_merges_adjacent_runs`` at the
-    producer level, and is the whole justification for the default: the same
-    bytes queried as ``key_candidate`` alone are a 22-byte FRAGMENT of the
-    secret, and at any realistic ``min_length`` they vanish entirely.
+    The result contains 22 key-candidate, 18 pointer, and 8 structural
+    bytes. A key-candidate-only query misses it at the selected
+    minimum length.
     """
     union = class_regions_from_vector(aligned, min_length=48)
     (secret,) = union["regions"]
@@ -262,9 +242,7 @@ def test_max_length_zero_is_unbounded(aligned):
 
 
 def test_pagination_walks_the_whole_set_with_no_gaps_or_repeats(aligned):
-    """The cursor contract. Two pages of two must reproduce all four regions in
-    order, exactly once each — the property a page-number scheme loses the
-    moment the underlying set shifts."""
+    """Read two pages and check that they contain the four regions in order exactly once."""
     first = class_regions_from_vector(aligned, min_length=1, limit=2)
     assert _spans(first) == _UNION_REGIONS[:2]
     assert first["total"] == 4
@@ -284,8 +262,7 @@ def test_pagination_walks_the_whole_set_with_no_gaps_or_repeats(aligned):
 
 
 def test_a_page_that_exactly_fits_is_not_truncated(aligned):
-    """``returned == limit`` is not itself evidence of a next page — the
-    producer looks one region past the page rather than guessing."""
+    """Check that a full final page has no continuation cursor."""
     page = class_regions_from_vector(aligned, min_length=1, limit=4)
     assert page["returned"] == 4
     assert page["truncated"] is False
@@ -329,9 +306,7 @@ def test_envelope_carries_the_whole_build_histogram_and_alignment(aligned):
 
 
 def test_an_unfinalized_vector_is_refused_rather_than_answered(aligned):
-    """A vector with no classifications would answer every class with nothing
-    while claiming to have looked — the silent lie ``_require_classified``
-    exists to prevent."""
+    """Require finalized classifications before returning a region page."""
     from memdiver.engine.consensus import ConsensusVector
 
     live = ConsensusVector()
@@ -400,12 +375,7 @@ def test_the_second_dump_anchors_on_its_OWN_base(aligned, aslr_pair):
 def test_a_region_crossing_a_layout_row_is_not_contiguous_in_va(
     aligned, aslr_pair,
 ):
-    """THE contiguity caveat. A region is contiguous in SLAB space, but
-    ``msl_layout`` rows are per page and ``slab_to_va`` is linear only within a
-    row — so the 16 bytes at 4090..4106 are two runs 0x7fee-something apart in
-    the anchor's VA view. ``anchor_contiguous`` is what stops a caller
-    highlighting ``[offset, offset + length)`` and painting the wrong bytes.
-    """
+    """Mark the region as discontiguous when its two slab pages are far apart in VA."""
     first, _second = aslr_pair
     page = class_regions_from_vector(
         aligned, min_length=1, anchor_path=first, anchor_view="va")
@@ -423,9 +393,7 @@ def test_a_region_crossing_a_layout_row_is_not_contiguous_in_va(
 def test_the_same_crossing_region_IS_contiguous_in_the_dense_vas_view(
     aligned, aslr_pair,
 ):
-    """The contrast that proves ``anchor_contiguous`` is measured, not assumed:
-    "vas" is the DENSE stream of captured bytes, so the two layout rows sit
-    back to back and the very same region is one run."""
+    """Mark the crossing region as contiguous in the packed VAS stream."""
     first, _second = aslr_pair
     page = class_regions_from_vector(
         aligned, min_length=1, anchor_path=first, anchor_view="vas")
@@ -512,11 +480,7 @@ def test_a_flat_build_IS_jumpable_in_the_stream_the_build_compared(flat_pair):
 
 
 def test_a_locked_anchor_is_reported_and_NEVER_raises(tmp_path):
-    """Unlike the aligned window — which measures every coordinate through the
-    anchor and so cannot proceed — a region page reads NOTHING through the
-    anchor. A missing key costs the jump offsets and nothing else, so refusing
-    the whole page would throw away an answer the caller can still use.
-    """
+    """Keep region rows available while a locked anchor prevents offset translation."""
     from memdiver.msl import crypto
     from memdiver.msl.enums import EncAlgo
 
@@ -575,8 +539,7 @@ def test_result_builds_a_consensus_and_serves_the_same_shape(aslr_pair):
 
 
 def test_result_reports_an_unanswerable_anchor_as_PARTIAL(flat_pair):
-    """The rows are complete but carry no navigable offsets — "answered, but
-    not fully" is exactly what the status block is for."""
+    """Report partial resolution when the requested anchor offsets are unavailable."""
     from memdiver.core.service_result import Resolution
 
     result = class_regions_result(

@@ -353,9 +353,7 @@ def test_mcp_write_config_forwards_the_plugin_source(monkeypatch):
 
 
 def test_rest_sources_and_fixtures_accept_a_bare_case_name(client):
-    """Found in the browser: the Image/Vol3 panel's case "alma9_browser" (a bare name,
-    filed under cases_root() by Case.init) made GET /api/vol3/sources and /fixtures
-    answer 400 case.not_a_case because Case.open took the name as a cwd path."""
+    """Resolve a bare case name through the case directory for REST source and fixture reads."""
     from memdiver.analysis.case import Case, cases_root
     Case.init("bare_case")
     assert (cases_root() / "bare_case" / "case.json").is_file()

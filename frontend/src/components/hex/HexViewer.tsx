@@ -1,3 +1,4 @@
+import { CopyFindingReference } from "@/components/finding-reference/FindingReferenceControls";
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { useVirtualizer } from "@tanstack/react-virtual";
@@ -402,6 +403,16 @@ export function HexViewer({ dumpPath, fileSize, format = "raw", onOffsetClick, a
             onClick={() => useHexStore.getState().showView("raw")}>{t("heap:layer.backToContainer")}</button>
         </div>
       )}
+      <div className="flex justify-end px-2">
+        <CopyFindingReference getLocation={() => {
+          const hex = useHexStore.getState();
+          const selection = hex.selection;
+          if (!hex.dumpPath || (!selection && hex.cursorOffset === null)) throw new Error("Select a byte range in hex first.");
+          return { path: hex.dumpPath, view: hex.viewMode,
+            offset: selection ? Math.min(selection.anchor, selection.active) : hex.cursorOffset!,
+            length: selection ? Math.abs(selection.anchor - selection.active) + 1 : 1 };
+        }} />
+      </div>
       <AddressSpaceBand dumpPath={dumpPath} size={effectiveFileSize}
         first={absRow(Math.max(0, virtualizer.range?.startIndex ?? firstVisibleIndex)) * BYTES_PER_ROW}
         end={absRow(Math.max(0, virtualizer.range?.endIndex ?? lastVisibleIndex) + 1) * BYTES_PER_ROW} />

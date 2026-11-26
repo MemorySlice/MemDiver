@@ -7,12 +7,10 @@ no surface owns the compute.
 
 ## What a producer is
 
-Every user-facing capability is backed by exactly one **producer**: a plain Python
-function that performs the compute and knows nothing about how the result will be
-displayed. There is no `report_key_status`-style presentation flag in a producer;
-each surface is a thin *presenter* that routes to the same producer and renders the
-outcome in its own idiom. This is what lets the surfaces disagree on *presentation*
-without ever forking the *compute*.
+A producer is a Python function that runs a shared operation and returns a
+result. The CLI, Web API, and MCP server use presenters to convert that
+result to the response form their callers expect. The library can receive
+the producer result directly.
 
 Modules:
 

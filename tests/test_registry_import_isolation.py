@@ -1,13 +1,7 @@
-"""Regression tests: a plugin module that fails AT IMPORT TIME with a
-non-ImportError must not abort discovery of the other plugins.
+"""Check that plugin discovery continues after a module import raises.
 
-The existing "broken plugin" tests (test_plugin_discovery/test_algorithms) only
-exercise *instantiation* failure — they monkeypatch import_module to return a
-prebuilt fake module, so the import itself never raises. A critical audit found
-that both registries' import loops originally caught only ``ImportError``, so a
-module raising e.g. ``NameError``/``SyntaxError`` at import propagated out of
-``discover()`` and crashed the whole registry. These tests lock the broadened
-``except Exception`` isolation in place.
+The fixtures raise during import. They separately exercise discovery
+for the algorithm and template registries.
 """
 from __future__ import annotations
 

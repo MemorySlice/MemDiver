@@ -99,7 +99,7 @@ def _heap_like(size, seed):
 
 
 def _threshold_crafted():
-    """Windows whose entropy is exactly log2(k): 2^k distinct values, evenly."""
+    """Build windows with equal frequencies for each distinct byte value."""
     rng = np.random.default_rng(3)
     parts = [np.tile(np.arange(1 << k, dtype=np.uint8), 2048 >> k) for k in range(6)]
     parts.append(rng.permutation(np.repeat(np.arange(256, dtype=np.uint8), 4)))
@@ -366,7 +366,7 @@ def test_entropy_result_matches_frozen(tmp_path, small_stream_slab, fmt, kwargs)
 
 
 def test_entropy_result_heap_is_bounded(tmp_path):
-    """The whole-dump request streams: peak heap far below the dump size."""
+    """Require peak allocations below 32 MiB for a whole-dump request."""
     size = 48 << 20
     path = tmp_path / "big.bin"
     rng = np.random.default_rng(1)

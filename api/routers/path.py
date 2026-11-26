@@ -1,4 +1,4 @@
-"""Path info router — detect file vs directory and gather metadata."""
+"""Inspect server paths and discover capture inputs."""
 
 from __future__ import annotations
 
@@ -9,9 +9,11 @@ from itertools import islice
 from pathlib import Path
 
 from fastapi import APIRouter, Query
+from pydantic import BaseModel, Field
 
-from memdiver.api.path_policy import clamp_parent, default_browse_root
+from memdiver.api.path_policy import admit_read_path, clamp_parent, default_browse_root
 from memdiver.core.discovery import RunDiscovery
+from memdiver.core.image.staging import is_image_archive
 
 logger = logging.getLogger("memdiver.api.routers.path")
 
@@ -54,12 +56,13 @@ def path_info(path: str, detect_memory_kind: bool = False):
 
     if is_file:
         result["detected_mode"] = "single_file"
+        result["mtime_ns"] = str(p.stat().st_mtime_ns)
         if detect_memory_kind:
             with p.open("rb") as handle:
                 header = handle.read(8)
             if header == b"MEMSLICE":
                 result.update(memory_kind="dump", memory_format="msl")
-            elif header[:4] in (b"LiME", b"EMiL") or p.suffix.lower() == ".lime":
+            elif header[:4] in (b"LiME", b"EMiL") or p.suffix.lower() == ".lime" or is_image_archive(p):
                 result["memory_kind"] = "image"
             elif header.startswith(b"MDMP") or p.suffix.lower() == ".msl":
                 result["memory_kind"] = "dump"
@@ -68,6 +71,12 @@ def path_info(path: str, detect_memory_kind: bool = False):
         return result
 
     if is_dir:
+        if detect_memory_kind:
+            from memdiver.core.image.capture_folder import capture_images
+
+            images, truncated = capture_images(p)
+            result["image_count"] = len(images)
+            result["image_count_truncated"] = truncated
         dump_count = 0
         has_keylog = False
         has_run_dirs = False
@@ -112,14 +121,11 @@ _BROWSE_MAX_ENTRIES = 500
 
 @router.get("/browse")
 def browse_directory(path: str | None = None, all_files: bool = False, memory_files: bool = False):
-    """List directory contents for a file browser UI.
+    """List directory entries for the file browser.
 
-    ``all_files`` is opt-in and defaults to today's behaviour (dumps only),
-    so every existing caller keeps the exact listing it already gets. It
-    exists because a file picked through this browser is not always a dump:
-    an oracle's sample ciphertext may carry no extension at all, which the
-    ``_DUMP_EXTENSIONS`` filter can never surface. ``memory_files`` broadens the
-    default to known memory file extensions for the session picker.
+    By default, include recognized dump files. Set ``memory_files``
+    to include other supported capture formats and archives, or
+    ``all_files`` to include every file. The entry count is capped.
     """
     # Without a path the browser opens on $HOME -- or, when the opt-in
     # read-path sandbox is on and $HOME is outside it, on the first allowed
@@ -152,7 +158,7 @@ def browse_directory(path: str | None = None, all_files: bool = False, memory_fi
                         "size": 0,
                         "extension": "",
                     })
-                elif child.is_file() and (all_files or child.suffix.lower() in extensions):
+                elif child.is_file() and (all_files or child.suffix.lower() in extensions or (memory_files and is_image_archive(child))):
                     files.append({
                         "name": child.name,
                         "path": str(child.resolve()),
@@ -201,12 +207,7 @@ _DISCOVER_MAX_DIRS = _MAX_CHILDREN * 10
 
 
 def _requested_kinds(kinds: list[str] | None) -> set[str]:
-    """Normalise the ``kinds`` query parameter into a set of kind strings.
-
-    Accepts both repetition (``kinds=msl&kinds=gcore``) and the comma-separated
-    form (``kinds=msl,gcore``), because query-array encoding differs between
-    hand-written curl calls and the frontend's URLSearchParams.
-    """
+    """Read dump kinds from repeated or comma-separated query values."""
     if kinds is None:
         return set()
     out = {
@@ -219,10 +220,10 @@ def _requested_kinds(kinds: list[str] | None) -> set[str]:
 
 
 def _walk_dump_files(root: Path, recursive: bool) -> tuple[list[dict], bool]:
-    """Collect dump entries under ``root``, bounded, without following symlinks.
+    """Walk the directory for dump files within the discovery limits.
 
-    Returns ``(entries, capped)`` where ``capped`` is True when a budget stopped
-    the walk before the tree was exhausted.
+    Do not follow child directory symlinks. Report whether a walk
+    limit stopped enumeration.
     """
     entries: list[dict] = []
     capped = False
@@ -282,14 +283,18 @@ def _walk_dump_files(root: Path, recursive: bool) -> tuple[list[dict], bool]:
                     if dump is None:
                         continue
                     try:
-                        size = entry.stat().st_size
+                        stat = entry.stat()
+                        size = stat.st_size
+                        mtime_ns = str(stat.st_mtime_ns)
                     except OSError:
                         size = 0
+                        mtime_ns = None
                     entries.append({
                         "path": str(candidate),
                         "kind": dump.kind,
                         "size": size,
                         "run": candidate.parent.name,
+                        "mtime_ns": mtime_ns,
                     })
         except (PermissionError, OSError):
             # An unreadable directory is skipped, not fatal: a corpus often
@@ -309,13 +314,11 @@ def discover_dumps(
     recursive: bool = True,
     limit: int = _DISCOVER_MAX_RESULTS,
 ):
-    """Find dump files under a directory, recursively, grouped by kind.
+    """Find and count dump files below a directory.
 
-    Mirrors ``browse_directory``'s ``{"error": ...}`` contract rather than
-    raising: a directory the analyst has not created yet is an ordinary state of
-    the picker UI, not an exceptional one, and the two endpoints are called from
-    the same flow -- a 404 here and a 200 there would force the client to handle
-    the same user mistake twice.
+    Filter returned entries by kind. The counts by kind describe
+    all discovered entries. The result reports a capped walk or
+    result list with ``truncated``. Invalid paths return an error body.
     """
     empty = {"dumps": [], "total": 0, "truncated": False, "counts_by_kind": {}}
 
@@ -351,3 +354,15 @@ def discover_dumps(
         "truncated": truncated,
         "counts_by_kind": counts_by_kind,
     }
+
+
+class CapturePreflightRequest(BaseModel):
+    paths: list[str] = Field(min_length=1, max_length=_DISCOVER_MAX_RESULTS)
+
+
+@router.post("/capture-preflight")
+def capture_preflight(body: CapturePreflightRequest):
+    """Check the selected dump files using the same region keys as consensus."""
+    from memdiver.core.capture_preflight import check_process_captures
+
+    return check_process_captures([admit_read_path(path) for path in body.paths])

@@ -2,7 +2,9 @@
 (Metadata Accuracy).
 
 Measures time-to-first-actionable-insight, size overhead, BLAKE3 integrity
-overhead, idempotency, and metadata accuracy on Linux, macOS, and Windows.
+overhead and payload idempotency on Linux, macOS and Windows. The metadata
+table reports a placeholder for module accuracy based on the availability of
+the OS module list. Use the timing and size measurements independently.
 
 Usage:
     python tools/bench_format_performance.py --pid 1234 5678 9999 \\
@@ -460,12 +462,11 @@ def _peek_core_header(path: Path) -> None:
 def _metadata_accuracy(
     backend: Backend, pid: int, raw_path: Optional[Path],
 ) -> Optional[float]:
-    """Compare MSL module list against OS ground truth. Returns match %.
+    """Return the current placeholder value for module metadata accuracy.
 
-    For this cross-platform bench we write a minimal MSL containing a single
-    memory region (no module blocks yet), so modules accuracy is measured
-    purely against ground truth coverage of the captured byte range. Returns
-    None if ground truth unavailable.
+    Return 100.0 when OS ground truth lists modules and ``None`` otherwise.
+    This value uses module availability. It does not measure agreement
+    between the capture and the OS module list.
     """
     try:
         gt = backend.ground_truth(pid)

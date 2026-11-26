@@ -202,18 +202,11 @@ interface HexState {
   startSelection: (offset: number) => void;
   extendSelection: (offset: number) => void;
   /**
-   * Select `[start, endInclusive]` WITHOUT moving `cursorOffset`.
+   * Select the inclusive range and keep the cursor at its current offset.
    *
-   * `startSelection` + `extendSelection` is the DRAG gesture, and there the
-   * cursor rightly tracks the selection's active end — that is where the
-   * pointer (or the shift-arrow) is. A programmatic JUMP is the other gesture:
-   * the analyst navigated TO a region, so the cursor belongs on the byte they
-   * navigated to. Composing the drag pair for a jump dragged the cursor to the
-   * region's LAST byte, which on an 8 KiB region is 511 rows below anything on
-   * screen — and every cursor-driven readout (`Agreement k/N`, the byte
-   * inspector) then described a byte the analyst could not see. Hence a
-   * separate action: `extendSelection`'s contract is left exactly as the grid's
-   * drag handling needs it.
+   * Use this after a programmatic jump to keep the cursor on the
+   * target byte. During a drag, extendSelection moves the cursor
+   * to the active end instead.
    */
   selectRange: (start: number, endInclusive: number) => void;
   clearSelection: () => void;

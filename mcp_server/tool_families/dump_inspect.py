@@ -1,8 +1,4 @@
-"""MCP tools: single-dump inspection (hex, entropy, strings, MSL session tables).
-
-Moved verbatim out of ``create_server`` (H12 move-only split); ``register``
-defines them in the order ``create_server`` always used.
-"""
+"""Register MCP tools for byte inspection and Memory Slice metadata."""
 
 from typing import Optional
 
@@ -11,7 +7,7 @@ from ._context import ToolContext
 
 
 def register(mcp, ctx: ToolContext) -> None:
-    """Register the MCP tools for: single-dump inspection (hex, entropy, strings, MSL session tables)."""
+    """Register the inspection tools with the current session."""
     _session = ctx.session
     _session_region_filter = ctx.session_region_filter
 
@@ -22,15 +18,12 @@ def register(mcp, ctx: ToolContext) -> None:
         kem_key_file: Optional[str] = None,
         region_filter: Optional[str] = None,
     ) -> str:
-        """Read raw bytes from a dump file. Returns hex + ASCII representation.
+        """Read bytes in a selected view and return hexadecimal and ASCII rows.
 
-        For ``.msl`` files, ``view="raw"`` (default) reads the container
-        bytes; ``view="vas"`` reads the flattened captured-memory projection.
-        Encrypted ``.msl`` inputs are decrypted when key material is supplied.
-
-        ``region_filter`` (``.msl`` only; e.g. ``"heap,stack"``) reads through
-        the region VIEW filter, so ``offset`` is a filtered-view offset;
-        omitted, the session's filter applies and ``"all"`` disables it.
+        For Memory Slice, ``raw`` reads the container and ``vas`` reads packed
+        capture bytes. Supply key material to open encrypted data.
+        A region filter changes the offsets of the packed view. Omit it to
+        use the session filter or supply ``all`` to disable filtering.
         """
         return tools_inspect.read_hex_result(
             _session, dump_path, offset, length, view,
@@ -46,13 +39,12 @@ def register(mcp, ctx: ToolContext) -> None:
         kem_key_file: Optional[str] = None, view: Optional[str] = None,
         resolution: str = "auto", buckets: Optional[int] = None,
     ) -> str:
-        """Compute sliding-window entropy profile for a dump file region.
+        """Compute sliding-window entropy for a range in the selected view.
 
-        ``view`` ("raw" / "vas" / "va") profiles that byte view; omitted = the
-        dump's flat view. The response's ``view`` names the view used.
-        ``threshold`` omitted = window-aware default (4.5 at window 32).
-        ``resolution``: "full" (every window, exact regions + min/max envelope),
-        "sampled" (bounded step), "auto" (full for inputs up to 8 MiB).
+        Omit *view* for the capture's default flat view. The default entropy
+        threshold depends on the window size. Full resolution checks every
+        window and returns an envelope. Sampled resolution uses a larger step.
+        Automatic resolution uses full resolution on small inputs.
         """
         return tools_inspect.entropy_result(
             _session, dump_path, offset, length, window, step, threshold,
@@ -66,11 +58,9 @@ def register(mcp, ctx: ToolContext) -> None:
         key_file: Optional[str] = None, passphrase: Optional[str] = None,
         kem_key_file: Optional[str] = None,
     ) -> str:
-        """Investigate one offset: byte value, local entropy band, strings.
+        """Report the byte value, local entropy, and strings near one offset.
 
-        The agent-facing "what is at this offset?" probe — the natural
-        follow-up to a byte-search or entropy hit. Only the ``window``-sized
-        neighbourhood is read, so it is cheap on multi-GB dumps.
+        The tool only reads the selected neighborhood.
         """
         return tools_inspect.analyze_region_result(
             _session, dump_path, offset, window, view,
@@ -85,7 +75,11 @@ def register(mcp, ctx: ToolContext) -> None:
         key_file: Optional[str] = None, passphrase: Optional[str] = None,
         kem_key_file: Optional[str] = None,
     ) -> str:
-        """Extract printable strings from a dump file."""
+        """Extract a page of printable strings.
+
+        Use ``next_cursor`` to continue a truncated result. A zero *length*
+        extends the search window to the end of the source.
+        """
         return tools_inspect.strings_result(
             _session, dump_path, offset, length, min_length, encoding, max_results,
             cursor, chunk_size, key_file, passphrase, kem_key_file,
@@ -106,10 +100,11 @@ def register(mcp, ctx: ToolContext) -> None:
         msl_path: str, key_file: Optional[str] = None,
         passphrase: Optional[str] = None, kem_key_file: Optional[str] = None,
     ) -> str:
-        """List the per-dump VAS region layout from an MSL file.
+        """List regions from the effective virtual address map.
 
-        Emits the full five-field entries (base_addr/region_size/region_type/
-        protection/mapped_path) the VasChart frontend consumes.
+        Rows include address, size, type, protection, and mapped path.
+        When region headers are readable, rows also indicate overlap with
+        a stored memory region.
         """
         return tools_inspect.vas_regions_result(
             _session, msl_path, key_file=key_file, passphrase=passphrase,

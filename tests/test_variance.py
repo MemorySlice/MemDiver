@@ -106,7 +106,7 @@ def test_byte_class_int_comparison():
 
 
 def test_chunked_matches_numpy_var():
-    """Chunked two-pass must agree bit-for-bit with a full-stack np.var."""
+    """Compare chunked variance with ``np.var`` on the full array."""
     rng = np.random.default_rng(42)
     buffers = [rng.integers(0, 256, size=1 << 16, dtype=np.uint8).tobytes()
                for _ in range(7)]
@@ -181,7 +181,7 @@ def test_default_thresholds_are_todays_constants():
 
 
 def test_classify_variance_default_boundaries_unchanged():
-    """Omitted thresholds must reproduce the historical hard-coded bands."""
+    """Use the historical classification boundaries when thresholds are absent."""
     result = classify_variance(np.array(_BOUNDARY_PROBE, dtype=np.float32))
     assert list(result) == _BOUNDARY_EXPECTED
 
@@ -194,7 +194,7 @@ def test_classify_variance_explicit_defaults_match_omitted():
 
 
 def test_classify_variance_custom_thresholds_reclassify():
-    """Widening the bands moves bytes down a class, and only that."""
+    """Check which class each byte enters when the variance bands widen."""
     probe = np.array(_BOUNDARY_PROBE, dtype=np.float32)
     wide = VarianceThresholds(invariant_max=0.5, structural_max=3000.0,
                               pointer_max=1e9)

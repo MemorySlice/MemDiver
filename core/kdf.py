@@ -1,13 +1,6 @@
-"""TLS Key Derivation Function implementations for validation.
+"""Implement TLS 1.2 and TLS 1.3 key derivation for validation.
 
-Provides pure-stdlib (hmac + hashlib) implementations of:
-- TLS 1.2 PRF (RFC 5246, Section 5) based on P_SHA256
-- TLS 1.3 HKDF functions (RFC 8446, Section 7) based on HKDF-Extract/Expand
-
-These are used by the constraint validator algorithm to verify that
-candidate key bytes found in memory dumps satisfy the expected KDF
-relationships (e.g. a candidate master secret actually derives from a
-candidate pre-master secret via the TLS 1.2 PRF).
+Use HMAC and hashlib from the Python standard library.
 """
 
 import hashlib
@@ -26,13 +19,10 @@ def _hash_length(hash_algo: str) -> int:
 
 
 class TLS12PRF:
-    """TLS 1.2 Pseudo-Random Function (RFC 5246).
+    """Implement the TLS 1.2 pseudorandom function from RFC 5246.
 
-    TLS 1.2 uses a single PRF based on P_SHA256:
-
-        PRF(secret, label, seed) = P_SHA256(secret, label + seed)
-
-    where P_hash is the iterative HMAC expansion defined in Section 5.
+    The default HMAC hash is SHA-256. Callers can supply the hash
+    specified by the cipher suite.
     """
 
     @staticmethod
@@ -42,11 +32,7 @@ class TLS12PRF:
         length: int,
         hash_algo: str = "sha256",
     ) -> bytes:
-        """P_hash expansion (RFC 5246 Section 5).
-
-        Iteratively applies HMAC: A(i) = HMAC(secret, A(i-1)),
-        output = HMAC(secret, A(1)+seed) || HMAC(secret, A(2)+seed) || ...
-        """
+        """Expand the seed with the selected HMAC hash as specified by RFC 5246."""
         result = bytearray()
         a_value = seed  # A(0) = seed
 
@@ -66,7 +52,7 @@ class TLS12PRF:
         length: int,
         hash_algo: str = "sha256",
     ) -> bytes:
-        """PRF(secret, label, seed) = P_SHA256(secret, label + seed)."""
+        """Apply P_hash to the label followed by the seed."""
         return TLS12PRF.p_hash(secret, label + seed, length, hash_algo)
 
     @staticmethod
@@ -93,10 +79,9 @@ class TLS12PRF:
         length: int,
         hash_algo: str = "sha256",
     ) -> bytes:
-        """Derive the key block (RFC 5246 Section 6.3).
+        """Derive the TLS 1.2 key block in RFC 5246 Section 6.3.
 
-        Note: seed order is server_random + client_random (reversed from
-        master secret derivation).
+        Use the server random followed by the client random in the seed.
         """
         return TLS12PRF.prf(
             master_secret,
@@ -120,7 +105,10 @@ class TLS13HKDF:
         ikm: bytes,
         hash_algo: str = "sha256",
     ) -> bytes:
-        """HKDF-Extract: PRK = HMAC(salt, IKM) (RFC 5869 Section 2.2)."""
+        """Extract a pseudorandom key as specified by RFC 5869 Section 2.2.
+
+        An empty salt uses an all-zero string of the hash output length.
+        """
         if not salt:
             salt = b"\x00" * _hash_length(hash_algo)
         return hmac.new(salt, ikm, hash_algo).digest()
@@ -132,7 +120,10 @@ class TLS13HKDF:
         length: int,
         hash_algo: str = "sha256",
     ) -> bytes:
-        """HKDF-Expand: iterative HMAC expansion (RFC 5869 Section 2.3)."""
+        """Expand a pseudorandom key as specified by RFC 5869 Section 2.3.
+
+        Raise ``ValueError`` if the request exceeds 255 hash output blocks.
+        """
         hash_len = _hash_length(hash_algo)
         n = (length + hash_len - 1) // hash_len
         if n > 255:

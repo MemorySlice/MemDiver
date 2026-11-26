@@ -1,4 +1,4 @@
-"""ELF binary format structure definitions."""
+"""Define the little-endian 64-bit ELF file header overlay."""
 from memdiver.core.structure_defs import StructureDef, FieldDef, FieldType
 
 ELF64_HEADER = StructureDef(

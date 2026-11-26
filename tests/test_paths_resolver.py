@@ -1,15 +1,8 @@
-"""Pins the reconciled corpus resolver in ``tests/_paths.py``.
+"""Check which corpus directory the tests and dataset marker select.
 
-Two resolvers used to disagree: ``dataset_root()`` (which gates the
-``requires_dataset`` marker) and ``tls_ground_truth.tls_dumps_dir()`` (which the
-corpus test BODIES read). With ``config.json["dataset_root"] == "."`` correctly
-rejected, the first returned ``None`` while the second happily pointed at a
-present corpus, so four real-corpus tests reported "no dataset" while standing
-on the very tree they would have opened.
-
-These tests pin the seam: the ``"."`` rejection still holds, step 3 now falls
-through to ``tls_dumps_dir()``, and an EXPLICIT override that fails to resolve
-still means "no dataset" (which is how a corpus-less machine is simulated).
+Reject a dot configuration root and use the TLS corpus fallback when
+no configured root resolves. An invalid explicit override suppresses
+that fallback.
 """
 from __future__ import annotations
 

@@ -382,7 +382,7 @@ def test_writer_fixture_compressed_tables_and_appendix(tmp_path):
 
 
 def test_tampered_extension_segment_is_dropped(tmp_path):
-    """A source segment that fails verification is not re-emitted."""
+    """Omit an extension segment when the source segment fails verification."""
     src = _writer_built_msl(tmp_path)
     with MslReader(src) as reader:
         (seg,) = reader.scan_extension_segments()

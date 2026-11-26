@@ -157,7 +157,7 @@ def test_resolve_artifact_dir_uses_task_root_key(tmp_path):
 
 
 def test_resolve_artifact_dir_falls_back_to_cwd(tmp_path, monkeypatch):
-    """Neither ``artifact_dir`` nor ``task_root`` set → ad-hoc cwd fallback.
+    """Use the current directory for artifact storage when the caller supplies neither path.
 
     ``_resolve_artifact_dir`` builds this branch from a *relative*
     ``Path("./analysis_output")`` (``expanduser()`` never resolves cwd), so

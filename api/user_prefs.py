@@ -1,23 +1,8 @@
-"""The user-local preferences file, and the durable write it needs.
+"""Read and update settings in the server's user preference file.
 
-``memdiver_home()/config.json`` is the *untracked*, per-user file the server
-writes settings the user chose into. Deliberately NOT the repo-root
-``config.json`` that ``Settings.config_path`` points at: that one is
-git-tracked and read-only as far as the server is concerned.
-
-Several unrelated settings share this one file — the upload directory
-(``api/upload_dir.py``), the setup wizard's ``skip_duckdb_setup`` flag, and the
-file browser's favourite directories — which is the whole reason this module
-exists. Every write is a READ-MODIFY-WRITE through :func:`write_pref`, so one
-setting can never silently erase another, and it lands via a sibling
-``.json.tmp`` that is chmod'd ``0o600`` and then ``replace``-d into place, so a
-crash mid-write cannot truncate the file and lose the other settings with it.
-
-Reads are tolerant on purpose: a corrupt or unreadable prefs file degrades to
-"nothing is configured" rather than breaking every request that touches it.
-
-Nothing here imports :mod:`memdiver.api.config`, so ``config`` may import this
-module during settings validation without a cycle.
+Write updates to a sibling temporary file and replace the preferences
+file after the write. The existing file remains available until
+replacement.
 """
 
 from __future__ import annotations
@@ -57,11 +42,12 @@ def read_pref(key: str, default: Any = None) -> Any:
 
 
 def write_pref(key: str, value: Any) -> None:
-    """Persist *value* under *key*, atomically and without touching the rest.
+    """Replace the preferences file with an updated copy.
 
-    See the module docstring for why both halves of that sentence matter: the
-    other settings in this file belong to other features, and a truncated
-    prefs file would take them all with it.
+    Read the existing settings, update one key, and write the
+    result to a temporary file. Set its permissions to ``0o600``
+    before replacing the stored file. This operation provides
+    atomic replacement, while concurrent updates require coordination.
     """
     target = user_config_path()
     prefs = read_prefs()

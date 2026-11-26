@@ -1,27 +1,7 @@
-"""Shared open-and-build core for consensus construction.
+"""Open capture sources and build a consensus vector.
 
-The CLI, the HTTP API, and the MCP server all need the same three-step
-skeleton to compute a per-byte consensus variance vector: open every dump
-as a context-managed :class:`~memdiver.core.dump_source.DumpSource`, build a
-:class:`~memdiver.engine.consensus.ConsensusVector` from those opened sources,
-then close the sources once the vector has captured its own copies of the
-variance and reference bytes. This module owns that skeleton so the three
-call sites cannot drift apart again.
-
-Deliberately *not* included here: the per-caller pre-checks (``< 2`` dumps,
-empty-vector detection), key-material decoding, and the region/artifact/session
-shaping of the result. Each caller keeps those so its observable output — error
-messages, HTTP bodies, written artifacts, stderr warnings — stays
-byte-identical. This module is purely open + (optional per-source hook) + build.
-
-The one exception is the *type* of a missing-file failure. Opening is what
-raises it, so translating it is this module's job, not each caller's: a bare
-``FileNotFoundError`` out of ``core.dump_io`` is not a ``CapabilityError``, so
-it bypassed the API's global error funnel entirely and surfaced as a 500 with a
-full traceback instead of a 404. See :func:`open_consensus_sources`.
-
-Base-dependency only: importing this module pulls in neither FastAPI, the MCP
-server, nor any UI framework.
+The vector retains variance and reference bytes after the sources
+close. Opening a missing capture raises ``FileNotFoundServiceError``.
 """
 
 from __future__ import annotations
@@ -57,24 +37,12 @@ def open_consensus_sources(
     key_material: Optional[Mapping[str, Any]] = None,
     region_filter: Any = None,
 ) -> Iterator[List[DumpSource]]:
-    """Open every dump path as a context-managed source and yield the list.
+    """Open the requested dumps in input order and close them on exit.
 
-    Each path is opened via :func:`~memdiver.core.dump_source.open_dump`,
-    forwarding ``**(key_material or {})`` so encrypted ``.msl`` containers are
-    decrypted when key material is supplied. Entering the source (via the
-    :class:`~contextlib.ExitStack`) is what actually opens it — an unopened
-    ``MslDumpSource`` raises when read — and the stack guarantees every source
-    is closed on exit, including on error.
-
-    :param paths: Dump file paths to open, in order.
-    :param key_material: Optional ``open_dump`` keyword arguments (e.g.
-        ``key`` / ``passphrase`` / ``kem_private_key``); ``None`` opens
-        unencrypted.
-    :param region_filter: Optional analysis-time region view filter
-        (``RegionSelection`` / ``"heap,stack"`` / ``to_note()`` string),
-        forwarded to ``open_dump``. Honoured by ``.msl`` sources only; other
-        formats ignore it (see :func:`memdiver.core.dump_source.open_dump`).
-    :yields: The opened sources, one per input path, in the same order.
+    Pass *key_material* as keyword arguments for :func:`open_dump`.
+    Without key material, an encrypted Memory Slice source can remain
+    locked. *region_filter* restricts Memory Slice views when supported.
+    A missing file raises :class:`FileNotFoundServiceError`.
     """
     km = key_material or {}
     with ExitStack() as stack:
@@ -97,7 +65,12 @@ def open_consensus_sources(
 
 
 def capture_versions(paths: Sequence[PathLike]) -> tuple[tuple[int, ...], ...]:
-    """File identities for binding reference row selectors to a capture version."""
+    """Return file identity tuples in input order.
+
+    Each tuple contains the device, inode, size, modification time, and
+    change time. Times are in nanoseconds. A missing file raises
+    :class:`FileNotFoundServiceError`.
+    """
     versions = []
     for path in paths:
         try:
@@ -124,57 +97,30 @@ def build_consensus(
     drop_heap_keys: Optional[bool] = None,
     member_slabs: bool = False,
 ) -> ConsensusVector:
-    """Open the dumps, optionally inspect each, and build a consensus vector.
+    """Build a consensus vector from the requested capture files.
 
-    This is the shared open + build core. Sources are opened together (so
-    :meth:`ConsensusVector.build_from_sources` reads them while they are all
-    live) and closed once the vector has been built — by then the vector holds
-    its own copies of ``variance`` and ``reference_bytes``.
+    Open the sources together. If given, call *on_source* for each open
+    source in input order before analysis. The result retains its
+    variance and reference bytes after the sources close.
 
-    :param dump_paths: Dump file paths to combine, in order.
-    :param normalize: Forwarded to
-        :meth:`~memdiver.engine.consensus.ConsensusVector.build_from_sources`;
-        enables ASLR-aware region alignment for native ``.msl`` sources.
-    :param key_material: Optional ``open_dump`` keyword arguments; see
-        :func:`open_consensus_sources`.
-    :param on_source: Optional hook invoked once per opened source, in order,
-        *before* the vector is built (e.g. the CLI's tag-status warning). It
-        runs while every source is still open.
-    :param region_filter: Optional region view filter; see
-        :func:`open_consensus_sources`. The aligned ``.msl`` path and the
-        flat fallback both read through the filtered sources.
-    :param force: Proceed even when the flat build's estimated peak memory
-        exceeds the budget (otherwise ``CapabilityError`` code
-        ``memory_budget_exceeded``).
-    :param budget: Optional ``MemoryBudget`` / byte count; ``None`` resolves
-        the host budget.
-    :param allocator: Heap allocator hint for the heap-role annotation
-        (``cm.heap``, see :mod:`memdiver.engine.consensus_heap`): ``"auto"``,
-        an ``AllocatorKind`` value, or ``"off"`` to skip it. An unknown name
-        raises ``ValueError`` before any dump is opened; a failure while
-        annotating is recorded in ``cm.heap.report`` and never affects the
-        consensus itself.
-    :param alignment: ``"auto"`` (default: the strongest method the sources
-        supply), or an explicit ``"virtual_address"`` / ``"module_relative"``
-        regime for VA-capable sources; see
-        :meth:`~memdiver.engine.consensus.ConsensusVector.build_from_sources`.
-        An unknown value raises ``CapabilityError`` before any dump is opened.
-    :param frames: ``"all"`` (default, byte-identical to before) or
-        ``"private"``: compare only bytes in physical frames private to one
-        member of a set of process views of ONE image (see
-        :mod:`memdiver.core.image.private_frames`); other sources raise
-        ``CapabilityError`` ``consensus.frames_unavailable``. An unknown value
-        raises before any dump is opened.
-    :param propagate: ``False`` (default, byte-identical) or ``True``: append
-        pointer-propagated heap-object rows to a VA / ``module_relative``
-        build (depth 5); ``drop_heap_keys`` (``None`` = the measured default)
-        leaves ``[heap]`` out of the positional slab. See
-        :meth:`~memdiver.engine.consensus.ConsensusVector.build_from_sources`.
-    :param member_slabs: ``True`` also reads every member's bytes in slab
-        order into ``cm.member_slabs`` while the dumps are open, the input of
-        ``reduce_search_space(entropy_from="all", member_data=...)``. Default
-        ``False``: ``cm.member_slabs`` stays ``None``.
-    :returns: The built :class:`~memdiver.engine.consensus.ConsensusVector`.
+    Set *alignment* to ``auto`` or a method the sources support. The
+    vector records the selected method and comparison coverage.
+    *normalize* remains accepted for compatibility. Alignment is
+    selected through *alignment* and the available capture metadata.
+    See :meth:`ConsensusVector.build_from_sources` for frame selection
+    and pointer propagation. Pass *key_material* and *region_filter*
+    as described in :func:`open_consensus_sources`.
+
+    The builder checks estimated peak memory against *budget*. An
+    integer budget is in bytes. Set *force* to bypass the check.
+    Invalid allocator, alignment, and frame choices are rejected
+    before any source opens.
+
+    Set *allocator* to ``off`` to skip heap annotations. Otherwise,
+    the selected parser annotates the vector, and parser failures
+    appear in the heap report. Set *member_slabs* to include aligned
+    bytes from every member for entropy analysis. This increases memory
+    use because the result retains those bytes.
     """
     validate_allocator(allocator)
     validate_alignment_choice(alignment)
@@ -206,7 +152,7 @@ def build_consensus(
 
 def _annotate_heap(cm: ConsensusVector, sources: Sequence[DumpSource],
                    allocator: str) -> Any:
-    """Heap roles for *cm* while *sources* are open; failures become a report."""
+    """Annotate heap roles while sources are open. Record failures in the heap report."""
     from memdiver.engine.consensus_heap import (
         STATUS_ERROR, ConsensusHeap, compute_consensus_heap,
     )

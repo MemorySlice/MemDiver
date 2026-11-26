@@ -7,7 +7,7 @@ export function isDumpOpen(dumpPath: string): boolean {
   return useDumpStore.getState().dumps.some((d) => d.path === dumpPath);
 }
 
-/** Views the hex viewer can scroll an `offset` in (a "vas" offset has no viewer view). */
+/** Views this agent-location adapter can open. Omission selects the raw view. */
 const NAVIGABLE_VIEWS = [undefined, "raw", "va"];
 
 /**

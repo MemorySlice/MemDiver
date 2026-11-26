@@ -1,9 +1,8 @@
-"""``memdiver capture`` -- one dump of an existing process (pid or name).
+"""Capture a running process selected by PID or name.
 
-Thin presenter over :func:`memdiver.app.experiment_orchestration.capture_result`
-(the producer shared with REST ``POST /api/experiment/capture`` and the MCP
-``capture_dump`` tool). Every region the backend could not capture is printed
-to stderr; the full report (with the ``skipped`` list) goes to ``--output``.
+Write the dump to the requested path and report the result as JSON.
+The report lists any regions the capture backend skipped. Summary
+warnings appear on stderr.
 """
 
 import argparse
@@ -46,7 +45,7 @@ def add_capture_parser(sub) -> None:
 
 
 def _cmd_capture(args: argparse.Namespace) -> int:
-    """Run one capture; exit 0 captured / 1 failed or invalid input."""
+    """Capture one process and return 0 on success or 1 on failure."""
     from memdiver.app.experiment_orchestration import capture_result
 
     try:

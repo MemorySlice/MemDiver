@@ -1,11 +1,4 @@
-"""Binary format detection from magic bytes.
-
-Detection logic now lives in the shared :class:`FormatRegistry`
-(``core.binary_formats.format_descriptor``), the single source of truth for
-every format.  This module keeps its historical public API -- ``detect_format``,
-``suggest_formats``, ``MAGIC_SIGNATURES`` and the ``_classify_*`` helpers -- but
-derives/delegates to the registry so results stay identical.
-"""
+"""Detect binary formats using registered signatures and detectors."""
 
 from __future__ import annotations
 import struct
@@ -19,13 +12,7 @@ from memdiver.core.binary_formats.format_descriptor import (
 
 
 def _build_magic_signatures() -> dict[str, tuple[int, bytes]]:
-    """Reconstruct the legacy ``{name: (offset, magic)}`` table from the registry.
-
-    Only fixed magic signatures are included (in registration order), matching
-    the original ``MAGIC_SIGNATURES`` content exactly.  Custom detectors (PE,
-    the CAFEBABE fat/java split, ASN.1 DER) are intentionally excluded, just as
-    before.
-    """
+    """Build the legacy signature map from fixed signatures in registration order."""
     signatures: dict[str, tuple[int, bytes]] = {}
     for descriptor in get_default_registry().all():
         for result_name, offset, magic in descriptor.magics:
@@ -40,7 +27,12 @@ MAGIC_SIGNATURES: dict[str, tuple[int, bytes]] = _build_magic_signatures()
 
 
 def detect_format(data: bytes) -> Optional[str]:
-    """Detect binary format from magic bytes at offset 0."""
+    """Detect a registered format in a buffer of at least four bytes.
+
+    The registry can use a fixed signature at a format-specific offset
+    or a detector that inspects the header. Return ``None`` if there is
+    no match.
+    """
     if len(data) < 4:
         return None
     return get_default_registry().detect(data)
@@ -56,22 +48,20 @@ def _classify_pe(data: bytes, pe_offset: int) -> str:
 
 
 def detect_format_at_offset(data: bytes, offset: int) -> Optional[str]:
-    """Detect format at an arbitrary offset within a dump."""
+    """Detect the format of the suffix starting at *offset*.
+
+    Interpret signatures relative to that start. An offset outside the
+    buffer returns ``None``.
+    """
     if offset < 0 or offset >= len(data):
         return None
     return detect_format(data[offset:])
 
 
 def _detector_suggestion_reason(descriptor, data: bytes) -> Optional[str]:
-    """Historical ``suggest_formats`` reason text for a detector-matched format.
+    """Return the display reason for a supported detector match.
 
-    The detection *logic* is single-sourced in each descriptor's ``detector``
-    callable; this only supplies the human-readable ``reason`` string, which is
-    data-dependent and cannot be recovered from a detector's return value.
-
-    Returns ``None`` for detector-only formats that ``suggest_formats`` never
-    surfaced historically (e.g. ``asn1_der``), so the output contract for
-    built-in inputs is preserved exactly.
+    Return ``None`` for detectors that do not produce a parser suggestion.
     """
     if descriptor.name == "pe":
         # PE's historical reason exposes the PE-header offset (``e_lfanew``); it
@@ -88,16 +78,14 @@ def _detector_suggestion_reason(descriptor, data: bytes) -> Optional[str]:
 
 
 def suggest_formats(data: bytes) -> list[dict]:
-    """Ranked parser suggestions. Magic-matched entries first (magic_ok=True).
+    """List recognized parser suggestions for the start of the buffer.
 
-    Derived live from :func:`get_default_registry` (the descriptors' magic
-    signatures, classifiers and detectors) rather than a frozen snapshot, so
-    formats registered at runtime -- e.g. via the ``memdiver.formats``
-    entry-point group -- are suggested too, and the PE / CAFEBABE detection
-    logic is single-sourced in the descriptors instead of duplicated here.
-
-    TODO: future work should include deep embedded-scan secondary suggestions
-    (e.g. ELF embedded in a larger binary container).
+    Read the current registry, including fixed signatures installed
+    by plugins. Return matching fixed signatures first. PE and Mach-O
+    can also contribute detector-based suggestions with an explanation.
+    Each returned suggestion includes the format, reason, and
+    ``magic_ok``. To inspect an embedded offset, use
+    :func:`detect_format_at_offset`.
     """
     suggestions: list[dict] = []
     if not data:

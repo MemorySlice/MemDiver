@@ -18,7 +18,8 @@ def render_phase_lifecycle(
 ) -> Any:
     """Render a grid showing key presence across all lifecycle phases.
 
-    Reveals zeroing behavior: which keys disappear at which phase.
+    Reports at which phases the search located each key. Check capture
+    coverage before interpreting absence.
 
     Args:
         mo: marimo module.

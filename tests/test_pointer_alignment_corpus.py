@@ -1,21 +1,13 @@
-"""Real-data run of ``engine.pointer_alignment`` on capture v2b (R2 step 1).
+"""Check pointer-based consensus on the v2b SSH session captures.
 
-``MEMDIVER_SECRETS_CORPUS`` = absolute path of the acquired-secrets capture dir
-(unset -> skipped). Stem ``ubuntu-24.04-secrets-x86-4level-v2b_6.8.0-136-generic``;
-ground truth is the sidecar's ``siblings[]`` (``frames[].va`` of every 32-byte
-session key occurrence).
+The ground-truth sidecar identifies the key occurrences. At the
+default depth of four hops, the OpenSSH object rows must put each
+key role at the same intra-object offset across all four sessions.
+At depth five, the second encryption-key copy must pair as well.
+The dropbear check covers both MAC key roles.
 
-The four OpenSSH sessions hold their keys at different heap offsets (two layout
-families), so VA / module-relative consensus cannot pair them. Asserted:
-
-* at the default depth (4), every key kind (enc/mac x c2s/s2c) lies in a
-  paired object whose member VAs put the key at ONE offset in all 4 sessions --
-  i.e. the object pairs exactly the sessions' own key copies;
-* at depth 5 the second (OpenSSL cipher-context) copy of each enc key pairs too;
-* dropbear (keys at one VA in all sessions) runs without error and its MAC keys
-  pair as well.
-
-With ``-s`` it prints the report, the per-copy table and the runtime.
+Set ``MEMDIVER_SECRETS_CORPUS`` for the capture. Use ``-s`` to print
+the alignment report and per-copy results.
 """
 
 from __future__ import annotations

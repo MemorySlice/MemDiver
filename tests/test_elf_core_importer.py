@@ -1,9 +1,7 @@
-"""Tests for ``msl.importer.import_elf_core`` — ELF core -> MSL three-state.
+"""Verify ELF core import into the MSL page-state model.
 
-Builds synthetic ELF64 ``ET_CORE`` dumps by hand (adapting the segment
-builder from ``test_gcore_dump_source.py`` and the note layout from
-``test_elf_core_reader.py``) and verifies the importer's per-segment
-three-state page model, provenance, module index, and round-trip.
+Build synthetic ELF64 core dumps and check segment page states,
+provenance, module indexing, and captured bytes after import.
 """
 
 from __future__ import annotations
@@ -224,8 +222,10 @@ def test_import_elf_core_roundtrip_vas(tmp_path) -> None:
 
 
 def test_import_elf_core_truncated_marks_tail_failed(tmp_path) -> None:
-    """A truncated/damaged core marks unread tail pages FAILED, never
-    fabricating captured zero-fill for missing on-disk bytes."""
+    """Mark unread tail pages in a truncated ELF core as FAILED.
+
+    Preserve the bytes of the first captured page.
+    """
     va = 0x1000
     body = bytes((i % 256 for i in range(3 * PAGE)))  # 3 full stored pages
     core = _build_core(

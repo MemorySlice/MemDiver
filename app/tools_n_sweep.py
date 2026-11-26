@@ -1,10 +1,4 @@
-"""``n_sweep`` pipeline stage.
-
-Moved verbatim out of :mod:`memdiver.app.tools_pipeline` (move-only split, H12).
-Still importable from ``memdiver.app.tools_pipeline``, which re-exports every
-name defined here. A test that patches a name THIS module looks up must patch
-``memdiver.app.tools_n_sweep``, not the facade.
-"""
+"""Measure how candidate verification changes as the capture count increases."""
 
 from __future__ import annotations
 
@@ -62,45 +56,17 @@ def n_sweep(
     region_filter: Optional[str] = None,
     mixed_ok: bool = False,
 ) -> Dict[str, Any]:
-    """Run the N-scaling harness and emit report.{json,md,html}.
+    """Run an N-sweep and write JSON, Markdown, and HTML reports.
 
-    ``mixed_ok`` lifts the ``cohort.mixed`` refusal raised when ``source_paths``
-    span several experiment cohorts (different conditions must not share one
-    variance accumulator); the result echoes the single ``cohort`` (or None).
+    Use exactly one oracle source. A local oracle accepts inline
+    configuration or a TOML file. A packet capture uses the selected
+    verification resource, with optional session and work limits.
 
-    ``region_filter`` (``.msl`` only) folds every dump through the region view
-    filter; ``first_hit_offset`` is then a filtered-view offset, so the result
-    carries ``region_filter`` when one is active.
-
-    The same two mutually-exclusive oracle sources :func:`brute_force` accepts:
-      * ``oracle_path`` — a user-supplied BYO decryption oracle script
-        (sandboxed), optionally configured by ``oracle_config_path`` (a TOML
-        file) or by ``oracle_config`` (the already-parsed mapping, which the web
-        surface takes straight off the armed registry entry). The dict wins when
-        both are given; the oracle stays sandboxed either way.
-      * ``pcap_path`` — a pcap/pcapng of the same TLS session, verified through
-        MemDiver's first-party pcap oracle. ``tls_client_random`` (hex)
-        optionally restricts matching to one session, and ``pcap_max_records`` /
-        ``pcap_max_challenges`` size the oracle's work exactly as they do for
-        ``brute_force``. Requires the ``pcap`` extra.
-
-    The sweep re-runs whichever oracle it was given at every N, so a pcap run
-    answers the same question a BYO-oracle run does — at what N does the key
-    first survive the consensus filter — without needing an oracle FILE.
-
-    ``resource_type`` names the registered verification resource, exactly as it
-    does for :func:`brute_force` (default ``"tls-pcap"``, trust never inherited)
-    — the two share ONE config builder, so a sweep and a brute force cannot read
-    the same capture through different resources.
-
-    Encrypted ``.msl`` inputs are decrypted when key material is supplied.
-    When ``escalate`` is set and no checkpoint found a hit, a floor-free
-    sweep at the terminal N runs and its verdict surfaces under
-    ``escalation``.
-
-    ``on_progress`` / ``is_cancelled`` are optional surface hooks; unset they
-    are no-ops (byte-identical CLI/MCP behaviour). Progress mirrors the web's
-    ``nsweep`` stage.
+    The sweep checks candidates at each requested capture count. An
+    active region filter changes the first-hit offset to the filtered
+    view. Multiple cohorts require *mixed_ok*. If escalation is
+    enabled and no checkpoint verifies a hit, run a floor-free check
+    at the last checkpoint.
     """
     from memdiver.app.reports import write_nsweep_artifacts
     from memdiver.app.composition import open_dump

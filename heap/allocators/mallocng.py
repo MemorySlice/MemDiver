@@ -12,7 +12,7 @@ Layouts follow ``src/malloc/mallocng/meta.h``::
     struct meta_area { uint64_t check; struct meta_area *next; int nslots;
                        struct meta slots[]; };   /* one page each */
 
-DISCOVERY. Every writable mapping is scanned at 16-byte alignment for a
+DISCOVERY. Scan eligible captured mappings at 16-byte alignment for a
 group header whose ``meta`` pointer lands in writable memory holding a
 ``struct meta`` with ``meta->mem == group`` — the back-pointer check
 ``get_meta()`` asserts, which needs no knowledge of ``ctx.secret``. The meta
@@ -21,9 +21,9 @@ must also be internally sane (masks inside ``last_idx``, a known sizeclass,
 ``meta_area``.
 
 SLOTS. The stride is ``UNIT * size_classes[sizeclass]`` (``get_stride()``;
-single-slot mmapped groups use ``maplen*4096 - UNIT``). ``avail_mask`` slots
-were never handed out (FREE, bin ``"avail"``), ``freed_mask`` slots were
-freed (FREE, bin ``"freed"``), the rest are IN_USE. An IN_USE slot's in-band
+single-slot mmapped groups use ``maplen*4096 - UNIT``). Mark slots in
+``avail_mask`` as FREE in the ``"avail"`` bin. Mark slots in
+``freed_mask`` as FREE in the ``"freed"`` bin. Treat other slots as IN_USE. An IN_USE slot's in-band
 header (``enframe()``: ``p[-3]&31`` = index, ``*(u16*)(p-2)`` = offset from
 storage in UNITs, ``p[-3]>>5`` = reserved) is decoded to confirm it and to
 recover the requested size; a slot enframed at a cycled offset (``p[-3] ==
@@ -101,6 +101,7 @@ class MallocngMeta:
 
     @property
     def nslots(self) -> int:
+        """Return the slot count, including slots that are free."""
         return self.last_idx + 1
 
     @property
@@ -197,6 +198,7 @@ class MallocngGroup:
         return self.storage + self.meta.nslots * self.meta.stride
 
     def slot_va(self, idx: int) -> int:
+        """Return the nominal start address of slot *idx*, before offset decoding."""
         return self.storage + idx * self.meta.stride
 
 
@@ -253,7 +255,7 @@ def _reserved(memory: VaMemory, hdr: int, end: int) -> Optional[int]:
 
 def decode_slot_header(memory: VaMemory, group: MallocngGroup,
                        idx: int) -> Optional[SlotHeader]:
-    """The confirmed in-band header of IN_USE slot *idx*, else ``None``."""
+    """Decode the in-band header for an in-use slot. Return ``None`` if checks fail."""
     p = _user_pointer(memory, group, idx)
     if p is None:
         return None
@@ -339,7 +341,7 @@ def meta_area_chunk(memory: VaMemory, area_va: int) -> HeapChunk:
 
 
 def group_confidence(chunks: List[HeapChunk]) -> float:
-    """Share of IN_USE slots whose in-band header confirmed (1.0 if none)."""
+    """Return the fraction of checked slots with a valid header, or 1.0 if none were checked."""
     checked = [c for c in chunks if "header_ok" in c.extra]
     if not checked:
         return 1.0
@@ -355,7 +357,7 @@ def _scannable(region: MappedRegion) -> bool:
 
 
 class _TargetIndex:
-    """Vectorised "does this word point into a writable mapping?"."""
+    """Index candidate metadata ranges for a vectorized address check."""
 
     def __init__(self, regions: List[MappedRegion]):
         spans = sorted((r.va, r.end) for r in regions)
@@ -403,7 +405,11 @@ def _candidate_pairs(memory: VaMemory, block_va: int, data: bytes,
 def find_groups(memory: VaMemory, regions: List[MappedRegion],
                 targets: List[MappedRegion], *, byte_budget: Optional[int] = None,
                 max_groups: Optional[int] = None) -> Tuple[List[MallocngGroup], int]:
-    """Validated groups in *regions* (meta pointers into *targets*)."""
+    """Find validated groups and return them with the number of bytes scanned.
+
+    Candidate metadata pointers must point into *targets*. Apply the byte
+    budget between scan blocks, so the last block can exceed it.
+    """
     index = _TargetIndex(targets)
     groups: List[MallocngGroup] = []
     scanned = 0
@@ -429,7 +435,7 @@ def _writable_regions(ctx: DetectContext) -> List[MappedRegion]:
 
 
 def probe_mallocng(ctx: DetectContext) -> DetectScore:
-    """Content probe: validated groups within a bounded scan."""
+    """Score confirmed groups found during a bounded scan."""
     writable = _writable_regions(ctx)
     groups, _scanned = find_groups(ctx.memory, writable, writable,
                                    byte_budget=_PROBE_BYTES,
@@ -508,7 +514,7 @@ class _Builder:
 
 
 def drop_containers(chunks: List[HeapChunk]) -> List[HeapChunk]:
-    """Remove chunks that overlap a later-starting one (nested groups)."""
+    """Sort chunks by address and drop each chunk that overlaps its successor."""
     ordered = sorted(chunks, key=lambda c: (c.va, -c.size))
     kept = [c for c, nxt in zip(ordered, ordered[1:]) if nxt.va >= c.end]
     return kept + ordered[-1:]
@@ -516,7 +522,7 @@ def drop_containers(chunks: List[HeapChunk]) -> List[HeapChunk]:
 
 def parse_mallocng(memory: VaMemory, ctx: DetectContext,
                    opts: ParseOptions) -> HeapLayout:
-    """Find every validated group and report its slots, meta and headers."""
+    """Scan selected mappings for groups and report their slots and metadata."""
     writable = _writable_regions(ctx)
     scan = [r for r in writable if opts.selects(r)]
     groups, scanned = find_groups(memory, scan, writable)

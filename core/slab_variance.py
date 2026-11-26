@@ -173,12 +173,10 @@ class CallableSlabReader:
 
 
 def _msl_flat_view_is_dense(source: Any) -> bool:
-    """True when an MSL source's ``read_range`` "vas" stream equals ``read_all``.
+    """Check whether all runs of the selected MSL view have their nominal length.
 
-    ``read_all`` concatenates each captured run's AVAILABLE bytes while
-    ``read_range`` addresses runs by their nominal ``length``; the two agree
-    exactly when no run is truncated (``avail == length``). The region view
-    filter is honoured by both, because both go through the filtered index.
+    The slab reader uses this condition to select direct range reads.
+    The run index includes the active region filter.
     """
     run_index = getattr(source, "_run_index", None)
     if not callable(run_index):
@@ -242,7 +240,7 @@ def sliceable_flat_size(source: Any) -> Optional[int]:
 
 
 def whole_read_bytes(source: Any) -> int:
-    """Bytes :func:`as_slab_reader` will hold resident for *source* (estimate)."""
+    """Estimate extra bytes for sources that need a whole-source read."""
     if isinstance(source, (bytes, bytearray, memoryview, np.ndarray, str, os.PathLike)):
         return 0
     if hasattr(source, "read_slab") or _is_raw_source(source):
@@ -357,7 +355,7 @@ def plan_slab_variance(
     operation: str = "consensus build",
     extra: Optional[Dict[str, int]] = None,
 ) -> SlabVariancePlan:
-    """Pick a slab width and keep the variance in RAM only when it fits.
+    """Plan the slab width and choose RAM or disk for the variance vector.
 
     ``resident_sources`` is the byte total of sources that must be read whole
     (see :func:`whole_read_bytes`). ``extra`` adds named components to the
@@ -435,7 +433,9 @@ def stream_variance(
 ) -> Tuple[np.ndarray, Optional[bytes]]:
     """Per-position variance of ``sources[*][0:size]``, one slab at a time.
 
-    Bit-identical to ``compute_variance([s[:size] for s in buffers], size)``.
+    The default grid preserves the reduction order of
+    ``compute_variance``. Supply at least one source for a nonempty
+    result. With no sources, the destination is returned without filling it.
 
     :param sources: buffers, file paths, DumpSources or :class:`SlabReader` s,
         each at least *size* bytes long.

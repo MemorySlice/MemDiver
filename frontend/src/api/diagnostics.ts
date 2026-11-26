@@ -61,10 +61,7 @@ export function findDiagnostic(
 }
 
 /**
- * The free-text `warnings` NOT already said by a diagnostic.
- *
- * A server may emit a diagnostic's English message into `warnings` too; the
- * localized banner already says it, so the raw sentence is dropped.
+ * Return warnings whose text differs from every supplied diagnostic message.
  */
 export function warningsNotCoveredBy(
   warnings: readonly string[],

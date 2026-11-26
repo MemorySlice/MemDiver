@@ -482,7 +482,10 @@ def _btfm_index_types(data: bytes, endian: str, start: int, length: int,
 
 
 def parse_btf(data: bytes, base: Optional[BtfData] = None, pointer_size: int = 8) -> BtfData:
-    """Parse a BTF blob; ``base`` makes it split BTF.  Raises only ``BtfParseError``."""
+    """Parse a BTF blob and use ``base`` for split BTF.
+
+    Raise :class:`BtfParseError` when the input cannot be parsed.
+    """
     try:
         return BtfData(data, base, pointer_size)
     except BtfParseError:
@@ -637,10 +640,12 @@ def read_kernel_btf(read: Reader, layout: KernelBtfLayout, btf_address: int, nam
 def walk_btf_modules(read: Reader, layout: KernelBtfLayout, btf_modules_address: int,
                      limit: int = MAX_MODULES, wanted: Optional[str] = None,
                      skipped: Optional[List[str]] = None) -> List[KernelBtfRef]:
-    """Every ``btf_module`` on the ``btf_modules`` list (bounded, cycle-safe).
+    """Read available module BTF records from the ``btf_modules`` list.
 
-    An entry whose ``struct btf`` is unreadable is skipped (named in ``skipped``) unless it is
-    the ``wanted`` module; an unreadable list link ends the walk with ``BtfParseError``.
+    Stop at a repeated entry. Skip unreadable records and report them
+    in ``skipped`` if supplied. The limit counts returned records and
+    recorded skips. Raise :class:`BtfParseError` for an unreadable list
+    link or an unreadable record identified as ``wanted``.
     """
     off, ptr = layout.offsets, layout.pointer_size
     refs: List[KernelBtfRef] = []
@@ -867,14 +872,11 @@ class RecoveredLayouts:
 
     @property
     def trusted(self) -> bool:
-        """True when these offsets may be trusted like a built-in BTF table entry.
+        """Check that a symbol-based result includes all requested structures.
 
-        Only the symbol walk binds a blob to the module (``module->name`` / ``btf->name``,
-        ``base_btf == btf_vmlinux``, ``btf_vmlinux->data == __start_BTF``, ``start_id`` /
-        ``start_str_off`` / ``nr_types`` / ``hdr.str_len`` consistent) -- a walk that failed any
-        check yields no ``symbols`` result.  A scan-only result is NEVER trusted (a planted or
-        stale blob can match); in ``both`` mode the scan is only an agreement cross-check.
-        Every wanted struct must be present.
+        Symbol-based recovery binds module BTF to the loaded module and
+        checks it against the base BTF. A scan can recover a matching
+        structure layout without establishing this link.
         """
         return bool(self.structs) and not self.missing and "symbols" in self.method.split("+")
 
@@ -944,10 +946,11 @@ def recover_layouts(read: Reader, layout: KernelBtfLayout, symbols: Dict[str, in
 
     ``read`` reads kernel virtual memory; ``symbols`` maps ``btf_modules``, ``btf_vmlinux``,
     ``__start_BTF`` and ``__stop_BTF`` to absolute addresses (missing ones may be absent).
-    ``method``: ``symbols`` (walk only), ``scan`` (signature scan of ``scan_ranges`` through
-    ``scan_read``), ``auto`` (walk, scan when the walk fails) or ``both`` (both; their layouts
-    must agree).  Raises ``BtfParseError`` when no source yields the structs or sources conflict.
-    Only a walk result can be ``trusted``.
+    Use ``symbols`` for a symbol lookup, ``scan`` for a scan of the supplied
+    ranges, ``auto`` to try the scan if the symbol lookup finds no BTF, or
+    ``both`` to try both methods. If both return layouts, they must agree.
+    Raise ``BtfParseError`` if neither source yields BTF or if the layouts
+    disagree. The result can list requested structures that are missing.
     """
     notes: List[str] = []
     if base_cache is not None and "base" in base_cache:  # one image, several modules: parse vmlinux once

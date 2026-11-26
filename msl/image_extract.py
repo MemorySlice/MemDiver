@@ -1,8 +1,9 @@
-"""Extract one process of a full memory image into an ``.msl`` (plan T1.7, MSL half).
+"""Extract one process from a full memory image into an MSL file.
 
 The input is an OPEN process-view :class:`~memdiver.core.image.sources.Vol3LayerSource`.
-One MEMORY_REGION is written per VMA with a real per-page state map taken from the
-view's run table (CAPTURED / FAILED / NOT_RESIDENT); only captured pages are ever read.
+Create regions from the process mappings and record each page state from
+the view. Read bytes for captured pages. Skip mappings above the page map
+limit. The writer can split a large region across blocks.
 
 When the caller hands over the process's classified frames (:class:`MemberFrameClasses`, from
 ``core.image.page_sharing``), each region's per-page share class is appended as the
@@ -20,7 +21,7 @@ import bisect
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from memdiver.msl.enums import (
     ArchType, OSType, PageState, Protection, RegionType, SourceFormat, VasNameSource,
@@ -44,6 +45,8 @@ _STATE_FOR_RUN = {"captured": PageState.CAPTURED, "failed": PageState.FAILED,
 
 @dataclass(frozen=True)
 class ExtractResult:
+    """Describe the MSL output and count bytes and records by capture state."""
+
     output_path: Path
     pid: int
     regions_written: int
@@ -66,11 +69,17 @@ def extract_process_to_msl(
     physical_ranges: Optional[Sequence[PhysicalRange]] = None,
     frame_classes: Optional[MemberFrameClasses] = None,
     threads: Optional[Sequence[ImportedThread]] = None,
+    checkpoint: Optional[Callable[[], None]] = None,
 ) -> ExtractResult:
-    """Write the process behind *source* (an open process view) to *output_path*.
+    """Write an open process view to *output_path* and return its coverage.
 
-    With *frame_classes*, the share-class block is appended in an extension segment.
-    With *threads*, one Thread Context block per thread precedes the first region.
+    Preserve the virtual addresses and distinguish captured, unreadable,
+    and nonresident pages. The result counts mappings that exceed the
+    page map limit separately as skipped.
+
+    Supply *frame_classes* to add a share-class extension. Supply *threads*
+    to write one Thread Context block per thread before the memory regions.
+    The optional *checkpoint* callback can stop a long extraction.
     """
     output_path = Path(output_path)
     layer = source.metadata().get("layer", {})
@@ -91,6 +100,8 @@ def extract_process_to_msl(
     written = skipped = 0
     region_uuids: List[Tuple[Any, Any, int]] = []  # (uuid, vma, pages)
     for vma in vmas:
+        if checkpoint:
+            checkpoint()
         region_type = _region_type(vma)
         protection = _protection(vma.protection)
         vas_entries.append(MslVasEntry(
@@ -103,7 +114,7 @@ def extract_process_to_msl(
         states = _page_states(vma, runs, pages)
         _tally(totals, states)
         region_uuid = writer.add_memory_region_source(
-            vma.start, pages * PAGE_SIZE, _captured_reader(source, vma, states),
+            vma.start, pages * PAGE_SIZE, _captured_reader(source, vma, states, checkpoint),
             protection=protection, region_type=region_type,
             page_size_log2=PAGE_SIZE_LOG2, page_states=states)
         region_uuids.append((region_uuid, vma, pages))
@@ -221,7 +232,7 @@ def _tally(totals: Dict[str, int], states: bytearray) -> None:
         totals[name] += states.count(int(state)) * PAGE_SIZE
 
 
-def _captured_reader(source: Any, vma: Any, states: bytearray):
+def _captured_reader(source: Any, vma: Any, states: bytearray, checkpoint=None):
     """``read_chunk(offset, length)`` over the region's captured-page byte stream."""
     spans: List[Tuple[int, int, int]] = []  # (stream_offset, va, length)
     stream = 0
@@ -240,6 +251,8 @@ def _captured_reader(source: Any, vma: Any, states: bytearray):
         page = end
 
     def read_chunk(offset: int, length: int) -> bytes:
+        if checkpoint:
+            checkpoint()
         out = bytearray()
         for span_off, va, span_len in spans:
             lo, hi = max(offset, span_off), min(offset + length, span_off + span_len)

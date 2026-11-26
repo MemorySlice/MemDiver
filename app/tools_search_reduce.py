@@ -1,10 +1,4 @@
-"""``search_reduce`` pipeline stage.
-
-Moved verbatim out of :mod:`memdiver.app.tools_pipeline` (move-only split, H12).
-Still importable from ``memdiver.app.tools_pipeline``, which re-exports every
-name defined here. A test that patches a name THIS module looks up must patch
-``memdiver.app.tools_search_reduce``, not the facade.
-"""
+"""Reduce a consensus vector to candidate regions and save the result."""
 
 from __future__ import annotations
 
@@ -46,14 +40,9 @@ DEFAULT_MAX_RETURNED_REGIONS = 200
 def _bounded_regions(
     regions: List[Dict[str, Any]], max_returned: int
 ) -> tuple[List[Dict[str, Any]], bool]:
-    """Cap an ordered region list to the ``max_returned`` BEST-RANKED rows.
+    """Keep the best-ranked rows and preserve their input order.
 
-    Selection is by ``rank``, never by list position, so a cap applied to an
-    offset-ordered list still keeps the top candidates instead of whatever
-    happens to live at the lowest offsets. The rows that survive stay in the
-    order they arrived in, so the caller's ``order`` still describes them.
-
-    ``max_returned <= 0`` means uncapped.
+    A nonpositive limit keeps every row. Report whether a limit was applied.
     """
     if max_returned <= 0 or len(regions) <= max_returned:
         return list(regions), False
@@ -86,52 +75,21 @@ def search_reduce(
     region_filter: Optional[str] = None,
     heap_policy: str = "annotate",
 ) -> Dict[str, Any]:
-    """Reduce consensus variance to a region list via the Phase 25 filter chain.
+    """Select and rank candidate regions from saved consensus artifacts.
 
-    ``heap_policy`` ("annotate" | "mask" | "user_data" | "off") applies the
-    consensus heap roles the consensus stage wrote beside ``variance_path``
-    (``heap_roles.npz``; see ``engine.candidate_heap``). Without that file
-    "annotate" behaves exactly as "off"; "mask" / "user_data" then raise
-    PRECONDITION ("user_data" also for a heap outside
-    ``USER_DATA_ALLOCATORS``: ptmalloc2, cpython, segment_heap, nt_heap).
+    Use the region filter recorded by consensus unless a filter is
+    supplied. Filtered output uses offsets in that view. Supply key
+    material to read an encrypted Memory Slice reference.
 
-    ``region_filter``: the region view filter the reference is read through.
-    ``None`` reuses the one the consensus stage recorded beside
-    ``variance_path`` (``consensus.json`` / ``state.json``), so a filtered
-    consensus is never reduced against an unfiltered reference. When active it
-    is recorded in ``candidates.json`` and the result, because every region
-    offset is then a filtered-view offset.
+    The heap policy uses the role data saved beside the variance array.
+    If that file is absent, annotation is unavailable and the masking
+    policies require more input. The user-data policy also requires a
+    supported allocator.
 
-    Encrypted ``.msl`` references are decrypted when key material is supplied;
-    a plain ``reference.bin`` opens raw (byte-identical to the previous
-    ``read_bytes`` path).
-
-    ``classes`` narrows the result to named ByteClass bands ("key_candidate",
-    "pointer", "structural", "invariant") IN ADDITION to ``min_variance`` —
-    note that the default 3000.0 floor already excludes everything below
-    KEY_CANDIDATE, so an all-non-invariant query needs ``min_variance=0.0`` to
-    mean what it says. ``max_region`` mirrors ``min_region``.
-
-    ``order`` orders both the persisted ``candidates.json`` and the returned
-    ``regions``: "offset" (the default, unchanged from before ranking existed)
-    or "rank", best-scoring first. Every row carries ``rank``/``score``/
-    ``score_components`` in either order.
-
-    The regions come back INLINE in the returned dict, not only as a path: an
-    MCP client has no way to read ``candidates_path`` back, so returning only
-    the path made this whole stage unreachable over that surface. The inline
-    list is capped at ``max_returned`` rows (0 = uncapped) — always the
-    TOP-RANKED rows, presented in ``order``, never a blind head of the list, so
-    a cap can't drop the best candidate. ``regions_truncated`` says whether a
-    cap bit and ``num_regions`` always reports the true total, so a capped
-    result never reads as "that is all there is". ``candidates_path`` still
-    holds every region.
-
-    ``on_progress`` / ``is_cancelled`` are the optional surface hooks (the web
-    passes ``ctx.emit`` / ``ctx.is_cancelled``); when unset the stage-bracketing
-    emits are silent no-ops and the leaf keeps its ``noop_progress`` default, so
-    the CLI/MCP result is byte-identical to before. Progress mirrors the web's
-    ``search_reduce`` stage (sub-stages ``variance``/``aligned``/``entropy``).
+    Apply byte classes along with the configured variance floor.
+    Variance order disables that floor. The returned region list is
+    limited to the highest-ranked rows in the requested order. The
+    saved candidates file includes every selected region.
     """
     from memdiver.engine import floor_policy
     from memdiver.engine.candidate_pipeline import (

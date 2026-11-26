@@ -1,23 +1,9 @@
-"""Who points here — find the captured words that hold a pointer into a target.
+"""Find captured words whose values fall in a virtual address range.
 
-Given a target VA interval (a struct, a key buffer, a heap chunk) this scans the
-CAPTURED memory of a VA-bearing dump for little-endian pointer-sized words whose
-value lands inside it, and reports each holder with the field offset it points
-at. It is the reverse of "follow this pointer": it answers "what object refers
-to this one", which is how a key buffer is walked back up to its owning context.
-
-Coverage is part of the answer. A dump only holds the pages that were captured,
-so the result carries ``scanned_bytes`` / ``scanned_runs`` / ``skipped_bytes``
-explicitly: memory that was never captured is reported as NOT SCANNED, never as
-"no pointers there". ``truncated`` says the ``max_refs`` cap stopped the scan
-early, so the ref list is a prefix, not the full census.
-
-Captured runs are separate memory. A word is only ever read from inside ONE run;
-two runs that merely sit near each other never form a word between them.
-
-The target is the half-open interval ``[target_lo, target_hi)``. This module
-sits in ``engine/`` and must not import ``app/``; the run-table normalization
-is shared with ``app.tools_consensus`` through ``core.vas_runs``.
+The values identify candidate references. Each match records the word's
+address and its value's offset into the target range. A word must fit
+within a captured run. Coverage reports the scanned runs and gaps
+between captured runs.
 """
 
 from __future__ import annotations
@@ -119,11 +105,15 @@ def find_pointers_to(
     word_size: int = 8, alignment: int = 8, max_refs: int = 1000,
     exclude: Optional[Tuple[int, int]] = None,
 ) -> XrefScan:
-    """Scan every captured run for words pointing into ``[target_lo, target_hi)``.
+    """Scan a virtual-address source for little-endian words in the target interval.
 
-    Holders are reported in ascending VA order. ``exclude`` skips holders that
-    lie inside that VA interval (e.g. the target object itself). Raises
-    ``ValueError`` for a source with no virtual addresses.
+    Return holders in ascending address order. If supplied, *exclude*
+    skips holder addresses in that interval. Check the result's coverage
+    and truncation flag. The scan checks a full run before applying the
+    result cap and can then stop before reaching later runs.
+
+    Raise ``ValueError`` for an invalid interval, word size, alignment, or
+    source without virtual addresses.
     """
     _validate(word_size, alignment, target_lo, target_hi)
     runs = _captured_runs(source)

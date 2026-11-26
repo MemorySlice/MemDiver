@@ -1,18 +1,10 @@
-"""Tests for ``app.oracle_smoke_test``.
+"""Check how oracle smoke tests select positive and negative controls.
 
-The module under test composes the samples a smoke test is graded on: one
-**positive control** (the run's recorded master key, which a working oracle
-MUST accept) and N **negative controls** (real byte windows read out of the
-dump, which a working oracle MUST reject). Everything that can go wrong with
-that composition -- no corpus, no key, a malformed key, a thin dump, an
-all-zero dump, an unreadable file -- is a *degradation* with a named reason,
-never an exception, because a smoke test that 500s tells the analyst nothing.
-
-Like ``tests/test_oracle_autoconfig.py``, every test builds its own throwaway
-run (run dir + ``meta.json`` + a flat dump) under ``tmp_path`` rather than
-reaching for the author's corpus, so the rules stay readable next to the
-assertion that exercises them and the file passes on a machine that has never
-seen the real dataset.
+Each fixture supplies a synthetic run, metadata, and dump bytes.
+The recorded key is the positive control. Candidate windows from
+the dump serve as negative controls. Check the diagnostic reasons
+for missing or malformed inputs, unreadable files, and inadequate
+control data.
 """
 
 from __future__ import annotations
@@ -122,11 +114,9 @@ def test_provenance_label_names_the_run_directory(tmp_path: Path):
 
 
 def test_missing_meta_json_degrades_to_negatives_only(tmp_path: Path):
-    """A dump outside the corpus still yields a useful negative-only test.
+    """Return negative samples when no run metadata is available.
 
-    No ground truth means no positive control, but the negatives alone still
-    catch an oracle that accepts arbitrary memory -- so this must degrade with
-    a named reason rather than refuse to run.
+    Report the reason the positive control is absent.
     """
     dump = _make_run(tmp_path, with_meta=False)
 
@@ -324,11 +314,7 @@ def test_without_a_positive_control_the_same_draw_does_hit_the_key(
 
 
 def test_all_zero_dump_reports_low_entropy_instead_of_raising(tmp_path: Path):
-    """Fifteen zero-blocks prove nothing about an oracle's discrimination.
-
-    A degenerate dump must still produce a result, but the weakening has to
-    reach the analyst rather than be presented as a full-strength test.
-    """
+    """Return the requested samples from an all-zero dump with a low-variety caveat."""
     dump = _make_run(tmp_path, dump_bytes=b"\x00" * 4096)
 
     samples = compose_smoke_samples([str(dump)], negatives=15, seed=1)
@@ -359,11 +345,7 @@ def test_dump_smaller_than_the_key_yields_no_negatives(tmp_path: Path):
 
 
 def test_thin_dump_shortfall_is_disclosed(tmp_path: Path):
-    """Drawing fewer negatives than asked for must be said out loud.
-
-    A test that quietly returns 3 of 15 samples reads as a clean pass on a
-    fraction of the evidence.
-    """
+    """Report the sample shortfall when the dump yields fewer negatives than requested."""
     # 33 bytes: exactly two in-bounds offsets for a 32-byte window.
     dump = _make_run(tmp_path, dump_bytes=_varied_bytes(33))
 

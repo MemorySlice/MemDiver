@@ -1,32 +1,12 @@
-"""Synthetic BoringSSL TLS 1.3 ``.dump`` tree builder.
+"""Build synthetic BoringSSL TLS 1.3 dump trees.
 
-``build(root)`` materialises the two BoringSSL TLS 1.3 scenario trees consumed
-by ``tests/test_e2e_real_dumps.py`` and ``tests/test_kaitai_and_features.py``:
+The 100-iteration scenario has two full runs with multiple dumps and
+a five-entry keylog. Runs 3 through 100 each have one small dump.
+The 20-iteration scenario has one ELF64 dump for the structure tests.
 
-* ``TLS13/100_iterations_Abort_KeyUpdate/boringssl/`` — ``boringssl_run_13_1``
-  and ``boringssl_run_13_2`` are *full* runs (multi-phase ELF dumps + keylog
-  with all five TLS 1.3 secret types, per-run-unique key material). Runs
-  ``3 .. 100`` are *lightweight* (one tiny ELF dump each) so ``DatasetScanner``
-  counts ``total_runs >= 100`` while keeping disk usage sane.
-* ``TLS13/20_iterations_Abort_KeyUpdate/boringssl/boringssl_run_13_10/`` —
-  a single valid ELF64 dump named ``*_pre_server_key_update.dump`` used by the
-  Kaitai format-detection / structure-apply / custom-pattern tests.
-
-Design decisions, cross-referenced against the pipeline mechanics:
-
-* Hits come from ``SearchCorrelator.search_all`` which is a raw byte search of
-  each keylog secret's ``secret_value`` over the dump bytes. So a secret is
-  "present" in a phase iff its 32-byte value is embedded in that phase's dump.
-* Derived key expansion (``expand_keys=True``) runs the real TLS13 HKDF
-  (``DerivedKeyExpander``) over the traffic secrets and then searches the dump
-  for the derived key/IV bytes. To make ``expand_keys=True`` surface a
-  ``*_KEY_*`` / ``*_IV`` hit, we embed those derived bytes into the
-  ``pre_server_key_update`` dump; ``expand_keys=False`` never searches for them.
-* Per-run key uniqueness reuses ``generate_fixtures._xor_secret`` (byte delta of
-  128 between runs), so run 1 and run 2 key sets are disjoint and run 1 keys do
-  not appear in run 2 dumps.
-
-The builder is idempotent: it returns early once the last run directory exists.
+The full runs use distinct key material. The pre-server key-update
+dump also contains the derived keys and IVs expected by the key
+expansion tests. An existing last run directory ends the build early.
 """
 from __future__ import annotations
 

@@ -1,16 +1,8 @@
-"""Pure layout math for flat ``.bin`` + ``.maps`` regioned raw dumps.
+"""Map listed memory regions to offsets in a flat capture file.
 
-A regioned raw dump stores the captured regions of a ``/proc/<pid>/maps``
-listing back to back, in maps order. The bin offset of region *i* is the
-cumulative size of regions ``0..i-1``; the ``file_offset`` maps column is
-ignored. If the bin is shorter than the listing (the producer truncated),
-the last reachable region is clamped to the bin size and later regions are
-unreachable; if it is longer, the excess is trailing padding.
-
-Shared by :class:`core.dump_sources._regioned_base._RegionedRawSource`
-(read-time view) and :func:`msl.importer.import_regioned_raw` (conversion),
-so both agree on where every region's bytes live. Also home of the sidecar
-lookup rule both use.
+Count the captured bytes in mapping order. A short file can end
+partway through its last usable region. A longer file can have
+trailing bytes after the final listed region.
 """
 
 from __future__ import annotations
@@ -54,17 +46,17 @@ class RegionedLayout:
 
     @property
     def last_clamped(self) -> bool:
-        """True when the last usable region is shorter than its listing."""
+        """Return true when the last usable region is shorter than its listing."""
         if not self.usable_count:
             return False
         return self.served(self.usable_count - 1) < self.last_listed_size
 
     @property
     def is_exact(self) -> bool:
-        """Every listed region is reachable and no bytes are left over.
+        """Check that every listed region has an offset and the file has no trailing bytes.
 
-        Only the last region may be truncated (the producer stopped early);
-        this is the "consistent" layout an importer can trust.
+        A partially captured final region can satisfy this check.
+        Use :attr:`last_clamped` to identify that case.
         """
         return (self.usable_count == self.region_count
                 and self.padding == 0)

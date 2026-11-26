@@ -190,7 +190,11 @@ def find_aes_schedules(data: Any, key_bits: Sequence[int] = (128, 192, 256),
                        orientations: Sequence[str] = ORIENTATIONS,
                        byte_orders: Sequence[str] = BYTE_ORDERS, stride: int = 1,
                        min_confidence: float = DEFAULT_MIN_CONFIDENCE) -> List[Match]:
-    """Every AES key schedule in *data* (any buffer), sorted by offset."""
+    """Find schedules that meet the requested confidence in a contiguous buffer.
+
+    Return matches by offset, then by label, orientation, and byte order.
+    The confidence is the fraction of derived words that agree.
+    """
     _validate(key_bits, orientations, byte_orders, stride)
     layouts = [Layout(o, b) for o in orientations for b in byte_orders]
     buf = np.frombuffer(memoryview(data).cast("B"), dtype=np.uint8)
@@ -255,5 +259,5 @@ class AesScheduleAlgorithm(BaseAlgorithm):
 
     def estimate_working_set(self, size: int, context: Optional[AnalysisContext] = None,
                              sample: Optional[Sequence[bytes]] = None) -> int:
-        """Per-slab temporaries (raw/S-box/xtime images + check arrays), independent of size."""
+        """Estimate the temporary arrays for one input block and its overlap."""
         return 16 * min(size, _SLAB + _MAX_SPAN)

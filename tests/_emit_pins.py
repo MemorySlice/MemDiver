@@ -1,20 +1,9 @@
-"""Shared helpers for the emitted-artifact pins (vol3 plugin / YARA rule).
+"""Share synthetic inputs and parsers for generated plugin and YARA tests.
 
-Two helpers live here because more than one test module needs them and a
-copy-pasted third instance is how a pin quietly stops pinning:
-
-* :func:`synth_hit` — the corpus-independent synthetic hit every emission test
-  builds on. It derives its neighborhood from
-  ``engine.brute_force.DEFAULT_NEIGHBORHOOD_PAD`` rather than a local ``64``
-  literal, so moving the default default-pad shows up in the emitted artifacts
-  instead of sailing past a green suite.
-* :func:`strip_timestamp` — neutralises the UTC ``Generated:`` line the vol3
-  exporter embeds (``architect.volatility3_exporter``), the exporter's only
-  source of nondeterminism, so two emissions are byte-comparable.
-* :func:`emitted_requirements` — parses the emitted plugin's
-  ``get_requirements`` block with the AST, so a pin on one requirement can no
-  longer be satisfied by a substring belonging to another. Its docstring names
-  the two vacuous tests it replaced.
+Build a hit with the production neighborhood size. Normalize the
+generated timestamp when comparing artifact contents. Parse the
+requirement declarations from the plugin's syntax tree so each
+assertion checks the intended requirement.
 """
 
 from __future__ import annotations
@@ -30,14 +19,12 @@ from memdiver.engine.brute_force import DEFAULT_NEIGHBORHOOD_PAD
 
 
 def strip_timestamp(text: str) -> str:
-    """Neutralize the UTC timestamp the vol3 exporter embeds so two runs of
-    ``emit_plugin`` are byte-comparable."""
+    """Normalize the embedded timestamp so tests can compare emitted plugin text."""
     return re.sub(r"Generated: \S+", "Generated: X", text)
 
 
 def embedded_recipe(plugin_source: str) -> dict:
-    """A recipe-v2 plugin's ``RECIPE_JSON`` (its ``decoder`` is the key locator),
-    read via the AST."""
+    """Read and decode the generated plugin's RECIPE_JSON assignment from its syntax tree."""
     for node in ast.parse(plugin_source).body:
         if not isinstance(node, ast.Assign):
             continue
@@ -53,15 +40,10 @@ def synth_hit(
     key_length: int = 32,
     neighborhood_pad: int = DEFAULT_NEIGHBORHOOD_PAD,
 ) -> Tuple[bytes, Dict[str, object], int]:
-    """A synthetic hit whose anchor is healthy *by construction*.
+    """Build a synthetic hit with lower-variance bytes on each side.
 
-    ``neighborhood_pad`` static bytes of preamble, ``key_length`` volatile key
-    bytes, ``neighborhood_pad`` static bytes of trailer — so the emitted window
-    is ``pad + key_length + pad`` and the static ratio always clears
-    ``min_static_ratio``. The pad defaults to the shipped
-    :data:`DEFAULT_NEIGHBORHOOD_PAD`; pass a different one to exercise the knob.
-
-    Returns ``(reference_bytes, hit_dict, neighborhood_length)``.
+    Use the requested padding, clamped at the start of the reference.
+    Return the reference bytes, hit fields, and neighbourhood length.
     """
     np.random.seed(3)
     ref = bytearray(np.random.randint(0, 256, ref_size, dtype=np.uint8).tobytes())
@@ -85,12 +67,7 @@ def synth_hit(
 
 
 def _requirement_kind(call: ast.Call) -> str:
-    """``requirements.IntRequirement(...)`` -> ``"Int"``.
-
-    The ``Requirement`` suffix is dropped because it is noise repeated on every
-    row of the pin; what distinguishes the entries is ``Int`` vs ``Boolean`` vs
-    ``TranslationLayer``.
-    """
+    """Return the constructor name without its Requirement suffix."""
     func = call.func
     name = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
     return name[: -len("Requirement")] if name.endswith("Requirement") else name
@@ -105,33 +82,13 @@ def _keyword_value(node: ast.expr) -> object:
 
 
 def emitted_requirements(source: str) -> Dict[str, Dict[str, object]]:
-    """Parse an emitted vol3 plugin's ``get_requirements`` into a real mapping.
+    """Read the declarations in a generated plugin's ``get_requirements``.
 
-    Returns ``{name: {"kind", "optional", "default", "has_default"}}`` in
-    declaration order. ``has_default`` is carried separately because a
-    requirement that *omits* ``default=`` and one that spells ``default=None``
-    are different statements about the template, and collapsing both to ``None``
-    would let one silently become the other.
-
-    **Why this exists.** Two tests used to pin the emitted requirement block
-    with substring assertions over a ~7 KB generated file, and both were
-    vacuous for the same reason -- a substring can match a *different* line:
-
-    * ``tests/test_vol3_emit.py::test_emit_pid_required`` asserted
-      ``'name="pid"' in src`` **and** ``"optional=False" in src``, then claimed
-      in its name and docstring that ``pid`` was non-optional. ``pid`` is
-      ``optional=True``; the ``optional=False`` that satisfied the assertion
-      belongs to the ``TranslationLayerRequirement`` on ``primary``, a different
-      requirement entirely. Name, docstring and assertion all disagreed with the
-      code, and the test passed.
-    * ``tests/test_volatility3_exporter.py::test_export_pid_requirement``
-      asserted ``"pid_filter" in source or "pid" in source`` immediately after
-      ``assert '"pid"' in source`` -- the right operand of the ``or`` was
-      unconditionally true, so the whole line asserted nothing new.
-
-    Parsing the AST fixes the *class* of bug rather than the two instances: an
-    assertion about ``pid`` can no longer be satisfied by a line about
-    ``primary``.
+    Return a mapping keyed by requirement name in declaration order.
+    Each entry has ``kind``, ``optional``, ``default``, and ``has_default``.
+    ``has_default`` distinguishes a missing default from an explicit
+    ``default=None``. Parse each call so fields belong to the correct
+    requirement even when another requirement has the same field value.
     """
     tree = ast.parse(source)
     requirements: Dict[str, Dict[str, object]] = {}

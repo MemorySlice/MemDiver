@@ -1,12 +1,7 @@
-"""Tests for the presence-only search seam.
+"""Compare first-match and all-match byte searches.
 
-``find_first`` is the cheap counterpart of ``find_all``: it answers "is this
-secret present in this dump?" with a single ``.find()`` and an early exit
-instead of scanning a multi-gigabyte view to completion. Its contract is
-agreement: for every source, every view and every needle,
-``find_first(...)`` must equal ``find_all(...)[0]`` on a hit and be ``None``
-whenever ``find_all`` returns an empty list. These tests pin that agreement
-across every source implementation rather than re-asserting hard-coded offsets.
+For each source and view under test, the first match must equal
+the first offset from the complete search. A miss returns None.
 """
 
 from __future__ import annotations
@@ -68,27 +63,17 @@ class TestFindFirstOffset:
         assert find_first_offset(b"aaaa", b"aa") == 0
 
     def test_empty_needle_reports_no_match_in_both_primitives(self):
-        """An empty needle is a caller error, not a query with a degenerate
-        answer, and BOTH primitives report "absent" so they can be swapped
-        freely. Reporting offset 0 (what a bare ``b"".find`` returns) would let
-        an empty secret masquerade as a hit at the start of every dump in a
-        corpus sweep -- a false positive in the place it is most expensive to
-        notice. The pair must agree: a caller must never be able to get
-        "present" from one and "absent" from the other for the same input."""
+        """Check that both search functions return no match for an empty pattern."""
         assert find_all_offsets(self.BUF, b"") == []
         assert find_first_offset(self.BUF, b"") is None
 
     def test_empty_needle_terminates_over_an_mmap(self, tmp_path):
-        """REGRESSION GUARD for an unbounded loop.
+        """Check that an empty pattern terminates without a match on an mmap.
 
-        ``mmap.find(b"", start)`` CLAMPS an out-of-range ``start`` to the buffer
-        length instead of returning -1 (asserted below), so the
-        ``start = idx + 1`` cursor in ``find_all_offsets`` could never escape:
-        it appended the same offset forever, hanging the process and growing the
-        result list without bound. ``bytes`` happens to terminate on the same
-        input, so this only ever reproduced on the mmap-backed sources -- which
-        are exactly the ones a corpus sweep uses. Both primitives now guard the
-        empty needle up front."""
+        An mmap search for an empty pattern can return the end of the
+        buffer even when the start is past it. Handle the empty pattern
+        before entering the search loop.
+        """
         import mmap
 
         path = tmp_path / "probe.bin"
@@ -554,21 +539,11 @@ class TestFindFirstIn:
 
 
 class TestFindFirstIsPositionIndependent:
-    """REGRESSION GUARD: ``find_first`` must not depend on the mmap's position.
+    """Check that a mapping cursor does not affect first matches.
 
-    ``mmap.find(sub)`` defaults its start to the mapping's CURRENT FILE
-    POSITION, not 0 -- unlike ``bytes.find``, which has no position at all. So a
-    bare ``buf.find(needle)`` searched only the tail after anything advanced the
-    mapping, and reported a PRESENT needle as absent. ``find_all`` was never
-    exposed because it always passes an explicit ``start``.
-
-    This class exists because every other assertion in this file opens a FRESH
-    source, and the bug is invisible that way -- a 196-case real-corpus
-    differential sweep passed while the bug was live. The distinguishing move is
-    to advance the position first, which ``read_all()`` does.
-
-    Reproduced on a real corpus dump before the fix: a TLS 1.3 secret at offset
-    585148 was found by ``find_all`` and reported missing by ``find_first``.
+    Advance the live mapping before searching again. With no explicit
+    start, mmap.find starts at the current position and can miss bytes
+    that an earlier read passed.
     """
 
     NEEDLE = b"MARKER"

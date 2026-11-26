@@ -1,31 +1,9 @@
-"""Single conversion seam between API Pydantic request models and the core
-request dataclasses.
+"""Convert validated API requests to analysis inputs.
 
-Historically the analysis router inlined the field-by-field translation from
-the validated Pydantic model (``api.models``) into either a core request
-dataclass (``core.input_schemas``) or a JSON-friendly ``params`` dict for the
-TaskManager ProcessPool. That inline mapping was duplicated per endpoint and
-mirrored the core dataclass field list, so the two could silently drift.
-
-This module owns that mapping in ONE place:
-
-* :func:`to_analyze_request` / :func:`to_batch_request` build the canonical
-  core dataclass from the Pydantic model. They are the typed conversion the
-  goal asks for and the seam a drift test pins to
-  ``core.input_schemas``. Note they run the dataclass ``__post_init__``
-  validation (e.g. ``library_dirs`` must exist on disk).
-
-* :func:`analyze_run_params` / :func:`batch_run_params` build the exact
-  JSON-friendly ``params`` dict the analysis router hands to
-  ``TaskManager.submit``. These are validation-free and byte-for-byte
-  identical to what the router built inline, because the pool payload must
-  stay unchanged and directory validation stays deferred to the worker.
-
-Why two flavours: threading a core dataclass through the router ``/run`` and
-``/batch`` endpoints would move the ``__post_init__`` directory validation
-onto the request thread and would change the pickled pool payload — a wire /
-behaviour change. So the router keeps using the dict builders here, and the
-core converters exist for non-pool callers and to anchor the drift test.
+Use :func:`to_analyze_request` and :func:`to_batch_request` to build
+core dataclasses and run their validation. Use :func:`analyze_run_params`
+and :func:`batch_run_params` to build serializable task inputs. The
+background worker validates directories when it receives those inputs.
 """
 
 from __future__ import annotations
@@ -48,16 +26,11 @@ AnalyzeLike = Union[AnalyzeRequestAPI, BatchJobDTO]
 
 
 def to_analyze_request(model: AnalyzeLike) -> AnalyzeRequest:
-    """Build the core :class:`AnalyzeRequest` from a validated Pydantic model.
+    """Build and validate an analysis request from the API model.
 
-    Maps every wire field to its core counterpart. ``library_dirs`` are the
-    only type change (``list[str]`` -> ``list[Path]``). ``template`` is left at
-    its dataclass default (``None``) because it is resolved server-side and is
-    never part of the wire contract.
-
-    Runs the dataclass ``__post_init__`` validation, so callers that must defer
-    directory-existence checks to a worker should use :func:`analyze_run_params`
-    instead.
+    Convert the library directories to paths and map ``force_memory`` to
+    ``force``. The template is resolved by the server. Use
+    :func:`analyze_run_params` to defer directory validation to a worker.
     """
     return AnalyzeRequest(
         library_dirs=[Path(d) for d in model.library_dirs],
@@ -76,11 +49,9 @@ def to_analyze_request(model: AnalyzeLike) -> AnalyzeRequest:
 
 
 def to_batch_request(model: BatchRunRequest) -> BatchRequest:
-    """Build the core :class:`BatchRequest` from a validated ``BatchRunRequest``.
+    """Build and validate a core batch request from the API jobs.
 
-    Each ``BatchJobDTO`` is converted with :func:`to_analyze_request`. The
-    ``workers`` field has no core counterpart (it is a pool-concurrency concern
-    owned by the runner) and is intentionally dropped here.
+    The runner manages worker concurrency separately.
     """
     return BatchRequest(
         jobs=[to_analyze_request(job) for job in model.jobs],
@@ -89,15 +60,10 @@ def to_batch_request(model: BatchRunRequest) -> BatchRequest:
 
 
 def to_scan_request(model: ScanRequestAPI) -> ScanRequest:
-    """Build the core :class:`ScanRequest` from the API :class:`ScanRequest`.
+    """Build and validate a core scan request.
 
-    Bridges the one deliberate naming difference between the wire model and the
-    core dataclass: the wire field ``root`` maps to the core field
-    ``dataset_root`` (``str`` -> ``Path``); ``keylog_filename`` / ``protocols``
-    are 1:1. Runs the dataclass ``__post_init__`` (``dataset_root`` must be an
-    existing directory), so — like the other core converters here — it is the
-    typed seam a drift test pins to, not the API scan hot path (which streams
-    ``root`` straight into ``tools.scan_dataset``).
+    Convert the API's ``root`` to ``dataset_root``, which must be an existing
+    directory.
     """
     return ScanRequest(
         dataset_root=Path(model.root),
@@ -107,11 +73,9 @@ def to_scan_request(model: ScanRequestAPI) -> ScanRequest:
 
 
 def analyze_run_params(model: AnalyzeRequestAPI, *, task_root: str) -> Dict[str, Any]:
-    """Build the JSON-friendly ``params`` dict for ``POST /api/analysis/run``.
+    """Build serializable inputs for the analysis worker.
 
-    Byte-for-byte identical to the dict the router built inline. Kept dict-based
-    (rather than derived from :func:`to_analyze_request`) so the ProcessPool
-    payload is unchanged and directory validation stays deferred to the worker.
+    The worker validates the directories.
     """
     return {
         "task_root": task_root,
@@ -131,12 +95,9 @@ def analyze_run_params(model: AnalyzeRequestAPI, *, task_root: str) -> Dict[str,
 
 
 def batch_run_params(model: BatchRunRequest, *, task_root: str) -> Dict[str, Any]:
-    """Build the JSON-friendly ``params`` dict for ``POST /api/analysis/batch``.
+    """Build serializable inputs for the batch worker, including its worker count.
 
-    Byte-for-byte identical to the dict the router built inline: each job is
-    serialized with ``model_dump()`` and ``workers`` is forwarded for the
-    runner's inner concurrency. Directory validation stays deferred to the
-    worker's per-job re-hydration.
+    The worker validates each job's directories.
     """
     return {
         "task_root": task_root,

@@ -1,28 +1,8 @@
-"""Heap router — allocator detection, chunk layout and free lists.
+"""Expose allocator detection, heap layout, and byte roles over HTTP.
 
-The web face of the ``heap.*`` capabilities. Every route is a thin adapter over
-its shared producer in :mod:`memdiver.app.tools_heap` (single source of truth
-with the library, the CLI and the MCP tools):
-
-* ``GET /api/heap/detect``     — ranked allocator candidates with evidence.
-* ``GET /api/heap/summary``    — whole-heap overview (state counts, histogram).
-* ``GET /api/heap/chunks``     — one filtered page of the chunk table.
-* ``GET /api/heap/chunk-at``   — the chunk containing a VA / view offset.
-* ``GET /api/heap/free-lists`` — every walked free list with corruption flags.
-* ``GET /api/heap/roles``      — byte-role runs of a view window (hex overlay).
-
-Key material (``passphrase`` / ``key_hex`` / ``kem_key_hex``) is bound for the
-call with ``key_material_scope`` exactly as on the inspect router. Virtual
-addresses are plain integers, as everywhere else on the API.
-
-Error contract: this router is new, so it uses the MODERN contract (as
-``api/routers/scan.py`` does) rather than the inspect router's legacy
-200-with-error-dict: there is no ``try``/``except`` below, so a producer's
-``CapabilityError`` reaches the global handler in ``api/main.py`` and is
-rendered as ``{error, code, category}`` with the category's own status
-(bad view/state/window → 400, missing dump → 404, …). ``allocator`` is a
-schema enum (``app.vocabulary``), so an unknown name is a 422 before any
-producer runs.
+The routes share the heap service with the CLI and MCP tools.
+Virtual addresses use integers. Passphrase, symmetric key, or KEM
+key material applies to the current request.
 """
 
 from __future__ import annotations
@@ -46,11 +26,7 @@ router = APIRouter()
 
 def _keyed_payload(passphrase: Optional[str], key_hex: Optional[str],
                    kem_key_hex: Optional[str], produce: Callable):
-    """Run a heap producer under the request's key material; emit its payload.
-
-    The status block is dropped, as on the inspect surface (the Web UI reads
-    the key/tag state from the dedicated /tag-status endpoints).
-    """
+    """Apply the request's key material and return the heap result payload."""
     with key_material_scope(decode_key_material(passphrase, key_hex, kem_key_hex)):
         return produce().payload
 
@@ -65,10 +41,9 @@ def heap_detect(
     kem_key_hex: Optional[str] = None,
     session: ToolSession = Depends(get_tool_session),
 ):
-    """Ranked allocator candidates for ``dump_path``, each with its evidence.
+    """Rank allocator candidates and report their evidence.
 
-    ``allocator`` other than ``auto`` is echoed back as the verdict
-    (``hinted: true``).
+    A supplied allocator becomes the result with ``hinted`` set to true.
     """
     return _keyed_payload(passphrase, key_hex, kem_key_hex,
                           lambda: tools_heap.heap_detect_result(
@@ -87,8 +62,7 @@ def heap_summary(
     kem_key_hex: Optional[str] = None,
     session: ToolSession = Depends(get_tool_session),
 ):
-    """Whole-heap overview: allocator, regions, state counts, size histogram,
-    per-role byte counts, metadata bytes, coverage and diagnostics."""
+    """Summarize the parsed heap with state totals, coverage, and diagnostics."""
     return _keyed_payload(passphrase, key_hex, kem_key_hex,
                           lambda: tools_heap.heap_summary_result(
                               session, dump_path, allocator, base_va=base_va,
@@ -117,11 +91,10 @@ def heap_chunks(
     kem_key_hex: Optional[str] = None,
     session: ToolSession = Depends(get_tool_session),
 ):
-    """One page of the chunk table, filtered by state, size and a window.
+    """Return a page of chunks filtered by state, size, or address window.
 
-    The window is EITHER ``va_start``/``va_end`` (half-open VAs) OR
-    ``offset``/``length`` in ``view``. ``page`` is 0-based; ``page_size`` is
-    capped at ``MAX_CHUNK_PAGE_SIZE`` (the producer validates both).
+    Use virtual address bounds or an offset and length in the selected
+    view. Page numbering starts at zero and the maximum size is 2,000.
     """
     return _keyed_payload(passphrase, key_hex, kem_key_hex,
                           lambda: tools_heap.heap_chunks_result(
@@ -148,8 +121,10 @@ def heap_chunk_at(
     kem_key_hex: Optional[str] = None,
     session: ToolSession = Depends(get_tool_session),
 ):
-    """The chunk containing ``va`` (or a ``view`` offset — give exactly one),
-    the role of that byte, and the chunks either side of it."""
+    """Report the containing chunk, byte role, and neighbors at one address.
+
+    Supply either a virtual address or an offset in the selected view.
+    """
     return _keyed_payload(passphrase, key_hex, kem_key_hex,
                           lambda: tools_heap.heap_chunk_at_result(
                               session, dump_path, allocator, va=va,
@@ -170,8 +145,7 @@ def heap_free_lists(
     kem_key_hex: Optional[str] = None,
     session: ToolSession = Depends(get_tool_session),
 ):
-    """Every walked free list (tcache bins, fastbins, …), optionally only
-    those of one ``kind``, with cycle and corruption flags."""
+    """Return parsed free lists with cycle and unresolved-address flags."""
     return _keyed_payload(passphrase, key_hex, kem_key_hex,
                           lambda: tools_heap.heap_free_lists_result(
                               session, dump_path, allocator, kind=kind,
@@ -194,9 +168,10 @@ def heap_roles(
     kem_key_hex: Optional[str] = None,
     session: ToolSession = Depends(get_tool_session),
 ):
-    """Byte-role runs (``{offset, length, role}`` in ``view`` offsets) and
-    chunk starts of the window ``[offset, offset + length)``. ``length`` is
-    capped at ``MAX_ROLES_LENGTH`` (the producer validates the window)."""
+    """Return byte-role runs and chunk starts in the selected view window.
+
+    The maximum window length is 1 MiB.
+    """
     return _keyed_payload(passphrase, key_hex, kem_key_hex,
                           lambda: tools_heap.heap_roles_result(
                               session, dump_path, allocator, view=view,

@@ -27,24 +27,11 @@ class _GroundTruthMixin(_CoreLedgerMixin):
 
     def persist_report(self, result: Optional[dict],
                        persist_ground_truth_labels: bool = True) -> None:
-        """Persist a serialized AnalysisResult dict with transaction wrapping.
+        """Write a serialized analysis report in one transaction.
 
-        When *persist_ground_truth_labels* is True, each confirmed hit (those
-        with ``verified``/``confirmed`` set) is additionally recorded in the
-        ``ground_truth`` table as a first-class label.
-
-        Why the default is now ``True``
-        -------------------------------
-        The ``ground_truth`` table is the Phase-1 W5 proof ledger and the
-        ``verified`` layer of the survival matrix. Left opt-in with no caller
-        ever setting the flag, it is permanently EMPTY in production — the
-        ledger exists but never records anything.
-
-        The risk of the flip is near zero because only hits that already carry
-        ``verified`` / ``confirmed`` are written, and that is populated solely by
-        the ``verify_decryption`` path. On the ordinary analysis path (no
-        verifier) the flip therefore adds exactly ZERO rows. The parameter is
-        kept so a caller can still opt out explicitly.
+        By default, also file hits marked ``verified`` or ``confirmed`` in
+        ``ground_truth``. Set ``persist_ground_truth_labels=False`` to write
+        findings without those labels.
         """
         if not self._available or result is None:
             return

@@ -1,14 +1,13 @@
 import { ApiError, request } from "./client";
 
-/** Marks a cell whose JSON integer would not survive `JSON.parse` as a Number. */
+/** Matches decimal integer tokens with at least 16 digits. */
 const UNSAFE_INT = /^-?\d{16,}$/;
 
 /**
- * Parse a JSON body keeping every integer literal beyond 2^53 as a DECIMAL STRING.
- *
- * Kernel virtual addresses (`0xffff88...`) exceed 2^53, and `JSON.parse` would
- * round them silently — a forensic tool must never show an address whose low
- * bits were invented. Strings are skipped so only real number tokens convert.
+ * Parse JSON and preserve plain decimal integers with at least 16 digits
+ * as strings. This keeps all digits of kernel virtual addresses.
+ * Quoted strings, decimal fractions and exponent notation retain ordinary
+ * JSON parsing semantics.
  */
 export function parseJsonLossless(text: string): unknown {
   // Fast path: without a 16-digit run no token can match UNSAFE_INT, so the
@@ -35,7 +34,7 @@ export function parseJsonLossless(text: string): unknown {
   return JSON.parse(out);
 }
 
-/** An integer field after {@link parseJsonLossless}: a Number, or a decimal STRING past 2^53. */
+/** An integer field after {@link parseJsonLossless}, as a number or decimal string. */
 export type WireInt = number | string;
 
 /** The exact value of a {@link WireInt}, or `null` (absent, non-integer, or already rounded). */
@@ -66,11 +65,12 @@ export interface HexPlace {
 }
 
 /**
- * Where a server row (`addr` in `scanView`, plus the server-computed `vas_offset`)
- * lands in the viewer. A `va` address is rebased only while BOTH it and the span
- * start are exact; a kernel VA (past 2^53, or over a rounded span start) is placed
- * by the server's own `vas_offset` in the `vas` view instead — the client never
- * computes a coordinate from a rounded number.
+ * Resolve a server row to a hex-view position.
+ *
+ * Compute the offset with exact integers when the row address and the
+ * view base are both known exactly. For a virtual-address view, fall
+ * back to the server's packed offset if available. Return `null` when
+ * neither placement works.
  */
 export function placeRow(
   row: { addr: WireInt; vas_offset?: number },

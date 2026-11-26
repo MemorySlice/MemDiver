@@ -1,10 +1,4 @@
-"""``auto_floor`` (ground-truth-free variance-floor verdict).
-
-Moved verbatim out of :mod:`memdiver.app.tools_pipeline` (move-only split, H12).
-Still importable from ``memdiver.app.tools_pipeline``, which re-exports every
-name defined here. A test that patches a name THIS module looks up must patch
-``memdiver.app.tools_auto_floor``, not the facade.
-"""
+"""Select a variance floor and report the oracle verdict."""
 
 from __future__ import annotations
 
@@ -69,32 +63,16 @@ def auto_floor(
     is_cancelled: Optional[Callable[[], bool]] = None,
     region_filter: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Automated oracle-arbitrated variance-floor selection → single verdict.
+    """Run the variance-floor analysis and write its verdict and report.
 
-    ``region_filter``: the region view filter the reference dump is read
-    through; ``None`` reuses the one recorded beside ``variance_path``. When
-    active the verdict carries it (hit offsets are filtered-view offsets).
+    Read the reference in the region view saved with the variance
+    unless a filter is supplied. The result includes an active filter
+    because it changes the hit offsets. Supply key material for an
+    encrypted Memory Slice reference.
 
-    Mirrors ``cli._cmd_auto_floor`` but takes paths/params: a ``variance.npy``
-    (as produced by ``consensus``), a reference dump/bytes file (opened via
-    ``open_dump``, truncated to the variance length), a BYO oracle, and
-    ``num_dumps``. Writes ``verdict.json`` + ``report.md`` into ``output_dir``
-    and returns the verdict dict.
-
-    The oracle's configuration arrives as ``oracle_config_path`` (a TOML file,
-    the CLI route) or as the already-parsed ``oracle_config`` mapping (the web
-    pipeline's escalate stage, which reads it off the armed registry entry).
-    The dict wins when both are given.
-
-    Encrypted ``.msl`` references are decrypted when key material is supplied.
-
-    ``neighborhood_pad`` (default 64 bytes per side) sets the context width
-    attached to a recovered hit — the same knob ``brute_force`` exposes, and the
-    same pinned default, because it reaches every emitted artifact.
-
-    ``on_progress`` / ``is_cancelled`` are optional surface hooks; unset they
-    are no-ops (byte-identical CLI/MCP behaviour). Progress mirrors the web's
-    ``escalate`` stage (the pipeline's floor-free fall-through).
+    Supply an oracle and either inline configuration or a TOML
+    configuration file. Inline configuration has priority. Set
+    *neighborhood_pad* to control the context on either side of a hit.
     """
     from memdiver.app.reports import write_auto_floor_artifacts
     from memdiver.app.composition import open_dump

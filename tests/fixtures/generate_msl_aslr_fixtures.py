@@ -52,13 +52,7 @@ def _det_uuid() -> bytes:
 
 def _build_memory_region_mixed(base_addr, num_pages, page_state_map,
                                page_data):
-    """Build Memory Region block with a caller-supplied page state bitmap.
-
-    Unlike the standard ``_build_memory_region`` (which hardcodes all
-    pages as CAPTURED), this variant accepts arbitrary page state bytes
-    so tests can model partial captures (e.g. page 0 CAPTURED, page 1
-    FAILED).
-    """
+    """Build a Memory Region block with the supplied page-state bitmap."""
     region_size = num_pages * PAGE_SIZE
     bitmap_padded = _pad8(((num_pages * 2) + 7) // 8)
     psm = page_state_map.ljust(bitmap_padded, b"\x00")
@@ -75,15 +69,10 @@ def _build_memory_region_mixed(base_addr, num_pages, page_state_map,
 
 def _build_single_run(run_num, module_base, heap_base, pad_byte,
                       extra_base=None):
-    """Assemble one complete MSL blob for a single ASLR-shifted run.
+    """Build one ASLR-shifted MSL capture.
 
-    ``extra_base`` — when given, a second, one-page, all-CAPTURED region is
-    emitted at that virtual address. It exists so the pair has TWO regions
-    that move by DIFFERENT amounts between runs: with a single region the
-    va-view span starts at the heap base in both runs, and every
-    coordinate question has the same answer whether you reason per-region
-    or per-dump. A second region with its own shift makes those two answers
-    diverge, which is what a slab->VA mapping has to get right.
+    Set ``extra_base`` to add a one-page captured region. The pair
+    can then exercise two regions with different relocation deltas.
     """
     global _RNG
     # Deterministic per-run UUID stream (seed 99 + run_num)
@@ -132,11 +121,10 @@ def _build_single_run(run_num, module_base, heap_base, pad_byte,
 
 
 def generate_aslr_msl_pair(extra_region: bool = False):
-    """Return ``(run1_bytes, run2_bytes)`` — two ASLR-shifted MSL blobs.
+    """Build two captures with different virtual module addresses.
 
-    With ``extra_region=True`` each run carries a second one-page region
-    (see :func:`_build_single_run`) whose run-to-run shift differs from the
-    heap's. Default False keeps every existing caller byte-identical.
+    Set ``extra_region=True`` to add a second region with a different
+    relocation delta from the heap.
     """
     extra1 = EXTRA_BASE_RUN1 if extra_region else None
     extra2 = EXTRA_BASE_RUN2 if extra_region else None

@@ -1,16 +1,8 @@
-"""Task progress WebSocket + HTTP events backfill.
+"""Replay and stream task progress events.
 
-Two entry points share the same :class:`ProgressBus`:
-
-* ``WebSocket /ws/tasks/{task_id}?since=<seq>`` — replay retained events
-  newer than ``since``, then stream live updates until ``done``/``error``.
-* ``GET /api/tasks/{task_id}/events?since=<seq>`` — HTTP fallback used on
-  reconnect when the ring buffer has already rolled past the client's
-  last seen seq. Returns the full retained slice in one shot.
-
-Both contract with the :class:`TaskManager` singleton installed in the
-FastAPI lifespan; if it's not initialized yet (e.g. during tests that
-skip startup) the endpoints return an explicit 503 so clients don't hang.
+The WebSocket replays available events after the requested sequence
+and streams live events until the task finishes or the client leaves.
+The HTTP backfill route returns the available replay in one response.
 """
 
 from __future__ import annotations
@@ -38,14 +30,10 @@ router = APIRouter(tags=["progress"])
 
 
 def _record_terminal_frame(record: TaskRecord, since: int) -> dict:
-    """The terminal frame of a task that ended with no bus history to replay.
+    """Create a terminal event from a persisted task record.
 
-    A task that ended in an EARLIER server life is known from its record only:
-    without this frame its socket parked on ``subscribe`` forever -- a UI
-    following the job showed it running for good, and the parked socket held
-    uvicorn's graceful shutdown for ``web_graceful_timeout_s``. It is a full
-    :class:`Event` (``seq`` after the client's ``since``, ``ts``): the client
-    drops a frame without them as malformed.
+    Use the following sequence number and the current timestamp. Include
+    the saved run summary or error data when available.
     """
     if record.status is TaskStatus.SUCCEEDED:
         # The persisted run summary (escalation verdict / emit refusal) rides
@@ -62,22 +50,14 @@ def _record_terminal_frame(record: TaskRecord, since: int) -> dict:
 
 
 def _error_frame(task_id: str, error: str, since: int) -> dict:
-    """A full :class:`Event` error frame (``seq`` after *since*, ``ts``) for a refusal.
-
-    The client drops a frame without ``seq``/``ts`` as malformed, so the
-    refusals sent before any event exists carry them like every other frame.
-    """
+    """Build an error event with a sequence after *since* and the current timestamp."""
     event = Event(task_id=task_id, type="error", error=error)
     event.seq, event.ts = since + 1, time.time()
     return event.to_dict()
 
 
 async def _stream_live(websocket: WebSocket, subscription, since: int) -> None:
-    """Forward live events until a terminal one (or until ``subscribe`` ends).
-
-    The subscription was attached before the replay, so it also holds the
-    events the replay already sent: skip every ``seq <= since``.
-    """
+    """Send newer live events until a terminal event or subscription end."""
     async for event in subscription:
         if event.seq <= since:
             continue
@@ -87,22 +67,16 @@ async def _stream_live(websocket: WebSocket, subscription, since: int) -> None:
 
 
 async def _until_disconnect(websocket: WebSocket) -> None:
-    """Return once the client is gone -- which is also how uvicorn's shutdown shows.
-
-    uvicorn closes every open WebSocket (code 1012) when it starts shutting
-    down and then WAITS for the handlers (fact 4 of ``api.services.task_manager``).
-    A handler parked on ``bus.subscribe`` for a still-running task never saw
-    that close, so one open browser tab held the whole graceful shutdown -- and
-    the running job, whose cancel only comes from the lifespan teardown after
-    it -- for ``web_graceful_timeout_s``. The client sends nothing, so any
-    other message is ignored.
-    """
+    """Wait until the WebSocket reports that the client disconnected."""
     while (await websocket.receive())["type"] != "websocket.disconnect":
         pass
 
 
 async def _stream_until_disconnect(websocket: WebSocket, subscription, since: int) -> bool:
-    """Stream live events, racing a disconnect; True when the stream ended first."""
+    """Stream until the subscription ends or the client disconnects.
+
+    Return true if the stream finished first.
+    """
     stream = asyncio.ensure_future(_stream_live(websocket, subscription, since))
     gone = asyncio.ensure_future(_until_disconnect(websocket))
     try:
@@ -120,7 +94,11 @@ async def _stream_until_disconnect(websocket: WebSocket, subscription, since: in
 
 
 async def _send_replay(websocket: WebSocket, bus, task_id: str, since: int) -> tuple:
-    """Send the retained events after *since*; ``(last seq sent, ended on a terminal event)``."""
+    """Replay retained events after *since*.
+
+    Return the last sequence sent and whether replay reached a terminal
+    event.
+    """
     for backlog in bus.replay(task_id, since_seq=since):
         await websocket.send_json(backlog.to_dict())
         since = max(since, backlog.seq)
@@ -133,20 +111,12 @@ async def _send_replay(websocket: WebSocket, bus, task_id: str, since: int) -> t
 async def ws_task_progress(
     websocket: WebSocket, task_id: str, since: int = 0, token: str | None = None
 ):
-    """Stream task progress events over a WebSocket.
+    """Replay and stream task progress events over a WebSocket.
 
-    Protocol:
-    1. Server accepts and immediately replays every event in the ring
-       buffer whose ``seq > since``.
-    2. Then streams live events until a terminal ``done`` / ``error``.
-    3. Closes the socket after the terminal event (client should
-       reconnect with the latest ``seq`` if they need to resubscribe).
-
-    Auth: browsers cannot set WebSocket handshake headers, so when
-    ``MEMDIVER_API_TOKEN`` is configured this endpoint takes the token via a
-    ``?token=`` query param instead of the ``Authorization``/``X-API-Key``
-    headers the HTTP routes use. A missing or mismatched token closes the
-    socket with code 1008 (policy violation) right after accepting.
+    If an API token is configured, supply it as the ``token`` query
+    parameter. A token mismatch closes the connection with code 1008.
+    Use ``since`` to resume after a sequence number. For a terminal task
+    without a retained terminal event, return one from the task record.
     """
     await websocket.accept()
     settings = get_settings()
@@ -204,10 +174,9 @@ async def ws_task_progress(
 
 @router.get("/api/tasks/{task_id}/events")
 def http_task_events(task_id: str, since: int = 0):
-    """HTTP backfill for clients whose ``since`` is older than the ring.
+    """Return retained events after *since* in ascending sequence order.
 
-    Returns a list of ``Event`` dicts ordered by seq ascending. Empty
-    list when the task is unknown or there are no newer events.
+    Return an empty list when there are no matching events.
     """
     manager = _manager_or_503()
     bus = manager.progress_bus

@@ -1,4 +1,4 @@
-"""Entropy change-point detection using CUSUM for finding key-material plateaus."""
+"""Find candidate key regions from changes in sliding-window entropy."""
 
 from bisect import bisect_left, bisect_right
 from typing import Dict, List, Optional, Sequence, Tuple
@@ -46,11 +46,10 @@ class ChangePointAlgorithm(BaseAlgorithm):
         threshold: float = 0.8,
         drift: float = 0.05,
     ) -> List[Tuple[int, str, float]]:
-        """Detect change points using gradient CUSUM.
+        """Detect rises and falls with a cumulative sum of entropy changes.
 
-        Reports the onset offset (not detection offset) for each edge.
-        Returns list of (offset, direction, cusum_value) tuples where
-        direction is "up" (rising) or "down" (falling).
+        Return the onset offset, direction (``"up"`` or ``"down"``), and
+        cumulative sum at detection for each edge.
         """
         if len(profile) < 2:
             return []
@@ -120,10 +119,11 @@ class ChangePointAlgorithm(BaseAlgorithm):
         plateau_widths: List[int],
         window: int,
     ) -> List[Match]:
-        """Pair rising/falling edges into key-sized high-entropy plateaus.
+        """Pair adjacent rising and falling edges into candidate key regions.
 
-        Accepts pairs whose span matches a target key width (adjusted for
-        window smearing) and whose mean entropy exceeds the threshold.
+        Check the span against each target width, with and without the
+        additional width from the sliding window. Keep pairs whose mean
+        entropy meets the threshold.
         """
         sorted_offsets, sorted_entropies = self._sorted_profile_columns(profile)
 
@@ -210,14 +210,14 @@ class ChangePointAlgorithm(BaseAlgorithm):
     def estimate_working_set(self, size: int,
                              context: Optional[AnalysisContext] = None,
                              sample: Optional[Sequence[bytes]] = None) -> int:
-        """Entropy profile (16 B/position) + one profile slab of temporaries."""
+        """Estimate bytes for the entropy profile and one block of temporaries."""
         extra = context.extra if context is not None else {}
         return working_set.entropy_profile_bytes(
             size, extra.get("window", self.DEFAULT_WINDOW),
             extra.get("step", self.DEFAULT_STEP))
 
     def run(self, dump_data: bytes, context: AnalysisContext) -> AlgorithmResult:
-        """Run CUSUM change-point detection. Parameters from context.extra."""
+        """Find candidate regions with the settings in ``context.extra``."""
         window = context.extra.get("window", self.DEFAULT_WINDOW)
         step = context.extra.get("step", self.DEFAULT_STEP)
         entropy_threshold = context.extra.get(

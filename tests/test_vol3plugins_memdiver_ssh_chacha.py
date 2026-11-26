@@ -1,17 +1,9 @@
-"""G3a: ``memdiver.ssh`` proves chacha20-poly1305@openssh.com keys from memory alone, and
-takes the role (client/server) and the direction from structure.
+"""Check OpenSSH and dropbear ChaCha20-Poly1305 results in synthetic memory.
 
-Synthetic process memory, built with an INDEPENDENT ChaCha20/Poly1305 (``cryptography``):
-
-* an OpenSSL 3 ``PROV_CHACHA20_CTX`` per half beside an OpenSSH ``newkeys``/``sshenc``
-  (Tier B) and libtomcrypt ``chacha_state`` pairs with a valid key-stream tail (Dropbear,
-  Tier C) -> ``oracle:derived-state`` (``chacha20-keystream:<layout>``);
-* a leftover wire packet (or Dropbear's in-place decrypted one) -> ``oracle:packet-residue``
-  (mode P);
-* one half only, nothing, or a key one bit off -> ``unverified``, never ``rejected``;
-* ``session_state.server_side`` + the cipher contexts' encrypt flags -> the role, also with
-  no process name (a ``.msl`` slice); Dropbear's ``ses.keys`` -> recv/trans;
-* AES/HMAC rows keep their exact detail; the NEWKEYS keylog MODE follows the role.
+Use independent cryptography fixtures to check the key-stream and
+packet evidence. Missing or incomplete evidence leaves an unverified
+result. Check how process structures provide the role and direction,
+and how the role selects the NEWKEYS keylog mode.
 """
 import random
 import struct
@@ -287,7 +279,7 @@ def _modes(lines):
 
 
 def test_newkeys_mode_of_c2s_is_out_for_a_client_and_in_for_a_server():
-    """Regression: c2s used to be MODE OUT whatever the role -- wrong for every sshd row."""
+    """Set SSH traffic direction from the local client or server role."""
     out, inn = KEY_OUT.hex()[:8], KEY_IN.hex()[:8]
     assert _modes(E.openssh_newkeys_lines(_keylog_rows(), 1, "client")) == {out: "OUT",
                                                                             inn: "IN"}

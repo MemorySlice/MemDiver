@@ -1,10 +1,4 @@
-"""Tests for the framework-agnostic UI rendering adapters.
-
-``ui/adapters.py`` was reduced to marimo + raw after nicegui was retired; these
-tests pin the resolution + passthrough behaviour so the raw path (the only one
-guaranteed available in CI, where neither UI framework is installed) stays
-byte-identical and no removed-framework branch resurfaces.
-"""
+"""Check adapter selection and passthrough for raw output and Marimo."""
 
 from memdiver.ui import adapters
 

@@ -1,11 +1,4 @@
-"""CLI parsers: consensus and its begin / add / finalize / window / reference / regions / anchor variants.
-
-Moved verbatim out of ``cli.main._build_parser`` (H12 move-only split);
-``add_consensus_parsers`` adds them to the top-level subparsers in their
-historical order.
-Parser defaults are imported from their producers so the flags advertise the
-SAME numbers/names the library applies.
-"""
+"""Register the batch and incremental consensus commands."""
 
 # The region-page defaults live with the producer, so `--limit`'s help text
 # and its cap cannot drift from the page the producer actually serves.
@@ -30,7 +23,7 @@ from ..consensus import add_region_filter_arguments
 
 
 def add_consensus_parsers(sub) -> None:
-    """Add this family's subcommands to *sub*, in their historical order."""
+    """Add these commands to *sub* in CLI help order."""
     # consensus
     cs = sub.add_parser("consensus", help="Build consensus matrix from dumps",
                         parents=[_decrypt_parent_parser()])

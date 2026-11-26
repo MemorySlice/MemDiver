@@ -60,56 +60,20 @@ class YaraExporter:
         key_offset: Optional[int] = None,
         key_length: Optional[int] = None,
     ) -> str:
-        """Export a pattern dict as a YARA rule string.
+        """Export the byte pattern as a YARA rule.
 
-        Every caller-supplied value reaches a position where YARA's grammar is
-        strict, so each is normalised here rather than trusted: *rule_name* and
-        *tags* become identifiers (see :func:`_sanitize_identifier`),
-        *description* is escaped for a double-quoted meta string (see
-        :func:`_escape_meta`), and the integer metas are coerced and clamped
-        (see :func:`_meta_int`). An unknown ``pattern['length']`` omits the
-        ``pattern_length`` meta line entirely rather than emitting ``0``, for
-        the reason spelled out at the meta block below.
+        Supply hex byte pairs and ``??`` wildcards in ``wildcard_pattern``.
+        An invalid token raises ``ValueError``. An all-wildcard pattern logs
+        a warning and still produces a rule.
 
-        The hex byte string is the one input that cannot be *normalised* into
-        something meaningful -- a malformed token stream has no correct
-        interpretation -- so it is VALIDATED instead and a bad one raises
-        ``ValueError`` (see :func:`_normalize_wildcard_pattern`). That is
-        deliberate: silently repairing it would ship a detector matching bytes
-        the caller never asked for.
+        The exporter sanitizes the rule name and tags, escapes the
+        description, and converts numeric metadata to YARA integers.
+        A missing or nonpositive pattern length omits ``pattern_length``.
+        Supply ``key_offset`` relative to the pattern start and
+        ``key_length`` as a byte count to include those metadata fields.
 
-        Args:
-            pattern: Pattern dict from PatternGenerator.generate().
-            rule_name: YARA rule name (defaults to the pattern name).
-                Sanitized either way -- HTTP and CLI callers pass user text
-                straight through.
-            description: Rule description. Escaped, not trusted.
-            tags: Optional YARA tags. Each is sanitized to an identifier;
-                blank entries, reserved words and duplicates are dropped.
-            key_offset: Offset of the key bytes *within* the pattern, emitted
-                as a ``key_offset`` meta line when supplied. Omitted entirely
-                when None so an existing rule's meta block is unchanged.
-            key_length: Length of the key bytes, emitted as a ``key_length``
-                meta line when supplied.
-
-        Returns:
-            YARA rule as a string.
-
-        Raises:
-            ValueError: ``wildcard_pattern`` is missing, is not a string, or
-                holds a token that is neither a hex byte pair nor ``??``. A
-                malformed byte string has no valid interpretation, so it is
-                rejected rather than repaired. An all-``??`` pattern is NOT
-                rejected -- it is a legitimate (if degenerate) request via a
-                zero minimum-static-ratio, and is warned about instead; see
-                :func:`_normalize_wildcard_pattern`.
-
-        Note:
-            libyara's lexer bounds a string literal at a few kilobytes, so a
-            description longer than that cannot be represented at all; this
-            function escapes but deliberately does not truncate, so an
-            extreme description surfaces as a compile error rather than as
-            silently lost text.
+        The exporter returns rule text. The caller can compile it to
+        check limits that depend on the installed YARA version.
         """
         name = _sanitize_identifier(rule_name or pattern.get("name", "memdiver_pattern"))
         desc = description or f"MemDiver pattern: {pattern.get('name', 'unknown')}"
@@ -234,20 +198,10 @@ def key_locator_from_pattern(
 
 
 def _coerce_meta_int(value: Any) -> Optional[int]:
-    """Return *value* as an ``int``, or ``None`` if it is not integral.
+    """Return the result of integer conversion, or ``None`` if it fails.
 
-    The INPUT-side counterpart of :func:`_meta_int`, and deliberately a
-    different function rather than a shared one: the two answer different
-    questions and so have different return types. This one decides *whether* a
-    meta line should exist at all (``None`` => omit it, because a locator we
-    cannot read is better left unstated than guessed), while
-    :func:`_meta_int` makes a line that IS being emitted syntactically safe
-    (always an ``int``, clamped to YARA's signed-64-bit meta range). A value
-    read here therefore still passes through :func:`_meta_int` on emission.
-
-    ``bool`` is excluded explicitly because ``isinstance(True, int)`` holds in
-    Python, and ``key_offset = true`` in a JSON body is a caller error rather
-    than the offset 1.
+    Treat booleans and ``None`` as absent. A float accepted by
+    ``int()`` is truncated toward zero.
     """
     if value is None or isinstance(value, bool):
         return None
@@ -303,22 +257,10 @@ _WILDCARD_TOKEN = re.compile(r"\A(?:[0-9A-Fa-f]{2}|\?\?)\Z")
 
 
 def _normalize_wildcard_pattern(wildcard: object) -> str:
-    """Validate a space-separated hex/``??`` token stream; return it uppercased.
+    """Return an uppercase string of hex bytes and wildcards.
 
-    Unlike every other input to :meth:`YaraExporter.export`, a malformed byte
-    string has no correct normalisation -- guessing at one would emit a detector
-    that matches bytes the caller never asked for -- so this raises instead.
-
-    An all-``??`` pattern is WARNED about but allowed. It compiles and matches
-    every buffer of its length -- a 100%-false-positive detector -- but a caller
-    only reaches that state by explicitly asking for it: the CLI's
-    ``min-static-ratio`` knob accepts ``0.0`` precisely to permit a
-    fully-volatile region, and ``tests/test_aes_e2e.py`` exercises that path on
-    a real dump whose key bytes differ in every capture. Refusing here would
-    override an explicit operator decision and break a shipped workflow, so the
-    honest behaviour is to make the degeneracy loud rather than fatal. Genuinely
-    MALFORMED input still raises, because a bad token stream has no valid
-    interpretation and no flag authorises it.
+    Raise ``ValueError`` for missing or malformed text. If every token is
+    a wildcard, log that the rule can match at any offset with enough bytes.
     """
     if not isinstance(wildcard, str) or not wildcard.strip():
         raise ValueError(
@@ -348,18 +290,10 @@ _META_INT_MAX = 2 ** 63 - 1
 
 
 def _meta_int(value: object) -> int:
-    """Coerce *value* to a YARA-emittable integer meta, never raising.
+    """Convert a value to an integer for YARA metadata.
 
-    The EMISSION-side counterpart of :func:`_coerce_meta_int` -- see that
-    function for why the two are separate and how they compose.
-
-    The integer metas (``pattern_length``, ``key_offset``, ``key_length``) are
-    emitted unquoted, so YARA needs a bare integer literal. ``export`` takes an
-    untyped, caller-supplied ``pattern`` dict, so a value can legitimately be a
-    string, ``None``, a float, or wider than YARA's signed 64-bit meta range --
-    each of which used to emit a rule that fails to compile on the analyst's
-    machine rather than here. Unparseable values become ``0`` (an honest "not
-    known" for a length/offset) and out-of-range values clamp.
+    Return zero on type or value conversion errors. Clamp parsed values
+    to the range from ``-(2**63 - 1)`` to ``2**63 - 1``.
     """
     try:
         parsed = int(value)  # type: ignore[call-overload]

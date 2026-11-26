@@ -1,4 +1,4 @@
-"""Regression tests for the two bare-path routes the SPA catch-all used to eat.
+"""Check that the notebook redirect and mount take precedence over the SPA.
 
 Both routes exist because ``api/main.py`` mounts the React bundle at ``"/"``.
 That mount matches *every* path, so anything not claimed by an earlier route
@@ -30,7 +30,7 @@ def client() -> TestClient:
 
 
 def test_bare_notebook_path_redirects_to_the_mount(client: TestClient) -> None:
-    """``/notebook`` must reach the notebook, not the bundle's 404."""
+    """Redirect the bare notebook path to the mounted notebook."""
     response = client.get("/notebook", follow_redirects=False)
 
     assert response.status_code in (307, 308)
@@ -38,7 +38,7 @@ def test_bare_notebook_path_redirects_to_the_mount(client: TestClient) -> None:
 
 
 def test_notebook_mount_serves_the_notebook(client: TestClient) -> None:
-    """The redirect target is real -- guards against redirecting into a 404."""
+    """Serve the notebook from the redirect target."""
     assert client.get("/notebook/", follow_redirects=False).status_code == 200
 
 
@@ -66,7 +66,7 @@ def test_favicon_is_served_rather_than_404ing(client: TestClient) -> None:
 
 
 def test_broken_marimo_install_is_not_reported_as_missing(monkeypatch) -> None:
-    """An ImportError raised *inside* marimo is a broken install, not an absent one.
+    """Report the internal import error from a broken Marimo installation.
 
     CI once resolved an old marimo whose server imported a ``websockets`` name
     the installed websockets lacked; the blanket ``except ImportError`` turned

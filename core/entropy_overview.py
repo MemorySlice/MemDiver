@@ -17,15 +17,12 @@ slabs, and returns:
 
 Accuracy contract
 -----------------
-Every window first gets :func:`~memdiver.core.entropy_window.sliding_entropy_estimate`
-(the fixed-point O(1)-per-byte estimate ``entropy_scan`` uses; error below
-~1e-12, guaranteed <= ``ESTIMATE_TOLERANCE`` = 1e-9). The **envelope and the
-stats are computed from the estimates** (display values). **Region membership
-is exact**: a window whose estimate is within ``ESTIMATE_TOLERANCE`` of the
-threshold is re-evaluated with :func:`~memdiver.core.entropy.window_entropies`
-(the bit-exact ``compute_entropy_profile`` float), the same estimate-first
-decision ``entropy_scan`` makes. A region's ``mean_entropy`` is the mean of
-its windows' estimates (within 1e-9 of the exact mean).
+For supported window sizes, the overview uses a fixed-point estimate
+for the displayed window statistics and regional means. The estimate is
+within ``ESTIMATE_TOLERANCE`` (1e-9) of the exact window entropy.
+The scan recomputes near-threshold windows exactly to decide region
+membership. For other window sizes, it uses exact entropy throughout.
+The whole-input entropy comes from the byte histogram.
 
 Memory: one read slab (``slab_bytes`` + ``window - 1``) plus, per worker, the
 estimate scratch of one sub-slab (~128 B per position, ~16 MiB at the default
@@ -212,7 +209,7 @@ def _exact_mask(arr: np.ndarray, estimates: np.ndarray, window: int,
 
 def _dense_position_ranges(arr: np.ndarray, window: int,
                            block: int = ZERO_BLOCK_BYTES) -> List[Tuple[int, int]]:
-    """Window-start ranges whose windows touch a nonzero byte of *arr*.
+    """Find window-start ranges that cover blocks with nonzero bytes.
 
     Every other window lies inside zero bytes and has entropy exactly 0.0
     (in the estimate and in the exact float alike). Nonzero bytes are found
@@ -256,7 +253,7 @@ def _window_values(arr: np.ndarray, window: int) -> np.ndarray:
 
 def _evaluate_subslab(arr: np.ndarray, first: int, window: int,
                       threshold: float) -> _SubslabResult:
-    """Estimates + exact above-threshold runs of the windows of *arr*."""
+    """Return window values and runs whose exact entropy meets the threshold."""
     values = _window_values(arr, window)
     if supports_estimate(window):
         mask = _exact_mask(arr, values, window, threshold)
@@ -398,7 +395,7 @@ def stream_entropy_overview(
     module docstring for what is returned and how exact each part is.
     *min_width* has :func:`~memdiver.core.entropy.find_high_entropy_regions`
     semantics (span of window starts, ``end`` exclusive); *join_gap* is
-    :func:`merge_close_runs`'s (1 = no merging). *sample_positions*
+    :func:`merge_close_runs`'s (1 joins touching runs only). *sample_positions*
     (ascending, in ``[0, positions)``) are window starts whose (estimated)
     entropy is also returned, for point samples of the profile.
     """

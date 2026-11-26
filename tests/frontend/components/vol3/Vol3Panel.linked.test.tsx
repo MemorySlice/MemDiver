@@ -130,6 +130,24 @@ describe("selection-linked results", () => {
     expect(screen.getAllByTestId("vol3-row")).toHaveLength(3);
   });
 
+  it("filters result text and reruns with the submitted arguments", async () => {
+    api.runVol3Plugin.mockResolvedValue(pslist());
+    await open();
+    await runFirstPlugin();
+    await screen.findAllByTestId("vol3-row");
+    const submitted = api.runVol3Plugin.mock.calls[0][0];
+
+    fireEvent.change(screen.getByRole("searchbox", { name: "Filter rows" }), { target: { value: " SSHD " } });
+    expect(screen.getAllByTestId("vol3-row")).toHaveLength(1);
+    fireEvent.click(screen.getByTestId("vol3-row"));
+    await waitFor(() => expect(useHexStore.getState().scrollToOffset).toHaveBeenCalledWith(0x3000));
+
+    fireEvent.change(screen.getByRole("textbox", { name: /pid/ }), { target: { value: "99" } });
+    fireEvent.click(screen.getByRole("button", { name: "Re-run" }));
+    await waitFor(() => expect(api.runVol3Plugin).toHaveBeenLastCalledWith(submitted));
+    expect(api.runVol3Plugin).toHaveBeenCalledTimes(2);
+  });
+
   it("prefills the pid argument from the selection, visibly, and sends it", async () => {
     api.runVol3Plugin.mockResolvedValue(pslist());
     useSelectionStore.getState().setPid(2);

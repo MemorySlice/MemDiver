@@ -1,14 +1,7 @@
-"""End-to-end tests for ``api.routers.experiment`` — the SPA experiment
-runner's ``POST /api/experiment/run`` endpoint.
+"""Test HTTP submission and input validation for experiment tasks.
 
-Uses the same TestClient(create_app()) pattern as
-``tests/test_api_analysis.py`` / ``tests/test_api_pipeline.py`` so the
-lifespan + TaskManager ProcessPool substrate is exercised here too.
-
-The happy-path test deliberately submits a non-existent target: the
-endpoint accepts it (the worker fails fast over the WebSocket per the
-endpoint docstring), so submission still returns 200 with a task_id.
-That keeps the test light — we never wait for the worker to finish.
+The app starts its normal task manager. The submission check covers the
+task ticket. Separate tests cover input and capture-backend validation.
 """
 
 from __future__ import annotations
@@ -55,12 +48,10 @@ def client(tmp_env):
 
 
 def test_experiment_happy_path(client, monkeypatch):
-    """POST a minimal experiment request and confirm task_id + early status.
+    """Submit an experiment and check its task ticket.
 
-    We do not wait for completion: spawning a real target is heavy and
-    the early contract we care about is "submit returns 200 with a
-    task_id and a non-terminal status". The bad target makes the worker
-    fail fast, which is the documented behaviour of the endpoint.
+    Assert HTTP 200, a task ID and a recognized status. The response can
+    already reflect a worker failure.
     """
     from memdiver.core.dump_driver import DumpOrchestrator, DumpToolInfo
 

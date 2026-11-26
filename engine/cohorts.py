@@ -1,9 +1,7 @@
-"""Experiment cohorts: group dumps by the ``cohort`` declared in ``meta.json``.
+"""Group captures by the cohort recorded with their runs.
 
-Runs of different experimental conditions (input length, secret reuse,
-lifecycle phase, held-out fresh executions) must never be merged into one
-variance accumulator. This module is the single place that knows how to tell
-which cohort a dump belongs to and to refuse an accidental mix.
+Use cohort names to keep experiment conditions separate. A missing
+cohort leaves the run unclassified.
 """
 
 from typing import Dict, List, Optional, Sequence
@@ -29,10 +27,11 @@ def group_by_cohort(dump_paths: Sequence[str]) -> Dict[Optional[str], List[str]]
 def require_single_cohort(
     dump_paths: Sequence[str], *, mixed_ok: bool = False
 ) -> Optional[str]:
-    """Return the single cohort of ``dump_paths`` or refuse a mix.
+    """Return the sole named cohort if exactly one is present.
 
-    Dumps without a cohort never cause a refusal. More than one distinct named
-    cohort raises ``cohort.mixed`` unless ``mixed_ok`` is set.
+    If several names are present, raise ``cohort.mixed`` unless
+    *mixed_ok* is true. If none is named, or a mix was allowed,
+    return ``None``.
     """
     named = {k: v for k, v in group_by_cohort(dump_paths).items() if k is not None}
     if len(named) > 1 and not mixed_ok:

@@ -1,19 +1,9 @@
-"""An oracle sample taken from a memory image's own page cache (no sidecar, no disk).
+"""Build a vault evidence sample from the captured page cache.
 
-A gocryptfs daemon inside a captured image has its vault's ciphertext file in
-the kernel page cache. This module finds the daemon's cipher dir from the
-image alone (``linux.psaux`` argv + ``linux.mountinfo`` FUSE source), lists
-the cached files under it (``linux.pagecache.Files``) and dumps one resident
-ciphertext file (plus ``gocryptfs.conf``) with ``linux.pagecache.InodePages
---dump``. The resulting directory is a vault sample the ``gocryptfs-gcm``
-format oracle accepts.
-
-Every vol run passes ``-p <memdiver>/vol3plugins``: stock ``linux.pagecache.*``
-returns zero rows on a 5-level-paging (LA57) image, silently and with exit 0,
-and the repo's stacker is what makes it work there.
-
-Nothing here raises into synthesis: every failure is a coded ``reason`` in the
-returned meta and the sample is ``None``.
+The supported vault type is gocryptfs. The result records how the
+vault directory was identified, the source inode, the reported page
+count, and any recovered metadata. If extraction fails, return a
+reason code and detail.
 """
 
 from __future__ import annotations
@@ -63,7 +53,7 @@ class _Failure(Exception):
 
 def make_vol_runner(image: "str | Path", isf: "str | Path", work: Path, cache_path: "str | Path",
                     *, vol_bin: Optional[str] = None) -> VolRunner:
-    """A :data:`VolRunner` over the real ``engine.vol3_subproc`` (private cache, ``-p vol3plugins``)."""
+    """Create a Volatility runner with the configured symbols, plugins, and cache."""
     from memdiver.app.vol3_synth import vol3_plugin_dir
     from memdiver.engine import vol3_subproc
 
@@ -87,7 +77,7 @@ def make_vol_runner(image: "str | Path", isf: "str | Path", work: Path, cache_pa
 
 
 def _symbol_dir(isf: "str | Path", work: Path) -> Path:
-    """A ``-s`` directory for *isf*: the dir itself, or a ``linux/`` dir linking the file."""
+    """Return a symbol directory or create one for the supplied ISF file."""
     isf = Path(isf).resolve()
     if isf.is_dir():
         return isf
@@ -132,7 +122,7 @@ def _sole_mount_source(mounts: Sequence[dict], kind: VaultKind) -> Optional[str]
 
 def find_cipher_dir(run: VolRunner, pid: int, kind: VaultKind,
                     commands: List[str]) -> Tuple[str, str]:
-    """``(cipher_dir, how)``: the mount source of the pid's FUSE mount, else its argv."""
+    """Resolve the cipher directory and report the source of that evidence."""
     ps_rows, command = run("linux.psaux", (), None)
     commands.append(command)
     row = _row_for_pid(ps_rows, pid)
@@ -158,7 +148,11 @@ def _is_resident_file(row: dict, prefix: str) -> bool:
 
 
 def resident_files(listing: Sequence[dict], cipher_dir: str) -> Dict[str, dict]:
-    """``{file name: listing row}`` of the fully cached regular files directly under *cipher_dir*."""
+    """Index regular files below the cipher directory by basename.
+
+    Require the reported cached page count to cover the inode page
+    count. If two matching rows share a basename, retain the last one.
+    """
     prefix = cipher_dir.rstrip("/") + "/"
     return {Path(r["FilePath"]).name: r for r in listing if _is_resident_file(r, prefix)}
 
@@ -188,7 +182,7 @@ def _place(dumped: Path, name: str, vault_dir: Path) -> Path:
 
 def _pick_and_dump(run: VolRunner, files: Dict[str, dict], kind: VaultKind, vault_dir: Path,
                    commands: List[str]) -> Tuple[str, dict, int]:
-    """Dump the smallest resident ciphertext file (and the kept metadata); ``(name, row, pages)``."""
+    """Use the first candidate, in ascending size order, with a readable page zero."""
     for row in _content_candidates(files, kind):
         name = Path(row["FilePath"]).name
         dumped, pages = _dump_inode(run, row, vault_dir.parent / f"{vault_dir.name}_dump", commands)
@@ -237,14 +231,11 @@ def vault_sample_from_image(
     out_dir: "str | Path", cache_path: "str | Path", vol_bin: Optional[str] = None,
     runner: Optional[VolRunner] = None,
 ) -> Tuple[Optional[Path], Dict[str, Any]]:
-    """Recover *pid*'s vault sample from *image*'s page cache: ``(sample_dir | None, meta)``.
+    """Return a vault sample directory and evidence metadata.
 
-    ``sample_dir`` holds the dumped ciphertext file (+ ``gocryptfs.conf`` when
-    cached): hand it to the format oracle as ``oracle_sample_path``. ``meta``
-    always has ``ok``, ``kind``, ``pid``, ``commands`` and ``vol``; on success
-    also ``path`` (in-image), ``file``, ``inode``, ``resident_pages``,
-    ``cipher_dir`` and ``cipher_dir_source``; on failure ``reason`` (a code) and
-    ``detail``. *runner* replaces the real vol runner (tests).
+    The sample includes cached ciphertext and any available configuration.
+    If no sample can be created, return ``None`` with a reason code and detail.
+    A supplied *runner* replaces the default Volatility runner.
     """
     meta: Dict[str, Any] = {"ok": False, "kind": kind, "pid": pid, "commands": [], "vol": None}
     try:

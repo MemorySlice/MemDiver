@@ -1,19 +1,10 @@
-"""Opt-in per-call result budget for MCP tool results (default OFF).
+"""Limit MCP tool results when a byte budget is configured.
 
-``MEMDIVER_MCP_RESULT_BUDGET=<bytes>`` makes :func:`budget_tool` wrap a tool so
-a result larger than the budget is deterministically shrunk and ALWAYS carries
-a top-level ``_result_budget`` marker (never a silent truncation). Unset / ``0``
--> the tool is returned unwrapped, so behaviour is byte-identical.
-
-Shrink order (JSON results): scalars are kept; every list keeps its first K
-items (largest K that fits, min 1) with ``<key>__truncated = {kept, total}``;
-nested dicts recurse one level; if K=1 still does not fit, the largest values
-become ``{"omitted_bytes": n}``. Structured errors (``error`` + ``code``) that
-fit the budget pass through byte-identical; an over-budget one keeps ``error`` /
-``code`` / small keys and has its long string fields truncated (``_result_budget``).
-
-Bound: ``returned_bytes <= max(budget, MIN_BUDGET)`` (UTF-8 bytes of the final
-string, metadata included). Imports no web framework and not the ``mcp`` SDK.
+Read the budget from ``MEMDIVER_MCP_RESULT_BUDGET``. Zero disables it.
+Oversized JSON results use an ``_result_budget`` object. The reducer
+first tries shorter list prefixes and then can replace large values
+with omission records. For an oversized structured error, it first
+tries shorter strings. For plain text, it appends a truncation marker.
 """
 
 from __future__ import annotations
@@ -35,7 +26,11 @@ _BASE_HINT = (
 
 
 def budget_from_env(environ: Optional[dict] = None) -> int:
-    """The configured budget in bytes (0 = off; junk / negative = off)."""
+    """Read the configured budget in bytes.
+
+    Clamp a positive value to at least 1,024 bytes. Invalid or nonpositive
+    values disable the budget.
+    """
     raw = (environ if environ is not None else os.environ).get(ENV_VAR, "")
     try:
         value = int(str(raw).strip() or 0)
@@ -88,7 +83,7 @@ def _omit_largest(node: dict, target: int) -> dict:
 
 
 def _fit(body: dict, target: int) -> dict:
-    """The largest-K list cap of ``body`` that fits ``target`` bytes."""
+    """Fit a JSON object by reducing lists or omitting large values."""
     longest = max([len(v) for v in body.values() if isinstance(v, list)]
                   + [len(x) for d in body.values() if isinstance(d, dict)
                      for x in d.values() if isinstance(x, list)] + [1])
@@ -145,8 +140,7 @@ def _cap_strings(node: Any, cap: int) -> Any:
 
 
 def _shrink_error(parsed: dict, text: str, budget: int, hint: str) -> str:
-    """A structured error over budget: keep ``error``/``code`` and the small keys,
-    cut the long string fields (error text can be attacker-influenced)."""
+    """Shorten strings in an oversized error before trying general reduction."""
     original = len(text.encode("utf-8"))
     meta = {"budget": budget, "original_bytes": original,
             "returned_bytes": 10 ** 9, "hint": hint}
@@ -174,7 +168,11 @@ def _shrink_text(text: str, budget: int) -> str:
 
 
 def apply_budget(result: Any, budget: int, hint: str) -> Any:
-    """``result`` unchanged when it fits; else the shrunk form (errors included)."""
+    """Reduce an oversized string result and mark the truncation.
+
+    Pass through non-string results, results within budget, and any result
+    when the budget is zero.
+    """
     if not budget or not isinstance(result, str):
         return result
     if len(result.encode("utf-8")) <= budget:
@@ -189,7 +187,7 @@ def apply_budget(result: Any, budget: int, hint: str) -> Any:
 
 
 def budget_tool(fn: Callable, budget: int) -> Callable:
-    """Wrap ``fn`` so its string result obeys ``budget`` (0 -> ``fn`` itself)."""
+    """Wrap a tool to apply the result budget. Zero returns the original tool."""
     if not budget:
         return fn
     hint = _hint(fn)

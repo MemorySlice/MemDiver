@@ -1,22 +1,9 @@
-"""Tests for the ``<uuid>.json`` sidecar that makes the oracle registry survive.
+"""Check how the oracle registry restores entries after a restart.
 
-Without it the registry is memory-only: a restart drops every config and arm
-state, orphans the ``.py`` files on disk, and makes the pipeline's stored
-``oracleId`` 404 mid-run -- with the wizard's Next button silently going dead
-because its entry vanished.
-
-The restore is deliberately *partial*, and each refusal is pinned below:
-
-* ``armed`` never survives a restart (it is an authorization act bound to a
-  sha the user saw, not cached state), but ``previously_armed`` tells the UI
-  to say "re-arm to run" instead of "your work is gone".
-* a ``.py`` whose bytes changed while the server was down is NOT adopted --
-  handing a tampered file an id the UI already trusts is the one thing the
-  stored sha exists to prevent.
-* rehydration must never IMPORT the oracle, which would execute every stored
-  user module at server boot with no user present and no sandbox probe.
-
-Fixture and naming style follows ``tests/test_api_oracles.py``.
+Restore saved configuration from the JSON sidecar. Preserve the
+previously-armed flag for the UI and require a new arm action before
+execution. Reject a file whose digest differs from the stored digest.
+Restoration must leave the stored oracle modules unexecuted.
 """
 
 from __future__ import annotations
@@ -187,12 +174,9 @@ def test_delete_removes_both_files(registry):
 
 
 def test_restart_restores_the_entry_unarmed(registry, oracle_dir, examples_dir):
-    """The 404 fix: the id keeps resolving, but arming does not carry over.
+    """Restore the oracle's metadata after a restart and require a new arm confirmation.
 
-    Arming is bound to a sha the user echoed back, it is the one place the
-    real config is replayed through the strict sandbox, and it is the gate
-    between "a .py sits in a directory" and "this process will exec it". A
-    restart invalidates all three; re-arming costs one click.
+    Check the original ID, digest, name, interface, and configuration.
     """
     entry = registry.upload(filename="s.py", content=ORACLE_SRC.encode())
     registry.set_config(entry.oracle_id, {"tag": "magic"})
@@ -310,14 +294,10 @@ def test_dangling_sidecar_without_its_py_is_skipped(
 
 
 def test_rehydrate_does_not_import_the_oracle_module(oracle_dir, examples_dir):
-    """The G10 guard: restoring metadata must never EXECUTE user code.
+    """Restore the recorded interface without importing the oracle module.
 
-    ``shape`` is stored precisely so rehydration does not have to call
-    ``_detect_shape``, which imports the module -- that would run every stored
-    oracle's top level at server boot, with no user present, no sandbox probe
-    and no one to see the result. A stored shape can only ever mislabel a
-    badge; ``load_oracle`` re-derives the real one every time the oracle is
-    actually run.
+    The test module would create a marker if imported. No marker
+    appears before or after the registry reads the entry.
     """
     marker = oracle_dir.parent / "IMPORTED"
     source = (

@@ -1,19 +1,15 @@
-"""M4 process side: ``memdiver.wireguard_go`` -- wireguard-go keys proven from memory alone.
+"""Check WireGuard-Go memory proofs and plugin exports.
 
-Synthetic memory built from the Go struct definitions (``device/device.go``,
-``noise-protocol.go``, ``keypair.go``; offsets written out independently of the engine's
-``GoLayout``) checks every verdict: proven, rejected, the PSK rule (bound / unverified),
-transport keys proven only by packet residue (O_pkt: data messages sealed with
-``cryptography``'s ChaCha20Poly1305), and the Noise chaining-key proof of ephemerals. The two format
-oracles and the X25519 helpers are tested here too, plus the plugin's exports under ``vol``
-on a synthetic ``.msl`` (skipped without a ``vol`` beside this interpreter).
+Build synthetic memory from the Go definitions independently of the
+parser layouts. Check identity, handshake, and transport verdicts.
+The transport tests require packet evidence and the PSK tests
+distinguish bound and unverified results. The suite also checks the
+format oracles and X25519 helpers.
 
-Corpus-gated: ``MEMDIVER_WG_GO_CORPUS`` (the rig's ``archive`` directory, see
-``tests/_wg_go_corpus.py``): EVERY dump of every wireguard-go run must prove the static key and
-the peer key, equal to the in-process keylog; transport keys equal the keylog, a key proven by
-O_pkt is the keylog's key of that direction (SEND via the remote index, RECV via the local
-one), no dump before ``pre_active`` proves one, and every run/role proves all four keys. Real-data claims under stock ``vol`` live in ``test_vol3plugins_corpus_gate.py``
-(C-WGGO1).
+If ``MEMDIVER_WG_GO_CORPUS`` is set, compare captured results with
+the recorded keylog by direction. No dump before ``pre_active`` may
+prove transport keys. Each run and role must prove all four keys.
+The separate C-WGGO1 claim uses stock Volatility.
 """
 import base64
 import hashlib

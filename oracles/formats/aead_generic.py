@@ -2,8 +2,8 @@
 
 The candidate is an AEAD key (or, with ``kdf="hkdf-sha256"``, the input keying material it
 is derived from). The evidence is one sealed message the software wrote with that key:
-nonce, associated data and ``ciphertext || tag``. A tag that verifies is the proof; a wrong
-key passes a 16-byte tag with probability 2**-128.
+nonce, associated data and ``ciphertext || tag``. A tag that verifies is the proof; an independent wrong key has a small probability of matching
+an intact tag. The probability depends on the tag length.
 
 Algorithms: ``aes-gcm`` (16/24/32-byte keys, any nonce length >= 8, tags of 12..16 bytes),
 ``chacha20-poly1305`` (32-byte key, 12-byte nonce, RFC 8439) and ``xchacha20-poly1305``

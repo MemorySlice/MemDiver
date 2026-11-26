@@ -1,16 +1,4 @@
-"""TaskManager worker entry for the slow ``image.*`` capabilities.
-
-``image_profile`` (pakunoda maps the whole image), ``image_open_view`` (first
-sha256 of a multi-GB file) and ``image_extract_process`` (walks every VMA) and ``case_export`` (walks a view's
-runs / an ``.msl``'s heap) run
-as jobs on REST. One top-level runner dispatches on ``params["job"]`` and reuses
-the shared producers, so the job result is exactly the producer payload; it is
-written as the ``image_result`` artifact (``image/result.json``) and also sent
-as the terminal ``summary``.
-
-The function stays top-level and imports lazily so the spawn worker can pickle
-it and an import problem surfaces as a reported task failure.
-"""
+"""Dispatch image, extraction, symbol, and case export jobs."""
 
 from __future__ import annotations
 
@@ -19,7 +7,7 @@ from typing import Any, Dict
 from memdiver.app.pipeline.artifact_paths import task_result_artifact
 
 STAGE = "image"
-JOBS = ("profile", "open_view", "extract_process", "case_export", "isf_probe", "isf_try",
+JOBS = ("profile", "open_view", "extract_process", "capture_folder", "extract_folder", "case_export", "isf_probe", "isf_try",
         "code_evidence", "siblings", "sibling_diff")
 
 
@@ -32,20 +20,36 @@ def _pakunoda_progress(ctx):
 
 
 def _job_controls(job: str, ctx) -> Dict[str, Any]:
-    """Job controls: profile and the ISF jobs take progress + cancel (same event shape)."""
+    """Provide each supported job with its progress and cancellation callbacks.
+
+    Profile and symbol jobs report phase and elapsed time. Folder
+    jobs report progress for each capture.
+    """
     if job == "profile":
         return {"progress": _pakunoda_progress(ctx), "cancel": ctx.is_cancelled}
     if job in ("isf_probe", "isf_try"):
         return {"progress": _pakunoda_progress(ctx), "cancel": ctx.is_cancelled}
+    if job == "extract_folder":
+        def extraction_progress(pct: float, name: str, capture: dict) -> None:
+            ctx.emit("progress", stage=STAGE, pct=pct, msg=name, extra={"capture": capture})
+        return {"progress": extraction_progress, "cancel": ctx.is_cancelled}
+    if job == "capture_folder":
+        def progress(pct: float, name: str) -> None:
+            ctx.emit("progress", stage=STAGE, pct=pct, msg=name)
+        return {"progress": progress, "cancel": ctx.is_cancelled}
     return {}
 
 
 def _call_producer(job: str, args: Dict[str, Any], **controls: Any) -> Dict[str, Any]:
+    if job == "extract_folder":
+        from memdiver.app.image_folder_extract import extract_image_folder
+        return dict(extract_image_folder(**args, **controls).payload)
     from memdiver.app import (tools_case, tools_code_evidence, tools_image, tools_isf,
                               tools_sibling_diff)
     producers = {"code_evidence": tools_code_evidence.code_evidence_result,
 "profile": tools_image.image_profile_result,
                  "open_view": tools_image.image_open_view_result,
+                 "capture_folder": tools_image.image_capture_folder_result,
                  "extract_process": tools_image.image_extract_process_result,
                  "siblings": tools_image.image_siblings_result,
                  "sibling_diff": tools_sibling_diff.sibling_diff_result,

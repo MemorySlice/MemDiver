@@ -31,13 +31,13 @@ def _det_uuid() -> bytes:
 
 
 def _pack_padded_str(s: str) -> bytes:
-    """Null-terminate and pad string to 8-byte alignment."""
+    """Append a NUL byte and pad the string to an 8-byte boundary."""
     raw = s.encode("utf-8") + b"\x00"
     return raw.ljust(_pad8(len(raw)), b"\x00")
 
 
 def _build_block(block_type, payload, block_uuid=None, parent_uuid=None):
-    """Build a complete block: 80-byte header + payload."""
+    """Prepend an 80-byte MSL block header to the payload."""
     if block_uuid is None:
         block_uuid = _det_uuid()
     if parent_uuid is None:
@@ -612,7 +612,7 @@ def _build_end_of_capture(acq_end_ns, block_count=0):
     Pass ``_count_blocks(blob) + 1`` from an assembler to make it exact.
 
     The 32-byte file_hash slot is intentionally left as zeros for the
-    raw struct.pack fixture path: these fixtures don't exercise the
+    raw struct.pack fixture path: these fixtures do not exercise the
     file-hash finalization performed by MslWriter.write(), so a zero
     digest is acceptable here (verify_chain treats an all-zero FileHash
     as a warning only). Tests that need a real file_hash should
@@ -624,10 +624,11 @@ def _build_end_of_capture(acq_end_ns, block_count=0):
 
 
 def generate_msl_file() -> bytes:
-    """Build a complete valid MSL binary blob with test data.
+    """Build a deterministic MSL fixture for block and decoder tests.
 
-    Contains: file header, process identity block, memory region block
-    (1 page of deterministic data), key hint block, end-of-capture block.
+    Include one captured page, a key hint, process and module metadata,
+    a VAS map, and table blocks. Include synthetic extension blocks for
+    decoder round trips. Finish the capture and fill the hash chain.
     """
     global _RNG
     _RNG = random.Random(42)

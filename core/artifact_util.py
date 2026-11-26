@@ -1,10 +1,4 @@
-"""Shared artifact hashing/registration helpers for TaskManager worker runners.
-
-Extracted from :mod:`app.pipeline.pipeline_runner` (P3.2 dedup) so every
-worker runner (pipeline, batch, analysis, experiment) and :mod:`engine.oracle`
-share one bounded-memory sha256 implementation and one artifact-spec shape,
-instead of each maintaining its own (occasionally OOM-risky) copy.
-"""
+"""Hash, register, and atomically replace analysis artifact files."""
 
 from __future__ import annotations
 
@@ -20,36 +14,14 @@ logger = logging.getLogger("memdiver.core.artifact_util")
 
 @runtime_checkable
 class ArtifactRegistrationSink(Protocol):
-    """An ``artifacts`` list that also wants to *observe* each registration.
-
-    :func:`register_artifact` is the one place in the codebase where an
-    artifact becomes real (written, sized, hashed, and appended). Anything
-    that needs to react to that — a live progress stream, an audit log — wants
-    to hook exactly there, not at the ~19 scattered call sites.
-
-    Rather than thread a sink argument through every stage helper (or, worse,
-    sprinkle an ``emit`` next to every ``register_artifact``), the hook rides
-    on the ``artifacts`` container itself: pass a list that implements
-    ``artifact_registered`` and it is called once per appended spec. A plain
-    ``list`` does not implement it, so the default path is byte-for-byte
-    unchanged and ``core`` keeps importing nothing from the layers above it.
-
-    The concrete pipeline-layer implementation is
-    ``app.pipeline.artifact_events.EmittingArtifactList``.
-    """
+    """Optional callback for a newly registered artifact record."""
 
     def artifact_registered(self, spec: Dict[str, Any]) -> None:
         ...  # pragma: no cover - structural protocol
 
 
 def sha256_streamed(path: Path) -> str:
-    """Return the hex sha256 of ``path``, read incrementally.
-
-    ``hashlib.file_digest`` (Python 3.11+, the project's floor) streams the file
-    through a bounded internal buffer, so peak memory stays bounded and
-    full-dump-scale artifacts never load whole into RAM. Byte-identical to
-    hashing the whole file at once.
-    """
+    """Hash *path* in bounded memory and return its hexadecimal SHA-256 digest."""
     with path.open("rb") as f:
         return hashlib.file_digest(f, "sha256").hexdigest()
 
@@ -62,12 +34,11 @@ def register_artifact(
     relpath: str,
     media_type: str = "application/octet-stream",
 ) -> Dict[str, Any]:
-    """Compute size + sha256 of a written artifact and append a record.
+    """Append an artifact record with its size and SHA-256 digest.
 
-    If ``artifacts`` implements :class:`ArtifactRegistrationSink` (i.e. it
-    carries an ``artifact_registered`` attribute) the freshly built spec is
-    handed to it after the append, so callers can stream registrations live
-    without every call site knowing about it.
+    If the path cannot be sized, use zero. If it is not a file, omit
+    the digest value. Notify a registration sink after appending and
+    ignore sink exceptions.
     """
     full = artifact_dir / relpath
     try:
@@ -105,44 +76,12 @@ def atomic_write_text(
     encoding: str = "utf-8",
     mode: Optional[int] = None,
 ) -> None:
-    """Write ``text`` to ``path`` atomically: unique tmp file + ``os.replace``.
+    """Write *text* to a unique temporary sibling and replace *path*.
 
-    Exists so every surface shares one battle-tested atomic-write primitive.
-    It was extracted from ``api.services.task_manager.TaskManager._persist``,
-    whose record.json writes are issued off-lock from two threads (the
-    event-loop drain and the sync cancel handler dispatched to a worker
-    thread). It lives in :mod:`core` because ``app/`` — where the Wave 3
-    sweep ledger writes its ``manifest.json`` — must not import ``api/``.
-
-    Three properties are load-bearing and must be preserved by any edit:
-
-    * **Per-write unique tmp name.** A shared ``<name>.tmp`` let concurrent
-      writers interleave into torn output, or made the second ``os.replace``
-      raise ``FileNotFoundError`` because the tmp had already been moved.
-    * **``os.replace`` onto the final path**, which is atomic on POSIX and
-      Windows: a reader sees either the old file or the new one, never a
-      partial one. Concurrent writers are simply last-writer-wins.
-    * **``BaseException`` cleanup** (not ``Exception``): a ``KeyboardInterrupt``
-      or worker cancellation mid-write must not leave a stray tmp file behind.
-
-    No ``fsync`` is performed, matching the original: this guards against
-    *torn* files, not against power loss, and fsyncing every record write
-    would serialise the hot progress-drain path on disk latency.
-
-    The parent directory must already exist — callers own directory creation.
-
-    ``mode``, when given, is applied to the **tmp file before the replace**, so
-    the final path never exists with laxer permissions than requested -- not
-    even for the instant between ``os.replace`` and a would-be chmod after it.
-    Callers writing a file whose *contents* are sensitive (rather than merely
-    its existence) should pass it.
-
-    .. warning::
-       Do **not** use this for large append-only files. It rewrites the whole
-       file every call, so appending to a growing ``results.jsonl`` would be
-       O(n^2): a 30,000-line sweep ledger would push roughly 450 GB of writes
-       over a full run. That is why the sweep ledger uses this for its small
-       ``manifest.json`` only and appends to ``results.jsonl`` directly.
+    The parent directory must exist. Apply *mode* to the temporary file
+    before replacement if supplied. Clean up the temporary file on
+    failure. With concurrent writes, the last replacement wins.
+    This function does not synchronize file data to disk.
     """
     tmp = path.with_name(f"{path.name}.{uuid.uuid4().hex}.tmp")
     try:

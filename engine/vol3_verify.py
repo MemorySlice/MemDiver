@@ -1,49 +1,12 @@
-"""Load a MemDiver-emitted Volatility3 plugin and RUN it, in this process.
+"""Run a generated Volatility 3 plugin in the current process.
 
-The ``engine/yara_scan.py`` analogue, one layer up. That module was written
-because MemDiver could *emit* YARA rules but never *scan* with them, so an
-emitted detector was a detector nobody could evaluate
-(``tests/test_yara_scan.py`` says exactly that). The Volatility3 side had the
-same hole and a worse one: the emitted plugin was only ever checked by
-``ast.parse`` and substring assertions over the generated text, so a plugin
-that could not even be *imported* -- let alone find a key -- still passed every
-test in the suite. This module closes that loop: it execs the emitted source,
-constructs the plugin through Volatility3's own ``PluginInterface.__init__``
-(which runs the real ``unsatisfied()`` requirement gate), calls ``run()``, and
-walks the returned ``TreeGrid`` into typed hits.
+Load the plugin, validate its requirements, and read its TreeGrid rows.
+The ``memdiver[vol]`` extra supplies Volatility 3. A missing installation
+produces an unsupported-capability error with the installation command.
 
-**Why the probe is soft here and hard in yara_scan.** ``yara-python`` is a BASE
-dependency: its absence means a broken environment, so ``yara_scan`` imports it
-unguarded and fails loudly. ``volatility3`` is an *extra* (``memdiver[vol]``):
-its absence means a forgotten install option, so it is probed softly and the
-absence is reported with the ``pip install "memdiver[vol]"`` hint that
-``core.install_hints`` exists to produce. Wiring those two conditions to the
-same behaviour would destroy the distinction that module is built on.
-
-**The format_hints import is load-bearing.** ``from
-volatility3.framework.renderers import format_hints`` below is not decoration:
-binding that submodule on its parent package is what makes
-``renderers.format_hints`` resolvable, and 111 of Volatility3's own bundled
-plugins do the same import. The emitted template as of B5.0 reached for
-``renderers.format_hints`` at module level *without* importing the submodule,
-so it only worked once somebody else had bound it -- see
-``tests/test_vol3_verify.py`` for the guard that deletes the attribute to prove
-the bug was real. **Fixed in B5.1**: the template now does the explicit submodule
-import itself, and that guard is green with its ``xfail`` removed. The import
-below stays regardless -- this module needs ``format_hints`` in its own right,
-and the guard's control test asserts it is bound here.
-
-**Coordinates.** The emitted plugin's ``PatternOffset`` is the start of the
-*wildcarded window* that contains the key, and ``KeyOffset`` is the key's
-absolute position. Both come out of the TreeGrid as absolutes;
-:class:`Vol3Hit` stores the window start in ``offset`` and the key's position
-*relative to that window* in ``key_offset``, which is the convention
-``engine.detector_metrics`` duck-types on.
-
-Layering: ``engine`` may import ``core`` and ``architect`` (``engine/vol3_emit.py``
-already does) and must never import ``app`` or ``presentation`` (AST-enforced
-by ``tests/test_architecture_invariants.py``). No ``print``/stdout here --
-``logger`` only.
+The plugin reports absolute pattern and key offsets. A :class:`Vol3Hit`
+keeps the absolute window start in ``offset`` and the key's offset from
+that window start in ``key_offset``.
 """
 
 from __future__ import annotations
@@ -156,7 +119,7 @@ class Vol3Hit:
 
     @property
     def is_proven(self) -> bool:
-        """True iff an oracle proved this row's key (``Proven = oracle:<kind>``)."""
+        """Return true only if an oracle proved this row's key (``Proven = oracle:<kind>``)."""
         return bool(self.proven) and str(self.proven).startswith(PROVEN_PREFIX)
 
     @property

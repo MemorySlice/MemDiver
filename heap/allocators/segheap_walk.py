@@ -1,14 +1,12 @@
-"""Process-level walk of every Windows segment heap: discovery, keys, ranges, blocks.
+"""Discover and walk Windows segment heaps in one capture.
 
-:func:`discover_segment_heaps` finds the heaps -- a page-granular scan for the
-``0xDDEEDDEE`` signature (the primary path: a minidump-derived ``.msl`` keeps no
-PEB) plus ``PEB.ProcessHeaps`` when a stored TEB leads to it -- and accepts a
-header only when a layout profile's self-pointers hold. :func:`walk_process`
-then walks every accepted heap's page segments, derives the process-global
-HeapKey and LfhKey symbol-free, and walks the VS and LFH subsegments.
+Scan for segment heap signatures. If a captured TEB leads to a readable
+PEB, also inspect its heap list. Accept candidates that match a supported
+layout. Walk the page segments and the VS and LFH subsegments that the
+capture can decode. Record failed checks in the result.
 
-The result (:class:`SegmentHeapProcess`) is allocator-neutral data;
-:mod:`.segheap` maps it onto :class:`~memdiver.heap.model.HeapLayout`.
+:mod:`.segheap` converts :class:`SegmentHeapProcess` to the shared heap
+layout.
 """
 
 from __future__ import annotations
@@ -74,7 +72,7 @@ class Discovery:
 
 @dataclass
 class SegmentHeapProcess:
-    """Every segment heap of a process plus the process-global key outcomes."""
+    """Store the segment heap walk and the results of process-level key checks."""
 
     discovery: Discovery
     heaps: List[SegmentHeap]
@@ -90,7 +88,7 @@ class SegmentHeapProcess:
 
 
 def discover_segment_heaps(ctx: DetectContext) -> Discovery:
-    """Signature-scanned and PEB-listed heap headers, validated by profile (cached)."""
+    """Validate scanned and PEB-listed heap candidates and cache the discovery result."""
     return context_cache(ctx, "segheap_discovery", lambda: _discover(ctx))
 
 
@@ -123,7 +121,7 @@ def _role(global_flags: int, in_peb: Optional[bool]) -> str:
 
 
 def walk_process(ctx: DetectContext) -> SegmentHeapProcess:
-    """Walk every accepted segment heap of *ctx* (cached per context)."""
+    """Walk the validated segment heaps and cache the result in *ctx*."""
     return context_cache(ctx, "segheap_process", lambda: _walk(ctx))
 
 

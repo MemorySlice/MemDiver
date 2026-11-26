@@ -46,11 +46,7 @@ SEED = 42
 
 
 def _only_rule_meta(rule_source: str) -> dict:
-    """Compile a single-rule YARA source and return its meta dict.
-
-    Compiled for real (``yara`` is a declared base dependency), so a rule
-    that libyara would reject fails here rather than in the field.
-    """
+    """Compile one YARA rule with libyara and return its metadata."""
     assert rule_source
     rules = list(yara.compile(source=rule_source))
     assert len(rules) == 1, f"expected exactly one rule, got {len(rules)}"
@@ -270,8 +266,10 @@ def test_orchestrator_construction_failure_is_capture_extra_required(
 
 
 def test_experiment_result_cancelled_raises(monkeypatch, target_file, tmp_path):
-    """``is_cancelled`` true at the first boundary aborts with a cancel error
-    (covers ``_experiment_check_cancelled``)."""
+    """Check cancellation at the first experiment boundary.
+
+    Expect a cancellation error and a matching error event.
+    """
     monkeypatch.setattr(
         "memdiver.core.dump_driver.DumpOrchestrator", _SyntheticOrchestrator
     )
@@ -308,7 +306,7 @@ def test_render_plugin_yara_and_unknown_formats():
 
 
 def _static_pattern():
-    """A 75%-static 64-byte pattern -- enough for PatternGenerator to accept."""
+    """Build a 64-byte pattern with 75 percent static bytes."""
     pattern = PatternGenerator.generate(
         bytes(range(64)), [True] * 48 + [False] * 16, "p")
     assert pattern is not None
@@ -316,7 +314,7 @@ def _static_pattern():
 
 
 def test_render_plugin_emits_key_locator_metas():
-    """GAP C: ``_experiment_render_plugin`` must forward the key locator.
+    """Write the key offset and length into the YARA metadata.
 
     The experiment path knows the key's position inside the exported window
     exactly (the volatile region, padded by ``ctx_pad``), so its rule must
@@ -338,7 +336,7 @@ def test_render_plugin_omits_key_locator_when_unknown():
 
 
 def test_render_plugin_vol3_embeds_key_locator_metas():
-    """The volatility3 branch builds its rule inline -- it must forward too."""
+    """Include the key locator in the embedded rule and Volatility decoder."""
     from tests._emit_pins import embedded_recipe
 
     pattern = dict(_static_pattern(), key_offset=48, key_length=16)
@@ -355,7 +353,7 @@ def test_render_plugin_vol3_embeds_key_locator_metas():
 
 
 def test_emit_plugin_helper_derives_key_locator_from_volatile_region(tmp_path):
-    """End of the chain: the emitted .yar carries the locator the helper derived.
+    """Write the locator derived from the volatile region to the YARA rule.
 
     Region [32, 48) with ``ctx_pad=32`` clamps the window to slab offset 0,
     so the key sits 32 bytes into the exported pattern and is 16 long.
@@ -397,7 +395,7 @@ def test_emit_plugin_helper_list_variance_writes_yar(tmp_path):
 
 
 def test_emit_plugin_helper_no_static_returns_none(tmp_path):
-    """An all-volatile slab fails the pattern's min-static-ratio -> None."""
+    """Return no plugin when every byte is volatile."""
     cm = SimpleNamespace(
         size=80, reference_bytes=bytes(range(80)),
         variance=np.full(80, 9999.0, dtype=np.float32))
@@ -407,7 +405,7 @@ def test_emit_plugin_helper_no_static_returns_none(tmp_path):
 
 
 def test_emit_plugin_helper_unknown_format_returns_none(tmp_path):
-    """A valid pattern but an unrenderable export format -> None."""
+    """Return no plugin for an unsupported export format."""
     cm = SimpleNamespace(
         size=80, reference_bytes=bytes(80),
         variance=np.zeros(80, dtype=np.float32))

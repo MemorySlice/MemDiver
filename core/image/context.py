@@ -1,10 +1,8 @@
-"""``ImageContext``: one Volatility 3 context per (image, profile), built once (plan T1.3).
+"""Build and cache Volatility 3 contexts for memory images.
 
-Building a vol3 context over a multi-GB image is the expensive step (format
-stacking, a 35-55 MB ISF, the KASLR scan), so it happens once per
-``(image sha256, profile sha256)`` and is kept in a small thread-safe LRU
-(:class:`ImageContextCache`). Contexts hold open files and vol3 objects: they
-are never pickled — a task-manager worker re-creates its own.
+The cache reuses a context while its image digest, resolved image path,
+profile digest, and paging overrides match. Each context holds open
+files and Volatility objects. A task worker builds its own context.
 
 Building deliberately does NOT trust vol3's ``LinuxIntelStacker``: on LA57
 images it stacks a 4-level layer and every plugin silently returns nothing.
@@ -18,6 +16,7 @@ from __future__ import annotations
 import json
 import sys
 import threading
+import weakref
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -26,6 +25,7 @@ from typing import Any, Callable, Dict, Hashable, Optional
 # Aliased (not called directly) so tests can monkeypatch ``context._hash_file``.
 from memdiver.core.artifact_util import sha256_streamed as _hash_file
 from memdiver.core.constants import memdiver_home
+from memdiver.core.image.staging import is_image_archive, staged_image
 from memdiver.core.install_hints import missing_package_message
 from memdiver.core.service_errors import CapabilityError, ErrorCategory
 
@@ -46,7 +46,7 @@ def cache_dir() -> Path:
 
 
 def file_sha256(path: Path, index_dir: Optional[Path] = None) -> str:
-    """sha256 of ``path``, cached by (resolved path, size, mtime_ns)."""
+    """Return the SHA-256 digest cached by resolved path, size, and modification time."""
     path = Path(path).resolve()
     stat = path.stat()
     key = f"{path}|{stat.st_size}|{stat.st_mtime_ns}"
@@ -129,6 +129,22 @@ class ImageContext:
               va_bits_hint: Optional[int] = None,
               dtb: Optional[int] = None) -> "ImageContext":
         """Stack the image's physical layers and, given an ISF, the kernel."""
+        if not is_image_archive(image_path):
+            return cls._build(image_path, isf_path, va_bits_hint, dtb)
+        lease = staged_image(image_path)
+        staged = lease.__enter__()
+        try:
+            context = cls._build(staged, isf_path, va_bits_hint, dtb)
+        except BaseException:
+            lease.__exit__(*sys.exc_info())
+            raise
+        context.image_path = Path(image_path)
+        weakref.finalize(context, _release_archive_context, context.context.layers["base"], lease)
+        return context
+
+    @classmethod
+    def _build(cls, image_path: Path, isf_path: Optional[Path], va_bits_hint: Optional[int],
+               dtb: Optional[int]) -> "ImageContext":
         require_volatility3()
         ctx = _new_vol3_context()
         physical = _stack_physical(ctx, Path(image_path))
@@ -144,8 +160,17 @@ class ImageContext:
         return image_ctx
 
 
+
+def _release_archive_context(file_layer: Any, lease: Any) -> None:
+    """Close the backing file before another stager can reclaim the slot."""
+    try:
+        file_layer.destroy()
+    finally:
+        lease.__exit__(None, None, None)
+
+
 def _profile_build_failed(exc: BaseException, isf_path: Path) -> CapabilityError:
-    """A vol3 profile that cannot load is a precondition failure (4xx), never a 500.
+    """Convert a profile load error into a precondition error.
 
     ``details.implicated`` names the ISF entries the vol3 message blames, plus every
     vol3-required type the profile lacks when the message is the missing-type one.
@@ -196,7 +221,7 @@ _FORMAT_STACKER_PACKAGE = "volatility3.framework.layers."
 
 
 def _is_physical_format_stacker(stacker: type) -> bool:
-    """True for a file-format stacker; False for every OS / paging stacker.
+    """Return true for a file-format stacker; False for every OS / paging stacker.
 
     ``class_subclasses`` reflects what has been IMPORTED so far, process-wide:
     the first :func:`_load_kernel` imports ``volatility3.framework.automagic.linux``
@@ -268,11 +293,14 @@ class ImageContextCache:
         self._items: "OrderedDict[Hashable, ImageContext]" = OrderedDict()
         self._lock = threading.Lock()
 
-    def get_or_build(self, key: Hashable, build: Callable[[], ImageContext]) -> ImageContext:
+    def get_or_build(self, key: Hashable, build: Callable[[], ImageContext], *,
+                     evict_before_build: bool = False) -> ImageContext:
         with self._lock:
             if key in self._items:
                 self._items.move_to_end(key)
                 return self._items[key]
+            if evict_before_build and len(self._items) >= self._maxsize:
+                self._items.popitem(last=False)
             built = build()   # under the lock: never build the same image twice
             self._items[key] = built
             while len(self._items) > self._maxsize:
@@ -288,6 +316,7 @@ class ImageContextCache:
 
 
 _CACHE = ImageContextCache()
+_ARCHIVE_CACHE = ImageContextCache(maxsize=1)
 
 
 def get_image_context(image_path: Path, image_sha: str, isf_path: Optional[Path] = None,
@@ -298,8 +327,14 @@ def get_image_context(image_path: Path, image_sha: str, isf_path: Optional[Path]
     # descriptor must never hand back ANOTHER image's context.
     key = (image_sha, str(Path(image_path).resolve()), isf_sha if isf_path else None,
            va_bits_hint, dtb)
-    return _CACHE.get_or_build(
-        key, lambda: ImageContext.build(image_path, isf_path, va_bits_hint, dtb))
+    archived = is_image_archive(Path(image_path))
+    cache = _ARCHIVE_CACHE if archived else _CACHE
+    if archived and file_sha256(image_path) != image_sha:
+        raise CapabilityError("The compressed capture changed since the view was saved",
+                              category=ErrorCategory.PRECONDITION, code="view_capture_mismatch")
+    return cache.get_or_build(
+        key, lambda: ImageContext.build(image_path, isf_path, va_bits_hint, dtb),
+        evict_before_build=archived)
 
 
 def image_context_for(descriptor: Any, descriptor_path: Path) -> ImageContext:

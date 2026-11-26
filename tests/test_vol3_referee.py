@@ -1,11 +1,4 @@
-"""The referee (R11): ``engine/vol3_referee`` + ``app/tools_vol3_referee`` with a FAKE runner.
-
-No volatility, no corpus: a runner stub answers ``(launcher, VolSpec, timeout=) -> VolRun``
-with canned rows, so the match modes, the false-row accounting, the failure records
-(timeout / non-zero exit / refused run), the missing-sidecar handling, the spec grammar and
-the shared scorer wiring are all checked in milliseconds. The real-corpus checks live in
-``tests/test_vol3_referee_corpus.py``; the surfaces in ``tests/test_vol3_referee_surfaces.py``.
-"""
+"""Check referee match rules, scoring, and failure reports with a stub runner."""
 
 from __future__ import annotations
 

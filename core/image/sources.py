@@ -1,4 +1,4 @@
-"""``Vol3LayerSource``: a DumpSource over one view of a full memory image (plan T1.2).
+"""Read a physical, kernel, or process view of a full memory image.
 
 The source opens a ``.mdview`` descriptor and asks a *layer adapter* for two
 things only — the view's run table and the bytes of captured runs. The real
@@ -13,7 +13,8 @@ workspace, scanners and consensus code need no special case:
   they never walk a 2^57-byte sparse address space.
 * ``"va"`` — the view's address space from :meth:`va_span_start`, padded so a
   window keeps its alignment; :meth:`read_range_valid` says which bytes are real.
-* ``"raw"`` — the bytes of the image file itself.
+* ``"raw"`` — the bytes of the staged image. For a compressed input, this is
+  the decompressed image stream.
 
 New producers should prefer :meth:`read_location`, which returns a
 :class:`~memdiver.core.location.ReadResult` with reasoned coverage (P2/P3).
@@ -25,6 +26,7 @@ from itertools import islice
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterator, List, Optional, Protocol, Sequence, Tuple
 
+from memdiver.core.image.staging import staged_image
 from memdiver.core.image.run_index import LayerRun, RunIndex, RunState
 from memdiver.core.image.view_descriptor import ViewDescriptor, ViewKind
 from memdiver.core.location import AddressSpace, Location, ReadResult
@@ -130,7 +132,8 @@ class Vol3LayerSource:
 
     def size_for(self, view: str = "vas") -> int:
         if view == "raw":
-            return self._image_path().stat().st_size
+            with staged_image(self._image_path()) as physical:
+                return physical.stat().st_size
         if self._index is None:
             return 0
         return self._index.span_size if view == "va" else self._index.vas_size
@@ -179,7 +182,11 @@ class Vol3LayerSource:
         return self.read_range(0, self.size_for(view), view)
 
     def read_location(self, address: int, length: int) -> ReadResult:
-        """Read ``[address, address+length)`` in the view's own address space."""
+        """Read in the view's address space and return bytes with coverage.
+
+        The returned buffer uses zeroes at unavailable addresses. Use the
+        coverage ranges to distinguish those bytes from captured zeroes.
+        """
         index, adapter = self._require_open()
         buf = bytearray(length)
         for start, size, state in index.pieces(address, length):
@@ -259,11 +266,10 @@ class Vol3LayerSource:
 
     # -- internals ----------------------------------------------------------
     def _restrict_views_to_exact_addresses(self) -> None:
-        """Hide ``"va"`` when its addresses exceed what a JS number holds.
+        """Remove the padded VA view from the advertised choices if needed.
 
-        Shadows the class-level view tuples with instance attributes (read by
-        ``core.dump_source.supported_views`` / ``distinct_views`` through
-        ``getattr``), so a kernel view is never offered, nor served, as "va".
+        JavaScript numbers cannot address the full range exactly when it
+        exceeds ``JS_SAFE_INTEGER``.
         """
         index = self._index
         if index is None or index.span_start + index.span_size <= JS_SAFE_INTEGER:
@@ -284,7 +290,7 @@ class Vol3LayerSource:
         return self.descriptor.image_path(self._path)
 
     def _read_raw(self, offset: int, length: int) -> bytes:
-        with open(self._image_path(), "rb") as fh:
+        with staged_image(self._image_path()) as physical, physical.open("rb") as fh:
             fh.seek(offset)
             return fh.read(max(length, 0))
 

@@ -1,9 +1,8 @@
-"""The scudo content probe refuses a Windows process (ntdll.dll / platform windows).
+"""Check that Scudo detection skips Windows process dumps.
 
-A Windows private heap can carry 16-byte words that pass scudo's header
-checks on a stride; without an OS gate the fallback scan over anonymous
-writable regions scored 0.87 on a real Windows minidump. Linux / Android
-probe scores must be unchanged.
+A private Windows region can contain words that resemble Scudo
+headers. Require a zero score and no memory reads for Windows.
+Keep the expected detection results for Linux and Android.
 """
 from __future__ import annotations
 
@@ -68,7 +67,7 @@ def _assert_refused(ctx: DetectContext) -> None:
 
 
 def test_baseline_unnamed_scudo_bytes_trigger_the_probe():
-    """Without the gate these bytes score high: the refusals below are real."""
+    """Check that the same bytes score high when the target is unknown."""
     assert scudo.probe_scudo(_ctx(X64_UNKNOWN, ntdll=False)).score >= 0.8
 
 

@@ -1,13 +1,7 @@
-"""HTTP-layer tests for api.routers.dumps (prefix ``/api/dumps``).
+"""Test dump upload and preview through the HTTP routes.
 
-The dumps router exposes ``POST /api/dumps/upload`` which streams a
-multipart file to a temp path, enforces a 4 GiB size cap
-(``DUMP_UPLOAD_MAX_BYTES``), then converts it via ``tools.import_dump``.
-
-We redirect every settings-controlled directory into ``tmp_path`` (same
-fixtures as tests/test_api_sessions.py) and monkeypatch
-``import_dump`` for the happy path so the test doesn't depend on the
-real MSL importer accepting garbage bytes.
+Cover multipart input, the upload-size cap and the converted output.
+Some cases replace the converter so the test can isolate upload behavior.
 """
 
 from __future__ import annotations
@@ -141,7 +135,7 @@ def test_upload_dump_over_cap_is_413(client, monkeypatch):
     """An upload larger than the size cap is rejected with 413.
 
     We shrink the module-level ``DUMP_UPLOAD_MAX_BYTES`` constant so we
-    don't have to stream 4 GiB.
+    do not have to stream 4 GiB.
     """
     monkeypatch.setattr(dumps_router, "DUMP_UPLOAD_MAX_BYTES", 1024)
 

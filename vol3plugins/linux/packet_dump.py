@@ -83,8 +83,7 @@ def requested(config: Any) -> bool:
 
 
 def _shared_entries(records: List[Dict[str, Any]], meta: Dict[str, Any]) -> Any:
-    """``export_entries`` once for every writer, or ``None`` when it fails (each writer then
-    recomputes it and reports the error as its own refusal, as without sharing)."""
+    """Prepare entries once for both writers, or let each writer report its own error."""
     try:
         return packet_export.export_entries(records, meta)
     except _WRITE_ERRORS:
@@ -92,9 +91,12 @@ def _shared_entries(records: List[Dict[str, Any]], meta: Dict[str, Any]) -> Any:
 
 
 def write(config: Any, records: List[Dict[str, Any]], meta: Dict[str, Any]) -> List[Dict[str, Any]]:
-    """Run the requested exports; one summary per set option, in option order:
-    ``{"option", "kind", "status", "path", "packets", "reason"}``. Never raises for a
-    refusal or a write error (``packet_export`` reports them)."""
+    """Run each requested export and return summaries in option order.
+
+    Each summary includes the option, kind, status, path, packet count
+    and reason. Record a refusal when a writer reports one or when the
+    export raises an I/O or input error.
+    """
     chosen = [(spec, config.get(spec[0])) for spec in EXPORTS if config.get(spec[0])]
     entries = _shared_entries(records, meta) if chosen else None
     summaries = []
@@ -135,9 +137,12 @@ utc = packet_export.utc
 
 
 def kernel_clock(vmlinux: Any) -> Optional[Dict[str, Any]]:
-    """``tk_core.timekeeper`` offsets of a kernel image, or ``None`` when unreadable:
-    ``{"offs_real_ns", "offs_boot_ns", "boot_epoch_utc", "source", "tk_now_wall_utc",
-    "note"}``."""
+    """Read the kernel's boot and real-time offsets, or return None.
+
+    Include the derived boot epoch, the conversion rule, and the
+    timekeeper's last wall-clock tick. That tick can precede capture
+    time and cannot date the packet.
+    """
     try:
         tk = vmlinux.object_from_symbol("tk_core").timekeeper
         offs_real, offs_boot = int(tk.offs_real), int(tk.offs_boot)
@@ -157,8 +162,11 @@ def kernel_clock(vmlinux: Any) -> Optional[Dict[str, Any]]:
 
 def boot_wall_epoch(boot_ns: Optional[int], clock: Optional[Dict[str, Any]],
                     monotonic: bool = False) -> Optional[float]:
-    """Unix seconds of a CLOCK_BOOTTIME (or, *monotonic*, CLOCK_MONOTONIC) value in ns, or
-    ``None`` without a kernel clock."""
+    """Convert a boot-relative nanosecond value to Unix seconds.
+
+    Use CLOCK_MONOTONIC if requested, otherwise use CLOCK_BOOTTIME.
+    Return ``None`` if the value or kernel clock is unavailable.
+    """
     if boot_ns is None or not clock:
         return None
     offset = clock["offs_real_ns"] - (0 if monotonic else clock["offs_boot_ns"])
@@ -167,9 +175,11 @@ def boot_wall_epoch(boot_ns: Optional[int], clock: Optional[Dict[str, Any]],
 
 def boot_time_block(value: int, unit: str, source: str, clock: Optional[Dict[str, Any]],
                     label: str = "boottime", monotonic: bool = False) -> Dict[str, Any]:
-    """A ``key_birth`` block (``packet_export``) of a boot-clock *value* (``unit`` ``ns`` or
-    ``s``; CLOCK_BOOTTIME, or CLOCK_MONOTONIC with *monotonic*): its wall time through the
-    kernel *clock* when the capture has one, else boot-relative only (said so)."""
+    """Describe a boot-relative key timestamp and its clock.
+
+    Add wall time when the required kernel offsets are available.
+    The input unit is seconds or nanoseconds.
+    """
     boot_ns = value if unit == "ns" else value * 1000000000
     wall = boot_wall_epoch(boot_ns, clock, monotonic)
     if wall is None:

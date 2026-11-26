@@ -155,7 +155,11 @@ def _match_for(data: Any, offset: int, key: RsaPrivateKey) -> Match:
 
 def find_rsa_private_der(data: Any, min_bits: int = DEFAULT_MIN_BITS,
                          max_bits: int = DEFAULT_MAX_BITS) -> List[Match]:
-    """Every parseable PKCS#1 / PKCS#8 RSA private key in *data*, ordered by offset."""
+    """Return accepted PKCS#1 and PKCS#8 candidates in offset order.
+
+    Check the key prefix and configured modulus size. A reported PKCS#8
+    match includes its inner key, so that inner key has no separate row.
+    """
     offsets = sorted({m.start() for rx in (_PKCS1_PREFIX, _PKCS8_PREFIX)
                       for m in rx.finditer(data)})
     matches: List[Match] = []

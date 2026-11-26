@@ -1,17 +1,13 @@
 #!/usr/bin/env python3
 """End-to-end Playwright regression test for bookmark autosave persistence.
 
-Locks the Gap D fix from current_gabs.md into place: bookmarks added to
-the hex store must persist in localStorage keyed by dump path and survive
-a full page reload without any explicit session save.
+Check that the hex store saves bookmarks in localStorage by dump path
+and restores them after a full reload without an explicit session save.
 
-Drives the hex store directly via its public actions — we do not need a
-real dump file on disk because the persistence contract lives entirely
-in the Zustand store + localStorage.
+The check calls the public actions of the hex store and uses localStorage.
+The dump path can be synthetic.
 
-Modeled after scripts/drive_workspace_shortcuts.py. Run via the
-webapp-testing skill's with_server.py helper while the FastAPI backend +
-Vite dev server are up.
+Run with the FastAPI backend and Vite development server up.
 """
 import time
 from pathlib import Path
@@ -27,7 +23,7 @@ DUMP_PATH = "/tmp/gap-d-fixture.dump"
 
 def _force_workspace_no_tours(page):
     """Land on the workspace with FTUE tours pre-marked seen so they
-    don't intercept keystrokes or overlay the UI. Mirrors
+    do not intercept keystrokes or overlay the UI. Mirrors
     scripts/drive_workspace_shortcuts._force_workspace_no_tours."""
     page.goto(URL)
     page.wait_for_load_state("networkidle")

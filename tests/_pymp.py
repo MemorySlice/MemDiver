@@ -1,22 +1,9 @@
-"""Shared ``pymp-*`` temp-dir assertions for the shutdown/teardown tests.
+"""Check that worker shutdown removes its multiprocessing socket directories.
 
-Every ``multiprocessing.Manager`` server owns a ``pymp-<random>`` directory
-holding its unix socket, removed only by that child's own atexit finalizer. A
-killed or orphaned Manager therefore leaves one behind -- 147 of them had
-accumulated on the dev machine from ``kill -9``'d runs, which is the litter the
-shutdown fix exists to stop.
-
-Leakage is asserted as a set DIFFERENCE, never an absolute count. On macOS
-``gettempdir()`` is the shared per-user ``/var/folders/<hash>/T``, so a ``== 0``
-check would fail whenever ANY other Python process on the machine happens to
-have a live Manager.
-
-Removal is also asynchronous with respect to ``manager.shutdown()`` returning
-(the child unlinks its own directory as it exits), so the assertion polls to a
-deadline instead of reading once.
-
-Underscore-prefixed like ``tests/_task_runners.py`` and ``tests/_paths.py``:
-a shared helper module, not a collected test module.
+Record the temporary directories before the test. Compare that
+baseline with the directories that remain after shutdown so unrelated
+manager processes do not affect the result. Poll until cleanup
+finishes or the deadline expires.
 """
 
 from __future__ import annotations

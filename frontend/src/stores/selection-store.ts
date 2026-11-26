@@ -18,6 +18,7 @@ export interface SelectionLocation {
 interface SelectionState {
   captureId: string | null;
   pid: number | null;
+  pluginPids: number[] | null;
   location: SelectionLocation | null;
   annotationId: string | null;
   /**
@@ -26,12 +27,13 @@ interface SelectionState {
    */
   setCaptureId: (captureId: string | null) => void;
   setPid: (pid: number | null) => void;
+  setPluginPids: (pids: number[] | null) => void;
   setLocation: (location: SelectionLocation | null) => void;
   setAnnotationId: (annotationId: string | null) => void;
   clear: () => void;
 }
 
-const EMPTY = { captureId: null, pid: null, location: null, annotationId: null };
+const EMPTY = { captureId: null, pid: null, pluginPids: null, location: null, annotationId: null };
 
 export const useSelectionStore = create<SelectionState>((set, get) => ({
   ...EMPTY,
@@ -40,7 +42,8 @@ export const useSelectionStore = create<SelectionState>((set, get) => ({
     if (captureId === previous) return;
     set(previous === null ? { captureId } : { ...EMPTY, captureId });
   },
-  setPid: (pid) => set({ pid }),
+  setPid: (pid) => set({ pid, pluginPids: null }),
+  setPluginPids: (pluginPids) => set({ pluginPids }),
   setLocation: (location) => set({ location }),
   setAnnotationId: (annotationId) => set({ annotationId }),
   clear: () => set(EMPTY),

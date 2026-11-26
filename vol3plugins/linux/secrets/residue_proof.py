@@ -696,8 +696,7 @@ def _wg_site_pattern(counter_max):
 
 
 def _wg_random_index(raw):
-    """A receiver index is random (``get_random_u32`` / crypto/rand): at most one zero
-    byte and at least three distinct bytes."""
+    """Filter out implausible receiver-index byte patterns."""
     return raw.count(0) <= 1 and len(set(raw)) >= 3
 
 

@@ -1,10 +1,4 @@
-"""MCP tools: detector scan / verify / score / key-pattern export.
-
-Moved verbatim out of ``create_server`` (H12 move-only split); ``register``
-defines them in the order ``create_server`` always used. Every default is
-imported from its producer, never re-literalled, so this surface cannot
-drift from the library.
-"""
+"""Register MCP tools to run, score, and export forensic detectors."""
 
 import json
 from typing import Any, Dict, List, Optional
@@ -39,7 +33,7 @@ from ._context import ToolContext
 
 
 def register(mcp, ctx: ToolContext) -> None:
-    """Register the MCP tools for: detector scan / verify / score / key-pattern export."""
+    """Register the detector tools on the MCP server."""
     @mcp.tool()
     def scan_yara_rule(
         dump_paths: List[str],
@@ -53,13 +47,10 @@ def register(mcp, ctx: ToolContext) -> None:
         key_file: Optional[str] = None, passphrase: Optional[str] = None,
         kem_key_file: Optional[str] = None,
     ) -> str:
-        """Compile ONE YARA rule set and scan N dumps with it.
+        """Compile one YARA rule set and scan the supplied dumps.
 
-        The other half of ``export_key_pattern`` / ``export_pattern``, which
-        only ever WROTE a signature. Until this tool existed an emitted
-        detector was unevaluated by construction: you could publish a rule and
-        never learn whether it fires on the corpus it came from, let alone on a
-        held-out one. Point this at the rule and the dumps and you get a census.
+        Use the result to measure where a rule fires on the captures it came
+        from or on separate, held-out captures.
 
         Supply the rules in exactly ONE of two forms (both is an error, with no
         precedence, because silently preferring one would hand you a confident
@@ -78,16 +69,14 @@ def register(mcp, ctx: ToolContext) -> None:
         both what makes a corpus sweep affordable and what makes the rows
         comparable.
 
-        READ ``verdict`` FIRST, because only ONE of its four values is an
-        absence:
+        Check the verdict before interpreting a zero match count.
 
         * ``"matched"``      — at least one dump matched.
         * ``"clean"``        — at least one dump was scanned end to end with no
           match, and NO scanned dump was degraded. The only value you may
           report as "the rule does not fire here".
-        * ``"inconclusive"`` — nothing matched, but every zero came from a scan
-          that timed out or hit a read error, so the zeros are UNPROVEN. Raise
-          ``timeout_s`` or widen ``overlap_bytes`` and ask again.
+        * ``"inconclusive"`` — nothing matched and one or more scanned rows were degraded.
+          Check the timeout and read errors in those rows.
         * ``"not_scanned"``  — no dump was readable. Claims nothing.
 
         Then read each row's ``status`` before its numbers: ``"scanned"`` rows
@@ -123,11 +112,9 @@ def register(mcp, ctx: ToolContext) -> None:
         (ABSENT rather than empty, so an empty-list check cannot misread a
         count-only row as a proven absence).
 
-        Two things it does NOT do. It does not make the scan faster or smaller
-        in memory — libyara still finds every match; only the payload is
-        bounded. And it does not touch ``max_matches``: the two are orthogonal,
-        so a count-only run still stops at the cap and its ``matches_total`` is
-        then a FLOOR. Pass ``max_matches=null`` with it for the honest census;
+        Count-only output reduces the response size. Libyara still performs
+        the scan. The per-dump match cap still applies, so a capped
+        ``matches_total`` is a lower bound. Pass ``max_matches=null`` with it for the honest census;
         the ``analysis.yara_scan.count_only`` diagnostic says which of the two
         you got. A count-only payload cannot be fed to
         ``score_detector_matches``, which reads ``dumps[].scan.matches``.
@@ -164,14 +151,10 @@ def register(mcp, ctx: ToolContext) -> None:
         key_file: Optional[str] = None, passphrase: Optional[str] = None,
         kem_key_file: Optional[str] = None,
     ) -> str:
-        """RUN a MemDiver-emitted Volatility3 plugin over N dumps.
+        """Run an emitted Volatility 3 plugin across captures.
 
-        The Volatility3 half of what ``scan_yara_rule`` is for YARA, and the
-        thing that makes ``emit_plugin`` / ``export_pattern`` claims checkable:
-        an emitted plugin that has not been RUN is not evidence. For most of
-        this repo's life such a plugin was checked only by parsing its
-        generated text, so one that could not even be imported passed every
-        test there was.
+        Use the run results to assess where the emitted plugin fires and
+        whether its output confirms the expected bytes.
 
         Supply the plugin in exactly ONE of two forms (both is an error, with
         no precedence, because silently preferring one would hand you a
@@ -197,15 +180,14 @@ def register(mcp, ctx: ToolContext) -> None:
         surface they are the ONLY way to select a launcher — you cannot set an
         environment variable through a tool call.
 
-        READ ``verdict`` FIRST, because only ONE of its four values is an
-        absence:
+        Check the verdict before interpreting a zero hit count.
 
         * ``"hit"``          — the plugin fired on at least one dump.
         * ``"no_hit"``       — it ran end to end and fired on nothing, and no
           zero was degraded. The only value you may report as "this plugin does
           not fire here".
-        * ``"inconclusive"`` — nothing fired, but every zero came off a run
-          that covered 0 bytes, so the zeros are UNPROVEN.
+        * ``"inconclusive"`` — no hits were found and the available runs did not establish a
+          complete no-hit result.
         * ``"not_run"``      — nothing ran at all. Claims NOTHING, and it is
           in particular what ``mode="subprocess"`` returns for an ``.msl``:
           ``vol`` takes a bare file path and would scan the CONTAINER, which on
@@ -286,14 +268,11 @@ def register(mcp, ctx: ToolContext) -> None:
         rows: Optional[List[Dict[str, Any]]] = None,
         tolerance_bytes: int = DEFAULT_TOLERANCE_BYTES,
     ) -> str:
-        """Score detector firings against the key's known-true intervals.
+        """Compare detector matches with known truth intervals.
 
-        The second half of ``scan_yara_rule``. That tool tells you the rule
-        FIRED; it cannot tell you the rule was RIGHT, and those are different
-        facts — a rule that matches every page gives you a perfect
-        ``dumps_matched`` and is worthless. Take a scan's
-        ``dumps[].scan.matches``, put them beside the intervals you know the
-        key occupies, and this returns interval precision/recall.
+        Use coordinates from the same view on both sides. The scorer can
+        use a scan's ``dumps[].scan.matches`` and truth intervals for the
+        same dump.
 
         Nothing is opened and nothing is persisted: both sides arrive as data,
         so there are no paths and no key-material parameters here.
@@ -371,7 +350,7 @@ def register(mcp, ctx: ToolContext) -> None:
         key_file: Optional[str] = None, passphrase: Optional[str] = None,
         kem_key_file: Optional[str] = None,
     ) -> str:
-        """Turn a KNOWN secret's location into a scanning signature.
+        """Export a signature for the area around a known secret across captures.
 
         The companion to ``locate_key``: same three input forms, same mutual
         exclusion. Where ``export_pattern`` GUESSES which region is the key,
@@ -379,7 +358,7 @@ def register(mcp, ctx: ToolContext) -> None:
         wildcarding the key bytes themselves, which is what makes the rule
         reusable on a different session.
 
-        PASS DUMPS IN WHICH THE KEY IS ABSENT. This is the counter-intuitive
+        Include captures where the key is absent when available. This is the counter-intuitive
         part and it is measured, not stylistic: the static mask is computed over
         every searched dump, and the dumps that DO NOT hold the key are the
         mechanism that turns the key span into "??". On the reference 8-dump

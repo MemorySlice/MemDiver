@@ -1,24 +1,16 @@
-"""C-SIB1 real-data recall gate of the in-image differential (plan S1) on captures v2b and v2c.
+"""Check private-frame recall and accounting in sibling captures v2b and v2c.
 
-``MEMDIVER_SECRETS_CORPUS`` = absolute path of the acquired-secrets capture dir (unset ->
-skipped). Every check runs once per stem: ``ubuntu-24.04-secrets-x86-4level-v2b_6.8.0-136-generic``
-(4-level paging) and ``ubuntu-24.04-secrets-x86-la57-v2c_6.8.0-136-generic`` (LA57, 5-level
-paging; the same 17 sibling records and 38 ground-truth frames, other pids and keys); a stem
-whose files are absent is skipped on its own. The sidecar's
-``siblings[]`` holds three sibling groups (dropbear forked: listener + 4 sessions; OpenSSH
-re-exec: listener + 4 monitor->session pairs; gocryptfs: 3 independent daemons) and, per
-member, the kernel's own view of every page holding a per-session secret (``frames[]``:
-pagemap pfn, exclusive bit, kpagecount; 38 in total) plus ``smaps_rollup``. Both were taken
-in the guest at the sibling snapshot (12:31:09 UTC); the dump's meta timestamp is 12:40:59.
+The sidecars record kernel page-frame numbers and memory accounting
+for dropbear, OpenSSH, and gocryptfs processes. Each capture records
+17 members and 38 secret-bearing pages. One capture uses four-level
+paging, and the other uses LA57 five-level paging.
 
-Claim C-SIB1 (S1 half):
-  * translation: our walked PFN for (pid, va) equals the kernel's pagemap PFN, 38/38;
-  * recall: every per-session secret lies in a ``private_*`` frame, 38/38, whether the
-    group is classified with or without its listener;
-  * accounting: Rss / Private_Dirty / Shared per member agree with the kernel's
-    smaps_rollup (loose bound; exact numbers are printed with ``-s``);
-  * reduction: private bytes / rss per member, and in the forked dropbear group the
-    listener's anonymous frames are ``shared_lineage`` with every session (the free filter).
+Require the translated frame numbers to match the guest's pagemap.
+Classify every secret-bearing page as private with or without the
+listener. Check RSS, private dirty, and shared bytes against
+``smaps_rollup`` within the test bounds. The dropbear listener's
+anonymous frames must classify as shared by lineage with each session.
+Set ``MEMDIVER_SECRETS_CORPUS`` to run the available captures.
 """
 
 import collections

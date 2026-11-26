@@ -1,10 +1,4 @@
-"""MCP tools: auto floor + pattern / keylog export.
-
-Moved verbatim out of ``create_server`` (H12 move-only split); ``register``
-defines them in the order ``create_server`` always used. Every default is
-imported from its producer, never re-literalled, so this surface cannot
-drift from the library.
-"""
+"""Register MCP tools for variance-floor selection and pattern or key log export."""
 
 import json
 from typing import Any, Dict, List, Optional
@@ -18,7 +12,7 @@ from ._context import ToolContext
 
 
 def register(mcp, ctx: ToolContext) -> None:
-    """Register the MCP tools for: auto floor + pattern / keylog export."""
+    """Register the tools on the MCP server."""
     @mcp.tool()
     def auto_floor(
         variance_path: str, reference_path: str, oracle_path: str,
@@ -39,18 +33,15 @@ def register(mcp, ctx: ToolContext) -> None:
         key_file: Optional[str] = None, passphrase: Optional[str] = None,
         kem_key_file: Optional[str] = None,
     ) -> str:
-        """Automated oracle-arbitrated variance-floor selection → verdict.
+        """Use an oracle to select a variance floor and report the verdict.
 
-        The oracle's configuration comes from ``oracle_config_path`` (a TOML
-        file) or inline as ``oracle_config``; the inline mapping wins when both
-        are given.
+        An inline ``oracle_config`` takes precedence over a TOML configuration
+        file. Set ``neighborhood_pad`` to control the width on either side of a
+        verified hit.
 
-        ``neighborhood_pad`` (default 64 bytes per side) is the context width
-        attached to a recovered hit; it reaches every emitted artifact.
-
-        ``region_filter`` (``.msl`` only) overrides the view filter the
-        upstream stage recorded in its artifact; omitted, the recorded filter
-        is reused so offsets stay consistent, and ``"all"`` disables it.
+        A supplied ``region_filter`` overrides the filter recorded by the
+        previous stage. Omit it to reuse that filter. Set it to ``all`` to
+        disable filtering.
         """
         return json.dumps(tools_pipeline.auto_floor(
             variance_path=variance_path, reference_path=reference_path,
@@ -101,14 +92,10 @@ def register(mcp, ctx: ToolContext) -> None:
         key_file: Optional[str] = None, passphrase: Optional[str] = None,
         kem_key_file: Optional[str] = None,
     ) -> str:
-        """Export a YARA/JSON/Vol3 pattern from a KNOWN offset + length.
+        """Export a YARA, JSON, or Volatility 3 pattern from a specified byte range.
 
-        The manual counterpart to ``export_pattern``: use it when the region is
-        already known — from ``analyze_candidates``, from a previous run, or
-        from a reverse-engineering session — so no consensus/auto-detect pass is
-        needed (hence no ``align`` / ``context``). ``offset`` is memory-relative
-        for ``.msl`` inputs, the same space every other offset this server
-        reports is in.
+        The supplied offset is relative to the capture's memory view for
+        Memory Slice inputs.
         """
         return json.dumps(tools_pipeline.manual_export_pattern(
             dump_paths=dump_paths, offset=offset, length=length,
@@ -121,12 +108,11 @@ def register(mcp, ctx: ToolContext) -> None:
     def export_keylog(
         secrets: List[dict], output_path: Optional[str] = None,
     ) -> str:
-        """Emit a Wireshark-loadable NSS key log from recovered TLS secrets.
+        """Format supplied TLS secrets as an NSS key log.
 
-        Each item in ``secrets`` is a dict with ``secret_type`` (str),
-        ``client_random`` (hex) and ``secret`` (hex). Returns the rendered
-        key-log text + line ``count``; also writes it to ``output_path`` when
-        given. Loadable via ``tshark -o tls.keylog_file=<path>``.
+        Each item requires ``secret_type`` and hexadecimal ``client_random``
+        and ``secret`` values. Return the text and line count. Write the log
+        file if ``output_path`` is supplied.
         """
         return json.dumps(tools_pipeline.keylog_result(
             secrets=secrets, output_path=output_path,

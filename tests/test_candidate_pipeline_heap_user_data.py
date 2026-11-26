@@ -1,11 +1,9 @@
-"""``heap_policy="user_data"``: the heap as a FILTER (plan L4).
+"""Check the user-data filter on synthetic ptmalloc2 captures.
 
-Reuses the planted synthetic glibc corpus of ``test_candidate_pipeline_heap``:
-``KEY`` (live user data), ``WILD`` (inside the top chunk) and ``STALE`` (a
-tcache'd chunk's stale payload). ``user_data`` must drop ``WILD``, keep
-``KEY`` and keep ``STALE`` FLAGGED as freed, list the overlapping chunks per
-candidate, count its own stage, leave scores alone -- and stay off for any
-allocator other than ptmalloc2 (golang is not validated on real dumps).
+Keep the live payload and mark the freed payload as residual.
+Exclude the top-chunk span, report overlapping chunks, and
+count the filter stage without changing the candidate scores.
+Also check the policy refusal for an unsupported allocator.
 """
 
 import json
@@ -233,8 +231,7 @@ def test_user_data_accepts_ptmalloc2_and_unprojected_records():
     _runs((0, 64, HeapRole.CHUNK_HEADER), (64, 64, HeapRole.TOP)),
 ])
 def test_user_data_refuses_a_map_without_user_data(runs):
-    """An ``ok`` heap with no chunk (a real Go dump detected as ptmalloc2)
-    must not silently drop every byte."""
+    """Refuse the user-data filter when the parsed heap lacks user-data coverage."""
     cm = SimpleNamespace(heap=_heap([{"allocator": "ptmalloc2"}], runs=runs))
     with pytest.raises(CapabilityError, match="drop every byte") as exc:
         _pipeline_heap.heap_inputs_from_consensus(cm, "user_data")

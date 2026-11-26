@@ -1,15 +1,7 @@
-"""Buffer-agnostic byte operations for analysis code.
+"""Search byte buffers that can be bytes or memory mappings.
 
-Single-dump algorithms receive ``dump_data`` that is usually ``bytes`` but may
-be a read-only :class:`mmap.mmap` when the dump is too large to copy onto the
-heap (see :mod:`memdiver.app.pipeline.analysis_buffer`). The two types share
-``find``, ``re`` support, ``np.frombuffer``, ``len``, int indexing and slicing
-(slices return ``bytes``), but NOT substring membership: ``needle in mm`` on an
-mmap (or memoryview) silently iterates ints and returns ``False`` instead of
-raising, so a key that IS present would be reported missing.
-
-Use :func:`contains_bytes` instead of ``needle in buf`` wherever ``buf`` may be
-a dump buffer.
+Use :func:`contains_bytes` for subsequence membership. Buffer types
+differ in how their membership operator interprets a byte string.
 """
 
 from __future__ import annotations

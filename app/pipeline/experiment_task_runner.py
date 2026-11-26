@@ -1,25 +1,8 @@
-"""Worker entry point for the SPA-driven experiment surface.
+"""Run an experiment in a worker process for the web interface.
 
-This is the streaming counterpart to :func:`cli._cmd_experiment`. It
-lifts the orchestration of *spawn target -> dump -> consensus -> verify
--> emit plugin* into a top-level function so the
-:class:`api.services.task_manager.TaskManager` can dispatch it on its
-spawn ``ProcessPoolExecutor``. ``run_experiment`` MUST stay top-level
-(no closures, no instance methods) so the function pickles cleanly
-under spawn semantics.
-
-Progress is forwarded via ``ctx.emit`` (the WorkerContext API). The
-three stage names match the router's ``stage_names`` argument:
-
-* ``capture``   -- one progress event per dump captured per tool.
-* ``consensus`` -- one stage_start + per-tool progress + stage_end as
-  the consensus vector finalizes.
-* ``verify``    -- one progress event per oracle / decryption check.
-
-Optional engine modules (memslicer, frida, lldb, architect exporters)
-are imported inside the runner so the task fails *gracefully* with a
-``missing_backend`` summary instead of crashing the worker before the
-first event.
+The top-level entry point can be sent to a worker started with
+``spawn``. It forwards capture, consensus, and verification progress
+through the worker context and registers saved plugin artifacts.
 """
 
 from __future__ import annotations
@@ -376,33 +359,16 @@ def _register_plugin_artifacts(
 
 
 def run_experiment(params: Dict[str, Any], ctx) -> Dict[str, Any]:
-    """Top-level worker entry point for ``POST /api/experiment/run``.
+    """Run the experiment requested by ``POST /api/experiment/run``.
 
-    ``params`` keys (mirrors :class:`api.routers.experiment.ExperimentRunRequest`):
+    The request supplies a target, a tool selection, and an export format.
+    ``num_runs`` defaults to 10 and ``export_format`` defaults to
+    ``volatility3``. Forward ``region_filter`` and ``force_memory`` to the
+    experiment producer. Copy the ``phase``, ``protocol_version``, and
+    ``oracle_id`` tags into the summary.
 
-    * ``target`` (str, required): path to the target binary or script.
-    * ``num_runs`` (int): iterations per tool, default 10.
-    * ``tools`` (list[str] | None): subset of dump tools to use.
-    * ``export_format`` (str): plugin export format, default ``volatility3``.
-    * ``oracle_id`` (str | None): reserved; verification currently uses
-      the bundled :class:`AesCbcVerifier`.
-    * ``protocol_version`` / ``phase``: contextual tags surfaced to the
-      SPA but not consumed by the engine here.
-    * ``force_memory`` (bool, default False): bypass the consensus
-      memory-budget guard (forwarded as ``experiment_result(force=)``).
-
-    Returns ``{"artifacts": [...], "summary": {...}}`` so the
-    TaskManager can publish the terminal ``done`` event.
-
-    The orchestration itself now lives in
-    :func:`memdiver.app.experiment_orchestration.experiment_result` — the single
-    implementation shared with the CLI ``experiment`` command and the MCP
-    ``experiment`` tool. This runner is the thin streaming adapter: it maps the
-    producer's ``on_progress`` events onto ``ctx.emit`` (so the SPA's
-    capture/consensus/verify stream is byte-for-byte the same), degrades a
-    missing backend into the graceful ``missing_backend`` summary the SPA
-    expects, forwards cancellation, and registers the emitted plugins as
-    downloadable artifacts.
+    Return the summary and downloadable plugins. Report unavailable
+    capture backends with status ``missing_backend``.
     """
     from memdiver.app.experiment_orchestration import experiment_result
     from memdiver.core.service_errors import CapabilityError

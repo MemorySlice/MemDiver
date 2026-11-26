@@ -179,7 +179,7 @@ class MemoryProver(object):
         return proof
 
     def prove_chacha(self, key):
-        """ChaCha20-Poly1305 key: cached blocks (constant time), then mode P."""
+        """Check cached blocks first, then try the mode P proof."""
         return self.chacha_state(key) or self.chacha_residue(key)
 
     def prove_mac(self, key, mac_name, own_va, encs):

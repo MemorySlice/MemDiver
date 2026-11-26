@@ -1,21 +1,15 @@
 #!/usr/bin/env python3
-"""Master experiment: AES-256 key detection method comparison.
+"""Compare four methods for detecting AES-256 keys in memory dumps.
 
-Compares four detection approaches on realistic memory dumps:
-1. Entropy-only: Shannon entropy sliding window (single dump)
-2. Variance-only: Consensus matrix across N dumps
-3. Combined: Intersection of entropy AND variance candidates
-4. Combined+Aligned: Combined filtered to 16-byte aligned, dense 32-byte blocks
+Measure entropy alone, consensus variance alone, their intersection,
+and their intersection with alignment and density filters. Report
+precision, recall, false positives, and decryption verification.
 
-Produces a formatted table with precision, recall, false positives,
-decryption verification, and improvement metrics.
+The sample script defaults to a 4.5-bit Shannon entropy threshold.
+A 32-byte window can measure at most 5 bits per byte, when all bytes
+differ. Select the threshold with the window length in mind.
 
-Usage: python benchmark_experiment.py [--num-runs 30] [--threshold 4.5]
-
-Note on thresholds: For a 32-byte sliding window, the theoretical max
-entropy is ~5.0 bits (log2(32) when all bytes unique). Real AES keys
-achieve ~4.5-5.0. A threshold of 4.5 is appropriate for 32-byte windows.
-The classic 7.0+ threshold applies to 256+ byte windows.
+Run ``python benchmark_experiment.py --num-runs 30 --threshold 4.5``.
 """
 import argparse
 import json

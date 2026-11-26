@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { TranscriptItem } from "@/stores/agent-reducer";
+import { CaseDraftCard } from "./CaseDraftCard";
 import { describeLocation, isDumpOpen, isLocationNavigable, openLocationInHex } from "./open-location";
 
 type ToolItem = Extract<TranscriptItem, { kind: "tool" }>;
@@ -37,7 +38,8 @@ export function ToolCallCard({ item, onOpenEvidence }: { item: ToolItem; onOpenE
           {JSON.stringify(item.input, null, 2)}
         </pre>
       )}
-      {r && <p className="md-text-secondary whitespace-pre-wrap break-words">{r.summary}</p>}
+      {r && !r.caseDraft && <p className="md-text-secondary whitespace-pre-wrap break-words">{r.summary}</p>}
+      {r?.caseDraft && item.access === "write" && <CaseDraftCard draft={r.caseDraft} />}
       {r && r.locations.length > 0 && (
         <div className="flex flex-wrap gap-1">
           {r.locations.map((loc, i) => {

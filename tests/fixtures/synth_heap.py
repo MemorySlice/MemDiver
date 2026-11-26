@@ -1,22 +1,13 @@
-"""Hand-built heap byte layouts: the expected-result oracle for heap parsers.
+"""Build deterministic allocator layouts and their expected heap chunks.
 
-Every builder returns a :class:`SynthHeap`: the raw bytes of one or more
-mapped regions plus the list of :class:`ExpectedChunk` a correct parser must
-recover from them. Layouts are written field by field from the upstream
-struct definitions cited in each builder's docstring; there is no allocation
-simulation. All builders are deterministic.
+Each fixture contains the bytes of one or more mapped regions and
+the expected chunk metadata. Chunk size includes the header.
+``header_len`` is the distance to the user pointer. ``user_len`` uses
+the requested length when the layout records it. The optional
+``bin`` identifies the free list or size class.
 
-Conventions shared by every :class:`ExpectedChunk`:
-
-* ``va`` / ``size`` -- the chunk (or slot / block) as the allocator sizes it;
-  chunks never overlap and, within ``SynthHeap.tiled_span``, tile exactly.
-* ``header_len`` -- bytes from ``va`` to the user pointer.
-* ``user_len`` -- user-visible bytes: the requested size where the allocator
-  records it (scudo, mallocng in-use), otherwise ``size - header_len``.
-* ``bin`` -- free-list / class label, or ``None``.
-
-Load a fixture as a DumpSource with :func:`as_regioned_raw` +
-:func:`open_regioned`.
+Use ``as_regioned_raw`` and ``open_regioned`` to load the bytes as
+a dump source.
 """
 from __future__ import annotations
 
@@ -73,7 +64,7 @@ class SynthHeap:
         return self.data[start:start + self.regions[idx][1]]
 
     def read(self, va: int, length: int) -> bytes:
-        """Bytes at *va* (must lie inside one region)."""
+        """Read bytes at *va* or raise ``ValueError`` if no single region contains the range."""
         offset = 0
         for region_va, size, _name in self.regions:
             if region_va <= va and va + length <= region_va + size:

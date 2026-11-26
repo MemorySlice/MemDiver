@@ -1,31 +1,14 @@
-"""Thread-rooted pointer paths: keys whose only stable referrer chain starts on a thread stack.
+"""Learn references that start in a thread's captured stack.
 
-Some keys have no common module-rooted or value-rooted path: on the real OpenSSH-for-Windows
-sessions the object above each session key is reached only from a thread's stack (a local
-of a long-running function holds ``ssh``). A stack slot is no fixed address -- the stack top
-is randomised -- but its place relative to a FRAME of the thread is: the record
-``[saved fp, return address]`` of the function that holds the local has the same return
-address (``ssh.exe+0x8280c``) and the local the same offset from it in every process of the
-build. :class:`ThreadRootedPath` names such a root (``anchor`` ``frame``), or, as a fragile
-fallback, the slot's offset from the thread's SP (``anchor`` ``sp``: it holds only while the
-thread blocks in the same place). Register roots and stack-base roots are never built: on
-the measured Windows sessions no register held a referrer and the stack top moved.
+Compare frame-relative roots first. A frame anchor uses a
+module-relative return address. A stack-pointer anchor is a
+fallback and depends on where the thread stopped.
 
-Learning (:func:`learn_thread_paths_from_indexed`) needs every source's thread registers
-(:func:`thread_facts`: the MSL Thread Context blocks of a ``.msl``, as a minidump import or
-an ``memdiver.extract --threads`` slice writes them; anything else refuses with
-:data:`NO_THREAD_CONTEXT`). The reverse search is the module-rooted one
-(:class:`~memdiver.engine.pointer_paths._ReverseSearch`) with stack slots as its terminal
-roots: a referrer slot in a thread's live stack ``[sp, stack top)`` gives one ``frame`` root
-(when its owning record returns into a module) and one ``sp`` root; a slot below SP is dead
-stack and refused; stack slots are never expanded. Kept are the paths identical in every
-source whose frame module's build-ids agree and that re-resolve, the way the plugin follows
-them over EVERY thread, to the key and to nothing else that passes the plugin's entropy
-prefilter (else ``ambiguous``). Frame paths win; only when none is common are the ``sp``
-paths kept (``root_kind`` :data:`ROOT_THREAD_SP`, flagged fragile).
-
-The frame walk itself (:mod:`memdiver.engine.thread_frames`) is the block a synthesized
-plugin inlines verbatim.
+The learner uses thread context, stack mappings, and the
+captured frame records. It retains paths that resolve to
+the known value in the supplied captures and rejects paths
+with competing candidates that pass the entropy prefilter.
+The generated plugin uses the same frame walker.
 """
 
 from __future__ import annotations
@@ -115,11 +98,12 @@ class _MemberMaps:
 
 @dataclass(frozen=True)
 class ThreadRootedPath:
-    """A pointer path from a live stack slot: ``slot = anchor + slot_offset``, then the hops.
+    """Describe a reference chain from a live stack slot.
 
-    ``anchor`` ``frame``: the anchor is a frame record whose return address is
-    ``frame_module + frame_return`` (module identified by basename and build-id);
-    ``sp``: the anchor is the thread's stack pointer."""
+    The root slot is the anchor address plus *slot_offset*.
+    A frame anchor uses a module and return offset. A stack-pointer
+    anchor uses the thread's saved stack pointer.
+    """
 
     anchor: str
     frame_module: Optional[str]
@@ -137,7 +121,7 @@ class ThreadRootedPath:
 
     @property
     def signature(self) -> Tuple[Any, ...]:
-        """What must be identical in every source (never equal to a module or value one)."""
+        """Return the fields used to match thread paths across sources."""
         return ("thread", self.anchor, self.frame_module, self.frame_return, self.slot_offset,
                 self.hops, self.final_offset, self.key_length)
 
@@ -148,14 +132,16 @@ class ThreadRootedPath:
 
     @property
     def root_offset(self) -> int:
-        """What the plugin adds to the stack slot: nothing (the slot is the root)."""
+        """Return zero because the plug-in uses the stack slot as its root."""
         return 0
 
     @property
     def depth(self) -> int:
+        """Count dereferences from the root slot to the target pointer."""
         return len(self.hops) + 1
 
     def describe(self) -> str:
+        """Format the anchor, offsets, and final target as a path string."""
         steps = "".join(f" -> +{h:#x}" for h in self.hops)
         sign = "-" if self.slot_offset < 0 else "+"
         where = (f"thread[{self.frame_module}+{self.frame_return:#x}]@F"
@@ -174,9 +160,12 @@ class ThreadRootedPath:
 
 @dataclass(frozen=True)
 class ThreadStack:
-    """One thread: position (diagnostics only), SP, the mapping that holds it, the frame
-    records of its frame-pointer chain (innermost first) and whether it is the main thread
-    (its Thread Context is flagged ``Current``)."""
+    """Record the stack bounds and frames for a captured thread.
+
+    *index* retains its position in the capture. Frame order starts
+    at the innermost frame. The Thread Context Current flag marks
+    the main thread.
+    """
 
     index: int
     sp: int
@@ -186,9 +175,11 @@ class ThreadStack:
     main: bool = False
 
     def live(self, slot: int) -> bool:
+        """Check whether an entire pointer at the slot fits in the live stack."""
         return self.sp <= slot and slot + WORD <= self.stack_end
 
     def holds(self, slot: int) -> bool:
+        """Check whether the slot starts inside the stack mapping."""
         return self.stack_start <= slot < self.stack_end
 
 
@@ -218,18 +209,18 @@ def _thread_contexts(source: Any) -> List[Any]:
 
 
 def has_thread_contexts(source: Any) -> bool:
-    """Whether *source* records any thread registers (decodable Thread Context blocks)."""
+    """Check whether *source* records any thread registers (decodable Thread Context blocks)."""
     return any(hasattr(context, "registers") for context in _thread_contexts(source))
 
 
 def thread_facts(source: Any, member: Member) -> Optional[ThreadFacts]:
-    """The source's threads with their stacks and frame records, ``None`` without any.
+    """Read usable thread stacks and frame records from Memory Slice.
 
-    Read from the source's MSL Thread Context blocks (SP / FP by the register role bits) by
-    the plugin's own ``threads_from_registers``; a thread whose SP lies in no mapping of
-    *member* is left out (its index is kept). Learning keeps the architecture of the first
-    such thread: a path names it, and the plugin follows the path only on its threads. The
-    main thread is the ``Current`` one, exactly as in the plugin."""
+    A thread needs saved stack and frame pointers and a mapping that
+    contains its stack pointer. Keep the architecture of the first
+    usable thread and other usable threads of that architecture.
+    Return ``None`` if there are no usable thread records.
+    """
     entries = thread_context_entries(_thread_contexts(source))
     if not entries:
         return None
@@ -294,7 +285,11 @@ def thread_rooted_paths_to_key(member: Member, key: bytes, facts: ThreadFacts, *
                                window: int = DEFAULT_WINDOW,
                                index: Optional[_Index] = None,
                                maps: Optional[_MemberMaps] = None) -> SourcePaths:
-    """Every thread-rooted path (both anchors) to any occurrence of *key* in one source."""
+    """Search one capture for bounded thread paths to the known value.
+
+    Consider frame and stack-pointer anchors. Report the paths,
+    observed occurrences, and search counts.
+    """
     index = _Index(member) if index is None else index
     key_vas = index.find(bytes(key))
     search = _ThreadRootSearch(member, index, len(key), facts, maps, max_depth=max_depth,
@@ -332,8 +327,11 @@ def _return_vas(maps: _MemberMaps, path: ThreadRootedPath) -> Set[int]:
 
 def resolved_candidates(member: Member, facts: ThreadFacts, path: ThreadRootedPath,
                         maps: Optional[_MemberMaps] = None) -> Dict[int, bytes]:
-    """``{key address: key bytes}`` the plugin reaches by *path* over every thread
-    (*maps*: the member's lookups, when the caller already built them)."""
+    """Read the candidate bytes reached by this path in eligible threads.
+
+    Check only the main thread when the path requests it. The result
+    maps resolved addresses to captured bytes.
+    """
     maps = maps or _MemberMaps(member)
     found: Dict[int, bytes] = {}
     return_vas = _return_vas(maps, path)
@@ -419,12 +417,13 @@ def _no_thread_reason(per_source: Sequence[SourcePaths], common: int, clashes: i
 def learn_thread_paths_from_indexed(indexed: Sequence[Any], keys: Sequence[bytes], *,
                                     is_cancelled: Optional[Callable[[], bool]] = None,
                                     **search: Any) -> LearnedPaths:
-    """The thread-rooted paths common to every source (``IndexedMember`` with ``threads``).
+    """Find common thread paths in sources with recorded thread facts.
 
-    Frame-anchored paths are kept when any is common (``root_kind`` :data:`ROOT_THREAD`),
-    else the SP-relative ones (:data:`ROOT_THREAD_SP`, fragile). A source without thread
-    registers refuses the stage (:data:`NO_THREAD_CONTEXT`); ``max_kept`` as in
-    :func:`~memdiver.engine.pointer_paths.learn_paths_from_indexed`."""
+    Prefer validated frame paths. Use stack-pointer paths only when
+    no frame path survives validation. Return an empty result with
+    a reason when a source has no usable thread context or no common
+    path can be established. *max_kept* limits the returned paths.
+    """
     max_kept = int(search.pop("max_kept", DEFAULT_MAX_KEPT))
     missing = [i for i, source in enumerate(indexed) if getattr(source, "threads", None) is None]
     if not indexed or missing:

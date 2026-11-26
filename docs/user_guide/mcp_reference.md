@@ -1,6 +1,8 @@
 # MCP tool reference
 
-MemDiver exposes **129 tools** (plus 8 prompts and 4 resources, below) to MCP-speaking agents. All tools are thin wrappers around the same pure functions used internally by the engine, so responses are identical whether you invoke them over MCP, through the CLI, or through the FastAPI backend.
+The MCP server exposes analysis tools, playbook prompts, and case resources.
+Many tools use the same analysis services as the CLI and Web API. This page
+describes the response fields and errors that an MCP client receives.
 
 ```{admonition} Analysis-time region filter (`region_filter`)
 :class: note
@@ -35,7 +37,7 @@ Every one of these tools takes `force_memory: bool = False`. Fewer or smaller du
 ```{admonition} Heap awareness (`allocator`, `heap_policy`)
 :class: note
 
-`consensus`, `aligned_window`, `consensus_regions`, `analyze_candidates` and `locate_key` take `allocator: str = "auto"`: the heap allocator used to label each byte's heap role (`auto` detects it; `ptmalloc2`, `dlmalloc`, `scudo`, `mallocng`, `jemalloc` and `generic` force one; `off` turns heap analysis off). This is non-destructive. `consensus` reports the result under `heap` (and writes `heap_roles.npz` beside `variance.npy`), `aligned_window` returns `heap_roles`, and each `locate_key` hit gets a `heap` entry naming its chunk. A hit in a `free`, `cached` or `quarantined` chunk is a residual copy.
+`consensus`, `aligned_window`, `consensus_regions`, `analyze_candidates` and `locate_key` take `allocator: str = "auto"`: the heap allocator used to label each byte's heap role (`auto` detects it; a [registered allocator name](heap.md#supported-allocators) forces that parser; `off` turns heap analysis off). This is non-destructive. `consensus` reports the result under `heap` (and writes `heap_roles.npz` beside `variance.npy`), `aligned_window` returns `heap_roles`, and each `locate_key` hit gets a `heap` entry naming its chunk. A hit in a `free`, `cached` or `quarantined` chunk is a residual copy.
 
 `analyze_candidates` and `search_reduce` also take `heap_policy: str = "annotate"`:
 
@@ -94,7 +96,7 @@ Every one of these tools takes `force_memory: bool = False`. Fewer or smaller du
 
 ## Heap analysis
 
-Allocator-aware heap parsing for ptmalloc2 (glibc), dlmalloc, scudo (Android), mallocng (musl), jemalloc (partial: slab level only) and a `generic` heuristic fallback. Every tool takes `allocator` (`"auto"` detects), works on `.msl` (with key material when encrypted) and raw dumps, and `base_va` places a flat raw dump without a `.maps` sidecar. `summary`/`chunks`/`chunk_at`/`free_lists`/`roles` also take `regions` (parse only these mappings) and `max_chunks` (walk cap). Bad input (unknown allocator/state/view, a VA window together with an offset window) returns the structured `{"error", ...}` body.
+See [Supported allocators](heap.md#supported-allocators) for parser coverage. Every tool takes `allocator` (`"auto"` detects), works on `.msl` (with key material when encrypted) and raw dumps, and `base_va` places a flat raw dump without a `.maps` sidecar. `summary`/`chunks`/`chunk_at`/`free_lists`/`roles` also take `regions` (parse only these mappings) and `max_chunks` (walk cap). Bad input (unknown allocator/state/view, a VA window together with an offset window) returns the structured `{"error", ...}` body.
 
 | Tool | Purpose |
 |---|---|
@@ -162,7 +164,7 @@ Full-image views of a memory image (LiME, ELF core, ...) via Volatility 3 (`pip 
 | `vol3_fixture_list` | Stored plugin fixtures of a case. |
 | `vol3_fixture_run` | Run a fixture: verdict `pass`/`fail`/`indeterminate` with per-predicate results, filed as a `fixture_verdict` annotation. |
 | `vol3_plugin_dir` | The installed `memdiver/vol3plugins` directory (the `vol -p` directory for `.msl` and the secrets plugins). |
-| `synthesize_vol3_plugin` | A key located in N dumps -> a standalone vol3 plugin with its oracle inlined, stored in an existing case's `vol3/plugins` and RUN (in-process on each `.msl`, optionally stock `vol` on a `full_image`); read `proven`. At most 16 dumps; a full-image run must fit a 3600 s worst-case vol budget. The key is never echoed. |
+| `synthesize_vol3_plugin` | Build a Volatility 3 plugin from findings in up to 16 dumps. For single-key synthesis, pass `field_views` with a view and oracle sample per entry, and `negative_control` with a separate `.msl` capture. Full-image and field checks share a 3600 s verification budget. Check each verdict and the aggregate `proven` result. |
 | `vol3_exec` | Run a plugin by NAME under the stock `vol` launcher (`-p memdiver/vol3plugins;plugin_dirs`, `-s symbol_dirs`, args after the name). A `-p` holding `vol3/history`, `;` in paths and vol GLOBAL options in `args` (`-p`, `--log`, any single-dash flag) are refused; `timeout_s` is 1..900. Path arguments a plugin itself takes (e.g. `--oracle-sample <dir>`) are NOT checked against the read sandbox. A failing plugin is `ok: false` with `stderr_tail`. |
 | `vol3_referee` | Score a plugin NAME against a corpus's ground-truth sidecars (`<stem>.secrets.json`): per capture x vol tree `recall`, `false_rows` (proven rows no ground truth explains), `seconds`, `exit_status`. `spec` is a column spec (built-in per plugin, or an object with `claims`: `secret_path`, `match` hex_equal/contains/pid_va, `row_key_column`, `proven_column`/`proven_values`). At most 4 captures per call; plugin files, plugin dirs, launcher paths and spec files are CLI-only. |
 
@@ -221,7 +223,7 @@ The shipped format oracles (`gocryptfs-gcm`, `luks`, `xts-fsmagic`, `aead-generi
 | Tool | Purpose |
 |---|---|
 | `inspect_pcap` | Summarise the TLS sessions in a capture (the pcap arm/validate step). |
-| `verify` | Verify a candidate key read at an offset decrypts a known ciphertext. |
+| `verify` | Check whether a candidate key read at an offset decrypts a known ciphertext. Set `include_coverage` to report the captured and requested byte counts. |
 | `experiment` | Run the full spawn→dump→consensus→verify→emit experiment. |
 
 ## Semantic-workbench tools by workflow

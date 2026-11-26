@@ -31,23 +31,10 @@ function formatSize(bytes: number): string {
 }
 
 /**
- * The sidebar roster of loaded dumps.
+ * Show the loaded dumps and their selection and focus states.
  *
- * Each row carries THREE separate things, which the previous design conflated
- * into one click target:
- *
- *   - a participation checkbox (`selectedDumpIds`) — is this dump in the
- *     analysis at all;
- *   - a focus radio plus the row body (`activeDumpId`) — which dump the
- *     single-pane viewer and the alignment anchor point at;
- *   - badges (ORIGIN / FOCUS) saying WHY a row looks different, so the state is
- *     never carried by colour alone.
- *
- * The old "Same" checkbox is gone from the row. It wrote `DumpEntry.sameProcess`,
- * which no reader in the app ever consulted, and it occupied the slot the
- * participation checkbox needs. The store field and `toggleSameProcess` remain
- * (both `@deprecated`) — this component simply stops rendering a control for
- * them.
+ * The checkbox controls analysis participation. The focus radio and
+ * row select the active dump used by the single-pane viewer.
  */
 export function DumpList() {
   const { t } = useTranslation("dumps");

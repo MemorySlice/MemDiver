@@ -67,13 +67,12 @@ async function probeDetectedViews(dumpPath: string): Promise<{
 }
 
 /**
- * @returns whether the sizes in `hex-store` describe `dumpPath`. Always `true`
- * for a non-`.msl` dump (one stream, one size, known from the file itself) and
- * `false` while there is no dump at all.
+ * Probe the backend for the capture's views and their sizes.
  *
- * Also records the backend-detected `distinct_views` / format in `hex-store`
- * (`setAvailableViews`) for EVERY dump, so a multi-view source that is not a
- * `.msl` by extension (gcore, gdb_raw/lldb_raw) gets its view switch and sizes.
+ * Return false before a path is selected or while that MSL probe is
+ * pending. A failed MSL probe leaves the default sizes and unblocks
+ * the caller. Other formats return true while their view detection
+ * runs in the background.
  */
 export function useMslViewSizes(dumpPath: string | null, format: string): boolean {
   const setViewSizes = useHexStore((s) => s.setViewSizes);

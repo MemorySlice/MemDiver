@@ -134,8 +134,7 @@ def _representative_result() -> AnalysisResult:
 
 
 def test_summarize_result_equivalence_lock():
-    """summarize_result must be byte-identical to the runner's legacy
-    _result_summary for the serialized-dict inputs the runner passes."""
+    """Compare the summary fields with the legacy runner result for the same input."""
     from memdiver.app.pipeline.analysis_task_runner import _result_summary
 
     result = _representative_result()
@@ -263,26 +262,13 @@ def _wide_report(hits=None):
 
 
 def test_serialize_hit_keeps_the_historical_keys_first():
-    """Append-only: the existing keys keep their names AND their order.
-
-    A FORWARD GUARD, and nothing more. It passes with the whole widening
-    reverted — the historical keys are first whether or not anything was
-    appended after them — so it proves nothing about the added fields. What it
-    catches is a LATER edit that reorders, renames or drops one of the keys
-    `frontend/src/api/types.ts` and `engine.project_db._finding_row_from_hit`
-    read positionally-by-name. The tests that prove the widening are
-    `test_serialize_hit_emits_value_hex_and_canonical_phase` and friends.
-    """
+    """Check that the serialized hit begins with the original field names and order."""
     assert list(serialize_hit(_wide_hit()))[:len(_HISTORICAL_HIT_KEYS)] == \
         _HISTORICAL_HIT_KEYS
 
 
 def test_serialize_report_keeps_the_historical_keys_first():
-    """The report-shaped twin of the guard above — and equally forward-only.
-
-    It too passes with the five axis keys removed again; see
-    `test_serialize_report_emits_every_corpus_axis` for the one that does not.
-    """
+    """Check that the serialized report begins with the original field names and order."""
     assert list(serialize_report(_wide_report()))[:len(_HISTORICAL_REPORT_KEYS)] == \
         _HISTORICAL_REPORT_KEYS
 
@@ -294,11 +280,9 @@ def test_serialize_hit_emits_value_hex_and_canonical_phase():
 
 
 def test_serialize_hit_promotes_the_verification_labels():
-    """``cipher`` / ``confirmed_by`` are mirrored to the TOP LEVEL.
+    """Expose the cipher and confirmation provenance in the serialized hit.
 
-    ``engine.project_db._finding_row_from_hit`` reads them there; the verifier
-    produces them inside ``metadata``. The mirror is what makes the two agree —
-    and it is a MIRROR: ``metadata`` keeps its copy.
+    The top-level fields mirror the values retained in metadata.
     """
     d = serialize_hit(_wide_hit())
     assert d["cipher"] == "AES_256_GCM"
@@ -453,13 +437,10 @@ def test_types_ts_static_region_matches_serialize_static_region():
 
 
 def test_the_types_ts_parity_check_is_not_vacuous():
-    """The parity check FAILS on a truncated interface -- proven here, in-band.
+    """Check the TypeScript parity guard against an incomplete interface.
 
-    A source-parity test that keeps passing against a stale file is worse than
-    no test at all, and every failure mode is silent: a bad regex matches
-    nothing, a greedy one swallows the neighbouring interfaces and every name
-    "appears". So the extractor is pinned against a hand-written stub whose
-    answer is known, and the comparison is shown to reject it.
+    Use a local declaration with a known field gap and require
+    the comparison to reject it.
     """
     truncated = (
         "export interface SecretHit {\n"

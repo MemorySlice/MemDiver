@@ -1,31 +1,17 @@
-"""Per-thread user registers of a Linux process in a memory image (MSL Thread Context input).
+"""Recover saved user registers for x86-64 Linux threads.
 
-Every user thread enters the kernel through the entry code, which saves the thread's
-user-mode register file as ``struct pt_regs`` at the top of its kernel stack
-(``task_pt_regs()``: ``task->stack + THREAD_SIZE - sizeof(struct pt_regs)``). Read on the
-kernel layer, those 21 slots are the thread's user context at capture time; the TLS bases
-and the data-segment selectors come from ``task->thread``. Together they form the 27-slot
-``user_regs_struct`` an ELF core's ``NT_PRSTATUS`` carries, so the registers are decoded by
-the same function the ELF-core importer uses and get the same role bits (PC ``rip``,
-SP ``rsp``, FP ``rbp``, TLS ``fs_base``, FLAGS ``rflags``).
+Read each thread's saved ``pt_regs`` from its kernel stack. Test the
+16 KiB and 32 KiB stack sizes and keep the first frame with
+user-mode segment selectors. Skip threads without a readable
+user-mode frame. Read additional TLS bases and selectors from
+the thread structure.
 
-``THREAD_SIZE`` is 16 KiB, or 32 KiB on a KASAN kernel; the first size whose saved ``cs`` and
-``ss`` are user-mode selectors (RPL 3) wins. A thread with neither (no stack, unreadable
-stack page, or a kernel-mode frame) is skipped with a debug log. x86_64 only: any other
-architecture yields no threads.
+Mark the leader as current only if its frame is readable. Mark
+a context partial when either TLS base is unavailable. Use the
+same register layout and role flags as the ELF core importer.
 
-The leader comes first and is the ONLY thread marked ``Current``: that flag, not the block
-position, is what a thread-rooted path's ``thread: main`` selects (``engine.thread_frames``),
-so a leader whose registers are unreadable leaves the slice without a main thread instead of
-promoting another one. ``Suspended`` is always set (a memory image is a stopped snapshot) and
-``Partial`` when the thread's ``fsbase`` / ``gsbase`` could not be read.
-
-The pt_regs layout, the THREAD_SIZE probe, the user-mode test, the stack-base masking and the
-thread-group walk live between the two ``memdiver-linux-pt-regs-runtime`` markers below;
-that block is inlined verbatim into every synthesized plugin with a thread path (its mode
-that targets one process of a memory image), so the extractor and the plugin read the same
-registers of the same threads. It is
-import-free and Python 3.8 safe.
+The marked register-reading block also ships in generated plugins
+that follow a thread path in an image.
 """
 
 from __future__ import annotations
@@ -53,7 +39,7 @@ LINUX_X86_64_ARCHITECTURE = "Intel64"
 
 
 def linux_is_x86_64(kernel_layer):
-    """Whether the kernel layer is x86_64 (the only pt_regs layout read here)."""
+    """Check whether the kernel layer is x86_64 (the only pt_regs layout read here)."""
     metadata = getattr(kernel_layer, "metadata", None) or {}
     return metadata.get("architecture") == LINUX_X86_64_ARCHITECTURE
 
@@ -139,7 +125,11 @@ TLS_BASE_FIELDS = ("fsbase", "gsbase")
 
 
 def process_thread_contexts(image_ctx: Any, pid: int) -> List[ImportedThread]:
-    """Thread Context inputs for every thread of ``pid`` (leader first); [] off x86_64."""
+    """Read decodable user register contexts for the selected process.
+
+    Return an empty list if the image has no kernel view or the kernel
+    layer is not x86-64.
+    """
     if not image_ctx.has_kernel:
         return []
     from memdiver.core.image.adapters import find_task
@@ -152,8 +142,11 @@ def process_thread_contexts(image_ctx: Any, pid: int) -> List[ImportedThread]:
 
 
 def thread_contexts(layer: Any, leader: Any) -> List[ImportedThread]:
-    """One :class:`ImportedThread` per decodable task of the leader's thread group; only the
-    leader is ``Current`` (an undecodable leader leaves no thread marked main)."""
+    """Return a context for each readable user-mode frame, with the leader first.
+
+    Only the leader can be marked current. A missing leader frame
+    leaves no context with that flag.
+    """
     threads = []
     walk = linux_thread_pt_regs(_kernel_reader(layer), getattr(layer, "address_mask", None),
                                 leader, logger.debug)
@@ -168,7 +161,7 @@ def thread_contexts(layer: Any, leader: Any) -> List[ImportedThread]:
 
 def task_thread_context(task: Any, pt_regs: Tuple[int, ...], *,
                         is_leader: bool) -> ImportedThread:
-    """The task's saved user registers (*pt_regs*) as a Thread Context input."""
+    """Combine the saved frame and thread fields into an importable context."""
     extra, partial = thread_struct_values(task)
     decoded = elf_x86_64_prstatus_regs(user_regs_struct(pt_regs, extra))
     flags = thread_context_flags(crashed=False, current=is_leader, partial=partial)
@@ -176,7 +169,7 @@ def task_thread_context(task: Any, pt_regs: Tuple[int, ...], *,
 
 
 def _kernel_reader(layer: Any) -> Any:
-    """``read_kernel(address, length)`` of the runtime block over *layer* (None: unreadable)."""
+    """Adapt the layer reader to return ``None`` for unreadable ranges."""
     def read_kernel(address: int, length: int) -> Optional[bytes]:
         try:
             return bytes(layer.read(address, length, pad=False))
@@ -186,7 +179,10 @@ def _kernel_reader(layer: Any) -> Any:
 
 
 def thread_struct_values(task: Any) -> Tuple[Dict[str, int], bool]:
-    """``task->thread`` TLS bases / selectors (0 when unreadable) and the Partial bit."""
+    """Return saved thread fields and whether a TLS base could not be read.
+
+    Use zero for any unreadable field.
+    """
     thread = _member(task, "thread")
     values = {name: _int_member(thread, name) for name in THREAD_STRUCT_FIELDS}
     partial = any(values[name] is None for name in TLS_BASE_FIELDS)

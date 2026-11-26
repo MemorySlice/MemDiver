@@ -1,7 +1,4 @@
-"""Agent-facing row caps and budgets shared by the MCP tool families.
-
-Moved verbatim out of ``create_server`` (H12 move-only split).
-"""
+"""Set default result caps and time limits for MCP tools."""
 
 # Agents get a smaller default row cap than the 1000 of CLI/REST: a SQL
 # result lands in the model's context window.

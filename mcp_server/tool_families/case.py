@@ -1,8 +1,4 @@
-"""MCP tools: case.* data lake.
-
-Moved verbatim out of ``create_server`` (H12 move-only split); ``register``
-defines them in the order ``create_server`` always used.
-"""
+"""Expose case inventories, queries, and capture exports through MCP."""
 
 from typing import Any, List, Optional
 
@@ -14,13 +10,13 @@ from ._context import ToolContext
 
 
 def register(mcp, ctx: ToolContext) -> None:
-    """Register the MCP tools for: case.* data lake."""
+    """Register case and address-context tools."""
     _session = ctx.session
 
     # -- case.* : the case data lake (Parquet tables + read-only SQL) ---------
     @mcp.tool()
     def case_init(case: str) -> str:
-        """Create (or re-open) a case. A bare name means ~/.memdiver/cases/<name>."""
+        """Create or reopen a case. A bare name resolves in the default cases directory."""
         return tools_case.case_init_result(case)
 
     @mcp.tool()

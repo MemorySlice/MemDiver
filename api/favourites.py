@@ -1,26 +1,4 @@
-"""Favourite directories for the file browser, and the last place it was.
-
-The browse dialog opens on ``Path.home()`` every single time (see
-``api/routers/path.py``), which makes returning to a working directory a walk
-down the tree on every visit. Favourites are the fix, and they are kept HERE —
-server side, in ``memdiver_home()/config.json`` — rather than in the browser's
-``localStorage``, because that store is keyed by origin: running
-``memdiver web`` on a different ``--port``, clearing site data, or opening the
-UI in another browser would each silently produce an empty list. A forensic
-workspace's directories outlive all three.
-
-This module owns the feature end to end — the stored shape, validation and the
-upsert rules — so ``api/routers/settings.py`` stays a thin HTTP surface, the
-same split ``api/upload_dir.py`` already has with that router.
-
-Validation here is deliberately WEAKER than
-:func:`memdiver.api.upload_dir.validate_candidate`. That one vets a *write*
-target: it mkdirs, chmods 0o700, proves writability with a real temp file, and
-rejects temp roots and ``sys.prefix``. A favourite is only ever read from and
-navigated to, so demanding any of that would reject perfectly good bookmarks —
-a read-only directory, or one inside a temp tree, is a legitimate thing to
-save.
-"""
+"""Store favorite directories and the last visited directory in user preferences."""
 
 from __future__ import annotations
 
@@ -45,19 +23,15 @@ MAX_FAVOURITES = 100
 
 
 def default_label(path: Path) -> str:
-    """Return the label a favourite gets when the user supplies none.
-
-    The directory's own name, which is what a person recognises in a list.
-    Resolved to ``/`` at the filesystem root, where there is no name.
-    """
+    """Use the final path component as a default label, or ``/`` at the root."""
     return path.name or "/"
 
 
 def validate_favourite(raw: str) -> Path:
-    """Return *raw* as a vetted favourite directory, or raise ``ValueError``.
+    """Resolve an absolute or home-relative directory path.
 
-    Absolute, existing and a directory. Nothing more: see the module docstring
-    for why the upload-dir checks do not apply to a path we only ever read.
+    Raise ``ValueError`` for a blank path, a missing path, or a path that
+    does not identify a directory.
     """
     if not raw or not raw.strip():
         raise ValueError("no path given")
@@ -74,12 +48,7 @@ def validate_favourite(raw: str) -> Path:
 
 
 def _clean(entry: object) -> dict | None:
-    """Return *entry* as a well-formed favourite, or ``None`` to drop it.
-
-    The prefs file is user-editable and shared, so a malformed entry is a thing
-    to survive rather than a thing to raise on: one bad line must not cost the
-    user the rest of their list.
-    """
+    """Normalize a favorite entry, or return ``None`` for an invalid entry."""
     if not isinstance(entry, dict):
         return None
     path = entry.get("path")
@@ -103,11 +72,10 @@ def read_favourites() -> list[dict]:
 
 
 def add_favourite(raw_path: str, label: str | None = None) -> list[dict]:
-    """Add *raw_path*, or relabel it if already saved. Returns the new list.
+    """Save a directory or update the label on the matching resolved path.
 
-    An upsert rather than an add because the path IS the identity: saving the
-    same directory twice is the user asking for one entry, not two, and it is
-    also how a rename is expressed without a second endpoint.
+    Keep the original creation time when updating a label. Return the
+    updated list.
     """
     resolved = validate_favourite(raw_path)
     stored = str(resolved)
@@ -134,12 +102,10 @@ def add_favourite(raw_path: str, label: str | None = None) -> list[dict]:
 
 
 def remove_favourite(raw_path: str) -> list[dict]:
-    """Drop *raw_path* from the list. Returns the new list.
+    """Remove entries that match the supplied or resolved path.
 
-    Matched on the path as GIVEN and on its resolved form, so an entry whose
-    directory has since been deleted — which ``validate_favourite`` would
-    refuse — can still be removed. A favourite you cannot delete because its
-    target is gone is the worst possible version of this feature.
+    The directory can already have been removed from disk. Return the
+    updated list.
     """
     candidates = {raw_path.strip()}
     try:
@@ -161,11 +127,7 @@ def read_last_dir() -> str | None:
 
 
 def write_last_dir(raw_path: str) -> str:
-    """Remember *raw_path* as where the browser was last used.
-
-    Validated the same way a favourite is, so a bad value can never make the
-    next browse open on something that is not a directory.
-    """
+    """Validate and save the last visited directory. Return its resolved path."""
     resolved = validate_favourite(raw_path)
     write_pref(LAST_DIR_KEY, str(resolved))
     return str(resolved)

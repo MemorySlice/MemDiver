@@ -1,27 +1,11 @@
-"""Run the Phase-A offline auto-floor experiments (A1 R_c + A2 floor selection).
+"""Measure candidate ranking and floor selection offline.
 
-Zero oracle calls. Consumes an already-computed consensus (per-byte variance +
-one reference buffer) and the KNOWN key offset, and writes a markdown + JSON
-evidence report.
+Supply ``--consensus-dir`` with ``variance.npy`` and ``reference.bin``.
+Pass the known key offset in the reference buffer's coordinate
+system with ``--key-offset``. Use ``--out`` for the Markdown and JSON
+report. This experiment makes no oracle calls.
 
-Usage
------
-Real gocryptfs data (once you have a pipeline consensus artifact directory that
-contains ``variance.npy`` + ``reference.bin``):
-
-    python scripts/phase_a_experiment.py \
-        --consensus-dir /path/to/artifacts/consensus \
-        --key-offset 0x57a220 \
-        --out /path/to/phase_a_report
-
-The recovered gocryptfs master key sits at VAS offset 0x57a220 (== 5743136);
-the consensus reference buffer must be the VAS-view reference the pipeline
-persisted, so the offset lines up.
-
-No data on this machine? Run the synthetic demonstration (builds a
-master-equation fixture and shows the harness end-to-end):
-
-    python scripts/phase_a_experiment.py --demo
+Use ``--demo`` to run the synthetic experiment without a corpus.
 """
 from __future__ import annotations
 

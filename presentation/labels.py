@@ -1,4 +1,4 @@
-"""Maps raw secret type strings to human-readable display labels.
+"""Look up long and short secret labels in the protocol registry.
 
 Presentation-layer catalog: human-readable DISPLAY STRINGS live at the
 presentation edge, while the stable secret-type CODES stay in core. Relocated

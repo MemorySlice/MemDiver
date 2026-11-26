@@ -1,9 +1,7 @@
-"""Cross-repo Thread Context interop: blocks written by memslicer's
-``MSLWriter.write_thread_context`` (spec Tables 19a/19b, type 0x0011) must
-decode field-for-field through MemDiver's reader, and both sides must agree
-on the ``ThreadState`` / ``TC_FLAG_*`` / ``REG_ROLE_*`` vocabularies.
+"""Decode memslicer Thread Context blocks with the MemDiver reader.
 
-Skipped when the sibling ``memslicer`` package is not importable or too old.
+Compare all fields and the thread-state, flag, and register-role
+values. The test requires a compatible memslicer package.
 """
 
 from uuid import UUID

@@ -133,7 +133,8 @@ const offeredTaskIds = new Set<string>();
  * The background-task counterpart of `withMemoryBudgetOverride`: when task
  * `taskId` failed on the memory guard, ask once and, if confirmed, run
  * `resubmit` (which re-sends the original body with `force_memory: true`).
- * Resolves `null` when the failure was something else or the user declined.
+ * Resolves `null` for other failure types, a task that already prompted
+ * for an override, or a declined prompt.
  */
 export async function offerForcedResubmit<T>(
   taskId: string,

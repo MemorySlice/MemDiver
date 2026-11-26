@@ -1,93 +1,22 @@
-"""The CALIBRATION behind ``export.key_pattern.degenerate_anchors``, pinned.
+"""Check YARA anchor diagnostics against the measured TLS corpus.
 
-``KEY_PATTERN_MIN_ANCHOR_BYTES`` and ``KEY_PATTERN_MIN_ANCHOR_BITS`` decide
-whether an operator is told a signature is worthless. Their first values -- 4
-distinct bytes and 1.0 bit/byte -- were *reasoned*, from two points on one run:
-pad 64 on the OpenSSL TLS 1.2 anchor key carries 0.0 bits and pad 256 carries
-1.26, so 1.0 looked like a boundary. Nobody measured pad 128. It is **0.6502
-bits and its rule is PERFECT** -- one firing per dump, ``key_offset`` precision
-1.0 -- so the floor warned about a flawless rule. That is the worst failure mode
-a diagnostic has: it trains the reader to skip the firing that matters.
+The calibration exported 99 rules for 25 runs over 13 libraries.
+The four context sizes were 64, 128, 256, and 512 bytes. One further
+case failed the exporter static-ratio limit. The tests score matches by
+the key offset, derived from the pattern offset and rule metadata.
+Only captures with a known secret position contribute to the score.
 
-The repo has a scar exactly here. ``engine/candidate_stats.py`` calibrated its
-gates on synthetic uniform-random data and its own docstring admits they do not
-transfer. So this floor was re-derived by MEASURING, and this module is the pin
-that keeps it honest.
+Seven emitted rules exceeded the effective libyara scan range and
+were excluded from the selectivity measurement. Of the other 92,
+the 20 rules with one distinct anchor byte fired at least 752,908
+times per dump. The two rules with two distinct anchor bytes fired
+two and six times. Each of the 70 rules with at least three distinct
+anchor bytes matched exactly once. Per-byte entropy overlapped across
+the groups. The resulting diagnostic checks distinct anchor bytes.
 
-How the calibration was measured
---------------------------------
-99 ``(run, pad)`` cells: pads 64 / 128 / 256 / 512 over 25 runs covering all 13
-corpus TLS libraries (openssl, boringssl, libressl, libretls, wolfssl, mbedtls,
-gnutls, nss, rustls, gotls, botanssl, s2ntls, matrixssl) and both TLS 1.2 and
-TLS 1.3, including two second-iteration runs to check run-to-run stability. Each
-cell was
-
-1. emitted through the REAL chain -- ``export_key_pattern`` with the run's own
-   ``keylog.csv`` line, so ``PatternGenerator`` and ``YaraExporter`` produce the
-   rule an operator would actually publish (a 100th cell, TLS 1.3 botanssl at
-   pad 64, was REFUSED by ``min_static_ratio`` at 20 % static -- the emitter's
-   other floor doing its job, and not part of this calibration);
-2. scanned with ``scan_yara_rule(max_matches=None, include_matches=False)`` --
-   the **uncapped count-only census**. Count-only is not an optimisation here,
-   it is the only way to ask the question: an uncapped pad-64 scan of the eight
-   OpenSSL dumps materialises 6.6M matches carrying 352 hex characters each,
-   which is a 4.0 GB JSON. The count is one integer per dump;
-3. scored with ``score_detector_matches`` on the **key_offset** criterion --
-   a YARA match reports the pattern WINDOW start, and the ``key_offset`` /
-   ``key_length`` metas are what turn that back into the key position. Only the
-   dumps that HOLD the key carry a truth interval; a row without truths is
-   reported ``unscorable``, so it cannot move precision either way.
-
-92 cells were judgeable. The other 7 are excluded because libyara declines to
-match their pattern at all -- see :func:`test_the_excluded_cells_are_an_engine_
-limit_not_a_selectivity_result`.
-
-What the numbers say
---------------------
-Selectivity is governed by ``distinct_bytes``, and the outcome falls into three
-sharply separated groups. **Nothing lands between 6 firings and 750,000.**
-
-============  =====  ===================  ===============  ==============
-distinct       cells  firings / dump       precision        verdict
-============  =====  ===================  ===============  ==============
-1                20  752,908 - 1,000,000  ~1.0e-06         non-detector
-2                 2  2 and 6              0.5 and 0.167    imprecise
->= 3             70  exactly 1, all 70    1.0              perfect
-============  =====  ===================  ===============  ==============
-
-So ``distinct_bytes < 3`` is a PERFECT classifier over all 92 judgeable cells:
-22 true alarms, **0 false alarms**, 0 missed, 70 correctly quiet. The old gate
-scored 22 true and **21 FALSE** on the same cells -- it cried wolf on nearly
-half of everything it said. And the boundary is measured on BOTH sides:
-``distinct_bytes == 2`` fires 2-6 times per dump and ``== 3`` fires exactly once.
-
-**Is ``shannon_bits`` a good predictor? No, and not for want of tuning.** The
-failing cells span ``[0.0, 0.2623]`` bits/byte and the passing ones span
-``[0.0521, 6.7383]``: the ranges OVERLAP, so no floor of any value separates
-them. A rule at 0.2623 bits/byte is unselective while one at 0.0521 is perfect.
-Per-byte entropy says nothing about how much anchor there is, nor about whether
-a real process image happens to contain the same filler. The floor is therefore
-set to 0.0 -- not a tuned value but the RETIREMENT of the signal; see
-:func:`test_no_fixed_positive_bits_floor_can_express_more_than_one_value`.
-
-A narrower sweep would have got this wrong
-------------------------------------------
-The first pass covered 36 cells over 9 runs. It saw ``distinct_bytes`` of only 1
-and >= 3, showed a clean bimodal split, and would have justified a floor of
-**2**. Widening to every library produced the two ``distinct_bytes == 2`` cells,
-which are imprecise -- so 2 would have gone silent on them. The number moved
-because the sweep grew, which is the whole argument for measuring rather than
-reasoning, and is why :func:`test_the_separation_the_thresholds_were_drawn_from_
-still_holds` asserts the SHAPE and not just the cells.
-
-Gating and runtime: every corpus test here is ``requires_dataset`` and skips
-per-cell when a run is missing, so a machine holding part of the corpus still
-gets what it has. The emit-side pins are bounded (no scanning; all 20 cells in
-under a second) and stay in a plain ``pytest``. The two tests that re-measure a
-census carry ``slow`` as well, exactly as ``tests/test_detector_loop_corpus.py``
-does -- libyara enumerates all ~826k pad-64 matches before it can return a
-count, so ``include_matches=False`` bounds the OUTPUT (~559,000x smaller), not
-the time. Bring them back with ``pytest -m requires_dataset``.
+The export checks do not scan the corpus. The slower count-only
+re-measurements avoid retaining match rows, but still enumerate
+matches. Tests that need a missing corpus run skip.
 """
 
 from __future__ import annotations
@@ -115,12 +44,11 @@ _T13 = "TLS13/100_iterations_Abort_KeyUpdate"
 
 
 class _Cell(NamedTuple):
-    """One measured ``(run, pad)`` point of the calibration sweep.
+    """Record one measured run and padding combination.
 
-    ``firings`` is the LOWEST uncapped libyara count observed over the dumps
-    that hold the key, so ``firings == 1`` means every present dump fired
-    exactly once. It is provenance for the emit-side pins and re-measured, as an
-    order of magnitude, by the ``slow`` census test.
+    The firing count is the minimum observed across readable dumps
+    containing the key. The slow census checks the order of magnitude
+    of the recorded counts.
     """
 
     run: str
@@ -132,13 +60,7 @@ class _Cell(NamedTuple):
 
     @property
     def unselective(self) -> bool:
-        """More than one firing per dump, i.e. at least one false positive.
-
-        The strictest outcome criterion available, deliberately: it puts the
-        2-firing cell on the same side as the 986,115-firing one, so a threshold
-        that separates under THIS definition needs no argument about where
-        "usable" ends.
-        """
+        """Return true if the recorded minimum firing count exceeds one."""
         return self.firings > 1
 
 
@@ -283,13 +205,7 @@ def _fires(payload: dict) -> bool:
 # --------------------------------------------------------------------------- #
 
 def test_the_constants_are_the_calibrated_values():
-    """A bare pin, so moving a constant fails HERE first, with the reason.
-
-    Not a tautology: these two numbers are the conclusion of a 99-cell
-    measurement, and the point of the module docstring is that they were once
-    set by reasoning instead. If this fails, read that docstring before editing
-    it -- and re-run the sweep rather than nudging the number.
-    """
+    """Check the distinct-byte and entropy constants selected by calibration."""
     assert KEY_PATTERN_MIN_ANCHOR_BYTES == 3, (
         "3, measured on both sides: distinct_bytes == 2 fires 2-6 times per "
         "dump (TLS13 libressl pads 64/128) while == 3 fires exactly once in "
@@ -305,12 +221,10 @@ def test_the_constants_are_the_calibrated_values():
 
 
 def test_shannon_bits_is_not_a_predictor_because_the_ranges_overlap():
-    """The refutation, as arithmetic on the measured table.
+    """Check for overlapping entropy values across the measured outcomes.
 
-    This is the finding that decides the SHAPE of the gate, so it is asserted
-    without needing the corpus: two cells in ``_CALIBRATION`` are unselective at
-    a HIGHER bits/byte than a cell that is perfect. One inversion is enough --
-    a monotone threshold cannot separate a set that is not ordered.
+    Two unselective cells exceed the least entropy of a selective cell.
+    Distinct-byte counts separate these recorded groups.
     """
     bad = [c for c in _CALIBRATION if c.unselective]
     good = [c for c in _CALIBRATION if not c.unselective]
@@ -390,12 +304,7 @@ def test_no_fixed_positive_bits_floor_can_express_more_than_one_value():
 
 
 def test_the_gate_classifies_every_pinned_cell_correctly():
-    """The confusion matrix, evaluated on the table without touching a dump.
-
-    Zero false alarms is the property being defended -- the defect was a WARNING
-    ON A PERFECT RULE -- so it is asserted as a count, and the retired
-    thresholds are run through the same loop to show what they would score.
-    """
+    """Compare the current and retired gates on the recorded calibration cells."""
     def confusion(min_bytes: int, min_bits: float, inclusive: bool) -> dict:
         out = {"true": 0, "false_alarm": 0, "missed": 0, "quiet": 0}
         for cell in _CALIBRATION:
@@ -476,19 +385,10 @@ def test_each_calibration_cell_still_measures_what_it_did(cell: _Cell):
 
 @pytest.mark.requires_dataset
 def test_the_separation_the_thresholds_were_drawn_from_still_holds():
-    """The SHAPE of the calibration, re-derived from the corpus, not the table.
+    """Recompute the calibration separation on available captures.
 
-    Individual cells are checked above against recorded numbers; this asserts
-    the property that made a threshold choosable at all, over every cell whose
-    run resolves:
-
-    * ``distinct_bytes <= 2`` on every unselective cell and ``>= 3`` on every
-      selective one -- so a floor of 3 separates them exactly;
-    * the bits ranges OVERLAP, so no bits floor could.
-
-    If a future corpus produces an unselective rule with three or more distinct
-    anchor values, THIS is the test that has to fail, because that observation
-    invalidates the threshold rather than merely moving it.
+    Check whether the distinct-byte counts still separate the two
+    groups and whether their Shannon entropy values still overlap.
     """
     bad, good = [], []
     for cell in _CALIBRATION:
@@ -573,42 +473,13 @@ def test_the_census_behind_the_calibration_is_re_measurable(cell: _Cell):
                          ids=["openssl-1072B", "gnutls-1056B"])
 def test_the_excluded_cells_are_an_engine_limit_not_a_selectivity_result(
         run: str, nss: str, pad: int, length: int):
-    """Seven pad-512 cells match ZERO times. That is libyara, not the emitter.
+    """Check that the real-corpus calibration reports an inconclusive YARA scan.
 
-    ``YR_RE_SCAN_LIMIT`` is **1024** in yara-python 4.5.3/4.5.4 (an upstream
-    regression of the 4096 that held before and returns in 4.5.5). A hex string
-    containing ``??`` compiles to a regexp; libyara picks one atom and verifies
-    backward and forward from it with each direction clamped to that limit, then
-    silently reports no match on overrun. So a rule matches only while both
-    ``atom_offset`` and ``pattern_length - atom_offset`` stay under 1024 -- and
-    the atom's position is content-chosen, which is why pad 512 works on wolfssl
-    (its atom lands at ~496) and fails here.
-
-    Asserted rather than skipped, because the underlying miss is INVISIBLE to
-    libyara's own reporting: the emitted pattern's static bytes are
-    byte-identical to the dump at ``region.offset`` (checked below), yet
-    libyara returns zero matches with no error of any kind. Recall 0 is worse
-    than a false-positive storm, which is why these cells are excluded from the
-    calibration instead of counted as "selective".
-
-    What CHANGED, and it is the reason the verdict below is no longer ``clean``:
-    the miss is now detected and named. ``engine.yara_scan.regexp_scan_limit``
-    probes the installed libyara for the limit (rather than hardcoding 1024,
-    which would be wrong the day a fixed release lands), ``scan_yara_rule``
-    refuses to call a rule it cannot verify ``clean`` and reports
-    ``inconclusive`` with ``analysis.yara_scan.pattern_over_scan_limit``, and
-    the emitters warn with ``export.pattern.over_scan_limit`` BEFORE a dead
-    artifact is written. The "no emit-time signal sees it" that this docstring
-    used to record was accurate when the cells were characterised and is no
-    longer true; ``tests/test_libyara_scan_limit.py`` is the guard, and this
-    test is now the real-corpus half of the same claim. The MEASUREMENT here is
-    untouched -- same pads, same lengths, same zero match count.
-
-    If this test starts failing, yara-python was upgraded past 4.5.4 and the
-    reachable span went back to 4096. That is good news: widen the pattern
-    length in the parameters to re-probe the new ceiling, do not delete the
-    test -- ``context`` is unbounded, so the same class of false negative
-    returns above 4096.
+    The pad-512 cases have no matches even though each literal byte agrees with
+    the dump. The rule exceeds libyara's effective regular-expression scan limit.
+    The test requires an export warning, an inconclusive scan with a named
+    diagnostic, and no unreadable dumps or timeouts. Halving the padding brings
+    the rule within the limit and restores matches.
     """
     paths, line = _resolve(run, nss)
     payload = export_key_pattern(

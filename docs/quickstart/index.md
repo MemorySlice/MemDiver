@@ -1,6 +1,6 @@
 # Quick start
 
-Five ways to use MemDiver, ordered by increasing scope.
+Choose the interface that fits your workflow. If you have a full memory image, start with [Memory images](image.md).
 
 ::::{grid} 2
 :gutter: 3
@@ -23,7 +23,7 @@ Run one-shot analysis, batch jobs, and pipeline stages from the terminal.
 :link: mcp
 :link-type: doc
 
-Expose 120+ tools and 8 playbook prompts (start with `memdiver_start`) to Claude Code, Claude Desktop, or any MCP-speaking agent. Working on a full memory image? See [](image.md).
+Connect an MCP client to MemDiver. Use `memdiver_start` to find the tools and prompts for your task.
 :::
 
 :::{grid-item-card} Experiment harness
@@ -37,40 +37,31 @@ Spawn target processes and collect memory dumps via `memslicer`, `lldb`, or `fri
 :link: library
 :link-type: doc
 
-`import memdiver` — open dumps, convert to `.msl`, parse containers, and run analysis programmatically.
+Import `memdiver` to open dumps, convert captures to `.msl`, or run an analysis from Python.
 :::
 ::::
 
 ## Install
 
 ```bash
-pip install memdiver                 # everything: CLI, library, web UI, MCP server,
-                                     # pcap oracle, dump collection, post-quantum KEM
-pip install "memdiver[marimo]"       # + Marimo notebook UI (memdiver ui) -- the one opt-in interface
-pip install "memdiver[all]"          # every interface (= the default install + marimo)
+pip install memdiver                 # library, CLI, Web UI, MCP server, and pcap oracle
+pip install "memdiver[marimo]"       # + Marimo sandbox and case notebook
+pip install "memdiver[image]"        # + memory images and Linux ISF profiling
+pip install "memdiver[all]"          # + Marimo, Volatility 3, disassembly, and agent chat
 pip install "memdiver[docs]"         # + Sphinx toolchain for building this site
 pip install "memdiver[dev]"          # + pytest and contributor tooling
 ```
 
-The default install is the **complete product**: `memdiver web`, `memdiver mcp` and
-the pcap verification oracle all work with no extras. Only the Marimo notebook UI is
-opt-in, because it alone costs ~164 MB — more than four times every other interface
-combined.
+The base installation includes the library, CLI, Web UI, MCP server,
+and pcap oracle. The legacy extras `api`, `mcp`, `pcap`, `experiment`,
+and `crypto` add no dependencies.
 
-`memdiver[api]`, `[mcp]`, `[pcap]`, `[experiment]` and `[crypto]` still resolve as
-no-op aliases, so existing pinned commands keep working. Note that Python extras can
-only *add* dependencies, never subtract them, so there is deliberately no install
-smaller than the default.
-
-**What pip cannot install for you.** Three capabilities ship by default but need a
-native runtime piece, so a successful `pip install` does not by itself mean they will
-run. Each one reports the OS-level action rather than a misleading `pip install`
-hint:
+Use the table to check requirements for native tools and libraries.
 
 | Capability | Needs |
 | --- | --- |
 | ML-KEM / hybrid MSL encryption | the **liboqs C library**. `liboqs-python` builds it into `~/_oqs` on first use, so **cmake + a C compiler** must be present. Without them, ML-KEM reports unavailable and only `KeyEncap=None` and X25519 are offered. |
-| `memdiver experiment` (Frida) | an **attachable target process**, plus platform support for Frida. |
+| `memdiver experiment` (Frida) | The `capture` extra and permission to attach to the target process. |
 | `memdiver experiment` (LLDB) | **LLDB from your OS** — Xcode Command Line Tools on macOS, `apt install lldb` on Debian/Ubuntu. |
 
 LLDB is installed via the operating system (Xcode on macOS, `apt install lldb` on Debian/Ubuntu). `memdiver experiment` exits gracefully with an install hint when no backend is present.

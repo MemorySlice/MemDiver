@@ -1,15 +1,9 @@
-"""A minimal MCP stdio client for the MemDiver tool server (no Claude SDK import).
+"""Run the MemDiver MCP stdio client in a dedicated asyncio task.
 
-:class:`McpToolClient` owns ONE ``mcp`` stdio client session in ONE asyncio task: anyio
-cancel scopes must exit in the task that entered them, so every request (tool listing,
-tool call) is queued to that worker task rather than run on the caller's task.
-
-Used by the scripted CLI transport (tool execution for the scripted demo) and reusable by
-any backend that drives the MCP server itself.
-
-Known limit: an interrupt that abandons an awaiting ``call`` does NOT stop the tool in the
-child -- the tool keeps running there and its result is simply dropped. Only ``kill`` (or
-``close``) ends the child.
+Queue tool calls and listings on the task that owns the client session.
+If the caller cancels a wait, the child can continue the tool call.
+Use ``kill`` to stop the worker immediately or ``close`` to let it
+finish queued work first.
 """
 
 from __future__ import annotations
@@ -28,7 +22,7 @@ _Request = Callable[[Any], Awaitable[Any]]
 
 
 def load_script(path: str) -> Dict[str, Any]:
-    """Read and minimally validate a script file."""
+    """Read UTF-8 script JSON and require a list of step lists in ``turns``."""
     script = json.loads(Path(path).read_text(encoding="utf-8"))
     turns = script.get("turns") if isinstance(script, dict) else None
     if not isinstance(turns, list) or not all(isinstance(t, list) for t in turns):
@@ -43,10 +37,10 @@ def _tool_info(tool: Any) -> ToolInfo:
 
 
 class McpToolClient:
-    """Owns the MCP stdio client in ONE task (anyio scopes must exit where they entered).
+    """Manage the MCP child and dispatch requests on one task.
 
-    ``server`` is a stdio server dict: ``command``, optional ``args``/``env``/``cwd``.
-    The child starts on ``start()`` or lazily on the first request.
+    Supply a server command and optional arguments, environment, and
+    working directory. The child starts on demand or with ``start``.
     """
 
     def __init__(self, server: Dict[str, Any]) -> None:
@@ -62,7 +56,7 @@ class McpToolClient:
         await self._ready
 
     async def call(self, name: str, arguments: Dict[str, Any]) -> Tuple[str, bool]:
-        """``(text, is_error)`` of one real tool call."""
+        """Call a tool and return its joined text and error flag."""
         return await self._request(lambda session: self._call_tool(session, name, arguments))
 
     async def list_tools(self) -> List[ToolInfo]:
@@ -70,7 +64,10 @@ class McpToolClient:
         return await self._request(self._list_tools)
 
     async def close(self) -> None:
-        """Graceful stop: drain the queue, exit the session; cancel if that hangs."""
+        """Ask the worker to finish queued work and close its session.
+
+        Cancel the worker if the close wait fails or expires.
+        """
         if self._task is None:
             return
         await self._queue.put(None)
@@ -80,8 +77,7 @@ class McpToolClient:
             self._task.cancel()
 
     async def kill(self) -> None:
-        """Hard stop: cancel the worker task and wait for it (``stdio_client`` reaps the
-        child on cancel). Safe to call repeatedly or when never started."""
+        """Cancel the worker and wait for it to exit if it started."""
         task = self._task
         if task is None:
             return

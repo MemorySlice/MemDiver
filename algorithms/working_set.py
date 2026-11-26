@@ -132,7 +132,7 @@ def entropy_profile_bytes(size: int, window: int, step: int,
 
 
 def conservative_fraction(sample_fraction: Optional[float]) -> float:
-    """Upper bound for a sampled candidate fraction; worst case when unknown."""
+    """Add a margin to the sample estimate. Use one when no sample is available."""
     if sample_fraction is None:
         return 1.0
     relative, absolute = SAMPLE_FRACTION_MARGIN
@@ -165,7 +165,7 @@ def entropy_scan_bytes(size: int, window_sizes: Iterable[int], step: int,
 
 def _streaming_scan_bytes(size: int, windows: Sequence[int],
                           region_density: Optional[float]) -> int:
-    """Largest slab (one window size at a time) + every output region."""
+    """Estimate the largest temporary block and all retained output regions."""
     if all(supports_estimate(w) for w in windows):
         slab = _estimated_scan_slab_bytes(size, windows)
     else:
@@ -186,7 +186,7 @@ def _estimated_scan_slab_bytes(size: int, windows: Sequence[int]) -> int:
 
 def conservative_region_density(sample_density: Optional[float],
                                 min_window: int) -> float:
-    """Upper bound for a sampled regions-per-byte density.
+    """Add a margin to the sampled region count per byte.
 
     Clusters are disjoint and each spans at least ``min_window`` bytes, so
     ``1 / min_window`` is the densest possible case (used when unknown).

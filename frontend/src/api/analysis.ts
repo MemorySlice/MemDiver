@@ -1,23 +1,9 @@
 /**
- * Higher-level helpers for the async analysis surface.
+ * Submit and read results from background analysis tasks.
  *
- * ``POST /api/analysis/run`` and ``/run-file`` no longer run their
- * GIL-bound algorithm loops inline — they dispatch the work onto the
- * TaskManager's ProcessPool and return a ``task_id`` immediately (mirror
- * of the pipeline + batch endpoints). This module layers the two ways a
- * caller consumes that task on top of the low-level submit helpers in
- * ``@/api/client``:
- *
- *  - ``fetchAnalysisResult`` downloads the full ``AnalysisResult`` from
- *    the ``analysis_result`` artifact once a task has succeeded.
- *  - ``awaitAnalysisResult`` / ``runAnalysisAndWait`` poll the shared
- *    task-record endpoint to completion and then resolve with the
- *    result — used by callers (e.g. the scan re-run buttons) that just
- *    want a promise of the result and don't render live progress.
- *
- * Components that DO want live progress (AnalysisPanel) submit via
- * ``@/api/client`` and drive ``useTaskProgress`` + ``fetchAnalysisResult``
- * directly, reusing the same websocket.ts client as the pipeline tab.
+ * The analysis submission routes return a task ID. Poll the task record
+ * with `awaitAnalysisResult`, or use `useTaskProgress` for live updates.
+ * When the task succeeds, `fetchAnalysisResult` reads the result artifact.
  */
 
 import { runAnalysis } from "./client";
@@ -79,7 +65,10 @@ export async function awaitAnalysisResult(
   }
 }
 
-/** Submit a library analysis and resolve with its result once complete. */
+/**
+ * Submit a library analysis and wait for the result. If the memory budget
+ * blocks submission or execution, offer to resubmit with the override.
+ */
 export async function runAnalysisAndWait(
   body: AnalyzeRequest,
   options?: AwaitOptions,

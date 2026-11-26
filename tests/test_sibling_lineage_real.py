@@ -1,29 +1,15 @@
-"""Real-data gate of sibling grouping on the lineage edge cases of capture v2c (LA57).
+"""Check kernel lineage evidence for the nine related and unrelated v2c tasks.
 
-Sibling grouping decides "forked vs independent" from kernel evidence of fork lineage
-(``mm->exe_file`` = E5, shared ``anon_vma`` root = E2, ``AT_RANDOM`` = E1 confirming), one
-rule in ``vol3plugins/memdiver/sibling_shape.py`` used by both hosts. Capture v2c plants the
-four cases where ppid and ASLR layout point the WRONG way (``lineage_cases[]`` in the
-sidecar, written by ``tools/vol3_capture/lineage/lineage_gt.py`` from procfs in the guest):
+The capture includes unrelated tasks with ASLR disabled, forked tasks
+with ASLR disabled, and both forked and independent reparented tasks.
+The ground-truth sidecar records the case for each task. Compare every
+pair through the library and stock Volatility. Also check a second
+Volatility checkout when ``MEMDIVER_VOL3_ALT_VOL_PY`` is set.
 
-  L1  ASLR-off unrelated   same ppid, identical layout       -> independent
-  L2  ASLR-off forked      parent + 2 forked children        -> forked
-  L3  reparented forked    both children ppid 1              -> forked
-  L4  reparented unrelated both ppid 1                       -> independent
-
-All 9 members run one binary (one exe inode), so every member pair (36) must be decided by
-lineage evidence; members of different cases are independent. Checked on three hosts:
-MemDiver's ``image.siblings`` (library), and ``memdiver.page_sharing`` under the stock vol
-(``MEMDIVER_VOL3_VOL``, else ``vol`` beside this interpreter, else PATH) and, when
-``MEMDIVER_VOL3_ALT_VOL_PY`` names a second ``vol.py``, under that tree. 5-level paging on
-stock vol comes from the LA57 stacker in ``vol3plugins/``. Each tree runs twice, in
-parallel, without page walk: ``--group --pairs`` (group shapes + in-group pairs) and
-``--pairs`` (the whole selection: all 36 pairs).
-
-Measured 2026-11-12: all 36 pairs right on all hosts, every one decided by ``E5+E2`` with
-E1 agreeing; about 105 s per vol run (4 in parallel), image.siblings about 8 s.
-
-``MEMDIVER_SECRETS_CORPUS`` unset or the v2c stem missing -> skipped.
+On 2026-11-12, all 36 pair results agreed across the tested hosts.
+Each used executable-file and anonymous VMA evidence, with
+``AT_RANDOM`` agreeing. Set ``MEMDIVER_SECRETS_CORPUS`` to enable the
+v2c test.
 """
 
 import itertools
@@ -180,8 +166,11 @@ def views(request):
 # --- the gate -------------------------------------------------------------------------------
 
 def test_the_sidecar_plants_the_traps(cases, truth):
-    """The procfs truth makes ppid and layout lie: one binary, L1 shares ppid + layout,
-    L3/L4 are all reparented to pid 1."""
+    """Check the sidecar's expected process relationships.
+
+    It includes independent processes with a shared parent and
+    layout, and cases reparented to PID 1.
+    """
     by_case = {c["case"]: c for c in cases}
     assert all(c["consistency"]["ok"] for c in cases), [c["consistency"] for c in cases]
     members = [m for c in cases for m in c["members"]]

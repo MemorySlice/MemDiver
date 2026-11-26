@@ -1,28 +1,11 @@
-"""``pipeline.run``: the whole differential pipeline in ONE call.
+"""Run the shared differential pipeline inline.
 
-N dumps + one oracle -> consensus -> search-reduce -> brute-force ->
-[escalate] -> [n-sweep] -> [emit-plugin], inline. A thin producer over the
-SAME stage composition the web runs as a job
-(:func:`memdiver.app.pipeline.pipeline_runner.run_pipeline`), so the CLI
-(``memdiver pipeline run``), the MCP tool ``pipeline_run`` and the library get
-the web pipeline's exact stages, artifacts and summary -- plus one verdict.
+Use one oracle source: a local script, a built-in format oracle,
+or a packet capture. Only the built-in format oracle supports
+the proven emit template. Escalation requires an oracle file.
 
-The oracle is exactly one of:
-
-* ``oracle_path`` (+ ``oracle_config`` / ``oracle_config_path``): a BYO oracle;
-* ``oracle_kind`` (+ ``oracle_sample_path`` / ``oracle_params``): a first-party
-  format oracle (``memdiver.oracles``), built here as the builtin
-  ``format:<KIND>`` resource -- the only oracle ``emit_template="proven"`` can
-  inline into a self-proving plugin;
-* ``pcap_path``: the first-party pcap oracle (no ``escalate``: it needs an
-  oracle file).
-
-The verdict (``verdict`` / ``verdict_label`` / ``verdict_source``) is the
-escalation verdict of ``engine.auto_floor`` -- Recovered / Floor too high /
-Absent / Inconclusive. A brute-force hit at the run's floor is ``RECOVERED``
-(source ``brute_force``); a miss falls through to the floor-free escalation
-when ``escalate`` is on (the default here). ``exit_code`` follows
-``memdiver auto-floor``: 0 recovered, 2 absent, 3 inconclusive / no verdict.
+Report verified hits, stage artifacts, and the source of the
+final verdict. A confirmed hit takes priority over escalation.
 """
 
 from __future__ import annotations
@@ -47,7 +30,7 @@ _HIT_VERDICTS = ("RECOVERED", "FLOOR_WAS_TOO_HIGH")
 
 
 class _InlineContext:
-    """The worker context ``run_pipeline`` expects, over the producer's hooks."""
+    """Adapt inline callbacks to the shared pipeline worker interface."""
 
     task_id = "inline"
 
@@ -98,15 +81,12 @@ def pipeline_run(
     on_progress: Optional[Callable[..., None]] = None,
     is_cancelled: Optional[Callable[[], bool]] = None,
 ) -> Dict[str, Any]:
-    """Run the pipeline inline into *output_dir*; the run summary plus its verdict.
+    """Run the stages inline and return the summary, verdict, and artifact paths.
 
-    Returns ``{output_dir, artifacts, summary, verified_count, hits, plugin_path,
-    emit, verdict, verdict_label, verdict_source, verdict_reason, exit_code}``.
-    ``hits`` drop the per-byte neighbourhood variance (it stays in
-    ``brute_force/hits.json``). ``on_progress(event, **fields)`` receives the
-    web job's event stream; ``is_cancelled()`` true raises ``CapabilityError``
-    ``code="cancelled"``. Bad input (fewer than 2 dumps, not exactly one oracle,
-    an unknown template) is ``INVALID_INPUT``; a missing file ``NOT_FOUND``.
+    Require at least two captures and exactly one oracle source.
+    The inline hits omit per-byte neighborhood variance, which stays in
+    the saved hits file. Progress callbacks receive the stage events.
+    Cancellation raises a capability error with code ``cancelled``.
     """
     from memdiver.app.pipeline.emit_proven import EMIT_TEMPLATES
 
@@ -162,7 +142,7 @@ def _resolve_oracle(oracle_path: Optional[str], oracle_config: Optional[Dict[str
                     oracle_sample_path: Optional[str],
                     oracle_params: Optional[Dict[str, Any]],
                     pcap_path: Optional[str]) -> Dict[str, Any]:
-    """Exactly one oracle source -> the runner's ``oracle_path`` / ``oracle_config`` / ``pcap_path``."""
+    """Resolve the supplied oracle to the shared runner's configuration."""
     given = [name for name, value in (("oracle_path", oracle_path),
                                       ("oracle_kind", oracle_kind),
                                       ("pcap_path", pcap_path)) if value]
@@ -182,7 +162,7 @@ def _resolve_oracle(oracle_path: Optional[str], oracle_config: Optional[Dict[str
 
 def _byo_config(oracle_config: Optional[Dict[str, Any]],
                 oracle_config_path: Optional[str]) -> Optional[Dict[str, Any]]:
-    """The inline mapping wins over the TOML file, as on ``brute_force``."""
+    """Use the inline configuration or load the supplied TOML file."""
     if oracle_config is not None:
         return dict(oracle_config)
     if not oracle_config_path:
@@ -242,7 +222,7 @@ def _payload(output_dir: str, result: Mapping[str, Any], *, escalate: bool,
 
 def _run_verdict(verified_count: int, escalation: Optional[Mapping[str, Any]], *,
                 escalate: bool, pcap: bool) -> Dict[str, Any]:
-    """The run's one verdict: a brute-force hit, else the escalation's, else none."""
+    """Report a verified hit, an escalation verdict, or an unresolved result."""
     if verified_count > 0:
         return _verdict("RECOVERED", "brute_force",
                         f"brute force verified {verified_count} hit(s) at the run's floor")

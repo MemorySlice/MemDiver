@@ -12,11 +12,11 @@ logger = logging.getLogger("memdiver.engine.results")
 
 @dataclass
 class SecretHit:
-    """A single secret found at a specific offset in a dump.
+    """Record a finding at an offset in a specified capture.
 
-    ``run_id`` is the CORPUS RUN NUMBER (``openssl_run_13_4`` -> ``4``), not a
-    foreign key into ``analysis_runs``; ``project_db.findings.run_number`` is
-    where it lands.
+    Keep the evidence score and optional verification verdict.
+    *run_id* is the source corpus run number. It becomes the
+    persisted finding's run number.
     """
     secret_type: str
     offset: int
@@ -44,7 +44,7 @@ class SecretHit:
 
 @dataclass
 class StaticRegion:
-    """A contiguous region of static bytes across multiple dumps."""
+    """Describe a half-open region and its variance classification."""
     start: int
     end: int
     mean_variance: float = 0.0

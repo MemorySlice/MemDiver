@@ -71,6 +71,7 @@ NOT_A_PATH = {
     # (anchor_path, keylog_path, key_file, ...) are the ones checked
     "anchors": "list of dicts (anchor_path inside)", "keylog": "dict (keylog_path inside)",
     "oracle_config": "dict (oracle_path inside)",
+    "field_views": "list of proof targets with view_path and sample_path inside",
     "anchor_label": "label", "anchor_length": "length",
     "include_anchor_offsets": "flag",
     "maps": "multipart upload part (maps file content)",

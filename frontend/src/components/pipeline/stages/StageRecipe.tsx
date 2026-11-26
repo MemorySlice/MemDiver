@@ -1,31 +1,18 @@
 /**
- * Stage 0 — recipe picker.
+ * Choose a blank setup, the published gocryptfs recipe, or Android Scudo.
  *
- * For v1 we ship two built-in starting points:
- *
- *  - **Blank**: empty form, user fills in everything. The default for
- *    power users who already know what they're pointing at.
- *  - **Replicate gocryptfs IMF**: pre-populated with the thresholds
- *    from the paper's section 4.2 *and* the N-sweep grid the published
- *    run used, so a peer reviewer can reproduce the published numbers
- *    in one click. The sweep has to be spelled out here because
- *    `NSweepParams` carries its own `key_sizes` / `stride` /
- *    `exhaustive` and inherits none of them from the brute-force
- *    stage — only `reduce_kwargs` is inherited (api/routers/
- *    pipeline.py). Dump paths remain empty — they need to come from
- *    disk.
- *
- * Recipe *save/load* (localStorage + JSON import/export) is deferred
- * to a later sub-phase when `recipe-store.ts` lands. This stage is the
- * placeholder that hooks in cleanly once that store exists.
+ * The gocryptfs recipe keeps the reduction, verification, and N-sweep
+ * settings from the paper. The Scudo recipe enables chunk reduction
+ * and clears incompatible stages. Choose the dump paths separately.
  */
 
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { WizardStage } from "@/stores/pipeline-store";
 import { DEFAULT_KEY_SIZES, DEFAULT_SCUDO, usePipelineStore } from "@/stores/pipeline-store";
 
-const GOCRYPTFS_RECIPE = {
+export const GOCRYPTFS_RECIPE = {
   reduce: {
     alignment: 8,
     block_size: 32,
@@ -83,13 +70,17 @@ export function StageRecipe({ onAdvance }: Props) {
   const { t } = useTranslation("pipeline");
   const updateForm = usePipelineStore((s) => s.updateForm);
   const bruteForce = usePipelineStore((s) => s.form.bruteForce);
+  const [selected, setSelected] = useState<"blank" | "gocryptfs" | "scudo">();
+  const recipeClass = "md-panel rounded-lg p-3 text-left hover:md-bg-hover aria-pressed:border-[var(--md-accent-blue)]";
 
   function startBlank(): void {
+    setSelected("blank");
     updateForm({ scudo: null, bruteForce: { ...bruteForce, key_sizes: DEFAULT_KEY_SIZES } });
     onAdvance("dumps");
   }
 
   function startGocryptfs(): void {
+    setSelected("gocryptfs");
     updateForm({
       reduce: GOCRYPTFS_RECIPE.reduce,
       bruteForce: GOCRYPTFS_RECIPE.bruteForce,
@@ -100,6 +91,7 @@ export function StageRecipe({ onAdvance }: Props) {
   }
 
   function startScudo(): void {
+    setSelected("scudo");
     updateForm({
       scudo: DEFAULT_SCUDO,
       nsweep: null,
@@ -123,13 +115,13 @@ export function StageRecipe({ onAdvance }: Props) {
       </div>
 
       <div
-        className="grid grid-cols-1 md:grid-cols-2 gap-3"
+        className="grid gap-2 @min-[620px]:grid-cols-3"
         data-tour-id="pipeline-recipe-card"
       >
         <button
           type="button"
           onClick={startBlank}
-          className="md-panel p-4 text-left hover:bg-[var(--md-bg-hover)] transition-colors"
+          aria-pressed={selected === "blank"} className={recipeClass}
         >
           <div className="md-text-accent font-semibold text-sm mb-1">
             {t("stages.recipe.blankTitle")}
@@ -143,15 +135,13 @@ export function StageRecipe({ onAdvance }: Props) {
           type="button"
           data-tour-id="pipeline-recipe-gocryptfs"
           onClick={startGocryptfs}
-          className="md-panel p-4 text-left hover:bg-[var(--md-bg-hover)] transition-colors"
+          aria-pressed={selected === "gocryptfs"} className={recipeClass}
         >
           <div className="md-text-accent font-semibold text-sm mb-1">
             {t("stages.recipe.gocryptfsTitle")}
           </div>
           <div className="text-xs md-text-muted">
-            {t("stages.recipe.gocryptfsBody")}{" "}
-            <code>dataset_gocryptfs/run_*</code>{" "}
-            {t("stages.recipe.gocryptfsBodyTail")}
+            {t("setup.gocryptfsSummary")}
           </div>
         </button>
 
@@ -159,7 +149,7 @@ export function StageRecipe({ onAdvance }: Props) {
           type="button"
           data-testid="pipeline-recipe-scudo"
           onClick={startScudo}
-          className="md-panel p-4 text-left hover:bg-[var(--md-bg-hover)] transition-colors"
+          aria-pressed={selected === "scudo"} className={recipeClass}
         >
           <div className="md-text-accent font-semibold text-sm mb-1">
             {t("stages.recipe.scudoTitle")}
@@ -170,9 +160,10 @@ export function StageRecipe({ onAdvance }: Props) {
         </button>
       </div>
 
-      <p className="text-[10px] md-text-muted">
-        {t("stages.recipe.saveLoadNote")}
-      </p>
+      <details className="text-xs md-text-secondary">
+        <summary className="cursor-pointer">{t("setup.recipeDetails")}</summary>
+        <p className="mt-1">{t("stages.recipe.gocryptfsBody")} <code>dataset_gocryptfs/run_*</code> {t("stages.recipe.gocryptfsBodyTail")}</p>
+      </details>
     </div>
   );
 }

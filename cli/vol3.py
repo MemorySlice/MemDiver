@@ -204,6 +204,11 @@ def _cmd_vol3_describe(args: argparse.Namespace) -> int:
 
 
 def _cmd_vol3_run(args: argparse.Namespace) -> int:
+    """Run a plugin on a saved image view and write the result as JSON.
+
+    A case directory records the run when it finishes without cancellation.
+    Source supplied on the command line executes in the CLI process.
+    """
     from memdiver.app.tools_vol3 import vol3_run_result
     return emit(args, vol3_run_result(
         args.view, args.plugin, dict(args.plugin_args or []), case_dir=args.case_dir,
@@ -255,6 +260,7 @@ def _cmd_vol3_write_config(args: argparse.Namespace) -> int:
 
 
 def _cmd_vol3_source(args: argparse.Namespace) -> int:
+    """Store, load, or list plugin source in a case."""
     from memdiver.app import tools_vol3_sources as sources
     action = getattr(args, "source_action", None)
     if action == "put":
@@ -270,6 +276,7 @@ def _cmd_vol3_source(args: argparse.Namespace) -> int:
 
 
 def _cmd_vol3_fixture(args: argparse.Namespace) -> int:
+    """Store, list, or run a case fixture and report the result as JSON."""
     from memdiver.app import tools_vol3_fixtures as fixtures
     action = getattr(args, "fixture_action", None)
     if action == "put":
@@ -519,6 +526,7 @@ def _cmd_vol3_plugin_dir(args: argparse.Namespace) -> int:
 
 
 def _cmd_vol3_synthesize(args: argparse.Namespace) -> int:
+    """Write synthesis and verification results. Return 3 for a failed proof."""
     from memdiver.app.tools_pipeline import synthesize_vol3_plugin
     payload = synthesize_vol3_plugin(**_synth_kwargs(args))
     verdicts = payload["verdicts"]
@@ -536,6 +544,7 @@ def _cmd_vol3_discover(args: argparse.Namespace) -> int:
 
 
 def _cmd_vol3_exec(args: argparse.Namespace) -> int:
+    """Run the external Volatility launcher and report its exit result."""
     from memdiver.app.tools_vol3_dev import vol3_exec_result
     payload = vol3_exec_result(
         args.plugin, args.image_path, plugin_dirs=args.plugin_dirs,
@@ -551,6 +560,7 @@ def _cmd_vol3_exec(args: argparse.Namespace) -> int:
 
 
 def _cmd_vol3_referee(args: argparse.Namespace) -> int:
+    """Write the corpus check as JSON and print its score table to stderr."""
     from memdiver.app.tools_vol3_referee import referee_result
     payload = referee_result(
         args.plugin, args.corpus, args.spec, [args.vol_bin] if args.vol_bin else None,

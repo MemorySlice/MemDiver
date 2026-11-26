@@ -1,12 +1,8 @@
-"""``locate_context``: what is at this address? (plan T1.9, D12)
+"""Find case records that contain a location.
 
-Every case table carries the standard columns ``capture_id, space, pid, addr,
-size`` (D11), so "what contains this address" is ONE range-containment query
-over all tables at once — regions, VMAs, modules, heap chunks, page-state runs,
-plugin rows — plus a match against the analysis record's annotations. The
-result is a :class:`ContextStack`, outermost layer first, each layer naming the
-table and run it came from. The overlay, table row popovers, the agent and the
-artifact model all use this one primitive instead of re-implementing joins.
+Match table rows and current annotations by capture, address space,
+and process ID when available. The result orders matches by range
+size, largest first.
 """
 
 from __future__ import annotations
@@ -46,7 +42,7 @@ class ContextLayer:
 
 @dataclass(frozen=True)
 class ContextStack:
-    """Everything containing ``location``, outermost first, plus read coverage."""
+    """Store containing records, optional read coverage, and the table truncation flag."""
 
     location: Location
     layers: Tuple[ContextLayer, ...]
@@ -63,11 +59,11 @@ class ContextStack:
 def locate_context(case: Case, location: Location, *, source: Any = None,
                    length: int = 1, tables: Optional[Sequence[str]] = None,
                    limit: int = DEFAULT_LIMIT) -> ContextStack:
-    """The containing stack of ``location`` in ``case``.
+    """Find the table rows and current annotations that contain *location*.
 
-    ``location.capture_id`` is required: an address means nothing without the
-    capture it belongs to. ``source`` (an open DumpSource with
-    ``read_location``) adds the coverage of ``[value, value+length)``.
+    Require a capture ID. The table query uses *limit* and includes only
+    the requested *tables* when supplied. An open *source* that supports
+    location reads can add coverage for *length* bytes from *location*.
     """
     if location.capture_id is None:
         raise CapabilityError("locate_context needs a Location with capture_id",
@@ -91,7 +87,7 @@ def _table_layers(case: Case, location: Location, tables: Optional[Sequence[str]
 
 
 def _containment_select(name: str, location: Location) -> Tuple[str, List[Any]]:
-    """One SELECT for one table. ``? - addr < size`` cannot overflow uint64."""
+    """Build a bound-parameter containment query for one case table."""
     # B608: ``name`` comes from case.tables() (validated snake slugs, no quotes);
     # every value is a bound ? parameter.
     sql = (f"SELECT '{name}' AS table_name, run_id, addr, size, to_json(r) AS row_json "
