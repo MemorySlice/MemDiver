@@ -50,9 +50,16 @@ def _case_draft(text: str, tool: str, arguments: Mapping[str, Any]) -> Optional[
     entry = body.get("entry")
     if not isinstance(entry, dict):
         return None
-    draft = {"name": body.get("draft"), "case_dir": arguments.get("case_dir"),
-             "capture_id": arguments.get("capture_id"), "version": entry.get("entry_id")}
-    return draft if all(isinstance(val, str) and val for val in draft.values()) else None
+    name = body.get("draft")
+    case_dir = arguments.get("case_dir")
+    capture_id = arguments.get("capture_id")
+    version = entry.get("entry_id")
+    if (isinstance(name, str) and name
+            and isinstance(case_dir, str) and case_dir
+            and isinstance(capture_id, str) and capture_id
+            and isinstance(version, str) and version):
+        return {"name": name, "case_dir": case_dir, "capture_id": capture_id, "version": version}
+    return None
 
 
 def tool_result_event(tool_id: str, text: str, is_error: bool, *,

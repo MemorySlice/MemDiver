@@ -212,80 +212,25 @@ def test_browser_session_load(page):
     api_request("POST", "/api/sessions/", save_payload)
 
     try:
+        from playwright.sync_api import expect
+
         # Step 1: Navigate to app — should show landing page
         suppress_ftue_tours(page)
         page.goto(BASE_URL)
-        page.wait_for_load_state("networkidle")
+        landing = page.get_by_role("heading", name="Continue a session", exact=True)
+        row = page.get_by_test_id(f"session-row-{TEST_SESSION_NAME}")
+        expect(row.get_by_text(Path(DUMP_PATH).name, exact=True)).to_be_visible()
         page.screenshot(path=f"{SCREENSHOT_DIR}/session_01_landing.png", full_page=True)
 
-        # Step 2: Verify our test session is visible
-        session_card = page.locator(f"text={TEST_SESSION_NAME}")
-        assert session_card.first.is_visible(), f"Test session '{TEST_SESSION_NAME}' should be visible on landing"
-        print("  Session visible on landing page")
-
-        # Step 3: Verify session metadata is shown
-        # Should show input_path and mode
-        page_content = page.content()
-        # The path should be visible (truncated, but the filename part should be there)
-        assert "pre_abort.dump" in page_content or DUMP_PATH in page_content, \
-            "Session input_path should be visible"
-        print("  Session metadata (path) visible")
-
-        # Step 4: Click Load button for our session
-        # Find the session card that contains our test session name, then click its Load button
-        session_cards = page.locator("div.md-panel")
-        target_card = None
-        for i in range(session_cards.count()):
-            card = session_cards.nth(i)
-            if TEST_SESSION_NAME in card.inner_text():
-                target_card = card
-                break
-        assert target_card is not None, f"Could not find card for session '{TEST_SESSION_NAME}'"
-        load_btn = target_card.locator("button:has-text('Load')")
-        load_btn.click()
-        page.wait_for_timeout(2000)
+        row.get_by_test_id("open-session").click()
+        expect(page.get_by_test_id("tab-bookmarks")).to_be_visible(timeout=20_000)
+        expect(page.get_by_test_id("mode-verification")).to_have_attribute("aria-pressed", "true")
         page.screenshot(path=f"{SCREENSHOT_DIR}/session_02_after_load.png", full_page=True)
 
-        # Step 5: Verify we're now in the workspace
-        # The workspace should have the MemDiver toolbar with mode indicator
-        workspace_content = page.content()
-        has_workspace = (
-            "verification" in workspace_content.lower() or
-            "exploration" in workspace_content.lower() or
-            "New Session" in workspace_content  # Toolbar has "New Session" button
-        )
-
-        # Check we're NOT on the landing page anymore
-        # Landing has "Sessions" as a heading but workspace has it as a sidebar tab
-        heading = page.locator("h2:has-text('Sessions')")
-        on_landing = heading.is_visible()
-
-        assert not on_landing, "Should have left the landing page after Load"
-        print("  Successfully navigated to workspace after Load")
-
-        # Step 6: Verify the loaded state is reflected
-        # The workspace toolbar should show the mode badge
-        toolbar_badge = page.locator("span:has-text('verification')").first
-        if toolbar_badge.is_visible():
-            print("  Mode 'verification' correctly restored in toolbar")
-        else:
-            print("  (Mode indicator not visible in toolbar, may be styled differently)")
-
-        # Step 7: Click "New Session" in toolbar to go back to landing
-        new_session_btn = page.locator("button:has-text('New Session')").first
-        if new_session_btn.is_visible():
-            new_session_btn.click()
-            page.wait_for_timeout(1000)
-            page.screenshot(path=f"{SCREENSHOT_DIR}/session_03_back_to_landing.png", full_page=True)
-
-            # Should be back on landing
-            landing_heading = page.locator("h2:has-text('Sessions')")
-            assert landing_heading.is_visible(), "Should return to landing page after 'New Session'"
-            print("  Successfully returned to landing via 'New Session' button")
-        else:
-            print("  (New Session button not found in toolbar)")
-
-        print("PASS: Browser session load cycle complete")
+        page.get_by_test_id("new-session").click()
+        expect(landing).to_be_visible()
+        expect(row).to_be_visible()
+        page.screenshot(path=f"{SCREENSHOT_DIR}/session_03_back_to_landing.png", full_page=True)
 
     finally:
         cleanup_test_session()

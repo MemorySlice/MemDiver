@@ -316,7 +316,7 @@ jobs:
           /tmp/notebookenv/bin/python -m pip check
           (cd /tmp && /tmp/notebookenv/bin/python -c "from memdiver.api.main import create_app; assert any(getattr(r, 'path', None) == '/notebook' for r in create_app().routes)")
           python -m venv /tmp/captureenv
-          /tmp/captureenv/bin/python -m pip install "${WHEEL}[capture]" pytest
+          /tmp/captureenv/bin/python -m pip install "${WHEEL}[capture]" pytest hypothesis
           /tmp/captureenv/bin/python -m pip check
           export PATH="/tmp/captureenv/bin:$PATH"
           (cd /tmp && python -c "from memdiver.core.dump_driver import DumpOrchestrator; assert DumpOrchestrator(tools=['memslicer']).available_tools")

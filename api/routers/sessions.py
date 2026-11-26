@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-import subprocess
+import subprocess  # nosec B404
 import sys
 from pathlib import Path
 from dataclasses import asdict
@@ -218,7 +218,10 @@ def reveal_session(name: str, request: Request, settings: Settings = Depends(get
         path = Path(snapshot.input_path).resolve()
         if not snapshot.input_path or not path.exists():
             raise FileNotFoundError
-        subprocess.run(["/usr/bin/open", "-R", str(path)], check=True, timeout=5)
+        # Reveal one validated absolute path with the fixed macOS executable.
+        subprocess.run(  # nosec B603
+            ["/usr/bin/open", "-R", str(path)], shell=False, check=True, timeout=5
+        )
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail="Session input not found") from exc
     except ValueError as exc:

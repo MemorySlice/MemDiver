@@ -13,11 +13,12 @@ import pytest
 
 pytest.importorskip("playwright", reason="Playwright not installed; skipping browser e2e tests.")
 
+
 # Auto-start (or reuse) the MemDiver backend for every test in this module.
 # See the `live_backend` session fixture in tests/conftest.py.
 pytestmark = [pytest.mark.e2e, pytest.mark.usefixtures("live_backend")]
 
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 
 from tests._paths import artifacts_dir, dataset_file
 
@@ -53,78 +54,39 @@ def navigate_wizard_to_workspace(page):
     """Helper: navigate from landing through wizard to workspace with a dump file."""
     suppress_ftue_tours(page)
     page.goto(BASE_URL)
-    page.wait_for_load_state("networkidle")
-
-    # Click New Session on landing
-    page.locator("text=New Session").first.click()
-    page.wait_for_timeout(500)
-
-    # Enter dump path
-    file_input = page.locator('input[type="text"]').first
-    if file_input.is_visible():
-        file_input.fill(DUMP_PATH)
-        page.wait_for_timeout(1000)
-
-    # Wait for loading overlay to disappear
-    page.wait_for_selector("div.fixed.inset-0", state="hidden", timeout=10000)
-
-    # Click through wizard steps
-    for _ in range(5):
-        page.wait_for_timeout(500)
-        # Wait for any overlay to clear
-        try:
-            page.wait_for_selector("div.fixed.inset-0", state="hidden", timeout=3000)
-        except:
-            pass
-
-        btns = page.locator('button:has-text("Next"), button:has-text("Continue"), button:has-text("Start"), button:has-text("Open")')
-        if btns.count() > 0 and btns.first.is_visible():
-            try:
-                btns.first.click(timeout=5000)
-                page.wait_for_timeout(1000)
-            except:
-                break
-        else:
-            break
+    page.get_by_test_id("new-session").click()
+    wizard = page.get_by_test_id("new-session-wizard")
+    wizard.get_by_placeholder("Enter path to file or directory").fill(DUMP_PATH)
+    wizard.get_by_role("button", name="Next", exact=True).click()
+    expect(page.get_by_test_id("region-select-step")).to_be_visible(timeout=20_000)
+    expect(page.get_by_test_id("region-preview-loading")).to_be_hidden(timeout=60_000)
+    all_regions = page.get_by_test_id("region-all")
+    if all_regions.is_enabled():
+        all_regions.click()
+    wizard.get_by_role("button", name="Next", exact=True).click()
+    wizard.get_by_role("button", name="Inspect Only").click()
+    wizard.get_by_role("button", name="Open Workspace", exact=True).click()
+    expect(wizard).to_be_hidden(timeout=20_000)
+    expect(page.get_by_test_id("tab-bookmarks")).to_be_visible(timeout=20_000)
 
 
 def test_landing_page(page):
-    """Test 1: App starts with session landing page (not wizard)."""
+    """App opens on the session landing page."""
     page.goto(BASE_URL)
-    page.wait_for_load_state("networkidle")
+    expect(page.get_by_role("heading", name="Start a session", exact=True)).to_be_visible()
+    expect(page.get_by_role("heading", name="Continue a session", exact=True)).to_be_visible()
+    expect(page.get_by_test_id("new-session")).to_be_visible()
+    expect(page.get_by_test_id("new-session-wizard")).to_be_hidden()
     page.screenshot(path=f"{SCREENSHOT_DIR}/01_landing.png", full_page=True)
-
-    # By role: a bare text= selector also matches the "No saved sessions yet."
-    # empty-state line and trips Playwright strict mode.
-    heading = page.get_by_role("heading", name="Sessions", exact=True)
-    assert heading.is_visible(), "Landing page should show Sessions heading"
-
-    new_btn = page.locator("text=New Session").first
-    assert new_btn.is_visible(), "Landing page should show New Session button"
-
-    # Should also show MemDiver branding. Target the brand span specifically
-    # (session-card file paths can also contain "memdiver", which would trip
-    # Playwright strict mode on a bare text= selector).
-    brand = page.locator("span.md-text-accent", has_text="MemDiver").first
-    assert brand.is_visible(), "Landing page should show MemDiver branding"
-
-    print("PASS: Landing page shows correctly")
 
 
 def test_wizard_navigation(page):
-    """Test 2: New Session button navigates to wizard."""
+    """New Session opens the data selection step."""
     page.goto(BASE_URL)
-    page.wait_for_load_state("networkidle")
-
-    page.locator("text=New Session").first.click()
-    page.wait_for_timeout(500)
+    page.get_by_test_id("new-session").click()
+    wizard = page.get_by_test_id("new-session-wizard")
+    expect(wizard.get_by_placeholder("Enter path to file or directory")).to_be_visible()
     page.screenshot(path=f"{SCREENSHOT_DIR}/02_wizard.png", full_page=True)
-
-    content = page.content()
-    # Wizard should be visible with some form of data selection
-    assert "Browse" in content or "path" in content.lower() or "select" in content.lower(), \
-        "Should navigate to wizard after clicking New Session"
-    print("PASS: Wizard navigation works")
 
 
 def _poll_task_result(task_id, timeout=420):
@@ -221,35 +183,15 @@ def test_entropy_chart_no_crash(page):
     navigate_wizard_to_workspace(page)
     page.screenshot(path=f"{SCREENSHOT_DIR}/05a_workspace.png", full_page=True)
 
-    # Check if we're in workspace (look for MemDiver toolbar)
-    content = page.content()
-    if "MemDiver" not in content:
-        print("SKIP: Could not navigate to workspace (wizard flow may have changed)")
-        return
-
-    # Click Entropy tab in bottom panel
-    entropy_tab = page.locator("button:has-text('entropy')").first
-    if entropy_tab.is_visible():
-        entropy_tab.click()
-        page.wait_for_timeout(3000)
-        page.screenshot(path=f"{SCREENSHOT_DIR}/05b_entropy.png", full_page=True)
-
-        # Verify no white screen - MemDiver header should still be visible.
-        # Target the brand span specifically to avoid strict-mode ambiguity
-        # with file paths that also contain "memdiver".
-        assert page.locator("span.md-text-accent", has_text="MemDiver").first.is_visible(), \
-            "App should not crash (white screen) when viewing entropy"
-
-        # Check for valid states: chart visible, "No entropy" message, or loading
-        has_plotly = "plotly" in page.content().lower() or "js-plotly" in page.content()
-        has_no_data = page.locator("text=No entropy profile").is_visible()
-        has_loading = page.locator("text=Loading entropy").is_visible()
-
-        assert has_plotly or has_no_data or has_loading, \
-            "Should show entropy chart, 'no data' message, or loading state"
-        print(f"PASS: Entropy tab works (chart: {has_plotly}, no data: {has_no_data})")
-    else:
-        print("SKIP: Entropy tab not found in workspace")
+    page.get_by_test_id("mode-exploration").click()
+    entropy = page.get_by_test_id("tab-entropy")
+    entropy.click()
+    panel = page.get_by_test_id("workspace-bottom-pane")
+    state = panel.locator("[data-chart-backend]").or_(
+        panel.get_by_text("No entropy profile available.", exact=True)
+    ).or_(panel.get_by_text("Loading entropy data...", exact=True))
+    expect(state.first).to_be_visible(timeout=20_000)
+    page.screenshot(path=f"{SCREENSHOT_DIR}/05b_entropy.png", full_page=True)
 
 
 def main():

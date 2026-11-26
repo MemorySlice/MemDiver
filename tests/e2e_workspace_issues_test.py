@@ -27,7 +27,7 @@ pytest.importorskip("playwright", reason="Playwright not installed; skipping bro
 # See the `live_backend` session fixture in tests/conftest.py.
 pytestmark = [pytest.mark.e2e, pytest.mark.usefixtures("live_backend")]
 
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 
 from tests._paths import artifacts_dir, dataset_file
 
@@ -76,7 +76,7 @@ def api(method, path, data=None):
 
 
 def setup_session_and_load(page):
-    """Create session via API, then load via JS store call in browser."""
+    """Create a saved session via the API and open it from the landing page."""
     # Ensure session exists
     try:
         api("DELETE", f"/api/sessions/{SESSION_NAME}")
@@ -109,45 +109,17 @@ def setup_session_and_load(page):
     # intercept clicks on the workspace tabs/buttons).
     suppress_ftue_tours(page)
     page.goto(BASE_URL)
-    page.wait_for_load_state("networkidle")
-    page.wait_for_timeout(1000)
-
-    # Find the specific session row and click its Load button
-    row = page.locator(f'div.md-panel:has(span:has-text("{SESSION_NAME}"))')
-    if row.count() > 0:
-        load_btn = row.first.locator('button:has-text("Load")')
-        if load_btn.count() > 0:
-            load_btn.first.click()
-            page.wait_for_timeout(3000)
-
-    return page.locator('span.uppercase').count() > 0
+    page.get_by_test_id(f"session-row-{SESSION_NAME}").get_by_test_id("open-session").click()
+    expect(page.get_by_test_id("tab-bookmarks")).to_be_visible(timeout=20_000)
 
 
 def test_dump_loading(page):
-    """Test 1: Session-loaded file appears in DumpList (not 'No dumps loaded')."""
-    loaded = setup_session_and_load(page)
-
-    # Click Dumps tab
-    dumps_tab = page.locator('button').filter(has_text="Dumps")
-    if dumps_tab.count() > 0 and dumps_tab.first.is_visible():
-        dumps_tab.first.click()
-    page.wait_for_timeout(500)
-
+    """The restored dump appears in the dump list."""
+    setup_session_and_load(page)
+    page.get_by_test_id("tab-dumps").click()
+    row = page.get_by_test_id("dump-row").filter(has_text=Path(DUMP_PATH).name)
+    expect(row).to_be_visible()
     page.screenshot(path=f"{SCREENSHOT_DIR}/01_dump_loading.png", full_page=True)
-
-    assert loaded, "Workspace did not load from session"
-
-    # Wait for async dump-store population
-    page.wait_for_timeout(2000)
-
-    # Check that dump appears in list
-    no_dumps = page.locator('p:has-text("No dumps loaded.")')
-    no_dumps_visible = no_dumps.count() > 0 and no_dumps.first.is_visible()
-    assert not no_dumps_visible, "Bug: 'No dumps loaded' shown after session restore"
-
-    dump_entries = page.locator('.font-mono.truncate')
-    assert dump_entries.count() > 0, "No dump entries found in sidebar"
-    print(f"  Dump entries found: {dump_entries.count()}")
 
 
 def test_format_detection(page):
@@ -182,148 +154,47 @@ def test_format_detection(page):
 def test_structure_overlay(page):
     """Test 3: Structure definitions tab has Apply and Auto-detect buttons."""
     setup_session_and_load(page)
-    page.wait_for_timeout(1000)
-
-    # Click Structures tab
-    tabs = page.locator('button')
-    for i in range(tabs.count()):
-        text = tabs.nth(i).inner_text()
-        if "structur" in text.lower():
-            tabs.nth(i).click()
-            break
-    page.wait_for_timeout(1000)
-
+    page.get_by_test_id("tab-structures").click()
+    expect(page.get_by_role("heading", name="Structure Definitions", exact=True)).to_be_visible()
+    expect(page.get_by_role("button", name="Auto-detect at cursor", exact=True)).to_be_visible()
+    expect(page.get_by_role("button", name="Apply", exact=True).first).to_be_visible()
     page.screenshot(path=f"{SCREENSHOT_DIR}/03_structures.png", full_page=True)
-
-    # Verify structure heading exists
-    heading = page.locator('h3:has-text("Structure Definitions")')
-    assert heading.count() > 0, "Structure Definitions heading not found"
-
-    # Verify Auto-detect button
-    auto_btn = page.locator('button:has-text("Auto-detect")')
-    assert auto_btn.count() > 0, "Auto-detect button not found"
-
-    # Verify Apply buttons (play triangle)
-    apply_btns = page.locator('button:has-text("\u25B6")')
-    assert apply_btns.count() > 0, f"Apply buttons not found"
-
-    print(f"  Structure panel: {apply_btns.count()} apply buttons + auto-detect")
 
 
 def test_mode_switching(page):
-    """Test 4: Verification and Exploration modes show different features."""
-    loaded = setup_session_and_load(page)
-    if not loaded:
-        print("  Skip: workspace did not load")
-        return
-
-    page.wait_for_timeout(500)
-
-    # Verify mode badge
-    badge = page.locator('span.uppercase')
-    assert badge.count() > 0, "Mode badge not found"
-    badge_text = badge.first.inner_text().lower()
-    assert "verification" in badge_text, f"Initial mode should be verification, got: {badge_text}"
-
+    """Exploration exposes the Entropy tab."""
+    setup_session_and_load(page)
+    entropy = page.get_by_test_id("tab-entropy")
+    expect(page.get_by_test_id("mode-verification")).to_have_attribute("aria-pressed", "true")
+    expect(entropy).to_be_hidden()
     page.screenshot(path=f"{SCREENSHOT_DIR}/04_verification.png", full_page=True)
 
-    # Entropy tab should be hidden in verification
-    entropy_tab = page.get_by_test_id("tab-entropy")
-    entropy_visible = entropy_tab.count() > 0 and entropy_tab.first.is_visible()
-    assert not entropy_visible, "Entropy tab should be hidden in Verification"
-
-    # Mode description visible
-    desc = page.locator('text=/validate known patterns/i')
-    assert desc.count() > 0, "Verification description not found"
-
-    # Switch to Exploration
-    exploration_btn = page.get_by_test_id("mode-exploration")
-    if exploration_btn.count() > 0:
-        exploration_btn.first.click()
-    page.wait_for_timeout(500)
-
+    exploration = page.get_by_test_id("mode-exploration")
+    exploration.click()
+    expect(exploration).to_have_attribute("aria-pressed", "true")
+    expect(entropy).to_be_visible()
     page.screenshot(path=f"{SCREENSHOT_DIR}/04_exploration.png", full_page=True)
-
-    # Badge should change
-    badge_after = page.locator('span.uppercase').first.inner_text().lower()
-    assert "exploration" in badge_after, f"Mode should be exploration, got: {badge_after}"
-
-    # Entropy tab now visible
-    entropy_after = page.get_by_test_id("tab-entropy")
-    assert entropy_after.count() > 0, "Entropy tab should be visible in Exploration"
-
-    # Exploration description
-    exp_desc = page.locator('text=/full discovery toolkit/i')
-    assert exp_desc.count() > 0, "Exploration description not found"
-
-    print("  Mode switching: tabs/descriptions change correctly")
 
 
 def test_multi_dump_workflow(page):
-    """Test 5: Add dump via AddDumpButton, mode affects consensus visibility."""
-    loaded = setup_session_and_load(page)
-    if not loaded:
-        print("  Skip: workspace did not load")
-        return
+    """Adding a second dump exposes scoped consensus in Exploration."""
+    setup_session_and_load(page)
+    page.get_by_test_id("tab-dumps").click()
+    rows = page.get_by_test_id("dump-row")
+    expect(rows.filter(has_text=Path(DUMP_PATH).name)).to_be_visible()
+    page.get_by_placeholder("Server path to dump file").fill(DUMP_PATH_2)
+    page.get_by_role("button", name="Add", exact=True).click()
+    expect(rows.filter(has_text=Path(DUMP_PATH_2).name)).to_be_visible()
+    expect(rows).to_have_count(2)
 
-    page.wait_for_timeout(500)
-
-    # Go to Dumps tab
-    dumps_tab = page.locator('button').filter(has_text="Dumps")
-    if dumps_tab.count() > 0:
-        dumps_tab.first.click()
-    page.wait_for_timeout(500)
-
-    # Add first dump manually
-    add_input = page.locator('input[placeholder="Server path to dump file"]')
-    if add_input.count() > 0 and add_input.first.is_visible():
-        add_input.first.fill(DUMP_PATH)
-        add_btn = page.locator('button:has-text("Add")')
-        if add_btn.count() > 0:
-            add_btn.first.click()
-        page.wait_for_timeout(1500)
-
-    # Add second dump
-    if add_input.count() > 0 and add_input.first.is_visible():
-        add_input.first.fill(DUMP_PATH_2)
-        add_btn = page.locator('button:has-text("Add")')
-        if add_btn.count() > 0:
-            add_btn.first.click()
-        page.wait_for_timeout(1500)
-
+    consensus = page.get_by_test_id("dump-run-consensus")
+    expect(consensus).to_be_hidden()
     page.screenshot(path=f"{SCREENSHOT_DIR}/05_multi_dump.png", full_page=True)
 
-    # Count dump entries
-    dump_entries = page.locator('.font-mono.truncate')
-    count = dump_entries.count()
-    assert count >= 2, f"Expected 2+ dumps, got {count}"
-
-    # In verification mode, consensus should be hidden
-    consensus_btn = page.locator('button:has-text("Run Consensus")')
-    consensus_visible = consensus_btn.count() > 0 and consensus_btn.first.is_visible()
-    assert not consensus_visible, "Consensus should be hidden in Verification mode"
-
-    # Switch to Exploration
-    exploration_btn = page.locator('button').filter(has_text="Exploration")
-    if exploration_btn.count() > 0:
-        exploration_btn.first.click()
-    page.wait_for_timeout(500)
-
-    # Go back to Dumps tab (mode switch might have changed view)
-    dumps_tab2 = page.locator('button').filter(has_text="Dumps")
-    if dumps_tab2.count() > 0:
-        dumps_tab2.first.click()
-    page.wait_for_timeout(500)
-
+    page.get_by_test_id("mode-exploration").click()
+    page.get_by_test_id("tab-dumps").click()
+    expect(consensus).to_be_visible()
     page.screenshot(path=f"{SCREENSHOT_DIR}/05_exploration.png", full_page=True)
-
-    # Consensus should now be visible
-    consensus_after = page.locator('button:has-text("Run Consensus")')
-    assert consensus_after.count() > 0 and consensus_after.first.is_visible(), (
-        "Consensus should be visible in Exploration mode"
-    )
-
-    print(f"  Multi-dump: {count} dumps loaded, consensus gated by mode")
 
 
 def cleanup():

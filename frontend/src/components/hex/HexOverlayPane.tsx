@@ -50,7 +50,6 @@ import { BYTES_PER_ROW, clampWindowStart, windowCount } from "./window-utils";
  */
 export function HexOverlayPane({ differencesTarget }: { differencesTarget?: HTMLElement | null } = {}) {
   const { t } = useTranslation("hex");
-  const containerRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const [lanesShown, setLanesShown] = useState(false);
 
@@ -107,7 +106,7 @@ export function HexOverlayPane({ differencesTarget }: { differencesTarget?: HTML
   // disagree about which dumps are on screen or how they are weighted.
   const { soloPath, includedPaths, weightFor } = useOverlayComposition(selected);
 
-  useHexKeyboard(containerRef);
+  useHexKeyboard(scrollRef);
   const lanes = lanesShown && !soloPath ? includedPaths.slice(0, 4) : [];
   const rowHeight = (1 + lanes.length) * 20;
 
@@ -351,10 +350,8 @@ export function HexOverlayPane({ differencesTarget }: { differencesTarget?: HTML
 
   return (
     <div
-      ref={containerRef}
       data-testid="hex-overlay-pane"
       className="h-full flex flex-col overflow-hidden"
-      tabIndex={0}
     >
       <HexToolbar />
       {/*
@@ -455,6 +452,9 @@ export function HexOverlayPane({ differencesTarget }: { differencesTarget?: HTML
         <div
           ref={scrollRef}
           data-testid="hex-overlay-scroll"
+          role="region"
+          aria-label={t("overlayPane.label")}
+          tabIndex={0}
           className={differencesTarget ? "hex-consensus-grid min-w-0 flex-1 overflow-auto" : "min-w-0 flex-1 overflow-auto"}
           onMouseDown={handleMouseDown}
           onMouseMove={handleMouseMove}
