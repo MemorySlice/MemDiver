@@ -9,7 +9,9 @@ import { DetectorFixtureBadge } from "@/components/detectors/DetectorFixtureBadg
 import { useActiveDump } from "@/hooks/useActiveDump";
 import { useRepaintOnVaSpan, useScanRegion } from "@/hooks/useScanRegion";
 import { useHexStore } from "@/stores/hex-store";
+import { useKeyFinderStore } from "@/stores/keyfinder-store";
 import { useImageStore } from "@/stores/image-store";
+import { toKeyMapScan } from "./key-map-scan";
 import { KeyHitsTable } from "./KeyHitsTable";
 import {
   goToHit, handOffToVerification, paintKeyHits, planKeyHitHighlights,
@@ -39,6 +41,7 @@ export function KeyFindersPanel() {
   }, []);
   const showResult = useCallback((result: KeyFindersResult) => {
     paintResult(result);
+    useKeyFinderStore.getState().setLatestImageScan(toKeyMapScan(result));
     setActive(null);
     setNote(null);
   }, [paintResult]);
@@ -79,6 +82,7 @@ export function KeyFindersPanel() {
     setNote(null);
     // The `va` view's address map is only fetched on demand; hits cannot be placed without it.
     useHexStore.getState().fetchPageStates();
+    useKeyFinderStore.getState().setLatestImageScan(null);
     void run({
       dump_path: dumpPath, finders: [...checked], heap_policy: heapPolicy,
       ...target,

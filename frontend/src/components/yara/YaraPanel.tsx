@@ -1,3 +1,4 @@
+import { useYaraStore } from "@/stores/yara-store";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -72,6 +73,7 @@ export function YaraPanel() {
 
   const showResult = useCallback((scan: YaraScanResult) => {
     setResult(scan);
+    useYaraStore.getState().setLatestScan(scan);
     setActive(null);
     paint(scan);
   }, [paint, setResult]);
@@ -126,6 +128,7 @@ export function YaraPanel() {
     setNote(null);
     // A new run retires the previous answer: a cancelled or failed scan shows no stale hits.
     setResult(null);
+    useYaraStore.getState().setLatestScan(null);
     paintYaraHits([]);
     const answer = await checkYaraRule(source);
     setChecked({ source, result: answer });

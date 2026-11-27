@@ -8,7 +8,7 @@ from memdiver.app.pipeline.artifact_paths import task_result_artifact
 
 STAGE = "image"
 JOBS = ("profile", "open_view", "extract_process", "capture_folder", "extract_folder", "case_export", "isf_probe", "isf_try",
-        "code_evidence", "siblings", "sibling_diff")
+        "code_evidence", "siblings", "sibling_diff", "ram_map")
 
 
 def _pakunoda_progress(ctx):
@@ -33,7 +33,7 @@ def _job_controls(job: str, ctx) -> Dict[str, Any]:
         def extraction_progress(pct: float, name: str, capture: dict) -> None:
             ctx.emit("progress", stage=STAGE, pct=pct, msg=name, extra={"capture": capture})
         return {"progress": extraction_progress, "cancel": ctx.is_cancelled}
-    if job == "capture_folder":
+    if job in ("capture_folder", "ram_map"):
         def progress(pct: float, name: str) -> None:
             ctx.emit("progress", stage=STAGE, pct=pct, msg=name)
         return {"progress": progress, "cancel": ctx.is_cancelled}
@@ -41,6 +41,10 @@ def _job_controls(job: str, ctx) -> Dict[str, Any]:
 
 
 def _call_producer(job: str, args: Dict[str, Any], **controls: Any) -> Dict[str, Any]:
+    if job == "ram_map":
+        from pathlib import Path
+        from memdiver.core.image.ram_map import build
+        return build(args["view_path"], Path(args["case_dir"]), **controls)
     if job == "extract_folder":
         from memdiver.app.image_folder_extract import extract_image_folder
         return dict(extract_image_folder(**args, **controls).payload)

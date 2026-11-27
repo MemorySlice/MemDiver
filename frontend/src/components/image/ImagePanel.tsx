@@ -9,11 +9,12 @@ import {
 } from "@/api/image";
 import { useActiveDump } from "@/hooks/useActiveDump";
 import { useDebounced } from "@/hooks/useDebounced";
-import { invalidateImageViewFacts, useImageViewFacts } from "@/hooks/useImageViewFacts";
+import { invalidateImageViewFacts, useImageViewFacts, viewFactsOf } from "@/hooks/useImageViewFacts";
 import { useImageStore } from "@/stores/image-store";
 import { useSelectionStore } from "@/stores/selection-store";
 import { KernelViewVariants } from "./KernelViewVariants";
 import { ImageError } from "./ImageError";
+import { RamMap } from "./RamMap";
 import { JobStatus } from "./JobStatus";
 import { ProbeCard } from "./ProbeCard";
 import { failureCode } from "./failure-details";
@@ -197,12 +198,47 @@ export function ImagePanel({ section = "all", sourcePath = "", onProcessPlugin, 
   const rowOpen = (row: ProcessRow) => openProcess(row, { kind: "open" });
   const rowExtract = (row: ProcessRow) => openProcess(row, { kind: "extract", pid: row.pid });
   const busy = viewJob.state.status === "running" || extractJob.state.status === "running";
+  const [ramMap, setRamMap] = useState<string | null>(null);
+  const [showProfileControls, setShowProfileControls] = useState(false);
+  const profileAction = useRef<HTMLButtonElement>(null);
+  const focusProfile = useRef(false);
+  const ramMapFacts = viewFactsOf(useImageViewFacts(ramMap ?? ""));
+  useEffect(() => {
+    if (!ramMap && focusProfile.current) {
+      focusProfile.current = false;
+      profileAction.current?.focus();
+    }
+  }, [showProfileControls, ramMap]);
   const hasImage = imagePath.trim() !== "";
   const extracted = extractJob.state.result;
 
+  async function closeRamMap() {
+    const image = useImageStore.getState();
+    if (ramMap && activePath === image.ramMapProcessViewPath && activePath !== ramMap) {
+      await openViewInWorkspace(ramMap);
+    }
+    image.setRamMapProcessViewPath("");
+    setRamMap(null);
+  }
+
+  if (ramMap) return <div className="p-3 overflow-auto h-full text-sm">
+    <RamMap key={ramMap} viewPath={ramMap} onClose={() => void closeRamMap()} onResolveProfile={() => {
+      if (ramMapFacts && ramMapFacts.image_path !== imagePath) {
+        setImagePath(ramMapFacts.image_path);
+        setIsfPath("");
+        setIsfDraft("");
+      }
+      focusProfile.current = true;
+      setShowProfileControls(true);
+      void closeRamMap();
+    }} />
+  </div>;
+
   return (
     <div data-testid="image-panel" className="p-3 space-y-3 overflow-auto h-full text-sm">
-      {section !== "processes" && <>
+      {kernelView && <button type="button" className={buttonClass}
+        onClick={() => setRamMap(kernelView)}>Open RAM Map</button>}
+      {(section !== "processes" || showProfileControls) && <>
       <h3 className="font-semibold md-text-accent">{t("title")}</h3>
       <label className="block space-y-1">
         <span className="md-text-secondary">{t("pathLabel")}</span>
@@ -216,7 +252,7 @@ export function ImagePanel({ section = "all", sourcePath = "", onProcessPlugin, 
       <div className="space-y-1">
         <div className="flex gap-2 flex-wrap items-center">
           {/* aria-label keeps the full name ("... with pakunoda"); it contains the visible text (WCAG 2.5.3). */}
-          <button disabled={!hasImage || profileJob.state.status === "running"} className={buttonClass}
+          <button ref={profileAction} disabled={!hasImage || profileJob.state.status === "running"} className={buttonClass}
             aria-label={t("profile.extract")}
             onClick={() => void profileJob.start(() => startProfileJob(imagePath.trim(), isfPath || undefined))}>
             {t("profile.extractAction")}

@@ -20,6 +20,7 @@ export function useWorkspaceMemoryContext() {
   const activeDump = useActiveDump();
   const activePath = activeDump?.path ?? "";
   const imagePath = useImageStore((state) => state.imagePath);
+  const ramMapProcessViewPath = useImageStore((state) => state.ramMapProcessViewPath);
   const descriptor = isMdview(activePath);
   const facts = useImageViewFacts(descriptor ? activePath : "");
   const view = viewFactsOf(facts);
@@ -27,7 +28,8 @@ export function useWorkspaceMemoryContext() {
   const kind = view?.kind ?? (facts.status === "ready" ? facts.preview.view_kind : null);
   return {
     activePath,
-    fullImage: (!activePath && imagePath !== "") || (descriptor && kind !== "process"),
+    fullImage: (!activePath && imagePath !== "") ||
+      (descriptor && (kind !== "process" || activePath === ramMapProcessViewPath)),
     imagePath: descriptor ? view?.image_path ?? imagePath : imagePath,
     msl: activeDump?.format === "msl" || isMslImage(activePath),
     kind,

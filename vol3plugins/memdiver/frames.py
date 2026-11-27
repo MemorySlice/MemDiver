@@ -198,7 +198,7 @@ def entry_phys(entry: int, page_size: int = PAGE_SIZE, phys_bits: int = DEFAULT_
 
 # --- the walk -----------------------------------------------------------------------------
 
-def page_frames(layer: Any, start: int, end: int) -> Iterator[PageFrame]:
+def page_frames(layer: Any, start: int, end: int, incomplete=None) -> Iterator[PageFrame]:
     """One :class:`PageFrame` per 4 KiB subpage of ``[start, end)`` (absent blocks merged).
 
     One page-table walk per leaf: a 2 MiB leaf costs one ``_translate_entry`` call and
@@ -211,11 +211,13 @@ def page_frames(layer: Any, start: int, end: int) -> Iterator[PageFrame]:
     if not _has_entry_api(layer, start):
         vollog.debug("layer %s has no usable _translate_entry; using mapping()",
                      getattr(layer, "name", "?"))
+        if incomplete is not None:
+            incomplete()
         yield from _mapping_frames(layer, start, end)
         return
     phys_bits = min(int(getattr(layer, "_maxphyaddr", DEFAULT_PHYS_BITS)), DEFAULT_PHYS_BITS)
     absent_start = None
-    for frame in _entry_frames(layer, start, end, phys_bits):
+    for frame in _entry_frames(layer, start, end, phys_bits, incomplete):
         if frame.state == NOT_RESIDENT:
             absent_start = frame.va if absent_start is None else absent_start
             continue
@@ -244,7 +246,7 @@ def _has_entry_api(layer: Any, probe: int) -> bool:
         return False
 
 
-def _entry_frames(layer: Any, start: int, end: int, phys_bits: int) -> Iterator[PageFrame]:
+def _entry_frames(layer: Any, start: int, end: int, phys_bits: int, incomplete=None) -> Iterator[PageFrame]:
     va = start
     while va < end:
         try:
@@ -254,11 +256,15 @@ def _entry_frames(layer: Any, start: int, end: int, phys_bits: int) -> Iterator[
             leaf = 1 << max(int(exc.invalid_bits), PAGE_SHIFT)
             entry = int(exc.entry)
             if not _upper_leaf(entry, leaf):  # empty or invalid table: whole block absent
+                if incomplete is not None and entry_is_resident(entry):
+                    incomplete()
                 stop = min((va // leaf + 1) * leaf, end)
                 yield _absent(va, stop)
                 va = stop
                 continue
         except exceptions.InvalidAddressException:
+            if incomplete is not None:
+                incomplete()
             yield _absent(va, va + PAGE_SIZE)
             va += PAGE_SIZE
             continue
@@ -324,10 +330,10 @@ def vma_info(vma: Any) -> VmaInfo:
     return VmaInfo(int(vma.vm_start), int(vma.vm_end), int(vma.vm_flags), file_backed)
 
 
-def member_frames(layer: Any, vmas: Iterable[Any]) -> Iterator[Tuple[Any, PageFrame]]:
+def member_frames(layer: Any, vmas: Iterable[Any], incomplete=None) -> Iterator[Tuple[Any, PageFrame]]:
     """``(vma, frame)`` for every page of every VMA of one process layer."""
     for vma in vmas:
-        for frame in page_frames(layer, vma.start, vma.end):
+        for frame in page_frames(layer, vma.start, vma.end, incomplete):
             yield vma, frame
 
 

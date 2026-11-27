@@ -191,3 +191,32 @@ prompt `memdiver_start` lists all playbooks.
   kernel view (`image open --no-profile`).
 - **Sandbox.** If `MEMDIVER_ALLOWED_ROOTS` is set, every path must lie inside
   those roots. Outputs must lie inside MemDiver home.
+
+## Explore a full image with RAM Map
+
+Open a physical or profiled kernel image view in the web workspace and choose
+**Open RAM Map** in the Image panel. Capture coverage appears first. Choose
+**Build mapping index** on a profiled Linux view to add process attribution.
+The index is stored with the case and reused for the same image, profile, and
+paging parameters.
+
+- Select a cell to see its physical range and coverage, then zoom to frames.
+  Process rows count observed captured mappings. Shared frames can appear in
+  several rows. Hatched cells have incomplete capture coverage.
+- At page level, inspect observed aliases and jump to physical or process
+  hex. **Check allocator, cache and entropy** looks for independent evidence
+  about the selected frame where supported by the kernel profile. Save a
+  physical range bookmark to return to it in the same browser. Use **Show case
+  annotations** to see matching notes and jump to the annotated bytes.
+- Locate a result from the latest image-backed YARA or Key Hunt scan. A match
+  can resolve to several physical fragments. Oracle status is shown only
+  for an exact matching candidate that was submitted to the oracle. Use **Show
+  findings on map** to place the latest scan on its own track. Select a region
+  or process cell to see the findings associated with that selection.
+- Use **Mapping relationships** to measure actual shared frames between two
+  address spaces or project a virtual range in virtual address order. Pin those
+  fragments to keep them visible while inspecting the range in process hex. Similar
+  colors on two rows alone only indicate similar densities.
+- Use **Compare two captures** to compare physical ranges, explicitly matched
+  process ranges, or exact artifact bytes at two candidate addresses. Review
+  mapping observations, capture gaps, and allocator evidence independently.
