@@ -39,6 +39,17 @@ describe("finding references", () => {
     expect(getPathInfo).not.toHaveBeenCalled();
   });
 
+  it("rejects a path containing ASCII control characters before requesting the source", async () => {
+    for (const path of ["/case/a\u0000b.msl", "/case/a\nb.msl", "/case/a\u001fb.msl"]) {
+      const token = JSON.stringify({ ...location, path, version: 1, size: 4096 });
+      await expect(resolveFindingReference(token)).rejects.toThrow("valid MemDiver finding reference");
+    }
+    expect(getPathInfo).not.toHaveBeenCalled();
+    vi.mocked(getPathInfo).mockResolvedValue(info);
+    const ok = JSON.stringify({ ...location, path: "/case/a b.msl", version: 1, size: 4096 });
+    expect((await resolveFindingReference(ok)).ref.path).toBe("/case/a b.msl");
+  });
+
   it("reopens a Scudo hit as packed memory in the recorded first source", async () => {
     vi.mocked(getPathInfo).mockResolvedValue(info);
     vi.mocked(getPipelineRun).mockResolvedValue({

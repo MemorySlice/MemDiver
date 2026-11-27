@@ -24,12 +24,18 @@ function validRange(offset: unknown, length: unknown): boolean {
     length > 0 && Number.isSafeInteger(offset + length);
 }
 
+/** True when the text contains an ASCII control character (U+0000-U+001F). */
+function hasControlChar(text: string): boolean {
+  for (let i = 0; i < text.length; i++) if (text.charCodeAt(i) < 0x20) return true;
+  return false;
+}
+
 function parseReference(input: string): FindingReference {
   try {
     if (input.length > 16_384) throw new Error();
     const ref = JSON.parse(input);
     if (ref?.version !== 1 || typeof ref.path !== "string" || !ref.path.trim() ||
-      /[\x00-\x1f]/.test(ref.path) || !["raw", "va", "vas"].includes(ref.view) ||
+      hasControlChar(ref.path) || !["raw", "va", "vas"].includes(ref.view) ||
       !validRange(ref.offset, ref.length) || !Number.isSafeInteger(ref.size) || ref.size < 0 ||
       (ref.modified !== undefined && typeof ref.modified !== "string") ||
       (ref.verify !== undefined && typeof ref.verify !== "boolean") ||

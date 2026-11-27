@@ -20,7 +20,7 @@ import { SessionIcon } from "@/components/common/SessionIcon";
 import { categoriesToSpec } from "@/components/import/region-categories";
 import { formatBytes } from "@/utils/format-bytes";
 import { getAlgorithmAvailability, type AlgorithmAvailability } from "@/api/algorithms";
-import { GOCRYPTFS_RECIPE } from "@/components/pipeline/stages/StageRecipe";
+import { GOCRYPTFS_RECIPE } from "@/components/pipeline/stages/recipes";
 import { DEFAULT_SCUDO, usePipelineStore } from "@/stores/pipeline-store";
 import type { DiscoverDumpsResult, ImportPreview, PathInfo } from "@/api/types";
 import { StepRegions, type WizardDecryption } from "@/components/wizard/StepRegions";

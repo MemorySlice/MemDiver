@@ -6,7 +6,7 @@ import { probeImage, startOpenViewJob, startProfileJob, type ImageProbe, type Op
 import { readableFailure } from "@/api/client";
 import { JobStatus } from "@/components/image/JobStatus";
 import { KernelProfileModal } from "@/components/image/KernelProfileModal";
-import { useManualPaging } from "@/components/image/KernelViewVariants";
+import { useManualPaging } from "@/components/image/useManualPaging";
 import { profileAttempts } from "@/components/image/failure-details";
 import { ProbeCard } from "@/components/image/ProbeCard";
 import { openViewInWorkspace } from "@/components/image/open-view-in-workspace";
