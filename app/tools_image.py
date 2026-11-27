@@ -44,6 +44,7 @@ from memdiver.core.image.view_descriptor import (
     ProfileRef,
     ViewDescriptor,
     ViewKind,
+    read_view_descriptor,
 )
 from memdiver.core.path_sandbox import admit
 from memdiver.core.service_errors import invalid_input, CapabilityError, ErrorCategory, require_file
@@ -392,18 +393,18 @@ def image_open_view_result(image_path: Optional[str], view: str, pid: Optional[i
                              "descriptor": descriptor.to_dict()})
 
 
-def _read_descriptor(view_path: str) -> "tuple[Path, ViewDescriptor]":
-    path = require_file(view_path, param="view_path", label="view descriptor",
-                        code="view_not_found")
-    try:
-        return path, ViewDescriptor.read(path)
-    except (ValueError, KeyError, TypeError) as exc:
-        raise invalid_input(f"not a valid .mdview descriptor: {path} ({exc})",
-                       "invalid_view_descriptor") from exc
+#: Re-export: the reader lives in core so the domain layer can use it without
+#: importing up into app/ (callers and tests still use this name).
+_read_descriptor = read_view_descriptor
 
 
 def _context_for(descriptor: ViewDescriptor, path: Path) -> ImageContext:
-    """The cached ImageContext of a descriptor (same key as ``Vol3LayerSource``)."""
+    """The cached ImageContext of a descriptor (same key as ``Vol3LayerSource``).
+
+    Same computation as :func:`memdiver.core.image.context.image_context_for`,
+    kept here because it resolves ``get_image_context``/``file_sha256`` through
+    this module (the seam the app-layer tests patch).
+    """
     isf = descriptor.isf_path(path)
     profile = descriptor.profile
     isf_sha = profile.sha256 if profile and profile.sha256 else (

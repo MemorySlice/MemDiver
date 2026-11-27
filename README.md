@@ -212,7 +212,7 @@ Commands exposed by [`cli/`](cli/):
 
 | Detection &amp; analysis | Consensus (Welford) | Pipeline (Phase-25) | Known secret &amp; detectors | Format conversion | Runtime shells |
 |---|---|---|---|---|---|
-| `analyze` · `scan` · `batch` · `verify` · `inspect` · `inspect-pcap` · `heap` · `annotations` · `case` | `consensus` · `consensus-begin` · `consensus-add` · `consensus-finalize` · `consensus-window` · `consensus-regions` · `consensus-reference` | `search-reduce` · `analyze-candidates` · `brute-force` · `n-sweep` · `auto-floor` · `emit-plugin` | `locate-key` · `locate-field-pairs` · `export-key-pattern` · `scan-yara` · `verify-plugin` · `score-detector` | `export` · `export-keylog` · `gen-kem-key` · `import` · `import-dir` | `web` · `ui` · `notebook` · `mcp` · `experiment` · `capture` |
+| `analyze` · `scan` · `batch` · `verify` · `inspect` · `inspect-pcap` · `inspect-pcap-protocols` · `verify-pcap-candidate` · `heap` · `annotations` · `case` | `consensus` · `consensus-begin` · `consensus-add` · `consensus-finalize` · `consensus-window` · `consensus-regions` · `consensus-reference` | `search-reduce` · `analyze-candidates` · `brute-force` · `n-sweep` · `auto-floor` · `emit-plugin` | `locate-key` · `locate-field-pairs` · `export-key-pattern` · `scan-yara` · `verify-plugin` · `score-detector` | `export` · `export-keylog` · `gen-kem-key` · `import` · `import-dir` | `web` · `ui` · `notebook` · `mcp` · `experiment` · `capture` |
 
 Newer subcommands at a glance:
 

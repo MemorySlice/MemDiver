@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { postJson, readableFailure } from "@/api/client";
 import { wireIntToBigInt } from "@/api/lossless-json";
 import { useKeyFinderStore } from "@/stores/keyfinder-store";
@@ -19,6 +20,7 @@ export function RamMapFindingTrack({ viewPath, start, width, cells, selectedCell
   pid?: number;
   onSelect: (cell: number, fragment?: TrackFragment) => void;
 }) {
+  const { t } = useTranslation("image");
   const yara = useYaraStore((state) => state.latestScan);
   const keyScan = useKeyFinderStore((state) => state.latestImageScan);
   const [source, setSource] = useState("yara");
@@ -35,12 +37,13 @@ export function RamMapFindingTrack({ viewPath, start, width, cells, selectedCell
     if (actualSource === "yara") {
       return (yara?.rows.slice(first, first + BATCH) ?? []).flatMap((row) => {
         const value = wireIntToBigInt(yara?.space === "physical" ? row.addr : row.va);
-        return ranged(`YARA · ${row.rule} · ${row.string_id}`, value?.toString(16) ?? null, row.length);
+        const label = t("ramMap.track.yaraEntry", { rule: row.rule, stringId: row.string_id });
+        return ranged(label, value?.toString(16) ?? null, row.length);
       });
     }
     return (keyScan?.hits.slice(first, first + BATCH) ?? []).flatMap((hit) =>
-      ranged(`Key Hunt · ${hit.finder}`, hit.address, hit.length));
-  }, [actualSource, first, keyScan, yara]);
+      ranged(t("ramMap.track.keyEntry", { finder: hit.finder }), hit.address, hit.length));
+  }, [actualSource, first, keyScan, yara, t]);
   const [answer, setAnswer] = useState<{ entries: Entry[]; pid?: number; locations?: Projection[]; error?: string }>();
   const current = answer?.entries === entries && answer.pid === pid ? answer : undefined;
 
@@ -73,29 +76,40 @@ export function RamMapFindingTrack({ viewPath, start, width, cells, selectedCell
   });
   const matches = selectedCell === undefined ? [] : row[selectedCell] ?? [];
 
-  return <section aria-label="Findings track" className="space-y-1">
+  const batchRange = { first: first + 1, last: Math.min(first + BATCH, total), total, pid };
+  return <section aria-label={t("ramMap.track.region")} className="space-y-1">
     <div className="flex flex-wrap items-center gap-2">
-      <span className="font-medium">Findings</span>
-      {yaraPath && keyScan && <select aria-label="Finding source" value={actualSource}
+      <span className="font-medium">{t("ramMap.track.title")}</span>
+      {yaraPath && keyScan && <select aria-label={t("ramMap.track.source")} value={actualSource}
         onChange={(event) => { setSource(event.target.value); setBatch(0); }}>
-        <option value="yara">Latest YARA scan</option><option value="key">Latest Key Hunt scan</option>
+        <option value="yara">{t("ramMap.track.sourceYara")}</option>
+        <option value="key">{t("ramMap.track.sourceKey")}</option>
       </select>}
-      {!active && <button type="button" className="underline" onClick={() => setActive(true)}>Show findings on map</button>}
+      {!active && <button type="button" className="underline" onClick={() => setActive(true)}>
+        {t("ramMap.track.show")}
+      </button>}
       {active && <>
-        <span>{first + 1}–{Math.min(first + BATCH, total)} of {total}{pid === undefined ? "" : ` · observed in PID ${pid}`}</span>
-        <button type="button" disabled={first === 0} onClick={() => setBatch(first / BATCH - 1)}>Previous findings</button>
-        <button type="button" disabled={first + BATCH >= total} onClick={() => setBatch(first / BATCH + 1)}>Next findings</button>
+        <span>{pid === undefined
+          ? t("ramMap.track.batch", batchRange)
+          : t("ramMap.track.batchInPid", batchRange)}</span>
+        <button type="button" disabled={first === 0} onClick={() => setBatch(first / BATCH - 1)}>
+          {t("ramMap.track.previous")}
+        </button>
+        <button type="button" disabled={first + BATCH >= total} onClick={() => setBatch(first / BATCH + 1)}>
+          {t("ramMap.track.next")}
+        </button>
       </>}
     </div>
-    {active && !current && entries.length > 0 && <p role="status">Locating findings…</p>}
-    {active && !entries.length && <p>No addressable matches in this batch.</p>}
+    {active && !current && entries.length > 0 && <p role="status">{t("ramMap.track.locating")}</p>}
+    {active && !entries.length && <p>{t("ramMap.track.noAddressable")}</p>}
     {current?.error && <p role="alert">{current.error}</p>}
     {current?.locations && <>
       <div className="flex items-center gap-2">
-        <span className="w-36 shrink-0">Finding locations</span>
+        <span className="w-36 shrink-0">{t("ramMap.track.locations")}</span>
         <div className="grid flex-1 gap-px" style={{ gridTemplateColumns: `repeat(${cells}, minmax(0, 1fr))` }}>
           {row.map((items, cell) => items.length ? <button key={cell} type="button"
-            className="h-5 border border-current md-text-accent" aria-label={`${items.length} ${items.length === 1 ? "finding" : "findings"} in cell ${cell + 1}`}
+            className="h-5 border border-current md-text-accent"
+            aria-label={t("ramMap.track.cell", { count: items.length, cell: cell + 1 })}
             onClick={() => onSelect(cell)}>{items.length}</button> : <span key={cell} />)}
         </div>
       </div>
@@ -104,9 +118,11 @@ export function RamMapFindingTrack({ viewPath, start, width, cells, selectedCell
           <button type="button" className="underline" onClick={() => onSelect(selectedCell, fragment)}>
             {entries[index].label} · {fragment.physical}
           </button>
-          <span> · {current.locations?.[index].covered_bytes} of {entries[index].length} bytes resolved</span>
+          <span> · {t("ramMap.track.resolved", {
+            covered: current.locations?.[index].covered_bytes, length: entries[index].length,
+          })}</span>
         </li>)}
-      </ul> : <p>No observed findings in the selected range from this batch.</p>)}
+      </ul> : <p>{t("ramMap.track.noneInRange")}</p>)}
     </>}
   </section>;
 }

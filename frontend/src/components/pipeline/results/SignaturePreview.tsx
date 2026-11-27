@@ -92,7 +92,7 @@ export function SignaturePreview({ enabled }: { enabled: boolean }) {
     <div className="flex flex-wrap justify-between gap-2">
       <nav aria-label={t("signature.views")} className="flex flex-wrap gap-1">
         {views.map((view) => <button key={view} type="button" aria-pressed={mode === view}
-          className="rounded border border-[var(--md-border)] px-2 py-1 aria-pressed:md-bg-hover"
+          className="rounded border border-[var(--md-border)] px-2 py-1 aria-pressed:bg-[var(--md-bg-hover)]"
           onClick={() => setMode(view)}>{t(`signature.${view}`)}</button>)}
       </nav>
       <label className="flex items-center gap-2">

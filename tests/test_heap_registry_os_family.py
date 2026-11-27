@@ -17,7 +17,7 @@ from memdiver.heap.allocators import winheap_common as W
 from memdiver.heap.detect import rank_candidates
 from memdiver.heap.model import AllocatorKind, Evidence
 from memdiver.heap.platform import MappedRegion, TargetPlatform
-from memdiver.heap.registry import (OS_ANY, OS_LINUX, OS_WINDOWS,
+from memdiver.heap.registry import (OS_ANY, OS_LINUX, OS_MACOS, OS_WINDOWS,
                                     AllocatorDescriptor, DetectContext,
                                     DetectScore, describe_allocators,
                                     get_allocator, registered_kinds, run_detector,
@@ -33,7 +33,7 @@ EXPECTED_OS_FAMILY = {
     "ptmalloc2": OS_LINUX, "dlmalloc": OS_LINUX, "scudo": OS_LINUX,
     "mallocng": OS_LINUX, "jemalloc": OS_LINUX, "golang": OS_ANY,
     "generic": OS_ANY, "cpython": OS_ANY, "segment_heap": OS_WINDOWS,
-    "nt_heap": OS_WINDOWS,
+    "nt_heap": OS_WINDOWS, "libmalloc": OS_MACOS,
 }
 
 
@@ -117,7 +117,7 @@ def test_matching_or_any_family_runs_the_detector(family, platform):
 
 def test_unknown_os_family_is_rejected():
     with pytest.raises(ValueError, match="os_family"):
-        AllocatorDescriptor(AllocatorKind.JEMALLOC, _Recorder(), os_family="macos")
+        AllocatorDescriptor(AllocatorKind.JEMALLOC, _Recorder(), os_family="invalid")
 
 
 def test_plugin_default_family_is_any():
@@ -160,7 +160,7 @@ def test_cli_choices_derived_and_order_unchanged():
 
     assert _shared.ALLOCATOR_CHOICES == (
         "auto", "ptmalloc2", "dlmalloc", "scudo", "mallocng", "jemalloc", "golang",
-        "generic", "cpython", "segment_heap", "nt_heap")
+        "generic", "cpython", "segment_heap", "nt_heap", "libmalloc")
     assert _shared.SEARCH_REDUCE_ALLOCATOR_CHOICES == (
         "auto", "cpython", "ptmalloc2", "segment_heap", "off")
     assert _shared.SEARCH_REDUCE_ALLOCATOR_CHOICES[1:-1] == tuple(
@@ -182,7 +182,7 @@ def test_fill_allocator_prose_replaces_every_placeholder():
     doc = "a @ALLOCATORS@ b (@ALLOCATOR_CHOICES@) c @USER_DATA_ALLOCATORS@ only"
     filled = fill_allocator_prose(doc)
     assert "@" not in filled
-    assert '("auto", "ptmalloc2",' in filled and '"nt_heap" or "off")' in filled
+    assert '("auto", "ptmalloc2",' in filled and '"libmalloc" or "off")' in filled
     assert "ptmalloc2, cpython, segment_heap, nt_heap only" in filled
     assert fill_allocator_prose(None) is None
 

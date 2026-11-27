@@ -129,7 +129,7 @@ export function WizardImageSetup({ path, step }: { path: string; step: string })
           <fieldset disabled={opening} className="grid gap-2 sm:grid-cols-3">
             <legend className="mb-2 text-sm font-semibold">{t("wizard.viewChoice")}</legend>
             {VIEW_CHOICES.map((choice) => (
-              <label key={choice} className="md-panel flex justify-between gap-2 rounded-lg p-3 has-checked:border-[var(--md-accent-blue)] has-disabled:opacity-50">
+              <label key={choice} className="md-panel flex justify-between gap-2 rounded-lg p-3 has-checked:border-[var(--md-accent-blue)]! has-disabled:opacity-50">
                 <span>
                   <strong className="block">{t(`wizard.viewOptions.${choice}.label`)}</strong>
                   <span className="text-xs md-text-secondary">{t(`wizard.viewOptions.${choice}.description`)}</span>

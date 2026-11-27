@@ -1,5 +1,7 @@
 """Register key-pattern export, key-log export, and packet inspection."""
 
+import argparse
+
 # Same reasoning again for --context / --max-offsets on the two key-location
 # subcommands: the flags must advertise the SAME numbers the engine applies.
 from memdiver.engine.key_location import DEFAULT_KEY_CONTEXT, DEFAULT_MAX_KEY_OFFSETS
@@ -93,3 +95,60 @@ def add_key_export_parsers(sub) -> None:
     ipc.add_argument("-o", "--output",
                      help="Output JSON file (default: stdout)")
     ipc.add_argument("-v", "--verbose", action="store_true")
+    _add_capture_verifier_parsers(sub)
+
+
+def _positive_frame(value: str) -> int:
+    """A capture frame number (1-based, as Wireshark numbers them)."""
+    frame = int(value)
+    if not 1 <= frame <= 2**32 - 1:
+        raise argparse.ArgumentTypeError("frame numbers start at 1")
+    return frame
+
+
+def _add_capture_options(parser) -> None:
+    """The capture, adapter and Decode-As options both verifier commands share."""
+    parser.add_argument("pcap", help="Path to a .pcap/.pcapng capture")
+    parser.add_argument("--protocol", default="",
+                        help="Registered capture adapter (e.g. tls, wireguard, "
+                             "ssh); inventory: narrows the session listing")
+    parser.add_argument("--decode-as", default="",
+                        help="Decode-As port for the adapter's dissector "
+                             "(a non-standard port)")
+    parser.add_argument("-o", "--output",
+                        help="Output JSON file (default: stdout)")
+    parser.add_argument("-v", "--verbose", action="store_true")
+
+
+def _add_capture_verifier_parsers(sub) -> None:
+    """inspect-pcap-protocols / verify-pcap-candidate (pcap.protocols / verify_candidate)."""
+    ipp = sub.add_parser(
+        "inspect-pcap-protocols",
+        help="Inventory a capture: dissected protocols, sessions per adapter, "
+             "and the registered capture adapters (needs tshark)",
+    )
+    _add_capture_options(ipp)
+    vpc = sub.add_parser(
+        "verify-pcap-candidate",
+        help="Verify ONE candidate key against a capture with its protocol's "
+             "adapter. The key is read as hex from a file or stdin, never argv",
+    )
+    _add_capture_options(vpc)
+    vpc.add_argument("--key-type", required=True,
+                     help="What the candidate is for the adapter (e.g. "
+                          "transport_key); see inspect-pcap-protocols")
+    key_source = vpc.add_mutually_exclusive_group(required=True)
+    key_source.add_argument("--key-file",
+                            help="File holding the candidate key as hex text "
+                                 "('-' reads stdin). Sensitive: keep it private")
+    key_source.add_argument("--key-stdin", action="store_true",
+                            help="Read the candidate key as hex text from stdin")
+    vpc.add_argument("--frame", type=_positive_frame, action="append",
+                     help="Restrict the check to this frame number (repeatable)")
+    vpc.add_argument("--metadata", default=None,
+                     help="Adapter metadata as a JSON object")
+    vpc.add_argument("--resource-type", default="",
+                     help="Run this installed resource over the selected frames "
+                          "instead of the adapter (needs --frame)")
+    vpc.add_argument("--use-tshark", action="store_true",
+                     help="Let tshark decrypt where the adapter supports it")

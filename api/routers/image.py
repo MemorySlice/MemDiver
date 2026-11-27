@@ -17,7 +17,7 @@ from memdiver.api.path_policy import admit_read_path, allowed_roots
 from memdiver.api.dependencies import task_manager_or_503
 from memdiver.api.routers._common import StrictModel, submit_job
 from memdiver.api.routers.annotations import contained_case_dir
-from memdiver.app import tools_image
+from memdiver.app import tools_image, tools_ram_map
 from memdiver.core.constants import memdiver_home
 from memdiver.core.image.capture_folder import MAX_CAPTURE_IMAGES
 from memdiver.core.path_sandbox import is_bare_case_name
@@ -219,30 +219,13 @@ def sibling_diff_job(req: SiblingDiffRequest):
         "case_dir": _case_target(req.case_dir)})
 
 
+#: Largest result-page ``offset`` a RAM-map listing accepts (DuckDB OFFSET is signed 64-bit).
+_MAX_RAM_MAP_OFFSET = 2**31 - 1
+
+
 def _ram_map_inputs(view_path: str):
-    from pathlib import Path
-
-    path, descriptor = tools_image._read_descriptor(str(admit_read_path(view_path)))
-    admit_read_path(descriptor.image_path(path))
-    isf = descriptor.isf_path(path)
-    if isf:
-        admit_read_path(isf)
-    case = path.parent.parent
-    if case.name == "ram-map":
-        case = case.parent
-    def writable_case(candidate):
-        root = Path(contained_case_dir(str(candidate)))
-        workspace = root / "ram-map"
-        if Path(contained_case_dir(str(workspace))) != workspace:
-            raise tools_image.invalid_input("The RAM map workspace is redirected.", "ram_map_workspace")
-        return root
-
-    if path.parent.name == "views" and (case / "case.json").is_file():
-        try:
-            return str(path), writable_case(case)
-        except CapabilityError:
-            pass
-    return str(path), writable_case(memdiver_home() / "cases" / "ram-map")
+    """Resolve a RAM-map view under the API read policy and case write roots."""
+    return tools_ram_map.ram_map_inputs(view_path, admit_read_path, contained_case_dir)
 
 
 class RamMapBuildRequest(StrictModel):
@@ -270,7 +253,8 @@ def ram_map_tiles(view_path: str, start: int, width: int, buckets: int,
     from memdiver.core.image import ram_map
 
     if not (0 <= start < 2**52 and 1 <= width <= 2**52 and 1 <= buckets <= 256
-            and start + width * buckets <= 2**53 and offset >= 0 and len(search) <= 256):
+            and start + width * buckets <= 2**53 and 0 <= offset <= _MAX_RAM_MAP_OFFSET
+            and len(search) <= 256):
         raise tools_image.invalid_input("Invalid RAM map viewport.", "invalid_ram_map_window")
     view_path, case_dir = _ram_map_inputs(view_path)
     with ram_map.open_index(view_path, case_dir) as db:
@@ -281,7 +265,7 @@ def ram_map_tiles(view_path: str, start: int, width: int, buckets: int,
 def ram_map_page(view_path: str, pfn: int, offset: int = 0):
     from memdiver.core.image import ram_map
 
-    if not (0 <= pfn < 2**52 and offset >= 0):
+    if not (0 <= pfn < 2**52 and 0 <= offset <= _MAX_RAM_MAP_OFFSET):
         raise tools_image.invalid_input("Invalid RAM map page.", "invalid_ram_map_page")
     view_path, case_dir = _ram_map_inputs(view_path)
     with ram_map.open_index(view_path, case_dir) as db:
@@ -318,11 +302,7 @@ def _finding_projection(view_path, case_dir, source_view_path):
     from memdiver.core.image import ram_map
     from memdiver.core.image.view_descriptor import ViewKind
 
-    source_path, source = tools_image._read_descriptor(str(admit_read_path(source_view_path)))
-    admit_read_path(source.image_path(source_path))
-    isf = source.isf_path(source_path)
-    if isf:
-        admit_read_path(isf)
+    source_path, source = tools_ram_map._admit_view_files(source_view_path, admit_read_path)
     _, descriptor, target = ram_map.index_path(view_path, case_dir)
     if source.image_sha256 != descriptor.image_sha256:
         raise tools_image.invalid_input("This finding belongs to another image.", "ram_map_image_mismatch")
@@ -426,79 +406,12 @@ class RamMapCompareRequest(StrictModel):
 
 @router.post("/ram-map/compare")
 def ram_map_compare(req: RamMapCompareRequest):
-    from memdiver.core.image import ram_map, ram_map_compare as comparison
-    from memdiver.core.image.adapters import PhysicalAdapter
-    from memdiver.core.image.context import get_image_context
-    from memdiver.core.image.view_descriptor import ViewKind
-    from volatility3.framework.exceptions import InvalidAddressException
-
-    if not req.confirmed_alignment:
-        raise tools_image.invalid_input("Confirm the capture and coordinate alignment.",
-                                        "ram_map_alignment_required")
-    if req.mode != "physical" and req.after_address is None:
-        raise tools_image.invalid_input("Specify the address in capture B.",
-                                        "invalid_ram_map_range")
-    try:
-        before_address = int(req.before_address, 16)
-        after_address = int(req.after_address or req.before_address, 16)
-    except ValueError:
-        raise tools_image.invalid_input("Use hexadecimal comparison addresses.",
-                                        "invalid_ram_map_range") from None
-    if any(not 0 <= address <= 2**64 - req.length for address in (before_address, after_address)):
-        raise tools_image.invalid_input("Invalid address range.", "invalid_ram_map_range")
-    if req.mode == "physical" and before_address != after_address:
-        raise tools_image.invalid_input("Physical comparison requires the same address in both images.",
-                                        "ram_map_alignment_required")
-
-    def evidence(view_path, address):
-        view, case = _ram_map_inputs(view_path)
-        path, descriptor, index = ram_map.index_path(view, case)
-        adapter = PhysicalAdapter(get_image_context(descriptor.image_path(path), descriptor.image_sha256))
-
-        def read(physical, length):
-            try:
-                content = adapter.read(physical, length)
-            except InvalidAddressException:
-                return None
-            return content if len(content) == length else None
-
-        if req.mode != "virtual":
-            spans = comparison.physical_fragments(adapter.runs(), address, req.length)
-            if not index.is_file():
-                return descriptor, spans, read, None, True
-
-        with ram_map.open_index(view, case) as db:
-            if req.mode == "virtual":
-                if descriptor.view is not ViewKind.PROCESS:
-                    raise tools_image.invalid_input("Virtual comparison requires two process views.",
-                                                    "ram_map_process_views_required")
-                spans = comparison.fragments(
-                    ram_map.project(db, descriptor.pid, address, req.length), address, "virtual")
-                mapped = {
-                    pfn for item in spans
-                    for pfn in range(item.physical // ram_map.PAGE,
-                                     (item.physical + item.length - 1) // ram_map.PAGE + 1)
-                }
-            else:
-                mapped = comparison.observed_frames(db, address, req.length)
-            partial = bool(db.execute("SELECT 1 FROM spaces WHERE state = 'partial' LIMIT 1").fetchone())
-        return descriptor, spans, read, mapped, partial
-
-    anchor_view, _ = _ram_map_inputs(req.view_path)
-    _, anchor = tools_image._read_descriptor(anchor_view)
-    source_a = (req.before_view_path or req.view_path) if req.mode == "virtual" else req.view_path
-    left, before, read_before, mapped_before, partial_before = evidence(source_a, before_address)
-    if left.capture_id != anchor.capture_id:
-        raise tools_image.invalid_input("The process view for capture A belongs to another image.",
-                                        "ram_map_image_mismatch")
-    right, after, read_after, mapped_after, partial_after = evidence(req.after_view_path, after_address)
-    if left.capture_id == right.capture_id:
-        raise tools_image.invalid_input("Select two different captures.", "ram_map_same_capture")
-    result = comparison.compare_fragments(req.length, before, after, read_before, read_after,
-                                          mapped_before, mapped_after)
-    return {**result, "before_capture": left.capture_id, "after_capture": right.capture_id,
-            "partial_attribution": partial_before or partial_after,
-            "before_address": hex(before_address), "after_address": hex(after_address)}
+    return tools_ram_map.compare_captures(
+        view_path=req.view_path, before_view_path=req.before_view_path,
+        after_view_path=req.after_view_path, mode=req.mode,
+        before_address=req.before_address, after_address=req.after_address,
+        length=req.length, confirmed_alignment=req.confirmed_alignment,
+        resolve_inputs=_ram_map_inputs)
 
 
 @router.get("/ram-map/evidence")
@@ -534,7 +447,7 @@ def ram_map_annotations(view_path: str, start: str, end: str, offset: int = 0):
         raise tools_image.invalid_input("Invalid annotation range.", "invalid_ram_map_range")
     view_path, case_dir = _ram_map_inputs(view_path)
     _, descriptor, index = ram_map.index_path(view_path, case_dir)
-    record = AnalysisRecord(case_dir)
+    record = AnalysisRecord(tools_ram_map._annotation_case(view_path, case_dir, admit_read_path))
     admit_read_path(record.path_for(descriptor.capture_id))
     entries = record.latest(descriptor.capture_id)
     context = ram_map.open_index(view_path, case_dir) if index.is_file() else nullcontext()

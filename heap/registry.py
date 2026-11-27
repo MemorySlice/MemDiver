@@ -35,12 +35,13 @@ logger = logging.getLogger("memdiver.heap.registry")
 
 ALLOCATOR_ENTRY_POINT_GROUP = "memdiver.allocators"
 
-#: ``AllocatorDescriptor.os_family`` values. ``linux`` covers Android too (and
-#: any non-Windows target); ``any`` runs everywhere.
+#: ``AllocatorDescriptor.os_family`` values. ``linux`` covers Android and legacy
+#: captures with unknown platform; ``any`` runs everywhere.
 OS_ANY = "any"
 OS_LINUX = "linux"
 OS_WINDOWS = "windows"
-OS_FAMILIES = (OS_ANY, OS_LINUX, OS_WINDOWS)
+OS_MACOS = "macos"
+OS_FAMILIES = (OS_ANY, OS_LINUX, OS_WINDOWS, OS_MACOS)
 NTDLL_BASENAME = "ntdll.dll"
 #: Detail of the refusal a Windows-only allocator gets on a non-Windows source
 #: (``Evidence.source`` ``winheap``, the gate the Windows parsers always used).
@@ -130,8 +131,12 @@ class DetectContext:
 
     @property
     def os_family(self) -> str:
-        """The source's :data:`OS_FAMILIES` member: ``windows`` or ``linux``."""
-        return OS_WINDOWS if self.is_windows else OS_LINUX
+        """OS family used to gate allocator probes."""
+        if self.is_windows:
+            return OS_WINDOWS
+        if self.platform.os == OS_MACOS:
+            return OS_MACOS
+        return OS_LINUX
 
 
 @dataclass(frozen=True)
@@ -352,7 +357,10 @@ def os_refusal(desc: AllocatorDescriptor, ctx: DetectContext) -> Optional[Detect
     if desc.os_family == OS_WINDOWS:
         return DetectScore(0.0, [Evidence(WINHEAP_EVIDENCE_SOURCE,
                                           NOT_WINDOWS_REASON, 0.0)])
-    return DetectScore(0.0, [Evidence("os", windows_refusal_detail(desc.kind), 0.0)])
+    if ctx.is_windows and desc.os_family == OS_LINUX:
+        return DetectScore(0.0, [Evidence("os", windows_refusal_detail(desc.kind), 0.0)])
+    return DetectScore(0.0, [Evidence(
+        "os", f"{desc.kind.value} is unavailable on {ctx.platform.os}", 0.0)])
 
 
 def windows_refusal_detail(kind: AllocatorKind) -> str:

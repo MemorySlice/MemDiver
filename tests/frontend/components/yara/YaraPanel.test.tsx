@@ -55,7 +55,7 @@ beforeEach(() => {
     viewMode: "va", vaSpanStart: SPAN, pageStatesLoaded: true, availableViews: ["raw", "vas", "va"],
     highlightedRegions: [], selection: null, scrollToOffset: vi.fn(), fetchPageStates: vi.fn(),
   });
-  useYaraStore.setState({ painted: [] });
+  useYaraStore.setState({ latestScan: null });
 });
 
 afterEach(() => {

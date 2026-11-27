@@ -19,7 +19,9 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, Dict, Optional
 
-MAGIC = "MEMDIVER-VIEW/1"
+from memdiver.core.service_errors import invalid_input, require_file
+
+MAGIC ="MEMDIVER-VIEW/1"
 MAGIC_BYTES = (MAGIC + "\n").encode("ascii")
 SUFFIX = ".mdview"
 
@@ -162,6 +164,21 @@ class ViewDescriptor:
         if first.strip() != MAGIC:
             raise ValueError(f"{path} is not a {MAGIC} descriptor")
         return cls.from_dict(json.loads(body))
+
+
+def read_view_descriptor(view_path: str) -> "tuple[Path, ViewDescriptor]":
+    """Read a user-supplied ``.mdview`` path into ``(path, descriptor)``.
+
+    A missing path raises ``NOT_FOUND`` (``view_not_found``); a file that is
+    not a valid descriptor raises ``INVALID_INPUT`` (``invalid_view_descriptor``).
+    """
+    path = require_file(view_path, param="view_path", label="view descriptor",
+                        code="view_not_found")
+    try:
+        return path, ViewDescriptor.read(path)
+    except (ValueError, KeyError, TypeError) as exc:
+        raise invalid_input(f"not a valid .mdview descriptor: {path} ({exc})",
+                            "invalid_view_descriptor") from exc
 
 
 def is_view_descriptor(header: bytes) -> bool:

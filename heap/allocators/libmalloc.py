@@ -2,6 +2,9 @@
 
 from struct import Struct
 
+from memdiver.heap.allocators.libmalloc_early import decode_early_arena
+from memdiver.heap.allocators.libmalloc_report import read_blocks
+from memdiver.heap.allocators.libmalloc_xzone import decode_xzones
 from memdiver.heap.memory import VaMemory
 from memdiver.heap.model import (AllocatorKind, ChunkState, Evidence, HeapChunk,
                                  HeapLayout, HeapRegion)
@@ -42,6 +45,9 @@ def probe_libmalloc(ctx: DetectContext) -> DetectScore:
     """Score a macOS capture by its allocator-specific VM tags."""
     regions = _regions(ctx)
     if not regions:
+        if ctx.platform.os == "macos" and ctx.matching_modules("libsystem_malloc.dylib"):
+            return DetectScore(0.7, [Evidence(
+                "module", "Apple libsystem_malloc.dylib is mapped; zone layout is unknown", 0.7)])
         return DetectScore(0.0)
     return DetectScore(0.95, [
         Evidence("region", f"{len(regions)} macOS mappings with malloc VM tags", 0.95),
@@ -129,8 +135,14 @@ def parse_libmalloc(mem: VaMemory, ctx: DetectContext, options: ParseOptions) ->
     can still hold freed blocks in its cache.
     """
     regions = _regions(ctx, options)
+    report = read_blocks(ctx, options)
+    if report and report[0]:
+        return HeapLayout(
+            allocator=AllocatorKind.LIBMALLOC, platform=mem.platform, regions=regions,
+            chunks=tuple(report[0]), confidence=0.95, diagnostics=(report[1],),
+        )
     chunks: list[HeapChunk] = []
-    diagnostics = []
+    diagnostics = [report[1]] if report else []
     truncated = False
     if mem.platform.arch in ("arm64", "x86_64") and mem.platform.endianness == "little":
         for region in regions:
@@ -153,17 +165,52 @@ def parse_libmalloc(mem: VaMemory, ctx: DetectContext, options: ParseOptions) ->
                 break
     if chunks:
         diagnostics.append("Small blocks marked in use may include magazine-cached frees and have unknown state.")
-    elif regions:
-        diagnostics.append("VM tags identify malloc region classes. Individual block boundaries are unavailable.")
-    else:
-        diagnostics.append("No macOS malloc VM tags in the selected mappings.")
+    early_bases: set[int] = set()
+    if (not truncated and ctx.platform.os == "macos"
+            and ctx.platform.arch == "arm64" and ctx.platform.endianness == "little"):
+        for mapping in ctx.regions:
+            if not options.selects(mapping):
+                continue
+            decoded = decode_early_arena(mem, mapping, options.max_chunks - len(chunks))
+            if decoded is None:
+                continue
+            blocks, truncated = decoded
+            chunks.extend(blocks)
+            early_bases.add(mapping.va)
+            regions = tuple(region for region in regions if region.va != mapping.va) + (
+                HeapRegion(mapping.va, mapping.size, mapping.name or "Early malloc arena", "early_malloc"),
+            )
+            diagnostics.append("Decoded Apple early malloc block boundaries and states from captured bitmaps.")
+            if truncated:
+                diagnostics.append(truncation_diagnostic(options.max_chunks))
+                break
+    if not truncated:
+        xzone_regions, xzone_blocks, truncated = decode_xzones(
+            mem, ctx, options, options.max_chunks - len(chunks), early_bases,
+        )
+        if xzone_regions:
+            xzone_starts = {region.va for region in xzone_regions}
+            regions = tuple(region for region in regions if region.va not in xzone_starts)
+            regions += tuple(xzone_regions)
+            chunks.extend(xzone_blocks)
+            diagnostics.append(
+                "Decoded supported xzone Tiny slabs. Other slab and segment layouts were skipped."
+            )
+        if truncated:
+            diagnostics.append(truncation_diagnostic(options.max_chunks))
+    if not chunks:
+        if regions:
+            diagnostics.append("VM tags identify malloc region classes. Individual block boundaries are unavailable.")
+        else:
+            diagnostics.append("No macOS malloc VM tags in the selected mappings.")
     return HeapLayout(
         allocator=AllocatorKind.LIBMALLOC,
         platform=mem.platform,
-        regions=regions,
-        chunks=tuple(chunks),
-        confidence=0.95 if regions else 0.0,
+        regions=tuple(sorted(regions, key=lambda region: region.va)),
+        chunks=tuple(sorted(chunks, key=lambda chunk: chunk.va)),
+        confidence=0.95 if regions else probe_libmalloc(ctx).score,
         diagnostics=tuple(diagnostics),
+        coverage={"truncated": truncated},
     )
 
 

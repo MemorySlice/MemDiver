@@ -404,6 +404,20 @@ challenge cap. The web API additionally validates both as `>= 1`.
 `n-sweep` and `escalate` remain oracle-only; pcap confirmation runs through
 `brute-force`.
 
+The explicit capture verifier (the oracle panel's "verify one candidate")
+checks a single, already-chosen key with a protocol's capture adapter:
+
+| Surface | Inventory | Verify one candidate |
+|---|---|---|
+| **CLI** | `memdiver inspect-pcap-protocols <capture> [--protocol …]` | `memdiver verify-pcap-candidate <capture> --protocol … --key-type … --key-file <hex file>` (or `--key-stdin`) |
+| **Web** | `POST /api/pcaps/inspect-protocols` | `POST /api/pcaps/verify` |
+| **MCP** | `inspect_pcap_protocols` tool | `verify_pcap_candidate` tool (`candidate_hex`) |
+| **Library** | `tools_pcap_capture.capture_protocols_result(…)` | `tools_pcap_capture.capture_verify_result(…)` |
+
+The CLI never takes the key as an argument (it would land in shell history and
+the process list): it reads hex text from a file or stdin. No surface echoes
+the key in its result.
+
 ## Ground truth
 
 Pass `--persist-ground-truth` (CLI/MCP) to record pcap-confirmed hits in the

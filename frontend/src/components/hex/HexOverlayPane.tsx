@@ -378,7 +378,7 @@ export function HexOverlayPane({ differencesTarget }: { differencesTarget?: HTML
         */}
         <OverlayRenderModeSwitch enabled={alignedDumpCount >= 2 && soloPath === null} />
         {!soloPath && <button type="button" aria-pressed={lanesShown}
-          className="ml-auto rounded border border-[var(--md-border)] px-2 py-0.5 aria-pressed:md-bg-accent aria-pressed:md-text-on-accent"
+          className="ml-auto rounded border border-[var(--md-border)] px-2 py-0.5 aria-pressed:bg-[var(--md-accent)] aria-pressed:text-[var(--md-bg-primary)]"
           onClick={() => {
             setLanesShown(!lanesShown);
             virtualizer.measure();

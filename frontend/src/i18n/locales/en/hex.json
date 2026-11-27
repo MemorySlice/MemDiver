@@ -11,7 +11,7 @@
       "pattern": "Pattern Match",
       "structure": "Structure Scan",
       "neighborhood": "Neighborhood",
-      "search": "User Regex",
+      "search": "Search hits",
       "differential": "Differential",
       "constraint": "Constraint",
       "strings": "Strings"

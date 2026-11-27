@@ -160,7 +160,7 @@ export function CapturePanel() {
         onClick={handleCapture}
         disabled={busy}
         className="px-4 py-2 bg-[var(--md-accent-blue)] hover:opacity-90 disabled:bg-[var(--md-bg-hover)]
-                   disabled:text-[var(--md-text-muted)] rounded text-xs font-medium md-text-on-accent"
+                   disabled:text-[var(--md-text-muted)]! rounded text-xs font-medium md-text-on-accent"
         data-testid="capture-submit"
       >
         {busy ? t('capture.capturing') : t('capture.captureButton')}

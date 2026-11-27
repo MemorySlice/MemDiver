@@ -1,14 +1,32 @@
-"""Expose packet capture inspection through MCP."""
+"""Expose packet capture inspection and candidate verification through MCP."""
 
 import json
-from typing import Optional
+from typing import Any, Dict, List, Optional
+
+from memdiver.app import tools_pcap_capture
+from memdiver.core.service_errors import CapabilityError, ErrorCategory
 
 from .. import tools_pipeline
 from ._context import ToolContext
 
+#: The REST ``VerifyCaptureRequest`` bounds on ``frames``, held on MCP too.
+MAX_FRAMES = 256
+MAX_FRAME_NUMBER = 2**32 - 1
+
+
+def _checked_frames(frames: Optional[List[int]]) -> List[int]:
+    """``frames`` as given, or an INVALID_INPUT error outside the REST bounds."""
+    frames = list(frames or ())
+    if len(frames) > MAX_FRAMES or any(
+            not 1 <= frame <= MAX_FRAME_NUMBER for frame in frames):
+        raise CapabilityError(
+            f"frames must be at most {MAX_FRAMES} frame numbers, each >= 1",
+            category=ErrorCategory.INVALID_INPUT)
+    return frames
+
 
 def register(mcp, ctx: ToolContext) -> None:
-    """Register the packet capture inspection tool."""
+    """Register the packet capture inspection and verification tools."""
     @mcp.tool()
     def inspect_pcap(
         pcap_path: str,
@@ -60,3 +78,50 @@ def register(mcp, ctx: ToolContext) -> None:
             include_fields=include_fields,
             detect_protocols=detect_protocols,
         ))
+
+    @mcp.tool()
+    def inspect_pcap_protocols(
+        pcap_path: str, protocol: str = "", decode_as: str = "",
+    ) -> str:
+        """Inventory a capture for the explicit capture verifier (needs tshark).
+
+        Returns ``protocols`` (every dissected protocol name), ``sessions``
+        (per registered adapter: each stream and the protected frames a
+        key could be checked against), ``sessions_truncated``, and ``adapters`` (each
+        registered capture adapter with the ``key_type`` values it verifies).
+        ``protocol`` narrows the sessions to one adapter; ``decode_as`` applies
+        that adapter's Decode-As rule (a non-standard port). An unreadable
+        capture or missing tshark is a ``reason``, not an error. Read-only.
+        Use it to pick the ``protocol`` / ``key_type`` / ``frames`` for
+        ``verify_pcap_candidate``.
+        """
+        return tools_pcap_capture.capture_protocols_result(  # type: ignore[return-value]
+            pcap_path, protocol, decode_as)
+
+    @mcp.tool()
+    def verify_pcap_candidate(
+        pcap_path: str, protocol: str, key_type: str, candidate_hex: str,
+        frames: Optional[List[int]] = None,
+        metadata: Optional[Dict[str, Any]] = None,
+        decode_as: str = "", resource_type: str = "", use_tshark: bool = False,
+    ) -> str:
+        """Verify ONE candidate key against a capture with its protocol's adapter.
+
+        SENSITIVE: ``candidate_hex`` is secret key material (hex). Pass only a
+        candidate you mean to test, never repeat it in your replies, and do not
+        put it in notes or annotations; the result never echoes it.
+
+        Returns ``status`` (``key_verified`` / ``no_match`` / ``unavailable``),
+        ``adapter``, the proving ``frame`` and ``evidence``, and a ``reason``
+        when unavailable (including a candidate that is not hex). ``frames``
+        (at most 256, each >= 1) restricts the check to those frame numbers
+        from ``inspect_pcap_protocols``; ``resource_type`` runs that installed
+        resource over the selected frames instead of the adapter; ``use_tshark``
+        lets tshark decrypt where the adapter supports it. Read-only: tshark's
+        key file is a temporary file removed after the check.
+        """
+        return tools_pcap_capture.capture_verify_result(  # type: ignore[return-value]
+            pcap_path, protocol, key_type, candidate_hex,
+            frames=_checked_frames(frames), metadata=metadata, decode_as=decode_as,
+            resource_type=resource_type, use_tshark=use_tshark,
+        )

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useTranslation } from "react-i18next";
 import { readableFailure, request } from "@/api/client";
 
 interface Evidence {
@@ -11,6 +12,7 @@ interface Evidence {
 }
 
 export function RamMapPageEvidence({ viewPath, pfn }: { viewPath: string; pfn: number }) {
+  const { t } = useTranslation("image");
   const [result, setResult] = useState<Evidence>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -28,25 +30,31 @@ export function RamMapPageEvidence({ viewPath, pfn }: { viewPath: string; pfn: n
     }
   }
 
-  return <section aria-label="Frame evidence" className="space-y-1">
+  return <section aria-label={t("ramMap.evidence.region")} className="space-y-1">
     {!result && <button type="button" disabled={busy} onClick={() => void load()}
       className="px-2 py-1 border rounded border-[var(--md-border)]">
-      {busy ? "Checking frame evidence…" : "Check allocator, cache and entropy"}
+      {busy ? t("ramMap.evidence.checking") : t("ramMap.evidence.check")}
     </button>}
     {error && <p role="alert">{error}</p>}
     {result && <>
-      <p>Entropy {result.entropy.bits_per_byte?.toFixed(2) ?? "unavailable"} bits per byte
-        {result.entropy.sample_bytes > 0 && ` · ${result.entropy.sample_bytes} captured bytes`}</p>
-      {result.slab && <p>Slab allocation indicated by the kernel page flag.</p>}
-      {result.free && <p>Buddy free-list member · block {result.free.start} · order {result.free.order}
-        {" "}· {result.free.length.toLocaleString()} bytes</p>}
-      {result.cache && <p>Page cache · inode {result.cache.inode_number ?? result.cache.inode}
-        {" "}· file offset {result.cache.file_offset} · {result.cache.source}</p>}
+      <p>{t("ramMap.evidence.entropy", {
+        value: result.entropy.bits_per_byte?.toFixed(2) ?? t("ramMap.evidence.entropyUnavailable"),
+      })}
+        {result.entropy.sample_bytes > 0
+          && ` · ${t("ramMap.evidence.sampled", { count: result.entropy.sample_bytes })}`}</p>
+      {result.slab && <p>{t("ramMap.evidence.slab")}</p>}
+      {result.free && <p>{t("ramMap.evidence.buddy", {
+        start: result.free.start, order: result.free.order,
+        count: result.free.length, bytes: result.free.length.toLocaleString(),
+      })}</p>}
+      {result.cache && <p>{t("ramMap.evidence.pageCache", {
+        inode: result.cache.inode_number ?? result.cache.inode,
+        offset: result.cache.file_offset, source: result.cache.source,
+      })}</p>}
       {!result.free && !result.slab && !result.cache && <p>{result.metadata_available
-        ? "No allocator or page-cache evidence recovered for this frame."
-        : "Kernel page metadata was unavailable or insufficient for attribution."}</p>}
-      {result.conflict && <p role="status">Inconsistent evidence. A process mapping and the buddy free list both
-        reference this frame. Review the capture and profile before attributing its contents.</p>}
+        ? t("ramMap.evidence.none")
+        : t("ramMap.evidence.noMetadata")}</p>}
+      {result.conflict && <p role="status">{t("ramMap.evidence.conflict")}</p>}
     </>}
   </section>;
 }

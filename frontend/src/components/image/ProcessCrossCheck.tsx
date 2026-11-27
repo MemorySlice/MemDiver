@@ -65,7 +65,7 @@ export function ProcessCrossCheck({ viewPath, onClose, inline = false }: { viewP
         <p role="status" className="md-text-secondary">{t("processes.crossCheckCount", { shown: visible.length, total: rows.length })}</p>
         <div className="flex flex-wrap items-center gap-2">
           <button type="button" aria-pressed={onlyDisagreements}
-            className="rounded border border-[var(--md-border)] px-2 py-1 aria-pressed:md-bg-warning-subtle"
+            className="rounded border border-[var(--md-border)] px-2 py-1 aria-pressed:bg-[color-mix(in_srgb,var(--md-accent-orange)_18%,transparent)]"
             onClick={() => setOnlyDisagreements(!onlyDisagreements)}>
             {t("processes.onlyDisagreements")} · {disagreements.length}
           </button>

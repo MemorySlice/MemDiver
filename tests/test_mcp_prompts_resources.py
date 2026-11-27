@@ -70,7 +70,7 @@ def test_resource_templates_listed(server):
 
 
 def test_tool_count_unchanged(server):
-    assert len(asyncio.run(server.list_tools())) == 133  # L2 +pipeline_run, J4 +vol3_discover, R11 +vol3_referee, +3 format-oracle tools (C1), +image_siblings (S2), +image_sibling_diff (R3)
+    assert len(asyncio.run(server.list_tools())) == 135  # L2 +pipeline_run, J4 +vol3_discover, R11 +vol3_referee, +3 format-oracle tools (C1), +image_siblings (S2), +image_sibling_diff (R3), +inspect_pcap_protocols/verify_pcap_candidate
 
 
 @pytest.mark.parametrize("name", sorted(PROMPTS))

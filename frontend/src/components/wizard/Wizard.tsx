@@ -140,7 +140,7 @@ function StepSelectData({ error, override, setOverride, onInspect }: {
         />
         <button
           onClick={() => setShowBrowser(true)}
-          className="rounded border border-[var(--md-border)] md-bg-secondary px-4 py-2 font-medium transition-colors hover:md-bg-hover"
+          className="rounded border border-[var(--md-border)] md-bg-secondary px-4 py-2 font-medium transition-colors hover:bg-[var(--md-bg-hover)]!"
         >
           {t("landing:browse")}
         </button>
@@ -198,7 +198,7 @@ function StepSelectData({ error, override, setOverride, onInspect }: {
       {/* Collapsible reference data section */}
       <button
         onClick={() => setShowAdvanced(!showAdvanced)}
-        className="text-sm md-text-secondary hover:md-text-primary transition-colors"
+        className="text-sm md-text-secondary hover:text-[var(--md-text-primary)]! transition-colors"
       >
         {showAdvanced ? "\u25BE" : "\u25B8"} {t("step.selectData.referenceData")}
       </button>
@@ -375,7 +375,7 @@ function FolderGoalStep({ goal, onGoal, inventory, capture, onCapture, multiForm
       <legend className="mb-2 text-lg font-semibold">{t("step.goal.title")}</legend>
       <div className="grid gap-2 sm:grid-cols-3">
       {goals.map((choice) => (
-        <label key={choice} className="md-panel flex items-start gap-3 rounded-lg p-3 has-checked:border-[var(--md-accent-blue)] has-disabled:opacity-50">
+        <label key={choice} className="md-panel flex items-start gap-3 rounded-lg p-3 has-checked:border-[var(--md-accent-blue)]! has-disabled:opacity-50">
           <input type="radio" name="capture-goal" className="mt-1" checked={goal === choice}
             disabled={choice === "one" ? count < 1 : count < 2 || !multiFormatSupported}
             onChange={() => onGoal(choice)} />
@@ -996,7 +996,7 @@ export function Wizard() {
               </div>
             </fieldset>}
             {selectedFormat === "msl" && captureCount > 1 && <div className="space-y-2 text-sm">
-              <button type="button" className="rounded border border-[var(--md-border)] px-3 py-1.5 hover:md-bg-hover disabled:opacity-50"
+              <button type="button" className="rounded border border-[var(--md-border)] px-3 py-1.5 hover:bg-[var(--md-bg-hover)] disabled:opacity-50"
                 disabled={checkingCaptures} onClick={() => void checkSelectedCaptures()}>
                 {t(checkingCaptures ? "step.goal.checking" : "step.goal.checkCaptures")}
               </button>

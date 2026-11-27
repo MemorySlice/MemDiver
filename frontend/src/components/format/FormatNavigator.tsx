@@ -372,7 +372,7 @@ export function FormatNavigator({ dumpPath }: Props) {
         {info.forced && (
           <button
             onClick={() => setForcedFormat(null)}
-            className="text-[10px] md-text-muted hover:md-text-secondary underline"
+            className="text-[10px] md-text-muted hover:text-[var(--md-text-secondary)]! underline"
             title={t("format.resetToAutoTitle")}
           >
             {t("format.reset")}

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 
 import { postJson, readableFailure, request } from "@/api/client";
 import { useYaraStore } from "@/stores/yara-store";
@@ -41,17 +42,21 @@ const PAGE = 4096n;
 const CELLS = 64;
 const address = (pfn: number) => `0x${(BigInt(pfn) * PAGE).toString(16)}`;
 const button = "px-2 py-1 border rounded border-[var(--md-border)]";
-const WALK_NOTES: Record<string, string> = {
-  incomplete_page_table_walk: "Some page-table translations were unavailable.",
-  process_layer_unavailable: "No process translation layer could be loaded.",
-  unreadable_process_metadata: "Some process or VMA metadata was unreadable.",
+// Server walk-note codes -> translation keys, resolved with t() at render time
+// (t() cannot run at module load). Unknown codes fall back to WALK_NOTE_FALLBACK_KEY.
+const WALK_NOTE_KEYS: Record<string, string> = {
+  incomplete_page_table_walk: "ramMap.walkNotes.incompletePageTableWalk",
+  process_layer_unavailable: "ramMap.walkNotes.processLayerUnavailable",
+  unreadable_process_metadata: "ramMap.walkNotes.unreadableProcessMetadata",
 };
+const WALK_NOTE_FALLBACK_KEY = "ramMap.walkNotes.fallback";
 
 export function RamMap({ viewPath, onClose, onResolveProfile }: {
   viewPath: string;
   onClose: () => void;
   onResolveProfile?: () => void;
 }) {
+  const { t } = useTranslation("image");
   const [physicalInput, setPhysicalInput] = useState("");
   const [physicalError, setPhysicalError] = useState("");
   const [pinned, setPinned] = useState<Projection>();
@@ -148,7 +153,7 @@ export function RamMap({ viewPath, onClose, onResolveProfile }: {
   function goToPhysicalAddress() {
     const input = physicalInput.trim();
     if (!/^(?:0x)?[0-9a-f]{1,16}$/i.test(input)) {
-      setPhysicalError("Enter a hexadecimal physical address with up to 16 digits.");
+      setPhysicalError(t("ramMap.goTo.invalid"));
       return;
     }
     const byte = BigInt(`0x${input.replace(/^0x/i, "")}`);
@@ -187,7 +192,7 @@ export function RamMap({ viewPath, onClose, onResolveProfile }: {
     if (!scan || !hit) return;
     const value = scan.space === "physical" ? hit.addr : hit.va;
     if (value === null) {
-      setError("This finding has no process virtual address.");
+      setError(t("ramMap.findings.noVirtualAddress"));
       return;
     }
     const params = new URLSearchParams({ source_view_path: scan.dump_path,
@@ -214,7 +219,9 @@ export function RamMap({ viewPath, onClose, onResolveProfile }: {
         {captured.map((available, cell) => {
           const count = coverage ? available : pid === undefined ? union.get(cell) ?? 0 : counts.get(`${pid}:${cell}`) ?? 0;
           const intensity = count / Math.max(1, coverage ? width : available);
-          const title = `${label} · ${address(start + cell * width)} · ${count} / ${coverage ? width : available} frames`;
+          const title = t("ramMap.rows.cell", {
+            label, address: address(start + cell * width), observed: count, total: coverage ? width : available,
+          });
           return <button key={cell} type="button" aria-label={title} title={title}
             aria-pressed={selected?.cell === cell && selected.pid === pid && !coverage}
             className="relative h-5 overflow-hidden border border-[var(--md-border)] aria-pressed:outline"
@@ -230,9 +237,9 @@ export function RamMap({ viewPath, onClose, onResolveProfile }: {
     </div>;
   }
 
-  return <section className="space-y-3" aria-label="RAM map">
-    <div className="flex justify-between"><h3 className="font-semibold">RAM map</h3>
-      <button className={button} onClick={onClose}>Back to image</button>
+  return <section className="space-y-3" aria-label={t("ramMap.title")}>
+    <div className="flex justify-between"><h3 className="font-semibold">{t("ramMap.title")}</h3>
+      <button className={button} onClick={onClose}>{t("ramMap.back")}</button>
     </div>
     {error && <p role="alert">{error}</p>}
     {status && <>
@@ -240,83 +247,94 @@ export function RamMap({ viewPath, onClose, onResolveProfile }: {
         event.preventDefault();
         goToPhysicalAddress();
       }}>
-        <label className="flex flex-col gap-1">Physical address (hex)
+        <label className="flex flex-col gap-1">{t("ramMap.goTo.label")}
           <input type="text" className={button} value={physicalInput} placeholder="0x1000"
             spellCheck={false} aria-invalid={Boolean(physicalError)}
             onChange={(event) => { setPhysicalInput(event.target.value); setPhysicalError(""); }} />
         </label>
-        <button className={button} type="submit">Go to physical address</button>
+        <button className={button} type="submit">{t("ramMap.goTo.submit")}</button>
         {physicalError && <span role="alert">{physicalError}</span>}
       </form>
-      <p className="md-text-secondary">{width.toLocaleString()} base frames per cell · {address(start)}–{address(start + width * CELLS)} (exclusive)</p>
+      <p className="md-text-secondary">{t("ramMap.scale", {
+        count: width, frames: width.toLocaleString(), from: address(start), to: address(start + width * CELLS),
+      })}</p>
       <div className="flex flex-wrap gap-2">
         <button className={button} disabled={!window} onClick={() => {
           setWindow(undefined); setTiles(undefined); setSelected(undefined);
-        }}>Whole image</button>
+        }}>{t("ramMap.navigate.wholeImage")}</button>
         <button className={button} disabled={selectedPfn === undefined || width === 1} onClick={() => {
           if (selectedPfn === undefined) return;
           setWindow({ start: selectedPfn, width: Math.max(1, Math.ceil(width / CELLS)) });
           setTiles(undefined); setSelected(undefined);
-        }}>Zoom into selection</button>
+        }}>{t("ramMap.navigate.zoomIn")}</button>
         {window && <>
           <button className={button} disabled={start === 0} onClick={() => {
             setWindow({ start: Math.max(0, start - width * CELLS), width });
             setTiles(undefined); setSelected(undefined);
-          }}>Previous addresses</button>
+          }}>{t("ramMap.navigate.previous")}</button>
           <button className={button} disabled={start + width * CELLS >= lastPfn} onClick={() => {
             setWindow({ start: start + width * CELLS, width });
             setTiles(undefined); setSelected(undefined);
-          }}>Next addresses</button>
+          }}>{t("ramMap.navigate.next")}</button>
         </>}
         {status.profiled && !status.ready && <button className={button} disabled={job.state.status === "running"}
           onClick={() => void job.start(() => postJson<ImageJobTicket>("/api/image/ram-map/build", { view_path: viewPath }))}>
-          Build mapping index
+          {t("ramMap.index.build")}
         </button>}
       </div>
       {!status.profiled && <div className="flex flex-wrap items-center gap-2">
-        <p>Process attribution requires a Linux kernel profile.</p>
-        {onResolveProfile && <button type="button" className={button} onClick={onResolveProfile}>Resolve kernel profile</button>}
+        <p>{t("ramMap.profile.required")}</p>
+        {onResolveProfile && <button type="button" className={button} onClick={onResolveProfile}>
+          {t("ramMap.profile.resolve")}
+        </button>}
       </div>}
-      <JobStatus state={job.state} label="Building mapping index" testId="ram-map-build" onCancel={() => void job.cancel()} />
+      <JobStatus state={job.state} label={t("ramMap.index.building")} testId="ram-map-build"
+        onCancel={() => void job.cancel()} />
       {status.ready && scan && /\.mdview$/i.test(scan.dump_path) && scan.rows.length > 0 && (
-        <section className="space-y-1" aria-label="YARA findings">
-          <label>Latest YARA scan · Finding <input type="number" min={1} max={scan.rows.length}
+        <section className="space-y-1" aria-label={t("ramMap.findings.region")}>
+          <label>{t("ramMap.findings.yaraFinding")} <input type="number" min={1} max={scan.rows.length}
             value={findingIndex + 1} className={button} onChange={(event) => {
               findingRequest.current += 1;
               setFindingIndex(Number(event.target.value) - 1); setLocatedFinding(undefined); setError("");
             }} /></label>
           <button className={button} disabled={!scan.rows[findingIndex]}
-            onClick={() => void locateFinding()}>Locate finding</button>
+            onClick={() => void locateFinding()}>{t("ramMap.findings.locate")}</button>
           <button className={button} onClick={() => {
             void openViewInWorkspace(scan.dump_path).catch((err) => setError(readableFailure(err)));
-          }}>Open source view</button>
+          }}>{t("ramMap.findings.openSource")}</button>
           {scan.rows[findingIndex] && <p>{scan.rows[findingIndex].rule} · {scan.rows[findingIndex].string_id}</p>}
           {finding && <>
-            <p>{finding.covered_bytes} of {finding.requested_bytes} finding bytes resolved.</p>
+            <p>{t("ramMap.findings.resolved", { covered: finding.covered_bytes, requested: finding.requested_bytes })}</p>
             {finding.fragments.map((fragment) => (
               <button key={fragment.physical + (fragment.virtual ?? "")} className={button}
-                onClick={() => showPhysical(Number(BigInt(fragment.physical) / PAGE), fragment)}>{fragment.physical} · {fragment.length} bytes</button>
+                onClick={() => showPhysical(Number(BigInt(fragment.physical) / PAGE), fragment)}>
+                {t("ramMap.findings.fragment", {
+                  physical: fragment.physical, count: fragment.length, bytes: fragment.length,
+                })}
+              </button>
             ))}
           </>}
         </section>
       )}
       <div className="space-y-1">
-        <div className="flex justify-between pl-38 text-xs md-text-secondary font-mono" aria-label="Physical address axis">
+        <div className="flex justify-between pl-38 text-xs md-text-secondary font-mono" aria-label={t("ramMap.rows.axis")}>
           {[0, 16, 32, 48, 64].map((cell) => <span key={cell}>{address(start + cell * width)}</span>)}
         </div>
-        {row("Capture coverage", undefined, true)}
-        {tiles && row("Observed user mappings")}
+        {row(t("ramMap.rows.coverage"), undefined, true)}
+        {tiles && row(t("ramMap.rows.observed"))}
         {status.ready && <RamMapFindingTrack viewPath={viewPath} start={start} width={width} cells={CELLS}
           selectedCell={selected?.cell} pid={selected?.pid} onSelect={(cell, fragment) => {
             if (fragment) showPhysical(Number(BigInt(fragment.physical) / PAGE), fragment);
             else select(cell, selected?.pid);
           }} />}
         {pinned && <div className="space-y-1">
-          <p>Pinned virtual range · {pinned.covered_bytes} of {pinned.requested_bytes} bytes located
-            {" "}<button type="button" className="underline" onClick={() => setPinned(undefined)}>Clear pin</button>
+          <p>{t("ramMap.pin.summary", { covered: pinned.covered_bytes, requested: pinned.requested_bytes })}
+            {" "}<button type="button" className="underline" onClick={() => setPinned(undefined)}>
+              {t("ramMap.pin.clear")}
+            </button>
           </p>
           <div className="flex items-center gap-2">
-            <span className="w-36 shrink-0">Pinned fragments</span>
+            <span className="w-36 shrink-0">{t("ramMap.pin.fragments")}</span>
             <div className="grid flex-1 gap-px" style={{ gridTemplateColumns: `repeat(${CELLS}, minmax(0, 1fr))` }}>
               {captured.map((_, cell) => {
                 const fragment = pinned.fragments.find((part) => {
@@ -324,33 +342,34 @@ export function RamMap({ viewPath, onClose, onResolveProfile }: {
                   return Math.floor((frame - start) / width) === cell;
                 });
                 return fragment ? <button key={cell} type="button" className="h-5 border border-current md-text-accent"
-                  aria-label={`Pinned fragment in cell ${cell + 1}`}
+                  aria-label={t("ramMap.pin.fragmentInCell", { cell: cell + 1 })}
                   onClick={() => showPhysical(Number(BigInt(fragment.physical) / PAGE), fragment)}>●</button> : <span key={cell} />;
               })}
             </div>
           </div>
         </div>}
         {status.ready && <div className="flex flex-wrap items-center gap-2">
-          <input aria-label="Filter processes" placeholder="Filter by process or PID" value={search}
+          <input aria-label={t("ramMap.filter.label")} placeholder={t("ramMap.filter.placeholder")} value={search}
             className={button} onChange={(event) => { setSearch(event.target.value); setOffset(0); }} />
-          <label className="flex items-center gap-2">Frames in process rows
+          <label className="flex items-center gap-2">{t("ramMap.filter.sharing")}
             <select className={button} value={sharing} onChange={(event) => {
               setSharing(event.target.value);
               setTiles(undefined);
             }}>
-              <option value="all">All observed</option>
-              <option value="single">One observed address space</option>
-              <option value="multiple">Multiple observed address spaces</option>
+              <option value="all">{t("ramMap.filter.all")}</option>
+              <option value="single">{t("ramMap.filter.single")}</option>
+              <option value="multiple">{t("ramMap.filter.multiple")}</option>
             </select>
           </label>
         </div>}
         {tiles?.spaces.map(([pid, name, state, resident, single, proportional]) => (
-          <div key={pid} title={`${resident} captured frames, ${single} with one observed mapper, ${proportional.toFixed(1)} proportional frames`}>
-            {row(`${name} · ${pid}${state === "partial" ? " · partial" : ""}`, pid)}
+          <div key={pid} title={t("ramMap.rows.processTitle", {
+            resident, single, proportional: proportional.toFixed(1),
+          })}>
+            {row(state === "partial" ? t("ramMap.rows.partialProcess", { name, pid }) : `${name} · ${pid}`, pid)}
           </div>
         ))}
-        <p className="text-xs md-text-secondary">Darker cells contain a higher share of mapped frames.
-          Hatched cells have incomplete capture coverage. Process rows can overlap.</p>
+        <p className="text-xs md-text-secondary">{t("ramMap.rows.legend")}</p>
       </div>
       <RamMapBookmarks key={status.capture_id} captureId={status.capture_id}
         current={selectedPfn === undefined ? undefined : { pfn: selectedPfn, frames: width }}
@@ -359,23 +378,35 @@ export function RamMap({ viewPath, onClose, onResolveProfile }: {
           setTiles(undefined);
           select(0);
         }} />
-      {!!tiles?.partial_spaces && <p>Partial attribution in {tiles.partial_spaces} indexed address spaces.</p>}
+      {!!tiles?.partial_spaces && <p>{t("ramMap.partialSpaces", { count: tiles.partial_spaces })}</p>}
       {tiles && <div className="flex gap-2">
-        <button className={button} disabled={!offset} onClick={() => setOffset(offset - 40)}>Previous processes</button>
-        <button className={button} disabled={tiles.spaces.length < 40} onClick={() => setOffset(offset + 40)}>Next processes</button>
+        <button className={button} disabled={!offset} onClick={() => setOffset(offset - 40)}>
+          {t("ramMap.processes.previous")}
+        </button>
+        <button className={button} disabled={tiles.spaces.length < 40} onClick={() => setOffset(offset + 40)}>
+          {t("ramMap.processes.next")}
+        </button>
       </div>}
       {selected && selectedPfn !== undefined && <div aria-live="polite" className="space-y-1">
-        <p>{address(selectedPfn)}–{address(selectedPfn + width)} (exclusive)</p>
-        {selected.fragment && <p>Selected physical address <code>{selected.fragment.physical}</code>
-          {!selectedByteCaptured && " · Byte unavailable in this capture"}</p>}
-        <p>{captured[selected.cell]} of {width} fully captured frames. Hatched areas have unavailable coverage.</p>
+        <p>{t("ramMap.selection.range", { from: address(selectedPfn), to: address(selectedPfn + width) })}</p>
+        {selected.fragment && <p>{t("ramMap.selection.physical")} <code>{selected.fragment.physical}</code>
+          {!selectedByteCaptured && ` · ${t("ramMap.selection.byteUnavailable")}`}</p>}
+        <p>{t("ramMap.selection.captured", { captured: captured[selected.cell], width })}</p>
         {selected.pid !== undefined && walkNotes.has(selected.pid) &&
-          <p>{WALK_NOTES[walkNotes.get(selected.pid) ?? ""] ?? "Attribution for this process is partial."}</p>}
-        {tiles && <p>{selected.pid === undefined ? union.get(selected.cell) ?? 0 : counts.get(`${selected.pid}:${selected.cell}`) ?? 0} frames with observed mappings in the selected row.</p>}
+          <p>{t(WALK_NOTE_KEYS[walkNotes.get(selected.pid) ?? ""] ?? WALK_NOTE_FALLBACK_KEY)}</p>}
+        {tiles && <p>{t("ramMap.selection.observedFrames", {
+          count: selected.pid === undefined
+            ? union.get(selected.cell) ?? 0
+            : counts.get(`${selected.pid}:${selected.cell}`) ?? 0,
+        })}</p>}
         {width === 1 && <div className="flex flex-wrap gap-2">
-          <button type="button" className={button} onClick={() => void inspectBytes(selectedPfn)}>Read physical bytes</button>
+          <button type="button" className={button} onClick={() => void inspectBytes(selectedPfn)}>
+            {t("ramMap.selection.readBytes")}
+          </button>
           <button type="button" className={button} disabled={openingHex || !selectedByteCaptured}
-            onClick={() => void openHex(selected.fragment?.physical ?? address(selectedPfn), undefined, selected.fragment?.length)}>Open physical hex</button>
+            onClick={() => void openHex(selected.fragment?.physical ?? address(selectedPfn), undefined, selected.fragment?.length)}>
+            {t("ramMap.selection.openPhysicalHex")}
+          </button>
         </div>}
         {width === 1 && bytes?.pfn === selectedPfn && (
           bytes.segments.length ? <pre className="max-h-48 overflow-auto">
@@ -383,27 +414,31 @@ export function RamMap({ viewPath, onClose, onResolveProfile }: {
               (segment.bytes.match(/.{1,32}/g) ?? []).map((line, index) =>
                 `0x${(BigInt(segment.address) + BigInt(index * 16)).toString(16)}  ${line.match(/../g)?.join(" ")}`,
               )).join("\n")}
-          </pre> : <p>No captured bytes in this frame.</p>
+          </pre> : <p>{t("ramMap.selection.noBytes")}</p>
         )}
         <RamMapAnnotations key={`${selectedPfn}:${width}`} viewPath={viewPath}
           start={address(selectedPfn)} end={address(selectedPfn + width)} />
         {width === 1 && status.ready &&
           <RamMapPageEvidence key={selectedPfn} viewPath={viewPath} pfn={selectedPfn} />}
         {width === 1 && page && <>
-          {page.mappings.length === 0 && <p>No observed user mappings for this frame.</p>}
+          {page.mappings.length === 0 && <p>{t("ramMap.selection.noMappings")}</p>}
           <ul>{page.mappings.map(([pid, va, kind, permissions, leaf]) => {
             const pageOffset = selected.fragment ? BigInt(selected.fragment.physical) % PAGE : 0n;
             const target = `0x${(BigInt(va) + pageOffset).toString(16)}`;
             const length = Math.min(Number(PAGE - pageOffset), selected.fragment?.length ?? Number(PAGE));
             return <li key={`${pid}:${va}`} className="flex items-center gap-2">
-              <span>PID {pid} · VA {target} · {kind} · {permissions} · {leaf / 1024} KiB leaf</span>
+              <span>{t("ramMap.selection.mapping", { pid, target, kind, permissions, leaf: leaf / 1024 })}</span>
               <button type="button" className={button} disabled={openingHex || !selectedByteCaptured}
-                aria-label={`Open process ${pid} hex at ${target}`}
-                onClick={() => void openHex(target, pid, length)}>Open process hex</button>
+                aria-label={t("ramMap.selection.openProcessHexLabel", { pid, target })}
+                onClick={() => void openHex(target, pid, length)}>{t("ramMap.selection.openProcessHex")}</button>
             </li>;
           })}</ul>
-          {aliasOffset > 0 && <button className={button} onClick={() => setAliasOffset(aliasOffset - 100)}>Previous aliases</button>}
-          {page.more && <button className={button} onClick={() => setAliasOffset(aliasOffset + 100)}>More aliases</button>}
+          {aliasOffset > 0 && <button className={button} onClick={() => setAliasOffset(aliasOffset - 100)}>
+            {t("ramMap.selection.previousAliases")}
+          </button>}
+          {page.more && <button className={button} onClick={() => setAliasOffset(aliasOffset + 100)}>
+            {t("ramMap.selection.moreAliases")}
+          </button>}
         </>}
       </div>}
       {status.ready && <RamMapRelationships viewPath={viewPath}

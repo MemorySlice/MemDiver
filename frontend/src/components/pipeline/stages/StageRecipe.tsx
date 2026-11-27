@@ -23,7 +23,7 @@ export function StageRecipe({ onAdvance }: Props) {
   const updateForm = usePipelineStore((s) => s.updateForm);
   const bruteForce = usePipelineStore((s) => s.form.bruteForce);
   const [selected, setSelected] = useState<"blank" | "gocryptfs" | "scudo">();
-  const recipeClass = "md-panel rounded-lg p-3 text-left hover:md-bg-hover aria-pressed:border-[var(--md-accent-blue)]";
+  const recipeClass = "md-panel rounded-lg p-3 text-left hover:bg-[var(--md-bg-hover)]! aria-pressed:border-[var(--md-accent-blue)]!";
 
   function startBlank(): void {
     setSelected("blank");

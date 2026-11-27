@@ -46,6 +46,13 @@ READ_PATH_KEYS = frozenset({
     "vol_bin", "vol_python",
     # vol3_referee: the corpus directory of captures + ground-truth sidecars is read.
     "corpus",
+    # RAM map (REST /api/image/ram-map/compare|finding|findings): the other
+    # capture's / the finding's view descriptor and its image are opened.
+    "after_view_path", "before_view_path", "source_view_path",
+    # Capture folders: ``captures`` lists the memory images extracted by
+    # /api/image/extract-folder; the saved CaptureFolderSession carries the
+    # kernel profile and each capture's extracted ``.msl``.
+    "captures", "profile_path", "extraction_path",
 })
 
 #: Argument names that carry a filesystem path the server will WRITE. REST

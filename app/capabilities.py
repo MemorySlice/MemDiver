@@ -219,11 +219,13 @@ CAPABILITIES: Tuple[Capability, ...] = (
     # protocol/session inventory and ONE operator-selected candidate verified
     # against it. They feed the web oracle panel's explicit verifier
     # (POST /api/pcaps/inspect-protocols, /verify), which used to call the
-    # engine directly; no CLI command or MCP tool yet (KNOWN_PARITY_GAPS).
+    # engine directly. CLI `inspect-pcap-protocols` / `verify-pcap-candidate`
+    # (key from a file or stdin, never argv) and MCP `inspect_pcap_protocols` /
+    # `verify_pcap_candidate` close the former KNOWN_PARITY_GAPS entries.
     _cap("pcap.protocols", "memdiver.app.tools_pcap_capture.capture_protocols_result",
-         ("library", "web")),
+         ("library", "cli", "web", "mcp")),
     _cap("pcap.verify_candidate", "memdiver.app.tools_pcap_capture.capture_verify_result",
-         ("library", "web")),
+         ("library", "cli", "web", "mcp")),
     # -- export: Wireshark NSS key log (the mission's headline artifact) -----
     _cap("export.keylog", "memdiver.app.tools_pipeline.keylog_result",
          ("library", "cli", "web", "mcp")),
@@ -601,13 +603,6 @@ KNOWN_PARITY_GAPS: FrozenSet[Tuple[str, str]] = frozenset({
     ("analysis.algorithm_availability", "cli"),
     ("analysis.algorithm_availability", "mcp"),
     ("pipeline.search_reduce_android", "mcp"),
-    # The explicit capture verifier: web (oracle panel) + library only so far.
-    # Registered when its routes stopped calling the engine directly, so these
-    # gaps were always there -- they are recorded, not new.
-    ("pcap.protocols", "cli"),
-    ("pcap.protocols", "mcp"),
-    ("pcap.verify_candidate", "cli"),
-    ("pcap.verify_candidate", "mcp"),
 })
 
 

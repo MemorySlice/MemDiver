@@ -28,7 +28,7 @@ export function RegionPreviewTable({ regions, selected }: RegionPreviewTableProp
         aria-expanded={open}
         aria-controls={tableId}
         data-testid="region-table-toggle"
-        className="text-sm md-text-secondary hover:md-text-primary transition-colors"
+        className="text-sm md-text-secondary hover:text-[var(--md-text-primary)]! transition-colors"
       >
         {open ? "▾" : "▸"}{" "}
         {open ? t("table.toggleHide") : t("table.toggleShow", { count: regions.length })}

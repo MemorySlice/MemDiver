@@ -4,6 +4,9 @@ For an optional package, name the extra that supplies it. For a missing
 base dependency, give the reinstall command. Some legacy extra names still
 resolve but add no dependencies. For an unusable native component, give
 the action for that component.
+
+The capture backends (``frida-tools`` and ``memslicer``) ship in the
+``capture`` extra, not the base install.
 """
 
 from __future__ import annotations

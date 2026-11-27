@@ -34,7 +34,7 @@ export function FileBrowserPathBar({
         aria-label={t("browser.currentPath")}
         placeholder={t("browser.pathPlaceholder")}
         data-testid="file-browser-path"
-        className="flex-1 min-w-0 text-xs font-mono bg-transparent border-none md-text-muted focus:text-[var(--md-text-primary)]"
+        className="flex-1 min-w-0 text-xs font-mono bg-transparent border-none md-text-muted focus:text-[var(--md-text-primary)]!"
       />
       {/*
         A bare ☆ with a tooltip is what this used to be, and nobody found it:

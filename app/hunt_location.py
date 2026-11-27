@@ -7,9 +7,9 @@ from pathlib import Path
 from memdiver.core.dump_source import MslDumpSource, open_dump, supported_views
 from memdiver.core.image.context import file_sha256
 from memdiver.core.image.sources import Vol3LayerSource
-from memdiver.core.image.view_descriptor import ViewDescriptor, ViewKind
+from memdiver.core.image.view_descriptor import ViewKind, read_view_descriptor
 from memdiver.core.path_sandbox import admit
-from memdiver.core.service_errors import invalid_input
+from memdiver.core.service_errors import invalid_input, require_file
 
 
 def reference_location(layout_path: Path, offset: int, length: int,
@@ -31,7 +31,8 @@ def reference_location(layout_path: Path, offset: int, length: int,
     if offset + length > start + size:
         return None
     address = va + offset - start
-    capture = admit(layout["path"], read_roots)
+    capture = require_file(str(admit(layout["path"], read_roots)), param="capture_path",
+                           label="reference capture", code="hunt_capture_not_found")
     stat = capture.stat()
     if (stat.st_size, stat.st_mtime_ns) != (layout["size"], layout["mtime_ns"]):
         raise invalid_input("The reference capture changed since the hunt", "hunt_capture_changed")
@@ -47,12 +48,13 @@ def reference_location(layout_path: Path, offset: int, length: int,
                     "file_block_offset": file_offset, "view_path": str(capture), "view_offset": address - base}
         if not view_path:
             return location
-        view = admit(view_path, read_roots)
-        descriptor = ViewDescriptor.read(view)
-        image = admit(descriptor.image_path(view), read_roots)
+        view, descriptor = read_view_descriptor(str(admit(view_path, read_roots)))
+        image = require_file(str(admit(descriptor.image_path(view), read_roots)),
+                             param="image_path", label="memory image", code="image_not_found")
         profile = descriptor.isf_path(view)
         if profile is not None:
-            admit(profile, read_roots)
+            require_file(str(admit(profile, read_roots)), param="isf", label="ISF profile",
+                         code="isf_not_found")
         provenance = source.get_reader().collect_import_provenance()
         expected = {f"image_sha256={descriptor.image_sha256}", f"pid={descriptor.pid}"}
         if (descriptor.view is not ViewKind.PROCESS

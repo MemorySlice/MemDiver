@@ -31,7 +31,7 @@ function groupByProtocol(items: StructureEntry[]) {
   return [...groups].sort(([a], [b]) => a.localeCompare(b));
 }
 
-const actionClass = "rounded-md border border-[var(--md-border)] md-bg-secondary px-2 py-1 font-medium hover:bg-[var(--md-bg-hover)] disabled:opacity-40";
+const actionClass = "rounded-md border border-[var(--md-border)] md-bg-secondary px-2 py-1 font-medium hover:bg-[var(--md-bg-hover)]! disabled:opacity-40";
 
 async function requireSuccess(response: Response) {
   if (!response.ok) throw new Error(`HTTP ${response.status}`);

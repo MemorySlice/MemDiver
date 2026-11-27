@@ -43,6 +43,7 @@ from .oracle import _cmd_oracle, add_oracle_parser
 from .vol3 import _cmd_vol3, add_vol3_parser
 from .pipeline_run import _cmd_pipeline, add_pipeline_parser
 from .experiment import _cmd_experiment
+from .pcap_capture import _cmd_inspect_pcap_protocols, _cmd_verify_pcap_candidate
 from .pipeline import (
     _cmd_analyze_candidates,
     _cmd_auto_floor,
@@ -199,6 +200,8 @@ def main():
         "locate-field-pairs": _cmd_locate_field_pairs,
         "export-key-pattern": _cmd_export_key_pattern,
         "inspect-pcap": _cmd_inspect_pcap,
+        "inspect-pcap-protocols": _cmd_inspect_pcap_protocols,
+        "verify-pcap-candidate": _cmd_verify_pcap_candidate,
         "scan-yara": _cmd_scan_yara,
         "score-detector": _cmd_score_detector,
         "verify-plugin": _cmd_verify_plugin,

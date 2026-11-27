@@ -88,7 +88,7 @@ export function FileBrowserFavourites({ onNavigate }: FileBrowserFavouritesProps
                 type="button"
                 data-testid="file-browser-favourite-remove"
                 onClick={() => void removeFavourite(fav.path)}
-                className="shrink-0 px-2 py-1.5 text-xs md-text-muted opacity-0 group-hover:opacity-100 focus:opacity-100 hover:text-[var(--md-accent-red)] transition-opacity"
+                className="shrink-0 px-2 py-1.5 text-xs md-text-muted opacity-0 group-hover:opacity-100 focus:opacity-100 hover:text-[var(--md-accent-red)]! transition-opacity"
                 title={t("browser.favourites.remove")}
                 aria-label={t("browser.favourites.removeNamed", { label: fav.label })}
               >

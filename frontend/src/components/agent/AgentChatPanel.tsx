@@ -33,7 +33,7 @@ function PlaybookMenu({ onText, suggested = false }: { onText: (text: string) =>
       {suggested ? <fieldset className="space-y-2">
         <legend className="mb-2 text-xs font-semibold">{t("playbooks.suggested")}</legend>
         {books.map((b) => <button key={b.name} type="button" onClick={() => choose(b.name)} aria-pressed={name === b.name}
-          className="md-panel w-full rounded-lg px-3 py-2 text-left hover:bg-[var(--md-bg-hover)] aria-pressed:bg-[var(--md-bg-selected)]">
+          className="md-panel w-full rounded-lg px-3 py-2 text-left hover:bg-[var(--md-bg-hover)]! aria-pressed:bg-[var(--md-bg-selected)]!">
           <strong className="block">{b.name}</strong>
           <span className="md-text-secondary">{b.summary}</span>
         </button>)}

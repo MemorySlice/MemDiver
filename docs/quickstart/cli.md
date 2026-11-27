@@ -337,7 +337,7 @@ See [Memory budget](../user_guide/cli_reference.md) for details.
 ## Complete subcommand list
 
 Detection &amp; analysis
-: `analyze`, `scan`, `batch`, `verify`, `inspect`, `inspect-pcap`, `heap`
+: `analyze`, `scan`, `batch`, `verify`, `inspect`, `inspect-pcap`, `inspect-pcap-protocols`, `verify-pcap-candidate`, `heap`
 
 Consensus (incremental Welford)
 : `consensus`, `consensus-begin`, `consensus-add`, `consensus-finalize`, `consensus-window`, `consensus-regions`, `consensus-reference`

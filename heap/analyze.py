@@ -161,6 +161,8 @@ def _source_cache_key(source: Any, hint: Optional[AllocatorKind],
     path = getattr(source, "path", None)
     if not isinstance(path, (str, os.PathLike)) or _is_encrypted(source):
         return None
+    if Path(str(path) + ".heap.txt").exists():
+        return None
     return _cache_key(Path(path), _region_filter_note(source), hint, base_va,
                       options)
 
@@ -242,7 +244,7 @@ def _parse_first_usable(ctx: DetectContext, attempts: List[AllocatorKind],
         layout, record = _try_parse(kind, ctx, options)
         records.append(record)
         if layout is not None and (layout.chunks or (
-            kind is AllocatorKind.LIBMALLOC and layout.regions
+            kind is AllocatorKind.LIBMALLOC and layout.confidence > 0
         )):
             return layout, records
         if first_parsed is None:

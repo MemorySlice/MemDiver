@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useTranslation } from "react-i18next";
 import {
   readRamMapBookmarks, writeRamMapBookmarks, type RamMapBookmark,
 } from "./ram-map-navigation";
@@ -11,6 +12,7 @@ export function RamMapBookmarks({ captureId, current, onRestore }: {
   current?: RamMapBookmark;
   onRestore: (bookmark: RamMapBookmark) => void;
 }) {
+  const { t } = useTranslation("image");
   const [bookmarks, setBookmarks] = useState(() => readRamMapBookmarks(captureId));
   const [error, setError] = useState(false);
 
@@ -25,19 +27,21 @@ export function RamMapBookmarks({ captureId, current, onRestore }: {
   }
 
   const saved = current && bookmarks.some(({ pfn, frames }) => pfn === current.pfn && frames === current.frames);
-  return <section className="space-y-1" aria-label="RAM map bookmarks">
+  return <section className="space-y-1" aria-label={t("ramMap.bookmarks.region")}>
     {current && <button type="button" className={button} disabled={saved}
-      onClick={() => save([...bookmarks, current])}>{saved ? "Selection bookmarked" : "Bookmark selection"}</button>}
-    {error && <p role="alert">The browser could not save this bookmark.</p>}
+      onClick={() => save([...bookmarks, current])}>
+      {saved ? t("ramMap.bookmarks.added") : t("ramMap.bookmarks.add")}
+    </button>}
+    {error && <p role="alert">{t("ramMap.bookmarks.saveFailed")}</p>}
     {bookmarks.length > 0 && <details>
-      <summary>Bookmarks ({bookmarks.length})</summary>
+      <summary>{t("ramMap.bookmarks.summary", { total: bookmarks.length })}</summary>
       <ul className="space-y-1">
         {bookmarks.map((bookmark, index) => {
           const range = `${address(bookmark.pfn)}–${address(bookmark.pfn + bookmark.frames)}`;
           return <li className="flex gap-2" key={`${bookmark.pfn}:${bookmark.frames}`}>
             <button type="button" className={button} onClick={() => onRestore(bookmark)}>{range}</button>
-            <button type="button" className={button} aria-label={`Remove bookmark ${range}`}
-              onClick={() => save(bookmarks.filter((_, i) => i !== index))}>Remove</button>
+            <button type="button" className={button} aria-label={t("ramMap.bookmarks.removeLabel", { range })}
+              onClick={() => save(bookmarks.filter((_, i) => i !== index))}>{t("common:remove")}</button>
           </li>;
         })}
       </ul>

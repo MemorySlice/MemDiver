@@ -22,7 +22,7 @@ describe("HexLegend reads the highlight registry", () => {
       ],
     });
     render(<HexLegend />);
-    for (const label of ["Entropy Scan", "User Regex", "Strings", "Structure Scan", "Neighborhood",
+    for (const label of ["Entropy Scan", "Search hits", "Strings", "Structure Scan", "Neighborhood",
       "Key finder hits", "YARA rule hits", "Vol3 rows: linux.pslist.PsList"]) {
       expect(screen.getByText(label)).toBeInTheDocument();
     }

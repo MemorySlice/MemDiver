@@ -8,7 +8,7 @@
     "jump": "Jump to address",
     "jumpUnit": "Jump to {{unit}} at {{address}}",
     "empty": "No allocations match the current filters.",
-    "regionOnly": "This analysis identifies malloc regions. Individual allocation boundaries are unavailable.",
+    "regionOnly": "No allocation boundaries could be recovered from this capture.",
     "loading": "Loading allocations…",
     "sizeClass": "Size class",
     "units": {

@@ -49,7 +49,7 @@ function Toast({ notif }: { notif: ErrorNotification }) {
         type="button"
         onClick={() => dismiss(notif.id)}
         aria-label={t("app.notificationDismiss")}
-        className="md-text-muted hover:md-text-primary text-sm leading-none px-1"
+        className="md-text-muted hover:text-[var(--md-text-primary)]! text-sm leading-none px-1"
       >
         &times;
       </button>

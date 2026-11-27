@@ -260,7 +260,7 @@ export function SessionLanding({ background = false }: { background?: boolean })
             </div>
             {dropNotice && <p role="status" className="text-xs md-text-secondary">{dropNotice}</p>}
           </form>
-          <button className="md-bg-secondary flex w-full items-center gap-3 rounded-xl border border-[var(--md-accent-blue)] p-3 text-left hover:bg-[var(--md-bg-hover)]"
+          <button className="md-bg-secondary flex w-full items-center gap-3 rounded-xl border border-[var(--md-accent-blue)] p-3 text-left hover:bg-[var(--md-bg-hover)]!"
             onClick={() => setBrowsing("hunt")}>
             <span className="session-kind-tile session-kind-memory-image"><SessionIcon name="hunt" size={20} /></span>
             <span className="flex-1"><strong className="block text-sm">{t("hunt.title")}</strong>
@@ -268,7 +268,7 @@ export function SessionLanding({ background = false }: { background?: boolean })
             <span className="md-text-accent"><SessionIcon name="chevron-right" /></span>
           </button>
           <h2 className="text-xs font-semibold uppercase md-text-muted">{t("whatCanOpen")}</h2>
-          {kinds.map((kind) => <button key={kind} className="md-panel flex w-full items-start gap-3 rounded-xl p-3 text-left hover:bg-[var(--md-bg-hover)]"
+          {kinds.map((kind) => <button key={kind} className="md-panel flex w-full items-start gap-3 rounded-xl p-3 text-left hover:bg-[var(--md-bg-hover)]!"
             onClick={() => start(path.trim(), kind)}>
             <span className={`session-kind-tile session-kind-${kind}`}><SessionIcon name={`kind-${kind}`} /></span>
             <span><strong className="block text-sm">{t(`kind.${kind}`)}</strong>

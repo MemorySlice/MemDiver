@@ -108,3 +108,5 @@ docs/dev/
 # Playwright MCP browser sessions drop screenshots and snapshot .yml here.
 # Tooling output from an interactive browser check, never part of the repo.
 .playwright-mcp/
+
+/rust-heap-capture/rust-system-heap.msl

@@ -120,9 +120,10 @@ def register(mcp, ctx: ToolContext) -> None:
         to select output ordering. The inline limit keeps the highest
         ranks. The saved candidate artifact contains all selected regions.
 
-        Use the saved region filter unless a filter is supplied. Heap
-        annotation or masking uses the saved heap role data. The
-        ``user_data`` policy is available with @USER_DATA_ALLOCATORS@.
+        Use the saved region filter unless a filter is supplied. The
+        ``annotate`` and ``mask`` policies use the saved heap role data.
+        The ``user_data`` policy is available with @USER_DATA_ALLOCATORS@.
+        ``off`` skips heap analysis.
         """
         return json.dumps(tools_pipeline.search_reduce(
             variance_path=variance_path,

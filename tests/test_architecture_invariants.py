@@ -269,6 +269,88 @@ def test_engine_layer_never_imports_up_into_app():
     )
 
 
+# ---------------------------------------------------------------------------
+# Invariant — core/ (the domain layer) never imports up into app/. Relative
+# imports are resolved against the file's package, and ``from memdiver import
+# app`` counts, so neither spelling slips past the ratchet.
+# ---------------------------------------------------------------------------
+
+
+def _import_candidates(node: ast.AST, package: list[str]) -> list[str]:
+    """Absolute module names an import statement in *package* can bind."""
+    if isinstance(node, ast.Import):
+        return [alias.name for alias in node.names]
+    assert isinstance(node, ast.ImportFrom)
+    if node.level:
+        base = package[:len(package) - node.level + 1]
+        module = ".".join([*base, node.module] if node.module else base)
+    else:
+        module = node.module or ""
+    return [module, *(f"{module}.{alias.name}" for alias in node.names)]
+
+
+def _is_in_layer(module: str, layer: str) -> bool:
+    return any(module == top or module.startswith(top + ".")
+               for top in (f"memdiver.{layer}", layer))
+
+
+def _upward_imports(source: str, package: list[str], layer: str) -> list[str]:
+    """``"<line>: imports <module>"`` for each import of *layer* in *source*."""
+    offenders = []
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            hits = [name for name in _import_candidates(node, package)
+                    if _is_in_layer(name, layer)]
+            if hits:
+                offenders.append(f"{node.lineno}: imports {hits[0]}")
+    return offenders
+
+
+_CORE_IMAGE_PACKAGE = ["memdiver", "core", "image"]
+
+
+@pytest.mark.parametrize("source", [
+    # The pre-fix line in core/image/ram_map.py.
+    "from memdiver.app.tools_image import _context_for, _read_descriptor, invalid_input\n",
+    "import memdiver.app.tools_image\n",
+    "from memdiver import app\n",
+    "from ...app.tools_image import _context_for\n",
+    "from ... import app\n",
+    "def build():\n    from memdiver.app import tools_image\n",
+])
+def test_core_layering_scanner_flags_upward_imports(source):
+    assert _upward_imports(source, _CORE_IMAGE_PACKAGE, "app")
+
+
+@pytest.mark.parametrize("source", [
+    "from memdiver.core.image.context import image_context_for as _context_for\n",
+    "from ..service_errors import invalid_input\n",
+    "from . import ram_map\n",
+    "import application_helpers\n",
+    "# from memdiver.app.tools_image import _context_for\n",
+    '"""See :mod:`memdiver.app.pipeline.analysis_buffer`."""\n',
+])
+def test_core_layering_scanner_ignores_downward_imports_and_mentions(source):
+    assert _upward_imports(source, _CORE_IMAGE_PACKAGE, "app") == []
+
+
+def test_core_layer_never_imports_up_into_app():
+    """Check that the domain layer (core/) has no imports from the app layer."""
+    offenders = []
+    for path in _py_files("core"):
+        package = ["memdiver", *path.relative_to(ROOT).parent.parts]
+        try:
+            hits = _upward_imports(path.read_text(), package, "app")
+        except SyntaxError:
+            continue
+        offenders += [f"{path.relative_to(ROOT)}:{hit}" for hit in hits]
+    assert not offenders, (
+        "core/ must not import UP into app/. Move the shared helper DOWN into "
+        "core/ and leave a re-export in app/. Offending imports:\n"
+        + "\n".join(offenders)
+    )
+
+
 def test_legacy_error_dict_functions_unreachable_from_production():
     """Check that production adapters use the result producers for dump inspection."""
     legacy_names = [
@@ -1014,6 +1096,11 @@ _MCP_TOOL_PRODUCERS = {
     "vol3_discover": "discover_keys_result",
     # L2's one-call pipeline. Mirrors its producer 1:1 (minus on_progress / is_cancelled).
     "pipeline_run": "pipeline_run",
+    # The capture-adapter pair (pcap.protocols / pcap.verify_candidate). Both
+    # live in app.tools_pcap_capture (see producer_modules below) and mirror
+    # their producer 1:1, so they need no _MCP_ALLOWED_OMISSIONS entry.
+    "inspect_pcap_protocols": "capture_protocols_result",
+    "verify_pcap_candidate": "capture_verify_result",
 }
 #: Producer params that are orchestration internals, never surfaced on any tool.
 #: ``key_material`` is the resolved dict a surface *builds* from the individual
@@ -1057,6 +1144,7 @@ def test_mcp_pipeline_tools_expose_all_producer_params():
         tools_inspect,
         tools_pipeline,
         tools_discover,
+        tools_pcap_capture,
         tools_pipeline_run,
         tools_sibling_diff,
     )
@@ -1076,6 +1164,8 @@ def test_mcp_pipeline_tools_expose_all_producer_params():
         "sibling_diff_result": tools_sibling_diff,
         "discover_keys_result": tools_discover,
         "pipeline_run": tools_pipeline_run,
+        "capture_protocols_result": tools_pcap_capture,
+        "capture_verify_result": tools_pcap_capture,
     }
 
     problems = []

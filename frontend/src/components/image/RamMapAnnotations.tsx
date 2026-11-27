@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useTranslation } from "react-i18next";
 
 import { readableFailure, request } from "@/api/client";
 
@@ -27,6 +28,7 @@ export function RamMapAnnotations({ viewPath, start, end }: {
   start: string;
   end: string;
 }) {
+  const { t } = useTranslation("image");
   const [page, setPage] = useState<AnnotationPage>();
   const [offset, setOffset] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -55,27 +57,28 @@ export function RamMapAnnotations({ viewPath, start, end }: {
     }
   }
 
-  return <section aria-label="Case annotations" className="space-y-1">
+  return <section aria-label={t("ramMap.annotations.title")} className="space-y-1">
     {!page && <button type="button" className={button} disabled={busy} onClick={() => void load(0)}>
-      {busy ? "Loading annotations…" : "Show case annotations"}
+      {busy ? t("ramMap.annotations.loading") : t("ramMap.annotations.show")}
     </button>}
     {error && <p role="alert">{error}</p>}
     {page && <>
-      <h4 className="font-semibold">Case annotations</h4>
-      {page.entries.length === 0 && <p>No matching annotations for this range.</p>}
+      <h4 className="font-semibold">{t("ramMap.annotations.title")}</h4>
+      {page.entries.length === 0 && <p>{t("ramMap.annotations.empty")}</p>}
       <ul className="space-y-1">
         {page.entries.map((entry) => <li key={entry.id} className="flex flex-wrap gap-2 items-center">
           <span>{entry.label || entry.kind} · {entry.physical}
-            {entry.virtual && ` · PID ${entry.pid} at ${entry.virtual}`}</span>
+            {entry.virtual
+              && ` · ${t("ramMap.annotations.processLocation", { pid: entry.pid, virtual: entry.virtual })}`}</span>
           <button type="button" className={button} onClick={() => void open(entry)}>
-            Open {entry.label || entry.kind} in hex
+            {t("ramMap.annotations.open", { label: entry.label || entry.kind })}
           </button>
         </li>)}
       </ul>
       {offset > 0 && <button type="button" className={button} disabled={busy}
-        onClick={() => void load(offset - PAGE_SIZE)}>Previous annotations</button>}
+        onClick={() => void load(offset - PAGE_SIZE)}>{t("ramMap.annotations.previous")}</button>}
       {page.more && <button type="button" className={button} disabled={busy}
-        onClick={() => void load(offset + PAGE_SIZE)}>More annotations</button>}
+        onClick={() => void load(offset + PAGE_SIZE)}>{t("ramMap.annotations.more")}</button>}
     </>}
   </section>;
 }

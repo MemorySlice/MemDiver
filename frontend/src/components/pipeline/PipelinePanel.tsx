@@ -212,7 +212,7 @@ function ResultsView({ onOpenRegistered }: { onOpenRegistered?: (target: Registe
         {(["localize", "signature", "plugin"] as const).map((phase) => (
           <button type="button" key={phase} aria-pressed={phase === activePhase}
             aria-controls={`hunt-phase-${phase}`}
-            className="md-panel rounded-lg px-3 py-2 text-left text-xs font-semibold hover:bg-[var(--md-bg-hover)] aria-pressed:border-[var(--md-accent-blue)]"
+            className="md-panel rounded-lg px-3 py-2 text-left text-xs font-semibold hover:bg-[var(--md-bg-hover)]! aria-pressed:border-[var(--md-accent-blue)]!"
             onClick={() => setPhase(phase)}>
             {label(phase)}
           </button>

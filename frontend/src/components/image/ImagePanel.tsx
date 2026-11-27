@@ -237,7 +237,7 @@ export function ImagePanel({ section = "all", sourcePath = "", onProcessPlugin, 
   return (
     <div data-testid="image-panel" className="p-3 space-y-3 overflow-auto h-full text-sm">
       {kernelView && <button type="button" className={buttonClass}
-        onClick={() => setRamMap(kernelView)}>Open RAM Map</button>}
+        onClick={() => setRamMap(kernelView)}>{t("ramMap.open")}</button>}
       {(section !== "processes" || showProfileControls) && <>
       <h3 className="font-semibold md-text-accent">{t("title")}</h3>
       <label className="block space-y-1">

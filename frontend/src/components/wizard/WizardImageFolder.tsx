@@ -15,7 +15,7 @@ import { formatBytes } from "@/utils/format-bytes";
 import { baseName } from "@/utils/path";
 
 const field = "rounded-md border border-[var(--md-border)] md-bg-secondary px-2 py-1.5";
-const button = `${field} hover:md-bg-hover disabled:opacity-50`;
+const button = `${field} hover:bg-[var(--md-bg-hover)]! disabled:opacity-50`;
 
 export function WizardImageFolder({ path, step, includeAmbiguous }: {
   path: string;

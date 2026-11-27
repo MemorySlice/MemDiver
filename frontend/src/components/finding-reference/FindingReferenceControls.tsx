@@ -7,7 +7,7 @@ import { useDumpStore } from "@/stores/dump-store";
 import { notifyError } from "@/utils/errorNotifier";
 import { copyFindingReference, resolveFindingReference, type FindingLocation } from "./reference";
 
-const button = "rounded border border-[var(--md-border)] px-2 py-1 text-xs hover:md-bg-hover disabled:opacity-50";
+const button = "rounded border border-[var(--md-border)] px-2 py-1 text-xs hover:bg-[var(--md-bg-hover)] disabled:opacity-50";
 
 export function CopyFindingReference({ getLocation }: {
   getLocation: () => FindingLocation | Promise<FindingLocation>;

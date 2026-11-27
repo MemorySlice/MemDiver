@@ -19,7 +19,7 @@ from memdiver.heap.allocators import (cpython, generic, golang, jemalloc, libmal
                                       mallocng, ntheap, ptmalloc2, scudo, segheap)
 from memdiver.heap.detect import evidence_score, name_signals
 from memdiver.heap.model import AllocatorKind, Evidence
-from memdiver.heap.registry import (OS_ANY, OS_LINUX, OS_WINDOWS,
+from memdiver.heap.registry import (OS_ANY, OS_LINUX, OS_MACOS, OS_WINDOWS,
                                     AllocatorDescriptor, CensusFn, DetectContext,
                                     DetectFn, DetectScore, ObjectProviderFn,
                                     ParseFn, register_allocator)
@@ -166,7 +166,7 @@ BUILTIN_SPECS: List[BuiltinSpec] = [
     # (no real NT-primary process dump exists yet).
     _spec(AllocatorKind.NTHEAP, 45, _levels("L0", "L1", "L2", "L3"),
           os_family=OS_WINDOWS, partial=True, user_data_ready=True),
-    _spec(AllocatorKind.LIBMALLOC, 50, _levels("L0", "L1", "L2"), os_family=OS_ANY, partial=True),
+    _spec(AllocatorKind.LIBMALLOC, 50, _levels("L0", "L1", "L2"), os_family=OS_MACOS, partial=True),
     _spec(AllocatorKind.GENERIC, 0, _levels("L0", "L1"), os_family=OS_ANY,
           heuristic=True),
 ]

@@ -268,5 +268,250 @@
       "slotRank": "r{{rank}}",
       "slotKey": "{{n}} member(s) · key {{keyId}}"
     }
+  },
+  "ramMap": {
+    "open": "Open RAM Map",
+    "title": "RAM map",
+    "back": "Back to image",
+    "bytesLabel": "Bytes",
+    "inspect": "Inspect",
+    "goTo": {
+      "label": "Physical address (hex)",
+      "submit": "Go to physical address",
+      "invalid": "Enter a hexadecimal physical address with up to 16 digits."
+    },
+    "scale_one": "{{frames}} base frame per cell · {{from}}–{{to}} (exclusive)",
+    "scale_other": "{{frames}} base frames per cell · {{from}}–{{to}} (exclusive)",
+    "navigate": {
+      "wholeImage": "Whole image",
+      "zoomIn": "Zoom into selection",
+      "previous": "Previous addresses",
+      "next": "Next addresses"
+    },
+    "index": {
+      "build": "Build mapping index",
+      "building": "Building mapping index"
+    },
+    "profile": {
+      "required": "Process attribution requires a Linux kernel profile.",
+      "resolve": "Resolve kernel profile"
+    },
+    "findings": {
+      "region": "YARA findings",
+      "yaraFinding": "Latest YARA scan · Finding",
+      "finding": "Finding",
+      "locate": "Locate finding",
+      "openSource": "Open source view",
+      "noVirtualAddress": "This finding has no process virtual address.",
+      "resolved": "{{covered}} of {{requested}} finding bytes resolved.",
+      "fragment_one": "{{physical}} · {{bytes}} byte",
+      "fragment_other": "{{physical}} · {{bytes}} bytes"
+    },
+    "rows": {
+      "axis": "Physical address axis",
+      "coverage": "Capture coverage",
+      "observed": "Observed user mappings",
+      "cell": "{{label}} · {{address}} · {{observed}} / {{total}} frames",
+      "partialProcess": "{{name}} · {{pid}} · partial",
+      "processTitle": "{{resident}} captured frames, {{single}} with one observed mapper, {{proportional}} proportional frames",
+      "legend": "Darker cells contain a higher share of mapped frames. Hatched cells have incomplete capture coverage. Process rows can overlap."
+    },
+    "pin": {
+      "summary": "Pinned virtual range · {{covered}} of {{requested}} bytes located",
+      "clear": "Clear pin",
+      "fragments": "Pinned fragments",
+      "fragmentInCell": "Pinned fragment in cell {{cell}}"
+    },
+    "filter": {
+      "label": "Filter processes",
+      "placeholder": "Filter by process or PID",
+      "sharing": "Frames in process rows",
+      "all": "All observed",
+      "single": "One observed address space",
+      "multiple": "Multiple observed address spaces"
+    },
+    "partialSpaces_one": "Partial attribution in {{count}} indexed address space.",
+    "partialSpaces_other": "Partial attribution in {{count}} indexed address spaces.",
+    "processes": {
+      "previous": "Previous processes",
+      "next": "Next processes"
+    },
+    "selection": {
+      "range": "{{from}}–{{to}} (exclusive)",
+      "physical": "Selected physical address",
+      "byteUnavailable": "Byte unavailable in this capture",
+      "captured": "{{captured}} of {{width}} fully captured frames. Hatched areas have unavailable coverage.",
+      "observedFrames_one": "{{count}} frame with observed mappings in the selected row.",
+      "observedFrames_other": "{{count}} frames with observed mappings in the selected row.",
+      "readBytes": "Read physical bytes",
+      "openPhysicalHex": "Open physical hex",
+      "noBytes": "No captured bytes in this frame.",
+      "noMappings": "No observed user mappings for this frame.",
+      "mapping": "PID {{pid}} · VA {{target}} · {{kind}} · {{permissions}} · {{leaf}} KiB leaf",
+      "openProcessHex": "Open process hex",
+      "openProcessHexLabel": "Open process {{pid}} hex at {{target}}",
+      "previousAliases": "Previous aliases",
+      "moreAliases": "More aliases"
+    },
+    "walkNotes": {
+      "incompletePageTableWalk": "Some page-table translations were unavailable.",
+      "processLayerUnavailable": "No process translation layer could be loaded.",
+      "unreadableProcessMetadata": "Some process or VMA metadata was unreadable.",
+      "fallback": "Attribution for this process is partial."
+    },
+    "annotations": {
+      "title": "Case annotations",
+      "show": "Show case annotations",
+      "loading": "Loading annotations…",
+      "empty": "No matching annotations for this range.",
+      "processLocation": "PID {{pid}} at {{virtual}}",
+      "open": "Open {{label}} in hex",
+      "previous": "Previous annotations",
+      "more": "More annotations"
+    },
+    "bookmarks": {
+      "region": "RAM map bookmarks",
+      "add": "Bookmark selection",
+      "added": "Selection bookmarked",
+      "saveFailed": "The browser could not save this bookmark.",
+      "summary": "Bookmarks ({{total}})",
+      "removeLabel": "Remove bookmark {{range}}"
+    },
+    "compare": {
+      "summary": "Compare two captures",
+      "alignBy": "Align by",
+      "modes": {
+        "physical": "Physical address",
+        "virtual": "Process virtual region",
+        "artifact": "Artifact candidate locations"
+      },
+      "captureAProcessView": "Capture A process view",
+      "captureBProcessView": "Capture B process view",
+      "captureBImageView": "Capture B image view",
+      "captureAPlaceholder": "/path/to/process-a.mdview",
+      "captureBPlaceholder": "/path/to/capture-b.mdview",
+      "address": "Address",
+      "addressInA": "Address in A",
+      "addressInB": "Address in B",
+      "hintVirtual": "Build mapping indexes for both process views first.",
+      "hintDefault": "Mapping indexes add process-mapping evidence when available.",
+      "confirmVirtual": "I verified both captures are from the same machine and these process views and regions correspond.",
+      "confirmDefault": "I verified both captures are from the same machine.",
+      "submit": "Compare selected range",
+      "pending": "Comparing captured bytes…",
+      "route": "A {{beforeCapture}} at {{beforeAddress}} → B {{afterCapture}} at {{afterAddress}}",
+      "verdict": {
+        "present": "The exact selected byte sequence is present at both locations.",
+        "differs": "The selected candidate differs from the original byte sequence.",
+        "insufficient": "Available coverage is insufficient to verify the complete byte sequence."
+      },
+      "partialAttribution": "Attribution is incomplete for one or both captures.",
+      "states": {
+        "equal": "Equal bytes",
+        "changed": "Different bytes",
+        "beforeOnly": "Bytes available in A only",
+        "afterOnly": "Bytes available in B only",
+        "unavailable": "Unavailable in both"
+      },
+      "stateBytes_one": "{{bytes}} byte",
+      "stateBytes_other": "{{bytes}} bytes",
+      "columns": {
+        "offset": "Offset",
+        "beforePhysical": "A physical",
+        "afterPhysical": "B physical",
+        "evidence": "Evidence",
+        "actions": "Actions"
+      },
+      "mapping": {
+        "unavailable": "Unavailable",
+        "indexUnavailable": "Mapping index unavailable",
+        "observed": "Observed user mapping",
+        "none": "No observed user mapping"
+      },
+      "containsDifferences": "Contains differences",
+      "captureSide": "Capture {{side}} · {{physical}}",
+      "openHex": "Open physical bytes in hex"
+    },
+    "track": {
+      "region": "Findings track",
+      "title": "Findings",
+      "source": "Finding source",
+      "sourceYara": "Latest YARA scan",
+      "sourceKey": "Latest Key Hunt scan",
+      "show": "Show findings on map",
+      "batch": "{{first}}–{{last}} of {{total}}",
+      "batchInPid": "{{first}}–{{last}} of {{total}} · observed in PID {{pid}}",
+      "previous": "Previous findings",
+      "next": "Next findings",
+      "locating": "Locating findings…",
+      "noAddressable": "No addressable matches in this batch.",
+      "locations": "Finding locations",
+      "cell_one": "{{count}} finding in cell {{cell}}",
+      "cell_other": "{{count}} findings in cell {{cell}}",
+      "resolved": "{{covered}} of {{length}} bytes resolved",
+      "noneInRange": "No observed findings in the selected range from this batch.",
+      "yaraEntry": "YARA · {{rule}} · {{stringId}}",
+      "keyEntry": "Key Hunt · {{finder}}"
+    },
+    "keyFindings": {
+      "summary": "Key Hunt findings",
+      "incomplete": "The detector reported incomplete results.",
+      "hit_one": "{{finder}} · detector match · {{bytes}} byte",
+      "hit_other": "{{finder}} · detector match · {{bytes}} bytes",
+      "outcome": {
+        "verified": "Candidate key span verified by the oracle.",
+        "failed": "Oracle test failed for the candidate key span.",
+        "inconclusive": "Oracle test was inconclusive for the candidate key span.",
+        "none": "No matching oracle result for this candidate."
+      },
+      "noAddress": "The detector did not supply an exact address for this match."
+    },
+    "evidence": {
+      "region": "Frame evidence",
+      "check": "Check allocator, cache and entropy",
+      "checking": "Checking frame evidence…",
+      "entropy": "Entropy {{value}} bits per byte",
+      "entropyUnavailable": "unavailable",
+      "sampled_one": "{{count}} captured byte",
+      "sampled_other": "{{count}} captured bytes",
+      "slab": "Slab allocation indicated by the kernel page flag.",
+      "buddy_one": "Buddy free-list member · block {{start}} · order {{order}} · {{bytes}} byte",
+      "buddy_other": "Buddy free-list member · block {{start}} · order {{order}} · {{bytes}} bytes",
+      "pageCache": "Page cache · inode {{inode}} · file offset {{offset}} · {{source}}",
+      "none": "No allocator or page-cache evidence recovered for this frame.",
+      "noMetadata": "Kernel page metadata was unavailable or insufficient for attribution.",
+      "conflict": "Inconsistent evidence. A process mapping and the buddy free list both reference this frame. Review the capture and profile before attributing its contents."
+    },
+    "relationships": {
+      "summary": "Mapping relationships",
+      "overlapTitle": "Process overlap",
+      "firstPid": "First PID",
+      "secondPid": "Second PID",
+      "explain": "Explain overlap",
+      "overlap": "{{leftName}} ({{leftPid}}) and {{rightName}} ({{rightPid}}) share {{shared}} observed captured frames out of {{leftFrames}} and {{rightFrames}} respectively.",
+      "sameSpace": "Both PIDs refer to the same address space.",
+      "partial": "Attribution is partial for at least one selected address space.",
+      "columns": {
+        "first": "First mapping",
+        "second": "Second mapping",
+        "frames": "Frames"
+      },
+      "moreGroups": "Showing up to 25 mapping groups, with common backing paths first.",
+      "unnamedMapping": "Unnamed mapping",
+      "scatterTitle": "Virtual range scatter",
+      "pid": "PID",
+      "virtualStart": "Virtual start (hex)",
+      "showFragments": "Show physical fragments",
+      "clearPinned": "Clear pinned range",
+      "resolved": "PID {{pid}} at {{start}} · {{covered}} of {{requested}} bytes resolved.",
+      "partialStart": "Process hex starts at the first captured part of this range.",
+      "pin": "Pin fragments on map",
+      "openHex": "Open range in process hex",
+      "noFragments": "No captured physical fragments resolved.",
+      "physicalAxis": "Physical address · {{top}} (top) to {{bottom}} (bottom)",
+      "virtualAxis": "Virtual address · {{start}} to {{end}} (exclusive)",
+      "point_one": "{{virtual}} → {{physical}} · {{count}} byte",
+      "point_other": "{{virtual}} → {{physical}} · {{count}} bytes"
+    }
   }
 }

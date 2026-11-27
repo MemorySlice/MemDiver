@@ -104,7 +104,7 @@ function Toolbar({ onFindingOpen, onNewSession, image, onImageSettings, showHeap
         <span className="font-bold md-text-accent text-sm">MemDiver</span>
         <ModeBanner showHeap={showHeap} />
         <button type="button" aria-expanded={agentOpen} data-testid="tab-agent" aria-controls="workspace-assistant" onClick={onAgent}
-          className="flex min-h-8 items-center gap-1.5 rounded-md border border-[var(--md-border)] px-2 text-xs hover:bg-[var(--md-bg-hover)] aria-expanded:md-bg-hover">
+          className="flex min-h-8 items-center gap-1.5 rounded-md border border-[var(--md-border)] px-2 text-xs hover:bg-[var(--md-bg-hover)] aria-expanded:bg-[var(--md-bg-hover)]">
           <WorkspaceIcon name="agent" />
           {t("tabs.agent")}
         </button>
@@ -220,7 +220,7 @@ function Sidebar({ context, openHunt, huntOpen, onCloseHunt, openVol3, vol3Targe
     <div data-tour-id="workspace-sidebar" className="grid h-full min-w-0 grid-cols-[auto_minmax(0,1fr)] overflow-hidden md-bg-secondary">
       <nav aria-label={t("workspaceTools")} className="flex w-[76px] shrink-0 flex-col overflow-y-auto border-r border-[var(--md-border)] px-1 py-2">
         <button type="button" onClick={openHunt} aria-pressed={huntOpen}
-          className="my-0.5 flex min-h-10 flex-col items-center justify-center gap-0.5 rounded-md px-1.5 py-1 text-[11px] md-text-secondary hover:bg-[var(--md-bg-hover)] aria-pressed:md-bg-selected aria-pressed:md-text-primary">
+          className="my-0.5 flex min-h-10 flex-col items-center justify-center gap-0.5 rounded-md px-1.5 py-1 text-[11px] md-text-secondary hover:bg-[var(--md-bg-hover)] aria-pressed:bg-[var(--md-bg-selected)] aria-pressed:text-[var(--md-text-primary)]!">
           <WorkspaceIcon name="hunt" />
           {t("keyHunt")}
         </button>
@@ -404,7 +404,7 @@ function DatasetOverview({ path }: { path: string }) {
               onClick={loadMore}
               disabled={loadingMore}
               data-testid="dataset-runs-load-more"
-              className="w-full text-xs md-text-secondary px-2 py-1 mt-2 rounded md-panel hover:bg-[var(--md-bg-hover)] disabled:opacity-50"
+              className="w-full text-xs md-text-secondary px-2 py-1 mt-2 rounded md-panel hover:bg-[var(--md-bg-hover)]! disabled:opacity-50"
             >
               {t("loadMoreRuns", { loaded: runs.length, total })}
             </button>
@@ -1050,13 +1050,13 @@ export function Workspace() {
                 {Object.keys(captureIssues).length > 0 && <ul className="max-h-28 overflow-auto border-b border-[var(--md-border)] p-2 text-xs" aria-label={t("captureIssues.title")}>
                   {Object.entries(captureIssues).map(([path, issue]) => <li key={path} className="flex items-center justify-between gap-2 py-1">
                     <span title={path}>{t(`captureIssues.${issue}`, { name: baseName(path) })}</span>
-                    <button type="button" className="rounded px-2 py-1 md-text-accent hover:md-bg-hover"
+                    <button type="button" className="rounded px-2 py-1 md-text-accent hover:bg-[var(--md-bg-hover)]"
                       onClick={() => void checkCaptureFolder(path)}>{t("captureIssues.recheck", { name: baseName(path) })}</button>
                   </li>)}
                 </ul>}
                 {huntMounted && <div className="flex items-center gap-2 border-b border-[var(--md-border)] px-2 py-1 text-xs">
-                  <button type="button" className="rounded px-2 py-1 aria-pressed:md-bg-hover" aria-pressed={!huntOpen} onClick={() => setHuntOpen(false)}>{t("memoryView")}</button>
-                  <button type="button" className="rounded px-2 py-1 aria-pressed:md-bg-hover" aria-pressed={huntOpen} onClick={openHunt}>{t("keyHunt")}</button>
+                  <button type="button" className="rounded px-2 py-1 aria-pressed:bg-[var(--md-bg-hover)]" aria-pressed={!huntOpen} onClick={() => setHuntOpen(false)}>{t("memoryView")}</button>
+                  <button type="button" className="rounded px-2 py-1 aria-pressed:bg-[var(--md-bg-hover)]" aria-pressed={huntOpen} onClick={openHunt}>{t("keyHunt")}</button>
                 </div>}
                 <div hidden={huntOpen} className={huntOpen ? "" : "flex min-h-0 flex-1 flex-col"}>
                   {huntHitOpen && <div className="flex items-center justify-between border-b border-[var(--md-border)] px-3 py-1 text-xs md-bg-secondary">

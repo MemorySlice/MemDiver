@@ -39,7 +39,6 @@ export function planKeyHitHighlights(
 /** Paint `regions`, replacing this panel's earlier highlights and keeping all others. */
 export function paintKeyHits(regions: HighlightRegion[]): void {
   paintHitLayer(KEY_HIT_KIND, regions);
-  useKeyFinderStore.getState().setPainted(regions);
 }
 
 /** Put the viewer on a hit: its view, the cursor, and the hit bytes selected. */

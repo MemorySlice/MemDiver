@@ -10,9 +10,31 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Added memory-only SSH key discovery and host-key scanning, including Paramiko proof and Wireshark export.
 - Added private-frame analysis for extracted slices and alignment options for consensus.
 - Added an all-in-one pipeline command for CLI and MCP, and a heap filter for glibc user data.
+- Added a RAM map for full memory images that shows capture coverage, page owners, and process mappings.
+- Added RAM-map views of YARA and Key Hunt findings, shared frames between processes, and two-capture comparison.
+- Added RAM-map page evidence for allocator, cache, and entropy, plus case annotations, bookmarks, and jumps to hex.
+- Added a macOS libmalloc heap parser for malloc regions and supported Small blocks.
+- Added the reference capture location and a masked signature preview for hunt findings in the pipeline.
+- Added opening a folder of memory images, including `.xz` and `.gz` images, and extracting processes from several captures.
+- Added checks that selected process captures share a platform, region layout, and binary.
+- Added `inspect-pcap-protocols` and `verify-pcap-candidate` commands that read the key from `--key-file` or `--key-stdin`.
+- Added the `inspect_pcap_protocols` and `verify_pcap_candidate` MCP tools, which the agent chat can use.
 
 ### Changed
 - Enabled CPython heap auto-detection, incremental reduction, and user-data filtering.
+- Renamed the "User Regex" hex legend entry to "Search hits" to match the minimap.
+- Made the RAM map interface translatable.
+- Moved RAM-map logic out of the web API into the shared app layer.
+
+### Fixed
+- Fixed toggle buttons and tabs that did not show their pressed or selected state, and missing hover highlights.
+- Fixed the RAM-map overlap query on DuckDB 2.x.
+- Returned clear errors for a moved image or ISF, out-of-range offsets, and invalid view paths in the RAM map.
+- Read RAM-map annotations from the view's own case when that case is read-only.
+- Sped up RAM-map requests by not re-hashing whole images or classifying the whole process for jump to hex.
+- Stopped image decompression from blocking other requests and wrote the hash cache atomically.
+- Reported page-evidence errors instead of failing the request.
+- Applied the read-path sandbox to capture folders and RAM-map compare and finding paths.
 
 ## [1.2.7] — 2026-11-22
 

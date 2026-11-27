@@ -253,7 +253,7 @@ export function HexSearchBox() {
                     format: formatLabel(resolved.alternatives[0]),
                   })}
                   onClick={() => setFormat(resolved.alternatives[0])}
-                  className="underline md-text-muted hover:text-[var(--md-accent)]"
+                  className="underline md-text-muted hover:text-[var(--md-accent)]!"
                 >
                   {t("toolbar.searchAsInstead", {
                     format: formatLabel(resolved.alternatives[0]),

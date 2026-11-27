@@ -176,6 +176,28 @@ on which pages the capture contains.
 | Android using Scudo | Partial analysis of Primary chunks in captured regions. |
 | macOS using libmalloc | Region attribution when the capture preserves malloc VM tag names, with block boundaries for supported Small magazine regions. |
 
+The MSL can be opened on its own. For the Apple Silicon layout verified on
+macOS 26, MemDiver reads early malloc block boundaries and states from the
+captured arena bitmaps. It also resolves regular Tiny slabs through the
+main zone's direct segment table and reads their slot geometry and bump
+state. Tiny slabs that require free-list or thread-cache decoding and other
+xzone allocation strategies may need the optional Apple heap report. Raw
+analysis needs a capture with the relevant allocator metadata pages and a
+matching layout. [Apple xzone design](https://github.com/apple-oss-distributions/libmalloc/blob/main/doc/xzone_malloc.md)
+
+On macOS, `bash tests/fixtures/capture_rust_system_heap.sh` saves a
+compressed MemSlicer capture, the marker addresses, and a `vmmap` report
+when available. It also records live allocation ranges with Apple's
+`heap --addresses=all --noContent`. Keep the resulting
+`rust-system-heap.msl.heap.txt` beside the MSL. Heap mode uses it to show
+active blocks and their payload bytes when the report's PID matches the
+capture and a reported range fits in captured writable memory. Collect the
+report during the same process run, immediately before MemSlicer captures
+the process. Some MemSlicer captures preserve the Apple malloc library
+in the module list but omit malloc tags from anonymous mappings. Heap mode can identify libmalloc in those captures and decode supported raw
+layouts where the metadata validates. Keep the `vmmap` report with the capture when
+investigating an unfamiliar zone layout.
+
 For a controlled check, compile `tests/fixtures/rust_system_heap.rs` on the
 target platform. Redirect stdout to a file while leaving stdin open. When the
 program prints `READY` and its PID, take a process snapshot before pressing

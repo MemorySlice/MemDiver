@@ -5,26 +5,58 @@ import errno
 import hashlib
 import json
 import os
+import threading
+from collections import OrderedDict
 from contextlib import contextmanager
+from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import sleep
 
 import duckdb
 
-from memdiver.app.tools_image import _context_for, _read_descriptor, invalid_input
 from memdiver.core.image.adapters import PhysicalAdapter, _iter_vmas
 from memdiver.core.image.context import file_sha256, get_image_context
+from memdiver.core.image.context import image_context_for as _context_for
+from memdiver.core.image.view_descriptor import read_view_descriptor as _read_descriptor
+from memdiver.core.service_errors import invalid_input
 
 PAGE = 4096
 OVERVIEW_CELLS = 64
 
 
+_DIGESTS: "OrderedDict[tuple, str]" = OrderedDict()
+_DIGESTS_LOCK = threading.Lock()
+_DIGESTS_MAX = 64
+
+
+def _digest(path):
+    """SHA-256 memoised in-process by (resolved path, size, mtime, inode).
+
+    Every RAM-map GET verifies the image and profile digests. The on-disk hash
+    index can miss (another home dir, a clobbered index), and a miss must not
+    re-hash a multi-GB image inline per request. A changed file has a new key.
+    """
+    resolved = Path(path).resolve()
+    stat = resolved.stat()
+    key = (str(resolved), stat.st_size, stat.st_mtime_ns, stat.st_ino)
+    with _DIGESTS_LOCK:
+        if key in _DIGESTS:
+            _DIGESTS.move_to_end(key)
+            return _DIGESTS[key]
+    digest = file_sha256(resolved)
+    with _DIGESTS_LOCK:
+        _DIGESTS[key] = digest
+        while len(_DIGESTS) > _DIGESTS_MAX:
+            _DIGESTS.popitem(last=False)
+    return digest
+
+
 def index_path(view_path, case_dir):
     path, descriptor = _read_descriptor(view_path)
-    if file_sha256(descriptor.image_path(path)) != descriptor.image_sha256:
+    if _digest(descriptor.image_path(path)) != descriptor.image_sha256:
         raise invalid_input("The image changed after this view was created.", "view_capture_mismatch")
     isf = descriptor.isf_path(path)
-    digest = file_sha256(isf) if isf else None
+    digest = _digest(isf) if isf else None
     if descriptor.profile and descriptor.profile.sha256 and digest != descriptor.profile.sha256:
         raise invalid_input("The profile changed after this view was created.", "view_profile_mismatch")
     identity = json.dumps([4, descriptor.image_sha256, digest, str(descriptor.paging)])

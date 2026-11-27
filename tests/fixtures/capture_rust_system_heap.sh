@@ -49,6 +49,19 @@ if ! grep -qx "READY $child" "$output/markers.txt"; then
     exit 1
 fi
 
-memslicer acquire "$child" -o "$output/rust-system-heap.msl"
+if command -v vmmap >/dev/null; then
+    vmmap -w "$child" >"$output/vmmap.txt" 2>"$output/vmmap.log" || true
+fi
+if [[ $(uname -s) == Darwin ]] && [[ -x /usr/bin/heap ]]; then
+    if /usr/bin/heap --addresses=all --noContent "$child" \
+        >"$output/heap.tmp" 2>"$output/heap.log"; then
+        mv -- "$output/heap.tmp" "$output/rust-system-heap.msl.heap.txt"
+    fi
+fi
+memslicer acquire "$child" --compress zstd --scope "${MEMDIVER_CAPTURE_SCOPE:-app}" \
+    -o "$output/rust-system-heap.msl"
 test -s "$output/rust-system-heap.msl"
 printf 'Dump: %s\nMarker addresses: %s\n' "$output/rust-system-heap.msl" "$output/markers.txt"
+if [[ -f "$output/rust-system-heap.msl.heap.txt" ]]; then
+    printf 'Apple heap report: %s\n' "$output/rust-system-heap.msl.heap.txt"
+fi

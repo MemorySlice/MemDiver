@@ -223,6 +223,8 @@ The shipped format oracles (`gocryptfs-gcm`, `luks`, `xts-fsmagic`, `aead-generi
 | Tool | Purpose |
 |---|---|
 | `inspect_pcap` | Summarise the TLS sessions in a capture (the pcap arm/validate step). |
+| `inspect_pcap_protocols` | Inventory a capture for the explicit capture verifier: dissected protocols, sessions per adapter, the registered adapters and their key types (needs tshark). |
+| `verify_pcap_candidate` | Verify ONE candidate key (`candidate_hex`, sensitive) against a capture with its protocol's adapter; returns `key_verified` / `no_match` / `unavailable` and never echoes the key. |
 | `verify` | Check whether a candidate key read at an offset decrypts a known ciphertext. Set `include_coverage` to report the captured and requested byte counts. |
 | `experiment` | Run the full spawn→dump→consensus→verify→emit experiment. |
 

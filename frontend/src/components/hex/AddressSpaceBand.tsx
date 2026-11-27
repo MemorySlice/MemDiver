@@ -274,8 +274,8 @@ export function AddressSpaceBand({ dumpPath, size, first, end }: {
           {gaps > 0 && ` · ${t("addressBand.gaps", { count: gaps, bytes: formatBytes(size - mappedBytes) })}`}
         </span>}
         {canCollapse && <div className="ml-auto inline-flex rounded border border-[var(--md-border)]" role="group" aria-label={t("addressBand.scale")}>
-          <button type="button" aria-pressed={mapped} className="px-2 py-0.5 aria-pressed:md-bg-hover" onClick={() => setMapped(true)}>{t("addressBand.mapped")}</button>
-          <button type="button" aria-pressed={!mapped} className="px-2 py-0.5 aria-pressed:md-bg-hover" onClick={() => setMapped(false)}>{t("addressBand.linear")}</button>
+          <button type="button" aria-pressed={mapped} className="px-2 py-0.5 aria-pressed:bg-[var(--md-bg-hover)]" onClick={() => setMapped(true)}>{t("addressBand.mapped")}</button>
+          <button type="button" aria-pressed={!mapped} className="px-2 py-0.5 aria-pressed:bg-[var(--md-bg-hover)]" onClick={() => setMapped(false)}>{t("addressBand.linear")}</button>
         </div>}
         <div className={`inline-flex rounded border border-[var(--md-border)] ${canCollapse ? "" : "ml-auto"}`} role="group" aria-label={t("addressBand.zoom")}>
           <button type="button" className="px-2 py-0.5 disabled:opacity-50" aria-label={t("addressBand.zoomOut")} disabled={zoom <= 1} onClick={() => setZoom(zoom / 2)}>−</button>

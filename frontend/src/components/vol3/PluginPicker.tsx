@@ -42,7 +42,7 @@ export function PluginPicker({ plugins, selected, onSelect, sources = [], select
         <ul className="max-h-48 divide-y divide-[var(--md-border)] overflow-auto rounded border border-[var(--md-border)]">
           {shownSources.map((source) => <li key={source.name}>
             <button type="button" aria-pressed={selectedSource === source.name} onClick={() => onSelectSource?.(source.name)}
-              className="w-full px-2 py-1 text-left text-xs hover:md-bg-hover aria-pressed:md-bg-hover">
+              className="w-full px-2 py-1 text-left text-xs hover:bg-[var(--md-bg-hover)] aria-pressed:bg-[var(--md-bg-hover)]">
               <span className="block break-all font-mono">{source.name}</span>
               {source.version !== null && <span className="md-text-secondary">{t("sourceHistory.version", { version: source.version })}</span>}
               {source.proof && <span className="block md-text-secondary">{t("sourceHistory.run", { id: source.proof.source_run })}</span>}

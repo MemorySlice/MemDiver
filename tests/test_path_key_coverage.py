@@ -84,6 +84,16 @@ NOT_A_PATH = {
     "active_dump_path": "session UI state", "collapsed_dump_paths": "session UI state",
     "excluded_dump_paths": "session UI state", "origin_dump_path": "session UI state",
     "solo_dump_path": "session UI state",
+    # capture folders / image hunts (api/routers/image.py, pipeline.py, sessions.py)
+    "binary_path": "executable path INSIDE the memory image, compared to task.exe_path; never opened",
+    "executable_path": "session UI state: in-image executable path (excluded from filesystem_paths)",
+    "capture_folder": "dict (path/profile_path/captures[].path|view_path|extraction_path inside, "
+                      "admitted by sessions._admit_session_paths)",
+    "captured_bytes": "count", "last_view": "UI view literal (one|compare|hunt)",
+    "match_captures": "flag", "review_only": "flag",
+    "source_sha256": "hash compared to a stored case source (tools_vol3_sources._resolve_source)",
+    "image_extraction": "list of dicts (artifact must equal the sandboxed source_paths)",
+    "image": "provenance label in hunt extraction evidence; stored in the task, never opened",
 }
 
 

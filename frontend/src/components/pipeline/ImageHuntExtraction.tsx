@@ -13,7 +13,7 @@ import { usePipelineStore } from "@/stores/pipeline-store";
 import { formatBytes } from "@/utils/format-bytes";
 import { baseName } from "@/utils/path";
 
-const button = "rounded-md border border-[var(--md-border)] px-3 py-1.5 hover:md-bg-hover disabled:opacity-50";
+const button = "rounded-md border border-[var(--md-border)] px-3 py-1.5 hover:bg-[var(--md-bg-hover)] disabled:opacity-50";
 type CaptureProgress = {
   status: "running" | "ready" | "failed";
   captured_bytes?: number;

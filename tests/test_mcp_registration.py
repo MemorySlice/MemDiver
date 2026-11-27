@@ -80,6 +80,9 @@ EXPECTED_TOOLS = {
     # Phase 1 pcap oracle: parse an uploaded capture and enumerate its TLS
     # sessions (client randoms) so a recovered key can be matched to traffic.
     "inspect_pcap",
+    # The explicit capture verifier (pcap.protocols / pcap.verify_candidate):
+    # the web oracle panel's inventory + one-candidate check, now on MCP too.
+    "inspect_pcap_protocols", "verify_pcap_candidate",
     # A4: the exploratory differential path — N dumps in, ranked candidates
     # out, with no oracle and no capture. The MCP surface is the reason it
     # returns its regions inline: an agent handed a file path cannot read it.
@@ -161,7 +164,7 @@ EXPECTED_TOOLS = {
 
 #: The exact registered-tool count, pinned on its own so the docs' "N tools"
 #: claims have one number to agree with.
-EXPECTED_TOOL_COUNT = 133
+EXPECTED_TOOL_COUNT = 135
 
 
 def _registered_tool_names(server) -> set:

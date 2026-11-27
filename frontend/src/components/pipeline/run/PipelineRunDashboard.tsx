@@ -234,7 +234,7 @@ export function HitsList(): JSX.Element | null {
               >
                 <th scope="row" className="px-2 py-1.5 font-normal">
                   <button type="button" aria-pressed={selectedHit === i} onClick={() => setSelectedHit(i)}
-                    className="whitespace-nowrap rounded px-1 font-mono md-text-secondary hover:md-bg-hover aria-pressed:md-bg-hover">
+                    className="whitespace-nowrap rounded px-1 font-mono md-text-secondary hover:bg-[var(--md-bg-hover)] aria-pressed:bg-[var(--md-bg-hover)]">
                     0x{h.offset.toString(16).padStart(8, "0")}
                     <span className="md-text-muted ml-1">{t("run.dashboard.hitSize", { size: h.size })}</span>
                   </button>

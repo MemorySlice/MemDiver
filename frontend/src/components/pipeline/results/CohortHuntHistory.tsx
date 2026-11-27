@@ -49,7 +49,7 @@ export function CohortHuntHistory() {
           onClick={() => {
             if (taskId !== run.task_id) usePipelineStore.getState().setTaskId(run.task_id);
           }}
-          className="md-panel flex w-full flex-wrap justify-between gap-1 rounded-md p-2 text-left hover:md-bg-hover aria-current:border-[var(--md-accent-blue)] disabled:opacity-50">
+          className="md-panel flex w-full flex-wrap justify-between gap-1 rounded-md p-2 text-left hover:bg-[var(--md-bg-hover)]! aria-current:border-[var(--md-accent-blue)]! disabled:opacity-50">
           <span className="font-mono">{run.task_id.slice(0, 8)}</span>
           <strong>{t(`history.status.${run.status}`)}</strong>
           <time className="w-full md-text-secondary" dateTime={new Date(run.created_at * 1000).toISOString()}>

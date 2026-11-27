@@ -68,6 +68,16 @@ EXEMPT_PRODUCERS: FrozenSet[Tuple[str, str]] = frozenset({
         "listing capability calls image_processes_result.",
     ),
     (
+        "memdiver.app.tools_ram_map.compare_captures",
+        "Web-only RAM-map cross-capture compare (POST /ram-map/compare, itself in "
+        "EXEMPT_ROUTES); moved down from api/routers/image.py, no CLI/MCP surface yet.",
+    ),
+    (
+        "memdiver.app.tools_ram_map.ram_map_inputs",
+        "NOT A PRODUCER: resolves a RAM-map view to its admitted path and writable "
+        "case for every web-only /ram-map route; the caller injects its path policy.",
+    ),
+    (
         "memdiver.app.tools_verify_key.verify_coverage",
         "Web coverage preview for the candidate verification form. The verify "
         "capability separately supports coverage in its verification result.",
@@ -286,6 +296,62 @@ EXEMPT_ROUTES: FrozenSet[Tuple[str, str]] = frozenset({
         "image:POST /extract-folder",
         "Submits the extract_folder job to the image worker, which extracts "
         "the selected process from a cohort of captures for the web wizard.",
+    ),
+    # Web-only interactive RAM-map view (2026-11-27), backed by
+    # core/image/ram_map*; no CLI/MCP surface yet.
+    (
+        "image:POST /ram-map/build",
+        "Submits the ram_map job to the image worker, which builds the "
+        "page-frame index for the web RAM-map view.",
+    ),
+    (
+        "image:GET /ram-map",
+        "Reports physical coverage and index readiness for the web RAM-map view.",
+    ),
+    (
+        "image:GET /ram-map/tiles",
+        "Reads one bucketed viewport of the RAM-map index for the web tile grid.",
+    ),
+    (
+        "image:GET /ram-map/page",
+        "Inspects one physical page's owners in the web RAM-map page panel.",
+    ),
+    (
+        "image:GET /ram-map/project",
+        "Projects a process virtual range onto physical frames for the web RAM-map view.",
+    ),
+    (
+        "image:GET /ram-map/finding",
+        "Projects one finding from another view onto physical frames for the web RAM-map view.",
+    ),
+    (
+        "image:POST /ram-map/findings",
+        "Projects a batch of findings and attributes their frames for the web RAM-map view.",
+    ),
+    (
+        "image:GET /ram-map/bytes",
+        "Reads one physical page's bytes for the web RAM-map page preview.",
+    ),
+    (
+        "image:GET /ram-map/overlap",
+        "Computes shared physical frames between two processes for the web RAM-map view.",
+    ),
+    (
+        "image:POST /ram-map/hex-target",
+        "Resolves an image address range to a hex-viewer target from the web RAM-map view.",
+    ),
+    (
+        "image:POST /ram-map/compare",
+        "Compares an aligned address range across two captures for the web RAM-map view.",
+    ),
+    (
+        "image:GET /ram-map/evidence",
+        "Inspects one physical page's entropy and kernel slab/free-page evidence "
+        "for the web RAM-map view.",
+    ),
+    (
+        "image:GET /ram-map/annotations",
+        "Lists recorded analysis annotations within an address range for the web RAM-map view.",
     ),
     (
         "vol3:POST /sources/register",

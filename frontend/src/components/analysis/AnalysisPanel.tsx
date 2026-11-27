@@ -374,7 +374,7 @@ export function AnalysisPanel() {
                       <button
                         type="button"
                         onClick={() => setPatternsExpanded(!patternsExpanded)}
-                        className="text-[10px] md-text-muted hover:md-text-primary flex items-center gap-1"
+                        className="text-[10px] md-text-muted hover:text-[var(--md-text-primary)]! flex items-center gap-1"
                       >
                         <span className="inline-block transition-transform" style={{ transform: patternsExpanded ? "rotate(90deg)" : "rotate(0deg)" }}>&#9654;</span>
                         {t("panel.builtinPatterns", { count: builtinPatterns.length })}
@@ -404,7 +404,7 @@ export function AnalysisPanel() {
                     <button
                       type="button"
                       onClick={() => setShowPatternExample(!showPatternExample)}
-                      className="text-[10px] md-text-muted hover:md-text-primary mt-0.5"
+                      className="text-[10px] md-text-muted hover:text-[var(--md-text-primary)]! mt-0.5"
                     >
                       {showPatternExample ? t("panel.hideExample") : t("panel.showExample")}
                     </button>

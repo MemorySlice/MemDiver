@@ -14,7 +14,9 @@ KASLR shifts come from vol3's ``find_aslr``, and the paging depth is chosen by
 from __future__ import annotations
 
 import json
+import os
 import sys
+import tempfile
 import threading
 import weakref
 from collections import OrderedDict
@@ -54,8 +56,20 @@ def file_sha256(path: Path, index_dir: Optional[Path] = None) -> str:
     index = _load_json(index_file)
     if key not in index:
         index[key] = _hash_file(path)
-        index_file.write_text(json.dumps(index, indent=1), encoding="utf-8")
+        _write_atomic(index_file, json.dumps(index, indent=1))
     return index[key]
+
+
+def _write_atomic(target: Path, text: str) -> None:
+    """Replace ``target`` in one step: a reader sees the old or the new file, never a part."""
+    handle, staged = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8") as stream:
+            stream.write(text)
+        os.replace(staged, target)
+    except BaseException:
+        Path(staged).unlink(missing_ok=True)
+        raise
 
 
 def _load_json(path: Path) -> Dict[str, str]:
@@ -134,6 +148,7 @@ class ImageContext:
         lease = staged_image(image_path)
         staged = lease.__enter__()
         try:
+            # Staged (decompressed) above, outside the vol3 build lock.
             context = cls._build(staged, isf_path, va_bits_hint, dtb)
         except BaseException:
             lease.__exit__(*sys.exc_info())
@@ -146,6 +161,12 @@ class ImageContext:
     def _build(cls, image_path: Path, isf_path: Optional[Path], va_bits_hint: Optional[int],
                dtb: Optional[int]) -> "ImageContext":
         require_volatility3()
+        with _VOL3_BUILD_LOCK:
+            return cls._build_locked(image_path, isf_path, va_bits_hint, dtb)
+
+    @classmethod
+    def _build_locked(cls, image_path: Path, isf_path: Optional[Path],
+                      va_bits_hint: Optional[int], dtb: Optional[int]) -> "ImageContext":
         ctx = _new_vol3_context()
         physical = _stack_physical(ctx, Path(image_path))
         image_ctx = cls(Path(image_path), ctx, physical, isf_path)
@@ -159,6 +180,11 @@ class ImageContext:
                 raise _profile_build_failed(exc, Path(isf_path)) from exc
         return image_ctx
 
+
+
+#: Serialises vol3 context builds, as the cache lock used to: vol3 registration
+#: and stacking touch process-wide state. Archive staging runs before it.
+_VOL3_BUILD_LOCK = threading.RLock()
 
 
 def _release_archive_context(file_layer: Any, lease: Any) -> None:
@@ -286,25 +312,46 @@ def _layer_chain(image_ctx: ImageContext) -> list:
 
 
 class ImageContextCache:
-    """Thread-safe LRU of :class:`ImageContext` keyed by (image sha, profile sha, ...)."""
+    """Thread-safe LRU of :class:`ImageContext` keyed by (image sha, profile sha, ...).
+
+    Builds are single-flight PER KEY: requests for the key being built wait for it,
+    while lookups and builds of other keys proceed (a multi-GB archive staging no
+    longer blocks every other image request behind the cache lock).
+    """
 
     def __init__(self, maxsize: int = 4) -> None:
         self._maxsize = maxsize
         self._items: "OrderedDict[Hashable, ImageContext]" = OrderedDict()
+        self._building: Dict[Hashable, threading.Lock] = {}
         self._lock = threading.Lock()
+
+    def _cached(self, key: Hashable) -> Optional[ImageContext]:
+        if key in self._items:
+            self._items.move_to_end(key)
+            return self._items[key]
+        return None
 
     def get_or_build(self, key: Hashable, build: Callable[[], ImageContext], *,
                      evict_before_build: bool = False) -> ImageContext:
         with self._lock:
-            if key in self._items:
-                self._items.move_to_end(key)
-                return self._items[key]
-            if evict_before_build and len(self._items) >= self._maxsize:
+            hit = self._cached(key)
+            if hit is not None:
+                return hit
+            if (evict_before_build and key not in self._building
+                    and len(self._items) >= self._maxsize):
                 self._items.popitem(last=False)
-            built = build()   # under the lock: never build the same image twice
-            self._items[key] = built
-            while len(self._items) > self._maxsize:
-                self._items.popitem(last=False)
+            gate = self._building.setdefault(key, threading.Lock())
+        with gate:   # never build the same image twice
+            with self._lock:
+                hit = self._cached(key)
+            if hit is not None:
+                return hit
+            built = build()
+            with self._lock:
+                self._items[key] = built
+                self._building.pop(key, None)
+                while len(self._items) > self._maxsize:
+                    self._items.popitem(last=False)
             return built
 
     def clear(self) -> None:

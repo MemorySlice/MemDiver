@@ -2,6 +2,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { useState } from "react";
 import { expect, it, vi } from "vitest";
+import "@/i18n";
 import { RamMapRelationships, type Projection } from "@/components/image/RamMapRelationships";
 
 const transport = vi.hoisted(() => ({ request: vi.fn() }));

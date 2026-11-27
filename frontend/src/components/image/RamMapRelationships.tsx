@@ -1,4 +1,5 @@
 import { useId, useState, type FormEvent } from "react";
+import { useTranslation } from "react-i18next";
 
 import { readableFailure, request } from "@/api/client";
 import { openRamMapHex } from "./ram-map-navigation";
@@ -43,6 +44,8 @@ export function RamMapRelationships({ viewPath, spaces, onShowPhysical, pinned, 
   pinned?: Projection;
   onPinProjection: (projection: Projection | undefined) => void;
 }) {
+  const { t } = useTranslation("image");
+  const unnamedMapping = t("ramMap.relationships.unnamedMapping");
   const processes = useId();
   const [left, setLeft] = useState("");
   const [right, setRight] = useState("");
@@ -105,63 +108,73 @@ export function RamMapRelationships({ viewPath, spaces, onShowPhysical, pinned, 
   }
 
   return <details className="space-y-3 rounded border border-[var(--md-border)] p-2">
-    <summary className="cursor-pointer font-medium">Mapping relationships</summary>
+    <summary className="cursor-pointer font-medium">{t("ramMap.relationships.summary")}</summary>
     <datalist id={processes}>{spaces.map((space) => (
       <option key={space.pid} value={space.pid} label={space.name} />
     ))}</datalist>
     <form className="space-y-2" onSubmit={(event) => void explain(event)}>
-      <h4 className="font-medium">Process overlap</h4>
+      <h4 className="font-medium">{t("ramMap.relationships.overlapTitle")}</h4>
       <div className="flex flex-wrap items-end gap-2">
-        <label>First PID <input required inputMode="numeric" pattern="[0-9]+" list={processes}
+        <label>{t("ramMap.relationships.firstPid")} <input required inputMode="numeric" pattern="[0-9]+" list={processes}
           className={`${button} w-24`} value={left} onChange={(event) => setLeft(event.target.value)} /></label>
-        <label>Second PID <input required inputMode="numeric" pattern="[0-9]+" list={processes}
+        <label>{t("ramMap.relationships.secondPid")} <input required inputMode="numeric" pattern="[0-9]+" list={processes}
           className={`${button} w-24`} value={right} onChange={(event) => setRight(event.target.value)} /></label>
-        <button className={button} disabled={overlapBusy} type="submit">Explain overlap</button>
+        <button className={button} disabled={overlapBusy} type="submit">{t("ramMap.relationships.explain")}</button>
       </div>
       {overlapError && <p role="alert">{overlapError}</p>}
       {overlap && <div aria-live="polite" className="space-y-2">
-        <p>{overlap.left.name} ({overlap.left.pid}) and {overlap.right.name} ({overlap.right.pid})
-          {" share "}{overlap.shared_frames.toLocaleString()} observed captured frames
-          {" out of "}{overlap.left.frames.toLocaleString()} and {overlap.right.frames.toLocaleString()} respectively.</p>
-        {overlap.same_address_space && <p>Both PIDs refer to the same address space.</p>}
+        <p>{t("ramMap.relationships.overlap", {
+          leftName: overlap.left.name, leftPid: overlap.left.pid,
+          rightName: overlap.right.name, rightPid: overlap.right.pid,
+          shared: overlap.shared_frames.toLocaleString(),
+          leftFrames: overlap.left.frames.toLocaleString(), rightFrames: overlap.right.frames.toLocaleString(),
+        })}</p>
+        {overlap.same_address_space && <p>{t("ramMap.relationships.sameSpace")}</p>}
         {[overlap.left, overlap.right].some((space) => space.state === "partial") &&
-          <p>Attribution is partial for at least one selected address space.</p>}
+          <p>{t("ramMap.relationships.partial")}</p>}
         {overlap.groups.length > 0 && <table className="w-full table-auto text-left">
-          <thead><tr><th>First mapping</th><th>Second mapping</th><th>Frames</th><th>Inspect</th></tr></thead>
+          <thead><tr>
+            <th>{t("ramMap.relationships.columns.first")}</th><th>{t("ramMap.relationships.columns.second")}</th>
+            <th>{t("ramMap.relationships.columns.frames")}</th><th>{t("ramMap.inspect")}</th>
+          </tr></thead>
           <tbody>{overlap.groups.map((group) => <tr key={group.example_pfn}>
-            <td>{mappingText(group.left)}</td><td>{mappingText(group.right)}</td>
+            <td>{mappingText(group.left, unnamedMapping)}</td><td>{mappingText(group.right, unnamedMapping)}</td>
             <td>{group.frames.toLocaleString()}</td>
             <td><button className={button} type="button" onClick={() => onShowPhysical(group.example_pfn)}>
               {hex(BigInt(group.example_pfn) * pageSize)}
             </button></td>
           </tr>)}</tbody>
         </table>}
-        {overlap.more_groups && <p>Showing up to 25 mapping groups, with common backing paths first.</p>}
+        {overlap.more_groups && <p>{t("ramMap.relationships.moreGroups")}</p>}
       </div>}
     </form>
     <form className="space-y-2" onSubmit={(event) => void project(event)}>
-      <h4 className="font-medium">Virtual range scatter</h4>
+      <h4 className="font-medium">{t("ramMap.relationships.scatterTitle")}</h4>
       <div className="flex flex-wrap items-end gap-2">
-        <label>PID <input required inputMode="numeric" pattern="[0-9]+" list={processes}
+        <label>{t("ramMap.relationships.pid")} <input required inputMode="numeric" pattern="[0-9]+" list={processes}
           className={`${button} w-24`} value={pid} onChange={(event) => setPid(event.target.value)} /></label>
-        <label>Virtual start (hex) <input required pattern="(0[xX])?[0-9a-fA-F]{1,16}"
+        <label>{t("ramMap.relationships.virtualStart")} <input required pattern="(0[xX])?[0-9a-fA-F]{1,16}"
           className={`${button} w-40`} value={virtual} onChange={(event) => setVirtual(event.target.value)} /></label>
-        <label>Bytes <input required type="number" min={1} max={1048576} className={`${button} w-28`}
+        <label>{t("ramMap.bytesLabel")} <input required type="number" min={1} max={1048576} className={`${button} w-28`}
           value={length} onChange={(event) => setLength(event.target.value)} /></label>
-        <button className={button} disabled={scatterBusy} type="submit">Show physical fragments</button>
-        {pinned && <button className={button} type="button" onClick={() => onPinProjection(undefined)}>Clear pinned range</button>}
+        <button className={button} disabled={scatterBusy} type="submit">{t("ramMap.relationships.showFragments")}</button>
+        {pinned && <button className={button} type="button" onClick={() => onPinProjection(undefined)}>
+          {t("ramMap.relationships.clearPinned")}
+        </button>}
       </div>
       {scatterError && <p role="alert">{scatterError}</p>}
       {scatter && <div aria-live="polite" className="space-y-2">
-        <p>PID {scatter.pid} at {scatter.start} · {scatter.data.covered_bytes.toLocaleString()} of
-          {" "}{scatter.data.requested_bytes.toLocaleString()} bytes resolved.</p>
+        <p>{t("ramMap.relationships.resolved", {
+          pid: scatter.pid, start: scatter.start,
+          covered: scatter.data.covered_bytes.toLocaleString(), requested: scatter.data.requested_bytes.toLocaleString(),
+        })}</p>
         {scatter.data.covered_bytes < scatter.data.requested_bytes && scatter.data.fragments.length > 0 &&
-          <p>Process hex starts at the first captured part of this range.</p>}
+          <p>{t("ramMap.relationships.partialStart")}</p>}
         {scatter.data.fragments.length > 0 && <div className="flex flex-wrap gap-2">
           <button className={button} type="button" disabled={pinned === scatter.data}
-            onClick={() => onPinProjection(scatter.data)}>Pin fragments on map</button>
+            onClick={() => onPinProjection(scatter.data)}>{t("ramMap.relationships.pin")}</button>
           <button className={button} type="button" disabled={hexBusy}
-            onClick={() => void openProcessHex()}>Open range in process hex</button>
+            onClick={() => void openProcessHex()}>{t("ramMap.relationships.openHex")}</button>
         </div>}
         <ScatterPlot start={scatter.start} projection={scatter.data} onShowPhysical={onShowPhysical} />
       </div>}
@@ -169,8 +182,9 @@ export function RamMapRelationships({ viewPath, spaces, onShowPhysical, pinned, 
   </details>;
 }
 
-function mappingText(evidence: MappingEvidence[]) {
-  return evidence.map(({ label, permissions }) => `${label || "Unnamed mapping"} ${permissions}`).join(", ");
+/** `unnamedLabel` is the already-translated fallback for a mapping without a backing path. */
+function mappingText(evidence: MappingEvidence[], unnamedLabel: string) {
+  return evidence.map(({ label, permissions }) => `${label || unnamedLabel} ${permissions}`).join(", ");
 }
 
 function ScatterPlot({ start, projection, onShowPhysical }: {
@@ -178,7 +192,11 @@ function ScatterPlot({ start, projection, onShowPhysical }: {
   projection: Projection;
   onShowPhysical: ShowPhysical;
 }) {
-  if (!projection.fragments.length) return <p>No captured physical fragments resolved.</p>;
+  const { t } = useTranslation("image");
+  if (!projection.fragments.length) return <p>{t("ramMap.relationships.noFragments")}</p>;
+  const pointLabel = (point: Projection["fragments"][number]) => t("ramMap.relationships.point", {
+    virtual: point.virtual, physical: point.physical, count: point.length,
+  });
   const points = projection.fragments.map((fragment) => ({
     ...fragment, pa: BigInt(fragment.physical), va: BigInt(fragment.virtual),
   }));
@@ -187,12 +205,12 @@ function ScatterPlot({ start, projection, onShowPhysical }: {
   const physicalSpan = physicalEnd - physicalStart || 1n;
   const virtualStart = BigInt(start);
   return <>
-    <p className="text-xs">Physical address · {hex(physicalEnd)} (top) to {hex(physicalStart)} (bottom)</p>
+    <p className="text-xs">{t("ramMap.relationships.physicalAxis", { top: hex(physicalEnd), bottom: hex(physicalStart) })}</p>
     <div className="relative m-1 h-32 rounded border border-[var(--md-border)]">
       {points.map((point) => {
         const x = Number(point.va - virtualStart) / projection.requested_bytes;
         const y = Number(physicalEnd - point.pa) / Number(physicalSpan);
-        const title = `${point.virtual} → ${point.physical} · ${point.length} bytes`;
+        const title = pointLabel(point);
         return <button key={`${point.virtual}:${point.physical}`} aria-label={title} title={title}
           type="button" className="absolute z-0 h-2 min-w-2 -translate-y-1/2 rounded md-text-accent
             focus:z-10 focus:outline hover:z-10"
@@ -201,12 +219,14 @@ function ScatterPlot({ start, projection, onShowPhysical }: {
           onClick={() => onShowPhysical(Number(point.pa / pageSize), point)} />;
       })}
     </div>
-    <p className="text-xs">Virtual address · {start} to {hex(virtualStart + BigInt(projection.requested_bytes))} (exclusive)</p>
+    <p className="text-xs">{t("ramMap.relationships.virtualAxis", {
+      start, end: hex(virtualStart + BigInt(projection.requested_bytes)),
+    })}</p>
     <ol className="max-h-32 overflow-auto">
       {points.map((point) => (
         <li key={`${point.virtual}:${point.physical}`}>
           <button type="button" className="underline" onClick={() => onShowPhysical(Number(point.pa / pageSize), point)}>
-            {point.virtual} → {point.physical} · {point.length} bytes
+            {pointLabel(point)}
           </button>
         </li>
       ))}

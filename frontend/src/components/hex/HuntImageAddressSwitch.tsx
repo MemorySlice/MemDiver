@@ -74,9 +74,9 @@ export function HuntImageAddressSwitch({ location, length, activePath }: {
 
   return <div className="space-y-1">
     <div className="inline-flex rounded border border-[var(--md-border)]" role="group" aria-label={t("huntAddress.label")}>
-      <button type="button" className="px-2 py-1 aria-pressed:md-bg-hover" aria-pressed={onVirtual}
+      <button type="button" className="px-2 py-1 aria-pressed:bg-[var(--md-bg-hover)]" aria-pressed={onVirtual}
         disabled={onVirtual || opening || job.state.status === "running"} onClick={() => void showVirtual()}>{t("huntAddress.virtual")}</button>
-      <button type="button" className="px-2 py-1 aria-pressed:md-bg-hover" aria-pressed={onPhysical}
+      <button type="button" className="px-2 py-1 aria-pressed:bg-[var(--md-bg-hover)]" aria-pressed={onPhysical}
         disabled={onPhysical || opening || job.state.status === "running"} onClick={() => void showPhysical()}>{t("huntAddress.physical")}</button>
     </div>
     <span className="ml-2 font-mono md-text-secondary">{onPhysical ? location.physical_address : location.virtual_address}</span>

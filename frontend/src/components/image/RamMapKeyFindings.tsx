@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useTranslation } from "react-i18next";
 
 import { readableFailure, request } from "@/api/client";
 import { keyMapVerification, type KeyMapScan } from "@/components/keyfinders/key-map-scan";
@@ -15,6 +16,14 @@ type Projection = {
 
 const button = "px-2 py-1 border rounded border-[var(--md-border)]";
 
+/** Translation key for an oracle outcome: true verified, false failed, null inconclusive, undefined no result. */
+function outcomeKey(outcome: boolean | null | undefined) {
+  if (outcome === true) return "ramMap.keyFindings.outcome.verified";
+  if (outcome === false) return "ramMap.keyFindings.outcome.failed";
+  if (outcome === null) return "ramMap.keyFindings.outcome.inconclusive";
+  return "ramMap.keyFindings.outcome.none";
+}
+
 export function RamMapKeyFindings({ viewPath, onShowPhysical }: {
   viewPath: string;
   onShowPhysical: (pfn: number, fragment: Fragment) => void;
@@ -30,6 +39,7 @@ function KeyFindingProjection({ scan, viewPath, onShowPhysical }: {
   viewPath: string;
   onShowPhysical: (pfn: number, fragment: Fragment) => void;
 }) {
+  const { t } = useTranslation("image");
   const context = useVerificationStore((state) => state.context);
   const verified = useVerificationStore((state) => state.result?.verified);
   const [number, setNumber] = useState("1");
@@ -58,35 +68,36 @@ function KeyFindingProjection({ scan, viewPath, onShowPhysical }: {
   }
 
   return <details className="space-y-2 rounded border border-[var(--md-border)] p-2">
-    <summary className="cursor-pointer font-medium">Key Hunt findings</summary>
-    {scan.limited && <p>The detector reported incomplete results.</p>}
+    <summary className="cursor-pointer font-medium">{t("ramMap.keyFindings.summary")}</summary>
+    {scan.limited && <p>{t("ramMap.keyFindings.incomplete")}</p>}
     <div className="flex flex-wrap gap-2">
-      <label>Finding <input type="number" min={1} max={scan.hits.length} value={number}
+      <label>{t("ramMap.findings.finding")} <input type="number" min={1} max={scan.hits.length} value={number}
         onChange={(event) => setNumber(event.target.value)} className={`${button} w-20`} /></label>
       <button type="button" className={button} disabled={!hit?.address || busy} onClick={() => void locate()}>
-        Locate finding
+        {t("ramMap.findings.locate")}
       </button>
       <button type="button" className={button} onClick={() => {
         void openViewInWorkspace(scan.path).catch((error) => setAnswer({ scan, index, error: readableFailure(error) }));
-      }}>Open source view</button>
+      }}>{t("ramMap.findings.openSource")}</button>
     </div>
     {hit && <div className="space-y-1">
-      <p>{hit.finder} · detector match · {hit.length.toLocaleString()} bytes</p>
-      <p>{outcome === true ? "Candidate key span verified by the oracle."
-        : outcome === false ? "Oracle test failed for the candidate key span."
-          : outcome === null ? "Oracle test was inconclusive for the candidate key span."
-            : "No matching oracle result for this candidate."}</p>
-      {hit.address === null && <p>The detector did not supply an exact address for this match.</p>}
+      <p>{t("ramMap.keyFindings.hit", { finder: hit.finder, count: hit.length, bytes: hit.length.toLocaleString() })}</p>
+      <p>{t(outcomeKey(outcome))}</p>
+      {hit.address === null && <p>{t("ramMap.keyFindings.noAddress")}</p>}
     </div>}
     {selected?.error && <p role="alert">{selected.error}</p>}
     {selected?.projection && <>
-      <p>{selected.projection.covered_bytes.toLocaleString()} of
-        {" "}{selected.projection.requested_bytes.toLocaleString()} finding bytes resolved.</p>
+      <p>{t("ramMap.findings.resolved", {
+        covered: selected.projection.covered_bytes.toLocaleString(),
+        requested: selected.projection.requested_bytes.toLocaleString(),
+      })}</p>
       <div className="flex flex-wrap gap-1">
         {selected.projection.fragments.map((fragment) => (
           <button type="button" className={button} key={fragment.physical + (fragment.virtual ?? "")}
             onClick={() => onShowPhysical(Number(BigInt(fragment.physical) / 4096n), fragment)}>
-            {fragment.physical} · {fragment.length.toLocaleString()} bytes
+            {t("ramMap.findings.fragment", {
+              physical: fragment.physical, count: fragment.length, bytes: fragment.length.toLocaleString(),
+            })}
           </button>
         ))}
       </div>

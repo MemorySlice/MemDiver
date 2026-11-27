@@ -1,8 +1,11 @@
+import threading
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from memdiver.core.image import ram_map_navigation as nav
+from memdiver.core.image.adapters import Vma
 from memdiver.core.image.run_index import LayerRun, RunIndex, RunState
 from memdiver.core.image.view_descriptor import ProfileRef, ViewDescriptor, ViewKind
 from memdiver.core.service_errors import CapabilityError
@@ -28,11 +31,20 @@ def test_hex_resolution_preserves_image_and_profile_identity(tmp_path, monkeypat
     seen = []
 
     class Adapter:
+        _ctx = SimpleNamespace(lock=threading.RLock())
+        _layer = None
+
         def __init__(self, context, pid=None):
             seen.append((context, pid))
 
         def runs(self):
             return [LayerRun(0x4000, 0x1000, RunState.CAPTURED)]
+
+        def vmas(self):
+            return [Vma(0x4000, 0x5000, "", "rw-", False)]
+
+    monkeypatch.setattr(nav, "classify", lambda _layer, start, length, missing:
+                        [LayerRun(start, length, RunState.CAPTURED)])
 
     monkeypatch.setattr(nav, "index_path", lambda *_: (path, source, tmp_path / "index.duckdb"))
     monkeypatch.setattr(nav, "_context_for", lambda descriptor, _: descriptor)
@@ -58,3 +70,24 @@ def test_hex_resolution_preserves_image_and_profile_identity(tmp_path, monkeypat
     assert physical.image_sha256 == source.image_sha256
     assert physical.profile is None
     assert seen == [(process, 73), (physical, None)]
+
+
+def test_process_target_classifies_only_vmas_below_the_range_end(monkeypatch):
+    """Only VMAs starting below ``start + length`` are classified; the packed offset
+    still counts the captured bytes of lower VMAs, exactly as the full walk."""
+    vmas = [Vma(0x1000, 0x3000, "a", "r--", False), Vma(0x5000, 0x6000, "b", "rw-", False),
+            Vma(0x8000, 0x9000, "c", "rw-", False), Vma(0xa000, 0xf000, "d", "rw-", False)]
+    classified = []
+
+    def classify(_layer, start, length, missing):
+        classified.append(start)
+        return [LayerRun(start, length, RunState.CAPTURED)]
+
+    adapter = SimpleNamespace(_ctx=SimpleNamespace(lock=threading.RLock()), _layer=None,
+                              vmas=lambda: vmas)
+    monkeypatch.setattr(nav, "classify", classify)
+    runs = nav.process_runs_through(adapter, 0x5000 + 0x20)
+    assert classified == [0x1000, 0x5000]
+    assert nav.captured_target(RunIndex(runs), 0x5010, 0x10) == (0x2010, 0x10)
+    full = RunIndex([LayerRun(v.start, v.end - v.start, RunState.CAPTURED) for v in vmas])
+    assert nav.captured_target(full, 0x5010, 0x10) == (0x2010, 0x10)

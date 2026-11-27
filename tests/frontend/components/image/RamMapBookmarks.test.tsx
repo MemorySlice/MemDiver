@@ -1,4 +1,5 @@
 import { beforeEach, expect, it, vi } from "vitest";
+import "@/i18n";
 import { fireEvent, render, screen } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 

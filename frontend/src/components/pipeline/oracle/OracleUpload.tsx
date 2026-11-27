@@ -178,7 +178,7 @@ export function OracleUpload() {
           role="button"
           tabIndex={0}
           aria-label={t("oracle.upload.dropTitle")}
-          className="md-panel p-4 text-xs text-center cursor-pointer hover:bg-[var(--md-bg-hover)] transition-colors"
+          className="md-panel p-4 text-xs text-center cursor-pointer hover:bg-[var(--md-bg-hover)]! transition-colors"
           onClick={() => inputRef.current?.click()}
           onKeyDown={(e) => {
             if (e.key === "Enter" || e.key === " ") {
@@ -263,8 +263,8 @@ export function OracleUpload() {
                 aria-selected={isSelected}
                 className={`md-panel p-3 space-y-2 cursor-pointer transition-colors ${
                   isSelected
-                    ? "border-2 border-[var(--md-accent-blue)]"
-                    : "hover:bg-[var(--md-bg-hover)]"
+                    ? "border-2! border-[var(--md-accent-blue)]!"
+                    : "hover:bg-[var(--md-bg-hover)]!"
                 }`}
                 onClick={() => chooseOracle(o)}
                 onKeyDown={(e) => {
@@ -318,7 +318,7 @@ export function OracleUpload() {
                         e.stopPropagation();
                         void handleRemove(o);
                       }}
-                      className="text-xs px-2 py-1 rounded bg-[var(--md-bg-hover)] md-text-secondary hover:bg-[var(--md-accent-red)] hover:text-[var(--md-bg-primary)]"
+                      className="text-xs px-2 py-1 rounded bg-[var(--md-bg-hover)] md-text-secondary hover:bg-[var(--md-accent-red)] hover:text-[var(--md-bg-primary)]!"
                     >
                       {t("common:delete")}
                     </button>

@@ -65,7 +65,7 @@ beforeEach(() => {
     viewMode: "va", vaSpanStart: SPAN, pageStatesLoaded: true, availableViews: ["raw", "vas", "va"], highlightedRegions: [],
     selection: null, scrollToOffset: vi.fn(),
   });
-  useKeyFinderStore.setState({ painted: [], verifyRequestSeq: 0 });
+  useKeyFinderStore.setState({ latestImageScan: null, verifyRequestSeq: 0 });
   useVerificationStore.getState().reset();
   api.listKeyFinders.mockResolvedValue({
     finders: FINDERS, count: 5, default_finders: ["aes_schedule"], heap_policies: ["off", "annotate", "mask"],

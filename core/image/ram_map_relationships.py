@@ -40,10 +40,10 @@ def overlap(db, left_pid, right_pid):
         )
         SELECT left_mappings, right_mappings, frames, example_pfn, sum(frames) OVER ()
         FROM groups ORDER BY len(list_intersect(
-            list_transform(list_filter(left_mappings, entry -> starts_with(entry.label, '/')),
-                           entry -> entry.label),
-            list_transform(list_filter(right_mappings, entry -> starts_with(entry.label, '/')),
-                           entry -> entry.label)
+            list_transform(list_filter(left_mappings, lambda entry: starts_with(entry.label, '/')),
+                           lambda entry: entry.label),
+            list_transform(list_filter(right_mappings, lambda entry: starts_with(entry.label, '/')),
+                           lambda entry: entry.label)
         )) > 0 DESC, frames DESC, example_pfn LIMIT 26
     """, owners * 3).fetchall()
     return {

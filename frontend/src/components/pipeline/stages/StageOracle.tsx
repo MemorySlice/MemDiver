@@ -138,7 +138,7 @@ export function StageOracle({ onAdvance }: Props) {
             className={`text-xs px-3 py-1.5 transition-colors ${
               tab === tabKey
                 ? "font-semibold border-b-2 border-[var(--md-accent-blue)] md-text-accent"
-                : "md-text-muted hover:md-text-secondary"
+                : "md-text-muted hover:text-[var(--md-text-secondary)]!"
             }`}
           >
             {t(`stages.oracle.tab.${tabKey}`)}
