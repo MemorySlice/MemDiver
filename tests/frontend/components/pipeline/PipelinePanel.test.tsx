@@ -229,3 +229,27 @@ describe("PipelinePanel after a reload of a finished run", { timeout: 20_000 }, 
     expect(screen.queryByTestId("pipeline-emit-refusal")).toBeNull();
   });
 });
+
+/**
+ * StageOracle's Back/Next bar is `sticky bottom-0` inside this scroll
+ * viewport. Since every setup stage stacks on one page, focus and
+ * scroll-into-view stopped at the viewport edge and left their target under
+ * that bar (keyboard focus hidden, Playwright clicks intercepted). The bottom
+ * scroll padding reserves the bar's height; dropping it brings the bug back.
+ */
+describe("PipelinePanel setup scroll viewport", { timeout: 20_000 }, () => {
+  const PRISTINE = usePipelineStore.getState();
+
+  afterEach(() => {
+    usePipelineStore.setState(PRISTINE, true);
+  });
+
+  it("reserves bottom scroll padding for the Oracle step's sticky footer", async () => {
+    usePipelineStore.setState({ ...PRISTINE, stage: "oracle", taskId: null });
+    const { default: PipelinePanel } = await import("@/components/pipeline/PipelinePanel");
+    render(<PipelinePanel />);
+    const viewport = screen.getByTestId("pipeline-scroll");
+    expect(viewport).toHaveClass("overflow-auto", "scroll-pb-20");
+    expect(viewport.querySelector('[data-hunt-section="oracle"] .sticky.bottom-0')).not.toBeNull();
+  });
+});

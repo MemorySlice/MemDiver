@@ -447,7 +447,14 @@ export default function PipelinePanel({ onOpenRegistered }: { onOpenRegistered?:
       <HeaderBar />
       {(stage === "running" || stage === "results") && <Stepper stage={stage} onJump={setStage} />}
       <ResumingBanner />
-      <div className="flex-1 overflow-auto">
+      {/*
+        scroll-pb-20 reserves the height of StageOracle's sticky footer
+        (~45-64px) at the bottom of this scroll viewport. Without it, focus
+        moves and scroll-into-view stop at the viewport edge, leaving the
+        target hidden behind the footer (keyboard focus lost, clicks
+        intercepted). Keep in sync with that footer's height.
+      */}
+      <div data-testid="pipeline-scroll" className="flex-1 overflow-auto scroll-pb-20">
         {stage !== "running" && stage !== "results" && <HuntSetup stage={stage} onAdvance={setStage} />}
         {stage === "running" && <PipelineRunDashboard />}
         {stage === "results" && <ResultsView onOpenRegistered={onOpenRegistered} />}

@@ -80,6 +80,11 @@ async function openThresholds(page: Page, name: EscalationCase): Promise<void> {
         oracleSha256: oracle.sha256,
         reduce: {
           ...store.form.reduce,
+          // The floor must be a CUTOFF for escalation to mean anything: the
+          // form's default "variance" order ranks every candidate instead, so
+          // brute force finds the key and escalation never runs. "offset" is
+          // also what the Python cases this spec mirrors use (the API default).
+          order: "offset",
           min_variance: minVariance,
           entropy_window: 16,
           entropy_threshold: 3.5,

@@ -113,8 +113,13 @@ test.describe("Emitted Volatility 3 plugin", { tag: "@requires-pcap" }, () => {
       timeout: 15_000,
     });
 
-    // Plugin is the DEFAULT tab, so no click is needed — this is literally the
-    // first thing the user sees on the results screen.
+    // The results screen opens on the Localize phase; the artifacts live under
+    // the Plugin phase, whose own artifact tabs default to the plugin source.
+    const pluginPhase = page
+      .getByRole("navigation", { name: "Key hunt phases" })
+      .getByRole("button", { name: "Plugin", exact: true });
+    await pluginPhase.click();
+    await expect(pluginPhase).toHaveAttribute("aria-pressed", "true");
     await expect(
       page.getByText("No vol3_plugin artifact in this run."),
     ).toHaveCount(0);

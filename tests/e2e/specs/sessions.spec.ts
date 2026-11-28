@@ -61,7 +61,7 @@ test.describe("Sessions side tab mounts", { tag: "@requires-dataset" }, () => {
     // No prompt, and straight to the session list.
     await expect(page.locator(newSession.dialog)).toHaveCount(0);
     await expect(
-      page.getByRole("heading", { name: "Sessions", exact: true }),
+      page.getByRole("heading", { name: "Continue a session", exact: true }),
     ).toBeVisible();
     await expect(page.getByText(SAVED_NAME, { exact: true })).toBeVisible();
   });

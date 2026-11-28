@@ -123,11 +123,18 @@ test.describe("Object model key log input (real openssl TLS 1.3 corpus) @require
     const build = page.getByTestId("build-model");
     await build.getByLabel("Model name").fill("openssl_tls13_keylog");
     await build.getByLabel("Model JSON output path (new .json file)").fill(path.join(DENIED_DIR, "denied.json"));
+    // The denial is asserted by its stable error CODE, not its prose: the message
+    // lists the currently allowed roots, which depend on what earlier specs left
+    // in the backend (e.g. a configured upload directory).
+    const deniedResponse = page.waitForResponse((r) => r.url().endsWith("/api/semantic/model-build"));
     await build.getByRole("button", { name: "Build model", exact: true }).click();
+    const deniedRes = await deniedResponse;
+    expect(deniedRes.status()).toBe(403);
+    expect(((await deniedRes.json()) as { code?: string }).code).toBe("path.outside_sandbox");
     await expect(page.getByTestId("build-error")).toBeVisible({ timeout: 30_000 });
     const denied = await page.getByTestId("build-error").innerText();
     console.log("DENIED 403 text:", denied.replace(/\n/g, " "));
-    expect(denied).toMatch(/memdiver\. Example/);
+    expect(denied).toContain(DENIED_DIR);
     await shot(page, "k04-denied");
     await build.getByLabel("Model JSON output path (new .json file)").fill(modelOut);
     await build.getByRole("button", { name: "Build model", exact: true }).click();

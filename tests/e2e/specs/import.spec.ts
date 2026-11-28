@@ -58,20 +58,23 @@ test.describe("Wizard Regions step", () => {
     // The preview landed: the live summary is rendered from its totals.
     await expect(page.getByTestId("region-summary")).toBeVisible({ timeout: 15_000 });
 
-    for (const c of ["heap", "stack", "unclassified"]) {
-      await expect(page.getByTestId(`region-category-${c}`)).toBeChecked();
+    // The synthetic capture holds one heap region and nothing else. The wizard
+    // lists only the categories the dump actually has (heap, a default, so
+    // ticked) and names the absent ones in one line instead of as checkboxes.
+    const heap = page.getByTestId("region-category-heap");
+    await expect(heap).toBeChecked();
+    for (const c of ["stack", "unclassified", "image_code", "image_data", "mapped_file", "shared", "runtime"]) {
+      await expect(page.getByTestId(`region-category-${c}`)).toHaveCount(0);
     }
-    for (const c of ["image_code", "image_data", "mapped_file", "shared"]) {
-      await expect(page.getByTestId(`region-category-${c}`)).not.toBeChecked();
-    }
+    await expect(page.getByTestId("region-category-checklist"))
+      .toContainText("Not in this dump: Stack · Unclassified · Module data · Module code · Mapped files · Shared memory · Runtime");
 
-    await page.getByTestId("region-category-stack").uncheck();
-    await expect(page.getByTestId("region-category-stack")).not.toBeChecked();
+    await heap.uncheck();
+    await expect(heap).not.toBeChecked();
     // Keyboard works too: Space re-ticks the focused checkbox.
-    await page.getByTestId("region-category-stack").focus();
+    await heap.focus();
     await page.keyboard.press("Space");
-    await expect(page.getByTestId("region-category-stack")).toBeChecked();
-    await page.getByTestId("region-category-stack").uncheck();
+    await expect(heap).toBeChecked();
     await expect(page.getByTestId("region-summary")).toBeVisible();
 
     const materialize = page.getByTestId("region-materialize");
@@ -119,7 +122,10 @@ test.describe("Wizard Regions step: memory map for a raw dump", () => {
 
     await expect(page.getByTestId("region-select-step")).toBeVisible({ timeout: 20_000 });
     await expect(page.getByTestId("region-no-layout-info")).toBeVisible({ timeout: 15_000 });
-    await expect(page.getByTestId("region-category-heap")).toBeDisabled();
+    // Without a layout the one region is unclassified, pinned, and no other
+    // category is offered at all.
+    await expect(page.getByTestId("region-category-unclassified")).toBeDisabled();
+    await expect(page.getByTestId("region-category-heap")).toHaveCount(0);
     await expect(page.getByTestId("region-maps-apply")).toBeDisabled();
 
     await page.getByTestId("region-maps-input").fill(RAW_DUMP_MAPS);
@@ -293,6 +299,8 @@ test.describe("Wizard Regions step: Android regioned raw dump", () => {
     }
     await expect(page.getByTestId("region-summary"))
       .toContainText("Keeping 17 regions (68.0 KiB) · excluding 43 regions (172.0 KiB)");
+    // The per-region table sits inside a collapsed disclosure in the wizard.
+    await page.getByTestId("region-select-step").locator("summary", { hasText: "Show all 60 regions" }).click();
     await page.getByTestId("region-table-toggle").click();
     await expect(page.getByTestId("region-table-name").filter({ hasText: "[anon:scudo:primary]" }).first())
       .toBeVisible();

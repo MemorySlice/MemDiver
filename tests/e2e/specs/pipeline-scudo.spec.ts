@@ -24,7 +24,7 @@ const expected = scudoMslAvailable
     })
   : { key_size: 0, secret_hex: "" };
 
-async function armOracle(page: Page): Promise<string> {
+async function armOracle(page: Page): Promise<{ id: string; sha256: string }> {
   // Uploads answer 503 until oracle storage is on. 409 means an operator pinned
   // the directory through the environment, which is just as usable here.
   const enabled = await page.request.post(`${BACKEND}/api/oracles/enable`);
@@ -43,11 +43,11 @@ async function armOracle(page: Page): Promise<string> {
   const { id, sha256 } = (await uploaded.json()) as { id: string; sha256: string };
   const armed = await page.request.post(`${BACKEND}/api/oracles/${id}/arm`, { data: { sha256 } });
   expect(armed.ok()).toBe(true);
-  return id;
+  return { id, sha256 };
 }
 
 async function openScudoThresholds(page: Page): Promise<void> {
-  const oracleId = await armOracle(page);
+  const oracle = await armOracle(page);
   await enterWorkspaceWithMsl(page, scudoMslPaths[0], { autoAnalyze: false });
   await page.locator(tab("pipeline")).first().click();
   await page.getByTestId("pipeline-recipe-scudo").click();
@@ -56,11 +56,13 @@ async function openScudoThresholds(page: Page): Promise<void> {
   await page.getByRole("button", { name: "Add paths" }).click();
   await expect(page.getByText(/3 dumps selected/i)).toBeVisible();
 
-  await page.evaluate(async (id) => {
+  // The run is only unblocked by an oracle that is armed under the SAME
+  // sha256 the form names, so both are set, as the Oracle stage would.
+  await page.evaluate(async ({ id, sha256 }) => {
     const { usePipelineStore } = await import("/src/stores/pipeline-store.ts" as string);
-    usePipelineStore.getState().updateForm({ oracleId: id });
+    usePipelineStore.getState().updateForm({ oracleId: id, oracleSha256: sha256 });
     usePipelineStore.getState().setStage("thresholds");
-  }, oracleId);
+  }, oracle);
   await expect(page.getByTestId("pipeline-method")).toBeVisible();
 }
 

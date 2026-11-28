@@ -194,11 +194,17 @@ export async function enterWorkspaceWithDataset(
   await pathInput.fill(dirPath);
   await page.getByRole("button", { name: /^Next$/ }).click();
 
-  // Regions step ("All" = no filter, as before the step existed).
-  await passRegionsStep(page);
-
+  // A directory has no Regions step (that is per-file); its steps are
+  // Directory Type -> Goal -> Analysis.
   // Directory Type step: choose "Dataset Directory" (also auto-detected), Next.
   await page.getByRole("button", { name: /Dataset Directory/i }).first().click();
+  await page.getByRole("button", { name: /^Next$/ }).click();
+
+  // Goal step: "Configure analysis" keeps the classic Analysis step (and so the
+  // dataset overview) rather than a hunt / compare / single-capture shortcut.
+  const configureAnalysis = page.getByRole("radio", { name: /Configure analysis/i });
+  await expect(configureAnalysis).toBeVisible({ timeout: 15_000 });
+  await configureAnalysis.check();
   await page.getByRole("button", { name: /^Next$/ }).click();
 
   // Analysis step: Inspect Only avoids kicking off heavy dataset analysis —

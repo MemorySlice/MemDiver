@@ -269,16 +269,20 @@ test.describe("unsaved work guard", () => {
     expect(copy?.mode).toBe("exploration");
     expect(copy?.input_path).toBe(syntheticMslPath);
 
-    // Pinned first, ahead of a session the API listed before it.
-    await expect(page.getByText(decoy, { exact: true })).toBeVisible();
+    // Pinned first: the recovery banner sits above the session list, ahead of
+    // a session the API listed before it.
+    const decoyRow = page.getByTestId(`session-row-${decoy}`);
+    await expect(decoyRow).toBeVisible();
     const pinnedFirst = await recovery.evaluate(
-      (el) => el.parentElement?.firstElementChild === el,
+      (el, other) => !!other && !!(el.compareDocumentPosition(other) & Node.DOCUMENT_POSITION_FOLLOWING),
+      await decoyRow.elementHandle(),
     );
-    expect(pinnedFirst, "recovery row is the first row in the list").toBe(true);
+    expect(pinnedFirst, "recovery banner precedes every session row").toBe(true);
 
-    // Relabelled, badged — and the reserved name never reaches the screen.
+    // Relabelled, explained as a recovery copy — and the reserved name never
+    // reaches the screen.
     await expect(recovery).toContainText("Recovered work");
-    await expect(recovery).toContainText("RECOVERED");
+    await expect(recovery).toContainText("Saved automatically when you last discarded a session.");
     const rendered = await page.locator("body").innerText();
     expect(rendered).not.toContain(RECOVERY);
 
