@@ -247,6 +247,9 @@ class SiblingDiff(interfaces.plugins.PluginInterface):
                                out["output_path"], out["captured_bytes"])
 
     def _analyse(self) -> List[Dict[str, Any]]:
+        refusal = process_scope.non_linux_refusal(self.context, self.config)
+        if refusal is not None:
+            raise Refusal(*refusal)
         try:
             from memdiver.app.tools_image import image_extract_process_result
             from memdiver.app.tools_sibling_diff import sibling_diff_result

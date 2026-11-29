@@ -92,6 +92,11 @@ from memdiver.app.tools_pipeline import (
     verify_vol3_plugin,
 )
 from memdiver.app.tools_pipeline_android import search_reduce_android
+from memdiver.app.tools_pipeline_windows import (
+    search_reduce_windows_heap,
+    suggest_pipeline_method,
+)
+from memdiver.app.goheap_reduce import search_reduce_go_heap
 # L2 -- the whole pipeline in one inline call (consensus -> ... -> emit + verdict).
 from memdiver.app.tools_pipeline_run import pipeline_run
 # A7 -- a located key -> a standalone, oracle-proven vol3 plugin (+ the -p dir).
@@ -276,6 +281,9 @@ __all__ = [
     "analyze_candidates",
     "search_reduce",
     "search_reduce_android",
+    "search_reduce_windows_heap",
+    "search_reduce_go_heap",
+    "suggest_pipeline_method",
     "pipeline_run",
     "brute_force",
     "n_sweep",

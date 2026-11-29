@@ -86,6 +86,14 @@ describe("StageRecipe gocryptfs preset", () => {
     });
   });
 
+  it("pre-fills one expected key (the volume master key) and keeps its pinned 1500 floor", async () => {
+    await renderStage();
+    clickGocryptfs();
+    const { form } = usePipelineStore.getState();
+    expect(form.expectedKeys).toBe(1);
+    expect(form.reduce.min_variance).toBe(1500);
+  });
+
   it("advances to the dumps stage", async () => {
     const onAdvance = vi.fn();
     await renderStage(onAdvance);
@@ -181,5 +189,49 @@ describe("StageRecipe Android Scudo preset", () => {
     await renderStage();
     fireEvent.click(screen.getByRole("button", { name: /Start blank/ }));
     expect(usePipelineStore.getState().form.bruteForce.key_sizes).toEqual([32]);
+  });
+});
+
+describe("StageRecipe Windows heap card", () => {
+  const PRISTINE = usePipelineStore.getState();
+
+  afterEach(() => {
+    usePipelineStore.setState(PRISTINE, true);
+  });
+
+  it("selects the method, full coverage, and clears what the method refuses", async () => {
+    const onAdvance = vi.fn();
+    usePipelineStore.getState().updateForm({
+      scudo: { allocator: "auto" },
+      emit: { name: "p" },
+      nsweep: { n_values: [2] },
+      bruteForce: { ...PRISTINE.form.bruteForce, stride: 8, exhaustive: false },
+    });
+    await renderStage(onAdvance);
+
+    fireEvent.click(screen.getByTestId("pipeline-recipe-windows-heap"));
+
+    const { form } = usePipelineStore.getState();
+    expect(form.windowsHeap).toEqual({ allocator: "auto" });
+    expect(form.scudo).toBeNull();
+    expect(form.emit).toBeNull();
+    expect(form.nsweep).toBeNull();
+    expect(form.bruteForce.stride).toBe(1);
+    expect(form.bruteForce.exhaustive).toBe(true);
+    expect(onAdvance).toHaveBeenCalledWith("dumps");
+    expect(screen.getByText("Windows heap (processes)")).toBeInTheDocument();
+  });
+
+  it("is left again by the gocryptfs, Scudo and blank recipes", async () => {
+    await renderStage();
+    for (const leave of [
+      () => clickGocryptfs(),
+      () => fireEvent.click(screen.getByTestId("pipeline-recipe-scudo")),
+      () => fireEvent.click(screen.getByRole("button", { name: /Start blank/ })),
+    ]) {
+      fireEvent.click(screen.getByTestId("pipeline-recipe-windows-heap"));
+      leave();
+      expect(usePipelineStore.getState().form.windowsHeap).toBeNull();
+    }
   });
 });

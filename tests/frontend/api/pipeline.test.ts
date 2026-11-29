@@ -1,6 +1,6 @@
 import { afterEach, describe, it, expect, vi } from "vitest";
 
-import { artifactDownloadUrl, runPipeline } from "@/api/pipeline";
+import { artifactDownloadUrl, runPipeline, suggestPipelineMethod } from "@/api/pipeline";
 import { useRegionSelectionStore } from "@/stores/region-selection-store";
 import type {
   LocateFieldPairsResult,
@@ -511,11 +511,50 @@ describe("runPipeline and the session region filter", () => {
     expect(body.region_filter).toBe("heap,stack");
   });
 
+  it("leaves it off a Windows heap run, which the server would refuse", async () => {
+    const body = await postedBody({
+      source_paths: ["/d/a.msl", "/d/b.msl"],
+      windows_heap: { allocator: "auto" },
+    });
+    expect(body).not.toHaveProperty("region_filter");
+    expect(body.windows_heap).toEqual({ allocator: "auto" });
+  });
+
   it("leaves it off a Scudo run, which the server would refuse", async () => {
     const body = await postedBody({
       source_paths: ["/d/a.msl", "/d/b.msl"],
       scudo: { allocator: "auto" },
     });
     expect(body).not.toHaveProperty("region_filter");
+  });
+
+  it("leaves it off a Go heap run, by params object or by method name", async () => {
+    const byParams = await postedBody({ source_paths: ["/d/a.msl", "/d/b.msl"], go_heap: { allocator: "auto" } });
+    expect(byParams).not.toHaveProperty("region_filter");
+    vi.unstubAllGlobals();
+    const byName = await postedBody({ source_paths: ["/d/a.msl", "/d/b.msl"], method: "go_heap" });
+    expect(byName).not.toHaveProperty("region_filter");
+  });
+
+  it("attaches it to an auto run, where it makes the server pick positional", async () => {
+    const body = await postedBody({ source_paths: ["/d/a.msl", "/d/b.msl"], method: "auto" });
+    expect(body.region_filter).toBe("heap,stack");
+    expect(body.method).toBe("auto");
+  });
+});
+
+describe("suggestPipelineMethod", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("posts the dump paths and returns the server's suggestion", async () => {
+    const answer = { method: "windows_heap", reason: "Both dumps are Windows heaps.", dumps: [] };
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify(answer), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(suggestPipelineMethod(["/d/a.msl", "/d/b.msl"])).resolves.toEqual(answer);
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("/api/pipeline/method-suggestion");
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(init.body as string)).toEqual({ dump_paths: ["/d/a.msl", "/d/b.msl"] });
   });
 });

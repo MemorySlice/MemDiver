@@ -56,24 +56,58 @@ def _case(name: str) -> VerdictCase:
     return next(c for c in VERDICT_CASES if c.name == name)
 
 
+#: The verdict a PIPELINE run of each case ends with. Escalation compares a hit
+#: against the floor brute force actually ran at; the ``recovered`` case pins an
+#: explicit 20000 floor to make brute force miss, so its key (variance 4096)
+#: lies below that floor and the run truthfully ends ``FLOOR_WAS_TOO_HIGH``.
+#: ``RECOVERED`` stays reachable without an explicit floor (see
+#: ``test_the_recovered_dumps_are_recovered_at_the_n_scaled_floor``).
+PIPELINE_VERDICT = {c.name: c.verdict for c in VERDICT_CASES}
+PIPELINE_VERDICT["recovered"] = "FLOOR_WAS_TOO_HIGH"
+
+
 # ----------------------------------------------------------------------------- verdicts
 
 @pytest.mark.parametrize("case", VERDICT_CASES, ids=lambda c: c.name)
 def test_a_real_run_ends_with_each_verdict(tmp_path, case):
     result = _run(tmp_path, case)
-    hits = json.loads(Path(result["summary"]["hits_path"]).read_text())
+    # The brute-force artifact, not summary["hits_path"]: a hit escalation
+    # finds is merged into escalate/hits.json, which becomes the run's hit set.
+    hits = json.loads((tmp_path / "artifacts" / "brute_force" / "hits.json").read_text())
     assert hits["verified_count"] == 0        # brute-force missed: escalation ran
     escalation = result["summary"]["escalation"]
-    assert escalation["verdict"] == case.verdict
+    assert escalation["verdict"] == PIPELINE_VERDICT[case.name]
     persisted = result["record_summary"]["escalation"]
-    assert persisted["verdict"] == case.verdict and "key_hex" not in persisted
+    assert persisted["verdict"] == PIPELINE_VERDICT[case.name]
+    assert "key_hex" not in persisted
 
 
 def test_the_hit_verdicts_name_the_key_and_tier(tmp_path):
-    recovered = _run(tmp_path / "r", _case("recovered"))["summary"]["escalation"]
+    high = _run(tmp_path / "r", _case("recovered"))["summary"]["escalation"]
     diluted = _run(tmp_path / "f", _case("floor_too_high"))["summary"]["escalation"]
-    assert (recovered["offset"], recovered["hit_tier"]) == (KEY_OFFSET, "default")
+    assert (high["offset"], high["hit_tier"]) == (KEY_OFFSET, "phi0")
+    assert (high["brute_force_floor"], high["brute_force_floor_source"]) == (
+        20000.0, "explicit")
     assert (diluted["offset"], diluted["hit_tier"]) == (KEY_OFFSET, "phi0")
+    assert (diluted["brute_force_floor"], diluted["brute_force_floor_source"]) == (
+        3000.0, "explicit")
+
+
+def test_the_recovered_dumps_are_recovered_at_the_n_scaled_floor(tmp_path):
+    """Without an explicit floor the escalation compares against default_floor_for_n."""
+    from memdiver.app.pipeline.pipeline_runner import run_auto_floor_stage
+
+    case = _case("recovered")
+    consensus = _run(tmp_path / "c", case, escalate=False)["summary"]["consensus"]
+    rk = reduce_kwargs(case.min_variance)
+    del rk["min_variance"]
+    res = run_auto_floor_stage(
+        variance_path=consensus["variance_path"],
+        reference_path=consensus["reference_path"], num_dumps=4,
+        oracle_path=str(write_oracle(case, tmp_path)), reduce_kwargs=rk,
+        key_sizes=(32,), stride=8)
+    assert (res.verdict, res.offset) == ("RECOVERED", KEY_OFFSET)
+    assert (res.brute_force_floor, res.brute_force_floor_source) == (0.0, "auto_n")
 
 
 def test_the_negative_verdicts_carry_their_qualifiers(tmp_path):
@@ -83,9 +117,15 @@ def test_the_negative_verdicts_carry_their_qualifiers(tmp_path):
     assert inconclusive["inconclusive_reason"] == "oracle"
 
 
-def test_without_escalate_the_result_has_no_record_summary(tmp_path):
+def test_without_escalate_the_record_summary_holds_only_the_run_verdict(tmp_path):
     result = _run(tmp_path, _case("absent"), escalate=False)
-    assert "escalation" not in result["summary"] and "record_summary" not in result
+    assert "escalation" not in result["summary"]
+    # The run verdict (and the reduce's heap policy and the run's method record)
+    # is persisted so a reload repaints it; nothing else is.
+    from memdiver.app.pipeline.run_summary import HEAP_POLICY_FIELDS, METHOD_FIELDS
+
+    assert set(result["record_summary"]) == {"run_verdict", *HEAP_POLICY_FIELDS,
+                                             *METHOD_FIELDS}
 
 
 # ----------------------------------------------------------------------------- proven refusal
@@ -114,7 +154,7 @@ def test_proven_with_a_non_format_oracle_and_no_hit_is_still_refused(tmp_path):
     refusal = result["summary"]["emit"]["refusal"]
     # Same code AND message as the refusal a run with a hit reports.
     assert refusal == EP.not_format_oracle_refusal()
-    assert result["record_summary"] == {"emit": {"template": "proven", "refusal": refusal}}
+    assert result["record_summary"]["emit"] == {"template": "proven", "refusal": refusal}
 
 
 def test_the_up_front_refusal_matches_the_emit_stage_refusal(tmp_path):
@@ -128,7 +168,7 @@ def test_the_up_front_refusal_matches_the_emit_stage_refusal(tmp_path):
 @pytest.mark.parametrize("emit", [None, {"name": "p"}, {"name": "p", "template": "anchor"}])
 def test_anchor_runs_gain_no_emit_summary(tmp_path, emit):
     result = _run(tmp_path, _matching_case(), escalate=False, emit=emit)
-    assert "emit" not in result["summary"] and "record_summary" not in result
+    assert "emit" not in result["summary"] and "emit" not in result["record_summary"]
     if emit is not None:
         assert Path(result["summary"]["plugin_path"]).is_file()
 

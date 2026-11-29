@@ -16,7 +16,12 @@ import { useConsensusStore } from "@/stores/consensus-store";
 import { useHexStore } from "@/stores/hex-store";
 import { CandidateAlignmentBanner } from "./CandidateAlignmentBanner";
 import { ClassificationBasisBanner } from "@/components/analysis/ClassificationBasisBanner";
-import { CLASSIFICATION_BASIS_MIXED, mergeDiagnostics } from "@/api/diagnostics";
+import { DiagnosticWarnings } from "@/components/analysis/DiagnosticWarnings";
+import {
+  CLASSIFICATION_BASIS_MIXED,
+  genericWarningDiagnostics,
+  mergeDiagnostics,
+} from "@/api/diagnostics";
 import { CandidateFilters } from "./CandidateFilters";
 import { CandidateTable } from "./CandidateTable";
 import { CandidateHeapSummary } from "./CandidateHeapSummary";
@@ -155,14 +160,17 @@ function CandidateResult({
   onJump: (offset: number) => void;
 }) {
   const { t } = useTranslation("candidates");
+  const diagnostics = mergeDiagnostics(result.diagnostics, result.alignment.diagnostics);
+  // Alignment-level warnings (e.g. private memory dropped) get the localized
+  // banner; candidate-level ones (`candidates.empty`) stay in the empty state.
+  const alignmentWarnings = genericWarningDiagnostics(result.alignment.diagnostics);
+  const bannerCodes = new Set([CLASSIFICATION_BASIS_MIXED, ...alignmentWarnings.map((d) => d.code)]);
 
   return (
     <div className="space-y-2" aria-live="polite">
       <CandidateAlignmentBanner report={result.alignment} />
-      <ClassificationBasisBanner
-        diagnostics={mergeDiagnostics(result.diagnostics, result.alignment.diagnostics)}
-        scope="candidates"
-      />
+      <ClassificationBasisBanner diagnostics={diagnostics} scope="candidates" />
+      <DiagnosticWarnings diagnostics={alignmentWarnings} scope="candidates" />
 
       <p className="md-text-muted" data-testid="candidate-summary">
         {t("summary", {
@@ -197,7 +205,7 @@ function CandidateResult({
           <p className="md-text-muted">{t("empty.description")}</p>
           {/* Codes with their own localized banner above are not repeated raw. */}
           {result.diagnostics
-            .filter((d) => d.code !== CLASSIFICATION_BASIS_MIXED)
+            .filter((d) => !bannerCodes.has(d.code))
             .map((d) => (
               <p key={d.code} className="md-text-muted" data-testid="candidate-diagnostic">
                 {d.message}

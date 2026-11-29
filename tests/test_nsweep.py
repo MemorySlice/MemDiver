@@ -153,11 +153,25 @@ def test_escalate_false_leaves_result_unchanged():
     result = run_nsweep(
         sources, n_values=[3, 4], reduce_kwargs=dict(_DILUTED_REDUCE),
         oracle=lambda c: c == sources[0].read_all()[256:288], key_sizes=(32,), stride=8,
+        escalate=False,
     )
-    # No checkpoint hit and escalation not requested -> no escalation field.
+    # No checkpoint hit and escalation turned off -> no escalation field.
     assert result.first_hit_n is None
     assert result.escalation is None
     assert "escalation" not in result.to_dict()
+
+
+def test_escalate_is_on_by_default():
+    sources = _diluted_dumps()
+    target = sources[0].read_all()[256:288]
+    result = run_nsweep(
+        sources, n_values=[3, 4], reduce_kwargs=dict(_DILUTED_REDUCE),
+        oracle=lambda c: c == target, key_sizes=(32,), stride=8,
+    )
+    assert result.first_hit_n is None
+    assert result.escalation is not None
+    assert (result.escalation["verdict"], result.escalation["offset"]) == (
+        "FLOOR_WAS_TOO_HIGH", 256)
 
 
 def test_escalate_recovers_diluted_key_at_terminal_n():

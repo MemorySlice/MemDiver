@@ -30,11 +30,15 @@ from typing import (Any, Callable, Dict, Iterable, Iterator, List, Optional,
 
 import numpy as np
 
+from memdiver.heap.allocators.golang_pages import (
+    FREE_REASONS, GoPageRun, classify_pages, page_counts, spans_field_offset,
+    tables_via_arena_map)
 from memdiver.heap.allocators.golang_runtime import (
     ALLOCATED, BUILDINFO_MAGIC, FREE, MAX_READ_LENGTH, MAX_SPAN_PAGES, PAGE_SIZE,
     PROFILES, SPAN_IN_USE, SPAN_MANUAL, GoSpan, RuntimeProfile, decode_mspan,
     go_minor, heap_arena_bytes, is_arena_hint, parse_buildinfo,
     profile_for_minor, profile_violations)
+from memdiver.heap.allocators.golang_semantics import GoSemantics, build_go_semantics
 from memdiver.heap.memory import VaMemory
 from memdiver.heap.model import (AllocatorKind, ChunkState, Evidence, HeapArena,
                                  HeapChunk, HeapLayout, HeapRegion)
@@ -251,6 +255,9 @@ class _TableIndex:
     indexed_pages: Set[int] = field(default_factory=set)  # pages with a readable entry
     live_pages: Set[int] = field(default_factory=set)     # entry -> live mspan holding it
     in_use_starts: Set[int] = field(default_factory=set)  # pageInUse bits
+    entries: Dict[int, int] = field(default_factory=dict)  # page -> mspan VA (0 = nil)
+    records: Optional["_RecordCache"] = None
+    recovered: Set[int] = field(default_factory=set)     # keys found via mheap_.arenas
 
 
 def _page_index(va: int) -> int:
@@ -344,12 +351,14 @@ class _RecordCache:
 def _index_tables(cap: _Captured, bases: Dict[int, Tuple[int, int]],
                   profile: RuntimeProfile, ranges: Sequence[Tuple[int, int]],
                   arena_bytes: int) -> _TableIndex:
-    index, records = _TableIndex(bases=bases), _RecordCache(cap, profile, ranges)
+    records = _RecordCache(cap, profile, ranges)
+    index = _TableIndex(bases=bases, records=records)
     accepted: Dict[int, GoSpan] = {}
     for key, (base, _votes) in bases.items():
         index.in_use_starts |= _in_use_starts(cap, key, base, arena_bytes)
         for page, mspan_va in _table_entries(cap, key, base, arena_bytes):
             index.indexed_pages.add(page)
+            index.entries[page] = mspan_va
             span, valid = records.get(mspan_va)
             if span is None or not span.contains(page):
                 continue
@@ -359,6 +368,45 @@ def _index_tables(cap: _Captured, bases: Dict[int, Tuple[int, int]],
                 accepted[span.va] = replace(span, source="table")
     index.spans = list(accepted.values())
     return index
+
+
+def _valid_entries(cap: _Captured, key: int, base: int, records: "_RecordCache",
+                   arena_bytes: int) -> int:
+    """How many entries of the table at *base* resolve to a valid span holding their page."""
+    count = 0
+    for page, mspan_va in _table_entries(cap, key, base, arena_bytes):
+        span, valid = records.get(mspan_va) if mspan_va else (None, False)
+        count += bool(valid and span is not None and span.contains(page))
+    return count
+
+
+def _arena_keys(regions: Iterable[MappedRegion], arena_bytes: int) -> Set[int]:
+    """Every heapArena index a capable arena mapping overlaps."""
+    return {key for r in regions for key in range(r.va // arena_bytes,
+                                                  (r.end - 1) // arena_bytes + 1)}
+
+
+def _recovered_bases(cap: _Captured, regions: _Regions, tables: _TableIndex,
+                     spans_offset: Optional[int],
+                     arena_bytes: int) -> Dict[int, Tuple[int, int]]:
+    """Validated ``key -> (table VA, valid entries)`` found via ``mheap_.arenas``."""
+    missing = _arena_keys(regions.capable, arena_bytes) - set(tables.bases)
+    if spans_offset is None or not missing or tables.records is None:
+        return {}
+    found = tables_via_arena_map(cap.region_pieces(regions.scan),
+                                 lambda va: _word(cap, va), tables.bases, missing,
+                                 spans_offset, cap.little)
+    out = {}
+    for key, base in found.items():
+        count = _valid_entries(cap, key, base, tables.records, arena_bytes)
+        if count:
+            out[key] = (base, count)
+    return out
+
+
+def _word(cap: _Captured, va: int) -> Optional[int]:
+    raw = cap.read(va, 8)
+    return None if raw is None else int(cap.words(raw)[0])
 
 
 # -- assembling the span list -------------------------------------------------------
@@ -419,6 +467,9 @@ def _coverage(cap: _Captured, heap: "GoHeap", tables: _TableIndex,
         "resident_pages_without_table_entry": len(resident - tables.indexed_pages),
         "page_in_use_bits": len(tables.in_use_starts),
         "page_in_use_bits_matched": len(tables.in_use_starts & starts),
+        "span_tables_via_arena_map": len(tables.recovered),
+        "resident_pages_without_span": sum(r.npages for r in heap.spanless_pages),
+        "spanless_pages_by_reason": page_counts(heap.spanless_pages),
     }
 
 
@@ -456,6 +507,10 @@ class GoHeap:
     diagnostics: Tuple[str, ...] = ()
     coverage: Dict[str, Any] = field(default_factory=dict)
     platform: Optional[TargetPlatform] = None
+    #: Resident arena pages in no parsed span, merged into runs with the
+    #: table evidence of why (:mod:`~.golang_pages`): free page-heap pages
+    #: (``run.free``) or pages whose state the capture cannot prove.
+    spanless_pages: Tuple[GoPageRun, ...] = ()
 
     def __post_init__(self) -> None:
         self.spans = tuple(sorted(self.spans, key=lambda s: s.start))
@@ -492,9 +547,12 @@ class GoHeap:
         return obj.start + header, size - header
 
     def to_heap_layout(self, max_chunks: int = 200_000,
-                       selects: Optional[Callable[[MappedRegion], bool]] = None) -> HeapLayout:
-        """Return one chunk per selected slot, up to *max_chunks*."""
-        return _LayoutBuilder(self, max_chunks, selects).build()
+                       selects: Optional[Callable[[MappedRegion], bool]] = None,
+                       semantics: Optional[GoSemantics] = None) -> HeapLayout:
+        """Return one chunk per selected slot (plus one per span-less page run),
+        up to *max_chunks*. With *semantics* (:func:`go_semantics_in_context`)
+        each slot's ``extra`` also carries its Go type and reachability."""
+        return _LayoutBuilder(self, max_chunks, selects, semantics).build()
 
 
 # -- HeapLayout mapping ---------------------------------------------------------------
@@ -504,10 +562,13 @@ class _LayoutBuilder:
     """Turns a :class:`GoHeap` into the allocator-neutral :class:`HeapLayout`."""
 
     def __init__(self, heap: GoHeap, max_chunks: int,
-                 selects: Optional[Callable[[MappedRegion], bool]]):
-        self.heap, self.max_chunks = heap, max_chunks
+                 selects: Optional[Callable[[MappedRegion], bool]],
+                 semantics: Optional[GoSemantics] = None):
+        self.heap, self.max_chunks, self.semantics = heap, max_chunks, semantics
         self.arenas = [a for a in heap.arenas if selects is None or selects(a)]
         self.keys = sorted({self._key(s.start) for s in heap.spans} | set(heap.span_tables))
+        # Arenas holding only span-less pages are appended, so existing ids never shift.
+        self.keys += sorted({self._key(r.va) for r in heap.spanless_pages} - set(self.keys))
         self.truncated = False
 
     def _key(self, va: int) -> int:
@@ -523,7 +584,7 @@ class _LayoutBuilder:
             regions=tuple(HeapRegion(a.va, a.size, a.name, "go_arena") for a in self.arenas),
             chunks=tuple(chunks), evidence=self._evidence(),
             confidence=self._confidence(), diagnostics=diagnostics,
-            coverage=dict(self.heap.coverage), arenas=self._heap_arenas())
+            coverage=self._coverage(), arenas=self._heap_arenas())
 
     def _chunks(self) -> List[HeapChunk]:
         chunks: List[HeapChunk] = []
@@ -533,7 +594,23 @@ class _LayoutBuilder:
                     self.truncated = True
                     return chunks
                 chunks.append(self._chunk(obj))
+        for run in self.heap.spanless_pages:
+            if any(a.va <= run.va < a.end for a in self.arenas):
+                if len(chunks) >= self.max_chunks:
+                    self.truncated = True
+                    return chunks
+                chunks.append(self._page_chunk(run))
         return chunks
+
+    def _page_chunk(self, run: GoPageRun) -> HeapChunk:
+        """A span-less page run: free page-heap pages are FREE (stale payload of a
+        freed span, ``FREE_DATA``); unprovable pages UNKNOWN (kept as user data)."""
+        state = ChunkState.FREE if run.free else ChunkState.UNKNOWN
+        return HeapChunk(
+            va=run.va, size=run.size, state=state, header_len=0, user_va=run.va,
+            user_len=run.size, bin=SPANLESS_BIN, arena_id=self.keys.index(self._key(run.va)),
+            extra={"span_kind": "none", "page_state": run.reason, "npages": run.npages,
+                   "alloc_state": FREE if run.free else "unknown"})
 
     def _chunk(self, obj: GoObject) -> HeapChunk:
         span = obj.span
@@ -542,8 +619,20 @@ class _LayoutBuilder:
             va=obj.start, size=obj.size,
             state=_CHUNK_STATES.get(obj.alloc_state, ChunkState.UNKNOWN),
             header_len=user_va - obj.start, user_va=user_va, user_len=user_len,
-            flags=span.spanclass, bin=_bin_name(span), extra=_chunk_extra(obj),
+            flags=span.spanclass, bin=_bin_name(span), extra=self._extra(obj),
             arena_id=self.keys.index(self._key(span.start)))
+
+    def _extra(self, obj: GoObject) -> Dict[str, Any]:
+        extra = _chunk_extra(obj)
+        if self.semantics is not None:
+            extra.update(self.semantics.chunk_extra(obj))
+        return extra
+
+    def _coverage(self) -> Dict[str, Any]:
+        coverage = dict(self.heap.coverage)
+        if self.semantics is not None:
+            coverage["go_runtime"] = self.semantics.summary(self.heap)
+        return coverage
 
     def _heap_arenas(self) -> Tuple[HeapArena, ...]:
         arenas = []
@@ -571,6 +660,10 @@ class _LayoutBuilder:
             found.append(Evidence("content", f"{len(self.heap.spans)} validated mspan "
                                   f"records ({self.heap.profile.name} layout)", 0.9))
         return tuple(found)
+
+
+#: :attr:`HeapChunk.bin` of a span-less page run (see :mod:`~.golang_pages`).
+SPANLESS_BIN = "spanless_pages"
 
 
 def _bin_name(span: GoSpan) -> str:
@@ -611,6 +704,7 @@ class _Parse:
         self.version = _find_version(cap, all_regions)
         self.preferred = profile_for_minor(go_minor(self.version))
         self.diagnostics: List[str] = []
+        self._recovered: Set[int] = set()
 
     def run(self) -> GoHeap:
         ranges = _ranges(self.regions.capable)
@@ -625,15 +719,35 @@ class _Parse:
         spans = [_attach_alloc_bits(self.cap, s) for s in _in_arenas(spans, arenas)]
         heap = GoHeap(tuple(spans), arenas, self.version, profile,
                       dict(tables.bases), platform=self.cap.memory.platform)
+        heap.spanless_pages = self._spanless(heap, tables)
         heap.coverage = _coverage(self.cap, heap, tables, len(records),
                                   len(scanned), conflicts)
+        self._recovered = tables.recovered
         heap.diagnostics = tuple(self.diagnostics + self._table_notes(heap, conflicts))
         return heap
 
     def _tables(self, scanned: List[GoSpan], profile: RuntimeProfile,
                 ranges: Sequence[Tuple[int, int]]) -> _TableIndex:
-        bases = _vote_tables(self.cap, self.regions.scan, scanned, self.regions.arena_bytes)
-        return _index_tables(self.cap, bases, profile, ranges, self.regions.arena_bytes)
+        arena_bytes = self.regions.arena_bytes
+        bases = _vote_tables(self.cap, self.regions.scan, scanned, arena_bytes)
+        tables = _index_tables(self.cap, bases, profile, ranges, arena_bytes)
+        extra = _recovered_bases(self.cap, self.regions, tables,
+                                 spans_field_offset(profile, self.version), arena_bytes)
+        if not extra:
+            return tables
+        tables = _index_tables(self.cap, {**bases, **extra}, profile, ranges, arena_bytes)
+        tables.recovered = set(extra)
+        return tables
+
+    def _spanless(self, heap: GoHeap, tables: _TableIndex) -> Tuple[GoPageRun, ...]:
+        arena_bytes = self.regions.arena_bytes
+        records = tables.records
+        return classify_pages(
+            self.cap.resident_pages(heap.arenas),
+            covered=lambda page: heap.span_at(page) is not None,
+            tabled=lambda page: page // arena_bytes in heap.span_tables,
+            entries=tables.entries,
+            lookup=records.get if records is not None else lambda _va: (None, False))
 
     def _empty(self, candidates: int) -> GoHeap:
         scanned = sum(length for _va, length in self.cap.clipped(self.regions.scan))
@@ -661,6 +775,9 @@ class _Parse:
                          "its spans come from the memory scan only")
         if conflicts:
             notes.append(f"{conflicts} scanned mspan records overlap indexed spans; dropped")
+        for key in sorted(set(heap.span_tables) & self._recovered):
+            notes.append(f"heapArena {key:#x}: spans table found via mheap_.arenas "
+                         "(too few scanned records to vote)")
         return notes
 
 
@@ -669,7 +786,7 @@ def parse_golang(memory: VaMemory, ctx: DetectContext,
     """Build the requested layout from spans parsed across the capture."""
     heap = _cached_heap(memory, ctx)
     selects = options.selects if options.regions is not None else None
-    return heap.to_heap_layout(options.max_chunks, selects)
+    return heap.to_heap_layout(options.max_chunks, selects, go_semantics_in_context(ctx))
 
 
 _HEAP_CACHE_KEY = "_golang_heap"
@@ -692,12 +809,34 @@ def go_heap_in_context(ctx: DetectContext) -> GoHeap:
     return _cached_heap(ctx.memory, ctx)
 
 
+_SEMANTICS_CACHE_KEY = "_golang_semantics"
+
+
+def go_semantics_in_context(ctx: DetectContext) -> GoSemantics:
+    """The cached :class:`~.golang_semantics.GoSemantics` of *ctx*'s Go heap:
+    module metadata, slot types and reachability (built once, on first use)."""
+    semantics = ctx.__dict__.get(_SEMANTICS_CACHE_KEY)
+    if semantics is None:
+        semantics = build_go_semantics(ctx.memory, ctx.regions, _cached_heap(ctx.memory, ctx))
+        ctx.__dict__[_SEMANTICS_CACHE_KEY] = semantics
+    return semantics
+
+
 def _validated_evidence(ctx: DetectContext) -> List[Evidence]:
     heap = _cached_heap(ctx.memory, ctx)
     if not heap.spans or heap.profile is None:
         return []
     return [Evidence("content", f"{len(heap.spans)} validated mspan records "
                      f"({heap.profile.name} layout)", VALIDATED_SPANS_WEIGHT)]
+
+
+def has_go_arena_hint(ctx: DetectContext) -> bool:
+    """Is there an anonymous rw- mapping at a Go arena hint? Cheap: reads no bytes.
+
+    The first test of :func:`probe_golang`; a pipeline-method probe uses it on
+    the dumps it does not parse (:mod:`memdiver.app.pipeline_method`).
+    """
+    return any(_is_anonymous_rw(r) and is_arena_hint(r.va) for r in ctx.regions)
 
 
 def probe_golang(ctx: DetectContext) -> DetectScore:
@@ -722,9 +861,10 @@ def probe_golang(ctx: DetectContext) -> DetectScore:
 __all__ = [
     "DESCRIPTOR_OVERRIDES", "GO_ALLOCATOR_KIND", "GoHeap", "GoObject", "GoSpan", "captured_runs",
     "OBJECT_PROVIDERS", "find_go_version", "go_heap_in_context", "go_object_provider",
+    "go_semantics_in_context", "GoSemantics", "has_go_arena_hint",
     "parse_go_heap", "parse_golang", "probe_golang",
     "NO_ARENA_DIAGNOSTIC", "UNSUPPORTED_POINTER_DIAGNOSTIC",
-    "UNHINTED_ARENA_MIN_SPANS", "MIN_TABLE_VOTES",
+    "UNHINTED_ARENA_MIN_SPANS", "MIN_TABLE_VOTES", "GoPageRun", "SPANLESS_BIN",
 ]
 
 

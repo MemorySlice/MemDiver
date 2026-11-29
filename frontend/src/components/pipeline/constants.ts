@@ -24,6 +24,18 @@ export const SCUDO_KEPT_VERDICTS: ReadonlySet<string> = new Set([
 ]);
 export const SCUDO_NOT_JUDGED_VERDICTS: ReadonlySet<string> = new Set(["missing"]);
 
+/**
+ * Every `opaque.by_reason` key a Windows heap run can emit: the `OPAQUE_*`
+ * constants of `engine/winheap_block_consensus.py`. Each has a label at
+ * `pipeline:run.windowsHeapFunnel.opaqueReasons.<reason>`; drift guards on
+ * both sides (vitest + pytest) pin this list against the en locale.
+ */
+export const WINHEAP_OPAQUE_REASONS = [
+  "opaque_range",
+  "lfh_subsegment_undecoded",
+  "allocation_state_unknown",
+] as const;
+
 /** Names surfaced in primary result tabs; everything else is "Raw". */
 export const PRIMARY_ARTIFACT_NAMES: ReadonlySet<string> = new Set([
   ARTIFACT_NAMES.VOL3_PLUGIN,

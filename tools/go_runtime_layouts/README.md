@@ -47,7 +47,12 @@ naming the release, because then the geometry rule has to change too.
    - the size and every field (name, offset, size, type) of `runtime.mspan`,
      `runtime.heapArena`, `runtime.mheap`, `runtime.gcBits`,
      `runtime.mSpanStateBox`, `runtime.mSpanList` and
-     `runtime.spanInlineMarkBits` (each only when present);
+     `runtime.spanInlineMarkBits` (each only when present), and the type
+     metadata the Go type reader uses: `runtime.moduledata`, `runtime.bitvector`,
+     the `_type` / `itab` / struct type / struct field / pointer type records
+     (`runtime.*` up to the release that moved them to `internal/abi.*`);
+   - `pclntab_magic`, the first word of `.gopclntab` (`runtime.pcHeader.magic`),
+     which `heap/allocators/golang_moduledata.py` matches in memory;
    - `class_to_size` and `class_to_allocnpages`, read from the bytes of the
      symbol (`runtime.class_to_*` up to 1.24,
      `internal/runtime/gc.SizeClassTo*` from 1.25);

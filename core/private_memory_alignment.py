@@ -1,0 +1,157 @@
+"""Warn when a VA-keyed alignment drops private memory that does not co-locate.
+
+Independent processes can share module bases (one boot, one ASLR slide per
+image) while their heaps and other private allocations land at different
+addresses in each process. An alignment keyed by virtual address then keeps
+the modules and silently drops every private page that is not captured at the
+same key in every dump -- including the heap pages where keys usually live.
+``module_relative`` drops the same pages when the input marks no mapping as
+heap (it has no ASLR-invariant key for them).
+
+The rule is data-driven: it classifies each dropped byte by the mapping that
+holds it and never looks at the OS or format. Private memory is every mapping
+that is not a module with a real file path: heaps, anonymous mappings,
+stacks, and nameless section mappings (a Windows pagefile-backed
+``MEM_MAPPED`` region is per-process like a heap).
+
+It stays silent when every dump's heap was compared: then the heap
+co-locates and the remaining loss is the anonymous memory that
+``module_relative_unkeyed`` already reports. Otherwise it fires when a dump's
+heap lost every captured page, or when the dropped private share of all
+captured bytes reaches :data:`PRIVATE_DROP_WARN_FRACTION`.
+"""
+
+from __future__ import annotations
+
+import bisect
+from dataclasses import dataclass
+from typing import Any, Iterable, List, Optional, Sequence, Tuple
+
+#: Diagnostic code: private memory was dropped because it does not co-locate.
+PRIVATE_MEMORY_NOT_COMPARABLE = "alignment.private_memory_not_comparable"
+
+#: Dropped private bytes, as a share of all captured bytes, that earn a warning.
+PRIVATE_DROP_WARN_FRACTION = 0.05
+
+_REMEDY = "use a known-key route (anchor or keylog) for keys stored on the heap"
+
+
+@dataclass(frozen=True)
+class _PrivateMappings:
+    """One dump's private (non-module) mappings, sorted by start, for lookups."""
+
+    starts: List[int]
+    ends: List[int]
+    is_heap: List[bool]
+
+    @classmethod
+    def from_vmas(cls, vmas: Sequence[Any]) -> "_PrivateMappings":
+        """Every mapping that is not a module with a real file path."""
+        private = sorted((v.start, v.end, v.is_heap) for v in vmas if not v.is_module)
+        return cls([p[0] for p in private], [p[1] for p in private],
+                   [p[2] for p in private])
+
+    def overlaps(self, start: int, end: int) -> Iterable[Tuple[int, int]]:
+        """``(mapping_index, bytes)`` of every mapping ``[start, end)`` overlaps."""
+        i = max(bisect.bisect_right(self.starts, start) - 1, 0)
+        while i < len(self.starts) and self.starts[i] < end:
+            overlap = min(end, self.ends[i]) - max(start, self.starts[i])
+            if overlap > 0:
+                yield i, overlap
+            i += 1
+
+
+@dataclass(frozen=True)
+class _DumpPrivateLoss:
+    """Private bytes alignment dropped from one dump, and what became of its heap."""
+
+    dropped_bytes: int
+    heap_captured: int
+    heap_compared: int
+
+    @property
+    def heap_fully_dropped(self) -> bool:
+        """The dump had captured heap bytes and none of them was compared."""
+        return bool(self.heap_captured) and not self.heap_compared
+
+
+def private_memory_diagnostic(
+    sources: Sequence[Any], indexes: Sequence[Any], slices: Sequence[Any],
+    captured_bytes: Sequence[int], *, alignment: str, heap_keys: bool = True,
+) -> Optional[Any]:
+    """WARNING ``Diagnostic`` when non-co-located private memory was dropped.
+
+    :param sources: The open dump sources, in alignment order.
+    :param indexes: Their :class:`~memdiver.core.region_align.VaPageIndex`.
+    :param slices: The :func:`~memdiver.core.region_align.align_dumps` result.
+    :param captured_bytes: Per dump, the bytes offered to the alignment
+        (``AlignmentCoverage.bytes_available``).
+    :param alignment: The VA-keyed alignment method that was used.
+    :param heap_keys: ``False`` when heaps were deliberately left to object
+        pairing; heap pages then count as compared, never as dropped.
+    :returns: ``None`` when a source has no mapping listing to classify by,
+        when every heap co-locates, or when the loss stays under the threshold.
+    """
+    from memdiver.core.module_relative import alignment_vmas
+    listings = [alignment_vmas(s) for s in sources]
+    if not listings or not all(listings):
+        return None
+    kept = {s.key for s in slices}
+    losses = [_dump_private_loss(_PrivateMappings.from_vmas(vmas), index, kept,
+                                 heap_keys=heap_keys)
+              for vmas, index in zip(listings, indexes)]  # type: ignore[arg-type]
+    dropped, captured = sum(x.dropped_bytes for x in losses), sum(captured_bytes)
+    fraction = dropped / captured if captured else 0.0
+    if not _warrants_warning(losses, fraction):
+        return None
+    return _diagnostic(losses, dropped, captured, fraction, alignment)
+
+
+def _warrants_warning(losses: Sequence[_DumpPrivateLoss], fraction: float) -> bool:
+    """Silent when every heap co-locates; else a lost heap or a material drop."""
+    if all(x.heap_compared for x in losses):
+        return False
+    return (any(x.heap_fully_dropped for x in losses)
+            or fraction >= PRIVATE_DROP_WARN_FRACTION)
+
+
+def _dump_private_loss(mappings: _PrivateMappings, index: Any, kept: set, *,
+                       heap_keys: bool) -> _DumpPrivateLoss:
+    """Count one dump's dropped private bytes and its captured/compared heap."""
+    dropped = heap_captured = heap_compared = 0
+    spans = [(r.source_base_addr, r.source_base_addr + r.page_size, key in kept)
+             for key, r in index.region_map.regions.items()]
+    spans += [(start, end, False) for start, end in index.unkeyed_runs]
+    for start, end, was_kept in spans:
+        for i, n in mappings.overlaps(start, end):
+            heap = mappings.is_heap[i]
+            compared = was_kept or (heap and not heap_keys)  # object-paired heap
+            dropped += 0 if compared else n
+            heap_captured += n if heap else 0
+            heap_compared += n if heap and compared else 0
+    return _DumpPrivateLoss(dropped, heap_captured, heap_compared)
+
+
+def _diagnostic(losses: Sequence[_DumpPrivateLoss], dropped: int, captured: int,
+                fraction: float, alignment: str) -> Any:
+    from memdiver.core.service_result import Diagnostic, Severity
+    return Diagnostic(
+        code=PRIVATE_MEMORY_NOT_COMPARABLE,
+        message=(f"Heap and private memory from separate processes is not at the "
+                 f"same addresses, so it can't be compared: {fraction:.1%} of "
+                 f"captured bytes were dropped. Keys stored on the heap will not "
+                 f"be found by the differential search; use a known-key "
+                 f"(anchor/keylog) route instead."),
+        severity=Severity.WARNING,
+        details={
+            "dropped_bytes": dropped,
+            "captured_bytes": captured,
+            "dropped_fraction": round(fraction, 4),
+            "n_dumps": len(losses),
+            "alignment": alignment,
+            "dropped_bytes_per_dump": [x.dropped_bytes for x in losses],
+            "heap_fully_dropped_dumps": [i for i, x in enumerate(losses)
+                                         if x.heap_fully_dropped],
+            "remedy": _REMEDY,
+        },
+    )

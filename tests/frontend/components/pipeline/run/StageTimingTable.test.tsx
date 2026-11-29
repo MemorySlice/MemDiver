@@ -28,4 +28,22 @@ describe("StageTimingTable", () => {
     expect(screen.getByText("Search-reduce")).toBeInTheDocument();
     expect(screen.getByText("Brute-force")).toBeInTheDocument();
   });
+
+  it("drops the consensus row of an auto run from submit on, once the server named a heap method", () => {
+    usePipelineStore.setState({ form: { ...PRISTINE.form, autoMethod: true } });
+    usePipelineStore.getState().setTaskId("t", {
+      method_effective: "windows_heap", method_source: "auto", method_reason: "Windows.",
+    });
+    render(<StageTimingTable />);
+    expect(screen.queryByText("Consensus")).toBeNull();
+    expect(screen.getByText("Search-reduce")).toBeInTheDocument();
+  });
+
+  it("keeps the consensus row of an auto run the server resolved to positional", () => {
+    usePipelineStore.getState().setTaskId("t", {
+      method_effective: "positional", method_source: "auto", method_reason: "Not a heap.",
+    });
+    render(<StageTimingTable />);
+    expect(screen.getByText("Consensus")).toBeInTheDocument();
+  });
 });

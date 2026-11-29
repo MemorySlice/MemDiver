@@ -9,8 +9,15 @@
     "keySizes": "Key sizes in bytes · {{sizes}}",
     "varianceRanked": "No floor · ranked by region variance",
     "varianceFloor": "Variance floor · {{floor}}",
+    "varianceFloorAuto_one": "Variance floor · auto ({{floor}} for {{count}} dump)",
+    "varianceFloorAuto_other": "Variance floor · auto ({{floor}} for {{count}} dumps)",
+    "expectedKeys_one": "Expected keys · at least {{count}}",
+    "expectedKeys_other": "Expected keys · at least {{count}}",
     "stride": "Candidate stride · {{stride}}",
     "scudoReduction": "Scudo heap reduction",
+    "windowsHeapReduction": "Windows heap reduction",
+    "goHeapReduction": "Go heap reduction",
+    "autoMethod": "Method chosen automatically from the dumps",
     "gocryptfsSummary": "Apply the published gocryptfs thresholds and N-sweep.",
     "recipeDetails": "gocryptfs recipe details"
   },
@@ -91,6 +98,8 @@
       "gocryptfsBodyTail": "and upload the gocryptfs oracle on the next step to reproduce both verified hits.",
       "scudoTitle": "Android Scudo (cold boots)",
       "scudoBody": "Pair an Android app's heap chunks across cold boots and verify the candidates against an oracle or capture. Needs .msl dumps from at least 2 runs.",
+      "windowsHeapTitle": "Windows heap (processes)",
+      "windowsHeapBody": "Pair heap blocks of a Windows process (segment heap or NT heap) across dumps and verify the candidates against an oracle or capture. Needs .msl dumps from at least 2 processes.",
       "saveLoadNote": "Recipe save / load / share is planned for a later release; for now the presets above cover the blank starting point, the IMF demo and Android Scudo."
     },
     "dumps": {
@@ -191,6 +200,7 @@
       "searchReduce": "Search-reduce",
       "varianceMode": "Variance",
       "fixedFloor": "Fixed floor",
+      "orderRank": "Floor + ranked by score",
       "bruteForce": "Brute-force",
       "exhaustiveLabel": "Exhaustive (try every candidate even after the first hit)",
       "emitPlugin": "Volatility 3 plugin",
@@ -212,12 +222,52 @@
       "scudoRunTitle": "Start Scudo chunk reduction → verify",
       "scudoNeedsTwoDumps": "The Android Scudo method compares dumps across runs and needs at least 2. Go back to the Dumps step.",
       "scudoNsweepUnsupported": "The N-sweep harness re-folds a positional consensus, so it is not available with the Android Scudo method.",
+      "windowsHeapRunTitle": "Start Windows heap block reduction → verify",
+      "windowsHeapNeedsTwoDumps": "The Windows heap method compares dumps across processes and needs at least 2. Go back to the Dumps step.",
+      "windowsHeapNsweepUnsupported": "The N-sweep harness re-folds a positional consensus, so it is not available with the Windows heap method.",
+      "goHeapRunTitle": "Start Go heap slot reduction → verify",
+      "goHeapNeedsTwoDumps": "The Go heap method compares dumps across separately started processes and needs at least 2. Go back to the Dumps step.",
+      "goHeapNsweepUnsupported": "The N-sweep harness re-folds a positional consensus, so it is not available with the Go heap method.",
       "method": {
         "title": "Reduction method",
+        "auto": "Automatic (recommended)",
+        "autoHint": "The server inspects the dumps and picks the method: Windows heap for Windows process slices with a parsed heap, Go heap for Go processes with readable runtime metadata, positional consensus otherwise. Turning on a plugin, the N-sweep, a region filter or a changed search-reduce setting makes it pick positional consensus.",
+        "autoPositionalNote": "With the automatic method, turning this on (or changing it) makes the run use positional consensus.",
         "positional": "Positional consensus",
         "positionalHint": "Compares the same byte position across dumps. Use it when the layout stays put between runs.",
         "scudo": "Android Scudo (cold boots)",
         "scudoHint": "Pairs heap chunks by allocator signature and content instead of by address, because Scudo re-places every chunk on each run. Needs .msl dumps from at least 2 runs. The region filter chosen when opening the dump does not apply here: this method scans the Scudo heap itself.",
+        "windowsHeap": "Windows heap (processes)",
+        "windowsHeapHint": "Pairs heap blocks by signature and content instead of by address, because each process places its blocks differently. Needs .msl dumps from at least 2 processes. The region filter chosen when opening the dump does not apply here: this method scans the Windows heaps themselves.",
+        "windowsHeapAllocator": {
+          "auto": "Detect segment heap or NT heap per dump",
+          "segment_heap": "Segment heap",
+          "nt_heap": "NT heap"
+        },
+        "goHeap": "Go heap (processes)",
+        "goHeapHint": "Pairs Go heap slots by span across separately started Go processes, then by anchor label and block signature, instead of by address; freed slots are compared too. Needs .msl dumps from at least 2 processes with readable Go runtime metadata. No plugin export, N-sweep, region filter, search-reduce settings or escalation with this method.",
+        "goHeapAllocator": {
+          "auto": "Detect the Go heap per dump",
+          "golang": "Require the Go heap"
+        },
+        "names": {
+          "auto": "Automatic",
+          "positional": "Positional consensus",
+          "scudo": "Android Scudo",
+          "windows_heap": "Windows heap",
+          "go_heap": "Go heap"
+        },
+        "positionalOptions": {
+          "plugin": "plugin export",
+          "nsweep": "N-sweep",
+          "reduce": "changed search-reduce settings",
+          "region_filter": "region filter"
+        },
+        "suggestion": {
+          "autoUses": "Automatic will use: {{method}}",
+          "autoForcedPositional": "These options only work with positional consensus, so the automatic method uses it: {{options}}.",
+          "autoWouldUse": "For these dumps the automatic method would use: {{method}}"
+        },
         "allocatorTitle": "Allocator",
         "allocatorAuto": "Detect on dump 1 and require Scudo",
         "allocatorForce": "Force Scudo (skip detection)",
@@ -226,7 +276,19 @@
       },
       "fields": {
         "minVariance": "min variance",
-        "minVarianceHelp": "Per-byte variance threshold. Higher values keep only very volatile bytes; in the IMF paper 1500 separated real crypto material from noise at N≥20.",
+        "minVarianceHelp": "Per-byte variance threshold. Higher values keep only very volatile bytes. Leave it empty to derive it from the number of dumps (0 up to 5 dumps, 500 at 10, 1500 at 20, 2000 at 30–40, 2500 from 50); in the IMF paper 1500 separated real crypto material from noise at N≥20.",
+        "minVarianceAuto": "auto (from N)",
+        "minVarianceAutoHint_one": "Auto: {{floor}} for {{count}} dump, derived from the dump count.",
+        "minVarianceAutoHint_other": "Auto: {{floor}} for {{count}} dumps, derived from the dump count.",
+        "minVarianceExplicitHint": "Explicit floor. Clear the field to derive it from the dump count.",
+        "expectedKeys": "Expected keys (at least)",
+        "expectedKeysHelp": "The minimum number of distinct keys this run should find. If brute force verifies fewer, escalation runs and keeps every additional key it verifies, so more keys than this may be reported. Empty: escalate only when no key was found.",
+        "expectedKeysUnset": "unset",
+        "expectedKeysHint": {
+          "gocryptfs": "gocryptfs: at least 1 key, the volume master key.",
+          "tls13": "TLS 1.3: at least 2 keys, the client and server application traffic secrets. Exporter, handshake, key-update and ECH secrets are extra.",
+          "ssh": "SSH: at least 2 keys, one per direction. A rekey adds more."
+        },
         "alignment": "alignment",
         "alignmentHelp": "Byte alignment the key must land on. Go's allocator places keys on 8-byte boundaries; most allocators use 8 or 16.",
         "blockSize": "block size",
@@ -263,8 +325,8 @@
       "emitTemplateAnchorHint": "Matches the key's variance anchor on every dump. Fast and works with any oracle, but it does not prove the key itself.",
       "emitTemplateProvenHint": "Inlines the run's first-party format oracle into the plugin so it proves the key on every dump. Needs a built-in format oracle; any other oracle is refused, never silently downgraded to the anchor plugin.",
       "escalate": "Escalation",
-      "escalateEnableLabel": "Escalate when brute-force finds no hit",
-      "escalateHint": "Falls through to a floor-free sweep that tests candidates best-first with the same oracle, and reports one verdict on the results screen. Needs an uploaded oracle file."
+      "escalateEnableLabel": "Escalate when brute force finds no key, or fewer than the expected keys",
+      "escalateHint": "On by default. Falls through to a floor-free sweep that tests candidates best-first with the same oracle and keeps every additional key it verifies, then reports one verdict on the results screen. Needs an uploaded oracle file."
     }
   },
   "oracle": {
@@ -441,6 +503,29 @@
       },
       "totals": "{{regions}} regions, {{bytes}}, {{windows}} candidate windows, {{verified}} verified"
     },
+    "goHeapFunnel": {
+      "title": "Go heap slot verdicts",
+      "scope_one": "Every Go heap slot of dump 1, compared across {{count}} dump.",
+      "scope_other": "Every Go heap slot of dump 1, compared across {{count}} dumps.",
+      "colChunks": "slots",
+      "pairing": "{{paired}} spans paired across processes ({{signature}} by signature, {{content}} by content, {{shift}} by shift), {{labels}} slots paired by anchor label"
+    },
+    "windowsHeapFunnel": {
+      "title": "Windows heap block verdicts",
+      "scope_one": "Every heap block of dump 1, compared across {{count}} dump.",
+      "scope_other": "Every heap block of dump 1, compared across {{count}} dumps.",
+      "colChunks": "blocks",
+      "opaqueTitle": "Not judged (undecoded heap areas)",
+      "opaqueSummary_one": "{{areas}} heap area ({{bytes}}) could not be decoded into blocks. Its bytes were never compared, so they are neither kept nor ruled out.",
+      "opaqueSummary_other": "{{areas}} heap areas ({{bytes}}) could not be decoded into blocks. Their bytes were never compared, so they are neither kept nor ruled out.",
+      "opaqueReason_one": "{{reason}}: {{areas}} area, {{bytes}}",
+      "opaqueReason_other": "{{reason}}: {{areas}} areas, {{bytes}}",
+      "opaqueReasons": {
+        "opaque_range": "Opaque segment-heap range",
+        "lfh_subsegment_undecoded": "LFH subsegment with no placed blocks",
+        "allocation_state_unknown": "Block of unknown allocation state"
+      }
+    },
     "log": {
       "title": "Live oracle log",
       "waiting": "Waiting for events…"
@@ -469,6 +554,8 @@
       "completed": "Pipeline completed.",
       "hitsTitle": "Verified hits ({{count}})",
       "hitSize": "({{size}} B)",
+      "foundByEscalation": "found by escalation",
+      "foundByEscalationTitle": "Only the floor-free escalation sweep verified this key; brute force at the run's floor did not reach it.",
       "openInHex": "Open in hex",
       "opening": "Opening…",
       "openInHexTitle": "Jump to this offset in the hex viewer",
@@ -486,7 +573,11 @@
       "coveragePartial": "Offsets that are not multiples of {{stride}} were never tested, so a hit count is a lower bound, not a total.",
       "warningTitle": "Coverage warning",
       "scudoWarningTitle": "Scudo scan warning",
-      "scudoNoteTitle": "Scudo scan note"
+      "scudoNoteTitle": "Scudo scan note",
+      "windowsHeapWarningTitle": "Windows heap scan warning",
+      "windowsHeapNoteTitle": "Windows heap scan note",
+      "goHeapWarningTitle": "Go heap scan warning",
+      "goHeapNoteTitle": "Go heap scan note"
     },
     "escalation": {
       "title": "Escalation verdict",
@@ -498,8 +589,8 @@
         "INCONCLUSIVE": "Inconclusive"
       },
       "verdictHint": {
-        "RECOVERED": "The oracle accepted a key found at the default variance floor.",
-        "FLOOR_WAS_TOO_HIGH": "The oracle accepted a key, but only below the default variance floor, so the default floor would have missed it.",
+        "RECOVERED": "The oracle accepted a key at or above the floor used ({{floor}}).",
+        "FLOOR_WAS_TOO_HIGH": "The oracle accepted a key, but only below the floor used ({{floor}}), so brute force at that floor would have missed it.",
         "ABSENT": "No candidate was accepted by the oracle. This holds only under the listed reachability assumptions; it does not prove the key is not in memory.",
         "INCONCLUSIVE": "The sweep could not decide, so neither a hit nor an absence is claimed."
       },
@@ -508,19 +599,96 @@
       "reasonOracle": "the oracle failed its own health check",
       "reasonCoverage": "search coverage was too low to judge",
       "tier": "Hit tier: {{tier}}",
-      "assumptionsTitle": "Assumptions this verdict depends on"
+      "assumptionsTitle": "Assumptions this verdict depends on",
+      "noAdditionalLabel": "No additional key",
+      "noAdditionalHint_one": "Brute force had already verified {{count}} key; the floor-free sweep found no additional key. {{verdictHint}}",
+      "noAdditionalHint_other": "Brute force had already verified {{count}} keys; the floor-free sweep found no additional key. {{verdictHint}}",
+      "skipped": "Skipped: brute force already verified enough keys, so the floor-free sweep was not needed."
+    },
+    "verdict": {
+      "title": "Run verdict",
+      "none": "No verdict",
+      "source": "from {{source}}",
+      "sources": {
+        "brute_force": "brute force",
+        "escalate": "escalation"
+      },
+      "keysOfExpected": "{{found}} of at least {{expected}} keys found",
+      "keysFound_one": "{{count}} key found",
+      "keysFound_other": "{{count}} keys found",
+      "reason": "Why: {{reason}}",
+      "warnings": {
+        "keysShort": "Only {{found}} of at least {{expected}} keys found",
+        "manyKeys_one": "Escalation added {{count}} key — check that the oracle rejects wrong keys",
+        "manyKeys_other": "Escalation added {{count}} keys — check that the oracle rejects wrong keys"
+      }
+    },
+    "floor": {
+      "used": "Variance floor used: {{floor}}",
+      "unknown": "not reported",
+      "valueWithSource": "{{floor}} ({{source}})",
+      "source": {
+        "auto_n": "auto, from the dump count",
+        "explicit": "explicit",
+        "classes": "none, byte-class query",
+        "order": "none, variance order"
+      }
+    },
+    "method": {
+      "line": "Method: {{method}}",
+      "lineWithSource": "Method: {{method}} ({{source}})",
+      "sources": {
+        "explicit": "chosen",
+        "auto": "picked automatically"
+      }
+    },
+    "heapPolicy": {
+      "line": "Heap policy: {{policy}}",
+      "lineWithSource": "Heap policy: {{policy}} ({{source}})",
+      "unknown": "not reported",
+      "sources": {
+        "explicit": "chosen",
+        "auto_floor0": "automatic, variance floor 0",
+        "default": "default"
+      },
+      "fallback": "{{retested}} and {{added}}.",
+      "fallbackRetested_one": "Fallback re-tested {{count}} candidate ({{bytes}}) the user-data filter removed",
+      "fallbackRetested_other": "Fallback re-tested {{count}} candidates ({{bytes}}) the user-data filter removed",
+      "fallbackKeysAdded_one": "added {{count}} key",
+      "fallbackKeysAdded_other": "added {{count}} keys",
+      "fallbackTruncated": "The re-test was truncated.",
+      "fallbackTruncatedBudget_one": "The re-test was truncated at its budget of {{count}} candidate.",
+      "fallbackTruncatedBudget_other": "The re-test was truncated at its budget of {{count}} candidates."
+    },
+    "oracleRefusal": {
+      "title": "Oracle refused: no keys were searched",
+      "body": "The oracle failed its self-test before the sweep, so brute force tested no candidates. No keys and no plugin were produced.",
+      "checks": {
+        "negatives": "It accepted random decoys, so any \"hit\" it reported would be meaningless.",
+        "deterministic": "It gave different answers for the same candidate.",
+        "positive": "It rejected the known-good positive control."
+      },
+      "detail": "Detail: {{detail}}",
+      "fix": "Fix the oracle so it rejects wrong keys and answers consistently, then run again."
     },
     "emitRefusal": {
       "title": "Plugin not emitted",
       "codes": {
         "pipeline.emit.proven_needs_format_oracle": "A proven plugin needs a built-in format oracle, and this run uses a different oracle. No plugin was written. Switch the template to Anchor, or use a first-party format oracle.",
-        "pipeline.emit.proven_synthesis_refused": "The proven plugin could not be synthesized for this hit. No plugin was written."
+        "pipeline.emit.proven_synthesis_refused": "The proven plugin could not be synthesized for this hit. No plugin was written.",
+        "pipeline.emit.oracle_unhealthy": "No plugin was written: the oracle failed its self-test before the sweep, so no key was verified."
       },
       "unknown": "The plugin was refused ({{code}}): {{message}}"
     }
   },
   "scudo": {
     "pluginUnsupported": "Volatility 3 plugin generation is not supported yet with the Android Scudo method. A plugin is built from the per-byte variance around a hit, and this method compares whole heap chunks across runs instead of byte positions, so that data is not available."
+  },
+  "goHeap": {
+    "pluginUnsupported": "Volatility 3 plugin generation is not supported yet with the Go heap method. A plugin is built from the per-byte variance around a hit along the reference's address space, and this method compares Go heap slots paired across processes instead, so that data is not available."
+  },
+  "windowsHeap": {
+    "pluginUnsupported": "Volatility 3 plugin generation is not supported yet with the Windows heap method. A plugin is built from the per-byte variance around a hit, and this method compares whole heap blocks across processes instead of byte positions, so that data is not available."
   },
   "results": {
     "artifacts": {

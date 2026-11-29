@@ -635,7 +635,9 @@ describe("pipeline-store v1 -> v2 stride migration", () => {
     expect(s.form.oracleId).toBe("oracle-abc");
     expect(s.form.pcapPath).toBe("/caps/session.pcap");
     expect(s.form.reduce.min_variance).toBe(1500.0);
-    expect(s.form.reduce.order).toBe("offset");
+    // An order the blob never stored takes the current default ("rank"):
+    // only an explicit choice is a user decision worth keeping.
+    expect(s.form.reduce.order).toBe("rank");
     // --alignment is a different knob from --stride and must not be touched.
     expect(s.form.reduce.alignment).toBe(8);
     expect(s.stage).toBe("thresholds");
@@ -653,7 +655,7 @@ describe("pipeline-store v1 -> v2 stride migration", () => {
     seedV1();
     await usePipelineStore.persist.rehydrate();
     const stored = JSON.parse(localStorage.getItem(KEY) as string);
-    expect(stored.version).toBe(3);
+    expect(stored.version).toBe(4);
     expect(stored.state.form.bruteForce.stride).toBe(1);
     expect(stored.state.form.oracleId).toBe("oracle-abc");
   });
@@ -1208,5 +1210,41 @@ describe("reducePipelineEvent Scudo search_reduce", () => {
 
   it("defaults to the positional method", () => {
     expect(usePipelineStore.getState().form.scudo).toBeNull();
+  });
+});
+
+describe("reducePipelineEvent Windows heap search_reduce", () => {
+  const OPAQUE = { areas: 2, bytes: 8192, by_reason: { lfh_encoded: { areas: 2, bytes: 8192 } } };
+  const SUMMARY = {
+    source: "search-reduce:winheap" as const,
+    method: "windows_heap" as const,
+    num_regions: 1,
+    num_dumps: 2,
+    reference_dump: "/dumps/a.msl",
+    funnel: { signature_unique: { chunks: 1, bytes: 48 } },
+    totals: { regions: 1, bytes: 48, key_sizes: [32], stride: 1, windows: 17 },
+    not_judged: { chunks: 0, bytes: 0 },
+    opaque: OPAQUE,
+    diagnostics: [{ code: "winheap.opaque", message: "2 areas undecoded", severity: "warning" }],
+  };
+
+  it("keeps the verdict summary apart from the Scudo one", () => {
+    const patch = reducePipelineEvent(
+      baseState(),
+      event("stage_end", { stage: "search_reduce", extra: SUMMARY }),
+    );
+    expect(patch.windowsHeapSummary).toEqual(SUMMARY);
+    expect(patch).not.toHaveProperty("scudoSummary");
+  });
+
+  it("starts every new run without a summary", () => {
+    const PRISTINE = usePipelineStore.getState();
+    try {
+      usePipelineStore.setState({ windowsHeapSummary: SUMMARY });
+      usePipelineStore.getState().setTaskId("next-task");
+      expect(usePipelineStore.getState().windowsHeapSummary).toBeNull();
+    } finally {
+      usePipelineStore.setState(PRISTINE, true);
+    }
   });
 });

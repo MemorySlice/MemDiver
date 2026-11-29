@@ -6,13 +6,16 @@ Usage::
     vol -p <vol3plugins> -f image.lime memdiver.ssh.SSHKeys --pid 9929  # a Linux image
     vol -p <vol3plugins> -f image.lime memdiver.ssh.SSHKeys            # every ssh/sshd/dropbear
     vol -p <vol3plugins> -f image.lime memdiver.ssh.SSHKeys --comm sshd python3 --pid 9929
+    vol -p <vol3plugins> -f win10.raw memdiver.ssh.SSHKeys --pid 9212   # a Windows x64 image
 
 The default selection on an image is every task named like an OpenSSH/Dropbear/wolfSSH server
 (``sshd``, ``sshd-session``, ``dropbear``, ...) or client (``ssh``, ``dbclient``, ``scp``,
 ``sftp``). A library client or server runs under its program's name (Paramiko under
 ``python3``, a libssh program under its own): select it with ``--pid`` or ``--comm NAME...``
 (exact task names; ``--pid`` and ``--comm`` together select a union, and ``--comm`` replaces
-the default set).
+the default set). On a Windows x64 image the same selection applies to the image names, with
+or without ``.exe`` (``ssh.exe``, ``sshd.exe``); each process is read from its VADs
+(``memdiver.windows_scope``).
 
 Each row is one key, IV or MAC key with its ``Tier`` and ``Proven`` verdict
 (``ssh_engine`` documents the tiers):
@@ -122,6 +125,10 @@ class SSHKeys(packet_dump.PacketDumpMixin, interfaces.plugins.PluginInterface):
         comms = list(self.config.get("comm", None) or [])
         if not comms:
             return process_scope.targets(self.context, self.config, "memdiver.ssh", is_ssh_process)
+        if process_scope.is_windows_image(self.context, self.config):
+            pids = list(self.config.get("pid", None) or [])
+            return process_scope.windows_pid_targets(self.context, self.config, "memdiver.ssh",
+                                                     pids, comms, is_ssh_process)
         base = process_scope.base_layer(self.context, self.config)
         kernel = process_scope.kernel_module(self.context, self.config)
         if self.context.layers[base].metadata.get("msl") or kernel is None:

@@ -11,6 +11,7 @@ from memdiver.core.service_errors import (
     FileNotFoundServiceError,
 )
 from memdiver.core.service_result import Diagnostic, Severity
+from memdiver.engine.candidate_pipeline import DEFAULT_CANDIDATE_ORDER
 
 from ._pipeline_heap import (
     allocator_for_policy,
@@ -197,7 +198,7 @@ def analyze_candidates(
     density_threshold: float = 0.5,
     entropy_window: int = 32,
     entropy_threshold: float = 4.5,
-    order: str = "offset",
+    order: str = DEFAULT_CANDIDATE_ORDER,
     max_returned: int = DEFAULT_MAX_RETURNED_REGIONS,
     normalize: bool = False,
     project_id: str = "",
@@ -237,8 +238,8 @@ def analyze_candidates(
     KEY_CANDIDATE-only query returns fragments from INSIDE the key instead of
     the key. ``min_variance`` is left to resolve against ``classes``
     (:func:`~memdiver.engine.candidate_pipeline.reduce_search_space` — ``None``
-    means the historical 3000.0 floor only when no class is named, 0.0 when one
-    is), so a class query is never silently re-narrowed by the float floor it
+    means the N-scaled ``default_floor_for_n`` floor only when no class is
+    named, 0.0 when one is), so a class query is never silently re-narrowed by the float floor it
     just widened. Pass a float to override.
 
     An EMPTY result is not an error. Most byte positions in a process are

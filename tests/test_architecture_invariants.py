@@ -1096,6 +1096,12 @@ _MCP_TOOL_PRODUCERS = {
     "vol3_discover": "discover_keys_result",
     # L2's one-call pipeline. Mirrors its producer 1:1 (minus on_progress / is_cancelled).
     "pipeline_run": "pipeline_run",
+    # The Windows heap-block reduction and the method suggestion. Both mirror
+    # their producer 1:1 (minus the hooks / resolved key material).
+    "search_reduce_windows_heap": "search_reduce_windows_heap",
+    "suggest_pipeline_method": "suggest_pipeline_method",
+    # Its Go heap-slot twin (pipeline.search_reduce_go_heap), same 1:1 mirror.
+    "search_reduce_go_heap": "search_reduce_go_heap",
     # The capture-adapter pair (pcap.protocols / pcap.verify_candidate). Both
     # live in app.tools_pcap_capture (see producer_modules below) and mirror
     # their producer 1:1, so they need no _MCP_ALLOWED_OMISSIONS entry.
@@ -1140,12 +1146,14 @@ def test_mcp_pipeline_tools_expose_all_producer_params():
     pytest.importorskip("mcp")
     from memdiver.app import (
         experiment_orchestration,
+        goheap_reduce,
         tools_consensus,
         tools_inspect,
         tools_pipeline,
         tools_discover,
         tools_pcap_capture,
         tools_pipeline_run,
+        tools_pipeline_windows,
         tools_sibling_diff,
     )
     from memdiver.mcp_server.server import create_server
@@ -1164,6 +1172,9 @@ def test_mcp_pipeline_tools_expose_all_producer_params():
         "sibling_diff_result": tools_sibling_diff,
         "discover_keys_result": tools_discover,
         "pipeline_run": tools_pipeline_run,
+        "search_reduce_windows_heap": tools_pipeline_windows,
+        "suggest_pipeline_method": tools_pipeline_windows,
+        "search_reduce_go_heap": goheap_reduce,
         "capture_protocols_result": tools_pcap_capture,
         "capture_verify_result": tools_pcap_capture,
     }

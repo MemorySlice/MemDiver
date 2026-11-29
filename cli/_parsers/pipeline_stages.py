@@ -1,6 +1,9 @@
 """Register candidate analysis, reduction, verification, and export stages."""
 
+import argparse
+
 from memdiver.app.tools_pipeline import DEFAULT_MAX_RETURNED_REGIONS, DEFAULT_RESOURCE_TYPE
+from memdiver.app.vocabulary import CANDIDATE_ORDERS, DEFAULT_CANDIDATE_ORDER, DEFAULT_ESCALATE
 # Same reasoning for --neighborhood-pad: the flag must advertise the SAME pad
 # the engine applies, so it imports the canonical constant instead of repeating
 # the literal (this file used to be one of four places holding a bare 64).
@@ -33,27 +36,33 @@ def add_pipeline_stage_parsers(sub) -> None:
     sr = sub.add_parser(
         "search-reduce",
         help="Reduce candidate set: variance → alignment → entropy "
-             "(generic/Welford), or an Android Scudo heap session",
+             "(generic/Welford), or an Android Scudo / Windows heap session",
         parents=[_decrypt_parent_parser()],
     )
     sr.add_argument("--state", required=True,
                     help="Path to a consensus state JSON: a generic (Welford) "
-                         "session, or an Android Scudo collect session "
-                         "(consensus-begin --allocator scudo/auto). The state's "
+                         "session, an Android Scudo collect session "
+                         "(consensus-begin --allocator scudo/auto), a Windows "
+                         "heap collect session (consensus-begin --allocator "
+                         "windows_heap) or a Go heap collect session "
+                         "(consensus-begin --allocator go_heap). The state's "
                          "kind selects the pipeline.")
     sr.add_argument("--reference-dump", required=True,
                     help="One dump file used for per-region entropy sampling "
                          "(generic), or the dump brute-force will read and whose "
-                         "flat 'vas' offsets the regions are in (Scudo; must be "
-                         "one of the collected dumps)")
+                         "flat 'vas' offsets the regions are in (Scudo / Windows "
+                         "heap; must be one of the collected dumps)")
     sr.add_argument("--alignment", type=int, default=8)
     sr.add_argument("--block-size", type=int, default=32)
     sr.add_argument("--density-threshold", type=float, default=0.5)
-    sr.add_argument("--min-variance", type=float, default=3000.0,
-                    help="Variance floor for candidate regions (default 3000). "
-                         "The output's 'recommended_floor' is a data-driven "
-                         "suggestion to consider here (0.0 = too few dumps / no "
-                         "crypto component: keep everything).")
+    sr.add_argument("--min-variance", type=float, default=None,
+                    help="Variance floor for candidate regions. Left unset it "
+                         "scales with the dump count N (0 for N<=5, 500 at 10, "
+                         "1500 at 20, 2000 at 30 and 40, 2500 for N>=50, linear in "
+                         "between), or is 0 when --classes is given. The output's "
+                         "'recommended_floor' is a data-driven suggestion to "
+                         "consider here (0.0 = too few dumps / no crypto "
+                         "component: keep everything).")
     sr.add_argument("--entropy-window", type=int, default=32)
     sr.add_argument("--entropy-threshold", type=float, default=4.5)
     sr.add_argument("--min-region", type=int, default=16)
@@ -62,12 +71,16 @@ def add_pipeline_stage_parsers(sub) -> None:
     sr.add_argument("--classes",
                     help="Comma-separated ByteClass bands to keep: invariant, "
                          "structural, pointer, key_candidate. Applied IN "
-                         "ADDITION to --min-variance, whose 3000 default "
-                         "already excludes everything below key_candidate — "
-                         "pass --min-variance 0 with a multi-class query.")
-    sr.add_argument("--order", choices=("offset", "rank"), default="offset",
-                    help="Order of the emitted regions (default offset). Every "
-                         "region carries 'rank' and 'score' either way.")
+                         "ADDITION to an explicit --min-variance; left unset, "
+                         "the floor is 0 so the class query is the cut.")
+    sr.add_argument("--order", choices=CANDIDATE_ORDERS, default=DEFAULT_CANDIDATE_ORDER,
+                    help="Order of the emitted regions (default rank: the "
+                         "variance floor stays and the strongest regions come "
+                         "first; 'offset' keeps the floor in offset order). "
+                         "'variance' lists them by descending mean variance and "
+                         "sets the variance floor to 0 (--min-variance is "
+                         "ignored). Every region carries 'rank' and 'score' "
+                         "either way.")
     sr.add_argument("--key-sizes", default="32",
                     help="Scudo session only: comma-separated key sizes for the "
                          "reported window estimate (never filters; default 32, "
@@ -107,8 +120,9 @@ def add_pipeline_stage_parsers(sub) -> None:
                          "bands over key_candidate alone.")
     ac.add_argument("--min-variance", type=float, default=None,
                     help="Variance floor. Left unset it resolves against "
-                         "--classes: 3000 with no class named, 0 with one, so a "
-                         "class query is not silently re-narrowed by this floor.")
+                         "--classes: scaled with the dump count N with no class "
+                         "named (0 for N<=5 up to 2500 for N>=50), 0 with one, so "
+                         "a class query is not silently re-narrowed by this floor.")
     ac.add_argument("--min-region", type=int, default=16)
     ac.add_argument("--max-region", type=int, default=0,
                     help="Drop regions LONGER than this many bytes (0 = unbounded)")
@@ -117,7 +131,7 @@ def add_pipeline_stage_parsers(sub) -> None:
     ac.add_argument("--density-threshold", type=float, default=0.5)
     ac.add_argument("--entropy-window", type=int, default=32)
     ac.add_argument("--entropy-threshold", type=float, default=4.5)
-    ac.add_argument("--order", choices=("offset", "rank"), default="rank",
+    ac.add_argument("--order", choices=("offset", "rank"), default=DEFAULT_CANDIDATE_ORDER,
                     help="Order of the emitted regions (default rank, best "
                          "first). Every region carries 'rank' and 'score' "
                          "either way.")
@@ -196,7 +210,9 @@ def add_pipeline_stage_parsers(sub) -> None:
     ns.add_argument("--alignment", type=int, default=8)
     ns.add_argument("--block-size", type=int, default=32)
     ns.add_argument("--density-threshold", type=float, default=0.5)
-    ns.add_argument("--min-variance", type=float, default=3000.0)
+    ns.add_argument("--min-variance", type=float, default=None,
+                    help="Variance floor. Left unset it scales with each swept "
+                         "N (0 for N<=5 up to 2500 for N>=50).")
     ns.add_argument("--entropy-window", type=int, default=32)
     ns.add_argument("--entropy-threshold", type=float, default=4.5)
     ns.add_argument("--min-region", type=int, default=16)
@@ -227,10 +243,12 @@ def add_pipeline_stage_parsers(sub) -> None:
     ns.add_argument("--stride", type=int, default=1,
                     help="Candidate offset step in bytes. Only offsets that are multiples of the stride are tested, so a secret that is not stride-aligned is never reached; the default 1 walks every offset (full coverage). Raise it to trade coverage for speed (default: 1)")
     ns.add_argument("--first-hit", action="store_true")
-    ns.add_argument("--escalate", action="store_true",
+    ns.add_argument("--escalate", action=argparse.BooleanOptionalAction,
+                    default=DEFAULT_ESCALATE,
                     help="If no checkpoint finds a hit, run a floor-free "
                          "descending-variance sweep once at the terminal N "
-                         "(reuses the in-memory variance; no re-fold)")
+                         "(reuses the in-memory variance; no re-fold). On by "
+                         "default; --no-escalate turns it off")
     ns.add_argument("--escalate-oracle-budget", type=int, default=None,
                     help="Optional cap on oracle calls during escalation "
                          "(default: exhaustive)")

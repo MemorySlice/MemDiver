@@ -54,6 +54,7 @@ __all__ = [
     "save_heap_npz", "load_heap_npz", "FREED_STATE_VALUES",
     "STATUS_OK", "STATUS_NO_VA", "STATUS_EMPTY", "STATUS_ERROR",
     "STATUS_UNSUPPORTED", "DumpHeapProjection", "project_dump_heap",
+    "project_dump_heap_via",
     "assemble_heap", "has_va_map",
 ]
 
@@ -786,7 +787,25 @@ def project_dump_heap(source: Any, slab_size: int, allocator: str, *,
     accepts (a concrete name or ``"auto"``). Analysis errors propagate; the
     caller decides how to report them.
     """
-    smap = _flat_map(source, int(slab_size))
+    return _project_through(source, _flat_map(source, int(slab_size)), allocator, index)
+
+
+def project_dump_heap_via(source: Any, va_runs: Sequence[Tuple[int, int, int]],
+                          allocator: str, *, index: int = 0,
+                          ) -> Tuple[Optional[DumpHeapProjection], Dict[str, Any]]:
+    """:func:`project_dump_heap` through explicit ``(va, length, slab_offset)`` runs.
+
+    For an aligned (``.msl`` module+offset) slab, whose VA -> slab map is the
+    dump's own layout rows rather than its flat view -- e.g. the reference
+    ranges of :meth:`MslIncrementalBuilder.reference_locations`.
+    """
+    smap = (_SlabMap.build([int(r[0]) for r in va_runs], [int(r[2]) for r in va_runs],
+                           [int(r[1]) for r in va_runs]) if va_runs else None)
+    return _project_through(source, smap, allocator, index)
+
+
+def _project_through(source: Any, smap: Optional[_SlabMap], allocator: str,
+                     index: int) -> Tuple[Optional[DumpHeapProjection], Dict[str, Any]]:
     if smap is None or smap.is_empty:
         record = _dump_record(index, source, None)
         record["status"] = STATUS_NO_VA

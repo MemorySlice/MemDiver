@@ -440,6 +440,24 @@ C-ROB1     Robustness matrix, public subset (``scripts/vol3_matrix.py``): every 
            exit, timeout or silent empty result), and no ``proven`` row on a capture whose
            sidecar lacks the plugin's target feature (negative controls). The ~20-image
            corpus is not in the gate (see COMPATIBILITY.md).
+C-XOS1     Optional, ``MEMDIVER_WINDOWS_CORPUS`` (private, not published; unset it skips).   corpus
+           Six Windows 11 ARM64 ``ssh.exe`` minidumps (segment heap; 3 chacha20-poly1305,
+           3 aes256-ctr + hmac-sha2-256), each ``memdiver import``-ed to a ``.msl``: under
+           both trees ``memdiver.ssh`` proves exactly the pinned keys of both directions
+           from memory alone (``oracle:packet-residue`` / ``oracle:derived-state``); each
+           proven key re-verifies without MemDiver oracle code (a Poly1305-valid packet with
+           ``cryptography``; a resident AES-256 key schedule; resident HMAC midstates), a
+           one-bit-off key matches nothing, and a plugin learned on the other dumps of its
+           cipher set proves the held-out dump (nothing on the other set). No keylog ground
+           truth: self-consistency plus that independent re-check.
+C-XOS2     Optional, same corpus; image rows also need ``MEMDIVER_WINDOWS_IMAGE``.          corpus
+           Four Windows 10 x64 22H2 ``ssh.exe`` minidumps (NT heap with LFH,
+           chacha20-poly1305): the C-XOS1 rows per dump; blind ``memdiver vol3 discover``
+           over the four slices recovers all 8 keys (by ``key_id``); a plugin learned on
+           three proves the fourth. Image rows (raw x64 image of the same machine, taken
+           while the four sessions were live): stock ``windows.pslist`` lists the four PIDs,
+           ``memdiver.ssh --pid P`` proves 2/2 per PID (scope ``process:P``), and the
+           held-out plugin proves its keys via ``--pid`` on the image.
 =======================================================================================  ======
 
 Environment
@@ -456,6 +474,9 @@ Environment
   (C-SSH1 Tier A part).
 * ``MEMDIVER_WG_GO_CORPUS``: the WireGuard rig's ``archive`` directory (``run_*/<role>/{dumps,
   keylogs}``, see ``tests/_wg_go_corpus.py``; C-WGGO1 corpus part).
+* ``MEMDIVER_WINDOWS_CORPUS``: private Windows ``ssh.exe`` minidumps (``win11_arm64/{chacha,aes}/``,
+  ``win10_x64/``; C-XOS1, C-XOS2). ``MEMDIVER_WINDOWS_IMAGE``: the Win10 x64 raw image, its ISF
+  in ``symbols/`` beside it (C-XOS2 image rows). Both optional; unset, those rows skip.
 
 Every vol run gets a fresh, pre-created ``--cache-path`` (one per tree and image per session).
 """
@@ -3032,7 +3053,7 @@ def test_claim_of_labels_every_gate_claim(request):
         assert {label["claim"].split("/")[0] for label in labels} >= {
             "C-MSL1", "C-SIB1", "C-SIB2", "C-MOUNT1", "C-SYN2", "C-KR1", "C-FS3", "C-EC1", "C-EC2", "C-WGGO2",
             "C-WG4", "C-SIB5", "C-EXT1", "C-SSH3", "C-SSH4", "C-SSH5", "C-PKT1", "C-SCAN1", "C-DISC1", "C-SSH6",
-            "C-SSH7"}
+            "C-SSH7", "C-XOS1", "C-XOS2"}
         wg4 = {label["claim"] for label in labels if label["claim"].startswith("C-WG4")}
         assert wg4 == {"C-WG4/" + _case_id(stem) for stem in WG4_STEMS} and len(wg4) == 6
 
@@ -5661,3 +5682,670 @@ def test_disc1_scoring_names_live_keys_and_counts_a_foreign_key_as_false():
               "Detail": "d"}, {"Proven": "oracle:derived-state", "Scope": "process:8", "KeyHex": foreign.hex(),
                                "Detail": "d"}, {"Proven": "unverified", "Scope": "process:8", "KeyHex": foreign.hex()}]
     assert _disc1_cross_score(cross, members) == ({(8, "enc_c2s")}, [(8, "d")])
+
+
+# --------------------------------------------------------------------------- C-XOS1 / C-XOS2 (Windows ssh.exe, private corpus)
+#
+# Optional, like C-SSH5: unset, every row skips; set but missing a file, it is a corpus gap. Layout of
+# ``MEMDIVER_WINDOWS_CORPUS`` (Task Manager minidumps of OpenSSH_for_Windows ssh.exe, named as captured):
+#     win11_arm64/chacha/ssh_session{1,2,3}_pid{336,7688,4960}.DMP          C-XOS1, chacha20-poly1305
+#     win11_arm64/aes/ssh_session{1,2,3}_aes_pid{10568,1440,8800}.DMP       C-XOS1, aes256-ctr + hmac-sha2-256
+#     win10_x64/ssh_session{1,2,3,4}_pid{9212,796,6128,5996}.DMP            C-XOS2, chacha20-poly1305
+# ``MEMDIVER_WINDOWS_IMAGE`` (separate, the 33 GB image rows): the Win10 x64 raw image holding those four
+# ssh.exe processes, with its Windows ISF in ``symbols/`` beside it
+# (``symbols/windows/ntkrnlmp.pdb/<GUID>-1.json.xz``). No guest ground truth (no keylog was captured):
+# every key is proven from memory alone and pinned here as its sha256, never as bytes.
+
+WINDOWS_CORPUS_ENV = "MEMDIVER_WINDOWS_CORPUS"
+WINDOWS_IMAGE_ENV = "MEMDIVER_WINDOWS_IMAGE"
+XOS_PROCESS = "ssh.exe"
+XOS_ORACLE = {"chacha": "oracle:packet-residue", "aes": "oracle:derived-state"}
+XOS_DIRECTIONS = ("c2s", "s2c")
+XOS_DUMP_PID = re.compile(r"_pid(\d+)\.DMP$")
+XOS_DISCOVER_TIMEOUT_S = 3600
+#: The shipped prover's residue budget for the controls: large enough that no one-bit-off key passes only
+#: because the search ran out of time (the controls assert the budget was not spent).
+XOS_CONTROL_BUDGET_S = 600.0
+#: ``{case: (corpus-relative dump, cipher set, {(direction, kind): sha256 of the proven key})}``, measured
+#: 2026-11-29 under 2.27.0 and 2.28.2 (identical rows); AES dumps also prove both HMAC-SHA2-256 keys.
+XOS1_DUMPS = {
+    "chacha-pid336": ("win11_arm64/chacha/ssh_session1_pid336.DMP", "chacha", {
+        ("c2s", "key"): "df5e1e2d59e5072378d94e9db020cec84301d269e9cf1f6189f156425e1683cf",
+        ("s2c", "key"): "4a1a900ff3286dccf8b5ab914b7f70c3d4281091caa4ff587043da45704e8dd8"}),
+    "chacha-pid7688": ("win11_arm64/chacha/ssh_session2_pid7688.DMP", "chacha", {
+        ("c2s", "key"): "b1efa06bcfaa7133313b5efefd22f4581ebc329f1b944dd538826a32315371de",
+        ("s2c", "key"): "3945913200ae6cd48fa50188c979d6465f147ae0d7c0688c946f13d4ff36ac32"}),
+    "chacha-pid4960": ("win11_arm64/chacha/ssh_session3_pid4960.DMP", "chacha", {
+        ("c2s", "key"): "d658cfe2f8572a1683c366226542fd416a167e1334aa1876fb532c02ab5fe25c",
+        ("s2c", "key"): "e4937dddf37f0d4bbb6300fab6a84c8639d5876cd8ea797086c4453b8335fe8b"}),
+    "aes-pid10568": ("win11_arm64/aes/ssh_session1_aes_pid10568.DMP", "aes", {
+        ("c2s", "key"): "2bad34b4d9dd5a17b93edca39c3ef7873ec0876c44dd3b332c0af2d3ff7bf533",
+        ("c2s", "mac"): "3fceec653d51c5bd947e8443fb97274bbd02639ca96d63ca20b05c84584a0cdc",
+        ("s2c", "key"): "73da81b18015c228af0429fda89621590938ed7e7355ce01ab8d5ab5c8a56212",
+        ("s2c", "mac"): "791c72487af11640c4d3d941eee69de63dca1f57f90278022453727b697ef0c0"}),
+    "aes-pid1440": ("win11_arm64/aes/ssh_session2_aes_pid1440.DMP", "aes", {
+        ("c2s", "key"): "a449dac417a9a4947de2f523e421957d5a74096d356f5a21fd3553ffa2b77776",
+        ("c2s", "mac"): "5f4b85d61ea266e4924cccc9ca4e54c889fa92aff143d280fe12463ea64d50be",
+        ("s2c", "key"): "92e861a34deea1d111c501a9ff226f404b50fbc2678a25ac1562f42b328d1ef9",
+        ("s2c", "mac"): "099af96ba7da36fb3459335108e222f57d49b0fb2084c0562b0f50d4e5698118"}),
+    "aes-pid8800": ("win11_arm64/aes/ssh_session3_aes_pid8800.DMP", "aes", {
+        ("c2s", "key"): "293b3d908c204b41c32b3d5b1324816b33e58d4cc83282c6b9d8583f79022ddc",
+        ("c2s", "mac"): "3af576621eadf2a25e93b4e3cb80871b472a20d1ca369174189493c00c7992db",
+        ("s2c", "key"): "b704886ef25ed5c557e2b40a7858c1353a435ea84837ad24f33c81e58b20fcc2",
+        ("s2c", "mac"): "319a475c5c5567a44eadfd275de34ba46042e4bac02c301ebbcbb907784ff9cf"}),
+}
+XOS2_DUMPS = {
+    "pid9212": ("win10_x64/ssh_session1_pid9212.DMP", "chacha", {
+        ("c2s", "key"): "e076a746c8680b3276a7494e457ca0fcf2b0a25a451c4d095910f56af03c25ac",
+        ("s2c", "key"): "fdd44bd93cfdb8d9b0ad1a28f4d75527c8a48e1bef175f555cc88e36024d2667"}),
+    "pid796": ("win10_x64/ssh_session2_pid796.DMP", "chacha", {
+        ("c2s", "key"): "f8ec9f4cc7f8bafa82ae6e82205994c6b3c0f688eebd1b3621fa49d7d43b03da",
+        ("s2c", "key"): "c9cac8e508cc1914c4e448a81b7596626057fb7eed99f033e13d5919112cc60c"}),
+    "pid6128": ("win10_x64/ssh_session3_pid6128.DMP", "chacha", {
+        ("c2s", "key"): "766da1de1013615fbb777b2c9eeb4527e2c54efc76e54cccd8078c16b93ff43e",
+        ("s2c", "key"): "3ae7942418be3ed898df747b1f175fdb3ce25b00d831b2b179c733b5617f3afd"}),
+    "pid5996": ("win10_x64/ssh_session4_pid5996.DMP", "chacha", {
+        ("c2s", "key"): "d38a73607600dc7e0bdc8fa0a42aa121d822f5ed1e7db8bbabc85550027caec6",
+        ("s2c", "key"): "9e5aa05dbebddd402972eb6d0f4620672465806649f1be3de6aaa43a72b3031d"}),
+}
+XOS_DUMPS = {"C-XOS1": XOS1_DUMPS, "C-XOS2": XOS2_DUMPS}
+
+
+@pytest.fixture(scope="session")
+def xos(tmp_path_factory):
+    """Session memo of C-XOS1/C-XOS2: the imported ``.msl`` slices, re-checks and synthesized plugins."""
+    return {"work": tmp_path_factory.mktemp("xos"), "memo": {}}
+
+
+def _xos_memo(xos, key, make):
+    if key not in xos["memo"]:
+        xos["memo"][key] = make()
+    return xos["memo"][key]
+
+
+def _xos_dump(relative: str) -> Path:
+    """The dump in ``MEMDIVER_WINDOWS_CORPUS``: unset skips (optional corpus); set but missing is a gap."""
+    root = os.environ.get(WINDOWS_CORPUS_ENV, "")
+    if not root:
+        _optional_corpus_missing(WINDOWS_CORPUS_ENV, "Windows minidump")
+    path = Path(root) / relative
+    if not path.is_file():
+        _optional_corpus_missing(WINDOWS_CORPUS_ENV, relative)
+    return path
+
+
+def _xos_image() -> tuple:
+    """``(raw image, symbols dir)`` of ``MEMDIVER_WINDOWS_IMAGE`` (its own optional variable)."""
+    raw = Path(os.environ.get(WINDOWS_IMAGE_ENV, "") or "/nonexistent")
+    if not os.environ.get(WINDOWS_IMAGE_ENV, ""):
+        _optional_corpus_missing(WINDOWS_IMAGE_ENV, "Windows image")
+    if not raw.is_file() or not (raw.parent / "symbols" / "windows").is_dir():
+        _optional_corpus_missing(WINDOWS_IMAGE_ENV, "raw image with symbols/windows/ beside it")
+    return raw, raw.parent / "symbols"
+
+
+def _xos_pid(relative: str) -> int:
+    return int(XOS_DUMP_PID.search(relative).group(1))
+
+
+def _xos_msl(xos, relative: str) -> Path:
+    """``memdiver import <dump> -o <slice>.msl`` (once per session; MemDiver-side, the same for every tree)."""
+    dump = _xos_dump(relative)
+
+    def make():
+        out = xos["work"] / "msl" / (dump.stem + ".msl")
+        out.parent.mkdir(exist_ok=True)
+        env = {k: v for k, v in os.environ.items() if k not in SCRUBBED_ENV}
+        done = subprocess.run([sys.executable, "-m", "memdiver.cli", "import", str(dump), "-o", str(out), "-y"],
+                              capture_output=True, text=True, env=env, timeout=VOL_TIMEOUT_S)
+        assert done.returncode == 0 and out.is_file(), (dump.name, done.stderr[-2000:])
+        return out
+    return _xos_memo(xos, ("msl", relative), make)
+
+
+def _xos_sha(key_hex: str) -> str:
+    return hashlib.sha256(bytes.fromhex(key_hex)).hexdigest()
+
+
+def _xos_proven(rows: list) -> list:
+    return [r for r in rows if str(r["Proven"]).startswith("oracle:")]
+
+
+def _xos_digests(rows: list) -> dict:
+    """``{(direction, kind): sha256}`` of the proven rows; one key per direction and kind."""
+    found = {}
+    for row in _xos_proven(rows):
+        found.setdefault((row["Direction"], row["Kind"]), set()).add(_xos_sha(row["KeyHex"]))
+    assert all(len(v) == 1 for v in found.values()), {k: len(v) for k, v in found.items()}
+    return {k: next(iter(v)) for k, v in found.items()}
+
+
+def _xos_assert_ssh_rows(rows: list, pins: dict, cipher: str, scope: str) -> None:
+    """Exactly the pinned keys, proven by the cipher's memory-only oracle, in ``ssh.exe``; the rest is IVs."""
+    proven = _xos_proven(rows)
+    assert _xos_digests(rows) == pins, sorted("%s/%s %s" % (d, k, s[:8]) for (d, k), s in _xos_digests(rows).items())
+    assert len(proven) == len(pins)
+    assert all(r["Proven"] == XOS_ORACLE[cipher] and r["Process"] == XOS_PROCESS and r["Scope"] == scope
+               for r in proven), [(r["Proven"], r["Process"], r["Scope"]) for r in proven]
+    assert all(r["Kind"] == "iv" and r["Proven"] == "unverified" for r in rows if r not in proven), [
+        (r["Kind"], r["Proven"]) for r in rows if r not in proven]
+
+
+# -- the independent re-check: ``cryptography`` (Poly1305/ChaCha20) and stdlib-checked SHA-256 / FIPS-197 code
+#    written here, on the slice's own bytes; no MemDiver oracle code
+
+
+def _xos_icbrt(value: int) -> int:
+    low, high = 0, 1 << ((value.bit_length() + 2) // 3 + 1)
+    while low < high:
+        mid = (low + high + 1) // 2
+        low, high = (mid, high) if mid ** 3 <= value else (low, mid - 1)
+    return low
+
+
+def _xos_sha256_constants() -> tuple:
+    """FIPS 180-4 initial hash and round constants from their definition (first 32 fraction bits of the
+    square / cube roots of the first primes)."""
+    import math
+    primes = [p for p in range(2, 312) if all(p % d for d in range(2, int(p ** 0.5) + 1))][:64]
+    initial = [math.isqrt(p << 64) & 0xFFFFFFFF for p in primes[:8]]
+    rounds = [_xos_icbrt(p << 96) & 0xFFFFFFFF for p in primes]
+    return initial, rounds
+
+
+def _xos_sha256_compress(state: list, block: bytes) -> list:
+    """One SHA-256 compression of a 64-byte *block* into *state* (the HMAC midstate primitive)."""
+    _initial, rounds = _xos_sha256_constants()
+    mask = 0xFFFFFFFF
+
+    def rotr(x, n):
+        return ((x >> n) | (x << (32 - n))) & mask
+    w = list(struct.unpack(">16I", block))
+    for i in range(16, 64):
+        s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >> 3)
+        s1 = rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >> 10)
+        w.append((w[i - 16] + s0 + w[i - 7] + s1) & mask)
+    a, b, c, d, e, f, g, h = state
+    for i in range(64):
+        t1 = (h + (rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25)) + ((e & f) ^ (~e & g)) + rounds[i] + w[i]) & mask
+        t2 = ((rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22)) + ((a & b) ^ (a & c) ^ (b & c))) & mask
+        h, g, f, e, d, c, b, a = g, f, e, (d + t1) & mask, c, b, a, (t1 + t2) & mask
+    return [(x + y) & mask for x, y in zip(state, (a, b, c, d, e, f, g, h))]
+
+
+def _xos_hmac_midstates(key: bytes) -> list:
+    """The HMAC-SHA256 inner and outer midstates of *key*, each as its little- and big-endian word forms."""
+    initial, _rounds = _xos_sha256_constants()
+    padded = key.ljust(64, b"\0")
+    states = [_xos_sha256_compress(initial, bytes(b ^ pad for b in padded)) for pad in (0x36, 0x5C)]
+    return [(struct.pack("<8I", *s), struct.pack(">8I", *s)) for s in states]
+
+
+def _xos_count(segments: list, needle: bytes) -> int:
+    return sum(data.count(needle) for _va, data in segments)
+
+
+def _xos_aes_hits(segments: list, key: bytes) -> int:
+    schedule = _disc1_aes256_schedule(key)
+    return _xos_count(segments, schedule) + _xos_count(segments, _disc1_swap_words(schedule))
+
+
+def _xos_mac_hits(segments: list, key: bytes) -> int:
+    """Resident midstates: both (inner AND outer) must be present for a hit count above zero."""
+    counts = [sum(_xos_count(segments, form) for form in forms) for forms in _xos_hmac_midstates(key)]
+    return min(counts)
+
+
+def _xos_recheck_row(segments: list, row: dict) -> dict:
+    """Re-verify one proven row; a one-bit-off key (one per 32-byte half for ChaCha) must match nothing."""
+    key = bytes.fromhex(row["KeyHex"])
+    if row["Cipher"].startswith("chacha20"):
+        k2, k1 = key[:32], key[32:]
+        hits = _ssh5_chacha_packets(segments, k2, k1, first_only=True)
+        controls = _ssh5_chacha_packets(segments, F.flip(k2, 0), k1) + _ssh5_chacha_packets(segments, k2, F.flip(k1, 0))
+        how = "tag-valid packet"
+    elif row["Kind"] == "mac":
+        hits, controls, how = _xos_mac_hits(segments, key), _xos_mac_hits(segments, F.flip(key, 0)), "HMAC midstates"
+    else:
+        hits, controls, how = _xos_aes_hits(segments, key), _xos_aes_hits(segments, F.flip(key, 0)), "AES-256 schedule"
+    return {"how": how, "hits": hits, "controls": controls, "verified": hits > 0 and controls == 0}
+
+
+def _xos_own_va(row: dict):
+    address = row.get("Address")
+    return int(address, 16) if isinstance(address, str) and address.startswith("0x") else address
+
+
+def _xos_shipped_control(prover, row: dict) -> str:
+    """MemDiver's own memory-only oracle: the real key proves, every one-bit-off key proves nothing."""
+    key = bytes.fromhex(row["KeyHex"])
+    if row["Cipher"].startswith("chacha20"):
+        how = _ssh3_control(prover, key)[0]
+        assert not prover.budget_spent(), "the residue budget ran out: the flip controls would be vacuous"
+        return how
+    own = _xos_own_va(row)
+    check = ((lambda k: prover.hmac_state(k, "sha256", own)) if row["Kind"] == "mac"
+             else (lambda k: prover.aes_state(k, own)))
+    real = check(key)
+    assert real is not None, (row["Direction"], row["Kind"])
+    for bit in (0, len(key) * 8 - 1):
+        assert check(F.flip(key, bit)) is None, (row["Direction"], row["Kind"], bit)
+    return real.detail.split(":")[0]
+
+
+def _xos_rechecks(xos, msl: Path, rows: list) -> list:
+    """``[(direction, kind, recheck, shipped oracle)]`` for every proven row of one slice (once per session)."""
+    from memdiver.vol3plugins.memdiver import ssh_memproof
+    from tests.test_vol3plugins_memdiver_ssh import memory_from_msl
+
+    def make():
+        memory = memory_from_msl(msl)   # writable runs, as the plugin's own oracle searches them
+        segments = memory.segments
+        prover = ssh_memproof.MemoryProver(memory, budget_s=XOS_CONTROL_BUDGET_S)
+        return [(r["Direction"], r["Kind"], _xos_recheck_row(segments, r), _xos_shipped_control(prover, r))
+                for r in sorted(_xos_proven(rows), key=lambda r: (r["Direction"], r["Kind"]))]
+    return _xos_memo(xos, ("recheck", str(msl)), make)
+
+
+def _xos_comparable(rows: list) -> list:
+    return sorted((r["PID"], r["Direction"], r["Kind"], r["Proven"], _xos_sha(r["KeyHex"]) if r["KeyHex"] else "")
+                  for r in rows)
+
+
+def _xos_ssh_row(claim_id: str, tree: str, case: str, vols, xos, claim) -> None:
+    """``memdiver.ssh`` on one imported slice under *tree*: pinned keys, re-check, controls."""
+    started = time.monotonic()
+    relative, cipher, pins = XOS_DUMPS[claim_id][case]
+    msl = _xos_msl(xos, relative)
+    vol = _tree(vols, tree, claim)
+    rows = vol.run(msl, [SSH_PLUGIN])[0]
+    claim.version(vol.version)
+    pid = _xos_pid(relative)
+    _xos_assert_ssh_rows(rows, pins, cipher, "msl:%d" % pid)
+    assert {r["PID"] for r in rows} == {pid}
+    _assert_same_across_trees(claim_id, case, tree, _xos_comparable(rows))
+    checks = _xos_rechecks(xos, msl, rows)
+    assert all(c["verified"] for _d, _k, c, _o in checks), [(d, k, c) for d, k, c, _o in checks]
+    print("%s %s %s: %d proven [%s] %s; re-check %s; shipped oracle on one-bit flips: none proven (%s), %.1fs" % (
+        claim_id, case, tree, len(pins), XOS_ORACLE[cipher],
+        " ".join("%s/%s=%s" % (d, k, s[:8]) for (d, k), s in sorted(pins.items())),
+        ", ".join("%s/%s %s %d (flip %d)" % (d, k, c["how"], c["hits"], c["controls"]) for d, k, c, _o in checks),
+        sorted({o for _d, _k, _c, o in checks}), time.monotonic() - started))
+
+
+# -- held-out synthesis: learn on the other dumps of the set (their keys from memdiver.ssh, memory-only)
+
+
+def _xos_learners(claim_id: str, case: str) -> list:
+    _relative, cipher, _pins = XOS_DUMPS[claim_id][case]
+    return [c for c, (_r, other, _p) in XOS_DUMPS[claim_id].items() if other == cipher and c != case]
+
+
+def _xos_learned_keys(vol: Vol, xos, claim_id: str, learners: list) -> list:
+    """``keys=`` of ``synthesize_vol3_plugin``: each learner's proven enc key per direction under this tree."""
+    per_dump = []
+    for case in learners:
+        rows = vol.run(_xos_msl(xos, XOS_DUMPS[claim_id][case][0]), [SSH_PLUGIN])[0]
+        keys = {r["Direction"]: r["KeyHex"] for r in _xos_proven(rows) if r["Kind"] == "key"}
+        assert sorted(keys) == list(XOS_DIRECTIONS), (case, sorted(keys))
+        per_dump.append(keys)
+    return [{"label": "enc_" + d, "key_hex": [keys[d] for keys in per_dump]} for d in XOS_DIRECTIONS]
+
+
+def _xos_plugin(xos, vol: Vol, claim_id: str, case: str) -> tuple:
+    """``(plugin dir, vol target, locator line)`` of the plugin learned without *case* (once per tree)."""
+    from memdiver.services import synthesize_vol3_plugin
+
+    def make():
+        learners = _xos_learners(claim_id, case)
+        name = "memdiver_%s_%s_%s" % (claim_id[2:].lower(), case.replace("-", "_"), vol.name)
+        result = synthesize_vol3_plugin(
+            dump_paths=[str(_xos_msl(xos, XOS_DUMPS[claim_id][c][0])) for c in learners], name=name,
+            keys=_xos_learned_keys(vol, xos, claim_id, learners), keys_kind="ssh", verify_on=())
+        assert result["keys"]["refused"] == {}, result["keys"]["refused"]
+        source = Path(result["plugin_dir"]) / (result["recipe"]["name"] + ".py")
+        plugin_dir = xos["work"] / "plugins" / name
+        plugin_dir.mkdir(parents=True)
+        shutil.copy(source, plugin_dir / source.name)
+        shutil.rmtree(result["plugin_dir"], ignore_errors=True)   # the synthesizer's temporary directory
+        header = (plugin_dir / source.name).read_text().splitlines()[:6]
+        located = next((line.strip() for line in header if "reached by" in line), "")
+        return plugin_dir, "%s.%s" % (result["recipe"]["name"], result["recipe"]["class_name"]), located
+    return _xos_memo(xos, ("plugin", vol.name, claim_id, case), make)
+
+
+def _xos_run_plugin(vol: Vol, image: Path, plugin: tuple, args: list = (), symbols: Path = None) -> list:
+    plugin_dir, target, _located = plugin
+    return vol.run(image, [target, *args], plugin_dirs=(PLUGINS, plugin_dir), symbols=symbols,
+                   env={"PYTHONDONTWRITEBYTECODE": "1"})[0]
+
+
+def _xos_assert_held_out(rows: list, pins: dict, cipher: str, scope: str) -> None:
+    """The plugin proves exactly the held-out dump's two enc keys, by the cipher's memory-only oracle."""
+    proven = _xos_proven(rows)
+    wanted = {pins[(d, "key")] for d in XOS_DIRECTIONS}
+    assert sorted(_xos_sha(r["KeyHex"]) for r in proven) == sorted(wanted), (
+        [(_xos_sha(r["KeyHex"])[:8], r["Proven"]) for r in proven], len(rows))
+    assert all(r["Proven"] == XOS_ORACLE[cipher] and r["Scope"] == scope for r in proven), [
+        (r["Proven"], r["Scope"]) for r in proven]
+
+
+def _xos_held_out_row(claim_id: str, tree: str, case: str, vols, xos, claim) -> tuple:
+    started = time.monotonic()
+    relative, cipher, pins = XOS_DUMPS[claim_id][case]
+    held = _xos_msl(xos, relative)
+    vol = _tree(vols, tree, claim)
+    plugin = _xos_plugin(xos, vol, claim_id, case)
+    rows = _xos_run_plugin(vol, held, plugin)
+    claim.version(vol.version)
+    _xos_assert_held_out(rows, pins, cipher, "msl:%d" % _xos_pid(relative))
+    print("%s %s %s held-out: learned on %s, proves 2/2 [%s] %s (%s), %.1fs" % (
+        claim_id, case, tree, _xos_learners(claim_id, case), XOS_ORACLE[cipher],
+        " ".join(pins[(d, "key")][:8] for d in XOS_DIRECTIONS), plugin[2], time.monotonic() - started))
+    return vol, plugin
+
+
+XOS_CASES = {claim_id: sorted(dumps) for claim_id, dumps in XOS_DUMPS.items()}
+
+
+@pytest.mark.parametrize("impl", ["ssh"])
+@pytest.mark.parametrize("stem", XOS_CASES["C-XOS1"])
+@pytest.mark.parametrize("tree", sorted(TREES))
+def test_C_XOS1_arm64_minidump_keys_proven_from_memory_and_rechecked(tree, stem, impl, vols, xos, claim):
+    """Win11 ARM64 ssh.exe minidump -> ``memdiver import`` -> ``.msl``: ``memdiver.ssh`` proves the pinned
+    keys of both directions from memory alone; an independent re-check and one-bit-off controls agree."""
+    claim("C-XOS1", tree)
+    _xos_ssh_row("C-XOS1", tree, stem, vols, xos, claim)
+
+
+@pytest.mark.parametrize("impl", ["synth"])
+@pytest.mark.parametrize("stem", XOS_CASES["C-XOS1"])
+@pytest.mark.parametrize("tree", sorted(TREES))
+def test_C_XOS1_arm64_plugin_learned_on_two_proves_the_held_out_dump(tree, stem, impl, vols, xos, claim):
+    """A plugin synthesized from the other two dumps of the cipher set proves the held-out dump's keys; the
+    plugin held out from the set's first dump proves nothing on a dump of the other cipher set."""
+    claim("C-XOS1", tree)
+    vol, plugin = _xos_held_out_row("C-XOS1", tree, stem, vols, xos, claim)
+    cipher = XOS1_DUMPS[stem][1]
+    if stem != min(c for c, (_r, other, _p) in XOS1_DUMPS.items() if other == cipher):
+        return   # the cross-set control costs 1.5-2.5 min per run: once per cipher set and tree
+    foreign = next(c for c, (_r, other, _p) in sorted(XOS1_DUMPS.items()) if other != cipher)
+    rows = _xos_run_plugin(vol, _xos_msl(xos, XOS1_DUMPS[foreign][0]), plugin)
+    assert not _xos_proven(rows), [(_xos_sha(r["KeyHex"])[:8], r["Proven"]) for r in _xos_proven(rows)]
+    print("C-XOS1 %s %s cross-set control on %s: 0 proven of %d rows" % (stem, tree, foreign, len(rows)))
+
+
+@pytest.mark.parametrize("impl", ["ssh"])
+@pytest.mark.parametrize("stem", XOS_CASES["C-XOS2"])
+@pytest.mark.parametrize("tree", sorted(TREES))
+def test_C_XOS2_x64_minidump_keys_proven_from_memory_and_rechecked(tree, stem, impl, vols, xos, claim):
+    claim("C-XOS2", tree)
+    _xos_ssh_row("C-XOS2", tree, stem, vols, xos, claim)
+
+
+@pytest.mark.parametrize("impl", ["synth"])
+@pytest.mark.parametrize("stem", XOS_CASES["C-XOS2"])
+@pytest.mark.parametrize("tree", sorted(TREES))
+def test_C_XOS2_x64_plugin_learned_on_three_proves_the_held_out_dump(tree, stem, impl, vols, xos, claim):
+    claim("C-XOS2", tree)
+    _xos_held_out_row("C-XOS2", tree, stem, vols, xos, claim)
+
+
+def _xos_discover_members(payload: dict) -> dict:
+    """``{dump file stem: [(key_id, length, oracle kind)]}`` of a blind ``discover`` run's proven keys."""
+    return {Path(m["path"]).stem: sorted((p["key_id"], p["length"], p["oracle"]["kind"]) for p in m["proven"])
+            for m in payload["members"]}
+
+
+@pytest.mark.parametrize("impl", ["discover"])
+def test_C_XOS2_blind_discover_over_the_four_dumps_recovers_all_eight_keys(impl, xos, claim, request):
+    """``memdiver vol3 discover`` over the four slices, given no key: each member's proven keys are exactly
+    its two pinned keys (key_id = sha256 prefix), each by packet residue; MemDiver-side, no vol tree."""
+    claim("C-XOS2", "stock")
+    request.node.user_properties.append(("vol", NO_VOL_LABEL))  # MemDiver-side: no vol tree
+    started = time.monotonic()
+    msls = [_xos_msl(xos, XOS2_DUMPS[c][0]) for c in XOS_CASES["C-XOS2"]]
+    out = xos["work"] / "discover-x64.json"
+    env = {k: v for k, v in os.environ.items() if k not in SCRUBBED_ENV}
+    done = subprocess.run([sys.executable, "-m", "memdiver.cli", "vol3", "discover", *map(str, msls), "--residue",
+                           "--json", "-o", str(out)], capture_output=True, text=True, env=env,
+                          timeout=XOS_DISCOVER_TIMEOUT_S, cwd=str(xos["work"]))
+    assert done.returncode == 0 and out.is_file(), (done.returncode, done.stderr[-2000:])
+    payload = json.loads(out.read_text())
+    found = _xos_discover_members(payload)
+    expected = {Path(XOS2_DUMPS[c][0]).stem: sorted((XOS2_DUMPS[c][2][(d, "key")][:16], 64, "packet-residue")
+                                                    for d in XOS_DIRECTIONS) for c in XOS_CASES["C-XOS2"]}
+    assert payload["verdict"] == "recovered", (payload["verdict"], payload.get("verdict_reason"))
+    assert found == expected, {k: [i[0][:8] for i in v] for k, v in found.items()}
+    print("C-XOS2 discover: verdict %s, %d members, %d keys recovered (%s), %.1fs" % (
+        payload["verdict"], len(found), sum(map(len, found.values())),
+        " ".join(i[0][:8] for v in found.values() for i in v), time.monotonic() - started))
+
+
+@pytest.mark.parametrize("impl", ["image-ssh"])
+@pytest.mark.parametrize("tree", sorted(TREES))
+def test_C_XOS2_image_pslist_and_ssh_by_pid(tree, impl, vols, claim):
+    """On the Win10 x64 image: stock ``windows.pslist`` lists the four ``ssh.exe`` PIDs, and
+    ``memdiver.ssh --pid P`` proves each process's two pinned keys (Scope ``process:P``)."""
+    claim("C-XOS2", tree)
+    started = time.monotonic()
+    raw, symbols = _xos_image()
+    vol = _tree(vols, tree, claim)
+    listed = {r["PID"]: r["ImageFileName"] for r in vol.run(raw, ["windows.pslist.PsList"], symbols=symbols)[0]}
+    claim.version(vol.version)
+    pids = {_xos_pid(relative): case for case, (relative, _c, _p) in XOS2_DUMPS.items()}
+    assert {pid: listed.get(pid) for pid in pids} == {pid: XOS_PROCESS for pid in pids}
+    for pid, case in sorted(pids.items()):
+        _relative, cipher, pins = XOS2_DUMPS[case]
+        rows = vol.run(raw, [SSH_PLUGIN, "--pid", str(pid)], symbols=symbols)[0]
+        _xos_assert_ssh_rows(rows, pins, cipher, "process:%d" % pid)
+    print("C-XOS2 image %s: pslist %d processes, ssh.exe %s; memdiver.ssh --pid proves 2/2 each, %.1fs" % (
+        tree, len(listed), sorted(pids), time.monotonic() - started))
+
+
+@pytest.mark.parametrize("impl", ["image-synth"])
+@pytest.mark.parametrize("stem", XOS_CASES["C-XOS2"])
+@pytest.mark.parametrize("tree", sorted(TREES))
+def test_C_XOS2_image_held_out_plugin_proves_the_keys_by_pid(tree, stem, impl, vols, xos, claim):
+    """The plugin learned on the other three minidumps, run with ``--pid`` on the full image, proves the
+    held-out process's two keys there."""
+    claim("C-XOS2", tree)
+    started = time.monotonic()
+    raw, symbols = _xos_image()
+    relative, cipher, pins = XOS2_DUMPS[stem]
+    for case in _xos_learners("C-XOS2", stem):
+        _xos_msl(xos, XOS2_DUMPS[case][0])
+    vol = _tree(vols, tree, claim)
+    plugin = _xos_plugin(xos, vol, "C-XOS2", stem)
+    pid = _xos_pid(relative)
+    rows = _xos_run_plugin(vol, raw, plugin, ["--pid", str(pid)], symbols=symbols)
+    claim.version(vol.version)
+    _xos_assert_held_out(rows, pins, cipher, "process:%d" % pid)
+    print("C-XOS2 image %s %s held-out --pid %d: proves 2/2 (%s), %.1fs" % (
+        stem, tree, pid, plugin[2], time.monotonic() - started))
+
+
+def test_xos_recheck_helpers_reject_a_flipped_key():
+    """The re-check's own SHA-256 equals hashlib; a resident AES schedule / HMAC midstate pair is found for
+    its key (either word order) and not for a one-bit-off key; dump names give the PID."""
+    initial, _rounds = _xos_sha256_constants()
+    message = b"abc"
+    block = message + b"\x80" + bytes(55 - len(message)) + struct.pack(">Q", len(message) * 8)
+    assert struct.pack(">8I", *_xos_sha256_compress(initial, block)) == hashlib.sha256(message).digest()
+    key = bytes(range(32))
+    inner, outer = _xos_hmac_midstates(key)
+    memory = [(0x1000, bytes(16) + _disc1_swap_words(_disc1_aes256_schedule(key)) + inner[0] + bytes(8) + outer[1])]
+    assert _xos_aes_hits(memory, key) == 1 and _xos_aes_hits(memory, F.flip(key, 0)) == 0
+    assert _xos_mac_hits(memory, key) == 1 and _xos_mac_hits(memory, F.flip(key, 0)) == 0
+    assert _xos_mac_hits([(0, inner[0])], key) == 0                  # the inner midstate alone is no hit
+    assert _xos_pid("win10_x64/ssh_session2_pid796.DMP") == 796
+    assert all(len(set(pins.values())) == len(pins) for dumps in XOS_DUMPS.values() for _r, _c, pins in dumps.values())
+
+
+# --------------------------------------------------------------------------- C-GOI1: gocryptfs by Go itabs
+
+
+GOI1_PLUGIN = "memdiver.gocryptfs.GocryptfsKeys"
+#: Role -> (verdict, HKDF-SHA256 info of gocryptfs's ``cryptocore``); the content info is per cipher.
+GOI1_PROVEN = {"eme-names": "oracle:gocryptfs-eme-names", "content": "oracle:gocryptfs-content"}
+GOI1_EME_INFO = b"EME filename encryption"
+GOI1_CONTENT_INFO = {"aes-gcm": b"AES-GCM file content encryption",
+                     "xchacha": b"XChaCha20-Poly1305 file content encryption"}
+#: Sidecar cipher names (sibling ``cipher``, gt ``contentEncryption``) -> the plugin's Cipher column of the
+#: content key; the EME key is always plain AES-256 (``aes``).
+GOI1_CIPHER = {"aes-256-gcm": "aes-gcm", "AES-GCM-256": "aes-gcm",
+               "xchacha20-poly1305": "xchacha", "XChaCha20-Poly1305": "xchacha"}
+
+
+def _goi1_hkdf_sha256(master: bytes, info: bytes, length: int = 32) -> bytes:
+    """RFC 5869 HKDF-SHA256 with an empty salt (gocryptfs ``hkdfDerive``), written here, not imported."""
+    import hmac
+    prk = hmac.new(bytes(32), master, hashlib.sha256).digest()
+    okm, block, counter = b"", b"", 1
+    while len(okm) < length:
+        block = hmac.new(prk, block + info + bytes([counter]), hashlib.sha256).digest()
+        okm, counter = okm + block, counter + 1
+    return okm[:length]
+
+
+def _goi1_fingerprint(key_hex: str) -> str:
+    """A key's short SHA-256 fingerprint: assertions and prints never carry key bytes."""
+    return hashlib.sha256(bytes.fromhex(key_hex)).hexdigest()[:16]
+
+
+def _goi1_daemons(truth: dict) -> dict:
+    """``{pid: (master key hex, content cipher)}`` of the gt daemon(s) and the gocryptfs siblings."""
+    daemons = {}
+    for entry in truth["gocryptfs"]:
+        encryption = re.search(r"contentEncryption:\s*(\S+)", entry["info"]).group(1)
+        for pid in str(entry["daemon_pids"]).split():
+            daemons[int(pid)] = (entry["master_key_hex"], GOI1_CIPHER[encryption])
+    for record in truth["siblings"]:
+        if record["group"] == "gocryptfs":
+            daemons[record["pid"]] = (record["gocryptfs"]["master_key_hex"], GOI1_CIPHER[record["gocryptfs"]["cipher"]])
+    return daemons
+
+
+def _goi1_expected(daemons: dict) -> list:
+    """Per daemon its two derived keys: ``(pid, role, Cipher, key fingerprint, Proven, Scope)``."""
+    expected = []
+    for pid, (master_hex, cipher) in daemons.items():
+        master = bytes.fromhex(master_hex)
+        for role, cipher_column, info in (("eme-names", "aes", GOI1_EME_INFO),
+                                          ("content", cipher, GOI1_CONTENT_INFO[cipher])):
+            key = _goi1_hkdf_sha256(master, info).hex()
+            expected.append((pid, role, cipher_column, _goi1_fingerprint(key), GOI1_PROVEN[role], "process:%d" % pid))
+    return sorted(expected)
+
+
+def _goi1_proven(rows: list) -> list:
+    """The plugin's proven rows in the shape of :func:`_goi1_expected` (duplicates kept)."""
+    return sorted((r["PID"], r["Role"], r["Cipher"], _goi1_fingerprint(r["Key"]), r["Proven"], r["Scope"])
+                  for r in rows if r["Proven"] in GOI1_PROVEN.values())
+
+
+def _goi1_proving_vaults(report: list) -> dict:
+    """``{(pid, role): vault}`` of the proven rows of ``gocryptfs.json`` (resolved paths)."""
+    return {(entry["pid"], row["role"]): str(Path(row["vault"]).resolve())
+            for entry in report for row in entry["rows"] if row["proven"] in GOI1_PROVEN.values()}
+
+
+@pytest.fixture(scope="session")
+def goi1_vaults(tmp_path_factory, vols):
+    """``get(stem) -> {pid: vault dir}``: the gt daemon's vault from ``<stem>.containers.tar`` and each
+    sibling's from the image's OWN page cache (content + ``gocryptfs.conf`` by the product helper, plus
+    the root ``gocryptfs.diriv``), built once with stock vol and shared by both trees: an oracle input."""
+    made, root = {}, tmp_path_factory.mktemp("goi1-vaults")
+
+    def get(stem: str) -> dict:
+        if stem not in made:
+            made[stem] = _goi1_build_vaults(vols, stem, root / _case_id(stem))
+        return made[stem]
+
+    return get
+
+
+def _goi1_build_vaults(vols, stem: str, work: Path) -> dict:
+    from memdiver.app.image_vault_sample import (
+        _dump_inode, _place, make_vol_runner, resident_files, vault_sample_from_image)
+    from tests.test_image_vault_sample_corpus import _listing_cached
+    files, truth = _capture(stem)
+    containers = CORPUS / (stem + ".containers.tar")
+    if not containers.is_file():
+        _corpus_missing("MEMDIVER_SECRETS_CORPUS capture %s not present (needs %s)" % (stem, containers.name))
+    vaults = {}
+    _extract_vault(containers, work / "gt")
+    for entry in truth["gocryptfs"]:
+        for pid in str(entry["daemon_pids"]).split():
+            vaults[int(pid)] = work / "gt" / MOUNT_GOCRYPTFS_VAULT
+    run = _listing_cached(make_vol_runner(files[".lime"], files[".isf.json"], work, work / "cache",
+                                          vol_bin=_launch_args(vols["stock"])["vol_bin"]))
+    for pid in sorted(r["pid"] for r in truth["siblings"] if r["group"] == "gocryptfs"):
+        vault, meta = vault_sample_from_image(files[".lime"], files[".isf.json"], pid, "gocryptfs",
+                                              out_dir=work, cache_path=work / "cache", runner=run)
+        assert vault is not None, (pid, meta.get("reason"), meta.get("detail"))
+        diriv = resident_files(run("linux.pagecache.Files", (), None)[0], meta["cipher_dir"]).get("gocryptfs.diriv")
+        assert diriv is not None, (pid, meta["cipher_dir"], "gocryptfs.diriv not cached")
+        dumped, _pages = _dump_inode(run, diriv, work / ("diriv_%d_dump" % pid), [])
+        assert dumped is not None, (pid, "gocryptfs.diriv page 0 not resident")
+        _place(dumped, "gocryptfs.diriv", vault)
+        vaults[pid] = vault
+    return vaults
+
+
+@pytest.mark.parametrize("stem", [STEM_V2B, STEM_V2C])
+@pytest.mark.parametrize("tree", sorted(TREES))
+def test_C_GOI1_gocryptfs_keys_by_itab_proven_by_every_daemons_vault(tree, stem, vols, symbol_dirs, goi1_vaults,
+                                                                        claim):
+    """One run, default comm ``gocryptfs``, the 4 daemons' vaults: per daemon exactly its two HKDF keys
+    (EME names + content) are proven, each by its OWN vault, Scope ``process:<pid>``; nothing else is."""
+    claim("C-GOI1", tree)
+    vol = _tree(vols, tree, claim)
+    files, truth = _capture(stem)
+    started = time.monotonic()
+    vaults = goi1_vaults(stem)
+    built = time.monotonic() - started
+    daemons = _goi1_daemons(truth)
+    assert sorted(vaults) == sorted(daemons) and len(daemons) == 4, (sorted(vaults), sorted(daemons))
+    args = [GOI1_PLUGIN, "--vault", *[str(vaults[pid]) for pid in sorted(vaults)], "--export", "json"]
+    rows, out, _res = vol.run(files[".lime"], args, symbols=symbol_dirs(stem))
+    claim.version(vol.version)
+    proven = _goi1_proven(rows)
+    print("C-GOI1 %s %s: %d rows, %d proven over %d daemons (%s), vaults %.1fs, plugin %.1fs" % (
+        _case_id(stem), tree, len(rows), len(proven), len(daemons), sorted(daemons), built,
+        time.monotonic() - started - built))
+    assert proven == _goi1_expected(daemons)
+    by_vault = _goi1_proving_vaults(json.loads((out / "gocryptfs.json").read_text()))
+    assert by_vault == {(pid, role): str(Path(vaults[pid]).resolve())
+                        for pid in daemons for role in GOI1_PROVEN}
+    _assert_same_across_trees("C-GOI1", stem, tree, proven)
+
+
+def test_goi1_hkdf_and_key_check_reject_a_flipped_key():
+    """The gate's HKDF is RFC 5869 (A.3: empty salt and info); a row whose key is one bit off, has the
+    wrong role verdict or an extra proven copy does not pass the expected-rows comparison."""
+    okm = _goi1_hkdf_sha256(bytes([0x0B]) * 22, b"", 42)
+    assert okm.hex() == ("8da4e775a563c18f715f802a063c5a31b8a11f5c5ee1879ec3454e5f3c738d2d"
+                         "9d201395faa4b61a96c8")
+    master = bytes(range(32))
+    truth = {"gocryptfs": [{"info": "contentEncryption: AES-GCM-256", "daemon_pids": "7",
+                            "master_key_hex": master.hex()}],
+             "siblings": [{"group": "gocryptfs", "pid": 8, "gocryptfs": {"master_key_hex": master[::-1].hex(),
+                                                                         "cipher": "aes-256-gcm"}}]}
+    daemons = _goi1_daemons(truth)
+    assert daemons == {7: (master.hex(), "aes-gcm"), 8: (master[::-1].hex(), "aes-gcm")}
+
+    def row(pid, role, cipher, key, proven=None):
+        return {"PID": pid, "Role": role, "Cipher": cipher, "Key": key.hex(), "Scope": "process:%d" % pid,
+                "Proven": proven or GOI1_PROVEN[role]}
+
+    good = [row(pid, role, cipher, _goi1_hkdf_sha256(bytes.fromhex(daemons[pid][0]), info))
+            for pid in (7, 8) for role, cipher, info in (("eme-names", "aes", GOI1_EME_INFO),
+                                                         ("content", "aes-gcm", GOI1_CONTENT_INFO["aes-gcm"]))]
+    assert _goi1_proven(good + [dict(good[0], Proven="rejected")]) == _goi1_expected(daemons)
+    flipped = [dict(good[0], Key=F.flip(bytes.fromhex(good[0]["Key"]), 0).hex())] + good[1:]
+    assert _goi1_proven(flipped) != _goi1_expected(daemons)
+    swapped = [dict(good[0], Proven=GOI1_PROVEN["content"])] + good[1:]
+    assert _goi1_proven(swapped) != _goi1_expected(daemons)
+    assert _goi1_proven(good + [dict(good[1])]) != _goi1_expected(daemons)
+    assert _goi1_proven([dict(good[0], PID=8)] + good[1:]) != _goi1_expected(daemons)

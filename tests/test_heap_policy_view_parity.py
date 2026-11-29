@@ -90,9 +90,14 @@ def test_openapi_heap_policy_enums_equal_owner():
              for name, schema in create_app().openapi()["components"]["schemas"].items()
              if "heap_policy" in schema.get("properties", {})}
     assert props, "no heap_policy property in the OpenAPI document; the probe is blind"
-    # Every heap_policy is a schema enum (app.vocabulary.HeapPolicyName), in owner order.
-    assert {n: p.get("enum") for n, p in props.items()
-            if p.get("enum") != list(HEAP_POLICIES)} == {}
+    # Every heap_policy is a schema enum (app.vocabulary.HeapPolicyName), in owner order;
+    # an optional one (the pipeline's ReduceParams: null = automatic) is anyOf[enum, null].
+    def enum_of(prop):
+        options = [o for o in prop.get("anyOf", [prop]) if o.get("type") != "null"]
+        return options[0].get("enum") if len(options) == 1 else None
+
+    assert {n: enum_of(p) for n, p in props.items()
+            if enum_of(p) != list(HEAP_POLICIES)} == {}
 
 
 def test_mcp_heap_policy_enums_equal_owner():

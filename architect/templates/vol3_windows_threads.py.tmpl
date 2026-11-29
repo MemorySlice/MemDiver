@@ -1,0 +1,87 @@
+# --- Windows threads and their user registers (rendered with a ``root: thread`` path only):
+# the saved ``_KTRAP_FRAME`` of each own thread (the base trap frame at ``KTHREAD.InitialStack
+# - sizeof(_KTRAP_FRAME)`` first, then ``KTHREAD.TrapFrame``; 64-bit user CS only); the first
+# own thread is the main thread.
+
+WINDOWS_USER_CS = 0x33
+WINDOWS_MAX_THREADS = 4096
+
+
+def windows_own_threads(threads, pid, offset_of, owner_of):
+    """The threads of *pid* in list order, stopping at a repeated entry (cycle guard) and
+    dropping a thread owned by another process (a smeared list)."""
+    seen, kept = set(), []
+    for thread in threads:
+        offset = offset_of(thread)
+        if offset in seen or len(seen) >= WINDOWS_MAX_THREADS:
+            break
+        seen.add(offset)
+        if owner_of(thread) == pid:
+            kept.append(thread)
+    return kept
+
+
+def windows_trap_frame_addresses(initial_stack, trap_frame, trap_size):
+    found = [("basetrap", initial_stack - trap_size)] if initial_stack else []
+    return found + ([("trapframe", trap_frame)] if trap_frame else [])
+
+
+def windows_user_registers(frames):
+    """``(rsp, rbp, rip)`` of the first ``(cs, rip, rsp, rbp)`` frame from 64-bit user mode."""
+    for frame in frames:
+        if frame and frame[0] is not None and frame[2] is not None \
+                and frame[0] & 0xFFFF == WINDOWS_USER_CS:
+            return frame[2], frame[3] or 0, frame[1]
+    return None
+
+
+def windows_register_entries(registers):
+    """``[((sp, fp, "x86_64") | None, main)]``, the first thread being the main one."""
+    return [(None if regs is None else (regs[0], regs[1], "x86_64"), index == 0)
+            for index, regs in enumerate(registers)]
+
+
+def windows_read_trap_frame(kernel, address):
+    try:
+        frame = kernel.object(object_type="_KTRAP_FRAME", offset=address, absolute=True)
+        return tuple(windows_int(value) for value in (frame.SegCs, frame.Rip, frame.Rsp,
+                                                       frame.Rbp))
+    except (exceptions.InvalidAddressException, exceptions.SymbolError, AttributeError):
+        return None
+
+
+def windows_process_thread_registers(context, kernel_name, proc):
+    """``[((sp, fp, "x86_64") | None, main)]`` of every own thread of *proc*, list order."""
+    kernel = context.modules[kernel_name]
+    try:
+        trap_size = kernel.get_type("_KTRAP_FRAME").size
+        threads = windows_own_threads(
+            proc.ThreadListHead.to_list(kernel.symbol_table_name + "!_ETHREAD",
+                                        "ThreadListEntry") or (),
+            windows_process_pid(proc), lambda t: t.vol.offset,
+            lambda t: windows_int(getattr(getattr(t, "Cid", None), "UniqueProcess", None)))
+    except (exceptions.InvalidAddressException, exceptions.SymbolError, AttributeError) as err:
+        vollog.debug("pid %s: thread list unreadable: %s", windows_process_pid(proc), err)
+        return []
+    registers = []
+    for thread in threads:
+        tcb = getattr(thread, "Tcb", None)
+        addresses = windows_trap_frame_addresses(
+            windows_int(getattr(tcb, "InitialStack", None)),
+            windows_int(getattr(tcb, "TrapFrame", None)), trap_size)
+        registers.append(windows_user_registers(windows_read_trap_frame(kernel, address)
+                                                for _source, address in addresses))
+    return windows_register_entries(registers)
+
+
+def windows_target_registers(plugin, layer_name):
+    """The thread registers of a Windows ``--pid`` target (``[]``: none readable), or None
+    when *layer_name* is not one (the caller's own lookup runs unchanged)."""
+    proc = getattr(plugin, "_layer_procs", {}).get(layer_name)
+    if proc is None:
+        return None
+    kernel = getattr(plugin, "_windows_kernel", None)
+    return [] if kernel is None else windows_process_thread_registers(plugin.context, kernel,
+                                                                      proc)
+
+

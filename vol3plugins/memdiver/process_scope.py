@@ -1,7 +1,8 @@
 """Select process targets and read their mapped memory in Volatility 3.
 
 A stacked MSL file supplies one target. For a Linux memory image, select
-tasks by PID or process name. The default region filter selects writable
+tasks by PID or process name; for a Windows image, processes by PID or image
+name (:mod:`windows_scope`, the ``--pid`` adapter). The default region filter selects writable
 mappings. Enable ``all_regions`` to include other mappings. A byte limit
 bounds each process read, and unmapped or unreadable ranges can leave gaps.
 
@@ -61,17 +62,26 @@ def read_requirements() -> List[interfaces.configuration.RequirementInterface]:
 # ``write_text`` lives in the kernel helpers so ``linux.*`` plugins never import a process plugin;
 # it is re-exported here for ``memdiver.ssh`` / ``memdiver.wireguard_go``.
 from ..linux.kernel_common import write_text  # noqa: E402,F401
+from . import windows_scope  # noqa: E402  (stdlib + volatility3.framework only at import)
 
 
 class Target(object):
-    """One process to analyse: its layer, sections (``None`` = whole layer), pid and name."""
+    """One process to analyse: its layer, sections (``None`` = whole layer), pid and name.
 
-    def __init__(self, layer_name, sections, pid, name, scope):
+    A Windows image target (:mod:`windows_scope`) also carries ``regions`` (one
+    :class:`windows_scope.Region` per VAD, with its ``kind``), ``process`` (its ``EPROCESS``)
+    and ``thread_registers`` (``[((sp, fp, arch) | None, main)]``); elsewhere they are None."""
+
+    def __init__(self, layer_name, sections, pid, name, scope, regions=None, process=None,
+                 thread_registers=None):
         self.layer_name = layer_name
         self.sections = sections
         self.pid = pid
         self.name = name
         self.scope = scope
+        self.regions = regions
+        self.process = process
+        self.thread_registers = thread_registers
 
 
 def kernel_module(context, config):
@@ -82,6 +92,152 @@ def kernel_module(context, config):
         return context.modules[name]
     except (KeyError, AttributeError):
         return None
+
+
+# --- which OS the image's kernel is (one detector for every MemDiver plugin) ---------------
+
+#: Refusal code of a kernel image that is not Linux (Windows, macOS): one code, every plugin.
+NON_LINUX_KERNEL = "non_linux_kernel"
+#: A symbol only that OS's kernel symbol table has (the fallback when no layer names its OS).
+_OS_MARKER_SYMBOLS = (("linux", "init_task"), ("windows", "PsActiveProcessHead"))
+_OS_LABELS = {"windows": "Windows", "mac": "macOS"}
+
+
+#: Vol's OS-specific Intel layer mixins (``layers.intel``), matched by name: no import needed.
+_OS_LAYER_MIXINS = (("windows", "WindowsMixin"), ("linux", "LinuxMixin"))
+
+
+def layer_os(context, layer_name) -> Optional[str]:
+    """The OS a kernel layer belongs to (lower case), else None.
+
+    First the ``os`` a vol stacker published (``metadata={"os": ...}``; ``Unknown`` or missing
+    means "not said" -- the Windows self-referential DTB stacker leaves it ``Unknown``), then
+    the layer's class: vol's ``WindowsIntel*`` / ``LinuxIntel*`` layers carry an OS mixin."""
+    try:
+        layer = context.layers[layer_name]
+        value = layer.metadata.get("os", None)
+    except (KeyError, AttributeError, TypeError):
+        return None
+    if isinstance(value, str) and value.lower() not in ("", "unknown"):
+        return value.lower()
+    bases = set(cls.__name__ for cls in type(layer).__mro__)
+    for os_name, mixin in _OS_LAYER_MIXINS:
+        if mixin in bases:
+            return os_name
+    return None
+
+
+def symbol_table_os(context, table_name) -> Optional[str]:
+    """``linux`` / ``windows`` by a marker symbol in the kernel's symbol table, else None."""
+    for os_name, symbol in _OS_MARKER_SYMBOLS:
+        try:
+            context.symbol_space[table_name].get_symbol(symbol)
+        except (exceptions.SymbolError, KeyError, AttributeError, TypeError, ValueError):
+            continue
+        return os_name
+    return None
+
+
+def kernel_os(context, config) -> Optional[str]:
+    """The OS of the image's kernel (``linux``, ``windows``, ``mac``), or None when nothing says.
+
+    Checks the kernel's layer, then the primary layer, then the kernel symbol table. Never
+    imports an OS plugin, so it is safe at refusal time and for a future Windows ``--pid``
+    adapter (:func:`targets` would dispatch on ``kernel_os(...) == "windows"``)."""
+    module = kernel_module(context, config)
+    layers = [getattr(module, "layer_name", None), config.get("kernel.layer_name", None),
+              config.get("primary", None)]
+    for name in layers:
+        found = layer_os(context, name) if name else None
+        if found:
+            return found
+    table = (getattr(module, "symbol_table_name", None)
+             or config.get("kernel.symbol_table_name", None))
+    return symbol_table_os(context, table) if table else None
+
+
+def non_linux_detail(os_name: str) -> str:
+    """The one honest explanation every MemDiver plugin gives on a non-Linux kernel image."""
+    label = _OS_LABELS.get(os_name, os_name)
+    if os_name == "windows":
+        return ("Windows kernel image: this plugin needs a Linux kernel image (Linux tasks and "
+                "their page frames) or a .msl slice; on a Windows image the per-process plugins "
+                "(memdiver.ssh, memdiver.keyscan, memdiver.extract, memdiver.discover, "
+                "memdiver.ssh_hostkeys, memdiver.wireguard_go) take --pid, or use a process "
+                "dump (minidump -> memdiver import) as a .msl slice")
+    return ("%s kernel image: MemDiver's process plugins need a Linux kernel image or a .msl "
+            "slice; for %s use a .msl process slice - full-image %s support: not available"
+            % (label, label, label))
+
+
+def non_linux_refusal(context, config, windows_ok: bool = False) -> Optional[Tuple[str, str]]:
+    """``(NON_LINUX_KERNEL, detail)`` when the image's kernel is identified and not Linux.
+
+    None for Linux, a ``.msl`` slice or an unidentified kernel (the plugin's own checks run),
+    and for Windows when the plugin has a Windows path (``windows_ok``)."""
+    if _is_msl_input(context, config):
+        return None
+    os_name = kernel_os(context, config)
+    if os_name is None or os_name == "linux" or (windows_ok and os_name == "windows"):
+        return None
+    return NON_LINUX_KERNEL, non_linux_detail(os_name)
+
+
+# --- Windows images: the --pid adapter (windows_scope) -------------------------------------
+
+#: Refusal code of a Windows image whose kernel symbols could not be resolved.
+NO_WINDOWS_KERNEL = "no_kernel"
+NO_WINDOWS_KERNEL_DETAIL = ("Windows kernel image without usable kernel symbols: the ntkrnlmp "
+                            "PDB was not found (pass -s <dir with the ntkrnlmp ISF>, or run "
+                            "without --offline once to download it)")
+
+
+def is_windows_image(context, config) -> bool:
+    """The input is a full Windows kernel image (never a ``.msl`` slice)."""
+    return not _is_msl_input(context, config) and kernel_os(context, config) == "windows"
+
+
+def windows_kernel_name(context, config) -> Optional[str]:
+    """The Windows kernel module of this run: the plugin's own, else one built on the stacked
+    kernel layer (vol leaves an OPTIONAL kernel requirement unbuilt on a Windows image)."""
+    module = kernel_module(context, config)
+    if module is not None:
+        return config["kernel"]
+    layer = config.get("kernel.layer_name", None) or config.get("primary", None)
+    return windows_scope.build_kernel(context, layer) if layer else None
+
+
+def windows_targets(context, config, pids=(), comms=(), wanted=None) -> Optional[List[Target]]:
+    """The selected processes of a Windows image (``pids`` OR ``comms``, else ``wanted``);
+    None when its kernel symbols cannot be resolved."""
+    kernel = windows_kernel_name(context, config)
+    if kernel is None:
+        return None
+    return windows_scope.windows_targets(context, kernel, pids, comms, wanted,
+                                         bool(config.get("all_regions")), Target)
+
+
+def target_thread_registers(context, config, target: Target):
+    """``([((sp, fp, arch) | None, main) per thread], reason)`` of a target; registers are
+    known for a Windows image process (its saved trap frames), else ``(None, reason)``."""
+    if target.thread_registers is None and target.process is not None:
+        kernel = windows_kernel_name(context, config)
+        if kernel is not None:
+            target.thread_registers = windows_scope.process_thread_registers(
+                context, kernel, target.process)
+    if target.thread_registers:
+        return target.thread_registers, None
+    return None, ("thread.no_thread_context: no thread registers for %s (a Windows image "
+                  "process with readable trap frames has them)" % target.scope)
+
+
+def _is_msl_input(context, config) -> bool:
+    """The ``-f`` input is a ``.msl`` slice (its layer publishes ``msl``; never an ``os``)."""
+    primary = config.get("primary", None)
+    try:
+        return bool(primary and context.layers[primary].metadata.get("msl"))
+    except (KeyError, AttributeError, TypeError):
+        return False
 
 
 def base_layer(context, config) -> str:
@@ -105,12 +261,47 @@ def targets(context, config, plugin_name: str, wanted: Callable[[str], bool]) ->
     all_regions = bool(config.get("all_regions"))
     if metadata.get("msl"):
         return [msl_target(context, base, metadata, pids, all_regions)]
+    if is_windows_image(context, config):
+        return windows_pid_targets(context, config, plugin_name, pids, (), wanted)
+    refusal = non_linux_refusal(context, config)
+    if refusal is not None:
+        vollog.error("%s refused (%s): %s", plugin_name, refusal[0], refusal[1])
+        return []
     if kernel_module(context, config) is None:
         # A named refusal, not a traceback: the image has no usable symbol table.
         vollog.error("%s refused: it needs a .msl process slice or a Linux image with symbols "
                      "(it reads process virtual memory); no kernel was identified", plugin_name)
         return []
     return process_targets(context, config["kernel"], pids, wanted, all_regions)
+
+
+def windows_selection(context, config, pids=(), comms=(), wanted=None
+                      ) -> Optional[Tuple[List[Target], List[int], List[str]]]:
+    """``(targets, missing pids, missing names)`` of a Windows image selection, or None when
+    its kernel symbols cannot be resolved (refusal ``no_kernel``)."""
+    found = windows_targets(context, config, pids, comms, wanted)
+    if found is None:
+        return None
+    missing_pids = sorted(set(int(p) for p in pids or ()) - set(t.pid for t in found))
+    missing_names = [name for name in comms or ()
+                     if not any(windows_scope.name_matches(t.name, [name]) for t in found)]
+    return found, missing_pids, missing_names
+
+
+def windows_pid_targets(context, config, plugin_name: str, pids, comms, wanted) -> List[Target]:
+    """:func:`windows_selection` with the refusal and the not-found pids/names logged."""
+    selection = windows_selection(context, config, pids, comms, wanted)
+    if selection is None:
+        vollog.error("%s refused (%s): %s", plugin_name, NO_WINDOWS_KERNEL,
+                     NO_WINDOWS_KERNEL_DETAIL)
+        return []
+    found, missing_pids, missing_names = selection
+    if missing_pids:
+        vollog.warning("%s: --pid %s: no such process with an address space", plugin_name,
+                       " ".join(str(p) for p in missing_pids))
+    if missing_names:
+        vollog.warning("%s: --comm %s: no such process", plugin_name, " ".join(missing_names))
+    return found
 
 
 def exe_basename(path: str) -> str:

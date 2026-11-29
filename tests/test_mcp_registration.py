@@ -135,6 +135,11 @@ EXPECTED_TOOLS = {
     "vol3_discover",
     # L2: the whole pipeline in one call (pipeline.run).
     "pipeline_run",
+    # The Windows heap-block method (pipeline.search_reduce_windows_heap) and the
+    # advisory method suggestion (pipeline.suggest_method).
+    "search_reduce_windows_heap", "suggest_pipeline_method",
+    # Its Go heap-slot twin (pipeline.search_reduce_go_heap).
+    "search_reduce_go_heap",
     # T2.2: Volatility 3 plugins over a .mdview, run into a case.
     "vol3_plugins", "vol3_describe", "vol3_run", "vol3_query", "vol3_annotate",
     "vol3_scaffold", "vol3_check", "vol3_import", "vol3_write_config",
@@ -164,7 +169,7 @@ EXPECTED_TOOLS = {
 
 #: The exact registered-tool count, pinned on its own so the docs' "N tools"
 #: claims have one number to agree with.
-EXPECTED_TOOL_COUNT = 135
+EXPECTED_TOOL_COUNT = 138
 
 
 def _registered_tool_names(server) -> set:

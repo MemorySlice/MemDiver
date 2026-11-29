@@ -138,15 +138,19 @@ def test_detect_context_is_lazy():
     assert ctx.regions == [] and ctx.modules == []
 
 
-def test_reduce_ready_kinds_are_cpython_ptmalloc2_and_segment_heap():
+def test_reduce_ready_kinds_are_golang_cpython_ptmalloc2_segment_heap_and_nt_heap():
     # Was (AllocatorKind.PTMALLOC2,): cpython is reduce-ready since it is
     # auto-detected (2026-11-20), in registry priority order.
     # Was (CPYTHON, PTMALLOC2): the Windows segment heap is reduce-ready since
     # 2026-11-21 (session reduce re-measured on real ssh.exe dumps); it ties
-    # ptmalloc2 at priority 50 and registers after it. nt_heap is not.
-    assert registry.reduce_ready_kinds() == (AllocatorKind.CPYTHON, AllocatorKind.PTMALLOC2,
-                                             AllocatorKind.SEGMENT_HEAP)
-    assert AllocatorKind.NTHEAP not in registry.reduce_ready_kinds()
+    # ptmalloc2 at priority 50 and registers after it. nt_heap is reduce-ready
+    # since 2026-11-29 (session reduce re-measured on 4 Win10 x64 NT-primary
+    # ssh.exe dumps: user_data kept 8/8 keys, like off); priority 45, last.
+    # golang is reduce-ready since 2026-11-29 (user_data kept the keys of off in
+    # all 153 gocryptfs / wireguard-go runs); priority 60, first.
+    assert registry.reduce_ready_kinds() == (AllocatorKind.GOLANG, AllocatorKind.CPYTHON,
+                                             AllocatorKind.PTMALLOC2,
+                                             AllocatorKind.SEGMENT_HEAP, AllocatorKind.NTHEAP)
 
 
 def test_third_party_descriptor_defaults_not_reduce_ready(restore_registry):

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING, List, Optional
 
 from memdiver.presentation.reports import (
     auto_floor_report_lines,
@@ -12,6 +12,7 @@ from memdiver.presentation.reports import (
     nsweep_headline,
     nsweep_markdown,
     nsweep_plotly_html,
+    run_warning_lines,
 )
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
@@ -51,6 +52,9 @@ def write_nsweep_artifacts(
     # legacy ``to_dict`` ordering so the default report stays byte-identical.
     if "escalation" in data:
         report["escalation"] = data["escalation"]
+    for key in ("verdict", "inconclusive_reason", "oracle_health"):
+        if key in data:  # a sweep refused by the oracle self-test
+            report[key] = data[key]
 
     json_path = output_dir / "report.json"
     html_path = output_dir / "report.html"
@@ -77,6 +81,16 @@ def write_auto_floor_artifacts(result: "AutoFloorResult", output_dir: Path) -> d
     md_path = output_dir / "report.md"
     md_path.write_text("\n".join(lines) + "\n")
     return {"verdict_json": str(vjson), "report_md": str(md_path)}
+
+
+def append_run_warnings(report_md: Path, warnings: List[dict]) -> bool:
+    """Append the run's verdict warnings to an existing ``report.md``; True if written."""
+    lines = run_warning_lines(warnings)
+    if not lines or not Path(report_md).is_file():
+        return False
+    with Path(report_md).open("a", encoding="utf-8") as handle:
+        handle.write("\n".join(lines) + "\n")
+    return True
 
 
 # ─────────────────────────────────────────────────────────────────────

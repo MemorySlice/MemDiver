@@ -133,3 +133,67 @@ def corpus_runs(cipher: str | None = None) -> list[Path]:
 
 def run_meta(run_dir: Path) -> dict:
     return json.loads((run_dir / "meta.json").read_text())
+
+
+# -- EME filename encryption (independent reference, rfjakob/eme over cryptography ECB) --
+
+EME_INFO = b"EME filename encryption"
+
+
+def _ecb_ref(key: bytes):
+    from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+
+    engine = Cipher(algorithms.AES(key), modes.ECB())  # nosec B305 -- test reference
+    return (lambda b: engine.encryptor().update(b)), (lambda b: engine.decryptor().update(b))
+
+
+def _x2_ref(b: bytes) -> bytes:
+    o = bytearray(16)
+    o[0] = (2 * b[0]) & 0xFF
+    if b[15] >= 128:
+        o[0] ^= 135
+    for j in range(1, 16):
+        o[j] = (2 * b[j]) & 0xFF
+        if b[j - 1] >= 128:
+            o[j] += 1
+    return bytes(o)
+
+
+def _xor_ref(a: bytes, b: bytes) -> bytes:
+    return bytes(x ^ y for x, y in zip(a, b))
+
+
+def eme_ref(key: bytes, tweak: bytes, data: bytes, decrypt: bool) -> bytes:
+    """EME (Halevi-Rogaway) as rfjakob/eme: tabulateL always encrypts zero."""
+    enc, dec = _ecb_ref(key)
+    fn = dec if decrypt else enc
+    m = len(data) // 16
+    masks, li = [], enc(bytes(16))
+    for _ in range(m):
+        li = _x2_ref(li)
+        masks.append(li)
+    ppp = [fn(_xor_ref(data[16 * j:16 * j + 16], masks[j])) for j in range(m)]
+    mp = _xor_ref(ppp[0], tweak)
+    for j in range(1, m):
+        mp = _xor_ref(mp, ppp[j])
+    mc = fn(mp)
+    mm = _xor_ref(mp, mc)
+    ccc = [b""] * m
+    for j in range(1, m):
+        mm = _x2_ref(mm)
+        ccc[j] = _xor_ref(ppp[j], mm)
+    c1 = _xor_ref(mc, tweak)
+    for j in range(1, m):
+        c1 = _xor_ref(c1, ccc[j])
+    ccc[0] = c1
+    return b"".join(_xor_ref(fn(ccc[j]), masks[j]) for j in range(m))
+
+
+def encrypt_name_ref(eme_key: bytes, diriv: bytes, name: str, raw64: bool = True) -> str:
+    """The on-disk gocryptfs name: base64url(EME(eme_key, diriv, PKCS#7-16(name)))."""
+    import base64
+
+    plain = name.encode("utf-8")
+    pad = 16 - len(plain) % 16
+    text = base64.urlsafe_b64encode(eme_ref(eme_key, diriv, plain + bytes([pad]) * pad, False)).decode()
+    return text.rstrip("=") if raw64 else text

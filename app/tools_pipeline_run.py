@@ -5,7 +5,25 @@ or a packet capture. Only the built-in format oracle supports
 the proven emit template. Escalation requires an oracle file.
 
 Report verified hits, stage artifacts, and the source of the
-final verdict. A confirmed hit takes priority over escalation.
+final verdict (``app.pipeline.run_verdict`` holds the rule). Escalation
+is on by default; it runs when brute force verifies no key, or fewer
+distinct keys than ``expected_keys`` (a minimum: at least that many), and
+every additional key it verifies joins the hit set.
+
+``method`` picks the reduction: ``positional`` (a positional consensus, then
+search-reduce), ``windows_heap`` (Windows heap blocks paired by signature across
+separately started processes,
+:func:`~memdiver.app.tools_pipeline_windows.search_reduce_windows_heap`) or
+``go_heap`` (Go heap slots paired by span,
+:func:`~memdiver.app.goheap_reduce.search_reduce_go_heap`), the first dump as
+the reference; ``auto`` (the default) picks one from the dumps
+(:mod:`memdiver.app.pipeline_method`) and the result says which and why
+(``method_effective`` / ``method_source`` / ``method_reason``). A heap method
+has no positional consensus, so an explicit one refuses the options built on
+one (``winheap.`` / ``goheap.unsupported_option`` and ``plugin_unsupported``,
+explicit ``escalate=True`` / ``emit=True`` included), and left unset it runs
+without escalation and emits no plugin; ``auto`` resolves to ``positional``
+whenever such an option is given.
 """
 
 from __future__ import annotations
@@ -16,17 +34,19 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence
 from memdiver.core.service_errors import CapabilityError, ErrorCategory
 
 from ._progress import _emit
+from .pipeline.run_summary import HEAP_POLICY_FIELDS, METHOD_FIELDS
+from .pipeline.run_verdict import VERDICT_LABELS, load_hits, run_verdict
+from .heap_block_options import refuse_heap_block_options, resolve_emit, resolve_escalate
+from .vocabulary import PIPELINE_METHOD_CHOICES
 
-#: ``engine.auto_floor`` verdicts -> the label every surface shows.
-VERDICT_LABELS = {
-    "RECOVERED": "Recovered",
-    "FLOOR_WAS_TOO_HIGH": "Floor too high",
-    "ABSENT": "Absent",
-    "INCONCLUSIVE": "Inconclusive",
-}
-#: Exit codes of ``memdiver auto-floor`` (``engine.auto_floor``), by verdict.
-_EXIT_HIT, _EXIT_ABSENT, _EXIT_INCONCLUSIVE = 0, 2, 3
-_HIT_VERDICTS = ("RECOVERED", "FLOOR_WAS_TOO_HIGH")
+__all__ = ["PIPELINE_METHODS", "VERDICT_LABELS", "pipeline_run"]
+
+#: The reductions a one-call run can use (the async pipeline's method radio).
+PIPELINE_METHODS = PIPELINE_METHOD_CHOICES
+
+#: Plugin knobs at their defaults: anything else is an explicit plugin request.
+_PLUGIN_DEFAULTS = {"emit_template": "anchor", "plugin_name": "memdiver_plugin",
+                    "hit_index": 0, "variance_threshold": None}
 
 
 class _InlineContext:
@@ -66,10 +86,11 @@ def pipeline_run(
     jobs: int = 0,
     exhaustive: bool = True,
     top_k: int = 10,
-    escalate: bool = True,
+    escalate: Optional[bool] = None,
     escalate_oracle_budget: Optional[int] = None,
+    expected_keys: Optional[int] = None,
     nsweep_n_values: Optional[Sequence[int]] = None,
-    emit: bool = True,
+    emit: Optional[bool] = None,
     emit_template: str = "anchor",
     plugin_name: str = "memdiver_plugin",
     hit_index: int = 0,
@@ -78,6 +99,8 @@ def pipeline_run(
     region_filter: Optional[str] = None,
     force_memory: bool = False,
     mixed_ok: bool = False,
+    method: Optional[str] = None,
+    heap_allocator: str = "auto",
     on_progress: Optional[Callable[..., None]] = None,
     is_cancelled: Optional[Callable[[], bool]] = None,
 ) -> Dict[str, Any]:
@@ -87,13 +110,52 @@ def pipeline_run(
     The inline hits omit per-byte neighborhood variance, which stays in
     the saved hits file. Progress callbacks receive the stage events.
     Cancellation raises a capability error with code ``cancelled``.
+    ``expected_keys`` (>= 1) is a minimum ("at least N keys"): escalation
+    also runs when brute force verified fewer distinct keys, and then keeps
+    every additional distinct key it verifies, not just the missing count.
+    ``escalate=False`` turns escalation off; unset (``None``) is
+    ``DEFAULT_ESCALATE`` for a positional run. ``emit`` unset is on for a
+    positional run.
+
+    ``reduce_kwargs["heap_policy"]`` unset lets the run choose
+    (``app.pipeline.heap_policy_auto``): ``user_data`` when the floor resolves
+    to 0 on a user-data-ready reference heap, backed by a fallback over the
+    removed candidates when keys are missing; else ``annotate``. The result
+    carries ``heap_policy_effective``, ``heap_policy_source`` and
+    ``heap_fallback``.
+
+    ``method="windows_heap"`` reduces by Windows heap block instead (parser hint
+    ``heap_allocator``: ``auto`` / ``segment_heap`` / ``nt_heap``), and
+    ``method="go_heap"`` by Go heap slot. Either refuses ``nsweep_n_values``,
+    ``region_filter``, ``reduce_kwargs``, an explicit ``escalate=True`` and an
+    explicit plugin request (``emit=True`` or any plugin option) with the REST
+    surface's code and message (``app.heap_block_options``); left unset,
+    escalation and the plugin are off, because both need a positional
+    consensus. ``method`` unset (or ``"auto"``) picks the method from the dumps
+    (``app.pipeline_method``) unless one of those options is given, and the
+    result carries ``method_effective``, ``method_source`` and ``method_reason``.
     """
     from memdiver.app.pipeline.emit_proven import EMIT_TEMPLATES
 
     if emit_template not in EMIT_TEMPLATES:
         raise _invalid(f"emit_template must be one of {list(EMIT_TEMPLATES)}, "
                        f"not {emit_template!r}")
+    if expected_keys is not None and int(expected_keys) < 1:
+        raise _invalid(f"expected_keys must be >= 1, got {expected_keys}")
     sources = _checked_dumps(dump_paths)
+    positional_options = _positional_options(
+        nsweep=bool(nsweep_n_values), escalate=escalate is True, emit=emit is True,
+        region_filter=region_filter, reduce_kwargs=reduce_kwargs,
+        plugin={"emit_template": emit_template, "plugin_name": plugin_name,
+                "hit_index": hit_index, "variance_threshold": variance_threshold})
+    choice = _checked_method(method, heap_allocator, sources, positional_options)
+    heap_method = choice["method_effective"] if choice["method_effective"] in (
+        "windows_heap", "go_heap") else None
+    if heap_method is not None:
+        _refuse_heap_method_options(heap_method, sources, key_sizes, mixed_ok,
+                                    positional_options)
+    escalate = resolve_escalate(escalate, heap_blocks=heap_method is not None)
+    emit = resolve_emit(emit, heap_blocks=heap_method is not None)
     oracle = _resolve_oracle(oracle_path, oracle_config, oracle_config_path, oracle_kind,
                              oracle_sample_path, oracle_params, pcap_path)
     params: Dict[str, Any] = {
@@ -106,8 +168,14 @@ def pipeline_run(
                         "jobs": int(jobs), "exhaustive": bool(exhaustive),
                         "top_k": int(top_k)},
         "escalate": bool(escalate), "escalate_oracle_budget": escalate_oracle_budget,
+        "expected_keys": int(expected_keys) if expected_keys is not None else None,
         "force_memory": bool(force_memory), "mixed_ok": bool(mixed_ok),
     }
+    if heap_method == "windows_heap":
+        params["windows_heap"] = {"allocator": heap_allocator}
+    elif heap_method == "go_heap":
+        params["go_heap"] = {"allocator": "auto"}
+    params.update(choice)
     if nsweep_n_values:
         params["nsweep"] = {"n_values": [int(n) for n in nsweep_n_values],
                             "key_sizes": list(params["brute_force"]["key_sizes"]),
@@ -119,11 +187,66 @@ def pipeline_run(
                           "template": emit_template}
     result = _run(params, _InlineContext(on_progress, is_cancelled))
     return _payload(params["artifact_dir"], result, escalate=bool(escalate),
-                    pcap=bool(pcap_path))
+                    pcap=bool(pcap_path), expected_keys=params["expected_keys"])
 
 
 def _invalid(message: str) -> CapabilityError:
     return CapabilityError(message, category=ErrorCategory.INVALID_INPUT)
+
+
+def _positional_options(*, nsweep: bool, escalate: bool, emit: bool,
+                        region_filter: Optional[str],
+                        reduce_kwargs: Optional[Dict[str, Any]],
+                        plugin: Dict[str, Any]) -> List[str]:
+    """The options the caller EXPLICITLY set that only a positional run honours.
+
+    ``"plugin"`` first (an explicit ``emit=True`` or any plugin knob off its
+    default), then :data:`~memdiver.app.heap_block_options.POSITIONAL_ONLY_OPTIONS`
+    in order.
+    """
+    plugin_requested = emit or any(
+        plugin[name] != default for name, default in _PLUGIN_DEFAULTS.items())
+    requested = (("plugin", plugin_requested), ("nsweep", nsweep),
+                 ("escalate", escalate), ("region_filter", region_filter is not None),
+                 ("reduce", bool(reduce_kwargs)))
+    return [name for name, on in requested if on]
+
+
+def _checked_method(method: Optional[str], heap_allocator: str, sources: Sequence[str],
+                    positional_options: Sequence[str]) -> Dict[str, Any]:
+    """The run's method record (``app.pipeline_method``), the parser hint checked."""
+    from memdiver.app.pipeline_method import resolve_pipeline_method
+    from memdiver.app.tools_pipeline_windows import WINHEAP_ALLOCATORS, WRONG_ALLOCATOR_CODE
+
+    if method is not None and method not in PIPELINE_METHODS:
+        raise _invalid(f"method must be one of {list(PIPELINE_METHODS)}, not {method!r}")
+    if heap_allocator not in WINHEAP_ALLOCATORS:
+        raise CapabilityError(
+            f"heap_allocator must be one of {list(WINHEAP_ALLOCATORS)}, "
+            f"not {heap_allocator!r}",
+            category=ErrorCategory.INVALID_INPUT, code=WRONG_ALLOCATOR_CODE)
+    if heap_allocator != "auto" and method != "windows_heap":
+        raise _invalid("heap_allocator only applies to method='windows_heap'")
+    return resolve_pipeline_method(method, sources, positional_options=positional_options)
+
+
+def _refuse_heap_method_options(
+    method: str, sources: Sequence[str], key_sizes: Sequence[int], mixed_ok: bool,
+    positional_options: Sequence[str],
+) -> None:
+    """Refuse what a heap method cannot honour, exactly as the web router does.
+
+    Then the dump checks that need no heap read (reference = the first dump),
+    so a bad set is refused before any oracle is resolved.
+    """
+    from memdiver.app.goheap_reduce import validate_go_heap_dumps
+    from memdiver.app.tools_pipeline_windows import validate_windows_heap_dumps
+
+    refuse_heap_block_options(method, plugin="plugin" in positional_options,
+                              options=[o for o in positional_options if o != "plugin"])
+    validate = (validate_go_heap_dumps if method == "go_heap"
+                else validate_windows_heap_dumps)
+    validate(sources, sources[0], [int(k) for k in key_sizes], mixed_ok)
 
 
 def _checked_dumps(dump_paths: Sequence[str]) -> List[str]:
@@ -201,50 +324,23 @@ def _run(params: Dict[str, Any], ctx: _InlineContext) -> Dict[str, Any]:
 
 
 def _payload(output_dir: str, result: Mapping[str, Any], *, escalate: bool,
-             pcap: bool) -> Dict[str, Any]:
-    import json
-
+             pcap: bool, expected_keys: Optional[int] = None) -> Dict[str, Any]:
     summary = dict(result.get("summary") or {})
-    hits_path = summary.get("hits_path")
-    hits_doc = json.loads(Path(hits_path).read_text()) if hits_path else {}
+    hits_doc = load_hits(summary)
     verified = int(hits_doc.get("verified_count", 0))
     hits = [{k: v for k, v in hit.items() if k != "neighborhood_variance"}
             for hit in hits_doc.get("hits", [])]
-    verdict = _run_verdict(verified, summary.get("escalation"), escalate=escalate, pcap=pcap)
+    verdict = summary.get("run_verdict") or run_verdict(
+        summary, escalate=escalate, pcap=pcap, expected_keys=expected_keys)
     return {
         "output_dir": output_dir,
         "artifacts": [dict(a) for a in result.get("artifacts") or []],
         "summary": summary, "verified_count": verified, "hits": hits,
         "plugin_path": summary.get("plugin_path"), "emit": summary.get("emit"),
+        # The reduce stage's heap policy and its user_data fallback
+        # (app.pipeline.heap_policy_auto); None for a heap-block method run.
+        **{k: summary.get(k) for k in HEAP_POLICY_FIELDS},
+        # The reduction method and how it was chosen (app.pipeline_method).
+        **{k: summary.get(k) for k in METHOD_FIELDS},
         **verdict,
     }
-
-
-def _run_verdict(verified_count: int, escalation: Optional[Mapping[str, Any]], *,
-                escalate: bool, pcap: bool) -> Dict[str, Any]:
-    """Report a verified hit, an escalation verdict, or an unresolved result."""
-    if verified_count > 0:
-        return _verdict("RECOVERED", "brute_force",
-                        f"brute force verified {verified_count} hit(s) at the run's floor")
-    if escalation:
-        reason = escalation.get("inconclusive_reason") or "floor-free escalation"
-        return _verdict(str(escalation.get("verdict")), "escalate", str(reason))
-    if pcap:
-        why = "no verified hit; escalation needs an oracle file, not a pcap"
-    elif not escalate:
-        why = "no verified hit; pass escalate for a floor-free verdict"
-    else:
-        why = "no verified hit and the escalation did not run"
-    return {"verdict": None, "verdict_label": None, "verdict_source": None,
-            "verdict_reason": why, "exit_code": _EXIT_INCONCLUSIVE}
-
-
-def _verdict(verdict: str, source: str, reason: str) -> Dict[str, Any]:
-    if verdict in _HIT_VERDICTS:
-        code = _EXIT_HIT
-    elif verdict == "ABSENT":
-        code = _EXIT_ABSENT
-    else:
-        code = _EXIT_INCONCLUSIVE
-    return {"verdict": verdict, "verdict_label": VERDICT_LABELS.get(verdict, verdict),
-            "verdict_source": source, "verdict_reason": reason, "exit_code": code}

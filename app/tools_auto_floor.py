@@ -55,6 +55,9 @@ def auto_floor(
     min_alignment: float = 0.5,
     managed_region: bool = False,
     neighborhood_pad: int = DEFAULT_NEIGHBORHOOD_PAD,
+    known_keys_hex: Optional[Sequence[str]] = None,
+    expected_keys: Optional[int] = None,
+    max_hits: Optional[int] = 1,
     key_file: Optional[str] = None,
     passphrase: Optional[str] = None,
     kem_key_file: Optional[str] = None,
@@ -73,13 +76,27 @@ def auto_floor(
     Supply an oracle and either inline configuration or a TOML
     configuration file. Inline configuration has priority. Set
     *neighborhood_pad* to control the context on either side of a hit.
+
+    Set *max_hits* to collect that many distinct keys instead of stopping
+    at the first; ``None`` collects every distinct key the sweep verifies
+    (the pipeline's escalation does, ``oracle_budget`` still applies).
+    *known_keys_hex* lists keys already verified elsewhere;
+    the sweep skips them (and stored copies of them) and reports only
+    additional keys. *expected_keys* (a minimum) decides, with a memory-proof
+    oracle, whether the windows its screen dropped are re-tested unscreened
+    (``engine.screen_fallback``) within *oracle_budget*.
     """
     from memdiver.app.reports import write_auto_floor_artifacts
     from memdiver.app.composition import open_dump
     from memdiver.engine.auto_floor import hit_tier, run_auto_floor
+    from memdiver.engine.memory_bound_oracle import bind_memory_context
     from memdiver.engine.oracle import load_oracle, load_oracle_config
 
     neighborhood_pad = _validate_neighborhood_pad(neighborhood_pad)
+    known_keys = _known_keys(known_keys_hex)
+    if max_hits is not None and int(max_hits) < 1:
+        raise CapabilityError(f"max_hits must be >= 1 or None, got {max_hits}",
+                              category=ErrorCategory.INVALID_INPUT)
     region_filter = _resolve_stage_region_filter(
         region_filter, *_consensus_artifacts(variance_path))
     km = key_material_kwargs(key_file, passphrase, kem_key_file)
@@ -107,6 +124,8 @@ def auto_floor(
                     Path(oracle_config_path) if oracle_config_path else None
                 ),
             )
+            # A memory-proof format oracle searches the reference it sweeps.
+            oracle = bind_memory_context(oracle, reference_data)
         except FileNotFoundError as exc:
             raise FileNotFoundServiceError(f"File not found: {exc.filename or exc}") from exc
         except (OSError, ValueError) as exc:
@@ -116,7 +135,7 @@ def auto_floor(
 
         positive_control = bytes.fromhex(positive_control_hex) if positive_control_hex else None
         _emit(on_progress, "stage_start", stage="escalate", pct=0.0,
-              msg="floor-free descending-variance sweep (brute-force found no hit)")
+              msg=_sweep_message(len(known_keys)))
         _experiment_check_cancelled(is_cancelled, on_progress)
         af_extra: Dict[str, Any] = {}
         pcb = _progress_bridge(on_progress, "escalate")
@@ -134,6 +153,9 @@ def auto_floor(
             oracle_budget=oracle_budget, alignment_quality=alignment_quality,
             min_alignment=min_alignment, managed_region=managed_region,
             neighborhood_pad=neighborhood_pad,
+            known_keys=known_keys,
+            max_hits=None if max_hits is None else int(max_hits),
+            expected_keys=expected_keys,
             **af_extra,
         )
     out = _ensure_dir(Path(output_dir))
@@ -151,3 +173,19 @@ def auto_floor(
           extra={"verdict": result.verdict, "hit_tier": hit_tier(result),
                  "phi_star": result.phi_star, "phi0": result.phi0})
     return verdict
+
+
+def _known_keys(known_keys_hex: Optional[Sequence[str]]) -> list:
+    """Decode the already-verified keys; a malformed entry is an input error."""
+    try:
+        return [bytes.fromhex(k) for k in known_keys_hex or ()]
+    except (TypeError, ValueError) as exc:
+        raise CapabilityError(f"known_keys_hex: {exc}",
+                              category=ErrorCategory.INVALID_INPUT) from exc
+
+
+def _sweep_message(known: int) -> str:
+    if known:
+        return (f"floor-free descending-variance sweep for additional keys "
+                f"({known} already verified)")
+    return "floor-free descending-variance sweep (brute-force found no hit)"

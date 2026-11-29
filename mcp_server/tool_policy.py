@@ -127,6 +127,8 @@ READ_TOOLS = frozenset({
     "search_bytes",
     "set_region_filter",
     "suggest_format_oracle",
+    # Probes each dump's heap read-only; returns a method name and the reason.
+    "suggest_pipeline_method",
     "vas_regions",
     "verify",
     "verify_pcap_candidate",

@@ -129,6 +129,32 @@ CAPABILITIES: Tuple[Capability, ...] = (
     _cap("pipeline.search_reduce_android",
          "memdiver.app.tools_pipeline_android.search_reduce_android",
          ("library", "cli", "web")),
+    # Windows process heaps across separately started processes: the heap-block
+    # reduction (segment-heap / NT-heap blocks paired by signature + content).
+    # Library ``services``; CLI ``search-reduce`` on a ``consensus-begin
+    # --allocator windows_heap`` session and ``pipeline run --method
+    # windows_heap``; MCP ``search_reduce_windows_heap`` (+ ``pipeline_run``
+    # ``method``); web through the async pipeline's ``windows_heap`` params
+    # (app.pipeline.pipeline_runner).
+    _cap("pipeline.search_reduce_windows_heap",
+         "memdiver.app.tools_pipeline_windows.search_reduce_windows_heap",
+         ("library", "cli", "web", "mcp")),
+    # Go process heaps across separately started processes: the heap-slot
+    # reduction (span pairing, then anchor labels, then block signature), the
+    # Windows twin's shape on every surface. Library ``services``; CLI
+    # ``search-reduce`` on a ``consensus-begin --allocator go_heap`` session and
+    # ``pipeline run --method go_heap``; MCP ``search_reduce_go_heap`` (+
+    # ``pipeline_run`` ``method``); web through the async pipeline's ``go_heap``
+    # params (app.pipeline.pipeline_runner).
+    _cap("pipeline.search_reduce_go_heap",
+         "memdiver.app.goheap_reduce.search_reduce_go_heap",
+         ("library", "cli", "web", "mcp")),
+    # Advisory, read-only: ``windows_heap`` or ``positional`` for a dump set,
+    # with the reason. CLI ``pipeline-suggest-method``, MCP
+    # ``suggest_pipeline_method``, web ``POST /api/pipeline/method-suggestion``.
+    _cap("pipeline.suggest_method",
+         "memdiver.app.tools_pipeline_windows.suggest_pipeline_method",
+         ("library", "cli", "web", "mcp")),
     _cap("pipeline.brute_force", "memdiver.app.tools_pipeline.brute_force",
          ("library", "cli", "web", "mcp")),
     _cap("pipeline.n_sweep", "memdiver.app.tools_pipeline.n_sweep",

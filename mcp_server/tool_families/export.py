@@ -29,6 +29,8 @@ def register(mcp, ctx: ToolContext) -> None:
         alignment_quality: Optional[float] = None, min_alignment: float = 0.5,
         managed_region: bool = False,
         neighborhood_pad: int = DEFAULT_NEIGHBORHOOD_PAD,
+        known_keys_hex: Optional[List[str]] = None, max_hits: int = 1,
+        expected_keys: Optional[int] = None,
         region_filter: Optional[str] = None,
         key_file: Optional[str] = None, passphrase: Optional[str] = None,
         kem_key_file: Optional[str] = None,
@@ -37,7 +39,11 @@ def register(mcp, ctx: ToolContext) -> None:
 
         An inline ``oracle_config`` takes precedence over a TOML configuration
         file. Set ``neighborhood_pad`` to control the width on either side of a
-        verified hit.
+        verified hit. Set ``max_hits`` to collect that many distinct keys instead
+        of stopping at the first; ``known_keys_hex`` lists keys already verified,
+        which the sweep skips so it reports only additional keys.
+        ``expected_keys`` (a minimum) decides whether a memory-proof oracle's
+        screen-dropped windows are re-tested unscreened within ``oracle_budget``.
 
         A supplied ``region_filter`` overrides the filter recorded by the
         previous stage. Omit it to reuse that filter. Set it to ``all`` to
@@ -56,6 +62,8 @@ def register(mcp, ctx: ToolContext) -> None:
             self_test_trials=self_test_trials, oracle_budget=oracle_budget,
             alignment_quality=alignment_quality, min_alignment=min_alignment,
             managed_region=managed_region, neighborhood_pad=neighborhood_pad,
+            known_keys_hex=known_keys_hex, max_hits=max_hits,
+            expected_keys=expected_keys,
             region_filter=region_filter,
             key_file=key_file, passphrase=passphrase, kem_key_file=kem_key_file,
         ))

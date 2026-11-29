@@ -109,7 +109,7 @@ def test_auto_is_the_default_allocator(client, scudo_runs, oracle_id, submitted)
 
 def test_a_positional_run_is_unchanged(client, scudo_runs, oracle_id, submitted):
     response = client.post("/api/pipeline/run", json={
-        "source_paths": scudo_runs, "oracle_id": oracle_id,
+        "source_paths": scudo_runs, "oracle_id": oracle_id, "escalate": False,
     })
     assert response.status_code == 200, response.text
     assert "scudo" not in submitted["params"]

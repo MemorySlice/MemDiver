@@ -91,3 +91,42 @@ export function classificationBasisDetails(
     remedy: typeof details.remedy === "string" ? details.remedy : undefined,
   };
 }
+
+/**
+ * A VA-keyed alignment dropped heap/private memory that does not co-locate
+ * across separate processes (Python `core.private_memory_alignment`).
+ */
+export const PRIVATE_MEMORY_NOT_COMPARABLE = "alignment.private_memory_not_comparable";
+
+/** Codes with a dedicated banner of their own; the generic list skips them. */
+const CODES_WITH_OWN_BANNER: ReadonlySet<string> = new Set([CLASSIFICATION_BASIS_MIXED]);
+
+/**
+ * Warning-severity diagnostics the generic warning list renders.
+ *
+ * Excludes codes that already have a dedicated banner, so a view mounting
+ * both never says the same thing twice.
+ */
+export function genericWarningDiagnostics(
+  diagnostics: readonly Diagnostic[] | null | undefined,
+): Diagnostic[] {
+  return (diagnostics ?? []).filter(
+    (d) => d.severity === "warning" && !CODES_WITH_OWN_BANNER.has(d.code),
+  );
+}
+
+/**
+ * `details.dropped_fraction` (0-1) of a `PRIVATE_MEMORY_NOT_COMPARABLE`
+ * diagnostic as a one-decimal percentage, e.g. `0.4237` -> `"42.4"`.
+ * `undefined` when the field is missing or not a finite number.
+ */
+export function privateMemoryDroppedPercent(diagnostic: Diagnostic): string | undefined {
+  const fraction = diagnostic.details?.dropped_fraction;
+  if (typeof fraction !== "number" || !Number.isFinite(fraction)) return undefined;
+  return (fraction * 100).toFixed(1);
+}
+
+/** Where a diagnostic's localized sentence lives: `diagnostics:codes.<code>`. */
+export function diagnosticTextKey(code: string): string {
+  return `codes.${code}`;
+}

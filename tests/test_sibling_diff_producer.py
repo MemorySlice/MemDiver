@@ -14,6 +14,7 @@ from memdiver.app import tools_sibling_diff as T
 from memdiver.core.image import siblings as S
 from memdiver.core.image.view_descriptor import ProfileRef
 from memdiver.core.service_errors import CapabilityError
+from memdiver.engine.candidate_pipeline import DEFAULT_ALIGNMENT
 
 SIZE = 4096
 SECRET, LONG_TERM, LENGTH = 1024, 2048, 64
@@ -115,8 +116,14 @@ def test_producer_ranks_labels_and_reports_the_regime(fakes):
     assert out["taxonomy_counts"] == {"session_secret_candidate": out["num_candidates"]}
     long_term = out["per_process_long_term"]
     assert long_term["num_regions"] >= 1
-    assert all(LONG_TERM <= r["slab_offset"] < LONG_TERM + LENGTH and
-               r["taxonomy"] == "per_process_long_term" for r in long_term["regions"])
+    assert all(r["taxonomy"] == "per_process_long_term" for r in long_term["regions"])
+    # The off-grid entropy pass may pad the planted region by a few bytes per
+    # side (fewer than one alignment step), but it must cover all of it.
+    region = long_term["regions"][0]
+    start, end = region["slab_offset"], region["slab_offset"] + region["length"]
+    assert start <= LONG_TERM and end >= LONG_TERM + LENGTH
+    assert LONG_TERM - start <= DEFAULT_ALIGNMENT - 1
+    assert end - (LONG_TERM + LENGTH) <= DEFAULT_ALIGNMENT - 1
     assert out["entropy_from"] == "all" and out["frames"] == "private"
     json.dumps(out)
 

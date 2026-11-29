@@ -21,4 +21,20 @@ describe("HeapPolicySelect", () => {
     render(<HeapPolicySelect value="user_data" onChange={() => {}} />);
     expect(document.body.textContent).not.toMatch(/candidates\.policy/);
   });
+
+  it("offers no Automatic choice unless opted in (shared candidate filters)", () => {
+    render(<HeapPolicySelect value={undefined} onChange={() => {}} testId="hp" />);
+    const select = screen.getByTestId("hp") as HTMLSelectElement;
+    expect(select).toHaveValue("annotate");
+    expect(Array.from(select.options).map((o) => o.value)).not.toContain("");
+  });
+
+  it("with allowAutomatic, shows Automatic for undefined and reports undefined when chosen", () => {
+    const onChange = vi.fn();
+    render(<HeapPolicySelect allowAutomatic value="mask" onChange={onChange} testId="hp" />);
+    const select = screen.getByTestId("hp") as HTMLSelectElement;
+    expect(select.options[0]).toHaveTextContent("Automatic (default)");
+    fireEvent.change(select, { target: { value: "" } });
+    expect(onChange).toHaveBeenCalledWith(undefined);
+  });
 });

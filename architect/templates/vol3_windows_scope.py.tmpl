@@ -1,0 +1,481 @@
+# ------------------------------------------------------------------ Windows --pid / --comm
+# Inlined only into plugins whose recipe has a ``pointer_path`` locator (it needs the
+# target's mappings and, for ``root: thread``, its thread registers). On a Windows x64 kernel
+# image ``--pid`` / ``--comm`` select processes from ``windows.pslist``; each becomes its own
+# process layer (``EPROCESS.add_process_layer()``), its sections the writable VADs plus the
+# writable PE sections of image VADs, its mappings every VAD as ``(start, end, path, file)``
+# (``file``: an image or a mapped file), and its thread registers come from the saved
+# ``_KTRAP_FRAME`` of each own thread (base trap frame at ``KTHREAD.InitialStack -
+# sizeof(_KTRAP_FRAME)`` first, then ``KTHREAD.TrapFrame``; 64-bit user CS only; the first
+# own thread is the main thread). Mirrors ``memdiver.vol3plugins.memdiver.windows_scope``.
+# vol never builds the plugin's OPTIONAL kernel requirement on a Windows image, so the
+# kernel module is built here (vol's PDB scan + module automagic, private config path).
+# Every other image (Linux, a ``.msl`` slice, a flat file) takes the template's own path.
+
+WINDOWS_KERNEL_CONFIG_PATH = "memdiver_windows_kernel"
+WINDOWS_LAYER_MIXIN = "WindowsMixin"
+WINDOWS_USER_CS = 0x33
+WINDOWS_ARCH = "x86_64"
+WINDOWS_MM_PROTECTION_BASE = 0x7
+WINDOWS_MM_WRITABLE = frozenset((4, 5, 6, 7))
+WINDOWS_VAD_IMAGE_MAP = 2
+WINDOWS_PAGE_SIZE = 0x1000
+WINDOWS_IMAGE_SCN_MEM_WRITE = 0x80000000
+WINDOWS_MAX_PE_SECTIONS = 96
+WINDOWS_MAX_THREADS = 4096
+WINDOWS_KIND_IMAGE = "image"
+WINDOWS_KIND_MAPPED = "mapped_file"
+WINDOWS_KIND_PRIVATE = "private"
+WINDOWS_KIND_SHARED = "shared"
+WINDOWS_FILE_KINDS = (WINDOWS_KIND_IMAGE, WINDOWS_KIND_MAPPED)
+
+
+class WindowsRegion(object):
+    """One VAD: ``start``, ``size``, ``kind``, ``writable``, ``path`` and (an image) ``spans``,
+    its writable PE sections as ``(va, length)``."""
+
+    __slots__ = ("start", "size", "kind", "writable", "path", "spans")
+
+    def __init__(self, start, size, kind, writable, path=None, spans=()):
+        self.start = start
+        self.size = size
+        self.kind = kind
+        self.writable = writable
+        self.path = path
+        self.spans = list(spans)
+
+    @property
+    def end(self):
+        return self.start + self.size
+
+
+def windows_int(value, default=None):
+    try:
+        return int(value)
+    except (exceptions.InvalidAddressException, TypeError, ValueError, AttributeError):
+        return default
+
+
+def windows_layer_is_windows(context, layer_name):
+    """The layer is a Windows kernel layer: its ``os`` metadata, else vol's WindowsMixin."""
+    try:
+        layer = context.layers[layer_name]
+        value = layer.metadata.get("os", None)
+    except (KeyError, AttributeError, TypeError):
+        return False
+    if isinstance(value, str) and value.lower() not in ("", "unknown"):
+        return value.lower() == "windows"
+    return any(cls.__name__ == WINDOWS_LAYER_MIXIN for cls in type(layer).__mro__)
+
+
+def windows_normalized_name(name):
+    """``ssh.exe`` / ``SSH.EXE`` -> ``ssh``."""
+    base = re.split(r"[/\\]", name or "")[-1]
+    return base[:-4].lower() if base.lower().endswith(".exe") else base
+
+
+def windows_name_matches(name, names):
+    """``--comm`` on Windows: the image name exactly, or both without ``.exe`` (any case)."""
+    names = list(names)
+    return name in names or windows_normalized_name(name) in set(
+        windows_normalized_name(n) for n in names)
+
+
+def windows_process_pid(proc):
+    return windows_int(getattr(proc, "UniqueProcessId", None))
+
+
+def windows_process_name(proc):
+    """``EPROCESS.ImageFileName`` (15 characters at most), empty when unreadable."""
+    try:
+        field = proc.ImageFileName
+        return field.cast("string", max_length=field.vol.count, errors="replace")
+    except (exceptions.InvalidAddressException, AttributeError):
+        return ""
+
+
+def windows_module_name(context, name):
+    if not isinstance(name, str) or not name:
+        return None
+    try:
+        context.modules[name]
+    except (KeyError, AttributeError):
+        return None
+    return name
+
+
+def windows_build_kernel(context, layer_name):
+    """The name of a Windows kernel module built on *layer_name* (once per context), or None
+    when no kernel PDB resolves."""
+    key = interfaces.configuration.path_join(WINDOWS_KERNEL_CONFIG_PATH, "kernel")
+    failed = interfaces.configuration.path_join(WINDOWS_KERNEL_CONFIG_PATH, "unresolved")
+    try:
+        built = windows_module_name(context, context.config.get(key, None))
+        if built or context.config.get(failed, False):
+            return built
+        windows_run_kernel_automagic(context, layer_name, key)
+        built = windows_module_name(context, context.config.get(key, None))
+        if not built:
+            context.config[failed] = True
+        return built
+    except Exception as err:  # any automagic failure: no kernel, a named warning upstream
+        vollog.warning("Windows kernel symbols could not be resolved: %s", err)
+        return None
+
+
+def windows_run_kernel_automagic(context, layer_name, key):
+    """vol's ``KernelPDBScanner`` then ``KernelModule`` on a mandatory kernel requirement
+    whose ``layer_name`` is the stacked Windows layer."""
+    from volatility3.framework.automagic import module as module_magic
+    from volatility3.framework.automagic import pdbscan
+
+    path = interfaces.configuration.path_join
+    requirement = requirements.ModuleRequirement(
+        name="kernel", description="Windows kernel", architectures=["Intel32", "Intel64"])
+    layer = context.layers[layer_name]
+    context.config[path(key, "layer_name")] = layer_name
+    # The PDB scan only scans a layer whose ``memory_layer`` is configured too.
+    context.config[path(key, "layer_name", "memory_layer")] = layer.config["memory_layer"]
+    pdbscan.KernelPDBScanner(context, WINDOWS_KERNEL_CONFIG_PATH)(
+        context, WINDOWS_KERNEL_CONFIG_PATH, requirement)
+    # The scan records the kernel's offset on the layer's own config path; the module
+    # automagic reads it below the requirement (the stacked layer lives elsewhere).
+    offset = layer.config.get("kernel_virtual_offset", None)
+    if offset is None:
+        vollog.warning("Windows kernel not found by the PDB scan of layer %s", layer_name)
+        return
+    context.config[path(key, "layer_name", "kernel_virtual_offset")] = offset
+    module_magic.KernelModule(context, WINDOWS_KERNEL_CONFIG_PATH)(
+        context, WINDOWS_KERNEL_CONFIG_PATH, requirement)
+
+
+def windows_kernel_name(plugin, layer_name):
+    """The plugin's own kernel module, else one built on the stacked Windows layer."""
+    if plugin._kernel_module() is not None:
+        return plugin.config["kernel"]
+    return windows_build_kernel(plugin.context, layer_name)
+
+
+def windows_list_processes(context, kernel_name, pids=()):
+    """The ``EPROCESS`` objects of the image (``windows.pslist``), only ``pids`` when given."""
+    from volatility3.plugins.windows import pslist  # lazy: only on a Windows image
+
+    filter_func = pslist.PsList.create_pid_filter(list(pids)) if pids else (lambda _p: False)
+    return list(pslist.PsList.list_processes(context, kernel_module_name=kernel_name,
+                                             filter_func=filter_func))
+
+
+def windows_select_processes(procs, pids=(), comms=()):
+    """``pids`` OR ``comms`` (a union, as on Linux)."""
+    pids, comms = set(int(p) for p in pids or ()), list(comms or ())
+    chosen = []
+    for proc in procs:
+        pid = windows_process_pid(proc)
+        if pid is None:
+            continue
+        if pid in pids or (comms and windows_name_matches(windows_process_name(proc), comms)):
+            chosen.append(proc)
+    return chosen
+
+
+# --- threads and their user registers
+
+def windows_own_threads(threads, pid, offset_of, owner_of):
+    """The threads of *pid* in list order: stop at the first repeated entry (cycle guard)
+    and drop a thread whose owner is another process (a smeared list)."""
+    seen = set()
+    kept = []
+    for thread in threads:
+        offset = offset_of(thread)
+        if offset in seen or len(seen) >= WINDOWS_MAX_THREADS:
+            break
+        seen.add(offset)
+        if owner_of(thread) == pid:
+            kept.append(thread)
+    return kept
+
+
+def windows_trap_frame_addresses(initial_stack, trap_frame, trap_size):
+    """Where a thread's user registers are saved, in the order tried: the base trap frame
+    at the top of the kernel stack, then ``KTHREAD.TrapFrame``."""
+    found = []
+    if initial_stack:
+        found.append(("basetrap", initial_stack - trap_size))
+    if trap_frame:
+        found.append(("trapframe", trap_frame))
+    return found
+
+
+def windows_user_registers(frames):
+    """``(rsp, rbp, rip)`` of the first ``(cs, rip, rsp, rbp)`` frame from 64-bit user mode."""
+    for frame in frames:
+        if frame is None or frame[0] is None or frame[2] is None:
+            continue
+        cs, rip, rsp, rbp = frame
+        if cs & 0xFFFF == WINDOWS_USER_CS:
+            return rsp, rbp or 0, rip
+    return None
+
+
+def windows_register_entries(registers):
+    """``[((sp, fp, "x86_64") | None, main)]``, the first thread being the main one."""
+    return [(None if regs is None else (regs[0], regs[1], WINDOWS_ARCH), index == 0)
+            for index, regs in enumerate(registers)]
+
+
+def windows_thread_owner(thread):
+    return windows_int(getattr(getattr(thread, "Cid", None), "UniqueProcess", None))
+
+
+def windows_process_threads(kernel, proc):
+    """The ``_ETHREAD`` objects of *proc* (:func:`windows_own_threads` over ThreadListHead)."""
+    try:
+        entries = proc.ThreadListHead.to_list(kernel.symbol_table_name + "!_ETHREAD",
+                                              "ThreadListEntry")
+        return windows_own_threads(entries or (), windows_process_pid(proc),
+                                   lambda t: t.vol.offset, windows_thread_owner)
+    except (exceptions.InvalidAddressException, AttributeError) as err:
+        vollog.debug("pid %s: thread list unreadable: %s", windows_process_pid(proc), err)
+        return []
+
+
+def windows_read_trap_frame(kernel, address):
+    try:
+        frame = kernel.object(object_type="_KTRAP_FRAME", offset=address, absolute=True)
+        return (windows_int(frame.SegCs), windows_int(frame.Rip), windows_int(frame.Rsp),
+                windows_int(frame.Rbp))
+    except (exceptions.InvalidAddressException, exceptions.SymbolError, AttributeError):
+        return None
+
+
+def windows_thread_user_registers(kernel, thread, trap_size):
+    """``(rsp, rbp, rip)`` of one ``_ETHREAD`` from its saved trap frame, else None."""
+    tcb = getattr(thread, "Tcb", None)
+    addresses = windows_trap_frame_addresses(windows_int(getattr(tcb, "InitialStack", None)),
+                                             windows_int(getattr(tcb, "TrapFrame", None)),
+                                             trap_size)
+    return windows_user_registers(windows_read_trap_frame(kernel, address)
+                                  for _source, address in addresses)
+
+
+def windows_process_thread_registers(context, kernel_name, proc):
+    """``[((sp, fp, "x86_64") | None, main)]`` of every own thread of *proc*, list order."""
+    kernel = context.modules[kernel_name]
+    try:
+        trap_size = kernel.get_type("_KTRAP_FRAME").size
+    except (exceptions.SymbolError, AttributeError):
+        return []
+    return windows_register_entries([windows_thread_user_registers(kernel, thread, trap_size)
+                                     for thread in windows_process_threads(kernel, proc)])
+
+
+def windows_target_registers(plugin, layer_name):
+    """The thread registers of a Windows ``--pid`` target (``[]``: none readable), or None
+    when *layer_name* is not one (the caller's own lookup runs unchanged)."""
+    proc = getattr(plugin, "_layer_procs", {}).get(layer_name)
+    if proc is None:
+        return None
+    kernel = getattr(plugin, "_windows_kernel", None)
+    if kernel is None:
+        return []
+    return windows_process_thread_registers(plugin.context, kernel, proc)
+
+
+# --- VAD regions
+
+def windows_is_writable(protection):
+    """A VAD ``Protection`` index that allows writes (copy-on-write counts)."""
+    if protection is None:
+        return False
+    return (protection & WINDOWS_MM_PROTECTION_BASE) in WINDOWS_MM_WRITABLE
+
+
+def windows_region_kind(vad_type, file_name, private):
+    """``image`` / ``mapped_file`` / ``private`` / ``shared`` (a section without a file)."""
+    if vad_type == WINDOWS_VAD_IMAGE_MAP:
+        return WINDOWS_KIND_IMAGE
+    if file_name:
+        return WINDOWS_KIND_MAPPED
+    return WINDOWS_KIND_PRIVATE if private or private is None else WINDOWS_KIND_SHARED
+
+
+def windows_page_up(value):
+    return (value + WINDOWS_PAGE_SIZE - 1) & ~(WINDOWS_PAGE_SIZE - 1)
+
+
+def windows_pe_writable_spans(read, base, image_size):
+    """The writable sections (``IMAGE_SCN_MEM_WRITE``) of the PE image mapped at *base*, as
+    page-rounded ``(va, length)`` inside the image; empty when its headers are unreadable."""
+    header = read(base, 0x40)
+    if not header or len(header) < 0x40 or header[:2] != b"MZ":
+        return []
+    e_lfanew = _u(header, 0x3C, 4)
+    if e_lfanew > WINDOWS_PAGE_SIZE - 24:
+        return []
+    file_header = read(base + e_lfanew, 24)
+    if not file_header or len(file_header) < 24 or file_header[:4] != b"PE\0\0":
+        return []
+    count = min(_u(file_header, 6, 2), WINDOWS_MAX_PE_SECTIONS)
+    optional_size = _u(file_header, 20, 2)
+    table = read(base + e_lfanew + 24 + optional_size, 40 * count) if count else b""
+    if not table or len(table) < 40 * count:
+        return []
+    spans = []
+    for index in range(count):
+        entry = 40 * index
+        virtual_size, rva, raw_size = (_u(table, entry + 8, 4), _u(table, entry + 12, 4),
+                                       _u(table, entry + 16, 4))
+        flags = _u(table, entry + 36, 4)
+        size = windows_page_up(virtual_size or raw_size)
+        if not flags & WINDOWS_IMAGE_SCN_MEM_WRITE or not size or rva >= image_size:
+            continue
+        spans.append((base + rva, min(size, image_size - rva)))
+    return spans
+
+
+def windows_vad_flags(vad):
+    for members in (("u", "VadFlags"), ("Core", "u", "VadFlags")):
+        node = vad
+        try:
+            for member in members:
+                if not node.has_member(member):
+                    node = None
+                    break
+                node = getattr(node, member)
+        except (exceptions.InvalidAddressException, AttributeError):
+            node = None
+        if node is not None:
+            return node
+    return None
+
+
+def windows_vad_file_name(vad):
+    try:
+        name = vad.get_file_name()
+    except (exceptions.InvalidAddressException, AttributeError):
+        return None
+    return name if isinstance(name, str) and name else None
+
+
+def windows_vad_private(vad):
+    try:
+        return windows_int(vad.get_private_memory())
+    except (exceptions.InvalidAddressException, AttributeError):
+        return None
+
+
+def windows_vad_regions(proc, read=None):
+    """Every VAD of *proc* as a :class:`WindowsRegion`, sorted; None when the tree is
+    unreadable. *read* (process-layer bytes or None) finds the writable PE sections."""
+    regions = []
+    try:
+        for vad in proc.get_vad_root().traverse():
+            start, end = windows_int(vad.get_start()), windows_int(vad.get_end())
+            if start is None or end is None or end < start:
+                continue
+            flags = windows_vad_flags(vad)
+            protection = windows_int(getattr(flags, "Protection", None)) \
+                if flags is not None else None
+            vad_type = windows_int(getattr(flags, "VadType", None)) \
+                if flags is not None else None
+            path = windows_vad_file_name(vad)
+            kind = windows_region_kind(vad_type, path, windows_vad_private(vad))
+            size = end + 1 - start
+            if kind == WINDOWS_KIND_IMAGE:
+                spans = windows_pe_writable_spans(read, start, size) if read is not None else []
+                regions.append(WindowsRegion(start, size, kind, False, path, spans))
+            else:
+                regions.append(WindowsRegion(start, size, kind, windows_is_writable(protection),
+                                             path))
+    except (exceptions.InvalidAddressException, AttributeError, RuntimeError) as err:
+        vollog.warning("could not list the VADs of pid %s: %s", windows_process_pid(proc), err)
+        return None
+    return sorted(regions, key=lambda r: r.start)
+
+
+def windows_sections(regions):
+    """``[(va, length)]`` read by the plugin: writable VADs and writable PE image sections."""
+    sections = []
+    for region in regions:
+        if region.size <= 0:
+            continue
+        if region.writable:
+            sections.append((region.start, region.size))
+        else:
+            sections.extend(span for span in region.spans if span[1] > 0)
+    return sections
+
+
+def windows_maps(regions):
+    """The template's ``[(start, end, name, file_backed)]`` of every VAD, by start."""
+    return sorted((region.start, region.end, region.path or "",
+                   region.kind in WINDOWS_FILE_KINDS) for region in regions)
+
+
+def windows_layer_reader(layer):
+    def read(address, length):
+        try:
+            return layer.read(address, length)
+        except exceptions.InvalidAddressException:
+            return None
+    return read
+
+
+# --- scan targets
+
+def windows_process_target(plugin, proc):
+    """``(layer_name, sections)`` of one process, noted on *plugin*; None without a layer."""
+    pid, name = windows_process_pid(proc), windows_process_name(proc)
+    try:
+        layer = proc.add_process_layer()
+    except (exceptions.InvalidAddressException, AttributeError):
+        layer = None
+    if not layer:
+        vollog.info("pid %s (%s): no process layer (exited or no address space)", pid, name)
+        return None
+    regions = windows_vad_regions(proc, windows_layer_reader(plugin.context.layers[layer]))
+    sections = (windows_sections(regions) or None) if regions is not None else None
+    plugin._note_scope(layer, "process:%d" % pid)
+    plugin._note_sections(layer, sections)
+    if not hasattr(plugin, "_layer_procs"):
+        plugin._layer_procs = {}
+    plugin._layer_procs[layer] = proc
+    if regions is not None:
+        if getattr(plugin, "_layer_maps", None) is None:
+            plugin._layer_maps = {}
+        plugin._layer_maps[layer] = windows_maps(regions)
+    return layer, sections
+
+
+def windows_process_layers(plugin, pids, comms=()):
+    """``[(layer_name, sections)]`` of the selected processes of a Windows image (sorted by
+    pid), ``[]`` when its kernel symbols do not resolve; None on any other image."""
+    try:
+        base = plugin._base_layer()
+    except ValueError:
+        return None
+    if not windows_layer_is_windows(plugin.context, base):
+        return None
+    kernel = windows_kernel_name(plugin, base)
+    if kernel is None:
+        vollog.warning("Windows image without usable kernel symbols: the ntkrnlmp PDB was not "
+                       "found (pass -s <dir with the ntkrnlmp ISF>, or run without --offline "
+                       "once); --pid / --comm cannot select a process")
+        return []
+    plugin._windows_kernel = kernel
+    try:
+        procs = windows_select_processes(
+            windows_list_processes(plugin.context, kernel, pids if not comms else ()),
+            pids, comms)
+    except (exceptions.SymbolError, exceptions.InvalidAddressException, KeyError,
+            TypeError) as err:
+        vollog.warning("windows pslist could not enumerate processes: %s", err)
+        return []
+    names = []
+    for proc in sorted(procs, key=windows_process_pid):
+        target = windows_process_target(plugin, proc)
+        if target is not None:
+            names.append(target)
+    return names
+
+

@@ -11,6 +11,7 @@ from memdiver.core.service_errors import (
     FileNotFoundServiceError,
 )
 
+from .vocabulary import DEFAULT_ESCALATE
 from ._progress import _emit, _experiment_check_cancelled, _progress_bridge
 from .key_material import key_material_kwargs
 from ._pipeline_common import _ensure_dir, _note_or_invalid, _raise_if_locked
@@ -48,7 +49,7 @@ def n_sweep(
     key_file: Optional[str] = None,
     passphrase: Optional[str] = None,
     kem_key_file: Optional[str] = None,
-    escalate: bool = False,
+    escalate: bool = DEFAULT_ESCALATE,
     escalate_oracle_budget: Optional[int] = None,
     on_source: Optional[Callable[[Any], None]] = None,
     on_progress: Optional[Callable[..., None]] = None,
@@ -64,9 +65,9 @@ def n_sweep(
 
     The sweep checks candidates at each requested capture count. An
     active region filter changes the first-hit offset to the filtered
-    view. Multiple cohorts require *mixed_ok*. If escalation is
-    enabled and no checkpoint verifies a hit, run a floor-free check
-    at the last checkpoint.
+    view. Multiple cohorts require *mixed_ok*. Escalation is on by
+    default (``escalate=False`` turns it off): if no checkpoint verifies
+    a hit, run a floor-free check at the last checkpoint.
     """
     from memdiver.app.reports import write_nsweep_artifacts
     from memdiver.app.composition import open_dump

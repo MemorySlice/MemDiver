@@ -429,6 +429,10 @@ files = [
     "core/binary_formats/format_descriptor.py",
     # Wave 2 — new fully-typed performance helper.
     "engine/candidate_grid.py",
+    "engine/memory_bound_oracle.py",
+    "engine/oracle_memory_screen.py",
+    "engine/screen_fallback.py",
+    "engine/key_identity.py",
     # Wave 3 — new fully-typed service/error modules.
     "core/service_errors.py",
     "core/location.py",
@@ -580,6 +584,10 @@ files = [
     "heap/allocators/ntheap_lfh.py",
     # A Windows process's segment heap + NT heaps composed into one layout.
     "heap/allocators/winheap_composite.py",
+    # G2 -- the Go heap method and the automatic method choice (typed on arrival).
+    "engine/goheap_block_consensus.py",
+    "app/goheap_reduce.py",
+    "app/pipeline_method.py",
     "app/tools_heap.py",
     # Heap roles projected onto the consensus slab (VA -> slab interval math).
     "engine/consensus_heap.py",

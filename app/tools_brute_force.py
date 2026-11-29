@@ -342,6 +342,9 @@ def _persist_ground_truth_hits(
 
 
 PARTIAL_COVERAGE_CODE = "brute_force.partial_coverage"
+#: Diagnostic code of a sweep refused because the oracle failed its pre-sweep
+#: self-test (``engine.auto_floor.sweep_oracle_self_test``).
+ORACLE_UNHEALTHY_CODE = "brute_force.oracle_unhealthy"
 
 
 def _validate_neighborhood_pad(neighborhood_pad: int) -> int:
@@ -413,6 +416,54 @@ def _partial_coverage_diagnostic(
     )
 
 
+def _oracle_unhealthy_diagnostic(oracle_health: Dict[str, Any]) -> Diagnostic:
+    """Explain a sweep that never ran because the oracle failed its self-test.
+
+    WARNING rather than a raised error: the run still completes with a coded,
+    structured INCONCLUSIVE outcome (the same ``inconclusive_reason="oracle"``
+    escalation reports), and ``hits.json`` records it for every surface.
+    """
+    detail = oracle_health.get("detail") or "oracle failed its self-test"
+    return Diagnostic(
+        code=ORACLE_UNHEALTHY_CODE,
+        message=(
+            f"The oracle failed its self-test ({detail}), so no candidate was "
+            "tested and no hit is reported: an oracle that accepts random input "
+            "would 'verify' every candidate. Fix the oracle and re-run."
+        ),
+        severity=Severity.WARNING,
+        details={"oracle_health": dict(oracle_health)},
+    )
+
+
+def _sweep_warnings(result: Any, key_sizes: Sequence[int]) -> List[Dict[str, Any]]:
+    """The diagnostics a finished sweep carries (at most one applies)."""
+    if _was_refused(result):
+        return [_oracle_unhealthy_diagnostic(result.oracle_health or {}).to_dict()]
+    if result.verified_count == 0 and result.coverage_fraction < 1.0:
+        return [
+            _partial_coverage_diagnostic(
+                candidates_tested=result.candidates_tested,
+                candidates_possible=result.candidates_possible,
+                stride=result.stride,
+                coverage_fraction=result.coverage_fraction,
+                key_sizes=key_sizes,
+            ).to_dict()
+        ]
+    return []
+
+
+def _was_refused(result: Any) -> bool:
+    """Whether the engine refused the sweep (duck-typed: results without the flag never were)."""
+    return bool(getattr(result, "refused", False))
+
+
+def _oracle_gate_fields(result_dict: Dict[str, Any]) -> Dict[str, Any]:
+    """The self-test keys of ``hits.json`` the producer's return mirrors."""
+    return {k: result_dict[k] for k in ("oracle_health", "verdict", "inconclusive_reason")
+            if k in result_dict}
+
+
 def brute_force(
     *,
     candidates_path: str,
@@ -435,6 +486,8 @@ def brute_force(
     top_k: int = 10,
     neighborhood_pad: int = DEFAULT_NEIGHBORHOOD_PAD,
     variance_threshold: Optional[float] = None,
+    expected_keys: Optional[int] = None,
+    screen_fallback_budget: Optional[int] = None,
     key_file: Optional[str] = None,
     passphrase: Optional[str] = None,
     kem_key_file: Optional[str] = None,
@@ -461,6 +514,13 @@ def brute_force(
     database when it is available. The rows record the source path and
     any corpus axes resolved from it. *neighborhood_pad* controls the
     per-side context read from *state_path* around a confirmed hit.
+
+    A memory-proof format oracle screens candidates first; when the
+    screened sweep proves fewer distinct keys than *expected_keys* (none,
+    when unset), the rejected candidates are re-tested unscreened within
+    *screen_fallback_budget* oracle calls (default
+    ``engine.screen_fallback.DEFAULT_SCREEN_FALLBACK_BUDGET``), recorded as
+    ``memory_context["screen_fallback"]`` in ``hits.json``.
 
     Supply key material for an encrypted MSL reference. The optional
     progress and cancellation callbacks report and control the run.
@@ -539,6 +599,8 @@ def brute_force(
             state_path=Path(state_path) if state_path else None,
             top_k=top_k,
             neighborhood_pad=neighborhood_pad,
+            expected_keys=expected_keys,
+            fallback_budget=screen_fallback_budget,
             **bf_oracle_kwargs,
             **bf_extra,
         )
@@ -612,25 +674,19 @@ def brute_force(
         "stride": result.stride,
         "coverage_fraction": result.coverage_fraction,
     }
-    warnings: List[Dict[str, Any]] = []
-    if result.verified_count == 0 and result.coverage_fraction < 1.0:
-        warnings.append(
-            _partial_coverage_diagnostic(
-                candidates_tested=result.candidates_tested,
-                candidates_possible=result.candidates_possible,
-                stride=result.stride,
-                coverage_fraction=result.coverage_fraction,
-                key_sizes=key_sizes,
-            ).to_dict()
-        )
+    warnings = _sweep_warnings(result, key_sizes)
+    gate = _oracle_gate_fields(result_dict)
+    msg = (f"{result.verified_count} hits / {result.total_candidates} candidates"
+           if not _was_refused(result) else "refused: the oracle failed its self-test")
     _emit(on_progress, "stage_end", stage="brute_force", pct=1.0,
-          msg=f"{result.verified_count} hits / {result.total_candidates} candidates",
+          msg=msg,
           extra={"verified_count": result.verified_count,
                  "total_candidates": result.total_candidates,
                  "variance_threshold": resolved_vt,
                  "hits": result_dict.get("hits", []),
                  **coverage,
-                 "warnings": warnings})
+                 "warnings": warnings,
+                 **gate})
     return {
         "hits_path": str(hits_path),
         "verified_count": result.verified_count,
@@ -640,4 +696,5 @@ def brute_force(
         "ground_truth_run_id": ground_truth_run_id,
         **coverage,
         "warnings": warnings,
+        **gate,
     }

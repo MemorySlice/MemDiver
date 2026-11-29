@@ -226,14 +226,16 @@ def test_heap_inputs_from_consensus_accepts_the_merged_segment_heap(
     assert mask[plant_offset:plant_offset + PLANT_LEN].all()
 
 
-# -- the NT heap stays out of the session reduce -------------------------------------------
+# -- the NT heap joins the session reduce (reduce_ready since 2026-11-29) ------------------
+# Was "stays out": the session path was re-measured on four Win10 x64 NT-primary
+# ssh.exe dumps (user_data kept the key coverage of off, 8/8 keys), see
+# heap/builtin.py and app/_pipeline_heap.py.
 
 
-def test_nt_heap_is_not_reduce_ready():
-    assert "nt_heap" not in _pipeline_heap.reduce_ready_allocators()
-    assert "nt_heap" not in SEARCH_REDUCE_ALLOCATOR_CHOICES
-    assert "nt_heap" not in CONSENSUS_BEGIN_ALLOCATOR_CHOICES
-    # user_data alone is enabled for it (an explicit batch / analyze opt-in).
+def test_nt_heap_is_reduce_ready_and_a_session_allocator_choice():
+    assert "nt_heap" in _pipeline_heap.reduce_ready_allocators()
+    assert "nt_heap" in SEARCH_REDUCE_ALLOCATOR_CHOICES
+    assert "nt_heap" in CONSENSUS_BEGIN_ALLOCATOR_CHOICES
     assert "nt_heap" in _pipeline_heap.USER_DATA_ALLOCATORS
 
 
@@ -241,38 +243,32 @@ def test_nt_heap_is_not_reduce_ready():
     ["search-reduce", "--state", "s", "--reference-dump", "r", "-o", "o"],
     ["consensus-begin", "--state", "s", "--size", "16"],
 ])
-def test_parser_refuses_nt_heap_for_the_session(command, capsys):
-    with pytest.raises(SystemExit):
-        _build_parser().parse_args([*command, "--allocator", "nt_heap"])
-    capsys.readouterr()
+def test_parser_accepts_nt_heap_for_the_session(command):
+    assert _build_parser().parse_args([*command, "--allocator", "nt_heap"]).allocator == "nt_heap"
 
 
-def test_explicit_nt_heap_is_refused_with_the_named_reason():
+def test_explicit_non_reduce_ready_allocator_is_still_refused_with_the_named_reason():
     with pytest.raises(CapabilityError) as exc:
-        wh.begin_session_heap({}, "nt_heap")
+        wh.begin_session_heap({}, "jemalloc")
     assert exc.value.category == ErrorCategory.INVALID_INPUT
-    assert "allocator='nt_heap' cannot feed a candidate reduction" in str(exc.value)
-    assert "segment_heap" in str(exc.value)
+    assert "allocator='jemalloc' cannot feed a candidate reduction" in str(exc.value)
+    assert "nt_heap" in str(exc.value)
 
 
-def test_auto_on_an_nt_heap_process_is_unsupported(nt_dumps):
+def test_auto_on_an_nt_heap_process_resolves_to_nt_heap(nt_dumps):
     with open_dump(nt_dumps[0]) as source:
         kind, info = wh.resolve_allocator(source, "auto")
-    assert kind is None
-    assert info == {"status": "unsupported_allocator",
-                    "detected": {"best": "nt_heap", "confidence": 1.0}}
+    assert kind == "nt_heap"
+    assert info["detected"]["best"] == "nt_heap"
 
 
-def test_nt_heap_session_mask_names_the_unsupported_allocator(nt_dumps, tmp_path,
-                                                              monkeypatch, capsys):
+@pytest.mark.parametrize("policy", ["mask", "user_data"])
+def test_nt_heap_session_reduces_with_its_heap(policy, nt_dumps, tmp_path, monkeypatch,
+                                               capsys):
     state = _session(monkeypatch, capsys, tmp_path, nt_dumps)
     records = json.loads(state.read_text())["heap"]["dumps"]
-    assert {r["status"] for r in records} == {"unsupported_allocator"}
-    code, captured = _reduce(monkeypatch, capsys, state, nt_dumps, tmp_path / "c.json",
-                             "--heap-policy", "mask")
-    assert code != 0
-    assert "unsupported_allocator: detected nt_heap" in captured.err
-    assert "the reduction supports cpython, ptmalloc2, segment_heap" in captured.err
-    assert not (tmp_path / "c.json").exists()
-    payload = _payload(monkeypatch, capsys, state, nt_dumps, tmp_path / "a.json")
-    assert payload["heap"]["status"] == "unsupported_allocator"
+    assert {r["allocator"] for r in records} == {"nt_heap"}
+    payload = _payload(monkeypatch, capsys, state, nt_dumps, tmp_path / "c.json",
+                       "--heap-policy", policy)
+    assert payload["heap"]["status"] == "ok"
+    assert payload["heap"]["allocator"] == "nt_heap"

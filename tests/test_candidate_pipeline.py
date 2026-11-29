@@ -9,6 +9,7 @@ from memdiver.engine.candidate_pipeline import (
     MIN_N_FOR_VARIANCE,
     SCORE_WEIGHTS,
     ReductionResult,
+    default_floor_for_n,
     reduce_search_space,
     resolve_byte_classes,
 )
@@ -25,8 +26,12 @@ def _synth_dump(size: int, key_offset: int, key_length: int, seed: int = 42):
 
 
 def test_finds_planted_key_at_n_threshold():
+    # An explicit floor lets the variance gate bound the region exactly; at the
+    # N=5 default floor (0) the step-1 entropy gate also keeps the few padding
+    # bytes whose windows still qualify (see test_entropy_gate_unaligned_keys).
     data, variance = _synth_dump(1024, 256, 32)
-    result = reduce_search_space(variance, data, num_dumps=5)
+    result = reduce_search_space(variance, data, num_dumps=5,
+                                 min_variance=DEFAULT_MIN_VARIANCE)
     assert isinstance(result, ReductionResult)
     assert not result.fallback_entropy_only
     assert len(result.regions) == 1
@@ -61,7 +66,8 @@ def test_variance_size_mismatch_raises():
 
 def test_serializes_round_trip():
     data, variance = _synth_dump(1024, 256, 32)
-    result = reduce_search_space(variance, data, num_dumps=5)
+    result = reduce_search_space(variance, data, num_dumps=5,
+                                 min_variance=DEFAULT_MIN_VARIANCE)
     d = result.to_dict()
     assert d["N"] == 5
     assert d["fallback_entropy_only"] is False
@@ -103,9 +109,14 @@ def _two_class_dump(size: int = 1024, key_offset: int = 256,
 
 
 def test_classes_none_is_byte_identical_to_the_pre_filter_behaviour():
-    """Keep the stage counts when no byte-class filter is selected."""
+    """Keep the stage counts when no byte-class filter is selected.
+
+    Pinned at the old fixed 3000 floor: the default now scales with N (0 at
+    N=5), which is covered by ``tests/test_n_scaled_default_floor.py``.
+    """
     data, variance = _synth_dump(1024, 256, 32)
-    result = reduce_search_space(variance, data, num_dumps=5)
+    result = reduce_search_space(variance, data, num_dumps=5,
+                                 min_variance=DEFAULT_MIN_VARIANCE)
     assert result.stages.total_bytes == 1024
     assert result.stages.variance == 32
     assert result.stages.aligned == 32
@@ -189,15 +200,18 @@ def test_class_filter_is_skipped_in_the_entropy_only_fallback():
 
 def test_max_region_drops_regions_that_are_too_long():
     data, variance = _synth_dump(1024, 256, 32)
+    floor = DEFAULT_MIN_VARIANCE  # the variance gate bounds the region exactly
     assert reduce_search_space(
-        variance, data, num_dumps=5, max_region=31).regions == []
-    kept = reduce_search_space(variance, data, num_dumps=5, max_region=32)
+        variance, data, num_dumps=5, max_region=31, min_variance=floor).regions == []
+    kept = reduce_search_space(variance, data, num_dumps=5, max_region=32,
+                               min_variance=floor)
     assert [r.offset for r in kept.regions] == [256]
 
 
 def test_max_region_zero_is_unbounded():
     data, variance = _synth_dump(1024, 256, 32)
-    bounded = reduce_search_space(variance, data, num_dumps=5, max_region=0)
+    bounded = reduce_search_space(variance, data, num_dumps=5, max_region=0,
+                                  min_variance=DEFAULT_MIN_VARIANCE)
     assert [r.offset for r in bounded.regions] == [256]
 
 
@@ -266,7 +280,10 @@ def test_order_rank_sorts_by_descending_score():
 
 def test_order_variance_omits_floor_and_sorts_surviving_regions():
     data, variance = _four_region_dump()
-    variance[1280:1296] = 19000
+    # Under the forced floor of 0 the step-1 entropy gate widens the 16-byte
+    # run with the zero padding whose windows still qualify (to 23 bytes), so
+    # its MEAN variance must clear the 512-byte blob's even after that.
+    variance[1280:1296] = 25000
     result = reduce_search_space(
         variance, data, order="variance",
         **{**_FOUR_REGION_KWARGS, "min_variance": 20000.0},
@@ -522,8 +539,10 @@ class TestMinVarianceResolvesAgainstClasses:
             entropy_threshold=0.0, min_region=1, **kwargs,
         )
 
-    def test_no_classes_keeps_the_historical_floor(self) -> None:
-        assert self._reduce().thresholds["min_variance"] == DEFAULT_MIN_VARIANCE
+    def test_no_classes_uses_the_n_scaled_floor(self) -> None:
+        thresholds = self._reduce().thresholds
+        assert thresholds["min_variance"] == default_floor_for_n(4) == 0.0
+        assert thresholds["min_variance_source"] == "auto_n"
 
     def test_naming_classes_drops_the_floor_to_zero(self) -> None:
         result = self._reduce(classes=[ByteClass.STRUCTURAL, ByteClass.POINTER])

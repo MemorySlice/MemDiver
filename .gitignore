@@ -59,6 +59,7 @@ env/
 !/tests/e2e/fixtures/verify_key/verify-fixture.json
 !/tests/e2e/fixtures/gcore_planted/planted.json
 !/tests/e2e/fixtures/glibc_heap_msl/expected.json
+!/tests/e2e/fixtures/winheap_msl/expected.json
 !/tests/fixtures/tshark/secrets.json
 # The in-repo Volatility 3 samples: samples.json is the provenance/ground-truth manifest and
 # the recipe sits beside the committed plugin; `make validate` reads both (and SHA256SUMS

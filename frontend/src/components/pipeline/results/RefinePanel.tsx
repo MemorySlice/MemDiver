@@ -8,7 +8,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { refinePipeline } from "@/api/pipeline";
-import { usePipelineStore } from "@/stores/pipeline-store";
+import { selectRunHeapMethod, usePipelineStore } from "@/stores/pipeline-store";
 import { useHexStore } from "@/stores/hex-store";
 import { notifyError } from "@/utils/errorNotifier";
 
@@ -21,12 +21,12 @@ export function RefinePanel() {
   const loading = usePipelineStore((s) => s.refineLoading);
   const addPoint = usePipelineStore((s) => s.addConvergencePoint);
   const setLoading = usePipelineStore((s) => s.setRefineLoading);
-  const scudoRun = usePipelineStore((s) => s.form.scudo !== null);
+  const heapMethodRun = usePipelineStore((s) => selectRunHeapMethod(s) !== null);
   const [paths, setPaths] = useState("");
 
-  // Refine folds more dumps into a positional consensus, which a Scudo run
-  // does not have.
-  if (!taskId || hits.length === 0 || scudoRun) return null;
+  // Refine folds more dumps into a positional consensus, which a heap-method
+  // run (Scudo, Windows heap, Go heap) does not have.
+  if (!taskId || hits.length === 0 || heapMethodRun) return null;
 
   const handleRefine = async () => {
     const pathList = paths

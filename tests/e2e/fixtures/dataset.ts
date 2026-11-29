@@ -79,6 +79,16 @@ export const scudoExpectedPath = path.join(__dirname, "scudo_msl", "expected.jso
 export const scudoMslAvailable =
   scudoMslPaths.every((p) => existsSync(p)) && existsSync(scudoExpectedPath);
 
+// Committed Windows segment-heap .msl runs for the Windows heap method spec;
+// expected.json names run 1's secret (the reference dump).
+// Regenerate with: python tests/e2e/fixtures/winheap_msl/generate.py
+export const winheapMslPaths = [1, 2, 3].map((run) =>
+  path.join(__dirname, "winheap_msl", `winheap_run_${run}.msl`),
+);
+export const winheapExpectedPath = path.join(__dirname, "winheap_msl", "expected.json");
+export const winheapMslAvailable =
+  winheapMslPaths.every((p) => existsSync(p)) && existsSync(winheapExpectedPath);
+
 // Committed ASLR-shifted .msl PAIR for the multi-dump specs (side-by-side
 // panes + cross-dump overlay). Regenerate with:
 //   python tests/e2e/fixtures/aslr_msl/generate.py

@@ -458,7 +458,28 @@ def _synth_key_hex(args: argparse.Namespace) -> Any:
     keys = _read_secret_lines(args.key_hex_file) if args.key_hex_file else (args.key_hex or [])
     if args.key_hex_file and not keys:
         raise _cli_invalid("--key-hex-file holds no key")
+    if len(keys) > 1 and len(keys) != len(args.dumps):
+        _refuse_key_count(args, len(keys))
     return keys[0] if len(keys) == 1 else keys
+
+
+def _refuse_key_count(args: argparse.Namespace, count: int) -> None:
+    """Refuse *count* keys that match neither one-for-all nor one-per-dump.
+
+    A missing dump is named first: several dumps passed as ONE argument (a quoted list,
+    or an unquoted ``$VAR`` in zsh, which does not word-split) is one missing path, and
+    "N keys for 1 dumps" would hide that."""
+    from memdiver.core.service_errors import FileNotFoundServiceError
+
+    missing = [d for d in args.dumps if not Path(d).expanduser().exists()]
+    if missing:
+        hint = (" (one argument per dump: is this several dumps passed as one quoted "
+                "argument?)" if any(any(c.isspace() for c in d) for d in missing) else "")
+        raise FileNotFoundServiceError(f"File not found: {', '.join(missing)}{hint}",
+                                       code="synth.vol3_plugin.cli_dump_not_found")
+    given = "--key-hex-file holds" if args.key_hex_file else "--key-hex is given"
+    raise _cli_invalid(f"{given} {count} keys for {len(args.dumps)} dump(s): give one key "
+                       f"for all dumps, or one per dump in dump order (one per line)")
 
 
 def _synth_keys(args: argparse.Namespace) -> Any:

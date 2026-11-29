@@ -776,9 +776,10 @@ def test_run_forwards_reduce_heap_policy_to_the_worker(client, synthetic_dumps):
     assert params["reduce_kwargs"]["heap_policy"] == "mask"
 
 
-def test_run_defaults_reduce_heap_policy_to_annotate(client, synthetic_dumps):
+def test_run_leaves_an_unset_reduce_heap_policy_to_the_run(client, synthetic_dumps):
+    """Unset is None: the runner picks it (app.pipeline.heap_policy_auto)."""
     params = _captured_run_params(client, synthetic_dumps, {})
-    assert params["reduce_kwargs"]["heap_policy"] == "annotate"
+    assert params["reduce_kwargs"]["heap_policy"] is None
 
 
 def test_run_rejects_an_unknown_heap_policy(client, synthetic_dumps):

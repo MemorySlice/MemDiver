@@ -21,7 +21,14 @@ import { categoriesToSpec } from "@/components/import/region-categories";
 import { formatBytes } from "@/utils/format-bytes";
 import { getAlgorithmAvailability, type AlgorithmAvailability } from "@/api/algorithms";
 import { GOCRYPTFS_RECIPE } from "@/components/pipeline/stages/recipes";
-import { DEFAULT_SCUDO, usePipelineStore } from "@/stores/pipeline-store";
+import {
+  DEFAULT_SCUDO,
+  DEFAULT_WINDOWS_HEAP,
+  methodOutcome,
+  reductionMethodBody,
+  runOptionsFromForm,
+  usePipelineStore,
+} from "@/stores/pipeline-store";
 import type { DiscoverDumpsResult, ImportPreview, PathInfo } from "@/api/types";
 import { StepRegions, type WizardDecryption } from "@/components/wizard/StepRegions";
 import { applyRegionSelection } from "@/components/wizard/apply-region-selection";
@@ -338,7 +345,7 @@ function StepDirectoryType({ onCaptureInventory }: { onCaptureInventory: (data: 
   );
 }
 
-type FolderRecipe = "blank" | "gocryptfs" | "scudo";
+type FolderRecipe = "blank" | "gocryptfs" | "scudo" | "windowsHeap";
 
 type FolderGoal = "hunt" | "compare" | "one" | "analysis";
 
@@ -398,7 +405,7 @@ function FolderGoalStep({ goal, onGoal, inventory, capture, onCapture, multiForm
           {t("step.goal.hunt.recipe")}
           <select className="rounded border border-[var(--md-border)] md-bg-secondary p-2"
             value={recipe} onChange={(event) => onRecipe(event.target.value as FolderRecipe)}>
-            {(["blank", "gocryptfs", "scudo"] as const).map((option) => <option key={option} value={option}>
+            {(["blank", "gocryptfs", "scudo", "windowsHeap"] as const).map((option) => <option key={option} value={option}>
               {t(`pipeline:stages.recipe.${option}Title`)}
             </option>)}
           </select>
@@ -825,18 +832,21 @@ export function Wizard() {
     const pipeline = usePipelineStore.getState();
     const oracle = armedOracles.find((entry) => entry.id === oracleId);
     const defaults = usePipelineStore.getInitialState().form;
-    const recipeForm = recipe === "gocryptfs" ? { ...defaults, ...GOCRYPTFS_RECIPE } : recipe === "scudo" ? {
-      ...defaults, scudo: DEFAULT_SCUDO,
-      bruteForce: { ...defaults.bruteForce, stride: 1, exhaustive: true },
-    } : defaults;
+    // A heap recipe sweeps every byte of a chunk/block: stride 1, exhaustive.
+    const heapBruteForce = { ...defaults.bruteForce, stride: 1, exhaustive: true };
+    const recipeForm = recipe === "gocryptfs" ? { ...defaults, ...GOCRYPTFS_RECIPE }
+      : recipe === "scudo" ? { ...defaults, scudo: DEFAULT_SCUDO, bruteForce: heapBruteForce }
+        : recipe === "windowsHeap" ? { ...defaults, windowsHeap: DEFAULT_WINDOWS_HEAP, bruteForce: heapBruteForce }
+          : defaults;
     if (goal === "hunt" && quickStart) {
       if (!oracle) return;
       const body: PipelineRunRequest = {
         source_paths: sourcePaths,
         oracle_id: oracle.id,
-        ...(recipeForm.scudo ? { scudo: recipeForm.scudo } : { reduce: recipeForm.reduce }),
+        ...reductionMethodBody(recipeForm),
         brute_force: recipeForm.bruteForce,
         ...(recipeForm.nsweep ? { nsweep: recipeForm.nsweep } : {}),
+        ...runOptionsFromForm(recipeForm),
       };
       setFinishing(true);
       setFinishError(null);
@@ -844,7 +854,7 @@ export function Wizard() {
         const task = await withMemoryBudgetOverride((force) => runPipeline(withForceMemory(body, force)));
         pipeline.resetRun();
         pipeline.updateForm({ ...recipeForm, sourcePaths, oracleId: oracle.id, oracleSha256: oracle.sha256 });
-        pipeline.setTaskId(task.task_id);
+        pipeline.setTaskId(task.task_id, methodOutcome(task));
         pipeline.setLastRunRequest(body);
         pipeline.setStage("running");
       } catch (error) {

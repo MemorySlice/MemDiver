@@ -63,6 +63,35 @@ describe("finding references", () => {
     expect(getHuntReferenceLocation).not.toHaveBeenCalled();
   });
 
+  it("reopens a Windows heap hit only against a recorded Windows heap run", async () => {
+    vi.mocked(getPathInfo).mockResolvedValue(info);
+    vi.mocked(getPipelineRun).mockResolvedValue({
+      task_id: "winheap-run", kind: "pipeline", status: "succeeded", stages: [], artifacts: [],
+      created_at: 0, started_at: 0, ended_at: 1, error: null, schema_version: 1,
+      params: { windows_heap: { allocator: "auto" }, source_paths: [location.path] },
+    });
+    const ref = { ...location, version: 1, size: 4096, hunt: { id: "winheap", offset: 256, kind: "windows_heap" } };
+    expect((await resolveFindingReference(JSON.stringify(ref))).ref).toEqual(ref);
+    // The same record does not vouch for a reference claiming a Scudo run.
+    const scudoRef = { ...ref, hunt: { ...ref.hunt, kind: "scudo" } };
+    await expect(resolveFindingReference(JSON.stringify(scudoRef))).rejects.toThrow("packed range");
+    const unknown = { ...ref, hunt: { ...ref.hunt, kind: "dlmalloc" } };
+    await expect(resolveFindingReference(JSON.stringify(unknown))).rejects.toThrow("valid MemDiver finding reference");
+  });
+
+  it("reopens a Go heap hit against a run whose auto choice recorded go_heap", async () => {
+    vi.mocked(getPathInfo).mockResolvedValue(info);
+    vi.mocked(getPipelineRun).mockResolvedValue({
+      task_id: "goheap-run", kind: "pipeline", status: "succeeded", stages: [], artifacts: [],
+      created_at: 0, started_at: 0, ended_at: 1, error: null, schema_version: 1,
+      params: { go_heap: { allocator: "auto" }, method_effective: "go_heap", source_paths: [location.path] },
+    });
+    const ref = { ...location, version: 1, size: 4096, hunt: { id: "goheap", offset: 256, kind: "go_heap" } };
+    expect((await resolveFindingReference(JSON.stringify(ref))).ref).toEqual(ref);
+    const windowsRef = { ...ref, hunt: { ...ref.hunt, kind: "windows_heap" } };
+    await expect(resolveFindingReference(JSON.stringify(windowsRef))).rejects.toThrow("packed range");
+  });
+
   it("revalidates an image hunt against its original process view", async () => {
     const path = "/case/process.mdview";
     vi.mocked(getPathInfo).mockResolvedValue(info);

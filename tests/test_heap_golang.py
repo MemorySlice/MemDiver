@@ -376,7 +376,9 @@ def test_coverage_counts(standard_heap):
 def test_heap_layout_mapping(standard_heap):
     layout = standard_heap.to_heap_layout()
     assert layout.allocator is GO_ALLOCATOR_KIND
-    assert len(layout.chunks) == 64 + 336 + 1 + 4 + 14
+    # 419 span slots + 3 span-less page runs (2 never-used, 1 freed span; see
+    # tests/test_heap_golang_pages.py).
+    assert len(layout.chunks) == 64 + 336 + 1 + 4 + 14 + 3
     key = layout.chunk_at(KEY_VA)
     assert key.state is ChunkState.FREE and key.bin == "class_10"
     assert key.extra["index"] == 4 and key.extra["span_source"] == "table"
@@ -465,7 +467,7 @@ def test_parse_golang_and_probe_follow_the_registry_conventions(tmp_path):
         layout = parse_golang(ctx.memory, ctx, ParseOptions())
         filtered = parse_golang(ctx.memory, ctx, ParseOptions(regions=("[heap]",)))
         probe = probe_golang(ctx)
-    assert len(layout.chunks) == 419 and filtered.chunks == ()
+    assert len(layout.chunks) == 419 + 3 and filtered.chunks == ()  # + span-less runs
     assert probe.score == 1.0  # validated mspans are structural proof
     assert [e.detail for e in probe.evidence][1] == "Go buildinfo: go1.22.2"
     assert "validated mspan records" in probe.evidence[-1].detail

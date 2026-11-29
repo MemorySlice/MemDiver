@@ -37,6 +37,20 @@ var defaultStructs = []string{
 	"runtime.spanClass",
 	"runtime.mSpanList",
 	"runtime.spanInlineMarkBits",
+	// Runtime type metadata (moduledata, _type, itab, struct/pointer types):
+	// the old runtime.* name up to the release that moved it to internal/abi.
+	"runtime.moduledata",
+	"runtime.bitvector",
+	"runtime._type",
+	"internal/abi.Type",
+	"runtime.itab",
+	"internal/abi.ITab",
+	"runtime.structtype",
+	"internal/abi.StructType",
+	"runtime.structfield",
+	"internal/abi.StructField",
+	"runtime.ptrtype",
+	"internal/abi.PtrType",
 }
 
 // tableSymbols maps a normalised table name to the symbols that held it
@@ -111,6 +125,7 @@ type Layout struct {
 	ConstantSources map[string]string   `json:"constant_sources"`
 	ArenaHint       *ArenaHint          `json:"arena_hint"`
 	Experiments     map[string]bool     `json:"experiments"`
+	PclntabMagic    uint32              `json:"pclntab_magic"`
 }
 
 func main() {
@@ -160,6 +175,9 @@ func dump(path, goroot string, wanted []string) (*Layout, error) {
 		return nil, err
 	}
 	layout.Experiments = experiments(index, baselineExperiments(goroot), layout.GoExperiment)
+	if layout.PclntabMagic, err = pclntabMagic(f); err != nil {
+		return nil, err
+	}
 	if goroot != "" {
 		layout.ArenaHint, err = arenaHint(goroot, layout.GOOS, layout.GOARCH)
 	}
@@ -630,4 +648,18 @@ func allTermsHold(terms []string, goos, goarch string) bool {
 		}
 	}
 	return true
+}
+
+// pclntabMagic is the version word at the start of .gopclntab (runtime.pcHeader.magic),
+// which a symbol-free reader matches to find the module's pcHeader in memory.
+func pclntabMagic(f *elf.File) (uint32, error) {
+	sec := f.Section(".gopclntab")
+	if sec == nil {
+		return 0, fmt.Errorf("no .gopclntab section")
+	}
+	head := make([]byte, 4)
+	if _, err := sec.ReadAt(head, 0); err != nil {
+		return 0, fmt.Errorf(".gopclntab: %w", err)
+	}
+	return f.ByteOrder.Uint32(head), nil
 }

@@ -30,7 +30,7 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any, Iterable, Mapping, Optional, Sequence, Tuple
 
-from . import PRIMITIVES_PACKAGE, PRIMITIVES_SUBDIR, _inline_runtime, get_format
+from . import PRIMITIVES_PACKAGE, PRIMITIVES_SUBDIR, _inline_runtime, embed_parts, get_format
 from ._inline_runtime import (  # noqa: F401 - re-exported API
     InlinedBlock,
     extract_inlined,
@@ -194,22 +194,32 @@ def runtime_block() -> str:
 
 
 def render_bundle(
-    oracles: Iterable[str | InlinedOracle], *, primitives_dir: str | Path | None = None
+    oracles: Iterable[str | InlinedOracle], *, primitives_dir: str | Path | None = None,
+    minimal: bool = False, consumers: Sequence[str] = (),
 ) -> str:
     """Python text for a plugin: the runtime, then one raw string with every block.
 
     ``oracles`` are format KINDs or ready :class:`InlinedOracle` objects.
-    Primitives are emitted once each, ahead of the oracles.
+    Primitives are emitted once each, ahead of the oracles. With ``minimal``, each
+    primitive keeps only the top-level definitions the rest of the plugin can reach
+    (:mod:`memdiver.oracles.embed_parts`; *consumers* are the plugin's other texts, e.g.
+    its templates), every kept line range pinned by its own sha256.
     """
     inlined = [
         item if isinstance(item, InlinedOracle)
         else inline_source(item, primitives_dir=primitives_dir)
         for item in oracles
     ]
-    payload = "".join(_unique_primitive_sources(inlined) + [o.source for o in inlined])
+    primitives = _unique_primitive_sources(inlined)
+    header = _BUNDLE_HEADER
+    if minimal:
+        primitives = _minimal_primitive_sources(primitives, inlined, consumers)
+        if any(_is_cut(source) for source in primitives):
+            header += _BUNDLE_PARTS_NOTE
+    payload = "".join(primitives + [o.source for o in inlined])
     quote = _raw_string_quote(payload)
     bundle = (
-        f"{_BUNDLE_HEADER}{runtime_block()}\n"
+        f"{header}{runtime_block()}\n"
         f"{BUNDLE_SOURCES_NAME} = r{quote}\n{payload}{quote}\n"
     )
     _self_check(bundle, quote, payload)
@@ -222,6 +232,35 @@ def _unique_primitive_sources(inlined: list[InlinedOracle]) -> list[str]:
         if seen.setdefault(primitive.name, primitive).sha256 != primitive.sha256:
             raise ValueError(f"two different versions of primitive {primitive.name!r}")
     return [p.source for p in seen.values()]
+
+
+_BUNDLE_PARTS_NOTE = """\
+# A block whose text starts with "# memdiver part" holds only the top-level
+# definitions of that primitive this plugin can reach (memdiver.oracles.embed_parts).
+# Each "# memdiver part <file>:<a>-<b> sha256=<h>" line pins the verbatim lines a-b of
+# that repository file that follow it:  sed -n 'a,bp' <file> | sha256sum  prints <h>.
+# ==========================================================================
+"""
+
+
+def _minimal_primitive_sources(primitives: list[str], inlined: list[InlinedOracle],
+                               consumers: Sequence[str]) -> list[str]:
+    """Each marker-wrapped primitive cut to what the other blocks + *consumers* reach."""
+    texts = [extract_inlined(source)[0] for source in primitives]
+    others = [extract_inlined(o.source)[0].text for o in inlined]
+    runtime = read_paste_safe_source(_inline_runtime.__file__)
+    out = []
+    for index, block in enumerate(texts):
+        name = block.kind.split(":", 1)[1]
+        others_here = [b.text for i, b in enumerate(texts) if i != index]
+        used = embed_parts.consumer_names(others + others_here + [runtime, *consumers])
+        cut = embed_parts.minimal_primitive_text(f"{name}.py", block.text, used)
+        out.append(primitives[index] if cut is None else wrap_block("primitive", name, cut)[0])
+    return out
+
+
+def _is_cut(source: str) -> bool:
+    return extract_inlined(source)[0].text.startswith(embed_parts.PART_PREFIX)
 
 
 def _raw_string_quote(payload: str) -> str:

@@ -1,8 +1,10 @@
-"""Publish allowed allocator, heap policy, and byte-view names.
+"""Publish allowed allocator, heap policy, candidate order, and byte-view names.
 
 The choices come from the core registries and enums. REST request
 models and MCP tool parameters can use the literal aliases to publish
-the allowed values in their schemas.
+the allowed values in their schemas. The shared pipeline defaults
+(candidate order, escalation) live here too, so every surface derives
+its default from one place.
 """
 
 from __future__ import annotations
@@ -11,7 +13,9 @@ import typing
 from typing import TYPE_CHECKING, Literal, Tuple
 
 from memdiver.core.dump_source import ViewMode
+from memdiver.engine.candidate_pipeline import DEFAULT_CANDIDATE_ORDER, DEFAULT_ESCALATE
 from memdiver.engine.candidate_pipeline import HEAP_POLICIES as _ENGINE_HEAP_POLICIES
+from memdiver.engine.candidate_pipeline import ORDERS as _ENGINE_ORDERS
 from memdiver.heap.registry import reduce_ready_kinds, registered_kinds
 
 #: Let the detector pick the allocator.
@@ -32,13 +36,36 @@ SEARCH_REDUCE_ALLOCATOR_CHOICES: Tuple[str, ...] = (
     (ALLOCATOR_AUTO,) + tuple(k.value for k in reduce_ready_kinds())
     + (ALLOCATOR_OFF,))
 
-#: ``consensus-begin``: the reduce-ready names plus ``scudo`` (which selects the
-#: Android Scudo collect session rather than heap-role reduction).
+#: ``consensus-begin``: the reduce-ready names plus ``scudo``, ``windows_heap``
+#: and ``go_heap`` (which select the Android Scudo / Windows heap-block / Go
+#: heap-slot collect session rather than heap-role reduction).
 CONSENSUS_BEGIN_ALLOCATOR_CHOICES: Tuple[str, ...] = (
-    SEARCH_REDUCE_ALLOCATOR_CHOICES + ("scudo",))
+    SEARCH_REDUCE_ALLOCATOR_CHOICES + ("scudo", "windows_heap", "go_heap"))
+
+#: Pipeline reductions: ``auto`` (the default: picked from the dumps,
+#: ``app.pipeline_method``), a positional consensus, Windows heap blocks or Go
+#: heap slots.
+PIPELINE_METHOD_CHOICES: Tuple[str, ...] = ("auto", "positional", "windows_heap", "go_heap")
+
+#: Parser hints of the Windows heap method
+#: (``app.tools_pipeline_windows.WINHEAP_ALLOCATORS``).
+WINHEAP_ALLOCATOR_CHOICES: Tuple[str, ...] = ("auto", "segment_heap", "nt_heap")
+
+#: Parser hints of the Go heap method (``app.goheap_reduce.GOHEAP_ALLOCATORS``).
+GOHEAP_ALLOCATOR_CHOICES: Tuple[str, ...] = ("auto", "golang")
 
 #: Candidate-pipeline heap policies (off / annotate / mask / user_data).
 HEAP_POLICIES: Tuple[str, ...] = tuple(_ENGINE_HEAP_POLICIES)
+
+#: Candidate orderings (offset / rank / variance). ``DEFAULT_CANDIDATE_ORDER``
+#: (re-exported from the engine) is ``rank``: floor kept, strongest first.
+CANDIDATE_ORDERS: Tuple[str, ...] = tuple(_ENGINE_ORDERS)
+
+# ``DEFAULT_ESCALATE`` (re-exported from the engine) is ``True``: a pipeline
+# run sweeps the floor-free candidate set when brute force verifies no key
+# (or fewer than ``expected_keys``, a minimum), and a standalone n-sweep does
+# when no checkpoint finds a hit. Every surface keeps an explicit way to turn
+# it off.
 
 #: Byte views a dump can be read in (raw / vas / va), declaration order.
 VIEW_MODES: Tuple[str, ...] = tuple(typing.get_args(ViewMode))
@@ -50,14 +77,25 @@ if TYPE_CHECKING:
     AllocatorName = str
     PipelineAllocatorName = str
     HeapPolicyName = str
+    CandidateOrderName = str
+    PipelineMethodName = str
+    WinHeapAllocatorName = str
+    GoHeapAllocatorName = str
 else:
     AllocatorName = Literal[ALLOCATOR_CHOICES]
     PipelineAllocatorName = Literal[PIPELINE_ALLOCATOR_CHOICES]
     HeapPolicyName = Literal[HEAP_POLICIES]
+    CandidateOrderName = Literal[CANDIDATE_ORDERS]
+    PipelineMethodName = Literal[PIPELINE_METHOD_CHOICES]
+    WinHeapAllocatorName = Literal[WINHEAP_ALLOCATOR_CHOICES]
+    GoHeapAllocatorName = Literal[GOHEAP_ALLOCATOR_CHOICES]
 
 __all__ = [
     "ALLOCATOR_AUTO", "ALLOCATOR_CHOICES", "ALLOCATOR_OFF", "AllocatorName",
+    "CANDIDATE_ORDERS", "CandidateOrderName", "DEFAULT_CANDIDATE_ORDER", "DEFAULT_ESCALATE",
     "CONSENSUS_BEGIN_ALLOCATOR_CHOICES", "HEAP_POLICIES", "HeapPolicyName",
-    "PIPELINE_ALLOCATOR_CHOICES", "PipelineAllocatorName",
+    "PIPELINE_ALLOCATOR_CHOICES", "PIPELINE_METHOD_CHOICES", "PipelineAllocatorName",
+    "PipelineMethodName", "WINHEAP_ALLOCATOR_CHOICES", "WinHeapAllocatorName",
+    "GOHEAP_ALLOCATOR_CHOICES", "GoHeapAllocatorName",
     "SEARCH_REDUCE_ALLOCATOR_CHOICES", "VA_VIEW_MODES", "VIEW_MODES",
 ]

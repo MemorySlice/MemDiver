@@ -363,7 +363,9 @@
       "off": "Off",
       "offHint": "Ignore heap roles entirely.",
       "user_data": "User data only",
-      "user_dataHint": "Keep only chunk user data (live and freed payload, freed flagged); ptmalloc2, CPython and Windows segment / NT heaps only."
+      "user_dataHint": "Keep only chunk user data (live and freed payload, freed flagged); ptmalloc2, CPython and Windows segment / NT heaps only.",
+      "auto": "Automatic (default)",
+      "autoHint": "Not sent: the server keeps only chunk user data when the variance floor resolves to 0 on a supported allocator, and otherwise annotates."
     }
   },
   "locate": {

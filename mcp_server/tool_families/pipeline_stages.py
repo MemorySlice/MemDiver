@@ -6,12 +6,21 @@ Tool defaults come from the shared analysis services.
 import json
 from typing import Any, Dict, List, Optional
 
-from memdiver.app import tools_pipeline_run
+from memdiver.app import goheap_reduce, tools_pipeline_run, tools_pipeline_windows
 # Same reason again: the pcap verification resource default is the app
 # layer's constant, so the MCP spelling cannot drift from the producer's.
 from memdiver.app.tools_pipeline import DEFAULT_RESOURCE_TYPE
 # Schema enums: a Literal annotation publishes the vocabulary to the agent.
-from memdiver.app.vocabulary import HeapPolicyName, PipelineAllocatorName
+from memdiver.app.vocabulary import (
+    DEFAULT_CANDIDATE_ORDER,
+    DEFAULT_ESCALATE,
+    CandidateOrderName,
+    GoHeapAllocatorName,
+    HeapPolicyName,
+    PipelineAllocatorName,
+    PipelineMethodName,
+    WinHeapAllocatorName,
+)
 # The pinned per-side neighborhood width, imported (never re-literalled) so
 # the MCP surface's default cannot drift from the engine's.
 from memdiver.engine.brute_force import DEFAULT_NEIGHBORHOOD_PAD
@@ -37,7 +46,7 @@ def register(mcp, ctx: ToolContext) -> None:
         alignment: int = 8, block_size: int = 32,
         density_threshold: float = 0.5,
         entropy_window: int = 32, entropy_threshold: float = 4.5,
-        order: str = "rank",
+        order: CandidateOrderName = DEFAULT_CANDIDATE_ORDER,
         max_returned: int = tools_pipeline.DEFAULT_MAX_RETURNED_REGIONS,
         normalize: bool = False,
         project_id: str = "",
@@ -102,11 +111,11 @@ def register(mcp, ctx: ToolContext) -> None:
         variance_path: str, reference_path: str, num_dumps: int,
         output_dir: str,
         alignment: int = 8, block_size: int = 32,
-        density_threshold: float = 0.5, min_variance: float = 3000.0,
+        density_threshold: float = 0.5, min_variance: Optional[float] = None,
         entropy_window: int = 32, entropy_threshold: float = 4.5,
         min_region: int = 16, max_region: int = 0,
         classes: Optional[List[str]] = None,
-        order: str = "offset",
+        order: CandidateOrderName = DEFAULT_CANDIDATE_ORDER,
         max_returned: int = tools_pipeline.DEFAULT_MAX_RETURNED_REGIONS,
         region_filter: Optional[str] = None,
         key_file: Optional[str] = None, passphrase: Optional[str] = None,
@@ -115,9 +124,12 @@ def register(mcp, ctx: ToolContext) -> None:
     ) -> str:
         """Select candidate regions from saved variance and reference bytes.
 
-        The default variance floor can exclude lower variance classes.
-        Set ``min_variance`` when selecting those classes. Use ``order``
-        to select output ordering. The inline limit keeps the highest
+        Without ``min_variance`` the floor scales with ``num_dumps`` (0 for
+        N<=5 up to 2500 for N>=50), or is 0 when ``classes`` are named; the
+        result reports ``min_variance_effective`` and ``min_variance_source``.
+        ``order``
+        defaults to ``rank`` (floor kept, strongest first); ``offset`` keeps
+        the floor in offset order and ``variance`` drops it. The inline limit keeps the highest
         ranks. The saved candidate artifact contains all selected regions.
 
         Use the saved region filter unless a filter is supplied. The
@@ -165,6 +177,8 @@ def register(mcp, ctx: ToolContext) -> None:
         state_path: Optional[str] = None, top_k: int = 10,
         neighborhood_pad: int = DEFAULT_NEIGHBORHOOD_PAD,
         variance_threshold: Optional[float] = None,
+        expected_keys: Optional[int] = None,
+        screen_fallback_budget: Optional[int] = None,
         region_filter: Optional[str] = None,
         key_file: Optional[str] = None, passphrase: Optional[str] = None,
         kem_key_file: Optional[str] = None,
@@ -179,6 +193,10 @@ def register(mcp, ctx: ToolContext) -> None:
         Supply key material for an encrypted reference. A region filter
         overrides the saved filter. The selected view determines offsets.
         Set ``neighborhood_pad`` to control the context saved with a hit.
+        A memory-proof format oracle screens windows first; when the sweep
+        proves fewer distinct keys than ``expected_keys`` (none, when unset)
+        the dropped windows are re-tested unscreened within
+        ``screen_fallback_budget`` oracle calls (default 8).
         """
         return json.dumps(tools_pipeline.brute_force(
             candidates_path=candidates_path,
@@ -201,6 +219,8 @@ def register(mcp, ctx: ToolContext) -> None:
             top_k=top_k,
             neighborhood_pad=neighborhood_pad,
             variance_threshold=variance_threshold,
+            expected_keys=expected_keys,
+            screen_fallback_budget=screen_fallback_budget,
             region_filter=region_filter,
             key_file=key_file,
             passphrase=passphrase,
@@ -222,7 +242,7 @@ def register(mcp, ctx: ToolContext) -> None:
         stride: int = 1, exhaustive: bool = True,
         oracle_config_path: Optional[str] = None,
         oracle_config: Optional[Dict[str, Any]] = None,
-        escalate: bool = False,
+        escalate: bool = DEFAULT_ESCALATE,
         escalate_oracle_budget: Optional[int] = None,
         region_filter: Optional[str] = None,
         key_file: Optional[str] = None, passphrase: Optional[str] = None,
@@ -236,8 +256,9 @@ def register(mcp, ctx: ToolContext) -> None:
         session region filter applies when omitted. Set it to ``all``
         to disable filtering.
 
-        If ``escalate`` is set and no checkpoint proves a hit, check the
-        last checkpoint without the variance floor.
+        Escalation is on by default (``escalate=False`` turns it off): if
+        no checkpoint proves a hit, check the last checkpoint without the
+        variance floor.
         """
         return json.dumps(tools_pipeline.n_sweep(
             source_paths=source_paths,
@@ -312,13 +333,16 @@ def register(mcp, ctx: ToolContext) -> None:
         reduce_kwargs: Optional[Dict[str, Any]] = None,
         key_sizes: Optional[List[int]] = None, stride: int = 1, jobs: int = 0,
         exhaustive: bool = True, top_k: int = 10,
-        escalate: bool = True, escalate_oracle_budget: Optional[int] = None,
+        escalate: Optional[bool] = None, escalate_oracle_budget: Optional[int] = None,
+        expected_keys: Optional[int] = None,
         nsweep_n_values: Optional[List[int]] = None,
-        emit: bool = True, emit_template: str = "anchor",
+        emit: Optional[bool] = None, emit_template: str = "anchor",
         plugin_name: str = "memdiver_plugin", hit_index: int = 0,
         variance_threshold: Optional[float] = None, min_static_ratio: float = 0.3,
         region_filter: Optional[str] = None,
         force_memory: bool = False, mixed_ok: bool = False,
+        method: PipelineMethodName = "auto",
+        heap_allocator: WinHeapAllocatorName = "auto",
     ) -> str:
         """Run the analysis pipeline and save its artifacts.
 
@@ -328,8 +352,32 @@ def register(mcp, ctx: ToolContext) -> None:
         requires a first-party format oracle. An unavailable template
         is reported under ``emit.refusal``.
 
+        Left unset, escalation and the plugin (``emit``) are on for the
+        positional method (``escalate=False`` / ``emit=False`` turn them off).
+        Escalation sweeps the floor-free candidates when brute force verifies no key,
+        or fewer distinct keys than ``expected_keys`` (a minimum: at least
+        that many keys), and merges EVERY additional key it verifies into
+        the hits, not just the missing count. The reduce order defaults to ``rank``; pass
+        ``reduce_kwargs={"order": ...}`` to choose ``offset`` or ``variance``.
+
         Read the verdict source, verification count, and hit evidence
-        with the verdict label.
+        with the verdict label. Fewer keys than ``expected_keys`` keep the
+        verdict but set ``keys_short`` and add a ``pipeline.keys_short``
+        entry to ``warnings``; an escalation that adds implausibly many keys
+        adds ``pipeline.escalation_many_keys`` (cap it with
+        ``escalate_oracle_budget``).
+
+        ``method="windows_heap"`` reduces Windows process dumps by heap block
+        (first dump = reference; ``heap_allocator`` hints the parser) and
+        ``method="go_heap"`` Go process dumps by heap slot, instead of a
+        positional consensus: they refuse N-sweep, region filter, reduce
+        knobs, an explicit ``escalate=true``, ``emit=true`` and plugin options
+        (the REST refusal codes and messages), and with them unset run without
+        escalation or a plugin. ``method="auto"`` (the default) picks the
+        method from the dumps (positional whenever a positional-only option is
+        given); the result's ``method_effective`` / ``method_source`` /
+        ``method_reason`` say which and why, and ``suggest_pipeline_method``
+        shows the choice without running.
         """
         return json.dumps(tools_pipeline_run.pipeline_run(
             dump_paths=dump_paths, output_dir=output_dir,
@@ -341,8 +389,82 @@ def register(mcp, ctx: ToolContext) -> None:
             reduce_kwargs=reduce_kwargs, key_sizes=tuple(key_sizes or (32,)),
             stride=stride, jobs=jobs, exhaustive=exhaustive, top_k=top_k,
             escalate=escalate, escalate_oracle_budget=escalate_oracle_budget,
+            expected_keys=expected_keys,
             nsweep_n_values=nsweep_n_values, emit=emit, emit_template=emit_template,
             plugin_name=plugin_name, hit_index=hit_index,
             variance_threshold=variance_threshold, min_static_ratio=min_static_ratio,
             region_filter=region_filter, force_memory=force_memory, mixed_ok=mixed_ok,
+            method=method, heap_allocator=heap_allocator,
         ))
+
+    @mcp.tool()
+    def search_reduce_windows_heap(
+        dump_paths: List[str], reference_path: str, output_dir: str,
+        key_sizes: Optional[List[int]] = None,
+        key_file: Optional[str] = None, passphrase: Optional[str] = None,
+        kem_key_file: Optional[str] = None,
+        allocator: WinHeapAllocatorName = "auto",
+        mixed_ok: bool = False,
+        force_memory: Optional[bool] = None,
+    ) -> str:
+        """Reduce Windows process dumps to brute-force candidates by heap block.
+
+        Heaps of separately started processes do not co-locate, so blocks of
+        the segment / NT heap are paired by signature and pointer-masked
+        content across ``dump_paths`` (>= 2 native ``.msl``), and every block
+        of ``reference_path`` (one of them) gets a verdict. The kept blocks are
+        written as ``output_dir/candidates.json`` in the reference's ``vas``
+        view -- the file ``brute_force`` reads with that reference. The result
+        carries the verdict ``funnel``, ``opaque`` (undecoded heap areas) and
+        ``diagnostics``. ``allocator`` hints the parser (auto / segment_heap /
+        nt_heap). ``force_memory`` None skips the memory-budget check.
+        """
+        return json.dumps(tools_pipeline_windows.search_reduce_windows_heap(
+            dump_paths=dump_paths, reference_path=reference_path,
+            output_dir=output_dir, key_sizes=tuple(key_sizes or (32,)),
+            key_file=key_file, passphrase=passphrase, kem_key_file=kem_key_file,
+            allocator=allocator, mixed_ok=mixed_ok, force_memory=force_memory,
+        ))
+
+    @mcp.tool()
+    def search_reduce_go_heap(
+        dump_paths: List[str], reference_path: str, output_dir: str,
+        key_sizes: Optional[List[int]] = None,
+        key_file: Optional[str] = None, passphrase: Optional[str] = None,
+        kem_key_file: Optional[str] = None,
+        allocator: GoHeapAllocatorName = "auto",
+        mixed_ok: bool = False,
+        force_memory: Optional[bool] = None,
+    ) -> str:
+        """Reduce Go process dumps to brute-force candidates by heap slot.
+
+        Objects of separately started Go processes do not co-locate, so Go
+        heap slots (live and freed) are paired across ``dump_paths`` (>= 2
+        native ``.msl``) by span, then by anchor label, then by block
+        signature; the reduce gates run over the reference's kept slots. The
+        surviving ranges of ``reference_path`` (one of the dumps) are written
+        as ``output_dir/candidates.json`` in its ``vas`` view -- the file
+        ``brute_force`` reads with that reference. The result carries the
+        verdict ``funnel``, the ``go_heap`` pairing report, the ``reduce``
+        counts and ``diagnostics``. ``allocator`` is auto / golang.
+        ``force_memory`` None skips the memory-budget check.
+        """
+        return json.dumps(goheap_reduce.search_reduce_go_heap(
+            dump_paths=dump_paths, reference_path=reference_path,
+            output_dir=output_dir, key_sizes=tuple(key_sizes or (32,)),
+            key_file=key_file, passphrase=passphrase, kem_key_file=kem_key_file,
+            allocator=allocator, mixed_ok=mixed_ok, force_memory=force_memory,
+        ))
+
+    @mcp.tool()
+    def suggest_pipeline_method(dump_paths: List[str]) -> str:
+        """Show the method ``pipeline_run(method="auto")`` picks for these dumps.
+
+        ``windows_heap`` when every dump (>= 2) is a native ``.msl`` of a
+        Windows process whose segment / NT heap parses with at least one
+        block; ``go_heap`` for a Go process cohort whose reference has a
+        validated Go heap and readable runtime metadata; otherwise
+        ``positional``. Returns ``method``, ``reason`` and a per-dump probe.
+        Read-only and informational.
+        """
+        return json.dumps(tools_pipeline_windows.suggest_pipeline_method(dump_paths))

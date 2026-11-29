@@ -5,7 +5,11 @@ import "@testing-library/jest-dom/vitest";
 import "@/i18n";
 
 import type { AnalysisCandidatesResponse, AlignmentReport } from "@/api/candidates";
-import { CLASSIFICATION_BASIS_MIXED, type Diagnostic } from "@/api/diagnostics";
+import {
+  CLASSIFICATION_BASIS_MIXED,
+  PRIVATE_MEMORY_NOT_COMPARABLE,
+  type Diagnostic,
+} from "@/api/diagnostics";
 import { useDumpStore } from "@/stores/dump-store";
 import { useConsensusStore } from "@/stores/consensus-store";
 
@@ -92,5 +96,30 @@ describe("CandidatePanel classification-basis warning", () => {
     render(<CandidatePanel />);
     await screen.findByTestId("candidate-alignment-banner");
     expect(screen.queryByTestId("classification-basis-warning")).not.toBeInTheDocument();
+  });
+});
+
+describe("CandidatePanel private-memory warning", () => {
+  const PRIVATE: Diagnostic = {
+    code: PRIVATE_MEMORY_NOT_COMPARABLE,
+    message: "BACKEND PRIVATE ENGLISH",
+    severity: "warning",
+    details: { dropped_fraction: 0.4237 },
+  };
+
+  it("renders the localized alignment warning once and not raw in the empty state", async () => {
+    analyzeCandidatesMock.mockResolvedValue(
+      response({
+        diagnostics: [PRIVATE],
+        warnings: [PRIVATE.message],
+        alignment: { ...ALIGNMENT, warnings: [PRIVATE.message], diagnostics: [PRIVATE] },
+      }),
+    );
+    render(<CandidatePanel />);
+    const banner = await screen.findByTestId("diagnostic-warnings");
+    expect(banner).toHaveAttribute("data-scope", "candidates");
+    expect(banner).toHaveTextContent("42.4% of captured bytes were dropped");
+    expect(screen.queryByText("BACKEND PRIVATE ENGLISH")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("candidate-diagnostic")).not.toBeInTheDocument();
   });
 });

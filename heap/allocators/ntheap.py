@@ -21,12 +21,18 @@ CHUNKS (``extra["component"]`` = ``backend`` / ``lfh`` / ``large``):
   ``extra["unused_bytes_raw"]``). ``EXTRA_PRESENT`` blocks end in a 0x10
   ``ALLOCATOR_META`` trailer; free entries carry their ``FreeList`` links as
   ``FREE_LINK`` and ``extra["residue"] = True``;
-* LFH block: ``UserBlocks + FirstAllocationOffset + i*stride``, 0x10 header,
-  state from ``BusyBitmap``; the UserBlocks header + bitmap are ``ALLOCATOR_META``;
+* LFH block whose ``_HEAP_ENTRY`` is at ``e = UserBlocks + FirstAllocationOffset
+  + i*stride``: like a backend entry, the chunk spans ``[e + 8, e + 8 + stride)``
+  (``header_len`` 8, user data from ``e + 0x10``, ``user_len = stride - 8`` an
+  upper bound); state from ``BusyBitmap``, cross-checked with the header's
+  ``UnusedBytes``; a busy block's requested size (``stride - UnusedBytes&0x7f``)
+  is ``extra["requested_size"]`` and ``extra["header_ok"]`` records the encoded
+  header check. The UserBlocks header + bitmap are ``ALLOCATOR_META``;
 * large block (``VirtualAllocdBlocks``): 0x40 header, user data after it.
 
-LFH and large blocks are verified on synthetic fixtures only: no NT heap in
-the available Windows dumps had an active LFH or a VirtualAlloc'd block.
+LFH blocks are verified on the Win10 22H2 (19045) x64 ssh.exe minidumps (see
+:mod:`.ntheap_lfh`); large blocks on synthetic fixtures only (no NT heap in the
+available Windows dumps had a VirtualAlloc'd block).
 
 The layout also carries the process's segment heap chunks (tagged
 ``extra["allocator"] = "segment_heap"``; see :mod:`.winheap_composite`).
@@ -92,12 +98,19 @@ def _candidates(ctx: DetectContext, reader: W.WinReader) -> Tuple[List[int], Opt
     return found, (peb.process_heap if peb is not None else None)
 
 
+def _ntdll_data_spans(ctx: DetectContext) -> List[Tuple[int, int]]:
+    """Captured writable ``ntdll.dll`` mappings (where ``RtlpLFHKey`` lives)."""
+    return [(r.va, r.end) for r in W.ntdll_regions(ctx.regions)
+            if r.captured and "w" in r.perms]
+
+
 def scan_nt_heaps(ctx: DetectContext) -> NtHeapScan:
     """Find and walk validated NT heaps in the supplied capture. Do not cache the result."""
     reader = W.reader_in_context(ctx)
     candidates, process_heap = _candidates(ctx, reader)
     heaps = [parse_nt_heap(reader, va) for va in candidates]
-    lfh = {h.va: walk_lfh(reader, h.frontend.lfh_va, h.mask) for h in heaps
+    key_spans = _ntdll_data_spans(ctx)
+    lfh = {h.va: walk_lfh(reader, h.frontend.lfh_va, h.mask, key_spans) for h in heaps
            if h.frontend is not None and h.frontend.lfh_va is not None}
     return NtHeapScan(heaps, lfh, process_heap)
 
@@ -152,32 +165,46 @@ def _backend_chunks(heap: NtHeap) -> List[HeapChunk]:
     return chunks
 
 
-def _lfh_block(heap: NtHeap, sub: LfhSubsegment, index: int, va: int) -> HeapChunk:
+def _lfh_state(sub: LfhSubsegment, index: int) -> ChunkState:
     busy = None if sub.busy is None else sub.busy[index]
-    state = (ChunkState.UNKNOWN if busy is None
-             else ChunkState.IN_USE if busy else ChunkState.FREE)
+    if busy is None or index in sub.state_conflicts:
+        return ChunkState.UNKNOWN
+    return ChunkState.IN_USE if busy else ChunkState.FREE
+
+
+def _lfh_block(heap: NtHeap, sub: LfhSubsegment, index: int, entry: int) -> HeapChunk:
+    """The LFH block whose ``_HEAP_ENTRY`` is at *entry* (chunk from ``entry + 8``)."""
+    state = _lfh_state(sub, index)
     extra = _common_extra(heap, "lfh")
     extra.update(subsegment_va=sub.va, user_blocks_va=sub.user_blocks, index=index,
-                 block_size=sub.stride)
+                 block_size=sub.stride, entry_va=entry)
+    unused = sub.unused[index] if sub.unused is not None else None
+    if unused is not None:
+        extra["unused_bytes_raw"] = unused
+        if state is ChunkState.IN_USE and unused & L.LFH_UNUSED_MASK >= 8:
+            extra["requested_size"] = sub.stride - (unused & L.LFH_UNUSED_MASK)
+    if sub.header_ok is not None:
+        extra["header_ok"] = sub.header_ok[index]
     if state is ChunkState.FREE:
         extra["residue"] = True
-    return HeapChunk(va=va, size=sub.stride, state=state, header_len=L.ENTRY_SIZE,
-                     user_va=va + L.ENTRY_SIZE, user_len=sub.stride - L.ENTRY_SIZE,
+    return HeapChunk(va=entry + 8, size=sub.stride, state=state, header_len=8,
+                     user_va=entry + L.ENTRY_SIZE, user_len=sub.stride - 8,
                      bin=f"nt_lfh_{sub.stride}", extra=extra, arena_id=heap.va)
 
 
 def _subsegment_chunks(heap: NtHeap, sub: LfhSubsegment) -> List[HeapChunk]:
+    # Same convention as a backend chunk: the host entry's bytes [8, 8 + size).
     start = sub.host.va + 8 if sub.host is not None else sub.user_blocks
-    end = (sub.host.va + sub.host.size if sub.host is not None
+    end = (sub.host.va + sub.host.size + 8 if sub.host is not None
            else sub.user_blocks + (sub.span or 0))
     if sub.first_offset is None:
         return [_meta_chunk(heap, start, max(end, sub.user_blocks + L.UD_HEADER),
                             "nt_lfh_subsegment_opaque", "lfh", subsegment_va=sub.va)]
     blocks = sub.block_vas()
-    chunks = [_meta_chunk(heap, start, blocks[0], "nt_lfh_userdata_header", "lfh",
+    chunks = [_meta_chunk(heap, start, blocks[0] + 8, "nt_lfh_userdata_header", "lfh",
                           subsegment_va=sub.va)]
     chunks += [_lfh_block(heap, sub, i, va) for i, va in enumerate(blocks)]
-    tail = blocks[-1] + sub.stride
+    tail = blocks[-1] + 8 + sub.stride
     if end > tail:
         chunks.append(_meta_chunk(heap, tail, end, "nt_lfh_tail", "lfh", subsegment_va=sub.va))
     return chunks
@@ -248,11 +275,15 @@ def _heap_stats(heap: NtHeap, lfh: Optional[LfhWalk], process_heap: Optional[int
 
 def _lfh_stats(lfh: LfhWalk) -> Dict[str, Any]:
     placed = [s for s in lfh.subsegments if s.first_offset is not None]
+    checks = [ok for s in placed for ok in (s.header_ok or ()) if ok is not None]
     return {"subsegments": len(lfh.subsegments), "placed": len(placed),
             "opaque": len(lfh.subsegments) - len(placed), "offsets_mode": lfh.offsets_mode,
             "blocks": sum(s.block_count for s in placed),
             "busy": sum(sum(s.busy) for s in placed if s.busy is not None),
-            "refused_subsegments": lfh.back_pointer_failures}
+            "refused_subsegments": lfh.back_pointer_failures,
+            "headers_checked": len(checks), "headers_ok": sum(checks),
+            "state_conflicts": sum(len(s.state_conflicts) for s in placed),
+            "key_in_ntdll": lfh.key_in_ntdll}
 
 
 def committed_bytes(heap: NtHeap) -> int:

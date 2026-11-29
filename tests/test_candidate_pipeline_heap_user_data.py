@@ -180,7 +180,7 @@ def test_annotation_without_chunk_index():
     assert ann["chunks"] == [] and ann["freed"] is True and ann["chunk"] is None
 
 
-# -- allocator gate (golang stays off until proven on real dumps) -----------------
+# -- allocator gate (allocators not proven on real dumps stay off) ----------------
 
 
 _USER_RUNS = _runs((0, 64, HeapRole.USER_DATA))
@@ -195,7 +195,8 @@ def test_user_data_allocators_are_ptmalloc2_and_cpython():
     # Was ("ptmalloc2",): cpython validated on capture v2b's Paramiko processes.
     # Was ("ptmalloc2", "cpython"): segment_heap and nt_heap validated on Windows
     # ssh client processes (every key inside kept user data, metadata dropped).
-    assert _pipeline_heap.USER_DATA_ALLOCATORS == ("ptmalloc2", "cpython",
+    # golang validated 2026-11-29 on gocryptfs + wireguard-go (user_data == off).
+    assert _pipeline_heap.USER_DATA_ALLOCATORS == ("ptmalloc2", "golang", "cpython",
                                                    "segment_heap", "nt_heap")
 
 
@@ -205,7 +206,7 @@ def test_user_data_accepts_a_cpython_heap():
     _pipeline_heap.require_heap_for_mask(cm.heap, "user_data")
 
 
-@pytest.mark.parametrize("allocator", ["golang", "scudo", "jemalloc"])
+@pytest.mark.parametrize("allocator", ["mallocng", "scudo", "jemalloc"])
 def test_user_data_refuses_other_allocators(allocator):
     cm = SimpleNamespace(heap=_heap([{"allocator": "ptmalloc2"},
                                      {"allocator": allocator}]))
@@ -268,8 +269,8 @@ def test_load_heap_beside_reads_the_recorded_allocator(corpus, tmp_path):
     runs, chunks = _pipeline_heap.load_heap_beside(variance, "user_data")
     assert len(runs) == len(cm.heap.runs) and len(chunks) == len(cm.heap.chunks)
     (tmp_path / "consensus.json").write_text(json.dumps(
-        {"heap": {"per_dump": [{"allocator": "golang"}]}}))
-    with pytest.raises(CapabilityError, match="golang"):
+        {"heap": {"per_dump": [{"allocator": "jemalloc"}]}}))
+    with pytest.raises(CapabilityError, match="jemalloc"):
         _pipeline_heap.load_heap_beside(variance, "user_data")
     _pipeline_heap.load_heap_beside(variance, "mask")   # mask unaffected
 
@@ -283,9 +284,12 @@ def test_backend_enum_mirrors_in_sync():
 
     assert HEAP_POLICY_CHOICES == HEAP_POLICIES
     assert tools_keyfinders.HEAP_POLICIES == HEAP_POLICIES
-    literal = typing.get_args(ReduceParams.model_fields["heap_policy"].annotation)
-    assert set(literal) == set(HEAP_POLICIES)
-    assert ReduceParams().heap_policy == "annotate"
+    # Optional[HeapPolicyName]: None (not given) lets the run choose
+    # (app.pipeline.heap_policy_auto).
+    (literal,) = [a for a in typing.get_args(ReduceParams.model_fields["heap_policy"].annotation)
+                  if a is not type(None)]
+    assert set(typing.get_args(literal)) == set(HEAP_POLICIES)
+    assert ReduceParams().heap_policy is None
 
 
 def test_cli_parses_user_data():
@@ -336,7 +340,7 @@ def test_keyfinders_mask_unchanged(no_annotate):
     assert dropped == 1 and "freed" not in kept[0].row["heap"]
 
 
-def test_keyfinders_user_data_refuses_golang(no_annotate):
-    hits = [_hit("user_data", "in_use", allocator="golang")]
-    with pytest.raises(CapabilityError, match="golang"):
+def test_keyfinders_user_data_refuses_jemalloc(no_annotate):
+    hits = [_hit("user_data", "in_use", allocator="jemalloc")]
+    with pytest.raises(CapabilityError, match="jemalloc"):
         tools_keyfinders._enrich(None, hits, no_annotate, "user_data")

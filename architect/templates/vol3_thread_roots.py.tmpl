@@ -49,6 +49,12 @@ def target_thread_registers(plugin, layer_name, layer):
         if not entries:
             return None, "%s: the .msl slice has no Thread Context blocks" % THREAD_NO_CONTEXT
         return entries, None
+    windows = windows_target_registers(plugin, layer_name)
+    if windows is not None:  # a --pid process of a Windows x64 image: its trap frames
+        if windows:
+            return windows, None
+        return None, ("%s: no thread of this Windows process has a readable trap frame"
+                      % THREAD_NO_CONTEXT)
     task = getattr(plugin, "_layer_tasks", {}).get(layer_name)
     registers = None if task is None else linux_task_registers(plugin, task)
     if registers is None:

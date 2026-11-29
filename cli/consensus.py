@@ -217,9 +217,19 @@ def _load_welford_session(state_path: Path):
 # Session-kind discriminant (generic Welford vs. Android Scudo collect)
 # --------------------------------------------------------------------------
 
-#: The two persisted consensus-session kinds.
+#: The persisted consensus-session kinds.
 STATE_MODE_WELFORD = "welford"
 STATE_MODE_SCUDO = "scudo"
+STATE_MODE_WINHEAP = "windows_heap"
+STATE_MODE_GOHEAP = "go_heap"
+
+#: Collect sessions: consensus-add records paths, search-reduce aligns them all.
+COLLECT_STATE_MODES = (STATE_MODE_SCUDO, STATE_MODE_WINHEAP, STATE_MODE_GOHEAP)
+
+#: Heap-block collect sessions named by their ``--allocator`` (the state's
+#: ``allocator`` is the discriminant), with the label the CLI prints.
+_HEAP_BLOCK_SESSION_LABELS = {STATE_MODE_WINHEAP: "Windows heap",
+                              STATE_MODE_GOHEAP: "Go heap"}
 
 
 def _consensus_state_mode(state: dict) -> str:
@@ -228,12 +238,16 @@ def _consensus_state_mode(state: dict) -> str:
     The generic (Welford) state carries ``mean_path``/``m2_path`` and a fixed
     ``size``; the Android Scudo collect state carries an ``allocator`` and a
     ``dump_paths`` list and no Welford arrays. Exactly one discriminator is
-    present in a well-formed state.
+    present in a well-formed state. A collect state whose allocator is
+    ``windows_heap`` / ``go_heap`` is the Windows heap-block / Go heap-slot
+    session.
     """
     from memdiver.core.service_errors import CapabilityError, ErrorCategory
 
     if "mean_path" in state:
         return STATE_MODE_WELFORD
+    if state.get("allocator") in _HEAP_BLOCK_SESSION_LABELS:
+        return str(state["allocator"])
     if state.get("allocator") or "dump_paths" in state:
         return STATE_MODE_SCUDO
     raise CapabilityError(
@@ -270,8 +284,14 @@ def _cmd_consensus_begin(args: argparse.Namespace) -> int:
       ``scudo`` forces the Scudo path; ``auto`` defers to memdiver's allocator
       detection on the reference at search-reduce time.
 
-    ``--size`` and ``--allocator scudo`` are mutually exclusive (a Scudo session
-    has no fixed consensus width).
+    * ``--allocator windows_heap`` (no ``--size``) -> the Windows heap-block
+      collect session: the same collect-then-align shape, reduced at
+      search-reduce by heap block across separately started processes.
+    * ``--allocator go_heap`` (no ``--size``) -> the Go heap-slot collect
+      session: the same shape, reduced at search-reduce by Go heap slot.
+
+    ``--size`` and ``--allocator scudo`` / ``windows_heap`` / ``go_heap`` are
+    mutually exclusive (a collect session has no fixed consensus width).
     """
     from memdiver.core.service_errors import CapabilityError, ErrorCategory
 
@@ -279,6 +299,16 @@ def _cmd_consensus_begin(args: argparse.Namespace) -> int:
     size = getattr(args, "size", None)
 
     if size is not None:
+        if allocator in _HEAP_BLOCK_SESSION_LABELS:
+            label = _HEAP_BLOCK_SESSION_LABELS[allocator]
+            raise CapabilityError(
+                f"--size and --allocator {allocator} are mutually exclusive: the "
+                f"{label} method pairs heap blocks across all dumps at "
+                "search-reduce time and has no fixed consensus width. Use "
+                "--size for the generic (Welford) pipeline, or --allocator "
+                f"{allocator} on its own for the {label} pipeline.",
+                category=ErrorCategory.INVALID_INPUT,
+                code="consensus.size_allocator_xor")
         if allocator == "scudo":
             raise CapabilityError(
                 "--size and --allocator scudo are mutually exclusive: the "
@@ -292,20 +322,23 @@ def _cmd_consensus_begin(args: argparse.Namespace) -> int:
 
     # No --size: a Scudo collect session, which needs an explicit Scudo-family
     # allocator (the generic pipeline is the one that needs --size).
-    if allocator in ("scudo", "auto"):
+    if allocator in ("scudo", "auto", *_HEAP_BLOCK_SESSION_LABELS):
         return _consensus_begin_scudo(args, allocator)
     if allocator is None:
         raise CapabilityError(
             "consensus-begin needs either --size (the generic Welford "
             "pipeline) or --allocator scudo / --allocator auto (the Android "
-            "Scudo pipeline).",
+            "Scudo pipeline) or --allocator windows_heap (the Windows heap "
+            "pipeline) or --allocator go_heap (the Go heap pipeline).",
             category=ErrorCategory.INVALID_INPUT,
             code="consensus.mode_required")
     raise CapabilityError(
         f"--allocator {allocator} without --size is not a Scudo session; the "
         "Scudo pipeline reduces Scudo heaps only, so pass --allocator scudo "
-        "(force) or --allocator auto (detect on the reference), or add --size "
-        "for the generic (Welford) pipeline.",
+        "(force) or --allocator auto (detect on the reference), --allocator "
+        "windows_heap for Windows process heaps, --allocator go_heap for Go "
+        "process heaps, or add --size for the generic "
+        "(Welford) pipeline.",
         category=ErrorCategory.INVALID_INPUT,
         code="consensus.bad_scudo_allocator")
 
@@ -356,7 +389,9 @@ def _consensus_begin_scudo(args: argparse.Namespace, allocator: str) -> int:
     Welford arrays and no ``size`` -- Scudo alignment is cohort-global and
     happens at search-reduce. ``allocator`` is ``scudo`` (forced) or ``auto``
     (detected on the reference at search-reduce via memdiver's allocator
-    detection).
+    detection), or ``windows_heap`` / ``go_heap`` for the Windows heap-block /
+    Go heap-slot session (the same collect shape; the heap parsers detect the
+    heap).
     """
     from memdiver.engine.cohorts import require_single_cohort
 
@@ -373,7 +408,8 @@ def _consensus_begin_scudo(args: argparse.Namespace, allocator: str) -> int:
     if cohort is not None:
         state["cohort"] = cohort
     state_path.write_text(json.dumps(state, indent=2))
-    print(f"Begun Scudo consensus session (allocator={allocator}): "
+    kind = _HEAP_BLOCK_SESSION_LABELS.get(allocator, "Scudo")
+    print(f"Begun {kind} consensus session (allocator={allocator}): "
           f"state={state_path}")
     return 0
 
@@ -442,7 +478,7 @@ def _cmd_consensus_add(args: argparse.Namespace) -> int:
     search-reduce).
     """
     mode, state = _load_consensus_state(Path(args.state))
-    if mode == STATE_MODE_SCUDO:
+    if mode in COLLECT_STATE_MODES:
         return _consensus_add_scudo(state, Path(args.state), args)
     return _consensus_add_welford(args)
 
@@ -496,9 +532,9 @@ def _consensus_add_welford(args: argparse.Namespace) -> int:
 
 def _consensus_add_scudo(state: dict, state_path: Path,
                          args: argparse.Namespace) -> int:
-    """Record one dump's path in a Scudo collect session.
+    """Record one dump's path in a collect session (Scudo or Windows heap).
 
-    No heap read and no fold: Scudo chunk alignment needs every dump at once, so
+    No heap read and no fold: block alignment needs every dump at once, so
     search-reduce does the work. The cohort guard (meta.json only, no heap read)
     still runs, so a dump from another experiment cohort is refused here before
     it can silently join the set.
@@ -524,8 +560,8 @@ def _cmd_consensus_finalize(args: argparse.Namespace) -> int:
     search-reduce's job, which needs a reference dump).
     """
     mode, state = _load_consensus_state(Path(args.state))
-    if mode == STATE_MODE_SCUDO:
-        return _consensus_finalize_scudo(state, args)
+    if mode in COLLECT_STATE_MODES:
+        return _consensus_finalize_scudo(state, args, mode)
     return _consensus_finalize_welford(args)
 
 
@@ -559,8 +595,9 @@ def _consensus_finalize_welford(args: argparse.Namespace) -> int:
     return 0
 
 
-def _consensus_finalize_scudo(state: dict, args: argparse.Namespace) -> int:
-    """Report an Android Scudo collect session's contents.
+def _consensus_finalize_scudo(state: dict, args: argparse.Namespace,
+                              mode: str = STATE_MODE_SCUDO) -> int:
+    """Report a collect session's contents (Android Scudo or Windows heap).
 
     Scudo chunk alignment is cohort-global and needs a reference dump to pick
     per-run chunks, which search-reduce supplies; finalize therefore reports
@@ -570,8 +607,8 @@ def _consensus_finalize_scudo(state: dict, args: argparse.Namespace) -> int:
     """
     dump_paths = list(state.get("dump_paths") or [])
     result = {
-        "mode": STATE_MODE_SCUDO,
-        "allocator": state.get("allocator", "scudo"),
+        "mode": mode,
+        "allocator": state.get("allocator", mode),
         "num_dumps": int(state.get("num_dumps", len(dump_paths))),
         "dump_paths": dump_paths,
     }

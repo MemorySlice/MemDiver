@@ -14,7 +14,11 @@ from memdiver.core.service_errors import (
     FileNotFoundServiceError,
 )
 
-from ._pipeline_heap import write_consensus_heap
+from ._pipeline_heap import (
+    HEAP_BLOCK_FILENAME,
+    reference_consensus_heap,
+    write_consensus_heap,
+)
 from ._progress import _emit, _experiment_check_cancelled
 from .key_material import key_material_kwargs
 from ._pipeline_common import (
@@ -92,7 +96,9 @@ def consensus(
     (status/report/runs/chunks/per_dump summary, ``heap_roles_path``) and a
     usable annotation is written to ``heap_roles.npz`` beside the variance for
     ``search_reduce``'s ``heap_policy``. The incremental ``persist_welford``
-    path does not annotate.
+    path annotates the reference dump only (the roles candidates come from;
+    one heap analysis instead of N) and records its ``"heap"`` block in
+    ``heap.json``, since it writes no ``consensus.json``.
 
     Consensus options (L3; the same regime options as ``analyze_candidates`` /
     ``sibling_diff_result``, batch path only): ``align_by`` is the alignment
@@ -152,7 +158,7 @@ def consensus(
     if persist_welford:
         incremental = _consensus_incremental(
             paths, Path(output_dir), km, normalize, on_progress, is_cancelled,
-            region_filter=region_filter)
+            region_filter=region_filter, allocator=allocator)
         incremental["cohort"] = cohort
         return incremental
     try:
@@ -275,12 +281,15 @@ def _consensus_incremental(
     on_progress: Optional[Callable[..., None]],
     is_cancelled: Optional[Callable[[], bool]],
     region_filter: Optional[str] = None,
+    allocator: str = "auto",
 ) -> Dict[str, Any]:
     """Build consensus incrementally and persist the Welford state.
 
     Fold raw captures through the flat estimator and native MSL captures
     through :class:`MslIncrementalBuilder`. The web pipeline uses the same
-    state artifacts for later refinement.
+    state artifacts for later refinement. Unless *allocator* is ``"off"``,
+    the reference dump's heap roles are written beside the variance
+    (:func:`_write_incremental_heap`) for ``search_reduce``'s ``heap_policy``.
     """
     from memdiver.app.composition import open_dump
     from memdiver.engine.consensus import ConsensusVector
@@ -289,6 +298,7 @@ def _consensus_incremental(
     n = len(paths)
     sources: List[Any] = []
     reference_locations = None
+    heap = None
     fingerprints = []
     try:
         for p in paths:
@@ -315,6 +325,10 @@ def _consensus_incremental(
             mean_arr, m2_arr, n_welford = builder.welford_state()
             reference_locations = builder.reference_locations()
             diagnostics = [d.to_dict() for d in builder.diagnostics]
+            heap = reference_consensus_heap(
+                sources[0], total, allocator,
+                va_runs=[(va, size, slab) for slab, size, _key, va, _off
+                         in reference_locations])
         else:
             # Stream the fold: hand each source to add_source one at a time so
             # only ONE dump is resident at a time (peak ~O(dump size)) instead
@@ -339,6 +353,7 @@ def _consensus_incremental(
             total = min_size
             # Flat fold: nothing is region-aligned, so no basis can mix.
             diagnostics = []
+            heap = reference_consensus_heap(sources[0], total, allocator)
     except (OSError, ValueError) as exc:
         raise CapabilityError(
             f"Invalid input: {exc}", category=ErrorCategory.INVALID_INPUT
@@ -375,10 +390,12 @@ def _consensus_incremental(
         state["region_filter"] = region_filter
     state_path.write_text(json.dumps(state, indent=2))
 
+    heap_meta = _write_incremental_heap(heap, out)
     _emit(on_progress, "stage_end", stage="consensus", pct=1.0,
           msg=f"variance ready ({total} bytes)",
           extra={"total_bytes": int(total), "num_dumps": n})
     return {
+        **heap_meta,
         "num_dumps": int(n_welford),
         "size": int(total),
         "total_bytes": int(total),
@@ -392,3 +409,19 @@ def _consensus_incremental(
         # Structured alignment notes of the .msl layout pass (additive).
         "diagnostics": diagnostics,
     }
+
+
+def _write_incremental_heap(heap: Optional[Any], out: Path) -> Dict[str, Any]:
+    """Persist the reference heap roles; ``{"heap": block}`` or ``{}`` for "off".
+
+    ``heap_roles.npz`` as the batch path writes it, plus the block itself in
+    ``heap.json`` (read back by ``load_heap_beside``'s allocator check). A
+    stale ``heap.json`` of an earlier build in *out* is removed with "off".
+    """
+    block = write_consensus_heap(heap, out)
+    sidecar = out / HEAP_BLOCK_FILENAME
+    if block is None:
+        sidecar.unlink(missing_ok=True)
+        return {}
+    _dump_json(block, sidecar)
+    return {"heap": block}

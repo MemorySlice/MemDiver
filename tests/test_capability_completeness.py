@@ -36,6 +36,7 @@ ROOT = Path(__file__).resolve().parent.parent
 PRODUCER_MODULE_PATTERNS: Tuple[str, ...] = (
     "app/tools*.py",
     "app/experiment_orchestration.py",
+    "app/goheap_reduce.py",
     "app/vol3_synth.py",
 )
 
@@ -100,6 +101,20 @@ EXEMPT_PRODUCERS: FrozenSet[Tuple[str, str]] = frozenset({
         "registered synth.vol3_plugin, run by REST before it submits the synthesis "
         "as a background job (same 4xx as inline; an encrypted dump's key is probed "
         "on block 0, no dump is opened). Returns nothing, no surface of its own.",
+    ),
+    (
+        "memdiver.app.tools_pipeline_windows.validate_windows_heap_dumps",
+        "Internal helper, not a capability: the no-heap-read refusals of the "
+        "registered pipeline.search_reduce_windows_heap, public so the web router "
+        "can refuse a windows_heap run before it submits the job. Returns a tuple, "
+        "not a payload, and has no surface of its own.",
+    ),
+    (
+        "memdiver.app.goheap_reduce.validate_go_heap_dumps",
+        "Internal helper, not a capability: the no-heap-read refusals of the "
+        "registered pipeline.search_reduce_go_heap, public so the web router "
+        "can refuse a go_heap run before it submits the job. Returns a tuple, "
+        "not a payload, and has no surface of its own.",
     ),
     (
         "memdiver.app.tools_discover.group_verdict",

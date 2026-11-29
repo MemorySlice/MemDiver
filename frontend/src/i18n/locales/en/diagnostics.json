@@ -4,5 +4,13 @@
     "body": "{{named}} of {{total}} dumps are classified by mapping names, {{stored}} by stored region type only. Anonymous-region ordinals may diverge, so filtered regions may not correspond across dumps.",
     "storedDumps": "Classified by stored type only: {{dumps}}",
     "hint": "Re-import older dumps to classify them by mapping names."
+  },
+  "warnings": {
+    "title": "Comparison warning"
+  },
+  "codes": {
+    "alignment": {
+      "private_memory_not_comparable": "Heap and private memory from separate processes is not at the same addresses, so it can't be compared: {{pct}}% of captured bytes were dropped. Keys stored on the heap will not be found by the differential search; use a known-key (anchor/keylog) route instead."
+    }
   }
 }

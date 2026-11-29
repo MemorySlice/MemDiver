@@ -5,6 +5,7 @@ Usage::
     vol -p <vol3plugins> -f client.msl memdiver.keyscan                      # a .msl slice
     vol -p <vol3plugins> -s <isf dir> -f image.lime memdiver.keyscan --pid 10138
     vol -p <vol3plugins> -s <isf dir> -f image.lime memdiver.keyscan --comm sshd dropbear
+    vol -p <vol3plugins> -f win10.raw memdiver.keyscan --pid 9212   # a Windows x64 image
 
 The protocol-blind sweep of ``linux.secrets.keyscan``: every AES-128/192/256 key whose whole
 encryption schedule is stored beside it (``natural`` byte order or ``swapped`` 32-bit words),
@@ -20,12 +21,14 @@ Rows never hold key bytes: ``Fingerprint`` is the first 4 bytes in hex and the l
 anywhere in the memory read, the proving state included. Per process one ``summary`` row
 (bytes read, seconds, counts) and, when ``--max-seconds`` stopped the scan, one ``incomplete``
 row. Refusals are rows (Status ``refused``, Detail ``<code>: ...``), not tracebacks:
-``no_kernel`` (a full image without symbols: pass ``-s <dir with the ISF>``), ``no_selection``
+``no_kernel`` (a full image without symbols: pass ``-s <dir with the ISF>``),
+``non_linux_kernel`` (a macOS kernel image), ``no_selection``
 (a full image needs ``--pid`` and/or ``--comm``; the plugin never sweeps every process),
 ``pid_not_found``, ``comm_not_found``, ``output_exists``, ``export_failed``.
 
 Selection: a ``.msl`` slice is one process (``--pid`` / ``--comm`` are ignored there). On an
-image ``--pid`` and ``--comm`` select a union of processes. Only writable mappings are read
+image ``--pid`` and ``--comm`` select a union of processes (on a Windows image ``--comm``
+matches the image name with or without ``.exe``; ``memdiver.windows_scope``). Only writable mappings are read
 unless ``--all-regions``, at most ``--max-mb`` MiB per process, at most ``--max-seconds`` per
 process (default :data:`DEFAULT_MAX_SECONDS`, the per-process budget of ``memdiver.ssh``'s
 packet search; ``0`` = no limit).
@@ -191,7 +194,11 @@ class KeyScan(interfaces.plugins.PluginInterface):
         if metadata.get("msl"):
             return [process_scope.msl_target(self.context, base, metadata, [],
                                              bool(self.config.get("all_regions")))], []
-        if process_scope.kernel_module(self.context, self.config) is None:
+        refusal = process_scope.non_linux_refusal(self.context, self.config, windows_ok=True)
+        if refusal is not None:
+            return [], [refusal_row(*refusal)]
+        windows = process_scope.is_windows_image(self.context, self.config)
+        if not windows and process_scope.kernel_module(self.context, self.config) is None:
             return [], [refusal_row("no_kernel", "a full image needs its kernel symbols "
                                     "(-s <dir with the ISF>); or pass a .msl process slice")]
         pids = [int(pid) for pid in self.config.get("pid", None) or []]
@@ -199,7 +206,22 @@ class KeyScan(interfaces.plugins.PluginInterface):
         if not pids and not comms:
             return [], [refusal_row("no_selection", "select the processes to scan: "
                                     "--pid PID ... and/or --comm NAME ...")]
+        if windows:
+            return self._windows_targets(pids, comms)
         return self._process_targets(pids, comms)
+
+    def _windows_targets(self, pids: List[int], comms: List[str]) -> Tuple[List[Any], List[Tuple]]:
+        """The selected processes of a Windows image (``memdiver.windows_scope``)."""
+        selection = process_scope.windows_selection(self.context, self.config, pids, comms)
+        if selection is None:
+            return [], [refusal_row(process_scope.NO_WINDOWS_KERNEL,
+                                    process_scope.NO_WINDOWS_KERNEL_DETAIL)]
+        targets, missing_pids, missing_names = selection
+        rows = [refusal_row("pid_not_found", "no process with an address space has pid %d"
+                            % pid, pid) for pid in missing_pids]
+        rows += [refusal_row("comm_not_found", "no process named %r" % name, comm=name)
+                 for name in missing_names]
+        return targets, rows
 
     def _process_targets(self, pids: List[int], comms: List[str]) -> Tuple[List[Any], List[Tuple]]:
         tasks = process_scope.selected_tasks(self.context, self.config["kernel"], pids, comms)

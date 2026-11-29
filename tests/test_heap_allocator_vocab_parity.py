@@ -61,7 +61,7 @@ USER_DATA_DECISION = {
     "scudo": False,
     "mallocng": False,
     "jemalloc": False,
-    "golang": False,
+    "golang": True,
     "generic": False,
 }
 
@@ -83,7 +83,12 @@ def test_cli_allocator_choices_equal_enum():
 def test_cli_derived_choice_tuples_extend_the_base():
     assert PIPELINE_ALLOCATOR_CHOICES == ALLOCATOR_CHOICES + ("off",)
     assert set(SEARCH_REDUCE_ALLOCATOR_CHOICES) - {"auto", "off"} <= CONCRETE_KINDS
-    assert set(CONSENSUS_BEGIN_ALLOCATOR_CHOICES) - {"auto", "off"} <= CONCRETE_KINDS
+    # ``windows_heap`` / ``go_heap`` select the Windows heap-block / Go
+    # heap-slot collect session (pipelines, not heap kinds: the parsers detect).
+    assert set(CONSENSUS_BEGIN_ALLOCATOR_CHOICES) - {"auto", "off", "windows_heap",
+                                                     "go_heap"} <= CONCRETE_KINDS
+    assert "windows_heap" in CONSENSUS_BEGIN_ALLOCATOR_CHOICES
+    assert "go_heap" in CONSENSUS_BEGIN_ALLOCATOR_CHOICES
     assert _shared.HEAP_POLICY_CHOICES  # imported so a rename here is loud
 
 
@@ -136,8 +141,12 @@ def test_api_allocator_prose_names_every_kind():
 
 
 #: Allocator enums that are deliberately NOT the full vocabulary: the pipeline's
-#: Scudo method selector (``ScudoParams.allocator``: ``auto`` | ``scudo``).
-_SUBSET_ALLOCATOR_ENUMS = {frozenset({"auto", "scudo"})}
+#: Scudo method selector (``ScudoParams.allocator``: ``auto`` | ``scudo``) and the
+#: Windows heap method's parser hint (``auto`` | ``segment_heap`` | ``nt_heap``) and
+#: the Go heap method's selector (``GoHeapParams.allocator``: ``auto`` | ``golang``).
+_SUBSET_ALLOCATOR_ENUMS = {frozenset({"auto", "scudo"}),
+                           frozenset({"auto", "segment_heap", "nt_heap"}),
+                           frozenset({"auto", "golang"})}
 _SENTINELS = {"auto", "off"}
 
 
@@ -171,7 +180,8 @@ def test_mcp_allocator_enums_equal_vocabulary():
              for t in mcp_tools() if "allocator" in (t.parameters or {}).get("properties", {})}
     assert enums, "no MCP tool takes allocator; the probe is blind"
     assert {n: e for n, e in enums.items()
-            if not e or set(e) - _SENTINELS != CONCRETE_KINDS} == {}
+            if not e or (frozenset(e) not in _SUBSET_ALLOCATOR_ENUMS
+                         and set(e) - _SENTINELS != CONCRETE_KINDS)} == {}
 
 
 def _mcp_allocator_prose_gaps():

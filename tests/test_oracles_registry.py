@@ -56,7 +56,7 @@ def test_gocryptfs_format_is_discovered_and_complete():
     module = get_format("gocryptfs-gcm")
     assert module.KIND == "gocryptfs-gcm"
     assert missing_contract(module) == []
-    assert module.CANDIDATE_LENGTHS == (32, 64)
+    assert module.CANDIDATE_LENGTHS == (32, 64, 240)  # 240: an AES-256 key schedule
     assert isinstance(module.COST_US, (int, float)) and module.COST_US > 0
 
 

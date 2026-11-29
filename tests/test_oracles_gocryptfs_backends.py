@@ -87,7 +87,7 @@ def samples():
 
 
 def test_registry_binds_the_stdlib_primitives():
-    assert g.REQUIRES_PRIMITIVES == ("aes", "chacha")
+    assert g.REQUIRES_PRIMITIVES == ("aes", "chacha", "gocryptfs_vault")
     assert g.aes is aes_primitive and g.chacha is chacha_primitive
     assert g.BACKENDS == BACKENDS
 

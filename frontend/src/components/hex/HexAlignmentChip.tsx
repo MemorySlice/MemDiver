@@ -8,6 +8,7 @@ import { useMultiHexStore } from "@/stores/multi-hex-store";
 import { discardedFraction } from "./alignment-stats";
 import { warningsNotCoveredBy } from "@/api/diagnostics";
 import { ClassificationBasisBanner } from "@/components/analysis/ClassificationBasisBanner";
+import { DiagnosticWarnings } from "@/components/analysis/DiagnosticWarnings";
 
 /**
  * Says, permanently and in words, WHAT put these bytes side by side.
@@ -100,6 +101,7 @@ export function HexAlignmentChip({ paths, hasMsl }: HexAlignmentChipProps) {
             diagnostics={alignment.diagnostics}
             scope="aligned-window"
           />
+          <DiagnosticWarnings diagnostics={alignment.diagnostics} scope="aligned-window" />
         </div>
       )}
 

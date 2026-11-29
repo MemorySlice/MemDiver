@@ -483,6 +483,8 @@ def test_run_pipeline_emit_plugin_skipped_when_no_hits(
         "oracle_path": str(oracle_path),
         "brute_force": {"key_sizes": [32], "stride": 8, "jobs": 1, "exhaustive": True},
         "emit": {"name": "test_plugin", "hit_index": 0},
+        # Escalation is on by default and would recover the diluted key.
+        "escalate": False,
     }
     result = run_pipeline(params, ctx)
 

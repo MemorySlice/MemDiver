@@ -23,6 +23,7 @@ from typing import Callable, List, Optional
 
 from memdiver.core.slab_variance import sliceable_flat_size
 from memdiver.core.variance import WelfordVariance
+from memdiver.engine.candidate_pipeline import DEFAULT_ESCALATE
 from memdiver.engine.progress import (
     ProgressEvent,
     ProgressFn,
@@ -50,8 +51,17 @@ class NSweepPoint:
     hit_offset: Optional[int]
     timing: StageTiming
     fallback_entropy_only: bool = False
+    #: The variance floor reduce applied at this N and where it came from
+    #: (``explicit`` / ``auto_n`` / ...): an unset floor scales with N.
+    min_variance: Optional[float] = None
+    min_variance_source: Optional[str] = None
+    #: The checkpoint's ``memory_context["screen_fallback"]`` (a memory-proof
+    #: oracle's unscreened re-test, ``engine.screen_fallback``), else None.
+    screen_fallback: Optional[dict] = None
 
     def to_dict(self) -> dict:
+        extra = ({"screen_fallback": dict(self.screen_fallback)}
+                 if self.screen_fallback is not None else {})
         return {
             "n": self.n,
             "stages": dict(self.stages),
@@ -64,6 +74,9 @@ class NSweepPoint:
                 "brute_force": round(self.timing.brute_force_ms, 2),
             },
             "fallback_entropy_only": self.fallback_entropy_only,
+            "min_variance": self.min_variance,
+            "min_variance_source": self.min_variance_source,
+            **extra,
         }
 
 
@@ -74,18 +87,22 @@ class NSweepResult:
     first_hit_offset: Optional[int] = None
     first_hit_time_ms: Optional[float] = None
     total_dumps: int = 0
-    # Opt-in floor-free escalation verdict (auto_floor.to_dict + hit_tier),
-    # populated only when escalate=True and no checkpoint found a hit.
+    # Floor-free escalation verdict (auto_floor.to_dict + hit_tier),
+    # populated only when escalate is on (the default) and no checkpoint found a hit.
     escalation: Optional[dict] = None
     # Region view filter the sweep folded through (``to_note()`` string), or
     # None. When set, every offset in the result is a filtered-view offset.
     region_filter: Optional[str] = None
+    # Set only when the oracle failed its pre-sweep self-test: no checkpoint
+    # ran (``engine.auto_floor.sweep_oracle_self_test``).
+    oracle_health: Optional[dict] = None
+    inconclusive_reason: Optional[str] = None
 
     def to_dict(self) -> dict:
         # Pure data only — the presentation ``headline`` is injected by the
         # app-layer writer (memdiver.app.reports.write_nsweep_artifacts) so the
         # engine never imports up into presentation.
-        d = {
+        d: dict = {
             "total_dumps": self.total_dumps,
             "first_hit_n": self.first_hit_n,
             "first_hit_offset": self.first_hit_offset,
@@ -97,6 +114,10 @@ class NSweepResult:
             d["escalation"] = self.escalation
         if self.region_filter is not None:
             d["region_filter"] = self.region_filter
+        if self.inconclusive_reason is not None:
+            d["verdict"] = "INCONCLUSIVE"
+            d["inconclusive_reason"] = self.inconclusive_reason
+            d["oracle_health"] = self.oracle_health
         return d
 
 
@@ -164,6 +185,32 @@ def _probe_min_size(sources: List) -> int:
     return int(min_size or 0)
 
 
+def _refuse_unhealthy_oracle(result: NSweepResult, oracle: Callable[[bytes], bool],
+                             reference: bytes, key_sizes, escalate: bool) -> bool:
+    """Self-test the oracle once before any checkpoint; record a refusal on failure.
+
+    Same gate as ``engine.brute_force.run_brute_force``: an oracle that accepts
+    random input would report a "first hit" at the smallest N. A refused sweep
+    keeps no points; an enabled escalation reports the identical INCONCLUSIVE
+    (``oracle``) verdict without calling the oracle again.
+    """
+    from memdiver.engine.auto_floor import (
+        escalation_verdict,
+        oracle_inconclusive_result,
+        sweep_oracle_self_test,
+    )
+
+    key_size = int(key_sizes[0]) if len(key_sizes) else 32
+    health = sweep_oracle_self_test(oracle, reference, key_size=key_size)
+    if health.healthy:
+        return False
+    result.oracle_health = health.to_dict()
+    result.inconclusive_reason = "oracle"
+    if escalate:
+        result.escalation = escalation_verdict(oracle_inconclusive_result(health))
+    return True
+
+
 def run_nsweep(
     sources: List,
     *,
@@ -173,7 +220,7 @@ def run_nsweep(
     key_sizes=(32,),
     stride: int = 1,
     exhaustive: bool = True,
-    escalate: bool = False,
+    escalate: bool = DEFAULT_ESCALATE,
     escalate_oracle_budget: Optional[int] = None,
     progress_callback: ProgressFn = noop_progress,
     cancel_event: Optional[object] = None,
@@ -188,12 +235,14 @@ def run_nsweep(
     Apply *region_filter* to sources that support it before reading bytes.
     With no filter argument, keep the active filters on the opened sources.
 
-    With *escalate* enabled, reuse the last checkpoint's variance for one
-    floor-free sweep if no checkpoint found a hit. Store its result on
+    With *escalate* (on by default, ``DEFAULT_ESCALATE``; pass ``False`` to
+    turn it off), reuse the last checkpoint's variance for one floor-free
+    sweep if no checkpoint found a hit. Store its result on
     ``NSweepResult.escalation``.
     """
     from memdiver.engine.brute_force import brute_force_with_oracle
     from memdiver.engine.candidate_pipeline import reduce_search_space
+    from memdiver.engine.memory_bound_oracle import bind_memory_context
 
     note = _apply_sources_filter(sources, region_filter)
     if not sources or not n_values:
@@ -209,6 +258,8 @@ def run_nsweep(
     folded = 1
 
     result = NSweepResult(total_dumps=len(sources), region_filter=note)
+    if _refuse_unhealthy_oracle(result, oracle, reference, key_sizes, escalate):
+        return result
     safe_emit(
         progress_callback,
         ProgressEvent(
@@ -248,6 +299,7 @@ def run_nsweep(
         bf = brute_force_with_oracle(
             regions_as_dicts, reference, oracle,
             key_sizes=key_sizes, stride=stride, exhaustive=exhaustive,
+            fallback_budget=escalate_oracle_budget,
             progress_callback=progress_callback,
             cancel_event=cancel_event,
         )
@@ -262,6 +314,9 @@ def run_nsweep(
             hit_offset=hit_offset,
             timing=timing,
             fallback_entropy_only=reduction.fallback_entropy_only,
+            min_variance=reduction.thresholds.get("min_variance"),
+            min_variance_source=reduction.thresholds.get("min_variance_source"),
+            screen_fallback=(bf.memory_context or {}).get("screen_fallback"),
         )
         result.points.append(point)
         safe_emit(
@@ -289,7 +344,7 @@ def run_nsweep(
             result.first_hit_offset = hit_offset
             result.first_hit_time_ms = timing.brute_force_ms
 
-    # Opt-in floor-free fall-through: only when no checkpoint found a hit. The
+    # Floor-free fall-through (on by default): only when no checkpoint found a hit. The
     # terminal checkpoint's ``variance`` is still in memory here, so the Welford
     # fold never re-runs. Delegates to the same run_auto_floor as the CLI
     # auto-floor / pipeline escalation (single source of truth).
@@ -305,8 +360,10 @@ def run_nsweep(
                 extra={"n": n},
             ),
         )
+        # A memory-proof oracle searches the reference (each checkpoint's
+        # brute force binds its own); unbound it had no memory to search.
         af = run_auto_floor(
-            variance, reference, n, oracle,
+            variance, reference, n, bind_memory_context(oracle, reference),
             reduce_kwargs=dict(reduce_kwargs),
             key_sizes=key_sizes,
             stride=stride,

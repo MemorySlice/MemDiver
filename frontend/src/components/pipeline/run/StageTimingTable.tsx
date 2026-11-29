@@ -9,7 +9,7 @@
 import type { JSX } from "react";
 import { useTranslation } from "react-i18next";
 
-import { usePipelineStore } from "@/stores/pipeline-store";
+import { selectRunHeapMethod, usePipelineStore } from "@/stores/pipeline-store";
 import type { StageTimings } from "@/stores/pipeline-store";
 
 interface TimingRow {
@@ -34,10 +34,10 @@ function formatMs(ms: number): string {
 export function StageTimingTable(): JSX.Element {
   const { t } = useTranslation("pipeline");
   const timings = usePipelineStore((s) => s.timings);
-  // A Scudo run builds its chunk consensus inside search-reduce, so a separate
-  // row would only ever read "0 ms".
-  const scudoRun = usePipelineStore((s) => s.form.scudo !== null);
-  const rows = scudoRun ? ROWS.filter((row) => row.key !== "consensus_ms") : ROWS;
+  // A heap-method run (Scudo, Windows heap, Go heap) builds its consensus
+  // inside search-reduce, so a separate row would only ever read "0 ms".
+  const heapMethodRun = usePipelineStore((s) => selectRunHeapMethod(s) !== null);
+  const rows = heapMethodRun ? ROWS.filter((row) => row.key !== "consensus_ms") : ROWS;
   const total =
     timings.consensus_ms + timings.reduce_ms + timings.brute_force_ms;
 

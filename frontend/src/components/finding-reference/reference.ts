@@ -9,8 +9,13 @@ export interface FindingLocation {
   offset: number;
   length: number;
   verify?: boolean;
-  hunt?: { id: string; offset: number; kind?: "scudo" };
+  /** ``kind`` marks a heap-method run, whose offset is in dump 1's flat "vas" view. */
+  hunt?: { id: string; offset: number; kind?: HeapHuntKind };
 }
+
+/** Heap-method hunt kinds; each names the request field that selected the method. */
+export type HeapHuntKind = "scudo" | "windows_heap" | "go_heap";
+const HEAP_HUNT_KINDS: readonly string[] = ["scudo", "windows_heap", "go_heap"];
 
 interface FindingReference extends FindingLocation {
   version: 1;
@@ -41,7 +46,7 @@ function parseReference(input: string): FindingReference {
       (ref.verify !== undefined && typeof ref.verify !== "boolean") ||
       (ref.hunt !== undefined && (typeof ref.hunt?.id !== "string" || !ref.hunt.id.trim() ||
         !validRange(ref.hunt.offset, ref.length) ||
-        (ref.hunt.kind !== undefined && ref.hunt.kind !== "scudo")))) throw new Error();
+        (ref.hunt.kind !== undefined && !HEAP_HUNT_KINDS.includes(ref.hunt.kind))))) throw new Error();
     return ref;
   } catch {
     throw new Error("Paste a valid MemDiver finding reference.");
@@ -73,12 +78,12 @@ export async function resolveFindingReference(input: string) {
   }
   if (ref.view === "raw" && ref.offset + ref.length > info.file_size) throw new Error("The byte range exceeds the source file.");
   if (!ref.hunt) return { ref };
-  if (ref.hunt.kind === "scudo") {
+  if (ref.hunt.kind !== undefined) {
     const run = await getPipelineRun(ref.hunt.id);
     const sources = run.params.source_paths;
-    if (!run.params.scudo || !Array.isArray(sources) || typeof sources[0] !== "string" ||
+    if (!run.params[ref.hunt.kind] || !Array.isArray(sources) || typeof sources[0] !== "string" ||
       !sameFilePath(sources[0], ref.path) || ref.view !== "vas" || ref.offset !== ref.hunt.offset) {
-      throw new Error("The saved Scudo run does not match the referenced packed range.");
+      throw new Error("The saved heap-method run does not match the referenced packed range.");
     }
     return { ref };
   }

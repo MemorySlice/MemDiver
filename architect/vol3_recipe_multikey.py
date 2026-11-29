@@ -34,7 +34,9 @@ input runs the chain exactly as before and records nothing new.
 Thread-rooted paths (``engine.thread_paths``: a live thread-stack slot named by a frame
 record's return address, else by its offset from the SP) come after the value-rooted ones
 and before the window or anchor fallback. On Windows they form the third heap-bounded
-stage. For other captures, the search tries them when any source records thread
+stage, and the window thread search also runs after the window module / value stages
+when the heap parses but its stages find nothing (the key in an opaque LFH block, Win10
+x64 OpenSSH). For other captures, the search tries them when any source records thread
 registers. A common path requires usable thread context in every source. A label
 found that way is ``thread_path`` with ``root_kind`` ``thread`` (frame-anchored) or
 ``thread_sp`` (SP-relative only, fragile: a warning diagnostic says so).
@@ -54,6 +56,7 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 from .vol3_recipe import (
     DEFAULT_MAX_ENTROPY_CANDIDATES,
     thread_root_diagnostics,
+    with_window_thread_fallback,
     Decoder,
     Locator,
     NoPointerPathError,
@@ -72,6 +75,7 @@ from .vol3_recipe import (
     key_id,
     learn_anchor,
     locate_occurrences,
+    source_platform,
 )
 
 GENERATOR = "memdiver.architect.vol3_recipe_multikey.recipe_from_labelled_pointer_paths"
@@ -261,8 +265,10 @@ class _IndexedSources:
         """Return the ordered pointer searches for one label.
 
         Try heap-bounded Windows paths when available, then module and value
-        paths. With no heap-bounded stage, add a thread search that can run
-        when a source carries thread registers.
+        paths. Add a thread search that can run when a source carries thread
+        registers: after the value stage, and with a heap-bounded stage also
+        last, for a heap that parses but hides the key
+        (:func:`vol3_recipe.with_window_thread_fallback`).
         """
         from memdiver.engine.pointer_paths import StageNames, pointer_precedence
 
@@ -272,12 +278,15 @@ class _IndexedSources:
             bounded = None      # the module stage reports the same error
         names = StageNames(bounded=LABEL_HEAP_BOUNDED, module=LABEL_POINTER_PATH,
                            value=LABEL_VALUE_PATH, thread=LABEL_THREAD_PATH)
-        return pointer_precedence(
+        stages = pointer_precedence(
             self._built, bounded, names, value=True, is_cancelled=self._is_cancelled,
             learners={"bounded": self.learn_bounded,
                       "module": _stage_learner(self.learn, sources),
                       "value": _stage_learner(self.learn_value, sources)},
             thread_when=self._has_threads)
+        return with_window_thread_fallback(stages, self._built, bounded, names.thread,
+                                           when=self._has_threads,
+                                           is_cancelled=self._is_cancelled)
 
     def _has_threads(self) -> bool:
         """Check whether any source carries thread registers (``False`` when none opens)."""
@@ -408,6 +417,9 @@ def _multikey_provenance(paths: Sequence[str], kept: Sequence[_LearnedLabel],
                 for k in kept})
     if refused:
         provenance["refused_labels"] = dict(refused)
+    platform = source_platform(paths)
+    if platform is not None:   # which Windows --pid adapter the plugin inlines (render)
+        provenance["source_platform"] = platform
     return provenance
 
 

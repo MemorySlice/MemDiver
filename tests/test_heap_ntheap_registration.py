@@ -48,7 +48,7 @@ def test_nt_heap_value_follows_the_segment_heap_spelling():
 def test_nt_heap_is_registered_and_selectable():
     desc = get_allocator(NT)
     assert desc is not None and desc.parse is ntheap.parse_ntheap
-    assert desc.partial and not desc.opt_in and not desc.reduce_ready
+    assert not desc.partial and not desc.opt_in and desc.reduce_ready
     assert desc.levels == frozenset({"L0", "L1", "L2", "L3"})
     assert "nt_heap" in ALLOCATOR_CHOICES
     assert parse_allocator_hint("nt_heap") is NT

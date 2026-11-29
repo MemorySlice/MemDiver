@@ -9,6 +9,7 @@ coordinate for comparison. It does not establish object identity.
 from __future__ import annotations
 
 import logging
+from dataclasses import replace
 from typing import Any, FrozenSet, List, NamedTuple, Optional, Tuple
 
 import numpy as np
@@ -81,6 +82,19 @@ def object_excluded_bytes(sources: List, exclude_va: Any, *,
                           exclude_va=exclude_va)]
 
 
+def _with_private_memory_note(coverage: AlignmentCoverage, sources: List,
+                              indexes: List[Any], slices: List[Any], *,
+                              keying: str, heap_keys: bool) -> AlignmentCoverage:
+    """*coverage* plus the private-memory warning when this alignment earns it."""
+    from memdiver.core.private_memory_alignment import private_memory_diagnostic
+    note = private_memory_diagnostic(sources, indexes, slices,
+                                     coverage.bytes_available, alignment=keying,
+                                     heap_keys=heap_keys)
+    if note is None:
+        return coverage
+    return replace(coverage, diagnostics=coverage.diagnostics + (note,))
+
+
 def build_va_consensus(
     sources: List, region_filter=None, *,
     force: bool = False, budget=None, chunk_positions: Optional[int] = None,
@@ -113,6 +127,8 @@ def build_va_consensus(
         unkeyed_bytes=() if by_va else [ix.unkeyed_bytes for ix in indexes],
         anon_va_keyed_bytes=() if by_va
         else [ix.anon_va_keyed_bytes for ix in indexes])
+    coverage = _with_private_memory_note(coverage, sources, indexes, slices,
+                                         keying=keying, heap_keys=heap_keys)
 
     if not slices:
         logger.warning(

@@ -302,6 +302,61 @@ and this method compares whole heap chunks across runs instead of byte positions
 
 The web UI runs the same reduction; see the [web UI tour](../user_guide/web_ui_tour.md#android-scudo-heaps-across-cold-boots).
 
+## Windows heap blocks across processes
+
+Separate Windows processes keep their heaps at different addresses, so a
+positional consensus across them drops heap memory (warning
+`alignment.private_memory_not_comparable`). `consensus-begin --allocator
+windows_heap` begins the same kind of collect session as Scudo, for
+Windows `.msl` dumps (minidumps imported with `memdiver import`): segment-heap
+and NT-heap blocks are paired across the dumps by block signature and
+pointer-masked content, and the kept blocks of the reference go to
+`candidates.json`. `memdiver pipeline run --method windows_heap` runs the same
+method end to end.
+
+```bash
+memdiver consensus-begin --state win.json --allocator windows_heap
+for d in ssh_session{1,2,3,4}.msl; do memdiver consensus-add --state win.json "$d"; done
+memdiver search-reduce --state win.json --reference-dump ssh_session1.msl -o cand.json
+```
+
+As with Scudo the chain ends at `brute-force`: plugin generation, N-sweep,
+region filters and `--escalate` are refused. See
+[Windows heap blocks across processes](../user_guide/heap.md#windows-heap-blocks-across-processes).
+
+## Go heap slots across processes
+
+`memdiver pipeline run --method go_heap` reduces Go process dumps (native
+`.msl`, the first dump is the reference) by heap slot: slots are paired by
+span, then by anchor label, then by block signature, freed slots included, and
+the reduce gates run inside the kept slots. The same refusals apply as for the
+Windows method. See
+[Go heap slots across processes](../user_guide/heap.md#go-heap-slots-across-processes-go_heap).
+
+```bash
+memdiver pipeline run run_*/memslicer.msl --output-dir out --oracle oracle.py --method go_heap
+```
+
+The reduction alone runs as a collect session, exactly like the Windows one:
+`consensus-begin --allocator go_heap`, then `consensus-add` per dump and
+`search-reduce` with the reference (`--size` is refused with
+`consensus.size_allocator_xor`; the producer's `goheap.*` refusals apply).
+`search-reduce` prints the funnel (`search-reduce[goheap]`, the reference's Go
+version, spans and live / freed slots) and writes the `candidates.json` that
+`brute-force` reads with the same reference.
+
+```bash
+memdiver consensus-begin --state go.json --allocator go_heap
+for d in run_*/memslicer.msl; do memdiver consensus-add --state go.json "$d"; done
+memdiver search-reduce --state go.json --reference-dump run_0/memslicer.msl -o cand.json
+```
+
+Without `--method` (`auto`) the run picks `windows_heap`, `go_heap` or
+`positional` from the dumps and the stderr line names it
+(`method=go_heap (auto)`); `memdiver pipeline suggest-method DUMP...` shows the
+choice without running. See
+[Which method a run uses](../user_guide/heap.md#which-method-a-run-uses).
+
 ## Importing only some regions
 
 ```bash
@@ -343,7 +398,7 @@ Consensus (incremental Welford)
 : `consensus`, `consensus-begin`, `consensus-add`, `consensus-finalize`, `consensus-window`, `consensus-regions`, `consensus-reference`
 
 Pipeline (Phase-25 orchestration)
-: `search-reduce`, `analyze-candidates`, `brute-force`, `n-sweep`, `auto-floor`, `emit-plugin`, and `pipeline` (`memdiver pipeline run`: all stages in one call, with one verdict)
+: `search-reduce`, `analyze-candidates`, `brute-force`, `n-sweep`, `auto-floor`, `emit-plugin`, and `pipeline` (`memdiver pipeline run`: all stages in one call, with one verdict). `search-reduce` and `pipeline run` default to `--order rank` (floor kept, strongest candidates first; `offset` and `variance` stay available), and `pipeline run` escalates by default (`--no-escalate` turns it off, `--expected-keys N` (at least N keys) also escalates when fewer than N distinct keys were verified, keeping every additional key found); `n-sweep` escalates by default too (`--no-escalate` turns it off)
 
 Semantic layout &amp; artifact model
 : `propose-layout`, `model-build`, `model-export`, `model-validate`, `consensus-anchor`, `xref-pointers`

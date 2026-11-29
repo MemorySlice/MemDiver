@@ -190,3 +190,17 @@ def test_a_scudo_run_only_turns_off_the_consensus_stage():
     assert stages["search_reduce"].enabled(state) is True
     assert stages["brute_force"].enabled(state) is True
     assert [s.name for s in pr.get_pipeline_stages()] == _EXPECTED_DEFAULT_ORDER
+
+
+def test_a_windows_heap_run_only_turns_off_the_consensus_stage():
+    """Same gating as Scudo: the stage stays registered, only its predicate flips."""
+    stages = {s.name: s for s in pr.get_pipeline_stages()}
+    state = _make_state()
+    assert stages["consensus"].enabled(state) is True
+
+    state.windows_heap_params = {"allocator": "auto"}
+
+    assert stages["consensus"].enabled(state) is False
+    assert stages["search_reduce"].enabled(state) is True
+    assert stages["brute_force"].enabled(state) is True
+    assert [s.name for s in pr.get_pipeline_stages()] == _EXPECTED_DEFAULT_ORDER

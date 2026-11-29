@@ -17,6 +17,10 @@ import { SynthesizeDialog } from "@/components/vol3/SynthesizeDialog";
 import { FunnelChart } from "@/components/pipeline/run/FunnelChart";
 import { EmitRefusalNotice } from "@/components/pipeline/run/EmitRefusalNotice";
 import { EscalationVerdict } from "@/components/pipeline/run/EscalationVerdict";
+import { HeapPolicySummary } from "@/components/pipeline/run/HeapPolicySummary";
+import { MethodSummary } from "@/components/pipeline/run/MethodSummary";
+import { OracleRefusalNotice } from "@/components/pipeline/run/OracleRefusalNotice";
+import { RunVerdictSummary } from "@/components/pipeline/run/RunVerdictSummary";
 import { HitsList, ImageHuntContribution, PipelineRunDashboard, RunDiagnostics } from "@/components/pipeline/run/PipelineRunDashboard";
 import { ArtifactsTabs } from "@/components/pipeline/results/ArtifactsTabs";
 import { SignaturePreview } from "@/components/pipeline/results/SignaturePreview";
@@ -31,7 +35,14 @@ import type { WizardStage } from "@/stores/pipeline-store";
 import { useAppStore } from "@/stores/app-store";
 import { useOracleStore } from "@/stores/oracle-store";
 import { useImageStore } from "@/stores/image-store";
-import { DEFAULT_KEY_SIZES, usePipelineStore } from "@/stores/pipeline-store";
+import {
+  DEFAULT_KEY_SIZES,
+  heapMethodOf,
+  pipelineMethodOf,
+  selectHeapReduceSummary,
+  usePipelineStore,
+} from "@/stores/pipeline-store";
+import { defaultFloorForN } from "@/utils/variance-floor";
 
 // Wizard-stage order used by the stepper. Labels are resolved at
 // render time via t("panel.steps.<id>").
@@ -191,7 +202,7 @@ function ResumingBanner() {
 
 function ResultsView({ onOpenRegistered }: { onOpenRegistered?: (target: RegisteredVol3Target) => void }) {
   const { t } = useTranslation("pipeline");
-  const scudoRan = usePipelineStore((s) => s.scudoSummary !== null);
+  const heapMethodRan = usePipelineStore((s) => selectHeapReduceSummary(s) !== null);
   const hasFunnel = usePipelineStore((s) => s.funnel.raw > 0);
   const hasSweep = usePipelineStore((s) => s.nsweepPoints.length > 0);
   const activePhase = usePipelineStore((s) => s.huntPhase);
@@ -219,13 +230,17 @@ function ResultsView({ onOpenRegistered }: { onOpenRegistered?: (target: Registe
         ))}
       </nav>
       <section id="hunt-phase-localize" hidden={activePhase !== "localize"} aria-label={t("phases.localize")} className="space-y-4">
+        <OracleRefusalNotice />
+        <RunVerdictSummary />
+        <MethodSummary />
+        <HeapPolicySummary />
         <EscalationVerdict />
-        {scudoRan && <FunnelChart />}
+        {heapMethodRan && <FunnelChart />}
         <ImageHuntContribution />
         <HitsList />
         <div className={hasSweep ? "grid items-start gap-3 @min-[760px]:grid-cols-2" : "space-y-3"}>
           <div className="min-w-0 space-y-3">
-            {!scudoRan && hasFunnel && <FunnelChart />}
+            {!heapMethodRan && hasFunnel && <FunnelChart />}
             <RunDiagnostics />
             <EmitRefusalNotice />
           </div>
@@ -241,7 +256,7 @@ function ResultsView({ onOpenRegistered }: { onOpenRegistered?: (target: Registe
       </section>
       <section id="hunt-phase-plugin" hidden={activePhase !== "plugin"} aria-labelledby="hunt-plugin-title" className="@container">
         <h3 id="hunt-plugin-title" className="mb-2 text-sm font-semibold">{label("plugin")}</h3>
-        {pluginOpened && taskId && selectedHit?.verified && selectedHit.key_hex && !scudoRan &&
+        {pluginOpened && taskId && selectedHit?.verified && selectedHit.key_hex && !heapMethodRan &&
           <SynthesizeDialog inline onOpenRegistered={onOpenRegistered} key={`${taskId}:${selectedHit.offset}:${selectedHit.size}:${threshold}`}
             initialDumps={sourcePaths} initialSecretHex={selectedHit.key_hex} initialCaseDir={caseDir}
             huntSignature={{ task_id: taskId, offset: selectedHit.offset,
@@ -258,6 +273,7 @@ function HuntSetup({ stage, onAdvance }: { stage: WizardStage; onAdvance: (next:
   const oracle = useOracleStore((state) => state.uploaded.find((entry) =>
     entry.id === form.oracleId && entry.armed && entry.sha256 === form.oracleSha256));
   const oracleReady = Boolean(oracle || form.pcapPath?.trim());
+  const heapMethod = heapMethodOf(form);
   const scrollTarget = useRef<WizardStage | null>(null);
   const formRef = useRef<HTMLDivElement>(null);
   const advance = (next: WizardStage) => {
@@ -294,9 +310,15 @@ function HuntSetup({ stage, onAdvance }: { stage: WizardStage; onAdvance: (next:
             <dd className="break-all md-text-secondary">{form.pcapPath?.trim() ? t("setup.pcap") : oracle?.filename ?? t("setup.chooseOracle")}</dd></div>
           <div><dt className="font-medium">{t("panel.steps.thresholds")}</dt>
             <dd className="md-text-secondary">{t("setup.keySizes", { sizes: (form.bruteForce.key_sizes ?? DEFAULT_KEY_SIZES).join(", ") })}</dd>
-            <dd className="md-text-secondary">{form.scudo ? t("setup.scudoReduction")
+            {!heapMethod && pipelineMethodOf(form) === "auto" &&
+              <dd className="md-text-secondary" data-testid="setup-auto-method">{t("setup.autoMethod")}</dd>}
+            <dd className="md-text-secondary">{heapMethod ? t(`setup.${heapMethod}Reduction`)
               : form.reduce.order === "variance" ? t("setup.varianceRanked")
-                : t("setup.varianceFloor", { floor: form.reduce.min_variance ?? 3000 })}</dd>
+                : form.reduce.min_variance == null
+                  ? t("setup.varianceFloorAuto", { floor: defaultFloorForN(form.sourcePaths.length), count: form.sourcePaths.length })
+                  : t("setup.varianceFloor", { floor: form.reduce.min_variance })}</dd>
+            {form.expectedKeys != null && !heapMethod &&
+              <dd className="md-text-secondary">{t("setup.expectedKeys", { count: form.expectedKeys })}</dd>}
             <dd className="md-text-secondary">{t("setup.stride", { stride: form.bruteForce.stride ?? 1 })}</dd>
           </div>
         </dl>
@@ -389,6 +411,10 @@ export default function PipelinePanel({ onOpenRegistered }: { onOpenRegistered?:
         // pre-rehydration snapshot.
         let seq = usePipelineStore.getState().lastSeq;
         for (const stage of record.stages ?? []) {
+          // A seeded stage that never started (an ``escalate`` stage skipped
+          // because brute force already found enough keys) has no history to
+          // replay; a synthetic stage_start would show it as the last stage.
+          if (stage.status === "pending") continue;
           const startTs = stage.started_at ?? record.started_at ?? record.created_at;
           ingestEvent({
             task_id: taskId,

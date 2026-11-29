@@ -54,14 +54,16 @@ def add_consensus_parsers(sub) -> None:
     cb = sub.add_parser(
         "consensus-begin",
         help="Create a new consensus session on disk (generic Welford, or "
-             "Android Scudo collect)",
+             "Android Scudo / Windows heap / Go heap collect)",
     )
     cb.add_argument("--state", required=True, help="Path to session state JSON")
     cb.add_argument("--size", type=int, default=None,
                     help="Consensus width in bytes (generic/Welford pipeline). "
                          "Omit and pass --allocator scudo/auto for the Android "
-                         "Scudo pipeline; mutually exclusive with "
-                         "--allocator scudo.")
+                         "Scudo pipeline, --allocator windows_heap for the "
+                         "Windows heap pipeline or --allocator go_heap for the "
+                         "Go heap pipeline; mutually exclusive with "
+                         "--allocator scudo / windows_heap / go_heap.")
     cb.add_argument("dumps", nargs="*",
                     help="Optional dumps the session will be fed: their "
                          "experiment cohort is recorded and enforced by "
@@ -76,7 +78,11 @@ def add_consensus_parsers(sub) -> None:
                   "Without --size: selects the Android Scudo pipeline, where "
                   "'scudo' forces it and 'auto' defers to memdiver's allocator "
                   "detection on the reference dump at search-reduce time and "
-                  "requires Scudo. 'scudo' and --size are mutually exclusive.")
+                  "requires Scudo; 'windows_heap' selects the Windows heap-block "
+                  "pipeline (segment / NT heap blocks paired across processes); "
+                  "'go_heap' selects the Go heap-slot pipeline (Go heap slots "
+                  "paired by span across processes). 'scudo' / 'windows_heap' / "
+                  "'go_heap' and --size are mutually exclusive.")
     add_mixed_ok_argument(cb)
     cb.add_argument("-v", "--verbose", action="store_true")
     ca = sub.add_parser(

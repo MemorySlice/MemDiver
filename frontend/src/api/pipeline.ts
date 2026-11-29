@@ -18,18 +18,34 @@ import type { HeapPolicy } from "./types";
 export interface ReduceParams {
   /**
    * What `search_reduce` does with the consensus heap roles. Optional and only
-   * sent once chosen; the backend defaults to `"annotate"`.
+   * sent once chosen; absent/null = automatic (``user_data`` when the floor
+   * resolves to 0 on a user-data-ready allocator, else ``"annotate"``).
    */
   heap_policy?: HeapPolicy;
   alignment?: number;
   block_size?: number;
   density_threshold?: number;
-  min_variance?: number;
-  order?: "offset" | "variance";
+  /**
+   * The variance floor. ``null``/absent = derived from the dump count N
+   * (``engine.candidate_pipeline.default_floor_for_n``); a number = explicit.
+   */
+  min_variance?: number | null;
+  /** ``rank`` (backend default): floor + score order; ``variance`` forces the floor to 0. */
+  order?: CandidateOrderName;
   entropy_window?: number;
   entropy_threshold?: number;
   min_region?: number;
 }
+
+/** Mirrors ``CandidateOrderName`` in api/routers/pipeline.py. */
+export type CandidateOrderName = "rank" | "offset" | "variance";
+
+/**
+ * Where the variance floor a reduction applied came from
+ * (``FLOOR_SOURCES`` in engine/candidate_pipeline.py). Open ``string`` so a
+ * newer backend value degrades to its raw name.
+ */
+export type FloorSource = "auto_n" | "explicit" | "classes" | "order" | string;
 
 export interface BruteForceParams {
   key_sizes?: number[];
@@ -85,6 +101,113 @@ export interface EscalationVerdict {
   hit_tier?: string | null;
   inconclusive_reason?: string | null;
   assumptions?: string[];
+  /** Every distinct key the floor-free sweep verified (live summary only). */
+  hits?: EscalationHit[];
+  /**
+   * Keys brute force had already verified, which the sweep skipped. When > 0
+   * an ABSENT / INCONCLUSIVE verdict means "no ADDITIONAL key", not "no key".
+   */
+  known_keys?: number;
+  /** The floor brute force actually used, the verdict's reference point. */
+  brute_force_floor?: number | null;
+  brute_force_floor_source?: FloorSource | null;
+}
+
+/** One row of ``summary["escalation"].hits``. */
+export interface EscalationHit {
+  offset: number;
+  length: number;
+  /** Live ``done`` summary only; the persisted task record never stores key bytes. */
+  key_hex?: string;
+  phi_star?: number | null;
+  verdict?: string | null;
+  hit_tier?: string | null;
+  /** The same neighborhood slice brute force gives its own hits (live summary). */
+  neighborhood_start?: number;
+  neighborhood_variance?: number[];
+}
+
+/** ``hits.json`` ``oracle_health``: the pre-sweep self-test of the oracle. */
+export interface OracleHealth {
+  negatives_ok?: boolean;
+  positive_ok?: boolean | null;
+  deterministic?: boolean;
+  healthy?: boolean;
+  detail?: string | null;
+}
+
+/** ``summary["oracle_self_test"]``: present only when the oracle was refused. */
+export interface OracleSelfTest {
+  verdict?: string | null;
+  inconclusive_reason?: string | null;
+  code: string;
+  message?: string;
+  oracle_health?: OracleHealth;
+}
+
+/**
+ * ``summary["run_verdict"]`` (app/pipeline/run_verdict.py): the run's single
+ * verdict, on the live ``done`` event and the persisted task record.
+ */
+export interface RunVerdict {
+  verdict: EscalationVerdictName | string | null;
+  verdict_label?: string | null;
+  verdict_source?: "brute_force" | "escalate" | string | null;
+  verdict_reason?: string | null;
+  exit_code?: number;
+  /** The requested MINIMUM; ``keys_found`` may exceed it. */
+  expected_keys?: number | null;
+  /** Distinct key byte strings in the final hit set. */
+  keys_found?: number;
+  /** ``keys_found < expected_keys``; null/absent when ``expected_keys`` is unset. */
+  keys_short?: boolean | null;
+  /** Key-count warnings (``pipeline.keys_short`` / ``pipeline.escalation_many_keys``). */
+  warnings?: RunVerdictWarning[];
+}
+
+/** One structured warning of ``summary["run_verdict"].warnings``. */
+export interface RunVerdictWarning {
+  code: "pipeline.keys_short" | "pipeline.escalation_many_keys" | string;
+  message: string;
+  keys_found?: number;
+  expected_keys?: number;
+  /** Distinct keys the escalation added (``pipeline.escalation_many_keys``). */
+  escalated_keys?: number;
+  limit?: number;
+}
+
+/** ``summary["heap_policy_effective"]``: the heap policy the reduction actually ran under. */
+export type HeapPolicyEffective = HeapPolicy | string;
+
+/**
+ * ``summary["heap_policy_source"]`` (app/pipeline/heap_policy_auto.py): an
+ * explicit choice, the automatic floor-0 ``user_data`` filter, or the default.
+ */
+export type HeapPolicySource = "explicit" | "auto_floor0" | "default" | string;
+
+/**
+ * ``summary["heap_fallback"]``: the re-test of the candidates the automatic
+ * ``user_data`` filter removed, run when too few keys were found.
+ */
+export interface HeapFallback {
+  eligible: boolean;
+  ran: boolean;
+  reason: "no_key" | "keys_short" | string | null;
+  regions: number;
+  bytes: number;
+  candidates: number;
+  budget: number | null;
+  truncated: boolean;
+  hits: number;
+  keys_added: number;
+  seconds: number;
+}
+
+/** The three heap-policy fields of a run summary (``HEAP_POLICY_FIELDS``). */
+export interface HeapPolicyOutcome {
+  heap_policy_effective?: HeapPolicyEffective | null;
+  heap_policy_source?: HeapPolicySource | null;
+  heap_fallback?: HeapFallback | null;
 }
 
 /** ``summary["emit"].refusal`` when ``template="proven"`` was refused. */
@@ -95,6 +218,46 @@ export interface EmitRefusal {
 
 export interface ScudoParams {
   allocator: "scudo" | "auto";
+}
+
+/** Windows heap block reduction; ``auto`` detects segment heap vs NT heap per dump. */
+export interface WindowsHeapParams {
+  allocator: "auto" | "segment_heap" | "nt_heap";
+}
+
+/** Go heap slot reduction; ``auto`` detects the Go heap per dump, ``golang`` requires it. */
+export interface GoHeapParams {
+  allocator: "auto" | "golang";
+}
+
+/**
+ * ``PipelineRunRequest.method``: ``auto`` (the server's default) lets the
+ * server probe the dumps; any other value is an explicit choice.
+ */
+export type PipelineMethod = "auto" | "positional" | "windows_heap" | "go_heap" | "scudo";
+
+/** The methods ``auto`` may resolve to (``app.pipeline_method.AUTO_METHODS``). */
+export type AutoPipelineMethod = "positional" | "windows_heap" | "go_heap";
+
+/** One dump's heap probe in ``POST /api/pipeline/method-suggestion``. */
+export interface MethodSuggestionDump {
+  path: string;
+  format: string | null;
+  os: string | null;
+  allocator: string | null;
+  heap_kinds?: string[];
+  blocks?: number;
+  error?: string | null;
+}
+
+/**
+ * The method a run left on ``auto`` picks for the selected dumps, with a
+ * backend-composed English reason.
+ */
+export interface MethodSuggestion {
+  method: AutoPipelineMethod;
+  reason: string;
+  dumps: MethodSuggestionDump[];
 }
 
 export interface HuntExtractionEvidence {
@@ -128,18 +291,43 @@ export interface PipelineRunRequest {
   brute_force?: BruteForceParams;
   nsweep?: NSweepParams | null;
   emit?: EmitParams | null;
-  /** Opt-in floor-free fall-through; produces ``summary["escalation"]``. */
+  /**
+   * Floor-free fall-through; ON by default server-side, so ``false`` must be
+   * sent explicitly to turn it off. Produces ``summary["escalation"]``.
+   */
   escalate?: boolean;
+  /**
+   * At least this many distinct keys are expected (>= 1). Fewer verified keys
+   * trigger escalation, which then keeps every additional key it verifies.
+   */
+  expected_keys?: number | null;
   // The server refuses this together with `reduce` thresholds, `nsweep` or
   // `emit`, which all need a positional consensus.
   scudo?: ScudoParams;
+  // Mutually exclusive with `scudo`, and refused together with the same stages.
+  windows_heap?: WindowsHeapParams;
+  // The Go heap slot method; mutually exclusive with the other two.
+  go_heap?: GoHeapParams;
+  /**
+   * Unset or ``auto``: the server picks from the dumps -- unless the body
+   * carries a positional-only option (``nsweep``, ``emit``, an explicit
+   * ``escalate: true``, a region filter, any ``reduce`` field), which makes
+   * it pick ``positional``. A params object above or a different explicit
+   * method alongside it is refused (``pipeline.method_conflict``).
+   */
+  method?: PipelineMethod;
   /** Re-send past the server memory guard (see `@/api/memory-budget`). */
   force_memory?: boolean;
   /** Allow dumps from different experiment cohorts (else refused: `cohort.mixed`). */
   mixed_ok?: boolean;
 }
 
-export interface PipelineRunResponse {
+/**
+ * ``POST /api/pipeline/run``. The method fields are resolved before the job is
+ * submitted (``app.pipeline_method``), so an ``auto`` run's stage list is known
+ * from the start; absent on an older server.
+ */
+export interface PipelineRunResponse extends MethodOutcome {
   task_id: string;
   status: string;
   // null for a pcap-oracle run (no BYO oracle file to hash).
@@ -600,10 +788,36 @@ export interface TaskRecord {
   run_summary?: RunSummary | null;
 }
 
+/** Where a run's reduction method came from (``app.pipeline_method``). */
+export type MethodSource = "explicit" | "auto";
+
+/** The method fields of a run summary (``METHOD_FIELDS``). */
+export interface MethodOutcome {
+  method_effective?: string | null;
+  method_source?: MethodSource | string | null;
+  /** English sentence composed by the backend; shown verbatim. */
+  method_reason?: string | null;
+}
+
 /** ``TaskRecord.run_summary`` -- the slice of ``done.extra`` a reload keeps. */
-export interface RunSummary {
+export interface RunSummary extends HeapPolicyOutcome, MethodOutcome {
   escalation?: EscalationVerdict | null;
+  /** Live ``done.extra`` only; never persisted to the task record. */
+  run_verdict?: RunVerdict | null;
+  /** Present (live and persisted) only when the oracle failed its self-test. */
+  oracle_self_test?: OracleSelfTest | null;
   emit?: { template?: string | null; refusal?: EmitRefusal | null } | null;
+}
+
+/** The heap-block methods: no plugin, N-sweep, region filter, reduce knobs or escalation. */
+export const HEAP_PIPELINE_METHODS: readonly PipelineMethod[] = ["scudo", "windows_heap", "go_heap"];
+
+/** True when the body explicitly selects a heap-block method (params object or ``method``). */
+export function isHeapMethodRequest(
+  body: Pick<PipelineRunRequest, "scudo" | "windows_heap" | "go_heap" | "method">,
+): boolean {
+  return Boolean(body.scudo || body.windows_heap || body.go_heap ||
+    (body.method && HEAP_PIPELINE_METHODS.includes(body.method)));
 }
 
 // ---- endpoints ----
@@ -612,9 +826,19 @@ export const runPipeline = (body: PipelineRunRequest) =>
   request<PipelineRunResponse>("/api/pipeline/run", {
     method: "POST",
     // Session region filter (wizard Regions step), unless the body sets one.
-    // Never on a Scudo run: its offsets are in the dump's unfiltered view, so
-    // the server refuses a filter rather than report offsets that do not match.
-    body: JSON.stringify(body.scudo ? body : withSessionRegionFilter(body)),
+    // Never on an explicit heap-method run (Scudo, Windows heap, Go heap): its
+    // offsets are in the dump's unfiltered view, so the server refuses a
+    // filter rather than report offsets that do not match. On ``auto`` the
+    // filter is the user's choice and makes the server pick ``positional``.
+    body: JSON.stringify(isHeapMethodRequest(body) ? body : withSessionRegionFilter(body)),
+  });
+
+/** Ask the server which reduction method fits these dumps (heap probe of each). */
+export const suggestPipelineMethod = (dumpPaths: string[], signal?: AbortSignal) =>
+  request<MethodSuggestion>("/api/pipeline/method-suggestion", {
+    method: "POST",
+    body: JSON.stringify({ dump_paths: dumpPaths }),
+    signal,
   });
 
 /**
@@ -687,6 +911,41 @@ export const cancelPipelineRun = (taskId: string) =>
  */
 export const artifactDownloadUrl = (taskId: string, name: string): string =>
   `/api/pipeline/runs/${encodeURIComponent(taskId)}/artifacts/${encodeURIComponent(name)}`;
+
+/** The variance floor a finished run's search-reduce stage actually applied. */
+export interface RunFloor {
+  min_variance: number;
+  min_variance_source: FloorSource | null;
+}
+
+/** A floor from a numeric value + optional source label, else ``null``. */
+function toRunFloor(value: unknown, source: unknown): RunFloor | null {
+  if (typeof value !== "number") return null;
+  return { min_variance: value, min_variance_source: typeof source === "string" ? source : null };
+}
+
+/**
+ * The applied floor the search-reduce ``stage_end`` carries
+ * (``min_variance_effective`` / ``min_variance_source``); ``null`` for an
+ * event without it (older runs, a replayed synthetic stage_end, Scudo).
+ */
+export function runFloorFromStageEnd(extra: Record<string, unknown> | null | undefined): RunFloor | null {
+  return toRunFloor(extra?.min_variance_effective, extra?.min_variance_source);
+}
+
+/**
+ * Read the applied floor from the run's ``candidates`` artifact
+ * (``search_reduce/candidates.json`` ``thresholds``): the fallback when the
+ * search-reduce ``stage_end`` floor (:func:`runFloorFromStageEnd`) is not at
+ * hand (older runs, reloads). ``null`` when the artifact carries no numeric
+ * floor (e.g. a Scudo run).
+ */
+export async function getRunFloor(taskId: string): Promise<RunFloor | null> {
+  const doc = await request<{ thresholds?: Record<string, unknown> }>(
+    artifactDownloadUrl(taskId, "candidates"),
+  );
+  return toRunFloor(doc?.thresholds?.min_variance, doc?.thresholds?.min_variance_source);
+}
 
 // --- Phase C: Refine workflow ---
 

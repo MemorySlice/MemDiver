@@ -342,8 +342,8 @@ def test_user_data_policy_is_open_to_cpython():
     require_user_data_allocator([{"allocator": "cpython"}], "user_data")
     require_user_data_allocator([{"allocator": "cpython"}, {"allocator": "ptmalloc2"}],
                                 "user_data")
-    with pytest.raises(CapabilityError, match="golang"):
-        require_user_data_allocator([{"allocator": "golang"}], "user_data")
+    with pytest.raises(CapabilityError, match="jemalloc"):
+        require_user_data_allocator([{"allocator": "jemalloc"}], "user_data")
 
 
 def test_user_data_mask_keeps_live_and_residue_payload_drops_pool_metadata(layout):

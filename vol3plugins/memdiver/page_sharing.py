@@ -63,6 +63,9 @@ patch). Shared / clean code pages map the page-cache page itself and are not row
 concatenated) and one ``pagesharing.json`` with each member's page-class runs and the
 ``va -> file offset`` map of the dump.
 
+A kernel image that is not Linux (Windows, macOS) is refused by name: one ``refused`` row
+(Status / Code / Detail, code ``non_linux_kernel``) and exit 0, never a symbol traceback.
+
 Import rule of this directory: standard library, ``volatility3`` and sibling modules only.
 """
 import collections
@@ -116,6 +119,8 @@ COUNTER_COLUMNS = [("RssKB", int), ("PrivateDirtyKB", int), ("PrivateCleanKB", i
                    ("ZeroKB", int), ("SwappedKB", int), ("PssKB", int), ("PrivatePct", float),
                    ("Smear", int),
                    ("PossiblyShared", int), ("PatchedCode", int)]
+#: The one row of a refused run (same shape as ``memdiver.sibling_diff``'s).
+REFUSAL_COLUMNS = [("Status", str), ("Code", str), ("Detail", str)]
 
 
 # --- pure helpers (unit-tested without an image) -------------------------------------------
@@ -792,6 +797,10 @@ class PageSharing(interfaces.plugins.PluginInterface):
                                                   file_offset=format_hints.Hex(found.file_offset)))
 
     def run(self):
+        refusal = process_scope.non_linux_refusal(self.context, self.config)
+        if refusal is not None:
+            vollog.error("memdiver.page_sharing refused (%s): %s", *refusal)
+            return renderers.TreeGrid(REFUSAL_COLUMNS, iter([(0, ("refused",) + refusal)]))
         groups, labelled = self._analyse()
         if self.config.get("dump"):
             self._dump(groups, labelled)

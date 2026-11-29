@@ -160,6 +160,8 @@ def _reduce_multi(artifacts: dict, out: Path, **overrides) -> dict:
         min_region=8,
         alignment=8,
         block_size=16,
+        # These tests assert the offset listing; the default is now ``rank``.
+        order="offset",
     )
     kwargs.update(overrides)
     return tools_pipeline.search_reduce(**kwargs)

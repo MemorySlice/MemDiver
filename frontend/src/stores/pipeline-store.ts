@@ -31,18 +31,28 @@ import type {
   BruteForceParams,
   EmitParams,
   EmitRefusal,
+  EscalationHit,
   EscalationVerdict,
+  GoHeapParams,
+  HeapPolicyOutcome,
+  MethodOutcome,
   NSweepParams,
+  OracleSelfTest,
   PcapPair,
   PcapSession,
+  PipelineMethod,
   PipelineRunRequest,
   ReduceParams,
+  RunFloor,
   RunSummary,
+  RunVerdict,
   ScudoParams,
   StageRecord,
+  WindowsHeapParams,
   TaskRecord,
   TaskStatus,
 } from "@/api/pipeline";
+import { HEAP_PIPELINE_METHODS, isHeapMethodRequest } from "@/api/pipeline";
 import {
   isBruteForceStageEnd,
   isConsensusStageEnd,
@@ -56,9 +66,21 @@ import type {
 // ``StageDiagnostic`` is only declared in the wire-schema module and is not
 // part of the ``@/api/websocket`` re-export surface, so it is imported from
 // its defining module rather than redeclared here.
-import type { ScudoReduceSummary, StageDiagnostic } from "@/api/progress-events";
-import { isScudoReduceStageEnd } from "@/api/progress-events";
-import { runPipeline } from "@/api/pipeline";
+import type {
+  GoHeapReduceSummary,
+  HeapReduceSummary,
+  ScudoReduceSummary,
+  StageDiagnostic,
+  WindowsHeapReduceSummary,
+} from "@/api/progress-events";
+import {
+  isGoHeapReduceStageEnd,
+  isGoHeapSummary,
+  isScudoReduceStageEnd,
+  isWindowsHeapReduceStageEnd,
+  isWindowsHeapSummary,
+} from "@/api/progress-events";
+import { runFloorFromStageEnd, runPipeline } from "@/api/pipeline";
 import { readableFailure } from "@/api/client";
 import {
   offerForcedResubmit,
@@ -68,16 +90,22 @@ import {
 
 // v1 -> v2: the brute-force stride default changed 8 -> 1 (full coverage).
 // v2 -> v3: the brute-force jobs default changed 1 -> 0 (auto-parallel).
+// v3 -> v4: reduce.order default "variance" -> "rank", reduce.min_variance
+//           default 3000 -> null (derived from N), escalate default ON.
 // The bump is REQUIRED for `migrate` to run at all -- zustand only invokes it
 // when the stored version differs from this one, so a migration shipped under
 // the previous version would never fire for the very blobs it needs to fix.
-const PIPELINE_STORE_VERSION = 3;
+const PIPELINE_STORE_VERSION = 4;
 
 /** The brute-force stride default that shipped with schema v1. */
 const STALE_V1_STRIDE = 8;
 
 /** The brute-force jobs default that shipped with schema v1 and v2. */
 const STALE_V2_JOBS = 1;
+
+/** The reduce defaults that shipped with schema v3 (and earlier). */
+const STALE_V3_ORDER = "variance";
+const STALE_V3_MIN_VARIANCE = 3000;
 
 export type WizardStage =
   | "recipe"
@@ -180,6 +208,11 @@ export interface HitRecord {
    * type error -- see the note on ``BruteForceHitPayload.confirmed_by``.
    */
   confirmedBy?: string | null;
+  /**
+   * Which stage found the key: ``"escalate"`` for a key only the floor-free
+   * escalation sweep verified (merged into the hit set); absent otherwise.
+   */
+  source?: string | null;
 }
 
 /**
@@ -206,7 +239,38 @@ export function toHitRecord(h: WireHitPayload): HitRecord {
     neighborhood_variance: Array.isArray(h.neighborhood_variance) ? h.neighborhood_variance : [],
     verified: h.verified,
     confirmedBy: typeof h.confirmed_by === "string" ? h.confirmed_by : null,
+    ...(typeof (h as { source?: unknown }).source === "string"
+      ? { source: (h as { source: string }).source } : {}),
   };
+}
+
+/** Provenance stamped on a hit the escalation sweep added (``ESCALATED_HIT_SOURCE``). */
+export const ESCALATED_HIT_SOURCE = "escalate";
+
+/**
+ * Append the escalation's NEW keys to the brute-force hit list, the same way
+ * the backend's ``merge_escalated_hits`` builds ``escalate/hits.json``: a hit
+ * at an already-listed place or with an already-listed key is a duplicate.
+ */
+export function mergeEscalatedHits(hits: HitRecord[], escalated: EscalationHit[]): HitRecord[] {
+  const places = new Set(hits.map((h) => `${h.offset}:${h.size}`));
+  const keys = new Set(hits.map((h) => h.key_hex).filter(Boolean));
+  const added: HitRecord[] = [];
+  for (const hit of escalated) {
+    const place = `${hit.offset}:${hit.length}`;
+    // A persisted (reloaded) row has no key bytes, so it dedupes by place only.
+    if (places.has(place) || (hit.key_hex && keys.has(hit.key_hex))) continue;
+    places.add(place);
+    if (hit.key_hex) keys.add(hit.key_hex);
+    added.push({
+      offset: hit.offset, size: hit.length, region_index: -1, key_hex: hit.key_hex ?? "",
+      // The backend gives escalated rows brute force's neighborhood slice.
+      neighborhood_start: hit.neighborhood_start ?? hit.offset,
+      neighborhood_variance: Array.isArray(hit.neighborhood_variance) ? hit.neighborhood_variance : [],
+      verified: true, confirmedBy: "oracle", source: ESCALATED_HIT_SOURCE,
+    });
+  }
+  return added.length === 0 ? hits : [...hits, ...added].sort((a, b) => a.offset - b.offset);
 }
 
 export interface InferredField {
@@ -238,12 +302,25 @@ export interface PipelineFormValues {
   bruteForce: BruteForceParams;
   nsweep: NSweepParams | null;
   emit: EmitParams | null;
-  // Opt-in escalation (floor-free fall-through). Optional so a persisted form
-  // from before this field existed is still valid; sent only when ``true``.
+  // Floor-free escalation fall-through. ON by default (server-side too), so an
+  // unchecked box must be sent as an explicit ``false``. Optional so a
+  // persisted form from before this field existed is still valid.
   escalate?: boolean;
+  // "At least N keys" (>= 1), or ``null`` for unset: escalation then runs
+  // only when brute force verified no key at all.
+  expectedKeys?: number | null;
   // The server refuses ``nsweep`` and ``emit`` for the Scudo method, so
   // everything that selects it clears those two as well.
   scudo: ScudoParams | null;
+  // The Windows heap method: the sibling of ``scudo`` with the same refusals.
+  windowsHeap: WindowsHeapParams | null;
+  // The Go heap method: the third sibling, same refusals. At most one of the
+  // three is set; ``null`` on all three means ``autoMethod`` decides.
+  goHeap: GoHeapParams | null;
+  // With no heap method set: ``true`` (or absent, on a form persisted before
+  // this field) lets the server pick the method (``method: "auto"``);
+  // ``false`` is an explicit positional choice.
+  autoMethod?: boolean;
 }
 
 export type HuntPhase = "localize" | "signature" | "plugin";
@@ -306,11 +383,40 @@ export interface PipelineState {
   warnings: StageDiagnostic[];
   /** Holds its own diagnostics because the brute_force ``stage_end`` replaces ``warnings``. */
   scudoSummary: ScudoReduceSummary | null;
+  /** The Windows heap counterpart of ``scudoSummary``; at most one heap summary is set. */
+  windowsHeapSummary: WindowsHeapReduceSummary | null;
+  /** The Go heap counterpart of ``scudoSummary``. */
+  goHeapSummary: GoHeapReduceSummary | null;
+  /**
+   * The method the run actually used, where it came from (explicit or auto)
+   * and the backend's English reason; ``null`` until ``done`` / on an older
+   * server.
+   */
+  methodOutcome: MethodOutcome | null;
   inferredFields: InferredField[];
   /** ``summary["escalation"]`` from the ``done`` event; ``null`` when the run did not escalate. */
   escalation: EscalationVerdict | null;
   /** The named refusal from ``summary["emit"]`` (``template="proven"`` only), else ``null``. */
   emitRefusal: EmitRefusal | null;
+  /** ``summary["run_verdict"]`` from the live ``done`` event or the persisted task record. */
+  runVerdict: RunVerdict | null;
+  /**
+   * The heap policy the run's reduction ran under, where it came from, and
+   * the floor-0 ``user_data`` fallback re-test; ``null`` when the summary
+   * carried none (heap-block methods, older servers).
+   */
+  heapPolicyOutcome: HeapPolicyOutcome | null;
+  /** The floor search-reduce applied, from its ``stage_end``; ``null`` until then / on a reload. */
+  reduceFloor: RunFloor | null;
+  /** ``summary["oracle_self_test"]``: set only when the oracle was refused before the sweep. */
+  oracleSelfTest: OracleSelfTest | null;
+  /**
+   * Lifecycle of the optional ``escalate`` stage: ``requested`` once a run
+   * that can escalate was submitted, ``started`` on its ``stage_start``, and
+   * ``skipped`` when the run finished without it ever starting (brute force
+   * already verified enough keys). ``null``: not part of this run.
+   */
+  escalateStage: "requested" | "started" | "skipped" | null;
   artifacts: ArtifactSpec[];
   activeStage: string | null;
   activeStagePct: number;
@@ -326,7 +432,12 @@ export interface PipelineState {
   setStage: (stage: WizardStage) => void;
   updateForm: (patch: Partial<PipelineFormValues>) => void;
   setPcapSessions: (sessions: PcapSession[]) => void;
-  setTaskId: (taskId: string | null) => void;
+  /**
+   * Start tracking a run. ``method`` is the reduction method the submit
+   * response announced, so the dashboard lays out the right stages (a heap
+   * method has no consensus row) before the first event arrives.
+   */
+  setTaskId: (taskId: string | null, method?: MethodOutcome | null) => void;
   ingestEvent: (event: TaskProgressEvent) => void;
   hydrateFromRecord: (record: TaskRecord) => void;
   resetRun: () => void;
@@ -358,8 +469,9 @@ const DEFAULT_FORM: PipelineFormValues = {
     alignment: 8,
     block_size: 32,
     density_threshold: 0.5,
-    min_variance: 3000.0,
-    order: "variance",
+    // null = derived from the dump count N on the server (auto_n).
+    min_variance: null,
+    order: "rank",
     entropy_window: 32,
     entropy_threshold: 4.5,
     min_region: 16,
@@ -376,10 +488,172 @@ const DEFAULT_FORM: PipelineFormValues = {
   },
   nsweep: null,
   emit: null,
+  escalate: true,
+  expectedKeys: null,
   scudo: null,
+  windowsHeap: null,
+  goHeap: null,
+  autoMethod: true,
 };
 
+/**
+ * The run options both request builders (threshold form, wizard quick start)
+ * derive from the form. Escalation is ON server-side by default, so only an
+ * explicit opt-out is sent (and nothing for Scudo, which refuses the key);
+ * ``expected_keys`` is sent only when set.
+ */
+export function runOptionsFromForm(
+  form: Pick<PipelineFormValues, "escalate" | "expectedKeys"> & HeapMethodForm,
+): Pick<PipelineRunRequest, "escalate" | "expected_keys"> {
+  return {
+    ...(form.escalate === false && !usesHeapMethod(form) ? { escalate: false } : {}),
+    ...(form.expectedKeys != null && form.expectedKeys >= 1 ? { expected_keys: form.expectedKeys } : {}),
+  };
+}
+
+/**
+ * Whether a submitted body will seed an ``escalate`` stage (api/routers/pipeline.py).
+ * An ``auto`` body may still resolve to a heap method; the task record fetched
+ * right after submit (``hydrateFromRecord``) then corrects this first guess.
+ */
+function escalatesFor(body: PipelineRunRequest | null): boolean {
+  return Boolean(body && body.escalate !== false && !isHeapMethodRequest(body) &&
+    body.oracle_id && !body.pcap_path);
+}
+
 export const DEFAULT_SCUDO: ScudoParams = { allocator: "auto" };
+export const DEFAULT_WINDOWS_HEAP: WindowsHeapParams = { allocator: "auto" };
+export const DEFAULT_GO_HEAP: GoHeapParams = { allocator: "auto" };
+
+/** The method fields of a form; any of them may be absent on an older shape. */
+type HeapMethodForm = Partial<Pick<PipelineFormValues, "scudo" | "windowsHeap" | "goHeap" | "autoMethod">>;
+
+/**
+ * True for a heap method (Android Scudo, Windows heap, Go heap). They compare
+ * whole heap chunks/blocks/slots across dumps instead of byte positions, so
+ * they share every refusal: no plugin export, N-sweep, explicit escalation,
+ * region filter or reduce knobs.
+ */
+export function usesHeapMethod(form: HeapMethodForm): boolean {
+  return heapMethodOf(form) !== null;
+}
+
+/** Which heap method the form selects; doubles as the i18n key prefix of its copy. */
+export type HeapMethodKey = "scudo" | "windowsHeap" | "goHeap";
+
+export function heapMethodOf(form: HeapMethodForm): HeapMethodKey | null {
+  if (form.scudo != null) return "scudo";
+  if (form.windowsHeap != null) return "windowsHeap";
+  return form.goHeap != null ? "goHeap" : null;
+}
+
+/** The wire method name (and request field) of each heap method key. */
+export const HEAP_METHOD_WIRE: Record<HeapMethodKey, "scudo" | "windows_heap" | "go_heap"> = {
+  scudo: "scudo",
+  windowsHeap: "windows_heap",
+  goHeap: "go_heap",
+};
+
+/** The heap method key of a wire method name, ``null`` for auto / positional / unknown. */
+export function heapMethodKeyOf(method: string | null | undefined): HeapMethodKey | null {
+  const entry = Object.entries(HEAP_METHOD_WIRE).find(([, wire]) => wire === method);
+  return entry ? entry[0] as HeapMethodKey : null;
+}
+
+/** The method the form selects, as the request's ``method`` names it. */
+export function pipelineMethodOf(form: HeapMethodForm): PipelineMethod {
+  const heap = heapMethodOf(form);
+  if (heap) return HEAP_METHOD_WIRE[heap];
+  return form.autoMethod === false ? "positional" : "auto";
+}
+
+/**
+ * The form patch that selects *method*. A heap method clears the plugin and
+ * the sweep, which it refuses; leaving the heap methods restores the default
+ * key sizes (only the heap panel has a key-size control).
+ */
+export function methodSelectionPatch(
+  method: PipelineMethod,
+  form: Pick<PipelineFormValues, "bruteForce"> & HeapMethodForm,
+): Partial<PipelineFormValues> {
+  const none = { scudo: null, windowsHeap: null, goHeap: null };
+  const heapOff = { emit: null, nsweep: null };
+  switch (method) {
+    case "scudo": return { ...none, ...heapOff, scudo: form.scudo ?? DEFAULT_SCUDO };
+    case "windows_heap": return { ...none, ...heapOff, windowsHeap: form.windowsHeap ?? DEFAULT_WINDOWS_HEAP };
+    case "go_heap": return { ...none, ...heapOff, goHeap: form.goHeap ?? DEFAULT_GO_HEAP };
+    default: return { ...none, autoMethod: method === "auto",
+      bruteForce: { ...form.bruteForce, key_sizes: DEFAULT_KEY_SIZES } };
+  }
+}
+
+/** True when ``reduce`` differs from the defaults (a key set or removed counts). */
+export function reduceChangedFromDefaults(reduce: ReduceParams): boolean {
+  const defaults = DEFAULT_FORM.reduce as Record<string, unknown>;
+  const current = reduce as Record<string, unknown>;
+  const keys = new Set([...Object.keys(defaults), ...Object.keys(current)]);
+  return [...keys].some((key) => (current[key] ?? null) !== (defaults[key] ?? null));
+}
+
+/** Option names the server reports in ``method_reason`` (``_positional_only_options``). */
+export type PositionalOnlyOption = "plugin" | "nsweep" | "reduce" | "region_filter";
+
+/**
+ * The form's options that make an ``auto`` run resolve to ``positional``
+ * (``app.pipeline_method``). The session region filter lives in another store,
+ * so a caller that knows it appends ``region_filter`` itself.
+ */
+export function autoPositionalOptions(
+  form: Pick<PipelineFormValues, "emit" | "nsweep" | "reduce">,
+): PositionalOnlyOption[] {
+  return [
+    ...(form.emit ? ["plugin" as const] : []),
+    ...(form.nsweep ? ["nsweep" as const] : []),
+    ...(reduceChangedFromDefaults(form.reduce) ? ["reduce" as const] : []),
+  ];
+}
+
+/**
+ * The request's reduction method. A heap method sends only its params object;
+ * an explicit positional choice sends ``method: "positional"`` and ``reduce``;
+ * ``auto`` sends ``method: "auto"`` and ``reduce`` only when the user changed
+ * it, because any ``reduce`` field makes the server pick ``positional``.
+ */
+export function reductionMethodBody(
+  form: HeapMethodForm & Pick<PipelineFormValues, "reduce">,
+): Pick<PipelineRunRequest, "scudo" | "windows_heap" | "go_heap" | "reduce" | "method"> {
+  if (form.scudo) return { scudo: form.scudo };
+  if (form.windowsHeap) return { windows_heap: form.windowsHeap };
+  if (form.goHeap) return { go_heap: form.goHeap };
+  if (form.autoMethod === false) return { method: "positional", reduce: form.reduce };
+  return { method: "auto", ...(reduceChangedFromDefaults(form.reduce) ? { reduce: form.reduce } : {}) };
+}
+
+/** The heap-method verdict partition of the current run, whichever method produced it. */
+export const selectHeapReduceSummary = (
+  s: Pick<PipelineState, "scudoSummary" | "windowsHeapSummary"> & Partial<Pick<PipelineState, "goHeapSummary">>,
+): HeapReduceSummary | null => s.scudoSummary ?? s.windowsHeapSummary ?? s.goHeapSummary ?? null;
+
+/** The heap method key a heap summary was produced by. */
+function heapMethodOfSummary(summary: HeapReduceSummary): HeapMethodKey {
+  if (isWindowsHeapSummary(summary)) return "windowsHeap";
+  return isGoHeapSummary(summary) ? "goHeap" : "scudo";
+}
+
+/**
+ * The heap method the CURRENT RUN used, ``null`` for a positional run. An
+ * ``auto`` form says nothing about that, so the run's own record wins: the
+ * summary's ``method_effective``, then the heap summary search-reduce sent,
+ * and only then the form (an explicit heap method, or a run still in flight).
+ */
+export function selectRunHeapMethod(
+  s: Pick<PipelineState, "form" | "methodOutcome" | "scudoSummary" | "windowsHeapSummary" | "goHeapSummary">,
+): HeapMethodKey | null {
+  const effective = s.methodOutcome?.method_effective;
+  if (typeof effective === "string") return heapMethodKeyOf(effective);
+  const summary = selectHeapReduceSummary(s);
+  return summary ? heapMethodOfSummary(summary) : heapMethodOf(s.form);
+}
 
 const DEFAULT_FUNNEL: FunnelCounts = {
   raw: 0,
@@ -411,9 +685,17 @@ function baseRunState(): Pick<
   | "throughput"
   | "warnings"
   | "scudoSummary"
+  | "windowsHeapSummary"
+  | "goHeapSummary"
+  | "methodOutcome"
   | "inferredFields"
   | "escalation"
   | "emitRefusal"
+  | "runVerdict"
+  | "heapPolicyOutcome"
+  | "reduceFloor"
+  | "oracleSelfTest"
+  | "escalateStage"
   | "artifacts"
   | "imageExtraction"
   | "sweepEnabled"
@@ -440,9 +722,17 @@ function baseRunState(): Pick<
     throughput: null,
     warnings: [],
     scudoSummary: null,
+    windowsHeapSummary: null,
+    goHeapSummary: null,
+    methodOutcome: null,
     inferredFields: [],
     escalation: null,
     emitRefusal: null,
+    runVerdict: null,
+    heapPolicyOutcome: null,
+    reduceFloor: null,
+    oracleSelfTest: null,
+    escalateStage: null,
     artifacts: [],
     imageExtraction: undefined,
     sweepEnabled: false,
@@ -504,10 +794,42 @@ function pickActiveStage(stages: StageRecord[]): StageRecord | null {
  * so the live reducer and the reload hydration read it the same way. A field
  * that is missing or malformed contributes nothing (never a reset).
  */
+type RunSummaryFields =
+  | "escalation" | "emitRefusal" | "runVerdict" | "oracleSelfTest" | "heapPolicyOutcome" | "methodOutcome";
+
+/**
+ * The method fields of a run summary, a submit response or a task record's
+ * params, or ``null`` when it carried none (older servers).
+ */
+export function methodOutcome(summary: MethodOutcome | Record<string, unknown> | null | undefined): MethodOutcome | null {
+  const effective = summary?.method_effective;
+  if (typeof effective !== "string" || !effective) return null;
+  const source = summary?.method_source;
+  const reason = summary?.method_reason;
+  return {
+    method_effective: effective,
+    method_source: typeof source === "string" ? source : null,
+    method_reason: typeof reason === "string" ? reason : null,
+  };
+}
+
+/** The heap-policy fields of a run summary, or ``null`` when it carried none. */
+function heapPolicyOutcome(summary: RunSummary | null | undefined): HeapPolicyOutcome | null {
+  const effective = summary?.heap_policy_effective;
+  const source = summary?.heap_policy_source;
+  const fallback = summary?.heap_fallback;
+  if (typeof effective !== "string" && typeof source !== "string" && !fallback) return null;
+  return {
+    heap_policy_effective: typeof effective === "string" ? effective : null,
+    heap_policy_source: typeof source === "string" ? source : null,
+    heap_fallback: fallback && typeof fallback === "object" ? fallback : null,
+  };
+}
+
 export function runSummaryPatch(
   summary: RunSummary | null | undefined,
-): Partial<Pick<PipelineState, "escalation" | "emitRefusal">> {
-  const patch: Partial<Pick<PipelineState, "escalation" | "emitRefusal">> = {};
+): Partial<Pick<PipelineState, RunSummaryFields>> {
+  const patch: Partial<Pick<PipelineState, RunSummaryFields>> = {};
   const escalation: EscalationVerdict | null | undefined = summary?.escalation;
   if (escalation && typeof escalation.verdict === "string") {
     patch.escalation = escalation;
@@ -516,7 +838,45 @@ export function runSummaryPatch(
   if (refusal && typeof refusal.code === "string") {
     patch.emitRefusal = refusal;
   }
+  const runVerdict = summary?.run_verdict;
+  if (runVerdict && typeof runVerdict === "object" && "verdict" in runVerdict) {
+    patch.runVerdict = runVerdict;
+  }
+  const gate = summary?.oracle_self_test;
+  if (gate && typeof gate.code === "string") {
+    patch.oracleSelfTest = gate;
+  }
+  const heapOutcome = heapPolicyOutcome(summary);
+  if (heapOutcome) {
+    patch.heapPolicyOutcome = heapOutcome;
+  }
+  const method = methodOutcome(summary);
+  if (method) {
+    patch.methodOutcome = method;
+  }
   return patch;
+}
+
+/**
+ * The ``escalate`` stage's lifecycle as the task record tells it. The server
+ * seeds the stage as ``pending`` and it stays so when brute force already
+ * verified enough keys; on a finished run that means "skipped".
+ */
+function escalateStageFromRecord(record: TaskRecord): PipelineState["escalateStage"] {
+  const stage = (record.stages ?? []).find((s) => s.name === "escalate");
+  if (!stage) return null;
+  if (stage.status !== "pending") return "started";
+  return record.status === "succeeded" ? "skipped" : "requested";
+}
+
+/**
+ * The method the server resolved at submit, from the task record's params
+ * (the router records ``method_effective`` there before the job runs). Empty
+ * for an older record, which leaves the current value alone.
+ */
+function recordMethodPatch(record: TaskRecord): Partial<Pick<PipelineState, "methodOutcome">> {
+  const method = methodOutcome(record.params);
+  return method ? { methodOutcome: method } : {};
 }
 
 /** Weight given to the newest instantaneous rate by the EWMA smoother. */
@@ -584,6 +944,7 @@ export function reducePipelineEvent(
         const slot = RECORD_STAGE_TO_TIMING[event.stage];
         if (slot) patch.timingStarts = { ...state.timingStarts, [slot]: event.ts };
         patch.activeStageMsg = event.msg ?? "";
+        if (event.stage === "escalate") patch.escalateStage = "started";
       }
       break;
     }
@@ -652,6 +1013,16 @@ export function reducePipelineEvent(
       }
       if (isScudoReduceStageEnd(event)) {
         patch.scudoSummary = event.extra;
+      }
+      if (isWindowsHeapReduceStageEnd(event)) {
+        patch.windowsHeapSummary = event.extra;
+      }
+      if (isGoHeapReduceStageEnd(event)) {
+        patch.goHeapSummary = event.extra;
+      }
+      if (event.stage === "search_reduce") {
+        const floor = runFloorFromStageEnd(event.extra as Record<string, unknown> | null | undefined);
+        if (floor) patch.reduceFloor = floor;
       }
       // brute_force stage_end carries the verified count + hits.
       if (isBruteForceStageEnd(event)) {
@@ -784,7 +1155,18 @@ export function reducePipelineEvent(
     }
     case "done": {
       // The run summary rides on ``done.extra``.
-      Object.assign(patch, runSummaryPatch(event.extra as RunSummary | null));
+      const summaryPatch = runSummaryPatch(event.extra as RunSummary | null);
+      Object.assign(patch, summaryPatch);
+      // Keys only the escalation verified join the hit list, marked as such.
+      const escalatedHits = summaryPatch.escalation?.hits;
+      if (Array.isArray(escalatedHits) && escalatedHits.length > 0) {
+        patch.hits = mergeEscalatedHits(state.hits, escalatedHits);
+      }
+      // An ``auto`` run that resolved to a heap method never had the stage.
+      const effective = summaryPatch.methodOutcome?.method_effective;
+      const heapRun = typeof effective === "string" &&
+        (HEAP_PIPELINE_METHODS as readonly string[]).includes(effective);
+      if (state.escalateStage === "requested") patch.escalateStage = heapRun ? null : "skipped";
       patch.status = "succeeded";
       patch.activeStagePct = 1;
       patch.throughput = null;
@@ -854,6 +1236,16 @@ export function migratePipelineState(
     bruteForce.jobs = DEFAULT_FORM.bruteForce.jobs;
   }
 
+  // An unset order is the new default ("rank"); an explicit "offset" survives.
+  const reduce: ReduceParams = { ...DEFAULT_FORM.reduce, ...(form.reduce ?? {}) };
+  if (version < 4) {
+    // The stale v3 defaults would otherwise pin every existing browser to a
+    // floor-free variance order and a fixed 3000 floor that missed proven keys
+    // below N~50. Only the exact old default values are rewritten.
+    if (reduce.order === STALE_V3_ORDER) reduce.order = DEFAULT_FORM.reduce.order;
+    if (reduce.min_variance === STALE_V3_MIN_VARIANCE) reduce.min_variance = null;
+  }
+
   return {
     stage: state.stage ?? "recipe",
     taskId: state.taskId ?? null,
@@ -861,7 +1253,7 @@ export function migratePipelineState(
     form: {
       ...DEFAULT_FORM,
       ...form,
-      reduce: { ...DEFAULT_FORM.reduce, order: "offset", ...(form.reduce ?? {}) },
+      reduce,
       bruteForce,
     },
   };
@@ -885,11 +1277,12 @@ export const usePipelineStore = create<PipelineState>()(
       updateForm: (patch) =>
         set((prev) => ({ form: { ...prev.form, ...patch } })),
       setPcapSessions: (sessions) => set({ pcapSessions: sessions }),
-      setTaskId: (taskId) =>
+      setTaskId: (taskId, method) =>
         set({
           taskId,
           lastSeq: 0,
           ...baseRunState(),
+          ...(method ? { methodOutcome: methodOutcome(method) } : {}),
           status: taskId ? "pending" : "idle",
         }),
       ingestEvent: (event) => {
@@ -938,6 +1331,10 @@ export const usePipelineStore = create<PipelineState>()(
           activeStagePct: active?.pct ?? 0,
           activeStageMsg: active?.msg ?? "",
           timings: deriveTimings(stages),
+          escalateStage: escalateStageFromRecord(record),
+          // A run still in flight has no summary yet, but its params already
+          // record the method the server resolved at submit.
+          ...recordMethodPatch(record),
           // The verdict / refusal the ``done`` event carried; a record
           // without ``run_summary`` leaves the current values alone.
           ...runSummaryPatch(record.run_summary),
@@ -955,14 +1352,15 @@ export const usePipelineStore = create<PipelineState>()(
           convergenceHistory: [...s.convergenceHistory, point],
         })),
       setRefineLoading: (loading) => set({ refineLoading: loading }),
-      setLastRunRequest: (body) => set({ lastRunRequest: body, imageExtraction: body?.image_extraction, sweepEnabled: !!body?.nsweep }),
+      setLastRunRequest: (body) => set({ lastRunRequest: body, imageExtraction: body?.image_extraction, sweepEnabled: !!body?.nsweep,
+        escalateStage: escalatesFor(body) ? "requested" : null }),
       offerForcedRerun: async (source) => {
         const { taskId, lastRunRequest } = get();
         if (!taskId || !lastRunRequest) return;
         try {
           await offerForcedResubmit(taskId, source, async () => {
             const resp = await runPipeline(withForceMemory(lastRunRequest, true));
-            get().setTaskId(resp.task_id);
+            get().setTaskId(resp.task_id, methodOutcome(resp));
             set({ stage: "running" });
           });
         } catch (err) {
@@ -1021,7 +1419,7 @@ export const usePipelineStore = create<PipelineState>()(
             ...current.form,
             ...form,
             reduce: form.reduce
-              ? { ...current.form.reduce, order: "offset", ...form.reduce }
+              ? { ...current.form.reduce, ...form.reduce }
               : current.form.reduce,
             bruteForce: {
               ...current.form.bruteForce,

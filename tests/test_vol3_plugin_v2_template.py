@@ -523,3 +523,32 @@ def test_scan_targets_honours_comm_without_pid(source):
         _physical_layer=lambda name: "phys")
     assert cls._scan_targets(me) == [("p10", True, None)]
     assert seen == [([], ["dropbear"])]
+
+
+# -- golden pin of a pointer-path plugin (the Windows --pid / --comm adapter) ---------------
+
+WINDOWS_GOLDEN = GOLDEN.parent / "v2_pointer_path_windows_plugin.py.golden"
+
+
+def _module_rooted_pointer_path_recipe():
+    """A module-rooted pointer path (no thread runtime, so ``engine.thread_frames`` never
+    churns the pin): renders the template's ``WINDOWS_*`` lines and the Windows adapter."""
+    oracle = vr.OracleSpec("derived-state", {"chain": "aes"})
+    path = {"label": "enc_1", "module": "app", "build_id": None, "root_offset": 0x10,
+            "hops": [0x18], "final_offset": 0, "path": "app+0x10 -> +0x18 -> key+0x0"}
+    return vr.PluginRecipe(
+        name="memdiver_windows_pin", class_name="MemDiverSynthWindowsPin",
+        description="golden pin: a pointer-path plugin with the Windows adapter",
+        locators=(vr.Locator("pointer_path", {"paths": [path]}),), decoder=vr.Decoder(0, 32),
+        oracle=oracle, label_oracles={"enc_1": (oracle,)})
+
+
+def test_golden_pin_of_the_pointer_path_windows_template_part():
+    rendered = vr.render(_module_rooted_pointer_path_recipe(), bundle=BUNDLE_PLACEHOLDER)
+    if os.environ.get("MEMDIVER_REGEN_GOLDEN"):
+        WINDOWS_GOLDEN.write_text(rendered, encoding="utf-8")
+    assert "def windows_process_layers(" in rendered
+    assert rendered == WINDOWS_GOLDEN.read_text(encoding="utf-8"), (
+        "the pointer-path / Windows template part changed; if intended, regenerate with "
+        "MEMDIVER_REGEN_GOLDEN=1 python -m pytest tests/test_vol3_plugin_v2_template.py "
+        "-k golden")

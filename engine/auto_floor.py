@@ -4,7 +4,19 @@ Generate candidates with the entropy and alignment filters. Test
 those candidates in descending variance order. Report ``RECOVERED``
 for a verified candidate in the default floor's set and
 ``FLOOR_WAS_TOO_HIGH`` for a verified candidate outside that set.
+The default floor is the one brute force runs at: an explicit
+``reduce_kwargs["min_variance"]`` when the caller set one, else the N-scaled
+shipped default (``candidate_pipeline.default_floor_for_n``). It is reported
+as ``brute_force_floor`` with ``brute_force_floor_source``.
 The default set also includes its density filter.
+
+The sweep stops at the first hit unless *max_hits* asks for more distinct
+keys (``None``: every distinct key in the candidate set, still bounded by
+*oracle_budget*). *known_keys* (keys another stage already verified) are skipped, so a
+continued sweep only reports ADDITIONAL keys. With several hits the single
+``verdict`` is ``FLOOR_WAS_TOO_HIGH`` when any hit lies outside the default
+floor's set, else ``RECOVERED``; the scalar hit fields describe the hit that
+decided it, and ``hits`` lists every hit with its own verdict.
 
 A completed search with no hit can report ``ABSENT`` within the
 recorded assumptions. An unmet search precondition or incomplete
@@ -15,7 +27,7 @@ from __future__ import annotations
 import logging
 import math
 from dataclasses import dataclass, field
-from typing import List, Optional, Sequence, Tuple
+from typing import Any, List, Optional, Sequence, Tuple
 
 import numpy as np
 
@@ -24,12 +36,18 @@ from memdiver.engine.brute_force import (
     DEFAULT_NEIGHBORHOOD_PAD,
     NEIGHBORHOOD_PAD as _BF_NEIGHBORHOOD_PAD,
 )
-from memdiver.engine.candidate_pipeline import DEFAULT_ALIGNMENT
+from memdiver.engine.candidate_pipeline import (
+    DEFAULT_ALIGNMENT,
+    ORDER_OFFSET,
+    resolve_min_variance,
+)
 # Re-exported so callers/tests keep importing ``_enumerate_candidates`` from
 # here after the region->pairs helper moved into floor_policy (Phase 4).
 from memdiver.engine.floor_policy import enumerate_candidates as _enumerate_candidates
+from memdiver.engine.key_identity import canonical_key, copy_fields, link_copies
 from memdiver.engine.oracle import OracleFn
 from memdiver.engine.progress import ProgressEvent, ProgressFn, noop_progress, safe_emit
+from memdiver.engine.screen_fallback import run_screen_fallback, strongest_first
 
 logger = logging.getLogger("memdiver.engine.auto_floor")
 
@@ -37,8 +55,11 @@ logger = logging.getLogger("memdiver.engine.auto_floor")
 # full-entropy key byte approaches as N -> inf.  = (256**2 - 1)/12.
 SIGMA_K2 = (256 ** 2 - 1) / 12.0  # 5461.25
 
-# The shipped default variance floor (== POINTER_MAX / tau_high). A hit at or
-# above this means the default would already have found the key.
+# The former fixed default variance floor (== POINTER_MAX / tau_high). The
+# shipped default now scales with N (``default_floor_for_n``), and the verdict
+# compares against the floor brute force runs at; this constant remains the
+# ``compute_phi0`` clamp ceiling and the fallback tier boundary for results
+# built without a ``brute_force_floor``.
 DEFAULT_FLOOR = 3000.0
 
 VERDICT_RECOVERED = "RECOVERED"
@@ -132,6 +153,24 @@ class AutoFloorResult:
     # ABSENT/INCONCLUSIVE means "no key reachable UNDER THESE", never an
     # unconditional "no key resident".
     assumptions: List[str] = field(default_factory=list)
+    #: Every verified hit of the sweep in discovery (descending-variance)
+    #: order, each with its own ``verdict`` and ``hit_tier``. One entry for the
+    #: default ``max_hits=1``, every verified key for ``max_hits=None``; empty
+    #: for a negative verdict.
+    hits: List[dict] = field(default_factory=list)
+    #: Distinct keys the caller had already verified (skipped by the sweep).
+    #: A negative verdict with ``known_keys > 0`` means "no ADDITIONAL key".
+    known_keys: int = 0
+    #: The floor brute force runs at (an explicit ``min_variance``, else the
+    #: N-scaled default): the RECOVERED / FLOOR_WAS_TOO_HIGH split and the
+    #: ``default`` tier compare against it. ``None`` when no sweep ran.
+    brute_force_floor: Optional[float] = None
+    #: ``"explicit"`` or ``"auto_n"`` (or ``"classes"``), see
+    #: ``candidate_pipeline.resolve_min_variance``.
+    brute_force_floor_source: Optional[str] = None
+    #: ``MemoryBoundOracle.stats()`` (with its ``screen_fallback`` record) when
+    #: the oracle is a memory-proof format oracle bound to the reference.
+    memory_context: Optional[dict] = None
 
     @property
     def exit_code(self) -> int:
@@ -161,7 +200,13 @@ class AutoFloorResult:
             "envelope": dict(self.envelope),
             "inconclusive_reason": self.inconclusive_reason,
             "assumptions": list(self.assumptions),
+            "hits": [dict(h) for h in self.hits],
+            "known_keys": int(self.known_keys),
+            "brute_force_floor": self.brute_force_floor,
+            "brute_force_floor_source": self.brute_force_floor_source,
             "exit_code": self.exit_code,
+            **({"memory_context": dict(self.memory_context)}
+               if self.memory_context is not None else {}),
         }
 
 
@@ -171,20 +216,28 @@ def hit_tier(result: "AutoFloorResult") -> Optional[str]:
     ``None`` for any negative verdict (ABSENT / INCONCLUSIVE) so a
     conditional-absence claim never carries a fabricated tier. Keyed on
     ``phi_star`` thresholds (robust to the density-gate edge case where a
-    ``phi_star >= DEFAULT_FLOOR`` window is excluded from the default_set):
+    ``phi_star >= default_floor`` window is excluded from the default_set):
 
-        phi_star >= DEFAULT_FLOOR   -> "default"    (the shipped floor's band)
+        phi_star >= default_floor   -> "default"    (the shipped floor's band)
         phi0 <= phi_star < default  -> "phi0"       (data-driven floor band)
         phi_star < phi0             -> "below_phi0"
+
+    ``default_floor`` is the result's ``brute_force_floor``; a result built
+    without it falls back to :data:`DEFAULT_FLOOR`.
     """
     if result.verdict not in (VERDICT_RECOVERED, VERDICT_FLOOR_TOO_HIGH):
         return None
-    phi = result.phi_star
+    return _tier(result.phi_star, result.phi0, result.brute_force_floor)
+
+
+def _tier(phi: Optional[float], phi0: Optional[float],
+          default_floor: Optional[float] = None) -> Optional[str]:
+    """The floor band ``phi`` falls in (see :func:`hit_tier`)."""
     if phi is None:
         return None
-    if phi >= DEFAULT_FLOOR:
+    if phi >= (DEFAULT_FLOOR if default_floor is None else default_floor):
         return "default"
-    if result.phi0 is not None and phi >= result.phi0:
+    if phi0 is not None and phi >= phi0:
         return "phi0"
     return "below_phi0"
 
@@ -262,6 +315,56 @@ def oracle_self_test(
         elif health.positive_ok is False:
             health.detail = "oracle rejects the known positive control (misconfigured?)"
     return health
+
+
+def _reject_on_raise(oracle: OracleFn) -> OracleFn:
+    """Wrap ``oracle`` so an exception reads as a rejection.
+
+    That is exactly how the brute-force sweep treats a raising oracle (both
+    its serial and parallel loops log and record ``ok = False``), so the
+    pre-sweep self-test judges the oracle by the semantics it will run under.
+    """
+    def _guarded(candidate: bytes) -> bool:
+        try:
+            return bool(oracle(candidate))
+        except Exception as exc:  # noqa: BLE001 - mirror the sweep's own guard
+            logger.debug("oracle raised during the pre-sweep self-test: %s", exc)
+            return False
+    return _guarded
+
+
+def sweep_oracle_self_test(
+    oracle: OracleFn,
+    reference_data: bytes,
+    *,
+    key_size: int = 32,
+    trials: int = 8,
+) -> OracleHealth:
+    """Self-test an oracle before a brute-force sweep trusts any of its hits.
+
+    Reuses :func:`oracle_self_test` (same deterministic probes, same cost:
+    ``trials`` random negatives + 2 determinism probes) with the sweep's
+    raise-means-reject semantics, so an oracle that raises on a wrong key —
+    which the sweep has always tolerated — still passes. It catches an oracle
+    that accepts random input (always-True) or answers nondeterministically;
+    with no positive control it cannot catch an always-reject oracle.
+    """
+    return oracle_self_test(
+        _reject_on_raise(oracle), reference_data, key_size=key_size, trials=trials,
+    )
+
+
+def oracle_inconclusive_result(health: OracleHealth) -> "AutoFloorResult":
+    """The escalation verdict for an oracle that already failed its self-test.
+
+    Identical in shape to the stage-0 early return of :func:`run_auto_floor`,
+    so a caller holding a failed pre-sweep self-test can report the escalation
+    verdict without calling the oracle again.
+    """
+    return AutoFloorResult(
+        verdict=VERDICT_INCONCLUSIVE, inconclusive_reason="oracle",
+        oracle_health=health,
+    )
 
 
 def _otsu_threshold(values: np.ndarray, bins: int = 256) -> float:
@@ -454,8 +557,13 @@ def _maximal_candidates(
     reduce_kwargs: dict,
     key_sizes: Sequence[int],
     stride: int,
+    default_floor: float,
+    regions_sink: Optional[List[Any]] = None,
 ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, floor_policy.PairMembership]:
     """Return (offsets, sizes, window_variance, default_set).
+
+    A *regions_sink* list receives the maximal set's regions (with their rank
+    ``score``), which order the screen fallback.
 
     A thin composition over :func:`floor_policy.enumerate_maximal` (the single
     shared enumeration core). The maximal set is entropy+alignment only
@@ -463,32 +571,36 @@ def _maximal_candidates(
     asked about; window_variance is the mean per-byte variance over each window
     (used only to RANK). ``default_set`` is the (offset,size) membership set
     (a :class:`floor_policy.PairMembership`, set-equivalent for ``in``) the
-    SHIPPED default floor (search-reduce at DEFAULT_FLOOR, incl. its density
-    gate) would test — used to decide RECOVERED vs FLOOR_WAS_TOO_HIGH. Kept as a SECOND
-    enumeration at DEFAULT_FLOOR for bit-exact parity with the default's
-    nonlinear density gate (a wvar>=DEFAULT_FLOOR threshold would drift the
-    verdict label at density-gated region edges).
+    brute-force floor (search-reduce at ``default_floor``: the explicit floor,
+    else the N-scaled default, incl. its density gate) would test — used to decide RECOVERED vs
+    FLOOR_WAS_TOO_HIGH. Kept as a SECOND enumeration at ``default_floor`` for
+    bit-exact parity with the default's nonlinear density gate (a
+    wvar>=default_floor threshold would drift the verdict label at
+    density-gated region edges). A zero default floor IS the maximal set, so
+    that pass is skipped.
 
     Already reconciled / minimal: the second pass runs in cheap mode
     (``compute_wvar=False``, no window-variance cumsum). The density gate keys
     off the per-byte ``variance >= min_variance`` mask, so its variance mask,
-    alignment/density filter and region extraction MUST re-run at DEFAULT_FLOOR
-    regardless -- they cannot be recovered from the min_variance=0.0 output. The
+    alignment/density filter and region extraction MUST re-run at the default
+    floor regardless -- they cannot be recovered from the min_variance=0.0 output. The
     only cost the two passes share is enumeration over the in-memory variance
     array, not I/O -- and the min_variance-independent entropy profile is now
     computed ONCE and reused by the second pass via ``entropy_cache``.
     """
     # ONE entropy profile for BOTH passes: it is a pure function of
     # reference_data + entropy_window + alignment, none of which change with
-    # min_variance, so the DEFAULT_FLOOR pass reuses the phi=0 pass's profile.
+    # min_variance, so the default-floor pass reuses the phi=0 pass's profile.
     # Purely a cost saving -- the reduced region sets stay byte-identical.
     shared_kwargs = {**reduce_kwargs, "entropy_cache": {}}
     offsets, sizes, wvar = floor_policy.enumerate_maximal(
         variance, reference_data, num_dumps, shared_kwargs, key_sizes, stride,
-        min_variance=0.0)
+        min_variance=0.0, regions_sink=regions_sink)
+    if default_floor <= 0.0:
+        return offsets, sizes, wvar, floor_policy.PairMembership(offsets, sizes)
     d_off, d_sz, _ = floor_policy.enumerate_maximal(
         variance, reference_data, num_dumps, shared_kwargs, key_sizes, stride,
-        min_variance=DEFAULT_FLOOR, compute_wvar=False)
+        min_variance=default_floor, compute_wvar=False)
     # PairMembership, not set(zip(...)): identical ``(off, size) in ...``
     # answers (lossless integer encoding + searchsorted, nothing hashed or
     # bounded) at ~1/16 the memory -- the tuple set cost ~90 MB at the 700k
@@ -527,19 +639,112 @@ def _absence_assumptions(*, stride: int, coverage: Optional[float],
 
 
 def _sweep_curve(wvar: np.ndarray, phi0: float, hit_phi: Optional[float],
-                 steps: int = 20) -> List[FloorPoint]:
+                 default_floor: float, steps: int = 20) -> List[FloorPoint]:
     """Candidate-count-vs-floor curve C(phi) for the report (monotone)."""
     if wvar.size == 0:
         return []
-    lo, hi = 0.0, float(max(DEFAULT_FLOOR, wvar.max()))
+    lo, hi = 0.0, float(max(default_floor, wvar.max()))
     grid = sorted({round(float(x), 3) for x in np.linspace(hi, lo, steps)}
-                  | {float(DEFAULT_FLOOR), float(phi0)}, reverse=True)
+                  | {float(default_floor), float(phi0)}, reverse=True)
     pts = []
     for phi in grid:
         c = int((wvar >= phi).sum())
         pts.append(FloorPoint(phi=float(phi), candidates=c,
                               hit=bool(hit_phi is not None and hit_phi >= phi)))
     return pts
+
+
+def _hit_record(idx: int, offsets: np.ndarray, sizes: np.ndarray, wvar: np.ndarray,
+                variance: np.ndarray, reference_data: bytes,
+                default_set: floor_policy.PairMembership, phi0: Optional[float],
+                default_floor: float, pad: int) -> dict:
+    """One verified sweep hit: location, key bytes, per-hit verdict and tier."""
+    off = int(offsets[idx]); size = int(sizes[idx])
+    phi_star = float(wvar[idx])
+    start = max(0, off - pad)
+    end = min(variance.size, off + size + pad)
+    return {
+        "offset": off, "length": size,
+        "key_hex": reference_data[off:off + size].hex(),
+        "phi_star": phi_star,
+        "verdict": (VERDICT_RECOVERED if (off, size) in default_set
+                    else VERDICT_FLOOR_TOO_HIGH),
+        "hit_tier": _tier(phi_star, phi0, default_floor),
+        "neighborhood_start": start,
+        "neighborhood_variance": variance[start:end].astype(np.float32).tolist(),
+    }
+
+
+def _mark_copies(hits: List[dict], oracle: OracleFn) -> List[dict]:
+    """Mark the hits holding a stored copy of their key (``engine.key_identity``)."""
+    for hit in hits:
+        window = bytes.fromhex(hit["key_hex"])
+        hit.update(copy_fields(window, canonical_key(oracle, window)))
+    link_copies(hits)
+    return hits
+
+
+def _adds_hit(oracle: OracleFn, window: bytes, known_ids: set, new_ids: set) -> bool:
+    """A verified window is a hit unless it holds a copy of an already-known key."""
+    identity = canonical_key(oracle, window)
+    if identity in known_ids:
+        return False
+    new_ids.add(identity)
+    return True
+
+
+def _region_scores_of(windows: np.ndarray, regions: Sequence[Any]) -> np.ndarray:
+    """The rank ``score`` of the region each window offset lies in (0 outside any)."""
+    if not regions or windows.size == 0:
+        return np.zeros(windows.size, dtype=np.float64)
+    ordered = sorted(regions, key=lambda r: int(r.offset))
+    starts = np.array([int(r.offset) for r in ordered], dtype=np.int64)
+    ends = np.array([int(r.offset) + int(r.length) for r in ordered], dtype=np.int64)
+    scores = np.array([float(r.score) for r in ordered], dtype=np.float64)
+    at = np.searchsorted(starts, windows, side="right") - 1
+    inside = (at >= 0) & (windows < ends[np.clip(at, 0, None)])
+    return np.where(inside, scores[np.clip(at, 0, None)], 0.0)
+
+
+def _strongest_screened(screened: List[int], offsets: np.ndarray, wvar: np.ndarray,
+                        regions: Sequence[Any]) -> List[int]:
+    """*screened* candidate indices strongest first.
+
+    Region score first, then (inside one region) window variance, then offset.
+    """
+    picked = np.asarray(screened, dtype=np.int64)
+    windows = offsets[picked]
+    strengths = wvar[picked].tolist() if wvar.size else None
+    order = strongest_first(_region_scores_of(windows, regions).tolist(), windows.tolist(),
+                            strengths)
+    return [screened[i] for i in order]
+
+
+def _screen_fallback(oracle: OracleFn, screened: List[int], offsets: np.ndarray,
+                     sizes: np.ndarray, reference_data: bytes, known_ids: set,
+                     new_ids: set, *, expected_keys: Optional[int],
+                     budget: Optional[int], stop_at_first: bool,
+                     regions: Sequence[Any] = (),
+                     wvar: Optional[np.ndarray] = None) -> Tuple[List[int], bool]:
+    """Re-test the screen-dropped windows unscreened, strongest region first.
+
+    Returns the new hits and whether the budget cut the re-test short.
+    """
+    if not callable(getattr(oracle, "fallback_rejects", None)):
+        return [], False
+    screened = _strongest_screened(
+        screened, offsets, np.empty(0) if wvar is None else wvar, regions)
+
+    def window(idx: int) -> bytes:
+        off = int(offsets[idx])
+        return reference_data[off:off + int(sizes[idx])]
+
+    proven, record = run_screen_fallback(
+        (i for i in screened if oracle.fallback_rejects([window(i)])[0]),  # type: ignore[attr-defined]
+        window, oracle, known_keys=known_ids | new_ids, expected_keys=expected_keys,
+        budget=budget, stop_at_first=stop_at_first)
+    hits = [i for i in proven if _adds_hit(oracle, window(i), known_ids, new_ids)]
+    return hits, record.truncated
 
 
 def run_auto_floor(
@@ -565,6 +770,9 @@ def run_auto_floor(
     min_alignment: float = 0.5,
     managed_region: bool = False,
     neighborhood_pad: int = DEFAULT_NEIGHBORHOOD_PAD,
+    known_keys: Sequence[bytes] = (),
+    max_hits: Optional[int] = 1,
+    expected_keys: Optional[int] = None,
     progress_callback: ProgressFn = noop_progress,
 ) -> AutoFloorResult:
     """Automated oracle-arbitrated floor selection → single verdict.
@@ -588,7 +796,25 @@ def run_auto_floor(
     from ``engine.brute_force``) is the per-side context width attached to a
     recovered hit; it reaches every emitted vol3/YARA artifact, so its default
     is pinned rather than nudged.
+
+    ``known_keys`` are key bytes already verified elsewhere (the pipeline's
+    brute-force hits): the sweep treats them as seen, so it never re-tests or
+    re-reports them. ``max_hits`` is how many NEW distinct keys to collect
+    before stopping (default 1, the historical first-hit sweep); ``None``
+    collects every distinct key the sweep verifies, so the whole candidate set
+    is tested (``oracle_budget`` still caps the oracle calls).
+
+    ``known_keys`` are key IDENTITIES (``engine.key_identity``): a verified
+    window whose identity is known (a stored copy of a known key) is not an
+    additional key. A memory-proof oracle's screen is a locator, so when the
+    sweep ends with fewer distinct keys (known + new) than ``expected_keys``
+    (none, when unset) the windows a non-exact screen dropped are re-tested
+    unscreened (``engine.screen_fallback``) within what is left of
+    ``oracle_budget`` (its default cap when unset); a fallback cut short by
+    that budget leaves a no-hit INCONCLUSIVE (``cost``), never ABSENT.
     """
+    if max_hits is not None and int(max_hits) < 1:
+        raise ValueError(f"max_hits must be >= 1 or None, got {max_hits}")
     variance = np.asarray(variance, dtype=np.float64)
     reduce_kwargs = dict(reduce_kwargs or {})
 
@@ -601,10 +827,9 @@ def run_auto_floor(
     # determinism probes + one optional positive control.
     self_test_cost = max(1, self_test_trials) + 2 + (1 if positive_control else 0)
     if not health.healthy:
-        return AutoFloorResult(
-            verdict=VERDICT_INCONCLUSIVE, inconclusive_reason="oracle",
-            oracle_health=health, coverage=coverage, correspondence=correspondence,
-        )
+        result = oracle_inconclusive_result(health)
+        result.coverage, result.correspondence = coverage, correspondence
+        return result
     if coverage is not None and coverage < min_coverage:
         return AutoFloorResult(
             verdict=VERDICT_INCONCLUSIVE, inconclusive_reason="coverage",
@@ -615,8 +840,16 @@ def run_auto_floor(
     # data-driven floor is fit on the CANDIDATE window variances (the
     # high-entropy regions where keys live), not the low-variance background
     # glut that would mass-bias Otsu.
+    # The floor brute force ran at: the caller's explicit min_variance, else
+    # the N-scaled default. ``order`` is deliberately NOT applied (a variance
+    # order zeroes reduce's floor; the verdict must not depend on order).
+    default_floor, floor_source = resolve_min_variance(
+        reduce_kwargs.get("min_variance"), num_dumps=num_dumps,
+        classes=reduce_kwargs.get("classes"), order=ORDER_OFFSET)
+    maximal_regions: List[Any] = []
     offsets, sizes, wvar, default_set = _maximal_candidates(
-        variance, reference_data, num_dumps, reduce_kwargs, key_sizes, stride
+        variance, reference_data, num_dumps, reduce_kwargs, key_sizes, stride,
+        default_floor, regions_sink=maximal_regions,
     )
     maximal = int(offsets.size)
 
@@ -637,9 +870,15 @@ def run_auto_floor(
     order = np.argsort(-wvar, kind="stable")  # descending window variance
     budget_left = (None if oracle_budget is None
                    else max(0, int(oracle_budget) - self_test_cost))
-    seen: set = set()          # B3: skip byte-identical windows
+    # B3: skip byte-identical windows. Seeded with the already-verified keys so
+    # a continued sweep reports only ADDITIONAL distinct keys.
+    seen: set = {bytes(k) for k in known_keys}
+    known_ids = set(seen)
+    known_count = len(seen)
+    new_ids: set = set()       # identities of the keys this sweep added
     tried = 0                  # actual oracle calls in the sweep
-    hit_idx = None
+    found: List[int] = []      # candidate indices the oracle accepted
+    screened: List[int] = []   # candidate indices the oracle's screen dropped
     truncated = False          # B4: budget ran out before the set was exhausted
     for rank, idx in enumerate(order):
         off = int(offsets[idx]); size = int(sizes[idx])
@@ -658,15 +897,27 @@ def run_auto_floor(
         except Exception as exc:
             logger.debug("oracle raised at 0x%x: %s", off, exc)
             ok = False
-        if ok:
-            hit_idx = int(idx)
-            break
+        if not ok and getattr(oracle, "last_admitted", True) is False:
+            screened.append(int(idx))
+        if ok and _adds_hit(oracle, win, known_ids, new_ids):
+            found.append(int(idx))
+            if max_hits is not None and len(new_ids) >= int(max_hits):
+                break
         if tried % 4096 == 0:
             safe_emit(progress_callback, ProgressEvent(
                 stage="auto_floor:sweep", pct=tried / max(1, maximal),
                 msg=f"tried={tried}/{maximal}", extra={"tried": tried}))
         if not exhaustive_absent and tried >= maximal:
             break
+
+    if not truncated and (max_hits is None or len(new_ids) < int(max_hits)):
+        extra, fallback_truncated = _screen_fallback(
+            oracle, screened, offsets, sizes, reference_data, known_ids, new_ids,
+            expected_keys=expected_keys, budget=budget_left,
+            stop_at_first=max_hits is not None, regions=maximal_regions, wvar=wvar)
+        found += extra
+        truncated = fallback_truncated and not found
+    memory_context = oracle.stats() if callable(getattr(oracle, "stats", None)) else None
 
     envelope = {
         "entropy_threshold": reduce_kwargs.get("entropy_threshold", 4.5),
@@ -679,25 +930,30 @@ def run_auto_floor(
         "phi_min": 0.0, "stride": stride, "key_sizes": list(key_sizes),
     }
 
-    if hit_idx is not None:
-        off = int(offsets[hit_idx]); size = int(sizes[hit_idx])
-        phi_star = float(wvar[hit_idx])
-        start = max(0, off - neighborhood_pad)
-        end = min(variance.size, off + size + neighborhood_pad)
-        # RECOVERED iff the shipped default floor (with its density gate) would
-        # itself have tested this candidate; else the default would have MISSED
-        # it and only the lowered/oracle-arbitrated search found it (footnote-2).
-        verdict = (VERDICT_RECOVERED if (off, size) in default_set
-                   else VERDICT_FLOOR_TOO_HIGH)
+    if found:
+        hits = _mark_copies([_hit_record(i, offsets, sizes, wvar, variance, reference_data,
+                                         default_set, phi0_res.phi0, default_floor,
+                                         neighborhood_pad)
+                             for i in found], oracle)
+        # RECOVERED iff the brute-force floor (with its density gate) would
+        # itself have tested every hit; else the default MISSED at least one
+        # key and only the lowered/oracle-arbitrated search found it
+        # (footnote-2). The scalar fields describe the deciding hit.
+        primary = next((h for h in hits if h["verdict"] == VERDICT_FLOOR_TOO_HIGH),
+                       hits[0])
         return AutoFloorResult(
-            verdict=verdict, key_hex=reference_data[off:off + size].hex(),
-            offset=off, phi_star=phi_star, phi0=phi0_res.phi0,
+            verdict=primary["verdict"], key_hex=primary["key_hex"],
+            offset=primary["offset"], phi_star=primary["phi_star"],
+            phi0=phi0_res.phi0,
             coverage=coverage, correspondence=correspondence,
             tried=tried, maximal_candidates=maximal,
-            neighborhood_start=start,
-            neighborhood_variance=variance[start:end].astype(np.float32).tolist(),
-            sweep=_sweep_curve(wvar, phi0_res.phi0, phi_star),
+            neighborhood_start=primary["neighborhood_start"],
+            neighborhood_variance=list(primary["neighborhood_variance"]),
+            sweep=_sweep_curve(wvar, phi0_res.phi0, primary["phi_star"],
+                               default_floor),
             oracle_health=health, phi0_detail=phi0_res, envelope=envelope,
+            hits=hits, known_keys=known_count, brute_force_floor=default_floor,
+            brute_force_floor_source=floor_source, memory_context=memory_context,
         )
 
     # ---- Stage 3: no hit — the reachability assumptions a negative rests on ----
@@ -708,9 +964,11 @@ def run_auto_floor(
     common = dict(
         phi0=phi0_res.phi0, coverage=coverage, correspondence=correspondence,
         tried=tried, maximal_candidates=maximal,
-        sweep=_sweep_curve(wvar, phi0_res.phi0, None),
+        sweep=_sweep_curve(wvar, phi0_res.phi0, None, default_floor),
         oracle_health=health, phi0_detail=phi0_res, envelope=envelope,
-        assumptions=assumptions,
+        assumptions=assumptions, known_keys=known_count,
+        brute_force_floor=default_floor, brute_force_floor_source=floor_source,
+        memory_context=memory_context,
     )
     # B1/B2/B4 forbidden gates: a no-hit is ABSENT only when the maximal set was
     # FULLY swept under established preconditions; else it is INCONCLUSIVE.

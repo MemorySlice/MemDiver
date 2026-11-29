@@ -16,19 +16,36 @@ import { VerificationBadge } from "@/components/results/VerificationBadge";
 import { useAppStore } from "@/stores/app-store";
 import { useDumpStore } from "@/stores/dump-store";
 import { useHexStore } from "@/stores/hex-store";
-import { usePipelineStore, type HitRecord, type Throughput } from "@/stores/pipeline-store";
+import {
+  ESCALATED_HIT_SOURCE,
+  HEAP_METHOD_WIRE,
+  selectHeapReduceSummary,
+  selectRunHeapMethod,
+  usePipelineStore,
+  type HitRecord,
+  type Throughput,
+} from "@/stores/pipeline-store";
+import { isGoHeapSummary, isWindowsHeapSummary } from "@/api/progress-events";
 import { splitDuration } from "@/utils/duration";
 import { baseName, sameFilePath } from "@/utils/path";
 import { notifyError } from "@/utils/errorNotifier";
 
 import { FunnelChart } from "./FunnelChart";
+import { MethodSummary } from "./MethodSummary";
 import { LiveOracleLog } from "./LiveOracleLog";
+import { ORACLE_UNHEALTHY_WARNING, OracleRefusalNotice } from "./OracleRefusalNotice";
 import { StageTimingTable } from "./StageTimingTable";
+
+const HEAP_DIAGNOSTIC_TEST_ID = {
+  scudo: "pipeline-scudo-diagnostic",
+  windowsHeap: "pipeline-windows-heap-diagnostic",
+  goHeap: "pipeline-go-heap-diagnostic",
+} as const;
 
 async function openHitInHex(
   hit: HitRecord,
   fallbackDump: string | null,
-  scudoRun: boolean,
+  heapMethodRun: boolean,
 ) {
   const hex = useHexStore.getState();
   const dumps = useDumpStore.getState();
@@ -42,8 +59,8 @@ async function openHitInHex(
 
   // Navigate immediately so the jump feels responsive; the overlay (which
   // needs a network round-trip for the inferred fields) lands afterwards.
-  if (scudoRun && fallbackDump) {
-    // A Scudo hit is an offset into the flat VAS view of dump 1 and means
+  if (heapMethodRun && fallbackDump) {
+    // A heap-method hit (Scudo, Windows heap) is an offset into the flat VAS view of dump 1 and means
     // nothing in any other dump or view, so both are selected here. "msl" and
     // not "raw": the viewer only probes a dump's views when told it is one.
     if (hex.dumpPath !== fallbackDump) hex.setDumpPath(fallbackDump, 0, "msl");
@@ -100,7 +117,9 @@ function SelectedFindingPreview({ taskId, hit }: { taskId: string; hit: HitRecor
     return () => request.abort();
   }, [taskId, hit.offset, hit.size, threshold]);
 
-  return <section className="rounded border border-[var(--md-border)] p-2 text-xs">
+  const state = result?.threshold !== threshold ? "loading" : result.bytes ? "ready" : "unavailable";
+  return <section className="rounded border border-[var(--md-border)] p-2 text-xs"
+    data-testid="pipeline-finding-preview" data-state={state}>
     <h4 className="font-semibold">{t("run.dashboard.findingPreview")}</h4>
     {result?.threshold !== threshold ? <p role="status">{t("signature.loading")}</p>
       : result.bytes ? <p className="break-words font-mono">{result.bytes}</p>
@@ -118,21 +137,22 @@ export function HitsList(): JSX.Element | null {
   const folder = useAppStore((s) => s.captureFolder);
   const [reference, setReference] = useState<{ key: string; location: HuntReferenceLocation } | null>(null);
   const setSelectedHit = usePipelineStore((s) => s.setSelectedHit);
-  const scudoRun = usePipelineStore((s) => s.form.scudo !== null);
+  const heapMethod = usePipelineStore(selectRunHeapMethod);
+  const heapMethodRun = heapMethod !== null;
   // Index of the hit whose overlay is currently being fetched, so a
   // double-click can't race two concurrent infer-fields calls.
   const [pendingHit, setPendingHit] = useState<number | null>(null);
   const selected = hits[selectedHit];
   const locationKey = taskId && selected ? `${taskId}:${selected.offset}:${selected.size}` : null;
   useEffect(() => {
-    if (!taskId || !selected || !locationKey || !folder || scudoRun) return;
+    if (!taskId || !selected || !locationKey || !folder || heapMethodRun) return;
     let current = true;
     void getHuntReferenceLocation(taskId, selected.offset, selected.size || 32)
       .then((location) => {
         if (current && location) setReference({ key: locationKey, location });
       }).catch(() => {});
     return () => { current = false; };
-  }, [folder, locationKey, scudoRun, selected, taskId]);
+  }, [folder, locationKey, heapMethodRun, selected, taskId]);
   const cohortImages = folder?.kind === "memory-images"
     ? folder.captures.filter((capture) => capture.selected && !capture.excluded)
     : [];
@@ -160,7 +180,7 @@ export function HitsList(): JSX.Element | null {
     setSelectedHit(index);
     setPendingHit(index);
     try {
-      if (taskId && folder && !scudoRun) {
+      if (taskId && folder && !heapMethodRun) {
         const { location, original } = await resolveHit(hit);
         await openViewInWorkspace(location.view_path);
         const dumps = useDumpStore.getState();
@@ -173,7 +193,7 @@ export function HitsList(): JSX.Element | null {
         });
         return;
       }
-      await openHitInHex(hit, fallback, scudoRun);
+      await openHitInHex(hit, fallback, heapMethodRun);
     } catch (err) {
       notifyError(
         t("run.dashboard.openFailed", {
@@ -241,6 +261,12 @@ export function HitsList(): JSX.Element | null {
                 </th>
                 <td className="px-2 py-1.5">
                   <VerificationBadge verified={h.verified ?? null} confirmedBy={h.confirmedBy} />
+                  {h.source === ESCALATED_HIT_SOURCE && (
+                    <span className="ml-1 rounded px-1 md-bg-secondary md-text-secondary" data-testid="pipeline-hit-escalated"
+                      title={t("run.dashboard.foundByEscalationTitle")}>
+                      {t("run.dashboard.foundByEscalation")}
+                    </span>
+                  )}
                 </td>
                 <td className="px-2 py-1.5 text-right">
                   <button
@@ -254,14 +280,15 @@ export function HitsList(): JSX.Element | null {
                   </button>
                   {taskId && <CopyFindingReference getLocation={async () => {
                     const length = h.size || 32;
-                    if (scudoRun) {
+                    if (heapMethod) {
+                      const kind = HEAP_METHOD_WIRE[heapMethod];
                       const record = await getPipelineRun(taskId);
                       const paths = record.params.source_paths;
-                      if (!record.params.scudo || !Array.isArray(paths) || typeof paths[0] !== "string") {
+                      if (!record.params[kind] || !Array.isArray(paths) || typeof paths[0] !== "string") {
                         throw new Error(t("run.dashboard.locationUnavailable"));
                       }
                       return { path: paths[0], view: "vas", offset: h.offset, length,
-                        hunt: { id: taskId, offset: h.offset, kind: "scudo" } };
+                        hunt: { id: taskId, offset: h.offset, kind } };
                     }
                     const { location: resolved } = await resolveHit(h);
                     return { path: resolved.view_path, view: "va", offset: resolved.view_offset, length,
@@ -275,7 +302,7 @@ export function HitsList(): JSX.Element | null {
       </div>
       <div className="@container">
         <div className="grid gap-2 @min-[540px]:grid-cols-[minmax(0,1fr)_auto]">
-          {status === "succeeded" && selected && taskId && !scudoRun &&
+          {status === "succeeded" && selected && taskId && !heapMethodRun &&
             <SelectedFindingPreview key={locationKey} taskId={taskId} hit={selected} />}
           {firstProof && <section className="rounded border border-[var(--md-border)] px-2 py-1 text-xs md-bg-success-subtle">
             <h4 className="font-semibold">{t("run.dashboard.firstProof")}</h4>
@@ -297,11 +324,17 @@ export function HitsList(): JSX.Element | null {
 export function RunDiagnostics(): JSX.Element | null {
   const { t } = useTranslation("pipeline");
   const coverage = usePipelineStore((s) => s.coverage);
-  const warnings = usePipelineStore((s) => s.warnings);
-  const scudoSummary = usePipelineStore((s) => s.scudoSummary);
-  const scudoDiagnostics = scudoSummary?.diagnostics ?? [];
+  const allWarnings = usePipelineStore((s) => s.warnings);
+  // The oracle refusal has its own localized notice (OracleRefusalNotice).
+  const warnings = allWarnings.filter((w) => w.code !== ORACLE_UNHEALTHY_WARNING);
+  const heapSummary = usePipelineStore(selectHeapReduceSummary);
+  const heapDiagnostics = heapSummary?.diagnostics ?? [];
+  // Title copy and test id per method; the diagnostic messages are the backend's.
+  const heapMethod = heapSummary && isWindowsHeapSummary(heapSummary) ? "windowsHeap"
+    : heapSummary && isGoHeapSummary(heapSummary) ? "goHeap" : "scudo";
+  const heapDiagnosticTestId = HEAP_DIAGNOSTIC_TEST_ID[heapMethod];
 
-  if (!coverage && warnings.length === 0 && scudoDiagnostics.length === 0) return null;
+  if (!coverage && warnings.length === 0 && heapDiagnostics.length === 0) return null;
   const isExhaustive = coverage !== null && coverage.fraction >= 1;
 
   return (
@@ -369,7 +402,7 @@ export function RunDiagnostics(): JSX.Element | null {
         </div>
       ))}
 
-      {scudoDiagnostics.map((d, i) => {
+      {heapDiagnostics.map((d, i) => {
         const isWarning = d.severity === "warning";
         return (
           <div
@@ -378,12 +411,12 @@ export function RunDiagnostics(): JSX.Element | null {
             className={`md-panel p-3 space-y-1 ${
               isWarning ? "border md-border-warning md-text-warning" : "md-text-secondary"
             }`}
-            data-testid="pipeline-scudo-diagnostic"
+            data-testid={heapDiagnosticTestId}
             data-diagnostic-code={d.code}
             data-severity={d.severity ?? ""}
           >
             <div className="text-xs font-semibold">
-              {t(isWarning ? "run.diagnostics.scudoWarningTitle" : "run.diagnostics.scudoNoteTitle")}
+              {t(`run.diagnostics.${heapMethod}${isWarning ? "WarningTitle" : "NoteTitle"}`)}
             </div>
             <div className="text-xs">{d.message}</div>
           </div>
@@ -469,7 +502,7 @@ export function PipelineRunDashboard(): JSX.Element {
   const hasHits = usePipelineStore((s) => s.hits.length > 0);
 
   const extraction = usePipelineStore((s) => s.imageExtraction);
-  const scudo = usePipelineStore((s) => !!s.form.scudo);
+  const heapMethodRun = usePipelineStore((s) => selectRunHeapMethod(s) !== null);
   const sweepEnabled = usePipelineStore((s) => s.sweepEnabled);
   const coverage = usePipelineStore((s) => s.coverage);
   const verifyProgress = usePipelineStore((s) => s.verifyProgress);
@@ -508,6 +541,8 @@ export function PipelineRunDashboard(): JSX.Element {
         <div className="md-text-muted italic">{t("run.dashboard.completed")}</div>
       )}
 
+      <MethodSummary />
+
       {isRunning && activeStage && (
         <div className="md-panel p-3 space-y-1" aria-live="polite">
           <div className="flex justify-between text-xs">
@@ -540,7 +575,7 @@ export function PipelineRunDashboard(): JSX.Element {
       {extraction?.length ? <section aria-label="Image hunt timeline" className="md-panel space-y-3 p-3">
         <ol className="grid gap-2 sm:grid-cols-5">
           <li className="rounded border p-2">Extract (Vol3) · Complete</li>
-          {stageKeys.map((key, index) => (key !== "nsweep" || sweepEnabled) && (key !== "consensus" || !scudo) && <li
+          {stageKeys.map((key, index) => (key !== "nsweep" || sweepEnabled) && (key !== "consensus" || !heapMethodRun) && <li
             key={key} className="rounded border p-2" aria-current={index === activeIndex && isRunning ? "step" : undefined}>
             {stageLabels[index]} · {status === "succeeded" || index < activeIndex ? "Complete"
               : index === activeIndex ? isRunning ? "Active" : status === "cancelled" ? "Cancelled" : "Failed"
@@ -561,6 +596,7 @@ export function PipelineRunDashboard(): JSX.Element {
         <HitsList />
       </div>
 
+      <OracleRefusalNotice />
       <RunDiagnostics />
 
       <details className="md-panel rounded-md p-3">

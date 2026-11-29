@@ -128,7 +128,7 @@ def test_cli_search_reduce_accepts_a_namespace_without_the_new_flags(
     tmp_path, consensus_state
 ):
     """The handler is also driven by hand-built namespaces; an absent flag must
-    behave as the pre-A3 default, not raise."""
+    behave as the surface default (order: the shared ``rank``), not raise."""
     from memdiver.cli import _cmd_search_reduce
 
     out = tmp_path / "candidates.json"
@@ -137,7 +137,7 @@ def test_cli_search_reduce_accepts_a_namespace_without_the_new_flags(
         assert not hasattr(args, absent)
     assert _cmd_search_reduce(args) == 0
     payload = json.loads(out.read_text())
-    assert payload["thresholds"]["order"] == "offset"
+    assert payload["thresholds"]["order"] == "rank"   # DEFAULT_CANDIDATE_ORDER
     assert payload["thresholds"]["classes"] is None
     assert payload["thresholds"]["max_region"] == 0
 
@@ -174,7 +174,7 @@ def test_mcp_search_reduce_exposes_the_new_parameters():
 
     params = inspect.signature(_mcp_search_reduce()).parameters
     assert {"classes", "max_region", "order", "max_returned"} <= set(params)
-    assert params["order"].default == "offset"
+    assert params["order"].default == "rank"   # DEFAULT_CANDIDATE_ORDER
     assert params["max_region"].default == 0
 
 

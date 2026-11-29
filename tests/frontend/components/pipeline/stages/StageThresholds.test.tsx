@@ -66,23 +66,65 @@ describe("StageThresholds request body", () => {
     await renderStage();
     const body = await submit();
 
-    // The exact pre-existing shape: opting out must not add null keys either,
-    // or the backend's `Optional[...] is not None` gating would still fire.
+    // Opting out must not add null keys either, or the backend's
+    // `Optional[...] is not None` gating would still fire. A new hunt is on the
+    // automatic method, whose untouched reduce settings are not sent at all.
     expect(Object.keys(body).sort()).toEqual([
       "brute_force",
+      "method",
       "oracle_id",
-      "reduce",
       "source_paths",
     ]);
+    expect(body.method).toBe("auto");
     expect("emit" in body).toBe(false);
     expect("nsweep" in body).toBe(false);
   });
 
-  it("dispatches variance ranking for a new hunt", async () => {
+  it("records the method the submit response announced, so the run knows its stages", async () => {
+    runPipelineMock.mockResolvedValue({
+      task_id: "task-1", status: "pending",
+      method_effective: "go_heap", method_source: "auto", method_reason: "Go.",
+    });
     await renderStage();
-    expect(screen.getByRole("combobox", { name: "Variance" })).toHaveValue("variance");
+    await submit();
+    await waitFor(() => expect(usePipelineStore.getState().taskId).toBe("task-1"));
+    expect(usePipelineStore.getState().methodOutcome).toEqual({
+      method_effective: "go_heap", method_source: "auto", method_reason: "Go.",
+    });
+  });
+
+  it("dispatches rank order with an N-derived (auto) floor on the positional method", async () => {
+    usePipelineStore.getState().updateForm({ autoMethod: false });
+    await renderStage();
+    expect(screen.getByRole("combobox", { name: "Variance" })).toHaveValue("rank");
+    expect(screen.getByTestId("reduce-min-variance")).toHaveValue(null);
+    expect(screen.getByTestId("reduce-min-variance")).toHaveAttribute("placeholder", "auto (from N)");
     const body = await submit();
-    expect(body.reduce?.order).toBe("variance");
+    expect(body.reduce?.order).toBe("rank");
+    expect(body.reduce?.min_variance ?? null).toBeNull();
+  });
+
+  it("offers rank, offset and variance orders", async () => {
+    await renderStage();
+    const values = Array.from(
+      (screen.getByTestId("reduce-order") as HTMLSelectElement).options,
+    ).map((option) => option.value);
+    expect(values).toEqual(["rank", "offset", "variance"]);
+  });
+
+  it("previews the auto floor for the selected dump count, and an explicit floor wins", async () => {
+    usePipelineStore.getState().updateForm({
+      sourcePaths: Array.from({ length: 20 }, (_, i) => `/d/${i}.msl`),
+    });
+    await renderStage();
+    expect(screen.getByTestId("reduce-min-variance-hint")).toHaveTextContent("Auto: 1500 for 20 dumps");
+    fireEvent.change(screen.getByTestId("reduce-min-variance"), { target: { value: "2200" } });
+    expect(screen.getByTestId("reduce-min-variance-hint")).toHaveTextContent(/Explicit floor/);
+    expect((await submit()).reduce?.min_variance).toBe(2200);
+    runPipelineMock.mockClear();
+    // Clearing the field returns to auto.
+    fireEvent.change(screen.getByTestId("reduce-min-variance"), { target: { value: "" } });
+    expect(usePipelineStore.getState().form.reduce.min_variance).toBeNull();
   });
 
   it("retains the configured floor when switching back to fixed mode", async () => {
@@ -131,11 +173,44 @@ describe("StageThresholds request body", () => {
     expect("template" in (usePipelineStore.getState().form.emit ?? {})).toBe(false);
   });
 
-  it("sends escalate=true only once the box is checked", async () => {
+  it("checks escalation by default and leaves it to the server default (ON)", async () => {
+    await renderStage();
+    expect(screen.getByTestId("escalate-enable")).toBeChecked();
+    const body = await submit();
+    expect("escalate" in body).toBe(false);
+  });
+
+  it("sends escalate=false explicitly once the box is unchecked", async () => {
     await renderStage();
     fireEvent.click(screen.getByTestId("escalate-enable"));
     const body = await submit();
-    expect(body.escalate).toBe(true);
+    expect(body.escalate).toBe(false);
+  });
+
+  it("sends expected_keys only when set, as an integer minimum", async () => {
+    await renderStage();
+    expect(screen.getByText("Expected keys (at least)")).toBeInTheDocument();
+    expect("expected_keys" in (await submit())).toBe(false);
+    runPipelineMock.mockClear();
+    fireEvent.change(screen.getByTestId("expected-keys"), { target: { value: "2" } });
+    expect((await submit()).expected_keys).toBe(2);
+    runPipelineMock.mockClear();
+    fireEvent.change(screen.getByTestId("expected-keys"), { target: { value: "" } });
+    expect("expected_keys" in (await submit())).toBe(false);
+  });
+
+  it("pre-fills 2 expected keys for a pcap (TLS 1.3) run, with the TLS hint", async () => {
+    usePipelineStore.getState().updateForm({ oracleId: null, pcapPath: "/caps/tls13.pcap" });
+    await renderStage();
+    expect(screen.getByTestId("expected-keys")).toHaveValue(2);
+    expect(screen.getByTestId("expected-keys-hint")).toHaveTextContent(/client and server application traffic secrets/);
+    expect(screen.getByTestId("expected-keys-hint")).toHaveTextContent(/Exporter, handshake, key-update and ECH secrets are extra/);
+  });
+
+  it("never overwrites an expected-keys value the analyst already chose", async () => {
+    usePipelineStore.getState().updateForm({ pcapPath: "/caps/tls13.pcap", expectedKeys: 5 });
+    await renderStage();
+    expect(screen.getByTestId("expected-keys")).toHaveValue(5);
   });
 
   it("round-trips the plugin-name field into emit.name", async () => {
@@ -403,11 +478,34 @@ describe("StageThresholds heap policy", () => {
     usePipelineStore.setState(PRISTINE, true);
   });
 
-  it("shows the backend default and sends no heap_policy while untouched", async () => {
+  it("shows Automatic (default) and sends no heap_policy while untouched", async () => {
     await renderStage();
-    expect(screen.getByTestId("pipeline-heap-policy-select")).toHaveValue("annotate");
+    const select = screen.getByTestId("pipeline-heap-policy-select");
+    expect(select).toHaveValue("");
+    expect(screen.getByRole("option", { name: "Automatic (default)" })).toBeInTheDocument();
     const body = await submit();
+    // The automatic method sends no untouched reduce settings at all.
+    expect(body).not.toHaveProperty("reduce");
+  });
+
+  it("sends no heap_policy inside reduce on an untouched positional run", async () => {
+    usePipelineStore.getState().updateForm({ autoMethod: false });
+    await renderStage();
+    const body = await submit();
+    expect(body.method).toBe("positional");
     expect(body.reduce).not.toHaveProperty("heap_policy");
+  });
+
+  it("returning to Automatic removes heap_policy from the request again", async () => {
+    await renderStage();
+    const select = screen.getByTestId("pipeline-heap-policy-select");
+    fireEvent.change(select, { target: { value: "mask" } });
+    fireEvent.change(select, { target: { value: "" } });
+    expect(select).toHaveValue("");
+    expect(usePipelineStore.getState().form.reduce).not.toHaveProperty("heap_policy");
+    const body = await submit();
+    // Back at the defaults, so the automatic method sends no reduce at all.
+    expect(body).not.toHaveProperty("reduce");
   });
 
   it("sends the chosen heap_policy inside reduce", async () => {
@@ -443,18 +541,26 @@ describe("StageThresholds Android Scudo method", () => {
     fireEvent.click(screen.getByTestId("pipeline-method-scudo"));
   }
 
-  it("starts on the positional method and posts the body it always did", async () => {
+  it("starts on the automatic method, with the positional settings still shown", async () => {
     await renderStage();
-    expect(screen.getByRole("radio", { name: /Positional consensus/ })).toBeChecked();
+    expect(screen.getByTestId("pipeline-method-auto")).toBeChecked();
     expect(screen.getByTestId("pipeline-heap-policy-select")).toBeInTheDocument();
 
     const body = await submit();
     expect(Object.keys(body).sort()).toEqual([
       "brute_force",
+      "method",
       "oracle_id",
-      "reduce",
       "source_paths",
     ]);
+  });
+
+  it("posts the explicit positional method with its reduce settings", async () => {
+    await renderStage();
+    fireEvent.click(screen.getByRole("radio", { name: /Positional consensus/ }));
+    const body = await submit();
+    expect(body.method).toBe("positional");
+    expect(body.reduce).toEqual(PRISTINE.form.reduce);
   });
 
   it("posts scudo instead of reduce once the method is chosen", async () => {

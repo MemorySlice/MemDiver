@@ -11,7 +11,11 @@ from memdiver.app.tools_consensus import (
     MAX_REGIONS_PER_PAGE,
 )
 from memdiver.app.tools_pipeline import DEFAULT_MAX_RETURNED_REGIONS
-from memdiver.app.vocabulary import HeapPolicyName, PipelineAllocatorName
+from memdiver.app.vocabulary import (
+    DEFAULT_CANDIDATE_ORDER,
+    HeapPolicyName,
+    PipelineAllocatorName,
+)
 from memdiver.core.input_schemas import OUTPUT_FORMATS
 from memdiver.engine.consensus_reference import ReferenceStatus
 from memdiver.engine.key_location import (
@@ -367,7 +371,7 @@ class AnalysisCandidatesRequest(KeyMaterialFields, RegionFilterFields, MemoryOve
     density_threshold: float = 0.5
     entropy_window: int = 32
     entropy_threshold: float = 4.5
-    order: str = "rank"
+    order: str = DEFAULT_CANDIDATE_ORDER
     max_returned: int = DEFAULT_MAX_RETURNED_REGIONS
     normalize: bool = False
     project_id: str = ""

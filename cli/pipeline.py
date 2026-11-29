@@ -10,8 +10,9 @@ import logging
 import os
 import sys
 from pathlib import Path
-from typing import Optional, Sequence
+from typing import Any, Dict, Optional, Sequence
 
+from memdiver.app.vocabulary import DEFAULT_CANDIDATE_ORDER
 from memdiver.core.service_errors import CapabilityError, ErrorCategory
 
 from ._shared import (
@@ -84,16 +85,33 @@ def _cmd_search_reduce(args: argparse.Namespace) -> int:
       allocator resolved from the session (``scudo`` forces, ``auto`` detects on
       the reference via memdiver's allocator detection).
 
-    Both write the identical ``candidates.json`` contract, so the command's CLI
-    surface (``--state --reference-dump -o``) is the same for either pipeline.
+    * a Windows heap collect session (``consensus-begin --allocator
+      windows_heap``) -> pair segment / NT heap blocks by signature + content
+      across separately started processes
+      (:func:`app.tools_pipeline_windows.search_reduce_windows_heap`).
+    * a Go heap collect session (``consensus-begin --allocator go_heap``) ->
+      pair Go heap slots by span / anchor / signature across separately started
+      processes (:func:`app.goheap_reduce.search_reduce_go_heap`).
+
+    All write the identical ``candidates.json`` contract, so the command's CLI
+    surface (``--state --reference-dump -o``) is the same for every pipeline.
     """
-    from .consensus import STATE_MODE_SCUDO, _load_consensus_state
+    from .consensus import (
+        STATE_MODE_GOHEAP,
+        STATE_MODE_SCUDO,
+        STATE_MODE_WINHEAP,
+        _load_consensus_state,
+    )
 
     # A contradictory flag pair is refused before any work, whatever the session.
     allocator = effective_allocator(args)
     mode, state = _load_consensus_state(Path(args.state))
     if mode == STATE_MODE_SCUDO:
         return _search_reduce_scudo(args, state)
+    if mode == STATE_MODE_WINHEAP:
+        return _search_reduce_windows_heap(args, state)
+    if mode == STATE_MODE_GOHEAP:
+        return _search_reduce_go_heap(args, state)
     return _search_reduce_generic(args, allocator)
 
 
@@ -147,7 +165,7 @@ def _search_reduce_generic(args: argparse.Namespace, allocator: str) -> int:
             min_region=args.min_region,
             max_region=getattr(args, "max_region", 0),
             classes=_split_classes(getattr(args, "classes", None)),
-            order=getattr(args, "order", "offset"),
+            order=getattr(args, "order", DEFAULT_CANDIDATE_ORDER),
             key_file=args.key_file,
             passphrase=args.passphrase,
             kem_key_file=args.kem_key_file,
@@ -161,7 +179,7 @@ def _search_reduce_generic(args: argparse.Namespace, allocator: str) -> int:
     return 0
 
 
-#: The positional reduction's flags. A Scudo session has no use for them.
+#: The positional reduction's flags. A Scudo / Windows heap session has no use for them.
 _POSITIONAL_REDUCE_FLAGS = (
     "alignment", "block_size", "density_threshold", "min_variance",
     "entropy_window", "entropy_threshold", "min_region", "max_region",
@@ -169,8 +187,9 @@ _POSITIONAL_REDUCE_FLAGS = (
 )
 
 
-def _warn_ignored_positional_flags(args: argparse.Namespace) -> None:
-    """Say which flags a Scudo session ignores, rather than dropping them silently."""
+def _warn_ignored_positional_flags(args: argparse.Namespace,
+                                   session: str = "Scudo") -> None:
+    """Say which flags a collect session ignores, rather than dropping them silently."""
     from .main import _build_parser
 
     defaults = _build_parser().parse_args(
@@ -182,7 +201,7 @@ def _warn_ignored_positional_flags(args: argparse.Namespace) -> None:
     ]
     if ignored:
         print(f"memdiver: WARNING — {', '.join(ignored)} only apply to the generic "
-              "(Welford) pipeline and are ignored for this Scudo session",
+              f"(Welford) pipeline and are ignored for this {session} session",
               file=sys.stderr)
 
 
@@ -202,11 +221,7 @@ def _search_reduce_scudo(args: argparse.Namespace, state: dict) -> int:
     from ._scudo_report import print_scudo_funnel
 
     _warn_ignored_positional_flags(args)
-    raw_sizes = getattr(args, "key_sizes", "32") or "32"
-    if isinstance(raw_sizes, str):
-        key_sizes = [k.strip() for k in raw_sizes.split(",") if k.strip()]
-    else:
-        key_sizes = list(raw_sizes)
+    key_sizes = _collect_key_sizes(args)
     dump_paths = [str(p) for p in (state.get("dump_paths") or [])]
     with tempfile.TemporaryDirectory() as scratch:
         result = search_reduce_android(
@@ -225,6 +240,78 @@ def _search_reduce_scudo(args: argparse.Namespace, state: dict) -> int:
     _write_output(payload, args.output)
     print_scudo_funnel(result, args.output)
     return 0
+
+
+def _collect_key_sizes(args: argparse.Namespace) -> list:
+    """``--key-sizes`` of a collect session (a comma string; the producer validates)."""
+    raw_sizes = getattr(args, "key_sizes", "32") or "32"
+    if isinstance(raw_sizes, str):
+        return [k.strip() for k in raw_sizes.split(",") if k.strip()]
+    return list(raw_sizes)
+
+
+def _search_reduce_windows_heap(args: argparse.Namespace, state: dict) -> int:
+    """Reduce a Windows heap collect session to candidates.json.
+
+    The Windows twin of :func:`_search_reduce_scudo`: the paths collected by
+    consensus-add go to the heap-block producer (the parsers detect segment /
+    NT heap), the written candidates.json is relayed to --output and the funnel
+    is printed. A refusal propagates as a CapabilityError to the backstop.
+    """
+    from memdiver.app.tools_pipeline_windows import search_reduce_windows_heap
+
+    from ._scudo_report import print_winheap_funnel
+
+    _warn_ignored_positional_flags(args, "Windows heap")
+    result = _run_heap_block_session(search_reduce_windows_heap, args, state)
+    print_winheap_funnel(result, args.output)
+    return 0
+
+
+def _search_reduce_go_heap(args: argparse.Namespace, state: dict) -> int:
+    """Reduce a Go heap collect session to candidates.json.
+
+    The Go twin of :func:`_search_reduce_windows_heap`: the collected paths go
+    to the heap-slot producer, the written candidates.json is relayed to
+    --output and the funnel is printed. A refusal propagates as a
+    CapabilityError to the backstop.
+    """
+    from memdiver.app.goheap_reduce import search_reduce_go_heap
+
+    from ._scudo_report import print_goheap_funnel
+
+    _warn_ignored_positional_flags(args, "Go heap")
+    result = _run_heap_block_session(search_reduce_go_heap, args, state)
+    print_goheap_funnel(result, args.output)
+    return 0
+
+
+def _run_heap_block_session(producer: Any, args: argparse.Namespace,
+                            state: dict) -> Dict[str, Any]:
+    """Run a heap-block producer over a collect session; relay candidates.json.
+
+    The producer writes into a scratch directory; its ``candidates.json`` is
+    copied to ``--output`` and the producer's result is returned for the
+    funnel printer.
+    """
+    import tempfile
+
+    dump_paths = [str(p) for p in (state.get("dump_paths") or [])]
+    with tempfile.TemporaryDirectory() as scratch:
+        result = producer(
+            dump_paths=dump_paths,
+            reference_path=args.reference_dump,
+            output_dir=scratch,
+            key_sizes=_collect_key_sizes(args),
+            key_file=args.key_file,
+            passphrase=args.passphrase,
+            kem_key_file=args.kem_key_file,
+            mixed_ok=getattr(args, "mixed_ok", False),
+            on_source=_warn_tag_status,
+        )
+        payload = json.loads(Path(result["candidates_path"]).read_text())
+    _write_output(payload, args.output)
+    return result
 
 
 def _cmd_analyze_candidates(args: argparse.Namespace) -> int:
@@ -279,18 +366,21 @@ def _cmd_analyze_candidates(args: argparse.Namespace) -> int:
 
 
 def _refuse_scudo_session_as_state(state_path: Optional[str]) -> None:
-    """Refuse a Scudo session as ``brute-force --state`` before the search runs.
+    """Refuse a collect session as ``brute-force --state`` before the search runs.
 
-    ``--state`` attaches the variance a plugin is built from, which a Scudo
-    session does not have, so the search would run and lead nowhere. A state
-    this cannot read keeps its old treatment: one warning per hit.
+    ``--state`` attaches the variance a plugin is built from, which a Scudo or
+    Windows heap session does not have, so the search would run and lead
+    nowhere. A state this cannot read keeps its old treatment: one warning per
+    hit.
     """
-    from memdiver.app.tools_pipeline_android import (
-        PLUGIN_UNSUPPORTED_CODE,
-        PLUGIN_UNSUPPORTED_MESSAGE,
-    )
+    from memdiver.app import goheap_reduce, tools_pipeline_android, tools_pipeline_windows
 
-    from .consensus import STATE_MODE_SCUDO, _load_consensus_state
+    from .consensus import (
+        STATE_MODE_GOHEAP,
+        STATE_MODE_SCUDO,
+        STATE_MODE_WINHEAP,
+        _load_consensus_state,
+    )
 
     if not state_path:
         return
@@ -298,11 +388,14 @@ def _refuse_scudo_session_as_state(state_path: Optional[str]) -> None:
         mode, _state = _load_consensus_state(Path(state_path))
     except (OSError, ValueError, CapabilityError):
         return
-    if mode == STATE_MODE_SCUDO:
+    method = {STATE_MODE_SCUDO: tools_pipeline_android,
+              STATE_MODE_WINHEAP: tools_pipeline_windows,
+              STATE_MODE_GOHEAP: goheap_reduce}.get(mode)
+    if method is not None:
         raise CapabilityError(
-            f"{PLUGIN_UNSUPPORTED_MESSAGE} Run brute-force without --state to "
+            f"{method.PLUGIN_UNSUPPORTED_MESSAGE} Run brute-force without --state to "
             "verify the candidates.",
-            category=ErrorCategory.INVALID_INPUT, code=PLUGIN_UNSUPPORTED_CODE)
+            category=ErrorCategory.INVALID_INPUT, code=method.PLUGIN_UNSUPPORTED_CODE)
 
 
 def _cmd_brute_force(args: argparse.Namespace) -> int:
@@ -361,7 +454,12 @@ def _cmd_brute_force(args: argparse.Namespace) -> int:
         shutil.copyfile(result["hits_path"], output_path)
 
     hits = result["hits"]
-    if hits:
+    if result.get("inconclusive_reason") == "oracle":
+        print("memdiver: brute force refused: the oracle failed its self-test "
+              f"({(result.get('oracle_health') or {}).get('detail')}); "
+              "0 candidates tested, no hits reported",
+              file=sys.stderr)
+    elif hits:
         print(
             f"memdiver: verified {len(hits)} hit(s); first at offset "
             f"0x{hits[0]['offset']:x} ({hits[0]['length']} bytes)",

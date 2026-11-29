@@ -1,6 +1,12 @@
 /** Published pipeline recipes, shared by the Recipe stage and the wizard. */
 
 export const GOCRYPTFS_RECIPE = {
+  // The published result is a positional consensus, so the recipe names it
+  // explicitly rather than leaving the method to the server's probe (its
+  // reduce thresholds and N-sweep would force positional anyway).
+  autoMethod: false,
+  // One volume master key per gocryptfs mount: "at least 1" key.
+  expectedKeys: 1,
   reduce: {
     alignment: 8,
     block_size: 32,
@@ -49,3 +55,43 @@ export const GOCRYPTFS_RECIPE = {
     exhaustive: false,
   },
 };
+
+/**
+ * Which key family a run targets, for the "Expected keys (at least)" pre-fill.
+ *
+ * Only gocryptfs is a recipe card; TLS 1.3 and SSH are implied by the oracle
+ * the analyst armed (a pcap is always a TLS session; the bundled
+ * ``tls13_stub`` example; the ``ssh-kdf-consistency`` format oracle).
+ */
+export type ExpectedKeysRecipe = "gocryptfs" | "tls13" | "ssh";
+
+/**
+ * The minimum key count each target implies:
+ * - gocryptfs: the one volume master key.
+ * - TLS 1.3: the client + server application traffic secrets (exporter,
+ *   handshake, key-update and ECH secrets are extra, never required).
+ * - SSH: one key per direction; a rekey adds more.
+ */
+export const EXPECTED_KEYS_BY_RECIPE: Record<ExpectedKeysRecipe, number> = {
+  gocryptfs: 1,
+  tls13: 2,
+  ssh: 2,
+};
+
+/** The oracle identity a run is configured with, as far as the form knows it. */
+export interface OracleIdentity {
+  pcapPath?: string | null;
+  /** Uploaded/example oracle file name, or ``format:<kind>`` for a format oracle. */
+  filename?: string | null;
+  formatKind?: string | null;
+}
+
+/** The target an oracle implies, or ``null`` when it says nothing about the key count. */
+export function recipeForOracle(oracle: OracleIdentity): ExpectedKeysRecipe | null {
+  if (oracle.pcapPath?.trim()) return "tls13";
+  const name = `${oracle.formatKind ?? ""} ${oracle.filename ?? ""}`.toLowerCase();
+  if (name.includes("gocryptfs")) return "gocryptfs";
+  if (name.includes("tls13") || name.includes("tls1.3") || name.includes("tls_1_3")) return "tls13";
+  if (name.includes("ssh")) return "ssh";
+  return null;
+}

@@ -134,7 +134,9 @@ export interface AnalysisCandidatesRequest {
    * Override the variance floor.
    *
    * The request builder leaves this field unset. The server uses a floor
-   * of 0 with an explicit class filter and 3000 without one.
+   * of 0 with an explicit class filter and, without one, a floor derived
+   * from the dump count N (``default_floor_for_n``: N<=5 -> 0, 10 -> 500,
+   * 20 -> 1500, 30/40 -> 2000, >=50 -> 2500, interpolated in between).
    */
   min_variance?: number | null;
   min_region?: number;

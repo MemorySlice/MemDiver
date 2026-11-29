@@ -8,13 +8,19 @@ and can return mean window variance for ranking.
 from __future__ import annotations
 
 import itertools
-from typing import Iterator, List, Sequence, Tuple
+from typing import Any, Iterator, List, Optional, Sequence, Tuple
 
 import numpy as np
 
 from memdiver.core.variance import STRUCTURAL_MAX
 from memdiver.engine.candidate_grid import count_region_grid, iter_region_grid
-from memdiver.engine.candidate_pipeline import MIN_N_FOR_VARIANCE, reduce_search_space
+from memdiver.engine.candidate_pipeline import (
+    MIN_N_FOR_VARIANCE,
+    ORDER_OFFSET,
+    ORDER_VARIANCE,
+    default_floor_for_n,
+    reduce_search_space,
+)
 
 # Below this max per-byte variance there is no high-entropy / crypto component
 # to separate, so a floor would be meaningless -> recommend the never-miss 0.0.
@@ -51,9 +57,12 @@ def recommended_floor(wvar_or_variance: np.ndarray, num_dumps: int) -> float:
     * no detectable crypto component (max positive variance below the
       structural ceiling -- nothing high-entropy to separate).
 
-    Otherwise returns ``compute_phi0(...).phi0`` (already clamped to
-    ``[0, DEFAULT_FLOOR]`` and CV-deflated by finite N). Accepts either the raw
-    per-byte ``variance`` array or a precomputed ``wvar`` sample.
+    Otherwise returns ``compute_phi0(...).phi0`` (CV-deflated by finite N),
+    capped at ``default_floor_for_n(num_dumps)``: the N-scaled default sits
+    below the lowest measured proven-key variance for its N, and the uncapped
+    fit (up to ``DEFAULT_FLOOR``) recommended floors that excluded proven keys
+    in 11 of 25 measured datasets. Accepts either the raw per-byte
+    ``variance`` array or a precomputed ``wvar`` sample.
     """
     # Scalar low-N guard first: never touch (or copy) the array on this path.
     if num_dumps is None or num_dumps < MIN_N_FOR_VARIANCE:
@@ -66,7 +75,8 @@ def recommended_floor(wvar_or_variance: np.ndarray, num_dumps: int) -> float:
     # compute_phi0 already clamps to [0, DEFAULT_FLOOR] and CV-deflates by N.
     from memdiver.engine.auto_floor import compute_phi0
 
-    return float(compute_phi0(nz, num_dumps=num_dumps).phi0)
+    phi0 = float(compute_phi0(nz, num_dumps=num_dumps).phi0)
+    return min(phi0, default_floor_for_n(num_dumps))
 
 
 def iter_candidates(
@@ -165,6 +175,25 @@ class PairMembership:
             yield key // self._scale, key % self._scale
 
 
+def _explicit_floor_kwargs(reduce_kwargs: dict, min_variance: float) -> dict:
+    """Return ``reduce_kwargs`` pinned to the explicit ``min_variance`` floor.
+
+    ``order="variance"`` makes :func:`reduce_search_space` force its floor to
+    0, so a caller's ``order`` would otherwise override the floor this
+    enumeration was asked for. That silently turned auto-floor's default-floor
+    membership pass into a second maximal pass, and every escalation hit was
+    then labelled ``RECOVERED`` (a floor-too-high key included). A positive
+    floor therefore enumerates in ``offset`` order; the region SET is the same
+    for every order at a fixed floor, only its listing order differs. A zero
+    floor keeps the caller's order untouched, so the maximal pass (and its
+    candidate tie order) stays byte-identical to before.
+    """
+    rk = {**reduce_kwargs, "min_variance": min_variance}
+    if min_variance > 0 and rk.get("order") == ORDER_VARIANCE:
+        rk["order"] = ORDER_OFFSET
+    return rk
+
+
 def enumerate_maximal(
     variance: np.ndarray,
     reference_data: bytes,
@@ -175,6 +204,7 @@ def enumerate_maximal(
     *,
     min_variance: float = 0.0,
     compute_wvar: bool = True,
+    regions_sink: Optional[List[Any]] = None,
 ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Return ``(offsets, sizes, wvar)`` for the reduce-at-``min_variance`` grid.
 
@@ -184,9 +214,13 @@ def enumerate_maximal(
     ``compute_wvar=False`` when only the (offset,size) pairs are needed (e.g.
     the default-floor set used purely for membership): the returned ``wvar`` is
     then an empty array, skipping a full-length cumsum over the variance array.
+    A *regions_sink* list receives the reduced regions (each with its rank
+    ``score``) the windows were enumerated from.
     """
-    rk = {**reduce_kwargs, "min_variance": min_variance}
+    rk = _explicit_floor_kwargs(reduce_kwargs, min_variance)
     red = reduce_search_space(variance, reference_data, num_dumps, **rk)
+    if regions_sink is not None:
+        regions_sink.extend(red.regions)
     dump_len = len(reference_data)
     # STREAMED, not materialised: pre-count with the closed form, then fill one
     # flat int64 buffer straight from the generator. The eager

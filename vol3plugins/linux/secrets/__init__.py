@@ -17,6 +17,8 @@ What lives here
   cipher, which the caller passes in.
 * ``chacha``        -- ChaCha20, HChaCha20, Poly1305 and (X)ChaCha20-Poly1305, pure Python only:
   the no-library tier of the gocryptfs format oracle (XChaCha vaults).
+* ``gocryptfs_vault`` -- gocryptfs derived (live) keys: EME filename en/decryption, name
+  evidence bits, AES-256 key from a 240-byte enc/dec schedule, vault reading, block-0 open.
 * ``keyscan``       -- the stdlib scan core of ``memdiver.keyscan``: AES key schedules (natural and
   word-swapped) and ChaCha20 states found without a protocol; proof class D, role unknown.
 * ``x25519``        -- RFC 7748 X25519 (WireGuard static and ephemeral keys), clamping.

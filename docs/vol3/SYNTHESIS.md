@@ -111,6 +111,11 @@ available. A target without usable thread registers reports
 `thread.no_thread_context`. A frame that cannot be found is counted as
 `anchor_not_on_stack`.
 
+For a Windows x64 process in a full image (`--pid` / `--comm`), it uses the
+saved user trap frame of each thread: the frame at `KTHREAD.InitialStack`
+minus `sizeof(_KTRAP_FRAME)`, else `KTHREAD.TrapFrame`, counted only when
+`SegCs` is 0x33 (64-bit user mode).
+
 The learner requires thread registers for every source. It keeps common
 paths that reach the expected key without another candidate passing the
 entropy prefilter. It prefers frame-relative anchors and ranks by
@@ -126,6 +131,19 @@ sets. The verification used stock Volatility 2.27.0 and 2.28.2.
 The Linux v2b and v2c OpenSSH checks also proved both directions,
 including held-out sessions, using process extracts with thread context
 for learning and full images for verification.
+
+On 2026-11-29, held-out synthesis also held on four Windows 10 x64 22H2
+OpenSSH captures, whose keys sit in NT-heap LFH blocks: a plugin learned on
+three minidumps proved both directions of the held-out fourth, on its `.msl`
+and, with `--pid`, on the full Windows x64 image that holds the four
+processes (claim `C-XOS2`). Where the heap-bounded and window stages find no
+path, the thread-stack search runs as the last fallback; value-rooted paths
+are used where they hold. A plugin learned on Windows x64 sources inlines a
+compact Windows adapter (VAD mappings named with `/`, module names compared
+without case, thread registers from the trap frames), so module- and
+value-rooted paths resolve on the image as on the `.msl`. A plugin learned on
+non-x86_64 sources (Windows 11 arm64) leaves the adapter out, since stock
+Volatility reads no Windows ARM64 full image.
 
 Reserved locator kinds (`yara`, `artifact_window`, `aes_schedule`, `pubkey_adjacency`, `kernel_struct`) are rejected as not implemented rather than silently ignored.
 
@@ -163,6 +181,14 @@ The oracle's own source (a module of `oracles/formats/`) is copied verbatim into
 At load time a small runtime re-hashes each block and executes it in its own module only if the hash matches. A judge can copy one `.py` file to a machine that has Volatility 3 and nothing else.
 
 The oracle contract is strict: standard-library imports only at module level; no relative imports, no `__file__`; any third-party backend imported lazily with a fallback.
+
+Oracle modules and the runtime are always inlined whole, so their block hash is the `sha256sum` of the repository file. A crypto primitive (`vol3plugins/linux/secrets/<name>.py`) keeps only the top-level definitions the plugin can reach: a definition is dropped when no oracle, other primitive, the runtime or a plugin template names it (as a name, an attribute or an identifier-shaped string), and a module that looks itself up by name (`globals()`) is never cut. An AES key-schedule proof needs four functions of `aes.py`, so an AES ssh plugin is about 35 KB smaller. Each kept line range of a cut primitive is pinned by its own header line inside the block:
+
+```text
+# memdiver part aes.py:155-241 sha256=<hex>
+```
+
+`sed -n '155,241p' aes.py | sha256sum` prints that hash, and `memdiver.oracles.embed_parts.verify_parts` checks every part of a block against a primitives directory, so drift of an embedded line is reported. `oracle_bundle(recipe, minimal=False)` inlines every primitive whole, as before.
 
 ### Crypto backend chain
 

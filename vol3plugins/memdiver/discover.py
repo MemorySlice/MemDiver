@@ -5,6 +5,7 @@ Usage::
     vol -p <vol3plugins> -f image.lime -s <isf dir> memdiver.discover --comm dropbear --residue
     vol -p <vol3plugins> -f image.lime -s <isf dir> memdiver.discover --pid 11642 11653 11664
     vol -p <vol3plugins> -f a.msl memdiver.discover --peer b.msl c.msl
+    vol -p <vol3plugins> -f win10_x64.raw memdiver.discover --pid 9212 796 6128 5996
     vol -p <vol3plugins> -f image.lime -s <isf dir> memdiver.discover --comm dropbear \\
         --residue --synthesize-dir ./plugins
 
@@ -29,15 +30,23 @@ Rows (one table, ``Row`` says which kind):
   peers the 0-based dump index or the dump's PID; default the last member -- proves it)
   into DIR, never overwriting; the row reports the file and whether it proved.
 * ``refused``: a named reason, never a traceback: ``memdiver_not_installed``,
-  ``no_selection``, ``no_kernel``, ``image_not_a_file``, ``too_few_dumps``,
+  ``no_selection``, ``no_kernel``, ``non_linux_kernel``, ``image_not_a_file``, ``too_few_dumps``,
   ``peer_not_found``, ``peer_needs_msl``, ``output_exists``, ``synthesize_needs_one_group``,
-  or a MemDiver refusal code (``discover.*``, ``sibling_diff.*``).
+  ``group_needs_linux``, or a MemDiver refusal code (``discover.*``, ``sibling_diff.*``).
 
 Selection: ``--comm`` (several names after ONE ``--comm``: one discovery each), ``--pid``
 (the members as given) or ``--group N`` -- the selection of ``memdiver.sibling_diff``.
 On a ``.msl`` slice the members are the slice and its peers (dump mode): ``--peer b.msl
 c.msl`` -- several paths after ONE ``--peer`` (Volatility keeps only the last of a REPEATED
 list option).
+
+On a Windows x64 image the selected processes (``--pid`` as one group, else one group per
+``--comm`` name) are first written as ``.msl`` slices into a temporary directory (the
+``memdiver.extract`` Windows path, :mod:`windows_msl`) and discovered in dump mode, as
+``--peer`` slices are (the ``key`` rows carry each slice's process PID and image name); the
+directory is removed afterwards. ``--group N`` has no Windows
+meaning (refusal ``group_needs_linux``); ``--include-parent`` is ignored with a warning
+(``include_parent_needs_linux``); fewer than two extracted members: ``too_few_dumps``.
 
 **Needs MemDiver** (``pip install memdiver``), imported only inside ``run()``. The image
 path and the ISF are taken from this Volatility run, as ``memdiver.sibling_diff`` does.
@@ -47,13 +56,14 @@ Import rule of this directory: standard library, ``volatility3`` and sibling mod
 import logging
 import os
 import shutil
+import tempfile
 from typing import Any, Dict, List, Optional, Tuple
 
-from volatility3.framework import interfaces, renderers
+from volatility3.framework import exceptions, interfaces, renderers
 from volatility3.framework.configuration import requirements
 from volatility3.framework.renderers import format_hints
 
-from . import process_scope
+from . import extract, process_scope
 from .sibling_diff import Refusal, image_location, isf_location, selections
 
 vollog = logging.getLogger(__name__)
@@ -63,6 +73,9 @@ MEMDIVER_MISSING = "memdiver_not_installed"
 DEFAULT_SYNTH_NAME = "memdiver_discovered"
 #: The temporary directory ``synthesize_vol3_plugin`` emits into without a case.
 SYNTH_TEMP_PREFIX = "memdiver_vol3_synth_"
+#: The temporary directory the Windows path extracts its member slices into.
+WINDOWS_SLICES_PREFIX = "memdiver_discover_windows_"
+INCLUDE_PARENT_NEEDS_LINUX = "include_parent_needs_linux"
 COLUMNS = [("Row", str), ("Status", str), ("Group", str), ("PID", int), ("COMM", str),
            ("VA", format_hints.Hex), ("Length", int), ("Label", str), ("Proven", bool),
            ("Oracle", str), ("Rank", str), ("Source", str), ("Detail", str)]
@@ -174,10 +187,61 @@ def synthesis_row(payload: Dict[str, Any], directory: str, name: str) -> Tuple:
     return plugin_row(group, "written", target, bool(result.get("proven")), detail)
 
 
+# --- Windows images: member slices for dump mode -------------------------------------------
+
+def windows_groups(pids: Optional[List[int]], comms: Optional[List[str]]
+                   ) -> List[Tuple[List[int], List[str]]]:
+    """``(pids, comms)`` of each discovery on a Windows image: the pids as one group, else
+    one group per distinct ``--comm`` name (as :func:`sibling_diff.selections` does)."""
+    if pids:
+        return [([int(p) for p in pids], [])]
+    return [([], [name]) for name in dict.fromkeys(comms or []) if name]
+
+
+def label_slice_members(payload: Dict[str, Any],
+                        slices: Dict[str, Tuple[int, str]]) -> Dict[str, Any]:
+    """Name the dump-mode members of extracted slices: ``process_pid`` / ``comm`` from
+    *slices* (``{path: (pid, name)}``) where the producer left them empty (dump mode
+    numbers its members 0..N-1)."""
+    for member in payload.get("members", []):
+        known = slices.get(os.path.abspath(str(member.get("path") or "")))
+        if known is None:
+            continue
+        if member.get("process_pid") is None:
+            member["process_pid"] = known[0]
+        if not member.get("comm"):
+            member["comm"] = known[1]
+    return payload
+
+
+def extract_slices(context, config, pids: List[int], comms: List[str],
+                   directory: str) -> Dict[str, Tuple[int, str]]:
+    """Write the selected Windows processes as ``.msl`` slices into *directory*; return
+    ``{path: (pid, name)}`` (pid order). Unselectable or unreadable members are logged and
+    left out."""
+    members, refusals = extract.windows_members(context, config, pids, comms)
+    for row in refusals:
+        if row[1] == process_scope.NO_WINDOWS_KERNEL:
+            raise Refusal(row[1], row[8])
+        vollog.warning("%s: %s (%s)", PLUGIN, row[8], row[1])
+    paths: Dict[str, Tuple[int, str]] = {}
+    for member in members:
+        target = os.path.join(directory, extract.msl_name(member))
+        try:
+            extract.write_windows_member(context, config, member, target)
+        except (ValueError, OSError, exceptions.InvalidAddressException) as err:
+            vollog.warning("%s: pid %d not extracted (%s): %s", PLUGIN, member["pid"],
+                           extract.EXTRACT_FAILED, err)
+            continue
+        paths[os.path.abspath(target)] = (member["pid"], member["comm"])
+    return paths
+
+
 # --- the Volatility side --------------------------------------------------------------------
 
 class Discover(interfaces.plugins.PluginInterface):
-    """Proves keys from memory alone over a sibling group / N slices (needs MemDiver)."""
+    """Proves keys from memory alone over a sibling group / N slices (needs MemDiver);
+    on a Windows image over slices extracted from the selected processes."""
 
     _required_framework_version = (2, 0, 0)
     _version = (1, 0, 0)
@@ -225,6 +289,9 @@ class Discover(interfaces.plugins.PluginInterface):
         return bool(self.context.layers[base].metadata.get("msl"))
 
     def _image_source(self) -> Tuple[str, Optional[str]]:
+        refusal = process_scope.non_linux_refusal(self.context, self.config)
+        if refusal is not None:
+            raise Refusal(*refusal)
         if process_scope.kernel_module(self.context, self.config) is None:
             raise Refusal("no_kernel", "needs a Linux image with symbols (-f image.lime and "
                                        "-s <ISF dir>) or a .msl slice with --peer")
@@ -276,12 +343,43 @@ class Discover(interfaces.plugins.PluginInterface):
         if not pids and not comms and group is None:
             raise Refusal("no_selection", "select the sibling group: --comm NAME, --pid PID "
                                           "PID ... or --group N")
+        if process_scope.is_windows_image(self.context, self.config):
+            return self._windows_calls(common, pids, comms, group)
         image, isf = self._image_source()
         if isf:
             common.setdefault("synth_options", {"symbol_dirs": [os.path.dirname(isf)]})
         return [dict(common, image_path=image, isf=isf, include_parent=bool(
             self.config.get("include_parent")), **selection)
             for selection in selections(comms, pids, group)]
+
+    def _windows_calls(self, common: Dict[str, Any], pids, comms,
+                       group) -> List[Dict[str, Any]]:
+        """Dump-mode calls over slices extracted from a Windows image (one per group)."""
+        if group is not None:
+            raise Refusal(extract.GROUP_NEEDS_LINUX, "--group N indexes Linux sibling groups "
+                                                     "(fork lineage); on a Windows image "
+                                                     "select the members with --pid / --comm")
+        if self.config.get("include_parent"):
+            vollog.warning("%s: --include-parent ignored (%s): a Windows image has no Linux "
+                           "listener lineage", PLUGIN, INCLUDE_PARENT_NEEDS_LINUX)
+        self._scratch = tempfile.mkdtemp(prefix=WINDOWS_SLICES_PREFIX)
+        calls = []
+        for group_pids, group_comms in windows_groups(pids, comms):
+            slices = extract_slices(self.context, self.config, group_pids, group_comms,
+                                    tempfile.mkdtemp(dir=self._scratch))
+            if len(slices) < 2:
+                raise Refusal("too_few_dumps", "a differential needs >= 2 processes; %d of "
+                                               "%s extracted" % (len(slices),
+                                                                 group_pids or group_comms))
+            self._slices.update(slices)
+            calls.append(dict(common, dump_paths=list(slices)))
+        return calls
+
+    def _drop_scratch(self) -> None:
+        scratch = getattr(self, "_scratch", None)
+        if scratch:
+            shutil.rmtree(scratch, ignore_errors=True)
+            self._scratch = None
 
     def _check_synthesis(self, calls: List[Dict[str, Any]]) -> None:
         directory = self.config.get("synthesize_dir", None)
@@ -297,27 +395,33 @@ class Discover(interfaces.plugins.PluginInterface):
     # -- run
 
     def _rows(self) -> List[Tuple]:
+        self._slices: Dict[str, Tuple[int, str]] = {}
         try:
             from memdiver.app.tools_discover import discover_keys_result
             from memdiver.core.service_errors import CapabilityError
         except ImportError as err:
             raise Refusal(MEMDIVER_MISSING, "MemDiver is not installed (%s): pip install "
                                             "memdiver" % err)
-        calls = self._calls()
-        self._check_synthesis(calls)
-        rows: List[Tuple] = []
-        for call in calls:
-            try:
-                payload = discover_keys_result(on_progress=_log_progress, **call).payload
-            except CapabilityError as err:
-                rows.append(refusal_row(getattr(err, "code", None) or "capability_error",
-                                        str(err), call.get("comm") or "-"))
-                continue
-            rows += payload_rows(payload)
-            if call.get("synthesize"):
-                rows.append(synthesis_row(payload, self.config["synthesize_dir"],
-                                          self._synth_name()))
-        return rows
+        try:
+            calls = self._calls()
+            self._check_synthesis(calls)
+            rows: List[Tuple] = []
+            for call in calls:
+                try:
+                    payload = label_slice_members(
+                    discover_keys_result(on_progress=_log_progress, **call).payload,
+                    self._slices)
+                except CapabilityError as err:
+                    rows.append(refusal_row(getattr(err, "code", None) or "capability_error",
+                                            str(err), call.get("comm") or "-"))
+                    continue
+                rows += payload_rows(payload)
+                if call.get("synthesize"):
+                    rows.append(synthesis_row(payload, self.config["synthesize_dir"],
+                                              self._synth_name()))
+            return rows
+        finally:
+            self._drop_scratch()
 
     def run(self):
         try:

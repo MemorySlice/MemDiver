@@ -353,7 +353,8 @@ def test_cli_maps_argv_to_producer_kwargs(producer, dumps, tmp_path, capsys):
     (kw,) = producer
     assert kw["dump_paths"] == dumps and kw["oracle_kind"] == "gocryptfs-gcm"
     assert (kw["oracle_sample_path"], kw["oracle_params"]) == ("/vault", {"x": 1})
-    assert (kw["emit_template"], kw["plugin_name"], kw["emit"]) == ("proven", "plug", True)
+    # No --emit / --no-emit: "not given" (None), resolved by the producer.
+    assert (kw["emit_template"], kw["plugin_name"], kw["emit"]) == ("proven", "plug", None)
     assert kw["key_sizes"] == [32, 16] and kw["reduce_kwargs"] == {"min_variance": 100.0}
     assert (kw["escalate"], kw["exhaustive"], kw["nsweep_n_values"]) == (False, False, [2, 3])
     assert json.loads(out_file.read_text())["verdict_label"] == "Absent"
@@ -366,8 +367,10 @@ def test_cli_defaults(producer, dumps, tmp_path, capsys):
                                        "--oracle", "/o.py"])
     _cmd_pipeline(args)
     (kw,) = producer
+    # Unset flags reach the producer as None ("not given"); it resolves them
+    # (DEFAULT_ESCALATE / plugin on for the positional method).
     assert (kw["emit_template"], kw["escalate"], kw["emit"], kw["reduce_kwargs"]) == (
-        "anchor", True, True, None)
+        "anchor", None, None, None)
     assert kw["nsweep_n_values"] is None and kw["oracle_path"] == "/o.py"
 
 

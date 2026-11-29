@@ -122,7 +122,7 @@ The positive control uses the dataset's recorded answer key, so it proves the or
 :alt: Live pipeline run dashboard with funnel chart, stage timings, and live oracle log
 :align: center
 
-Stages: `consensus` → `search_reduce` → `brute_force`, then the optional `escalate`, `nsweep`, and `emit_plugin`. The **Reduction funnel** shows candidates surviving each step (Raw → Variance → Aligned → Entropy → Candidates → Verified); the live log streams oracle hits, and **Verified hits** rows offer **Open in hex**.
+Stages: `consensus` → `search_reduce` → `brute_force`, then the optional `escalate`, `nsweep`, and `emit_plugin`. Candidates are reduced in `rank` order and escalation is on by default; it runs when brute force verifies no key, or fewer distinct keys than the expected minimum, and every additional key it verifies is merged into `escalate/hits.json`, the run's final hit set. The **Reduction funnel** shows candidates surviving each step (Raw → Variance → Aligned → Entropy → Candidates → Verified); the live log streams oracle hits, and **Verified hits** rows offer **Open in hex**.
 ```
 
 ### Android Scudo heaps across cold boots
@@ -134,6 +134,10 @@ After an Android cold boot Scudo has placed every heap chunk somewhere else, so 
 - **Scudo chunk verdicts** replaces the funnel: every chunk of the reference gets one verdict and counts as kept, dropped or *not judged*. A chunk whose signature is absent from another run was never compared, so it is not judged rather than ruled out. Warnings about the scan appear below the table.
 
 The method stops at brute-force. **Volatility 3 plugin generation is not supported yet with it**, because a plugin is built from the per-byte variance around a hit and this method compares whole chunks across runs instead of byte positions. The N-sweep, escalation and Refine need the positional consensus for the same reason.
+
+### Windows heap across processes
+
+Separate Windows processes place their heap blocks at different addresses, so the positional consensus does not line up across them. When every dump is a Windows `.msl` with a parsed heap, the Thresholds step shows **These look like Windows heap dumps** with **Use Windows heap method**; the method is also selectable as **Windows heap (processes)** under **Reduction method**. It pairs segment-heap and NT-heap blocks by signature and content, needs `.msl` dumps from at least two processes, and dump 1 is the reference. **Windows heap block verdicts** replaces the funnel, and heap areas the parser cannot decode are listed as not judged with a readable reason. As with Scudo, the method stops at brute-force: no plugin generation, N-sweep, escalation or Refine. See [Windows heap blocks across processes](heap.md#windows-heap-blocks-across-processes).
 
 ## Pipeline — results
 

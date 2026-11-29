@@ -11,6 +11,7 @@ from memdiver.core.service_errors import (
     ErrorCategory,
     FileNotFoundServiceError,
 )
+from memdiver.engine.candidate_pipeline import DEFAULT_CANDIDATE_ORDER
 
 from ._pipeline_heap import checked_heap_policy, load_heap_beside
 from ._progress import _emit, _experiment_check_cancelled, _progress_bridge
@@ -58,13 +59,13 @@ def search_reduce(
     alignment: int = 8,
     block_size: int = 32,
     density_threshold: float = 0.5,
-    min_variance: float = 3000.0,
+    min_variance: Optional[float] = None,
     entropy_window: int = 32,
     entropy_threshold: float = 4.5,
     min_region: int = 16,
     max_region: int = 0,
     classes: Optional[Sequence[str]] = None,
-    order: str = "offset",
+    order: str = DEFAULT_CANDIDATE_ORDER,
     max_returned: int = DEFAULT_MAX_RETURNED_REGIONS,
     key_file: Optional[str] = None,
     passphrase: Optional[str] = None,
@@ -86,7 +87,12 @@ def search_reduce(
     policies require more input. The user-data policy also requires a
     supported allocator.
 
-    Apply byte classes along with the configured variance floor.
+    Apply byte classes along with the configured variance floor. Without
+    an explicit *min_variance* the floor scales with *num_dumps*
+    (``default_floor_for_n``), or is zero when classes are named; the result
+    reports it as ``min_variance_effective`` with ``min_variance_source``.
+    The default ``rank`` order keeps the floor and lists the strongest
+    regions first; ``offset`` keeps the floor in offset order.
     Variance order disables that floor. The returned region list is
     limited to the highest-ranked rows in the requested order. The
     saved candidates file includes every selected region.
@@ -156,7 +162,10 @@ def search_reduce(
           msg=f"{len(result.regions)} regions",
           extra={"num_regions": len(result.regions),
                  "stages": result.stages.to_dict(),
-                 "fallback_entropy_only": result.fallback_entropy_only})
+                 "fallback_entropy_only": result.fallback_entropy_only,
+                 # The floor actually applied, so a UI needn't fetch candidates.json.
+                 "min_variance_effective": result.thresholds["min_variance"],
+                 "min_variance_source": result.thresholds["min_variance_source"]})
     inline, truncated = _bounded_regions(payload["regions"], max_returned)
     reduced = {
         "candidates_path": str(candidates_path),
@@ -164,6 +173,8 @@ def search_reduce(
         "stages": result.stages.to_dict(),
         "fallback_entropy_only": result.fallback_entropy_only,
         "recommended_floor": recommended,
+        "min_variance_effective": result.thresholds["min_variance"],
+        "min_variance_source": result.thresholds["min_variance_source"],
         "regions": inline,
         "regions_returned": len(inline),
         "regions_truncated": truncated,

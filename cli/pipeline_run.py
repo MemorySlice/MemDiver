@@ -7,13 +7,28 @@ script, ``--oracle-kind`` format oracle, or ``--pcap``) -> consensus ->
 search-reduce -> brute-force -> escalate -> emit. Prints the payload as JSON
 (stdout, or ``-o FILE``) and a verdict line on stderr. Exit code: 0 Recovered /
 Floor too high, 2 Absent, 3 Inconclusive or no verdict.
+
+``--method windows_heap`` reduces Windows process dumps by heap block and
+``--method go_heap`` Go process dumps by heap slot instead of a positional
+consensus; ``--method auto`` (the default) picks one from the dumps
+(:mod:`memdiver.app.pipeline_method`) and the stderr line says which.
+``memdiver pipeline suggest-method DUMP...`` says what ``auto`` would pick
+(:func:`memdiver.app.tools_pipeline_windows.suggest_pipeline_method`).
 """
 
 import argparse
 import sys
 from typing import Any, Dict
 
-from ._shared import add_force_memory_argument, add_mixed_ok_argument, emit, output_parent_parser
+from memdiver.app.vocabulary import (
+    CANDIDATE_ORDERS,
+    DEFAULT_ESCALATE,
+    PIPELINE_METHOD_CHOICES,
+    WINHEAP_ALLOCATOR_CHOICES,
+)
+
+from ._shared import (HEAP_POLICY_CHOICES, add_force_memory_argument, add_mixed_ok_argument,
+                      emit, output_parent_parser)
 
 _REDUCE_FLAGS = (("alignment", int), ("block_size", int), ("density_threshold", float),
                  ("min_variance", float), ("entropy_window", int),
@@ -21,7 +36,7 @@ _REDUCE_FLAGS = (("alignment", int), ("block_size", int), ("density_threshold", 
 
 
 def add_pipeline_parser(sub) -> None:
-    """Register the ``pipeline <action>`` group (one action: ``run``)."""
+    """Register the ``pipeline <action>`` group (``run``, ``suggest-method``)."""
     from .vol3 import _key_value
 
     group = sub.add_parser("pipeline", help="The differential pipeline in one command")
@@ -52,24 +67,73 @@ def add_pipeline_parser(sub) -> None:
     _add_stage_arguments(run)
     add_force_memory_argument(run)
     add_mixed_ok_argument(run)
+    suggest = actions.add_parser(
+        "suggest-method", parents=[output_parent_parser()],
+        help="Show the pipeline method --method auto picks for N dumps",
+        description="Probes the dumps read-only and names the method --method auto "
+                    "picks: windows_heap when every dump is a native .msl of a "
+                    "Windows process with a parsed segment / NT heap, go_heap for a "
+                    "Go process cohort with readable runtime metadata, else "
+                    "positional, with the reason. Informational: exit 0 either way.")
+    suggest.add_argument("dumps", nargs="+", help="Dump files or directories")
 
 
 def _add_stage_arguments(run: argparse.ArgumentParser) -> None:
+    method = run.add_argument_group("method")
+    method.add_argument("--method", choices=PIPELINE_METHOD_CHOICES, default=None,
+                        help="auto (default): picked from the dumps (positional unless "
+                             "they are a Windows heap or Go heap cohort, and always "
+                             "positional when a positional-only flag is given); "
+                             "positional: a positional consensus, then search-reduce; "
+                             "windows_heap: Windows heap blocks paired by signature; "
+                             "go_heap: Go heap slots paired by span (heap methods: "
+                             "first dump = reference; no N-sweep, region filter, reduce "
+                             "flags, escalation or plugin)")
+    method.add_argument("--heap-allocator", choices=WINHEAP_ALLOCATOR_CHOICES,
+                        default="auto", dest="heap_allocator",
+                        help="Windows heap parser hint for --method windows_heap")
     reduce = run.add_argument_group("search-reduce (default: the producer's)")
     for name, kind in _REDUCE_FLAGS:
         reduce.add_argument(f"--{name.replace('_', '-')}", type=kind, dest=name)
+    reduce.add_argument("--order", choices=CANDIDATE_ORDERS, default=None,
+                        help="Candidate order (default rank: the floor stays and the "
+                             "strongest candidates come first; offset keeps the floor "
+                             "in offset order; variance drops the floor)")
+    reduce.add_argument("--heap-policy", choices=HEAP_POLICY_CHOICES, default=None,
+                        dest="heap_policy",
+                        help="off | annotate | mask | user_data. Default: user_data when "
+                             "the variance floor resolves to 0 on a ptmalloc2 / golang / cpython "
+                             "/ segment_heap / nt_heap reference heap, backed by a "
+                             "fallback over the removed candidates when keys are "
+                             "missing; else annotate. An explicit value always wins")
     bf = run.add_argument_group("brute force")
     bf.add_argument("--key-sizes", default="32", help="Comma-separated key sizes in bytes")
     bf.add_argument("--stride", type=int, default=1)
     bf.add_argument("--jobs", type=int, default=0, help="0 = auto")
     bf.add_argument("--first-hit", action="store_true", help="Stop at the first verified hit")
-    bf.add_argument("--no-escalate", action="store_true",
-                    help="No floor-free escalation after a miss (no verdict then)")
+    # Default None = not given: the producer resolves it (DEFAULT_ESCALATE for
+    # --method positional, off for windows_heap, where an explicit --escalate
+    # is refused).
+    bf.add_argument("--escalate", action=argparse.BooleanOptionalAction,
+                    default=None,
+                    help=f"Floor-free escalation after a miss or too few keys "
+                         f"({'on' if DEFAULT_ESCALATE else 'off'} by default; "
+                         "--no-escalate turns it off, no verdict after a miss then; "
+                         "refused with a heap --method)")
+    bf.add_argument("--expected-keys", type=int, default=None, metavar="N",
+                    help="At least N distinct keys are expected; escalate also when "
+                         "brute force verified fewer, and keep every additional key "
+                         "the escalation verifies (default: escalate only on no hit)")
     bf.add_argument("--escalate-budget", type=int, dest="escalate_oracle_budget",
                     help="Cap on oracle calls during escalation")
     bf.add_argument("--n-values", help="Comma-separated N values: also run the N-sweep")
     ep = run.add_argument_group("emit")
-    ep.add_argument("--no-emit", action="store_true", help="Skip the plugin")
+    # Default None = not given: on for --method positional, off for windows_heap
+    # (where an explicit --emit is refused).
+    ep.add_argument("--emit", action=argparse.BooleanOptionalAction, default=None,
+                    help="Generate the Volatility 3 plugin (default for --method "
+                         "positional; --no-emit skips it; refused with a heap "
+                         "--method)")
     ep.add_argument("--template", choices=("anchor", "proven"), default="anchor",
                     dest="emit_template",
                     help="anchor: variance-anchor plugin; proven: a plugin that proves "
@@ -89,6 +153,10 @@ def pipeline_run_kwargs(args: argparse.Namespace, dump_paths: list) -> Dict[str,
     """Producer kwargs; the producer's defaults stay where a flag was not given."""
     reduce = {name: getattr(args, name) for name, _ in _REDUCE_FLAGS
               if getattr(args, name) is not None}
+    if getattr(args, "order", None) is not None:
+        reduce["order"] = args.order
+    if getattr(args, "heap_policy", None) is not None:
+        reduce["heap_policy"] = args.heap_policy
     return {
         "dump_paths": dump_paths, "output_dir": args.output_dir,
         "oracle_path": args.oracle_path, "oracle_config_path": args.oracle_config_path,
@@ -97,19 +165,26 @@ def pipeline_run_kwargs(args: argparse.Namespace, dump_paths: list) -> Dict[str,
         "pcap_path": args.pcap_path, "tls_client_random": args.tls_client_random,
         "reduce_kwargs": reduce or None, "key_sizes": _int_list(args.key_sizes),
         "stride": args.stride, "jobs": args.jobs, "exhaustive": not args.first_hit,
-        "escalate": not args.no_escalate,
+        "escalate": args.escalate,
         "escalate_oracle_budget": args.escalate_oracle_budget,
+        "expected_keys": getattr(args, "expected_keys", None),
         "nsweep_n_values": _int_list(args.n_values) if args.n_values else None,
-        "emit": not args.no_emit, "emit_template": args.emit_template,
+        "emit": args.emit, "emit_template": args.emit_template,
         "plugin_name": args.plugin_name, "hit_index": args.hit_index,
         "variance_threshold": args.variance_threshold, "region_filter": args.region_filter,
         "force_memory": args.force_memory, "mixed_ok": args.mixed_ok,
+        "method": getattr(args, "method", None),
+        "heap_allocator": getattr(args, "heap_allocator", "auto"),
     }
 
 
 def _cmd_pipeline(args: argparse.Namespace) -> int:
-    if getattr(args, "pipeline_action", None) != "run":
-        print("usage: memdiver pipeline run DUMP DUMP ... --output-dir DIR --oracle ...",
+    action = getattr(args, "pipeline_action", None)
+    if action == "suggest-method":
+        return _cmd_pipeline_suggest_method(args)
+    if action != "run":
+        print("usage: memdiver pipeline run DUMP DUMP ... --output-dir DIR --oracle ...\n"
+              "       memdiver pipeline suggest-method DUMP DUMP ...",
               file=sys.stderr)
         return 1
     from memdiver.app.tools_pipeline_run import pipeline_run
@@ -119,7 +194,28 @@ def _cmd_pipeline(args: argparse.Namespace) -> int:
     payload = pipeline_run(**pipeline_run_kwargs(args, _locate_key_dump_paths(args.dumps)))
     label = payload["verdict_label"] or "no verdict"
     print(f"memdiver pipeline run: {label} ({payload['verdict_reason']}); "
-          f"hits={payload['verified_count']} plugin={payload['plugin_path']}",
+          f"hits={payload['verified_count']} plugin={payload['plugin_path']} "
+          f"method={payload.get('method_effective')} ({payload.get('method_source')})",
           file=sys.stderr)
+    for warning in payload.get("warnings") or []:
+        print(f"memdiver pipeline run: warning: {warning['message']}", file=sys.stderr)
     emit(args, payload)
     return int(payload["exit_code"])
+
+
+def _cmd_pipeline_suggest_method(args: argparse.Namespace) -> int:
+    """Show the method ``--method auto`` picks for the dumps (informational).
+
+    Routes through :func:`memdiver.app.tools_pipeline_windows.suggest_pipeline_method`
+    (the MCP ``suggest_pipeline_method`` tool and the web method suggestion use
+    it too); prints the JSON (stdout or ``-o``) and the suggestion on stderr.
+    """
+    from memdiver.app.tools_pipeline_windows import suggest_pipeline_method
+
+    from .pipeline import _locate_key_dump_paths
+
+    payload = suggest_pipeline_method(_locate_key_dump_paths(args.dumps))
+    print(f"memdiver pipeline suggest-method: {payload['method']} ({payload['reason']})",
+          file=sys.stderr)
+    emit(args, payload)
+    return 0

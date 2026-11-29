@@ -4,7 +4,7 @@ import { render, screen } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import "@/i18n";
 
-import { CLASSIFICATION_BASIS_MIXED } from "@/api/diagnostics";
+import { CLASSIFICATION_BASIS_MIXED, PRIVATE_MEMORY_NOT_COMPARABLE } from "@/api/diagnostics";
 import { useDumpStore, type DumpEntry } from "@/stores/dump-store";
 import { useConsensusStore } from "@/stores/consensus-store";
 import { useAppStore } from "@/stores/app-store";
@@ -65,5 +65,25 @@ describe("DumpList consensus classification-basis warning", () => {
   it("shows nothing when the consensus reported no diagnostics", () => {
     render(<DumpList />);
     expect(screen.queryByTestId("classification-basis-warning")).not.toBeInTheDocument();
+  });
+});
+
+describe("DumpList consensus private-memory warning", () => {
+  it("shows the localized percentage sentence from the consensus diagnostics", () => {
+    useConsensusStore.setState({
+      diagnostics: [
+        {
+          code: PRIVATE_MEMORY_NOT_COMPARABLE,
+          message: "english",
+          severity: "warning",
+          details: { dropped_fraction: 0.4237 },
+        },
+      ],
+    });
+    render(<DumpList />);
+    const banner = screen.getByTestId("diagnostic-warnings");
+    expect(banner).toHaveAttribute("data-scope", "consensus");
+    expect(banner).toHaveTextContent("42.4% of captured bytes were dropped");
+    expect(banner).not.toHaveTextContent("english");
   });
 });

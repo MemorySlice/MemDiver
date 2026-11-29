@@ -86,6 +86,18 @@ def module_is_unique(module: Any) -> bool:
     )
 
 
+#: ``derived-state`` encoding of a candidate that IS the word-swapped key.
+SWAPPED_CANDIDATE_ENCODING = "swapped-candidate"
+
+#: Memory keys of a format oracle's verify ctx (``oracle_memory.oracle_context``).
+_MEMORY_CTX_KEYS = ("find", "read", "readable")
+
+
+def proves_from_memory(module: Any) -> bool:
+    """Whether a format proves from memory alone: ``SAMPLE_KIND`` is exactly ``"none"``."""
+    return str(getattr(module, "SAMPLE_KIND", "")) == "none"
+
+
 def describe_format(kind: str) -> Dict[str, Any]:
     """Static facts about one format: lengths, cost, evidence, uniqueness."""
     module = format_module(kind)
@@ -126,6 +138,7 @@ class FormatOracleAdapter:
         self._verdict_type = OracleVerdict
         self._oracle = module.build_oracle(dict(params or {}), bytes(sample))
         self._ctx = dict(ctx or {})
+        self._proves_from_memory = proves_from_memory(module)
         self.candidate_lengths = tuple(
             getattr(self._oracle, "candidate_lengths", None) or module.CANDIDATE_LENGTHS
         )
@@ -134,11 +147,55 @@ class FormatOracleAdapter:
         self.sample_size = len(sample)
         self.last_verdict: Any = None
 
+    @property
+    def built(self) -> Any:
+        """The format module's built oracle (read its ``chain`` / ``protocol`` / ``role``)."""
+        return self._oracle
+
+    @property
+    def needs_memory_context(self) -> bool:
+        """Whether this oracle proves from memory alone and has no memory to search yet.
+
+        The format declares the first part (``SAMPLE_KIND == "none"``, see the
+        format contract); the second is a static ``ctx`` without ``find`` /
+        ``read`` / ``readable`` (a caller that already supplied memory keeps it).
+        """
+        return self._proves_from_memory and not any(
+            key in self._ctx for key in _MEMORY_CTX_KEYS)
+
+    def bind_memory_context(self, memory_ctx: Dict[str, Any]) -> None:
+        """Merge a memory context (``oracle_memory.oracle_context``) into the verify ctx.
+
+        The memory keys win over a static ctx of the same name, as in a
+        generated plugin, where the run-time keys are merged over ``oracle.ctx``.
+        """
+        self._ctx = {**self._ctx, **memory_ctx}
+
     def verify(self, candidate: bytes) -> bool:
         """``True`` only for a ``proven`` verdict; :attr:`last_verdict` keeps the rest."""
         verdict = self._judge(candidate)
         self.last_verdict = verdict
         return verdict.proven
+
+    def canonical_key(self, candidate: bytes) -> Optional[bytes]:
+        """The natural key bytes the last ``proven`` verdict of *candidate* names.
+
+        ``None`` unless the proof says the candidate is a stored copy of
+        another key: ``derived-state`` proves a window by the
+        ``swapped-candidate`` encoding alone when the window holds the key
+        word-swapped (libtomcrypt's ``rk[]``), so the natural key is
+        ``swap_words(candidate)``. Read right after :meth:`verify` of the
+        same candidate.
+        """
+        verdict = self.last_verdict
+        if verdict is None or not verdict.proven:
+            return None
+        encodings = tuple((verdict.derived or {}).get("encodings") or ())
+        if encodings != (SWAPPED_CANDIDATE_ENCODING,):
+            return None
+        from memdiver.vol3plugins.linux.secrets.aes import swap_words
+
+        return swap_words(bytes(candidate))
 
     def _judge(self, candidate: Any) -> Any:
         from memdiver.oracles import verdict_from

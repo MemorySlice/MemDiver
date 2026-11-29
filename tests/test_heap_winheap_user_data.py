@@ -5,7 +5,7 @@ FREE_DATA, i.e. flagged ``freed``); every allocator-metadata class -- segment
 heap header, page-segment header (page-range descriptors), VS / LFH subsegment
 headers, VS chunk headers and free links, the metadata heap, the NT ``_HEAP``
 header, HEAP_ENTRY headers, NT free links and LFH UserBlocks headers -- is
-dropped. Both kinds pass the ``user_data`` allocator gate; golang stays refused;
+dropped. Both kinds pass the ``user_data`` allocator gate; jemalloc stays refused;
 the segment heap is reduce-ready (since 2026-11-21), the NT heap is not.
 """
 
@@ -172,7 +172,7 @@ def test_nt_lfh_userblocks_header_and_block_headers_are_dropped(open_image):
     header = layout.chunk_at(sub["user"])
     assert header.bin == "nt_lfh_userdata_header"
     assert _kept_bytes(layout, header.va, header.size) == 0
-    busy = layout.chunk_at(sub["user"] + sub["fao"] + 3 * sub["stride"])
+    busy = layout.chunk_at(sub["user"] + sub["fao"] + 3 * sub["stride"] + 8)
     assert busy.state is ChunkState.IN_USE
     assert _kept_bytes(layout, busy.va, busy.header_len) == 0
     assert _kept(layout, busy.user_va, busy.user_len)
@@ -180,7 +180,7 @@ def test_nt_lfh_userblocks_header_and_block_headers_are_dropped(open_image):
 
 def test_nt_lfh_freed_block_payload_is_kept_as_free_data(open_image):
     layout, sub = _nt_lfh_layout(open_image)
-    free = layout.chunk_at(sub["user"] + sub["fao"] + sub["stride"])
+    free = layout.chunk_at(sub["user"] + sub["fao"] + sub["stride"] + 8)
     assert free.state is ChunkState.FREE
     assert _roles(layout, free.user_va, free.user_len) == {HeapRole.FREE_DATA}
 
@@ -238,20 +238,21 @@ def test_user_data_policy_is_accepted_for_the_windows_heaps(allocators):
     assert _pipeline_heap.heap_inputs_from_consensus(cm, "user_data") == (_USER_RUNS, "chunks")
 
 
-def test_golang_is_still_refused_next_to_a_windows_heap():
-    assert "golang" not in _pipeline_heap.USER_DATA_ALLOCATORS
+def test_jemalloc_is_still_refused_next_to_a_windows_heap():
+    # Was golang, which became user_data-ready on 2026-11-29.
+    assert "jemalloc" not in _pipeline_heap.USER_DATA_ALLOCATORS
     with pytest.raises(CapabilityError) as exc:
-        _pipeline_heap.heap_inputs_from_consensus(_cm("segment_heap", "golang"), "user_data")
+        _pipeline_heap.heap_inputs_from_consensus(_cm("segment_heap", "jemalloc"), "user_data")
     assert exc.value.category == ErrorCategory.PRECONDITION
-    assert "golang" in str(exc.value)
+    assert "jemalloc" in str(exc.value)
 
 
-def test_only_the_segment_heap_is_reduce_ready():
+def test_both_windows_heaps_are_reduce_ready():
     # user_data is an explicit opt-in; a session reduce ("auto") still only
     # resolves to the reduce-ready allocators.
     # Was ("cpython", "ptmalloc2") with neither Windows kind reduce-ready: the
-    # segment heap became reduce-ready on 2026-11-21; nt_heap stays out until a
-    # real NT-primary process is checked.
+    # segment heap became reduce-ready on 2026-11-21, nt_heap on 2026-11-29
+    # once four real NT-primary ssh.exe processes were checked (8/8 keys kept).
     ready = _pipeline_heap.reduce_ready_allocators()
-    assert ready == ("cpython", "ptmalloc2", "segment_heap")
-    assert "nt_heap" not in ready
+    # golang (priority 60, first) is reduce-ready since 2026-11-29 too.
+    assert ready == ("golang", "cpython", "ptmalloc2", "segment_heap", "nt_heap")

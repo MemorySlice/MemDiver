@@ -42,6 +42,7 @@ Scan target
   space only), in process virtual addresses.
   ``--comm NAME [NAME ...]`` adds every task of that name (one per address
   space: threads share an ``mm``), e.g. all sessions of a forking server.
+@@WINDOWS_DOC@@
 * otherwise: the PHYSICAL memory layer beneath the kernel/top layer (e.g. the
   LiME layer, so offsets are physical addresses and container headers are not
   scanned); a flat file with no memory layer is scanned as the file itself.
@@ -792,6 +793,7 @@ class @@CLASS_NAME@@(interfaces.plugins.PluginInterface):
         return found
 
     def _process_layers(self, pids, comms=()):
+@@WINDOWS_PROCESS_LAYERS@@
         if self._kernel_module() is None:
             return []
         kernel = self.config["kernel"]
@@ -1597,4 +1599,5 @@ def locator_name(locator):
     return "anchor" if locator["kind"] == "anchor_regex" else locator["kind"]
 
 
+@@WINDOWS_RUNTIME@@
 @@THREAD_RUNTIME@@@@BUNDLE@@

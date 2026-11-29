@@ -56,10 +56,13 @@ def test_recommended_floor_no_signal_returns_zero():
 
 # ── recommended_floor: matches compute_phi0 above threshold ───────────
 def test_recommended_floor_matches_compute_phi0_above_threshold():
+    # At N=50 the N-table cap (2500) sits above this fit, so the fit is
+    # returned unchanged; at N=20 the cap (1500) wins over the ~1613 fit.
     sample = _diluted_sample()
-    rf = recommended_floor(sample, num_dumps=20)
-    assert rf == compute_phi0(sample, num_dumps=20).phi0
+    rf = recommended_floor(sample, num_dumps=50)
+    assert rf == compute_phi0(sample, num_dumps=50).phi0
     assert 1500.0 < rf < DEFAULT_FLOOR
+    assert recommended_floor(sample, num_dumps=20) == 1500.0
 
 
 def test_recommended_floor_accepts_wvar_or_variance():

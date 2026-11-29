@@ -36,7 +36,12 @@ from memdiver.api.models import MemoryOverrideFields, MixedCohortFields, RegionF
 from memdiver.api.region_filter_resolution import request_region_filter
 from memdiver.api.services.task_manager import TERMINAL_STATUSES
 from memdiver.app.pipeline.pipeline_runner import get_pipeline_stages
-from memdiver.app.vocabulary import HeapPolicyName
+from memdiver.app.vocabulary import (
+    DEFAULT_CANDIDATE_ORDER,
+    DEFAULT_ESCALATE,
+    CandidateOrderName,
+    HeapPolicyName,
+)
 from memdiver.core.service_errors import CapabilityError, ErrorCategory
 from memdiver.engine.brute_force import DEFAULT_NEIGHBORHOOD_PAD
 
@@ -54,8 +59,12 @@ class ReduceParams(BaseModel):
     alignment: int = 8
     block_size: int = 32
     density_threshold: float = 0.5
-    min_variance: float = 3000.0
-    order: Literal["offset", "variance"] = "offset"
+    #: ``None`` (default): the floor scales with the dump count
+    #: (``default_floor_for_n``). A number is used as given.
+    min_variance: Optional[float] = None
+    #: ``rank`` (default): floor kept, strongest candidates first. ``offset``:
+    #: floor kept, offset order. ``variance``: floor forced to 0.
+    order: CandidateOrderName = DEFAULT_CANDIDATE_ORDER
     entropy_window: int = 32
     entropy_threshold: float = 4.5
     min_region: int = 16
@@ -63,8 +72,11 @@ class ReduceParams(BaseModel):
     #: (``heap_roles.npz``; see ``engine.candidate_heap``). Forwarded to
     #: ``tools_pipeline.search_reduce``; "mask" without heap roles fails the
     #: run with a PRECONDITION error. The nsweep / escalate / auto-floor reduce
-    #: paths have no heap roles and drop it (``pipeline_runner``).
-    heap_policy: HeapPolicyName = "annotate"
+    #: paths have no heap roles and drop it (``pipeline_runner``). ``None``
+    #: (not given): ``user_data`` when the floor resolves to 0 on a
+    #: user-data-ready allocator, else ``annotate``
+    #: (``app.pipeline.heap_policy_auto``); an explicit value always wins.
+    heap_policy: Optional[HeapPolicyName] = None
 
 
 class BruteForceParams(BaseModel):
@@ -92,6 +104,36 @@ class ScudoParams(BaseModel):
     """
 
     allocator: Literal["scudo", "auto"] = "auto"
+
+
+class WindowsHeapParams(BaseModel):
+    """Select the Windows heap-block comparison method.
+
+    ``auto`` detects the heap kind per dump; ``segment_heap`` / ``nt_heap``
+    force a parser (each still composes the other kind's blocks).
+    """
+
+    allocator: Literal["auto", "segment_heap", "nt_heap"] = "auto"
+
+
+class GoHeapParams(BaseModel):
+    """Select the Go heap-slot comparison method (``app.goheap_reduce``).
+
+    Go heap slots of separately started processes are paired by span, then
+    by anchor label, then by block signature; live and freed slots alike.
+    """
+
+    allocator: Literal["auto", "golang"] = "auto"
+
+
+#: ``PipelineRunRequest.method``: ``auto`` (or unset) picks from the dumps.
+PipelineRunMethod = Literal["auto", "positional", "windows_heap", "go_heap", "scudo"]
+
+
+class MethodSuggestionRequest(BaseModel):
+    """Dumps to probe for ``POST /api/pipeline/method-suggestion``."""
+
+    dump_paths: List[str] = Field(min_length=1, max_length=500)
 
 
 class EmitParams(BaseModel):
@@ -168,9 +210,31 @@ class PipelineRunRequest(RegionFilterFields, MemoryOverrideFields, MixedCohortFi
     brute_force: BruteForceParams = Field(default_factory=BruteForceParams)
     nsweep: Optional[NSweepParams] = None
     emit: Optional[EmitParams] = None
-    escalate: bool = False
+    #: On by default (``DEFAULT_ESCALATE``); ``false`` turns the floor-free
+    #: fall-through off. It runs when brute force verifies no key, or fewer
+    #: distinct keys than ``expected_keys``.
+    escalate: bool = DEFAULT_ESCALATE
     escalate_oracle_budget: Optional[int] = None
+    #: The MINIMUM number of distinct keys the run should find ("at least N").
+    #: Fewer verified keys trigger escalation, which then keeps every
+    #: additional key it verifies. ``None`` keeps the old trigger (escalate
+    #: only on zero verified hits).
+    expected_keys: Optional[int] = Field(
+        default=None, ge=1,
+        description=("At least this many distinct keys are expected. Escalation "
+                     "also runs when brute force verified fewer, and keeps every "
+                     "additional distinct key it verifies (not just the missing "
+                     "count). Unset: escalate only when brute force verified no key."))
     scudo: Optional[ScudoParams] = None
+    #: The Windows heap-block method; mutually exclusive with ``scudo``.
+    windows_heap: Optional[WindowsHeapParams] = None
+    #: The Go heap-slot method; mutually exclusive with the other two.
+    go_heap: Optional[GoHeapParams] = None
+    #: The reduction method. Unset or ``auto``: a method params object above
+    #: selects it, else ``app.pipeline_method`` picks one from the dumps
+    #: (``positional`` whenever a positional-only option is set). The run
+    #: summary records ``method_effective`` / ``method_source`` / ``method_reason``.
+    method: Optional[PipelineRunMethod] = None
     # ``region_filter`` / ``session_name`` come from ``RegionFilterFields``:
     # the analysis-time region view filter for the consensus stage
     # (``"heap,stack"``; ``.msl`` sources only), normalised to the
@@ -212,6 +276,13 @@ class PipelineRunResponse(BaseModel):
     status: str
     #: ``None`` for a pcap-oracle run (there is no BYO oracle file to hash).
     oracle_sha256: Optional[str] = None
+    #: The reduction method the run uses, resolved before the job is submitted
+    #: (``app.pipeline_method``): the same record the run summary carries at
+    #: ``done``, announced up front so a client can lay out the run's stages
+    #: (a heap method has no separate consensus stage) before any event.
+    method_effective: Optional[str] = None
+    method_source: Optional[str] = None
+    method_reason: Optional[str] = None
 
 
 # ------------------------------------------------------------------
@@ -311,8 +382,9 @@ def _build_worker_params(
         worker["nsweep"] = nsweep_dict
     if request.emit is not None:
         worker["emit"] = request.emit.model_dump()
-    worker["escalate"] = request.escalate
+    worker["escalate"] = _escalates(request)
     worker["escalate_oracle_budget"] = request.escalate_oracle_budget
+    worker["expected_keys"] = request.expected_keys
     # Memory-budget override for the consensus stage (runner reads
     # ``params["force_memory"]`` and forwards it as the producer's ``force=``).
     worker["force_memory"] = request.force_memory
@@ -320,6 +392,10 @@ def _build_worker_params(
     worker["mixed_ok"] = request.mixed_ok
     if request.scudo is not None:
         worker["scudo"] = request.scudo.model_dump()
+    if request.windows_heap is not None:
+        worker["windows_heap"] = request.windows_heap.model_dump()
+    if request.go_heap is not None:
+        worker["go_heap"] = request.go_heap.model_dump()
     if request.image_extraction is not None:
         inputs = [entry for entry in request.image_extraction if not entry.excluded]
         if [entry.artifact for entry in inputs] != request.source_paths or any(entry.pid is None or entry.failed for entry in inputs):
@@ -328,41 +404,125 @@ def _build_worker_params(
     return worker
 
 
-def _refuse_invalid_scudo_run(request: PipelineRunRequest) -> None:
-    """Reject unsupported options before submitting a Scudo chunk comparison."""
-    from memdiver.app.tools_pipeline_android import (
-        PLUGIN_UNSUPPORTED_CODE,
-        PLUGIN_UNSUPPORTED_MESSAGE,
-        UNSUPPORTED_OPTION_CODE,
-        _validate_scudo_dumps,
-    )
+#: ``(method, request field)`` of the heap-block methods.
+_HEAP_METHOD_FIELDS = (("scudo", "scudo"), ("windows_heap", "windows_heap"),
+                       ("go_heap", "go_heap"))
+_HEAP_METHOD_PARAMS = {"scudo": ScudoParams, "windows_heap": WindowsHeapParams,
+                       "go_heap": GoHeapParams}
 
-    if request.emit is not None:
-        raise CapabilityError(
-            PLUGIN_UNSUPPORTED_MESSAGE,
-            category=ErrorCategory.INVALID_INPUT,
-            code=PLUGIN_UNSUPPORTED_CODE,
-        )
-    unsupported = [
+
+def _uses_heap_blocks(request: PipelineRunRequest) -> bool:
+    """The request selects a heap-block method (Android Scudo, Windows or Go heap)."""
+    return any(getattr(request, field) is not None for _m, field in _HEAP_METHOD_FIELDS)
+
+
+def _escalates(request: PipelineRunRequest) -> bool:
+    """Escalation is requested and applicable (the heap-block methods have none).
+
+    Escalation descends a positional variance floor over ``variance.npy``. The
+    Scudo and Windows heap methods build no positional consensus, so there is
+    nothing to escalate along, and their verdict partition is already
+    floor-free: the default-on escalation is silently off for them, and an
+    explicit ``escalate: true`` is refused (``_positional_only_options``).
+    """
+    return request.escalate and not _uses_heap_blocks(request)
+
+
+def _positional_only_options(request: PipelineRunRequest) -> List[str]:
+    """Names of the requested options that only mean something positionally."""
+    return [
         name
         for name, requested in (
             ("nsweep", request.nsweep is not None),
-            ("escalate", request.escalate),
+            # Only an EXPLICIT request: escalation is on by default, and a
+            # heap-block method simply runs without it (``_escalates``).
+            ("escalate", "escalate" in request.model_fields_set and request.escalate),
             ("region_filter", request_region_filter(request) is not None),
             ("reduce", bool(request.reduce.model_fields_set)),
         )
         if requested
     ]
-    if unsupported:
+
+
+def _refuse_heap_block_options(request: PipelineRunRequest, *, method: str) -> None:
+    """Refuse a plugin request and every positional-only option, by name.
+
+    The refusal itself is shared with the library / CLI / MCP ``pipeline_run``
+    (``app.heap_block_options``), so every surface answers with one code and
+    message.
+    """
+    from memdiver.app.heap_block_options import refuse_heap_block_options
+
+    refuse_heap_block_options(method, plugin=request.emit is not None,
+                              options=_positional_only_options(request))
+
+
+def _requested_method(request: PipelineRunRequest) -> Optional[str]:
+    """The explicitly requested method, ``None`` for auto; refuses a conflict.
+
+    A run selects at most one method: two heap params objects, or a ``method``
+    naming another method than the params object given, are refused.
+    """
+    given = [m for m, field in _HEAP_METHOD_FIELDS if getattr(request, field) is not None]
+    named = request.method if request.method not in (None, "auto") else None
+    methods = sorted(set(given) | ({named} if named else set()))
+    if len(methods) > 1:
         raise CapabilityError(
-            "the Android Scudo method compares whole heap chunks and has no "
-            f"positional consensus, so these options do not apply: "
-            f"{', '.join(unsupported)}",
+            f"choose one pipeline method: {' and '.join(methods)} were both given",
             category=ErrorCategory.INVALID_INPUT,
-            code=UNSUPPORTED_OPTION_CODE,
-            details={"options": unsupported},
+            code="pipeline.method_conflict",
+            details={"methods": methods},
         )
+    return methods[0] if methods else None
+
+
+def _resolve_method(request: PipelineRunRequest) -> tuple:
+    """``(request with its method's params set, method record)`` (``app.pipeline_method``)."""
+    from memdiver.app.pipeline_method import resolve_pipeline_method
+
+    options = _positional_only_options(request)
+    if request.emit is not None:
+        options = ["plugin", *options]
+    choice = resolve_pipeline_method(_requested_method(request), request.source_paths,
+                                     positional_options=options)
+    method = choice["method_effective"]
+    if method in _HEAP_METHOD_PARAMS and getattr(request, method) is None:
+        request = request.model_copy(update={method: _HEAP_METHOD_PARAMS[method]()})
+    return request, choice
+
+
+def _refuse_invalid_scudo_run(request: PipelineRunRequest) -> None:
+    """Reject unsupported options before submitting a Scudo chunk comparison."""
+    from memdiver.app.tools_pipeline_android import _validate_scudo_dumps
+
+    _refuse_heap_block_options(request, method="scudo")
     _validate_scudo_dumps(
+        request.source_paths,
+        request.source_paths[0],
+        request.brute_force.key_sizes,
+        request.mixed_ok,
+    )
+
+
+def _refuse_invalid_go_heap_run(request: PipelineRunRequest) -> None:
+    """Reject unsupported options before submitting a Go heap-slot comparison."""
+    from memdiver.app.goheap_reduce import validate_go_heap_dumps
+
+    _refuse_heap_block_options(request, method="go_heap")
+    validate_go_heap_dumps(
+        request.source_paths,
+        request.source_paths[0],
+        request.brute_force.key_sizes,
+        request.mixed_ok,
+    )
+
+
+def _refuse_invalid_windows_heap_run(request: PipelineRunRequest) -> None:
+    """Reject unsupported options before submitting a Windows heap-block comparison."""
+    from memdiver.app.tools_pipeline_windows import validate_windows_heap_dumps
+
+    _refuse_heap_block_options(request, method="windows_heap")
+    validate_windows_heap_dumps(
         request.source_paths,
         request.source_paths[0],
         request.brute_force.key_sizes,
@@ -433,8 +593,13 @@ def run_pipeline_endpoint(request: PipelineRunRequest):
                 detail=f"source path not found: {p}",
             )
 
+    request, method_record = _resolve_method(request)
     if request.scudo is not None:
         _refuse_invalid_scudo_run(request)
+    if request.windows_heap is not None:
+        _refuse_invalid_windows_heap_run(request)
+    if request.go_heap is not None:
+        _refuse_invalid_go_heap_run(request)
 
     # Seed the UI progress stages from the real pipeline registry (in
     # execution order) rather than a hardcoded literal, so a stage added via
@@ -444,10 +609,11 @@ def run_pipeline_endpoint(request: PipelineRunRequest):
     # ``state.emit_params``); every other (always-enabled) stage is kept.
     optional_stage_present = {
         # A seeded stage that never runs would stay "pending" for the whole run.
-        "consensus": request.scudo is None,
+        "consensus": not _uses_heap_blocks(request),
         "nsweep": request.nsweep is not None,
         "emit_plugin": request.emit is not None,
-        "escalate": request.escalate,
+        # Escalation needs an oracle FILE; a pcap run never reaches it.
+        "escalate": _escalates(request) and bool(request.oracle_id),
     }
     stage_names = [
         stage.name
@@ -461,6 +627,7 @@ def run_pipeline_endpoint(request: PipelineRunRequest):
         task_root=manager.artifact_store.root,
         oracle_config=oracle_config,
     )
+    worker_params.update(method_record)
     record = manager.submit(
         kind="pipeline",
         params=worker_params,
@@ -471,7 +638,26 @@ def run_pipeline_endpoint(request: PipelineRunRequest):
         task_id=record.task_id,
         status=record.status.value,
         oracle_sha256=oracle_sha256,
+        **method_record,
     )
+
+
+@router.post("/method-suggestion")
+async def suggest_method_endpoint(body: MethodSuggestionRequest):
+    """The method a run left on ``auto`` picks for these dumps (``windows_heap``,
+    ``go_heap`` or ``positional``).
+
+    Informational and read-only: every dump must be readable under the read-path
+    policy and exist, then the heap probe runs off the event loop.
+    """
+    from memdiver.api.path_policy import admit_read_path
+    from memdiver.app.tools_pipeline_windows import suggest_pipeline_method
+
+    paths = [str(admit_read_path(path)) for path in body.dump_paths]
+    for path in paths:
+        if not Path(path).is_file():
+            raise HTTPException(status_code=400, detail=f"dump not found: {path}")
+    return await asyncio.to_thread(suggest_pipeline_method, paths)
 
 
 @router.post("/auto-floor")
@@ -633,6 +819,7 @@ async def refine_consensus(task_id: str, body: RefineRequest):
     import numpy as np
 
     from memdiver.app.composition import open_dump
+    from memdiver.app.pipeline.escalation_hits import final_hits_path
     from memdiver.app.tools_fields import infer_fields_result
     from memdiver.core.variance import WelfordVariance
     from memdiver.engine.vol3_emit import PLUGIN_STATIC_THRESHOLD
@@ -694,7 +881,8 @@ async def refine_consensus(task_id: str, body: RefineRequest):
 
         # Extract neighborhood slices for known hits
         hit_neighborhoods: List[Dict[str, Any]] = []
-        hits_path = state_path.parent.parent / "brute_force" / "hits.json"
+        # The run's final hit set (escalate/hits.json when the escalation added keys).
+        hits_path = final_hits_path(state_path.parent.parent)
         if hits_path.exists():
             hits_data = json.loads(hits_path.read_text())
             for hit in hits_data.get("hits", []):

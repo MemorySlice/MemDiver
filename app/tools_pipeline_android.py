@@ -50,14 +50,22 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 from memdiver.core.service_errors import (
     CapabilityError,
     ErrorCategory,
-    FileNotFoundServiceError,
-    UnsupportedFormatError,
 )
 from memdiver.core.service_result import Diagnostic, Severity
 
 from ._progress import _emit, _experiment_check_cancelled
+from .heap_block_reduce import (
+    CANDIDATES_FILENAME,
+    ESTIMATE_STRIDE,
+    SKIP_REASONS,
+    MethodLabels,
+    count_windows,
+    refuse_truncated,
+    stage_end_extra,
+    translate_regions,
+    validate_block_dumps,
+)
 from .key_material import has_key_material, key_material_kwargs
-from .tools_consensus import _single_cohort
 from .tools_pipeline import _dump_json, _ensure_dir
 
 logger = logging.getLogger("memdiver.app.tools_pipeline_android")
@@ -81,10 +89,6 @@ __all__ = [
     "UNSUPPORTED_OPTION_CODE",
     "WRONG_ALLOCATOR_CODE",
 ]
-
-#: Name of the artifact written into ``output_dir`` -- the same file name
-#: ``search_reduce`` writes, because it is the same contract.
-CANDIDATES_FILENAME = "candidates.json"
 
 #: ``source`` stamped into the artifact, so a reader can tell a Scudo-mode
 #: ``search-reduce`` output from a positional (Welford) ``search-reduce`` one.
@@ -130,81 +134,20 @@ _BUDGET_SUGGESTIONS = (
     "force to override."
 )
 
-#: Why a kept chunk did not become a region. Each is a translation guard that
-#: should never fire on an intact capture; a non-zero count is reported.
-SKIP_NOT_CAPTURED = "not_captured"
-SKIP_NOT_CONTIGUOUS = "not_contiguous"
-SKIP_BYTES_MISMATCH = "bytes_mismatch"
-_SKIP_REASONS = (SKIP_NOT_CAPTURED, SKIP_NOT_CONTIGUOUS, SKIP_BYTES_MISMATCH)
+#: The method's name in refusals; the shared helpers namespace its codes.
+_LABELS = MethodLabels(
+    prefix="scudo", title="the Scudo method",
+    msl_reason="the Scudo scan needs their region table and VAS map")
 
-#: brute-force's grid step the window estimate is quoted for (every offset).
-_ESTIMATE_STRIDE = 1
+#: Historical names of the shared translation guards and window step.
+SKIP_NOT_CAPTURED, SKIP_NOT_CONTIGUOUS, SKIP_BYTES_MISMATCH = SKIP_REASONS
+_SKIP_REASONS = SKIP_REASONS
+_ESTIMATE_STRIDE = ESTIMATE_STRIDE
 
 
 # --------------------------------------------------------------------------
 # Input validation
 # --------------------------------------------------------------------------
-
-
-def _validated_key_sizes(key_sizes: Sequence[int]) -> Tuple[int, ...]:
-    try:
-        sizes = tuple(int(k) for k in key_sizes)
-    except (TypeError, ValueError) as exc:
-        raise CapabilityError(
-            f"key_sizes must be positive integers: {exc}",
-            category=ErrorCategory.INVALID_INPUT, code=INVALID_KEY_SIZES_CODE,
-        ) from exc
-    if not sizes or any(k <= 0 for k in sizes):
-        raise CapabilityError(
-            f"key_sizes must be one or more positive integers, got {list(sizes)}",
-            category=ErrorCategory.INVALID_INPUT, code=INVALID_KEY_SIZES_CODE)
-    return tuple(sorted(set(sizes)))
-
-
-def _require_distinct_msl_files(paths: Sequence[str]) -> None:
-    """Validate the native MSL paths and reject duplicates.
-
-    Resolve paths before checking for duplicates. Including the same
-    capture twice would incorrectly count its chunks as shared evidence.
-    """
-    from memdiver.core.dump_source import open_dump
-
-    seen: Dict[Path, str] = {}
-    for raw in paths:
-        path = Path(raw)
-        if not path.is_file():
-            raise FileNotFoundServiceError(f"dump not found: {raw}",
-                                           code=DUMP_NOT_FOUND_CODE)
-        resolved = path.resolve()
-        if resolved in seen:
-            raise CapabilityError(
-                f"the same dump is named twice ({seen[resolved]} and {raw}); "
-                "a dump compared with itself makes its own per-run values look "
-                "shared, so they would be dropped. Name every run once.",
-                category=ErrorCategory.INVALID_INPUT, code=DUPLICATE_DUMPS_CODE)
-        seen[resolved] = raw
-        # Constructing a source only probes the magic; nothing is opened.
-        fmt = getattr(open_dump(path), "format_name", "")
-        if fmt != "msl":
-            raise UnsupportedFormatError(
-                f"{raw} is a {fmt or 'unrecognised'} dump; the Scudo method "
-                "reads native .msl dumps only (the Scudo scan needs their "
-                "region table and VAS map)", code=NOT_MSL_CODE)
-
-
-def _reference_index(paths: Sequence[str], reference_path: str) -> int:
-    """Return the reference dump's index among the resolved input paths.
-
-    Raise :class:`FileNotFoundServiceError` if the reference is absent.
-    """
-    target = Path(reference_path).resolve()
-    for i, raw in enumerate(paths):
-        if Path(raw).resolve() == target:
-            return i
-    raise FileNotFoundServiceError(
-        f"reference dump is not one of the named dumps: {reference_path}; "
-        "the reference must be part of the consensus it is reduced against",
-        code=REFERENCE_NOT_IN_DUMPS_CODE)
 
 
 def _validate_scudo_dumps(
@@ -220,38 +163,7 @@ def _validate_scudo_dumps(
 
     :raises CapabilityError: on the refusals named in the module docstring.
     """
-    paths = [str(p) for p in dump_paths]
-    if len(paths) < 2:
-        raise CapabilityError(
-            f"Need at least 2 dumps to build a consensus, got {len(paths)}",
-            category=ErrorCategory.INVALID_INPUT, code=TOO_FEW_DUMPS_CODE)
-    sizes = _validated_key_sizes(key_sizes)
-    _require_distinct_msl_files(paths)
-    ref_index = _reference_index(paths, reference_path)
-    return sizes, ref_index, _single_cohort(paths, mixed_ok)
-
-
-def _refuse_truncated(source: Any, reference_path: str) -> None:
-    """Refuse a reference whose ``read_all()`` offsets drift from the VAS map.
-
-    ``brute-force`` slices windows out of ``read_all()``, which concatenates
-    :meth:`MslReader.run_span` bytes per captured run; ``va_to_vas_offset``
-    advances by each run's NOMINAL length. The two agree exactly when every run
-    holds all its bytes. A container truncated mid-payload breaks that, and
-    every region behind the short run would point at the wrong bytes.
-    """
-    reader = source.get_reader()
-    index = reader.captured_run_index()
-    short = [run for run in index.runs if reader.run_span(run) != run.length]
-    if short:
-        first = min(short, key=lambda run: run.vas_offset)
-        raise CapabilityError(
-            f"reference dump {reference_path} is truncated: {len(short)} captured "
-            f"run(s) hold fewer bytes than their pages (first at vas offset "
-            f"{first.vas_offset:#x}, VA {first.va_start:#x}), so the flat offsets "
-            "brute-force reads would not line up behind it; re-acquire the dump",
-            category=ErrorCategory.PRECONDITION, code=REFERENCE_TRUNCATED_CODE,
-            details={"short_runs": len(short), "first_vas_offset": first.vas_offset})
+    return validate_block_dumps(dump_paths, reference_path, key_sizes, _LABELS, mixed_ok)
 
 
 def _require_scudo(reference_path: str, allocator: str,
@@ -310,63 +222,6 @@ def _require_scudo(reference_path: str, allocator: str,
 # --------------------------------------------------------------------------
 
 
-def _region_row(verdict: Any, offset: int) -> Dict[str, Any]:
-    """One ``candidates.json`` region. ``offset``/``length`` are all brute-force needs.
-
-    ``mean_variance`` and ``row`` are present only for a chunk paired across
-    the dumps: brute-force ranks its zero-hit ``top_k`` with
-    ``float(region.get("mean_variance", 0.0))``, which an explicit ``null``
-    would crash, and an unpaired chunk has no cross-dump variance to report.
-    """
-    row: Dict[str, Any] = {
-        "offset": int(offset),
-        "length": verdict.length,
-        "va": hex(verdict.va),
-        "signature": verdict.chunk.sig,
-        "selected_as": verdict.verdict,
-    }
-    if verdict.row_key is not None:
-        row["row"] = verdict.row_key
-    if verdict.mean_variance is not None:
-        row["mean_variance"] = round(float(verdict.mean_variance), 2)
-    return row
-
-
-def _translate(source: Any, kept: Sequence[Any]) -> Tuple[List[Dict[str, Any]], Counter]:
-    """``(regions, skipped)``: kept chunks as verified flat ``"vas"`` regions."""
-    regions: List[Dict[str, Any]] = []
-    skipped: Counter = Counter()
-    for verdict in kept:
-        offset = source.va_to_vas_offset(verdict.va)
-        if offset is None:
-            skipped[SKIP_NOT_CAPTURED] += 1
-            continue
-        last = source.va_to_vas_offset(verdict.va + verdict.length - 1)
-        if last != offset + verdict.length - 1:
-            skipped[SKIP_NOT_CONTIGUOUS] += 1
-            continue
-        if source.read_range(offset, verdict.length) != verdict.chunk.data:
-            skipped[SKIP_BYTES_MISMATCH] += 1
-            continue
-        regions.append(_region_row(verdict, offset))
-    regions.sort(key=lambda r: (r["offset"], r["length"]))
-    return regions, skipped
-
-
-def _windows(regions: Sequence[Dict[str, Any]], key_sizes: Sequence[int],
-             dump_len: int) -> int:
-    """Windows brute-force will test over ``regions`` at stride 1.
-
-    The same closed form ``brute-force`` counts its own grid with, so the two
-    numbers cannot drift apart.
-    """
-    from memdiver.engine.candidate_grid import count_region_grid
-
-    return sum(count_region_grid(r["offset"], r["offset"] + r["length"],
-                                 key_sizes, _ESTIMATE_STRIDE, dump_len)
-               for r in regions)
-
-
 def _empty_reason(funnel: Dict[str, Dict[str, int]], total_chunks: int,
                   skipped: Counter) -> str:
     """Describe the first condition that explains an empty candidate list."""
@@ -419,31 +274,6 @@ def _diagnostics(
                     + _empty_reason(funnel, total_chunks, skipped) + ".",
             severity=Severity.INFO, details={"funnel": funnel}))
     return [d.to_dict() for d in out]
-
-
-def _stage_end_extra(summary: Dict[str, Any]) -> Dict[str, Any]:
-    """The summary a live surface needs, without its unbounded detail.
-
-    Stage events sit in a bounded replay ring and cross a process queue, while a
-    real app's not-judged signature list runs to thousands of entries.
-    """
-    not_judged = summary["not_judged"]
-    return {
-        "source": summary["source"],
-        "num_regions": summary["totals"]["regions"],
-        "funnel": summary["funnel"],
-        "totals": summary["totals"],
-        "skipped": summary["skipped"],
-        "consensus": summary["consensus"],
-        "region_scope": summary["region_scope"],
-        "reference_dump": summary["reference_dump"],
-        "num_dumps": summary["N"],
-        "not_judged": {"chunks": not_judged["chunks"], "bytes": not_judged["bytes"]},
-        "diagnostics": [
-            {k: v for k, v in diagnostic.items() if k != "details"}
-            for diagnostic in summary["diagnostics"]
-        ],
-    }
 
 
 # --------------------------------------------------------------------------
@@ -566,8 +396,8 @@ def search_reduce_android(
     with open_dump(Path(reference_path), **km) as source:
         if on_source is not None:
             on_source(source)
-        _refuse_truncated(source, reference_path)
-        regions, skipped = _translate(source, kept)
+        refuse_truncated(source, reference_path, _LABELS)
+        regions, skipped = translate_regions(source, kept)
         dump_len = source.size_for("vas")
 
     missing = [v for v in verdicts if v.verdict == VERDICT_MISSING]
@@ -584,7 +414,7 @@ def search_reduce_android(
         "bytes": sum(r["length"] for r in regions),
         "key_sizes": list(sizes),
         "stride": _ESTIMATE_STRIDE,
-        "windows": _windows(regions, sizes, dump_len),
+        "windows": count_windows(regions, sizes, dump_len),
     }
     diagnostics = _diagnostics(
         funnel=funnel, total_chunks=len(verdicts), num_regions=len(regions),
@@ -620,7 +450,7 @@ def search_reduce_android(
     logger.info("search-reduce[scudo]: %d region(s), %d bytes, %d window(s) -> %s",
                 totals["regions"], totals["bytes"], totals["windows"], candidates_path)
     _emit(on_progress, "stage_end", stage="search_reduce", pct=1.0,
-          msg=f"{len(regions)} regions", extra=_stage_end_extra(summary))
+          msg=f"{len(regions)} regions", extra=stage_end_extra(summary))
     return {
         **summary,
         "candidates_path": str(candidates_path),

@@ -66,17 +66,25 @@ LIMITATIONS (honest, and reported rather than hidden):
 from __future__ import annotations
 
 import logging
-from collections import Counter
-from dataclasses import dataclass
-from typing import Dict, List, Optional, Sequence
+from typing import List
 
-from memdiver.engine.scudo_chunk_consensus import (
-    CONTENT_DYNAMIC_RESIDUE,
-    CONTENT_INVARIANT,
-    CONTENT_SIGNATURE_UNIQUE,
-    ScudoChunk,
-    ScudoChunkConsensus,
+from memdiver.engine.heap_block_verdicts import (
+    KEEP_VERDICTS,
+    NOT_JUDGED_VERDICTS,
+    VERDICT_CONTENT_INVARIANT,
+    VERDICT_CONTENT_SHARED,
+    VERDICT_DYNAMIC_CANDIDATE,
+    VERDICT_DYNAMIC_RESIDUE,
+    VERDICT_EMPTY,
+    VERDICT_MISSING,
+    VERDICT_SIGNATURE_INVARIANT,
+    VERDICT_SIGNATURE_UNIQUE,
+    VERDICTS,
+    ChunkVerdict,
+    classify_blocks,
+    verdict_funnel,
 )
+from memdiver.engine.scudo_chunk_consensus import ScudoChunkConsensus
 
 logger = logging.getLogger("memdiver.engine.scudo_candidates")
 
@@ -103,106 +111,9 @@ __all__ = [
 #: and is independent of the MemDiver package version.
 SCUDO_CANDIDATES_VERSION = "0.1.0"
 
-# --------------------------------------------------------------------------
-# Verdicts. Stable strings: they are written into candidates.json and keyed
-# on by tests and downstream tooling, so the wording of prose may improve but
-# these may not change.
-# --------------------------------------------------------------------------
-
-VERDICT_SIGNATURE_UNIQUE = "signature_unique"
-VERDICT_SIGNATURE_INVARIANT = "signature_unique_invariant"
-VERDICT_DYNAMIC_RESIDUE = "dynamic_residue"
-VERDICT_CONTENT_INVARIANT = "content_invariant"
-VERDICT_DYNAMIC_CANDIDATE = "dynamic_candidate"
-VERDICT_MISSING = "missing"
-VERDICT_EMPTY = "empty"
-VERDICT_CONTENT_SHARED = "content_shared"
-
-#: Every verdict, kept ones first -- the order a funnel is reported in.
-VERDICTS = (
-    VERDICT_SIGNATURE_UNIQUE,
-    VERDICT_DYNAMIC_RESIDUE,
-    VERDICT_DYNAMIC_CANDIDATE,
-    VERDICT_SIGNATURE_INVARIANT,
-    VERDICT_CONTENT_INVARIANT,
-    VERDICT_CONTENT_SHARED,
-    VERDICT_MISSING,
-    VERDICT_EMPTY,
-)
-
-#: The verdicts whose chunks become ``brute-force`` candidate regions.
-KEEP_VERDICTS = frozenset({
-    VERDICT_SIGNATURE_UNIQUE,
-    VERDICT_DYNAMIC_RESIDUE,
-    VERDICT_DYNAMIC_CANDIDATE,
-})
-
-#: Dropped because nothing could be compared -- not because it was ruled out.
-NOT_JUDGED_VERDICTS = frozenset({VERDICT_MISSING})
-
-#: Paired-row ``content_class`` -> verdict. A signature-unique row splits on
-#: its variance (see :func:`_row_verdict`), the other two map directly.
-_ROW_VERDICT = {
-    CONTENT_DYNAMIC_RESIDUE: VERDICT_DYNAMIC_RESIDUE,
-    CONTENT_INVARIANT: VERDICT_CONTENT_INVARIANT,
-}
-
-
-@dataclass(frozen=True)
-class ChunkVerdict:
-    """One reference chunk and the verdict :func:`classify_chunks` gave it.
-
-    ``row_key`` names the aligned row the chunk was paired in -- the bare
-    signature of a signature-unique row, or a ``<sig>#content:<hex>`` /
-    ``<sig>#dynamic`` key -- and is ``None`` for an unpaired chunk.
-    ``mean_variance`` is that row's mean per-byte variance across the dumps
-    (exact, unrounded); an unpaired chunk has no cross-dump variance, so it is
-    ``None`` there rather than a misleading 0.
-    """
-
-    chunk: ScudoChunk
-    verdict: str
-    row_key: Optional[str] = None
-    mean_variance: Optional[float] = None
-
-    @property
-    def kept(self) -> bool:
-        return self.verdict in KEEP_VERDICTS
-
-    @property
-    def va(self) -> int:
-        return self.chunk.user_va
-
-    @property
-    def length(self) -> int:
-        return len(self.chunk.data)
-
-
-def _row_verdict(content_class: str, mean_variance: float) -> str:
-    if content_class == CONTENT_SIGNATURE_UNIQUE:
-        return (VERDICT_SIGNATURE_UNIQUE if mean_variance > 0
-                else VERDICT_SIGNATURE_INVARIANT)
-    try:
-        return _ROW_VERDICT[content_class]
-    except KeyError:
-        raise ValueError(f"unknown aligned-row content_class {content_class!r}") from None
-
-
-def _dynamic_vas(scc: ScudoChunkConsensus, dump_index: int) -> set:
-    """User VAs of ``dump_index``'s dynamic candidates, over every signature.
-
-    Read from the ``content_alignment.per_signature[*].dynamic_candidates``
-    provenance, so the verdicts and the reported consensus cannot disagree
-    about which chunks are dynamic. No content block (nothing was ambiguous)
-    means no dynamic candidates.
-    """
-    out: set[int] = set()
-    if scc.content is None:
-        return out
-    for entry in scc.content.per_signature.values():
-        for cand in entry["dynamic_candidates"][dump_index]:
-            out.add(int(cand["va"], 16))
-    return out
+#: The verdict strings, the rule and :class:`ChunkVerdict` are allocator-agnostic
+#: and live in :mod:`memdiver.engine.heap_block_verdicts`; they are re-exported
+#: here unchanged.
 
 
 def classify_chunks(
@@ -224,57 +135,10 @@ def classify_chunks(
     :raises RuntimeError: when a chunk fits no verdict at all -- an
         inconsistent consensus, never a property of the data.
     """
-    if scc.content is None and scc.ambiguous:
-        raise ValueError(
+    return classify_blocks(
+        scc, dump_index, label="scudo", log=logger,
+        needs_content_message=(
             "classify_chunks needs a content-aligned chunk consensus "
             "(build_chunk_consensus(..., content_alignment=True)); without it "
             "ambiguous signatures were never compared, so their chunks cannot "
-            "be judged")
-    if not 0 <= dump_index < len(scc.per_dump_chunks):
-        raise ValueError(
-            f"dump_index {dump_index} outside the build's "
-            f"{len(scc.per_dump_chunks)} dump(s)")
-
-    rows = {row.user_vas[dump_index]: row for row in scc.signatures}
-    dynamic = _dynamic_vas(scc, dump_index)
-    missing = set(scc.missing)
-    ambiguous = set(scc.ambiguous)
-
-    verdicts: List[ChunkVerdict] = []
-    for chunk in scc.per_dump_chunks[dump_index]:
-        row = rows.get(chunk.user_va)
-        if not chunk.data:
-            verdicts.append(ChunkVerdict(chunk, VERDICT_EMPTY))
-        elif row is not None:
-            verdicts.append(ChunkVerdict(
-                chunk, _row_verdict(row.content_class, row.mean_variance),
-                row_key=row.sig, mean_variance=float(row.mean_variance)))
-        elif chunk.user_va in dynamic:
-            verdicts.append(ChunkVerdict(chunk, VERDICT_DYNAMIC_CANDIDATE))
-        elif chunk.sig in missing:
-            verdicts.append(ChunkVerdict(chunk, VERDICT_MISSING))
-        elif chunk.sig in ambiguous:
-            # Unpaired, not dynamic: its masked content occurs in at least one
-            # other dump (a repeated or partial group) -- not a per-run value.
-            verdicts.append(ChunkVerdict(chunk, VERDICT_CONTENT_SHARED))
-        else:
-            raise RuntimeError(
-                f"chunk {chunk.sig} at {chunk.user_va:#x} in dump {dump_index} "
-                "is neither paired, dynamic, missing nor ambiguous -- the chunk "
-                "consensus is inconsistent")
-    logger.info("search-reduce[scudo]: dump %d: %s", dump_index,
-                dict(Counter(v.verdict for v in verdicts)))
-    return verdicts
-
-
-def verdict_funnel(verdicts: Sequence[ChunkVerdict]) -> Dict[str, Dict[str, int]]:
-    """``{verdict: {"chunks": n, "bytes": b}}`` for every verdict, zeros included.
-
-    Keyed in :data:`VERDICTS` order, so a reader sees the kept buckets first
-    and an empty bucket as an explicit zero rather than an absent key.
-    """
-    out = {v: {"chunks": 0, "bytes": 0} for v in VERDICTS}
-    for cv in verdicts:
-        out[cv.verdict]["chunks"] += 1
-        out[cv.verdict]["bytes"] += cv.length
-    return out
+            "be judged"))

@@ -67,6 +67,42 @@ managed/moving-GC heap (`regime`). Never a false ABSENT.
 
 ::::
 
+```{admonition} Which floor the verdict compares against
+:class: note
+The "default floor" is the floor brute force runs at: an explicit
+`min_variance` when one was set, otherwise the N-scaled default (0 for N≤5,
+500 at N=10, 1500 at N=20, 2000 at N=30 and N=40, 2500 for N≥50, linear in
+between).
+The result reports it as `brute_force_floor` with `brute_force_floor_source`
+(`explicit` or `auto_n`). Standalone `auto-floor` takes no floor, so it always
+compares against the N-scaled default.
+```
+
+```{admonition} Several keys, and keys already found
+:class: note
+`max_hits` (MCP `auto_floor`) keeps sweeping after a hit until that many
+distinct keys are verified (the library's `run_auto_floor(max_hits=None)`
+sweeps the whole candidate set and keeps every verified key, still within
+`oracle_budget`); `known_keys_hex` lists keys verified elsewhere,
+which the sweep skips. With several hits the single `verdict` is
+`FLOOR_WAS_TOO_HIGH` when any of them lies below the default floor, else
+`RECOVERED`; the scalar fields (`offset`, `key_hex`, `phi_star`) describe that
+deciding hit and `hits` lists each one with its own verdict. A negative
+verdict with `known_keys > 0` means "no ADDITIONAL key". The pipeline's
+escalation uses this with no cap: `expected_keys` is a minimum ("at least N
+keys"), so once escalation runs it keeps every additional distinct key it
+verifies. A TLS 1.3 session holds at least two secrets but often five or more.
+```
+
+```{admonition} n-sweep escalates by default
+:class: note
+The standalone `n-sweep` (CLI, MCP `n_sweep`, library `n_sweep` /
+`run_nsweep`) runs one floor-free sweep at the terminal N when no checkpoint
+found a hit, on by default like the pipeline; `--no-escalate` /
+`escalate=False` turns it off. The pipeline's own `nsweep` stage never
+escalates: the run's `escalate` stage does that.
+```
+
 ```{admonition} Why ABSENT is conditional
 :class: note
 A negative is only trustworthy if the key *could* have been seen. Auto-floor
@@ -116,8 +152,9 @@ you set
 $$ \varphi = p_{\min}\cdot\sigma_k^2 ,\qquad \sigma_k^2 = \frac{256^2-1}{12}=5461.25 .$$
 
 This turns the floor into a **retention policy** you can state in one number:
-"keep any key resident in at least `p_min` of runs." The shipped default
-`3000` silently assumes `p_min = 3000/5461 ≈ 0.55`; dropping to `p_min = 0.35`
+"keep any key resident in at least `p_min` of runs." The former fixed
+default `3000` silently assumed `p_min = 3000/5461 ≈ 0.55` (the default now
+scales with N; see [The four verdicts](#the-four-verdicts)); dropping to `p_min = 0.35`
 gives a floor near the hand-tuned value analysts had been using.
 
 `σ_k²` is estimated empirically from the least-diluted interior of candidate
@@ -135,7 +172,7 @@ the conservative ceiling `σ_k² = 5461.25`.
 The curve above is measured on the gocryptfs corpus (N = 100). As the floor
 descends the candidate count grows smoothly; the key window (mean per-byte
 variance ≈ 4310) is retained at *every* floor on the ladder, including the
-shipped default 3000. The floor never gates the key out — it only sets how
+former fixed default 3000. The floor never gates the key out — it only sets how
 many candidates precede it in the oracle queue.
 
 ## Parameter reference
@@ -153,7 +190,7 @@ many candidates precede it in the oracle queue.
 |---|---|---|
 | `--key-sizes` | `32` | Comma-separated key widths to enumerate. |
 | `--stride` | `1` | Candidate grid step. The grid is absolute, so at stride N only offsets that are multiples of N are enumerated; the default `1` enumerates every offset (full coverage). Raising it is an opt-in speed tradeoff that can skip the key. |
-| `--alignment` | `8` | Scan step of the block-density gate: the stride at which `block_size`-wide blocks are tested for candidate density (and the sampling step of the entropy profile). It never discards a byte for being unaligned — candidate windows are enumerated on the `--stride` grid, not this one. |
+| `--alignment` | `8` | Scan step of the block-density gate: the stride at which `block_size`-wide blocks are tested for candidate density (and the sampling step of the entropy profile; the windows between those samples are also tested where they can matter, so a key at any byte offset forms a candidate region). It never discards a byte for being unaligned — candidate windows are enumerated on the `--stride` grid, not this one. |
 | `--block-size` | `32` | Region-formation block granularity. |
 | `--entropy-window` / `--entropy-threshold` | `32` / `4.5` | High-entropy gate: windows below the bits/byte threshold are not key-like and never enter the maximal set. |
 | `--density-threshold` | `0.5` | Minimum high-entropy density for a region to survive. |
@@ -233,7 +270,7 @@ calls) reproduces the maximal set exactly and sharpens every floor estimate:
 | φ_theory(0.35) = 0.35·σ_k² | 1,602 | 1,058 |
 | φ_theory(0.55) | ≈ 2,518 | 1,663 |
 | φ_knee (descending Kneedle) | 2,500 | **1,500** |
-| key retained at φ_knee / default 3000 | — | ✅ / ✅ |
+| key retained at φ_knee / former default 3000 | — | ✅ / ✅ |
 
 At N = 100 the empirical knee lands **exactly** on the analysts' hand-tuned
 floor of 1500, and the policy floor and the knee bracket the manual region
@@ -258,7 +295,7 @@ building things.
   pass it. Ordering is **not** the lever.
 - **Data-driven valley-fitting (`--phi0-method otsu`) is unstable.** On the
   gocryptfs consensus the high-variance component has no clean valley, so the
-  Otsu edge estimate lands near 7730 and clamps to the default 3000 — a floor
+  Otsu edge estimate lands near 7730 and clamped to the then default 3000 — a floor
   that would miss the key. The policy floor (`pmin`) is stable where the valley
   fit is not; `otsu` is kept only as a selectable comparison.
 - **The persistence-vs-freshness discriminator does not apply here.** Telling a

@@ -15,8 +15,9 @@ of those builds and on ARM64 and x64. Only the front-end fields move:
 A profile is never chosen from a version string: :mod:`.ntheap_backend` tries
 both and keeps the one whose ``_LFH_HEAP.Heap`` points back at the heap
 (:func:`frontend_profile`). The LFH structures (``_LFH_HEAP`` and below) come
-from the 26200 ISF only and are NOT verified on real data (no NT heap in the
-available dumps had its LFH front end active).
+from the 26200 ntdll.pdb ISF; the subsegment / UserBlocks offsets, the
+``FirstAllocationOffset`` rule and the per-block header encoding were verified on
+the Win10 22H2 (19045) x64 ssh.exe minidumps (4 processes, one active LFH each).
 """
 
 from __future__ import annotations
@@ -101,6 +102,31 @@ UD_BITMAP_SIZE = 0x20            # _RTL_BITMAP_EX.SizeOfBitMap (u64)
 UD_BITMAP_BUFFER = 0x28          # _RTL_BITMAP_EX.Buffer
 UD_BITMAP_DATA = 0x30
 UD_HEADER = 0x38
+#: ``FirstAllocationOffset`` = align16(``UD_BITMAP_DATA`` + bitmap bytes + this):
+#: 0x40 / 0x50 / 0x60 for 8 / 16 / 32 bitmap bytes on every subsegment of the
+#: Win10 19045 x64 dumps (178 subsegments, 4 processes).
+FAO_BITMAP_PAD = 0x08
+
+# -- LFH block header: bytes [8, 16) of the _HEAP_ENTRY at each block start ----------
+# Validated on Win10 22H2 19045 x64 (11,719 blocks of 4 ssh.exe processes; 0 misses).
+# The first 8 bytes of the entry are the previous block's PreviousBlockPrivateData.
+LFH_HDR_CODE = 0x08              # u32 SubSegmentCode, encoded (see ``lfh_header_code``)
+LFH_HDR_SEGMENT_OFFSET = 0x0E    # u8, 0 on every validated block
+LFH_HDR_UNUSED = 0x0F            # u8 UnusedBytes: 0x80 = free; 0x80 | n = busy, n unused
+LFH_UNUSED_FLAG = 0x80
+LFH_UNUSED_MASK = 0x7F
+
+
+def lfh_header_code(key: int, heap: int, entry: int, user_blocks: int) -> int:
+    """The encoded ``SubSegmentCode`` word ntdll writes into an LFH block header.
+
+    ``RtlpLFHKey ^ (u32)_HEAP ^ (u32)(entry >> 4) ^ (((entry - UserBlocks) >> 4) << 16)``:
+    the decoded value is the block's offset inside UserBlocks (16-byte units) in
+    the high half and zero in the low half, so a correct key, heap and block
+    position reproduce the stored word exactly. Derived from the 19045 x64 dumps.
+    """
+    units = ((entry - user_blocks) >> 4) & 0xFFFF
+    return (key ^ heap ^ (entry >> 4) ^ (units << 16)) & 0xFFFF_FFFF
 
 
 @dataclass(frozen=True)

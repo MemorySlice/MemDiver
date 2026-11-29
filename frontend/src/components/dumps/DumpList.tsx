@@ -8,6 +8,7 @@ import { TagStatusBadge } from "./TagStatusBadge";
 import { TagStatusUnlock } from "./TagStatusUnlock";
 import { usePropagationSupport } from "./usePropagationSupport";
 import { ClassificationBasisBanner } from "@/components/analysis/ClassificationBasisBanner";
+import { DiagnosticWarnings } from "@/components/analysis/DiagnosticWarnings";
 
 const SIZE_UNITS = ["B", "KB", "MB", "GB", "TB"] as const;
 
@@ -341,6 +342,7 @@ export function DumpList() {
             )}
 
             <ClassificationBasisBanner diagnostics={consensusDiagnostics} scope="consensus" />
+            <DiagnosticWarnings diagnostics={consensusDiagnostics} scope="consensus" />
 
             {consensusAvailable && consensusCounts && (
               <div className="md-text-muted space-y-0.5">

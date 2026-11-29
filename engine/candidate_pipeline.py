@@ -14,7 +14,11 @@ from typing import TYPE_CHECKING, Any, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
-from memdiver.core.entropy import compute_entropy_profile, shannon_entropy
+from memdiver.core.entropy import (
+    compute_entropy_profile,
+    shannon_entropy,
+    window_entropies,
+)
 from memdiver.core.variance import (
     ByteClass,
     VarianceThresholds,
@@ -37,12 +41,12 @@ logger = logging.getLogger("memdiver.engine.candidate_pipeline")
 
 MIN_N_FOR_VARIANCE = 3
 
-# The historical raw-variance floor, kept as the default ONLY for callers that
-# name no ``classes``. Note the value: it is exactly ``core.variance.POINTER_MAX``,
-# i.e. the KEY_CANDIDATE lower bound -- so this floor and a class query are two
-# spellings of the same cut, and leaving both active makes the class query a
-# no-op. ``reduce_search_space`` resolves that; see its docstring.
+# The historical fixed raw-variance floor. It is no longer the default (the
+# default now scales with N, see ``default_floor_for_n``); it is kept as a named
+# constant for callers that pin the old cut. Its value is exactly
+# ``core.variance.POINTER_MAX``, the KEY_CANDIDATE lower bound.
 DEFAULT_MIN_VARIANCE = 3000.0
+
 
 # Default scan step of the block-density gate (``_aligned_mask``): the stride
 # at which candidate blocks are tested for density, NOT the candidate
@@ -58,6 +62,74 @@ ORDER_OFFSET = "offset"
 ORDER_RANK = "rank"
 ORDER_VARIANCE = "variance"
 ORDERS = (ORDER_OFFSET, ORDER_RANK, ORDER_VARIANCE)
+#: The order every user-facing surface (web UI, REST, MCP, CLI and the app
+#: producers) defaults to: the shipped floor stays in force and the strongest
+#: candidates are listed (and brute-forced) first. :func:`reduce_search_space`
+#: itself keeps ``offset`` as its engine default because the floor-policy
+#: enumerations it serves rely on an offset-ordered listing.
+DEFAULT_CANDIDATE_ORDER = ORDER_RANK
+
+#: Whether a floor-free escalation runs by default after a miss: the pipeline
+#: run (no key, or fewer than ``expected_keys``) and the standalone n-sweep (no
+#: checkpoint hit). Re-exported as ``app.vocabulary.DEFAULT_ESCALATE``; every
+#: surface keeps an explicit way to turn it off.
+DEFAULT_ESCALATE = True
+
+#: The default variance floor as a function of the dump count N, as
+#: ``(N, floor)`` points interpolated linearly and clamped at both ends.
+#: search-reduce keeps a window only if every byte passes the floor, and the
+#: lowest per-byte variance of a proven key grows with N, not with the
+#: allocator. Measured minima of proven keys (ptmalloc2 TLS, golang
+#: gocryptfs): N<=5 ~1-340, N=10 ~708-1171, N=20 ~1998-2431, N=30 ~2775,
+#: N=40 ~2115, N=50 ~3185. Each point sits below the measured minimum for its
+#: N; the old fixed 3000 missed proven keys below N~50. The N=40 point holds
+#: the floor at 2000: interpolating 30->50 gave 2250 there and missed the
+#: gocryptfs N=40 key whose weakest byte varies by 2115.
+DEFAULT_FLOOR_BY_N: Tuple[Tuple[int, float], ...] = (
+    (5, 0.0), (10, 500.0), (20, 1500.0), (30, 2000.0), (40, 2000.0), (50, 2500.0),
+)
+
+#: Where the floor :func:`reduce_search_space` applied came from.
+FLOOR_SOURCE_EXPLICIT = "explicit"   # the caller passed ``min_variance``
+FLOOR_SOURCE_AUTO_N = "auto_n"       # derived from N by default_floor_for_n
+FLOOR_SOURCE_CLASSES = "classes"     # no floor because classes were named
+FLOOR_SOURCE_ORDER = "order"         # ``order="variance"`` forces the floor to 0
+FLOOR_SOURCES = (FLOOR_SOURCE_EXPLICIT, FLOOR_SOURCE_AUTO_N,
+                 FLOOR_SOURCE_CLASSES, FLOOR_SOURCE_ORDER)
+
+
+def default_floor_for_n(num_dumps: int) -> float:
+    """Return the default variance floor for *num_dumps* dumps.
+
+    Interpolates :data:`DEFAULT_FLOOR_BY_N` linearly: N<=5 gives 0, N=30 to
+    N=40 give 2000, N=45 gives 2250, and N>=50 gives 2500.
+    """
+    points_n = [n for n, _ in DEFAULT_FLOOR_BY_N]
+    points_floor = [floor for _, floor in DEFAULT_FLOOR_BY_N]
+    return float(np.interp(float(num_dumps), points_n, points_floor))
+
+
+def resolve_min_variance(
+    min_variance: Optional[float],
+    *,
+    num_dumps: int,
+    classes: Optional[Sequence[Any]] = None,
+    order: str = ORDER_OFFSET,
+) -> Tuple[float, str]:
+    """Return ``(floor, source)`` for a requested *min_variance*.
+
+    ``order="variance"`` forces 0. An explicit number wins otherwise. With no
+    number, naming *classes* gives 0 (the class query is the cut) and naming
+    none derives the floor from *num_dumps*.
+    """
+    if order == ORDER_VARIANCE:
+        return 0.0, FLOOR_SOURCE_ORDER
+    if min_variance is not None:
+        return float(min_variance), FLOOR_SOURCE_EXPLICIT
+    if classes:
+        return 0.0, FLOOR_SOURCE_CLASSES
+    return default_floor_for_n(num_dumps), FLOOR_SOURCE_AUTO_N
+
 
 #: What :func:`reduce_search_space` does with consensus heap roles; see
 #: :mod:`memdiver.engine.candidate_heap`. Without heap runs every policy is
@@ -329,11 +401,100 @@ def _entropy_coverage_mask(
     high_windows = np.flatnonzero(profile_arr >= threshold)
     if high_windows.size == 0:
         return mask
+    return _window_coverage(high_windows.astype(np.int64) * step, window, total_size)
+
+
+#: Gaps of the entropy sampling grid refined per batch in
+#: :func:`_off_grid_entropy_coverage` (bounds its scratch to a few MiB).
+_REFINE_GAPS_PER_BATCH = 1 << 16
+
+#: Absolute tolerance for the Lipschitz pre-filter: the grid profile is float32,
+#: so a bound computed from it may sit an ulp below the float64 truth.
+_LIPSCHITZ_SLACK = 1e-4
+
+
+def _entropy_slide_bound(window: int) -> float:
+    """Most a *window*-byte window's entropy can change when it slides one byte.
+
+    One byte leaves and one enters; the largest swing is a window holding one
+    value *window* times losing a copy to a fresh value, i.e.
+    ``(w*log2(w) - (w-1)*log2(w-1)) / w`` bits (~0.20 for ``w=32``).
+    """
+    if window < 2:
+        return 8.0
+    return (window * math.log2(window)
+            - (window - 1) * math.log2(window - 1)) / window
+
+
+def _gaps_touching(wanted: np.ndarray, step: int, window: int) -> np.ndarray:
+    """Per grid gap ``k``: could a window starting in ``(k*step, (k+1)*step)``
+    cover a *wanted* byte? (A block-granular superset, never a false negative.)"""
+    total = wanted.size
+    blocks = -(-total // step)
+    padded = np.zeros(blocks * step, dtype=bool)
+    padded[:total] = wanted
+    cum = np.concatenate([[0], np.cumsum(padded.reshape(blocks, step).any(axis=1))])
+    first = np.arange(blocks, dtype=np.int64)
+    last = np.minimum(first + (step + window - 2) // step + 1, blocks)
+    return (cum[last] - cum[first]) > 0
+
+
+def _off_grid_entropy_coverage(
+    datas: Sequence[bytes],
+    profile_arr: np.ndarray,
+    wanted: np.ndarray,
+    window: int,
+    step: int,
+    threshold: float,
+) -> np.ndarray:
+    """Coverage of the qualifying windows that start BETWEEN grid samples.
+
+    The gate samples window entropy every ``step`` bytes, so a key that starts
+    ``r`` bytes past a grid point is only ever measured diluted by ``r`` (or
+    ``step - r``) neighbour bytes: its trailing (or leading) bytes are covered
+    by no qualifying sample and the full key never forms one region. Evaluated
+    here are exactly the off-grid windows that (a) could cover a *wanted* byte
+    and (b) are not ruled out by the slide bound from both neighbouring grid
+    samples, so the result equals a step-1 gate over *wanted* bytes at a small
+    fraction of its cost.
+    """
+    total = wanted.size
+    mask = np.zeros(total, dtype=bool)
+    last_start = total - window
+    samples = int(profile_arr.size)
+    if step <= 1 or samples == 0 or last_start <= 0 or not wanted.any():
+        return mask
+    bound = _entropy_slide_bound(window)
+    reach = threshold - (step - 1) * bound - _LIPSCHITZ_SLACK
+    left = profile_arr.astype(np.float64)
+    right = np.append(left[1:], np.inf)  # past the last sample: no right bound
+    touching = _gaps_touching(wanted, step, window)[:samples]
+    gaps = np.flatnonzero((left >= reach) & (right >= reach) & touching)
+    offsets_in_gap = np.arange(1, step, dtype=np.int64)
+    arrays = [np.frombuffer(d, dtype=np.uint8, count=total) for d in datas]
+    for lo in range(0, gaps.size, _REFINE_GAPS_PER_BATCH):
+        batch = gaps[lo:lo + _REFINE_GAPS_PER_BATCH]
+        starts = (batch[:, None] * step + offsets_in_gap[None, :]).ravel()
+        upper = np.minimum(
+            left[batch][:, None] + offsets_in_gap[None, :] * bound,
+            right[batch][:, None] + (step - offsets_in_gap)[None, :] * bound,
+        ).ravel()
+        keep = (upper >= threshold - _LIPSCHITZ_SLACK) & (starts <= last_start)
+        starts = starts[keep]
+        if starts.size == 0:
+            continue
+        entropy = np.maximum.reduce(
+            [window_entropies(a, starts, window) for a in arrays]
+        ).astype(np.float32)
+        mask |= _window_coverage(starts[entropy >= threshold], window, total)
+    return mask
+
+
+def _window_coverage(starts: np.ndarray, window: int, total_size: int) -> np.ndarray:
+    """Bool mask of every byte inside ``[s, s + window)`` for any start ``s``."""
     events = np.zeros(total_size + 1, dtype=np.int32)
-    starts = high_windows.astype(np.int64) * step
-    ends = np.minimum(starts + window, total_size)
     np.add.at(events, starts, 1)
-    np.add.at(events, ends, -1)
+    np.add.at(events, np.minimum(starts + window, total_size), -1)
     return np.cumsum(events)[:total_size] > 0
 
 
@@ -630,8 +791,9 @@ def reduce_search_space(
     gates. It can still apply heap and entropy filters.
 
     With at least three dumps, *min_variance* and *classes* both apply
-    when supplied. The default floor is 3000 without classes and zero
-    with classes. Set *class_thresholds* to change the class boundaries.
+    when supplied. Without an explicit floor, the floor is
+    ``default_floor_for_n(num_dumps)`` when no classes are named and zero
+    when classes are named. Set *class_thresholds* to change the class boundaries.
     The result records the effective floor. *min_region* and *max_region*
     reject regions outside the requested byte lengths. A maximum of zero
     permits any length.
@@ -680,19 +842,17 @@ def reduce_search_space(
         )
 
     stages = StageCounts(total_bytes=total_size)
-    # See the docstring: the historical 3000.0 default IS the KEY_CANDIDATE
-    # lower bound, so leaving it standing under an explicit class query would
-    # silently undo that query. Resolve it here, once, and publish the resolved
-    # value rather than the sentinel.
-    if order == ORDER_VARIANCE:
-        min_variance = 0.0
-    elif min_variance is None:
-        min_variance = 0.0 if classes else DEFAULT_MIN_VARIANCE
+    # See the docstring: a default floor left standing under an explicit class
+    # query would silently undo that query. Resolve it here, once, and publish
+    # the resolved value (and where it came from) rather than the sentinel.
+    min_variance, floor_source = resolve_min_variance(
+        min_variance, num_dumps=num_dumps, classes=classes, order=order)
     thresholds = {
         "alignment": alignment,
         "block_size": block_size,
         "density_threshold": density_threshold,
         "min_variance": min_variance,
+        "min_variance_source": floor_source,
         "entropy_window": entropy_window,
         "entropy_threshold": entropy_threshold,
         "min_region": min_region,
@@ -805,6 +965,13 @@ def reduce_search_space(
             entropy_cache["profile"] = profile_arr
     entropy_mask = _entropy_coverage_mask(
         profile_arr, total_size, entropy_window, entropy_step, entropy_threshold
+    )
+    # The grid above only samples every ``entropy_step`` bytes; complete it
+    # with the qualifying off-grid windows so an unaligned key is covered end
+    # to end (a key 1-2 bytes past the grid otherwise lost its tail bytes).
+    entropy_mask |= _off_grid_entropy_coverage(
+        entropy_datas, profile_arr, aligned_mask & ~entropy_mask,
+        entropy_window, entropy_step, entropy_threshold,
     )
     surviving_mask = aligned_mask & entropy_mask
     stages.high_entropy = int(surviving_mask.sum())

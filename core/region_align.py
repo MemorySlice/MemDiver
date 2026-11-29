@@ -862,6 +862,9 @@ class VaPageIndex:
     #: Captured bytes left out because an object-level pairing covers them
     #: (``exclude_va``; 0 without one).
     object_excluded_bytes: int = 0
+    #: Coalesced ``(start_va, end_va)`` runs behind ``unkeyed_bytes``, so a
+    #: coverage check can tell which mappings the unkeyed bytes came from.
+    unkeyed_runs: Tuple[Tuple[int, int], ...] = ()
 
 
 #: Key prefixes whose key IS the virtual address (``va:``, ``anon:va:``): a
@@ -974,6 +977,7 @@ def build_va_page_index(
     ranges, read_view = _va_alignment_ranges(source, view)
     pages = _VaPageData(source, file_offsets, read_view)
     unkeyed = anon_keyed = excluded = 0
+    unkeyed_runs: List[Tuple[int, int]] = []
 
     for start_va, end_va, file_offset in ranges:
         start_va, end_va, file_offset = int(start_va), int(end_va), int(file_offset)
@@ -989,6 +993,7 @@ def build_va_page_index(
                 excluded += chunk_end - va
             elif key is None:
                 unkeyed += chunk_end - va
+                _extend_runs(unkeyed_runs, va, chunk_end)
             elif key not in regions:
                 regions[key] = NormalizedRegion(
                     key=key,
@@ -1007,7 +1012,16 @@ def build_va_page_index(
         logger.warning("Dump %d exposes no mapped VA ranges", dump_index)
     return VaPageIndex(region_map=rmap, file_offsets=file_offsets,
                        unkeyed_bytes=unkeyed, anon_va_keyed_bytes=anon_keyed,
-                       object_excluded_bytes=excluded)
+                       object_excluded_bytes=excluded,
+                       unkeyed_runs=tuple(unkeyed_runs))
+
+
+def _extend_runs(runs: List[Tuple[int, int]], start: int, end: int) -> None:
+    """Append ``[start, end)`` to *runs*, merging it into an abutting last run."""
+    if runs and runs[-1][1] == start:
+        runs[-1] = (runs[-1][0], end)
+    else:
+        runs.append((start, end))
 
 
 def _page_keyer(source: Any, keying: str,

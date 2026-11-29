@@ -609,6 +609,8 @@ The exit code is 0 when the group `verdict` is `recovered`, 3 for `none_proven` 
 
 The exit code is 0 for Recovered and Floor too high, 2 for Absent, 3 for Inconclusive or no verdict.
 
+Defaults, shared with the web UI, REST, MCP and the library: candidates are reduced in `rank` order (`--order rank`: the variance floor stays, strongest candidates first; unset, the floor scales with the number of dumps, 0 for N≤5, 2000 for N=30 to 40, up to 2500 for N≥50; `--order offset` keeps the floor in offset order; `--order variance` drops the floor), and escalation is on (`--no-escalate` turns it off). Escalation sweeps the floor-free candidate set when brute force verifies no key. With `--expected-keys N` (a minimum: at least N keys) it also runs when brute force verified fewer than N distinct keys: the keys already found are skipped, every additional distinct key the escalation verifies is kept (not just the missing number; a TLS 1.3 session often holds five or more secrets), and they are merged into `escalate/hits.json`, which becomes the run's hit set (sorted by offset; the plugin is built from it). A key found only below the floor makes the run verdict Floor too high; if escalation finds nothing more, the brute-force Recovered verdict stands and the reason says so.
+
 `--template anchor|proven` chooses the emitted plugin. `anchor` (the default) is the variance-anchor plugin, unchanged. `proven` produces a self-proving plugin and needs a first-party format oracle (`--oracle-kind`); with any other oracle the emit stage records the named refusal `pipeline.emit.proven_needs_format_oracle`. This refusal is recorded in `summary["emit"]` when the run starts, so it also appears when brute force finds no hit; the run itself is not failed, and its brute-force and escalation results stay usable. `--no-emit` skips the plugin. The same call is the MCP tool `pipeline_run` (WRITE).
 
 ---
@@ -853,6 +855,99 @@ Claim C-SSH6 (see [Validation](VALIDATION.md)). In the robustness matrix `script
 
 ---
 
+## Plugin: memdiver.gocryptfs.GocryptfsKeys
+
+### Description
+
+Recovers the two live keys of a mounted gocryptfs vault: the content key, which gocryptfs keeps behind a `cipher.AEAD` (AES-256-GCM or XChaCha20-Poly1305), and the EME filename key, which it keeps behind a `cipher.Block` (AES-256). The plugin finds the Go module (`pcHeader`, `runtime.firstmoduledata`) without symbols. The wanted static itabs are matched on their type names: `cipher.AEAD` with a concrete type containing `gcm` or `xchacha20poly1305`, and `cipher.Block` with a concrete type naming `aes`. The plugin then searches the writable mappings for the interface values. An XChaCha key is the 32 bytes at the data pointer. An AES key is recovered only from a 240-byte AES-256 key schedule (natural or word-swapped, encryption or equivalent-inverse). The plugin looks for the schedule at the targets of the object's pointer words, in a bounded window at the data pointer, and one pointer level deeper, so it does not depend on Go-release field layouts. The read-only mappings are read as well, because the module's types and itabs live there. The engine is `gocryptfs_engine` (stdlib only), and the plugin needs neither MemDiver nor a crypto library.
+
+### Proof
+
+Each distinct key is tried against every `--vault`:
+
+| Verdict | Proof |
+|---|---|
+| `oracle:gocryptfs-eme-names` | the vault root's encrypted names decrypt (EME, the root `gocryptfs.diriv`) to valid PKCS#7-padded names with at least 40 bits of evidence |
+| `oracle:gocryptfs-content` | block 0 of a vault content file opens under the key (AES-GCM or XChaCha20-Poly1305 tag, as the vault's `gocryptfs.conf` says) |
+| `rejected` | a vault was given and every applicable check on every vault failed |
+| `unverified` | no vault, too little name evidence, no applicable check (for example an XChaCha key against an AES-GCM vault), or an AES-SIV vault (not supported) |
+
+### Options
+
+| Option | Description |
+|---|---|
+| `--pid PID [PID ...]` | process IDs (default on an image: every task whose comm is `gocryptfs`) |
+| `--vault DIR [DIR ...]` | host paths of gocryptfs cipher directories, all after ONE `--vault` (a repeated `--vault` replaces the list: only the last value counts); every key is tried against every vault |
+| `--all-regions`, `--max-mb N` | as for `memdiver.ssh` (the read-only mappings are always read as well, within their own `--max-mb` budget) |
+| `--export json` | write `gocryptfs.json` (per process: stats, reason, rows; key hex only for proven rows) |
+| `--export-unverified` | also export the key of rows that are not proven |
+
+### Examples
+
+```bash
+vol -p "$P" -f run_0001/memslicer.msl memdiver.gocryptfs.GocryptfsKeys --vault run_0001/cipher
+vol -p "$P" -s symbols --offline -f ubuntu.lime memdiver.gocryptfs.GocryptfsKeys --pid 11970 --vault ./vault_11970
+vol -p "$P" -s symbols --offline -f ubuntu.lime memdiver.gocryptfs.GocryptfsKeys
+```
+
+On two gocryptfs dataset slices (Go 1.22.1, one AES-GCM and one XChaCha vault), each run gives 2 rows, `content` and `eme-names`, both proven and equal to the HKDF keys derived from the master key, in about 4 s with either vol tree (2.27.0 and 2.28.2). On the public capture v2b, `--pid 11970` with that sibling's vault gives the same 2 proven rows, matching the master key, in about 97 to 115 s including symbol loading (the ISF is not cached: each run had its own new `--cache-path`).
+
+### Output Columns (Table Format)
+
+`PID`, `Process`, `Role` (`content` or `eme-names`: the proven role, else the hint from the interface), `Cipher` (`aes-gcm`, `xchacha`, `aes`), `Interface`, `Concrete`, `Address` (the interface word), `KeyAddress` (the schedule or key), `Key` (hex), `Proven`, `Scope`, `Detail` (per vault the checks run and their results, the schedule encoding, the copy count).
+
+### Limits
+
+- 64-bit little-endian Go 1.18 or later only (the `go_itab` locator).
+- AES-SIV vaults (64-byte content key) are not supported: their keys are `unverified`.
+- A process without the Go module or without the wanted itabs gives no rows; the reason is logged.
+- On an image, the read-only VMAs come from the task's VMA list; on a Windows image, pass `--all-regions` (the read-only mappings are not read separately there).
+
+---
+
+## Windows targets
+
+MemDiver reads Windows in two forms: a process dump imported to `.msl`, and a Windows x64 full memory image read by stock Volatility 3. The `linux.*` kernel plugins are Linux-only.
+
+### Process dumps (minidumps)
+
+Take a full-memory minidump of the process on the Windows machine:
+
+- Task Manager: **Details**, right-click the process, **Create memory dump file**. Task Manager names the file it wrote.
+- From a script: call `MiniDumpWriteDump` (dbghelp) with dump type `0x1826` (`MiniDumpWithFullMemory`, `MiniDumpWithHandleData`, `MiniDumpWithUnloadedModules`, `MiniDumpWithFullMemoryInfo`, `MiniDumpWithThreadInfo`), for example from PowerShell. The thread information is what thread-rooted pointer paths need.
+
+Then import the dump and run the process plugins on the slice like any `.msl`:
+
+```bash
+memdiver import ssh_session1.DMP -o ssh_session1.msl
+vol -p "$P" -f ssh_session1.msl memdiver.ssh.SSHKeys
+memdiver vol3 discover s1.msl s2.msl s3.msl s4.msl --residue --json -o discovered.json   # blind, no key given
+```
+
+Validated on OpenSSH for Windows `ssh.exe` client dumps (optional private claims `C-XOS1` and `C-XOS2`, see [Validation](VALIDATION.md)): `memdiver.ssh` proves the session keys from memory alone on Windows 11 ARM64 (segment heap; ChaCha20-Poly1305, and AES with HMAC-SHA2-256) and on Windows 10 x64 22H2 (NT heap with LFH; ChaCha20-Poly1305), blind `discover` recovers every key of the Windows 10 set, and a plugin synthesized from the other dumps proves the held-out dump's keys on both. The heap parsers and the `windows_heap` pipeline method are in [Heap allocator awareness](../user_guide/heap.md#windows-segment-heap).
+
+Separate Windows processes keep their heaps at different addresses, so a positional differential across them does not line up: a virtual-address or module-relative consensus drops heap and other private memory and reports `alignment.private_memory_not_comparable` with the amount dropped. Use the `windows_heap` method, an anchor or a keylog route instead.
+
+### Windows x64 full images
+
+The process plugins `memdiver.ssh`, `memdiver.keyscan`, `memdiver.extract`, `memdiver.discover`, `memdiver.ssh_hostkeys` and `memdiver.wireguard_go` take `--pid` / `--comm` on a Windows x64 image. Processes come from `windows.pslist` (EPROCESS), sections from the VAD tree (with image, heap, stack and mapped-file kinds), and thread registers from each thread's saved user trap frame. `--comm` matches the image name with or without `.exe`, in any case.
+
+```bash
+vol -p "$P" -f win10_x64.raw windows.pslist                          # stock: find the PIDs
+vol -p "$P" -f win10_x64.raw memdiver.ssh.SSHKeys --pid 1234
+vol -p "$P" -f win10_x64.raw memdiver.ssh.SSHKeys --comm ssh          # ssh.exe, any case
+vol -p "$P" -f win10_x64.raw memdiver.extract --pid 1234 --threads --out-dir ./slices
+vol -p "$P;./plugins" -f win10_x64.raw <synthesized plugin> --pid 1234
+```
+
+`memdiver.extract` writes one region per VAD at its real address (pages that do not translate are marked Failed, never invented), and `--threads` adds each thread's `rsp` / `rbp` / `rip`. `memdiver.discover` extracts the selected processes to temporary slices and discovers over them (`--pid` as one group, else one group per `--comm` name). Synthesized pointer-path plugins scan the process's own layer, follow their paths over its VAD mappings and take thread-rooted paths from the trap frames; see [Plugin synthesis](SYNTHESIS.md#thread-rooted-paths).
+
+Refused on a Windows image: `memdiver.page_sharing` and `memdiver.sibling_diff` (code `non_linux_kernel`, with a message that points to a process dump), and `--group` of `memdiver.extract` / `memdiver.discover` (`group_needs_linux`; share classes are a Linux page-frame analysis). Stock Volatility 3 does not read Windows ARM64 full images.
+
+Symbols: Volatility builds the Windows kernel ISF from the kernel's PDB on first use, which downloads it from Microsoft's symbol server. For an offline run, put the ISF under `symbols/windows/ntkrnlmp.pdb/` (`<GUID>-<age>.json.xz`) and pass `-s symbols --offline`.
+
+---
+
 ## The msl plugins
 
 ### Description
@@ -893,6 +988,7 @@ A synthesized plugin is a single `.py` file named after `--name`, with a class `
 | Option | Description |
 |---|---|
 | `--pid PID [PID ...]` | process IDs to scan (on a kernel image) |
+| `--comm NAME [NAME ...]` | process names to scan (on a kernel image; exact match, every process of that name). On a Windows image the image name, with or without `.exe`, in any case |
 | `--oracle-sample PATH` | oracle evidence: a packed sample or a raw artefact (for gocryptfs, one encrypted file with its `gocryptfs.conf`); required when the recipe has no inline sample |
 | `--oracle-param KEY=VALUE` | oracle parameter override (repeatable) |
 | `--exhaustive` | run every locator even after a proof |
@@ -904,7 +1000,7 @@ A synthesized plugin is a single `.py` file named after `--name`, with a class `
 
 `KeyOffset`, `KeyHex`, `KeyEntropy`, `KeyLength`, `PatternOffset`, `StaticRatio`, `Proven`, `Scope` (`msl:<pid>`, `process:<pid>` or `physical`), `Detail`.
 
-A recipe with a thread-rooted pointer path (`root: "thread"`, see [Plugin synthesis](SYNTHESIS.md)) finds its threads in the `.msl` slice's Thread Context blocks or, with `--pid` on a Linux x86_64 image, in each thread's saved `pt_regs` (the task and `task.get_threads()`). Any other target skips those paths (`thread.no_thread_context` in the `--export` stats of the `pointer_path` locator, `thread_skipped`); a frame anchor missing from every thread counts as `anchor_not_on_stack`. Rows found that way say `via pointer_path; path <label>` like any other pointer path.
+A recipe with a thread-rooted pointer path (`root: "thread"`, see [Plugin synthesis](SYNTHESIS.md)) finds its threads in the `.msl` slice's Thread Context blocks or, with `--pid` on a Linux x86_64 image, in each thread's saved `pt_regs` (the task and `task.get_threads()`), or, with `--pid` / `--comm` on a Windows x64 image, in each thread's saved user trap frame (`KTHREAD.InitialStack` minus `sizeof(_KTRAP_FRAME)`, else `KTHREAD.TrapFrame`; a frame counts only when `SegCs` is 0x33). Any other target skips those paths (`thread.no_thread_context` in the `--export` stats of the `pointer_path` locator, `thread_skipped`); a frame anchor missing from every thread counts as `anchor_not_on_stack`. Rows found that way say `via pointer_path; path <label>` like any other pointer path.
 
 ### Example
 

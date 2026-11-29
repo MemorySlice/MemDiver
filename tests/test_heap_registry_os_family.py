@@ -143,7 +143,7 @@ def test_ranked_linux_allocators_score_zero_on_windows_even_with_their_names():
 
 
 def test_user_data_kinds_in_declaration_order():
-    assert user_data_kinds() == ("ptmalloc2", "cpython", "segment_heap", "nt_heap")
+    assert user_data_kinds() == ("ptmalloc2", "golang", "cpython", "segment_heap", "nt_heap")
     from memdiver.app._pipeline_heap import USER_DATA_ALLOCATORS
 
     assert USER_DATA_ALLOCATORS == user_data_kinds()
@@ -162,7 +162,7 @@ def test_cli_choices_derived_and_order_unchanged():
         "auto", "ptmalloc2", "dlmalloc", "scudo", "mallocng", "jemalloc", "golang",
         "generic", "cpython", "segment_heap", "nt_heap", "libmalloc")
     assert _shared.SEARCH_REDUCE_ALLOCATOR_CHOICES == (
-        "auto", "cpython", "ptmalloc2", "segment_heap", "off")
+        "auto", "golang", "cpython", "ptmalloc2", "segment_heap", "nt_heap", "off")
     assert _shared.SEARCH_REDUCE_ALLOCATOR_CHOICES[1:-1] == tuple(
         k.value for k in registry.reduce_ready_kinds())
 
@@ -172,7 +172,7 @@ def test_describe_allocators_names_every_kind_with_its_flags():
     for kind in registered_kinds():
         assert kind.value in text
     assert "generic (heuristic)" in text
-    assert "nt_heap (partial, Windows)" in text
+    assert "nt_heap (Windows)" in text
     assert "segment_heap (Windows)" in text
 
 
@@ -183,7 +183,7 @@ def test_fill_allocator_prose_replaces_every_placeholder():
     filled = fill_allocator_prose(doc)
     assert "@" not in filled
     assert '("auto", "ptmalloc2",' in filled and '"libmalloc" or "off")' in filled
-    assert "ptmalloc2, cpython, segment_heap, nt_heap only" in filled
+    assert "ptmalloc2, golang, cpython, segment_heap, nt_heap only" in filled
     assert fill_allocator_prose(None) is None
 
 

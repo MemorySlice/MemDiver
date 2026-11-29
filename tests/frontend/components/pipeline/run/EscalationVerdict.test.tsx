@@ -34,7 +34,7 @@ describe("EscalationVerdict", () => {
   });
 
   it.each([
-    ["RECOVERED", "Recovered", /default variance floor/],
+    ["RECOVERED", "Recovered", /at or above the floor used/],
     ["FLOOR_WAS_TOO_HIGH", "Floor too high", /would have missed it/],
     ["ABSENT", "Absent", /does not prove the key is not in memory/],
     ["INCONCLUSIVE", "Inconclusive", /could not decide/],

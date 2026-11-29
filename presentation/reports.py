@@ -27,6 +27,10 @@ if TYPE_CHECKING:  # pragma: no cover - typing only, no runtime import cycle
 # ─────────────────────────────────────────────────────────────────────
 def nsweep_headline(result: "NSweepResult") -> str:
     """Summarize the first verified hit or report that no hit was found."""
+    if getattr(result, "inconclusive_reason", None) == "oracle":
+        detail = (result.oracle_health or {}).get("detail") or "self-test failed"
+        return (f"Inconclusive: the oracle failed its self-test ({detail}); "
+                "no N was tested and no hit is reported.")
     if result.first_hit_n is None:
         last = result.points[-1] if result.points else None
         if last:
@@ -166,6 +170,27 @@ def candidate_report_md(result: "PhaseAResult") -> str:
 # ─────────────────────────────────────────────────────────────────────
 # auto_floor — verdict report
 # ─────────────────────────────────────────────────────────────────────
+def _auto_floor_scope_lines(result: "AutoFloorResult") -> List[str]:
+    """Extra lines for a sweep that skipped known keys or collected several hits."""
+    lines: List[str] = []
+    if result.known_keys:
+        lines.append(f"- searched for ADDITIONAL keys: {result.known_keys} already "
+                     f"verified key(s) were skipped")
+    if len(result.hits) > 1:
+        lines.append(f"- keys found by this sweep: {len(result.hits)}")
+        lines += [f"  - `0x{h['offset']:x}` phi*={h['phi_star']:.1f} {h['verdict']}"
+                  for h in result.hits]
+    return lines
+
+
+def run_warning_lines(warnings: List[dict]) -> List[str]:
+    """The ``## Run warnings`` markdown section for a pipeline run's verdict warnings."""
+    if not warnings:
+        return []
+    return ["", "## Run warnings", ""] + [
+        f"- **{w.get('code')}**: {w.get('message')}" for w in warnings]
+
+
 def auto_floor_report_lines(result: "AutoFloorResult") -> List[str]:
     """Assemble the ``# auto-floor verdict`` markdown lines for a result.
 
@@ -187,16 +212,18 @@ def auto_floor_report_lines(result: "AutoFloorResult") -> List[str]:
         "",
     ]
     if result.verdict in (VERDICT_RECOVERED, VERDICT_FLOOR_TOO_HIGH):
+        default_floor = (DEFAULT_FLOOR if result.brute_force_floor is None
+                         else result.brute_force_floor)
         lines += [
             f"- recovered key: `{result.key_hex}`",
             f"- offset: `0x{result.offset:x}`",
             f"- phi* (hit variance): **{result.phi_star:.1f}**  "
-            f"(default floor {DEFAULT_FLOOR:.0f})",
+            f"(default floor {default_floor:.0f})",
             f"- data-driven phi0: **{result.phi0:.1f}**",
             f"- oracle calls to hit: {result.tried} / {result.maximal_candidates} maximal",
         ]
         if result.verdict == VERDICT_FLOOR_TOO_HIGH:
-            lines.append(f"- NOTE: default floor {DEFAULT_FLOOR:.0f} would have MISSED "
+            lines.append(f"- NOTE: default floor {default_floor:.0f} would have MISSED "
                          f"this key (phi*={result.phi_star:.1f} < default) — "
                          f"footnote-2 case, now automated.")
     elif result.verdict == VERDICT_ABSENT:
@@ -214,6 +241,7 @@ def auto_floor_report_lines(result: "AutoFloorResult") -> List[str]:
             f"- oracle calls before stopping: {result.tried} / "
             f"{result.maximal_candidates} maximal",
         ]
+    lines += _auto_floor_scope_lines(result)
     # A negative verdict is only meaningful under its reachability assumptions.
     if result.verdict in (VERDICT_ABSENT, VERDICT_INCONCLUSIVE) and result.assumptions:
         lines += ["", "Negative-verdict assumptions (a key violating any of these "

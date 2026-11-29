@@ -41,6 +41,10 @@ REDUCE_KWARGS = dict(
     alignment=8, block_size=32, density_threshold=0.5,
     entropy_window=32, entropy_threshold=4.5, min_region=16,
 )
+#: REDUCE_KWARGS with the old fixed floor pinned explicitly: the escalation
+#: verdict compares against the floor brute force ran at, so these tests keep
+#: their 3000 boundary while the unset default scales with N (1500 at N=20).
+PINNED_3000 = dict(REDUCE_KWARGS, min_variance=DEFAULT_FLOOR)
 SIZE = 200_000
 KOFF = 8 * 1234  # 8-aligned planted-key offset
 
@@ -140,19 +144,19 @@ def test_hit_tier_maps_phi_star_to_band():
 
     # >= default floor 3000 → "default" (RECOVERED, in the default_set)
     var, ref, _, oracle = _fixture(5200.0)
-    r = run_auto_floor(var, ref, 20, oracle, reduce_kwargs=REDUCE_KWARGS, coverage=1.0)
+    r = run_auto_floor(var, ref, 20, oracle, reduce_kwargs=PINNED_3000, coverage=1.0)
     assert r.verdict == VERDICT_RECOVERED
     assert hit_tier(r) == "default"
 
     # diluted band [phi0~1911, 3000) → "phi0"
     var, ref, _, oracle = _fixture(2300.0)
-    r = run_auto_floor(var, ref, 20, oracle, reduce_kwargs=REDUCE_KWARGS, coverage=1.0)
+    r = run_auto_floor(var, ref, 20, oracle, reduce_kwargs=PINNED_3000, coverage=1.0)
     assert r.verdict == VERDICT_FLOOR_TOO_HIGH
     assert hit_tier(r) == "phi0"
 
     # below phi0 → "below_phi0"
     var, ref, _, oracle = _fixture(800.0)
-    r = run_auto_floor(var, ref, 20, oracle, reduce_kwargs=REDUCE_KWARGS, coverage=1.0)
+    r = run_auto_floor(var, ref, 20, oracle, reduce_kwargs=PINNED_3000, coverage=1.0)
     assert r.verdict == VERDICT_FLOOR_TOO_HIGH
     assert r.phi_star is not None and r.phi0 is not None and r.phi_star < r.phi0
     assert hit_tier(r) == "below_phi0"
@@ -260,7 +264,7 @@ def test_recovered_when_key_variance_above_default():
 def test_floor_too_high_when_key_variance_depressed():
     # key varies every run but its window variance sits BELOW the default floor
     var, ref, key, oracle = _fixture(2300.0)
-    r = run_auto_floor(var, ref, 20, oracle, reduce_kwargs=REDUCE_KWARGS, coverage=1.0,
+    r = run_auto_floor(var, ref, 20, oracle, reduce_kwargs=PINNED_3000, coverage=1.0,
                        positive_control=key)
     assert r.verdict == VERDICT_FLOOR_TOO_HIGH
     assert r.offset == KOFF and r.phi_star == pytest.approx(2300.0)

@@ -22,10 +22,11 @@ import { useAppStore } from "@/stores/app-store";
  * over via the WebSocket subscription in PipelinePanel.
  */
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type {
+  CandidateOrderName,
   EmitParams,
   EmitTemplate,
   NSweepParams,
@@ -35,10 +36,21 @@ import { readableFailure } from "@/api/client";
 import { runPipeline } from "@/api/pipeline";
 import { withMemoryBudgetOverride, withForceMemory } from "@/api/memory-budget";
 import type { WizardStage } from "@/stores/pipeline-store";
-import { usePipelineStore } from "@/stores/pipeline-store";
+import {
+  heapMethodOf,
+  methodOutcome,
+  pipelineMethodOf,
+  reductionMethodBody,
+  runOptionsFromForm,
+  usePipelineStore,
+} from "@/stores/pipeline-store";
+import { useOracleStore } from "@/stores/oracle-store";
+import type { HeapPolicy } from "@/api/types";
 import { HeapPolicySelect } from "@/components/charts/HeapPolicySelect";
 import { defaultNValues, parseNValues } from "@/utils/n-values";
+import { defaultFloorForN } from "@/utils/variance-floor";
 
+import { EXPECTED_KEYS_BY_RECIPE, recipeForOracle, type ExpectedKeysRecipe } from "./recipes";
 import { ScudoMethodPanel } from "./ScudoMethodPanel";
 
 /** Caption + hover-help bubble shared by every field control below. */
@@ -98,6 +110,78 @@ function NumericField({
   );
 }
 
+interface OptionalNumberFieldProps {
+  label: string;
+  help: string;
+  /** ``null`` renders an empty input, which means "unset" to the caller. */
+  value: number | null;
+  placeholder: string;
+  step?: number;
+  min?: number;
+  testId?: string;
+  hint?: string;
+  hintTestId?: string;
+  onChange: (value: number | null) => void;
+}
+
+/** A number input whose empty state is a meaningful "unset" (auto / no minimum). */
+function OptionalNumberField({
+  label, help, value, placeholder, step = 1, min, testId, hint, hintTestId, onChange,
+}: OptionalNumberFieldProps) {
+  return (
+    <label className="block">
+      <FieldLabel label={label} help={help} />
+      <input
+        type="number"
+        value={value ?? ""}
+        placeholder={placeholder}
+        step={step}
+        min={min}
+        data-testid={testId}
+        onChange={(e) => {
+          if (e.target.value === "") { onChange(null); return; }
+          const v = Number(e.target.value);
+          if (!Number.isNaN(v)) onChange(v);
+        }}
+        className={FIELD_INPUT_CLASS}
+      />
+      {hint && <p className="mt-0.5 text-[10px] md-text-muted" data-testid={hintTestId}>{hint}</p>}
+    </label>
+  );
+}
+
+const ORDER_OPTIONS: ReadonlyArray<{ value: CandidateOrderName; labelKey: string }> = [
+  { value: "rank", labelKey: "stages.thresholds.orderRank" },
+  { value: "offset", labelKey: "stages.thresholds.fixedFloor" },
+  { value: "variance", labelKey: "setup.varianceRanked" },
+];
+
+function isCandidateOrder(value: string): value is CandidateOrderName {
+  return ORDER_OPTIONS.some((option) => option.value === value);
+}
+
+/**
+ * Pre-fill "Expected keys (at least)" from the target the armed oracle
+ * implies (TLS 1.3 / SSH / gocryptfs), once per target and only while the
+ * field is unset, so a value the analyst typed (or cleared) is never undone.
+ */
+function useExpectedKeysPrefill(): ExpectedKeysRecipe | null {
+  const form = usePipelineStore((s) => s.form);
+  const updateForm = usePipelineStore((s) => s.updateForm);
+  const oracle = useOracleStore((s) => s.uploaded.find((entry) => entry.id === form.oracleId));
+  const recipe = recipeForOracle({
+    pcapPath: form.pcapPath, filename: oracle?.filename, formatKind: oracle?.format_kind,
+  });
+  const applied = useRef<ExpectedKeysRecipe | null>(null);
+  const unset = form.expectedKeys == null;
+  useEffect(() => {
+    if (!recipe || applied.current === recipe) return;
+    applied.current = recipe;
+    if (unset) updateForm({ expectedKeys: EXPECTED_KEYS_BY_RECIPE[recipe] });
+  }, [recipe, unset, updateForm]);
+  return recipe;
+}
+
 interface TextFieldProps {
   label: string;
   help: string;
@@ -146,9 +230,16 @@ export function StageThresholds({ onAdvance, runBlocked = false }: Props) {
 
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const keysRecipe = useExpectedKeysPrefill();
 
   const patchReduce = (patch: Partial<typeof form.reduce>): void => {
     updateForm({ reduce: { ...form.reduce, ...patch } });
+  };
+  /** `undefined` ("Automatic") drops the key so the request omits it entirely. */
+  const setHeapPolicy = (heap_policy: HeapPolicy | undefined): void => {
+    const reduce = { ...form.reduce, heap_policy };
+    if (heap_policy === undefined) delete reduce.heap_policy;
+    updateForm({ reduce });
   };
   const patchBrute = (patch: Partial<typeof form.bruteForce>): void => {
     updateForm({ bruteForce: { ...form.bruteForce, ...patch } });
@@ -165,7 +256,18 @@ export function StageThresholds({ onAdvance, runBlocked = false }: Props) {
   // survives only to word the hint, not to gate the stage.
   const pcapOracle = Boolean(form.pcapPath?.trim());
   const nsweepOn = form.nsweep !== null;
-  const scudoOn = form.scudo !== null;
+  // A heap method (Scudo, Windows heap, Go heap) compares chunks/blocks/slots,
+  // not byte positions, so the positional-only stages are off and say why.
+  const heapMethod = heapMethodOf(form);
+  const heapMethodOn = heapMethod !== null;
+  // On ``auto`` the positional-only options stay usable, but setting one makes
+  // the server pick the positional method; each says so.
+  const autoMethod = pipelineMethodOf(form) === "auto";
+  const autoPositionalNote = autoMethod && (
+    <p className="text-[10px] md-text-muted" data-testid="auto-positional-note">
+      {t("stages.thresholds.method.autoPositionalNote")}
+    </p>
+  );
 
   // The N list is edited as free text so intermediate states ("2," while
   // typing) do not have to round-trip through the store as numbers.
@@ -228,8 +330,8 @@ export function StageThresholds({ onAdvance, runBlocked = false }: Props) {
       setSubmitError(t("stages.thresholds.noDumpsError"));
       return;
     }
-    if (form.scudo && form.sourcePaths.length < 2) {
-      setSubmitError(t("stages.thresholds.scudoNeedsTwoDumps"));
+    if (heapMethod && form.sourcePaths.length < 2) {
+      setSubmitError(t(`stages.thresholds.${heapMethod}NeedsTwoDumps`));
       return;
     }
     setSubmitError(null);
@@ -251,15 +353,16 @@ export function StageThresholds({ onAdvance, runBlocked = false }: Props) {
         ...(evidence.length && evidence.length === form.sourcePaths.length
           ? { image_extraction: [...evidence, ...omitted] } : {}),
         source_paths: form.sourcePaths,
-        // Exactly one reduction method: the server refuses thresholds that the
-        // Scudo method could only ignore.
-        ...(form.scudo ? { scudo: form.scudo } : { reduce: form.reduce }),
+        // Exactly one reduction method: the server refuses thresholds that a
+        // heap method could only ignore.
+        ...reductionMethodBody(form),
         brute_force: form.bruteForce,
         // Opt-in tail stages: the key is absent (not null) while the box is
         // off, so an unchanged form posts exactly the body it always did.
         ...(form.emit ? { emit: form.emit } : {}),
-        // Opt-in escalation: absent while off, like emit/nsweep above.
-        ...(form.escalate ? { escalate: true } : {}),
+        // Escalation is ON server-side by default: an unchecked box is sent
+        // as an explicit ``false``; ``expected_keys`` only when set.
+        ...runOptionsFromForm(form),
         // nsweep runs on either oracle source; the worker picks up the same
         // pcap_path / tls_client_random the brute-force stage uses.
         ...(form.nsweep ? { nsweep: form.nsweep } : {}),
@@ -273,7 +376,7 @@ export function StageThresholds({ onAdvance, runBlocked = false }: Props) {
       const resp = await withMemoryBudgetOverride((force) =>
         runPipeline(withForceMemory(body, force)),
       );
-      setTaskId(resp.task_id);
+      setTaskId(resp.task_id, methodOutcome(resp));
       // Kept so a memory-guard failure of the background run can be re-sent forced.
       usePipelineStore.getState().setLastRunRequest(body);
       onAdvance("running");
@@ -290,7 +393,7 @@ export function StageThresholds({ onAdvance, runBlocked = false }: Props) {
         <h3 className="text-sm font-semibold md-text-accent">
           {t("stages.thresholds.title")}
         </h3>
-        {!scudoOn && (
+        {!heapMethodOn && (
           <p className="text-xs md-text-muted">
             {t("stages.thresholds.subtitlePrefix")}{" "}
             <span className="md-text-accent">?</span>{" "}
@@ -301,26 +404,40 @@ export function StageThresholds({ onAdvance, runBlocked = false }: Props) {
 
       <ScudoMethodPanel />
 
-      {!scudoOn && (
+      {!heapMethodOn && (
         <div className="md-panel p-3 space-y-3">
           <div className="md-text-accent font-semibold text-xs uppercase tracking-wide">
             {t("stages.thresholds.searchReduce")}
           </div>
+          {autoPositionalNote}
           <label className="block space-y-1 text-xs">
             <span>{t("stages.thresholds.varianceMode")}</span>
             <select className="ml-2 rounded border border-[var(--md-border)] bg-[var(--md-bg-primary)] p-1"
-              value={form.reduce.order ?? "offset"}
-              onChange={(event) => patchReduce({ order: event.target.value === "variance" ? "variance" : "offset" })}>
-              <option value="variance">{t("setup.varianceRanked")}</option>
-              <option value="offset">{t("stages.thresholds.fixedFloor")}</option>
+              data-testid="reduce-order"
+              value={form.reduce.order ?? "rank"}
+              onChange={(event) => {
+                if (isCandidateOrder(event.target.value)) patchReduce({ order: event.target.value });
+              }}>
+              {ORDER_OPTIONS.map((option) => (
+                <option key={option.value} value={option.value}>{t(option.labelKey)}</option>
+              ))}
             </select>
           </label>
           <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
-            {form.reduce.order !== "variance" && <NumericField
+            {form.reduce.order !== "variance" && <OptionalNumberField
               label={t("stages.thresholds.fields.minVariance")}
               help={t("stages.thresholds.fields.minVarianceHelp")}
-              value={form.reduce.min_variance ?? 3000}
+              value={form.reduce.min_variance ?? null}
+              placeholder={t("stages.thresholds.fields.minVarianceAuto")}
               step={100}
+              min={0}
+              testId="reduce-min-variance"
+              hint={form.reduce.min_variance == null
+                ? t("stages.thresholds.fields.minVarianceAutoHint", {
+                    floor: defaultFloorForN(form.sourcePaths.length), count: form.sourcePaths.length,
+                  })
+                : t("stages.thresholds.fields.minVarianceExplicitHint")}
+              hintTestId="reduce-min-variance-hint"
               onChange={(v) => patchReduce({ min_variance: v })}
             />}
             <NumericField
@@ -373,13 +490,15 @@ export function StageThresholds({ onAdvance, runBlocked = false }: Props) {
             />
             {/*
               Only written into `reduce` once chosen, so an untouched form posts
-              the body it always did and the backend applies `"annotate"`.
+              no `heap_policy` and the server picks it automatically; choosing
+              "Automatic" again removes the key rather than sending null.
             */}
             <div className="text-xs">
               <HeapPolicySelect
+                allowAutomatic
                 testId="pipeline-heap-policy-select"
                 value={form.reduce.heap_policy}
-                onChange={(heap_policy) => patchReduce({ heap_policy })}
+                onChange={setHeapPolicy}
                 selectClassName={FIELD_INPUT_CLASS}
               />
             </div>
@@ -439,7 +558,7 @@ export function StageThresholds({ onAdvance, runBlocked = false }: Props) {
             type="checkbox"
             data-testid="emit-enable"
             checked={emitOn}
-            disabled={scudoOn}
+            disabled={heapMethodOn}
             onChange={(e) => toggleEmit(e.target.checked)}
           />
           <span className="md-text-secondary">
@@ -447,11 +566,12 @@ export function StageThresholds({ onAdvance, runBlocked = false }: Props) {
           </span>
         </label>
         <p
-          className={scudoOn ? "text-xs md-text-warning" : "text-[10px] md-text-muted"}
+          className={heapMethodOn ? "text-xs md-text-warning" : "text-[10px] md-text-muted"}
           data-testid="emit-hint"
         >
-          {scudoOn ? t("scudo.pluginUnsupported") : t("stages.thresholds.emitHint")}
+          {heapMethod ? t(`${heapMethod}.pluginUnsupported`) : t("stages.thresholds.emitHint")}
         </p>
+        {autoPositionalNote}
         {emitOn && (
           <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
             <TextField
@@ -502,7 +622,8 @@ export function StageThresholds({ onAdvance, runBlocked = false }: Props) {
           <input
             type="checkbox"
             data-testid="escalate-enable"
-            checked={form.escalate === true}
+            checked={form.escalate !== false}
+            disabled={heapMethodOn}
             onChange={(e) => updateForm({ escalate: e.target.checked })}
           />
           <span className="md-text-secondary">
@@ -510,6 +631,22 @@ export function StageThresholds({ onAdvance, runBlocked = false }: Props) {
           </span>
         </label>
         <p className="text-[10px] md-text-muted">{t("stages.thresholds.escalateHint")}</p>
+        {!heapMethodOn && (
+          <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
+            <OptionalNumberField
+              label={t("stages.thresholds.fields.expectedKeys")}
+              help={t("stages.thresholds.fields.expectedKeysHelp")}
+              value={form.expectedKeys ?? null}
+              placeholder={t("stages.thresholds.fields.expectedKeysUnset")}
+              step={1}
+              min={1}
+              testId="expected-keys"
+              hint={keysRecipe ? t(`stages.thresholds.fields.expectedKeysHint.${keysRecipe}`) : undefined}
+              hintTestId="expected-keys-hint"
+              onChange={(v) => updateForm({ expectedKeys: v == null || v < 1 ? null : Math.floor(v) })}
+            />
+          </div>
+        )}
       </div>
 
       <div className="md-panel p-3 space-y-3">
@@ -521,7 +658,7 @@ export function StageThresholds({ onAdvance, runBlocked = false }: Props) {
             type="checkbox"
             data-testid="nsweep-enable"
             checked={nsweepOn}
-            disabled={scudoOn}
+            disabled={heapMethodOn}
             onChange={(e) => toggleNSweep(e.target.checked)}
           />
           <span className="md-text-secondary">
@@ -529,12 +666,13 @@ export function StageThresholds({ onAdvance, runBlocked = false }: Props) {
           </span>
         </label>
         <p className="text-[10px] md-text-muted">
-          {scudoOn
-            ? t("stages.thresholds.scudoNsweepUnsupported")
+          {heapMethod
+            ? t(`stages.thresholds.${heapMethod}NsweepUnsupported`)
             : pcapOracle
               ? t("stages.thresholds.nsweepPcapHint")
               : t("stages.thresholds.nsweepHint")}
         </p>
+        {autoPositionalNote}
         {nsweepOn && (
           <>
             <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
@@ -603,8 +741,8 @@ export function StageThresholds({ onAdvance, runBlocked = false }: Props) {
           onClick={() => void submit()}
           className="text-xs px-4 py-1.5 rounded bg-[var(--md-accent-blue)] md-text-on-accent disabled:opacity-50"
           title={
-            scudoOn
-              ? t("stages.thresholds.scudoRunTitle")
+            heapMethod
+              ? t(`stages.thresholds.${heapMethod}RunTitle`)
               : t("stages.thresholds.runTitle", {
                   optional:
                     (nsweepOn ? t("stages.thresholds.chainSweep") : "") +

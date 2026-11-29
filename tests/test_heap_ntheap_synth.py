@@ -35,6 +35,8 @@ MASK_26200 = bytes([0x5A, 0xC3, 0x91, 0x27, 0x6E, 0xB4, 0x00, 0x00])
 MASK_FULL = bytes([0x5A, 0xC3, 0x91, 0x27, 0x6E, 0xB4, 0x3D, 0xE8])
 LFH_KEY = 0x9E37_79B9
 PROFILE_1903 = (0x198, 0x1A2)
+#: ``UnusedBytes`` of a busy synthetic LFH block: requested size = stride - 0x10.
+LFH_BUSY_UNUSED = 0x90
 PROFILE_1507 = (0x170, 0x17A)
 
 
@@ -59,6 +61,7 @@ class NtHeapImage:
     ucrs: List[Tuple[int, int]] = field(default_factory=list)
     large: List[int] = field(default_factory=list)
     subsegments: List[Dict[str, int]] = field(default_factory=list)
+    block_headers: bool = True
 
     def __post_init__(self) -> None:
         self.buf = bytearray(self.size)
@@ -140,8 +143,15 @@ class NtHeapImage:
     def lfh(self, subs: Sequence[Tuple[int, int, Sequence[int]]], *, key: int = LFH_KEY,
             plain: bool = False, profile: Tuple[int, int] = PROFILE_1903,
             lfh_va: int = HEAP_VA + 0x20_0000, back_pointer: Optional[int] = None,
-            host_slack: int = 0) -> None:
-        """Front end with one zone of *subs* = ``(stride, count, busy indices)``."""
+            host_slack: int = 0, block_headers: bool = True) -> None:
+        """Front end with one zone of *subs* = ``(stride, count, busy indices)``.
+
+        The layout is the Win10 19045 x64 one: ``FirstAllocationOffset`` =
+        align16(0x38 + bitmap bytes), and (with *block_headers*) every block's
+        ``_HEAP_ENTRY`` carries the encoded ``SubSegmentCode`` and ``UnusedBytes``
+        (``0x80`` free, ``0x80 | 0x10`` busy).
+        """
+        self.block_headers = block_headers
         zone = lfh_va + 0x1000
         self.region(lfh_va, 0x2000, "lfh")
         self.put(self.va + profile[0], "<Q", lfh_va)
@@ -155,7 +165,7 @@ class NtHeapImage:
 
     def _subsegment(self, sub: int, lfh_va: int, stride: int, count: int,
                     busy: Sequence[int], key: int, plain: bool, slack: int) -> None:
-        fao = -(-(L.UD_BITMAP_DATA + -(-count // 64) * 8) // 16) * 16
+        fao = -(-(L.UD_BITMAP_DATA + -(-count // 64) * 8 + L.FAO_BITMAP_PAD) // 16) * 16
         host = self.entry(0x10 + fao + count * stride + slack, flags=L.ENTRY_VIRTUAL_ALLOC,
                           fill=0)
         user = host + 0x10
@@ -174,8 +184,19 @@ class NtHeapImage:
         for index in busy:
             bitmap[index // 8] |= 1 << (index % 8)
         self.put_bytes(user + L.UD_BITMAP_DATA, bytes(bitmap))
+        if self.block_headers:
+            self._block_headers(user, fao, stride, count, busy, key)
         self.subsegments.append({"va": sub, "user": user, "fao": fao, "stride": stride,
                                  "count": count, "host": host})
+
+    def _block_headers(self, user: int, fao: int, stride: int, count: int,
+                       busy: Sequence[int], key: int) -> None:
+        for index in range(count):
+            entry = user + fao + index * stride
+            code = L.lfh_header_code(key, self.va, entry, user)
+            unused = LFH_BUSY_UNUSED if index in busy else L.LFH_UNUSED_FLAG
+            self.put(entry + L.LFH_HDR_CODE, "<I", code)
+            self.put(entry + L.LFH_HDR_UNUSED, "<B", unused)
 
     # -- large blocks ----------------------------------------------------------------------
 

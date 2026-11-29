@@ -6,6 +6,7 @@ Usage::
     vol -p <vol3plugins> -s <isf dir> -f image.lime memdiver.ssh_hostkeys --pid 10005
     vol -p <vol3plugins> -s <isf dir> -f image.lime memdiver.ssh_hostkeys --all
     vol -p <vol3plugins> -f sshd.msl memdiver.ssh_hostkeys                     # a .msl slice
+    vol -p <vol3plugins> -f win10.raw memdiver.ssh_hostkeys                    # a Windows x64 image
     vol -p <vol3plugins> ... memdiver.ssh_hostkeys --export-dir DIR            # OpenSSH key files
 
 OpenSSH (>= 8.1) keeps its long-lived private keys -- sshd's host keys, ``ssh-agent``'s
@@ -24,13 +25,15 @@ proven). ``Fingerprint`` is the public key's ``SHA256:`` fingerprint as ``ssh-ke
 prints it; ``ShieldVA`` is the address of the struct's ``shielded_private`` member. Rows never
 hold private key bytes. Per process one ``summary`` row (bytes read, candidates, seconds).
 Refusals are rows (Verdict ``refused``, Detail ``<code>: ...``), not tracebacks: ``no_kernel``
-(a full image without symbols: pass ``-s <dir with the ISF>``), ``pid_not_found``,
+(a full image without symbols: pass ``-s <dir with the ISF>``), ``non_linux_kernel`` (a
+macOS kernel image), ``pid_not_found``,
 ``comm_not_found``, ``output_exists``, ``export_failed``. No OpenSSH process at all is one
 ``none`` row (``no_openssh_process``), not an error.
 
 Selection: a ``.msl`` slice is one process. On an image the default is every process named
 ``sshd``, ``sshd-session``, ``sshd-auth``, ``ssh-agent`` or ``ssh``; ``--pid`` / ``--comm``
 select a union of processes instead; ``--all`` scans every process with an address space.
+On a Windows image the names match with or without ``.exe`` (``sshd.exe``).
 Only writable mappings are read unless ``--all-regions``, at most ``--max-mb`` MiB each.
 
 ``--export-dir DIR`` (created 0700 when missing) writes, for each distinct proven key, an
@@ -134,6 +137,11 @@ class SSHHostKeys(interfaces.plugins.PluginInterface):
         if metadata.get("msl"):
             return [process_scope.msl_target(self.context, base, metadata, [],
                                              bool(self.config.get("all_regions")))], []
+        refusal = process_scope.non_linux_refusal(self.context, self.config, windows_ok=True)
+        if refusal is not None:
+            return [], [refusal_row(*refusal)]
+        if process_scope.is_windows_image(self.context, self.config):
+            return self._windows_targets()
         if process_scope.kernel_module(self.context, self.config) is None:
             return [], [refusal_row("no_kernel", "a full image needs its kernel symbols "
                                     "(-s <dir with the ISF>); or pass a .msl process slice")]
@@ -144,6 +152,28 @@ class SSHHostKeys(interfaces.plugins.PluginInterface):
         if not pids and not comms:
             return self._process_targets([], list(OPENSSH_PROCESSES), True)
         return self._process_targets(pids, comms, False)
+
+    def _windows_targets(self) -> Tuple[List[Any], List[Tuple]]:
+        """The same selection on a Windows image (``memdiver.windows_scope``): ``--all``,
+        ``--pid`` / ``--comm``, else the OpenSSH process names (``sshd.exe`` matches ``sshd``)."""
+        pids = [int(pid) for pid in self.config.get("pid", None) or []]
+        comms = list(self.config.get("comm", None) or [])
+        default_scope = not self.config.get("all") and not pids and not comms
+        wanted = (lambda name: name in OPENSSH_PROCESSES) if default_scope else None
+        selection = process_scope.windows_selection(self.context, self.config, pids, comms,
+                                                    wanted)
+        if selection is None:
+            return [], [refusal_row(process_scope.NO_WINDOWS_KERNEL,
+                                    process_scope.NO_WINDOWS_KERNEL_DETAIL)]
+        targets, missing_pids, missing_names = selection
+        if default_scope:
+            return targets, [] if targets else [info_row(
+                "none", "no_openssh_process: no process named %s" % ", ".join(OPENSSH_PROCESSES))]
+        rows = [refusal_row("pid_not_found", "no process with an address space has pid %d"
+                            % pid, pid) for pid in missing_pids]
+        rows += [refusal_row("comm_not_found", "no process named %r" % name, comm=name)
+                 for name in missing_names]
+        return targets, rows
 
     def _process_targets(self, pids: List[int], comms: List[str],
                          default_scope: bool) -> Tuple[List[Any], List[Tuple]]:

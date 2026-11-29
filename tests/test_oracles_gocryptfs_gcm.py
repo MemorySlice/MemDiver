@@ -70,7 +70,8 @@ def test_synthetic_master_key_proven_and_flipped_bit_rejected(cipher):
 def test_synthetic_content_key_candidate(cipher):
     oracle = g.build_oracle({"candidate_is": "content"}, _sample(cipher))
     content_key = content_key_ref(MASTER, cipher)
-    assert oracle.candidate_lengths == (len(content_key),)
+    # aes-gcm content keys may also come as their 240-byte AES-256 schedule.
+    assert oracle.candidate_lengths == ((32, 240) if cipher == "aes-gcm" else (len(content_key),))
     assert oracle.verify(content_key, {})["status"] == "proven"
     assert oracle.verify(_flip(content_key), {})["status"] == "rejected"
     # The master key is not a content key: wrong length for SIV, wrong key otherwise.

@@ -75,6 +75,12 @@ SCHEMA_ID = "memdiver-vol3-recipe/2"
 TEMPLATE_PATH = Path(__file__).resolve().parent / "templates" / "vol3_plugin_v2.py.tmpl"
 #: Inlined (with ``engine.thread_frames``' runtime block) only for recipes with a thread path.
 THREAD_TEMPLATE_PATH = TEMPLATE_PATH.parent / "vol3_thread_roots.py.tmpl"
+#: Inlined only for recipes with a pointer path (the Windows ``--pid`` / ``--comm`` adapter).
+WINDOWS_TEMPLATE_PATH = TEMPLATE_PATH.parent / "vol3_windows_scope.py.tmpl"
+#: The compact Windows x64 adapter of a recipe learned on Windows sources (its thread part
+#: only with a thread path); see :func:`windows_scope_flavour`.
+WINDOWS_PROCESS_TEMPLATE_PATH = TEMPLATE_PATH.parent / "vol3_windows_process.py.tmpl"
+WINDOWS_THREADS_TEMPLATE_PATH = TEMPLATE_PATH.parent / "vol3_windows_threads.py.tmpl"
 
 # IMPLEMENTED_LOCATORS / RESERVED_LOCATORS are derived from LOCATOR_SPECS (below the
 # validators it names); POINTER_PATH_ROOTS from POINTER_PATH_ROOT_CHECKS.
@@ -669,8 +675,14 @@ def _pattern_length(recipe: PluginRecipe) -> int:
     return recipe.decoder.key_length
 
 
-def oracle_bundle(recipe: PluginRecipe) -> str:
-    """The inlined-oracle bundle text for ``recipe`` (``oracles.embed.render_bundle``)."""
+def oracle_bundle(recipe: PluginRecipe, *, minimal: bool = True) -> str:
+    """The inlined-oracle bundle text for ``recipe`` (``oracles.embed.render_bundle``).
+
+    ``minimal`` (the default) inlines of each primitive only the top-level definitions
+    the plugin can reach -- from its oracles, its other primitives and every plugin
+    template -- each kept line range pinned by its own sha256
+    (``oracles.embed_parts``); ``minimal=False`` inlines every primitive whole.
+    """
     kinds = recipe.oracle_kinds()
     if not kinds:
         return _NO_ORACLE_BUNDLE
@@ -678,7 +690,14 @@ def oracle_bundle(recipe: PluginRecipe) -> str:
 
     lengths = _candidate_key_lengths(recipe)
     return render_bundle([inline_source(kind, uses=_oracle_uses(recipe, kind, lengths))
-                          for kind in kinds])
+                          for kind in kinds], minimal=minimal,
+                         consumers=_template_texts() if minimal else ())
+
+
+def _template_texts() -> Tuple[str, ...]:
+    """Every plugin template's text: what the rendered plugin around the bundle may call."""
+    return tuple(path.read_text(encoding="utf-8")
+                 for path in sorted(TEMPLATE_PATH.parent.glob("*.tmpl")))
 
 
 def _candidate_key_lengths(recipe: PluginRecipe) -> Tuple[int, ...]:
@@ -715,10 +734,101 @@ def render(recipe: PluginRecipe, *, bundle: Optional[str] = None) -> str:
         "THREAD_RUNTIME": thread_runtime_source(recipe),
         "THREAD_DISPATCH": _THREAD_DISPATCH if has_thread_paths(recipe) else "",
     }
+    values.update(windows_scope_values(recipe))
     template = TEMPLATE_PATH.read_text(encoding="utf-8")
+    template = _LINE_PLACEHOLDER.sub(lambda m: values[m.group(1)], template)
     source = _PLACEHOLDER.sub(lambda m: values[m.group(1)], template)
     compile(source, f"<vol3 recipe {recipe.name}>", "exec")
     return source
+
+
+#: A placeholder alone on its line: replaced with the line's newline, so an empty value
+#: leaves no blank line (a recipe without that feature renders exactly as before).
+_LINE_PLACEHOLDER = re.compile(r"^@@(WINDOWS_[A-Z_]+)@@\n", re.MULTILINE)
+
+#: The module docstring's Scan-target bullet of the Windows adapter.
+_WINDOWS_DOC = """\
+* ``--pid`` / ``--comm`` on a Windows x64 image (a pointer-path recipe): the
+  process from ``windows.pslist`` (``--comm`` matches the image name with or
+  without ``.exe``), its own layer restricted to its writable VADs and the
+  writable sections of its images; its mappings are its VADs and its thread
+  registers the saved user trap frames (the kernel module is built by the
+  plugin: vol leaves the optional ``kernel`` unbuilt on a Windows image).
+"""
+#: ``_process_layers``' Windows branch (None off a Windows image: the Linux path runs).
+_WINDOWS_PROCESS_LAYERS = """\
+        windows = windows_process_layers(self, pids, comms)
+        if windows is not None:
+            return windows
+"""
+
+
+#: ``thread_target_registers``' Windows hook when no Windows adapter is inlined.
+_NO_WINDOWS_THREADS = '''\
+def windows_target_registers(plugin, layer_name):
+    """No Windows adapter (the recipe's sources are not Windows x64): never a Windows target."""
+    return None
+
+
+'''
+#: Module suffixes that mark a recipe learned on Windows when its provenance does not
+#: record the ``source_platform`` (a recipe stored before it did).
+_WINDOWS_MODULE_SUFFIXES = (".exe", ".dll")
+WINDOWS_FLAVOUR_FULL = "full"
+WINDOWS_FLAVOUR_COMPACT = "compact"
+
+
+def windows_scope_flavour(recipe: PluginRecipe) -> Optional[str]:
+    """Which Windows ``--pid`` adapter *recipe* inlines, None for none.
+
+    None without a ``pointer_path`` locator (every root kind needs the target's mappings; a
+    thread root its registers) or when its sources are known not to be x86_64 (the adapter
+    serves Windows x64 images only; vol has no Windows ARM64 layer). ``compact`` for a recipe
+    learned on Windows (``source_platform`` os, else every path module an ``.exe`` / ``.dll``):
+    :data:`WINDOWS_PROCESS_TEMPLATE_PATH`, whose maps resolve Windows module names. ``full``
+    for every other pointer-path recipe: :data:`WINDOWS_TEMPLATE_PATH`, as before.
+    """
+    if not any(locator.kind == "pointer_path" for locator in recipe.locators):
+        return None
+    platform = (recipe.provenance or {}).get("source_platform") or {}
+    if platform.get("arch") not in (None, "x86_64"):
+        return None
+    modules = [name for locator in recipe.locators if locator.kind == "pointer_path"
+               for path in locator.params.get("paths") or ()
+               for name in (path.get("module"), path.get("frame_module")) if name]
+    if platform.get("os") == "windows" or (modules and all(
+            str(name).lower().endswith(_WINDOWS_MODULE_SUFFIXES) for name in modules)):
+        return WINDOWS_FLAVOUR_COMPACT
+    return WINDOWS_FLAVOUR_FULL
+
+
+def has_windows_scope(recipe: PluginRecipe) -> bool:
+    """Check whether *recipe* inlines a Windows ``--pid`` adapter (:func:`windows_scope_flavour`)."""
+    return windows_scope_flavour(recipe) is not None
+
+
+def windows_runtime_source(recipe: PluginRecipe) -> str:
+    """The module-level Windows code *recipe* inlines (a stub hook for a thread path without
+    an adapter; ``""`` without both)."""
+    flavour = windows_scope_flavour(recipe)
+    if flavour is None:
+        return _NO_WINDOWS_THREADS if has_thread_paths(recipe) else ""
+    if flavour == WINDOWS_FLAVOUR_FULL:
+        return WINDOWS_TEMPLATE_PATH.read_text(encoding="utf-8")
+    source = WINDOWS_PROCESS_TEMPLATE_PATH.read_text(encoding="utf-8")
+    if has_thread_paths(recipe):
+        source += WINDOWS_THREADS_TEMPLATE_PATH.read_text(encoding="utf-8")
+    return source
+
+
+def windows_scope_values(recipe: PluginRecipe) -> Dict[str, str]:
+    """The ``WINDOWS_*`` line placeholders of the template, all ``""`` without an adapter
+    (and without a thread path)."""
+    runtime = windows_runtime_source(recipe)
+    if not has_windows_scope(recipe):
+        return {"WINDOWS_DOC": "", "WINDOWS_PROCESS_LAYERS": "", "WINDOWS_RUNTIME": runtime}
+    return {"WINDOWS_DOC": _WINDOWS_DOC, "WINDOWS_PROCESS_LAYERS": _WINDOWS_PROCESS_LAYERS,
+            "WINDOWS_RUNTIME": runtime}
 
 
 #: ``_path_roots``' branch for a ``root: thread`` path (rendered only when a recipe has one).
@@ -1336,6 +1446,9 @@ def recipe_from_pointer_paths(
                       pointer_paths=[p.describe() for p in learned.paths])
     if learned.root_kind is not None:   # Windows heap-bounded precedence / thread stage
         provenance["root_kind"] = learned.root_kind
+    platform = source_platform(paths)
+    if platform is not None:   # which Windows --pid adapter the plugin inlines (render)
+        provenance["source_platform"] = platform
     diagnostics.extend(thread_root_diagnostics({key_label or "path": learned.root_kind}))
     recipe = PluginRecipe(
         name=name, class_name=class_name or _class_name_for(name),
@@ -1376,7 +1489,8 @@ def _learn_pointer_paths(paths: Sequence[str], keys: Sequence[bytes],
 
     Windows minidump sources whose heaps parse first try the heap-bounded module-rooted,
     then value-rooted, then thread-rooted paths (``learn_windows_bounded_paths``); the
-    window paths are the fallback there, recorded as ``root_kind`` ``module_window``. Every
+    window paths are the fallback there, recorded as ``root_kind`` ``module_window``, and
+    the window thread-rooted paths the last one (:func:`with_window_thread_fallback`). Every
     other input is learned exactly as before (``root_kind`` stays ``None``); only when no
     module-rooted path is common and some source carries thread registers are the
     thread-rooted paths tried (learned only when EVERY source carries them, else the
@@ -1394,11 +1508,35 @@ def _learn_pointer_paths(paths: Sequence[str], keys: Sequence[bytes],
     with ExitStack() as stack:
         sources = _open_pointer_sources(stack, paths, key_material, opener)
         default, bounded = _indexed_pointer_sources(sources, is_cancelled)
-        result = learn_by_precedence(pointer_precedence(default, bounded, names, value=False,
-                                                        is_cancelled=is_cancelled), keys)
+        stages = with_window_thread_fallback(
+            pointer_precedence(default, bounded, names, value=False, is_cancelled=is_cancelled),
+            default, bounded, names.thread, is_cancelled=is_cancelled)
+        result = learn_by_precedence(stages, keys)
         if result.learned is not None:
             return result.learned
         return result.explained(names.module)
+
+
+def with_window_thread_fallback(stages: List[Any], default: Any,
+                                 bounded: Optional[Sequence[Any]], name: str, *,
+                                 when: Optional[Callable[[], bool]] = None,
+                                 is_cancelled: Optional[Callable[[], bool]] = None) -> List[Any]:
+    """*stages* (``engine.pointer_paths.pointer_precedence``) with the window thread-rooted
+    search appended LAST when a heap-bounded stage leads them.
+
+    ``pointer_precedence`` adds the window thread search only when no heap-bounded stage
+    exists. A parsed heap can still hide the key: on Win10 x64 OpenSSH the keys sit in an
+    LFH subsegment the NT-heap parser cannot decode (``nt_lfh_subsegment_opaque``), so the
+    heap-bounded stage -- its own thread search included -- finds nothing, and the window
+    thread search that proves the same chain elsewhere never ran. Appended after every
+    other stage, it runs only when all of them found nothing: a case an earlier stage
+    solves is unchanged. *when* defaults to "some member carries thread registers"."""
+    from memdiver.engine.pointer_paths import any_threads, thread_stage
+
+    if bounded is None:
+        return stages
+    return list(stages) + [thread_stage(default, name, when=when or any_threads(default),
+                                        is_cancelled=is_cancelled)]
 
 
 def _indexed_pointer_sources(sources: Sequence[Any],
@@ -1542,6 +1680,28 @@ def _provenance(paths: Sequence[str], keys: Sequence[bytes],
         "dumps": [_provenance_dump(p, digest, per_dump.get(p, []))
                   for p, digest in zip(paths, _dump_digests(paths))],
     }
+
+
+def source_platform(paths: Sequence[Union[str, Path]]) -> Optional[Dict[str, str]]:
+    """``{"os", "arch"}`` (MSL enum names, lower case, e.g. ``windows`` / ``x86_64``) that the
+    file header of every source ``.msl`` records; None when any source is not a readable
+    ``.msl``, records UNKNOWN, or the sources disagree (the plugin then stays generic)."""
+    from memdiver.msl.enums import ArchType, OSType
+    from memdiver.msl.reader import MslReader
+
+    found = set()
+    for path in paths:
+        try:
+            with MslReader(Path(path)) as reader:
+                header = reader.file_header
+            found.add((OSType(header.os_type).name.lower(),
+                       ArchType(header.arch_type).name.lower()))
+        except Exception:  # not an .msl, unreadable, encrypted without key, unknown enum
+            return None
+    if len(found) != 1 or "unknown" in next(iter(found)):
+        return None
+    os_name, arch = found.pop()
+    return {"os": os_name, "arch": arch}
 
 
 def _provenance_dump(path: str, digest: str, offsets: List[int]) -> Dict[str, Any]:

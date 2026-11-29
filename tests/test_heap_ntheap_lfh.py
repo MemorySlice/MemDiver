@@ -1,7 +1,8 @@
-"""NT heap LFH front end and front-end profile selection (synthetic only).
+"""NT heap LFH front end and front-end profile selection (synthetic).
 
-No NT heap in the available real dumps had FrontEndHeapType 2, so these
-fixtures are the only coverage of the LFH path.
+The fixtures follow the Win10 19045 x64 layout measured on real ssh.exe
+minidumps (see ``tests/test_heap_ntheap_lfh_win10.py`` for the block-header,
+state cross-check and key-free fallback cases).
 """
 
 from __future__ import annotations
@@ -39,7 +40,7 @@ def _assert_blocks_match(layout, image):
     want = []
     for sub, (_stride, _count, busy) in zip(image.subsegments, SUBS):
         start = sub["user"] + sub["fao"]
-        want += [(start + i * sub["stride"], sub["stride"],
+        want += [(start + i * sub["stride"] + 8, sub["stride"],
                   ChunkState.IN_USE if i in busy else ChunkState.FREE)
                  for i in range(sub["count"])]
     assert [(c.va, c.size, c.state) for c in blocks] == want
@@ -69,9 +70,9 @@ def test_lfh_block_shape_and_userdata_header_meta(open_image):
     header = layout.chunk_at(sub["user"])
     assert header.extra["meta"] and header.bin == "nt_lfh_userdata_header"
     block = layout.chunk_at(sub["user"] + sub["fao"] + 3 * sub["stride"] + 0x10)
-    assert (block.header_len, block.user_len, block.bin) == (0x10, 0x20, "nt_lfh_48")
+    assert (block.header_len, block.user_len, block.bin) == (8, 0x28, "nt_lfh_48")
     assert block.extra["index"] == 3 and block.state is ChunkState.IN_USE
-    free = layout.chunk_at(sub["user"] + sub["fao"] + sub["stride"])
+    free = layout.chunk_at(sub["user"] + sub["fao"] + sub["stride"] + 8)
     assert free.state is ChunkState.FREE and free.extra["residue"] is True
 
 
@@ -101,7 +102,7 @@ def test_lfh_heap_not_pointing_back_is_refused_but_backend_stays(open_image):
 
 
 def test_ambiguous_single_subsegment_is_emitted_opaque(open_image):
-    image = _lfh_image(subs=[(0x30, 20, (0,))], host_slack=0x20)
+    image = _lfh_image(subs=[(0x30, 20, (0,))], host_slack=0x20, block_headers=False)
     layout = _parse(open_image(image.synth()))
     lfh = layout.coverage["ntheap"]["heaps"][0]["lfh"]
     assert (lfh["offsets_mode"], lfh["placed"], lfh["opaque"]) == ("per-subsegment", 0, 1)

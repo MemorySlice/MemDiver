@@ -127,7 +127,8 @@ def test_inlined_block_is_the_exact_file_and_its_sha256():
         ("gocryptfs-gcm", inlined.sha256, file_bytes.decode("utf-8"))
     ]
     assert inlined.source.startswith(f"# --- memdiver oracle:gocryptfs-gcm sha256={inlined.sha256}")
-    assert [p.name for p in inlined.primitives] == ["aes", "chacha"]
+    # No uses given: every declared primitive (gocryptfs_vault serves the derived-key modes).
+    assert [p.name for p in inlined.primitives] == ["aes", "chacha", "gocryptfs_vault"]
     for primitive in inlined.primitives:
         primitive_file = embed.default_primitives_dir() / f"{primitive.name}.py"
         assert primitive.sha256 == hashlib.sha256(primitive_file.read_bytes()).hexdigest()
@@ -234,7 +235,7 @@ def test_each_primitive_is_inlined_exactly_once_ahead_of_the_oracle():
     bundle = render_bundle(["gocryptfs-gcm", "gocryptfs-gcm"])
     blocks = extract_inlined(bundle)
     assert [b.kind for b in blocks] == [
-        "runtime:inline-loader", "primitive:aes", "primitive:chacha", "gocryptfs-gcm", "gocryptfs-gcm"]
+        "runtime:inline-loader", "primitive:aes", "primitive:chacha", "primitive:gocryptfs_vault", "gocryptfs-gcm", "gocryptfs-gcm"]
     for block in blocks[1:3]:
         name = block.kind.split(":")[1]
         file_bytes = (embed.default_primitives_dir() / f"{name}.py").read_bytes()
@@ -246,7 +247,7 @@ def test_each_primitive_is_inlined_exactly_once_ahead_of_the_oracle():
 def test_bundle_blocks_and_load_inlined_integrity_check():
     bundle = render_bundle(["gocryptfs-gcm"])
     assert [b.kind for b in extract_inlined(bundle)] == [
-        "runtime:inline-loader", "primitive:aes", "primitive:chacha", "gocryptfs-gcm"]
+        "runtime:inline-loader", "primitive:aes", "primitive:chacha", "primitive:gocryptfs_vault", "gocryptfs-gcm"]
     namespace: dict = {}
     exec(compile(bundle, "<bundle>", "exec"), namespace)
     sources = namespace[BUNDLE_SOURCES_NAME]

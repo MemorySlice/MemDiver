@@ -184,6 +184,97 @@ export interface ScudoReduceSummary {
   diagnostics: StageDiagnostic[];
 }
 
+export const WINDOWS_HEAP_REDUCE_SOURCE = "search-reduce:winheap";
+
+/** Byte totals for a group of heap areas the scan could not decode. */
+export interface OpaqueAreaCount {
+  areas: number;
+  bytes: number;
+}
+
+/**
+ * Heap areas of the reference the Windows heap scan could not decode into
+ * blocks. Their bytes were never judged, which is neither kept nor ruled out.
+ */
+export interface OpaqueHeapAreas extends OpaqueAreaCount {
+  by_reason: Record<string, OpaqueAreaCount>;
+}
+
+/** ``region_scope`` of a Windows heap run: the reference's heap scan record. */
+export interface WindowsHeapScanScope {
+  kind: "heap_parser";
+  allocator: string;
+  windows_heap: string;
+  heap_kinds: string[];
+  blocks: number;
+  block_bytes: number;
+  by_component: Record<string, unknown>;
+  free_blocks: number;
+  uncaptured_blocks: number;
+  opaque: OpaqueHeapAreas;
+  truncated: boolean;
+  diagnostics: StageDiagnostic[];
+}
+
+/** The Scudo partition shape, over Windows heap blocks instead of Scudo chunks. */
+export interface WindowsHeapReduceSummary extends Omit<ScudoReduceSummary, "source"> {
+  source: typeof WINDOWS_HEAP_REDUCE_SOURCE;
+  method: "windows_heap";
+  opaque: OpaqueHeapAreas;
+  region_scope?: WindowsHeapScanScope | null;
+  consensus?: {
+    method: string;
+    version: number;
+    aligned_rows: number;
+    ambiguous_signatures: number;
+    missing_signatures: number;
+    empty_signatures: number;
+  } | null;
+}
+
+export const GO_HEAP_REDUCE_SOURCE = "search-reduce:goheap";
+
+/**
+ * How the Go heap consensus paired the dumps (``GoHeapSlotConsensus.report``,
+ * engine/goheap_block_consensus.py). Every count is optional: the UI shows
+ * what the server sent and nothing else.
+ */
+export interface GoHeapPairingReport {
+  span_pairing?: {
+    paired_spans?: number | null;
+    signature_pairs?: number | null;
+    content_pairs?: number | null;
+    shift_pairs?: number | null;
+    [key: string]: unknown;
+  } | null;
+  anchor_pairing?: { label_pairs?: number | null; anchor_spans?: number | null } | null;
+  /** Consensus rows by pairing kind (``span``, ``anchor_span``, ``anchor``, ``block``). */
+  rows?: Record<string, number> | null;
+  skipped?: Record<string, unknown> | null;
+  [key: string]: unknown;
+}
+
+/** The Scudo partition shape, over Go heap slots paired by span across processes. */
+export interface GoHeapReduceSummary extends Omit<ScudoReduceSummary, "source"> {
+  source: typeof GO_HEAP_REDUCE_SOURCE;
+  method: "go_heap";
+  go_heap?: GoHeapPairingReport | null;
+  skipped?: Record<string, number> | null;
+  region_scope?: Record<string, unknown> | null;
+  consensus?: WindowsHeapReduceSummary["consensus"];
+}
+
+/** Any heap-method partition: every chunk/block/slot of dump 1 gets one verdict. */
+export type HeapReduceSummary = ScudoReduceSummary | WindowsHeapReduceSummary | GoHeapReduceSummary;
+
+export function isWindowsHeapSummary(summary: HeapReduceSummary): summary is WindowsHeapReduceSummary {
+  return summary.source === WINDOWS_HEAP_REDUCE_SOURCE;
+}
+
+export function isGoHeapSummary(summary: HeapReduceSummary): summary is GoHeapReduceSummary {
+  return summary.source === GO_HEAP_REDUCE_SOURCE;
+}
+
 /** `nsweep_point`: one (N, counts) sample from an n-sweep run. */
 export interface NSweepPointExtra {
   n?: number;
@@ -249,6 +340,18 @@ export interface ScudoReduceStageEndEvent extends ProgressEventBase {
   extra: ScudoReduceSummary;
 }
 
+export interface WindowsHeapReduceStageEndEvent extends ProgressEventBase {
+  type: "stage_end";
+  stage: "search_reduce";
+  extra: WindowsHeapReduceSummary;
+}
+
+export interface GoHeapReduceStageEndEvent extends ProgressEventBase {
+  type: "stage_end";
+  stage: "search_reduce";
+  extra: GoHeapReduceSummary;
+}
+
 /** `stage_end` for any other stage (e.g. "reduce"): no typed extra. */
 export interface GenericStageEndEvent extends ProgressEventBase {
   type: "stage_end";
@@ -261,6 +364,8 @@ export type StageEndEvent =
   | ConsensusStageEndEvent
   | EmitPluginStageEndEvent
   | ScudoReduceStageEndEvent
+  | WindowsHeapReduceStageEndEvent
+  | GoHeapReduceStageEndEvent
   | GenericStageEndEvent;
 
 export interface FunnelEvent extends ProgressEventBase {
@@ -348,6 +453,26 @@ export function isScudoReduceStageEnd(
     event.type === "stage_end" &&
     event.stage === "search_reduce" &&
     event.extra?.source === SCUDO_REDUCE_SOURCE
+  );
+}
+
+export function isWindowsHeapReduceStageEnd(
+  event: TaskProgressEvent,
+): event is WindowsHeapReduceStageEndEvent {
+  return (
+    event.type === "stage_end" &&
+    event.stage === "search_reduce" &&
+    event.extra?.source === WINDOWS_HEAP_REDUCE_SOURCE
+  );
+}
+
+export function isGoHeapReduceStageEnd(
+  event: TaskProgressEvent,
+): event is GoHeapReduceStageEndEvent {
+  return (
+    event.type === "stage_end" &&
+    event.stage === "search_reduce" &&
+    event.extra?.source === GO_HEAP_REDUCE_SOURCE
   );
 }
 

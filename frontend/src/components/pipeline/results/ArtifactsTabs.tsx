@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { artifactDownloadUrl } from "@/api/pipeline";
 import type { ArtifactSpec } from "@/api/pipeline";
 import { ARTIFACT_NAMES, PRIMARY_ARTIFACT_NAMES } from "@/components/pipeline/constants";
-import { usePipelineStore } from "@/stores/pipeline-store";
+import { selectRunHeapMethod, usePipelineStore } from "@/stores/pipeline-store";
 
 import { PluginPreview } from "./PluginPreview";
 import { ReportHtmlFrame } from "./ReportHtmlFrame";
@@ -86,7 +86,7 @@ export function ArtifactsTabs() {
   const { t } = useTranslation("pipeline");
   const taskId = usePipelineStore((s) => s.taskId);
   const artifacts = usePipelineStore((s) => s.artifacts);
-  const scudoRun = usePipelineStore((s) => s.form.scudo !== null);
+  const heapMethod = usePipelineStore(selectRunHeapMethod);
   const [tab, setTab] = useState<TabKey>("plugin");
 
   const hasPlugin = useMemo(
@@ -143,7 +143,7 @@ export function ArtifactsTabs() {
               className="md-panel p-4 text-xs md-text-muted"
               data-testid="pipeline-no-plugin"
             >
-              {scudoRun ? t("scudo.pluginUnsupported") : t("results.artifacts.noPlugin")}
+              {heapMethod ? t(`${heapMethod}.pluginUnsupported`) : t("results.artifacts.noPlugin")}
             </div>
           ))}
         {tab === "report" &&

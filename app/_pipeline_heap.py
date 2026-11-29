@@ -9,14 +9,21 @@ stages (``search_reduce`` / ``analyze_candidates``) read it back and hand it to
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
 from memdiver.core.service_errors import CapabilityError, ErrorCategory
 from memdiver.heap.registry import user_data_kinds
 
+logger = logging.getLogger(__name__)
+
 #: Artifact the consensus stage writes beside ``variance.npy``.
 HEAP_ROLES_FILENAME = "heap_roles.npz"
+
+#: The ``"heap"`` block of the incremental (``persist_welford``) consensus,
+#: which writes no ``consensus.json``; read back for the allocator check.
+HEAP_BLOCK_FILENAME = "heap.json"
 
 #: ``(heap_runs, heap_chunks)`` as ``reduce_search_space`` takes them.
 HeapInputs = Tuple[Optional[Any], Optional[Any]]
@@ -28,9 +35,7 @@ HEAP_REQUIRED_POLICIES: Tuple[str, ...] = ("mask", "user_data")
 
 #: ``heap_policy="user_data"`` keeps only chunk user data, so a wrong chunk
 #: map silently drops the key. It is enabled only for allocators whose map
-#: was checked against real dumps: ptmalloc2 and cpython. golang is
-#: deliberately absent until a real-data run proves its user-data roles keep
-#: the known keys. cpython: live pymalloc objects and live malloc chunks are
+#: was checked against real dumps: ptmalloc2 and cpython. cpython: live pymalloc objects and live malloc chunks are
 #: kept; freed pymalloc blocks (``residue``) and the never-carved pool tail are
 #: kept as FREE_DATA and flagged ``freed``, exactly as ptmalloc2's free chunks
 #: (only a freed block's first word, the pool free-list link, and the pool
@@ -47,11 +52,27 @@ HEAP_REQUIRED_POLICIES: Tuple[str, ...] = ("mask", "user_data")
 #: fully inside the kept bytes with no metadata byte kept, and a 3-dump
 #: file_offset reduce kept the same key bytes as ``off`` while dropping ~96%
 #: of the variance survivors; an NT-heap-rich GUI process confirmed the
-#: metadata drop. NT LFH UserBlocks and NT-primary processes were exercised
-#: on synthetic fixtures only.
+#: metadata drop. NT-primary processes (2026-11-29): on four Win10 22H2 x64
+#: ssh.exe dumps whose process heap is an NT heap with a decoded LFH, a session
+#: search-reduce with each dump as reference (default floor and
+#: ``--min-variance 1``) kept under ``user_data`` exactly the key coverage of
+#: ``off`` in all 16 runs -- all 8 proven session keys whole at the default
+#: floor -- while dropping ~99.7% of the surviving bytes (5.2 MB -> ~13 KB);
+#: nt_heap is reduce_ready since. NT VirtualAlloc'd blocks remain synthetic-only.
+#: golang (2026-11-29, reduce_ready too): live / unknown span objects keep their
+#: user extent as USER_DATA, freed slots and the free page-heap pages outside any
+#: in-use span (bin ``spanless_pages``, a freed span's stale payload) FREE_DATA
+#: (flagged ``freed``); unproven span-less pages stay USER_DATA. Before those
+#: span-less pages were chunks, ``user_data`` lost 8 of wireguard-go's 1242 keys
+#: (all on such pages). Validated by the positional reduce (default floor, order
+#: rank): ``user_data`` kept exactly the keys of ``off`` (count and identity) in
+#: all 153 runs -- gocryptfs (Go 1.22.1) N=3/5/10 with every reference (11 of 13
+#: master keys whole under both; 33.7 MB -> 5.5 MB) and wireguard-go (Go 1.25.12)
+#: 28 role x phase groups x 5 references (1242/1242 keys; 106.9 MB -> 3.1 MB) --
+#: and by a session search-reduce on gocryptfs N=5 (key whole, 93 regions).
 #: Derived from the ``user_data_ready`` descriptor flag (heap/builtin.py), in
 #: :class:`~memdiver.heap.model.AllocatorKind` order:
-#: ``("ptmalloc2", "cpython", "segment_heap", "nt_heap")``.
+#: ``("ptmalloc2", "golang", "cpython", "segment_heap", "nt_heap")``.
 USER_DATA_ALLOCATORS: Tuple[str, ...] = user_data_kinds()
 
 
@@ -260,15 +281,72 @@ def heap_inputs_from_consensus(cm: Any, heap_policy: str) -> HeapInputs:
 
 
 def _recorded_per_dump(directory: Path) -> Any:
-    """``consensus.json``'s ``heap.per_dump`` in *directory* (``[]`` if absent)."""
+    """``heap.per_dump`` recorded in *directory* (``[]`` if absent).
+
+    The batch consensus records it in ``consensus.json``'s ``"heap"`` block,
+    the incremental one in :data:`HEAP_BLOCK_FILENAME` (the block itself).
+    """
     import json
 
+    for name, key in (("consensus.json", "heap"), (HEAP_BLOCK_FILENAME, None)):
+        try:
+            meta = json.loads((directory / name).read_text())
+        except (OSError, ValueError):
+            continue
+        heap = meta.get(key) if key and isinstance(meta, dict) else meta
+        if isinstance(heap, dict):
+            return heap.get("per_dump", [])
+    return []
+
+
+def reference_consensus_heap(source: Any, slab_size: int, allocator: str, *,
+                             va_runs: Optional[Any] = None) -> Optional[Any]:
+    """Heap roles of the OPEN reference *source* on an incremental consensus slab.
+
+    The incremental fold keeps no per-dump layout, so -- like the session
+    reduce's reference fallback (``app.welford_heap``) -- only the reference
+    (dump 0, the batch path's anchor) is analysed: the roles candidates are
+    drawn from. *va_runs* (``(va, length, slab_offset)``) maps an aligned
+    ``.msl`` slab; without them the flat view clipped to *slab_size* is used,
+    as the batch flat build does. ``"off"`` returns ``None``; an analysis
+    failure becomes an ``"error"`` result (it never breaks the consensus).
+    The report gains ``source="reference"`` and ``seconds`` (analysis time).
+    """
+    import time
+
+    from memdiver.engine.consensus_heap import (
+        COORDINATE_ALIGNED, COORDINATE_FLAT_VIEW, STATUS_ERROR, ConsensusHeap,
+        assemble_heap, project_dump_heap, project_dump_heap_via,
+    )
+    from memdiver.engine.consensus_service import ALLOCATOR_OFF
+
+    if allocator == ALLOCATOR_OFF:
+        return None
+    started = time.monotonic()
+    aligned = va_runs is not None
     try:
-        meta = json.loads((directory / "consensus.json").read_text())
-    except (OSError, ValueError):
-        return []
-    heap = meta.get("heap") if isinstance(meta, dict) else None
-    return heap.get("per_dump", []) if isinstance(heap, dict) else []
+        projection, record = (project_dump_heap_via(source, va_runs, allocator)
+                              if aligned else project_dump_heap(source, slab_size, allocator))
+        pairs = [(0, projection)] if projection is not None else []
+        heap = assemble_heap(pairs, [record], record.get("allocator") or allocator,
+                             COORDINATE_ALIGNED if aligned else COORDINATE_FLAT_VIEW)
+    except Exception as exc:  # noqa: BLE001 - annotation must never break consensus
+        logger.warning("Reference heap annotation failed", exc_info=True)
+        heap = ConsensusHeap.unavailable(STATUS_ERROR, allocator=allocator,
+                                         error=f"{type(exc).__name__}: {exc}")
+    heap.report.update(source="reference",
+                       seconds=round(time.monotonic() - started, 3))
+    return heap
+
+
+def auto_user_data_allocators() -> Tuple[str, ...]:
+    """Allocators the pipeline may pick ``user_data`` for on its own.
+
+    Reduce-ready AND user-data-ready (``heap/builtin.py`` descriptor flags),
+    in :data:`USER_DATA_ALLOCATORS` order.
+    """
+    ready = set(reduce_ready_allocators())
+    return tuple(name for name in USER_DATA_ALLOCATORS if name in ready)
 
 
 def allocator_for_policy(allocator: str, heap_policy: str) -> str:

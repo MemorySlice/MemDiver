@@ -124,7 +124,7 @@ def _spec(kind: AllocatorKind, priority: int, levels: FrozenSet[str],
 #: private heap only resembles their headers by chance); Go and CPython run on
 #: Windows too, and ``generic`` is OS-agnostic. ``user_data_ready``: the
 #: validation record of each ``True`` lives on ``USER_DATA_ALLOCATORS``
-#: (app/_pipeline_heap.py); golang stays out until a real-data run proves it.
+#: (app/_pipeline_heap.py).
 BUILTIN_SPECS: List[BuiltinSpec] = [
     _spec(AllocatorKind.PTMALLOC2, 50, _levels("L0", "L1", "L2", "L3"),
           os_family=OS_LINUX, reduce_ready=True, user_data_ready=True),
@@ -136,8 +136,19 @@ BUILTIN_SPECS: List[BuiltinSpec] = [
           partial=True),
     # Above ptmalloc2: a cgo binary maps glibc too, but its validated Go heap
     # (probe_golang scores 1.0 only on validated mspans) is the primary allocator.
+    # user_data_ready / reduce_ready since 2026-11-29, once span-less arena pages
+    # became chunks (bin "spanless_pages": FREE_DATA, or USER_DATA when unproven):
+    # the positional reduce (default floor, order rank) kept under heap_policy
+    # user_data exactly the keys of heap_policy off -- same count and identity --
+    # in all 153 runs: gocryptfs (Go 1.22.1) N=3/5/10, every reference (11 of 13
+    # master keys whole under both; 33.7 MB -> 5.5 MB, 454k -> 17k regions) and
+    # wireguard-go (Go 1.25.12) 28 role x phase groups x 5 references (1242/1242
+    # keys; 8 were lost before the span-less pages; 106.9 MB -> 3.1 MB,
+    # 1.53M -> 47k regions). The session search-reduce (consensus-begin
+    # --allocator auto, search-reduce --heap-policy user_data) on gocryptfs N=5
+    # kept the reference's master key whole, as off did, in 93 regions / 470 KB.
     _spec(AllocatorKind.GOLANG, 60, _levels("L0", "L1", "L2"), os_family=OS_ANY,
-          partial=True),
+          partial=True, reduce_ready=True, user_data_ready=True),
     # Above ptmalloc2: a CPython process is also a glibc process, but its
     # layout is the composite pymalloc + malloc heap (the ptmalloc2 chunks
     # outside pymalloc pools stay in it). probe_cpython scores 0 without
@@ -156,16 +167,26 @@ BUILTIN_SPECS: List[BuiltinSpec] = [
     # path re-measured on the same three-dump sets.
     _spec(AllocatorKind.SEGMENT_HEAP, 50, _levels("L0", "L1", "L2"),
           os_family=OS_WINDOWS, reduce_ready=True, user_data_ready=True),
-    # Windows NT heap. L3 = FreeLists cross-check. partial: LFH and VirtualAlloc'd
-    # blocks are verified on synthetic fixtures only (no real NT heap had them).
+    # Windows NT heap. L3 = FreeLists cross-check. No longer partial (2026-11-29):
+    # backend, FreeLists and the LFH front end are verified on real Win10 22H2
+    # (19045) x64 ssh.exe minidumps whose PEB.ProcessHeap is an NT heap -- 4
+    # processes, 178 LFH subsegments, 11,719 blocks: RtlpLFHKey recovered by
+    # known plaintext (and found once in ntdll's .data), every block header
+    # decodes, every BusyBitmap bit agrees with its UnusedBytes, every subsegment
+    # tiles its UserBlocks entry, explained == committed bytes, and all 8 proven
+    # session keys land at offset 0 of busy 0x50-byte LFH blocks (requested 64).
+    # VirtualAlloc'd blocks remain synthetic-only (no real NT heap had one).
     # Below the segment heap: probe_ntheap only scores 1.0 when PEB.ProcessHeap is
     # an NT heap, or (PEB unreachable) on an LFH / >= 256 KiB heap -- in that last
     # case a validated segment heap also scores 1.0 and wins the tie, as the
-    # default heap of every modern Windows process. Not reduce_ready until
-    # user_data is validated on a process whose process heap is an NT heap
-    # (no real NT-primary process dump exists yet).
+    # default heap of every modern Windows process. reduce_ready since
+    # 2026-11-29: the session search-reduce path (app/_pipeline_heap.py) was
+    # re-measured on those 4 NT-primary dumps (each as reference, default floor
+    # and --min-variance 1): heap_policy user_data kept exactly the key coverage
+    # of heap_policy off in all 16 runs -- 8/8 proven keys whole at the default
+    # floor -- while cutting ~86k regions / 5.2 MB to 174-192 regions / ~13 KB.
     _spec(AllocatorKind.NTHEAP, 45, _levels("L0", "L1", "L2", "L3"),
-          os_family=OS_WINDOWS, partial=True, user_data_ready=True),
+          os_family=OS_WINDOWS, reduce_ready=True, user_data_ready=True),
     _spec(AllocatorKind.LIBMALLOC, 50, _levels("L0", "L1", "L2"), os_family=OS_MACOS, partial=True),
     _spec(AllocatorKind.GENERIC, 0, _levels("L0", "L1"), os_family=OS_ANY,
           heuristic=True),

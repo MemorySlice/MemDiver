@@ -38,7 +38,7 @@ the allocator. **L1** attributes regions. **L2** reports chunks or slots.
 | `generic` | Other allocators with in-band size words | L0–L1 | Candidate size chains with at least four links. State remains unknown and confidence is at most 0.3. Heuristic. |
 | `cpython` | Supported 64-bit CPython builds with pymalloc | L0–L3 | [Pools, allocation state, and supported Python objects](#cpython-pymalloc), with chunks from the underlying malloc allocator when available. |
 | `segment_heap` | Supported 64-bit Windows segment heaps | L0–L2 | [Page ranges, VS chunks, LFH blocks, and backend blocks](#windows-segment-heap). |
-| `nt_heap` | Supported 64-bit Windows NT heaps | L0–L3 | [Backend chunks, free lists, LFH blocks, and large allocations](#windows-nt-heap). Partial. |
+| `nt_heap` | Supported 64-bit Windows NT heaps | L0–L3 | [Backend chunks, free lists, LFH blocks, and large allocations](#windows-nt-heap). |
 
 Detection checks the mappings and, where supported, the heap contents. Mappings
 can include `libc.so.6` or `libc-2.*.so` for glibc, `libscudo*` or
@@ -142,10 +142,162 @@ is allocated. At or above the cursor, a readable bitmap gives its state.
 Manual spans and slots that require unreadable bitmap bytes have unknown
 state. A free slot can contain residual bytes.
 
+If a heapArena's `spans` table gets too few votes (its `mspan` records can sit
+in a mapping the capture tool attributes to a module, which the scan skips),
+MemDiver reads the runtime's own arena index, `mheap_.arenas`, from the
+`heapArena` address of a located table, and keeps a recovered table only when
+its entries resolve to valid spans. `coverage.span_tables_via_arena_map`
+counts recovered tables, and a diagnostic names each one.
+
+### Pages outside any span
+
+Resident arena pages that belong to no parsed span get a chunk too
+(`bin == "spanless_pages"`, one chunk per run of pages with the same
+evidence, `extra.page_state` says which). The runtime never clears a freed
+span's `heapArena.spans` entries, and every page of an in-use span points at
+that span, so the table proves these pages free:
+
+| `page_state` | Table entry for the page | Chunk state (role) |
+| --- | --- | --- |
+| `freed_span` | a dead `mspan` (state 0) that covered the page | `free` (`FREE_DATA`) |
+| `stale_entry` | an `mspan` since reused for other pages | `free` (`FREE_DATA`) |
+| `no_span_entry` | nil: the page never held a span | `free` (`FREE_DATA`) |
+| `no_span_table` | the arena's table was not located | `unknown` (`USER_DATA`) |
+| `entry_not_captured`, `record_not_captured`, `invalid_span` | unreadable or not provable | `unknown` (`USER_DATA`) |
+
+Free page-heap pages hold the stale payload of the freed span, like a free
+slot. `coverage.spanless_pages_by_reason` counts the pages.
+
+### Types and reachability (Go 1.22+)
+
+The Go parser also reads the runtime's type metadata without symbols. It finds
+`runtime.firstmoduledata` by matching the pclntab header magic in read-only
+module memory to the word in writable module memory that points at it, and it
+keeps the struct only if its section bounds are ordered and its data/bss GC
+masks have one bit per data/bss word. Field offsets for `moduledata`, `_type`,
+`itab` and the struct and pointer types come from the generated layouts
+(`tools/go_runtime_layouts`, Go 1.20–1.26, amd64 and arm64). Go < 1.20 is
+reported, not guessed.
+
+On Go 1.22 and later, each slot chunk gains these `extra` keys (the existing
+keys are unchanged):
+
+- `type_source`: how the type is known: `malloc_header` (scan slots over
+  512 B), `large_type` (`mspan.largeType`), `iface` / `eface` (an interface
+  word pair points at the slot), `field` (a typed parent's pointer or slice
+  field), or `heap_bits` / `noscan` / `stack` when no type is recorded;
+- `type_name` and `type_via`: the runtime type string (`aes.gcmAsm`) and the
+  interface or field that named it (`cipher.AEAD(*aes.gcmAsm)`, `ks`);
+- `pointer_offsets`: slot-relative pointer-word offsets, for slots up to 512 B
+  (from the heap bitmap at the end of a small scan span, or the type's mask);
+- `reachable` and `anchor`: whether a pointer path from `.data`/`.bss` reaches
+  the slot, and the label of that path from the nearest typed slot
+  (`aes.gcmAsm->ks`, or `bss+0x6e0->+0x18->…` when no slot on it is typed).
+
+The roots are the global pointer words only. Goroutine stacks are not walked,
+so a slot referenced only from a stack reads as unreachable. Older releases
+keep types in `heapArena.bitmap`, and the parser reports that instead of
+typing them. `coverage.go_runtime` summarises the module and the live slots
+that are named and reachable. The library entry point is
+`memdiver.heap.allocators.golang.go_semantics_in_context(ctx)`; its
+`interface_values(interface, dynamic)` lists live `(itab, data)` pairs, for
+example every `cipher.AEAD` holding a `*aes.gcmAsm`.
+
+Measured on 20 gocryptfs dumps (Go 1.22.1, amd64, non-PIE), the module was
+found in all 20. 25% of the live slots are named and 91% are reachable from
+the globals (90–96% per dump). Following the `cipher.AEAD` → `*aes.gcmAsm` or
+`*chacha20poly1305.xchacha20poly1305` and `cipher.Block` →
+`*aes.aesCipherGCM` interface values gives exactly one live hit per cipher per
+dump that holds that dump's derived key (20/20, no false hits). On 140
+wireguard-go dumps (Go 1.25, arm64), the module was found in all 140, and all
+866 key copies that previously had no span now fall in `freed_span` (806) or
+`stale_entry` (60) page runs.
+
 Heap annotations can identify the slot that contains a finding. In
 [sibling analysis](../vol3/SIBLINGS.md), pointer propagation and Go span
-pairing can align objects across captures. The current Go parser does not
-support the `user_data` filter or incremental heap-aware reduction.
+pairing can align objects across captures.
+
+The Go heap is reduce-ready and user-data-ready (since 2026-11-29): with the
+span-less page runs given roles, `heap_policy user_data` kept exactly the keys
+`off` kept in all 153 checked reductions -- gocryptfs N = 3, 5, 10 (references
+0-4; 3/5 at N = 10 under both policies) and wireguard-go (28 role x phase
+groups x 5 references, 1242/1242 keys under both, the 8 keys that previously
+sat on span-less pages included) -- while cutting the candidate bytes about
+8x (gocryptfs N = 5: 20.1 MB -> 2.4 MB) and 35x (wireguard-go: 106.9 MB ->
+3.1 MB). A session `search-reduce --heap-policy user_data` on gocryptfs keeps
+the master key in 93 regions (470 KB). So a positional pipeline run over Go
+dumps picks `user_data` by itself when its floor resolves to 0.
+
+### Go heap slots across processes (`go_heap`)
+
+Separately started Go processes do not place objects at the same addresses,
+so a positional consensus over them compares unrelated bytes. The `go_heap`
+pipeline method compares Go heap slots instead, live and freed alike (on
+gocryptfs every master-key copy sits in a freed 128-byte `noscan` slot, a
+freed `crypto/sha256.digest` HMAC buffer). Slots are paired in three steps,
+each over what the earlier steps left:
+
+1. **Span pairing** (primary): whole spans are paired by geometry, slot
+   states and word shapes, then by pointer-masked content, then by a bounded
+   slot shift (`engine.go_span_pairing`). Every slot row of a paired span is
+   one row.
+2. **Anchor labels** (secondary): a reachable live slot's `anchor` label that
+   names exactly one unpaired slot of one size in every dump pairs those
+   slots; when several labels agree on a set of otherwise-unpaired spans (same
+   geometry and slot shift) the whole spans are paired, freed slots included.
+   A label never overrides span pairing: a slot or span span pairing already
+   paired in any dump is not a candidate, so a conflicting label loses. (When
+   labels were allowed to win conflicts, the gocryptfs master key was lost at
+   N = 20.)
+3. **Block fallback**: the remaining slots go through the allocator-agnostic
+   block consensus (signature `go:sc<spanclass>:s<size>`, then pointer-masked
+   content), as Scudo and Windows blocks do.
+
+Every slot of the reference gets one verdict from the shared rule
+(`engine.heap_block_verdicts`). Unlike Scudo and Windows blocks, a kept slot is
+not emitted whole: span pairing is a true slot correspondence, so each byte
+has a per-byte variance, and the positional reduce gates (N-scaled variance
+floor, entropy, alignment, minimum region) run over the kept slots at their
+defaults; an unpaired dynamic slot passes the variance gate and meets the
+others. Regions are ranked, never filtered, by reachability: live slots a
+global reaches first, then other live slots, then freed slots (by reduce
+score within a tier). Each region carries `rank`, `score`, `pairing`
+(`span`, `anchor_span`, `anchor`, `block`), `slot_va`, `slot_state`,
+`reachable` and, when known, `type_name`. Without readable runtime metadata
+the method still runs (span pairing and the fallback) and says so
+(`goheap.untyped`).
+
+Like the other heap-block methods it has no positional consensus along the
+reference's address space, so plugin generation, the N-sweep, region filters,
+reduce knobs and an explicit escalation are refused
+(`goheap.plugin_unsupported`, `goheap.unsupported_option`) and escalation is
+off by default. A dump without a validated Go heap is refused
+(`goheap.wrong_allocator`). A constant content hint (the SHA-256 HMAC ipad
+midstate in front of the gocryptfs key copies) was considered and not added:
+the midstate depends on the HMAC key, so the constant is specific to
+gocryptfs's fixed HKDF salt, and the per-byte variance already separates the
+constant prefix from the per-run tail.
+
+A reference with a short captured run (every gocryptfs capture has one, a
+partial page past the Go heap) is not refused: regions reaching that run are
+left out and counted (`skipped.behind_truncated_run`), because brute force's
+flat read drifts from there on.
+
+Like the Windows method it is selectable on every surface: the library
+(`search_reduce_go_heap`), the CLI collect session
+(`consensus-begin --allocator go_heap`, `consensus-add`, `search-reduce`) and
+`pipeline run --method go_heap`, MCP (`search_reduce_go_heap`, `pipeline_run`
+with `method="go_heap"`), REST (`go_heap: {}`) and the web UI.
+
+Measured through the pipeline (exhaustive brute force with the gocryptfs vault
+oracle) on gocryptfs (Go 1.22.1), N = 3, 5, 10, 20, references 0-4: `go_heap`
+verified every reference's own master key (18/18 runs), from 20-55 KB of
+candidates (N = 20: 19.7-46.7 KB) in 9-12 s (N <= 5), 21-23 s (N = 10) and
+44-47 s (N = 20). The positional run kept the key in its candidates for 3/5
+references at N = 10 and 20 (70-570 KB) and recovered the other two only
+through escalation (verdict "floor was too high", 69-101 s). The key sits in
+freed span-paired slots, so it ranks behind the live tiers: rank 100-242 at
+N <= 5 and 19-27 at N >= 10.
 
 ## macOS libmalloc
 
@@ -217,6 +369,55 @@ be usable when it contains identified regions without decoded chunks.
 Check `coverage.analysis` for the requested, detected, and chosen allocator
 and the list of attempts. Check `diagnostics` for parser failures. An unknown
 allocator name raises an input error. Opening the source can also fail.
+
+## Heap policy in a pipeline run
+
+A pipeline run (`memdiver pipeline run`, MCP `pipeline_run`, the library
+`pipeline_run` and the web/REST run) analyses the reference dump's heap in its
+consensus stage and writes `consensus/heap_roles.npz` plus `consensus/heap.json`,
+so `heap_policy` `annotate`, `mask` and `user_data` all apply to its reduce.
+
+When no `heap_policy` is given, the run picks one: `user_data` when the variance
+floor resolves to 0 (N <= 5 under the N-scaled default, or an explicit
+`min_variance` 0) and the reference heap is an allocator that is both
+reduce-ready and user-data-ready (ptmalloc2, golang, cpython, segment_heap,
+nt_heap);
+otherwise `annotate`. An explicit `heap_policy` always wins. `user_data` keeps
+only chunk user data, so a key in `.bss`, on a stack or in a mapping is
+dropped: when such a run proves fewer distinct keys than `expected_keys` (or
+none), brute force runs once more over the candidates the filter removed (the
+unfiltered candidates minus the windows already tested, strongest first,
+capped by `escalate_oracle_budget` when set). Keys it adds carry
+`source: "heap_fallback"` in `brute_force/hits.json`; its own artifacts are
+`heap_fallback/candidates.json` and `heap_fallback/hits.json`.
+
+Every surface reports `heap_policy_effective`, `heap_policy_source`
+(`explicit`, `auto_floor0` or `default`) and `heap_fallback` (`eligible`, `ran`,
+`reason`, `regions`, `bytes`, `candidates`, `budget`, `truncated`, `hits`,
+`keys_added`, `seconds`).
+
+### Which method a run uses
+
+A run that names no method (`--method auto`, the default on every surface)
+picks one from its dumps (`app.pipeline_method`): `windows_heap` when every
+dump is a Windows `.msl` whose segment / NT heap parses with allocated blocks,
+`go_heap` when the reference has a validated Go heap and readable runtime
+metadata and every other dump is a Go `.msl` of the same OS, else
+`positional`. An explicit method always wins, and `auto` resolves to
+`positional` whenever an option only a positional run honours is set (an
+N-sweep, a plugin request, an explicit escalation, a region filter or any
+reduce knob, `heap_policy` included). The heap policy above therefore applies
+to positional runs only: a heap-block method has no `heap_policy` (its
+`heap_policy_effective` is empty). Every surface reports `method_effective`,
+`method_source` (`explicit` or `auto`) and `method_reason`;
+`suggest_pipeline_method` (CLI `pipeline suggest-method`,
+`POST /api/pipeline/method-suggestion`) shows the choice without running, and
+the web UI shows it as information.
+
+Probing a Windows dump's heap is cheap, so every Windows dump is probed. A Go
+heap parse takes about 2 s per gocryptfs dump, so only the reference is parsed
+and the others are checked for a Go arena mapping; the `go_heap` run refuses
+(`goheap.wrong_allocator`) if one of them then has no Go heap.
 
 ## CPython (pymalloc)
 
@@ -603,10 +804,9 @@ processes that do not opt in to the segment heap. `--allocator nt_heap` forces
 it (`AllocatorKind.NTHEAP`, value `nt_heap`); the parser is
 `heap/allocators/ntheap*.py`, and it shares gating, reads, signature scan and
 PEB walk with the segment heap (`winheap_common.py`). Levels L0–L3, priority
-45 (below `segment_heap` at 50), flagged **partial**, not `reduce_ready`: no
-real process whose process heap is an NT heap has been checked yet (the real
-NT heaps seen so far are the few private heaps beside a segment process heap),
-so a session reduce never resolves to it. `user_data` alone accepts it.
+45 (below `segment_heap` at 50), `reduce_ready` since 2026-11-29 (see
+[Session reduce on a Windows heap](#session-reduce-on-a-windows-heap)). It is no longer flagged
+**partial** (2026-11-29, see [Evidence on Windows 10](#evidence-on-windows-10)).
 
 ```bash
 memdiver heap summary notepad.msl                      # auto: usually segment_heap + NT chunks
@@ -640,15 +840,83 @@ memdiver heap summary notepad.msl --allocator nt_heap --json
   `user_len` is an upper bound (the raw `UnusedBytes` is in
   `extra.unused_bytes_raw`). Free entries carry their free-list links as
   `FREE_LINK` and `extra.residue = true`. Uncommitted ranges are skipped.
-- **LFH blocks** (`FrontEndHeapType == 2`): block `i` is
-  `UserBlocks + FirstAllocationOffset + i * stride`, its state is bit `i` of
-  `BusyBitmap`; the `UserBlocks` header and bitmap are `ALLOCATOR_META`. The
-  `RtlpLFHKey` part of the encoded offsets is recovered by known plaintext,
-  without symbols.
+- **LFH blocks** (`FrontEndHeapType == 2`): the `_HEAP_ENTRY` of block `i` is
+  at `e = UserBlocks + FirstAllocationOffset + i * stride`. As for a backend
+  entry, the chunk spans `[e + 8, e + 8 + stride)` (8-byte header, user data
+  from `e + 0x10`, `user_len = stride - 8` as an upper bound). The state is bit
+  `i` of `BusyBitmap`, cross-checked with the header's `UnusedBytes`; a block
+  where they disagree is `unknown`. A busy block's requested size
+  (`stride - (UnusedBytes & 0x7f)`) is `extra.requested_size`, and
+  `extra.header_ok` records the encoded-header check. The `UserBlocks` header
+  and bitmap are `ALLOCATOR_META`, the bytes after the last block are
+  `nt_lfh_tail`.
 - **Large blocks** (`VirtualAllocdBlocks`): a 0x40 header, user data after it.
 
-LFH and VirtualAlloc'd blocks are verified on synthetic fixtures only: no NT
-heap in the available Windows dumps had an active LFH or a large block.
+VirtualAlloc'd blocks are verified on synthetic fixtures only: no NT heap in
+the available Windows dumps had a large block.
+
+### LFH layout and encoding (Windows 10 x64)
+
+Offsets are from public symbol information (ntdll.pdb) and published LFH
+research; the encodings were checked on the real dumps below.
+
+| Structure | Field | Offset | Notes |
+|---|---|---|---|
+| `_HEAP` | `FrontEndHeap` / `FrontEndHeapType` | `+0x198` / `+0x1a2` | 1903 and later; `_LFH_HEAP.Heap` (`+0x18`) must point back |
+| `_LFH_HEAP` | `SubSegmentZones` | `+0x08` | list of `_LFH_BLOCK_ZONE` |
+| `_LFH_BLOCK_ZONE` | `NextIndex` | `+0x10` | used `_HEAP_SUBSEGMENT` records (0x40 each) follow the header |
+| `_HEAP_SUBSEGMENT` | `UserBlocks` / `BlockSize` / `BlockCount` | `+0x08` / `+0x24` / `+0x28` | `BlockSize` in 16-byte units = stride |
+| `_HEAP_USERDATA_HEADER` | `SubSegment` / `Signature` / `EncodedOffsets` | `+0x00` / `+0x14` / `+0x18` | signature `0xF0E0D0C0` |
+| `_HEAP_USERDATA_HEADER` | `BusyBitmap` (`SizeOfBitMap`, `Buffer`, bits) | `+0x20`, `+0x28`, `+0x30` | `SizeOfBitMap == BlockCount`; bits past it are not zero |
+| LFH block `_HEAP_ENTRY` | `SubSegmentCode` / `UnusedBytes` | `e + 0x08` (u32) / `e + 0x0f` | first 8 bytes belong to the previous block |
+
+- `EncodedOffsets = ((stride << 16) | FirstAllocationOffset) ^ (u32)UserBlocks
+  ^ (u32)_LFH_HEAP ^ RtlpLFHKey`.
+- `FirstAllocationOffset = align16(0x38 + bitmap bytes)`: 0x40, 0x50 or 0x60
+  for 8, 16 or 32 bitmap bytes. Up to one whole spare stride can follow the
+  last block.
+- `SubSegmentCode = RtlpLFHKey ^ (u32)_HEAP ^ (u32)(e >> 4) ^ (((e -
+  UserBlocks) >> 4) << 16)`. `UnusedBytes` is plain: `0x80` for a free block,
+  `0x80 | n` for a busy block with `n` unused bytes (8 to 23 seen).
+
+`RtlpLFHKey` is a per-process secret, but the minidump does not need to hold
+it in a known place: MemDiver recovers it by known plaintext (the stride half
+of `EncodedOffsets` gives the high 16 bits; the legal `FirstAllocationOffset`
+values give the low 16). When two keys remain, the block headers decide. When
+no key fits, a subsegment is still placed if exactly one legal offset makes
+every `UnusedBytes` agree with `BusyBitmap` (key-free fallback). Otherwise it
+is reported as `nt_lfh_subsegment_opaque`. The recovered key is never printed.
+`coverage.ntheap.heaps[].lfh` reports `offsets_mode`, `headers_checked`,
+`headers_ok`, `state_conflicts`, and `key_in_ntdll`, which counts aligned
+copies of the key in ntdll's writable data.
+
+### Evidence on Windows 10
+
+Four `ssh.exe` minidumps (Windows 10 22H2 build 19045, x64, OpenSSH for
+Windows 9.5p1) have an NT heap as `PEB.ProcessHeap`, and auto detection picks
+`nt_heap`. Each process has three valid NT heaps. The process heap has an
+active LFH.
+
+| Check | Result |
+|---|---|
+| LFH subsegments placed | 178 of 178 (`offsets_mode = key`); 5 stale zone records refused (`UserBlocks.SubSegment` mismatch) |
+| Blocks, header codes valid | 11,719 blocks, 11,719 valid header codes |
+| `BusyBitmap` vs `UnusedBytes` | 0 conflicts (9,809 busy, 1,910 free) |
+| Tiling | every subsegment tiles its `UserBlocks` entry exactly; `FirstAllocationOffset` matches the rule on all 178 |
+| `RtlpLFHKey` in ntdll `.data` | exactly 1 aligned copy in every process |
+| Explained bytes | equal to committed bytes on all four (before: 344 to 368 bytes short) |
+| Process heap user data | before: 0.87 to 0.88 MB user data and 0.16 to 0.17 MB opaque; after: 1.01 to 1.03 MB user data and 0 opaque |
+| 8 proven ChaCha20-Poly1305 session keys | each at offset 0 of a busy 0x50-byte LFH block, requested size 64, header valid |
+
+Windows 11 ARM64 dumps whose process heap is a segment heap have no NT LFH
+subsegments, so their layouts are unchanged.
+
+`reduce_ready` since 2026-11-29: a session `search-reduce` on these four
+dumps, each as the reference (default floor and `--min-variance 1`), kept
+under `--heap-policy user_data` exactly the key coverage of `off` in all 16
+runs (all 8 proven keys whole at the default floor) while dropping about
+99.7 % of the surviving bytes (5.2 MB to about 13 KB). NT VirtualAlloc'd
+blocks are still checked only on synthetic fixtures.
 
 ### One layout per process
 
@@ -695,9 +963,8 @@ as `heap_policy="off"`.
 
 `virtual_address` alignment does not apply across distinct Windows processes:
 their heap addresses differ, so the policy's precondition fails with "no user
-data mapped". The segment heap supports automatic session reduction. The NT heap
-supports explicit `user_data` filtering but does not support incremental
-heap reduction on its own.
+data mapped". The segment heap and, since 2026-11-29, the NT heap support
+automatic session reduction.
 
 ### Session reduce on a Windows heap
 
@@ -738,14 +1005,45 @@ session begun with `--allocator off` falls back to the reference dump's heap
 its counts can differ slightly from the merged map (ChaCha `user_data` at
 `--min-variance 1`: 130 regions instead of 129, same key hits).
 
-`nt_heap` stays out of the session reduce. `--allocator nt_heap` is not a
-`consensus-begin` / `search-reduce` choice (the library refuses it with
-"cannot feed a candidate reduction"), and `auto` on a process whose detected
-heap is `nt_heap` records `unsupported_allocator`, so `--heap-policy mask` /
-`user_data` fail with that status. The reason is the missing real data: the
-NT-heap user-data map was checked only on the private NT heaps of segment-heap
-processes and on synthetic fixtures, never on a process whose process heap is
-an NT heap.
+`nt_heap` joins the session reduce since 2026-11-29: `--allocator nt_heap`
+is a `consensus-begin` / `search-reduce` choice, and `auto` on a process
+whose detected heap is `nt_heap` records its projection. Measured on the four
+Windows 10 x64 `ssh.exe` dumps whose process heap is an NT heap (see
+[Evidence on Windows 10](#evidence-on-windows-10)).
+
+### Windows heap blocks across processes
+
+The session reduce above compares dumps at the same flat offset. Separate
+Windows processes place their heap blocks differently, so a positional
+differential across them is not comparable: a virtual-address or
+module-relative consensus drops heap and other private memory and reports the
+warning `alignment.private_memory_not_comparable` with the amount dropped.
+
+The `windows_heap` pipeline method compares heap blocks instead of
+positions, like the [Scudo method](../quickstart/cli.md#android-scudo-heaps-across-cold-boots).
+Allocated blocks of the segment heap and the NT heap (LFH included) are paired
+across dumps by block signature (heap kind, role, component, size class, user
+length) and pointer-masked content, every block of the reference gets one
+verdict, and the kept blocks are written as `candidates.json` for brute force.
+Heap areas the parser cannot decode are reported as `opaque` (not judged).
+
+```bash
+memdiver consensus-begin --state win.json --allocator windows_heap
+for d in ssh_session{1,2,3,4}.msl; do memdiver consensus-add --state win.json "$d"; done
+memdiver search-reduce --state win.json --reference-dump ssh_session1.msl -o candidates.json
+```
+
+It is selectable on every surface: the library (`search_reduce_windows_heap`),
+the CLI (`consensus-begin --allocator windows_heap`), MCP
+(`search_reduce_windows_heap`, `pipeline_run` with `method="windows_heap"`),
+REST and the web UI, which suggests it when every dump is a Windows `.msl`
+with a parsed heap (`suggest_pipeline_method`,
+`POST /api/pipeline/method-suggestion`). Like the Scudo method it has no
+positional consensus: plugin generation, the N-sweep, region filters and an
+explicit escalation are refused (`winheap.plugin_unsupported`,
+`winheap.unsupported_option`), and escalation is off by default. On the
+Windows `ssh.exe` dumps (Windows 11 ARM64 segment heap, Windows 10 x64 NT
+heap) every proven session key was kept and found by brute force.
 
 ### Pointer paths on minidump .msl
 
@@ -977,22 +1275,24 @@ key material. The metadata mask preserves freed payload bytes.
 
 `search-reduce` reduces the variance of an incremental (Welford) session
 (`consensus-begin` / `consensus-add`). It takes
-`--allocator {auto,cpython,ptmalloc2,segment_heap,off}` (default `auto`) next to
+`--allocator {auto,cpython,ptmalloc2,segment_heap,nt_heap,off}` (default `auto`) next to
 `--heap-policy`. Only the reduce-ready allocators feed the reduction: ptmalloc2
-(glibc), cpython (since 2026-11-20) and the Windows segment heap (since
-2026-11-21); another detected allocator (for example `nt_heap`, `scudo`,
-`golang`) reports `unsupported_allocator`.
+(glibc), cpython (since 2026-11-20), the Windows segment heap (since
+2026-11-21) and the Windows NT heap (since 2026-11-29); another detected
+allocator (for example `scudo`, `golang`) reports `unsupported_allocator`.
 
 Android Scudo dumps taken across cold boots use a different method, because
 Scudo re-places every chunk each run and byte positions do not line up. That
 path pairs heap chunks by allocator signature and content instead of reading
 heap roles; see
 [Android Scudo heaps across cold boots](../quickstart/cli.md#android-scudo-heaps-across-cold-boots).
+Windows processes have the same problem across processes; see
+[Windows heap blocks across processes](#windows-heap-blocks-across-processes).
 
 The heap roles come from one of two sources:
 
 - **session** (preferred): `consensus-begin --allocator auto` (or a
-  reduce-ready name: `cpython`, `ptmalloc2`, `segment_heap`) makes
+  reduce-ready name: `cpython`, `ptmalloc2`, `segment_heap`, `nt_heap`) makes
   every `consensus-add` project that dump's heap onto the session slab and store
   it as `<state stem>.heap/<index>.npz`. `search-reduce` merges the stored
   projections the same way the batch consensus does, so `agree` counts the

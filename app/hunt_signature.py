@@ -10,6 +10,7 @@ from memdiver.architect.pattern_generator import PatternGenerator
 from memdiver.architect.vol3_recipe import (
     MIN_ANCHOR_DISTINCT_BYTES, MIN_ANCHOR_SHANNON_BITS, high_entropy_static_runs,
 )
+from memdiver.app.pipeline.escalation_hits import final_hits_path
 from memdiver.core.service_errors import CapabilityError, invalid_input
 
 SIGNATURE_WIDTH = 160
@@ -26,7 +27,8 @@ def signature_preview(state_path: Path, offset: int, length: int, threshold: flo
     if (offset < 0 or not 1 <= length <= SIGNATURE_WIDTH
             or not math.isfinite(threshold) or not 0 <= threshold <= MAX_BYTE_VARIANCE):
         raise invalid_input("Invalid signature range or variance threshold", "signature_range")
-    hit_file = state_path.parent.parent / "brute_force" / "hits.json"
+    # The run's final hit set, so a key only the escalation found is selectable.
+    hit_file = final_hits_path(state_path.parent.parent)
     if not hit_file.is_file():
         raise invalid_input("No saved findings are available for this hunt", "signature_missing_hits")
     hits = json.loads(hit_file.read_text())["hits"]

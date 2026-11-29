@@ -402,3 +402,206 @@ describe("Android Scudo run", () => {
     expect(useHexStore.getState().requestedView).toBeNull();
   });
 });
+
+describe("Windows heap run", () => {
+  const PRISTINE = usePipelineStore.getState();
+  const HEX_PRISTINE = useHexStore.getState();
+  const REFERENCE = "/dumps/proc-1.msl";
+  const HIT: HitRecord = { ...PCAP_HIT, offset: 8192, size: 32, neighborhood_variance: [] };
+
+  function seedWindowsHeapRun(diagnostics: { code: string; message: string; severity: string }[]): void {
+    usePipelineStore.setState({
+      form: { ...PRISTINE.form, sourcePaths: [REFERENCE, "/dumps/proc-2.msl"], windowsHeap: { allocator: "auto" } },
+      hits: [HIT],
+      windowsHeapSummary: {
+        source: "search-reduce:winheap",
+        method: "windows_heap",
+        num_regions: 1,
+        num_dumps: 2,
+        reference_dump: REFERENCE,
+        funnel: { signature_unique: { chunks: 1, bytes: 32 } },
+        totals: { regions: 1, bytes: 32, key_sizes: [32], stride: 1, windows: 1 },
+        not_judged: { chunks: 0, bytes: 0 },
+        opaque: { areas: 1, bytes: 4096, by_reason: { lfh_encoded: { areas: 1, bytes: 4096 } } },
+        diagnostics,
+      },
+    });
+  }
+
+  beforeEach(() => {
+    usePipelineStore.setState(PRISTINE, true);
+  });
+
+  afterEach(() => {
+    usePipelineStore.setState(PRISTINE, true);
+    useHexStore.setState(HEX_PRISTINE, true);
+  });
+
+  it("shows the block verdicts and the undecoded bytes instead of the positional funnel", () => {
+    seedWindowsHeapRun([]);
+    render(<PipelineRunDashboard />);
+    expect(screen.getByTestId("pipeline-windows-heap-funnel")).toBeInTheDocument();
+    expect(screen.getByTestId("pipeline-heap-opaque")).toHaveTextContent("Not judged (undecoded heap areas)");
+    expect(screen.queryByText("Reduction funnel")).toBeNull();
+  });
+
+  it("titles its diagnostics as Windows heap scan warnings and notes", () => {
+    seedWindowsHeapRun([
+      { code: "winheap.opaque", message: "1 heap area could not be decoded", severity: "warning" },
+      { code: "winheap.not_judged", message: "1 block was never compared", severity: "info" },
+    ]);
+    render(<RunDiagnostics />);
+
+    const [warning, note] = screen.getAllByTestId("pipeline-windows-heap-diagnostic");
+    expect(warning).toHaveAttribute("data-diagnostic-code", "winheap.opaque");
+    expect(warning).toHaveTextContent("Windows heap scan warning");
+    expect(warning).toHaveTextContent("1 heap area could not be decoded");
+    expect(note).toHaveTextContent("Windows heap scan note");
+    expect(screen.queryByTestId("pipeline-scudo-diagnostic")).toBeNull();
+  });
+
+  it("opens a hit in the reference dump's flat view", async () => {
+    seedWindowsHeapRun([]);
+    render(<HitsList />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Open in hex" }));
+
+    await waitFor(() => expect(useHexStore.getState().dumpPath).toBe(REFERENCE));
+    expect(useHexStore.getState().requestedView).toBe("vas");
+  });
+
+  it("copies a finding reference marked as a Windows heap hunt", async () => {
+    const path = "/recorded/proc-1.msl";
+    const record = vi.spyOn(pipelineApi, "getPipelineRun").mockResolvedValue({
+      task_id: "winheap-run", kind: "pipeline", status: "succeeded", stages: [], artifacts: [],
+      created_at: 0, started_at: 0, ended_at: 1, error: null, schema_version: 1,
+      params: { windows_heap: { allocator: "auto" }, source_paths: [path] },
+    });
+    const stat = vi.spyOn(clientApi, "getPathInfo").mockResolvedValue({
+      exists: true, is_file: true, file_size: 1024, mtime_ns: "123",
+    } as Awaited<ReturnType<typeof clientApi.getPathInfo>>);
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
+    seedWindowsHeapRun([]);
+    usePipelineStore.setState({ taskId: "winheap-run" });
+    try {
+      render(<HitsList />);
+      fireEvent.click(screen.getByRole("button", { name: "Copy finding reference" }));
+      await waitFor(() => expect(writeText).toHaveBeenCalledOnce());
+      expect(JSON.parse(writeText.mock.calls[0][0])).toMatchObject({
+        path, view: "vas", offset: HIT.offset,
+        hunt: { id: "winheap-run", kind: "windows_heap", offset: HIT.offset },
+      });
+    } finally {
+      vi.unstubAllGlobals();
+      record.mockRestore();
+      stat.mockRestore();
+    }
+  });
+});
+
+describe("Go heap run chosen automatically", () => {
+  const PRISTINE = usePipelineStore.getState();
+  const REFERENCE = "/dumps/go-1.msl";
+  const HIT: HitRecord = { ...PCAP_HIT, offset: 4096, size: 32, neighborhood_variance: [] };
+  const GO_EXTRA = {
+    source: "search-reduce:goheap",
+    method: "go_heap",
+    num_regions: 1,
+    num_dumps: 2,
+    reference_dump: REFERENCE,
+    funnel: { dynamic_residue: { chunks: 2, bytes: 64 } },
+    totals: { regions: 1, bytes: 64, key_sizes: [32], stride: 1, windows: 33 },
+    skipped: {},
+    consensus: null,
+    region_scope: null,
+    not_judged: { chunks: 0, bytes: 0 },
+    diagnostics: [{ code: "goheap.untyped", message: "3 slots carried no type", severity: "info" }],
+    go_heap: {
+      span_pairing: { paired_spans: 12, signature_pairs: 9, content_pairs: 2, shift_pairs: 1 },
+      anchor_pairing: { label_pairs: 5, anchor_spans: 3 },
+      rows: { span: 40, anchor_span: 3, anchor: 5, block: 7 },
+    },
+  };
+
+  /** An ``auto`` form: only the run's own events say it was a Go heap run. */
+  function seedAutoRun(): void {
+    usePipelineStore.setState({
+      form: { ...PRISTINE.form, sourcePaths: [REFERENCE, "/dumps/go-2.msl"] },
+      hits: [HIT], status: "running", lastSeq: 0,
+    });
+    usePipelineStore.getState().ingestEvent(
+      { task_id: "t", seq: 1, ts: 1, type: "stage_end", stage: "search_reduce", extra: GO_EXTRA } as never);
+  }
+
+  beforeEach(() => {
+    usePipelineStore.setState(PRISTINE, true);
+  });
+
+  afterEach(() => {
+    usePipelineStore.setState(PRISTINE, true);
+  });
+
+  it("shows the slot verdicts and the pairing counts instead of the positional funnel", () => {
+    seedAutoRun();
+    render(<PipelineRunDashboard />);
+    const funnel = screen.getByTestId("pipeline-go-heap-funnel");
+    expect(funnel).toHaveTextContent("Go heap slot verdicts");
+    expect(funnel).toHaveTextContent("slots");
+    expect(screen.getByTestId("pipeline-go-heap-pairing")).toHaveTextContent(
+      "12 spans paired across processes (9 by signature, 2 by content, 1 by shift), 5 slots paired by anchor label");
+    expect(screen.queryByText("Reduction funnel")).toBeNull();
+  });
+
+  it("titles its diagnostics as Go heap scan notes", () => {
+    seedAutoRun();
+    render(<RunDiagnostics />);
+    expect(screen.getByTestId("pipeline-go-heap-diagnostic")).toHaveTextContent("Go heap scan note");
+  });
+
+  it("treats the hits as heap-method hits although the form is on auto", async () => {
+    seedAutoRun();
+    render(<HitsList />);
+    fireEvent.click(screen.getByRole("button", { name: "Open in hex" }));
+    await waitFor(() => expect(useHexStore.getState().dumpPath).toBe(REFERENCE));
+    expect(useHexStore.getState().requestedView).toBe("vas");
+  });
+
+  it("shows the effective method, its source and the backend's reason from the done event", () => {
+    seedAutoRun();
+    usePipelineStore.getState().ingestEvent({
+      task_id: "t", seq: 2, ts: 2, type: "done",
+      extra: { method_effective: "go_heap", method_source: "auto", method_reason: "every dump is a Go process slice" },
+    } as never);
+    render(<PipelineRunDashboard />);
+    const summary = screen.getByTestId("pipeline-method-summary");
+    expect(summary).toHaveAttribute("data-method", "go_heap");
+    expect(screen.getByTestId("pipeline-method-line")).toHaveTextContent("Method: Go heap (picked automatically)");
+    expect(screen.getByTestId("pipeline-method-reason")).toHaveTextContent("every dump is a Go process slice");
+  });
+});
+
+describe("method summary", () => {
+  const PRISTINE = usePipelineStore.getState();
+
+  afterEach(() => {
+    usePipelineStore.setState(PRISTINE, true);
+  });
+
+  it("shows an explicit method from a reloaded run_summary, without the 'requested' reason", () => {
+    usePipelineStore.getState().hydrateFromRecord({
+      task_id: "t", kind: "pipeline", status: "succeeded", stages: [], artifacts: [], params: {},
+      created_at: 0, started_at: 0, ended_at: 1, error: null, schema_version: 1,
+      run_summary: { method_effective: "positional", method_source: "explicit", method_reason: "requested" },
+    });
+    render(<PipelineRunDashboard />);
+    expect(screen.getByTestId("pipeline-method-line")).toHaveTextContent("Method: Positional consensus (chosen)");
+    expect(screen.queryByTestId("pipeline-method-reason")).toBeNull();
+  });
+
+  it("hides itself when the summary carried no method (older servers)", () => {
+    usePipelineStore.setState({ status: "succeeded" });
+    render(<PipelineRunDashboard />);
+    expect(screen.queryByTestId("pipeline-method-summary")).toBeNull();
+  });
+});
