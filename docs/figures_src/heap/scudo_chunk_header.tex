@@ -1,0 +1,94 @@
+% scudo_chunk_header -- the packed 8-byte Scudo chunk header as MemDiver
+% decodes it (engine/scudo_chunk_consensus.py:_plausible), with the header
+% word observed in front of a malloc(32) chunk on an Android 17 emulator
+% (tests/test_scudo_chunk_consensus.py DEVICE_HEADER), and the block layout
+% that decides which bytes the consensus compares.
+\documentclass[tikz,border=6pt]{standalone}
+\usepackage{memdiver-figures}
+\begin{document}
+\begin{tikzpicture}
+  % one bit = \bw cm, bit 63 on the left
+  \def\bw{0.24}
+  % \fld{hi}{lo}{y}{style}{label}{value}
+  \newcommand{\fld}[6]{%
+    \pgfmathsetmacro{\xa}{(63-#1)*\bw}%
+    \pgfmathsetmacro{\xb}{(64-#2)*\bw}%
+    \draw[draw=mdBlack!70, #4] (\xa, #3) rectangle (\xb, #3+0.75);
+    \node[md tiny] at ({(\xa+\xb)/2}, #3+0.53) {#5};
+    \node[md label] at ({(\xa+\xb)/2}, #3+0.2) {\textbf{#6}};
+    \node[md tiny, anchor=north] at (\xa+0.08, #3-0.02) {#1};
+  }
+
+  % ---------------- (a) bytes in memory ----------------
+  \node[md title, anchor=south west] at (0, 4.15)
+    {(a) The 8 header bytes as stored (block start, little-endian)};
+  \foreach \b/\v [count=\i from 0] in {02,01,02,00,00,00,27,7f} {
+    \node[md cell, md meta] (byte\i) at ({\i*0.9}, 3.25) {\v};
+    \node[md tiny] at ({\i*0.9+0.31}, 3.05) {byte \i};
+  }
+  \node[md note, anchor=west] at (7.6, 3.5)
+    {header word read 16 bytes before a \texttt{malloc(32)} chunk\\
+     in an Android 17 emulator dump (test ground truth)};
+  \draw[md arrow] (3.5, 2.85) -- (3.5, 2.35)
+    node[midway, right=4pt, md tiny, align=left]
+      {read as one little-endian u64 = \texttt{0x7f27000000020102}};
+
+  % ---------------- (b) the packed fields ----------------
+  \node[md title, anchor=south west] at (0, 1.55)
+    {(b) \texttt{Chunk::UnpackedHeader}, bit 63 on the left};
+  \fld{63}{48}{0.5}{md freed}{Checksum (16)}{0x7f27}
+  \fld{47}{32}{0.5}{md kept}{Offset (16)}{0}
+  \fld{31}{12}{0.5}{md kept}{SizeOrUnusedBytes (20)}{32}
+  \fld{11}{10}{0.5}{md user}{}{0}
+  \fld{9}{8}{0.5}{md kept}{}{1}
+  \fld{7}{0}{0.5}{md kept}{ClassId (8)}{2}
+  \node[md tiny, anchor=north] at (64*\bw-0.08, 0.48) {0};
+  % narrow-field labels above
+  \draw[md link] (12.82, 1.5) -- (12.82, 1.27);
+  \node[md tiny, anchor=south] at (12.6, 1.48) {Origin (2)};
+  \draw[md link] (13.3, 1.5) -- (13.3, 1.27);
+  \node[md tiny, anchor=south west] at (13.25, 1.48) {State (2)};
+
+  % what MemDiver requires of each field
+  \node[md tiny, text=mdVermillion, align=center] at ({8*\bw}, -0.15)
+    {never verified:\\needs the per-process cookie};
+  \node[md tiny, align=center] at ({24*\bw}, -0.15) {must be 0\\(no realignment)};
+  \node[md tiny, align=center] at ({42*\bw}, -0.15)
+    {requested size $\le$ 65536 and the\\smallest class that fits it is ClassId};
+  \node[md tiny, align=center] at ({53*\bw}, -0.15) {any\\(0 = malloc)};
+  \node[md tiny, align=center] at ({59.5*\bw}, -0.15) {State 1 = Allocated;\\ClassId 1..32};
+  % signature brace
+  \draw[md brace mirrored] ({32*\bw}, -0.85) -- (15.36, -0.85)
+    node[midway, below=4pt, md label]
+      {pairing signature \texttt{scudo:c2:o0:s32} = ClassId, Origin, size};
+
+  % ---------------- (c) the block ----------------
+  \node[md title, anchor=south west] at (0, -1.95)
+    {(c) One class-3 block (0x40 bytes) holding \texttt{malloc(40)}};
+  \def\yb{-3.15}
+  \draw[draw=mdBlack!70, md meta] (0, \yb) rectangle (8*\bw, \yb+0.6);
+  \node[md tiny] at (4*\bw, \yb+0.3) {packed\\header};
+  \draw[draw=mdBlack!70, md freed] (8*\bw, \yb) rectangle (16*\bw, \yb+0.6);
+  \node[md tiny, fill=white, inner sep=0.5pt] at (12*\bw, \yb+0.3) {unused};
+  \draw[draw=mdBlack!70, md user] (16*\bw, \yb) rectangle (56*\bw, \yb+0.6);
+  \node[md label] at (36*\bw, \yb+0.3) {user data: the 40 requested bytes};
+  \draw[draw=mdBlack!70, md freed] (56*\bw, \yb) rectangle (64*\bw, \yb+0.6);
+  \node[md tiny, fill=white, inner sep=0.5pt] at (60*\bw, \yb+0.3) {tail pad};
+  \node[md tiny, anchor=north west] at (0, \yb-0.02) {+0: block start, on the class grid};
+  \node[md tiny, anchor=north west] at (16*\bw, \yb-0.32) {+16: user pointer};
+  \draw[md link] (16*\bw, \yb-0.32) -- (16*\bw, \yb);
+  \foreach \o/\t in {56/+56, 64/+64}
+    \node[md tiny, anchor=north] at (\o*\bw, \yb-0.02) {\t};
+  \draw[md brace] (0, \yb+0.7) -- (16*\bw, \yb+0.7)
+    node[midway, above=3pt, md tiny] {16-byte header area};
+  \draw[md brace] (16*\bw, \yb+0.7) -- (56*\bw, \yb+0.7)
+    node[midway, above=3pt, md tiny] {compared across dumps};
+  \node[md tiny, anchor=west, align=left] at (65*\bw, \yb+0.3)
+    {header and padding\\are never compared};
+
+  % legend
+  \mdLegendItem{0}{-4.45}{md kept}{checked by the extractor}
+  \mdLegendItem{4.6}{-4.45}{md user}{carried into the signature only}
+  \mdLegendItem{9.6}{-4.45}{md freed}{not used}
+\end{tikzpicture}
+\end{document}

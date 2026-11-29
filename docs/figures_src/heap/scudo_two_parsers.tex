@@ -1,0 +1,45 @@
+% scudo_two_parsers -- MemDiver reads Scudo headers in two independent places:
+% the heap-mode parser (heap/allocators/scudo.py) answers "is this Scudo?" and
+% feeds the heap viewer; the consensus extractor
+% (engine/scudo_chunk_consensus.py) is the only source of the matrix.
+\documentclass[tikz,border=6pt]{standalone}
+\usepackage{memdiver-figures}
+\begin{document}
+\begin{tikzpicture}[node distance=0.5cm]
+  \node[md box, fill=mdUserData!12, text width=7.2cm, align=left, anchor=north west]
+    (hm) at (0, 0)
+    {\textbf{Heap-mode parser}\\ \texttt{heap/allocators/scudo.py}\\[2pt]
+     \footnotesize
+     $\bullet$ regions named \texttt{[anon:scudo:primary*}, else anonymous RW
+       (none when glibc/musl is mapped without a Scudo library)\\
+     $\bullet$ block stride \emph{inferred from the bytes}, no class table\\
+     $\bullet$ every state: allocated, available, quarantined\\
+     $\bullet$ per-slot confidence; secondary regions listed, not decoded};
+  \node[md box, fill=mdKeyCand!10, text width=7.2cm, align=left, anchor=north west]
+    (cx) at (8.4, 0)
+    {\textbf{Consensus extractor}\\ \texttt{engine/scudo\_chunk\_consensus.py}\\[2pt]
+     \footnotesize
+     $\bullet$ RW regions inside \texttt{[anon:scudo:primary]} (exact), else every RW region\\
+     $\bullet$ fixed Android 17 size-class table (32 classes)\\
+     $\bullet$ \emph{allocated} chunks only, dominant on-grid class per region\\
+     $\bullet$ binary test: plausible and on the grid, else ignored};
+
+  % consumers of the heap-mode parser
+  \node[md box, anchor=north west, text width=3.3cm] (det) at (0, -3.35)
+    {allocator detection\\\footnotesize\texttt{allocator=auto}};
+  \node[md box, anchor=north west, text width=3.3cm] (view) at (3.9, -3.35)
+    {heap viewer\\\footnotesize chunk inspector};
+  \draw[md arrow] (hm.south -| det.north) -- (det.north);
+  \draw[md arrow] (hm.south -| view.north) -- (view.north);
+
+  % consensus side
+  \node[md box, fill=mdKept!15, anchor=north, text width=7.2cm] (mx) at (cx.south |- det.north)
+    {reduced heap consensus matrix\\\footnotesize signatures, pairing, strip, verdicts, \texttt{candidates.json}};
+  \draw[md arrow] (cx.south) -- (mx.north);
+
+  % the gate
+  \draw[md arrow, dashed] (det.south) |- ++(0,-0.55) -| node[pos=0.25, below, md tiny]
+    {gate only: \texttt{auto} requires the reference to be detected as Scudo; \texttt{scudo} skips the check}
+    (mx.south);
+\end{tikzpicture}
+\end{document}

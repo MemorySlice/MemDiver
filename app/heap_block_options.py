@@ -3,10 +3,12 @@
 The Windows heap method (``windows_heap``), the Android Scudo method
 (``scudo``) and the Go heap method (``go_heap``) compare heap blocks / chunks /
 slots across runs instead of building a positional consensus, so the options built on one (N-sweep, escalation, region
-filter, reduce knobs) and the Volatility 3 plugin cannot apply. The library /
-CLI / MCP ``pipeline_run`` and the REST ``POST /api/pipeline/run`` refuse an
-EXPLICIT request for any of them through :func:`refuse_heap_block_options`, so
-all four answer with the same code and message. An option left unset is not a
+filter, reduce knobs) and the Volatility 3 plugin cannot apply. The REST
+``POST /api/pipeline/run`` refuses an EXPLICIT request for any of them through
+:func:`refuse_heap_block_options` for all three methods, and the library / CLI
+/ MCP ``pipeline_run`` do the same for ``windows_heap`` and ``go_heap``, so
+every surface answers with the same code and message. (``pipeline_run`` does
+not offer ``scudo``: it rejects that method name before any option check.) An option left unset is not a
 request: escalation and the plugin, on by default for a positional run, are
 silently off for a heap-block method (:func:`resolve_escalate`,
 :func:`resolve_emit`).
@@ -22,8 +24,8 @@ from memdiver.core.service_errors import CapabilityError, ErrorCategory
 from .vocabulary import DEFAULT_ESCALATE
 
 __all__ = [
-    "HEAP_BLOCK_METHODS", "POSITIONAL_ONLY_OPTIONS", "refuse_heap_block_options",
-    "resolve_emit", "resolve_escalate",
+    "HEAP_BLOCK_METHODS", "POSITIONAL_ONLY_OPTIONS", "plugin_requested",
+    "refuse_heap_block_options", "resolve_emit", "resolve_escalate",
 ]
 
 #: Positional-only option names, in the order a refusal lists them.
@@ -59,6 +61,17 @@ def _method(method: str) -> _Method:
     producer = importlib.import_module(f"memdiver.app.{module}")
     return _Method(label, compares, producer.PLUGIN_UNSUPPORTED_CODE,
                    producer.PLUGIN_UNSUPPORTED_MESSAGE, producer.UNSUPPORTED_OPTION_CODE)
+
+
+def plugin_requested(emit: object) -> bool:
+    """Whether *emit* EXPLICITLY asks for the plugin, on every surface.
+
+    ``True`` or a plugin params object is a request: it pins ``positional``
+    under ``auto`` and is refused with a heap-block method. Unset (``None``)
+    and declined (``False``) are neutral: a heap-block method emits nothing
+    anyway, so declining the plugin never steers the method choice.
+    """
+    return emit is not None and emit is not False
 
 
 def refuse_heap_block_options(method: str, *, plugin: bool, options: Iterable[str]) -> None:

@@ -1284,7 +1284,8 @@ class ConsensusVector:
         per class, so a region that walks POINTER -> KEY_CANDIDATE -> POINTER
         stays one region instead of fragmenting into three short ones. Real
         secrets classify as a mix (a measured 48-byte TLS 1.2 secret is 22
-        KEY_CANDIDATE + 18 POINTER + 8 STRUCTURAL), so the union is the only
+        KEY_CANDIDATE + 18 POINTER + 8 STRUCTURAL across the eight dumps of
+        openssl_run_12_1), so the union is the only
         grouping that keeps them retrievable at a useful ``min_length``.
 
         Memoized per class tuple against :attr:`_class_runs_cache`: the runs

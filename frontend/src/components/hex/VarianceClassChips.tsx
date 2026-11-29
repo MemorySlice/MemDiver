@@ -25,8 +25,9 @@ import { AbsenceLegend } from "./AbsenceLegend";
  * ── The sixth chip is the one that works ────────────────────────────────────
  * `Changing` maps to the server's NON-INVARIANT UNION, and it is the default
  * selection because a per-class query does not find key material. Measured on
- * real data: a planted 48-byte TLS secret classifies as 27 key_candidate + 18
- * pointer + 3 structural bytes, so `classes=["key_candidate"], min_length=8`
+ * real data: a 48-byte TLS secret planted in three dumps classifies as 27
+ * key_candidate + 18 pointer + 3 structural bytes (the real secret of the
+ * eight-dump openssl_run_12_1 is 22 + 18 + 8), so `classes=["key_candidate"], min_length=8`
  * returns **total 0** — the secret is shattered into sub-8-byte shards and lost
  * entirely. The four class chips are still worth having (they answer "show me
  * the pointers"), but they are not the way in, and the explainer says so.

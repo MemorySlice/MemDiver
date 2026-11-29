@@ -112,8 +112,8 @@ def _add_stage_arguments(run: argparse.ArgumentParser) -> None:
     bf.add_argument("--jobs", type=int, default=0, help="0 = auto")
     bf.add_argument("--first-hit", action="store_true", help="Stop at the first verified hit")
     # Default None = not given: the producer resolves it (DEFAULT_ESCALATE for
-    # --method positional, off for windows_heap, where an explicit --escalate
-    # is refused).
+    # --method positional, off for windows_heap / go_heap, where an explicit
+    # --escalate is refused).
     bf.add_argument("--escalate", action=argparse.BooleanOptionalAction,
                     default=None,
                     help=f"Floor-free escalation after a miss or too few keys "
@@ -129,7 +129,7 @@ def _add_stage_arguments(run: argparse.ArgumentParser) -> None:
     bf.add_argument("--n-values", help="Comma-separated N values: also run the N-sweep")
     ep = run.add_argument_group("emit")
     # Default None = not given: on for --method positional, off for windows_heap
-    # (where an explicit --emit is refused).
+    # / go_heap (where an explicit --emit is refused).
     ep.add_argument("--emit", action=argparse.BooleanOptionalAction, default=None,
                     help="Generate the Volatility 3 plugin (default for --method "
                          "positional; --no-emit skips it; refused with a heap "

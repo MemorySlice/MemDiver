@@ -1,0 +1,78 @@
+% win_nt_decode -- the two header encodings of the NT heap, bit level.
+% (a) a backend _HEAP_ENTRY: bytes [8,16) XOR the _HEAP.Encoding mask, then
+% the field split and the checksum. (b) an LFH block header: the u32
+% SubSegmentCode XOR RtlpLFHKey, the heap and the entry address gives the
+% block's offset in UserBlocks; UnusedBytes is plain. All values invented
+% (consistent with each other, checked against the parser's formulas).
+\documentclass[tikz,border=6pt]{standalone}
+\usepackage{memdiver-figures}
+\renewcommand{\mdCellW}{0.82}
+\tikzset{
+  win xor/.style={circle, draw=mdBlack!80, thick, inner sep=0pt, minimum size=4.2mm,
+    font=\sffamily\bfseries\footnotesize},
+  win row/.style={md label, anchor=east, align=right},
+}
+\begin{document}
+\begin{tikzpicture}
+  % ---------------- (a) backend entry ----------------
+  \node[md title, anchor=south west] at (-3.6, 1.0)
+    {(a) Backend \_HEAP\_ENTRY: XOR with the heap's own Encoding mask};
+  \foreach \i in {0,...,7}
+    \node[md tiny] at ({(\i + 0.5) * \mdCellW}, 0.75) {+\i};
+  \mdByteStrip{enc}{0}{0}{3e/md meta, 7c/md meta, 90/md meta, e7/md meta,
+    56/md meta, 0d/md meta, 6b/md meta, d4/md meta}
+  \mdByteStrip{msk}{0}{-0.85}{3a/md plain, 7c/md plain, 91/md plain, e2/md plain,
+    55/md plain, 0d/md plain, 6b/md plain, c4/md plain}
+  \mdByteStrip{dec}{0}{-1.7}{04/md user, 00/md user, 01/md user, 05/md user,
+    03/md user, 00/md user, 00/md user, 10/md user}
+  \node[win row] at (-0.15, 0.25) {stored at \texttt{e+8}};
+  \node[win row] at (-0.15, -0.6) {$\oplus$ mask = \texttt{\_HEAP+0x88}};
+  \node[win row] at (-0.15, -1.45) {decoded};
+  \draw[md brace mirrored] ($(dec-1.south west)+(0,-0.05)$) -- ($(dec-2.south east)+(0,-0.05)$)
+    node[midway, below=3pt, md tiny] {Size\\4 $\times$ 16 B};
+  \draw[md brace mirrored] ($(dec-3.south west)+(0.03,-0.05)$) -- ($(dec-3.south east)+(-0.03,-0.05)$)
+    node[midway, below=3pt, md tiny] {Flags\\busy};
+  \draw[md brace mirrored] ($(dec-4.south west)+(0.03,-0.05)$) -- ($(dec-4.south east)+(-0.03,-0.05)$)
+    node[midway, below=3pt, md tiny] {Small\\TagIdx};
+  \draw[md brace mirrored] ($(dec-5.south west)+(0.03,-0.05)$) -- ($(dec-6.south east)+(0,-0.05)$)
+    node[midway, below=3pt, md tiny] {PrevSize};
+  \draw[md brace mirrored] ($(dec-7.south west)+(0.03,-0.05)$) -- ($(dec-7.south east)+(-0.03,-0.05)$)
+    node[midway, below=3pt, md tiny] {Seg\\Off};
+  \draw[md brace mirrored] ($(dec-8.south west)+(0.03,-0.05)$) -- ($(dec-8.south east)+(-0.03,-0.05)$)
+    node[midway, below=3pt, md tiny] {Unused\\(raw)};
+  \node[md note, anchor=north west, text width=6.2cm] at (7.4, 0.6)
+    {checksum: \texttt{b0 $\oplus$ b1 $\oplus$ Flags == SmallTagIndex}\\
+     \texttt{04 $\oplus$ 00 $\oplus$ 01 = 05}\ \ \textcolor{mdGreen!70!black}{(ok)}\\[3pt]
+     busy = \texttt{Flags \& 1};\ next entry at \texttt{e + Size$\cdot$16}\\[3pt]
+     the mask is stored in the \_HEAP itself (\texttt{EncodeFlagMask} bit \texttt{0x100000}
+     says it is in use): nothing to recover. A failed checksum stops the
+     segment walk by name; there is no resync.};
+
+  % ---------------- (b) LFH block header ----------------
+  \begin{scope}[yshift=-5.4cm]
+  \node[md title, anchor=south west] at (-3.6, 1.0)
+    {(b) LFH block header: SubSegmentCode (u32 at \texttt{e+8}) and UnusedBytes (\texttt{e+0xF})};
+  \node[md box, anchor=west, font=\sffamily\scriptsize, align=left] (terms) at (-3.6, -0.55) {%
+    \begin{tabular}{@{}r@{\ \ }l@{\ \ }l@{}}
+      & \texttt{0x6B5091AA} & stored SubSegmentCode\\
+      $\oplus$ & \texttt{K} & RtlpLFHKey (recovered, next figure)\\
+      $\oplus$ & \texttt{0x23400000} & (u32) \_HEAP\\
+      $\oplus$ & \texttt{0x1234004D} & (u32)(\texttt{e} $\gg$ 4)\\ \hline
+      $=$ & \texttt{0x0018}\,\texttt{0000} & high half: block offset in 16-byte units, low half 0
+    \end{tabular}};
+  \node[md note, anchor=north west, text width=6.2cm] at (7.4, 0.6)
+    {example (invented): heap \texttt{0x1\_2340\_0000}, UserBlocks
+     \texttt{0x1\_2340\_0350}, FAO \texttt{0x40}, stride \texttt{0x50}, block 4:\\
+     \texttt{e = 0x1\_2340\_04D0},\ (\texttt{e} $-$ UserBlocks)/16 = \texttt{0x18}\\[3pt]
+     The heap's Encoding mask is \emph{not} applied here. A correct key, heap
+     and block position reproduce the stored word exactly
+     (\texttt{header\_ok}), so the headers can vote between two key
+     candidates.};
+  \mdByteStrip{ub}{0.1}{-2.6}{90/md meta}
+  \node[md label, anchor=west, align=left] at ($(ub-1.east)+(0.2,0)$)
+    {UnusedBytes \texttt{0x90} = \texttt{0x80|0x10}:\\busy, 16 unused bytes;\\
+     requested = stride $-$ 16 = 64;\\\texttt{0x80} alone = free};
+  \node[win row] at (-0.05, -2.35) {\texttt{e+0xF}};
+  \end{scope}
+\end{tikzpicture}
+\end{document}

@@ -24,6 +24,12 @@ second warning, ``pipeline.escalation_many_keys``, flags an escalation that
 added implausibly many distinct keys (more than ``expected_keys`` +
 ``EXCESS_KEYS_MARGIN``, or more than ``EXCESS_KEYS_UNSET`` without
 ``expected_keys``) -- usually an oracle that accepts wrong keys.
+
+The consensus stage's alignment warnings in :data:`CONSENSUS_WARNING_CODES`
+(``alignment.private_memory_not_comparable``: the positional consensus
+dropped heap memory that separate processes keep at different addresses)
+follow them, as the stage's ``Diagnostic`` dicts, so a run that ends without
+a key says why the differential search could not see it.
 """
 
 from __future__ import annotations
@@ -32,6 +38,7 @@ import json
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional
 
+from memdiver.core.private_memory_alignment import PRIVATE_MEMORY_NOT_COMPARABLE
 from memdiver.engine.key_identity import key_identities
 
 #: ``engine.auto_floor`` verdicts -> the label every surface shows.
@@ -52,6 +59,8 @@ EXCESS_KEYS_MARGIN = 3
 EXCESS_KEYS_UNSET = 8
 KEYS_SHORT_CODE = "pipeline.keys_short"
 MANY_KEYS_CODE = "pipeline.escalation_many_keys"
+#: Consensus-stage diagnostic codes that become run warnings.
+CONSENSUS_WARNING_CODES = (PRIVATE_MEMORY_NOT_COMPARABLE,)
 
 
 def load_hits(summary: Mapping[str, Any]) -> Dict[str, Any]:
@@ -78,6 +87,7 @@ def run_verdict(summary: Mapping[str, Any], *, escalate: bool, pcap: bool,
     new_keys = len(set(key_identities([h for h in hits if h.get("source") == ESCALATED_HIT_SOURCE]))
                    - set(key_identities([h for h in hits if h.get("source") != ESCALATED_HIT_SOURCE])))
     counts = key_counts(distinct_keys(hits), expected_keys, new_keys)
+    counts["warnings"] += consensus_warnings(summary)
     gate = summary.get("oracle_self_test")
     if gate:
         return {**_oracle_gate_verdict(gate), **counts}
@@ -93,6 +103,14 @@ def key_counts(keys_found: int, expected_keys: Optional[int],
     short = None if expected_keys is None else keys_found < expected_keys
     return {"expected_keys": expected_keys, "keys_found": keys_found, "keys_short": short,
             "warnings": run_warnings(keys_found, expected_keys, escalated_keys)}
+
+
+def consensus_warnings(summary: Mapping[str, Any]) -> List[Dict[str, Any]]:
+    """The consensus stage's diagnostics whose code is in :data:`CONSENSUS_WARNING_CODES`."""
+    consensus = summary.get("consensus")
+    diagnostics = consensus.get("diagnostics") if isinstance(consensus, Mapping) else None
+    return [dict(d) for d in diagnostics or ()
+            if isinstance(d, Mapping) and d.get("code") in CONSENSUS_WARNING_CODES]
 
 
 def run_warnings(keys_found: int, expected_keys: Optional[int],

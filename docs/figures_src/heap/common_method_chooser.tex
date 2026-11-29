@@ -1,0 +1,51 @@
+% common_method_chooser -- how a pipeline run picks its reduction method
+% (app/pipeline_method.py: resolve_pipeline_method + detect_pipeline_method).
+% Questions are asked top to bottom; the first that decides wins.
+\documentclass[tikz,border=6pt]{standalone}
+\usepackage{memdiver-figures}
+\begin{document}
+\begin{tikzpicture}[
+    mq/.style={md box, text width=5.6cm, font=\sffamily\footnotesize, minimum height=1.0cm},
+    mpos/.style={md box, fill=mdGrey!15, font=\sffamily\footnotesize\ttfamily, minimum width=2.3cm},
+    mheap/.style={md box, fill=mdGreen!18, draw=mdGreen, thick, font=\sffamily\footnotesize\ttfamily,
+      minimum width=2.3cm},
+    lbl/.style={md tiny, fill=white, inner sep=1.5pt},
+  ]
+  \node[mq] (q0) at (0, 0) {method named explicitly?\\(\texttt{positional}, \texttt{windows\_heap}, \texttt{go\_heap};\\\texttt{scudo} on the REST / web runner only)};
+  \node[md box, fill=mdBlue!12, text width=2.6cm, font=\sffamily\footnotesize] (named) at (5.6, 0)
+    {used as named\\\texttt{method\_source}:\\\texttt{explicit}};
+  \node[mq] (q1) at (0, -1.75) {\texttt{auto}: a positional-only option set?\\(plugin, \texttt{nsweep}, \texttt{escalate}, \texttt{region\_filter},\\any reduce knob incl.\ \texttt{heap\_policy})};
+  \node[mpos] (p1) at (5.6, -1.75) {positional};
+  \node[mq] (q2) at (0, -3.4) {at least 2 dumps, and the first dump\\(the reference) a native \texttt{.msl}?};
+  \node[mpos] (p2) at (5.6, -3.4) {positional};
+  \node[mq] (q4) at (0, -4.95) {first dump from a Windows process?};
+  \node[mq, text width=4.4cm] (q5) at (-6.3, -4.95) {every dump a Windows \texttt{.msl} whose segment / NT heap parses with $\ge 1$ allocated block?};
+  \node[mpos] (p5) at (-6.3, -3.25) {positional};
+  \node[mheap] (win) at (-6.3, -6.65) {windows\_heap};
+  \node[mq] (q6) at (0, -6.5) {first dump: a validated Go heap (spans)\\AND readable runtime metadata?};
+  \node[mpos] (p6) at (5.6, -6.5) {positional};
+  \node[mq] (q7) at (0, -8.05) {every other dump a native \texttt{.msl} of the\\same OS with a Go arena mapping?};
+  \node[mpos] (p7) at (5.6, -8.05) {positional};
+  \node[mheap] (go) at (0, -9.55) {go\_heap};
+
+  \draw[md arrow] (q0) -- node[lbl] {yes} (named);
+  \draw[md arrow] (q0) -- node[lbl] {no} (q1);
+  \draw[md arrow] (q1) -- node[lbl] {yes} (p1);
+  \draw[md arrow] (q1) -- node[lbl] {no} (q2);
+  \draw[md arrow] (q2) -- node[lbl] {no} (p2);
+  \draw[md arrow] (q2) -- node[lbl] {yes} (q4);
+  \draw[md arrow] (q4) -- node[lbl] {yes} (q5);
+  \draw[md arrow] (q4) -- node[lbl] {no} (q6);
+  \draw[md arrow] (q5) -- node[lbl] {no} (p5);
+  \draw[md arrow] (q5) -- node[lbl] {yes} (win);
+  \draw[md arrow] (q6) -- node[lbl] {no} (p6);
+  \draw[md arrow] (q6) -- node[lbl] {yes} (q7);
+  \draw[md arrow] (q7) -- node[lbl] {no} (p7);
+  \draw[md arrow] (q7) -- node[lbl] {yes} (go);
+
+  \node[md note, anchor=north west, text width=5.0cm] at (-8.9, -7.75)
+    {\texttt{auto} never picks \texttt{scudo}.\\
+     Encrypted dumps are probed without key material and never pick a heap method.\\
+     Only the first dump is Go-parsed (about 2 s per gocryptfs dump); the others are checked for an arena mapping.};
+\end{tikzpicture}
+\end{document}

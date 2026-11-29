@@ -15,7 +15,7 @@ from typing import Any, Dict, List, Literal, Optional
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from memdiver.api.dependencies import (
     oracle_registry_or_503 as _oracle_registry_or_503,
@@ -209,7 +209,11 @@ class PipelineRunRequest(RegionFilterFields, MemoryOverrideFields, MixedCohortFi
     reduce: ReduceParams = Field(default_factory=ReduceParams)
     brute_force: BruteForceParams = Field(default_factory=BruteForceParams)
     nsweep: Optional[NSweepParams] = None
-    emit: Optional[EmitParams] = None
+    #: The library / CLI / MCP boolean is accepted too and normalised by
+    #: ``_emit_flag``: after validation this is an ``EmitParams`` or ``None``.
+    emit: EmitParams | bool | None = Field(
+        default=None,
+        description="true = plugin with defaults, false/null = no plugin")
     #: On by default (``DEFAULT_ESCALATE``); ``false`` turns the floor-free
     #: fall-through off. It runs when brute force verifies no key, or fewer
     #: distinct keys than ``expected_keys``.
@@ -226,7 +230,7 @@ class PipelineRunRequest(RegionFilterFields, MemoryOverrideFields, MixedCohortFi
                      "additional distinct key it verifies (not just the missing "
                      "count). Unset: escalate only when brute force verified no key."))
     scudo: Optional[ScudoParams] = None
-    #: The Windows heap-block method; mutually exclusive with ``scudo``.
+    #: The Windows heap-block method; mutually exclusive with ``scudo`` and ``go_heap``.
     windows_heap: Optional[WindowsHeapParams] = None
     #: The Go heap-slot method; mutually exclusive with the other two.
     go_heap: Optional[GoHeapParams] = None
@@ -235,6 +239,20 @@ class PipelineRunRequest(RegionFilterFields, MemoryOverrideFields, MixedCohortFi
     #: (``positional`` whenever a positional-only option is set). The run
     #: summary records ``method_effective`` / ``method_source`` / ``method_reason``.
     method: Optional[PipelineRunMethod] = None
+
+    @field_validator("emit", mode="before")
+    @classmethod
+    def _emit_flag(cls, value: Any) -> Any:
+        """Accept the library / CLI / MCP boolean ``emit`` too.
+
+        ``false`` declines the plugin exactly like leaving it unset (it neither
+        pins ``positional`` under ``auto`` nor is refused with a heap method);
+        ``true`` requests it with the default ``EmitParams``
+        (``app.heap_block_options.plugin_requested``).
+        """
+        if value is False:
+            return None
+        return {} if value is True else value
     # ``region_filter`` / ``session_name`` come from ``RegionFilterFields``:
     # the analysis-time region view filter for the consensus stage
     # (``"heap,stack"``; ``.msl`` sources only), normalised to the
@@ -380,7 +398,7 @@ def _build_worker_params(
         if nsweep_dict.get("reduce_kwargs") is None:
             nsweep_dict["reduce_kwargs"] = reduce_kwargs
         worker["nsweep"] = nsweep_dict
-    if request.emit is not None:
+    if isinstance(request.emit, EmitParams):
         worker["emit"] = request.emit.model_dump()
     worker["escalate"] = _escalates(request)
     worker["escalate_oracle_budget"] = request.escalate_oracle_budget
@@ -420,7 +438,7 @@ def _escalates(request: PipelineRunRequest) -> bool:
     """Escalation is requested and applicable (the heap-block methods have none).
 
     Escalation descends a positional variance floor over ``variance.npy``. The
-    Scudo and Windows heap methods build no positional consensus, so there is
+    Scudo, Windows heap and Go heap methods build no positional consensus, so there is
     nothing to escalate along, and their verdict partition is already
     floor-free: the default-on escalation is silently off for them, and an
     explicit ``escalate: true`` is refused (``_positional_only_options``).
@@ -451,9 +469,9 @@ def _refuse_heap_block_options(request: PipelineRunRequest, *, method: str) -> N
     (``app.heap_block_options``), so every surface answers with one code and
     message.
     """
-    from memdiver.app.heap_block_options import refuse_heap_block_options
+    from memdiver.app.heap_block_options import plugin_requested, refuse_heap_block_options
 
-    refuse_heap_block_options(method, plugin=request.emit is not None,
+    refuse_heap_block_options(method, plugin=plugin_requested(request.emit),
                               options=_positional_only_options(request))
 
 
@@ -478,10 +496,11 @@ def _requested_method(request: PipelineRunRequest) -> Optional[str]:
 
 def _resolve_method(request: PipelineRunRequest) -> tuple:
     """``(request with its method's params set, method record)`` (``app.pipeline_method``)."""
+    from memdiver.app.heap_block_options import plugin_requested
     from memdiver.app.pipeline_method import resolve_pipeline_method
 
     options = _positional_only_options(request)
-    if request.emit is not None:
+    if plugin_requested(request.emit):
         options = ["plugin", *options]
     choice = resolve_pipeline_method(_requested_method(request), request.source_paths,
                                      positional_options=options)

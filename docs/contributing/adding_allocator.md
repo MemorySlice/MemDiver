@@ -316,7 +316,7 @@ the key you are looking for. The flag defaults to `False`. Opt in only when:
       `auto` + `memdiver.heap.registry.reduce_ready_kinds()` + `off`
       (`tests/test_heap_registry.py` pins the built-in set).
 
-`ptmalloc2`, `cpython` and `segment_heap` are `reduce_ready` today; ptmalloc2
+`ptmalloc2`, `golang`, `cpython`, `segment_heap` and `nt_heap` are `reduce_ready` today; ptmalloc2
 (`heap/allocators/ptmalloc2*.py`) is the reference to follow.
 
 The `user_data` heap policy (keep only chunk user data) has its own opt-in,
@@ -324,8 +324,8 @@ The `user_data` heap policy (keep only chunk user data) has its own opt-in,
 Set it only after a real-dump run showed every known key inside the kept
 bytes, record that run on `USER_DATA_ALLOCATORS` (`app/_pipeline_heap.py`, now
 derived from the flag), and flip the kind's row in `USER_DATA_DECISION`
-(`tests/test_heap_allocator_vocab_parity.py`). Today: ptmalloc2, cpython,
-segment_heap, nt_heap.
+(`tests/test_heap_allocator_vocab_parity.py`). Today: ptmalloc2, golang,
+cpython, segment_heap, nt_heap.
 
 ## 8. (Optional) pointer-alignment objects and a summary census
 

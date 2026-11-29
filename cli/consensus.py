@@ -473,9 +473,9 @@ def _cmd_consensus_add(args: argparse.Namespace) -> int:
     """Fold or collect one dump into an existing consensus session.
 
     Dispatches on the session kind: a generic (Welford) session folds the dump
-    into its variance accumulator; a Scudo collect session only records the
-    dump's path (Scudo alignment is cohort-global and deferred to
-    search-reduce).
+    into its variance accumulator; a collect session (Scudo, Windows or Go heap)
+    only records the dump's path (block alignment is cohort-global and deferred
+    to search-reduce).
     """
     mode, state = _load_consensus_state(Path(args.state))
     if mode in COLLECT_STATE_MODES:
@@ -532,7 +532,7 @@ def _consensus_add_welford(args: argparse.Namespace) -> int:
 
 def _consensus_add_scudo(state: dict, state_path: Path,
                          args: argparse.Namespace) -> int:
-    """Record one dump's path in a collect session (Scudo or Windows heap).
+    """Record one dump's path in a collect session (Scudo, Windows or Go heap).
 
     No heap read and no fold: block alignment needs every dump at once, so
     search-reduce does the work. The cohort guard (meta.json only, no heap read)
@@ -555,8 +555,8 @@ def _consensus_add_scudo(state: dict, state_path: Path,
 def _cmd_consensus_finalize(args: argparse.Namespace) -> int:
     """Materialize a session's summary report.
 
-    Generic (Welford) sessions report variance + classification counts; Scudo
-    collect sessions report the collected set (the candidate reduction itself is
+    Generic (Welford) sessions report variance + classification counts;
+    collect sessions (Scudo, Windows or Go heap) report the collected set (the candidate reduction itself is
     search-reduce's job, which needs a reference dump).
     """
     mode, state = _load_consensus_state(Path(args.state))
@@ -597,7 +597,7 @@ def _consensus_finalize_welford(args: argparse.Namespace) -> int:
 
 def _consensus_finalize_scudo(state: dict, args: argparse.Namespace,
                               mode: str = STATE_MODE_SCUDO) -> int:
-    """Report a collect session's contents (Android Scudo or Windows heap).
+    """Report a collect session's contents (Android Scudo, Windows or Go heap).
 
     Scudo chunk alignment is cohort-global and needs a reference dump to pick
     per-run chunks, which search-reduce supplies; finalize therefore reports

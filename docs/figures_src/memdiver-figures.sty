@@ -1,0 +1,143 @@
+% ---------------------------------------------------------------------------
+% memdiver-figures.sty -- shared TikZ style for MemDiver documentation figures
+% ---------------------------------------------------------------------------
+% README
+%   Every figure is a standalone document under docs/figures_src/<section>/:
+%
+%     \documentclass[tikz,border=4pt]{standalone}
+%     \usepackage{memdiver-figures}
+%     \begin{document}
+%     \begin{tikzpicture}
+%       \mdByteStrip{a}{0}{0}{41/md user, 42/md user, ??/md key}
+%     \end{tikzpicture}
+%     \end{document}
+%
+%   Rebuild (from the repo root):  python scripts/build_doc_figures.py <name>
+%   The SVG lands in docs/_static/figures/<section>/<name>.svg (commit it).
+%
+% Design rules
+%   * Sans-serif text (Helvetica + sansmath) to match the HTML theme.
+%   * Palette = Okabe-Ito (colour-blind safe). Fills are light tints so black
+%     text stays readable; strokes use the full-strength colour.
+%   * Never rely on colour alone: freed / dropped / key-candidate styles also
+%     carry a hatch pattern or a heavier border, and figures label bands.
+% ---------------------------------------------------------------------------
+\NeedsTeXFormat{LaTeX2e}
+\ProvidesPackage{memdiver-figures}[2026/11/29 MemDiver documentation figures]
+
+\RequirePackage[T1]{fontenc}
+\RequirePackage[scaled=0.92]{helvet}
+\renewcommand{\familydefault}{\sfdefault}
+\RequirePackage{sansmath}
+\sansmath
+\RequirePackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,calc,fit,patterns,
+  decorations.pathreplacing,backgrounds,shapes.misc}
+
+% --- Palette (Okabe-Ito) ----------------------------------------------------
+\definecolor{mdBlack}{HTML}{000000}
+\definecolor{mdOrange}{HTML}{E69F00}
+\definecolor{mdSky}{HTML}{56B4E9}
+\definecolor{mdGreen}{HTML}{009E73}
+\definecolor{mdYellow}{HTML}{F0E442}
+\definecolor{mdBlue}{HTML}{0072B2}
+\definecolor{mdVermillion}{HTML}{D55E00}
+\definecolor{mdPurple}{HTML}{CC79A7}
+\definecolor{mdGrey}{HTML}{8C8C8C}
+
+% Semantic names (use these in figures, not the raw palette).
+\colorlet{mdDumpA}{mdBlue}          % dump 0 / reference
+\colorlet{mdDumpB}{mdOrange}        % dump 1
+\colorlet{mdDumpC}{mdPurple}        % dump 2
+\colorlet{mdInvariant}{mdGrey}      % ByteClass INVARIANT   (variance 0)
+\colorlet{mdStructural}{mdBlue}     % ByteClass STRUCTURAL
+\colorlet{mdPointer}{mdGreen}       % ByteClass POINTER
+\colorlet{mdKeyCand}{mdVermillion}  % ByteClass KEY_CANDIDATE
+\colorlet{mdHeapMeta}{mdYellow!80!black} % allocator header / chunk metadata
+\colorlet{mdUserData}{mdSky}        % allocator user data
+\colorlet{mdFreed}{mdGrey}          % freed / unused slot
+\colorlet{mdKept}{mdGreen}          % region kept by a gate
+\colorlet{mdDropped}{mdVermillion}  % region dropped by a gate
+
+% --- Geometry (numbers in cm; \renewcommand to resize a figure) -------------
+\newcommand{\mdCellW}{0.62}
+\newcommand{\mdCellH}{0.50}
+
+% --- Styles -----------------------------------------------------------------
+\tikzset{
+  every picture/.style={font=\sffamily\small, line join=round},
+  % generic boxes and text
+  md box/.style={draw=mdBlack!70, rounded corners=2pt, fill=white,
+    inner sep=4pt, align=center},
+  md title/.style={font=\sffamily\bfseries\small, align=center},
+  md label/.style={font=\sffamily\footnotesize, align=center, inner sep=1pt},
+  md tiny/.style={font=\sffamily\scriptsize, align=center, inner sep=1pt},
+  md note/.style={draw=mdBlack!50, dashed, rounded corners=2pt,
+    fill=mdYellow!12, font=\sffamily\footnotesize, align=left, inner sep=3pt},
+  % arrows, connectors, braces
+  md arrow/.style={-{Stealth[length=2.2mm]}, thick, draw=mdBlack!80},
+  md link/.style={-{Stealth[length=1.6mm]}, draw=mdBlack!55},
+  md bad link/.style={md link, draw=mdVermillion, dashed},
+  md good link/.style={md link, draw=mdGreen, thick},
+  md brace/.style={decorate, decoration={brace, amplitude=4pt}, thick,
+    draw=mdBlack!70},
+  md brace mirrored/.style={md brace, decoration={brace, mirror, amplitude=4pt}},
+  md cross/.style={draw=mdVermillion, very thick, cross out,
+    minimum size=3mm, inner sep=0pt},
+  % one memory / matrix cell (text = byte value or short label)
+  md cell/.style={draw=mdBlack!60, fill=white, minimum width=\mdCellW cm,
+    minimum height=\mdCellH cm, inner sep=0pt, outer sep=0pt,
+    font=\sffamily\scriptsize, anchor=south west},
+  % row tints for dumps
+  md dumpA/.style={fill=mdDumpA!18},
+  md dumpB/.style={fill=mdDumpB!22},
+  md dumpC/.style={fill=mdDumpC!22},
+  % ByteClass bands (pattern on the two non-trivial bands)
+  md invariant/.style={fill=mdInvariant!20},
+  md structural/.style={fill=mdStructural!22},
+  md pointer/.style={fill=mdPointer!25},
+  md key/.style={fill=mdKeyCand!30, draw=mdKeyCand, thick},
+  % heap anatomy
+  md meta/.style={fill=mdYellow!45, pattern color=mdBlack!35},
+  md user/.style={fill=mdUserData!25},
+  md freed/.style={fill=white, pattern=dots, pattern color=mdFreed},
+  md kept/.style={fill=mdKept!25, draw=mdKept, thick},
+  md dropped/.style={pattern=north east lines, pattern color=mdDropped,
+    draw=mdDropped},
+  md plain/.style={},
+}
+
+% --- Helpers ----------------------------------------------------------------
+% \mdCellNode{<style>}{<name>}{<x>}{<y>}{<text>}  (internal; expands <style>)
+\newcommand{\mdCellNode}[5]{%
+  \node[md cell, #1] (#2) at (#3, #4) {#5};}
+
+% \mdByteStrip{<name>}{<x>}{<y>}{<text>/<style>, ...}
+%   A horizontal row of cells, south-west corner at (<x>,<y>).
+%   Cells are named <name>-1, <name>-2, ...; <style> is one of the md-* cell
+%   styles above (use md plain for none). Empty text: write {}/md plain.
+\newcommand{\mdByteStrip}[4]{%
+  \foreach \mdTxt/\mdSty [count=\mdI] in {#4} {%
+    \pgfmathsetmacro{\mdX}{#2 + (\mdI - 1) * \mdCellW}%
+    \edef\mdDoCell{\noexpand\mdCellNode{\mdSty}{#1-\mdI}{\mdX}{#3}}%
+    \mdDoCell{\mdTxt}%
+  }}
+
+% \mdMatrix{<name>}{<x>}{<y>}{{<row 1 cells>},{<row 2 cells>},...}
+%   Stacked byte strips; row 1 on top with its south-west corner at (<x>,<y>),
+%   later rows go downwards. Cells are named <name>-<row>-<col>.
+\newcommand{\mdMatrix}[4]{%
+  \foreach \mdRow [count=\mdR] in {#4} {%
+    \pgfmathsetmacro{\mdY}{#3 - (\mdR - 1) * \mdCellH}%
+    \edef\mdDoRow{\noexpand\mdByteStrip{#1-\mdR}{#2}{\mdY}}%
+    \expandafter\mdDoRow\expandafter{\mdRow}%
+  }}
+
+% \mdLegendItem{<x>}{<y>}{<style>}{<text>}
+%   A small swatch with a label to its right (for figure legends).
+\newcommand{\mdLegendItem}[4]{%
+  \node[md cell, minimum width=0.4cm, minimum height=0.3cm, #3]
+    (mdLegendSwatch) at (#1, #2) {};
+  \node[md label, anchor=west] at (mdLegendSwatch.east) {\,#4};}
+
+\endinput

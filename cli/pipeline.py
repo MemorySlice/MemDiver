@@ -179,7 +179,8 @@ def _search_reduce_generic(args: argparse.Namespace, allocator: str) -> int:
     return 0
 
 
-#: The positional reduction's flags. A Scudo / Windows heap session has no use for them.
+#: The positional reduction's flags. A Scudo / Windows heap / Go heap session has no use
+#: for them.
 _POSITIONAL_REDUCE_FLAGS = (
     "alignment", "block_size", "density_threshold", "min_variance",
     "entropy_window", "entropy_threshold", "min_region", "max_region",

@@ -232,9 +232,13 @@ dumps picks `user_data` by itself when its floor resolves to 0.
 
 Separately started Go processes do not place objects at the same addresses,
 so a positional consensus over them compares unrelated bytes. The `go_heap`
-pipeline method compares Go heap slots instead, live and freed alike (on
-gocryptfs every master-key copy sits in a freed 128-byte `noscan` slot, a
-freed `crypto/sha256.digest` HMAC buffer). Slots are paired in three steps,
+pipeline method compares Go heap slots instead, live and freed alike: on the
+v2b/v2c gocryptfs captures (stripped go1.22.2 daemons, pinned by
+`tests/test_heap_golang_corpus.py`) every ground-truth master-key copy sits in
+a freed 128-byte `noscan` slot (span class 21, key at slot offset 32). That
+the slot is a freed `crypto/sha256.digest` HMAC buffer is an inference from
+that layout, not something the parser or a test establishes; see
+[Go heap](../heap_reduction/go_heap.md). Slots are paired in three steps,
 each over what the earlier steps left:
 
 1. **Span pairing** (primary): whole spans are paired by geometry, slot
@@ -290,7 +294,8 @@ Like the Windows method it is selectable on every surface: the library
 with `method="go_heap"`), REST (`go_heap: {}`) and the web UI.
 
 Measured through the pipeline (exhaustive brute force with the gocryptfs vault
-oracle) on gocryptfs (Go 1.22.1), N = 3, 5, 10, 20, references 0-4: `go_heap`
+oracle) on gocryptfs (Go 1.22.1 dataset runs, a different corpus from the
+go1.22.2 v2b/v2c captures above), N = 3, 5, 10, 20, references 0-4: `go_heap`
 verified every reference's own master key (18/18 runs), from 20-55 KB of
 candidates (N = 20: 19.7-46.7 KB) in 9-12 s (N <= 5), 21-23 s (N = 10) and
 44-47 s (N = 20). The positional run kept the key in its candidates for 3/5
@@ -298,6 +303,9 @@ references at N = 10 and 20 (70-570 KB) and recovered the other two only
 through escalation (verdict "floor was too high", 69-101 s). The key sits in
 freed span-paired slots, so it ranks behind the live tiers: rank 100-242 at
 N <= 5 and 19-27 at N >= 10.
+
+See also: [Go heap](../heap_reduction/go_heap.md) in the heap-aware reduction
+section (span pairing, runtime metadata, the in-slot reduce).
 
 ## macOS libmalloc
 
@@ -396,13 +404,17 @@ Every surface reports `heap_policy_effective`, `heap_policy_source`
 `reason`, `regions`, `bytes`, `candidates`, `budget`, `truncated`, `hits`,
 `keys_added`, `seconds`).
 
+See also: [Heap-aware reduction](../heap_reduction/index.md) for how heap roles
+and the heap methods fit together.
+
 ### Which method a run uses
 
 A run that names no method (`--method auto`, the default on every surface)
 picks one from its dumps (`app.pipeline_method`): `windows_heap` when every
 dump is a Windows `.msl` whose segment / NT heap parses with allocated blocks,
 `go_heap` when the reference has a validated Go heap and readable runtime
-metadata and every other dump is a Go `.msl` of the same OS, else
+metadata and every other dump is a native `.msl` of the same OS with a Go
+arena mapping, else
 `positional`. An explicit method always wins, and `auto` resolves to
 `positional` whenever an option only a positional run honours is set (an
 N-sweep, a plugin request, an explicit escalation, a region filter or any
@@ -412,7 +424,13 @@ to positional runs only: a heap-block method has no `heap_policy` (its
 `method_source` (`explicit` or `auto`) and `method_reason`;
 `suggest_pipeline_method` (CLI `pipeline suggest-method`,
 `POST /api/pipeline/method-suggestion`) shows the choice without running, and
-the web UI shows it as information.
+the web UI shows it as information. `auto` never picks the Android Scudo
+method: the CLI and MCP `pipeline run --method` choices are `auto`,
+`positional`, `windows_heap` and `go_heap`, there is no MCP Scudo tool, and
+Scudo runs only when asked for (REST / web `method: "scudo"`, the CLI collect
+session `consensus-begin --allocator scudo`, or the library
+`search_reduce_android`); see [Android Scudo](../heap_reduction/scudo.md) and
+[Choosing a method](../heap_reduction/index.md#choosing-a-method).
 
 Probing a Windows dump's heap is cheap, so every Windows dump is probed. A Go
 heap parse takes about 2 s per gocryptfs dump, so only the reference is parsed
@@ -778,7 +796,9 @@ misparse:
   the other heaps continue;
 - HeapKey candidates differ across page segments, there is no VS subsegment to
   pick the variant, or VS headers decode under neither (or both) variants: VS
-  and backend ranges become opaque `unknown` chunks at confidence 0.3;
+  ranges become opaque `unknown` chunks at confidence 0.3; backend ranges stay
+  judged in-use blocks (`bin = seg_backend`) with their confidence lowered to
+  0.3 (the walk diagnostic still calls both "opaque");
 - no unique LfhKey: LFH ranges become opaque `unknown` chunks
   (`bin = seg_lfh_range`), with no blocks;
 - a bitmap no layout fits: LFH block states are `unknown`;
@@ -789,12 +809,13 @@ Update (2026-11-20): `segment_heap` and `nt_heap` are in
 `USER_DATA_ALLOCATORS` (see
 [user_data on a Windows heap](#user_data-on-a-windows-heap)), and a process
 that also holds NT heaps reports them in the same layout (see
-[Windows NT heap](#windows-nt-heap)). Neither is `reduce_ready`.
+[Windows NT heap](#windows-nt-heap)). Neither was `reduce_ready` on that date.
 
 Update (2026-11-21): `segment_heap` is `reduce_ready`, so the incremental
 session reduce picks it automatically (see
 [Session reduce on a Windows heap](#session-reduce-on-a-windows-heap)).
-`nt_heap` is still not `reduce_ready`.
+`nt_heap` followed on 2026-11-29: both are now `reduce_ready` (see
+[Windows NT heap](#windows-nt-heap)).
 
 ## Windows NT heap
 
@@ -873,8 +894,12 @@ research; the encodings were checked on the real dumps below.
 - `EncodedOffsets = ((stride << 16) | FirstAllocationOffset) ^ (u32)UserBlocks
   ^ (u32)_LFH_HEAP ^ RtlpLFHKey`.
 - `FirstAllocationOffset = align16(0x38 + bitmap bytes)`: 0x40, 0x50 or 0x60
-  for 8, 16 or 32 bitmap bytes. Up to one whole spare stride can follow the
-  last block.
+  for 8, 16 or 32 bitmap bytes. This is an observation on every subsegment of
+  the 19045 dumps (kept as `expected_first_offset` for the tests), not a rule
+  the parser applies: the parser decodes the offset from `EncodedOffsets` and,
+  during key recovery, accepts any 16-aligned offset past the header and
+  bitmap that leaves a tail shorter than two strides. Up to one whole spare
+  stride was seen after the last block.
 - `SubSegmentCode = RtlpLFHKey ^ (u32)_HEAP ^ (u32)(e >> 4) ^ (((e -
   UserBlocks) >> 4) << 16)`. `UnusedBytes` is plain: `0x80` for a free block,
   `0x80 | n` for a busy block with `n` unused bytes (8 to 23 seen).
@@ -957,7 +982,10 @@ Validated on six Windows 11 `ssh.exe` client dumps: every one of the 12 proven
 session keys lies in kept user data, and no metadata byte is kept. A reduce
 over 3-dump sets with `--align-by file_offset` cut the variance survivors by
 about 96 % (for example about 23.3 MB to 0.88 MB) and the regions from about
-1.8k–2.0k to 10–12 at the default thresholds. With `min_variance=1` and
+1.8k–2.0k to 10–12 at the default thresholds of the time (2026-11-20: a fixed
+variance floor of 3000, before the floor became N-scaled; for N = 3 the
+current default floor is 0, so these counts do not carry over). With
+`min_variance=1` and
 `entropy_from=all` it went from about 46 MB to 1.6 MB with the same key hits
 as `heap_policy="off"`.
 
@@ -989,9 +1017,11 @@ and ChaCha20-Poly1305): every dump resolved to `segment_heap` (confidence 1.0,
 about 3.5k–3.8k chunks), and every session number equals the batch
 `--align-by file_offset` number: each stage count, the region count, the
 region bytes and the key hits, under `off`, `annotate`, `mask` and
-`user_data`, at the default thresholds and at `--min-variance 1`. The merged
+`user_data`, at the default thresholds and at `--min-variance 1`. "Default"
+here is the fixed floor of 3000 in force when this was measured (2026-11-21);
+the current N-scaled default is 0 for these three-dump sets. The merged
 session map keeps the same user-data bytes (about 2.9 MB / 2.0 MB), and all six
-key spans of each set lie inside them. At the defaults `user_data` cuts the
+key spans of each set lie inside them. At the floor of 3000 `user_data` cuts the
 regions from 1,795 to 10 (AES) and 1,982 to 12 (ChaCha). At `--min-variance 1`
 it cuts them from about 236k to 149 / 129 with the reference dump's keys hit
 exactly as under `off`.
@@ -1016,8 +1046,12 @@ Windows 10 x64 `ssh.exe` dumps whose process heap is an NT heap (see
 The session reduce above compares dumps at the same flat offset. Separate
 Windows processes place their heap blocks differently, so a positional
 differential across them is not comparable: a virtual-address or
-module-relative consensus drops heap and other private memory and reports the
-warning `alignment.private_memory_not_comparable` with the amount dropped.
+module-relative consensus, and the `.msl` region-key alignment of the
+positional pipeline, drop heap and other private memory that does not line up.
+They then report the warning `alignment.private_memory_not_comparable` with
+the amount dropped, unless every dump's heap was compared; it fires when a
+dump lost all its captured heap pages or when the dropped private bytes reach
+5 % of all captured bytes (`core.private_memory_alignment`).
 
 The `windows_heap` pipeline method compares heap blocks instead of
 positions, like the [Scudo method](../quickstart/cli.md#android-scudo-heaps-across-cold-boots).
@@ -1044,6 +1078,9 @@ explicit escalation are refused (`winheap.plugin_unsupported`,
 `winheap.unsupported_option`), and escalation is off by default. On the
 Windows `ssh.exe` dumps (Windows 11 ARM64 segment heap, Windows 10 x64 NT
 heap) every proven session key was kept and found by brute force.
+
+See also: [Windows heaps](../heap_reduction/windows_heap.md) and the shared
+[block consensus engine](../heap_reduction/block_consensus.md).
 
 ### Pointer paths on minidump .msl
 
@@ -1251,8 +1288,8 @@ keeps freed slots and marks them with `heap.freed`. The result lists
 overlapping chunks in `heap.chunks[]` and counts removed bytes in
 `stages.heap_outside_user_data`.
 
-This filter requires a nonempty heap map from `ptmalloc2`, `cpython`,
-`segment_heap`, or `nt_heap`. Incremental heap reduction has its own
+This filter requires a nonempty heap map from `ptmalloc2`, `golang`,
+`cpython`, `segment_heap`, or `nt_heap`. Incremental heap reduction has its own
 support rules. See [Session reduce on a Windows heap](#session-reduce-on-a-windows-heap).
 
 On 2026-11-20, an entropy-only scan of the repository samples reduced
@@ -1275,11 +1312,12 @@ key material. The metadata mask preserves freed payload bytes.
 
 `search-reduce` reduces the variance of an incremental (Welford) session
 (`consensus-begin` / `consensus-add`). It takes
-`--allocator {auto,cpython,ptmalloc2,segment_heap,nt_heap,off}` (default `auto`) next to
+`--allocator {auto,golang,cpython,ptmalloc2,segment_heap,nt_heap,off}` (default `auto`) next to
 `--heap-policy`. Only the reduce-ready allocators feed the reduction: ptmalloc2
 (glibc), cpython (since 2026-11-20), the Windows segment heap (since
-2026-11-21) and the Windows NT heap (since 2026-11-29); another detected
-allocator (for example `scudo`, `golang`) reports `unsupported_allocator`.
+2026-11-21), the Windows NT heap and the Go heap (`golang`, both since
+2026-11-29); another detected allocator (for example `scudo`) reports
+`unsupported_allocator`.
 
 Android Scudo dumps taken across cold boots use a different method, because
 Scudo re-places every chunk each run and byte positions do not line up. That
@@ -1292,7 +1330,7 @@ Windows processes have the same problem across processes; see
 The heap roles come from one of two sources:
 
 - **session** (preferred): `consensus-begin --allocator auto` (or a
-  reduce-ready name: `cpython`, `ptmalloc2`, `segment_heap`, `nt_heap`) makes
+  reduce-ready name: `golang`, `cpython`, `ptmalloc2`, `segment_heap`, `nt_heap`) makes
   every `consensus-add` project that dump's heap onto the session slab and store
   it as `<state stem>.heap/<index>.npz`. `search-reduce` merges the stored
   projections the same way the batch consensus does, so `agree` counts the

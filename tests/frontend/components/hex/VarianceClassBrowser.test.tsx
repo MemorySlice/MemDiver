@@ -332,7 +332,8 @@ describe("VarianceClassBrowser pagination", () => {
  *
  * A length filter on a SINGLE class is the harshest query this panel can ask,
  * and it is the first thing an analyst hunting a 48-byte secret types. The
- * secret is ~27 key_candidate + 18 pointer + 3 structural bytes, so no
+ * secret is ~27 key_candidate + 18 pointer + 3 structural bytes (planted in
+ * three dumps), so no
  * single-class run inside it is anywhere near 48 bytes long: "Key Candidate,
  * min 32" returns nothing for a secret that is genuinely present. An empty
  * state that just said "no regions" would let the user conclude the dump is

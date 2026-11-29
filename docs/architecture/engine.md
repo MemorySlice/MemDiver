@@ -8,7 +8,7 @@ end-to-end pipelines.
 
 - `pipeline.AnalysisPipeline` — classic `consensus → search → DiffStore → optional verify`.
 - `app/pipeline/pipeline_runner.run_pipeline` (lives in `app/`, not `engine/`) — worker-safe orchestrator over an ordered stage registry (`consensus → search_reduce → brute_force → escalate → nsweep → emit_plugin`; the last three are gated), emitting progress events onto an `mp.Queue`. See [Adding a pipeline stage](../contributing/adding_pipeline_stage.md).
-- `candidate_pipeline.reduce_search_space` — composable `variance-mask → aligned-mask → entropy-coverage-mask`, O(total_size) memory.
+- `candidate_pipeline.reduce_search_space` — composable `variance-mask` (floor `default_floor_for_n(N)` unless given; skipped below N = 3) `→ heap gate` (`heap_policy` `mask` / `user_data`, when heap roles are passed) `→ class gate` (only when `classes` are named) `→ aligned-mask` (block density) `→ entropy-coverage-mask`, then regions of at least `min_region` bytes, O(total_size) memory. The heap methods (`scudo`, `windows_heap`, `go_heap`) build no positional consensus and pair allocator blocks instead; only `go_heap` applies these gates afterwards, inside its kept slots. See [Heap-aware reduction](../heap_reduction/index.md).
 
 ## Consensus
 

@@ -25,8 +25,9 @@ process whose PEB is unreachable) have confidence 0.8.
 
 Validation limits: pointer size != 8 / big endian, no ``ntdll.dll`` and
 platform != windows, a header no layout profile's self-pointers accept, an
-inconsistent / undecodable HeapKey (VS and backend ranges then become opaque
-``unknown`` chunks at confidence 0.3), no unique LfhKey (LFH ranges opaque), a
+inconsistent / undecodable HeapKey (VS ranges then become opaque ``unknown``
+chunks at confidence 0.3; backend ranges stay ``seg_backend`` blocks, judged at
+confidence 0.3), no unique LfhKey (LFH ranges opaque), a
 bitmap no layout fits (LFH block states ``unknown``).
 
 ``coverage["segment_heap"]`` is the census (heaps, roles, profiles, key

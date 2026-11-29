@@ -1,0 +1,119 @@
+% win_nt_layout -- the NT heap structures MemDiver walks (Win10 x64,
+% nt_1903plus offsets): _HEAP -> backend entries of its segments, and
+% FrontEndHeap -> _LFH_HEAP -> zones -> _HEAP_SUBSEGMENT -> UserBlocks ->
+% blocks of one stride. Bottom: one LFH block and the chunk convention.
+\documentclass[tikz,border=6pt]{standalone}
+\usepackage{memdiver-figures}
+\newcommand{\fld}[2]{\texttt{#1}&#2\\}
+\tikzset{
+  win struct/.style={md box, align=left, font=\sffamily\scriptsize, inner sep=3pt},
+  win head/.style={md title, font=\sffamily\bfseries\footnotesize, anchor=south west},
+}
+\begin{document}
+\begin{tikzpicture}
+  % ---------------- structures ----------------
+  \node[win struct, anchor=north west] (heap) at (0, 0) {%
+    \begin{tabular}{@{}l@{\ \ }l@{}}
+    \fld{+0x010}{SegmentSignature = \texttt{0xFFEEFFEE}}
+    \fld{+0x028}{Segment.Heap = self}
+    \fld{+0x040}{FirstEntry}
+    \fld{+0x048}{LastValidEntry}
+    \fld{+0x060}{UCRSegmentList (uncommitted)}
+    \fld{+0x07C}{EncodeFlagMask (\texttt{0x100000})}
+    \fld{+0x088}{Encoding[8:16] = XOR mask}
+    \fld{+0x098}{Signature = \texttt{0xEEFFEEFF}}
+    \fld{+0x120}{SegmentList (ring)}
+    \fld{+0x198}{FrontEndHeap}
+    \fld{+0x1A2}{FrontEndHeapType = 2 (LFH)}
+    \end{tabular}};
+  \node[win head] at (heap.north west) {\_HEAP \textmd{(64 KiB aligned)}};
+
+  \node[win struct, anchor=north west] (lfh) at (7.0, 0) {%
+    \begin{tabular}{@{}l@{\ \ }l@{}}
+    \fld{+0x08}{SubSegmentZones (list)}
+    \fld{+0x18}{Heap $\to$ must be the \_HEAP}
+    \end{tabular}};
+  \node[win head] at (lfh.north west) {\_LFH\_HEAP};
+
+  \node[win struct, anchor=north west] (zone) at (7.0, -1.75) {%
+    \begin{tabular}{@{}l@{\ \ }l@{}}
+    \fld{+0x10}{NextIndex = used records}
+    \fld{+0x18/0x20}{\_HEAP\_SUBSEGMENT[ ] (0x40 each)}
+    \end{tabular}};
+  \node[win head] at (zone.north west) {\_LFH\_BLOCK\_ZONE};
+
+  \node[win struct, anchor=north west] (sub) at (7.0, -3.5) {%
+    \begin{tabular}{@{}l@{\ \ }l@{}}
+    \fld{+0x08}{UserBlocks}
+    \fld{+0x24}{BlockSize (16-byte units) = stride/16}
+    \fld{+0x28}{BlockCount}
+    \end{tabular}};
+  \node[win head] at (sub.north west) {\_HEAP\_SUBSEGMENT};
+
+  \draw[md arrow] ($(heap.south east)+(0,0.69)$) -- (5.6,0 |- {$(heap.south east)+(0,0.69)$})
+    |- (lfh.west) node[pos=0.25, sloped, above, md tiny] {FrontEndHeap};
+  \draw[md arrow] (10.3,0 |- lfh.south) -- (10.3,0 |- zone.north);
+  \draw[md arrow] (10.3,0 |- zone.south) -- (10.3,0 |- sub.north);
+
+  % ---------------- backend segment ----------------
+  \node[win head] at (0, -5.85) {Backend entries of a segment};
+  \mdByteStrip{be}{0}{-6.65}{hdr/md meta, {}/md user, {}/md user, hdr/md meta, {}/md user,
+    hdr/md meta, {}/md freed, {}/md freed, hdr/md meta, UB/md user, UB/md user, UB/md user,
+    UB/md user, hdr/md meta, {}/md user, {}/md plain}
+  \node[md tiny, anchor=west] at ($(be-16.east)+(0.05,0)$) {\dots};
+  \draw[md brace mirrored] ($(be-9.south west)+(0,-0.05)$) -- ($(be-13.south east)+(0,-0.05)$)
+    node[midway, below=3pt, md tiny] {host entry of one UserBlocks};
+  \node[md tiny, anchor=west, align=left] at (10.3, -6.4)
+    {each \texttt{\_HEAP\_ENTRY} header is XOR-encoded\\with the \_HEAP.Encoding mask;
+     \texttt{Size} links\\to the next entry (no resync on a bad checksum)};
+  \draw[md link] (sub.south) ++(-1.5,0) to[out=-90, in=60] node[pos=0.3, right, md tiny] {UserBlocks}
+    ($(be-11.north)+(0,0.03)$);
+
+  % ---------------- UserBlocks ----------------
+  \node[win head] at (0, -8.3) {UserBlocks of one LFH subsegment (stride 0x50)};
+  \begin{scope}[shift={(0,-9.3)}]
+    \node[md cell, md meta, minimum width=1.85cm] (ud) at (0,0) {\scriptsize USERDATA hdr};
+    \node[md cell, md meta, minimum width=1.0cm, anchor=south west] (bm) at (ud.south east) {\scriptsize bitmap};
+    \foreach \i/\s/\t in {0/md user/blk 0, 1/md user/blk 1, 2/md freed/blk 2,
+        3/md user/blk 3, 4/md user/blk 4, 5/md freed/blk 5, 6/md user/blk 6} {
+      \node[md cell, \s, minimum width=1.25cm, anchor=south west] (blk\i)
+        at ($(bm.south east)+(1.25*\i,0)$) {\scriptsize \t};
+    }
+    \node[md tiny, anchor=west] at ($(blk6.east)+(0.05,0)$) {\dots\ tail};
+    \draw[md brace] ($(ud.north west)+(0,0.05)$) -- ($(bm.north east)+(0,0.05)$)
+      node[midway, above=3pt, md tiny] {FirstAllocationOffset (FAO)};
+    \draw[md brace] ($(blk1.north west)+(0,0.05)$) -- ($(blk1.north east)+(0,0.05)$)
+      node[midway, above=3pt, md tiny] {stride};
+    \node[md tiny, anchor=north west, align=left] at ($(ud.south west)+(0,-0.1)$)
+      {\texttt{+0x00} SubSegment (back pointer)\quad \texttt{+0x14} Signature \texttt{0xF0E0D0C0}\quad
+       \texttt{+0x18} EncodedOffsets\quad \texttt{+0x20/+0x28} BusyBitmap size / buffer\quad
+       \texttt{+0x30} bits};
+    \node[md tiny, anchor=north west, align=left] at ($(ud.south west)+(0,-0.5)$)
+      {block $i$ starts at \texttt{e = UserBlocks + FAO + $i\cdot$stride};
+       busy = bit $i$ of BusyBitmap, cross-checked with UnusedBytes};
+  \end{scope}
+
+  % ---------------- one block ----------------
+  \node[win head] at (0, -11.35) {One LFH block (entry \texttt{e}), as MemDiver cuts it};
+  \begin{scope}[shift={(0,-12.2)}]
+    \node[md cell, md user, minimum width=1.8cm] (prev) at (0,0) {\scriptsize prev.\ block data};
+    \node[md cell, md meta, minimum width=2.1cm, anchor=south west] (code) at (prev.south east)
+      {\scriptsize SubSegmentCode};
+    \node[md cell, md meta, minimum width=0.9cm, anchor=south west] (mid) at (code.south east) {\scriptsize };
+    \node[md cell, md meta, minimum width=0.6cm, anchor=south west] (so) at (mid.south east) {\scriptsize SO};
+    \node[md cell, md meta, minimum width=0.6cm, anchor=south west] (ub) at (so.south east) {\scriptsize UB};
+    \node[md cell, md key, minimum width=5.6cm, anchor=south west] (user) at (ub.south east)
+      {\scriptsize user data: \texttt{stride} $-$ 8 bytes (\texttt{s72} for stride 0x50)};
+    \node[md tiny, anchor=north] at (prev.south west) {\texttt{e}};
+    \node[md tiny, anchor=north] at (code.south west) {\texttt{e+8}};
+    \node[md tiny, anchor=north] at (user.south west) {\texttt{e+0x10}};
+    \node[md tiny, anchor=north] at (user.south east) {\texttt{e+8+stride}};
+    \draw[md brace] ($(code.north west)+(0,0.05)$) -- ($(user.north east)+(0,0.05)$)
+      node[midway, above=3pt, md tiny] {chunk \texttt{[e+8, e+8+stride)}, \texttt{header\_len = 8}};
+    \node[md tiny, anchor=north west, align=left] at ($(prev.south west)+(0,-0.45)$)
+      {SubSegmentCode: u32 at \texttt{e+8}, encoded with RtlpLFHKey (next figure);\\
+       SO = SegmentOffset (\texttt{e+0xE}, 0);\quad
+       UB = UnusedBytes (\texttt{e+0xF}, plain): \texttt{0x80} free, \texttt{0x80|n} busy, requested = stride $-$ n};
+  \end{scope}
+\end{tikzpicture}
+\end{document}

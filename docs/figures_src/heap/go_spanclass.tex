@@ -1,0 +1,33 @@
+% go_spanclass -- how one mspan.spanclass byte encodes the size class and the
+% noscan bit (spanclass = sizeclass << 1 | noscan), with the gocryptfs key
+% slot's class 21 as the example (golang_runtime.GoSpan.sizeclass / .noscan).
+\documentclass[tikz,border=6pt]{standalone}
+\usepackage{memdiver-figures}
+\begin{document}
+\begin{tikzpicture}
+  \node[md title, anchor=south west] at (0, 1.25)
+    {mspan.spanclass = 21 (one byte at +98 in the go1.22 layout)};
+  % bit positions
+  \foreach \b [count=\c] in {7,6,5,4,3,2,1,0}
+    \node[md tiny] at ({(\c - 0.5) * \mdCellW}, 0.75) {bit \b};
+  \mdByteStrip{s}{0}{0}{0/md structural, 0/md structural, 0/md structural,
+    1/md structural, 0/md structural, 1/md structural, 0/md structural, 1/md key}
+  % size class part
+  \draw[md brace mirrored] ($(s-1.south west)+(0,-0.06)$) -- ($(s-7.south east)+(0,-0.06)$)
+    node[midway, below=4pt, md label] (sc) {spanclass $\gg$ 1 = size class 10};
+  \draw[md brace mirrored] ($(s-8.south west)+(0,-0.06)$) -- ($(s-8.south east)+(0,-0.06)$)
+    coordinate[midway] (nsb0);
+  \node[md label, anchor=north west] (ns) at ($(nsb0)+(-0.3,-0.12)$) {spanclass \& 1 = noscan};
+  % consequences
+  \node[md box, anchor=north west, text width=5.6cm, align=left] (cls) at (-0.2, -1.35)
+    {\textbf{size class 10}\\class\_to\_size[10] = 128 bytes per slot\\
+     class\_to\_allocnpages[10] = 1 page (8 KiB)\\nelems = 8192 / 128 = 64 slots};
+  \node[md box, anchor=north west, text width=6.2cm, align=left] (nsb) at (6.3, -1.35)
+    {\textbf{noscan = 1}\\pointer-free objects: no pointer bitmap,\\
+     no malloc header, the GC never scans them};
+  \draw[md link] (sc.south) -- (cls.north -| sc.south);
+  \draw[md link] (ns.south) -- (nsb.north);
+  \node[md note, anchor=west, text width=4.6cm] at (6.0, 0.45)
+    {20 = size class 10, \emph{scan};\\21 = size class 10, \emph{noscan}};
+\end{tikzpicture}
+\end{document}

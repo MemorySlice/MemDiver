@@ -1,13 +1,14 @@
 """Allocator-agnostic pieces of a heap-block ``search-reduce`` producer.
 
 A heap-block producer (Android Scudo: :mod:`memdiver.app.tools_pipeline_android`;
-Windows segment / NT heap: :mod:`memdiver.app.tools_pipeline_windows`) builds a
+Windows segment / NT heap: :mod:`memdiver.app.tools_pipeline_windows`; Go heap:
+:mod:`memdiver.app.goheap_reduce`) builds a
 block consensus, gives every block of ONE reference dump a verdict and writes
 the kept blocks as ``candidates.json`` in the reference's flat ``"vas"`` view.
 Validation of the inputs, the offset translation that proves each region names
 the judged bytes, the window estimate and the live stage summary do not depend
 on the allocator and live here. Refusal codes are namespaced per method
-(``scudo.*``, ``winheap.*``) through :class:`MethodLabels`.
+(``scudo.*``, ``winheap.*``, ``goheap.*``) through :class:`MethodLabels`.
 """
 
 from __future__ import annotations

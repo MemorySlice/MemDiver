@@ -120,7 +120,7 @@ export function genericWarningDiagnostics(
  * diagnostic as a one-decimal percentage, e.g. `0.4237` -> `"42.4"`.
  * `undefined` when the field is missing or not a finite number.
  */
-export function privateMemoryDroppedPercent(diagnostic: Diagnostic): string | undefined {
+export function privateMemoryDroppedPercent(diagnostic: Pick<Diagnostic, "details">): string | undefined {
   const fraction = diagnostic.details?.dropped_fraction;
   if (typeof fraction !== "number" || !Number.isFinite(fraction)) return undefined;
   return (fraction * 100).toFixed(1);

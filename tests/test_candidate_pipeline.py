@@ -481,8 +481,10 @@ def test_real_tls12_key_is_in_the_ranked_list_without_a_keylog(capsys):
         # All-non-invariant, which is what real key material actually is: these
         # 48 bytes classify as 22 KEY_CANDIDATE + 18 POINTER + 8 STRUCTURAL, so
         # a KEY_CANDIDATE-only query returns fragments INSIDE the key instead
-        # of the key. min_variance must drop to 0.0 or its 3000.0 default
-        # re-imposes the KEY_CANDIDATE floor the class query just widened.
+        # of the key. min_variance=0.0 is explicit: naming classes already
+        # resolves the floor to 0 (the N-scaled default_floor_for_n floor, 0
+        # for N<=5 and up to 2500, applies only when no classes are named),
+        # and any positive floor would re-impose the cut the class query widened.
         classes=[ByteClass.STRUCTURAL, ByteClass.POINTER, ByteClass.KEY_CANDIDATE],
         min_variance=0.0,
         min_region=8,

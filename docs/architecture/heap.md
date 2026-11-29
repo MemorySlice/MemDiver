@@ -125,11 +125,11 @@ class AllocatorDescriptor:
 - `reduce_ready` opts an allocator in to heap-aware candidate reduction
   (`search-reduce`, `consensus-begin --allocator`). It defaults to `False`;
   `reduce_ready_kinds()` lists the opted-in kinds in priority order (today:
-  `cpython`, `ptmalloc2`, `segment_heap`; `nt_heap` is not reduce-ready).
+  `golang`, `cpython`, `ptmalloc2`, `segment_heap`, `nt_heap`).
   `cli/_shared.SEARCH_REDUCE_ALLOCATOR_CHOICES` is derived from it.
 - `user_data_ready` opts an allocator in to the `user_data` heap policy;
   `user_data_kinds()` lists them in `AllocatorKind` order (today: `ptmalloc2`,
-  `cpython`, `segment_heap`, `nt_heap`), and `USER_DATA_ALLOCATORS`
+  `golang`, `cpython`, `segment_heap`, `nt_heap`), and `USER_DATA_ALLOCATORS`
   (`app/_pipeline_heap.py`) is that value. `os_family` (default `any`) is the
   OS gate above; `windows_heap_kinds()` (the `windows` ones) is
   `engine/pointer_alignment.WINDOWS_HEAP_KINDS`.
@@ -300,7 +300,13 @@ The [Go heap parser](../user_guide/heap.md#go-runtime-heap) validates captured
 `mspan` records and caches the result in the detection context. Detection,
 chunk enumeration, and the Go object provider share that result. The layout
 generator reads runtime definitions from Go toolchains. Parsing a capture
-uses the generated profiles and does not require a Go toolchain.
+uses the generated profiles and does not require a Go toolchain. Beyond the
+heap parse, the Go runtime metadata (`runtime.firstmoduledata`, types, itabs)
+types and labels live slots; the `go_heap` pipeline method uses it to pair
+slots across processes and to decide whether `--method auto` may pick it. See
+[Go heap](../heap_reduction/go_heap.md) and, for the heap methods built on the
+registry (`scudo`, `windows_heap`, `go_heap`),
+[Heap-aware reduction](../heap_reduction/index.md).
 
 The [macOS libmalloc parser](../user_guide/heap.md#macos-libmalloc) uses
 captured VM tags for region attribution and reads block metadata for supported

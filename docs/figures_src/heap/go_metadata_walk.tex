@@ -1,0 +1,94 @@
+% go_metadata_walk -- the Go runtime metadata MemDiver reads without symbols:
+% pcHeader magic -> firstmoduledata (validated by its GC-mask bit counts) ->
+% types / names / itabs, then the reachability walk from the .data/.bss
+% pointer words into the heap (golang_moduledata.py, golang_reach.py). The heap
+% chain is the one the synthetic test pins (tests/test_heap_golang_metadata.py).
+\documentclass[tikz,border=6pt]{standalone}
+\usepackage{memdiver-figures}
+\tikzset{
+  go area/.style={draw=mdBlack!40, dashed, rounded corners=3pt, inner sep=6pt},
+  go ro/.style={md box, fill=mdYellow!18, text width=4.7cm, align=left,
+    font=\sffamily\scriptsize},
+  go rw/.style={md box, fill=mdBlue!8, text width=4.7cm, align=left,
+    font=\sffamily\scriptsize},
+  go slot/.style={md box, text width=4.3cm, align=left, font=\sffamily\scriptsize},
+  go step/.style={circle, draw=mdBlack!70, fill=white, inner sep=1pt,
+    font=\sffamily\bfseries\scriptsize, minimum size=4.2mm},
+}
+\begin{document}
+\begin{tikzpicture}
+  % ------------------------------ read-only module data ------------------------------
+  \node[go ro, anchor=north west] (pc) at (0, 8)
+    {\textbf{runtime.pcHeader}\\magic f1 ff ff ff (Go 1.20+), 00 00,\\minLC $\in$ \{1,2,4\}, ptrSize 8};
+  \node[go ro, anchor=north west] (ty) at (0, 6.3)
+    {\textbf{\_type} (48 B): Size\_ @0, PtrBytes @8,\\TFlag @20, Kind\_ @23, GCData @32,\\
+     Str @40 (int32 offset from \texttt{types})};
+  \node[go ro, anchor=north west] (nm) at (0, 4.6)
+    {\textbf{abi.Name} at types + Str: flag byte,\\uvarint length, UTF-8 bytes
+     (e.g. \texttt{main.gcm})};
+  \node[go ro, anchor=north west] (it) at (0, 3.0)
+    {\textbf{itab}: inter @0 $\to$ interface type\\(\texttt{cipher.AEAD}),
+     Type @8 $\to$ concrete \_type\\(\texttt{*main.gcm})};
+  \node[go area, fit=(pc)(ty)(nm)(it), label={[md tiny, anchor=south east]north east:read-only module mappings (no exec)}] (ro) {};
+  \draw[md link] (ty.south) -- (nm.north);
+  \draw[md link] ($(it.north)+(1.2,0)$) -- ($(ty.south)+(1.2,0)$)
+    node[pos=0.25, right, md tiny] {Type @8};
+
+  % ------------------------------ writable module data ------------------------------
+  \node[go rw, anchor=north west] (md) at (6.6, 8)
+    {\textbf{runtime.firstmoduledata} (go1.22)\\
+     word 0 = address of the pcHeader\\
+     data @208, bss @224\\types @296, etypes @304\\
+     typelinks @352, itablinks @376\\gcdatamask @536, gcbssmask @552};
+  \node[go rw, anchor=north west] (db) at (6.6, 4.3)
+    {\textbf{.data / .bss} words + their GC masks\\
+     one mask bit per word: 1 = pointer word\\(exactly what the GC scans)};
+  \mdByteStrip{wd}{6.75}{2.55}{w/md plain, it/md plain, d/md pointer, w/md plain, p/md pointer, w/md plain}
+  \mdByteStrip{mk}{6.75}{2.0}{0/md plain, 0/md plain, 1/md plain, 0/md plain, 1/md plain, 0/md plain}
+  \node[md tiny, anchor=west] at (10.6, 2.8) {words};
+  \node[md tiny, anchor=west] at (10.6, 2.25) {mask bits};
+  \node[go area, fit=(md)(db)(wd-1)(mk-6), label={[md tiny, anchor=south east]north east:writable module mappings}] (rw) {};
+
+  % ------------------------------ heap ------------------------------
+  \node[go slot, anchor=north west, fill=mdUserData!25] (s1) at (13.4, 2.9)
+    {\textbf{live slot, tier 0}\\named \texttt{main.gcm} by the (itab, data)\\pair that points at it};
+  \node[go slot, anchor=north west, md kept] (s2) at (13.4, 4.6)
+    {\textbf{live slot, tier 0}: \texttt{[32]uint8}\\anchor label \texttt{main.gcm->ks}};
+  \node[go slot, anchor=north west, fill=mdUserData!25] (s3) at (13.4, 6.3)
+    {\textbf{live slot, tier 1}: reached only from a\\goroutine stack, so \texttt{reachable = false}};
+  % text on white; the freed-slot dots only frame it so they never sit under the text
+  \node[go slot, anchor=north west, draw=none, inner sep=2pt, xshift=2pt, yshift=-2pt] (s4t) at (13.4, 8)
+    {\textbf{freed slot, tier 2}: always ranked last,\\never dropped for it};
+  \begin{pgfonlayer}{background}
+    \node[fit=(s4t), inner sep=2pt, md freed, draw=mdBlack!70, rounded corners=2pt] (s4) {};
+  \end{pgfonlayer}
+  \node[go area, fit=(s1)(s2)(s3)(s4), label={[md tiny, anchor=south east]north east:Go heap arenas (parsed spans)}] (hp) {};
+  \node[md box, fill=mdFreed!15, font=\sffamily\scriptsize, anchor=west] (stk) at (19.3, 5.85)
+    {goroutine\\stack};
+  \draw[md bad link] (stk.west) -- (s3.east |- stk.west) node[midway, above, md tiny] {not a root};
+  \draw[md good link] (s1.north) -- (s2.south) node[midway, right, md tiny] {field \texttt{ks}};
+
+  % ------------------------------ the steps ------------------------------
+  \draw[md link] (md.west) ++(0,0.85) -- ($(pc.east)+(0,0.05)$)
+    node[midway, above, md tiny] {points at};
+  \node[go step] at (pc.north west) {1};
+  \node[go step] at (md.north west) {2};
+  \draw[md link] (md.south) -- (db.north)
+    node[midway, go step] {3} node[midway, right=7pt, md tiny, align=left] {validate: mask bits\\= section words?};
+  \draw[md link] ($(md.west)+(0,-0.6)$) -- ($(ty.east)+(0,0.3)$)
+    node[pos=0.15, go step] {4} node[pos=0.62, above, sloped, md tiny] {types, typelinks};
+  \draw[md link] (mk-2.south) -- ++(0,-0.3) -| ($(it.east)+(0.45,-0.3)$)
+    -- ($(it.east)+(0,-0.3)$);
+  \node[md tiny, below] at ($(mk-2.south)+(-1.6,-0.3)$) {itab word};
+  \draw[md good link] (mk-3.south) -- ++(0,-0.55) -| ($(s1.west)+(-0.5,0)$)
+    -- (s1.west);
+  \node[md tiny, above] at ($(mk-3.south)+(2.2,-0.55)$) {data word = root};
+  \node[go step] at ($(mk-3.south)+(0,-0.55)$) {5};
+  % legend
+  \node[md tiny, anchor=north west, align=left] at (0, 0.95)
+    {(1) pcHeader magic in r/o module data \quad (2) firstmoduledata = the rw word holding its address \quad
+     (3) accepted only if both GC masks have one bit per word of .data / .bss\\
+     (4) type names and itabs from [types, etypes) \quad
+     (5) breadth-first walk from every masked word of .data / .bss; tiers rank candidates, they never filter};
+\end{tikzpicture}
+\end{document}

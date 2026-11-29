@@ -36,7 +36,8 @@ def add_pipeline_stage_parsers(sub) -> None:
     sr = sub.add_parser(
         "search-reduce",
         help="Reduce candidate set: variance → alignment → entropy "
-             "(generic/Welford), or an Android Scudo / Windows heap session",
+             "(generic/Welford), or an Android Scudo / Windows heap / Go heap "
+             "session",
         parents=[_decrypt_parent_parser()],
     )
     sr.add_argument("--state", required=True,
@@ -51,7 +52,7 @@ def add_pipeline_stage_parsers(sub) -> None:
                     help="One dump file used for per-region entropy sampling "
                          "(generic), or the dump brute-force will read and whose "
                          "flat 'vas' offsets the regions are in (Scudo / Windows "
-                         "heap; must be one of the collected dumps)")
+                         "heap / Go heap; must be one of the collected dumps)")
     sr.add_argument("--alignment", type=int, default=8)
     sr.add_argument("--block-size", type=int, default=32)
     sr.add_argument("--density-threshold", type=float, default=0.5)
@@ -82,7 +83,8 @@ def add_pipeline_stage_parsers(sub) -> None:
                          "ignored). Every region carries 'rank' and 'score' "
                          "either way.")
     sr.add_argument("--key-sizes", default="32",
-                    help="Scudo session only: comma-separated key sizes for the "
+                    help="Scudo / Windows heap / Go heap session only: "
+                         "comma-separated key sizes for the "
                          "reported window estimate (never filters; default 32, "
                          "brute-force's default; 48 for TLS_AES_256_GCM_SHA384). "
                          "Ignored by the generic/Welford path.")
@@ -100,11 +102,12 @@ def add_pipeline_stage_parsers(sub) -> None:
                   "consensus-begin recorded them, else analyses the "
                   f"--reference-dump alone; {reduce_ready} only. 'off' disables "
                   "heap analysis (and is refused with --heap-policy mask). "
-                  "Ignored for an Android Scudo session, whose state fixes "
-                  "the allocator.")
+                  "Ignored for an Android Scudo, Windows heap or Go heap "
+                  "session, whose state fixes the allocator.")
     add_heap_policy_argument(sr)
-    # Scudo session only: lift the cohort.mixed refusal when the collected dumps
-    # span experiment cohorts on purpose. Ignored by the generic/Welford path.
+    # Scudo / Windows heap / Go heap session only: lift the cohort.mixed refusal
+    # when the collected dumps span experiment cohorts on purpose. Ignored by the
+    # generic/Welford path.
     add_mixed_ok_argument(sr)
     # analyze-candidates (the exploratory path: no oracle, no capture)
     ac = sub.add_parser(

@@ -48,6 +48,8 @@ exclude_patterns = [
     "screenshots",
     "dev",
     "issue-drafts",
+    # TikZ figure sources; the rendered SVGs live in _static/figures/.
+    "figures_src",
 ]
 
 myst_enable_extensions = [

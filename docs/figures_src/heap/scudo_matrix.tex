@@ -1,0 +1,106 @@
+% scudo_matrix -- how N=3 dumps' Scudo chunks become the reduced heap
+% consensus matrix: chunks paired by signature (not address), laid end to end
+% into a synthetic strip with one per-byte variance row. Rows, slab offsets,
+% user VAs and the mean variance are those of the "neighbour" synthetic
+% fixture (tests/fixtures/generate_scudo_msl_fixtures.py, measured with
+% build_chunk_consensus); the s48 / s8 chunks are the "signature" fixture's
+% ambiguous and missing cases, added for illustration.
+\documentclass[tikz,border=6pt]{standalone}
+\usepackage{memdiver-figures}
+% missing = never compared / not judged (not the dropped hatch)
+\tikzset{md missing/.style={fill=white, draw=mdGrey, dashed}}
+\begin{document}
+\begin{tikzpicture}
+  % ---------------- (a) chunks per dump ----------------
+  \node[md title, anchor=south west] at (0, 6.0)
+    {(a) Allocated chunks of three dumps: the same signatures at different addresses};
+  \def\tw{2.25}
+  \newcommand{\tile}[5]{% name, x, y, style, text
+    \node[md cell, #4, minimum width=\tw cm, minimum height=0.62cm,
+          align=center, font=\sffamily\scriptsize] (#1) at (#2, #3) {#5};}
+  \foreach \row/\y/\lbl in {0/5.1/dump 0, 1/4.25/dump 1, 2/3.4/dump 2}
+    \node[md label, anchor=east] at (1.15, \y+0.31) {\lbl};
+  % dump 0
+  \tile{a0}{1.3}{5.1}{md key}{c3:o0:s40\\\ttfamily ..0000d0}
+  \tile{a1}{3.6}{5.1}{md user}{c3:o1:s36\\\ttfamily ..000110}
+  \tile{a2}{5.9}{5.1}{md dropped}{c3:o0:s48}
+  \tile{a3}{8.2}{5.1}{md user}{c3:o0:s36\\\ttfamily ..0005d0}
+  \tile{a4}{10.5}{5.1}{md dropped}{c3:o0:s48}
+  \tile{a5}{12.8}{5.1}{md missing}{c1:o0:s8}
+  % dump 1
+  \tile{b0}{1.3}{4.25}{md dropped}{c3:o0:s48}
+  \tile{b1}{3.6}{4.25}{md key}{c3:o0:s40\\\ttfamily ..000290}
+  \tile{b2}{5.9}{4.25}{md user}{c3:o1:s36\\\ttfamily ..0002d0}
+  \tile{b3}{8.2}{4.25}{md missing}{c1:o0:s8}
+  \tile{b4}{10.5}{4.25}{md dropped}{c3:o0:s48}
+  \tile{b5}{12.8}{4.25}{md user}{c3:o0:s36\\\ttfamily ..000790}
+  % dump 2 (no c1:o0:s8 chunk)
+  \tile{c0}{1.3}{3.4}{md dropped}{c3:o0:s48}
+  \tile{c1}{3.6}{3.4}{md key}{c3:o0:s40\\\ttfamily ..000450}
+  \tile{c2}{5.9}{3.4}{md user}{c3:o1:s36\\\ttfamily ..000490}
+  \tile{c3}{8.2}{3.4}{md dropped}{c3:o0:s48}
+  \tile{c4}{10.5}{3.4}{md user}{c3:o0:s36\\\ttfamily ..000950}
+  \node[md tiny, anchor=west, text=mdVermillion] at (12.85, 3.71) {(absent)};
+  \node[md tiny, anchor=north west] at (1.3, 3.33)
+    {Tiles are listed by address in their dump. A signature found exactly once in every dump pairs those chunks; hatched: ambiguous, then dropped; dashed: missing, not judged.};
+
+  % ---------------- (b) the matrix ----------------
+  \node[md title, anchor=south west] at (0, 2.25)
+    {(b) Reduced heap consensus matrix: paired chunks laid end to end in a synthetic strip};
+  \def\bx{0.1}  % cm per byte
+  \def\xo{1.3}
+  % slab offsets
+  \foreach \o in {0, 36, 76, 112}
+    \node[md tiny, anchor=south] at (\xo+\o*\bx, 1.62) {\o};
+  \node[md tiny, anchor=east] at (\xo-0.25, 1.72) {strip offset};
+  % \seg{row}{start}{len}{y}{style}{text}
+  \newcommand{\seg}[5]{%
+    \draw[draw=mdBlack!60, #4] (\xo+#1*\bx, #3) rectangle (\xo+#1*\bx+#2*\bx, #3+0.5);
+    \node[md tiny] at (\xo+#1*\bx+#2*\bx/2, #3+0.25) {#5};}
+  \foreach \d/\y/\sty/\va/\vb/\vc in {
+      0/1.1/md dumpA/0005d0/0000d0/000110,
+      1/0.6/md dumpB/000790/000290/0002d0,
+      2/0.1/md dumpC/000950/000450/000490} {
+    \node[md label, anchor=east] at (\xo-0.1, \y+0.25) {dump \d};
+    \seg{0}{36}{\y}{\sty}{36 bytes from \texttt{..\va}}
+    \seg{36}{40}{\y}{\sty}{40 bytes from \texttt{..\vb}}
+    \seg{76}{36}{\y}{\sty}{36 bytes from \texttt{..\vc}}
+  }
+  \node[md tiny, anchor=south] at (\xo+18*\bx, 1.62+0.3) {\texttt{scudo:c3:o0:s36}};
+  \node[md tiny, anchor=south] at (\xo+56*\bx, 1.62+0.3) {\texttt{scudo:c3:o0:s40}};
+  \node[md tiny, anchor=south] at (\xo+94*\bx, 1.62+0.3) {\texttt{scudo:c3:o1:s36}};
+  % variance row
+  \draw[md arrow] (\xo+56*\bx, 0.05) -- (\xo+56*\bx, -0.3);
+  \node[md label, anchor=east] at (\xo-0.1, -0.55) {variance};
+  \seg{0}{36}{-0.8}{md invariant}{0 at every byte}
+  \seg{36}{40}{-0.8}{md key}{varies: mean 2356.22}
+  \seg{76}{36}{-0.8}{md invariant}{0 at every byte}
+  % layout row
+  \node[md label, anchor=east] at (\xo-0.1, -1.15) {layout row};
+  \foreach \o/\l/\c in {0/36/18, 36/40/56, 76/36/94}
+    \node[md tiny] at (\xo+\c*\bx, -1.15) {(\o, \l, [3 user VAs])};
+  % verdict row
+  \node[md label, anchor=east] at (\xo-0.1, -1.6) {verdict};
+  \node[md tiny, text=mdBlack!70] at (\xo+18*\bx, -1.6) {signature\_unique\_invariant: drop};
+  \node[md tiny, text=mdGreen, font=\sffamily\scriptsize\bfseries] at (\xo+56*\bx, -1.6) {signature\_unique: keep};
+  \node[md tiny, text=mdBlack!70] at (\xo+94*\bx, -1.6) {signature\_unique\_invariant: drop};
+
+  % ---------------- side notes ----------------
+  \node[md note, anchor=north west, text width=5.3cm] at (13.0, 2.2)
+    {\textbf{\texttt{c3:o0:s48}: two per dump (ambiguous)}\\
+     Grouped by pointer-masked bytes: a group seen once in every dump
+     pairs as \texttt{\#content:<hex>}, one per-run-unique chunk per dump
+     as \texttt{\#dynamic}. Here both copies hold the same bytes, so
+     nothing pairs: \texttt{content\_shared}, dropped.};
+  \node[md note, anchor=north west, text width=5.3cm] at (13.0, -0.75)
+    {\textbf{\texttt{c1:o0:s8}: absent from dump 2 (missing)}\\
+     Never compared, so neither kept nor ruled out: \emph{not judged}.};
+
+  % legend
+  \mdLegendItem{0}{-2.35}{md dumpA}{dump 0 (reference bytes)}
+  \mdLegendItem{4.2}{-2.35}{md dumpB}{dump 1}
+  \mdLegendItem{6.4}{-2.35}{md dumpC}{dump 2}
+  \mdLegendItem{8.6}{-2.35}{md invariant}{variance 0}
+  \mdLegendItem{11.2}{-2.35}{md key}{variance $>$ 0}
+\end{tikzpicture}
+\end{document}

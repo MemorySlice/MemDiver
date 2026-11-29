@@ -94,6 +94,8 @@ NOT_A_PATH = {
     "source_sha256": "hash compared to a stored case source (tools_vol3_sources._resolve_source)",
     "image_extraction": "list of dicts (artifact must equal the sandboxed source_paths)",
     "image": "provenance label in hunt extraction evidence; stored in the task, never opened",
+    # pipeline run summary (api/routers/pipeline.py, app/pipeline_method.py)
+    "method_source": "provenance label (auto|explicit) of the run's method; never opened",
 }
 
 

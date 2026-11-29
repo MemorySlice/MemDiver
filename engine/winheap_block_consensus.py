@@ -36,14 +36,16 @@ silently dropped:
 * a segment-heap range marked ``opaque`` (an unwalked VS tail, a range of an
   unknown kind);
 * an NT-heap LFH subsegment whose blocks could not be placed
-  (``nt_lfh_subsegment_opaque``: today every LFH subsegment of a heap whose
-  ``RtlpLFHKey`` is not derived);
+  (``nt_lfh_subsegment_opaque``: its block offsets are encoded, ``RtlpLFHKey``
+  could not be derived as one key -- not even by the block-header tie-break --
+  and neither the ``BusyBitmap`` / ``UnusedBytes`` agreement nor a single
+  remaining ``FirstAllocationOffset`` candidate picks its first block);
 * a block whose allocation state is ``UNKNOWN`` (the busy bitmap was
-  unreadable).
+  unreadable, or the block's ``UnusedBytes`` contradicts it).
 
-When the NT-heap LFH decoder places those blocks, they arrive here as ordinary
-``nt_lfh_<n>`` blocks through the same layout and are judged with no change to
-this module.
+LFH blocks the NT-heap decoder does place (plain offsets, a derived key, or a
+per-subsegment offset without the key) arrive here as ordinary
+``nt_lfh_<n>`` blocks through the same layout.
 
 An allocated block with any user byte not captured is counted
 (``uncaptured_blocks``) and left out: its signature is then missing from that

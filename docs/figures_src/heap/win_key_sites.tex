@@ -1,0 +1,63 @@
+% win_key_sites -- where the SSH session keys sat on the real ssh.exe dumps,
+% drawn to scale (0.04 cm per byte): the NT LFH slot (8 header bytes inside
+% the chunk, user data = stride - 8) on Win10 x64, and the headerless
+% segment-heap LFH block on Win11 ARM64. Every key starts at user offset 0.
+\documentclass[tikz,border=6pt]{standalone}
+\usepackage{memdiver-figures}
+\newcommand{\bw}{0.04} % cm per byte
+\tikzset{
+  part/.style={md cell, minimum height=0.55cm, font=\sffamily\scriptsize, anchor=south west},
+  sig/.style={font=\ttfamily\scriptsize, anchor=west},
+  site/.style={md label, anchor=east, align=right},
+}
+% \part{name}{at}{bytes}{style}{text}
+\newcommand{\slot}[5]{\node[part, #4, minimum width={#3*\bw cm}] (#1) at #2 {#5};}
+\begin{document}
+\begin{tikzpicture}
+  \node[md title, anchor=south west] at (-4.6, 0.85)
+    {NT heap LFH (Win10 x64): chunk \texttt{[e+8, e+8+stride)}, user data from \texttt{e+0x10}};
+  % ChaCha x64: stride 0x50
+  \slot{h1}{(0,0)}{8}{md meta}{}
+  \slot{k1}{(h1.south east)}{64}{md key}{64-byte ChaCha key}
+  \slot{u1}{(k1.south east)}{8}{md freed}{}
+  \node[site] at (-0.1, 0.27) {Win10 x64 ChaCha (N=4)\\\scriptsize all 8 keys};
+  \node[sig] at ($(u1.east)+(0.2,0)$) {win:nt\_heap:heap:lfh:b80:s72\quad requested 64};
+  % AES x64: stride 0x30
+  \begin{scope}[yshift=-1.25cm]
+  \slot{h2}{(0,0)}{8}{md meta}{}
+  \slot{k2}{(h2.south east)}{32}{md key}{AES-256}
+  \slot{u2}{(k2.south east)}{8}{md freed}{}
+  \node[site] at (-0.1, 0.27) {Win10 x64 AES\\\scriptsize enc key (and raw MAC key)};
+  \node[sig] at ($(u2.east)+(0.2,0)$) {win:nt\_heap:heap:lfh:b48:s40\quad requested 32};
+  \end{scope}
+  % AES schedule x64: stride 0x110
+  \begin{scope}[yshift=-2.35cm]
+  \slot{h3}{(0,0)}{8}{md meta}{}
+  \slot{k3}{(h3.south east)}{32}{md key}{key copy}
+  \slot{r3}{(k3.south east)}{232}{md user}{rest of the AES key schedule / cipher context}
+  \node[site] at (-0.1, 0.27) {Win10 x64 AES\\\scriptsize key schedule};
+  \node[sig, anchor=north west] at ($(h3.south west)+(0,-0.08)$)
+    {win:nt\_heap:heap:lfh:b272:s264\quad requested 264 (no unused tail)};
+  \end{scope}
+  \draw[md brace mirrored] ($(k1.south west)+(0,-0.05)$) -- ($(u1.south east)+(0,-0.05)$)
+    node[midway, below=2pt, md tiny] {user data = stride $-$ 8 = 72 B};
+
+  \node[md title, anchor=south west] at (-4.6, -3.55)
+    {Segment heap LFH (Win11 ARM64): headerless blocks, user length = requested size};
+  \begin{scope}[yshift=-4.45cm]
+  \slot{k4}{(0,0)}{64}{md key}{64-byte ChaCha key}
+  \node[site] at (-0.1, 0.27) {Win11 ARM64 ChaCha (N=3)\\\scriptsize all 6 keys};
+  \node[sig] at ($(k4.east)+(0.2,0)$) {win:segment\_heap:process:lfh:b64:s64};
+  \end{scope}
+  \begin{scope}[yshift=-5.45cm]
+  \slot{k5}{(0,0)}{32}{md key}{AES-256}
+  \node[site] at (-0.1, 0.27) {Win11 ARM64 AES (N=3)\\\scriptsize all 6 keys};
+  \node[sig] at ($(k5.east)+(0.2,0)$) {win:segment\_heap:process:lfh:b32:s32};
+  \end{scope}
+
+  \mdLegendItem{-4.6}{-6.4}{md meta}{8 header bytes inside the chunk}
+  \mdLegendItem{0.6}{-6.4}{md key}{key bytes (user offset 0)}
+  \mdLegendItem{4.6}{-6.4}{md freed}{unused tail (UnusedBytes)}
+  \mdLegendItem{8.9}{-6.4}{md user}{other user bytes}
+\end{tikzpicture}
+\end{document}

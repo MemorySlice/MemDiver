@@ -353,9 +353,9 @@
     "jumpUnavailable": "No navigable offset for this region in the current view — see the note above.",
     "noJump": "These regions cannot be jumped to in the current view: the consensus is in raw file offsets while the viewer is addressing virtual addresses, or the anchor dump is still locked. Unlock the anchor, or switch the viewer's coordinate.",
     "differsWindowOnly": "Differs is computed from the bytes currently loaded, not from the whole dump — the count and the list describe the window in view.",
-    "mixedClassNote": "Real key material is class-mixed: a planted 48-byte TLS secret classifies as 27 key candidate + 18 pointer + 3 structural bytes, so a single-class query shatters it into shards shorter than the minimum length and can return nothing at all. Changing queries all three non-invariant bands at once and keeps it whole.",
+    "mixedClassNote": "Real key material is class-mixed: a 48-byte TLS secret planted in three dumps classified as 27 key candidate + 18 pointer + 3 structural bytes, so a single-class query shatters it into shards shorter than the minimum length and can return nothing at all. Changing queries all three non-invariant bands at once and keeps it whole.",
     "announce": "Region {{index}} of {{total}}: {{label}}, {{bytes}} bytes at {{offset}}",
-    "emptySizeFiltered": "No {{label}} region matches this length filter. A length filter on a SINGLE class is the harshest query this panel can ask: a real 48-byte TLS secret classifies as about 27 key candidate + 18 pointer + 3 structural bytes, so no single-class run inside it is anywhere near 48 bytes long and the filter removes what is left. Try the Changing chip — it queries all three non-invariant bands at once and keeps the secret whole.",
+    "emptySizeFiltered": "No {{label}} region matches this length filter. A length filter on a SINGLE class is the harshest query this panel can ask: a 48-byte TLS secret planted in three dumps classified as about 27 key candidate + 18 pointer + 3 structural bytes, so no single-class run inside it is anywhere near 48 bytes long and the filter removes what is left. Try the Changing chip — it queries all three non-invariant bands at once and keeps the secret whole.",
     "filter": {
       "label": "Filter regions by length",
       "presetsLabel": "Exact length",
@@ -391,7 +391,7 @@
     "thresholdsUnknown": "This build did not report the variance bands it used, so the boundaries above are omitted rather than guessed.",
     "invariantDimmed": "Invariant is deliberately dimmed. It is almost every byte in a dump, and it is the background the changing bytes have to stand out against — not a finding in itself.",
     "differsRing": "Differs is a ring, not a fill, precisely so a byte can be both \"pointer\" and \"the dumps disagree here\" at once.",
-    "mixedClass": "A region is rarely one class. A planted 48-byte TLS secret measured here as 27 key candidate + 18 pointer + 3 structural bytes, so asking for key candidates alone can return nothing. The Changing chip asks for all three non-invariant bands together."
+    "mixedClass": "A region is rarely one class. A 48-byte TLS secret planted in three dumps measured as 27 key candidate + 18 pointer + 3 structural bytes, so asking for key candidates alone can return nothing. The Changing chip asks for all three non-invariant bands together."
   },
   "fetchErrors": {
     "hex": "Hex fetch failed: {{status}}",

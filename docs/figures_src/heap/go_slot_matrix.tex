@@ -1,0 +1,118 @@
+% go_slot_matrix -- how go_heap builds its reduced consensus matrix.
+% (a) the same span sits at a different address in every dump; its signature
+%     (span class, npages, slot states, word shapes) pairs it, and a span whose
+%     slots moved by a few positions pairs under a bounded slot shift.
+% (b) every slot row of a paired span is an N x length byte matrix with an exact
+%     per-byte variance (goheap_block_consensus.GoSlotRow / row_variance).
+% (c) kept slots of the reference are laid end to end and the positional
+%     reduce gates cut them down to the varying bytes, ranked by tier.
+\documentclass[tikz,border=6pt]{standalone}
+\usepackage{memdiver-figures}
+\tikzset{
+  go freedkey/.style={md freed, draw=mdKeyCand, very thick},
+  go step/.style={md box, font=\sffamily\scriptsize, text width=3.55cm, align=left,
+    minimum height=1.25cm},
+  go zero/.style={fill=white},
+}
+\begin{document}
+\begin{tikzpicture}
+  % ============================ (a) span pairing ============================
+  \node[md title, anchor=south west] at (-1.6, 10.05)
+    {(a) Pair whole spans, not addresses};
+  \node[md label, anchor=east] at (-0.1, 9.45) {dump 0};
+  \node[md label, anchor=east] at (-0.1, 8.65) {dump 1};
+  \node[md label, anchor=east] at (-0.1, 7.85) {dump 2};
+  \mdByteStrip{a}{0}{9.2}{0/md user, 1/md user, 2/md freed, 3/md user, 4/go freedkey,
+    5/md freed, 6/md user, 7/md user}
+  \mdByteStrip{b}{1.24}{8.4}{0/md user, 1/md user, 2/md freed, 3/md user, 4/go freedkey,
+    5/md freed, 6/md user, 7/md user}
+  \mdByteStrip{c}{0.62}{7.6}{0/md user, 1/md user, 2/md freed, 3/md user, 4/go freedkey,
+    5/md freed, 6/md user, 7/md user}
+  \node[md tiny, anchor=west] at (a-8.east) {span at 0xc000002000};
+  \node[md tiny, anchor=west] at (b-8.east) {span at 0xc000106000};
+  \node[md tiny, anchor=west] at (c-8.east) {span at 0xc000204000};
+  \draw[md good link, -] (a-5.south) -- (b-5.north);
+  \draw[md good link, -] (b-5.south) -- (c-5.north);
+  \node[md tiny, anchor=north west, align=left, text width=7.6cm] at (-1.6, 7.45)
+    {signature = hash of span class / npages / per slot: \texttt{-} (free) or the live
+     slot's word shapes (zero, non-zero, module pointer). Freed bytes never enter it.
+     Unique in every dump: paired; repeated: split by pointer-masked content.};
+  % shift example
+  \node[md label, anchor=east] at (-0.1, 5.55) {dump 0};
+  \node[md label, anchor=east] at (-0.1, 4.75) {dump 1};
+  \mdByteStrip{s}{1.24}{5.3}{0/md user, 1/md user, 2/md freed, 3/md user, 4/md user,
+    5/md freed, 6/md user, 7/md freed}
+  \mdByteStrip{t}{0}{4.5}{0/md freed, 1/md user, 2/md user, 3/md user, 4/md freed,
+    5/md user, 6/md user, 7/md freed, 8/md user, 9/md freed}
+  \foreach \i [evaluate=\i as \j using int(\i+2)] in {1,...,8}
+    \draw[md link, mdBlack!40, -] (s-\i.south) -- (t-\j.north);
+  \node[md tiny, anchor=west, align=left] at ($(t-10.east)+(0.05,0.35)$)
+    {slot $t$ $\leftrightarrow$ slot $t{+}2$: \texttt{@shift=0,2}\\
+     shift $\in [-4, 4]$, score $\geq 8$,\\lead $\geq 4$, mutual best};
+
+  % ============================ (b) one slot row ============================
+  \begin{scope}[xshift=11.2cm]
+    \node[md title, anchor=south west] at (-1.4, 10.05)
+      {(b) One paired slot row = an N $\times$ 128-byte matrix};
+    \foreach \off [count=\c] in {+0,,,,+32,,,,+64,,,,,,,+120}
+      \node[md tiny] at ({(\c - 0.5) * \mdCellW}, 9.65) {\off};
+    \mdMatrix{m}{0}{8.95}{
+      {c/md dumpA, c/md dumpA, c/md dumpA, c/md dumpA, k$_0$/md dumpA, k$_0$/md dumpA, k$_0$/md dumpA, k$_0$/md dumpA, s/md dumpA, s/md dumpA, s/md dumpA, s/md dumpA, s/md dumpA, s/md dumpA, s/md dumpA, s/md dumpA},
+      {c/md dumpB, c/md dumpB, c/md dumpB, c/md dumpB, k$_1$/md dumpB, k$_1$/md dumpB, k$_1$/md dumpB, k$_1$/md dumpB, s/md dumpB, s/md dumpB, s/md dumpB, s/md dumpB, s/md dumpB, s/md dumpB, s/md dumpB, s/md dumpB},
+      {c/md dumpC, c/md dumpC, c/md dumpC, c/md dumpC, k$_2$/md dumpC, k$_2$/md dumpC, k$_2$/md dumpC, k$_2$/md dumpC, s/md dumpC, s/md dumpC, s/md dumpC, s/md dumpC, s/md dumpC, s/md dumpC, s/md dumpC, s/md dumpC}}
+    \node[md label, anchor=east] at (-0.1, 9.2) {dump 0};
+    \node[md label, anchor=east] at (-0.1, 8.7) {dump 1};
+    \node[md label, anchor=east] at (-0.1, 8.2) {dump 2};
+    \mdByteStrip{v}{0}{7.1}{0/md invariant, 0/md invariant, 0/md invariant, 0/md invariant,
+      $>$0/md key, $>$0/md key, $>$0/md key, $>$0/md key, 0/md invariant, 0/md invariant,
+      0/md invariant, 0/md invariant, 0/md invariant, 0/md invariant, 0/md invariant, 0/md invariant}
+    \node[md label, anchor=east, align=right] at (-0.1, 7.35) {variance\\across N};
+    \draw[md link] ($(m-3-1.south west)!0.5!(m-3-16.south east)$) -- ($(v-1.north west)!0.5!(v-16.north east)$);
+    \node[md tiny, anchor=north west, align=left, text width=9.6cm] at (-1.4, 6.85)
+      {one cell = one 8-byte word (values illustrative). $\mathrm{var}[i] = \mathrm{Var}_d(B[d,i])$,
+       the population variance of byte $i$ over the N dumps. Only the 32 bytes at +32 differ:
+       the slot is freed in every dump, but the row still has exact per-byte variance.};
+  \end{scope}
+
+  % ============================ (c) cascade + reduce ============================
+  \node[md title, anchor=south west] at (-1.6, 3.35)
+    {(c) Pairing cascade (each step only over what the earlier steps left), then the in-slot reduce};
+  \node[go step, anchor=north west, fill=mdKept!15] (p1) at (-1.6, 3.15)
+    {\textbf{1 span}: signature, content split, slot shift; all slot rows, freed slots too};
+  \node[go step, anchor=north west] (p2) at (2.25, 3.15)
+    {\textbf{2 anchor labels}: whole spans (\texttt{anchor\_span}) or one slot (\texttt{anchor})};
+  \node[go step, anchor=north west] (p3) at (6.1, 3.15)
+    {\textbf{3 block fallback}: signature \texttt{go:sc<spanclass>:s<size>}, then content};
+  \draw[md arrow] (p1) -- (p2);
+  \draw[md arrow] (p2) -- (p3);
+  \node[md tiny, anchor=north west, align=left] at (-1.6, 1.75)
+    {a label never overrides span pairing; unknown-state or uncaptured slots are left out};
+  % the slab
+  \begin{scope}[xshift=11.2cm]
+    \renewcommand{\mdCellW}{0.5}
+    \mdByteStrip{z}{0}{1.95}{0/go zero, 0/go zero, {}/md user, {}/md user, 0/go zero,
+      0/go zero, c/md invariant, k/md key, k/md key, s/md invariant, s/md invariant,
+      0/go zero, 0/go zero, {}/md user, 0/go zero, 0/go zero}
+    \node[md label, anchor=south west] at (-0.6, 3.05) {reduce slab: the reference's kept slots end to end};
+    \draw[md brace] ($(z-1.north west)+(0,0.06)$) -- ($(z-2.north east)+(0,0.06)$)
+      node[midway, above=6pt, md tiny] {64 zero B};
+    \draw[md brace] ($(z-6.north east)+(0,0.06)$) -- ($(z-11.north east)+(0,0.06)$)
+      node[midway, above=6pt, md tiny] {kept slot 4 (16-aligned)};
+    \draw[md brace mirrored] ($(z-8.south west)+(0,-0.06)$) -- ($(z-9.south east)+(0,-0.06)$)
+      node[midway, below=3pt, md tiny, align=center] {region kept by the gates:\\
+        variance $\geq$ floor(N), entropy, density, $\geq$ 16 B};
+    \node[md box, anchor=north west, font=\sffamily\scriptsize, align=left, text width=7.6cm]
+      (rank) at (-1.4, 0.55)
+      {\textbf{ranked output} (\texttt{candidates.json}, reference \texttt{vas} offsets):
+       tier 0 reachable live $\to$ tier 1 other live $\to$ tier 2 freed; by score within a tier.
+       Reachability orders, it never drops.};
+  \end{scope}
+  % legend
+  \mdLegendItem{-1.6}{-0.55}{md user}{live slot}
+  \mdLegendItem{1.2}{-0.55}{md freed}{freed slot}
+  \mdLegendItem{4.0}{-0.55}{go freedkey}{freed slot holding the key}
+  \mdLegendItem{-1.6}{-1.05}{md invariant}{variance 0}
+  \mdLegendItem{1.2}{-1.05}{md key}{variance $>$ 0 (key bytes)}
+  \mdLegendItem{5.0}{-1.05}{go zero}{zero separator}
+\end{tikzpicture}
+\end{document}

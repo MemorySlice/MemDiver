@@ -6,7 +6,10 @@ addresses in each process. An alignment keyed by virtual address then keeps
 the modules and silently drops every private page that is not captured at the
 same key in every dump -- including the heap pages where keys usually live.
 ``module_relative`` drops the same pages when the input marks no mapping as
-heap (it has no ASLR-invariant key for them).
+heap (it has no ASLR-invariant key for them). The ``.msl`` region-key
+alignment (``module_offset``, the positional pipeline's consensus) drops them
+too: a private region keys by type, size and ordinal, and separate processes'
+heaps rarely agree on all three.
 
 The rule is data-driven: it classifies each dropped byte by the mapping that
 holds it and never looks at the OS or format. Private memory is every mapping
@@ -25,7 +28,7 @@ from __future__ import annotations
 
 import bisect
 from dataclasses import dataclass
-from typing import Any, Iterable, List, Optional, Sequence, Tuple
+from typing import Any, Iterable, Iterator, List, Optional, Sequence, Tuple
 
 #: Diagnostic code: private memory was dropped because it does not co-locate.
 PRIVATE_MEMORY_NOT_COMPARABLE = "alignment.private_memory_not_comparable"
@@ -92,14 +95,46 @@ def private_memory_diagnostic(
     :returns: ``None`` when a source has no mapping listing to classify by,
         when every heap co-locates, or when the loss stays under the threshold.
     """
+    kept = {s.key for s in slices}
+    return _diagnose(sources, [_va_index_spans(index, kept) for index in indexes],
+                     captured_bytes, alignment=alignment, heap_keys=heap_keys)
+
+
+def region_map_private_memory_diagnostic(
+    sources: Sequence[Any], region_maps: Sequence[Any], aligned_pages: Iterable[Any],
+    captured_bytes: Sequence[int], *, alignment: str,
+) -> Optional[Any]:
+    """The same WARNING for an alignment by region key and page offset.
+
+    For :func:`~memdiver.core.region_align.build_dump_region_map` maps, whose
+    regions hold many pages and may be kept only in part (the
+    ``MslIncrementalBuilder`` layout pass behind the positional pipeline).
+
+    :param region_maps: One ``DumpRegionMap`` per source, in alignment order.
+    :param aligned_pages: The kept pages: anything with ``key`` and
+        ``page_offset`` (``AlignedSlice`` or the builder's layout entries).
+    :param captured_bytes: Per dump, the bytes offered to the alignment.
+    :param alignment: The alignment method that was used.
+    """
+    kept = {(page.key, page.page_offset) for page in aligned_pages}
+    return _diagnose(sources, [_region_map_spans(rmap, kept) for rmap in region_maps],
+                     captured_bytes, alignment=alignment, heap_keys=True)
+
+
+_Span = Tuple[int, int, bool]
+
+
+def _diagnose(sources: Sequence[Any], spans_per_dump: Sequence[Iterable[_Span]],
+              captured_bytes: Sequence[int], *, alignment: str,
+              heap_keys: bool) -> Optional[Any]:
+    """Classify every dump's ``(start, end, kept)`` spans; warn when it is earned."""
     from memdiver.core.module_relative import alignment_vmas
     listings = [alignment_vmas(s) for s in sources]
     if not listings or not all(listings):
         return None
-    kept = {s.key for s in slices}
-    losses = [_dump_private_loss(_PrivateMappings.from_vmas(vmas), index, kept,
+    losses = [_dump_private_loss(_PrivateMappings.from_vmas(vmas), spans,
                                  heap_keys=heap_keys)
-              for vmas, index in zip(listings, indexes)]  # type: ignore[arg-type]
+              for vmas, spans in zip(listings, spans_per_dump)]  # type: ignore[arg-type]
     dropped, captured = sum(x.dropped_bytes for x in losses), sum(captured_bytes)
     fraction = dropped / captured if captured else 0.0
     if not _warrants_warning(losses, fraction):
@@ -115,13 +150,26 @@ def _warrants_warning(losses: Sequence[_DumpPrivateLoss], fraction: float) -> bo
             or fraction >= PRIVATE_DROP_WARN_FRACTION)
 
 
-def _dump_private_loss(mappings: _PrivateMappings, index: Any, kept: set, *,
+def _va_index_spans(index: Any, kept: set) -> Iterator[_Span]:
+    """A ``VaPageIndex``'s pages (one per key) and its unkeyed runs (never kept)."""
+    for key, r in index.region_map.regions.items():
+        yield r.source_base_addr, r.source_base_addr + r.page_size, key in kept
+    for start, end in index.unkeyed_runs:
+        yield start, end, False
+
+
+def _region_map_spans(region_map: Any, kept: set) -> Iterator[_Span]:
+    """Every captured page of a region-keyed map, kept when ``(key, offset)`` was."""
+    for key, r in region_map.regions.items():
+        for page_off in r.captured_pages:
+            start = r.source_base_addr + page_off
+            yield start, start + r.page_size, (key, page_off) in kept
+
+
+def _dump_private_loss(mappings: _PrivateMappings, spans: Iterable[_Span], *,
                        heap_keys: bool) -> _DumpPrivateLoss:
     """Count one dump's dropped private bytes and its captured/compared heap."""
     dropped = heap_captured = heap_compared = 0
-    spans = [(r.source_base_addr, r.source_base_addr + r.page_size, key in kept)
-             for key, r in index.region_map.regions.items()]
-    spans += [(start, end, False) for start, end in index.unkeyed_runs]
     for start, end, was_kept in spans:
         for i, n in mappings.overlaps(start, end):
             heap = mappings.is_heap[i]

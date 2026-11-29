@@ -114,6 +114,24 @@ describe("RunVerdictSummary", () => {
     expect(screen.getByTestId("pipeline-run-verdict-warning")).toHaveTextContent("something new");
   });
 
+  it("localizes the consensus private-memory warning with its dropped share", () => {
+    render(<RunVerdictSummary />);
+    done({ run_verdict: { verdict: null, keys_found: 0,
+      warnings: [{ code: "alignment.private_memory_not_comparable", severity: "warning",
+        message: "server text", details: { dropped_fraction: 0.4545 } }] } });
+    const warning = screen.getByTestId("pipeline-run-verdict-warning");
+    expect(warning).toHaveAttribute("data-code", "alignment.private_memory_not_comparable");
+    expect(warning).toHaveTextContent("45.5% of captured bytes were dropped");
+    expect(warning).not.toHaveTextContent("server text");
+  });
+
+  it("falls back to the server message when the private-memory share is missing", () => {
+    render(<RunVerdictSummary />);
+    done({ run_verdict: { verdict: null, keys_found: 0,
+      warnings: [{ code: "alignment.private_memory_not_comparable", message: "server text" }] } });
+    expect(screen.getByTestId("pipeline-run-verdict-warning")).toHaveTextContent("server text");
+  });
+
   it("ships the run-warning strings in the en bundle", async () => {
     const en = (await import("@/i18n/locales/en/pipeline.json")).default;
     const warnings: Record<string, string> = en.run.verdict.warnings;

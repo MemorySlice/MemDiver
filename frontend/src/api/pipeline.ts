@@ -161,7 +161,10 @@ export interface RunVerdict {
   keys_found?: number;
   /** ``keys_found < expected_keys``; null/absent when ``expected_keys`` is unset. */
   keys_short?: boolean | null;
-  /** Key-count warnings (``pipeline.keys_short`` / ``pipeline.escalation_many_keys``). */
+  /**
+   * Key-count warnings (``pipeline.keys_short`` / ``pipeline.escalation_many_keys``),
+   * then the consensus stage's ``alignment.private_memory_not_comparable`` diagnostic.
+   */
   warnings?: RunVerdictWarning[];
 }
 
@@ -174,6 +177,9 @@ export interface RunVerdictWarning {
   /** Distinct keys the escalation added (``pipeline.escalation_many_keys``). */
   escalated_keys?: number;
   limit?: number;
+  /** Set on a consensus diagnostic carried as a run warning (``Diagnostic.to_dict``). */
+  severity?: string;
+  details?: Record<string, unknown>;
 }
 
 /** ``summary["heap_policy_effective"]``: the heap policy the reduction actually ran under. */

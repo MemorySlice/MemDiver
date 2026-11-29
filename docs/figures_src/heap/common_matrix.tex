@@ -1,0 +1,91 @@
+% common_matrix -- the reduced heap consensus matrix of the worked example in
+% docs/heap_reduction/block_consensus.md. N = 3 dumps (rows), four paired rows
+% laid end to end (28 slab columns). Below: per-byte population variance
+% (np.var, ddof 0, float32; values computed with numpy from the bytes shown),
+% each row's mean variance and the verdict its reference block gets.
+\documentclass[tikz,border=6pt]{standalone}
+\usepackage{memdiver-figures}
+\renewcommand{\mdCellW}{0.5}
+\begin{document}
+\begin{tikzpicture}
+  % ---------------- the N x L matrix ----------------
+  \mdMatrix{m}{0}{0}{
+    {02/md dumpA,00/md dumpA,00/md dumpA,00/md dumpA,5a/md dumpA,13/md dumpA,c4/md dumpA,9e/md dumpA,
+     10/md dumpA,00/md dumpA,01/md dumpA,00/md dumpA,
+     40/md dumpA,a1/md dumpA,5c/md dumpA,3f/md dumpA,f6/md dumpA,7f/md dumpA,00/md dumpA,00/md dumpA,
+     9f/md dumpA,3c/md dumpA,71/md dumpA,e8/md dumpA,05/md dumpA,d2/md dumpA,6b/md dumpA,a4/md dumpA},
+    {02/md dumpB,00/md dumpB,00/md dumpB,00/md dumpB,e1/md dumpB,77/md dumpB,08/md dumpB,3b/md dumpB,
+     10/md dumpB,00/md dumpB,01/md dumpB,00/md dumpB,
+     40/md dumpB,21/md dumpB,9b/md dumpB,12/md dumpB,f7/md dumpB,7f/md dumpB,00/md dumpB,00/md dumpB,
+     1e/md dumpB,c7/md dumpB,88/md dumpB,52/md dumpB,f9/md dumpB,30/md dumpB,de/md dumpB,47/md dumpB},
+    {02/md dumpC,00/md dumpC,00/md dumpC,00/md dumpC,36/md dumpC,a9/md dumpC,f2/md dumpC,60/md dumpC,
+     10/md dumpC,00/md dumpC,01/md dumpC,00/md dumpC,
+     40/md dumpC,e1/md dumpC,07/md dumpC,88/md dumpC,f6/md dumpC,7f/md dumpC,00/md dumpC,00/md dumpC,
+     63/md dumpC,0a/md dumpC,b5/md dumpC,9d/md dumpC,7c/md dumpC,e1/md dumpC,24/md dumpC,f8/md dumpC}}
+  \node[md label, anchor=east] at (-0.1, 0.25) {dump 0 (reference)};
+  \node[md label, anchor=east] at (-0.1, -0.25) {dump 1};
+  \node[md label, anchor=east] at (-0.1, -0.75) {dump 2};
+
+  % row boundaries (thick separators between paired rows)
+  \foreach \x in {4, 6, 10} \draw[very thick, mdBlack] (\x, 0.5) -- (\x, -1.0);
+
+  % slab column ruler
+  \foreach \c in {0, 8, 12, 20, 27}
+    \node[md tiny] at ({(\c + 0.5) * \mdCellW}, 0.68) {\c};
+  \node[md tiny, anchor=east] at (-0.1, 0.68) {slab offset};
+
+  % row labels: one msl_layout row each
+  \draw[md brace] (0, 1.0) -- (4, 1.0)
+    node[midway, above=3pt, md tiny] {\texttt{sigA}\\signature-unique\\(0, 8, [va$_0$,va$_1$,va$_2$])};
+  \draw[md brace] (4, 1.0) -- (6, 1.0)
+    node[midway, above=3pt, md tiny] {\texttt{sigB}\\signature-unique\\(8, 4, [\dots])};
+  \draw[md brace] (6, 1.0) -- (10, 1.0)
+    node[midway, above=3pt, md tiny] {\texttt{sigK\#content:\dots}\\one pointer word\\(12, 8, [\dots])};
+  \draw[md brace] (10, 1.0) -- (14, 1.0)
+    node[midway, above=3pt, md tiny] {\texttt{sigK\#dynamic}\\per-run bytes\\(20, 8, [\dots])};
+
+  % ---------------- per-byte variance bars ----------------
+  % bar height = variance / 10246.2 * 1.6 cm (tallest bar = 1.6 cm)
+  \def\base{-2.95}
+  \draw[mdBlack!60] (0, \base) -- (14, \base);
+  \foreach \v [count=\c from 0] in {0,0,0,0,5418.0,3888.9,10246.2,1668.2,
+      0,0,0,0, 0,6371.6,3677.6,2364.2,0.2,0,0,0,
+      2778.0,6393.6,797.6,3750.0,9924.7,6422.0,5873.6,5226.0} {
+    \pgfmathsetmacro{\h}{\v / 10246.2 * 1.6}
+    \fill[mdKeyCand!55] ({\c * \mdCellW + 0.08}, \base) rectangle
+      ({(\c + 1) * \mdCellW - 0.08}, {\base + \h});
+  }
+  \draw[dashed, mdBlack!70] (0, {\base + 5461.25 / 10246.2 * 1.6}) --
+    (14.2, {\base + 5461.25 / 10246.2 * 1.6})
+    node[right, md tiny, align=left] {5461.25\\uniform byte};
+  \node[md label, anchor=east] at (-0.1, {\base + 0.8}) {per-byte variance\\\texttt{np.var(axis=0)}};
+
+  % ---------------- mean variance + verdict per row ----------------
+  \node[md label, anchor=east] at (-0.1, -3.45) {mean variance};
+  \node[md tiny] at (2, -3.45) {2652.7};
+  \node[md tiny] at (5, -3.45) {0.0};
+  \node[md tiny] at (8, -3.45) {1551.7};
+  \node[md tiny] at (12, -3.45) {5145.7};
+
+  \node[md label, anchor=east] at (-0.1, -4.05) {verdict of the\\reference block};
+  \node[md cell, md kept, minimum width=3.9cm, minimum height=0.6cm, anchor=center,
+    align=center] at (2, -4.05) {\texttt{signature\_unique}\\kept};
+  \node[md cell, md dropped, minimum width=0.95cm, minimum height=0.6cm, anchor=center]
+    at (5, -4.05) {};
+  \node[md tiny, anchor=north, align=center] at (5, -4.4)
+    {\texttt{signature\_unique\_}\\\texttt{invariant}, dropped};
+  \node[md cell, md dropped, minimum width=1.95cm, minimum height=0.6cm, anchor=center]
+    at (8, -4.05) {};
+  \node[md tiny, anchor=north, align=center] at (8, -4.4)
+    {\texttt{content\_invariant}\\dropped although\\its pointer bytes vary};
+  \node[md cell, md kept, minimum width=1.95cm, minimum height=0.6cm, anchor=center,
+    align=center] at (12, -4.05) {\texttt{dynamic\_}\\\texttt{residue}, kept};
+
+  % legend
+  \mdLegendItem{0}{-5.75}{md dumpA}{dump 0}
+  \mdLegendItem{1.9}{-5.75}{md dumpB}{dump 1}
+  \mdLegendItem{3.8}{-5.75}{md dumpC}{dump 2}
+  \mdLegendItem{5.7}{-5.75}{md kept}{kept: written to \texttt{candidates.json}}
+  \mdLegendItem{11.0}{-5.75}{md dropped}{dropped}
+\end{tikzpicture}
+\end{document}

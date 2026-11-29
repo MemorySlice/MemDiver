@@ -270,7 +270,7 @@ describe("selectCategory", () => {
   });
 
   it("asks for the NON-INVARIANT UNION, not a class list, for non_invariant", async () => {
-    // Measured: a planted 48-byte TLS secret is 27 key_candidate + 18 pointer +
+    // Measured: a 48-byte TLS secret planted in three dumps is 27 key_candidate + 18 pointer +
     // 3 structural, and classes=["key_candidate"] with min_length 8 returns
     // total 0. The union alias is the only query that keeps it whole.
     seedWorkspace();

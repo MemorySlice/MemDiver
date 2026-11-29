@@ -113,6 +113,14 @@ user_guide/configuration
 
 ```{toctree}
 :maxdepth: 2
+:caption: Heap-aware reduction
+:hidden:
+
+heap_reduction/index
+```
+
+```{toctree}
+:maxdepth: 2
 :caption: Volatility 3 plugins
 :hidden:
 

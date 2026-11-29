@@ -5,8 +5,8 @@ It replaces the class profile with known runs so the tests can check
 grouping, length filters, and pagination. The actual layout and dumps
 remain available to check navigation offsets in each view.
 
-One measured 48-byte TLS 1.2 secret contains 22 key-candidate bytes,
-18 pointer bytes, and 8 structural bytes. The fixture copies that mix
+One measured 48-byte TLS 1.2 secret (eight dumps of openssl_run_12_1)
+contains 22 key-candidate bytes, 18 pointer bytes, and 8 structural bytes. The fixture copies that mix
 to check that the default union keeps one region across all three classes.
 """
 

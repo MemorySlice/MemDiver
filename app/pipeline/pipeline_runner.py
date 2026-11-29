@@ -2,7 +2,8 @@
 
 The default stages build consensus, reduce candidates, and verify
 them. Optional stages run escalation, an N-sweep, and plugin export.
-Android Scudo builds chunk consensus in candidate reduction.
+The heap-block methods (Android Scudo, Windows heap, Go heap) build their
+block consensus in candidate reduction.
 
 Stages emit progress and register output files through the worker
 context. Each run returns its artifact list and stage summaries.
@@ -447,10 +448,10 @@ def _run_reduce_heap_blocks(
 ) -> Path:
     """Run a heap-block reduction producer and persist its candidates.json.
 
-    Shared by the Android Scudo and the Windows heap methods: both take every
-    dump at once with the first one as the reference (heap blocks are paired
-    across dumps, so the block consensus is built here and not in a consensus
-    stage), and both write the positional stage's artifact name and path
+    Shared by the Android Scudo, the Windows heap and the Go heap methods: each
+    takes every dump at once with the first one as the reference (heap blocks
+    are paired across dumps, so the block consensus is built here and not in a
+    consensus stage), and each writes the positional stage's artifact name and path
     because it is the same contract for ``brute_force``.
     """
     out_dir = artifact_dir / "search_reduce"
@@ -1039,7 +1040,7 @@ def _consensus_enabled(state: "PipelineState") -> bool:
     """Off for a heap-block run, whose block consensus is part of ``search_reduce``.
 
     A positional fold of cold-boot dumps (Scudo) or of separately started
-    Windows processes would line up unrelated bytes, and it would cost a full
+    Windows or Go processes would line up unrelated bytes, and it would cost a full
     read of every dump for nothing the heap-block paths consume.
     """
     return not _uses_heap_blocks(state)
@@ -1282,9 +1283,9 @@ def _run_heap_fallback(state: "PipelineState") -> None:
 
 
 def _stage_brute_force(state: "PipelineState") -> None:
-    # A heap-block run's (Scudo / Windows heap) offsets are in the first dump's
-    # own flat view and it has no Welford state, so its hits carry no
-    # neighborhood variance.
+    # A heap-block run's (Scudo / Windows heap / Go heap) offsets are in the
+    # first dump's own flat view and it has no Welford state, so its hits carry
+    # no neighborhood variance.
     if _uses_heap_blocks(state):
         reference_path, consensus_state = Path(state.source_paths[0]), None
     else:

@@ -1,0 +1,95 @@
+% scudo_primary_region -- what the consensus extractor
+% (engine/scudo_chunk_consensus.py:extract_chunks) reads in one dump:
+% which mappings are in scope, one size class per primary region, and which
+% blocks of a class-3 region become chunks.
+\documentclass[tikz,border=6pt]{standalone}
+\usepackage{memdiver-figures}
+\begin{document}
+\begin{tikzpicture}
+  % ---------------- (a) scope ----------------
+  \node[md title, anchor=south west] at (0, 5.0)
+    {(a) Which mappings are scanned (one dump)};
+  \foreach \y/\name/\sty/\verdict in {
+      4.35/{[anon:scudo:primary]}/md kept/{scanned (exact name, RW)},
+      3.75/{[anon:scudo:primary\_reserve]}/md dropped/{skipped: PROT\_NONE reserve},
+      3.15/{[anon:scudo:secondary]}/md dropped/{skipped: large allocations},
+      2.55/{[anon:dalvik-main space], stacks, \dots}/md dropped/{skipped while a primary is named}} {
+    \node[md cell, \sty, minimum width=5.2cm, anchor=south west, font=\sffamily\scriptsize\ttfamily]
+      at (0, \y) {\name};
+    \node[md tiny, anchor=west] at (5.35, \y+0.25) {\verdict};
+  }
+  \node[md note, anchor=north west, text width=9.6cm] at (0, 2.35)
+    {No mapping named exactly \texttt{[anon:scudo:primary]} (or no VAS map at all):
+     every RW region is scanned instead (\texttt{all\_rw\_fallback}, diagnostic
+     \texttt{scudo.scope\_fallback}); header-shaped words elsewhere can then pass.};
+
+  % ---------------- (b) one region per class ----------------
+  \node[md title, anchor=south west] at (11.2, 5.0)
+    {(b) Primary: one region per size class};
+  \foreach \txt [count=\i from 0] in {class 1 (block 0x20), class 2 (block 0x30),
+      class 3 (block 0x40), class 4 (block 0x50), {$\vdots$}, class 32 (block 0x10010)} {
+    \pgfmathsetmacro{\cy}{4.35 - \i*0.5}
+    \node[md cell, md user, minimum width=3.6cm, anchor=south west] at (11.2, \cy) {\txt};
+  }
+  \node[md cell, md key, minimum width=3.6cm, anchor=south west] at (11.2, 3.35)
+    {class 3 (block 0x40)};
+  \node[md tiny, anchor=west, align=left] at (14.95, 3.6)
+    {zoomed below};
+  \node[md tiny, anchor=north west, align=left, text width=5.4cm] at (11.2, 1.75)
+    {Block sizes include the 16-byte header area (AOSP
+     \texttt{android-17.0.0\_r1}, 32 classes, largest request 65536\,B; class 0 is the
+     allocator's internal BatchClass).};
+
+  % ---------------- (c) the class-3 region ----------------
+  \node[md title, anchor=south west] at (0, -0.15)
+    {(c) A class-3 region, read as a grid of 16-byte slots; each block is 0x40 bytes};
+  \def\bw{2.1}
+  % block k at x = k*\bw ; header part 0.5 cm, body rest
+  \foreach \k/\hsty/\bsty/\head/\body in {
+      0/md meta/md user/{c3 A}/{s40},
+      1/md freed/md freed/{c3 F}/{available},
+      2/md meta/md user/{c3 A}/{s48},
+      3/md freed/md freed/{c3 Q}/{quarantined},
+      4/md meta/md user/{c3 A}/{s48},
+      5/md freed/md freed/{0}/{never used},
+      6/md meta/md user/{c3 A}/{o1 s36},
+      7/md meta/md dropped/{c1 A}/{s8}} {
+    \draw[draw=mdBlack!70, \hsty] (\k*\bw, -1.25) rectangle (\k*\bw+0.55, -0.55);
+    \node[md tiny, fill=white, inner sep=0.4pt] at (\k*\bw+0.275, -0.9) {\head};
+    \draw[draw=mdBlack!70, \bsty] (\k*\bw+0.55, -1.25) rectangle (\k*\bw+\bw, -0.55);
+    \node[md tiny, fill=white, inner sep=0.4pt] at (\k*\bw+1.32, -0.9) {\body};
+  }
+  \foreach \t [count=\k from 0] in {0x000,0x040,0x080,0x0c0,0x100,0x140,0x180,0x1c0,0x200}
+    \node[md tiny, anchor=south] at (\k*\bw, -0.53) {\t};
+  % verdict per block
+  \foreach \k/\txt/\col in {
+      0/{chunk\\scudo:c3:o0:s40}/mdGreen,
+      1/{skipped\\State 0}/mdBlack!60,
+      2/{chunk\\scudo:c3:o0:s48}/mdGreen,
+      3/{skipped\\State 2}/mdBlack!60,
+      4/{chunk\\scudo:c3:o0:s48}/mdGreen,
+      5/{skipped\\ClassId 0}/mdBlack!60,
+      6/{chunk\\scudo:c3:o1:s36}/mdGreen,
+      7/{other class:\\only counted}/mdVermillion} {
+    \node[md tiny, text=\col, anchor=north] at (\k*\bw+\bw/2, -1.65) {\txt};
+  }
+  \node[md tiny, anchor=east] at (-0.1, -0.9) {header\,|\,user};
+
+  % rules
+  \node[md note, anchor=north west, text width=16.4cm] at (0, -2.45)
+    {Header labels: class and State (A = allocated, F = available, Q = quarantined). Per 16-byte slot the low u64 is a header candidate. A candidate becomes a chunk only if
+     it is plausible (ClassId 1..32, State 1, Offset 0, size fits the class) \emph{and} on its
+     class grid (region offset a multiple of the block size). The on-grid class with the most
+     votes names the region; on-grid headers of other classes are only counted
+     (\texttt{other\_class\_votes}), and so are plausible words off the grid
+     (\texttt{off\_grid\_plausible}). A chunk keeps exactly its requested size of user bytes, and is dropped when any page those bytes touch was not captured (possible where the block size does not divide the page, e.g. class 7, 0x90);
+     the per-class slot number is recorded but never used for pairing.};
+
+  % legend
+  \mdLegendItem{0}{-5.35}{md meta}{allocated header}
+  \mdLegendItem{3.6}{-5.35}{md user}{user bytes kept}
+  \mdLegendItem{7.0}{-5.35}{md freed}{not a live chunk}
+  \mdLegendItem{10.6}{-5.35}{md dropped}{dropped / out of scope}
+  \mdLegendItem{14.6}{-5.35}{md kept}{in scope}
+\end{tikzpicture}
+\end{document}

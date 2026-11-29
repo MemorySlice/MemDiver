@@ -103,7 +103,8 @@ export function VarianceClassBrowser() {
    *
    * A length filter on ONE class is the harshest query this panel can ask, and
    * it is the one an analyst hunting a 48-byte secret types first. The secret
-   * is ~27 key_candidate + 18 pointer + 3 structural bytes, so no single-class
+   * is ~27 key_candidate + 18 pointer + 3 structural bytes (planted in three
+   * dumps; 22 + 18 + 8 in the eight-dump openssl_run_12_1), so no single-class
    * run inside it is 48 bytes long and "Key Candidate, min 32" returns nothing
    * for a secret that is genuinely there. Saying "no regions" would let the
    * user conclude the dump is clean; this points at the union chip instead.
@@ -183,7 +184,7 @@ export function VarianceClassBrowser() {
 
       {/*
         The caveat lands where it bites: a SINGLE-class query. `key_candidate`
-        alone returned total 0 for a real planted secret, because the secret is
+        alone returned total 0 for a secret planted in three dumps, because it is
         27 key_candidate + 18 pointer + 3 structural bytes and every run of one
         class is shorter than `min_length`. The union does not have that
         problem, and `differs` is a different question entirely, so neither
@@ -286,7 +287,7 @@ function RegionRow({ region, index, selected, jumpable, onJump }: RegionRowProps
   const meta = region.classification === null ? null : VARIANCE_META[region.classification];
   // A union page carries the per-class breakdown that makes the union
   // defensible: it shows a 48-byte row really is 27 key_candidate + 18 pointer
-  // + 3 structural, rather than a pointer run that drifted in.
+  // + 3 structural (a secret planted in three dumps), rather than a pointer run that drifted in.
   const breakdown = Object.entries(region.class_counts) as [ByteClassName, number][];
 
   return (

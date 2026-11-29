@@ -258,7 +258,7 @@ memdiver locate-key dumps/ --key-hex '<hex>' --allocator ptmalloc2 -o loc.json
 The JSON payload carries the heap data as it is. On stderr, `consensus`
 prints a `heap status=...` line, and `analyze-candidates` and `locate-key`
 print one line per chunk-resident candidate or hit, with hits in freed chunks
-marked `residual`. `search-reduce` takes `--allocator {auto,cpython,ptmalloc2,segment_heap,off}`
+marked `residual`. `search-reduce` takes `--allocator {auto,golang,cpython,ptmalloc2,segment_heap,nt_heap,off}`
 (default `auto`): it uses the heap projections a session begun with
 `consensus-begin --size N --allocator auto` recorded, else the
 `--reference-dump` alone, and `--allocator off` keeps the historical payload.
@@ -301,12 +301,16 @@ yet with this method: a plugin is built from the per-byte variance around a hit,
 and this method compares whole heap chunks across runs instead of byte positions.
 
 The web UI runs the same reduction; see the [web UI tour](../user_guide/web_ui_tour.md#android-scudo-heaps-across-cold-boots).
+`memdiver pipeline run` has no Scudo method (`--method` takes `auto`,
+`positional`, `windows_heap` and `go_heap`, and `auto` never picks Scudo), and
+there is no MCP Scudo tool. See also [Android Scudo](../heap_reduction/scudo.md).
 
 ## Windows heap blocks across processes
 
 Separate Windows processes keep their heaps at different addresses, so a
 positional consensus across them drops heap memory (warning
-`alignment.private_memory_not_comparable`). `consensus-begin --allocator
+`alignment.private_memory_not_comparable`, printed on stderr by
+`consensus --align-by` and `pipeline run --method positional`). `consensus-begin --allocator
 windows_heap` begins the same kind of collect session as Scudo, for
 Windows `.msl` dumps (minidumps imported with `memdiver import`): segment-heap
 and NT-heap blocks are paired across the dumps by block signature and
@@ -322,7 +326,8 @@ memdiver search-reduce --state win.json --reference-dump ssh_session1.msl -o can
 
 As with Scudo the chain ends at `brute-force`: plugin generation, N-sweep,
 region filters and `--escalate` are refused. See
-[Windows heap blocks across processes](../user_guide/heap.md#windows-heap-blocks-across-processes).
+[Windows heap blocks across processes](../user_guide/heap.md#windows-heap-blocks-across-processes)
+and [Windows heaps](../heap_reduction/windows_heap.md).
 
 ## Go heap slots across processes
 
@@ -354,8 +359,9 @@ memdiver search-reduce --state go.json --reference-dump run_0/memslicer.msl -o c
 Without `--method` (`auto`) the run picks `windows_heap`, `go_heap` or
 `positional` from the dumps and the stderr line names it
 (`method=go_heap (auto)`); `memdiver pipeline suggest-method DUMP...` shows the
-choice without running. See
-[Which method a run uses](../user_guide/heap.md#which-method-a-run-uses).
+choice without running; `auto` never picks Scudo. See
+[Which method a run uses](../user_guide/heap.md#which-method-a-run-uses) and
+[Go heap](../heap_reduction/go_heap.md).
 
 ## Importing only some regions
 
@@ -398,7 +404,7 @@ Consensus (incremental Welford)
 : `consensus`, `consensus-begin`, `consensus-add`, `consensus-finalize`, `consensus-window`, `consensus-regions`, `consensus-reference`
 
 Pipeline (Phase-25 orchestration)
-: `search-reduce`, `analyze-candidates`, `brute-force`, `n-sweep`, `auto-floor`, `emit-plugin`, and `pipeline` (`memdiver pipeline run`: all stages in one call, with one verdict). `search-reduce` and `pipeline run` default to `--order rank` (floor kept, strongest candidates first; `offset` and `variance` stay available), and `pipeline run` escalates by default (`--no-escalate` turns it off, `--expected-keys N` (at least N keys) also escalates when fewer than N distinct keys were verified, keeping every additional key found); `n-sweep` escalates by default too (`--no-escalate` turns it off)
+: `search-reduce`, `analyze-candidates`, `brute-force`, `n-sweep`, `auto-floor`, `emit-plugin`, and `pipeline` (`memdiver pipeline run`: all stages in one call, with one verdict). `search-reduce` and `pipeline run` default to `--order rank` (floor kept, strongest candidates first; `offset` and `variance` stay available), and a positional `pipeline run` escalates by default (the heap methods do not; `--no-escalate` turns it off, `--expected-keys N` (at least N keys) also escalates when fewer than N distinct keys were verified, keeping every additional key found); `n-sweep` escalates by default too (`--no-escalate` turns it off)
 
 Semantic layout &amp; artifact model
 : `propose-layout`, `model-build`, `model-export`, `model-validate`, `consensus-anchor`, `xref-pointers`

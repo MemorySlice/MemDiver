@@ -140,7 +140,8 @@ def _walk(ctx: DetectContext) -> SegmentHeapProcess:
             _walk_vs(reader, heap, process.heap_key.key)
     elif heaps:
         process.diagnostics.append(f"HeapKey refused: {process.heap_key.refusal}; "
-                                   "VS and backend ranges are reported opaque")
+                                   "VS ranges are reported opaque, backend ranges "
+                                   "at confidence 0.3")
     _walk_lfh(reader, process)
     return process
 

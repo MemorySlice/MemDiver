@@ -1,0 +1,53 @@
+% common_flow -- end-to-end flow of a heap-block method (scudo, windows_heap,
+% go_heap): N dumps -> allocator parse -> per-dump block lists -> signature
+% pairing -> content pairing -> synthetic N x L slab -> one verdict per
+% reference block -> flat 'vas' offsets of the reference -> candidates.json ->
+% brute force on the reference dump. Function names are the code's.
+\documentclass[tikz,border=6pt]{standalone}
+\usepackage{memdiver-figures}
+\begin{document}
+\begin{tikzpicture}[
+    fstep/.style={md box, minimum height=1.25cm, text width=2.75cm, font=\sffamily\footnotesize},
+    shared/.style={fstep, fill=mdSky!12},
+    own/.style={fstep, fill=mdYellow!18},
+    fout/.style={fstep, fill=mdGreen!14},
+  ]
+  % ---------------- row 1 ----------------
+  \node[own] (dumps) at (0, 0) {\textbf{N dumps}\\native \texttt{.msl}, same\\program, separate runs};
+  \node[own] (parse) at (3.4, 0) {\textbf{allocator extractor}\\Scudo, Windows heap;\\Go: slots left after\\span + anchor pairing};
+  \node[shared] (lists) at (6.8, 0) {\textbf{per-dump blocks}\\\texttt{sig}, \texttt{user\_va},\\\texttt{data} (user bytes)};
+  \node[shared] (sig) at (10.2, 0) {\texttt{align\_blocks}\\counts signatures:\\unique, ambiguous,\\missing};
+  \node[shared] (content) at (13.6, 0) {\texttt{content\_align}\\splits ambiguous\\signatures by\\masked content};
+  % ---------------- row 2 (right to left) ----------------
+  \node[shared] (vec) at (13.6, -2.6) {\texttt{assemble\_vector}\\rows end to end:\\N $\times$ L slab,\\\texttt{np.var}};
+  \node[shared] (verdict) at (10.2, -2.6) {\texttt{classify\_blocks}\\one verdict per block\\of the reference dump};
+  \node[shared] (trans) at (6.8, -2.6) {\texttt{translate\_regions}\\kept block VA $\to$\\reference \texttt{vas} offset};
+  \node[fout] (cand) at (3.4, -2.6) {\texttt{candidates.json}\\regions: offset, length,\\\texttt{selected\_as}};
+  \node[fout] (bf) at (0, -2.6) {\textbf{brute force}\\key-size windows,\\stride 1, oracle};
+
+  \foreach \a/\b in {dumps/parse, parse/lists, lists/sig, sig/content,
+                     vec/verdict, verdict/trans, trans/cand, cand/bf}
+    \draw[md arrow] (\a) -- (\b);
+  \draw[md arrow] (content.south) -- (vec.north);
+  \draw[md arrow] (sig.south) -- ++(0, -0.45) -| ($(vec.north)+(-0.6, 0)$)
+    node[pos=0.25, above, md tiny] {unique rows};
+
+  % side notes
+  \node[md tiny, anchor=north, text width=3.0cm] at ($(lists.south)+(0,-0.12)$)
+    {+ \texttt{pointer\_ranges}: the dump's VAS map, else its regions};
+  \node[md tiny, anchor=north, text width=3.1cm] at ($(verdict.south)+(0,-0.12)$)
+    {kept: \texttt{signature\_unique}, \texttt{dynamic\_residue}, \texttt{dynamic\_candidate}};
+  \node[md tiny, anchor=north, text width=3.1cm] at ($(trans.south)+(0,-0.12)$)
+    {skips \texttt{not\_captured}, \texttt{not\_contiguous}, \texttt{bytes\_mismatch}};
+  \node[md tiny, anchor=north, text width=3.1cm] at ($(bf.south)+(0,-0.12)$)
+    {reads the reference dump's flat \texttt{vas} view};
+
+  % legend
+  \node[md cell, minimum width=0.4cm, minimum height=0.3cm, fill=mdYellow!18] (l1) at (-1.4, -4.85) {};
+  \node[md label, anchor=west] at (l1.east) {\,allocator-specific};
+  \node[md cell, minimum width=0.4cm, minimum height=0.3cm, fill=mdSky!12] (l2) at (3.6, -4.85) {};
+  \node[md label, anchor=west] at (l2.east) {\,shared engine (\texttt{heap\_block\_consensus}, \texttt{heap\_block\_verdicts}, \texttt{heap\_block\_reduce})};
+  \node[md cell, minimum width=0.4cm, minimum height=0.3cm, fill=mdGreen!14] (l3) at (1.4, -4.85) {};
+  \node[md label, anchor=west] at (l3.east) {\,output};
+\end{tikzpicture}
+\end{document}

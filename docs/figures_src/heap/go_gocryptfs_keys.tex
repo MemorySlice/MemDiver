@@ -1,0 +1,65 @@
+% go_gocryptfs_keys -- the gocryptfs key lifecycle and which MemDiver route
+% reaches which key: the two HKDF-derived keys stay live behind Go interfaces
+% (itab route, vol3 memdiver.gocryptfs.GocryptfsKeys); the master key survives
+% only as stale copies in freed 128-byte noscan slots (go_heap / positional
+% reduce + brute force with the gocryptfs-gcm oracle).
+\documentclass[tikz,border=6pt]{standalone}
+\usepackage{memdiver-figures}
+\tikzset{
+  go b/.style={md box, font=\sffamily\scriptsize, align=left},
+  go route/.style={md box, font=\sffamily\scriptsize, align=left, text width=5.0cm,
+    fill=mdKept!12, draw=mdKept},
+}
+\begin{document}
+\begin{tikzpicture}
+  % ---------------- derivation ----------------
+  \node[go b, text width=2.7cm, fill=mdKeyCand!20, draw=mdKeyCand, thick] (mk) at (-0.3, 3.6)
+    {\textbf{master key}\\32 B, unwrapped from \texttt{gocryptfs.conf} with the password};
+  \node[go b, text width=2.7cm] (hkdf) at (3.6, 3.6)
+    {\textbf{HKDF-SHA256}\\salt = 32 zero bytes;\\built on HMAC-SHA256};
+  \node[go b, text width=3.3cm, fill=mdKeyCand!12] (ck) at (7.9, 5.4)
+    {\textbf{content key} (32 B)\\info \texttt{"AES-GCM file content encryption"} or the XChaCha20 one};
+  \node[go b, text width=3.3cm, fill=mdKeyCand!12] (ek) at (7.9, 3.0)
+    {\textbf{EME filename key} (32 B)\\info \texttt{"EME filename encryption"}};
+  \draw[md arrow] (mk) -- (hkdf);
+  \draw[md arrow] (hkdf.east) -- (ck.west);
+  \draw[md arrow] (hkdf.east) -- (ek.west);
+
+  % ---------------- where the copies live ----------------
+  \node[go b, text width=4.2cm, fill=mdUserData!25] (cl) at (12.6, 5.4)
+    {\textbf{live}: \texttt{CryptoCore.AEADCipher} =\\\texttt{cipher.AEAD} $\to$ \texttt{*aes.gcmAsm}
+     (or \texttt{xchacha20poly1305}); AES keys as a 240-B AES-256 key schedule};
+  \node[go b, text width=4.2cm, fill=mdUserData!25] (el) at (12.6, 3.0)
+    {\textbf{live}: \texttt{EMECipher} $\to$ \texttt{cipher.Block} $\to$\\\texttt{*aes.aesCipherGCM};
+     a 240-B AES-256 key schedule};
+  % text on white; the freed-slot dots only frame it so they never sit under the text
+  \node[go b, text width=6.6cm, draw=none, rounded corners=0pt] (flt) at (5.0, 0.45)
+    {\textbf{freed}: stale master-key copies in 128-byte \texttt{noscan} slots (span class 21,
+     key at +32); every ground-truth copy in the test corpus is in such a FREE slot.
+     The layout fits a freed SHA-256 digest buffer of the HMAC (inferred, not pinned).};
+  \begin{pgfonlayer}{background}
+    \node[fit=(flt), inner sep=4pt, md freed, draw=mdKeyCand, very thick, rounded corners=2pt] (fl) {};
+  \end{pgfonlayer}
+  \draw[md arrow] (ck) -- (cl);
+  \draw[md arrow] (ek) -- (el);
+  \draw[md link, dashed] (mk.south) |- (fl.west)
+    node[pos=0.25, left, md tiny, align=right] {stale copies:\\freed, never wiped};
+
+  % ---------------- routes ----------------
+  \node[go route] (itab) at (18.6, 4.2)
+    {\textbf{itab route} (vol3 \texttt{memdiver.gocryptfs.GocryptfsKeys})\\
+     wanted itabs $\to$ interface words $\to$ data pointer $\to$ schedule $\to$ key;
+     verdict labels \texttt{oracle:gocryptfs-eme-names} / \texttt{oracle:gocryptfs-content}.
+     Finds the two derived keys only.};
+  \node[go route] (red) at (18.6, 0.55)
+    {\textbf{reduce route}: \texttt{go\_heap} (or positional) search-reduce $\to$
+     brute force with the registered oracle \texttt{gocryptfs-gcm}
+     (\texttt{candidate\_is=master}: HKDF, then open content block 0).
+     Finds the master key.};
+  \draw[md good link] (itab.west) -- ++(-0.6,0) |- (cl.east);
+  \draw[md good link] (itab.west) -- ++(-0.6,0) |- (el.east);
+  \draw[md good link] (red.west) -- (fl.east);
+  \draw[md bad link, -] ($(itab.south west)+(0.4,0)$) -- ($(fl.north east)+(-0.3,0)$)
+    node[pos=0.5, md cross, solid, fill=white] {} node[pos=0.5, below right=2pt, md tiny, text=mdVermillion] {not this route};
+\end{tikzpicture}
+\end{document}

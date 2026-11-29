@@ -10,8 +10,10 @@ content and can pair a single remaining chunk per dump.
 Each pair contributes its user bytes to a
 :class:`~memdiver.engine.consensus.ConsensusVector`. The synthetic slab
 uses one layout row per pair, with the slab offset, user length, and
-user virtual address in each dump. The regular consensus window can
-report variance and project those bytes back to the input dumps.
+user virtual address in each dump, so a pair's bytes can be projected
+back to the input dumps. The only production consumer is the Scudo
+``search-reduce`` producer (:mod:`memdiver.app.tools_pipeline_android`);
+the regular consensus / hex window does not display this vector.
 
 The scanner uses the 64-bit Android size-class table in
 ``config/custom_scudo_config.h`` and the header layout in

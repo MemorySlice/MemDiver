@@ -1,0 +1,63 @@
+% positional_vs_block -- why same-offset comparison fails on heaps, and how
+% block consensus fixes it. Left: two dumps whose blocks sit at different
+% addresses. Right: block A matched by signature in every dump and stacked
+% into a matrix whose columns are byte offsets within the block.
+\documentclass[tikz,border=6pt]{standalone}
+\usepackage{memdiver-figures}
+\begin{document}
+\begin{tikzpicture}
+  % ---------------- (a) positional comparison ----------------
+  \node[md title, anchor=south west] at (0, 2.55)
+    {(a) Positional: same offset, different objects};
+  \node[md label, anchor=east] at (-0.1, 1.45) {dump 0};
+  \node[md label, anchor=east] at (-0.1, 0.25) {dump 1};
+  \mdByteStrip{p0}{0}{1.2}{h/md meta, A/md key, A/md key, A/md key, A/md key,
+    h/md meta, B/md user, B/md user, B/md user, h/md meta, {}/md freed, {}/md freed}
+  \mdByteStrip{p1}{0}{0}{h/md meta, B/md user, B/md user, B/md user,
+    h/md meta, A/md key, A/md key, A/md key, A/md key, h/md meta, {}/md freed, {}/md freed}
+  % block positions
+  \draw[md brace] (p0-2.north west) ++(0,0.05) -- ($(p0-5.north east)+(0,0.05)$)
+    node[midway, above=3pt, md tiny] {block A at 0x10};
+  \draw[md brace mirrored] (p1-6.south west) ++(0,-0.05) -- ($(p1-9.south east)+(0,-0.05)$)
+    node[midway, below=3pt, md tiny] {block A at 0x50};
+  % the same-offset comparison that goes wrong
+  \draw[md bad link, {Stealth[length=1.6mm]}-{Stealth[length=1.6mm]}]
+    (p0-3.south) -- (p1-3.north) coordinate[midway] (x);
+  \node[md cross, fill=white] at (x) {};
+  \node[md label, anchor=west, text=mdVermillion] at ($(x)+(0.3,0)$)
+    {A vs B: unrelated bytes};
+  % legend
+  \mdLegendItem{0}{-1.35}{md meta}{heap header}
+  \mdLegendItem{3.4}{-1.35}{md key}{block A (holds the key)}
+  \mdLegendItem{0}{-1.85}{md user}{other block}
+  \mdLegendItem{3.4}{-1.85}{md freed}{free space}
+
+  % ---------------- arrow between panels ----------------
+  \draw[md arrow] (7.75, 0.85) -- (9.65, 0.85)
+    node[midway, above=2pt, md tiny] {match block A\\by signature};
+
+  % ---------------- (b) block consensus matrix ----------------
+  \begin{scope}[xshift=11.3cm]
+    \node[md title, anchor=south west] at (-1.3, 2.55)
+      {(b) Block consensus: one row per dump};
+    \foreach \off [count=\c] in {+0,+1,+2,+3,+4,+5,+6,+7}
+      \node[md tiny] at ({(\c - 0.5) * \mdCellW}, 2.05) {\off};
+    \node[md tiny, anchor=east] at (-0.1, 2.05) {offset in A};
+    \mdMatrix{m}{0}{1.4}{
+      {01/md dumpA, 00/md dumpA, 7f/md dumpA, a3/md dumpA, 9c/md dumpA, 41/md dumpA, e2/md dumpA, 00/md dumpA},
+      {01/md dumpB, 00/md dumpB, 7f/md dumpB, 5d/md dumpB, 17/md dumpB, c8/md dumpB, 3b/md dumpB, 00/md dumpB},
+      {01/md dumpC, 00/md dumpC, 7f/md dumpC, e0/md dumpC, 72/md dumpC, 0d/md dumpC, 96/md dumpC, 00/md dumpC}}
+    \node[md label, anchor=east] at (-0.1, 1.65) {dump 0};
+    \node[md label, anchor=east] at (-0.1, 1.15) {dump 1};
+    \node[md label, anchor=east] at (-0.1, 0.65) {dump 2};
+    % per-column verdict
+    \mdByteStrip{v}{0}{-0.35}{inv/md invariant, inv/md invariant, inv/md invariant,
+      key/md key, key/md key, key/md key, key/md key, inv/md invariant}
+    \node[md label, anchor=east] at (-0.1, -0.1) {column};
+    \draw[md link] ($(m-3-1.south west)!0.5!(m-3-8.south east)+(0,-0.02)$)
+      -- ($(v-1.north west)!0.5!(v-8.north east)+(0,0.02)$);
+    \draw[md brace mirrored] ($(v-4.south west)+(0,-0.05)$) -- ($(v-7.south east)+(0,-0.05)$)
+      node[midway, below=3pt, md tiny] {varies per run: key candidate};
+  \end{scope}
+\end{tikzpicture}
+\end{document}

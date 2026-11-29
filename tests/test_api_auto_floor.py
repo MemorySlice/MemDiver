@@ -119,6 +119,9 @@ def _direct_verdict(variance_path: str, reference_path: str) -> dict:
     reference = Path(reference_path).read_bytes()[: len(variance)]
     reduce_kwargs = ReduceParams(**_REDUCE).model_dump()
     reduce_kwargs.pop("min_variance", None)
+    # The endpoint's auto-floor sweep has no heap roles, so run_auto_floor_stage
+    # drops heap_policy (pipeline_runner._reduce_kwargs_without_heap); mirror it.
+    reduce_kwargs.pop("heap_policy", None)
 
     return run_auto_floor(
         variance, reference, 4, lambda w: w == _KEY,

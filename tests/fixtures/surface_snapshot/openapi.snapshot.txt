@@ -1056,6 +1056,11 @@ operationId: infer_fields_endpoint_api_pipeline_infer_fields_post
 body {"application/json": {"schema": {"$ref": "#/components/schemas/InferFieldsRequest"}}}
 response 200 {"application/json": {"schema": {}}}
 response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/pipeline/method-suggestion
+operationId: suggest_method_endpoint_api_pipeline_method_suggestion_post
+body {"application/json": {"schema": {"$ref": "#/components/schemas/MethodSuggestionRequest"}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
 ## POST /api/pipeline/run
 operationId: run_pipeline_endpoint_api_pipeline_run_post
 body {"application/json": {"schema": {"$ref": "#/components/schemas/PipelineRunRequest"}}}
@@ -2010,6 +2015,9 @@ prop min_static_ratio: {"default": 0.3, "type": "number"}
 prop name: {"default": "unnamed", "type": "string"}
 prop reference_hex: {"type": "string"}
 prop static_mask: {"items": {"type": "boolean"}, "type": "array"}
+## schema GoHeapParams
+required: []
+prop allocator: {"default": "auto", "enum": ["auto", "golang"], "type": "string"}
 ## schema HTTPValidationError
 required: []
 prop detail: {"items": {"$ref": "#/components/schemas/ValidationError"}, "type": "array"}
@@ -2142,6 +2150,9 @@ prop min_static_ratio: {"default": 0.3, "type": "number"}
 prop name: {"default": "memdiver_pattern", "type": "string"}
 prop offset: {"type": "integer"}
 prop passphrase: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+## schema MethodSuggestionRequest
+required: ["dump_paths"]
+prop dump_paths: {"items": {"type": "string"}, "maxItems": 500, "minItems": 1, "type": "array"}
 ## schema ModelBuildRequest
 required: ["name", "out_path"]
 prop anchor_label: {"anyOf": [{"type": "string"}, {"type": "null"}]}
@@ -2216,11 +2227,14 @@ prop view_path: {"anyOf": [{"type": "string"}, {"type": "null"}]}
 ## schema PipelineRunRequest
 required: ["source_paths"]
 prop brute_force: {"$ref": "#/components/schemas/BruteForceParams"}
-prop emit: {"anyOf": [{"$ref": "#/components/schemas/EmitParams"}, {"type": "null"}]}
-prop escalate: {"default": false, "type": "boolean"}
+prop emit: {"anyOf": [{"$ref": "#/components/schemas/EmitParams"}, {"type": "boolean"}, {"type": "null"}]}
+prop escalate: {"default": true, "type": "boolean"}
 prop escalate_oracle_budget: {"anyOf": [{"type": "integer"}, {"type": "null"}]}
+prop expected_keys: {"anyOf": [{"minimum": 1.0, "type": "integer"}, {"type": "null"}]}
 prop force_memory: {"default": false, "type": "boolean"}
+prop go_heap: {"anyOf": [{"$ref": "#/components/schemas/GoHeapParams"}, {"type": "null"}]}
 prop image_extraction: {"anyOf": [{"items": {"$ref": "#/components/schemas/HuntExtractionEvidence"}, "type": "array"}, {"type": "null"}]}
+prop method: {"anyOf": [{"enum": ["auto", "positional", "windows_heap", "go_heap", "scudo"], "type": "string"}, {"type": "null"}]}
 prop mixed_ok: {"default": false, "type": "boolean"}
 prop nsweep: {"anyOf": [{"$ref": "#/components/schemas/NSweepParams"}, {"type": "null"}]}
 prop oracle_id: {"anyOf": [{"type": "string"}, {"type": "null"}]}
@@ -2233,8 +2247,12 @@ prop scudo: {"anyOf": [{"$ref": "#/components/schemas/ScudoParams"}, {"type": "n
 prop session_name: {"anyOf": [{"type": "string"}, {"type": "null"}]}
 prop source_paths: {"items": {"type": "string"}, "minItems": 1, "type": "array"}
 prop tls_client_random: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop windows_heap: {"anyOf": [{"$ref": "#/components/schemas/WindowsHeapParams"}, {"type": "null"}]}
 ## schema PipelineRunResponse
 required: ["status", "task_id"]
+prop method_effective: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop method_reason: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop method_source: {"anyOf": [{"type": "string"}, {"type": "null"}]}
 prop oracle_sha256: {"anyOf": [{"type": "string"}, {"type": "null"}]}
 prop status: {"type": "string"}
 prop task_id: {"type": "string"}
@@ -2326,10 +2344,10 @@ prop block_size: {"default": 32, "type": "integer"}
 prop density_threshold: {"default": 0.5, "type": "number"}
 prop entropy_threshold: {"default": 4.5, "type": "number"}
 prop entropy_window: {"default": 32, "type": "integer"}
-prop heap_policy: {"default": "annotate", "enum": ["off", "annotate", "mask", "user_data"], "type": "string"}
+prop heap_policy: {"anyOf": [{"enum": ["off", "annotate", "mask", "user_data"], "type": "string"}, {"type": "null"}]}
 prop min_region: {"default": 16, "type": "integer"}
-prop min_variance: {"default": 3000.0, "type": "number"}
-prop order: {"default": "offset", "enum": ["offset", "variance"], "type": "string"}
+prop min_variance: {"anyOf": [{"type": "number"}, {"type": "null"}]}
+prop order: {"default": "rank", "enum": ["offset", "rank", "variance"], "type": "string"}
 ## schema RefereeRequest
 required: ["corpus", "plugin"]
 prop capture_filter: {"items": {"type": "string"}, "type": "array"}
@@ -2682,6 +2700,9 @@ prop timeout_s: {"default": 900, "type": "integer"}
 prop view: {"anyOf": [{"type": "string"}, {"type": "null"}]}
 prop vol_bin: {"anyOf": [{"type": "string"}, {"type": "null"}]}
 prop vol_python: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+## schema WindowsHeapParams
+required: []
+prop allocator: {"default": "auto", "enum": ["auto", "segment_heap", "nt_heap"], "type": "string"}
 ## schema WriteConfigRequest
 required: ["out_path", "view_path"]
 prop case_dir: {"anyOf": [{"type": "string"}, {"type": "null"}]}

@@ -149,8 +149,8 @@ CAPABILITIES: Tuple[Capability, ...] = (
     _cap("pipeline.search_reduce_go_heap",
          "memdiver.app.goheap_reduce.search_reduce_go_heap",
          ("library", "cli", "web", "mcp")),
-    # Advisory, read-only: ``windows_heap`` or ``positional`` for a dump set,
-    # with the reason. CLI ``pipeline-suggest-method``, MCP
+    # Advisory, read-only: ``windows_heap``, ``go_heap`` or ``positional`` for a
+    # dump set, with the reason. CLI ``pipeline suggest-method``, MCP
     # ``suggest_pipeline_method``, web ``POST /api/pipeline/method-suggestion``.
     _cap("pipeline.suggest_method",
          "memdiver.app.tools_pipeline_windows.suggest_pipeline_method",

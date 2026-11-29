@@ -1,0 +1,109 @@
+% win_matrix -- the worked example of the windows_heap page: three dumps'
+% busy blocks (top), the reduced N x L slab with its per-byte variance and
+% the row verdicts (middle), and the reference blocks that never enter the
+% slab (right). Sizes are the example's, not real data.
+\documentclass[tikz,border=6pt]{standalone}
+\usepackage{memdiver-figures}
+\tikzset{
+  blk/.style={md cell, minimum width=0.95cm, font=\sffamily\scriptsize},
+  seg/.style={md cell, minimum height=0.5cm, font=\sffamily\scriptsize},
+  win lane/.style={md label, anchor=east},
+  win num/.style={circle, draw=mdBlack!70, fill=white, font=\sffamily\bfseries\scriptsize,
+    inner sep=0.5pt, minimum size=3.8mm},
+}
+% \lane{name}{y}{label/style,...}
+\newcommand{\lane}[3]{%
+  \foreach \t/\s [count=\i] in {#3} {%
+    \pgfmathsetmacro{\x}{(\i - 1) * 1.0}%
+    \edef\doblk{\noexpand\node[blk, \s] (#1-\i) at (\x, #2)}%
+    \doblk {\t};}}
+\begin{document}
+\begin{tikzpicture}
+  % ---------------- (a) blocks per dump ----------------
+  \node[md title, anchor=south west] at (-1.6, 0.75)
+    {(a) Busy blocks of three dumps (label = bucket or size : content)};
+  \lane{d0}{0}{1016/md user, 232/md user, 48:c/md user, 80:c/md user, 80:K/md key,
+    48:d/md user, 80:p/md user, 80:x/md user, 32:m/md user, 80:K/md key}
+  \lane{d1}{-0.7}{80:p/md user, 232/md user, 80:K/md key, 48:c/md user, 1016/md user,
+    80:c/md user, 32:m/md user, 80:x/md user, 48:d/md user, 80:K/md key}
+  \lane{d2}{-1.4}{48:d/md user, 80:c/md user, 1016/md user, 80:K/md key, 48:c/md user,
+    232/md user, 80:p/md user, 80:K/md key}
+  \node[win lane] at (-0.1, 0.25) {dump 0 (ref)};
+  \node[win lane] at (-0.1, -0.45) {dump 1};
+  \node[win lane] at (-0.1, -1.15) {dump 2};
+  \node[md note, anchor=north west] at (10.4, 0.75) {%
+    \begin{tabular}{@{}l@{\ \ }l@{}}
+      \texttt{1016}, \texttt{232} & \texttt{win:nt\_heap:heap:backend:backend:s1016}, \texttt{\dots:s232}\\
+      \texttt{48:} & \texttt{win:nt\_heap:heap:lfh:b48:s40}\\
+      \texttt{80:} & \texttt{win:nt\_heap:heap:lfh:b80:s72}\\
+      \texttt{32:} & \texttt{win:nt\_heap:heap:lfh:b32:s24}\\[2pt]
+      \texttt{c} / \texttt{p} & constant / same object holding a pointer\\
+      \texttt{d} / \texttt{K} & per-run value / session key\\
+      \texttt{x} / \texttt{m} & only in dumps 0, 1 (content / signature)
+    \end{tabular}};
+
+  % ---------------- (b) the slab ----------------
+  \begin{scope}[yshift=-3.3cm]
+  \node[md title, anchor=south west] at (-1.6, 0.85)
+    {(b) Reduced slab: N = 3 rows, L = 1016 + 232 + 40 + 40 + 72 + 72 = 1,472 byte columns};
+  % segment widths (cm): 3.0, 1.8, 1.0, 1.0, 1.4, 1.4
+  \foreach \r/\y/\sty in {0/0/md dumpA, 1/-0.5/md dumpB, 2/-1.0/md dumpC} {
+    \node[seg, \sty, minimum width=3.0cm] (r\r-1) at (0, \y) {1016 B, equal};
+    \node[seg, \sty, minimum width=1.8cm, anchor=south west] (r\r-2) at (r\r-1.south east) {232 B};
+    \node[seg, \sty, minimum width=1.0cm, anchor=south west] (r\r-3) at (r\r-2.south east) {c};
+    \node[seg, \sty, minimum width=1.0cm, anchor=south west] (r\r-4) at (r\r-3.south east) {d};
+    \node[seg, \sty, minimum width=1.4cm, anchor=south west] (r\r-5) at (r\r-4.south east) {p};
+    \node[seg, \sty, minimum width=1.4cm, anchor=south west] (r\r-6) at (r\r-5.south east) {c};
+  }
+  \node[win lane] at (-0.1, 0.25) {dump 0};
+  \node[win lane] at (-0.1, -0.25) {dump 1};
+  \node[win lane] at (-0.1, -0.75) {dump 2};
+  \foreach \i in {1,...,6}
+    \node[win num] at ($(r0-\i.north)+(0,0.22)$) {\i};
+  % variance strip
+  \node[seg, md invariant, minimum width=3.0cm] (v1) at (0, -1.75) {0};
+  \node[seg, md key, minimum width=1.8cm, anchor=south west] (v2) at (v1.south east) {$>$ 0};
+  \node[seg, md invariant, minimum width=1.0cm, anchor=south west] (v3) at (v2.south east) {0};
+  \node[seg, md key, minimum width=1.0cm, anchor=south west] (v4) at (v3.south east) {$>$ 0};
+  \node[seg, md invariant, minimum width=1.4cm, anchor=south west] (v5) at (v4.south east) {};
+  \node[seg, md pointer, minimum width=0.35cm, anchor=south west] at (v4.south east) {};
+  \node[font=\sffamily\scriptsize] at ($(v5.center)+(0.17,0)$) {0};
+  \node[seg, md invariant, minimum width=1.4cm, anchor=south west] (v6) at (v5.south east) {0};
+  \node[win lane] at (-0.1, -1.5) {variance};
+  % verdict strip
+  \node[seg, md dropped, minimum width=3.0cm] (w1) at (0, -2.45) {\colorbox{white}{sig.\ unique invariant}};
+  \node[seg, md kept, minimum width=1.8cm, anchor=south west] (w2) at (w1.south east) {sig.\ unique};
+  \node[seg, md dropped, minimum width=1.0cm, anchor=south west] (w3) at (w2.south east) {\colorbox{white}{c.\ inv.}};
+  \node[seg, md kept, minimum width=1.0cm, anchor=south west] (w4) at (w3.south east) {dyn.\ res.};
+  \node[seg, md dropped, minimum width=1.4cm, anchor=south west] (w5) at (w4.south east) {\colorbox{white}{c.\ inv.}};
+  \node[seg, md dropped, minimum width=1.4cm, anchor=south west] (w6) at (w5.south east) {\colorbox{white}{c.\ inv.}};
+  \node[win lane] at (-0.1, -2.2) {verdict};
+  % row key
+  \node[md box, anchor=north west, font=\sffamily\scriptsize, align=left] at (10.4, 0.95) {%
+    \begin{tabular}{@{}r@{\ \ }l@{\ \ }l@{}}
+      1 & \texttt{\dots backend:s1016} & signature-unique\\
+      2 & \texttt{\dots backend:s232} & signature-unique\\
+      3 & \texttt{\dots b48:s40\#content:<hash>} & content-invariant\\
+      4 & \texttt{\dots b48:s40\#dynamic} & dynamic residue (1 per dump)\\
+      5 & \texttt{\dots b80:s72\#content:<hash>} & content-invariant,\\
+        & & masked word offset 0\\
+      6 & \texttt{\dots b80:s72\#content:<hash>} & content-invariant
+    \end{tabular}};
+  % not in the slab
+  \node[md title, anchor=south west] at (10.4, -1.85) {Reference blocks outside the slab};
+  \node[md box, anchor=north west, font=\sffamily\scriptsize, align=left] at (10.4, -1.9) {%
+    \begin{tabular}{@{}l@{\ \ }l@{\ \ }l@{}}
+      \texttt{80:K} $\times$ 2 & seen in no other dump & \textbf{dynamic candidate} (kept)\\
+      \texttt{80:x} & content in dumps 0 and 1 & content shared (dropped)\\
+      \texttt{32:m} & signature missing in dump 2 & missing (not judged)
+    \end{tabular}};
+  \end{scope}
+
+  % legend
+  \mdLegendItem{0}{-7.25}{md kept}{kept: written to candidates.json}
+  \mdLegendItem{5.2}{-7.25}{md dropped}{dropped}
+  \mdLegendItem{7.6}{-7.25}{md invariant}{variance 0}
+  \mdLegendItem{10.0}{-7.25}{md key}{variance $>$ 0}
+  \mdLegendItem{12.6}{-7.25}{md pointer}{pointer word (masked for pairing)}
+\end{tikzpicture}
+\end{document}

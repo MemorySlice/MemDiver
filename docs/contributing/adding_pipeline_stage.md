@@ -27,8 +27,11 @@ stage = Stage(
   Read what you need (`state.consensus`, `state.candidates_path`,
   `state.hits_path`, parsed params like `state.oracle_path`) and write your
   outputs back (`state.summary[...]`, plus any field later stages consume).
-  `state.consensus` is `None` on an Android Scudo run (`state.scudo_params` is
-  set), which builds no positional consensus and has no `variance.npy`.
+  `state.consensus` is `None` on a heap-method run (Android Scudo, Windows heap
+  or Go heap: `state.scudo_params`, `state.windows_heap_params` or
+  `state.go_heap_params` is set), which skips the `consensus` stage, builds no
+  positional consensus and has no `variance.npy`; see
+  [Heap-aware reduction](../heap_reduction/index.md).
 - **`enabled(state)`** decides whether the stage runs at all. This is where
   optional stages gate themselves (e.g. the built-in `nsweep` stage is enabled
   only when `state.nsweep_params is not None`).

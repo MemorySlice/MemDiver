@@ -26,7 +26,7 @@ reference, a locked encrypted dump, mixed cohorts -- plus any dump whose heap
 is not a Windows heap.
 
 Heap areas the parser could not decode (an NT-heap LFH subsegment whose blocks
-are not placed yet, an opaque segment-heap range, a block of unknown state) are
+could not be placed -- no ``RtlpLFHKey`` and no unique per-subsegment offset, an opaque segment-heap range, a block of unknown state) are
 reported as ``opaque`` -- never kept, never ruled out.
 """
 

@@ -62,7 +62,8 @@ def add_force_memory_argument(parser: argparse.ArgumentParser) -> None:
 #: * ``CONSENSUS_BEGIN_ALLOCATOR_CHOICES`` -- ``consensus-begin``: a ``--size``
 #:   session takes the reduce-ready names above; ``scudo`` (or ``auto`` without
 #:   ``--size``) selects the Android Scudo collect session, which pairs whole
-#:   chunks and does not use heap-role reduction;
+#:   chunks and does not use heap-role reduction; ``windows_heap`` / ``go_heap``
+#:   select the Windows heap-block / Go heap-slot collect sessions alike;
 #: * ``HEAP_POLICY_CHOICES`` -- ``--heap-policy``
 #:   (``engine.candidate_pipeline.HEAP_POLICIES``);
 #: * ``VIEW_CHOICES`` -- ``--view`` byte views in ``ViewMode`` order
@@ -150,8 +151,8 @@ def add_heap_policy_argument(parser: argparse.ArgumentParser) -> None:
              "heap chunk; mask: remove allocator metadata from the candidates "
              "(counted in stages.heap_masked); user_data: keep only bytes "
              "inside chunk user data, freed slots kept and flagged (counted in "
-             "stages.heap_outside_user_data; ptmalloc2, cpython, segment_heap "
-             "and nt_heap only); off: no heap analysis")
+             "stages.heap_outside_user_data; ptmalloc2, golang, cpython, "
+             "segment_heap and nt_heap only); off: no heap analysis")
 
 
 def force_memory_requested(args: argparse.Namespace) -> bool:

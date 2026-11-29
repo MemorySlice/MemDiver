@@ -155,7 +155,7 @@ describe("buildConsensusRegionsRequest — exactly one source", () => {
 
 describe("the class filter", () => {
   /**
-   * Measured on real data this session: a planted 48-byte TLS secret classifies
+   * Measured on real data: a 48-byte TLS secret planted in three dumps classifies
    * as 27 key_candidate + 18 pointer + 3 structural, and
    * `classes=["key_candidate"], min_length=8` returns **total 0** — the naive
    * per-class query loses the secret entirely. `null` is the server's
@@ -315,7 +315,8 @@ describe("fetchConsensusRegions", () => {
     // The row's OWN label — never inferred from mean_variance against a second,
     // drifting copy of core.variance's 0/200/3000 bands.
     expect(row.classification).toBe("key_candidate");
-    // The fact that makes the union defensible: 27 + 18 + 3 = 48.
+    // The fact that makes the union defensible: 27 + 18 + 3 = 48 (the
+    // three-dump planted-secret measurement).
     expect(row.class_counts).toEqual({
       key_candidate: 27,
       pointer: 18,

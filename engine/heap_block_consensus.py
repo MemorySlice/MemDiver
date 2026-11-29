@@ -2,9 +2,9 @@
 
 A positional consensus compares the byte at the same region-relative offset in
 every dump. Allocators that re-place blocks between runs (Android Scudo, the
-Windows segment and NT heaps of independently started processes) break that
-assumption. The method here instead puts the dumps' allocated blocks in
-correspondence by an allocator SIGNATURE (a string the allocator-specific
+Windows segment and NT heaps and the Go heap of independently started
+processes) break that assumption. The method here instead puts the dumps'
+allocated blocks in correspondence by an allocator SIGNATURE (a string the allocator-specific
 extractor builds) and, where a signature occurs more than once, by
 pointer-masked content.
 
@@ -13,8 +13,10 @@ found: signature pairing (:func:`align_blocks`), the pointer mask
 (:func:`mask_pointer_words`), content pairing (:func:`content_align`) and the
 synthetic consensus vector (:func:`align_and_assemble`). The extractors and
 their signature formats live with their allocator:
-:mod:`memdiver.engine.scudo_chunk_consensus` (Android Scudo) and
-:mod:`memdiver.engine.winheap_block_consensus` (Windows segment / NT heap).
+:mod:`memdiver.engine.scudo_chunk_consensus` (Android Scudo),
+:mod:`memdiver.engine.winheap_block_consensus` (Windows segment / NT heap) and
+:mod:`memdiver.engine.goheap_block_consensus` (Go heap; only for the slots its
+span and anchor pairing left unpaired).
 
 A block is duck-typed: anything with ``sig`` (str), ``user_va`` (int) and
 ``data`` (bytes, the block's user bytes) can be aligned.

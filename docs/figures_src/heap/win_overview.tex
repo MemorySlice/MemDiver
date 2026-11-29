@@ -1,0 +1,66 @@
+% win_overview -- why a positional consensus fails on Windows heaps and what
+% the windows_heap method does instead. (a) two ssh.exe dumps: the same heap
+% at different (invented) bases, the key block in different LFH slots;
+% same offset compares unrelated bytes, the block signature pairs the right
+% blocks. (b) the method as a pipeline of steps.
+\documentclass[tikz,border=6pt]{standalone}
+\usepackage{memdiver-figures}
+\begin{document}
+\begin{tikzpicture}
+  % ---------------- (a) two dumps ----------------
+  \node[md title, anchor=south west] at (-2.6, 3.05)
+    {(a) Two runs of one program: same heap objects, different places};
+  \node[md label, anchor=east, align=right] at (-0.15, 1.95)
+    {dump 0\\\scriptsize heap @ 0x1\_2340\_0000};
+  \node[md label, anchor=east, align=right] at (-0.15, 0.25)
+    {dump 1\\\scriptsize heap @ 0x2\_7710\_0000};
+  % dump 0: header, b32 subsegment (6 slots), b80 subsegment (8 slots), backend
+  \mdByteStrip{a}{0}{1.7}{hdr/md meta, {}/md user, {}/md user, {}/md freed,
+    {}/md user, {}/md freed, {}/md user, ud/md meta, {}/md user, K/md key,
+    {}/md user, {}/md freed, {}/md user, {}/md user, {}/md freed, {}/md user,
+    {}/md user, {}/md user}
+  % dump 1: the b80 subsegment comes first, the key sits in another slot
+  \mdByteStrip{b}{0}{0}{hdr/md meta, ud/md meta, {}/md user, {}/md freed,
+    {}/md user, {}/md user, {}/md user, K/md key, {}/md user, {}/md freed,
+    {}/md user, {}/md user, {}/md user, {}/md freed, {}/md user, {}/md user,
+    {}/md user, {}/md freed}
+  % subsegment braces
+  \draw[md brace] ($(a-2.north west)+(0,0.05)$) -- ($(a-7.north east)+(-0.06,0.05)$)
+    node[midway, above=3pt, md tiny] {LFH b32 subsegment};
+  \draw[md brace] ($(a-8.north west)+(0.06,0.05)$) -- ($(a-16.north east)+(0,0.05)$)
+    node[midway, above=3pt, md tiny] {LFH b80 subsegment (stride 0x50)};
+  \draw[md brace mirrored] ($(b-2.south west)+(0,-0.05)$) -- ($(b-10.south east)+(0,-0.05)$)
+    node[midway, below=3pt, md tiny] {LFH b80 subsegment (stride 0x50)};
+  % same offset: wrong
+  \draw[md bad link, {Stealth[length=1.6mm]}-{Stealth[length=1.6mm]}]
+    (a-10.south) -- (b-10.north) coordinate[pos=0.5] (x);
+  \node[md cross, fill=white] at (x) {};
+  % same signature + unique content: right
+  \draw[md good link, {Stealth[length=1.6mm]}-{Stealth[length=1.6mm]}]
+    (a-10.south) to[out=-110, in=70] (b-8.north);
+  \node[md note, anchor=west, text width=6.0cm] at (11.6, 1.05)
+    {\textcolor{mdVermillion}{\textbf{positional}}: same offset, unrelated bytes\\[2pt]
+     \textcolor{mdGreen!70!black}{\textbf{windows\_heap}}: same block signature
+     \texttt{win:nt\_heap:heap:lfh:b80:s72}\\and content seen in no other dump};
+  % legend
+  \mdLegendItem{0}{-1.05}{md meta}{allocator metadata (headers, UserBlocks header)}
+  \mdLegendItem{6.3}{-1.05}{md user}{busy block}
+  \mdLegendItem{9.0}{-1.05}{md freed}{free block}
+  \mdLegendItem{11.6}{-1.05}{md key}{block holding the session key}
+
+  % ---------------- (b) the method ----------------
+  \node[md title, anchor=south west] at (-2.6, -2.25) {(b) The windows\_heap method};
+  \begin{scope}[every node/.style={md box, minimum height=1.25cm, text width=2.05cm,
+      font=\sffamily\scriptsize}]
+    \node (s1) at (-1.45, -3.2) {parse each dump's heaps\\(NT heap + LFH,\\segment heap)};
+    \node[right=0.42cm of s1] (s2) {busy blocks\\+ block signature};
+    \node[right=0.42cm of s2] (s3) {pair by signature, then pointer-masked content};
+    \node[right=0.42cm of s3] (s4) {N $\times$ L slab,\\per-byte variance};
+    \node[right=0.42cm of s4] (s5) {one verdict per reference block};
+    \node[right=0.42cm of s5] (s6) {kept blocks $\to$ \texttt{candidates.json} (vas offsets)};
+    \node[right=0.42cm of s6, fill=mdKept!20] (s7) {brute force with a memory-only oracle};
+  \end{scope}
+  \foreach \a/\b in {s1/s2, s2/s3, s3/s4, s4/s5, s5/s6, s6/s7}
+    \draw[md arrow] (\a) -- (\b);
+\end{tikzpicture}
+\end{document}

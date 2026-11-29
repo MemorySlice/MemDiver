@@ -36,7 +36,9 @@ from memdiver.core.service_errors import CapabilityError, ErrorCategory
 from ._progress import _emit
 from .pipeline.run_summary import HEAP_POLICY_FIELDS, METHOD_FIELDS
 from .pipeline.run_verdict import VERDICT_LABELS, load_hits, run_verdict
-from .heap_block_options import refuse_heap_block_options, resolve_emit, resolve_escalate
+from .heap_block_options import (
+    plugin_requested, refuse_heap_block_options, resolve_emit, resolve_escalate,
+)
 from .vocabulary import PIPELINE_METHOD_CHOICES
 
 __all__ = ["PIPELINE_METHODS", "VERDICT_LABELS", "pipeline_run"]
@@ -144,7 +146,7 @@ def pipeline_run(
         raise _invalid(f"expected_keys must be >= 1, got {expected_keys}")
     sources = _checked_dumps(dump_paths)
     positional_options = _positional_options(
-        nsweep=bool(nsweep_n_values), escalate=escalate is True, emit=emit is True,
+        nsweep=bool(nsweep_n_values), escalate=escalate is True, emit=plugin_requested(emit),
         region_filter=region_filter, reduce_kwargs=reduce_kwargs,
         plugin={"emit_template": emit_template, "plugin_name": plugin_name,
                 "hit_index": hit_index, "variance_threshold": variance_threshold})

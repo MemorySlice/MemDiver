@@ -24,7 +24,7 @@ Semantic-workbench rules this module is built around:
 ``mask`` (keep only hits whose first AND last byte sit in one chunk's
 ``user_data``) | ``user_data`` (keep hits wholly inside one chunk's user data OR
 a freed chunk's stale payload; each kept row's ``heap`` gains ``freed``;
-ptmalloc2, cpython, segment_heap, nt_heap only (``USER_DATA_ALLOCATORS``),
+ptmalloc2, golang, cpython, segment_heap, nt_heap only (``USER_DATA_ALLOCATORS``),
 any other allocator is a PRECONDITION error). ``mask`` /
 ``user_data`` are decided per hit from the chunk annotation rather than
 through :class:`~memdiver.engine.consensus_heap.HeapRoleRuns`, which is a

@@ -14,7 +14,8 @@ that can hold a value that is freshly random in every run.
 Beyond the Scudo method's limitations:
 
 * heap areas the parser could not decode (an NT-heap LFH subsegment whose
-  blocks are not placed yet, an opaque segment-heap range, a block of unknown
+  blocks could not be placed -- no ``RtlpLFHKey`` and no unique per-subsegment
+  first-block offset, an opaque segment-heap range, a block of unknown
   allocation state) hold no blocks here; they are reported per reference as
   ``opaque`` (areas and bytes, by reason) -- neither kept nor ruled out;
 * freed blocks are outside the method (a freed key is residue, not a live

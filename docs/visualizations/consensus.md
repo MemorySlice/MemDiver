@@ -29,7 +29,7 @@ The consensus vector can also be read directly in the hex panel. Select two or m
 The right-hand detail panel has two tabs:
 
 - **Byte** — the byte inspector: what every selected dump really holds at the cursor (read from each dump, not the computed overlay byte).
-- **Regions** — browse contiguous runs by class. The class chips (**Invariant**, **Structural**, **Pointer**, **Key Candidate**, **Differs**, **Changing**) show whole-build byte counts; **Changing** queries all three non-invariant bands at once and is usually the right chip, because real key material is class-mixed (a 48-byte TLS secret measured as 27 key-candidate + 18 pointer + 3 structural bytes). **Differs** is computed only from the window currently loaded. Clicking a row jumps the viewer to that region.
+- **Regions** — browse contiguous runs by class. The class chips (**Invariant**, **Structural**, **Pointer**, **Key Candidate**, **Differs**, **Changing**) show whole-build byte counts; **Changing** queries all three non-invariant bands at once and is usually the right chip, because real key material is class-mixed (a 48-byte TLS 1.2 master secret measured on a real OpenSSL run as 22 key-candidate + 18 pointer + 8 structural bytes). **Differs** is computed only from the window currently loaded. Clicking a row jumps the viewer to that region.
 
 The region filter bar above the list narrows it to the sizes key material comes in:
 

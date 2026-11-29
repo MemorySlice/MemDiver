@@ -193,7 +193,7 @@ many candidates precede it in the oracle queue.
 | `--alignment` | `8` | Scan step of the block-density gate: the stride at which `block_size`-wide blocks are tested for candidate density (and the sampling step of the entropy profile; the windows between those samples are also tested where they can matter, so a key at any byte offset forms a candidate region). It never discards a byte for being unaligned — candidate windows are enumerated on the `--stride` grid, not this one. |
 | `--block-size` | `32` | Region-formation block granularity. |
 | `--entropy-window` / `--entropy-threshold` | `32` / `4.5` | High-entropy gate: windows below the bits/byte threshold are not key-like and never enter the maximal set. |
-| `--density-threshold` | `0.5` | Minimum high-entropy density for a region to survive. |
+| `--density-threshold` | `0.5` | Block-density gate: a byte that passed the variance (and heap / class) gates survives only inside an `--alignment`-stepped, `--block-size`-wide block in which at least this share of bytes passed those gates too. It is not an entropy density; entropy is the separate gate above. |
 | `--min-region` | `16` | Smallest region size retained. |
 
 ```{admonition} `--stride` and `--alignment` are two different grids

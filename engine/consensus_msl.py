@@ -13,8 +13,10 @@ from typing import List, NamedTuple, Optional, Tuple
 import numpy as np
 
 from memdiver.core.region_align import (
+    ALIGNMENT_MODULE_OFFSET,
     AlignedLayout,
     AlignmentCoverage,
+    DumpRegionMap,
     alignment_diagnostics,
     alignment_index_bytes,
     build_dump_region_map,
@@ -153,6 +155,23 @@ def build_msl_consensus(
     return result.variance, result.total_bytes, result.reference_bytes
 
 
+def _private_memory_notes(sources: List, dump_layouts: List[DumpRegionMap],
+                          layout: List["_LayoutEntry"],
+                          bytes_available: Tuple[int, ...]) -> Tuple:
+    """``alignment.private_memory_not_comparable`` when the layout dropped it.
+
+    Separate processes' heaps rarely share a region key, so the key + page
+    intersection drops them; this says so, as the VA-keyed builds do.
+    """
+    from memdiver.core.private_memory_alignment import (
+        region_map_private_memory_diagnostic,
+    )
+    note = region_map_private_memory_diagnostic(
+        sources, dump_layouts, layout, bytes_available,
+        alignment=ALIGNMENT_MODULE_OFFSET)
+    return () if note is None else (note,)
+
+
 @dataclass
 class _LayoutEntry:
     """One (key, page_offset) slot in the aligned slab."""
@@ -227,7 +246,9 @@ class MslIncrementalBuilder:
                 slab_offset += ps
 
         total = slab_offset
-        diagnostics = alignment_diagnostics(dump_layouts)
+        bytes_available = tuple(captured_byte_count(dl) for dl in dump_layouts)
+        diagnostics = alignment_diagnostics(dump_layouts) + _private_memory_notes(
+            sources, dump_layouts, layout, bytes_available)
         for diagnostic in diagnostics:
             logger.warning("%s", diagnostic.message)
         logger.info(
@@ -242,7 +263,7 @@ class MslIncrementalBuilder:
             total_bytes=total,
             coverage=AlignmentCoverage(
                 bytes_compared=total,
-                bytes_available=tuple(captured_byte_count(dl) for dl in dump_layouts),
+                bytes_available=bytes_available,
                 diagnostics=diagnostics,
             ),
         )

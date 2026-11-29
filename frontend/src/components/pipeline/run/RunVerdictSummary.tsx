@@ -12,6 +12,7 @@
 import { useEffect, useState, type JSX } from "react";
 import { useTranslation } from "react-i18next";
 
+import { PRIVATE_MEMORY_NOT_COMPARABLE, diagnosticTextKey, privateMemoryDroppedPercent } from "@/api/diagnostics";
 import { getRunFloor, type RunFloor, type RunVerdictWarning } from "@/api/pipeline";
 import { usePipelineStore } from "@/stores/pipeline-store";
 
@@ -70,11 +71,15 @@ function warningText(t: ReturnType<typeof useTranslation>["t"], warning: RunVerd
   if (warning.code === "pipeline.escalation_many_keys") {
     return t("run.verdict.warnings.manyKeys", { count: warning.escalated_keys });
   }
+  if (warning.code === PRIVATE_MEMORY_NOT_COMPARABLE) {
+    const pct = privateMemoryDroppedPercent(warning);
+    return pct === undefined ? warning.message : t(diagnosticTextKey(warning.code), { ns: "diagnostics", pct });
+  }
   return warning.message;
 }
 
 export function RunVerdictSummary(): JSX.Element | null {
-  const { t } = useTranslation("pipeline");
+  const { t } = useTranslation(["pipeline", "diagnostics"]);
   const runVerdict = usePipelineStore((s) => s.runVerdict);
   const floor = useRunFloor();
   if (!runVerdict && !floor) return null;

@@ -469,7 +469,11 @@ C-XOS2     Optional, same corpus; image rows also need ``MEMDIVER_WINDOWS_IMAGE`
            three proves the fourth. Image rows (raw x64 image of the same machine, taken
            while the four sessions were live): stock ``windows.pslist`` lists the four PIDs,
            ``memdiver.ssh --pid P`` proves 2/2 per PID (scope ``process:P``), and the
-           held-out plugin proves its keys via ``--pid`` on the image.
+           held-out plugin proves its keys via ``--pid`` on the image. AES set
+           (``win10_x64_aes/``, aes256-ctr + hmac-sha2-256, own image in
+           ``MEMDIVER_WINDOWS_IMAGE_AES``): 4/4 keys per dump and per PID by
+           ``oracle:derived-state``; held-out plugins prove the 2 enc keys (0 on a ChaCha
+           slice); discover recovers the 8 enc keys plus the 2 measured HMAC keys.
 =======================================================================================  ======
 
 Environment
@@ -487,8 +491,9 @@ Environment
 * ``MEMDIVER_WG_GO_CORPUS``: the WireGuard rig's ``archive`` directory (``run_*/<role>/{dumps,
   keylogs}``, see ``tests/_wg_go_corpus.py``; C-WGGO1 corpus part).
 * ``MEMDIVER_WINDOWS_CORPUS``: private Windows ``ssh.exe`` minidumps (``win11_arm64/{chacha,aes}/``,
-  ``win10_x64/``; C-XOS1, C-XOS2). ``MEMDIVER_WINDOWS_IMAGE``: the Win10 x64 raw image, its ISF
-  in ``symbols/`` beside it (C-XOS2 image rows). Both optional; unset, those rows skip.
+  ``win10_x64/``, ``win10_x64_aes/``; C-XOS1, C-XOS2). ``MEMDIVER_WINDOWS_IMAGE``: the Win10 x64 raw
+  image, its ISF in ``symbols/`` beside it (C-XOS2 image rows); ``MEMDIVER_WINDOWS_IMAGE_AES``: the same
+  for the AES set's own image. All optional; unset, those rows skip.
 
 Every vol run gets a fresh, pre-created ``--cache-path`` (one per tree and image per session).
 """
@@ -5703,9 +5708,11 @@ def test_disc1_scoring_names_live_keys_and_counts_a_foreign_key_as_false():
 #     win11_arm64/chacha/ssh_session{1,2,3}_pid{336,7688,4960}.DMP          C-XOS1, chacha20-poly1305
 #     win11_arm64/aes/ssh_session{1,2,3}_aes_pid{10568,1440,8800}.DMP       C-XOS1, aes256-ctr + hmac-sha2-256
 #     win10_x64/ssh_session{1,2,3,4}_pid{9212,796,6128,5996}.DMP            C-XOS2, chacha20-poly1305
+#     win10_x64_aes/ssh_session{1,2,3,4}_aes_pid{1960,8232,432,9592}.DMP    C-XOS2, aes256-ctr + hmac-sha2-256
 # ``MEMDIVER_WINDOWS_IMAGE`` (separate, the 33 GB image rows): the Win10 x64 raw image holding those four
 # ssh.exe processes, with its Windows ISF in ``symbols/`` beside it
-# (``symbols/windows/ntkrnlmp.pdb/<GUID>-1.json.xz``). No guest ground truth (no keylog was captured):
+# (``symbols/windows/ntkrnlmp.pdb/<GUID>-1.json.xz``); ``MEMDIVER_WINDOWS_IMAGE_AES`` likewise for the
+# AES set's own image (same kernel, same ISF). No guest ground truth (no keylog was captured):
 # every key is proven from memory alone and pinned here as its sha256, never as bytes.
 
 WINDOWS_CORPUS_ENV = "MEMDIVER_WINDOWS_CORPUS"
@@ -5786,13 +5793,13 @@ def _xos_dump(relative: str) -> Path:
     return path
 
 
-def _xos_image() -> tuple:
-    """``(raw image, symbols dir)`` of ``MEMDIVER_WINDOWS_IMAGE`` (its own optional variable)."""
-    raw = Path(os.environ.get(WINDOWS_IMAGE_ENV, "") or "/nonexistent")
-    if not os.environ.get(WINDOWS_IMAGE_ENV, ""):
-        _optional_corpus_missing(WINDOWS_IMAGE_ENV, "Windows image")
+def _xos_image(env: str = WINDOWS_IMAGE_ENV) -> tuple:
+    """``(raw image, symbols dir)`` of ``MEMDIVER_WINDOWS_IMAGE`` (or *env*; each its own optional variable)."""
+    raw = Path(os.environ.get(env, "") or "/nonexistent")
+    if not os.environ.get(env, ""):
+        _optional_corpus_missing(env, "Windows image")
     if not raw.is_file() or not (raw.parent / "symbols" / "windows").is_dir():
-        _optional_corpus_missing(WINDOWS_IMAGE_ENV, "raw image with symbols/windows/ beside it")
+        _optional_corpus_missing(env, "raw image with symbols/windows/ beside it")
     return raw, raw.parent / "symbols"
 
 
@@ -6174,6 +6181,142 @@ def test_C_XOS2_image_held_out_plugin_proves_the_keys_by_pid(tree, stem, impl, v
     claim.version(vol.version)
     _xos_assert_held_out(rows, pins, cipher, "process:%d" % pid)
     print("C-XOS2 image %s %s held-out --pid %d: proves 2/2 (%s), %.1fs" % (
+        stem, tree, pid, plugin[2], time.monotonic() - started))
+
+
+# -- C-XOS2 AES set: a second Win10 x64 capture (aes256-ctr + hmac-sha2-256), its own image. The dump-set key
+#    below only indexes ``XOS_DUMPS`` (memo, plugin name, cross-tree compare); every row is claim C-XOS2.
+
+WINDOWS_IMAGE_AES_ENV = "MEMDIVER_WINDOWS_IMAGE_AES"
+XOS2_AES_SET = "C-XOS2aes"
+#: Measured 2026-11-29 under 2.27.0 and 2.28.2 (identical rows): both enc keys and both HMAC keys per dump.
+XOS2_AES_DUMPS = {
+    "aes-pid1960": ("win10_x64_aes/ssh_session1_aes_pid1960.DMP", "aes", {
+        ("c2s", "key"): "74cb10a1b6ef4b4a131cda26ba77a7b22d44bf9de21f6ba7aef195e07e42f1b7",
+        ("c2s", "mac"): "3dac068faeda960ca43f3fc722b6fde3b21f2cda4c1383da2d0423459b3c36e9",
+        ("s2c", "key"): "babde973d32c3f6035f4a270c5bacdcd1525eef2e871735cad635e358fa002b4",
+        ("s2c", "mac"): "c15436e75fd9d638c9f751423bbce0b794624d0a8b57e06552a3281ce06cd11f"}),
+    "aes-pid8232": ("win10_x64_aes/ssh_session2_aes_pid8232.DMP", "aes", {
+        ("c2s", "key"): "5c23ccfb2ea4223c2c0e15f55a85ebe97a8516b1b56dbfaa2be5bb6482c92dc4",
+        ("c2s", "mac"): "7bbac7110cfd9f0d7eec3b947a933890d83812548e44a538686bc65d5ee3babb",
+        ("s2c", "key"): "93c77b6ed44de657ba97be38e02ae0bb8701baf1fc9d87001e76b76179a4e730",
+        ("s2c", "mac"): "a6a050f3c113fa3bfcc2a9adf38a1ae328e2ce58a3a8136b90a761b98c170362"}),
+    "aes-pid432": ("win10_x64_aes/ssh_session3_aes_pid432.DMP", "aes", {
+        ("c2s", "key"): "0638c3d0f0c27a75587d07fe8a0c96a53ac62685159b2545b984dd93d53d42ce",
+        ("c2s", "mac"): "e662bb79554516afc2cfb7e38f983742bd4e6b973fbf326ed51f28f6790789e3",
+        ("s2c", "key"): "6ccef4f01e29b0da53ee00126b97453ca532cf85c3b35291b01b5f224e2a6193",
+        ("s2c", "mac"): "107413dd194c89c57c574002ed4f02f68a3254ec770a9f3014187b1510814a01"}),
+    "aes-pid9592": ("win10_x64_aes/ssh_session4_aes_pid9592.DMP", "aes", {
+        ("c2s", "key"): "ddd00aa632ef0904f964e4ecfd11ea30c42a6639bb993aa0f5351d900a69dda9",
+        ("c2s", "mac"): "c1f1036f320121159106df72efcd8b2c937578f1e5b77052338d9eaf178f1889",
+        ("s2c", "key"): "c971883591efbf55a5c478619f38e7176ea95e2e8a3b5d5772ae447cae05eff9",
+        ("s2c", "mac"): "1b8d40f26de07d297f1655d77ee8eac291f2f6f101ac36b52764ab2e0881af58"}),
+}
+XOS_DUMPS[XOS2_AES_SET] = XOS2_AES_DUMPS
+XOS2_AES_CASES = sorted(XOS2_AES_DUMPS)
+#: Blind discover proves every enc key (keyscan) and, of the HMAC keys, only these (differential; the other
+#: six HMAC buffers are not at VA-comparable addresses). Measured 2026-11-29.
+XOS2_AES_DISCOVER_MACS = {"aes-pid1960": {"s2c"}, "aes-pid432": {"c2s"}}
+
+
+@pytest.mark.parametrize("impl", ["ssh"])
+@pytest.mark.parametrize("stem", XOS2_AES_CASES)
+@pytest.mark.parametrize("tree", sorted(TREES))
+def test_C_XOS2_aes_x64_minidump_keys_proven_from_memory_and_rechecked(tree, stem, impl, vols, xos, claim):
+    """The AES set: ``memdiver.ssh`` proves both enc and both HMAC keys per dump (``oracle:derived-state``);
+    independent re-check (AES-256 schedule, HMAC midstates) and one-bit-off controls agree."""
+    claim("C-XOS2", tree)
+    _xos_ssh_row(XOS2_AES_SET, tree, stem, vols, xos, claim)
+
+
+@pytest.mark.parametrize("impl", ["synth"])
+@pytest.mark.parametrize("stem", XOS2_AES_CASES)
+@pytest.mark.parametrize("tree", sorted(TREES))
+def test_C_XOS2_aes_x64_plugin_learned_on_three_proves_the_held_out_dump(tree, stem, impl, vols, xos, claim):
+    """A plugin learned on the other three AES dumps proves the held-out dump's two enc keys; the plugin
+    held out from the set's first dump proves nothing on a ChaCha x64 slice (wrong-cipher control)."""
+    claim("C-XOS2", tree)
+    vol, plugin = _xos_held_out_row(XOS2_AES_SET, tree, stem, vols, xos, claim)
+    if stem != XOS2_AES_CASES[0]:
+        return   # the control costs ~30 s per run: once per tree
+    foreign = XOS_CASES["C-XOS2"][0]
+    rows = _xos_run_plugin(vol, _xos_msl(xos, XOS2_DUMPS[foreign][0]), plugin)
+    assert not _xos_proven(rows), [(_xos_sha(r["KeyHex"])[:8], r["Proven"]) for r in _xos_proven(rows)]
+    print("C-XOS2 %s %s wrong-cipher control on %s: 0 proven of %d rows" % (stem, tree, foreign, len(rows)))
+
+
+def _xos2_aes_discover_expected() -> dict:
+    """``{dump file stem: [(key_id, 32, "derived-state")]}``: both enc keys plus the measured HMAC keys."""
+    expected = {}
+    for case, (relative, _cipher, pins) in XOS2_AES_DUMPS.items():
+        wanted = [(d, "key") for d in XOS_DIRECTIONS] + [(d, "mac") for d in XOS2_AES_DISCOVER_MACS.get(case, ())]
+        expected[Path(relative).stem] = sorted((pins[w][:16], 32, "derived-state") for w in wanted)
+    return expected
+
+
+@pytest.mark.parametrize("impl", ["aes-discover"])
+def test_C_XOS2_aes_blind_discover_over_the_four_dumps_recovers_every_enc_key(impl, xos, claim, request):
+    """``memdiver vol3 discover`` over the four AES slices, given no key: each member's proven keys are its
+    two pinned enc keys plus exactly the measured HMAC keys, all 32-byte ``derived-state``, none foreign."""
+    claim("C-XOS2", "stock")
+    request.node.user_properties.append(("vol", NO_VOL_LABEL))  # MemDiver-side: no vol tree
+    started = time.monotonic()
+    msls = [_xos_msl(xos, XOS2_AES_DUMPS[c][0]) for c in XOS2_AES_CASES]
+    out = xos["work"] / "discover-x64-aes.json"
+    env = {k: v for k, v in os.environ.items() if k not in SCRUBBED_ENV}
+    done = subprocess.run([sys.executable, "-m", "memdiver.cli", "vol3", "discover", *map(str, msls), "--residue",
+                           "--json", "-o", str(out)], capture_output=True, text=True, env=env,
+                          timeout=XOS_DISCOVER_TIMEOUT_S, cwd=str(xos["work"]))
+    assert done.returncode == 0 and out.is_file(), (done.returncode, done.stderr[-2000:])
+    payload = json.loads(out.read_text())
+    found = _xos_discover_members(payload)
+    assert payload["verdict"] == "recovered", (payload["verdict"], payload.get("verdict_reason"))
+    assert found == _xos2_aes_discover_expected(), {k: [i[0][:8] for i in v] for k, v in found.items()}
+    print("C-XOS2 aes discover: verdict %s, %d members, %d keys recovered (%s), %.1fs" % (
+        payload["verdict"], len(found), sum(map(len, found.values())),
+        " ".join(i[0][:8] for v in found.values() for i in v), time.monotonic() - started))
+
+
+@pytest.mark.parametrize("impl", ["aes-image-ssh"])
+@pytest.mark.parametrize("tree", sorted(TREES))
+def test_C_XOS2_aes_image_pslist_and_ssh_by_pid(tree, impl, vols, claim):
+    """On the AES set's own Win10 x64 image: stock ``windows.pslist`` lists the four ``ssh.exe`` PIDs, and
+    ``memdiver.ssh --pid P`` proves each process's four pinned keys (Scope ``process:P``)."""
+    claim("C-XOS2", tree)
+    started = time.monotonic()
+    raw, symbols = _xos_image(WINDOWS_IMAGE_AES_ENV)
+    vol = _tree(vols, tree, claim)
+    listed = {r["PID"]: r["ImageFileName"] for r in vol.run(raw, ["windows.pslist.PsList"], symbols=symbols)[0]}
+    claim.version(vol.version)
+    pids = {_xos_pid(relative): case for case, (relative, _c, _p) in XOS2_AES_DUMPS.items()}
+    assert {pid: listed.get(pid) for pid in pids} == {pid: XOS_PROCESS for pid in pids}
+    for pid, case in sorted(pids.items()):
+        _relative, cipher, pins = XOS2_AES_DUMPS[case]
+        rows = vol.run(raw, [SSH_PLUGIN, "--pid", str(pid)], symbols=symbols)[0]
+        _xos_assert_ssh_rows(rows, pins, cipher, "process:%d" % pid)
+    print("C-XOS2 aes image %s: pslist %d processes, ssh.exe %s; memdiver.ssh --pid proves 4/4 each, %.1fs" % (
+        tree, len(listed), sorted(pids), time.monotonic() - started))
+
+
+@pytest.mark.parametrize("impl", ["aes-image-synth"])
+@pytest.mark.parametrize("stem", XOS2_AES_CASES)
+@pytest.mark.parametrize("tree", sorted(TREES))
+def test_C_XOS2_aes_image_held_out_plugin_proves_the_keys_by_pid(tree, stem, impl, vols, xos, claim):
+    """The plugin learned on the other three AES minidumps, run with ``--pid`` on the AES image, proves the
+    held-out process's two enc keys there."""
+    claim("C-XOS2", tree)
+    started = time.monotonic()
+    raw, symbols = _xos_image(WINDOWS_IMAGE_AES_ENV)
+    relative, cipher, pins = XOS2_AES_DUMPS[stem]
+    for case in _xos_learners(XOS2_AES_SET, stem):
+        _xos_msl(xos, XOS2_AES_DUMPS[case][0])
+    vol = _tree(vols, tree, claim)
+    plugin = _xos_plugin(xos, vol, XOS2_AES_SET, stem)
+    pid = _xos_pid(relative)
+    rows = _xos_run_plugin(vol, raw, plugin, ["--pid", str(pid)], symbols=symbols)
+    claim.version(vol.version)
+    _xos_assert_held_out(rows, pins, cipher, "process:%d" % pid)
+    print("C-XOS2 aes image %s %s held-out --pid %d: proves 2/2 (%s), %.1fs" % (
         stem, tree, pid, plugin[2], time.monotonic() - started))
 
 

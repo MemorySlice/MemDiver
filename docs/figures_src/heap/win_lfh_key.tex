@@ -1,0 +1,77 @@
+% win_lfh_key -- how MemDiver recovers RtlpLFHKey from one dump by known
+% plaintext (no symbols, no brute force). Top: the steps. Bottom: a worked
+% example with three invented subsegments; every number was produced by the
+% parser's own key_candidates()/offset_candidates() on these inputs.
+\documentclass[tikz,border=6pt]{standalone}
+\usepackage{memdiver-figures}
+\renewcommand{\mdCellW}{1.2}
+\tikzset{
+  win step/.style={md box, text width=3.35cm, minimum height=2.35cm,
+    font=\sffamily\scriptsize, align=left, anchor=north west},
+  win num/.style={circle, fill=mdBlue, text=white, font=\sffamily\bfseries\scriptsize,
+    inner sep=1pt, minimum size=4mm},
+}
+\begin{document}
+\begin{tikzpicture}
+  \node[md title, anchor=south west] at (0, 0.25)
+    {Recovering RtlpLFHKey: \texttt{EncodedOffsets = ((stride $\ll$ 16) | FAO)
+     $\oplus$ (u32)UserBlocks $\oplus$ (u32)\_LFH\_HEAP $\oplus$ K}};
+  % ---------------- steps ----------------
+  \node[win step] (s1) at (0, 0) {\textbf{Strip the known terms}\\[2pt]
+    per subsegment $s$:\\
+    \texttt{x$_s$ = EncodedOffsets $\oplus$ UserBlocks $\oplus$ \_LFH\_HEAP}\\[2pt]
+    $=$ \texttt{((stride$_s$$\ll$16)|FAO$_s$) $\oplus$ K}};
+  \node[win step, right=0.35cm of s1.north east, anchor=north west] (s2) {\textbf{High 16 bits}\\[2pt]
+    stride$_s$ = BlockSize$\cdot$16 is known plaintext:\\
+    \texttt{K$_{hi}$ = hi16(x$_s$) $\oplus$ stride$_s$}\\[2pt]
+    must be \emph{one} value over all subsegments, else refused};
+  \node[win step, right=0.35cm of s2.north east, anchor=north west] (s3) {\textbf{Low 16 bits}\\[2pt]
+    legal FAO$_s$: 16-aligned, $\geq$ align16(0x30 + bitmap), blocks fit the host entry,
+    tail $<$ 2 strides\\[2pt]
+    \texttt{K$_{lo}$ $\in$ $\bigcap_s$ \{lo16(x$_s$) $\oplus$ f : f legal\}}};
+  \node[win step, right=0.35cm of s3.north east, anchor=north west] (s4) {\textbf{Decide}\\[2pt]
+    1 key: take it\\
+    $>$1: the one whose block headers match most (unique, $>$ 0)\\
+    0 or tie: no key; place each subsegment by UnusedBytes vs BusyBitmap or its only legal FAO, else
+    \texttt{nt\_lfh\_subsegment\_opaque}};
+  \node[win step, right=0.35cm of s4.north east, anchor=north west, fill=mdKept!15] (s5)
+    {\textbf{Use it}\\[2pt]
+    \texttt{FAO$_s$ = lo16(x$_s$ $\oplus$ K)}\\
+    check every block header\\
+    count aligned copies of K in \mbox{ntdll's} writable data (confirmation only)\\
+    K is never reported};
+  \foreach \n [count=\c] in {s1,s2,s3,s4,s5}
+    \node[win num] at (\n.north west) {\c};
+  \foreach \a/\b in {s1/s2, s2/s3, s3/s4, s4/s5}
+    \draw[md arrow] (\a.east) -- (\b.west);
+
+  % ---------------- worked example ----------------
+  \node[md title, anchor=south west] at (0, -3.45)
+    {Example (invented values, \texttt{\_LFH\_HEAP = 0x1\_2360\_0000})};
+  \node[md box, anchor=north west, font=\sffamily\scriptsize] (tab) at (0, -3.55) {%
+    \begin{tabular}{@{}lllllll@{}}
+      \textbf{sub} & \textbf{stride} & \textbf{count} & \textbf{host span} &
+      \textbf{x$_s$} & \textbf{hi16 $\oplus$ stride} & \textbf{legal FAO}\\ \hline
+      A & \texttt{0x50}  & 24 & \texttt{0x7D0}  & \texttt{0x5A6C91A7} & \texttt{0x5A3C} & \texttt{0x40, 0x50}\\
+      B & \texttt{0x20}  & 60 & \texttt{0x7E0}  & \texttt{0x5A1C91A7} & \texttt{0x5A3C} & \texttt{0x40, 0x50, 0x60}\\
+      C & \texttt{0x110} & 15 & \texttt{0x1030} & \texttt{0x5B2C91A7} & \texttt{0x5A3C} & \texttt{0x40}
+    \end{tabular}};
+  % low-half candidate sets, aligned in columns
+  \begin{scope}[shift={(12.9,-3.95)}]
+    \foreach \v [count=\c] in {0x91C7, 0x91E7, 0x91F7}
+      \node[md tiny] at ({(\c - 0.5) * \mdCellW}, 0.15) {\texttt{\v}};
+    \mdByteStrip{la}{0}{-0.55}{{}/md plain, \texttt{A}/md user, \texttt{A}/md user}
+    \mdByteStrip{lb}{0}{-1.05}{\texttt{B}/md user, \texttt{B}/md user, \texttt{B}/md user}
+    \mdByteStrip{lc}{0}{-1.55}{{}/md plain, \texttt{C}/md user, {}/md plain}
+    \mdByteStrip{li}{0}{-2.25}{{}/md dropped, K$_{lo}$/md kept, {}/md dropped}
+    \node[md label, anchor=east] at (-0.1, -0.3) {lo16(x$_A$) $\oplus$ FAO};
+    \node[md label, anchor=east] at (-0.1, -0.8) {lo16(x$_B$) $\oplus$ FAO};
+    \node[md label, anchor=east] at (-0.1, -1.3) {lo16(x$_C$) $\oplus$ FAO};
+    \node[md label, anchor=east] at (-0.1, -2.0) {$\bigcap$};
+    \node[md tiny, anchor=west, align=left] at (3.75, -0.8)
+      {A $\cap$ B alone leaves 2 keys\\(\texttt{0x5A3C91E7}, \texttt{0x5A3C91F7}):\\the block headers would vote};
+    \node[md tiny, anchor=west, align=left] at (3.75, -2.0)
+      {with C: one key,\\\texttt{K = 0x5A3C91E7}};
+  \end{scope}
+\end{tikzpicture}
+\end{document}

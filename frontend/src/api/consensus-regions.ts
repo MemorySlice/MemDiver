@@ -10,9 +10,10 @@
  * and `anchor_contiguous` to check whether it contains gaps.
  *
  * A null class filter selects the structural, pointer, and key-candidate
- * bands together. These are variance bands. A known 48-byte TLS key in
- * the comparison corpus contained 27 key-candidate, 18 pointer, and 3
- * structural bytes. Restricting the query to key-candidate bytes with a
+ * bands together. These are variance bands. A 48-byte TLS key planted in
+ * a three-dump comparison contained 27 key-candidate, 18 pointer, and 3
+ * structural bytes (the real secret of the eight-dump OpenSSL run
+ * openssl_run_12_1 measures 22 + 18 + 8). Restricting the query to key-candidate bytes with a
  * minimum length of 8 returned no matching regions.
  */
 
@@ -159,7 +160,8 @@ export interface ClassRegion {
    * where it would be a tautology (`length` already says it).
    *
    * For a union it is the fact that makes the union defensible: it shows that a
-   * 48-byte row really is 27 key_candidate + 18 pointer + 3 structural and not
+   * 48-byte row really is (e.g.) 27 key_candidate + 18 pointer + 3 structural
+   * (a secret planted in three dumps) and not
    * a pointer run that drifted in.
    */
   class_counts: Partial<Record<ByteClassName, number>>;

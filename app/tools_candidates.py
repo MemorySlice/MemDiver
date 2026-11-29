@@ -278,7 +278,7 @@ def analyze_candidates(
     consensus heap roles (built with ``allocator``; see
     ``engine.candidate_heap``). "annotate" adds a ``heap`` dict per region and
     changes nothing else; "user_data" keeps only chunk user data (freed slots
-    flagged; ptmalloc2, cpython, segment_heap, nt_heap heaps only); "mask" drops allocator metadata and adjusts
+    flagged; ptmalloc2, golang, cpython, segment_heap, nt_heap heaps only); "mask" drops allocator metadata and adjusts
     scores; both raise
     PRECONDITION when no usable heap annotation exists; "off" skips the heap
     analysis entirely. ``heap_status`` reports the annotation's status (absent
