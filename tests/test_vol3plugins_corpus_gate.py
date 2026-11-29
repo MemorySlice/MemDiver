@@ -440,6 +440,18 @@ C-ROB1     Robustness matrix, public subset (``scripts/vol3_matrix.py``): every 
            exit, timeout or silent empty result), and no ``proven`` row on a capture whose
            sidecar lacks the plugin's target feature (negative controls). The ~20-image
            corpus is not in the gate (see COMPATIBILITY.md).
+C-GOI1     ``memdiver.gocryptfs.GocryptfsKeys`` (Go itab locator: moduledata ->             capture
+           itablinks -> interface words, no symbols for the Go binary) on captures v2b and
+           v2c, one run without ``--pid`` (comm ``gocryptfs``) given all four daemons'
+           vaults (the gt daemon's ``gocryptfs_cipher/`` from ``<stem>.containers.tar``,
+           each sibling's from the image's own page cache: content file,
+           ``gocryptfs.conf``, root ``gocryptfs.diriv``): per daemon exactly its two keys
+           are proven, the EME filename key (``aes``, ``oracle:gocryptfs-eme-names``) and
+           the content key (cipher per the sidecar, ``oracle:gocryptfs-content``), each by
+           its OWN vault, Scope ``process:<pid>``, both byte-equal to the gate's own
+           HKDF-SHA256 of the sidecar master key; no other row is proven; the proven rows
+           of 2.27.0 equal those of 2.28.2. Checked against: guest ground truth (sidecar
+           master keys) and the vaults.
 C-XOS1     Optional, ``MEMDIVER_WINDOWS_CORPUS`` (private, not published; unset it skips).   corpus
            Six Windows 11 ARM64 ``ssh.exe`` minidumps (segment heap; 3 chacha20-poly1305,
            3 aes256-ctr + hmac-sha2-256), each ``memdiver import``-ed to a ``.msl``: under
@@ -3053,7 +3065,7 @@ def test_claim_of_labels_every_gate_claim(request):
         assert {label["claim"].split("/")[0] for label in labels} >= {
             "C-MSL1", "C-SIB1", "C-SIB2", "C-MOUNT1", "C-SYN2", "C-KR1", "C-FS3", "C-EC1", "C-EC2", "C-WGGO2",
             "C-WG4", "C-SIB5", "C-EXT1", "C-SSH3", "C-SSH4", "C-SSH5", "C-PKT1", "C-SCAN1", "C-DISC1", "C-SSH6",
-            "C-SSH7", "C-XOS1", "C-XOS2"}
+            "C-SSH7", "C-XOS1", "C-XOS2", "C-GOI1"}
         wg4 = {label["claim"] for label in labels if label["claim"].startswith("C-WG4")}
         assert wg4 == {"C-WG4/" + _case_id(stem) for stem in WG4_STEMS} and len(wg4) == 6
 
