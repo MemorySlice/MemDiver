@@ -4,6 +4,10 @@ An oracle can export ``verify(candidate)`` or a factory named
 ``build_oracle(config)`` that returns an object with a verify method.
 The loader prefers the factory if both exports exist.
 
+A factory's object may also provide ``describe_match()``, which describes
+what its last successful ``verify`` matched; :func:`match_info` reads that
+back and the brute force stores it on the hit (``hits.json`` -> ``match``).
+
 Loading executes user-supplied Python with the caller's privileges.
 The loader checks file and directory permissions and logs the loaded
 file's SHA-256 digest at warning level.
@@ -13,6 +17,7 @@ from __future__ import annotations
 
 import hashlib
 import importlib.util
+import json
 import logging
 import multiprocessing
 import os
@@ -51,6 +56,31 @@ class Oracle(Protocol):
     """Stateful oracle shape produced by ``build_oracle(config)``."""
 
     def verify(self, candidate: bytes) -> bool: ...
+
+
+def match_info(oracle: OracleFn) -> dict | None:
+    """What *oracle*'s last successful call matched, or ``None``.
+
+    Call it right after ``oracle(candidate)`` returned True, in the same process.
+    It reads the optional ``describe_match()`` of a Shape 2 oracle object, which
+    :func:`load_oracle` hands out as the bound ``verify`` method. A Shape 1
+    function, a lambda, or an object without the method gives ``None``. The
+    result lands in ``hits.json``, so anything that is not a non-empty,
+    JSON-serialisable dict is dropped. An exception is dropped as well, because
+    the hit is already confirmed and a broken description must not lose it.
+    """
+    describe = getattr(getattr(oracle, "__self__", None), "describe_match", None)
+    if not callable(describe):
+        return None
+    try:
+        info = describe()
+        if not isinstance(info, dict) or not info:
+            return None
+        json.dumps(info)
+    except Exception as exc:
+        logger.debug("describe_match() dropped: %s", exc)
+        return None
+    return info
 
 
 class OracleLoadError(RuntimeError):

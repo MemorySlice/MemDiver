@@ -107,6 +107,29 @@ encrypted_record = "/home/you/captures/record_0.bin"  # one record, header inclu
 seq = 0
 ```
 
+### Describing a match (optional)
+
+A Shape 2 oracle can also say *what* a confirmed candidate matched. Give it a
+`describe_match()` method. The brute force calls it right after `verify()`
+returned `True` and stores the returned dict on the hit as `match` in
+`hits.json`:
+
+```python
+    def describe_match(self) -> dict | None:
+        return {"client_random": self.last_session.client_random.hex()}
+```
+
+The dict must be JSON-serialisable. Anything else, an empty dict, or an
+exception is dropped, but the hit itself is always kept. Without the method,
+hits have no `match` key. The first-party pcap oracle uses this hook to report
+each hit's `client_random`.
+
+Accepting `(32, 48)` regardless of the hash, as the sketch above does, has a
+trap. HMAC zero-pads short keys, so a 32-byte SHA-256 secret followed by
+16 zero bytes derives the same keys as the secret. BoringSSL stores secrets in
+48-byte arrays, so this padded copy really is in memory, and each secret would
+be confirmed twice. Accept only the hash length of the negotiated suite.
+
 ## Contract notes
 
 - Always return a plain `bool` — not `True`/`False`/`None`, not an int.

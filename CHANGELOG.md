@@ -29,9 +29,24 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   Fixtures: `tests/fixtures/pcap_quic/` (aioquic connections over the version /
   suite / Retry / 0-RTT matrix, and a headless-Chromium HTTP/3 connection, each
   with the secrets that must verify; generators included).
+- Brute-force hits can say what they matched. A Shape 2 oracle may implement
+  `describe_match()`, and its JSON-ready dict lands on the hit as `match` in
+  `hits.json`, on both the serial and the worker-pool path. Read it with
+  `engine.oracle.match_info`. A description that is broken or not JSON is
+  dropped, and the hit is kept. Oracles without the method produce unchanged
+  output. The pcap oracle (`ResourceOracle`) uses it to report `protocol`,
+  `client_random` and the opened `challenge` for each hit. TLS 1.3 and QUIC
+  challenges now carry their session's `client_random` in `DerivationContext`.
 
 ### Changed
 - `memdiver.ssh.SSHKeys` default output is a session overview. Under the `vol` command line with the default renderer it prints a text overview: processes read, analysed and with recovered material; one line per SSH session (the keys that both ends of a connection hold are joined, e.g. a Paramiko client and its Dropbear server) with its processes, cipher, best check, unverified count and key-log status; the material records per kind; the verification legend; the Wireshark export; and the files written. `--details` adds one block per session with its key records (PID, process, direction, material, value fingerprint, address, verification such as `KDF match`, `Peer KDF (PID n)`, `Structure`), a legend, the provenance per process and the export status. `--full-keys` prints the full key hex there. The text mode also writes `ssh_keys.report.txt` to the `-o` directory: the overview, then per session, process and key the full key hex (ChaCha20 as `K2`/`K1` lines), every address, the copy count, each full `Proven` verdict and `Detail` once per process, an `Exports` section and a `Legend`. `--no-report` skips the file. `--view` is removed: with a machine renderer (`-r json`, `-r csv`, `-r pretty`, `-r none`) and in library use the plugin always gives the flat 14-column rows with full hex and `Detail`, unchanged; passing `--view` is now an argument error. MemDiver no longer adds `--view rows` to its runs (`engine.vol3_subproc.with_flat_view` and `FLAT_VIEW_ARGS` are removed); its runs use `-r json` and get the flat rows. Each key row (and each `--export json` row) gains a `context` field naming the per-process locator its keys came from. New option `--summary {auto,always,never}`: with a machine renderer it prints the overview on stderr after the rows (stdout stays clean for `-r json` / `-r csv`); `auto` (the default) only when run from the `vol` command line with stderr on a terminal, `always` also for e.g. `&> run.log`. MemDiver's web UI and tools run `vol` with stderr piped and get no overview. The flat output was hard to read: long `Detail`, 128-hex-digit keys, and one session split across processes.
+
+### Fixed
+- The pcap oracle confirmed every 32-byte TLS 1.3 / QUIC secret a second time as
+  a 48-byte hit: the secret followed by 16 zero bytes, which BoringSSL's 48-byte
+  secret arrays leave in memory. HMAC zero-pads short keys, so both spellings
+  derive the same record keys. A secret is now accepted only at its suite's hash
+  length, which RFC 8446 §7.1 defines as the secret length.
 
 ## [1.3.0] — 2026-11-30
 

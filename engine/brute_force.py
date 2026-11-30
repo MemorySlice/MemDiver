@@ -14,7 +14,7 @@ from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 from dataclasses import dataclass, field
 from multiprocessing import get_context
 from pathlib import Path
-from typing import Iterator, List, Optional, Sequence, Tuple
+from typing import Dict, Iterator, List, Optional, Sequence, Tuple
 
 import numpy as np
 
@@ -26,6 +26,7 @@ from memdiver.engine.oracle import (
     OracleFn,
     load_oracle,
     load_oracle_config,
+    match_info,
     validate_oracle_sandboxed,
 )
 from memdiver.engine.screen_fallback import run_screen_fallback, strongest_first
@@ -157,9 +158,14 @@ class Hit:
     #: ``engine.key_identity.copy_fields`` for a window holding a stored copy
     #: of its key (``encoding`` / ``canonical_key_hex``); empty otherwise.
     key_copy: dict = field(default_factory=dict)
+    #: What the oracle says this hit matched (``describe_match()``, read through
+    #: :func:`~memdiver.engine.oracle.match_info`), e.g. the pcap oracle's
+    #: ``client_random``. ``None`` for an oracle that does not describe matches;
+    #: the key is then left out of ``to_dict`` so such output stays unchanged.
+    match: Optional[dict] = None
 
     def to_dict(self) -> dict:
-        return {
+        out = {
             "offset": int(self.offset),
             "length": int(self.length),
             "key_hex": self.key_hex,
@@ -168,6 +174,9 @@ class Hit:
             "neighborhood_variance": list(self.neighborhood_variance),
             **self.key_copy,
         }
+        if self.match is not None:
+            out["match"] = dict(self.match)
+        return out
 
 
 @dataclass
@@ -418,19 +427,34 @@ def _worker_init(oracle_path: str, oracle_config: dict) -> None:
                                  audited=True)
 
 
-def _worker_verify(job: Tuple[int, int, int, bytes]) -> Tuple[int, int, int, bool]:
-    ridx, offset, size, candidate = job
+#: ``(region_index, offset, size)`` -> the oracle's ``match_info`` for that hit.
+MatchMap = Dict[Tuple[int, int, int], dict]
+
+
+def _verify_one(
+    oracle: OracleFn, offset: int, candidate: bytes,
+) -> Tuple[bool, Optional[dict]]:
+    """One oracle call: ``(ok, match_info)``. The oracle must not kill the loop."""
     try:
-        ok = bool(_WORKER_ORACLE(candidate))  # type: ignore[misc]
-    except Exception as exc:  # user oracle must not kill the worker pool
+        ok = bool(oracle(candidate))
+    except Exception as exc:
         logger.debug("oracle raised at offset 0x%x: %s", offset, exc)
-        ok = False
-    return ridx, offset, size, ok
+        return False, None
+    # Read right after the call that matched, while the oracle still holds it.
+    return ok, (match_info(oracle) if ok else None)
+
+
+def _worker_verify(
+    job: Tuple[int, int, int, bytes],
+) -> Tuple[int, int, int, bool, Optional[dict]]:
+    ridx, offset, size, candidate = job
+    ok, match = _verify_one(_WORKER_ORACLE, offset, candidate)  # type: ignore[arg-type]
+    return ridx, offset, size, ok, match
 
 
 def _worker_verify_chunk(
     jobs: List[Tuple[int, int, int, bytes]],
-) -> List[Tuple[int, int, int, bool]]:
+) -> List[Tuple[int, int, int, bool, Optional[dict]]]:
     """Verify a batch of candidates in one pool round-trip.
 
     Semantically identical to calling ``_worker_verify`` once per element —
@@ -438,15 +462,31 @@ def _worker_verify_chunk(
     it only amortises the IPC cost over the batch. Results are returned in
     submission order so the caller can emit hits/progress deterministically.
     """
-    results: List[Tuple[int, int, int, bool]] = []
-    for ridx, offset, size, candidate in jobs:
-        try:
-            ok = bool(_WORKER_ORACLE(candidate))  # type: ignore[misc]
-        except Exception as exc:  # user oracle must not kill the worker pool
-            logger.debug("oracle raised at offset 0x%x: %s", offset, exc)
-            ok = False
-        results.append((ridx, offset, size, ok))
-    return results
+    return [_worker_verify(job) for job in jobs]
+
+
+def _record_hit(
+    hits: List[Tuple[int, int, int]],
+    matches: Optional[MatchMap],
+    ridx: int, offset: int, size: int, match: Optional[dict],
+    progress_callback: ProgressFn,
+) -> None:
+    """Append one confirmed hit and announce it (shared by serial and parallel)."""
+    hits.append((ridx, offset, size))
+    extra = {"offset": int(offset), "size": int(size), "region_index": int(ridx)}
+    if match is not None:
+        extra["match"] = match
+        if matches is not None:
+            matches[(ridx, offset, size)] = match
+    safe_emit(
+        progress_callback,
+        ProgressEvent(
+            stage="brute_force:hit",
+            pct=-1.0,
+            msg=f"hit @ 0x{offset:x} size={size}",
+            extra=extra,
+        ),
+    )
 
 
 def _take_chunk(
@@ -469,30 +509,21 @@ def _run_serial(
     total_estimate: int = 0,
     progress_callback: ProgressFn = noop_progress,
     cancel_event: Optional[object] = None,
+    matches: Optional[MatchMap] = None,
 ) -> Tuple[List[Tuple[int, int, int]], int]:
+    """Verify *jobs* in-process. ``matches`` (optional) collects ``match_info``."""
     hits: List[Tuple[int, int, int]] = []
     total = 0
     for (ridx, offset, size, candidate), verify in _screened_jobs(jobs, oracle):
         if total % _PROGRESS_EVERY == 0:
             check_cancel(cancel_event)
         total += 1
-        try:
-            ok = verify is not None and bool(verify(candidate))
-        except Exception as exc:
-            logger.debug("oracle raised at offset 0x%x: %s", offset, exc)
-            ok = False
+        if verify is None:  # screened out by the oracle's prescreen
+            ok, match = False, None
+        else:
+            ok, match = _verify_one(verify, offset, candidate)
         if ok:
-            hits.append((ridx, offset, size))
-            safe_emit(
-                progress_callback,
-                ProgressEvent(
-                    stage="brute_force:hit",
-                    pct=-1.0,
-                    msg=f"hit @ 0x{offset:x} size={size}",
-                    extra={"offset": int(offset), "size": int(size),
-                           "region_index": int(ridx)},
-                ),
-            )
+            _record_hit(hits, matches, ridx, offset, size, match, progress_callback)
             if not exhaustive:
                 break
         if total % _PROGRESS_EVERY == 0:
@@ -605,8 +636,12 @@ def _run_parallel(
     progress_callback: ProgressFn = noop_progress,
     cancel_event: Optional[object] = None,
     chunk: int = _CHUNK,
+    matches: Optional[MatchMap] = None,
 ) -> Tuple[List[Tuple[int, int, int]], int]:
     """Stream candidates through a process pool with bounded back-pressure.
+
+    ``matches`` (optional) collects each hit's ``match_info``, which the
+    workers read right after the matching call and send back with the result.
 
     Rather than eagerly submitting one Future per candidate (which would
     pickle the entire candidate space — each job carries its candidate
@@ -661,20 +696,11 @@ def _run_parallel(
                     # Walk the batch in submission order so hit and progress
                     # events keep the same sequence a per-candidate dispatch
                     # would have produced within the batch.
-                    for ridx, offset, size, ok in results:
+                    for ridx, offset, size, ok, match in results:
                         if not ok:
                             continue
-                        hits.append((ridx, offset, size))
-                        safe_emit(
-                            progress_callback,
-                            ProgressEvent(
-                                stage="brute_force:hit",
-                                pct=-1.0,
-                                msg=f"hit @ 0x{offset:x} size={size}",
-                                extra={"offset": int(offset), "size": int(size),
-                                       "region_index": int(ridx)},
-                            ),
-                        )
+                        _record_hit(hits, matches, ridx, offset, size, match,
+                                    progress_callback)
                         # Non-exhaustive: stop feeding new candidates but let the
                         # current in-flight window finish, so the caller can pick
                         # the lowest-offset hit deterministically instead of
@@ -749,6 +775,7 @@ def brute_force_with_oracle(
             extra={"total": total_estimate},
         ),
     )
+    matches: MatchMap = {}
     raw_hits, total = _run_serial(
         iter_candidate_slices(regions, reference_data, key_sizes, stride),
         oracle,
@@ -756,6 +783,7 @@ def brute_force_with_oracle(
         total_estimate=total_estimate,
         progress_callback=progress_callback,
         cancel_event=cancel_event,
+        matches=matches,
     )
     raw_hits += _screen_fallback_hits(
         regions, reference_data, oracle, raw_hits, key_sizes=key_sizes, stride=stride,
@@ -772,6 +800,7 @@ def brute_force_with_oracle(
             key_hex=reference_data[offset:offset + size].hex(),
             region_index=ridx,
             key_copy=_key_copy(oracle, reference_data[offset:offset + size]),
+            match=matches.get((ridx, offset, size)),
         )
         for ridx, offset, size in raw_hits
     ]
@@ -900,12 +929,14 @@ def run_brute_force(
     )
 
     job_iter = iter_candidate_slices(regions, reference_data, key_sizes, stride)
+    matches: MatchMap = {}
     if resolved_jobs > 1 and total_estimate > 1:
         raw_hits, total = _run_parallel(
             job_iter, oracle_path, oracle_config, resolved_jobs, exhaustive,
             total_estimate=total_estimate,
             progress_callback=progress_callback,
             cancel_event=cancel_event,
+            matches=matches,
         )
     else:
         # The instance loaded (unsandboxed, already validated above) for the
@@ -915,6 +946,7 @@ def run_brute_force(
             total_estimate=total_estimate,
             progress_callback=progress_callback,
             cancel_event=cancel_event,
+            matches=matches,
         )
     raw_hits += _screen_fallback_hits(
         regions, reference_data, oracle, raw_hits, key_sizes=key_sizes, stride=stride,
@@ -946,6 +978,7 @@ def run_brute_force(
                 neighborhood_variance=neighborhood,
                 neighborhood_start=neighborhood_start,
                 key_copy=_key_copy(oracle, reference_data[offset:offset + size]),
+                match=matches.get((ridx, offset, size)),
             )
         )
 

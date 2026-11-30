@@ -794,6 +794,9 @@ class TlsPcapResource:
                     derivation=DerivationContext(
                         protocol="QUIC",
                         version=session.quic_version.name,
+                        # Not needed by the KDF; carried so a confirmed hit can
+                        # name its session (``ResourceOracle.describe_match``).
+                        client_random=session.client_random,
                         cipher_suite=session.cipher_code,
                         seq_num=packet.expected_pn,
                     ),
@@ -982,6 +985,9 @@ class TlsPcapResource:
         derivation = DerivationContext(
             protocol="TLS",
             version="13",
+            # Not needed by the KDF; carried so a confirmed hit can name its
+            # session (``ResourceOracle.describe_match``).
+            client_random=session.client_random,
             cipher_suite=session.cipher_code,
             seq_num=seq,
         )

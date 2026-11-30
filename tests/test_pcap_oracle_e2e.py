@@ -211,6 +211,42 @@ def test_tls13_pcap_e2e(tmp_path):
     assert oracle.verify(bytes(32)) is False
 
 
+@pytest.mark.parametrize("jobs", [1, 2])   # serial, and the worker-pool round trip
+def test_tls13_hit_carries_client_random_and_no_padded_twin(tmp_path, jobs):
+    """A BoringSSL-shaped memory blob, swept at ``--key-sizes 32 48``.
+
+    The 32-byte secret sits in a 48-byte array, so ``secret || 0^16`` is a
+    48-byte candidate at the same offset that HMAC treats as the same key. The
+    sweep must report the secret once, and the hit must name its session.
+    """
+    pcap = tmp_path / "tls13.pcap"
+    _write_pcap(pcap,
+                client_records=[_client_hello(CIPHER13), _app_data_tls13(0)],
+                server_records=[_server_hello(CIPHER13)])
+    reference = (b"\x11" * SECRET_OFFSET + TRAFFIC_SECRET + bytes(16)
+                 + b"\x22" * SECRET_OFFSET)
+    cand_path = tmp_path / "candidates.json"
+    cand_path.write_text(json.dumps({"regions": [{"offset": 0, "length": len(reference)}]}))
+
+    result = run_brute_force(
+        candidates_path=cand_path,
+        reference_data=reference,
+        oracle_path=Path(BUILTIN_ORACLE_PATH),
+        oracle_config={"resource_type": "tls-pcap", "pcap": str(pcap)},
+        oracle_trusted=True,
+        key_sizes=(32, 48),
+        stride=8,
+        jobs=jobs,
+    )
+
+    assert [(h.offset, h.length) for h in result.hits] == [(SECRET_OFFSET, 32)]
+    hit = result.hits[0].to_dict()
+    assert hit["key_hex"] == TRAFFIC_SECRET.hex()
+    assert hit["match"]["client_random"] == CLIENT_RANDOM.hex()
+    assert hit["match"]["protocol"] == "TLS 1.3"
+    assert " client " in hit["match"]["challenge"]
+
+
 def test_tls12_cbc_pcap_e2e(tmp_path):
     """Genuine TLS 1.2 CBC (HMAC-SHA1) capture: the master secret decrypts + MACs."""
     pcap = tmp_path / "tls12cbc.pcap"

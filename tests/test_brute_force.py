@@ -373,6 +373,61 @@ def test_write_result_round_trip(tmp_path):
     reloaded = json.loads(out.read_text())
     assert reloaded["hits"][0]["key_hex"] == target.hex()
     assert reloaded["total_candidates"] == result.total_candidates
+    # An oracle that does not describe its matches leaves the hit shape unchanged.
+    assert "match" not in reloaded["hits"][0]
+
+
+_DESCRIBING_ORACLE = """
+TARGET = bytes(range(32))
+
+class _Oracle:
+    def __init__(self, config):
+        self.mode = config.get("mode", "ok")
+        self.last = None
+
+    def verify(self, c):
+        self.last = c.hex() if c == TARGET else None
+        return self.last is not None
+
+    def describe_match(self):
+        if self.mode == "raise":
+            raise RuntimeError("broken description")
+        if self.mode == "bytes":
+            return {"secret": bytes.fromhex(self.last)}
+        return {"client_random": "ab" * 32, "seen": self.last}
+
+def build_oracle(config):
+    return _Oracle(config)
+"""
+
+
+@pytest.mark.parametrize("jobs", [1, 2])
+def test_describe_match_lands_on_the_hit(tmp_path, jobs):
+    """A Shape-2 ``describe_match`` rides along, serially and through the pool."""
+    ref, target, cand_path, _ = _synth_setup(tmp_path)
+    oracle = _write_oracle(tmp_path, _DESCRIBING_ORACLE)
+    result = run_brute_force(
+        candidates_path=cand_path, reference_data=ref, oracle_path=oracle,
+        stride=8, jobs=jobs,
+    )
+    assert result.verified_count == 1
+    assert result.hits[0].to_dict()["match"] == {
+        "client_random": "ab" * 32, "seen": target.hex(),
+    }
+
+
+@pytest.mark.parametrize("mode", ["raise", "bytes"])
+def test_a_broken_description_never_costs_the_hit(tmp_path, mode):
+    """Not JSON, or raising: the hit stays, only its ``match`` is dropped."""
+    ref, _, cand_path, _ = _synth_setup(tmp_path)
+    oracle = _write_oracle(tmp_path, _DESCRIBING_ORACLE)
+    result = run_brute_force(
+        candidates_path=cand_path, reference_data=ref, oracle_path=oracle,
+        oracle_config={"mode": mode}, stride=8, jobs=1,
+    )
+    assert result.verified_count == 1
+    assert result.hits[0].match is None
+    assert "match" not in result.hits[0].to_dict()
 
 
 def test_auto_jobs_result_is_identical_to_serial(tmp_path):

@@ -158,6 +158,23 @@ def test_every_aioquic_secret_verifies_against_its_own_session():
             assert oracle.verify(secret), (connection["client_port"], label)
 
 
+def test_an_unpinned_hit_names_its_own_session():
+    """Unpinned, the oracle still says WHICH session a secret opened.
+
+    ``describe_match`` must return the keylog's client_random for every secret
+    of every connection, so a brute-force hit can be paired with its keylog line
+    without a per-session rerun.
+    """
+    oracle = build_oracle({"pcap": str(_AIOQUIC_PCAP)})
+    for connection in _AIOQUIC_MANIFEST["connections"]:
+        expected_version = "QUIC v2" if connection["quic_version"] == QUIC_V2 else "QUIC v1"
+        for label, secret in _secrets(connection):
+            assert oracle.verify(secret), (connection["client_port"], label)
+            match = oracle.describe_match()
+            assert match["client_random"] == connection["secrets"]["client_random"], label
+            assert match["protocol"] == expected_version, label
+
+
 def test_aioquic_session_facts_match_the_keylog():
     by_random = {
         c["secrets"]["client_random"]: c for c in _AIOQUIC_MANIFEST["connections"]

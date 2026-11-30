@@ -133,6 +133,89 @@ def test_tls13_record(code):
     assert oracle.verify(bytes(32)) is False
 
 
+def _tls13_challenge(secret, code, *, client_random=None, label=""):
+    rk = derive_tls13_record_keys(secret, code)
+    aad = b"\x17\x03\x03" + (len(PLAINTEXT) + 16).to_bytes(2, "big")
+    blob = _aead_for(rk.suite.verifier, rk.key).encrypt(rk.iv, PLAINTEXT, aad)
+    return DecryptionChallenge(
+        cipher=rk.suite.verifier, ciphertext=blob, aad=aad, label=label,
+        derivation=DerivationContext(
+            protocol="TLS", version="13", client_random=client_random,
+            cipher_suite=code, seq_num=0,
+        ),
+    )
+
+
+@pytest.mark.parametrize("code", [0x1301, 0x1303])   # both SHA-256 suites
+def test_tls13_zero_padded_secret_is_not_a_second_match(code):
+    """HMAC zero-pads short keys, so ``TS || 0^16`` derives TS's record keys.
+
+    BoringSSL stores a 32-byte secret in a 48-byte array, so exactly that padded
+    copy sits in memory next to every real secret. Only the hash length is a
+    TLS 1.3 secret length, so the oracle rejects the 48-byte spelling.
+    """
+    padded = TS + bytes(16)
+    rk, rk_padded = derive_tls13_record_keys(TS, code), derive_tls13_record_keys(padded, code)
+    assert (rk.key, rk.iv) == (rk_padded.key, rk_padded.iv)   # the trap is real
+
+    oracle = ResourceOracle(_ListResource("TLS", [_tls13_challenge(TS, code)]))
+    assert oracle.verify(TS) is True
+    assert oracle.verify(padded) is False
+
+
+def test_tls13_sha384_suite_takes_only_48_byte_secrets():
+    secret = bytes(range(1, 49))
+    oracle = ResourceOracle(_ListResource("TLS", [_tls13_challenge(secret, 0x1302)]))
+    assert oracle.verify(secret) is True
+    assert oracle.verify(secret[:32]) is False
+
+
+def test_describe_match_names_the_matching_session():
+    other = _tls13_challenge(bytes(range(2, 34)), 0x1301,
+                             client_random=bytes(32), label="other")
+    ours = _tls13_challenge(TS, 0x1301, client_random=CR,
+                            label="tls13 TLS_AES_128_GCM_SHA256 server rec#0 seq0")
+    oracle = ResourceOracle(_ListResource("TLS", [other, ours]))
+    assert oracle.describe_match() is None
+
+    assert oracle.verify(TS) is True
+    assert oracle.describe_match() == {
+        "protocol": "TLS 1.3",
+        "client_random": CR.hex(),
+        "challenge": "tls13 TLS_AES_128_GCM_SHA256 server rec#0 seq0",
+    }
+    # A miss clears it: a stale description must never ride on the next hit.
+    assert oracle.verify(bytes(32)) is False
+    assert oracle.describe_match() is None
+
+
+def test_describe_match_for_tls12_and_raw_challenges():
+    keys = derive_tls12_keys(MS, CR, SR, 0xC02F)
+    nonce = keys.client_write_iv + bytes(8)
+    aad = bytes(8) + b"\x17\x03\x03" + len(PLAINTEXT).to_bytes(2, "big")
+    tls12 = DecryptionChallenge(
+        cipher="AES-128-GCM",
+        ciphertext=AESGCM(keys.client_write_key).encrypt(nonce, PLAINTEXT, aad),
+        aad=aad,
+        derivation=DerivationContext(
+            protocol="TLS", version="12", client_random=CR, server_random=SR,
+            cipher_suite=0xC02F, record_iv=bytes(8), seq_num=0,
+        ),
+    )
+    oracle = ResourceOracle(_ListResource("TLS", [tls12]))
+    assert oracle.verify(MS) is True
+    assert oracle.describe_match() == {"protocol": "TLS 1.2", "client_random": CR.hex()}
+
+    key, raw_nonce = bytes(range(32)), bytes(range(12))
+    raw = DecryptionChallenge(
+        cipher="AES-256-GCM", ciphertext=AESGCM(key).encrypt(raw_nonce, b"x", None),
+        nonce=raw_nonce, label="file.bin",
+    )
+    oracle = ResourceOracle(_ListResource("file", [raw]))
+    assert oracle.verify(key) is True
+    assert oracle.describe_match() == {"challenge": "file.bin"}
+
+
 # --------------------------------------------------------------------------- #
 # Raw-key seam (future encrypted-file resource): no derivation + validator
 # --------------------------------------------------------------------------- #

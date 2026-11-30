@@ -32,12 +32,18 @@ from memdiver.core.kdf_quic import (
     packet_nonce,
     remove_header_protection,
 )
+from memdiver.core.kdf import _hash_length
 from memdiver.core.kdf_tls import (
     Tls12SuiteParams,
     derive_tls12_keys,
     derive_tls13_record_keys,
+    resolve_tls13_suite,
 )
-from memdiver.engine.resources.challenge import DecryptionChallenge, SuccessStrategy
+from memdiver.engine.resources.challenge import (
+    DecryptionChallenge,
+    DerivationContext,
+    SuccessStrategy,
+)
 from memdiver.engine.verification import HAS_CRYPTO, VERIFIER_REGISTRY
 
 logger = logging.getLogger("memdiver.engine.resources.oracle")
@@ -50,14 +56,39 @@ if HAS_CRYPTO:
     )
 
 _TLS12_MASTER_SECRET_LEN = 48
-# A recovered TLS 1.3 traffic secret is one hash length (SHA-256/384).
-_TLS13_SECRET_LENS = (32, 48)
 
 
 def _xor_iv_seq(iv: bytes, seq_num: int) -> bytes:
     """RFC 8446 §5.3 / RFC 7905 nonce: base IV XOR the big-endian sequence number."""
     seq = seq_num.to_bytes(len(iv), "big")
     return bytes(a ^ b for a, b in zip(iv, seq))
+
+
+def _tls13_secret_len(suite) -> Optional[int]:
+    """The traffic-secret length *suite* defines: its hash length (RFC 8446 §7.1).
+
+    The length gate is not an optimisation. HKDF-Expand keys HMAC with the
+    secret, and HMAC zero-pads a key shorter than the hash block, so a 32-byte
+    SHA-256 secret followed by 16 zero bytes derives the SAME record keys as the
+    secret itself. BoringSSL keeps 32-byte secrets in 48-byte
+    (``SSL_MAX_MD_SIZE``) arrays, so that padded copy sits in memory next to
+    every real secret, and without the gate a ``--key-sizes 32 48`` sweep reports
+    each secret twice. ``None`` for a suite this build cannot resolve (its key
+    derivation would fail as well).
+    """
+    try:
+        return _hash_length(resolve_tls13_suite(suite).hash_algo)
+    except Exception:
+        return None
+
+
+def _protocol_name(d: DerivationContext) -> str:
+    """``"TLS 1.3"`` / ``"DTLS 1.2"`` / ``"QUIC v1"`` for a hit's ``match`` block."""
+    if d.protocol == "QUIC":
+        return f"QUIC v{d.version}"
+    if d.version in ("12", "13"):
+        return f"{d.protocol} 1.{d.version[1]}"
+    return f"{d.protocol} {d.version}".strip()
 
 
 class ResourceOracle:
@@ -102,6 +133,15 @@ class ResourceOracle:
         self._count = len(challenges)
         if not self._count:
             logger.warning("ResourceOracle built with zero challenges — will never confirm")
+        # Secret length per TLS 1.3 suite (TCP and QUIC alike), resolved once
+        # here rather than per candidate in the hot loop.
+        self._secret_lens: Dict[object, Optional[int]] = {
+            suite: _tls13_secret_len(suite)
+            for suite in {*self._tls13_groups, *(s for _, s in self._quic_groups)}
+        }
+        # The challenge the most recent successful ``verify`` matched, for
+        # ``describe_match``. Reset on every call, so it never outlives its hit.
+        self._last_match: Optional[DecryptionChallenge] = None
 
     def __len__(self) -> int:
         return self._count
@@ -114,27 +154,65 @@ class ResourceOracle:
         and CBC paths swallow their own errors), so a single malformed record
         cannot abort the loop.
         """
+        self._last_match = None
         if not HAS_CRYPTO:
             return False
+        self._last_match = self._find_match(candidate)
+        return self._last_match is not None
+
+    def describe_match(self) -> Optional[dict]:
+        """What the last successful :meth:`verify` matched, as JSON-ready data.
+
+        The brute-force engine calls this right after ``verify`` returned True
+        and stores the dict on the hit (``hits.json`` -> ``match``), so a hit
+        names the session it belongs to: ``client_random`` (hex, the key that
+        pairs the secret with its keylog line), ``protocol`` (``"TLS 1.3"``,
+        ``"QUIC v1"``, ...) and ``challenge`` (the record or packet it opened,
+        direction included). ``None`` when the last call was not a match.
+        """
+        ch = self._last_match
+        if ch is None:
+            return None
+        info: dict = {}
+        d = ch.derivation
+        if d is not None:
+            info["protocol"] = _protocol_name(d)
+            if d.client_random:
+                info["client_random"] = d.client_random.hex()
+        if ch.label:
+            info["challenge"] = ch.label
+        return info or None
+
+    def _find_match(self, candidate: bytes) -> Optional[DecryptionChallenge]:
+        """The first challenge *candidate* decrypts, or ``None``."""
         for ch in self._raw:
             if self._verify_raw(candidate, ch):
-                return True
+                return ch
         if len(candidate) == _TLS12_MASTER_SECRET_LEN:
-            if self.matching_tls12_record(candidate) is not None:
-                return True
-        if len(candidate) in _TLS13_SECRET_LENS:
-            for suite, records in self._tls13_groups.items():
-                rk = self._derive_tls13(candidate, suite)
-                if rk is not None and any(self._check_tls13(rk, ch) for ch in records):
-                    return True
-            for (quic_version, suite), packets in self._quic_groups.items():
-                qk = self._derive_quic(candidate, suite, quic_version)
-                if qk is None:
-                    continue
-                mask_of = header_protector(qk)
-                if any(self._check_quic(qk, mask_of, ch) for ch in packets):
-                    return True
-        return False
+            record = self.matching_tls12_record(candidate)
+            if record is not None:
+                return record
+        size = len(candidate)
+        for suite, records in self._tls13_groups.items():
+            if self._secret_lens.get(suite) != size:
+                continue
+            rk = self._derive_tls13(candidate, suite)
+            if rk is None:
+                continue
+            for ch in records:
+                if self._check_tls13(rk, ch):
+                    return ch
+        for (quic_version, suite), packets in self._quic_groups.items():
+            if self._secret_lens.get(suite) != size:
+                continue
+            qk = self._derive_quic(candidate, suite, quic_version)
+            if qk is None:
+                continue
+            mask_of = header_protector(qk)
+            for ch in packets:
+                if self._check_quic(qk, mask_of, ch):
+                    return ch
+        return None
 
     def matching_tls12_record(self, candidate: bytes) -> DecryptionChallenge | None:
         if not HAS_CRYPTO or len(candidate) != _TLS12_MASTER_SECRET_LEN:

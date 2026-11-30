@@ -176,7 +176,20 @@ handshake found" rather than reporting a clean no-hit.)
 ### 2. Run — confirm a recovered key against the capture
 
 Point `brute-force` at the same capture with `--pcap`. When a candidate decrypts
-a captured record, the hit is recorded with `confirmed_by: "pcap"`.
+a captured record, the hit is recorded with `confirmed_by: "pcap"`. A `match`
+block names the session that the hit opened. With it, you can pair a hit with
+its keylog line and do not have to limit the run to one session:
+
+```json
+"match": {
+  "protocol": "TLS 1.3",
+  "client_random": "3923d14c…26bdd823",
+  "challenge": "tls13 TLS_AES_128_GCM_SHA256 client rec#0 seq0"
+}
+```
+
+`protocol` is `TLS 1.2`, `TLS 1.3`, `DTLS 1.2` or `QUIC v1`/`QUIC v2`.
+`challenge` is the record or packet that was opened, including its direction.
 
 ```bash
 memdiver brute-force \
@@ -198,10 +211,18 @@ record key:
 
 | Session | Secret recovered | `--key-sizes` |
 |---|---|---|
-| TLS 1.3 | 32-byte `*_TRAFFIC_SECRET_0` (or handshake secret) | `32` (default) |
+| TLS 1.3 / QUIC, SHA-256 suite | 32-byte `*_TRAFFIC_SECRET_0` (or handshake secret) | `32` (default) |
+| TLS 1.3 / QUIC, `TLS_AES_256_GCM_SHA384` | 48-byte traffic secret | `48` |
 | TLS 1.2 | 48-byte master secret | `48` |
 
 A TLS 1.2 run left at the default `32` will never find its 48-byte master secret.
+
+A TLS 1.3 secret is confirmed only at its suite's hash length. The oracle
+rejects a 48-byte candidate against a SHA-256 suite even when it decrypts. The
+reason is HMAC: it zero-pads short keys, so `secret || 00…00` (16 zero bytes)
+derives exactly the keys of the 32-byte secret. BoringSSL keeps 32-byte secrets
+in 48-byte arrays, so that padded copy sits in memory. Without this rule, a
+`--key-sizes 32,48` sweep would report every secret twice.
 
 ## Choosing `--stride` (the alignment trap)
 
