@@ -346,10 +346,10 @@ def _classification_key(image_path: Any, pids: Sequence[int]) -> Any:
 
 
 def last_classification(image_path: Any, pids: Sequence[int]) -> Optional[Any]:
-    """The group classification :func:`classify_view_sources` just made for ``pids``, or None.
+    """Return the cached frame classification for an image and process group.
 
-    One entry (image + member set): lets a caller that needs the SAME frame classes after a
-    ``frames="private"`` consensus reuse them instead of walking the frames again.
+    A caller can reuse this entry after a consensus run with
+    ``frames="private"``. Return ``None`` if no cached entry matches.
     """
     key = _classification_key(image_path, pids)
     with _last_classification_lock:

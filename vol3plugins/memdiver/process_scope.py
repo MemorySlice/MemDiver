@@ -108,7 +108,7 @@ _OS_LAYER_MIXINS = (("windows", "WindowsMixin"), ("linux", "LinuxMixin"))
 
 
 def layer_os(context, layer_name) -> Optional[str]:
-    """The OS a kernel layer belongs to (lower case), else None.
+    """Return the lowercase OS name if the kernel layer identifies it, or ``None``.
 
     First the ``os`` a vol stacker published (``metadata={"os": ...}``; ``Unknown`` or missing
     means "not said" -- the Windows self-referential DTB stacker leaves it ``Unknown``), then
@@ -139,7 +139,7 @@ def symbol_table_os(context, table_name) -> Optional[str]:
 
 
 def kernel_os(context, config) -> Optional[str]:
-    """The OS of the image's kernel (``linux``, ``windows``, ``mac``), or None when nothing says.
+    """Identify the image OS (``linux``, ``windows`` or ``mac``) or return ``None``.
 
     Checks the kernel's layer, then the primary layer, then the kernel symbol table. Never
     imports an OS plugin, so it is safe at refusal time and for a future Windows ``--pid``
@@ -157,7 +157,7 @@ def kernel_os(context, config) -> Optional[str]:
 
 
 def non_linux_detail(os_name: str) -> str:
-    """The one honest explanation every MemDiver plugin gives on a non-Linux kernel image."""
+    """Format the shared diagnostic for an unsupported kernel image."""
     label = _OS_LABELS.get(os_name, os_name)
     if os_name == "windows":
         return ("Windows kernel image: this plugin needs a Linux kernel image (Linux tasks and "

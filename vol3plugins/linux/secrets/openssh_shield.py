@@ -1,4 +1,4 @@
-"""OpenSSH shielded private keys (OpenSSH >= 8.1): find ``struct sshkey``, unshield, prove.
+"""Find shielded private keys in OpenSSH 8.1 and later, then unshield and verify them.
 
 OpenSSH keeps every private key it holds for long (sshd host keys, ``ssh-agent`` identities)
 *shielded* (``sshkey.c``: ``sshkey_shield_private``): a random 16 KiB pre-key is hashed with
@@ -76,7 +76,7 @@ _SHIELD_FILE_BLOCK = 8  # cipher "none" block size: the private section pads to 
 
 
 def backend() -> str:
-    """Always ``"pure-python"``: the speed lives in the ``aes`` module the caller passes in."""
+    """Return ``"pure-python"``. The caller supplies the AES implementation."""
     return "pure-python"
 
 

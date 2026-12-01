@@ -1,4 +1,4 @@
-"""JsonExporter - export patterns as JSON signature files."""
+"""Export byte patterns as JSON signature files."""
 
 import json
 import logging

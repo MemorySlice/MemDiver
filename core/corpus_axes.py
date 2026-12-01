@@ -223,11 +223,9 @@ def axes_from_dump_path(
 def with_canonical_phase(axes: CorpusAxes, canonical_phase: str) -> CorpusAxes:
     """Return a copy of ``axes`` carrying ``canonical_phase``.
 
-    Thin :func:`dataclasses.replace` wrapper, and the ONLY sanctioned way to
-    populate the field. Call it with a value obtained from
-    :class:`core.phase_normalizer.PhaseNormalizer` after normalizing the whole
-    run: the canonical phase is positional across a run's sibling dumps, so it
-    cannot be inferred from a single path (see :class:`CorpusAxes`).
+    Use this function to set the field after normalizing the whole run with
+    :class:`core.phase_normalizer.PhaseNormalizer`. The canonical phase depends
+    on the dump's position among its siblings (see :class:`CorpusAxes`).
     """
     return dataclasses.replace(axes, canonical_phase=canonical_phase)
 

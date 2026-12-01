@@ -1,4 +1,4 @@
-"""Extract strings from MSL files -- regions and structured blocks."""
+"""Extract strings from memory regions and structured blocks in MSL files."""
 
 import logging
 from dataclasses import dataclass, field

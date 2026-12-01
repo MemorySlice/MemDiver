@@ -4,7 +4,7 @@ Workbench for locating, verifying and extracting cryptographic keys by comparing
 
 ## Abstract
 
-MemDiver compares N memory dumps of one program, each taken in a separate run, and keeps only the bytes whose value differs from run to run while code and static data stay constant. A per-byte consensus and variance across the dumps, combined with entropy and allocator knowledge, reduces megabytes of captured memory to a short list of key-sized candidates. Each candidate is tested against a decryption oracle (a packet capture, an encrypted vault sample, a disk header or a user-supplied script), so a reported key is one that actually decrypts data. The confirmed key and its surrounding bytes are then turned into a self-checking Volatility 3 plugin that finds the same key in dumps the tool has never seen.
+MemDiver compares memory dumps from separate runs of the same program. It looks for changing bytes in otherwise stable regions of the dumps. Entropy and allocator information can narrow the search further. A verification check, called an oracle, tests candidates against evidence such as a packet capture, an encrypted vault sample, or a disk header. MemDiver can use the confirmed locations and their surrounding bytes to generate a Volatility 3 plugin for subsequent captures.
 
 ## Use Cases
 

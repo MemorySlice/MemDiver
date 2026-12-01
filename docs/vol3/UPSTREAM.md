@@ -19,7 +19,7 @@ Across the 20-image x86_64 LiME corpus, PR #1991 fixes `pslist` on all 10 five-l
 
 ## What the suite's stacker does
 
-`LinuxLA57IntelStacker` is a fallback so that the plugins work on a stock Volatility 3 install. It is self-contained and **steps aside when Volatility supports five-level paging itself**: it checks for `intel.LinuxIntel32e_LA57` and does nothing when that class exists. It acts only on the exact stock four-level layer classes, so it cannot change the result on a four-level image. Details are in [Technical details](TECHNICAL_DETAILS.md#stackers-5-level-paging-la57).
+`LinuxLA57IntelStacker` provides five-level paging on stock Volatility 3. It checks for `intel.LinuxIntel32e_LA57` and leaves stacking to Volatility when that class is available. It acts only on the exact stock four-level layer classes, so it cannot change the result on a four-level image. Details are in [Technical details](TECHNICAL_DETAILS.md#stackers-5-level-paging-la57).
 
 This comparison records the two upstream changes evaluated during development.
 

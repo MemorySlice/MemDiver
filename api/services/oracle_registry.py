@@ -132,7 +132,7 @@ _SIDECAR_SCHEMA = 1
 
 
 def _sidecar_path(oracle_path: Path) -> Path:
-    """The metadata file that sits beside ``<uuid>.py`` as ``<uuid>.json``."""
+    """Return the path to the oracle metadata file (``<uuid>.json``)."""
     return oracle_path.with_suffix(".json")
 
 

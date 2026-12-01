@@ -1,4 +1,4 @@
-"""``linux.wireguard`` -- WireGuard interfaces, peers and keys, proven from memory alone.
+"""List WireGuard interfaces and peers, and verify recovered keys against evidence in memory.
 
 Walk
 ----

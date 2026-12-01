@@ -1,4 +1,4 @@
-"""``linux.keyring`` -- the kernel key serial tree, every key's payload decoded and labelled.
+"""Walk the kernel key serial tree and report decoded payloads and their verification status.
 
 Walk
 ----
@@ -148,7 +148,7 @@ class KeyLayout(IsfLayout):
 
 def iter_key_nodes(reader: SafeReader, kl: KeyLayout, root_node: Optional[int],
                    limit: int = MAX_KEYS) -> Iterator[int]:
-    """In-order (= ascending serial) rb-tree walk: iterative, cycle-safe, size-bounded."""
+    """Walk the red-black tree in ascending serial order with a cycle check and a size limit."""
     return iter_rb_nodes(reader, kl["rb_node.rb_left"], kl["rb_node.rb_right"], root_node, limit)
 
 

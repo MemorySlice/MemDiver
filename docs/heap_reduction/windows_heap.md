@@ -8,12 +8,7 @@ they are, and builds a **reduced heap consensus matrix** from those pairs.
 Every block of one reference dump then gets one verdict, and the kept blocks go
 to `candidates.json` for brute force.
 
-This page explains the method top-down: why it is needed, the Windows heap
-internals MemDiver parses (only as much as the method needs), how blocks become
-the matrix, a worked example, the measured results, how to run it, and its
-limits. The pairing and verdict engine is shared with the other heap methods
-and is described in [Block consensus engine](block_consensus.md); this page
-repeats only what the Windows matrix needs.
+Windows, Go, and Scudo use the same [block consensus engine](block_consensus.md).
 
 ```{contents} On this page
 :local:

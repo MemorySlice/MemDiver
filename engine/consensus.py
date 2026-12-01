@@ -390,7 +390,7 @@ def flat_alignment_report(
     """Report for a flat-offset build, from the N input sizes.
 
     Public because the aligned-window producer's NO-CONSENSUS path
-    (``app.tools_consensus``) has to publish the very same coverage/warning
+    (``app.tools_consensus``) has to publish the same coverage and warning
     report from sizes alone — it reads no bytes and builds no vector, but the
     client still has to be told that byte 0 was compared to byte 0 without
     ASLR correction. Reproducing that wording there would let the two drift.

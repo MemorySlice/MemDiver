@@ -1,4 +1,4 @@
-"""``memdiver.wireguard_go --dump-packets/--dump-pcap``: the packets and times to export.
+"""Collect wireguard-go packets and timing information for export.
 
 Pure functions over one process's :class:`wireguard_go_engine.Memory` and its
 :class:`wireguard_go_engine.Analysis` (no Volatility):

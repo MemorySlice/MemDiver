@@ -1,10 +1,9 @@
-"""Sibling groups and their shape: the ONE rule set of ``memdiver.page_sharing --group`` and
-MemDiver's ``image.siblings`` (pure functions on plain records, no image access).
+"""Group sibling processes for ``memdiver.page_sharing --group`` and ``image.siblings``.
 
-Several processes of one program inside ONE memory image can stand in for the N captures of
-the differential. This module decides which processes belong together and whether they were
-``fork()``-ed from one ``execve()`` (one ASLR draw, shared copy-on-write pages) or exec'd
-separately. The kernel evidence it decides from is read by :mod:`.sibling_evidence`.
+Several processes of the same program in one memory image can serve as inputs
+to the differential. This module groups those processes and determines
+whether they share an ``execve()`` through ``fork()`` or were started independently.
+:mod:`.sibling_evidence` reads the kernel records used for those decisions.
 
 **Identity** (who is "the same program"): the ELF build-id, else the executable path, else
 the comm. A member whose build-id could not be read borrows it from its executable path when
@@ -17,10 +16,10 @@ merge two builds).
 anew. ``E2`` ``vma->anon_vma->root``: a forked child's anonymous VMAs hang under the
 parent's root; a fresh exec starts new roots. Each decides every measured pair alone.
 ``E1`` the 16 ``AT_RANDOM`` bytes (``mm->saved_auxv``): drawn per exec, copied by fork; an
-all-zero value is NO evidence (the Go runtime wipes it). ``E3`` anonymous frames
+all-zero value provides no evidence because the Go runtime wipes it. ``E3`` anonymous frames
 (``PageAnon``; never KSM, never the zero page) mapped by both at the same VA: positive-only,
 consulted only when E5, E2 and E1 say nothing. ``E4`` a shared ``struct file`` in the fd
-tables: also inherited ACROSS an exec (a log fd), so it only links the family tree.
+tables: can survive an exec (for example a log fd), so it only establishes common lineage.
 
 * ``same_exec`` when E5 is equal or E2 shares a root (E1 equal confirms);
 * ``different_exec`` when E5 differs and E2 is disjoint (either alone when the other is

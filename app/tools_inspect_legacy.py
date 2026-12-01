@@ -261,7 +261,7 @@ def get_page_states(
     kem_key_file: Optional[str] = None,
     report_key_status: bool = True,
 ) -> dict:
-    """Surface the MSL three-state page model (CAPTURED/FAILED/UNMAPPED).
+    """Report MSL page states (CAPTURED, FAILED, and UNMAPPED).
 
     .. deprecated:: Prefer :func:`page_states_result`, which always carries key/tag status in a ServiceResult; the ``report_key_status`` flag is retained only for backward compatibility.
 

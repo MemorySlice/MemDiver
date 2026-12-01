@@ -1,6 +1,6 @@
 # Languages
 
-The MemDiver documentation is currently **English-only** (V1). The Sphinx build is already prepared for translation:
+The documentation is available in English. Sphinx uses the following translation settings.
 
 - `language = "en"` is set in `docs/conf.py`.
 - `locale_dirs = ["locales/"]` points at an empty directory ready for `.po` files.

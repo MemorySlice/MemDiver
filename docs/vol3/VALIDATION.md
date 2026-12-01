@@ -2,7 +2,7 @@
 
 ## Introduction
 
-This guide describes how the MemDiver Volatility 3 plugins were validated, on which memory captures, against which reference data, and with what result. Every check compares plugin output with data the plugin did not produce, and every check on public data can be rerun with one `make validate` command.
+This guide lists the captures used to test the MemDiver Volatility 3 plugins, the reference data for each check, and the results. Run `make validate` to repeat the checks for the datasets you have.
 
 The plugins label each recovered key with a status. A key is **proven** when an oracle confirms it independently of how the plugin located it: a MAC or AEAD tag over ciphertext still in memory, the key digest of a LUKS header, a decrypted filesystem block, or a derivation of the key (AES round keys, HMAC midstates, an HKDF chain) found elsewhere in the same memory. A key no oracle confirms stays `unverified`; absence of a proof is not evidence against the key. The plugin documentation explains the statuses in [What `Proven` means](README.md#what-proven-means). Proof labels such as `O1+O2:luks-digest` or `oracle:derived-state` are the plugins' own output strings; [Technical details](TECHNICAL_DETAILS.md) defines each one.
 
@@ -20,7 +20,9 @@ The final run of 2026-11-30 executed 52 checks as 387 result rows (one row per c
 
 ## Test Captures
 
-The checks run on three groups of data: small samples committed to the repository, data published on Zenodo in two records (the Linux record `<ZENODO_DOI_LINUX>`: the six x86_64 reference captures, the traffic captures, the wireguard-go dumps and the SSH slices; the Windows record `<ZENODO_DOI_WINDOWS>`: the redacted Windows 10 ChaCha set), and further corpora that are private.
+The Zenodo identifiers below are placeholders pending verified public links.
+
+The checks run on three groups of data: small samples committed to the repository, data prepared for two Zenodo records (the Linux record `<ZENODO_DOI_LINUX>`: the six x86_64 reference captures, the traffic captures, the wireguard-go dumps and the SSH slices; the Windows record `<ZENODO_DOI_WINDOWS>`: the redacted Windows 10 ChaCha set), and further corpora that are private.
 
 | Capture | OS / kernel / arch | Workload (planted secrets) | Size | Where to get it | SHA-256 (short) |
 |---|---|---|---|---|---|
@@ -144,8 +146,8 @@ make validate
 | `MEMDIVER_SSH_CORPUS`, `MEMDIVER_WG_GO_CORPUS` | The SSH and wireguard-go corpora (Linux record, laid out as `ssh-msl-corpus/` and `wireguard-go-lifecycle/`) |
 | `MEMDIVER_TRAFFIC_CORPUS` | Optional: the traffic captures v2f and v2g (`<stem>.{lime,isf.json,secrets.json,traffic.tar}`); the SSH decryption check also needs TShark 4.6 or later (or Docker with the audit image), else it skips |
 | `MEMDIVER_IMAGE_CORPUS` | Optional, private: the 21 acquisition images; unset, those rows skip; set but missing an image, it is a corpus gap |
-| `MEMDIVER_WINDOWS_CORPUS` | Optional, private: full-memory minidumps of the OpenSSH for Windows `ssh.exe` client (`win11_arm64/chacha/`, `win11_arm64/aes/`, `win10_x64/`, `win10_x64_aes/`); unset, those rows skip with their reason; set but missing a dump, it is a corpus gap |
-| `MEMDIVER_WINDOWS_IMAGE` | Optional, published in redacted form in the Windows record: the Windows 10 x64 raw image that holds the four `win10_x64` processes, with its Windows ISF in `symbols/windows/` beside it |
+| `MEMDIVER_WINDOWS_CORPUS` | Optional: full-memory minidumps of the OpenSSH for Windows `ssh.exe` client (`win11_arm64/chacha/`, `win11_arm64/aes/`, `win10_x64/`, `win10_x64_aes/`); unset, those rows skip with their reason; set but missing a dump, it is a corpus gap |
+| `MEMDIVER_WINDOWS_IMAGE` | Optional, redacted for the Windows record: the Windows 10 x64 raw image that holds the four `win10_x64` processes, with its Windows ISF in `symbols/windows/` beside it |
 | `MEMDIVER_WINDOWS_IMAGE_AES` | Optional, private: the second Windows 10 x64 raw image, taken while the four `win10_x64_aes/` processes were live, with its Windows ISF in `symbols/windows/` beside it |
 | `MEMDIVER_GOCRYPTFS_CORPUS` | The gocryptfs `.msl` dataset (directory holding `run_0001/`); unit tests only |
 | `MEMDIVER_VOL3_ARM64_FORK` | A Volatility 3 tree with an AArch64 layer, for the optional aarch64 capture tests; unit tests only |
@@ -185,6 +187,8 @@ Each table lists what was checked, on which data, against which reference, and t
 
 ### Memory Slice container and plugin synthesis
 
+[C-MSL4 (reader parity)](https://github.com/MemorySlice/MemDiver/blob/main/tests/test_vol3plugins_corpus_gate.py#L1041) · [C-SYN1 (synthesis and proof)](https://github.com/MemorySlice/MemDiver/blob/main/tests/test_vol3plugins_corpus_gate.py#L1142)
+
 | What was checked | Data | Checked against | Final run |
 |---|---|---|---|
 | Layer parity: stock `vol` stacks the `.msl` slice, and `regexscan.RegExScan` finds the master key at exactly the addresses where MemDiver's own reader finds it and where `samples.json` says; `msl.info` reports the captured PID, one region and `Integrity valid` | samples | MemDiver's own `.msl` reader; `samples.json` key addresses | 2 of 2 passed, both trees |
@@ -198,6 +202,8 @@ Each table lists what was checked, on which data, against which reference, and t
 
 ### dm-crypt, LUKS and VeraCrypt (`linux.dmcrypt`)
 
+[C-DM1 (volume keys)](https://github.com/MemorySlice/MemDiver/blob/main/tests/test_vol3plugins_corpus_gate.py#L1252) · [C-DM2 (proof status)](https://github.com/MemorySlice/MemDiver/blob/main/tests/test_vol3plugins_corpus_gate.py#L1263)
+
 | What was checked | Data | Checked against | Final run |
 |---|---|---|---|
 | Every dm-crypt device of the capture (LUKS1, LUKS2, VeraCrypt) is found and its key equals the guest's ground truth byte for byte; `--export dmsetup` is identical to `dmsetup table --showkeys` | capture v1 4-level | guest ground truth (`dmsetup table --showkeys`, sidecar) | 2 of 2 passed, both trees |
@@ -208,6 +214,8 @@ Each table lists what was checked, on which data, against which reference, and t
 | Serpent, Twofish and a cipher cascade: the LUKS2 serpent-xts and twofish-xts volumes, whose raw keys the kernel keyring wiped and which are rebuilt from the in-memory `serpent_ctx` / `twofish_ctx`, proven by `O1+O2+O3:luks-digest+<evidence>`; the plain serpent-cbc-essiv volume by `O1+O3`; all three layers of the VeraCrypt AES-Twofish-Serpent cascade by `O1+O3:<evidence>:cascade(3)` (the bottom layer's ciphertext, decrypted through every layer, equals the top layer's page cache). Every key is byte-exact and every other device of v2e stays proven. With `--nosymbols` the LUKS2 serpent and twofish keys are `proven` by `O1+O2:luks-digest`, and no proven key differs from a volume key | capture v2e | guest ground truth (sidecar volume keys and per-layer `dmsetup table`) | 2 of 2 passed, both trees |
 
 ### Kernel WireGuard (`linux.wireguard`)
+
+[C-WG5 (traffic packet checks)](https://github.com/MemorySlice/MemDiver/blob/main/tests/test_vol3plugins_corpus_gate.py#L6753)
 
 | What was checked | Data | Checked against | Final run |
 |---|---|---|---|
@@ -230,6 +238,8 @@ The `previous` slot of each capture, as `send / recv` per interface (gtwgA is th
 
 ### Kernel keyring, fscrypt and eCryptfs
 
+[C-KR1 (keyring)](https://github.com/MemorySlice/MemDiver/blob/main/tests/test_vol3plugins_corpus_gate.py#L1662) · [C-FS3 (per-file fscrypt proof)](https://github.com/MemorySlice/MemDiver/blob/main/tests/test_vol3plugins_corpus_gate.py#L1794) · [C-EC1 (eCryptfs)](https://github.com/MemorySlice/MemDiver/blob/main/tests/test_vol3plugins_corpus_gate.py#L1807)
+
 | What was checked | Data | Checked against | Final run |
 |---|---|---|---|
 | `linux.keyring` reproduces the guest's `/proc/keys` (type and full description of every key; at most 2 keys garbage-collected before the dump; each extra row of the plugin must be a `_ses`, `_uid.N` or `_uid_ses.N` keyring of a login after the guest's snapshot, and the extra rows are printed) and proves the eCryptfs token (`ecryptfs-sig`) whose payload starts with the ground-truth FEKEK | capture v1 4-level | guest ground truth (`/proc/keys`, sidecar FEKEK) | 2 of 2 passed, both trees |
@@ -243,11 +253,15 @@ The `previous` slot of each capture, as `send / recv` per interface (gtwgA is th
 
 ### Five-level paging (LA57)
 
+[C-LA57 (kernel plugin verdict parity)](https://github.com/MemorySlice/MemDiver/blob/main/tests/test_vol3plugins_corpus_gate.py#L2158)
+
 | What was checked | Data | Checked against | Final run |
 |---|---|---|---|
 | The 5-level twin really uses 5-level paging: its sidecar records 5 page-table levels and mappings above 2^47, and every `task_struct` address that `vol` reports needs more than 48 bits, which no 4-level layer can translate. With `-p vol3plugins`, `linux.pslist` lists at least 100 processes including the gocryptfs daemon, and `linux.dmcrypt` gives the ground-truth keys, all proven. Every kernel plugin (`linux.dmcrypt`, also with offsets from in-memory BTF; `linux.wireguard` JSON and keylog; `linux.keyring`; `linux.fscrypt`; `linux.ecryptfs`; `linux.btf_layouts`; `memdiver.ssh`; `memdiver.page_sharing`; `memdiver.wireguard_go`) runs with the 4-level checks' arguments, passes its ground-truth checks against the 5-level capture's own sidecar, and gives the same verdicts as on the 4-level capture: statuses, oracle labels, handshake states, key-type counts, sibling shapes and struct layouts, compared without keys, PIDs, addresses or list order. WireGuard packet residue depends on what each capture caught, so its transport rows are compared only where that is capture-independent: every `current` keypair `proven` by `O_pkt(recv+send)` and, per slot, the keypair count and the non-`O_pkt` checks; every transport row on both captures is proven through `O_pkt` or `unverified`, never `conflict`. Stock plugins work too: with `-p vol3plugins`, stock `linux.pagecache.Files` lists all 28 files the guest planted under its sidecar's mount points (LUKS2, LUKS1, VeraCrypt, fscrypt v1 and v2, eCryptfs, gocryptfs), while the same run without the MemDiver plugins exits 0 with 0 rows | captures v1 4-level and v1 LA57 | guest ground truth of each capture's own sidecar; the 4-level capture's verdicts | 24 of 24 passed, both trees |
 
 ### SSH session and host keys
+
+[C-SSH8 (TShark MAC verification)](https://github.com/MemorySlice/MemDiver/blob/main/tests/test_vol3plugins_corpus_gate.py#L6704) · [C-SSH6 (host keys)](https://github.com/MemorySlice/MemDiver/blob/main/tests/test_vol3plugins_corpus_gate.py#L5343)
 
 | What was checked | Data | Checked against | Final run |
 |---|---|---|---|
@@ -263,6 +277,8 @@ The `previous` slot of each capture, as `send / recv` per interface (gtwgA is th
 
 ### wireguard-go (`memdiver.wireguard_go`)
 
+[C-WGGO3 (image and packet checks)](https://github.com/MemorySlice/MemDiver/blob/main/tests/test_vol3plugins_corpus_gate.py#L6781) · [C-WGGO4 (held-out run)](https://github.com/MemorySlice/MemDiver/blob/main/tests/test_vol3plugins_corpus_gate.py#L7159)
+
 | What was checked | Data | Checked against | Final run |
 |---|---|---|---|
 | The in-repo slice gives the static key, the peer and the ephemeral proven, and both transport keys `oracle:packet-residue` (`O_pkt`: a data message in the slice whose Poly1305 tag the key reproduces, Detail `O_pkt(recv+send)`), all equal to `samples.json` at their addresses; the transport JSON holds key bytes exactly for the proven directions; `--no-packet-residue` makes both transport rows `unverified` and leaves every other row unchanged. With `MEMDIVER_WG_GO_CORPUS`, on every archive run (`post_active` dump) the static key and the peer are proven and equal the in-process keylog, no row is `rejected`, and the send and receive rows are the keylog's `WG_SEND_KEY_EPOCH0` / `WG_RECV_KEY_EPOCH0`, each `oracle:packet-residue` (none unverified, rejected or conflict). Without keylogs (the layout prepared for publication) the found keys are compared with each run's residency report instead: the first 16 hex digits of each key's SHA-256 equal the report's for the same secret | samples, wireguard-go archive | build-time keylog (in-repo slice, also its build-time verdicts and addresses); in-process keylogs, or the residency reports written from them (archive) | 22 of 22 passed, both trees; individual runs of 2026-11-30 on the archive with keylogs, on the keylog-free layout and on the redacted dumps: 22 of 22 each |
@@ -271,6 +287,8 @@ The `previous` slot of each capture, as `send / recv` per interface (gtwgA is th
 | Blind discovery and synthesis over N dumps (optional, `MEMDIVER_WG_GO_CORPUS`; MemDiver only): per role, the `post_active` dumps of the five archive runs, converted to `.msl`, go to `memdiver vol3 discover` with the WireGuard packet-residue oracle and `--synthesize`, given no key. The verdict is `recovered`, and every member proves exactly its epoch-0 send and receive keys by packet residue. The plugin, learned on four runs, proves the held-out fifth run in the synthesis, and under each tree's `vol` on the held-out `.msl` gives exactly those 2 keys proven (`oracle:packet-residue`). Run on the keylog-free layout, scored against the residency reports | wireguard-go archive (5 runs, both roles) | in-process keylogs through the residency reports (scoring only) | 6 of 6 passed: 2 discovery rows (280 to 286 s), 4 plugin rows (2.5 to 3.0 s), both trees (individual run of 2026-11-30) |
 
 ### Process sharing, siblings and extraction
+
+[C-SIB1 (page sharing and sibling recall)](https://github.com/MemorySlice/MemDiver/blob/main/tests/test_vol3plugins_corpus_gate.py#L2804) · [C-EXT1 (extraction parity)](https://github.com/MemorySlice/MemDiver/blob/main/tests/test_vol3plugins_corpus_gate.py#L4272)
 
 | What was checked | Data | Checked against | Final run |
 |---|---|---|---|
@@ -293,6 +311,8 @@ Dropbear's encryption keys are not ranked because the sidecar records page frame
 
 ### Protocol-blind scan and blind discovery
 
+[C-SCAN1 (session keys)](https://github.com/MemorySlice/MemDiver/blob/main/tests/test_vol3plugins_corpus_gate.py#L5154) · [C-DISC1 (held-out process and second image)](https://github.com/MemorySlice/MemDiver/blob/main/tests/test_vol3plugins_corpus_gate.py#L5738) · [C-DISC2 (held-out slice)](https://github.com/MemorySlice/MemDiver/blob/main/tests/test_vol3plugins_corpus_gate.py#L7047)
+
 | What was checked | Data | Checked against | Final run |
 |---|---|---|---|
 | `memdiver.keyscan.KeyScan`, the protocol-blind AES and ChaCha20 sweep (memory-only proof class D, role unknown). The OpenSSH server's post-auth `sshd` session process and the Dropbear server's session process each prove exactly the 4 ChaCha20 key halves that `memdiver.ssh` proves for the same PID in the same run (the sidecar holds no ChaCha session key, so the reference is the memory-only ChaCha proofs above). Each of the 4 OpenSSH sibling `sshd` and 4 Dropbear sibling server processes (their clients are Paramiko) proves exactly its own c2s and its own s2c AES key (natural schedule for OpenSSL, word-swapped for libtomcrypt), and together all 8 of each group's sidecar `siblings.<group>-<n>.enc_{c2s,s2c}` keys. A process without crypto (`agetty`) gives no key row. A random 1 MiB `.msl` gives 0 proven rows, while the same buffer with one planted AES-256 schedule gives exactly that key (so the empty result is not a scan that cannot see). Under a bare `vol` (skipped when unset) the in-repo libssh sample (5 proven, 1 test-vector) and wolfSSH sample (2 proven, word-swapped) prove both AES cipher keys C and D of `samples.json`. Rows never hold key bytes | captures v2b, v2c; in-repo samples | guest ground truth (sidecar `siblings.*`, `samples.json`); `memdiver.ssh`'s ChaCha proofs | 12 of 12 passed, both trees and bare `vol` |
@@ -314,15 +334,19 @@ Synthesis from the blind keys (Dropbear, OpenSSH and gocryptfs, in the stock v2b
 
 ### gocryptfs (`memdiver.gocryptfs`) and plugin scoring
 
+[C-GOI1 (vault proof)](https://github.com/MemorySlice/MemDiver/blob/main/tests/test_vol3plugins_corpus_gate.py#L6553) · [C-REF1 (plugin scores)](https://github.com/MemorySlice/MemDiver/blob/main/tests/test_vol3plugins_corpus_gate.py#L3940)
+
 | What was checked | Data | Checked against | Final run |
 |---|---|---|---|
 | `memdiver.gocryptfs.GocryptfsKeys` (Go itab locator: `pcHeader` -> `firstmoduledata` -> itabs by type name -> `cipher.AEAD` / `cipher.Block` interface values; no symbols for the Go binary): one run without `--pid` (default comm `gocryptfs`), given the vaults of all four gocryptfs daemons (the ground-truth daemon's cipher directory from `<stem>.containers.tar`; each of the three sibling daemons' from the image's own page cache: a content file, `gocryptfs.conf` and the root `gocryptfs.diriv`). Per daemon exactly its two keys are proven, 8 proven rows per capture: the EME filename key (`aes`, `oracle:gocryptfs-eme-names`) and the content key (AES-256-GCM or XChaCha20-Poly1305 per the sidecar, `oracle:gocryptfs-content`), each by its own daemon's vault, Scope `process:<pid>`, and both byte-equal to the test's own HKDF-SHA256 of that daemon's sidecar master key. No other row is proven, and the proven rows under 2.28.2 equal those under 2.27.0. A unit control checks the test's HKDF against RFC 5869 (A.3) and that a one-bit-off key, a wrong role verdict or an extra proven copy fails the comparison. Subset run of 2026-11-29: 4 rows (2 captures x 2 trees), 4 passed, 0 failed, 685 s; plugin run 74.7 to 75.8 s per row; the vaults are built once per capture with stock `vol` (191 to 193 s) and shared by both trees | captures v2b, v2c (including `containers.tar`) | guest ground truth (sidecar master keys, HKDF-derived by the test); the daemons' own vaults | 4 of 4 passed, both trees |
 | The plugin scorer is honest: `linux.dmcrypt` on the v1 4-level capture gives recall 1.0 and 0 false rows against the sidecar's volume keys; the gocryptfs sample plugin on v2b (positive control) gives recall 1.0; a copy with its key offset shifted by 8 bytes gives recall 0.0 with exit `ok` and no exception. Holds on every tree present | captures v1 4-level, v2b | guest ground truth (sidecar) | 3 of 3 passed, 2.27.0 |
 | Plugin matrix, public subset (`scripts/vol3_matrix.py`): every MemDiver plugin on the six public captures: every cell is a pass or a named refusal (no traceback, unexplained exit, timeout or silent empty result), and no `proven` row on a capture whose sidecar lacks the plugin's target feature (negative controls). The 21-image corpus stays out of this check; see [COMPATIBILITY](COMPATIBILITY.md) | captures v1, v1 LA57, v2b, v2c, v2d, v2e | sidecar feature lists (negative controls) | 2 of 2 passed, both trees |
 
-### Windows OpenSSH client (optional, private data)
+### Windows OpenSSH client (optional datasets)
 
-These checks are keyed on `MEMDIVER_WINDOWS_CORPUS` and, for the image rows, `MEMDIVER_WINDOWS_IMAGE` and `MEMDIVER_WINDOWS_IMAGE_AES`. The Windows 10 ChaCha set (`win10_x64/` and its image) is published, redacted, in the Windows record (`<ZENODO_DOI_WINDOWS>`); the Windows 11 dumps and the Windows 10 AES set are private. The rows skip with their reason when the variables are unset; a missing dump is a corpus gap only when a variable is set. Every minidump is converted with `memdiver import` to a `.msl` first, and every key is pinned by its SHA-256, never as bytes.
+[C-XOS3 (image-only synthesis and held-out verification)](https://github.com/MemorySlice/MemDiver/blob/main/tests/test_vol3plugins_corpus_gate.py#L6850) · [C-XOS2 (held-out minidump)](https://github.com/MemorySlice/MemDiver/blob/main/tests/test_vol3plugins_corpus_gate.py#L6201) · [C-XOS2 (same plugin on the image)](https://github.com/MemorySlice/MemDiver/blob/main/tests/test_vol3plugins_corpus_gate.py#L6261)
+
+These checks are keyed on `MEMDIVER_WINDOWS_CORPUS` and, for the image rows, `MEMDIVER_WINDOWS_IMAGE` and `MEMDIVER_WINDOWS_IMAGE_AES`. The Windows 10 ChaCha set (`win10_x64/` and its image) was redacted for the Windows record (`<ZENODO_DOI_WINDOWS>`); the Windows 11 dumps and the Windows 10 AES set are private. The rows skip with their reason when the variables are unset; a missing dump is a corpus gap only when a variable is set. Every minidump is converted with `memdiver import` to a `.msl` first, and every key is pinned by its SHA-256, never as bytes.
 
 | What was checked | Data | Checked against | Final run |
 |---|---|---|---|
@@ -334,9 +358,11 @@ These checks are keyed on `MEMDIVER_WINDOWS_CORPUS` and, for the image rows, `ME
 (mount-proof-c-mount1)=
 ### Mount proof
 
+[C-MOUNT1 (container and file checks)](https://github.com/MemorySlice/MemDiver/blob/main/tests/test_vol3plugins_corpus_gate.py#L2733)
+
 <a id="mount-proof-c-mount1"></a>
 
-A proven key is confirmed by an oracle; opening the real encrypted data with it is the stronger check. [`tools/vol3_capture/mount_proof.sh`](https://github.com/MemorySlice/MemDiver/blob/main/tools/vol3_capture/mount_proof.sh) runs the plugins on the v2b image and, in Docker, opens the capture's real encrypted containers with only the keys the plugins exported. The answer key is `samples.sha256`, which the guest wrote when it planted the files and which ships inside `containers.tar`; no key from the sidecar is used. Each planted file's SHA-256 must equal `samples.sha256`, and no loop device may be left behind.
+A proven key is confirmed by an oracle; opening the real encrypted data with it is the stronger check. [`tools/vol3_capture/mount_proof.sh`](https://github.com/MemorySlice/MemDiver/blob/main/tools/vol3_capture/mount_proof.sh) runs the plugins on the v2b image and, in Docker, opens the capture's real encrypted containers with only the keys the plugins exported. The script compares the extracted files with `samples.sha256`, which the guest wrote when it created the files. The checksum list is included in `containers.tar`. Each planted file's SHA-256 must equal `samples.sha256`, and no loop device may be left behind.
 
 ```bash
 # Run the plugins on v2b and open the real containers in Docker (about 200 MB of scratch)
@@ -418,7 +444,7 @@ Other limits visible in the results:
 - Pss is compared within 8 kB, because page-cache mapcounts change between the guest's read and the dump.
 - The keyring comparison tolerates at most 2 keys garbage-collected before the dump.
 - The mount proof runs on the 4-level v2b capture only and needs Docker.
-- The acquisition images and the Windows captures are private; their checks skip without the data, and none of them has guest ground truth.
+- The acquisition images, Windows 11 dumps and Windows 10 AES set are private. The Windows checks skip when their data is unavailable. These captures have no guest-recorded reference keys.
 
 ---
 

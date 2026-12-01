@@ -1,12 +1,12 @@
-"""Self-contained secret-proving primitives for MemDiver's Linux Volatility 3 plugins.
+"""Cryptographic checks for MemDiver's Linux Volatility 3 plugins.
 
-The dm-crypt, WireGuard and fscrypt plugins use these modules to PROVE that a key recovered
-from a memory image is the real one, from the image alone: an AES key schedule found next
-to the raw key, a decrypted XTS sector that parses, an X25519 private key whose public key
-matches the peer table, an fscrypt key identifier recomputed from the kernel's HKDF state.
+These modules check keys against evidence in the image. Examples include an
+AES key schedule, a valid filesystem structure in a decrypted XTS sector,
+an X25519 public key that matches the peer table, and an fscrypt key
+identifier recomputed from the kernel's HKDF state.
 
-What lives here
----------------
+Modules
+-------
 * ``aes``           -- AES block/ECB/CBC/CTR/XTS/GCM/SIV, dm-crypt ESSIV, and the exact key-schedule
   layouts the kernel keeps in ``struct crypto_aes_ctx`` (``key_enc`` / ``key_dec``).
 * ``serpent``       -- Serpent in the Linux (NESSIE) byte order, bitsliced ECB, and

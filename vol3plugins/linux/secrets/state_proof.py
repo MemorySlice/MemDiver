@@ -1,4 +1,4 @@
-"""Derived-state proof: a key is proven by the state its own software derived from it.
+"""Verify candidate keys against cryptographic state derived from them.
 
 This is the ONE implementation behind the ``derived-state`` format oracle
 (``oracles/formats/derived_state.py``) and the memory-only tier of ``memdiver.ssh``.

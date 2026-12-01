@@ -1,4 +1,4 @@
-"""``memdiver.ssh --dump-packets/--dump-pcap``: the packets and times to export.
+"""Collect SSH packets and timing information for ``--dump-packets`` and ``--dump-pcap``.
 
 Pure functions over one process's :class:`ssh_engine.Memory` and its
 :class:`ssh_engine.Analysis` (no Volatility):

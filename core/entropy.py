@@ -48,7 +48,7 @@ def entropy_from_freq(freq: list, total: int) -> float:
 def entropy_term_lut(total: int) -> np.ndarray:
     """``lut[count] = p * math.log2(p)`` with ``p = count / total``; ``lut[0] = 0``.
 
-    The per-bin terms of :func:`entropy_from_freq`, computed with the very
+    The per-bin terms of :func:`entropy_from_freq`, computed with the
     same Python expression, so any sequential sum of them reproduces it bit
     for bit. Shared by :func:`entropy_from_freq_batch` and
     :func:`memdiver.core.entropy_window.entropy_from_window_rows`.
@@ -68,7 +68,7 @@ def entropy_from_freq_batch(counts: np.ndarray, total: int) -> np.ndarray:
     ``entropy_from_freq(list(row), total)`` exactly (not merely to tolerance):
 
     * per-count terms ``p * math.log2(p)`` come from a lookup table built with
-      the very same Python expression (``math.log2``, not ``np.log2``);
+      the same Python expression (``math.log2``, not ``np.log2``);
     * terms are accumulated strictly left-to-right over bins 0..255 with
       ``np.cumsum`` (sequential, never pairwise), and zero bins contribute an
       exact ``0.0``, matching the ``if count > 0`` skip;

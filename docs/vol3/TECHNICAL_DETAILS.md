@@ -2,7 +2,10 @@
 
 ## Introduction
 
-This document describes how the plugins find secrets and, above all, **what each proof establishes**. A recovered byte string is only evidence until something independent confirms it. The suite therefore separates two jobs. A *locator* proposes candidates (a structure walk, a pattern, an entropy scan). An *oracle* alone decides the proof status. A weak locator proposes more candidates. The oracle and the evidence it checks determine the strength of a proof.
+The plugins locate candidates by walking structures, matching patterns, or
+scanning for high entropy. An *oracle* checks each candidate and determines
+its proof status. The strength of the proof depends on the evidence the
+oracle checks.
 
 All numbers below come from the [Validation Guide](VALIDATION.md) or from the plugin source. Items not verified on real data are marked as such.
 
@@ -37,6 +40,8 @@ The consequence of the last two rows is intentional: wrong offsets are silent fa
 
 ### Shared infrastructure
 
+The [kernel BTF documentation](https://docs.kernel.org/bpf/btf.html) describes the format used for type and member information.
+
 Kernel-module structures (`crypt_config`, `wg_device`, `wg_peer`, `noise_handshake`, `noise_keypair`, and related) are not in a kernel's vmlinux ISF. The plugins get their layouts from three sources, in this order:
 
 1. **Trusted in-memory BTF.** `linux.btf_layouts` walks the kernel's `btf_modules` list through the ISF (many cross-checks) and parses the module's BTF out of the image. A header-scan fallback exists, but a scan-only result is **never trusted**, because a planted blob could forge it. A failed walk check disqualifies trust.
@@ -50,6 +55,8 @@ Other shared pieces: a kernel list and red-black tree walker with cycle and size
 Pure-Python timings (CPython 3.11, Apple silicon): XTS over 4 KiB 3.8 ms, GCM over 4 KiB 4.5 ms, one X25519 1.6 ms (1.3 ms budget value in the oracle), one SHA-512 compression 0.12 ms.
 
 ### linux.dmcrypt
+
+The [Linux dm-crypt documentation](https://www.kernel.org/doc/html/latest/admin-guide/device-mapper/dm-crypt.html) describes the device-mapper target parameters. The [LUKS2 format specification](https://gitlab.com/cryptsetup/LUKS2-docs) covers the metadata and digests.
 
 **Walk.** `name_rb_tree` (fallback `_minor_idr`) to `hash_cell` to `mapped_device.map` to `dm_table.targets[]` to every `dm_target` whose type name is `crypt`; `dm_target.private` is the `crypt_config`. When `dm_mod` is a module (RHEL and Alma ISFs have no device-mapper types), the core layout comes from the module's symbols and BTF instead, with warnings.
 
@@ -81,6 +88,8 @@ An earlier bug is worth recording because only a real run found it: on x86 the L
 
 ### linux.wireguard
 
+The [WireGuard protocol specification](https://www.wireguard.com/protocol/) describes the handshake and transport messages.
+
 **Walk.** `net_namespace_list` to every `struct net` to `dev_base_head` to each `net_device` whose `rtnl_link_ops->kind` is `wireguard`; `wg_device = netdev_priv(dev) = dev + ALIGN(sizeof(net_device), 32)`, accepted only when the back-pointer `wg_device.dev == dev` holds. The module's own `device_list` is walked too and merged. `wg_device.peer_list` leads to each `wg_peer` (back-pointer `wg_peer.device`), its `noise_handshake`, its three keypair slots (back-pointer `entry.peer`), its endpoint and its `allowedips_list`. `sizeof(net_device)` differs by kernel: a measured table gives 2512 bytes for Ubuntu 6.8.0-31 to -117 and 2544 for -136 and -149; the ISF always wins.
 
 **Proofs (memory only).**
@@ -110,6 +119,8 @@ The walk reads the `key_serial_tree`, then each `struct key` with offsets from t
 
 ### linux.fscrypt
 
+The [Linux fscrypt documentation](https://www.kernel.org/doc/html/latest/filesystems/fscrypt.html) describes the v1 and v2 policies and their key derivation.
+
 **Walk.** `super_blocks` to `s_master_keys` (`fscrypt_keyring` hash table) to `fscrypt_master_key` to `mk_decrypted_inodes`.
 
 **v1.** The raw key is resident. The per-file key is derived again from it and the inode's nonce and compared with the AES schedule in the inode's transform (`+per-file-schedule`). When the descriptor was derived from the key, it is checked too (`descriptor`).
@@ -126,7 +137,7 @@ The walk reads the `key_serial_tree`, then each `struct key` with offsets from t
 
 ### Stackers: 5-level paging (LA57)
 
-`LinuxLA57IntelStacker` (stacking order 36, after the stock `LinuxIntelStacker` at 35 and the VMCOREINFO stacker at 34) acts only on the exact stock `LinuxIntel32e` or `Intel32e` classes and steps aside if the installed Volatility already defines `intel.LinuxIntel32e_LA57`. Two layer classes exist: `LinuxIntel32eLA57` (46-bit page-frame numbers, conditional) and `Intel32eLA57` (52-bit, the VMCOREINFO path the reference capture uses). A banner and `init_task.comm` read-back decides whether the 5-level layer is right; the tie case reads `__pgtable_l5_enabled`. The layer pickles through a module-level rebuild factory, so `--parallelism processes` works as long as `memdiver` is importable in the worker processes. Replaying a saved configuration (`-c`) needs `-p`, as the class lives in this directory.
+`LinuxLA57IntelStacker` (stacking order 36, after the stock `LinuxIntelStacker` at 35 and the VMCOREINFO stacker at 34) acts only on the exact stock `LinuxIntel32e` or `Intel32e` classes and runs only if the installed Volatility lacks `intel.LinuxIntel32e_LA57`. Two layer classes exist: `LinuxIntel32eLA57` (46-bit page-frame numbers, conditional) and `Intel32eLA57` (52-bit, the VMCOREINFO path the reference capture uses). A banner and `init_task.comm` read-back decides whether the 5-level layer is right; the tie case reads `__pgtable_l5_enabled`. The layer pickles through a module-level rebuild factory, so `--parallelism processes` works as long as `memdiver` is importable in the worker processes. Replaying a saved configuration (`-c`) needs `-p`, as the class lives in this directory.
 
 Corpus result against upstream pull request #1991 is in [Upstream](UPSTREAM.md). With the stacker, stock Volatility 2.27 on the 5-level reference capture lists 155 processes in 6.8 s, with PID and name columns identical to the pull request build; on the 10 four-level images nothing changes.
 

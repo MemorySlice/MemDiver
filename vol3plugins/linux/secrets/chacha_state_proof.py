@@ -1,4 +1,4 @@
-"""ChaCha20 derived-state proof: the cached key-stream block beside the key (proof class D).
+"""Verify ChaCha20 keys against adjacent cached keystream blocks (proof class D).
 
 Shared by the ``chacha20-keystream`` chain of ``oracles/formats/derived_state.py`` and
 ``memdiver.ssh``. A ChaCha20 context keeps the last block it computed next to the key and
@@ -109,7 +109,7 @@ def libtomcrypt_hit(chacha, key, window):
 
 def half_hits(chacha, find, read, key, limit=MAX_KEY_HITS):
     """``[{layout, counter, compared, offset}]``: every context of the 32-byte *key* whose
-    cached block matches; ``offset`` is where the key sits in that context."""
+    cached block matches. ``offset`` locates the key within the context."""
     key = bytes(key)
     if len(key) != KEY_LENGTH:
         raise ValueError("a ChaCha20 key is 32 bytes, got %d" % len(key))

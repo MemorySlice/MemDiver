@@ -8,12 +8,8 @@ types, interface tables, reachability from the globals) labels and ranks the
 result, but never filters it. Freed slots are paired too: on gocryptfs, every
 master-key copy in the test corpus sits in a freed slot.
 
-This page goes from the idea down to the code. It covers the Go heap, the
-symbol-free parser, the Go metadata reader, the pairing cascade that builds the
-reduced heap consensus matrix, a worked example, the surfaces, the measured
-results with their sources, and the limits. The engine shared with the Scudo and
-Windows methods is described in [Block consensus engine](block_consensus.md).
-For how the heap methods fit together, see [Heap-aware reduction](index.md).
+Go, Scudo, and Windows use the same [block consensus engine](block_consensus.md).
+See [Heap-aware reduction](index.md) for an overview of the three methods.
 
 ## 1. Why Go heaps defeat positional consensus
 

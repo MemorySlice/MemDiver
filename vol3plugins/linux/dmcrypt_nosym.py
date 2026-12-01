@@ -1,4 +1,4 @@
-"""``linux.dmcrypt --nosymbols``: dm-crypt volume keys from the physical layer alone.
+"""Recover dm-crypt volume keys from physical memory without symbols.
 
 Used when the device-mapper structures cannot be walked (no symbol table, no dm_mod
 symbols, no ``crypt_config`` offsets).  One pass over the physical layer finds every AES

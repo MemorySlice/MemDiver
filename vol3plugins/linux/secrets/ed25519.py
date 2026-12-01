@@ -46,7 +46,7 @@ def _ed25519_checked_seed(seed: bytes) -> bytes:
 
 
 def _ed25519_add(p: _Ed25519Point, q: _Ed25519Point) -> _Ed25519Point:
-    """RFC 8032 section 5.1.4 addition (complete for a = -1: also doubles, also the identity)."""
+    """Add Edwards points as in RFC 8032 section 5.1.4, including doubling and the identity."""
     m = _ED25519_P
     x1, y1, z1, t1 = p
     x2, y2, z2, t2 = q

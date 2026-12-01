@@ -1,10 +1,9 @@
 # Sibling Processes: the Differential Inside One Image
 
-Can one memory image supply enough comparable process instances for a
-differential? It can when the image contains several instances of the same
-program. Examples include sessions from a forking server and separate
-daemons from one executable. MemDiver compares those instances and reports
-different bytes as candidates.
+MemDiver can compare several instances of the same program in one memory
+image. Examples include sessions from a forking server and separate daemons
+from one executable. The comparison reports bytes that differ between the
+instances as candidates.
 
 A physical frame shared by several processes has the same bytes in each.
 A shared frame can still contain a group secret, such as one loaded before

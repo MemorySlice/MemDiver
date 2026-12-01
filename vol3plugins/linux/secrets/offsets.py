@@ -1,4 +1,4 @@
-"""Offset tables for the dm-crypt structures that are NOT in a vmlinux ISF.
+"""Offset tables for dm-crypt structures absent from a vmlinux ISF.
 
 ``struct crypt_config`` lives in the ``dm_crypt`` module, so a symbol table built from
 ``vmlinux`` debug info never describes it.  The ``linux.dmcrypt`` plugin therefore reads it

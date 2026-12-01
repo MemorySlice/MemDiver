@@ -193,7 +193,7 @@ def _kernel_table(context: interfaces.context.ContextInterface,
 def _build_twin(context: interfaces.context.ContextInterface,
                 layer: interfaces.layers.DataLayerInterface,
                 twin_class: Type[intel.Intel]) -> interfaces.layers.DataLayerInterface:
-    """``twin_class`` built from a copy of ``layer``'s configuration, beside it."""
+    """Build a parallel ``twin_class`` layer using a copy of ``layer``'s configuration."""
     join = interfaces.configuration.path_join
     parent_path = layer.config_path.rpartition(".")[0]
     name = context.layers.free_layer_name("IntelLayerLA57")

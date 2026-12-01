@@ -1,4 +1,4 @@
-"""Offset tables for the WireGuard module structures (NOT in a vmlinux ISF).
+"""Offset tables for WireGuard module structures absent from a vmlinux ISF.
 
 WireGuard is a loadable module on distribution kernels (Ubuntu ships ``wireguard.ko``), so a
 symbol table built from ``vmlinux`` debug info never describes ``struct wg_device``,

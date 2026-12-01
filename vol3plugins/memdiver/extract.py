@@ -1,4 +1,4 @@
-"""``memdiver.extract.Extract``: write a per-process ``.msl`` from a full memory image.
+"""Write a Memory Slice (``.msl``) for each selected process in a full memory image.
 
 Usage::
 

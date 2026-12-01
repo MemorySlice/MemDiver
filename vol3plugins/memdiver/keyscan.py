@@ -1,4 +1,4 @@
-"""``memdiver.keyscan.KeyScan``: AES and ChaCha20 keys a process proves by its own state.
+"""Scan process memory for AES and ChaCha20 keys and check them against derived state.
 
 Usage::
 

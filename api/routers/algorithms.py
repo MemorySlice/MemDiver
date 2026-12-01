@@ -1,8 +1,7 @@
-"""HTTP surface for algorithm availability gating.
+"""Report which algorithms can run and why others are unavailable.
 
-Thin presenter over :func:`memdiver.app.tools_algorithms.algorithm_availability`
-so the "which algorithms can run + why not" logic lives server-side once,
-instead of being duplicated in the frontend.
+The route uses :func:`memdiver.app.tools_algorithms.algorithm_availability`
+to check the current environment.
 """
 
 from __future__ import annotations

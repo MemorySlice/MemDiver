@@ -2,9 +2,9 @@
 
 The Web UI uses the REST API. The CLI and MCP server also use shared analysis services. Each interface exposes the operations that its users need.
 
-The allocator layer (`heap/`) sits beside the engine. It parses a dump's heap
-into chunks, free lists and per-byte roles, and the engine projects those roles
-onto consensus and candidates. See [heap/](heap.md).
+The allocator layer parses heap chunks and free lists and classifies bytes by
+role. The engine uses those roles when it builds consensus and reports
+candidates. See [heap/](heap.md).
 
 ```{mermaid}
 flowchart TB

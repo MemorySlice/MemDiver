@@ -1,12 +1,12 @@
-"""``linux.btf_layouts`` -- kernel-module struct layouts from the kernel's own BTF in the image.
+"""Read kernel-module structure layouts from BTF in the capture.
 
-Lists member offsets/sizes of module structs (``wg_peer``, ``crypt_config`` ...) that no vmlinux
-ISF describes, read from the module's resident split BTF (``btf_modules`` walk, cross-checked
-against ``btf_vmlinux``) or, as a fallback, found by a BTF-header signature scan of the
-physical layer.  The parser and the trust rule live in ``secrets/btf_memory.py``; this file is
-the Volatility glue: it takes every ``struct btf`` / ``btf_module`` / ``module`` offset from the
-vmlinux ISF (never guessed) and ``recover_module_layouts()`` is the entry point for other
-plugins.
+Report member offsets and sizes for module types such as ``wg_peer`` and
+``crypt_config`` that the vmlinux ISF omits. First walk ``btf_modules`` and
+check the module's split BTF against ``btf_vmlinux``. If needed, scan the
+physical layer for BTF headers. The parser and trust checks are in
+``secrets/btf_memory.py``. This module reads the offsets of ``struct btf``,
+``btf_module`` and ``module`` from the vmlinux ISF. Other plugins call
+``recover_module_layouts()``.
 
 ``--export`` writes ``btf_offsets.<module>.json`` in the capture-sidecar ``btf_offsets`` shape,
 which ``linux.wireguard --offsets`` / ``linux.dmcrypt --offsets`` accept as-is.
@@ -38,7 +38,7 @@ METHODS = ("auto", "symbols", "scan", "both")
 
 
 def kernel_btf_layout(vmlinux: Any) -> btf_memory.KernelBtfLayout:
-    """``struct btf`` / ``btf_module`` / ``module`` offsets from the vmlinux ISF (missing = absent)."""
+    """Read available offsets for ``struct btf``, ``btf_module`` and ``module`` from the vmlinux ISF."""
     offsets = {key: isf_offset(vmlinux, *key.split(".", 1)) for key in btf_memory.LAYOUT_KEYS + ("btf.name",)}
     sizes = {key: isf_size(vmlinux, key) for key in _ARRAY_SIZES}
     pointer = vmlinux.get_type("pointer")

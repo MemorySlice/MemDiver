@@ -1,4 +1,4 @@
-"""``memdiver.ssh_hostkeys.SSHHostKeys``: OpenSSH shielded private keys, unshielded and proven.
+"""Recover shielded OpenSSH private keys and verify them against their public keys.
 
 Usage::
 

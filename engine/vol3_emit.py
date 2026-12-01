@@ -368,11 +368,10 @@ def extract_inferred_fields(
     hit: dict,
     variance_threshold: Optional[float] = None,
 ) -> List[dict]:
-    """Derive inferred field structure from a hit's neighborhood variance.
+    """Infer fields around a hit from its neighborhood variance.
 
-    Lightweight wrapper around ``PatternGenerator.infer_fields()`` that
-    resolves key offset and threshold from the hit dict.  Used by the
-    pipeline runner to attach field metadata without importing internals.
+    Resolve the key offset from the hit and pass it with the variance
+    threshold to ``PatternGenerator.infer_fields()``.
     """
     nb_variance = hit.get("neighborhood_variance", [])
     if not nb_variance:

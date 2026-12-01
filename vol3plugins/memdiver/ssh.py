@@ -1,4 +1,4 @@
-"""``memdiver.ssh.SSHKeys``: SSH session keys of several implementations, with proof tiers.
+"""Recover SSH session keys and report how each key was checked.
 
 Usage::
 
@@ -89,12 +89,12 @@ KEY_EXPORTS = ("keylog", "wireshark")
 
 
 def is_ssh_process(name: str) -> bool:
-    """The default ``--pid``-less selection on an image: every ssh/sshd/dropbear task."""
+    """Select ssh, sshd and dropbear tasks by default when scanning an image."""
     return name in SSH_PROCESS_NAMES
 
 
 def any_process(_name: str) -> bool:
-    """The widened selection of a key export without ``--pid``/``--comm``: every task."""
+    """Select every task for key export when neither ``--pid`` nor ``--comm`` is set."""
     return True
 
 

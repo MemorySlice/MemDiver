@@ -1,4 +1,4 @@
-"""Exact byte match algorithm - search for known secret bytes in dump."""
+"""Search a memory dump for an exact sequence of bytes."""
 
 from memdiver.algorithms.base import AlgorithmResult, AnalysisContext, BaseAlgorithm, Match
 from memdiver.core.constants import KNOWN_KEY

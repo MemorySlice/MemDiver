@@ -279,7 +279,7 @@ def render_terminal(report: BenchReport) -> str:
 
 
 def run_self_test() -> int:
-    """Tiny end-to-end run: fixture sanity + result invariance across configs."""
+    """Check the fixture and compare results across configurations in a short run."""
     with tempfile.TemporaryDirectory(prefix="bench_bf_st_") as td:
         work_dir = Path(td)
         reference, cand_path, oracle_path = build_fixture(work_dir, 2000, 3, 0)

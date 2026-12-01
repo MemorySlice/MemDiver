@@ -1,4 +1,4 @@
-"""``msl.info``: one key/value table describing a ``.msl`` capture (like ``windows.info``)."""
+"""Report Memory Slice metadata and integrity status in a key-value table."""
 
 import datetime
 import logging
@@ -28,7 +28,7 @@ def msl_reader(context: interfaces.context.ContextInterface, layer_name: str) ->
 
 
 def memdiver_missing(plugin: str) -> bool:
-    """Whether MemDiver is not importable, logging one line naming the fix if so.
+    """Return true if MemDiver cannot be imported and log how to install it.
 
     The ``.msl`` layers and the ``msl.*`` plugins that read tables decode a plaintext,
     uncompressed capture without MemDiver (``msl_slim``); this is for what still needs it.

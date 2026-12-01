@@ -1,6 +1,9 @@
 # Plugin Synthesis
 
-Synthesis turns a key that is already known in one or more captures into a standalone Volatility 3 plugin that finds and proves the same kind of key in other memory: another capture, another session, a full kernel image. The plugin is one `.py` file. It imports only the standard library and `volatility3`, carries its oracle inside, and needs neither MemDiver nor a crypto library.
+MemDiver can generate a Volatility 3 plugin from captures with known keys.
+The plugin searches compatible captures for the same kind of key and verifies
+each candidate with an oracle included in the generated Python file. It
+requires Volatility 3 and the Python standard library.
 
 ## Pipeline
 

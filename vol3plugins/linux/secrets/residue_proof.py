@@ -1,4 +1,4 @@
-"""Packet-residue proof: SSH keys proven by a packet they authenticated, left in memory.
+"""Verify SSH keys against the authentication tags of packets still in memory.
 
 This is the ONE implementation behind the ``packet-residue`` format oracle
 (``oracles/formats/packet_residue.py``, which documents the modes and verdicts) and the
@@ -79,7 +79,7 @@ _RESIDUE_PLAIN_HEADER = re.compile(
 
 
 def _residue_expired(deadline):
-    """Whether the ``time.monotonic()`` *deadline* (``None``: none) has passed."""
+    """Check whether the monotonic deadline has passed. ``None`` means no deadline."""
     return deadline is not None and time.monotonic() > deadline
 
 

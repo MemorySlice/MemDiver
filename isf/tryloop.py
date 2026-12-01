@@ -102,7 +102,7 @@ def _split_cells(line: str) -> List[str]:
 
 
 def parse_ground_truth(path: Path) -> GroundTruth:
-    """Parse a vol3 pslist text dump or a ``ps -ef`` listing (format sniffed).
+    """Detect the input format and parse Volatility pslist output or a ``ps -ef`` listing.
 
     Unusable input raises ``CapabilityError`` (``isf.ground_truth_invalid``, or
     ``isf.ground_truth_empty`` when no task could be parsed); rows that cannot be
@@ -321,7 +321,7 @@ def vol3_required_types() -> Tuple[str, ...]:
 
 
 def missing_required_types(isf_path: Path) -> List[Dict[str, str]]:
-    """All vol3-required types absent from an ISF (vol3 itself names only the first)."""
+    """List all types that Volatility requires and the ISF lacks."""
     import json
     try:
         with open(isf_path, encoding="utf-8") as handle:

@@ -1,4 +1,4 @@
-"""Store of user YARA rule sources: a per-user library and a per-case directory.
+"""Store user YARA rules in a personal library and in case directories.
 
 A rule lives at ``<root>/yara_rules/<name>.yar`` with a sidecar ``<name>.meta.json``
 (sha256 / size / version / created / updated / compiles / errors / rule_names). ``root`` is

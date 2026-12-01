@@ -605,7 +605,7 @@ class MslReader:
 
     @property
     def post_tag_offset(self) -> Optional[int]:
-        """File offset just past the verified primary AEAD tag, else None."""
+        """Return the offset after the verified primary AEAD tag, if available."""
         return self._post_tag_offset
 
     def _decrypt_oneshot(self, algo: EncAlgo, cek: bytes, nonce: bytes,

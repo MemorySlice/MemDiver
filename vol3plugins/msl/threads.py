@@ -27,7 +27,7 @@ MAX_INTEGER_WIDTH = 8
 
 
 def register_value(register: Any) -> Any:
-    """An int for a register of at most 8 bytes, else the raw bytes."""
+    """Decode registers up to eight bytes as integers and return raw bytes for wider registers."""
     if register.width <= MAX_INTEGER_WIDTH:
         return int.from_bytes(register.value, "little")
     return bytes(register.value)

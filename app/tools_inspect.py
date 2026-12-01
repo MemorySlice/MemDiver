@@ -777,7 +777,7 @@ def connections_result(
     passphrase: Optional[str] = None,
     kem_key_file: Optional[str] = None,
 ) -> "ServiceResult":
-    """ServiceResult producer listing CONNECTION_TABLE entries (spec §6.4, 0x0052)."""
+    """List CONNECTION_TABLE entries (MSL specification §6.4, 0x0052)."""
     _require_msl_path(msl_path)
 
     import ipaddress

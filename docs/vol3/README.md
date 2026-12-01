@@ -1,14 +1,10 @@
-# MemDiver Volatility 3 Plugins: Secrets in Memory, Proven
+# MemDiver Volatility 3 Plugins
 
-These Volatility 3 plugins inspect Linux memory images and process captures
-for cryptographic key material. Each result records its evidence. When a
-verification method applies, it checks the candidate against data in memory
-or an encrypted artifact. Packets recovered from memory can supply evidence.
-The `--dump-pcap` option exports those packets with synthetic framing.
+These plugins inspect Linux memory images, Windows x64 process memory, and Memory Slices (`.msl`). A key row identifies the check used to verify the candidate, such as a stored digest, an authentication tag, or cryptographic state in memory.
 
 ## Abstract
 
-MemDiver turns a secret found in a process slice into a Volatility 3 plugin: locate it in a `.msl` capture, prove it with a format-native oracle (LUKS key digest, AEAD tag, filesystem superblock, X25519 self-consistency, SSH KDF consistency), and synthesize a plugin that uses the learned locator and oracle on compatible memory images. The entry demonstrates this on Linux encryption vaults (LUKS/dm-crypt, VeraCrypt, gocryptfs, fscrypt, eCryptfs), WireGuard and SSH (both ends of a connection: clients and servers).
+MemDiver can generate a Volatility 3 plugin from captures of the same program. The generated plugin uses the surrounding bytes to locate candidates in compatible captures and an oracle to check each candidate. The examples cover encrypted volumes and filesystems, WireGuard peers, and SSH clients and servers.
 
 This suite builds on our paper, which introduced the `.msl` format, the N-capture differential and the first synthesized Volatility 3 plugin (gocryptfs): D. Baier, M. Lambertz, "Memory Slice: A Process-Centric Dump Format for Differential Memory Analysis and Volatility 3 Plugin Synthesis," Digital Threats: Research and Practice, 2026. https://doi.org/10.1145/3848418
 

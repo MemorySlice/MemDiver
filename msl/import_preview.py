@@ -1,4 +1,4 @@
-"""Metadata-only import preview: which regions would an import emit?
+"""Preview which regions an import would emit using capture metadata.
 
 :func:`preview_import` sniffs a source exactly like
 :func:`msl.importer.import_dump` and lists the regions the matching importer

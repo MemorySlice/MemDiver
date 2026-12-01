@@ -1,6 +1,8 @@
 # Oracle Examples
 
-Ready-to-copy templates demonstrating the two oracle shapes documented in [](interface.md). Save these under your project's `oracles/` directory, edit the marked constants, and point the MemDiver brute-force / n-sweep runners at them.
+These examples implement the two [oracle interfaces](interface.md). Copy an
+example into your project's `oracles/` directory, edit the marked constants,
+and pass its path to the brute-force or N-sweep command.
 
 ## `generic_aes_gcm.py` — stateless AES-GCM
 

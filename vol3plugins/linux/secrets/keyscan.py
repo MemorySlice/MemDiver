@@ -1,4 +1,4 @@
-"""Shared key scan: AES and ChaCha20 keys proven by the state stored beside them (class D).
+"""Scan for AES and ChaCha20 keys and verify them against adjacent cryptographic state (class D).
 
 :func:`scan` walks ``(va, bytes)`` runs once -- the captured runs of a .msl region, the
 readable pages of a process VMA -- and reports every key whose OWN stored state proves it:

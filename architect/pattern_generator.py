@@ -107,7 +107,7 @@ class PatternGenerator:
         static material to build a rule from?". It cannot answer the question
         that decides whether the rule is useful: "do those static bytes say
         anything?" A window whose anchors are 128 zero bytes passes any static
-        ratio and then matches thousands of positions in the very dump it came
+        ratio and then matches thousands of positions in the same dump it came
         from.
 
         This is not hypothetical. On the real 8-dump OpenSSL TLS 1.2 corpus the

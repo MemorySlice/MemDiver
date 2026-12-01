@@ -1,4 +1,4 @@
-"""Index, schema-migration and transaction plumbing of :class:`ProjectDB`.
+"""Manage indexes, schema migrations, and transactions for :class:`ProjectDB`.
 
 Mixed into :class:`memdiver.engine.project_db.ProjectDB`; the methods
 were moved verbatim out of that class.

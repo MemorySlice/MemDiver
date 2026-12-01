@@ -1,4 +1,4 @@
-"""Memory Slice (``.msl``) layers, so stock ``vol -f capture.msl <plugin>`` works.
+"""Expose Memory Slice (``.msl``) captures as Volatility layers.
 
 ``vol -p <this dir> -f capture.msl ...`` stacks two layers on the file (the stacker is
 ``memdiver_stackers.MslStacker``)::
@@ -43,7 +43,7 @@ the MemDiver CLI takes. A locked container fails with one log line naming the re
 
 Without MemDiver
 ----------------
-Installing MemDiver into vol's Python stays the preferred setup. When ``import memdiver``
+Install MemDiver into the Python environment that runs Volatility. When ``import memdiver``
 fails, captures are opened by ``msl_slim`` (this directory, standard library only) instead,
 behind the same two layers: same layer names, stream offsets, VAs, page states and
 unreadable pages, proven byte for byte against MemDiver by
@@ -152,7 +152,7 @@ Span = Tuple[int, int, int]
 
 
 class MslLayerException(exceptions.LayerException):
-    """A ``.msl`` that cannot be served as a layer. ``str()`` is the one-line reason."""
+    """A Memory Slice that cannot be opened as a layer. The exception message gives the reason."""
 
 
 class MslLockedException(MslLayerException):

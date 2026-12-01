@@ -173,7 +173,7 @@ def _int_list(text: str) -> list:
 
 
 def pipeline_run_kwargs(args: argparse.Namespace, dump_paths: list) -> Dict[str, Any]:
-    """Producer kwargs; the producer's defaults stay where a flag was not given."""
+    """Translate explicit flags into keyword arguments for the pipeline."""
     reduce = {name: getattr(args, name) for name, _ in _REDUCE_FLAGS
               if getattr(args, name) is not None}
     if getattr(args, "order", None) is not None:

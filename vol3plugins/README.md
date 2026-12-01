@@ -1,12 +1,12 @@
-# MemDiver Volatility 3 Plugins: Proven Key Recovery from Memory
+# MemDiver Volatility 3 Plugins
 
-Volatility 3 plugins that recover cryptographic key material from Linux memory images and process slices, and label every recovered key with the check that proves it.
+Volatility 3 plugins for inspecting Linux and Windows memory images and MemDiver Memory Slices (`.msl`).
 
 ## Abstract
 
-These plugins locate encryption keys in memory and decide, per row, whether an independent check confirms them: a MAC or AEAD tag over stored ciphertext, a key digest in a LUKS header, a decrypted filesystem structure, or a derivation that must hold inside the same memory. Input is either a Linux kernel image (LiME with an ISF), a Windows x64 full image, or a `.msl` Memory Slice, a process-centric capture format that the suite stacks as a Volatility layer. Hand-written plugins cover dm-crypt/LUKS, VeraCrypt, fscrypt, eCryptfs, the kernel keyring, kernel WireGuard, wireguard-go, SSH session keys and OpenSSH host keys.
+The plugins recover cryptographic keys from kernel and process memory. Each key row gives the result of a verification check, called an *oracle*. Depending on the plugin, the check uses a stored key digest, an authentication tag, a decrypted filesystem structure, or cryptographic state found in the capture. The [output format](#output-format) explains when a row is marked proven, unverified, or rejected.
 
-The suite also generates plugins. MemDiver compares N captures of the same program: bytes that change between sessions while their surroundings stay constant are key candidates. The constant neighbourhood becomes a search anchor, an oracle confirms the candidate, and the result is written out as a single-file Volatility 3 plugin that carries the oracle inside it and runs under a stock `vol` with no MemDiver and no crypto library installed. The approach builds on the paper that introduced the `.msl` format and the first synthesized plugin [1].
+MemDiver can also generate a plugin from several captures of the same program. It uses bytes that stay constant between runs to locate candidate keys and an oracle to check them. A held-out capture is a separate input reserved for testing the generated plugin. The [Memory Slice paper](https://doi.org/10.1145/3848418) describes the format and the original synthesis method.
 
 ## Forensic Applications
 
@@ -26,7 +26,7 @@ The suite also generates plugins. MemDiver compares N captures of the same progr
 
 ## Plugin Overview
 
-22 plugin classes, as `vol -p "$(memdiver vol3 plugin-dir)" -h` lists them, plus two stackers. Input legend: **msl** = a `.msl` process slice; **Linux** = Linux memory image with an ISF (`-s`); **Win** = Windows x64 full image (process selected with `--pid` / `--comm`).
+Volatility lists 22 plugin classes and the suite includes two stackers. In the tables, **msl** means a `.msl` process slice, **Linux** means a Linux image with matching symbols (ISF), and **Win** means a Windows x64 full image. Use `--pid` or `--comm` to select a process from an image.
 
 ### msl: the Memory Slice container
 
@@ -59,7 +59,7 @@ The suite also generates plugins. MemDiver compares N captures of the same progr
 | `memdiver.ssh_hostkeys.SSHHostKeys` | msl, Linux, Win | OpenSSH (8.1 or later) shielded private keys, unshielded with the in-process pre-key | No |
 | `memdiver.wireguard_go.WireGuardGo` | msl, Linux, Win | wireguard-go keys (also tailscaled and wireguard-android/apple) | No |
 | `memdiver.gocryptfs.GocryptfsKeys` | msl, Linux, Win | gocryptfs content and EME filename keys via Go itabs, proven against a vault | No |
-| `memdiver.keyscan.KeyScan` | msl, Linux, Win | AES-128/192/256 and ChaCha20 keys whose state sits beside them; role unknown | No |
+| `memdiver.keyscan.KeyScan` | msl, Linux, Win | AES-128/192/256 and ChaCha20 keys with adjacent cryptographic state and an unknown protocol role | No |
 | `memdiver.page_sharing.PageSharing` | Linux | Pages per process labelled private or shared by physical frame; sibling groups; patched code pages | No |
 | `memdiver.sibling_diff.SiblingDiff` | Linux | Candidate regions ranked by a differential over sibling processes of one image | Yes |
 | `memdiver.extract.Extract` | Linux, Win | One `.msl` per selected process | Yes |
@@ -70,7 +70,7 @@ The suite also generates plugins. MemDiver compares N captures of the same progr
 | Stacker | Purpose |
 |---|---|
 | `MslStacker` | Stacks a `.msl` file as the primary layer, so any plugin reads it like memory |
-| `LinuxLA57IntelStacker` | 5-level paging (LA57) for x86_64 Linux images; steps aside when Volatility provides its own LA57 layer |
+| `LinuxLA57IntelStacker` | 5-level paging (LA57) for x86_64 Linux images; used when Volatility lacks an LA57 layer |
 
 ## Requirements
 
@@ -461,20 +461,20 @@ Recipe format, locators, the anchor guards and the inlined-oracle contract are d
 
 ## Validation
 
-The plugins were checked against ground truth that does not come from the plugins:
+The validation uses guest logs, encrypted artifacts, and captures reserved for testing.
 
-- **Reference captures.** Six x86_64 Ubuntu 24.04 images (kernel 6.8.0-136, 4-level and 5-level paging) were captured from a QEMU guest with LiME. Before each dump the guest recorded its own view of the planted secrets: `dmsetup table --showkeys`, `wg show all dump`, `/proc/keys`, and the keys written by the planting scripts. Every kernel plugin is compared with that record. The captures are published in the Linux data record (`<ZENODO_DOI_LINUX>`, about 20 GB with the wireguard-go and SSH datasets); the redacted Windows 10 set is a second record (`<ZENODO_DOI_WINDOWS>`).
-- **Mount proof.** The real encrypted containers of one capture (LUKS1, LUKS2, VeraCrypt, fscrypt v1 and v2, eCryptfs, gocryptfs) are opened in Docker with only the keys the plugins exported. 28 of 28 planted files match the hashes the guest wrote, on Volatility 2.27.0 and 2.28.2.
-- **Negative controls.** Every plugin ran on the six captures and on 21 further acquisition images (kernels 3.10 to 6.19). No `proven` row appeared on an image that lacks the target. On those 21 images, every proven SSH row belonged to the SSH session the image was acquired over and was re-verified independently with `cryptography`.
-- **Synthesis.** Over 95 gocryptfs sessions, the synthesized plugin proved 95 of 95 keys, rejected 95 of 95 after a one-bit flip, and rejected 94 of 94 neighbour keys.
-- **Samples.** The in-repo samples carry ground-truth keys logged in-process while each sample was built (`samples/samples.json`). The sample commands were re-run under a bare Volatility 2.27.0 and under 2.28.2; every row compared was identical to the stock 2.27.0 run.
+- **Reference captures.** Six x86_64 Ubuntu 24.04 images (kernel 6.8.0-136, 4-level and 5-level paging) were captured from a QEMU guest with LiME. Before each dump the guest recorded its own view of the planted secrets: `dmsetup table --showkeys`, `wg show all dump`, `/proc/keys`, and the keys written by the planting scripts. Every kernel plugin is compared with that record. The Linux data record prepared for Zenodo is about 20 GB, including the wireguard-go and SSH datasets. See the [validation walkthrough](VALIDATION.md#sample-artifacts) for the artifact list. [C-DM1 (volume keys)](../tests/test_vol3plugins_corpus_gate.py#L1252) · [C-WG1 (WireGuard identities and peers)](../tests/test_vol3plugins_corpus_gate.py#L1368)
+- **Mount proof.** The real encrypted containers of one capture (LUKS1, LUKS2, VeraCrypt, fscrypt v1 and v2, eCryptfs, gocryptfs) are opened in Docker with only the keys the plugins exported. 28 of 28 planted files match the hashes the guest wrote, on Volatility 2.27.0 and 2.28.2. [C-MOUNT1 (mount and file checks)](../tests/test_vol3plugins_corpus_gate.py#L2733)
+- **Negative controls.** Every plugin ran on the six captures and on 21 further acquisition images (kernels 3.10 to 6.19). No `proven` row appeared on an image that lacks the target. On those 21 images, every proven SSH row belonged to the SSH session the image was acquired over and was re-verified independently with `cryptography`. [C-ROB1 (negative controls)](../tests/test_vol3plugins_corpus_gate.py#L4000) · [C-SSH5 (SSH key recheck)](../tests/test_vol3plugins_corpus_gate.py#L5029)
+- **Synthesis.** Over 95 gocryptfs sessions, the synthesized plugin proved 95 of 95 keys, rejected 95 of 95 after a one-bit flip, and rejected 94 of 94 neighbour keys. [Backend coverage for the synthesis sweep](../docs/vol3/SYNTHESIS.md#crypto-backend-chain)
+- **Samples.** The in-repo samples carry ground-truth keys logged in-process while each sample was built (`samples/samples.json`). The sample commands were re-run under a bare Volatility 2.27.0 and under 2.28.2; every row compared was identical to the stock 2.27.0 run. [C-MSL4 (bare Volatility parity)](../tests/test_vol3plugins_corpus_gate.py#L1089)
 - **Version and environment.** The full validation suite ran on Volatility 2.27.0, 2.28.2 and a bare `vol`, and from fresh installs on Docker `ubuntu:24.04` and on macOS.
 
-Windows results rest on private minidumps and a private Windows 10 x64 image that are not redistributed; those checks are optional and skip without the data.
+The redacted Windows 10 ChaCha image and minidumps were prepared for a separate Zenodo record. The Windows 11 dumps and Windows 10 AES set are private. The automated checks skip when their datasets are unavailable.
 
-Details, data sizes and reproduction steps: [docs/vol3/VALIDATION.md](../docs/vol3/VALIDATION.md). Sample walk-through with expected keys: [samples/README.md](../samples/README.md).
+The [automated validation guide](../docs/vol3/VALIDATION.md) lists the datasets and reproduction steps. The [bundled sample guide](../samples/README.md) shows the expected keys.
 
-Walk-through on full images and process dumps (SSH and WireGuard traffic decrypted in Wireshark, a VeraCrypt container opened, synthesized plugins proven on held-out processes): [VALIDATION.md](VALIDATION.md).
+The [full validation walkthrough](VALIDATION.md) covers traffic decryption, opening a VeraCrypt container, and testing generated plugins on held-out processes.
 
 ## Limitations
 

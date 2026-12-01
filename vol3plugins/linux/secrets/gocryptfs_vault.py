@@ -1,4 +1,4 @@
-"""gocryptfs vault checks for the keys a gocryptfs process keeps LIVE in memory.
+"""Check keys recovered from process memory against a gocryptfs vault.
 
 gocryptfs derives two keys from the master key with HKDF-SHA256 (empty salt):
 
@@ -463,7 +463,7 @@ def content_block0(file_bytes, nonce_len):
 
 
 def prove_content_key(decrypt, block0, key):
-    """Block 0 plaintext when ``key`` opens it, else None.
+    """Return the plaintext of block 0 if ``key`` authenticates it, or ``None``.
 
     ``decrypt(key, nonce, ciphertext, tag, aad)`` returns the plaintext or None on a bad
     tag (``aes.gcm_decrypt``, ``chacha.xchacha20_poly1305_decrypt``); ``block0`` is

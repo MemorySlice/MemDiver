@@ -1,4 +1,4 @@
-"""Human-facing report/text builders for MemDiver.
+"""Format MemDiver analysis results as text reports.
 
 Relocated from the engine/ compute modules (nsweep, candidate_stats,
 auto_floor) so wording, markdown structure, and plotly HTML/titles live at

@@ -1,9 +1,7 @@
 # app/
 
-The **application / producer layer** — surface-agnostic services shared by every
-MemDiver surface (the Python library, the CLI, the FastAPI web app, and the MCP
-server). Relocated from `mcp_server/` in the presentation-separation refactor so
-no surface owns the compute.
+The Python library, CLI, FastAPI backend, and MCP server share the analysis
+services in `app/`.
 
 ## What a producer is
 
@@ -94,8 +92,7 @@ surface's remedy wording (CLI flags vs. MCP parameters) lives in its own present
 ## Parity
 
 `app/capabilities.py` records which surfaces are wired to each producer, and the
-`test_cross_surface_capability_parity` ratchet holds every capability to every
-in-scope surface (`library`, `cli`, `web`, `mcp`) except a documented, non-stale
-set of gaps. For the **library** surface, "wired" means *re-exported through the
-public `memdiver.services` facade* — not merely importable from a deep
-`memdiver.app.*` module.
+`test_cross_surface_capability_parity` test checks that each capability is
+available through the library, CLI, web app, and MCP server, subject to the
+documented gaps. The library exposes a capability by re-exporting it from
+`memdiver.services`.

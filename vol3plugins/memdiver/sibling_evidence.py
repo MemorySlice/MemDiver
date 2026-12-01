@@ -1,4 +1,4 @@
-"""Fork-lineage evidence of one process, read from a Linux image (both sibling hosts call it).
+"""Read Linux kernel evidence of a process's fork lineage.
 
 ``memdiver.page_sharing --group`` and MemDiver's ``image.siblings`` read the evidence of
 :mod:`.sibling_shape` here, so both feed the one rule the same facts:

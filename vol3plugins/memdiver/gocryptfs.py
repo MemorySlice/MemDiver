@@ -1,4 +1,4 @@
-"""``memdiver.gocryptfs.GocryptfsKeys``: the live keys of a mounted gocryptfs vault, proven.
+"""Recover gocryptfs keys from process memory and check them against the mounted vault.
 
 Usage::
 
@@ -50,7 +50,7 @@ def is_gocryptfs_process(name: str) -> bool:
 
 
 def _ranges(sections):
-    """``(start, end)`` pairs of ``(start, size)`` sections (``None`` stays ``None``)."""
+    """Convert ``(start, size)`` sections to ``(start, end)`` ranges, passing through ``None``."""
     return None if sections is None else [(start, start + size) for start, size in sections]
 
 

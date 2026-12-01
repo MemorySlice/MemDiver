@@ -2,9 +2,10 @@
 
 Each claim ID identifies a pytest test. Most plugin results are checked
 against guest tool output or the ground truth recorded before capture.
-Other checks use build-time key logs or compare results across processes.
-The addresses and verdict labels in ``samples.json`` are regression references
-that MemDiver recorded at build time.
+Other checks compare results with key logs from sample generation or with
+results from other processes. The addresses and verdict labels in
+``samples.json`` are regression references that MemDiver recorded when it
+created the samples.
 
 The committed sample data needs no corpus setting. Set
 ``MEMDIVER_SECRETS_CORPUS`` to run checks against the capture corpus. The claim

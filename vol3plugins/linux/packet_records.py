@@ -1,4 +1,4 @@
-"""Packet records: every packet a proven key authenticated, for export (``packet_export``).
+"""Build export records for packets authenticated by a recovered key.
 
 Collected NEXT TO the ``residue_proof`` proofs, never instead of them, from the SAME match
 generators (:meth:`ResidueSearch.mode_a_matches`, :meth:`ResidueSearch.pair_matches`,
@@ -36,7 +36,7 @@ def key_fingerprint(key):
 
 def packet_record(protocol, mode, form, fingerprint, va, seq, tag, tag_offset, plaintext,
                   plaintext_status, wire, **fields):
-    """One packet record (the layout is in the module doc)."""
+    """Store the fields for one authenticated packet."""
     record = {"protocol": protocol, "mode": mode, "form": form, "key_fingerprint": fingerprint,
               "va": va, "phys": None, "layer": None, "seq": seq, "tag": bytes(tag),
               "tag_offset": tag_offset, "plaintext": bytes(plaintext),

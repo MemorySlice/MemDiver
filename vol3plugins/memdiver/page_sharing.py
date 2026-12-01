@@ -1,4 +1,4 @@
-"""``memdiver.page_sharing.PageSharing``: which pages of a process can hold a per-instance secret.
+"""Classify process pages by physical-frame sharing to identify where per-instance keys may reside.
 
 Usage::
 

@@ -239,19 +239,12 @@ def find_vol3_launcher(
 def resolve_launcher(
     *, vol_bin: Optional[str] = None, vol_python: Optional[str] = None,
 ) -> Optional[Vol3Launcher]:
-    """The launcher for an explicit request, falling back to the environment.
+    """Resolve the Volatility launcher for a request.
 
-    The parameter form of :func:`find_vol3_launcher`, and the entry point every
-    surface uses. *vol_bin* / *vol_python* are the first-class equivalents of
-    :data:`VOL3_BIN_ENV` / :data:`VOL3_PYTHON_ENV` and BEAT them, because an
-    environment variable is not a channel a web request or an MCP tool call
-    has: leaving launcher selection env-only would mean the "point me at my own
-    vol.py" requirement was satisfiable from the shell alone.
-
-    An explicit *vol_bin* that does not exist resolves to ``None`` rather than
-    falling back to ``PATH`` -- honouring a request INCLUDING its failure is
-    what keeps a report header truthful, exactly as
-    :func:`find_vol3_launcher` already does for the env var.
+    The explicit *vol_bin* and *vol_python* options take precedence over
+    :data:`VOL3_BIN_ENV` and :data:`VOL3_PYTHON_ENV`. Without *vol_bin*, use :func:`find_vol3_launcher`
+    with the optional Python override. A missing explicit *vol_bin* returns ``None``
+    without searching ``PATH``.
     """
     if vol_bin:
         return _launcher_for_path(

@@ -152,7 +152,7 @@ class PairingResult:
 
     ``ok`` is True only when the keylog and the capture share at least one
     ``client_random``. ``keylog_only`` / ``pcap_only`` are kept so a mismatch
-    report can name both sides instead of just saying "no".
+    report can identify both sides of the comparison.
     """
 
     ok: bool

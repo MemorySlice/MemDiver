@@ -67,7 +67,7 @@ STRING_K_KEX = ("sntrup761x25519-sha512", "sntrup761x25519-sha512@openssh.com",
 
 
 def backend():
-    """Which implementation runs (always hashlib from the standard library)."""
+    """Report the standard-library ``hashlib`` backend."""
     return "pure-python"
 
 

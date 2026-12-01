@@ -1,4 +1,4 @@
-"""Key-finder producers: list the finders, scan a dump with them.
+"""List available key finders and use them to scan a dump.
 
 The ``keyfinders.*`` capabilities. A key finder recognises key material by its
 structure (an expanded AES schedule, an RSA private key, ...) with no ground

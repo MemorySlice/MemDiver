@@ -1,4 +1,4 @@
-"""Which Go heap slots are reachable from the module's globals, and how.
+"""Trace Go heap slots reachable from module globals.
 
 The roots are the pointer words of ``.data`` and ``.bss``, read from the
 module's ``gcdatamask`` / ``gcbssmask`` (one bit per word, exactly what

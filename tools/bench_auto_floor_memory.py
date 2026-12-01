@@ -583,7 +583,7 @@ def render_terminal(result: BenchResult, verdict: Verdict) -> str:
 
 
 def run_self_test() -> int:
-    """Exercise the instrumentation on a tiny case; measure nothing real."""
+    """Check the instrumentation with a small synthetic case."""
     assert rss_unit_divisor("Darwin") == 1, "macOS ru_maxrss is in BYTES"
     assert rss_unit_divisor("Linux") == 1024, "Linux ru_maxrss is in KILOBYTES"
     assert rss_unit_divisor("FreeBSD") == 1024

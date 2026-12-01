@@ -2,7 +2,7 @@
 
 ## Introduction
 
-This document gives a step-by-step procedure for checking MemDiver's Volatility 3 plugins and its key-recovery pipeline against small, public process captures. Each check compares the keys a plugin extracts from memory with a ground truth that was recorded independently, at capture time, from the program itself.
+Use these samples to check the Volatility 3 plugins and the MemDiver pipeline. The programs logged their keys when the samples were captured. The tables below compare those keys with the values MemDiver recovers.
 
 The samples are Memory Slice (`.msl`) captures of four programs: two `gocryptfs` sessions, a libssh and a wolfSSH client, and two `wireguard-go` peers, plus the packet captures of the two `wireguard-go` runs the slices come from. The slices are cut down to the memory regions that hold the keys, so the whole directory is 3.0 MB and ships with the repository. The guide shows the expected output of every plugin, a table comparing each extracted key with its ground truth, two ways to put the recovered keys to use, and how MemDiver finds the gocryptfs key without being given it.
 

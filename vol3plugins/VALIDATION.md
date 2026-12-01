@@ -1,20 +1,20 @@
-# MemDiver Volatility 3 Plugins: Validation Guide
+# MemDiver Volatility 3 Plugin Validation
 
 ## Introduction
 
-This document gives a step-by-step procedure for checking MemDiver's Volatility 3 plugins on full memory images and process dumps. Each check compares the keys a plugin extracts from memory with a ground truth recorded independently on the live system, and then puts the keys to use: decrypting captured traffic, opening an encrypted container, or proving a synthesized plugin on a dump it never saw.
+This guide shows how the plugins were checked on full memory images and process dumps. Each example identifies the capture, explains how the reference was obtained, and shows the command and result. Where the guest logged keys, the guide compares those keys with the plugin output. Other checks use authenticated packet decryption, encrypted containers, or cryptographic state in the capture.
 
-The guide has eight entries. Entries 1 to 4 are practical scenarios: one LiME image of an Ubuntu 24.04 guest (kernel 6.8.0-136-generic, x86_64), the packet capture or container taken from the same guest, and the guest's own record of the planted secrets. Entries 5 to 8 cover plugin synthesis: keys are found without being given, proven from memory alone, turned into a generated Volatility 3 plugin, and that plugin is run on a held-out process or dump. Synthesis needs no packet capture and no keylog; where a capture exists it is used only for the outside check.
+Examples 1–4 use three LiME images of an Ubuntu 24.04 guest (kernel 6.8.0-136-generic, x86_64). The SSH and kernel WireGuard examples use v2f, wireguard-go uses v2g, and the encrypted volumes use v2b. Examples 5–8 test plugin synthesis on Linux and Windows. Each generated plugin is then tested on a process or dump reserved for validation.
 
-Ground-truth keys are shown as 16-hex fingerprints, the first 16 hex digits of the SHA-256 of the key bytes (MemDiver's `key_id`), never in full. The full values of the lab keys are in the published `secrets.json` files. Every key column of the output blocks below was rewritten the same way; all other text is verbatim and trimmed with `...` where long.
+The tables and output excerpts identify lab keys by the first 16 hexadecimal digits of their SHA-256 hash (MemDiver's `key_id`). Where the capture logged full lab keys, the corresponding `secrets.json` contains those values. The excerpts use `...` where output was shortened.
 
-All outputs come from real runs with Volatility 3 Framework 2.27.0, MemDiver 1.3.0 and Wireshark/TShark 4.6.10. The data is published on Zenodo in two records: the Linux images with their symbol files, packet captures and ground truth, the wireguard-go process dumps and the SSH slices (`<ZENODO_DOI_LINUX>`), and the Windows 10 image, minidumps and symbol file (`<ZENODO_DOI_WINDOWS>`). The short reference walk-through on the in-repo samples is [samples/README.md](../samples/README.md); the full validation suite and its results are described in [docs/vol3/VALIDATION.md](../docs/vol3/VALIDATION.md).
+The recorded runs used Volatility 3 Framework 2.27.0, MemDiver 1.3.0 and Wireshark/TShark 4.6.10. The Linux and redacted Windows datasets were prepared for separate Zenodo records. The record identifiers in this guide are placeholders pending verified public links. For examples you can run with files in the repository, see the [bundled samples](../samples/README.md). For the automated checks, see the [validation suite and results](../docs/vol3/VALIDATION.md).
 
 ---
 
 ## Sample Artifacts
 
-The Linux captures (v2b, v2f, v2g) are LiME images of a 4 GiB QEMU guest, acquired with [LEMON](https://github.com/eurecom-s3/lemon). They share one kernel and one symbol file, generated with dwarf2json from the kernel's debug `vmlinux`. The Windows set is a full physical image of a Windows 10 22H2 x64 system, acquired with winpmem, plus minidumps of four `ssh.exe` processes taken from the same running system.
+The Linux captures (v2b, v2f, v2g) are LiME images of a 4 GiB QEMU guest, acquired with [LEMON](https://github.com/eurecom-s3/lemon). They share one kernel and one symbol file, generated with [dwarf2json](https://github.com/volatilityfoundation/dwarf2json) from the kernel's debug `vmlinux`. The Windows set is a full physical image of a Windows 10 22H2 x64 system, acquired with [WinPmem](https://github.com/Velocidex/WinPmem), plus minidumps of four `ssh.exe` processes taken from the same running system.
 
 | Entry | Artifact | Filename | Size | SHA-256 (short) |
 |-------|----------|----------|------|-----------------|
@@ -51,7 +51,7 @@ The Linux captures (v2b, v2f, v2g) are LiME images of a 4 GiB QEMU guest, acquir
 | 8b | Held-out slice | `S_libssh_r5_client_pid15.small.msl` | 655 KB | `01d2aaf8d9f1cb7e` |
 | 8b | Ground truth of the held-out session | `S_libssh_r5/gt.json` | 1.9 KB | `9b2475b240d02530` |
 
-Sizes are those of the uncompressed files; the records ship `.xz` copies and a `SHA256SUMS` for both forms. In the published Linux images one word of an SSH authorised-key comment was overwritten with a filler of the same length; the overwritten ranges and both hashes are in each `.meta.json` (`redactions`, `dump_sha256_as_acquired`). The Windows files were redacted the same way (same-length overwrites of identity strings, credentials and host keys, never of the `ssh.exe` key material); `REDACTION.md` in the Windows record (`<ZENODO_DOI_WINDOWS>`) lists every range. No plugin output below depends on the overwritten bytes.
+Sizes are those of the uncompressed files; the records ship `.xz` copies and a `SHA256SUMS` for both forms. In the Linux images prepared for release one word of an SSH authorised-key comment was overwritten with a filler of the same length; the overwritten ranges and both hashes are in each `.meta.json` (`redactions`, `dump_sha256_as_acquired`). The Windows files were redacted the same way (same-length overwrites of identity strings, credentials and host keys, never of the `ssh.exe` key material); `REDACTION.md` in the Windows record (`<ZENODO_DOI_WINDOWS>`) lists every range. No plugin output below depends on the overwritten bytes.
 
 For the Linux images, point `-s` at a directory that holds the symbol file as `linux/<stem>.json`, not at the download folder itself (it also holds JSON files that are not symbol tables):
 
@@ -63,6 +63,8 @@ mkdir -p symbols/linux && ln -s "$PWD/<stem>.isf.json" symbols/linux/<stem>.json
 ---
 
 ## 1. SSH Session Keys (`memdiver.ssh`)
+
+[C-SSH8 (TShark MAC verification)](../tests/test_vol3plugins_corpus_gate.py#L6704)
 
 ### Ground Truth
 
@@ -80,7 +82,7 @@ For the two chacha20-poly1305 connections no session key was logged (`session_ke
 
 ### Running the Plugin
 
-Without `--pid` or `--comm`, the Wireshark export scans every process that holds an SSH identification string or KEX name:
+When neither `--pid` nor `--comm` is set, the plugin checks each process for an SSH identification string or key exchange (KEX) name before analysing it.
 
 ```bash
 # SSH session keys of every process, plus a Wireshark SSH key log
@@ -220,6 +222,8 @@ The demo decrypts 57 messages of the OpenSSH connection and 55 of the Dropbear c
 
 ## 2. wireguard-go (`memdiver.wireguard_go`)
 
+[C-WGGO3 (image and packet checks)](../tests/test_vol3plugins_corpus_gate.py#L6781)
+
 ### Ground Truth
 
 Capture v2g runs only userspace WireGuard: two `wireguard-go` processes (pids 8068 and 8080, commit `f333402bd9cb`, go1.25.14) in two network namespaces, joined by a veth underlay with a preshared key on the tunnel. The initiator pinged its peer through the tunnel for about 14 minutes, long enough for seven handshakes (one rekey every two minutes). tcpdump captured the underlay into `wggo_gtgvA.pcap` (1675 packets).
@@ -254,7 +258,7 @@ PID	Process	Kind	Key	Peer	Slot	LocalIndex	RemoteIndex	...	Proven	Detail
 8080	wireguard-go	receive	sha256:6898724fcc1b58ac	sha256:f9f259126219213c	previous	0x535fb2fb	0x44a10e5e	...	oracle:packet-residue	...
 ```
 
-Each send key of one process is the receive key of the other, with mirrored indices. Transport keys are proven by `packet-residue`: the key opens a ChaCha20-Poly1305 packet still in the process's buffers.
+The send key in one process matches the receive key in the other, with the indices reversed. A `packet-residue` result means the key authenticated a ChaCha20-Poly1305 packet still in the process's buffers.
 
 ### Validation of Extracted Keys
 
@@ -339,6 +343,8 @@ r=d('wggo_gtgvA.pcap', json.load(open('out/wireguard_go.wg-transport.json'))); p
 
 ## 3. VeraCrypt Container (`linux.dmcrypt`)
 
+[C-MOUNT1 (container and file checks)](../tests/test_vol3plugins_corpus_gate.py#L2733) · [Mount verification script](../tools/vol3_capture/mount_proof.sh)
+
 ### Ground Truth
 
 Capture v2b holds three dm-crypt devices; this entry uses the VeraCrypt one. The guest created a 64 MiB VeraCrypt container (`veracrypt.hc`: AES, SHA-512, FAT), opened it with `cryptsetup open --type tcrypt --veracrypt` on `/dev/loop2` as `/dev/mapper/gt_veracrypt`, mounted it and wrote three text files and a 64 KiB blob into it. Before the dump the guest recorded `dmsetup table --showkeys` and the volume key in `secrets.json` (`dmcrypt[]` entry `gt_veracrypt`: `cipher`, `key_bytes`, `volume_key_hex`, `dm_table_showkeys`; the passphrase field `passphrase` is never used here). After the dump the container itself was exported to `<stem>.containers.tar`, together with `samples.sha256`, the SHA-256 of every planted file.
@@ -357,7 +363,7 @@ vol -q -p "$(memdiver vol3 plugin-dir)" -s symbols --offline -f ubuntu-24.04-sec
     -o out linux.dmcrypt --export dmsetup --verbose
 ```
 
-The run took 91 s (columns `UUID`, `Offset(V)`, `Driver` and `Detail` omitted):
+The run took 91 s. The excerpt omits `UUID`, `Offset(V)`, `Driver` and `Detail`.
 
 ```
 Name	DM	Target	Cipher	IV	SectorSize	Device	KeySize	Key	Source	Oracle	Status	O2	O3
@@ -430,6 +436,8 @@ All four files match the SHA-256 values the guest wrote at capture time. Unmount
 
 ## 4. Kernel WireGuard (`linux.wireguard`)
 
+[C-WG5 (traffic packet checks)](../tests/test_vol3plugins_corpus_gate.py#L6753)
+
 ### Ground Truth
 
 Capture v2f also runs kernel WireGuard: interface `wg0` in two network namespaces (`gtwgA`, `gtwgB`) with a preshared key, pinging through the tunnel with rekeys, and a third peer at 192.0.2.1 that never answers, so one handshake was in flight when the image was taken. tcpdump captured the underlay into `wg_gtvethA.pcap` (1837 packets). The guest recorded both devices with `wg show all dump` into `secrets.json` (`wireguard`, and the private keys and preshared key in `keys[]`).
@@ -442,7 +450,7 @@ vol -q -p "$(memdiver vol3 plugin-dir)" -s symbols -f ubuntu-24.04-secrets-x86-4
     -o out linux.wireguard.WireGuard --export keylog
 ```
 
-The run took 116 s (columns `ListenPort`, `Endpoint`, `AllowedIPs`, `Birthdate`, `Valid` and `Offset(V)` omitted):
+The run took 116 s. The excerpt omits `ListenPort`, `Endpoint`, `AllowedIPs`, `Birthdate`, `Valid` and `Offset(V)`.
 
 ```
 Interface	NetNS	LocalPrivate	LocalPublic	Peer	PSK	Ephemeral	HandshakeState	Slot	LocalIndex	RemoteIndex	Initiator	SendKey	RecvKey	Status	Verified
@@ -524,6 +532,8 @@ r=d('wg_gtvethA.pcap', json.load(open('out/wireguard.wg-transport.json'))); prin
 
 ## 5. Windows Full Image: Discovery and Synthesis without Process Dumps
 
+[C-XOS3 (image-only synthesis and held-out verification)](../tests/test_vol3plugins_corpus_gate.py#L6850)
+
 ### Ground Truth
 
 The Windows set comes from one running Windows 10 22H2 x64 system with four OpenSSH_for_Windows 9.5p1 `ssh.exe` clients connected to a throwaway server. The live system recorded, per session, the PID (from `Win32_Process` creation times) and the negotiated algorithms from `ssh -v`: `curve25519-sha256`, `chacha20-poly1305@openssh.com` in both directions. No keylog was captured. The reference keys are therefore fingerprints of keys proven independently on each process: `memdiver.ssh` on each minidump, each key re-checked by decrypting a captured packet residue with the `cryptography` library (a valid Poly1305 tag), and a copy of each key with one bit flipped must prove nothing.
@@ -535,7 +545,7 @@ The Windows set comes from one running Windows 10 22H2 x64 system with four Open
 | 3 | 6128 | 766da1de1013615f | 3ae7942418be3ed8 |
 | 4 | 5996 | d38a73607600dc7e | 9e5aa05dbebddd40 |
 
-This entry uses only the full image. Nothing tells the tool which program it is looking at or what a key looks like; the only input is the process name.
+This example selects processes by name from the full image. Discovery uses the selected processes as input for both candidate generation and verification.
 
 ### Running Discovery and Synthesis
 
@@ -548,7 +558,7 @@ memdiver vol3 discover --image win10_x64.raw -s symbols \
     --comm ssh.exe --case case --synthesize win10_img --hold-out 5996 --json -o discover_image.json
 ```
 
-The run took 129 s. Progress goes to stderr; the result is in the JSON:
+The run took 129 s. The command prints progress to standard error and writes the result as JSON.
 
 ```
 22:52:11 memdiver.engine.consensus WARNING virtual_address alignment compared 22716416 bytes per dump; 17522688 bytes (16.2% of the input) were present in some dumps but not all and were not compared.
@@ -594,9 +604,11 @@ It proves both keys of PID 5996 by `packet-residue` at `0x17763d4cc40` and `0x17
 
 ## 6. Windows Process Dumps: Synthesis from Three Minidumps
 
+[C-XOS2 (held-out minidump)](../tests/test_vol3plugins_corpus_gate.py#L6201) · [C-XOS2 (same plugin on the image)](../tests/test_vol3plugins_corpus_gate.py#L6261)
+
 ### Ground Truth
 
-This entry uses the four `ssh.exe` minidumps of the same system and the reference keys of entry 5.
+This check uses the four `ssh.exe` minidumps from the Windows system in example 5. It uses the same reference key fingerprints.
 
 ### Running the Plugins
 
@@ -654,6 +666,8 @@ On the minidump the plugin returns two rows (Scope `msl:5996`, 36 s), on the ima
 ---
 
 ## 7. Linux Full Image: Sibling Processes and a Second Capture
+
+[C-DISC1 (held-out process and second image)](../tests/test_vol3plugins_corpus_gate.py#L5738)
 
 ### Ground Truth
 
@@ -715,7 +729,7 @@ KeyOffset        Key               Len Proven                Scope          Deta
 ...
 ```
 
-The run took 10 s and returned 24 rows (each AES key at two addresses, each HMAC key at one).
+The run on v2c took 10 s and returned 24 rows. It found each AES key at two addresses and each HMAC key at one.
 
 ### Validation of Extracted Keys
 
@@ -737,9 +751,11 @@ The same procedure with `--comm dropbear --residue` (four Dropbear sessions, 16 
 
 ## 8. Linux Process Dumps: Synthesis from N Memory Slices
 
-This entry starts from process dumps instead of a full image: one dump per run, several runs of the same program. Two programs are covered, both on Linux arm64.
+These two checks use Linux arm64 process dumps from separate runs of wireguard-go and libssh.
 
 ### 8a. wireguard-go, Five Runs per Role
+
+[C-WGGO4 (discovery)](../tests/test_vol3plugins_corpus_gate.py#L7125) · [C-WGGO4 (held-out run)](../tests/test_vol3plugins_corpus_gate.py#L7159)
 
 #### Ground Truth
 
@@ -800,6 +816,8 @@ KeyOffset     Key               KeyLength Proven                Detail          
 | Proof | none given | `oracle:packet-residue` on every row | Yes |
 
 ### 8b. libssh Client, Five Sessions
+
+[C-DISC2 (discovery)](../tests/test_vol3plugins_corpus_gate.py#L7019) · [C-DISC2 (held-out slice)](../tests/test_vol3plugins_corpus_gate.py#L7047)
 
 #### Ground Truth
 

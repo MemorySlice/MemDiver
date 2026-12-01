@@ -1,4 +1,4 @@
-"""RunDiscovery and DatasetScanner - navigate directory structure to find runs and dumps."""
+"""Find experiment runs, dumps, and packet captures in a dataset directory."""
 
 import logging
 import os
@@ -297,22 +297,17 @@ class RunDiscovery:
 
     @staticmethod
     def find_capture_for(path: Union[str, Path]) -> Tuple[Optional[Path], str]:
-        """Locate the capture that belongs to ONE dump (or run directory).
+        """Find the packet capture associated with a dump or run directory.
 
-        The public entry point onto :meth:`_find_capture`, for callers that hold
-        a *dump* path rather than a run directory. A file is normalised to its
-        parent directory and a directory is used as-is; the probe itself --
-        ``meta.capture``, then ``run_data/`` x :data:`CAPTURE_FILENAMES`, then
-        the sibling globs -- is :meth:`_find_capture`'s, unchanged, so a dump
-        and its run agree on which capture is theirs by construction.
+        A dump path resolves to its parent directory. For either input,
+        :meth:`_find_capture` checks ``meta.capture``, known filenames under
+        ``run_data/``, and then the sibling capture patterns.
 
-        Returns the same three-state ``(path, status)`` pair
-        (``"present"`` / ``"absent"`` / ``"unreadable"``), and never raises: the
-        caller's job is to render "no capture for this dump" as a typed row, not
-        to have the pairing pass abort on one directory.
+        Return ``(path, status)``, where the status is ``"present"``,
+        ``"absent"``, or ``"unreadable"``.
 
-        Used by ``app.tools_pipeline.locate_field_across_pairs`` to give each
-        dump of an N-dump search a needle from ITS OWN capture.
+        The multi-dump search uses this method to obtain each dump's search
+        value from its corresponding packet capture.
         """
         # Both calls normalise the SAME input, so they agree on the run dir by
         # construction -- passing the already-normalised ``run_path`` instead

@@ -1,8 +1,7 @@
 # Adding a pipeline stage
 
-The end-to-end pipeline in `app/pipeline/pipeline_runner.py` is composed from an
-ordered **stage registry** rather than a hardcoded sequence. You can add or
-insert a stage without editing `run_pipeline`'s body.
+The pipeline in `app/pipeline/pipeline_runner.py` runs stages in registry order.
+To add a stage, register it at the point where its inputs are available.
 
 ## The `Stage` contract
 

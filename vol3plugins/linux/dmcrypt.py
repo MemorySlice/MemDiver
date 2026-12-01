@@ -1,4 +1,4 @@
-"""``linux.dmcrypt`` -- active dm-crypt devices and their volume keys, proven from memory alone.
+"""List active dm-crypt devices and verify their volume keys against evidence in memory.
 
 Walk
 ----
@@ -156,7 +156,7 @@ KEY_PATH_KEYS = frozenset({
 
 @dataclass
 class KernelLayout(IsfLayout):
-    """vmlinux struct offsets the walk needs (``"type.member" -> offset``) and a few sizes.
+    """Read the vmlinux member offsets and structure sizes needed for the device walk.
 
     ``sources[key]`` is ``isf`` (vmlinux symbol table), ``table`` (``dm_core`` of the offset
     table / ``--offsets``) or ``default`` (the LP64 6.8 guess).  A bare ``KernelLayout()`` (unit

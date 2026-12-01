@@ -414,7 +414,7 @@ class DumpTruth:
 
     @property
     def truth_is_known(self) -> bool:
-        """Return true when the keylog parsed cleanly, so a zero really means zero."""
+        """Return whether the key log parsed successfully, including an empty log."""
         return self.keylog_status == KEYLOG_STATUS_OK
 
     def to_dict(self) -> dict:

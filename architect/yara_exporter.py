@@ -1,4 +1,4 @@
-"""YaraExporter - export patterns as YARA rules."""
+"""Export byte patterns as YARA rules."""
 
 import logging
 import re

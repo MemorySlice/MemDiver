@@ -1,4 +1,4 @@
-"""Which reduction a pipeline run uses: the automatic method choice.
+"""Choose a reduction method for a pipeline run.
 
 A run names its method (``positional``, ``windows_heap``, ``go_heap``,
 ``scudo``) or leaves it to this module (``auto``, the default on every

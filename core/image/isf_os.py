@@ -1,4 +1,4 @@
-"""Which operating system an ISF profile describes, read cheaply from its ``metadata``.
+"""Identify the operating system from an ISF profile's metadata.
 
 A Volatility ISF names its OS by a block inside ``metadata``: ``linux`` (a banner), ``windows``
 (the kernel PDB: ``database``, ``GUID``, ``age``) or ``mac``. vol3 writes the top-level keys

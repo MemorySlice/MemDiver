@@ -1,4 +1,4 @@
-"""Windows x64 processes of a full memory image as MemDiver scan targets (the ``--pid`` adapter).
+"""Select Windows x64 process scan targets from a full memory image.
 
 :func:`process_scope.targets` dispatches here when :func:`process_scope.kernel_os` says
 ``windows``. A process becomes the same :class:`process_scope.Target` the Linux path builds:

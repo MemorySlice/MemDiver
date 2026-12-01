@@ -76,7 +76,7 @@ def _aes_purepy_forced() -> bool:
 
 @lru_cache(maxsize=1)
 def _aes_probe_cryptography():
-    """Import ``cryptography`` once; ``None`` when it is missing or broken."""
+    """Import ``cryptography`` once and return ``None`` if the import fails."""
     try:
         from cryptography.exceptions import InvalidTag
         from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
@@ -987,7 +987,7 @@ def _aes_xts_alpha_power(t: int, power: int) -> int:
 
 
 def dm_decrypt_block(key, spec: str, iv_sector: int, unit, block_index: int) -> bytes:
-    """Decrypt only block ``block_index`` (16 bytes) of a dm-crypt unit: the cheap prefilter.
+    """Decrypt one 16-byte block of a dm-crypt unit for the preliminary check.
 
     Equal to ``dm_decrypt_unit(...)[16 * block_index: 16 * block_index + 16]``.  XTS uses the
     tweak ``E_key2(IV) * alpha^block_index`` (IV from any supported generator, so

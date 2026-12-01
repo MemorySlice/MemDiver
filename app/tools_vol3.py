@@ -1,10 +1,9 @@
-"""Volatility 3 producers: plugin catalogue, describe, run, annotate, query.
+"""List, describe, and run Volatility 3 plugins, and annotate or query their results.
 
-The ``vol3.*`` capabilities (plan T2.2). Thin, surface-agnostic wrappers over
-:mod:`memdiver.engine.vol3_runner` and the case data lake. Each returns a
-:class:`ServiceResult` with a plain-JSON payload and RAISES a
-:class:`CapabilityError` on bad input; Volatility 3 itself loads lazily (the
-``memdiver[image]`` extra).
+These services use :mod:`memdiver.engine.vol3_runner` and the case data lake.
+They return a :class:`ServiceResult` with a JSON-compatible payload and raise
+:class:`CapabilityError` for invalid input. Volatility 3 is loaded on demand
+from the ``memdiver[image]`` extra.
 
 A run executed with ``case_dir`` is registered as the Parquet table
 ``vol3__<os>_<plugin>`` carrying the standard columns (``addr``/``size``/

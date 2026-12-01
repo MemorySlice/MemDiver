@@ -830,41 +830,21 @@ def verify_vol3_plugin(
     key_material: Optional[Dict[str, Any]] = None,
     on_source: Optional[Callable[[Any], None]] = None,
 ) -> Dict[str, Any]:
-    """RUN a MemDiver-emitted Volatility3 plugin over N dumps, and say who ran it.
+    """Run a generated Volatility 3 plugin on the supplied dumps and report the runner.
 
     The single implementation behind the CLI ``verify-plugin`` command, the HTTP
     ``POST /api/scan/verify-plugin`` route, the MCP ``verify_vol3_plugin`` tool
     and ``memdiver.services.verify_vol3_plugin``.
 
-    This is the Volatility3 half of what :func:`scan_yara_rule` did for YARA,
-    and it exists because "the suite is green" was never evidence about an
-    emitted plugin: for most of this repo's life such a plugin was checked only
-    by ``ast.parse`` and substring assertions over its generated text, so one
-    that could not be imported passed everything. Both engine modules that fix
-    that — :mod:`engine.vol3_verify` (in-process) and
-    :mod:`engine.vol3_subproc` (a real ``vol`` launcher) — were reachable from
-    no surface at all until this producer.
+    In-process mode loads the plugin through Volatility's plugin interface,
+    checks its requirements, and runs it against the selected MemDiver byte
+    view. It can read the virtual address space of an MSL capture directly.
+    Subprocess mode runs the plugin through the selected ``vol`` launcher,
+    where Volatility builds its own layers. The default ``"auto"`` mode tries
+    in-process verification first and falls back to the launcher.
 
-    **The two runtimes answer different questions**, which is why *mode*
-    defaults to ``"auto"`` rather than to either one:
-
-    * ``"in_process"`` execs the plugin's source, constructs it through
-      Volatility3's own ``PluginInterface.__init__`` (running the real
-      ``unsatisfied()`` requirement gate) and scans bytes MemDiver projected.
-      It is the only runtime that can address a container: it can be handed the
-      ``.msl``'s ``vas`` view directly.
-    * ``"subprocess"`` runs ``vol -p <dir> -f <dump> <module>.<Class>`` against
-      whichever Volatility3 the operator points at — the way a user actually
-      runs a plugin, and frequently a different framework version from
-      MemDiver's own.
-    * ``"auto"`` prefers IN-PROCESS and falls back to the launcher.
-
-    Point *vol_bin* / *vol_python* at a specific launcher and interpreter. They
-    are first-class parameters, not just the :data:`engine.vol3_subproc.VOL3_BIN_ENV`
-    / ``VOL3_PYTHON_ENV`` env vars, and they BEAT them — an environment variable
-    is not a channel an HTTP body or an MCP tool call has, so env-only
-    configuration would leave "let me use my own vol.py" reachable from the
-    shell alone.
+    Explicit ``vol_bin`` and ``vol_python`` values take precedence over the
+    corresponding environment variables.
 
     Args:
         dump_paths: The dumps to run the plugin over. Rows come back in THIS

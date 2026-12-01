@@ -1,20 +1,10 @@
 # PCAP verification oracle
 
-The [oracle interface](interface.md) covers *bring-your-own* oracles — untrusted
-Python scripts you write. This page covers the **first-party pcap oracle**: a
-trusted, built-in oracle that proves a recovered key actually decrypts a **real
-captured TLS session**.
-
-Instead of asking "does this candidate equal a known key?", the pcap oracle asks
-the stronger question: *does deriving record keys from this candidate and
-AEAD-decrypting the captured records succeed?* A candidate that decrypts a real
-record on the wire is a key beyond doubt — the headline proof of the Phase-1
-"recover a key and prove it decrypts traffic" workflow.
-
-It supports TLS 1.3, TLS 1.2 GCM, and older TLS 1.2 CBC sessions. Because the
-oracle is first-party code (not a user script), it runs **without** the
-untrusted-oracle sandbox — the capture is only ever parsed as data, never
-executed.
+The built-in pcap oracle checks a candidate against captured TLS records. It
+derives the record keys and tests whether they authenticate and decrypt the
+records. It supports TLS 1.3, TLS 1.2 GCM, and TLS 1.2 CBC. MemDiver parses the
+capture as data and runs the built-in oracle outside the sandbox used for
+[user-supplied Python oracles](interface.md).
 
 :::{note}
 The pcap oracle's `dpkt` parser ships in the default `pip install memdiver`, so no

@@ -1,9 +1,8 @@
-"""Volatility 3 plugin-development producers: scaffold, check, write-config, import.
+"""Generate and check Volatility 3 plugins, write configs, and import results.
 
-The ``vol3.*`` development capabilities (plan T2.2 / T2.6). Thin, surface-agnostic
-wrappers over :mod:`memdiver.engine.vol3_runner` and :mod:`memdiver.analysis.case`
-that return a :class:`ServiceResult` with a plain-JSON payload and RAISE a
-:class:`CapabilityError` on bad input. Running plugins lives in ``app/tools_vol3``.
+These services return a :class:`ServiceResult` with a JSON-compatible
+payload and raise :class:`CapabilityError` for invalid inputs. Use
+:mod:`memdiver.app.tools_vol3` to run a plugin.
 
 * :func:`vol3_scaffold_result` — source text of a new, loadable plugin.
 * :func:`vol3_check_result` — does the source load, and which requirements stay

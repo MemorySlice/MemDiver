@@ -1,10 +1,8 @@
 # vol3_capture — plant known secrets before a Linux memory dump
 
-Capture-campaign tooling for the MemDiver "secrets in memory → synthesized
-Volatility 3 plugins" work. It turns any Linux VM memory capture into a
-**labelled** one: a guest-side script plants secrets whose values are known,
-keeps them live while the dump is taken, and writes a ground-truth sidecar
-that the plugins and residency checks are scored against.
+These scripts start workloads with known keys in a Linux guest and keep them
+running while you acquire memory. They write a separate record of the keys
+and workloads for checking the plugins against the capture.
 
 Works with any QEMU/LiME (or LEMON/AVML) acquisition rig:
 

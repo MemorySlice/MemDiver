@@ -1,4 +1,4 @@
-"""The heap-block pipeline methods, declared once.
+"""Register the heap-block methods used by the pipeline and its callers.
 
 A heap-block method (Android Scudo, Windows heap, Go heap) compares heap
 blocks / chunks / slots across runs instead of building a positional

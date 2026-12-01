@@ -52,7 +52,7 @@ def backend() -> str:
 
 
 def _chacha_rounds(state):
-    """The 20 ChaCha rounds (10 column + 10 diagonal double rounds) WITHOUT the final add.
+    """Apply 20 ChaCha rounds without the final addition.
 
     Unrolled into local variables because this is the hot loop of a candidate sweep; each
     four-line group is one quarter round QR(a, b, c, d) of RFC 8439 section 2.1.

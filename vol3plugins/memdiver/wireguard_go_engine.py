@@ -1,4 +1,4 @@
-"""wireguard-go key recovery from one process's memory, proven from memory alone.
+"""Recover and verify wireguard-go keys using the contents of one process's memory.
 
 This module is the analysis behind the ``memdiver.wireguard_go.WireGuardGo`` Volatility 3
 plugin. It works on plain bytes (a :class:`Memory` of ``(virtual address, bytes)`` segments),
@@ -166,7 +166,7 @@ def _pointer(value):
 
 
 class Identity(object):
-    """One static key pair (``Device.staticIdentity``) and every VA where a copy sits."""
+    """A static key pair (``Device.staticIdentity``) and the virtual addresses of its copies."""
 
     def __init__(self, private, public):
         self.private = bytes(private)

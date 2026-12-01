@@ -1,4 +1,4 @@
-"""``memdiver.discover.Discover``: the blind run -- keys PROVEN from memory alone, no ground truth.
+"""Find candidate keys and verify them using evidence in the capture.
 
 Usage::
 

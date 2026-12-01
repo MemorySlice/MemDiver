@@ -1,4 +1,4 @@
-"""dm-crypt sector modes (XTS, CBC) and IV generators for ANY 16-byte block cipher.
+"""dm-crypt sector modes (XTS and CBC) and IV generators for 16-byte block ciphers.
 
 ``linux.dmcrypt`` and the ``xts-fsmagic`` oracle prove AES keys through ``aes.py``'s own
 optimized dm path; this module gives Serpent, Twofish (and any other 128-bit block cipher)
@@ -42,7 +42,7 @@ _BLOCKMODES_CAPI = re.compile(r"^capi:([a-z0-9_]+)\(([a-z0-9_]+)\)-(.+)$")
 
 
 def backend() -> str:
-    """Always ``"pure-python"``: the speed lives in the cipher factory the caller passes in."""
+    """Return ``"pure-python"``. The caller supplies the cipher implementation."""
     return "pure-python"
 
 

@@ -1,4 +1,4 @@
-"""Struct layouts of kernel *modules*, recovered from the kernel's own BTF held in a memory image.
+"""Decode kernel-module structure layouts from BTF in the memory image.
 
 A vmlinux ISF never describes the structs of a loadable module (``wg_peer``, ``crypt_config``
 ...).  A BTF-enabled kernel (``CONFIG_DEBUG_INFO_BTF_MODULES``, v5.11+) keeps them anyway: on

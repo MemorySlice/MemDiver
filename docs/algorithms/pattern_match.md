@@ -24,4 +24,4 @@ provides the candidate windows.
 }
 ```
 
-Three ship out of the box: `boringssl_tls13.json`, `openssl_tls12.json`, `openssh_ssh2.json`.
+MemDiver includes `boringssl_tls13.json`, `openssl_tls12.json`, and `openssh_ssh2.json`.

@@ -8,7 +8,7 @@ No library can resume SHA-512 from a chaining state, so this module carries its 
 FIPS 180-4 compression function; ``backend()`` is therefore always ``"pure-python"``.
 The plain ``hkdf_extract``/``hkdf_expand`` helpers use the standard library's ``hmac``.
 
-The same compression-function trick covers HMAC-SHA256 (``sha256_compress``,
+The same approach applies to HMAC-SHA256 (``sha256_compress``,
 ``hmac_sha256_midstates``, ``pack_state``): OpenSSL/OpenSSH keep the inner and outer SHA-256
 chaining states of a prepared HMAC key as 8 little-endian 32-bit words, so a candidate key is
 proven by finding ``pack_state(inner)``/``pack_state(outer)`` in the process memory.

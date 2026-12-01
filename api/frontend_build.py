@@ -21,7 +21,7 @@ _DEV_HINT = "  For live frontend updates, run npm run dev and open http://127.0.
 
 
 def _package_root() -> Path:
-    """The ``memdiver`` package root — ``frontend/`` sits beside the modules."""
+    """Return the package root that contains ``frontend/``."""
     return Path(__file__).parent.parent
 
 

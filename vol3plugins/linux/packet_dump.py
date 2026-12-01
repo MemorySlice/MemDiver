@@ -1,4 +1,4 @@
-"""``--dump-packets DIR`` / ``--dump-pcap FILE``: shared plumbing (not a plugin itself).
+"""Shared option and export handling for ``--dump-packets DIR`` and ``--dump-pcap FILE``.
 
 ``linux.wireguard``, ``memdiver.wireguard_go`` and ``memdiver.ssh`` collect the packets whose
 authentication tag VERIFIED under a key they report as proven (``secrets.residue_proof``

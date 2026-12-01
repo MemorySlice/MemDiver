@@ -1,4 +1,4 @@
-"""Shared kernel-plugin helpers for the ``linux.*`` secret plugins (not a plugin itself).
+"""Shared memory and symbol helpers for the Linux key recovery plugins.
 
 ``linux.dmcrypt``, ``linux.keyring``, ``linux.fscrypt``, ``linux.ecryptfs``, ``linux.wireguard``
 and ``linux.btf_layouts`` all read the vmlinux ISF the same way and walk the same kernel lists:

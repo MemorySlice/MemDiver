@@ -1,4 +1,4 @@
-"""``memdiver vol3 discover``: the blind run (``discover_keys_result``) from a shell.
+"""Run memory-only key discovery from the command line.
 
 Thin adapter: a sibling group of one image (``--image`` + ``--comm`` / ``--pids`` /
 ``--group``) or N positional dumps -> differential -> memory-only oracle -> proven keys
@@ -101,7 +101,7 @@ def _synth_options(args: argparse.Namespace) -> Dict[str, Any]:
 
 
 def discover_kwargs(args: argparse.Namespace) -> Dict[str, Any]:
-    """Producer kwargs; the producer's defaults stay where a flag was not given."""
+    """Translate explicit flags into keyword arguments for key discovery."""
     kwargs: Dict[str, Any] = {
         "image_path": args.image_path, "isf": args.isf, "comm": args.comm,
         "pids": args.pids, "group": args.group, "include_parent": args.include_parent,

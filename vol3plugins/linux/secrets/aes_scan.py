@@ -1,4 +1,4 @@
-"""Find AES encryption key schedules in raw memory and pair them the way dm-crypt keeps them.
+"""Find AES encryption schedules in memory and pair them using dm-crypt layouts.
 
 Used by ``linux.dmcrypt --nosymbols``: when the device-mapper structures cannot be walked, the
 volume keys are still in physical memory as the ``key_enc`` schedules of the cipher transforms

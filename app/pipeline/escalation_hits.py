@@ -1,4 +1,4 @@
-"""Decide when a pipeline run escalates, and fold the escalation's keys into its hits.
+"""Decide when to search below the brute-force entropy floor and merge verified hits.
 
 Trigger: brute force verified no key, or (with ``expected_keys``, a MINIMUM:
 "at least N keys") fewer DISTINCT keys than that. Copies of one key at several

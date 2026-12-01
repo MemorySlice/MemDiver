@@ -96,7 +96,7 @@ def _distinct(blob):
 
 
 def high_entropy(blob):
-    """Cheap randomness test for keys/hashes: enough distinct byte values for the length."""
+    """Screen keys and hashes by counting distinct bytes."""
     if not blob:
         return False
     need = {8: 6, 12: 9, 16: 11, 20: 13, 24: 15, 32: 19, 48: 26, 64: 33}

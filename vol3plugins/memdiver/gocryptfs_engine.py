@@ -1,4 +1,4 @@
-"""gocryptfs live keys found through Go interface values and proven against a vault (stdlib).
+"""Find gocryptfs keys through Go interface values and verify them against a vault.
 
 gocryptfs keeps both derived keys of a mounted vault behind Go interfaces:
 ``CryptoCore.AEADCipher`` (``cipher.AEAD``, the CONTENT key) and ``EMECipher`` ->

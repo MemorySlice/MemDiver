@@ -110,7 +110,7 @@ PYTYPE_READ_SIZE = PYTYPE_FLAGS_OFFSET + 8
 
 
 class PyLayout(NamedTuple):
-    """Version-dependent facts of one CPython minor (64-bit, default build)."""
+    """Layout parameters for a 64-bit default build of one CPython minor release."""
 
     version: Tuple[int, int]
     arena_size: int

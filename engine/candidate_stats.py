@@ -296,11 +296,11 @@ def trimmed_mean_window(variance: np.ndarray, offset: int, size: int,
 
 def sigma_k2_interior(variance: np.ndarray, offsets: np.ndarray,
                       sizes: np.ndarray, *, min_bytes: int = 50) -> float:
-    """P90 of interior (least-diluted) candidate byte variances, clamped to
-    [0.5*ceiling, ceiling]; falls back to the ceiling when data is thin.
+    """Estimate the 90th percentile of candidate interior byte variances.
 
-    Thin wrapper over the canonical estimator in ``engine.auto_floor`` (which
-    returns None on too-few bytes) so both paths share one implementation.
+    The estimator in ``engine.auto_floor`` clamps the result between half
+    the ceiling and the ceiling. Return the ceiling when the estimator has
+    too few bytes.
     """
     est = _sigma_k2_interior(variance, offsets, sizes, min_bytes=min_bytes)
     return float(SIGMA_K2) if est is None else est

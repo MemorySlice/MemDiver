@@ -1,4 +1,4 @@
-"""Export tag-verified in-memory packets: raw files + a JSON index, and an opt-in pcapng.
+"""Export authenticated packets from memory as raw files with a JSON index or as pcapng.
 
 Input: packet records from ``vol3plugins/linux/packet_records.py`` (``residue_records_a`` /
 ``residue_records_c`` / ``ssh_chacha_records`` / ``wireguard_records`` /
@@ -97,7 +97,7 @@ def _pe_key_label(record):
 
 
 def _pe_rank(record):
-    """Primary choice within a packet's records: one whose wire form is known first."""
+    """Prefer a record with known wire bytes when choosing one record for a packet."""
     return record.get("wire") is None
 
 

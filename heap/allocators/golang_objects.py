@@ -1,4 +1,4 @@
-"""What a Go heap slot is: its ``_type`` and pointer words (Go >= 1.22).
+"""Identify the ``_type`` and pointer words for heap slots in Go 1.22 and later.
 
 Go 1.22 replaced the arena-wide heap bitmap with per-object metadata
 (``allocheaders``), which this module reads:

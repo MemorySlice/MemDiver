@@ -216,20 +216,12 @@ def analyze_candidates(
     propagate: bool = False,
     entropy_from: str = "first",
 ) -> Dict[str, Any]:
-    """N dumps in, a ranked candidate list out — with no oracle and no pcap.
+    """Rank key candidates across memory dumps using memory evidence alone.
 
-    THE EXPLORATORY PATH. Every other route to a candidate list either starts
-    from a precomputed ``variance.npy`` (:func:`search_reduce`) or refuses to
-    run without a way to confirm a hit (``POST /api/pipeline/run``, correctly:
-    that flow exists to drive a brute force). An analyst holding N dumps of one
-    process who does not know whether there is a key, let alone where, could
-    not reach a candidate list at all. This producer is that one call:
-    consensus → class / length / entropy / density filters → ranked regions,
-    returned INLINE.
-
-    It deliberately takes no oracle and no capture. Nothing here confirms a
-    candidate; the ranking says which regions are worth looking at first, and
-    ``verify_key_result`` / :func:`brute_force` remain the ways to prove one.
+    Build a consensus from the input dumps, then rank regions after filtering
+    by byte class, length, entropy, and density. The returned regions are
+    candidates. Use ``verify_key_result`` or :func:`brute_force` to check a
+    candidate against separate evidence.
 
     ``classes`` names ByteClass bands ("invariant", "structural", "pointer",
     "key_candidate"). Prefer ALL THREE non-invariant bands: real key material

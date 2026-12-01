@@ -1,4 +1,4 @@
-"""``linux.fscrypt`` -- fscrypt master keys of every mounted filesystem, proven from memory.
+"""Inspect mounted filesystems for fscrypt master keys and verify them from memory.
 
 Walk (v6.1+)
 ------------

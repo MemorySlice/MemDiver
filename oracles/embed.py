@@ -1,10 +1,10 @@
 """Inline format-oracle sources verbatim into generated single-file plugins.
 
-A generated Volatility 3 plugin must be one ``.py`` file, yet it should run
-the very oracle code that is tested in this repository. This module copies a
-format module's source byte for byte between hash-carrying marker lines (the
-block format is described in ``_inline_runtime``), so a reader can check any
-inlined block against the repository with ``sha256sum``.
+Generated Volatility 3 plugins use the tested oracle source from this
+repository. This module copies the source byte for byte into a single
+Python file. Each marked block carries a hash that readers can compare
+with the repository source using ``sha256sum``. See ``_inline_runtime``
+for the block format.
 
 Two output shapes:
 
@@ -149,10 +149,10 @@ def required_primitives(module: Any, uses: Optional[Iterable[OracleUse]] = None
                         ) -> Tuple[str, ...]:
     """Select the declared primitives needed by the supplied oracle uses.
 
-    A format module MAY expose ``required_primitives(params, key_lengths)``; then this is
-    the union over ``uses``, in ``REQUIRES_PRIMITIVES`` order. Otherwise, and whenever a
-    use is unknown (no params, no key lengths) or the hook refuses it, every primitive
-    in ``REQUIRES_PRIMITIVES``: a plugin may carry too much, never too little for its uses.
+    If the module provides ``required_primitives(params, key_lengths)``, combine
+    the primitives it reports for each use in ``REQUIRES_PRIMITIVES`` order.
+    Return every declared primitive if the hook or use list is missing,
+    any use lacks parameters or key lengths, or the hook rejects a use.
     """
     declared = tuple(getattr(module, "REQUIRES_PRIMITIVES", ()))
     hook = getattr(module, "required_primitives", None)

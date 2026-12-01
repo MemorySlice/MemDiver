@@ -22,7 +22,7 @@ learn on N dumps -> model (JSON) -> exported vol3 plugin -> held-out validation 
 ## The idea in four steps
 
 1. **Anchor.** Pick a verified value present in every learning dump, normally a
-   secret from a key log. Heap objects do not sit at the same address in every
+   secret from a key log. Heap objects can have different addresses in every
    run, so a flat comparison is wrong around them. MemDiver compares the bytes
    at fixed offsets (deltas) *from the anchor* in each dump instead. This is
    the **anchor consensus**.

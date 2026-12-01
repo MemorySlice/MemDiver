@@ -152,10 +152,10 @@ class DumpOrchestrator:
         return TargetProcess(pid=pid, key_hex=key_hex, iv_hex=iv_hex or "", process=proc)
 
     def dump(self, pid: int, output_path: Path, tool: str) -> bool:
-        """Dump process memory using the specified tool (local pid; bool result).
+        """Dump a local process with the specified tool and return whether it succeeded.
 
-        Thin wrapper over :meth:`capture`; the full :class:`CaptureReport`
-        (skipped regions, names source, warnings) is kept in ``last_report``.
+        After :meth:`capture` runs, ``last_report`` contains the full
+        :class:`CaptureReport`, including skipped regions and warnings.
         """
         self.last_report = None
         if tool not in _BACKENDS:

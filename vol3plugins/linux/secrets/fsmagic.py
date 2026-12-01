@@ -1,4 +1,4 @@
-"""Recognise a filesystem / volume head in decrypted block-device bytes (no crypto here).
+"""Recognise filesystem and volume headers in decrypted block-device data.
 
 A recovered dm-crypt key is proven by decrypting the first units of the device and finding
 a well-formed filesystem head.  ``classify`` scores how much STRUCTURE matched, in bits: the
@@ -57,7 +57,7 @@ PROBES: Tuple[Tuple[str, int, bytes], ...] = (
 
 
 class Match(NamedTuple):
-    """One recognised head: filesystem name, matched bits, human-readable evidence."""
+    """A recognised header with its filesystem name, matched bit count and evidence."""
 
     fs: str
     bits: int

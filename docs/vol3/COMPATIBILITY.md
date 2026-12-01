@@ -1,6 +1,6 @@
 # Compatibility
 
-What the suite was run on, and what is only expected to work. "Tested" below means a run is recorded in the execution log; everything else is stated as untested.
+The tables list the platforms and captures used to test the suite. A tested configuration has a run recorded in the execution log.
 
 ## Volatility 3
 

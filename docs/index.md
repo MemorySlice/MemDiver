@@ -79,7 +79,7 @@ Reference pages for the eight detection algorithms and nine visualization views 
 | Dump backends | `memslicer` · `lldb` · `fridump` | `core/dump_driver.py` |
 | Visualization views | 4 SPA + 5 research-mode (Marimo) | `frontend/` + `ui/` |
 
-Under the hood: DuckDB `ProjectDB`, `.memdiver` `SessionStore`, Welford incremental consensus, Aho-Corasick multi-pattern scan, Kaitai Struct parsing, ASLR-aware region alignment, auto-discovered KDF plugins, BYO decryption oracles, first-class Volatility3 plugin emission.
+See [Architecture](architecture/index.md) for how MemDiver stores cases and runs analyses, and [Plugin synthesis](vol3/SYNTHESIS.md) for how it generates Volatility 3 plugins.
 
 ```{toctree}
 :maxdepth: 2

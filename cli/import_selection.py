@@ -1,4 +1,4 @@
-"""Region-selection glue shared by ``memdiver import`` and ``import-dir``.
+"""Select memory regions for ``memdiver import`` and ``import-dir``.
 
 Turns the parsed region flags into a :class:`RegionChoice` (prompting when
 allowed), implements the ``--list-regions`` dry run, and reports selection

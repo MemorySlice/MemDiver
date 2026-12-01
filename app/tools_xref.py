@@ -176,7 +176,7 @@ def apply_structure_result(
     structure_name: str = "",
     view: Optional[ViewMode] = None,
 ) -> ServiceResult:
-    """ServiceResult producer for applying a named structure at an offset.
+    """Interpret bytes at an offset using a named structure.
 
     ``view``: see :func:`identify_structure_result` (``None`` = source default).
 

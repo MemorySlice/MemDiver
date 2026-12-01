@@ -1,4 +1,4 @@
-"""Page-cache lookups: which physical page holds index ``i`` of an ``address_space``.
+"""Find the physical page that holds a given index in an ``address_space``.
 
 ``struct address_space.i_pages`` is an XArray (lib/xarray.c, include/linux/xarray.h, v4.20+).
 Entry encoding (``XA_CHUNK_SHIFT`` 6, 64 slots per ``struct xa_node``)::

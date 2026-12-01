@@ -16,7 +16,7 @@ LABEL_COOKIE = b"cookie--"
 
 
 def backend():
-    """Which implementation runs (always hashlib/hmac from the standard library)."""
+    """Report the standard-library ``hashlib`` and ``hmac`` backend."""
     return "pure-python"
 
 

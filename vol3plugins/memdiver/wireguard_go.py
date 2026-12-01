@@ -1,4 +1,4 @@
-"""``memdiver.wireguard_go.WireGuardGo``: WireGuard keys of userspace wireguard-go, proven.
+"""Recover wireguard-go keys and report their verification status.
 
 Usage::
 
@@ -110,7 +110,7 @@ class WireGuardGo(packet_dump.PacketDumpMixin, interfaces.plugins.PluginInterfac
     # ------------------------------------------------------------------ --dump-packets / --dump-pcap
 
     def _collect_packets(self, target, memory, analysis) -> None:
-        """Packet records and peer times of one process, while its memory is still read."""
+        """Collect packet records and peer timestamps while the process memory is available."""
         self._packet_records.extend(wireguard_go_packets.packet_records(
             memory, analysis, target.pid, target.name, target.layer_name))
         self._handshake_times.extend(wireguard_go_packets.handshake_times(memory, analysis,

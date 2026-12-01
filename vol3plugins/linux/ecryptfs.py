@@ -1,4 +1,4 @@
-"""``linux.ecryptfs`` -- eCryptfs per-file encryption keys (FEKs), proven by kernel self-consistency.
+"""Recover eCryptfs file encryption keys (FEKs) and check them against other kernel data.
 
 Walk
 ----
@@ -295,7 +295,7 @@ def _md5(data: bytes) -> bytes:
 
 
 def key_unusable(cs: CryptStat) -> str:
-    """Why this crypt_stat can never prove a key ('' when it can)."""
+    """Return the reason this crypt_stat cannot prove a key, or an empty string."""
     if not 0 < cs.key_size <= ECRYPTFS_MAX_KEY_BYTES:
         return "key_size %d" % cs.key_size
     if not any(cs.key):
@@ -491,7 +491,7 @@ def _proof_label(iv: str, sched: str, tag3: str) -> str:
 
 def decide(cs: Optional[CryptStat], schedule: Tuple[str, str] = ("n/a", ""),
            guessed: Sequence[str] = (), tag3: Tuple[str, str] = ("n/a", "")) -> FekVerdict:
-    """The single place a FEK becomes proven.  ``guessed`` = offsets/sizes that are only guesses."""
+    """Choose the FEK verification result. ``guessed`` lists inferred offsets and sizes."""
     if cs is None:
         return FekVerdict(ERROR_UNREADABLE, "crypt_stat could not be read")
     iv, iv_detail = root_iv_check(cs)

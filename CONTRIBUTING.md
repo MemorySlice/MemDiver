@@ -1,8 +1,8 @@
 # Contributing to MemDiver
 
-Thanks for considering a contribution! The full contributor guide lives at
-[`docs/contributing/index.md`](docs/contributing/index.md) and is rendered on
-the docs site at <https://memoryslice.github.io/MemDiver/contributing/>.
+Use the quick start below to set up a checkout and run the tests. The
+[contributor guide](docs/contributing/index.md) covers changes to individual
+MemDiver components.
 
 ## Quick start
 

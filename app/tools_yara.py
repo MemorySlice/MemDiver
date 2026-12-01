@@ -1,4 +1,4 @@
-"""YARA editor producers: check a rule, scan ONE dump's captured bytes with it.
+"""Check YARA rules and scan the captured bytes of a dump.
 
 The ``yara.*`` capabilities. They are the editor-shaped sibling of
 ``analysis.yara_scan`` (:func:`memdiver.app.tools_pipeline.scan_yara_rule`),

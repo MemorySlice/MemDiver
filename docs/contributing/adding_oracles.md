@@ -17,9 +17,9 @@ To ship a new bundled example, drop `<name>.py` (and, for Shape 2, a sibling `<n
 
 ## Verification resources (`memdiver.oracles`)
 
-A third shape sits beside those two: the **first-party builtin resource oracle**
-(`engine/resources/builtin_oracle.py`), which is a Shape 2 oracle whose config
-selects a *verification resource* by name instead of pointing at a user script:
+The built-in resource oracle (`engine/resources/builtin_oracle.py`) uses the
+stateful interface above. Its configuration selects a *verification resource*
+by name.
 
 ```toml
 resource_type = "tls-pcap"        # the only built-in type

@@ -312,7 +312,7 @@ def get_page_states(
     view: Literal["va", "vas"] = "va",
     session: ToolSession = Depends(get_tool_session),
 ):
-    """Surface the MSL three-state page model (CAPTURED/FAILED/UNMAPPED)."""
+    """Report MSL page states (CAPTURED, FAILED, and UNMAPPED)."""
     with key_material_scope(decode_key_material(passphrase, key_hex, kem_key_hex)):
         return _http_inspect(lambda: tools_inspect.page_states_result(
             session, msl_path, view=view))

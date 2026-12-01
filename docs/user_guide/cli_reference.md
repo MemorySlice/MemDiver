@@ -1,6 +1,6 @@
 # CLI reference
 
-MemDiver exposes a single `memdiver` console script with the subcommands listed below. This page is auto-generated from the argparse parser — every flag listed here matches the installed version.
+MemDiver exposes a single `memdiver` console script with the subcommands listed below. Sphinx generates the command reference below from the argparse parser.
 
 ```{admonition} Common flags
 :class: tip

@@ -1,9 +1,8 @@
 # Adding a dump source
 
-A *dump source* is how MemDiver opens a memory dump (or container) and reads
-byte ranges out of it. `open_dump(path, ...)` picks a source by consulting an
-ordered **detector registry** — so a new source type slots in without editing
-`open_dump` itself.
+A *dump source* opens a memory dump or container and reads byte ranges from
+it. Register a detector for the new source so `open_dump(path, ...)` can select
+it.
 
 ## 1. Satisfy the `DumpSource` protocol
 
