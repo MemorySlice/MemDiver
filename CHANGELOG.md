@@ -47,6 +47,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   secret arrays leave in memory. HMAC zero-pads short keys, so both spellings
   derive the same record keys. A secret is now accepted only at its suite's hash
   length, which RFC 8446 §7.1 defines as the secret length.
+- Web pipeline stage timings were missing after a run: the results view did
+  not mount the table, so a finished run, also after a reload, showed no
+  durations. The running stage now shows its elapsed time, taken from the
+  server timestamps of its `progress` events and marked as running. A stage
+  that has not run, or whose end was never recorded, shows "—". Durations use
+  ms, s, or min/h as they grow.
 
 ## [1.3.0] — 2026-11-30
 

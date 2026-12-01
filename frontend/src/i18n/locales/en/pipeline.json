@@ -571,7 +571,8 @@
       "consensus": "Consensus",
       "searchReduce": "Search-reduce",
       "bruteForce": "Brute-force",
-      "total": "Total"
+      "total": "Total",
+      "running": "running"
     },
     "imageTimeline": {
       "label": "Image hunt timeline",

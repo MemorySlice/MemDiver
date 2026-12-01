@@ -1251,3 +1251,57 @@ describe("reducePipelineEvent Windows heap search_reduce", () => {
     }
   });
 });
+
+/**
+ * The running stage shows its elapsed time. ``timings`` only learns a stage's
+ * duration at ``stage_end``; the progress events in between carry the server
+ * clock that ``timingElapsed`` is built from.
+ */
+describe("reducePipelineEvent running stage elapsed time", () => {
+  function fold(events: TaskProgressEvent[]): PipelineState {
+    let state = baseState();
+    for (const e of events) state = { ...state, ...reducePipelineEvent(state, e) };
+    return state;
+  }
+
+  it("tracks the elapsed time of a running stage until it ends", () => {
+    let state = fold([
+      event("stage_start", { stage: "brute_force", ts: 200, seq: 1 }),
+      event("progress", { stage: "brute_force:progress", ts: 230, seq: 2, extra: { tried: 1, total: 9 } }),
+    ]);
+    expect(state.timingElapsed.brute_force_ms).toBeCloseTo(30_000, 5);
+    expect(state.timings.brute_force_ms).toBe(0);
+
+    state = { ...state, ...reducePipelineEvent(state, event("stage_end", { stage: "brute_force", ts: 260, seq: 3 })) };
+    expect(state.timings.brute_force_ms).toBeCloseTo(60_000, 5);
+  });
+
+  it("never moves the elapsed time backwards", () => {
+    const state = fold([
+      event("stage_start", { stage: "search_reduce", ts: 300, seq: 1 }),
+      event("progress", { stage: "search_reduce:variance", ts: 340, seq: 2 }),
+      event("progress", { stage: "search_reduce:variance", ts: 310, seq: 3 }),
+    ]);
+    expect(state.timingElapsed.reduce_ms).toBeCloseTo(40_000, 5);
+  });
+
+  it("leaves an ended stage alone when escalation streams its progress again", () => {
+    const state = fold([
+      event("stage_start", { stage: "brute_force", ts: 100, seq: 1 }),
+      event("progress", { stage: "brute_force:progress", ts: 105, seq: 2 }),
+      event("stage_end", { stage: "brute_force", ts: 110, seq: 3 }),
+      event("stage_start", { stage: "escalate", ts: 111, seq: 4 }),
+      event("progress", { stage: "brute_force:progress", ts: 500, seq: 5 }),
+    ]);
+    expect(state.timings.brute_force_ms).toBeCloseTo(10_000, 5);
+    expect(state.timingElapsed.brute_force_ms).toBeCloseTo(5_000, 5);
+  });
+
+  it("ignores progress of stages without a timing row", () => {
+    const state = fold([
+      event("stage_start", { stage: "emit_plugin", ts: 100, seq: 1 }),
+      event("progress", { stage: "emit_plugin:write", ts: 105, seq: 2 }),
+    ]);
+    expect(state.timingElapsed).toEqual({});
+  });
+});

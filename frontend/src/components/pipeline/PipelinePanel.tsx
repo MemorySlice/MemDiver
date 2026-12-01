@@ -24,6 +24,7 @@ import { MethodSummary } from "@/components/pipeline/run/MethodSummary";
 import { OracleRefusalNotice } from "@/components/pipeline/run/OracleRefusalNotice";
 import { RunVerdictSummary } from "@/components/pipeline/run/RunVerdictSummary";
 import { HitsList, ImageHuntContribution, PipelineRunDashboard, RunDiagnostics } from "@/components/pipeline/run/PipelineRunDashboard";
+import { StageTimingTable } from "@/components/pipeline/run/StageTimingTable";
 import { ArtifactsTabs } from "@/components/pipeline/results/ArtifactsTabs";
 import { EmittedPluginPanel } from "@/components/pipeline/results/EmittedPluginPanel";
 import { SignaturePreview } from "@/components/pipeline/results/SignaturePreview";
@@ -265,6 +266,8 @@ function ResultsView({ onOpenRegistered }: { onOpenRegistered?: (target: Registe
           <div className="min-w-0 space-y-3">
             {!heapMethodRan && hasFunnel && <FunnelChart />}
             <RunDiagnostics />
+            {/* Also on the run dashboard; here the run is over, so these are final durations. */}
+            <StageTimingTable />
             <EmitRefusalNotice />
             <EmitOutcomeSummary />
           </div>

@@ -381,6 +381,12 @@ export interface PipelineState {
   nsweepPoints: NSweepPoint[];
   timings: StageTimings;
   timingStarts: Partial<Record<keyof StageTimings, number>>;
+  /**
+   * Elapsed ms of a timed stage that is still running, as of its latest
+   * progress event (server timestamps only). ``timings`` holds a stage's final
+   * duration once it ended; this is only read while that is still 0.
+   */
+  timingElapsed: Partial<Record<keyof StageTimings, number>>;
   hits: HitRecord[];
   /**
    * Search-space coverage reported by the brute_force stage, or ``null``
@@ -691,6 +697,7 @@ function baseRunState(): Pick<
   | "nsweepPoints"
   | "timings"
   | "timingStarts"
+  | "timingElapsed"
   | "hits"
   | "coverage"
   | "throughput"
@@ -728,6 +735,7 @@ function baseRunState(): Pick<
     nsweepPoints: [],
     timings: { ...DEFAULT_TIMINGS },
     timingStarts: {},
+    timingElapsed: {},
     hits: [],
     coverage: null,
     throughput: null,
@@ -768,6 +776,12 @@ const RECORD_STAGE_TO_TIMING: Record<string, keyof StageTimings> = {
   search_reduce: "reduce_ms",
   brute_force: "brute_force_ms",
 };
+
+/** The timing slot of a stage, or of one of its ``stage:sub`` progress names. */
+export function timingSlotOf(stage: string | null | undefined): keyof StageTimings | undefined {
+  if (!stage) return undefined;
+  return RECORD_STAGE_TO_TIMING[stage.split(":", 1)[0]];
+}
 
 /**
  * Wall-clock stage durations, rebuilt from the record's per-stage
@@ -993,6 +1007,17 @@ export function reducePipelineEvent(
       }
       if (event.msg) {
         patch.activeStageMsg = event.msg;
+      }
+      // The running stage's elapsed time so far, by the server clock. Only
+      // until the stage ended: escalation re-runs the brute force and streams
+      // ``brute_force:progress`` again after ``brute_force`` closed.
+      const timingSlot = timingSlotOf(event.stage);
+      const timingStart = timingSlot ? state.timingStarts[timingSlot] : undefined;
+      if (timingSlot && timingStart !== undefined && state.timings[timingSlot] === 0) {
+        const elapsed = (event.ts - timingStart) * 1000;
+        if (elapsed > (state.timingElapsed[timingSlot] ?? 0)) {
+          patch.timingElapsed = { ...state.timingElapsed, [timingSlot]: elapsed };
+        }
       }
       // Engine search_reduce sub-stages carry funnel counts via extra.
       const extra = event.extra;

@@ -232,6 +232,50 @@ describe("PipelinePanel after a reload of a finished run", { timeout: 20_000 }, 
 });
 
 /**
+ * The results view used to drop the stage timings with the run dashboard, so
+ * a finished run showed no durations at all. This goes through the reload
+ * path: hydration plus the replay of the record's stages as synthetic events.
+ */
+describe("PipelinePanel stage timings after the run", { timeout: 20_000 }, () => {
+  const PRISTINE = usePipelineStore.getState();
+  const FINISHED_RECORD: TaskRecord = {
+    ...RUNNING_RECORD,
+    status: "succeeded",
+    stages: [
+      RUNNING_RECORD.stages[0],
+      { ...RUNNING_RECORD.stages[1], status: "succeeded", pct: 1, ended_at: 1094.25 },
+    ],
+    ended_at: 1095,
+  };
+
+  beforeEach(() => {
+    getPipelineRunMock.mockReset();
+    getPipelineRunMock.mockResolvedValue(FINISHED_RECORD);
+    usePipelineStore.setState({
+      ...PRISTINE,
+      stage: "results",
+      taskId: "task-42",
+      status: "pending",
+    });
+  });
+
+  afterEach(() => {
+    usePipelineStore.setState(PRISTINE, true);
+  });
+
+  it("shows each stage's duration on the results view", async () => {
+    const { default: PipelinePanel } = await import("@/components/pipeline/PipelinePanel");
+    render(<PipelinePanel />);
+    await waitFor(() => expect(usePipelineStore.getState().status).toBe("succeeded"));
+    expect(await screen.findByText("Stage timings")).toBeInTheDocument();
+    expect(screen.getByTestId("timing-consensus_ms")).toHaveTextContent("2.50 s");
+    expect(screen.getByTestId("timing-brute_force_ms")).toHaveTextContent("1 min 30 s");
+    // This record has no search_reduce row.
+    expect(screen.getByTestId("timing-reduce_ms")).toHaveTextContent("—");
+  });
+});
+
+/**
  * StageOracle's Back/Next bar is `sticky bottom-0` inside this scroll
  * viewport. Since every setup stage stacks on one page, focus and
  * scroll-into-view stopped at the viewport edge and left their target under
