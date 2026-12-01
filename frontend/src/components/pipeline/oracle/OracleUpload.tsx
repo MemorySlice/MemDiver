@@ -228,9 +228,12 @@ export function OracleUpload() {
             className="w-full px-2 py-1 text-xs bg-[var(--md-bg-primary)] border border-[var(--md-border)] rounded"
           />
         </div>
-        <FormatOracleForm />
         </>
       )}
+      {/* A built-in format oracle uploads no code and is never written to the
+          oracle dir (OracleRegistry.add_format), so it needs no consent: it is
+          offered whether uploads are enabled or not. */}
+      <FormatOracleForm />
 
       {/*
         Prefixed, never bare. The store's ``error`` is shared by every oracle

@@ -1,6 +1,6 @@
 # algorithms/
 
-Plugin registry. Drop a `.py` file in `algorithms/known_key/` or `algorithms/unknown_key/`; a subclass of `BaseAlgorithm` with a non-empty `name` is discovered automatically via `pkgutil.walk_packages`.
+Plugin registry. Drop a `.py` file in `algorithms/known_key/` or `algorithms/unknown_key/`. A subclass of `BaseAlgorithm` with a non-empty `name` is discovered automatically via `pkgutil.walk_packages`.
 
 ## Interface
 

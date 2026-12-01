@@ -65,7 +65,7 @@ test-corpus:
 # (--windows-record / --windows-mirror; the script prints its export lines):
 #
 #   make validate CORPUS_FETCH=1 CORPUS_RECORD=<zenodo id|URL|DOI> [CORPUS_DIR=/path]
-#     (the Linux record: CORPUS_RECORD=10.5281/zenodo.24723019)
+#     (the Linux record: CORPUS_RECORD=10.5281/zenodo.24723019, the Windows record: 10.5281/zenodo.24726133)
 #   make validate CORPUS_FETCH=1 CORPUS_MIRROR=/local/copy/of/record [CORPUS_DIR=/path]
 #
 # The fetch refuses a record that lacks any published capture, and the fetch path runs the gate

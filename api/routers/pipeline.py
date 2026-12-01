@@ -785,6 +785,14 @@ def cancel_run(task_id: str):
     return {"task_id": task_id, "cancelled": True}
 
 
+@router.get("/runs/{task_id}/emitted-plugin")
+def get_emitted_plugin(task_id: str):
+    """The run's emitted Volatility 3 plugin: folder, vol name, proof, one entry per dump."""
+    from memdiver.api.emitted_plugin import emitted_plugin_for_run
+
+    return emitted_plugin_for_run(_task_manager_or_503(), task_id)
+
+
 @router.get("/runs/{task_id}/artifacts/{name}")
 def download_artifact(task_id: str, name: str):
     """Serve a registered artifact via FileResponse, traversal-guarded."""

@@ -1,16 +1,16 @@
 # MemDiver Volatility 3 Plugins: Full Validation on the Reference Captures
 
-> Full check on the reference memory images and process dumps published on Zenodo. For a quick check without a download, use the slices committed in [samples/](../samples/README.md); the plugin reference is [README.md](README.md).
+> Full check on the reference memory images and process dumps published on Zenodo. For a quick check without a download, use the slices committed in [samples/](../samples/README.md). The plugin reference is [README.md](README.md).
 
 ## Introduction
 
 This guide shows how the plugins were checked on full memory images and process dumps. Each example identifies the capture, explains how the reference was obtained, and shows the command and result. Where the guest logged keys, the guide compares those keys with the plugin output. Other checks use authenticated packet decryption, encrypted containers, or cryptographic state in the capture.
 
-Examples 1–4 use three LiME images of an Ubuntu 24.04 guest (kernel 6.8.0-136-generic, x86_64). The SSH and kernel WireGuard examples use v2f, wireguard-go uses v2g, and the encrypted volumes use v2b. Examples 5–8 test plugin synthesis on Linux and Windows. Each generated plugin is then tested on a process or dump reserved for validation.
+Examples 1–4 use three LiME images of an Ubuntu 24.04 guest (kernel 6.8.0-136-generic, x86_64). The SSH and kernel WireGuard examples use v2f, wireguard-go uses v2g, and the encrypted volumes use v2b. Examples 5–8 test plugin synthesis on Linux and Windows. Each generated plugin is then tested on a process or dump reserved for validation. Example 9 repeats the plugin synthesis of the bundled gocryptfs samples in the web UI, with no download.
 
 The tables and output excerpts identify lab keys by the first 16 hexadecimal digits of their SHA-256 hash (MemDiver's `key_id`). Where the capture logged full lab keys, the corresponding `secrets.json` contains those values. The excerpts use `...` where output was shortened.
 
-The recorded runs used Volatility 3 Framework 2.27.0, MemDiver 1.3.0 and Wireshark/TShark 4.6.10. The Linux datasets are published as the Zenodo record [10.5281/zenodo.24723019](https://doi.org/10.5281/zenodo.24723019); the redacted Windows dataset was prepared for a separate Zenodo record whose DOI is pending. For examples you can run with files in the repository, see the [bundled samples](../samples/README.md). For the automated checks, see the [validation suite and results](../docs/vol3/VALIDATION.md).
+The recorded runs used Volatility 3 Framework 2.27.0, MemDiver 1.3.0 and Wireshark/TShark 4.6.10. The Linux datasets are published as the Zenodo record [10.5281/zenodo.24723019](https://doi.org/10.5281/zenodo.24723019). The redacted Windows dataset is published as the separate Zenodo record [10.5281/zenodo.24726133](https://doi.org/10.5281/zenodo.24726133). For examples you can run with files in the repository, see the [bundled samples](../samples/README.md). For the automated checks, see the [validation suite and results](../docs/vol3/VALIDATION.md).
 
 ---
 
@@ -53,7 +53,7 @@ The Linux captures (v2b, v2f, v2g) are LiME images of a 4 GiB QEMU guest, acquir
 | 8b | Held-out slice | `S_libssh_r5_client_pid15.small.msl` | 655 KB | `01d2aaf8d9f1cb7e` |
 | 8b | Ground truth of the held-out session | `S_libssh_r5/gt.json` | 1.9 KB | `9b2475b240d02530` |
 
-The Linux artifacts are in the Zenodo record [10.5281/zenodo.24723019](https://doi.org/10.5281/zenodo.24723019); the Windows artifacts are in a separate record (DOI pending). Sizes are those of the uncompressed files; the records ship `.xz` copies and a `SHA256SUMS` for both forms. In the Linux images prepared for release one word of an SSH authorised-key comment was overwritten with a filler of the same length; the overwritten ranges and both hashes are in each `.meta.json` (`redactions`, `dump_sha256_as_acquired`). The Windows files were redacted the same way (same-length overwrites of identity strings, credentials and host keys, never of the `ssh.exe` key material); `REDACTION.md` in the Windows record (`<ZENODO_DOI_WINDOWS>`) lists every range. No plugin output below depends on the overwritten bytes.
+The Linux artifacts are in the Zenodo record [10.5281/zenodo.24723019](https://doi.org/10.5281/zenodo.24723019). The Windows artifacts are in the separate Zenodo record [10.5281/zenodo.24726133](https://doi.org/10.5281/zenodo.24726133). Sizes are those of the uncompressed files. The records ship `.xz` copies and a `SHA256SUMS` for both forms. In the Linux images prepared for release one word of an SSH authorised-key comment was overwritten with a filler of the same length. The overwritten ranges and both hashes are in each `.meta.json` (`redactions`, `dump_sha256_as_acquired`). The Windows files were redacted the same way (same-length overwrites of identity strings, credentials and host keys, never of the `ssh.exe` key material). `REDACTION.md` in the Windows record ([10.5281/zenodo.24726133](https://doi.org/10.5281/zenodo.24726133)) lists every range. No plugin output below depends on the overwritten bytes.
 
 For the Linux images, point `-s` at a directory that holds the symbol file as `linux/<stem>.json`, not at the download folder itself (it also holds JSON files that are not symbol tables):
 
@@ -80,7 +80,7 @@ Capture v2f holds eleven SSH connections over the loopback interface, all captur
 | 2023 | Paramiko client | Dropbear 2022.83 (forked sessions) | 4 | aes256-ctr, hmac-sha2-256 | K, IV, encryption and MAC keys logged by the client |
 | 2201 | Paramiko client | OpenSSH 9.6p1 (re-exec sessions) | 4 | aes256-ctr, hmac-sha2-256 | K, IV, encryption and MAC keys logged by the client |
 
-For the two chacha20-poly1305 connections no session key was logged (`session_keys: unavailable-without-instrumentation`); their keys are checked by decryption only. The ground truth is in `secrets.json` under `ssh`, `ssh_tier_a` and `siblings`, and every key is also listed in `keys[]`: 63 session values for the nine aes256-ctr connections (K plus six derived values each).
+For the two chacha20-poly1305 connections no session key was logged (`session_keys: unavailable-without-instrumentation`). Their keys are checked by decryption only. The ground truth is in `secrets.json` under `ssh`, `ssh_tier_a` and `siblings`, and every key is also listed in `keys[]`: 63 session values for the nine aes256-ctr connections (K plus six derived values each).
 
 ### Running the Plugin
 
@@ -123,7 +123,7 @@ PID	Process	Implementation	Tier	Direction	Kind	Cipher	Key	Length	Proven
 ...
 ```
 
-The `Proven` column names the check that ties each key to memory: `ssh-kdf-consistency` recomputes the RFC 4253 key derivation from the resident shared secret K and exchange hash; `derived-state` decrypts with the key and finds the cipher state the process keeps next to it; `packet-residue` verifies a MAC or AEAD tag on packet bytes still in the process. The OpenSSH and Dropbear ends of one connection report the same key (pids 10048 and 10059 above).
+The `Proven` column names the check that ties each key to memory: `ssh-kdf-consistency` recomputes the RFC 4253 key derivation from the resident shared secret K and exchange hash. `derived-state` decrypts with the key and finds the cipher state the process keeps next to it. `packet-residue` verifies a MAC or AEAD tag on packet bytes still in the process. The OpenSSH and Dropbear ends of one connection report the same key (pids 10048 and 10059 above).
 
 ### Validation of Extracted Keys
 
@@ -178,7 +178,7 @@ tshark -r ssh_lo.pcap -o ssh.keylog_file:out/ssh_keys.wireshark.log -Y 'ssh.mac.
        -T fields -e tcp.stream -e tcp.dstport -e ssh.mac.status
 ```
 
-59 packets on streams 2 to 10 report `[MAC Status: Good]`; without the key log the same filter matches nothing. Figures 3 and 4 show the decrypted libssh connection and the command output the server sent back.
+59 packets on streams 2 to 10 report `[MAC Status: Good]`. Without the key log the same filter matches nothing. Figures 3 and 4 show the decrypted libssh connection and the command output the server sent back.
 
 ![Figure 3: Decrypted SSH connection](figures/03_ssh_decrypted_overview.png)
 
@@ -296,11 +296,11 @@ Without keys, Wireshark shows the seven handshake initiations with an encrypted 
 
 ![Figure 6: WireGuard capture before key import](figures/06_wggo_encrypted.png)
 
-*Figure 6: Frame 1 of `wggo_gtgvA.pcap`, a Handshake Initiation; the initiator's static key and timestamp are encrypted, and the transport messages below it carry only receiver index and counter in clear. Without the decryption keys, the encapsulated payload remains inaccessible.*
+*Figure 6: Frame 1 of `wggo_gtgvA.pcap`, a Handshake Initiation. The initiator's static key and timestamp are encrypted, and the transport messages below it carry only receiver index and counter in clear. Without the decryption keys, the encapsulated payload remains inaccessible.*
 
 #### Importing the Keys into Wireshark
 
-Open Edit, then Preferences, then Protocols, then WireGuard. Under "WireGuard static keys", Edit, add one row per static key: each `LOCAL_STATIC_PRIVATE_KEY` of the key log as type `Private`, each `REMOTE_STATIC_PUBLIC_KEY` as type `Public`. Set "Key log filename" to `out/wireguard_go.keylog`; the key log alone gives the same result, since it carries the same four keys. On the command line: `-o wg.keylog_file:out/wireguard_go.keylog`.
+Open Edit, then Preferences, then Protocols, then WireGuard. Under "WireGuard static keys", Edit, add one row per static key: each `LOCAL_STATIC_PRIVATE_KEY` of the key log as type `Private`, each `REMOTE_STATIC_PUBLIC_KEY` as type `Public`. Set "Key log filename" to `out/wireguard_go.keylog`. The key log alone gives the same result, since it carries the same four keys. On the command line: `-o wg.keylog_file:out/wireguard_go.keylog`.
 
 ![Figure 7: WireGuard key configuration in Wireshark](figures/07_wggo_prefs_keys.png)
 
@@ -332,9 +332,9 @@ All 7 of 7 initiations decrypt, and Wireshark identifies the static key of the r
 
 #### Decrypted Traffic: a Step outside Wireshark
 
-Wireshark decrypts transport data only with the ephemeral keys of a handshake, which a finished handshake zeroes; the static keys alone never open a transport message. The transport keys from memory are in `out/wireguard_go.wg-transport.json`. [`tools/wireguard/decrypt_pcap.py`](../tools/wireguard/decrypt_pcap.py) (in the MemDiver repository, not in the wheel; [usage](../tools/wireguard/README.md)) is a decryption step outside Wireshark: it opens each transport message with those keys (ChaCha20-Poly1305, the counter as nonce, no other input) and writes the inner IP packets with their original timestamps to a new pcap. It needs only the `cryptography` package, which MemDiver installs, and prints counts, never keys. The automated check uses the same code through [`tests/_wg_pcap_decrypt.py`](../tests/_wg_pcap_decrypt.py).
+Wireshark decrypts transport data only with the ephemeral keys of a handshake, which a finished handshake zeroes. The static keys alone never open a transport message. The transport keys from memory are in `out/wireguard_go.wg-transport.json`. [`tools/wireguard/decrypt_pcap.py`](../tools/wireguard/decrypt_pcap.py) (in the MemDiver repository, not in the wheel, [usage](../tools/wireguard/README.md)) is a decryption step outside Wireshark: it opens each transport message with those keys (ChaCha20-Poly1305, the counter as nonce, no other input) and writes the inner IP packets with their original timestamps to a new pcap. It needs only the `cryptography` package, which MemDiver installs, and prints counts, never keys. The automated check uses the same code through [`tests/_wg_pcap_decrypt.py`](../tests/_wg_pcap_decrypt.py).
 
-The complete sequence, from a directory holding the image, the symbol directory and the capture tar, with a MemDiver checkout in `MemDiver/` (the plugin command is the one from [Running the Plugin](#running-the-plugin); the first run took 114 s, a repeat with warm caches 10 s):
+The complete sequence, from a directory holding the image, the symbol directory and the capture tar, with a MemDiver checkout in `MemDiver/` (the plugin command is the one from [Running the Plugin](#running-the-plugin), and the first run took 114 s, a repeat with warm caches 10 s):
 
 ```bash
 # 1. Keys of every wireguard-go process: Wireshark key log + transport keys
@@ -390,7 +390,7 @@ wrote 488 decrypted packet(s) to out/wggo_gtgvA_decrypted.pcap
 
 ### Ground Truth
 
-Capture v2b holds three dm-crypt devices; this entry uses the VeraCrypt one. The guest created a 64 MiB VeraCrypt container (`veracrypt.hc`: AES, SHA-512, FAT), opened it with `cryptsetup open --type tcrypt --veracrypt` on `/dev/loop2` as `/dev/mapper/gt_veracrypt`, mounted it and wrote three text files and a 64 KiB blob into it. Before the dump the guest recorded `dmsetup table --showkeys` and the volume key in `secrets.json` (`dmcrypt[]` entry `gt_veracrypt`: `cipher`, `key_bytes`, `volume_key_hex`, `dm_table_showkeys`; the passphrase field `passphrase` is never used here). After the dump the container itself was exported to `<stem>.containers.tar`, together with `samples.sha256`, the SHA-256 of every planted file.
+Capture v2b holds three dm-crypt devices. This entry uses the VeraCrypt one. The guest created a 64 MiB VeraCrypt container (`veracrypt.hc`: AES, SHA-512, FAT), opened it with `cryptsetup open --type tcrypt --veracrypt` on `/dev/loop2` as `/dev/mapper/gt_veracrypt`, mounted it and wrote three text files and a 64 KiB blob into it. Before the dump the guest recorded `dmsetup table --showkeys` and the volume key in `secrets.json` (`dmcrypt[]` entry `gt_veracrypt`: `cipher`, `key_bytes`, `volume_key_hex`, `dm_table_showkeys`, but the passphrase field `passphrase` is never used here). After the dump the container itself was exported to `<stem>.containers.tar`, together with `samples.sha256`, the SHA-256 of every planted file.
 
 ```
 gt_veracrypt: 0 130560 crypt aes-xts-plain64 <d9c158feff10f3b2> 256 7:2 256
@@ -441,7 +441,7 @@ The lines of the two LUKS devices are string-equal to their ground truth as well
 
 ### Opening the Container with the Recovered Key
 
-The definitive check is to open the real container with nothing but the exported line. The container comes from the record's `<stem>.containers.tar`; the device-mapper commands run in a privileged Docker container built from [`tools/vol3_capture/mount_proof/Dockerfile`](../tools/vol3_capture/mount_proof/Dockerfile). Only the backing device number of the line changes, to the loop device of the Docker VM:
+The definitive check is to open the real container with nothing but the exported line. The container comes from the record's `<stem>.containers.tar`. The device-mapper commands run in a privileged Docker container built from [`tools/vol3_capture/mount_proof/Dockerfile`](../tools/vol3_capture/mount_proof/Dockerfile). Only the backing device number of the line changes, to the loop device of the Docker VM:
 
 ```bash
 # Inside the privileged container: attach the container read-only
@@ -519,7 +519,7 @@ The plugin walks `struct wg_device` per network namespace. The `Verified` column
 | Public key, `gtwgA` / `gtwgB` | ed76b343f2a66e9c / 57c8d54d78a08b33 | ed76b343f2a66e9c / 57c8d54d78a08b33 | Yes |
 | Public key of the unreachable peer | f7cf802be5dd8f8d | f7cf802be5dd8f8d | Yes |
 | Preshared key A to B | 2c19bbb0d1342893 | 2c19bbb0d1342893 (both ends) | Yes |
-| Endpoints, allowed IPs | 10.199.0.2:51820 10.200.0.2/32; 10.199.0.1:51820 10.200.0.1/32; 192.0.2.1:51820 10.200.0.3/32 | same | Yes |
+| Endpoints, allowed IPs | 10.199.0.2:51820 10.200.0.2/32, 10.199.0.1:51820 10.200.0.1/32, 192.0.2.1:51820 10.200.0.3/32 | same | Yes |
 | Transport keys | not recorded | 2 keypairs per end, mirrored | Checked by decryption |
 
 ### WireGuard Decryption in Wireshark
@@ -556,7 +556,7 @@ Open Edit, then Preferences, then Protocols, then WireGuard. Under "WireGuard st
 
 ![Figure 11: WireGuard key configuration in Wireshark](figures/11_kwg_prefs_keys.png)
 
-*Figure 11: The WireGuard preferences with the static keys table open (framed) and the key log file set. Each row is one key extracted by `linux.wireguard`: the private keys of `gtwgA` and `gtwgB` and the public keys of their peers, including the unreachable peer; the key log adds the ephemeral private key.*
+*Figure 11: The WireGuard preferences with the static keys table open (framed) and the key log file set. Each row is one key extracted by `linux.wireguard`: the private keys of `gtwgA` and `gtwgB` and the public keys of their peers, including the unreachable peer. The key log adds the ephemeral private key.*
 
 #### What Wireshark Decrypts: the Handshakes
 
@@ -577,7 +577,7 @@ tshark -r wg_gtvethA.pcap -o wg.keylog_file:out/wireguard.keylog -Y 'wg.type==1 
 1608	10.199.0.1	10.199.0.2	0x6dc42349	2026-11-20T08:04:54.100663296Z
 ```
 
-8 of the 169 initiations decrypt: all 7 sent to the live peer and the one in-flight initiation to 192.0.2.1 (sender index 0xf812c98c, the handshake the plugin reports as `created_initiation`). The other 161 are retries to the unreachable peer with ephemeral keys that are no longer in memory. With only the static keys table, the 7 initiations to the live peer decrypt; frame 884 needs the ephemeral key from the key log (Figure 12).
+8 of the 169 initiations decrypt: all 7 sent to the live peer and the one in-flight initiation to 192.0.2.1 (sender index 0xf812c98c, the handshake the plugin reports as `created_initiation`). The other 161 are retries to the unreachable peer with ephemeral keys that are no longer in memory. With only the static keys table, the 7 initiations to the live peer decrypt, but frame 884 needs the ephemeral key from the key log (Figure 12).
 
 ![Figure 12: Decrypted kernel WireGuard handshake](figures/12_kwg_decrypted_handshake.png)
 
@@ -585,7 +585,7 @@ tshark -r wg_gtvethA.pcap -o wg.keylog_file:out/wireguard.keylog -Y 'wg.type==1 
 
 #### Decrypted Traffic: a Step outside Wireshark
 
-The handshakes to the live peer are finished, so their ephemeral keys are gone and Wireshark cannot derive their transport keys; the in-flight handshake never got a response and has no transport data. The transport keys in `out/wireguard.wg-transport.json` open the data packets with the same decryption step outside Wireshark as in entry 2 ([`tools/wireguard/decrypt_pcap.py`](../tools/wireguard/decrypt_pcap.py), [usage](../tools/wireguard/README.md)). The complete sequence, laid out as in entry 2:
+The handshakes to the live peer are finished, so their ephemeral keys are gone and Wireshark cannot derive their transport keys. The in-flight handshake never got a response and has no transport data. The transport keys in `out/wireguard.wg-transport.json` open the data packets with the same decryption step outside Wireshark as in entry 2 ([`tools/wireguard/decrypt_pcap.py`](../tools/wireguard/decrypt_pcap.py), [usage](../tools/wireguard/README.md)). The complete sequence, laid out as in entry 2:
 
 ```bash
 # 1. Every WireGuard interface: Wireshark key log + transport keys
@@ -654,7 +654,7 @@ This example selects processes by name from the full image. Discovery uses the s
 
 ### Running Discovery and Synthesis
 
-`memdiver vol3 discover --image` extracts every `ssh.exe` process from the image through its VAD tree, aligns the four process views by virtual address, finds key candidates that differ between the processes, and keeps only keys an oracle proves from memory. With `--synthesize` it learns where the keys sit on three processes and writes a Volatility 3 plugin; `--hold-out` keeps the fourth process back to test that plugin:
+`memdiver vol3 discover --image` extracts every `ssh.exe` process from the image through its VAD tree, aligns the four process views by virtual address, finds key candidates that differ between the processes, and keeps only keys an oracle proves from memory. With `--synthesize` it learns where the keys sit on three processes and writes a Volatility 3 plugin. `--hold-out` keeps the fourth process back to test that plugin:
 
 ```bash
 # Blind discovery over the ssh.exe processes of the image, synthesis, proof on held-out pid 5996
@@ -679,7 +679,7 @@ oracle packet-residue: 202 candidate(s) to verify, est 1010.00 s (202 x 5e+06 us
   "result": {"self_test": {"found": true, "proven": 2, "rows": 2}, "proven_hits": 8, "held_out_proven": true, ...}}
 ```
 
-Each process contributes two proven 64-byte ChaCha20-Poly1305 keys (`ks:chacha20-poly1305`: both 32-byte halves of the key are found next to each other; `packet-residue`: the key opens an SSH packet still in the process's buffers). The generated plugin reaches both keys through pointer paths that start at a thread's stack pointer. The tool reports this kind of path as fragile, because it holds only while the thread waits in the same place.
+Each process contributes two proven 64-byte ChaCha20-Poly1305 keys (`ks:chacha20-poly1305`: both 32-byte halves of the key are found next to each other, and `packet-residue`: the key opens an SSH packet still in the process's buffers). The generated plugin reaches both keys through pointer paths that start at a thread's stack pointer. The tool reports this kind of path as fragile, because it holds only while the thread waits in the same place.
 
 ### Validation of Extracted Keys
 
@@ -776,7 +776,7 @@ On the minidump the plugin returns two rows (Scope `msl:5996`, 36 s), on the ima
 
 ### Ground Truth
 
-Capture v2b holds four OpenSSH 9.6p1 session processes (`sshd: gtuser`, pids 11794, 11848, 11892, 11948), each serving one Paramiko 2.12.0 client over `curve25519-sha256@libssh.org`, aes256-ctr and hmac-sha2-256. The client's key-derivation hook logged the session keys in the guest; they are in `secrets.json` under `siblings[]` (group `openssh`, role `session`, field `ssh.session_keys`). Capture v2c, a separate capture of the same guest setup with five-level paging, holds four more OpenSSH sessions of the same kind with different keys. The ground truth is used only to score the output; the only input to the run is the process name.
+Capture v2b holds four OpenSSH 9.6p1 session processes (`sshd: gtuser`, pids 11794, 11848, 11892, 11948), each serving one Paramiko 2.12.0 client over `curve25519-sha256@libssh.org`, aes256-ctr and hmac-sha2-256. The client's key-derivation hook logged the session keys in the guest. They are in `secrets.json` under `siblings[]` (group `openssh`, role `session`, field `ssh.session_keys`). Capture v2c, a separate capture of the same guest setup with five-level paging, holds four more OpenSSH sessions of the same kind with different keys. The ground truth is used only to score the output. The only input to the run is the process name.
 
 | PID (v2b) | Role | enc c2s | enc s2c | MAC c2s | MAC s2c |
 |-----------|------|---------|---------|---------|---------|
@@ -796,7 +796,7 @@ vol -q -r json --offline -s symbols -p "$(memdiver vol3 plugin-dir)" \
     memdiver.discover.Discover --comm sshd --synthesize-dir synth --synth-name memdiver_disc1_openssh
 ```
 
-The run took 415 s on Volatility 2.27.0 and returned 28 key rows, a verdict row and a plugin row (JSON rendered as a table; columns trimmed, `key_id` is the fingerprint):
+The run took 415 s on Volatility 2.27.0 and returned 28 key rows, a verdict row and a plugin row (JSON rendered as a table, columns trimmed, `key_id` is the fingerprint):
 
 ```
 PID    VA              Len Label                    key_id
@@ -814,7 +814,7 @@ plugin   Status written  Source synthesis  Proven True
          Detail "labels mac_1,mac_2,enc_1,enc_2; learners [11794, 11848, 11892]; held out 11948; held_out_proven True; pairing rank"
 ```
 
-`ds:aes` and `ds:hmac-sha256` are derived-state proofs: the AES key schedule or the HMAC inner and outer state computed from the candidate lies in the same process. The three `ks:aes` rows per process are further live AES-256 keys whose full key schedule sits next to them; their role is unknown and they are not counted as errors.
+`ds:aes` and `ds:hmac-sha256` are derived-state proofs: the AES key schedule or the HMAC inner and outer state computed from the candidate lies in the same process. The three `ks:aes` rows per process are further live AES-256 keys whose full key schedule sits next to them. Their role is unknown and they are not counted as errors.
 
 Then run the generated plugin on the second capture, given only the four OpenSSH session PIDs:
 
@@ -850,7 +850,7 @@ The run on v2c took 10 s and returned 24 rows. It found each AES key at two addr
 | v2c pid 11827 MAC c2s / s2c | 6ed9cf5d3e730fc4 / a8ea116847ac934c | 6ed9cf5d3e730fc4 / a8ea116847ac934c | Yes |
 | v2c, all four sessions | 16 keys | 16 of 16 proven, no row outside the ground truth | Yes |
 
-The same procedure with `--comm dropbear --residue` (four Dropbear sessions, 16 of 16 keys on v2b, v2c and v2b to v2c) and `--comm gocryptfs` (4 of 4 master keys each) gives the same result; [docs/vol3/VALIDATION.md](../docs/vol3/VALIDATION.md) lists those runs and the timings on Volatility 2.28.2.
+The same procedure with `--comm dropbear --residue` (four Dropbear sessions, 16 of 16 keys on v2b, v2c and v2b to v2c) and `--comm gocryptfs` (4 of 4 master keys each) gives the same result. [docs/vol3/VALIDATION.md](../docs/vol3/VALIDATION.md) lists those runs and the timings on Volatility 2.28.2.
 
 ---
 
@@ -864,7 +864,7 @@ These two checks use Linux arm64 process dumps from separate runs of wireguard-g
 
 #### Ground Truth
 
-Five runs of the keys-in-flux WireGuard experiment each started an instrumented wireguard-go 0.0.20250522 initiator and responder, built a tunnel, sent traffic and dumped both processes at fixed points of the key lifecycle. This entry uses the `post_active` dump of each process (about 75.6 MB, with a `.maps.txt` sidecar), converted to `.msl` with one region per mapping at its real address (`import_dump` in [`tests/_wg_go_corpus.py`](../tests/_wg_go_corpus.py)). The expected keys are the epoch-0 send and receive keys. Each run directory holds a residency report (`keys-in-flux/residency/1`) with the SHA-256 prefix of every key, written by the experiment from the instrumented process; the initiator's send key is the responder's receive key.
+Five runs of the keys-in-flux WireGuard experiment each started an instrumented wireguard-go 0.0.20250522 initiator and responder, built a tunnel, sent traffic and dumped both processes at fixed points of the key lifecycle. This entry uses the `post_active` dump of each process (about 75.6 MB, with a `.maps.txt` sidecar), converted to `.msl` with one region per mapping at its real address (`import_dump` in [`tests/_wg_go_corpus.py`](../tests/_wg_go_corpus.py)). The expected keys are the epoch-0 send and receive keys. Each run directory holds a residency report (`keys-in-flux/residency/1`) with the SHA-256 prefix of every key, written by the experiment from the instrumented process. The initiator's send key is the responder's receive key.
 
 | Run | Initiator send / receive | Responder send / receive |
 |-----|--------------------------|--------------------------|
@@ -926,7 +926,7 @@ KeyOffset     Key               KeyLength Proven                Detail          
 
 #### Ground Truth
 
-Five sessions of a libssh 0.10.6 client against a Paramiko 5.1.0 server (`curve25519-sha256@libssh.org`, aes256-ctr, hmac-sha2-256) were captured as Memory Slices of the client's heap and stack (`.small.msl`, 643 KB of memory each). The server's key-derivation hook logged the RFC 4253 keys A to F of each session into `gt.json`. The checked keys are C, D (encryption) and E, F (MAC); A and B are IVs, for which MemDiver has no oracle.
+Five sessions of a libssh 0.10.6 client against a Paramiko 5.1.0 server (`curve25519-sha256@libssh.org`, aes256-ctr, hmac-sha2-256) were captured as Memory Slices of the client's heap and stack (`.small.msl`, 643 KB of memory each). The server's key-derivation hook logged the RFC 4253 keys A to F of each session into `gt.json`. The checked keys are C, D (encryption) and E, F (MAC). A and B are IVs, for which MemDiver has no oracle.
 
 | Session | C (enc c2s) | D (enc s2c) | E (MAC c2s) | F (MAC s2c) |
 |---------|-------------|-------------|-------------|-------------|
@@ -984,19 +984,130 @@ The other nine rows are four further 32-byte AES keys proven by their key schedu
 
 ---
 
+## 9. Reproduce with the Web UI
+
+This entry repeats the gocryptfs plugin synthesis of the [bundled samples](../samples/README.md#reproducing-with-memdiver) in the MemDiver web UI. No key is given. The pipeline finds the key with the vault oracle, emits a plugin, proves the plugin on both dumps and runs it under stock `vol`. The figures come from a recorded browser run of these steps (see the [appendix](#web-ui-figures)).
+
+### What You Need
+
+- The two gocryptfs dumps `samples/gocryptfs_aes.msl.gz` and `samples/gocryptfs_xchacha.msl.gz`.
+- The two vault oracle samples `samples/gocryptfs_aes.oracle` and `samples/gocryptfs_xchacha.oracle`.
+- MemDiver with Volatility 3 (`pip install "memdiver[vol]"`) and `vol` on the `PATH`. The recorded run used Volatility 3 Framework 2.27.0.
+
+```bash
+# Unpack the two gocryptfs dumps next to the archives
+gunzip -k samples/gocryptfs_aes.msl.gz samples/gocryptfs_xchacha.msl.gz
+
+# Start the web UI, then open http://127.0.0.1:8080
+memdiver web
+```
+
+The recorded run used copies of the four files in `/tmp/memdiver-walkthrough/samples/`, so the figures show that folder. On macOS the server shows the resolved path `/private/tmp/...`. Use the absolute paths of your own files in the steps below.
+
+### Steps
+
+1. Select **New Session**. Enter the path of `gocryptfs_aes.msl` in **Enter path to file or directory**, then select **Next**.
+2. In the Regions step, select **Inspect Only**, then **Open Workspace**.
+3. Select **Key hunt** in the left rail. Select the recipe **Start blank**.
+4. In **Select memory dumps**, paste the absolute paths of the two `.msl` files, one per line. Select **Add paths**.
+5. Make sure that the list shows "2 dumps selected" and that dump 1 (aes) has the **REFERENCE** badge (Figure 14). Select **Next: Oracle →**.
+6. In the **Upload** tab, go to the panel **Add a built-in format oracle**. Set **Format** to `gocryptfs-gcm`.
+7. Set **Sample path (e.g. a vault or cipher directory)** to the path of `gocryptfs_aes.oracle`. Select **Add format oracle**.
+8. Under **UPLOADED ORACLES**, the row `format:gocryptfs-gcm` shows **SHAPE 2** and **UNARMED**. Select **Arm oracle**. The badge changes to **ARMED** (Figure 15).
+9. In **Oracle samples for the other dumps (optional)**, set **Sample for gocryptfs_xchacha.msl** to the path of `gocryptfs_xchacha.oracle` (Figure 16). Select **Next: Thresholds →**.
+10. In the **Volatility 3 plugin** panel, tick **Emit a Volatility 3 plugin from the best hit** (Figure 17). Select **Run pipeline**.
+11. When the run shows **SUCCEEDED**, select the phase button **Plugin**. In the export form, expand **2 laboratory captures** (Figure 18).
+12. Go to the panel **Plugin proven by this run** at the top of the Plugin phase (Figure 19).
+13. Set **Dump** to `gocryptfs_xchacha.msl (2 proven hit(s))`. Select **Run under vol** (Figure 20).
+14. Set **Dump** to `gocryptfs_aes.msl (2 proven hit(s))`. Select **Run under vol** again.
+
+The **Enable oracle uploads** panel stays off in step 6. A built-in format oracle runs no uploaded code, so it needs no upload consent. The **Emit a Volatility 3 plugin from the best hit** box is not ticked by default. Without it, the run produces no plugin.
+
+![Figure 14: Two gocryptfs dumps added to the key hunt](figures/ui_01_dumps_added.png)
+
+*Figure 14: The Dumps step with the two gocryptfs dumps added. Dump 1 (aes) is the reference: only its bytes are verified against the oracle. The Run preview on the right counts 2 captures.*
+
+![Figure 15: The built-in gocryptfs format oracle, armed](figures/ui_02_format_oracle_armed.png)
+
+*Figure 15: The Oracle step after **Add format oracle** and **Arm oracle**. The row `format:gocryptfs-gcm` is selected and armed, and the Run preview names it as the oracle.*
+
+![Figure 16: The oracle sample for the second dump](figures/ui_03_oracle_samples.png)
+
+*Figure 16: The panel **Oracle samples for the other dumps (optional)** with the xchacha vault sample. With this sample the format oracle also proves the key of the second dump.*
+
+![Figure 17: The plugin option in the Thresholds step](figures/ui_04_thresholds_emit.png)
+
+*Figure 17: The Thresholds step with **Emit a Volatility 3 plugin from the best hit** ticked. The brute-force settings above it keep their defaults (stride 1, exhaustive).*
+
+![Figure 18: The export form, filled in from the run](figures/ui_05_plugin_phase_prefilled.png)
+
+*Figure 18: The Plugin phase after the run. The export form lists both dumps with their own proven key (masked, 32 B) and their own oracle sample. The plugin name is `memdiver_gocryptfs` and the oracle is `gocryptfs-gcm`.*
+
+![Figure 19: The plugin that the run proved](figures/ui_06_proven_plugin.png)
+
+*Figure 19: The panel **Plugin proven by this run**: the plugin folder, the vol plugin name `memdiver_plugin.MemDiverSynthPlugin`, "Proven: yes · 4 proven hit(s) · oracle gocryptfs-gcm" and "Self-test: 2 row(s), 2 proven."*
+
+![Figure 20: The proven plugin run under vol on the xchacha dump](figures/ui_07_vol_output.png)
+
+*Figure 20: **Run under vol** on `gocryptfs_xchacha.msl`. The plugin argument `--oracle-sample` points to the xchacha vault sample. Result: "2 row(s), 2 proven, 1.8 s." on Volatility 3 Framework 2.27.0.*
+
+### The Plugin Proven by This Run
+
+The panel **Plugin proven by this run** runs the plugin that the pipeline already emitted and proved. It does not build a new plugin. **Plugin folder** shows where the run wrote the plugin: `<MemDiver task store>/<task id>/emit_plugin`, by default `~/.memdiver/tasks/<task id>/emit_plugin`. **Copy** copies that path. For the reference dump the plugin needs no arguments, because it carries its own oracle sample. For the xchacha dump the panel adds `--oracle-sample` with the sample from step 9.
+
+The server ran this command for the xchacha dump (not shown on screen):
+
+```bash
+# The vol call behind "Run under vol" for the xchacha dump (paths shortened)
+vol -q -r json -p '<memdiver>/vol3plugins;<task store>/<task id>/emit_plugin' \
+    -f /private/tmp/memdiver-walkthrough/samples/gocryptfs_xchacha.msl memdiver_plugin.MemDiverSynthPlugin \
+    --oracle-sample /private/tmp/memdiver-walkthrough/samples/gocryptfs_xchacha.oracle
+```
+
+The export form below the panel has its own **Synthesize** button. It builds a new plugin from the byte pattern around the key and checks that pattern before it builds anything. On these two dumps that check always refuses the pattern. **Synthesize** needs at least as many dumps as the pattern check requires, so these steps use the plugin that the run proved instead.
+
+### Result
+
+The pipeline took 9.1 s from **Run pipeline** to the result screen. The **Localize** phase lists two hits, `0x000bc220 (32 B)` and `0x000bc4a0 (32 B)`, both "Verified via oracle script". The offsets count from the start of the heap arena at `0xc000000000`. The hunt-run list on the left holds this one run, marked **Completed**.
+
+Each **Run under vol** took 1.8 s and returned 2 rows, both proven by `oracle:gocryptfs-gcm`:
+
+| Dump | KeyOffset (UI, decimal) | KeyOffset (hex) | PatternOffset (hex) | KeyEntropy | Detail | Scope |
+|---|---|---|---|---|---|---|
+| `gocryptfs_xchacha.msl` | 824633836192 | `0xc00001c2a0` | `0xc00001c260` | 4.875 | via anchor, xchacha block 0 authenticated | msl:65361 |
+| `gocryptfs_xchacha.msl` | 824633836832 | `0xc00001c520` | `0xc00001c4e0` | 4.875 | via anchor, xchacha block 0 authenticated | msl:65361 |
+| `gocryptfs_aes.msl` | 824634491424 | `0xc0000bc220` | | 4.9375 | via anchor, aes-gcm block 0 authenticated | msl:65219 |
+| `gocryptfs_aes.msl` | 824634492064 | `0xc0000bc4a0` | | 4.9375 | via anchor, aes-gcm block 0 authenticated | msl:65219 |
+
+The UI shows **KeyOffset** and **PatternOffset** in decimal. The command-line `vol` prints the same values in hex. The rows are the same as the command-line run in the [samples guide](../samples/README.md#gocryptfs-the-synthesized-plugin) (`0xc00001c2a0` and `0xc00001c520` for xchacha, `0xc0000bc220` and `0xc0000bc4a0` for aes). All rows have **KeyLength** 32 and **StaticRatio** 0.8.
+
+### Validation of Extracted Keys
+
+The UI masks **KeyHex** as `•••• (32 B)`. The full values below come from the JSON response of the same runs. The expected values are `master_key_hex` in `samples/samples.json`.
+
+| Field | Expected | Extracted | Match |
+|---|---|---|---|
+| aes master key | `ee2813d66ee64fd0a1eb7b2efa58b92f5315fd27e6017d81693e552bf57859a2` | `ee2813d66ee64fd0a1eb7b2efa58b92f5315fd27e6017d81693e552bf57859a2` | Yes |
+| xchacha master key | `b543ae0f4605f03ad252ec5953e6ad9a434676dec4e16daffa0a29b9785afd62` | `b543ae0f4605f03ad252ec5953e6ad9a434676dec4e16daffa0a29b9785afd62` | Yes |
+| Proven hits of the emitted plugin | 4 (two key copies per dump, as in the command-line synthesis) | 4 | Yes |
+
+The automated browser run of all steps took 17.2 s.
+
+---
+
 ## Appendix: Artifact Generation
 
 ### Linux images (v2b, v2c, v2f, v2g)
 
-The Linux images were produced with the capture tooling in [`tools/vol3_capture/`](../tools/vol3_capture/README.md) and a QEMU capture rig (`acquire_dump.sh`). The rig boots an Ubuntu 24.04 cloud image (noble `release-20260801`, kernel 6.8.0-136-generic) with 4096 MiB of RAM and 2 vCPUs, copies the stage directory into the guest and runs `secrets_stage.sh`, takes a process snapshot, acquires the image with LEMON, fetches the ground truth and packet captures, and writes `<stem>.meta.json` with the hashes of every file. The symbol file was built on the host with dwarf2json from the Ubuntu debug `vmlinux`; all four captures use the same one.
+The Linux images were produced with the capture tooling in [`tools/vol3_capture/`](../tools/vol3_capture/README.md) and a QEMU capture rig (`acquire_dump.sh`). The rig boots an Ubuntu 24.04 cloud image (noble `release-20260801`, kernel 6.8.0-136-generic) with 4096 MiB of RAM and 2 vCPUs, copies the stage directory into the guest and runs `secrets_stage.sh`, takes a process snapshot, acquires the image with LEMON, fetches the ground truth and packet captures, and writes `<stem>.meta.json` with the hashes of every file. The symbol file was built on the host with dwarf2json from the Ubuntu debug `vmlinux`. All four captures use the same one.
 
-`secrets_stage.sh` plants known secrets and records each one from the guest's own view before the dump (`dmsetup table --showkeys`, `wg show all dump`, `/proc/keys`, the keys logged by the planting programs). Items 1 to 10 run by default; the others are opt-in:
+`secrets_stage.sh` plants known secrets and records each one from the guest's own view before the dump (`dmsetup table --showkeys`, `wg show all dump`, `/proc/keys`, the keys logged by the planting programs). Items 1 to 10 run by default. The others are opt-in:
 
 | Item | What is planted | Used by |
 |------|-----------------|---------|
 | 1 to 3 | LUKS2, LUKS1 and VeraCrypt containers, opened and mounted | entry 3 |
 | 4 | Kernel WireGuard between two network namespaces, plus an unreachable peer | entry 4 |
-| 8, 10 | OpenSSH and Dropbear sessions; a libssh client with a Paramiko peer that logs K and keys A to F | entry 1 |
+| 8, 10 | OpenSSH and Dropbear sessions, a libssh client with a Paramiko peer that logs K and keys A to F | entry 1 |
 | 11 (`--siblings`) | Four Dropbear, four OpenSSH and three gocryptfs sibling processes, each SSH connection made by a Paramiko client that logs its keys | entries 1 and 7 |
 | 12 (`--lineage-cases`) | Fork-lineage cases | v2c |
 | 16 (`--capture-traffic`) | tcpdump on `lo` and on the WireGuard underlay, live through the dump | entries 1, 2 and 4 |
@@ -1015,7 +1126,7 @@ bash ./acquire_dump.sh --distro ubuntu-24.04 --kernel 6.8.0-136-generic --arch x
   --isf-from ubuntu-24.04-secrets-x86-4level-v2f-traffic_6.8.0-136-generic.isf.json
 ```
 
-After the dump of v2b, `export_containers.sh` froze the planted mounts and wrote the encrypted containers and `samples.sha256` into `<stem>.containers.tar`. tcpdump, its buffers and the pcap pages are part of the v2f and v2g images; the captures are for demonstration and no plugin reads them. [`tools/vol3_capture/README.md`](../tools/vol3_capture/README.md) documents every item, the sidecar schema `memdiver-secrets-gt/1` and the mount proof.
+After the dump of v2b, `export_containers.sh` froze the planted mounts and wrote the encrypted containers and `samples.sha256` into `<stem>.containers.tar`. tcpdump, its buffers and the pcap pages are part of the v2f and v2g images. The captures are for demonstration and no plugin reads them. [`tools/vol3_capture/README.md`](../tools/vol3_capture/README.md) documents every item, the sidecar schema `memdiver-secrets-gt/1` and the mount proof.
 
 ### Windows 10 x64 set
 
@@ -1027,12 +1138,22 @@ The Windows system was a Windows 10 Education 22H2 x64 installation (build 19045
 4. Still live, acquire the full physical image with `winpmem acquire` (raw format, file offset = physical address).
 5. Copy the files off and place the kernel symbol file for `ntkrnlmp.pdb` GUID `F57E740B088E5056E8AF0772F1CC5BEB-1` under `symbols/windows/`.
 
-No keylog was captured. Before publication, identity strings (computer name, domain, addresses, SIDs, account names), credential material, host private keys and account tokens were overwritten in place with fillers of the same length; the bytes around each `ssh.exe` key were excluded from the overwrite and verified unchanged. `REDACTION.md` in the Windows record (`<ZENODO_DOI_WINDOWS>`) lists every range, and discovery on the redacted files proves the same eight keys at the same addresses.
+No keylog was captured. Before publication, identity strings (computer name, domain, addresses, SIDs, account names), credential material, host private keys and account tokens were overwritten in place with fillers of the same length. The bytes around each `ssh.exe` key were excluded from the overwrite and verified unchanged. `REDACTION.md` in the Windows record ([10.5281/zenodo.24726133](https://doi.org/10.5281/zenodo.24726133)) lists every range, and discovery on the redacted files proves the same eight keys at the same addresses.
 
 ### wireguard-go process dumps
 
-The five wireguard-go runs come from the keys-in-flux framework ([fkie-cad/keys-in-flux-paper-material](https://github.com/fkie-cad/keys-in-flux-paper-material), `WireGuard/`), started with `./run_experiment.sh --strict`. Each run starts two instrumented wireguard-go processes (0.0.20250522, go1.25.14, linux/arm64) in Docker, establishes a tunnel, sends traffic and writes 14 lifecycle dumps per role with a `.maps.txt` sidecar and an in-process key log. Each run directory has a `PROVENANCE.md` and a `SHA256SUMS`. Only the `post_active` dump of each role is used here. In three runs, `/proc/self/mountinfo` text left in the Go heap exposed a host path; it was overwritten with fillers of the same length (described in the README of the Linux record, [10.5281/zenodo.24723019](https://doi.org/10.5281/zenodo.24723019)), and every key offset was verified unchanged. The key logs and pcaps are not published; each run's residency report identifies every key by a SHA-256 prefix instead.
+The five wireguard-go runs come from the keys-in-flux framework ([fkie-cad/keys-in-flux-paper-material](https://github.com/fkie-cad/keys-in-flux-paper-material), `WireGuard/`), started with `./run_experiment.sh --strict`. Each run starts two instrumented wireguard-go processes (0.0.20250522, go1.25.14, linux/arm64) in Docker, establishes a tunnel, sends traffic and writes 14 lifecycle dumps per role with a `.maps.txt` sidecar and an in-process key log. Each run directory has a `PROVENANCE.md` and a `SHA256SUMS`. Only the `post_active` dump of each role is used here. In three runs, `/proc/self/mountinfo` text left in the Go heap exposed a host path. It was overwritten with fillers of the same length (described in the README of the Linux record, [10.5281/zenodo.24723019](https://doi.org/10.5281/zenodo.24723019)), and every key offset was verified unchanged. The key logs and pcaps are not published. Each run's residency report identifies every key by a SHA-256 prefix instead.
 
 ### SSH process slices
 
 The five libssh sessions were made by the `ssh_corpus_m7` rig (`rig/run_all.sh`, `rig/run_session.sh`, `make_gt.py`). For each session a container (Debian bookworm, `--cap-add SYS_PTRACE`) starts a Paramiko 5.1.0 server whose key-derivation hook logs keys A to F, connects a libssh 0.10.6 client, and captures the live client twice with `memslicer acquire <pid> -b gdb`: the whole process (`.full.msl`) and its heap and stack (`.small.msl`), each checked with `memslicer verify`. `make_gt.py` writes `gt.json` from the hook log and checks it against the session (no rekey between the two captures).
+
+### Web UI figures
+
+Figures 14 to 20 come from the browser test [`tests/e2e/specs/vol3-ui-walkthrough.spec.ts`](../tests/e2e/specs/vol3-ui-walkthrough.spec.ts), which runs the steps of entry 9 in the real UI with stock `vol`. The test unpacks the samples into `/tmp/memdiver-walkthrough` and removes that folder afterwards. Without `MEMDIVER_E2E_HOME` the test runs all checks but writes no figures.
+
+```bash
+# Regenerate Figures 14 to 20 (run from tests/e2e)
+rm -rf /tmp/memdiver-walkthrough
+CI=1 MEMDIVER_E2E_HOME=/tmp/memdiver-walkthrough/home npx playwright test vol3-ui-walkthrough
+```

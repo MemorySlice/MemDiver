@@ -7,6 +7,7 @@ import os
 from collections import deque
 from itertools import islice
 from pathlib import Path
+from typing import Literal
 
 from fastapi import APIRouter, Query
 from pydantic import BaseModel, Field
@@ -120,7 +121,13 @@ _BROWSE_MAX_ENTRIES = 500
 
 
 @router.get("/browse")
-def browse_directory(path: str | None = None, all_files: bool = False, memory_files: bool = False):
+def browse_directory(
+    path: str | None = None,
+    all_files: bool = False,
+    memory_files: bool = False,
+    sort_by: Literal["name", "size", "modified"] = "name",
+    sort_order: Literal["asc", "desc"] = "asc",
+):
     """List directory entries for the file browser.
 
     By default, include recognized dump files. Set ``memory_files``
@@ -156,23 +163,33 @@ def browse_directory(path: str | None = None, all_files: bool = False, memory_fi
                         "path": str(child.resolve()),
                         "is_dir": True,
                         "size": 0,
+                        "modified_at": child.stat().st_mtime,
                         "extension": "",
                     })
                 elif child.is_file() and (all_files or child.suffix.lower() in extensions or (memory_files and is_image_archive(child))):
+                    metadata = child.stat()
                     files.append({
                         "name": child.name,
                         "path": str(child.resolve()),
                         "is_dir": False,
-                        "size": child.stat().st_size,
+                        "size": metadata.st_size,
+                        "modified_at": metadata.st_mtime,
                         "extension": child.suffix.lower(),
                     })
-            except PermissionError:
+            except (PermissionError, FileNotFoundError):
                 continue
     except PermissionError:
         return {"error": "Permission denied", "entries": []}
 
-    dirs.sort(key=lambda e: e["name"].lower())
-    files.sort(key=lambda e: e["name"].lower())
+    descending = sort_order == "desc"
+    for group in (dirs, files):
+        group.sort(key=lambda e: (e["name"].lower(), e["name"]),
+                   reverse=sort_by == "name" and descending)
+    if sort_by == "size":
+        files.sort(key=lambda e: e["size"], reverse=descending)
+    elif sort_by == "modified":
+        for group in (dirs, files):
+            group.sort(key=lambda e: e["modified_at"], reverse=descending)
     entries = (dirs + files)[:_BROWSE_MAX_ENTRIES]
 
     return {"current": current, "parent": parent, "entries": entries}

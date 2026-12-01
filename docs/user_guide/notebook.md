@@ -17,6 +17,6 @@ The notebook template is `ui/notebooks/case_explorer.py`. It reads the case from
 
 - **Manifest**: case name, directory, creation time.
 - **Tables and runs**: every table with its runs and row counts.
-- **SQL**: a read-only query box. It runs through `case.query`, the same hardened path as `memdiver case query`, so writes and file access are refused. A truncated result says so.
+- **SQL**: a read-only query box. It runs through `case.query`, the same hardened path as `memdiver case query`. Writes and file access are therefore refused. A truncated result says so.
 - **Process tree**: built from the newest run of `vol3__linux_pslist`. Without that table the notebook says so instead of failing.
 - **Hex context**: pick a process to see the case rows that contain its task struct address and up to 256 bytes from the case's kernel `.mdview`. Bytes that were not captured print as `--`, never as zeros.

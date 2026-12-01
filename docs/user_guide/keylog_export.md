@@ -49,7 +49,7 @@ Wireshark refuses to load). The composer dropdown lists the TLS labels:
 | TLS 1.3 | `CLIENT_HANDSHAKE_TRAFFIC_SECRET`, `SERVER_HANDSHAKE_TRAFFIC_SECRET`, `CLIENT_TRAFFIC_SECRET_0`, `SERVER_TRAFFIC_SECRET_0`, `EXPORTER_SECRET` |
 
 (The backend additionally accepts SSH2 and raw-`AES256_KEY` labels for non-TLS
-key logs; the composer focuses on the TLS set.)
+key logs. The composer focuses on the TLS set.)
 
 ## Loading it in Wireshark
 

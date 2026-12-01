@@ -449,6 +449,9 @@ class ExecRequest(StrictModel):
     vol_bin: Optional[str] = None
     vol_python: Optional[str] = None
     out_dir: Optional[str] = None
+    #: A pipeline run whose emitted plugin to run: the server resolves its folder
+    #: (first ``-p`` entry) from the task, and ``image_path`` must be one of its dumps.
+    task_id: Optional[str] = None
 
 
 class RefereeRequest(StrictModel):
@@ -593,8 +596,14 @@ def exec_plugin(req: ExecRequest):
 
     Report a plugin failure in the returned result.
     """
+    plugin_dirs, resolved_image = req.plugin_dirs, None
+    if req.task_id is not None:
+        from memdiver.api.emitted_plugin import run_plan_for_task
+
+        plugin_dirs, resolved_image = run_plan_for_task(
+            task_manager_or_503(), req.task_id, req.plugin, req.image_path, req.plugin_dirs)
     return tools_vol3_dev.vol3_exec_result(
-        req.plugin, req.image_path, plugin_dirs=req.plugin_dirs,
+        req.plugin, req.image_path, plugin_dirs=plugin_dirs, resolved_image=resolved_image,
         symbol_dirs=req.symbol_dirs, args=req.args,
         include_memdiver_plugins=req.include_memdiver_plugins, timeout_s=req.timeout_s,
         max_rows=req.max_rows, vol_bin=req.vol_bin, vol_python=req.vol_python,

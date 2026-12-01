@@ -12,6 +12,7 @@ import type {
   TaskRecord,
   PathInfo,
   BrowseResult,
+  BrowseSort,
   DiscoverDumpsResult,
   StructureMatchResult,
   StructureApplyResult,
@@ -403,11 +404,16 @@ export const browsePath = (
   allFiles = false,
   memoryFiles = false,
   signal?: AbortSignal,
+  sort?: BrowseSort,
 ) => {
   const qs = new URLSearchParams();
   if (path) qs.set("path", path);
   if (allFiles) qs.set("all_files", "true");
   else if (memoryFiles) qs.set("memory_files", "true");
+  if (sort) {
+    qs.set("sort_by", sort.by);
+    qs.set("sort_order", sort.order);
+  }
   const query = qs.toString();
   return request<BrowseResult>(
     query ? `/api/path/browse?${query}` : "/api/path/browse",

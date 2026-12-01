@@ -29,10 +29,10 @@ stage = Stage(
   `state.consensus` is `None` on a heap-method run (Android Scudo, Windows heap
   or Go heap: `state.scudo_params`, `state.windows_heap_params` or
   `state.go_heap_params` is set), which skips the `consensus` stage, builds no
-  positional consensus and has no `variance.npy`; see
-  [Heap-aware reduction](../heap_reduction/index.md).
+  positional consensus and has no `variance.npy`. See
+  [Heap analysis](../heap/index.md).
 - **`enabled(state)`** decides whether the stage runs at all. This is where
-  optional stages gate themselves (e.g. the built-in `nsweep` stage is enabled
+  optional stages switch themselves on or off (e.g. the built-in `nsweep` stage is enabled
   only when `state.nsweep_params is not None`).
 - **`check_cancel_before`** — when `True`, `ctx.is_cancelled()` is checked
   immediately before the stage runs and `_CancelledByContext` is raised if set.
@@ -50,7 +50,7 @@ the spec. Wrap the work in `state.ctx.emit("stage_start", ...)` /
 `progress_callback=_bridge(state.ctx, "my_stage")` to any engine function so
 fine-grained progress reaches the UI. (The default stages delegate their
 compute and stage bracketing to the `app.tools_pipeline` producers via
-`_run_producer` / `_producer_sink`; `_bridge` is kept as the reference adapter
+`_run_producer` / `_producer_sink`. `_bridge` is kept as the reference adapter
 for out-of-tree stages.)
 
 The default stages, in order, are `consensus`, `search_reduce`, `brute_force`,

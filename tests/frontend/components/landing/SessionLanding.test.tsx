@@ -34,3 +34,20 @@ describe("session landing file path drop", () => {
     expect(screen.getByRole("status")).toHaveTextContent("Browse for the file");
   });
 });
+
+it("uses Browse as the primary action until the path has content", () => {
+  render(<ThemeProvider><SessionLanding /></ThemeProvider>);
+  const input = screen.getByRole("textbox", { name: "Drop a file or folder here, or enter a path" });
+  const browse = screen.getByRole("button", { name: "Browse…" });
+  const open = screen.getByRole("button", { name: /^Open$/ });
+  for (const value of ["", "  ", "/captures/a.msl", ""]) {
+    fireEvent.change(input, { target: { value } });
+    if (value.trim()) {
+      expect(open).toBeEnabled();
+      expect(open).toHaveClass("md-text-on-accent");
+    } else {
+      expect(open).toBeDisabled();
+      expect(browse).toHaveClass("md-text-on-accent");
+    }
+  }
+});

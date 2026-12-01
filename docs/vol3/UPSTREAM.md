@@ -13,9 +13,9 @@ Our x86_64 reference images include one captured with five-level paging active (
 |---|---|
 | stock 2.27.0 | 0 rows |
 | PR #1991 (head 2b531c77) | 155 rows, 7.2 s |
-| stock 2.27.0 with this suite's stacker | 155 rows, 6.8 s; PID and name columns identical to PR #1991 |
+| stock 2.27.0 with this suite's stacker | 155 rows, 6.8 s. PID and name columns identical to PR #1991 |
 
-Across the 20-image x86_64 LiME corpus, PR #1991 fixes `pslist` on all 10 five-level images (0 rows before, 75 to 130 after, 95 to 99 % of the processes in the guests' own `ps` snapshots), leaves the 10 four-level images identical, and crashes on none. A control build of the pull request's merge base also gives 0 on five-level images, so the effect is the pull request's. `proc.Maps --pid 1` goes from 0 to 184 rows on one image. With this suite's stacker 9 of the 10 five-level images match the pull request's counts; the tenth has no `kallsyms`, and Volatility 2.27 builds no kernel layer for it at all.
+Across the 20-image x86_64 LiME corpus, PR #1991 fixes `pslist` on all 10 five-level images. These go from 0 rows before to 75 to 130 rows after, which is 95 to 99 % of the processes in the guests' own `ps` snapshots. The pull request leaves the 10 four-level images identical and crashes on none. A control build of the pull request's merge base also gives 0 on five-level images, so the effect is the pull request's. `proc.Maps --pid 1` goes from 0 to 184 rows on one image. With this suite's stacker 9 of the 10 five-level images match the pull request's counts. The tenth has no `kallsyms`, and Volatility 2.27 builds no kernel layer for it at all.
 
 ## What the suite's stacker does
 

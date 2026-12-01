@@ -10,7 +10,7 @@ the Sphinx documentation. The screenshot list is in `captions.json`.
 | `capture.py` | Playwright driver — starts the FastAPI+React stack, seeds a dataset, captures 11 PNGs to `docs/_static/screenshots/`. |
 | `seed_data.py` | Deterministic fixture generator wrapping the six `tests/fixtures/generate_*.py` scripts. |
 | `captions.json` | Per-slug alt text, viewport, theme, mode, tolerance. The source of truth for which screenshots exist and what they contain. |
-| `generate_placeholders.py` | Generates plain placeholder PNGs so the Sphinx build succeeds on a fresh clone with no running stack. Run once; replaced by real captures when `capture.py --update` is run. |
+| `generate_placeholders.py` | Generates plain placeholder PNGs so the Sphinx build succeeds on a fresh clone with no running stack. Run it once. Real captures replace them when `capture.py --update` is run. |
 
 ## Regenerating baselines
 
@@ -44,7 +44,7 @@ after capture.
    :align: center
    ```
    ````
-4. Run `python docs/screenshots/capture.py --one <slug>` to regenerate just that one. Commit the PNG.
+4. Run `python docs/screenshots/capture.py --one <slug>` to regenerate only that one. Commit the PNG.
 
 ## Flake prevention
 

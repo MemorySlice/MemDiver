@@ -67,6 +67,8 @@
   },
   "browser": {
     "title": "Browse",
+    "sortError": "Could not sort this directory.",
+    "retrySort": "Retry sort",
     "browseError": "Could not browse path. Is the backend running?",
     "pathPlaceholder": "Type a path and press Enter",
     "currentPath": "Browse path",
@@ -85,6 +87,11 @@
       "collapse": "Collapse favourites"
     },
     "entries": {
+      "name": "Name",
+      "size": "Size",
+      "modified": "Date modified",
+      "asc": "ascending",
+      "desc": "descending",
       "parentDirectory": "Parent directory",
       "noMatches": "No matches for \"{{filter}}\"",
       "emptyDirectory": "Empty directory"

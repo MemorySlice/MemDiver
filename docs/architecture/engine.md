@@ -7,12 +7,12 @@ end-to-end pipelines.
 ## Pipelines
 
 - `pipeline.AnalysisPipeline` — classic `consensus → search → DiffStore → optional verify`.
-- `app/pipeline/pipeline_runner.run_pipeline` (lives in `app/`, not `engine/`) — worker-safe orchestrator over an ordered stage registry (`consensus → search_reduce → brute_force → escalate → nsweep → emit_plugin`; the last three are gated), emitting progress events onto an `mp.Queue`. See [Adding a pipeline stage](../contributing/adding_pipeline_stage.md).
-- `candidate_pipeline.reduce_search_space` — composable `variance-mask` (floor `default_floor_for_n(N)` unless given; skipped below N = 3) `→ heap gate` (`heap_policy` `mask` / `user_data`, when heap roles are passed) `→ class gate` (only when `classes` are named) `→ aligned-mask` (block density) `→ entropy-coverage-mask`, then regions of at least `min_region` bytes, O(total_size) memory. The heap methods (`scudo`, `windows_heap`, `go_heap`) build no positional consensus and pair allocator blocks instead; only `go_heap` applies these gates afterwards, inside its kept slots. See [Heap-aware reduction](../heap_reduction/index.md).
+- `app/pipeline/pipeline_runner.run_pipeline` (lives in `app/`, not `engine/`) — worker-safe orchestrator over an ordered stage registry (`consensus → search_reduce → brute_force → escalate → nsweep → emit_plugin`, and the last three run only when enabled). It emits progress events onto an `mp.Queue`. See [Adding a pipeline stage](../contributing/adding_pipeline_stage.md).
+- `candidate_pipeline.reduce_search_space` — composable `variance-mask` (floor `default_floor_for_n(N)` unless given, skipped below N = 3) `→ heap gate` (`heap_policy` `mask` / `user_data`, when heap roles are passed) `→ class gate` (only when `classes` are named) `→ aligned-mask` (block density) `→ entropy-coverage-mask`, then regions of at least `min_region` bytes, O(total_size) memory. The heap methods (`scudo`, `windows_heap`, `go_heap`) build no positional consensus and pair allocator blocks instead. Only `go_heap` applies these filters afterwards, inside its kept slots. See [Heap analysis](../heap/index.md).
 
 ## Consensus
 
-- `consensus.ConsensusVector` — per-byte variance across N dumps; incremental Welford API so dumps can stream.
+- `consensus.ConsensusVector` — per-byte variance across N dumps. Its incremental Welford API lets dumps stream.
 - `consensus_msl` — ASLR-aware path that aligns regions via `core.region_align` before variance.
 
 ## Brute force &amp; sweep
@@ -22,8 +22,8 @@ end-to-end pipelines.
 
 ## Oracle &amp; verification
 
-- `oracle.load_oracle` — dual-shape (`verify(bytes) -> bool` vs `build_oracle(config)` factory); refuses world-writable paths, logs sha256 on stderr.
-- `verification.AesCbcVerifier` — default verifier; `VERIFIER_REGISTRY` is the extension point.
+- `oracle.load_oracle` — dual-shape (`verify(bytes) -> bool` vs `build_oracle(config)` factory). It refuses world-writable paths and logs sha256 on stderr.
+- `verification.AesCbcVerifier` — default verifier. `VERIFIER_REGISTRY` is the extension point.
 
 ## Exports
 
@@ -36,4 +36,4 @@ end-to-end pipelines.
 
 ## Concurrency
 
-Threads for I/O-bound; `spawn`-context `ProcessPoolExecutor` for CPU-bound oracle work. Cooperative cancellation via `progress.check_cancel` / `progress.Cancelled` in engine hot-loops, gated at stage boundaries by `WorkerContext.is_cancelled()`.
+MemDiver uses threads for I/O-bound work and a `spawn`-context `ProcessPoolExecutor` for CPU-bound oracle work. Engine hot-loops cancel cooperatively via `progress.check_cancel` / `progress.Cancelled`. `WorkerContext.is_cancelled()` checks for cancellation at stage boundaries.

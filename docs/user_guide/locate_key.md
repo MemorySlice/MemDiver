@@ -84,11 +84,11 @@ needle.
   shortened list sets `offsets_truncated: true`.
 - **`--allocator NAME`** (default `auto`): the heap allocator used to add chunk
   context to each hit. Use `auto` for detection or choose a name from
-  [Supported allocators](heap.md#supported-allocators).
+  [Supported allocators](../heap/index.md#supported-allocators).
   Use `off` to disable heap annotation. The web body field
   and the MCP `locate_key` parameter are both called `allocator`. On stderr,
   each hit inside a chunk gets one line with the chunk address, its size and
-  its state, and hits in freed chunks are marked `residual`.
+  its state. Hits in freed chunks are marked `residual`.
 - **Encrypted `.msl`**: pass `--key-file` (32-byte raw key), `--passphrase`
   (Argon2id) or `--kem-key-file` (X25519/ML-KEM/hybrid recipient key). When a
   container is still locked, the command raises an error. It does not report a
@@ -141,7 +141,7 @@ default, `allocator="auto"`), a row also carries `heap`: one entry per offset,
 `{allocator, chunk_va, chunk_size, state, offset_in_chunk, role}`, or `null`
 when the hit is outside every allocator chunk. A hit whose `state` is `free`,
 `cached` or `quarantined` is a **residual** copy left in freed memory. See
-[Heap allocator awareness](heap.md#located-key-hits). The CLI, web and MCP
+[Located-key hits](../heap/consensus_integration.md#located-key-hits). The CLI, web and MCP
 payloads all carry this list as it is. `--allocator off` (or `"allocator": "off"`)
 leaves it out.
 
@@ -214,6 +214,12 @@ snapshots:
 memdiver locate-key snapshots/*.msl --passphrase "$MSL_PASS" \
   --pcap session.pcap --pcap-field client_random --pcap-session 52c5…e1
 ```
+
+In the web UI, the **Key hunt** pipeline finds a key without a known value
+and turns it into a proven Volatility 3 plugin. The export form of the Plugin
+tab then fills in each dump's own proven key. For a click-by-click example on
+the two gocryptfs samples, see
+[Reproduce with the web UI](https://github.com/MemorySlice/MemDiver/blob/main/vol3plugins/VALIDATION.md#9-reproduce-with-the-web-ui).
 
 ## Same producer on every surface
 

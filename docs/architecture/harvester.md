@@ -4,7 +4,7 @@ Data ingestion layer. Maps on-disk dataset trees into `RunDirectory` records the
 
 - `DumpIngestor` — wraps `core.discovery.DatasetScanner` + `RunDiscovery` + `DumpReader`. Accepts datasets laid out as `TLS{version}/{scenario}/{library}/{run_dir}/`.
 - `SidecarParser` — reads `.json` (dict root) and `.meta` (key=value) sidecars. Filenames starting with `keylog` or `timing` are skipped (they are parsed by dedicated readers).
-- `MetadataStore` — in-memory record list; materializes an eager `polars.DataFrame` on demand (no `LazyFrame`) and flattens scalar sidecar fields into `meta_*` columns.
+- `MetadataStore` — in-memory record list. It materializes an eager `polars.DataFrame` on demand (no `LazyFrame`) and flattens scalar sidecar fields into `meta_*` columns.
 
 Filename conventions recognized:
 

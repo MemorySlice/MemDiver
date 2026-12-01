@@ -46,7 +46,7 @@ Fields (all optional except `name`):
 ## 2. Detection precedence
 
 `FormatRegistry.detect()` checks all `magics` first (in registration order),
-then all `detector`s.  Register detection-only formats (no parser) with just
+then all `detector`s.  Register detection-only formats (no parser) with only
 `magics` — they still surface through `detect_format` and `MAGIC_SIGNATURES`.
 
 ## 3. Navigation-tree builders
@@ -54,7 +54,7 @@ then all `detector`s.  Register detection-only formats (no parser) with just
 Builder functions typically live in `core/binary_formats/navigator.py` next to
 the other `_build_*_tree` helpers.  Attach them to your descriptor there (see
 `_register_builtin_nav_builders`) so `build_nav_tree` picks them up.  A format
-without a builder simply returns no tree.
+without a builder returns no tree.
 
 ## 4. (Optional) out-of-tree via entry point
 

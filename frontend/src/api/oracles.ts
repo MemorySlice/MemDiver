@@ -58,6 +58,8 @@ export interface OracleEntry {
   config?: Record<string, unknown>;
   /** Set for a built-in format oracle (`filename` is `format:<kind>`); null for an uploaded file. */
   format_kind?: string | null;
+  /** The sample path a format oracle was added with (display and hand-on only). */
+  format_sample_path?: string | null;
 }
 
 /**

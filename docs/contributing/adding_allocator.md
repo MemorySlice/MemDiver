@@ -67,13 +67,14 @@ Rules:
   but does not break the others.
 - **Declare the OS, do not test it.** Set the descriptor's `os_family`
   (`"linux"` — Android included —, `"windows"` or the default `"any"`).
-  `run_detector` scores a source of the other OS 0 with one `os` evidence line
-  (a Windows-only allocator off Windows: the `winheap` line `ntdll.dll absent
-  and platform is not windows`) and never calls your detector, so it reads no
-  memory. The source is Windows when `ntdll.dll` is mapped or the platform says
-  `windows` (`ctx.is_windows`); anything else counts as `linux`. A parser that
-  can also be reached by an explicit `--allocator` hint (no detection runs
-  then) must still refuse a foreign OS itself, as the Windows parsers do with
+  `run_detector` scores a source of the other OS 0 with one `os` evidence line.
+  For a Windows-only allocator off Windows, this is the `winheap` line
+  `ntdll.dll absent and platform is not windows`. `run_detector` then never
+  calls your detector, so it reads no memory. The source is Windows when
+  `ntdll.dll` is mapped or the platform says `windows` (`ctx.is_windows`).
+  Anything else counts as `linux`. An explicit `--allocator` hint can also
+  reach a parser, and then no detection runs. So the parser must still refuse
+  a foreign OS itself, as the Windows parsers do with
   `winheap_common.gate_refusal`.
 
 ## 3. Write a parser
@@ -188,13 +189,13 @@ Conventions:
   common cases. Allocator-specific kinds (`"arena"`, `"group"`, scudo
   size-class regions, ...) are allowed too.
 - **`HeapArena.top_va`** is the address of the arena's `top` *field* (the slot
-  inside the control structure; ptmalloc2: `&arena.top`), not the top chunk.
+  inside the control structure, for ptmalloc2 `&arena.top`), not the top chunk.
   Put the top chunk's VA in `extra["top_chunk_va"]`. `va` is the control
   structure (e.g. `malloc_state`) when known, and `region_vas` lists the
   regions the arena owns.
 - **`arena_id`** links chunks, regions and free lists to their arena.
-  `HeapChunk.arena_id` and `HeapRegion.arena_id` are filled from the segment;
-  set `FreeList.arena_id` yourself, because bin `kind` / `index` repeat across
+  `HeapChunk.arena_id` and `HeapRegion.arena_id` are filled from the segment.
+  Set `FreeList.arena_id` yourself, because bin `kind` / `index` repeat across
   arenas.
 - **Standard coverage keys** (`HeapLayout.coverage`): `regions` (segment
   names, or hex VAs for nameless segments), `arenas` (count), `bytes_total`,
@@ -284,18 +285,18 @@ def test_foo_recovers_every_chunk(tmp_path):
 
 Cover at least:
 
-- exact chunk boundaries, states and role runs;
-- 32-bit and big-endian, if the allocator supports them;
-- a corrupt header (the parser resyncs and reports a diagnostic);
+- exact chunk boundaries, states and role runs
+- 32-bit and big-endian, if the allocator supports them
+- a corrupt header (the parser resyncs and reports a diagnostic)
 - a negative control: `random_region()` must not be detected as your allocator,
-  with a false-positive rate under 1 % for content probes;
+  with a false-positive rate under 1 % for content probes
 - registry isolation (see `tests/test_heap_registry.py` for the
   `restore_registry` fixture that snapshots and restores the registry).
 
 Then run the surface parity tests (`tests/test_heap_surfaces.py`,
 `tests/test_tools_heap.py`) and, if you have real captures, the opt-in
 `MEMDIVER_REAL_HEAP_DUMPS` suite described in the
-[user guide](../user_guide/heap.md#real-dump-opt-in-tests).
+[heap workflows](../heap/workflows.md#check-the-parsers-on-your-own-captures).
 
 ## 7. Opting into allocator-aware reduction
 
@@ -303,27 +304,27 @@ Then run the surface parity tests (`tests/test_heap_surfaces.py`,
 descriptor sets `reduce_ready=True`, because a wrong heap role there can mask
 the key you are looking for. The flag defaults to `False`. Opt in only when:
 
-- [ ] the parser follows the segment-based shape above (arenas, segments,
-      `arena_id`, standard coverage keys);
-- [ ] synthetic tests cover every arena and segment kind it reports, including
-      negative controls (random bytes and look-alike regions are not
-      detected, and no chunks are invented);
-- [ ] the descriptor sets `reduce_ready=True`: in a `BuiltinSpec` row of
-      `heap/builtin.py` (`_spec(..., reduce_ready=True)`) for in-tree
-      allocators, or in `AllocatorDescriptor(..., reduce_ready=True)` for
-      plugins;
-- [ ] nothing else: `cli/_shared.SEARCH_REDUCE_ALLOCATOR_CHOICES` is
+- [ ] The parser follows the segment-based shape above (arenas, segments,
+      `arena_id`, standard coverage keys).
+- [ ] Synthetic tests cover every arena and segment kind it reports, including
+      negative controls. Random bytes and look-alike regions are not
+      detected, and no chunks are invented.
+- [ ] The descriptor sets `reduce_ready=True`. For in-tree allocators, set it
+      in a `BuiltinSpec` row of `heap/builtin.py`
+      (`_spec(..., reduce_ready=True)`). For plugins, set it in
+      `AllocatorDescriptor(..., reduce_ready=True)`.
+- [ ] Nothing else: `cli/_shared.SEARCH_REDUCE_ALLOCATOR_CHOICES` is
       `auto` + `memdiver.heap.registry.reduce_ready_kinds()` + `off`
       (`tests/test_heap_registry.py` pins the built-in set).
 
-`ptmalloc2`, `golang`, `cpython`, `segment_heap` and `nt_heap` are `reduce_ready` today; ptmalloc2
-(`heap/allocators/ptmalloc2*.py`) is the reference to follow.
+`ptmalloc2`, `golang`, `cpython`, `segment_heap` and `nt_heap` are `reduce_ready` today.
+ptmalloc2 (`heap/allocators/ptmalloc2*.py`) is the reference to follow.
 
 The `user_data` heap policy (keep only chunk user data) has its own opt-in,
 `user_data_ready=True` on the descriptor (`_spec(..., user_data_ready=True)`).
 Set it only after a real-dump run showed every known key inside the kept
-bytes, record that run on `USER_DATA_ALLOCATORS` (`app/_pipeline_heap.py`, now
-derived from the flag), and flip the kind's row in `USER_DATA_DECISION`
+bytes. Record that run on `USER_DATA_ALLOCATORS` (`app/_pipeline_heap.py`, now
+derived from the flag). Then flip the kind's row in `USER_DATA_DECISION`
 (`tests/test_heap_allocator_vocab_parity.py`). Today: ptmalloc2, golang,
 cpython, segment_heap, nt_heap.
 
@@ -334,9 +335,9 @@ naming it. Both default to "nothing special".
 
 **`object_provider`** — sibling alignment (`engine/pointer_alignment.py`)
 pairs pointer targets by the object that holds them. By default a layout's
-chunks are the objects (`HeapLayoutObjects`: user-data extent and state, a
-16-byte size slack for malloc rounding; a layout without chunks knows no
-object). Register a hook when your allocator knows better, e.g. exact size
+chunks are the objects (`HeapLayoutObjects`: user-data extent and state, plus
+a 16-byte size slack for malloc rounding). A layout without chunks knows no
+object. Register a hook when your allocator knows better, e.g. exact size
 classes or objects that start past a pre-header:
 
 ```python
@@ -358,7 +359,7 @@ def foo_object_provider(layout: HeapLayout, ctx: DetectContext):
 *ctx* is the `DetectContext` the layout was analysed in, so a structure your
 parser cached there (`context_cache`) is reused instead of parsed again.
 In-tree, export `OBJECT_PROVIDERS = {AllocatorKind.FOO: foo_object_provider}`
-from the parser module (`heap/builtin.py` picks it up); a plugin passes
+from the parser module (`heap/builtin.py` picks it up). A plugin passes
 `AllocatorDescriptor(..., object_provider=foo_object_provider)`. References:
 `golang.go_object_provider` (validated `mspan` slots, exact size classes) and
 `cpython.cpython_object_provider` (the `PyObject` extent past the GC header).
@@ -366,7 +367,7 @@ The Windows heaps register none: their blocks are ordinary chunks.
 
 **`census_blocks`** — `memdiver heap summary` prints allocator-specific
 coverage after the size histogram. The JSON payload carries your
-`layout.coverage["foo"]` unchanged; for the text report, add a function that
+`layout.coverage["foo"]` unchanged. For the text report, add a function that
 turns it into a `CensusBlock` and returns `None` when the key is absent:
 
 ```python
@@ -387,7 +388,7 @@ One generic renderer (`cli/heap.render_census_block`) prints the title, each
 fact as `  Label:   value` (labels padded to `Explained:`), and every table
 that has rows (an optional `title=` goes above it). Export
 `CENSUS_BLOCKS = {AllocatorKind.FOO: (census_block,)}` in-tree, or pass
-`census_blocks=(census_block,)` on the descriptor; blocks print in
-`AllocatorKind` order, a descriptor's own in tuple order (`nt_heap` lists its
-census, then the composed `windows_heaps` block). Keep the facts free of key
+`census_blocks=(census_block,)` on the descriptor. Blocks print in
+`AllocatorKind` order, and a descriptor's own blocks print in tuple order
+(`nt_heap` lists its census, then the composed `windows_heaps` block). Keep the facts free of key
 material, as every existing census is.

@@ -11,10 +11,13 @@ import { readableFailure } from "@/api/client";
 import { addFormatOracle } from "@/api/oracles";
 import { KNOWN_ORACLE_KINDS, listFormatOracles } from "@/api/vol3";
 import { useOracleStore } from "@/stores/oracle-store";
+import { usePipelineStore } from "@/stores/pipeline-store";
 
 export function FormatOracleForm() {
   const { t } = useTranslation("pipeline");
   const refresh = useOracleStore((s) => s.refresh);
+  const selectOracle = useOracleStore((s) => s.selectOracle);
+  const updateForm = usePipelineStore((s) => s.updateForm);
   const [kinds, setKinds] = useState<readonly string[]>(KNOWN_ORACLE_KINDS);
   const [kind, setKind] = useState<string>(KNOWN_ORACLE_KINDS[0]);
   const [samplePath, setSamplePath] = useState("");
@@ -38,8 +41,12 @@ export function FormatOracleForm() {
     setBusy(true);
     setError(null);
     try {
-      await addFormatOracle(kind, samplePath.trim());
+      const entry = await addFormatOracle(kind, samplePath.trim());
       await refresh();
+      // Same bookkeeping as an uploaded file or a loaded example: the new entry
+      // becomes the selection and the run's (still unarmed) oracle.
+      selectOracle(entry.id);
+      updateForm({ oracleId: entry.id, oracleSha256: null });
     } catch (err) {
       setError(readableFailure(err));
     } finally {

@@ -1,8 +1,8 @@
 # Adding a KDF
 
 MemDiver auto-discovers KDF (Key Derivation Function) plugins the same way it
-discovers algorithms. In-tree KDFs are single files under `core/`; out-of-tree
-KDFs can be shipped by any installed package via an entry point.
+discovers algorithms. In-tree KDFs are single files under `core/`. Any installed
+package can ship out-of-tree KDFs via an entry point.
 
 ## 1. Subclass `BaseKDF`
 
@@ -44,9 +44,9 @@ class MyProtoKDF(BaseKDF):
         ...
 ```
 
-No registration call is needed — the first `get_kdf_registry()` call in a
-process (the registry is a cached singleton) discovers the class via the shared plugin loader (`core/plugin_discovery.py`) and
-`issubclass(BaseKDF)`. A KDF whose `__init__` raises is logged and skipped; it
+No registration call is needed. The registry is a cached singleton. The first
+`get_kdf_registry()` call in a process discovers the class via the shared plugin loader (`core/plugin_discovery.py`) and
+`issubclass(BaseKDF)`. A KDF whose `__init__` raises is logged and skipped. It
 no longer aborts discovery of the other KDFs.
 
 ## 2. (Optional) Ship a KDF from an out-of-tree package

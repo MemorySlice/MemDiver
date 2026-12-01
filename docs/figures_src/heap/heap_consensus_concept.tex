@@ -1,0 +1,99 @@
+% heap_consensus_concept -- the heap consensus idea in one picture (hub page
+% docs/heap/index.md). Top: N dumps -> allocator parser finds blocks ->
+% blocks paired across dumps by signature (block kind + size, never the
+% address), then by pointer-masked content (align_blocks, content_align in
+% engine/heap_block_consensus.py) -> one verdict per reference block
+% (classify_blocks, engine/heap_block_verdicts.py: KEEP_VERDICTS and
+% NOT_JUDGED_VERDICTS) -> only the kept blocks become candidates.
+% Bottom: the automatic heap-method order of detect_heap_method
+% (app/pipeline_method.py): windows_heap -> go_heap -> scudo -> positional.
+% The positional-vs-block contrast itself lives in positional_vs_block.tex.
+\documentclass[tikz,border=6pt]{standalone}
+\usepackage{memdiver-figures}
+\begin{document}
+\begin{tikzpicture}[
+    stage/.style={md box, text width=2.75cm, minimum height=1.05cm,
+      font=\sffamily\footnotesize},
+    own/.style={stage, fill=mdYellow!18},
+    result/.style={stage, md highlight},
+    blk/.style={md cell, minimum width=0.42cm, minimum height=0.36cm},
+    mth/.style={md box, font=\sffamily\footnotesize\ttfamily, minimum width=2.3cm,
+      minimum height=0.7cm},
+  ]
+  % ------------------------------------------------------------ top row
+  \node[stage] (dumps)  at (0, 0)    {\textbf{N dumps}\\same program,\\separate runs};
+  \node[own]  (parse)  at (3.45, 0) {\textbf{allocator parser}\\finds the blocks\\in each dump};
+  \node[stage] (pair)   at (6.9, 0)  {\textbf{pair the blocks}\\same kind and size,\\not same address};
+  \node[stage] (judge)  at (10.35, 0){\textbf{one verdict}\\per block of the\\reference dump};
+  \node[result]  (cand)   at (13.8, 0) {\textbf{candidates}\\only the kept\\blocks remain};
+  \foreach \a/\b in {dumps/parse, parse/pair, pair/judge, judge/cand}
+    \draw[md arrow] (\a) -- (\b);
+
+  % ------------------------------------------------ mini pictures (below)
+  % (1) three dumps
+  \foreach \lab/\sty/\r in {dump 0 (reference)/md dumpA/1, dump 1/md dumpB/2, dump 2/md dumpC/3}
+    \node[md cell, \sty, minimum width=2.2cm, minimum height=0.36cm, anchor=center]
+      at (0, -0.6 - 0.5*\r) {\lab};
+
+  % (2) blocks found per dump: A (key) and B (other) sit at different places
+  % (narrow cells: local to the picture, the .sty default stays 0.62)
+  \renewcommand{\mdCellW}{0.42}
+  \foreach \r/\cells in {
+      1/{h/md meta, A/md key, A/md key, h/md meta, B/md user, {}/md freed},
+      2/{h/md meta, B/md user, h/md meta, A/md key, A/md key, {}/md freed},
+      3/{{}/md freed, h/md meta, A/md key, A/md key, h/md meta, B/md user}} {
+    \pgfmathsetmacro{\y}{-0.78 - 0.5*\r}
+    \edef\doStrip{\noexpand\mdByteStrip{s\r}{2.19}{\y}}
+    \expandafter\doStrip\expandafter{\cells}
+  }
+
+  % (3) pairing: one row per block, one cell per dump
+  \node[md tiny] at (7.2, -0.8) {dump 0 \ 1 \ 2};
+  \foreach \lab/\sty/\y in {A/md kept/-1.35, B/md dropped/-1.85} {
+    \node[md tiny, anchor=east] at (6.45, \y) {block \lab};
+    \foreach \c in {0,1,2}
+      \node[blk, md paired, \sty, anchor=center] at (6.75 + 0.5*\c, \y) {\lab};
+  }
+  \node[md tiny, text width=3.0cm] at (6.9, -2.45)
+    {several of one kind:\\pair by masked content};
+
+  % (4) verdicts
+  \foreach \sty/\txt/\y in {
+      md kept/{kept: bytes vary per run}/-1.0,
+      md dropped/{dropped: same in every run}/-1.5,
+      md missing/{not judged: missing}/-2.0} {
+    \node[blk, \sty, minimum width=0.36cm, minimum height=0.28cm, anchor=center]
+      at (9.25, \y) {};
+    \node[md tiny, anchor=west] at (9.5, \y) {\txt};
+  }
+
+  % (5) candidates: the reference dump, only the kept block left
+  \mdByteStrip{c}{12.54}{-1.38}{{}/md plain, A/md kept, A/md kept, {}/md plain,
+    {}/md plain, {}/md plain}
+  \node[md tiny, anchor=north, text width=3.2cm] at (13.8, -1.55)
+    {offsets in the reference dump, then brute force with an oracle};
+
+  % ------------------------------------------- verdict names (code strings)
+  \node[md tiny, anchor=north west, align=left] at (-1.4, -2.95)
+    {verdict names in \texttt{candidates.json}:\\
+     kept: \texttt{signature\_unique}, \texttt{dynamic\_residue}, \texttt{dynamic\_candidate}\\
+     dropped: \texttt{empty}, \texttt{signature\_unique\_invariant}, \texttt{content\_invariant}, \texttt{content\_shared}\\
+     not judged: \texttt{missing}};
+
+  % --------------------------------------------- auto heap-method order
+  \node[md title, anchor=west] at (-1.4, -4.55) {Automatic heap method: the first that fits is used};
+  \node[mth, md highlight] (m1) at (0, -5.4)   {windows\_heap};
+  \node[mth, md highlight] (m2) at (3.45, -5.4) {go\_heap};
+  \node[mth, md highlight] (m3) at (6.9, -5.4)  {scudo};
+  \node[mth]               (m4) at (10.35, -5.4){positional};
+  \foreach \a/\b in {m1/m2, m2/m3, m3/m4}
+    \draw[md arrow] (\a) -- node[above, md tiny] {no} (\b);
+  \node[md tiny] at (0, -6.0)    {Windows process};
+  \node[md tiny] at (3.45, -6.0) {Go program};
+  \node[md tiny] at (6.9, -6.0)  {Android Scudo heap};
+  \node[md tiny, anchor=west, text width=4.1cm, align=left] at (11.75, -5.4)
+    {fallback: compares raw bytes\\at the same offset, no blocks};
+  \node[md tiny, anchor=west] at (-1.4, -6.55)
+    {heavy border: a block-consensus heap method (the pipeline above)};
+\end{tikzpicture}
+\end{document}

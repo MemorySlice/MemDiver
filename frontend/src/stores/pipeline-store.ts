@@ -842,6 +842,21 @@ function heapPolicyOutcome(summary: RunSummary | null | undefined): HeapPolicyOu
   };
 }
 
+/**
+ * The one rule that keeps ``form.oracleSamples`` from going stale: a sample belongs
+ * to one dump UNDER one oracle. A different oracle drops every sample (they were
+ * that oracle's evidence; a non-format oracle refuses them with a 400); a changed
+ * dump list keeps each sample with its own path and drops those of removed dumps.
+ */
+export function reconcileOracleSamples(prev: PipelineFormValues, next: PipelineFormValues): PipelineFormValues {
+  if (!next.oracleSamples) return next;
+  if (next.oracleId !== prev.oracleId) return { ...next, oracleSamples: null };
+  if (next.sourcePaths === prev.sourcePaths) return next;
+  const byPath = new Map(prev.sourcePaths.map((path, i) => [path, prev.oracleSamples?.[i] ?? null]));
+  const samples = next.sourcePaths.map((path) => byPath.get(path) ?? null);
+  return { ...next, oracleSamples: samples.some(Boolean) ? samples : null };
+}
+
 export function runSummaryPatch(
   summary: RunSummary | null | undefined,
 ): Partial<Pick<PipelineState, RunSummaryFields>> {
@@ -1294,7 +1309,7 @@ export const usePipelineStore = create<PipelineState>()(
       setSelectedHit: (selectedHit) => set({ selectedHit }),
       setSignatureThreshold: (signatureThreshold) => set({ signatureThreshold }),
       updateForm: (patch) =>
-        set((prev) => ({ form: { ...prev.form, ...patch } })),
+        set((prev) => ({ form: reconcileOracleSamples(prev.form, { ...prev.form, ...patch }) })),
       setPcapSessions: (sessions) => set({ pcapSessions: sessions }),
       updateKeyInputs: (patch) =>
         set((prev) => ({ keyInputs: { ...prev.keyInputs, ...patch } })),

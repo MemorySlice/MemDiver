@@ -1,6 +1,8 @@
 # Algorithms
 
-MemDiver ships **8 detection algorithms**, discovered automatically by `algorithms.registry`. One requires ground-truth secrets (`known_key`); seven do not (`unknown_key`).
+MemDiver registers **15 detection algorithms** in `algorithms.registry`: 8 generic algorithms and 7 key finders. One algorithm (`exact_match`) needs the known secret (`known_key`). The other 14 do not (`unknown_key`).
+
+## Generic algorithms
 
 | Algorithm | Mode | Purpose |
 |---|---|---|
@@ -12,6 +14,20 @@ MemDiver ships **8 detection algorithms**, discovered automatically by `algorith
 | [`user_regex`](user_regex) | `unknown_key` | Custom regex patterns. |
 | [`pattern_match`](pattern_match) | `unknown_key` | Structural matching from JSON pattern definitions. |
 | [`structure_scan`](structure_scan) | `unknown_key` | Structure-library matches for key-sized high-entropy regions (shape fit × constraints) and magic-bearing headers. |
+
+## Key finders
+
+The key finders have no reference page in this section. See [Key finders](../user_guide/keyfinders.md) for how to use them.
+
+| Algorithm | Mode | Purpose |
+|---|---|---|
+| `aes_schedule` | `unknown_key` | AES-128/192/256 expanded key-schedule finder. |
+| `chacha_state` | `unknown_key` | ChaCha20 key finder. The cipher state proves the key. |
+| `entropy_window` | `unknown_key` | Key-sized high-entropy windows with window-aware thresholds. |
+| `openssh_shielded_key` | `unknown_key` | OpenSSH shielded private-key finder (host and agent keys, proven by re-derivation). |
+| `pem_scan` | `unknown_key` | PEM private-key block scanner with RSA and OpenSSH body verification. |
+| `rsa_der` | `unknown_key` | DER PKCS#1 / PKCS#8 RSA private-key finder (verifies `n == p*q`). |
+| `rsa_factor` | `unknown_key` | RSA prime-factor finder: windows that divide public moduli (OpenSSL BIGNUM). |
 
 ## Contracts
 

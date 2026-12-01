@@ -16,6 +16,7 @@ import {
 } from "@/api/oracles";
 import { OracleDryRunBar } from "@/components/pipeline/oracle/OracleDryRunBar";
 import { OracleExamplePicker } from "@/components/pipeline/oracle/OracleExamplePicker";
+import { OracleSamplesField } from "@/components/pipeline/oracle/OracleSamplesField";
 import { OracleShapeExplainer } from "@/components/pipeline/oracle/OracleShapeExplainer";
 import { OracleUpload } from "@/components/pipeline/oracle/OracleUpload";
 import { PcapUpload } from "@/components/pipeline/oracle/PcapUpload";
@@ -182,6 +183,8 @@ export function StageOracle({ onAdvance }: Props) {
           />
         )}
       </div>
+
+      <OracleSamplesField oracle={activeEntry} />
 
       <div className="pt-1" data-tour-id="pipeline-oracle-dryrun">
         {/*

@@ -239,13 +239,15 @@ export interface EmitFallback {
 /** How one dump's key for the proven plugin was proven (``app.pipeline.emit_peers``). */
 export type EmitKeyProof = "brute_force" | "format_oracle" | "derived_state" | "none";
 
-/** One entry of ``summary["emit"].keys`` (``DumpKey.to_dict``; no key bytes). */
+/** One entry of ``summary["emit"].keys`` (``DumpKey.to_live_dict``; key bytes live only). */
 export interface EmitKeyRecord {
   index: number;
   dump_path: string;
   proof: EmitKeyProof | string;
   detail?: string | null;
   key_id?: string | null;
+  /** This dump's key (live ``done`` summary only; the persisted task record drops it). */
+  key_hex?: string | null;
   sample_path?: string | null;
   chain?: string | null;
   vas?: string[];
@@ -994,6 +996,34 @@ export const getPipelineRun = (taskId: string) =>
   request<TaskRecord>(
     `/api/pipeline/runs/${encodeURIComponent(taskId)}`,
   );
+
+/** One dump of a run, as the emitted plugin's proof saw it. */
+export interface EmittedPluginDump {
+  index: number;
+  path: string;
+  name: string;
+  proven: boolean | null;
+  proven_hits: number | null;
+  /** The plugin arguments its proof ran with on this dump (`--oracle-sample <path>` or none). */
+  args: string[];
+}
+
+/** `GET /api/pipeline/runs/{id}/emitted-plugin`: the plugin the run's emit stage wrote. */
+export interface EmittedPlugin {
+  task_id: string;
+  plugin_dir: string;
+  plugin_file: string;
+  /** The vol plugin name, `<module>.<Class>`. */
+  plugin_name: string;
+  proven: boolean | null;
+  proven_hits: number | null;
+  oracle_kind: string | null;
+  self_test: { rows: number | null; proven: number | null; error: string | null } | null;
+  dumps: EmittedPluginDump[];
+}
+
+export const getEmittedPlugin = (taskId: string) =>
+  request<EmittedPlugin>(`/api/pipeline/runs/${encodeURIComponent(taskId)}/emitted-plugin`);
 
 export const cancelPipelineRun = (taskId: string) =>
   request<{ task_id: string; cancelled: boolean; status?: string }>(

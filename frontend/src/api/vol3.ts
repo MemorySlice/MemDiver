@@ -598,6 +598,8 @@ export interface Vol3ExecRequest {
   include_memdiver_plugins?: boolean;
   timeout_s?: number;
   max_rows?: number;
+  /** A pipeline run whose emitted plugin to run: the server puts its folder on `-p`. */
+  task_id?: string;
   out_dir?: string;
 }
 

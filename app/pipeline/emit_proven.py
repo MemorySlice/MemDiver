@@ -305,7 +305,7 @@ def _finish(synth: Dict[str, Any], name: str, kind: str, emit: Callable[..., Non
         "targets": [v.get("name") for v in proof["verdicts"]],
         "proven_targets": [v.get("name") for v in proof["verdicts"] if v.get("proven")],
         "vol_command": proof["vol_command"], "diagnostics": proof["diagnostics"],
-        "keys": [k.to_dict() for k in keys],
+        "keys": [k.to_live_dict() for k in keys],
     }
     emit("stage_end", stage=_STAGE, pct=1.0,
          msg=(f"proven on {len(record['proven_targets'])}/{len(record['targets'])} "
@@ -347,7 +347,7 @@ def _refused(emit: Callable[..., None], reason: Dict[str, Any],
              extra={"template": TEMPLATE_PROVEN, "refusal": reason})
     record = {"template": TEMPLATE_PROVEN, "plugin_path": None, "refusal": reason, "files": {}}
     if keys:
-        record["keys"] = [k.to_dict() for k in keys]
+        record["keys"] = [k.to_live_dict() for k in keys]
     return record
 
 

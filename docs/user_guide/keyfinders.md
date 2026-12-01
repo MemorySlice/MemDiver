@@ -8,9 +8,12 @@ myst:
 
 A key finder reads a capture and reports bytes that *look like* key material.
 It does not know whether the bytes are a live key. Every hit is a
-**candidate**. This page explains what each finder detects, the traps that
-produce wrong answers, the path from a process in a full image to a verified
-key, and how to join a hit to its heap chunk and memory mapping.
+**candidate**. This page explains:
+
+- what each finder detects
+- the traps that produce wrong answers
+- the path from a process in a full image to a verified key
+- how to join a hit to its heap chunk and memory mapping.
 
 The finders only read bytes that were captured. A structure that straddles a
 capture gap or a failed page is never found in invented zeros, and every result
@@ -32,16 +35,17 @@ memdiver keys list
 | `pem_scan` | PEM private-key blocks, with the RSA or OpenSSH body verified. | Needs the `BEGIN`/`END` armour to be intact. |
 | `rsa_factor` | A prime factor of a known RSA modulus stored as raw big-integer bytes (OpenSSL `BIGNUM` limbs). | See [RSA factors](#rsa-factors). It needs a modulus. |
 | `entropy_window` | Key-sized windows (16, 24, 32, 48, 64 bytes by default) of near-random bytes. | The least specific finder. Compressed data, hashes and ciphertext are high entropy too. Treat hits as a shortlist for an oracle, not as keys. |
-| `chacha_state` | ChaCha20 keys proven by the cipher state stored beside them: a libtomcrypt `chacha_state` or OpenSSL 3 `PROV_CHACHA20_CTX` whose cached key-stream block re-computes from the key (`proven`), or a constant-led state with that structure but no cached block (`unverified`). | See [Key proof](#key-proof). 4-byte (sigma) or 8-byte (provider) aligned states only; self-test keys (`00 01 02 ...`) are dropped. |
-| `openssh_shielded_key` | OpenSSH (>= 8.1) shielded private keys (sshd host keys, `ssh-agent` identities): a `struct sshkey` found by its four trailing shield members, its blob unshielded with the 16 KiB pre-key held in the same process, and the key proven by re-derivation (`proven`). DSA, XMSS, certificate and FIDO `sk-` keys are `unverified`; a failed check is `rejected`. | See [Key proof](#key-proof). The struct, its pre-key and its blob must lie in one page-aligned, VA-contiguous window: a heap split by an uncaptured page is not searched across the gap. 64-bit processes only. |
+| `chacha_state` | ChaCha20 keys proven by the cipher state stored beside them: a libtomcrypt `chacha_state` or OpenSSL 3 `PROV_CHACHA20_CTX` whose cached key-stream block re-computes from the key (`proven`), or a constant-led state with that structure but no cached block (`unverified`). | See [Key proof](#key-proof). 4-byte (sigma) or 8-byte (provider) aligned states only. The finder drops self-test keys (`00 01 02 ...`). |
+| `openssh_shielded_key` | OpenSSH (>= 8.1) shielded private keys (sshd host keys, `ssh-agent` identities): a `struct sshkey` found by its four trailing shield members, its blob unshielded with the 16 KiB pre-key held in the same process, and the key proven by re-derivation (`proven`). DSA, XMSS, certificate and FIDO `sk-` keys are `unverified`. A failed check is `rejected`. | See [Key proof](#key-proof). The struct, its pre-key and its blob must lie in one page-aligned, VA-contiguous window: a heap split by an uncaptured page is not searched across the gap. 64-bit processes only. |
 
 ### AES byte order
 
 OpenSSL stores `AES_KEY` as host-endian 32-bit words. On a little-endian host
 every word of the schedule is byte-reversed in memory. `aes_schedule` therefore
 tries two byte orders, `natural` and `swapped32`, and two orientations,
-`forward` and `inverse` (the reversed schedule with InvMixColumns applied to the
-middle rounds, used by OpenSSL and AES-NI for decryption). The default
+`forward` and `inverse`. The `inverse` orientation is the reversed schedule with
+InvMixColumns applied to the middle rounds. OpenSSL and AES-NI use it for
+decryption. The default
 parameters cover all of them. This was checked against real libcrypto
 structures for 128, 192 and 256 bits: without `swapped32` all six would be
 missed. If you narrow `aes_byte_orders` or `aes_orientations` to speed up a
@@ -56,8 +60,8 @@ capture.
 ### Key proof
 
 `chacha_state` (and, as additive metadata, `aes_schedule`) put a `proof` block in each
-hit's `metadata`: `proof` is `proven` or `unverified`, `proof_class` is `D` (memory-only:
-the key's own stored state re-computes from it) and `proof_detail` is `live key, role
+hit's `metadata`. In it, `proof` is `proven` or `unverified`, and `proof_class` is `D` (memory-only:
+the key's own stored state re-computes from it). `proof_detail` is `live key, role
 unknown` or `candidate key, role unknown`. Which session or peer a key serves is not
 known. For `aes_schedule`, `proven` means every derived schedule word matched
 (confidence 1.0). `chacha_state` hits carry `key_hex`, `key_offset`, `family`
@@ -65,10 +69,10 @@ known. For `aes_schedule`, `proven` means every derived schedule word matched
 
 `openssh_shielded_key` puts the same `proof` block in each hit (`proven` only for a
 `proven` verdict). OpenSSH 8.1 and later encrypts a long-lived private key with
-AES-256-CTR under the SHA-512 of a 16 KiB random pre-key that lives in the same process,
-so the capture holds everything needed to unshield it. A hit is `proven` when the
-unshielded plaintext parses as one OpenSSH private serialisation with its `01 02 03 ...`
-padding and its private part re-derives its public key: Ed25519 seed to public key,
+AES-256-CTR under the SHA-512 of a 16 KiB random pre-key that lives in the same process.
+The capture therefore holds everything needed to unshield it. A hit is `proven` when two
+checks pass. The unshielded plaintext parses as one OpenSSH private serialisation with its
+`01 02 03 ...` padding. Its private part re-derives its public key: Ed25519 seed to public key,
 ECDSA `d * G == Q` on the curve, RSA `n == p * q`, `e * d == 1 mod lcm(p-1, q-1)` and
 `iqmp`. The hits carry `key_type`, `key_size`, `verdict` (`proven`, `unverified` or
 `rejected`), `checks`, `fingerprint` (`SHA256:`, as `ssh-keygen -l` prints it),
@@ -79,14 +83,14 @@ ECDSA `d * G == Q` on the curve, RSA `n == p * q`, `e * d == 1 mod lcm(p-1, q-1)
 memdiver keys scan sshd.msl --finder openssh_shielded_key
 ```
 
-The struct's members are virtual addresses, so the finder works out the window's base
-address from the bytes themselves and needs the struct, its pre-key and its blob in one
+The struct's members are virtual addresses. The finder therefore works out the window's
+base address from the bytes themselves. It needs the struct, its pre-key and its blob in one
 page-aligned, VA-contiguous window (every captured `.msl` run, or a raw dump of whole
 pages). On the extracted v2b sshd `.msl` slices of the published reference capture it
-found the same 3 proven keys as the Volatility 3 plugin `memdiver.ssh_hostkeys`, in the
-`va` and `vas` views, each inside ptmalloc user data (`--heap-policy annotate`). The
-plugin runs the same engine on a full image or a `.msl` slice and can export the proven
-keys as OpenSSH key files; see the [plugin reference](../vol3/USAGE.md).
+found the same 3 proven keys as the Volatility 3 plugin `memdiver.ssh_hostkeys`. It found
+them in the `va` and `vas` views, each inside ptmalloc user data (`--heap-policy annotate`).
+The plugin runs the same engine on a full image or a `.msl` slice and can export the proven
+keys as OpenSSH key files. See the [plugin reference](../vol3/USAGE.md).
 
 ### RSA factors
 
@@ -124,7 +128,7 @@ Two other scans work on the same `.msl` and the same hit model. They find
 evidence of *where* a key was used, rather than the key itself.
 
 - **Strings table** (`memdiver strings table DUMP`). Extracts ASCII, UTF-8 and
-  UTF-16LE strings with their addresses and files them as the `strings` case
+  UTF-16LE strings with their addresses. It files them as the `strings` case
   table with IOC columns: URLs, e-mail addresses, IPv4, Unix and Windows paths,
   executables, archives, PEM markers, base64 and hex runs. The IOC patterns are
   heuristics with known noise. IPv4 matches dotted version numbers and 4-part
@@ -205,7 +209,7 @@ Fix the path rather than retrying.
    Treat `partial` or `heuristic` allocators (jemalloc, generic) with suspicion.
    The `mask` policy is only as good as this parse. Chunks and the chunk around
    an address come from `memdiver heap chunks` and `memdiver heap at`. See
-   [](heap.md).
+   [](../heap/index.md).
 
 4. **Run the finders.**
 
@@ -216,14 +220,21 @@ Fix the path rather than retrying.
    ```
 
    `--finder` can be repeated. `--heap-policy` is `off`, `annotate` (the
-   default; each hit shows the chunk that holds it) or `mask` (only hits inside
+   default: each hit shows the chunk that holds it) or `mask` (only hits inside
    one chunk's user data). `--view` defaults to `va` for an `.msl`. `--offset`
    and `--length` restrict the scan to a window in those coordinates. With
-   `--case`, the hits become the `key_hits` table and `key_hit` annotations;
+   `--case`, the hits become the `key_hits` table and `key_hit` annotations.
    `--no-annotate` files the table only. A cut at `--limit` (default 10000)
    sets `truncated`.
 
-   New `--heap-policy user_data` (CLI, MCP, REST, key finders) uses the heap as a filter: it keeps only bytes inside heap chunk user data; freed slots are kept and flagged `heap.freed`; each candidate lists its overlapping chunks in `heap.chunks[]`; the removed bytes are counted in `stages.heap_outside_user_data`. See [heap filtering support](../user_guide/heap.md#consensus-integration) for supported allocators. An empty heap map cannot supply this filter. Measured 2026-11-20 on the in-repo samples (single dumps, entropy-only): wolfSSH client 3,504 → 1,888 candidate bytes (-46 %), libssh client 9,560 → 9,392, with the same known keys covered as under `annotate`.
+   The new `--heap-policy user_data` (CLI, MCP, REST, key finders) uses the heap as a filter:
+
+   - It keeps only bytes inside heap chunk user data.
+   - It keeps freed slots and flags them `heap.freed`.
+   - Each candidate lists its overlapping chunks in `heap.chunks[]`.
+   - `stages.heap_outside_user_data` counts the removed bytes.
+
+   See [heap filtering support](../heap/consensus_integration.md#heap-policy) for supported allocators. An empty heap map cannot supply this filter. Measured 2026-11-20 on the in-repo samples (single dumps, entropy-only): wolfSSH client 3,504 → 1,888 candidate bytes (-46 %), libssh client 9,560 → 9,392. Both runs cover the same known keys as `annotate` does.
 
 5. **Verify** (next section). A key that nothing verified is not a result.
 

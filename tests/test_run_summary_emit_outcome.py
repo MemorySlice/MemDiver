@@ -81,3 +81,17 @@ def test_attach_emit_warnings_for_an_unproven_plugin():
                         "targets": ["a", "b"], "proven_targets": ["a"]}}
     _attach_emit_warnings(summary)
     assert [w["code"] for w in summary["emit"]["warnings"]] == [SELF_TEST_UNPROVEN]
+
+
+def test_live_key_rows_carry_each_dumps_key_and_the_record_drops_it():
+    """The live ``emit.keys`` row names its dump's key (the web export dialog prefills
+    every dump's own key from it); the persisted task record never keeps it."""
+    from memdiver.app.pipeline.emit_peers import DumpKey
+
+    proven = DumpKey(1, "/d/b.msl", "format_oracle", "proven", key=bytes([0xbb]) * 32)
+    unproven = DumpKey(2, "/d/c.msl", "none", "none proven")
+    live = [proven.to_live_dict(), unproven.to_live_dict()]
+    assert [row["key_hex"] for row in live] == ["bb" * 32, None]
+    assert "key_hex" not in proven.to_dict()
+    persisted = record_summary({"emit": {**_fallback_emit(), "keys": live}})["emit"]["keys"]
+    assert all("key_hex" not in row for row in persisted)

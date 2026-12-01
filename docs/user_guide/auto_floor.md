@@ -30,7 +30,7 @@ flowchart LR
 ```
 
 1. Build the **maximal** candidate set once, with the floor *disabled* — only
-   the entropy and alignment gates apply. This is the set the oracle *could*
+   the entropy and alignment filters apply. This is the set the oracle *could*
    ever be asked about.
 2. Rank the maximal set by descending window variance.
 3. Walk the ranking best-first, handing each distinct candidate to the oracle,
@@ -50,7 +50,7 @@ already have found it — nothing was wrong.
 
 :::{grid-item-card} ⬇️ FLOOR_WAS_TOO_HIGH
 The key verified only **below** the default floor. The default would have
-missed it; the lowered/best-first search caught it. This automates the manual
+missed it. The lowered/best-first search caught it. This automates the manual
 "drop the floor" workflow.
 :::
 
@@ -60,8 +60,8 @@ preconditions. Qualified by a confidence = coverage × filter-recall.
 :::
 
 :::{grid-item-card} ❔ INCONCLUSIVE
-A diagnostic gate failed — unhealthy oracle, coverage below `--min-coverage`,
-exhausted `--oracle-budget` (reason `cost`), low alignment (`alignment`), or a
+A diagnostic check failed. The cause is an unhealthy oracle, coverage below
+`--min-coverage`, an exhausted `--oracle-budget` (reason `cost`), low alignment (`alignment`), or a
 managed/moving-GC heap (`regime`). Never a false ABSENT.
 :::
 
@@ -83,11 +83,11 @@ compares against the N-scaled default.
 `max_hits` (MCP `auto_floor`) keeps sweeping after a hit until that many
 distinct keys are verified (the library's `run_auto_floor(max_hits=None)`
 sweeps the whole candidate set and keeps every verified key, still within
-`oracle_budget`); `known_keys_hex` lists keys verified elsewhere,
-which the sweep skips. With several hits the single `verdict` is
+`oracle_budget`). `known_keys_hex` lists keys verified elsewhere,
+and the sweep skips them. With several hits the single `verdict` is
 `FLOOR_WAS_TOO_HIGH` when any of them lies below the default floor, else
-`RECOVERED`; the scalar fields (`offset`, `key_hex`, `phi_star`) describe that
-deciding hit and `hits` lists each one with its own verdict. A negative
+`RECOVERED`. The scalar fields (`offset`, `key_hex`, `phi_star`) describe that
+deciding hit, and `hits` lists each one with its own verdict. A negative
 verdict with `known_keys > 0` means "no ADDITIONAL key". The pipeline's
 escalation uses this with no cap: `expected_keys` is a minimum ("at least N
 keys"), so once escalation runs it keeps every additional distinct key it
@@ -98,7 +98,7 @@ verifies. A TLS 1.3 session holds at least two secrets but often five or more.
 :class: note
 The standalone `n-sweep` (CLI, MCP `n_sweep`, library `n_sweep` /
 `run_nsweep`) runs one floor-free sweep at the terminal N when no checkpoint
-found a hit, on by default like the pipeline; `--no-escalate` /
+found a hit. This is on by default, like the pipeline. `--no-escalate` /
 `escalate=False` turns it off. The pipeline's own `nsweep` stage never
 escalates: the run's `escalate` stage does that.
 ```
@@ -110,7 +110,7 @@ returns `ABSENT` only when the maximal set was fully swept under established
 preconditions (resident in all captures, contiguous, materialized, within
 coverage, offset correspondence established). The grid caveat is
 *stride-dependent*: at the default `--stride 1` every offset in the maximal set
-was enumerated, so no grid caveat is listed; raise the stride and
+was enumerated, so no grid caveat is listed. If you raise the stride,
 "key aligned to the stride=N grid" is added to what the verdict is conditioned
 on. If a budget ran out, alignment was poor, or the target is a managed heap, the
 verdict downgrades to `INCONCLUSIVE` with a reason rather than claiming absence.
@@ -153,14 +153,14 @@ $$ \varphi = p_{\min}\cdot\sigma_k^2 ,\qquad \sigma_k^2 = \frac{256^2-1}{12}=546
 
 This turns the floor into a **retention policy** you can state in one number:
 "keep any key resident in at least `p_min` of runs." The former fixed
-default `3000` silently assumed `p_min = 3000/5461 ≈ 0.55` (the default now
-scales with N; see [The four verdicts](#the-four-verdicts)); dropping to `p_min = 0.35`
+default `3000` silently assumed `p_min = 3000/5461 ≈ 0.55`. (The default now
+scales with N, as [The four verdicts](#the-four-verdicts) explains.) Dropping to `p_min = 0.35`
 gives a floor near the hand-tuned value analysts had been using.
 
 `σ_k²` is estimated empirically from the least-diluted interior of candidate
 windows (P90, clamped to `[½·σ_k², σ_k²]`). That estimate is only trusted once
 there are enough captures: with the defaults (`p_min = 0.35`, presence target
-`k = 5`) the gate is `N ≥ ⌈k/p_min⌉ = 15`. Below it, auto-floor falls back to
+`k = 5`) the threshold is `N ≥ ⌈k/p_min⌉ = 15`. Below it, auto-floor falls back to
 the conservative ceiling `σ_k² = 5461.25`.
 
 ```{image} ../_static/auto_floor_cphi.svg
@@ -170,9 +170,9 @@ the conservative ceiling `σ_k² = 5461.25`.
 ```
 
 The curve above is measured on the gocryptfs corpus (N = 100). As the floor
-descends the candidate count grows smoothly; the key window (mean per-byte
+descends, the candidate count grows smoothly. The key window (mean per-byte
 variance ≈ 4310) is retained at *every* floor on the ladder, including the
-former fixed default 3000. The floor never gates the key out — it only sets how
+former fixed default 3000. The floor never filters the key out — it only sets how
 many candidates precede it in the oracle queue.
 
 ## Parameter reference
@@ -182,23 +182,23 @@ many candidates precede it in the oracle queue.
 | Flag | Default | Principle |
 |---|---|---|
 | `--phi0-method` | `pmin` | `pmin` uses the retention-policy floor φ = p_min·σ_k² (recommended). `otsu` is the legacy data-driven valley fit (see [below](#what-does-not-help)). |
-| `--p-min` | `0.35` | Retention policy: keep keys resident in ≥ `p_min` of runs. Lower ⇒ deeper floor ⇒ more candidates retained (and oracle-tested). Sets the `N ≥ ⌈5/p_min⌉` gate for trusting the empirical σ_k². |
+| `--p-min` | `0.35` | Retention policy: keep keys resident in ≥ `p_min` of runs. Lower ⇒ deeper floor ⇒ more candidates retained (and oracle-tested). Sets the `N ≥ ⌈5/p_min⌉` threshold for trusting the empirical σ_k². |
 
 ### Candidate formation
 
 | Flag | Default | Principle |
 |---|---|---|
 | `--key-sizes` | `32` | Comma-separated key widths to enumerate. |
-| `--stride` | `1` | Candidate grid step. The grid is absolute, so at stride N only offsets that are multiples of N are enumerated; the default `1` enumerates every offset (full coverage). Raising it is an opt-in speed tradeoff that can skip the key. |
-| `--alignment` | `8` | Scan step of the block-density gate: the stride at which `block_size`-wide blocks are tested for candidate density (and the sampling step of the entropy profile; the windows between those samples are also tested where they can matter, so a key at any byte offset forms a candidate region). It never discards a byte for being unaligned — candidate windows are enumerated on the `--stride` grid, not this one. |
+| `--stride` | `1` | Candidate grid step. The grid is absolute, so at stride N only offsets that are multiples of N are enumerated. The default `1` enumerates every offset (full coverage). Raising it is an opt-in speed tradeoff that can skip the key. |
+| `--alignment` | `8` | Scan step of the block-density filter: the stride at which `block_size`-wide blocks are tested for candidate density. It is also the sampling step of the entropy profile. The windows between those samples are also tested where they can matter, so a key at any byte offset forms a candidate region. It never discards a byte for being unaligned — candidate windows are enumerated on the `--stride` grid, not this one. |
 | `--block-size` | `32` | Region-formation block granularity. |
-| `--entropy-window` / `--entropy-threshold` | `32` / `4.5` | High-entropy gate: windows below the bits/byte threshold are not key-like and never enter the maximal set. |
-| `--density-threshold` | `0.5` | Block-density gate: a byte that passed the variance (and heap / class) gates survives only inside an `--alignment`-stepped, `--block-size`-wide block in which at least this share of bytes passed those gates too. It is not an entropy density; entropy is the separate gate above. |
+| `--entropy-window` / `--entropy-threshold` | `32` / `4.5` | High-entropy filter: windows below the bits/byte threshold are not key-like and never enter the maximal set. |
+| `--density-threshold` | `0.5` | Block-density filter: a byte that passed the variance (and heap / class) filters survives only inside an `--alignment`-stepped, `--block-size`-wide block in which at least this share of bytes passed those filters too. It is not an entropy density. Entropy is the separate filter above. |
 | `--min-region` | `16` | Smallest region size retained. |
 
 ```{admonition} `--stride` and `--alignment` are two different grids
 :class: important
-The table lists `1` and `8` adjacently; they do not mean the same thing, and
+The table lists `1` and `8` next to each other. They do not mean the same thing, and
 only one of them can cost you the key.
 
 **`--stride` is the candidate *enumeration* step.** At `--stride N` only offsets
@@ -207,12 +207,12 @@ key entirely and still report a clean no-hit. That is why the default is `1` —
 full coverage.
 
 **`--alignment` never discards a byte for being unaligned.** It is the scan step
-of the block-density gate (`engine/candidate_pipeline._aligned_mask`, defaults
+of the block-density filter (`engine/candidate_pipeline._aligned_mask`, defaults
 `alignment=8` / `density_threshold=0.5`), which keeps *whole blocks* whose
 candidate density reaches the threshold. A byte at offset `585148`
 (`585148 % 8 == 4`) therefore passes fine.
 
-In short: `--alignment` coarsens **where** MemDiver looks; `--stride 1` then
+In short, `--alignment` coarsens **where** MemDiver looks. `--stride 1` then
 tests **every** offset inside what it found. Leaving `--alignment` at `8` costs
 no coverage — raising `--stride` does.
 ```
@@ -221,16 +221,16 @@ no coverage — raising `--stride` does.
 
 | Flag | Default | Principle |
 |---|---|---|
-| `--oracle` | *required* | Your `verify(bytes) -> bool`. SHA-256 audited on load; no sandbox — treat like `find -exec`. |
+| `--oracle` | *required* | Your `verify(bytes) -> bool`. MemDiver audits its SHA-256 on load. It has no sandbox, so treat it like `find -exec`. |
 | `--oracle-config` | *none* | Optional TOML passed to `build_oracle` for stateful oracles. |
 | `--reference-dump` | *required* | The dump the oracle verifies candidate bytes against. |
 | `--self-test-trials` | `8` | Random-negative probes proving the oracle rejects noise and is deterministic. Each costs one call — lower it for rate-limited/one-shot oracles. |
-| `--positive-control` | *none* | Hex of a known-good key; adds one self-test call that must *accept*. |
+| `--positive-control` | *none* | Hex of a known-good key. It adds one self-test call that must *accept*. |
 | `--oracle-budget` | *none* | Cap on total oracle calls. Exhausting it yields `INCONCLUSIVE(cost)`, **never** a false `ABSENT` — the safe verdict for expensive oracles. |
-| `--coverage` / `--min-coverage` | *none* / `0.80` | Cross-run coverage C∩. Below `--min-coverage` ⇒ `INCONCLUSIVE(coverage)`; otherwise qualifies the `ABSENT` confidence. |
-| `--filter-recall` | *none* | Entropy/alignment filter recall; the second factor in `ABSENT` confidence = coverage × recall. |
+| `--coverage` / `--min-coverage` | *none* / `0.80` | Cross-run coverage C∩. Below `--min-coverage` ⇒ `INCONCLUSIVE(coverage)`. Otherwise it qualifies the `ABSENT` confidence. |
+| `--filter-recall` | *none* | Entropy/alignment filter recall. It is the second factor in `ABSENT` confidence = coverage × recall. |
 | `--correspondence` | *none* | Reported offset-correspondence score in [0,1]. |
-| `--alignment-quality` / `--min-alignment` | *none* / `0.5` | Per-region alignment quality; below the minimum a no-hit is `INCONCLUSIVE(alignment)`. |
+| `--alignment-quality` / `--min-alignment` | *none* / `0.5` | Per-region alignment quality. Below the minimum, a no-hit is `INCONCLUSIVE(alignment)`. |
 | `--managed-region` | off | Flags a managed runtime / moving-GC heap: a no-hit is `INCONCLUSIVE(regime)`, since off-grid object headers can hide the key. |
 
 ## Offline research harness (zero oracle calls)
@@ -286,7 +286,7 @@ They are recorded here rather than in the paper because they argue *against*
 building things.
 
 - **A richer ordering statistic barely helps.** Re-scoring the maximal set with
-  a single-capture uniformity gate (min-entropy, byte-uniformity χ², low
+  a single-capture uniformity test (min-entropy, byte-uniformity χ², low
   autocorrelation) before ranking by variance demotes only *structured*
   clutter. Measured: `R_composite = 6,972` vs the variance baseline
   `R_var = 7,179` — a 2.9 % reduction. The remaining outranking candidates are
@@ -297,15 +297,15 @@ building things.
   gocryptfs consensus the high-variance component has no clean valley, so the
   Otsu edge estimate lands near 7730 and clamped to the then default 3000 — a floor
   that would miss the key. The policy floor (`pmin`) is stable where the valley
-  fit is not; `otsu` is kept only as a selectable comparison.
+  fit is not. `otsu` is kept only as a selectable comparison.
 - **The persistence-vs-freshness discriminator does not apply here.** Telling a
   persistent key (recurs across runs) from a fresh nonce works only when the
   *same* secret is captured repeatedly. In this corpus every run uses a
   different password, so the key is fresh-random per run and the discriminator
   is inapplicable. It applies to same-secret corpora.
 - **The key is not "low-variance."** The mixture model predicts diluted keys sit
-  below fresh clutter; here, because each key is fresh per run, the key window
-  is *high* variance (mean ≈ 4310–6060). The "floor too high" effect at N = 20
+  below fresh clutter. Here each key is fresh per run, so the key window
+  has *high* variance (mean ≈ 4310–6060). The "floor too high" effect at N = 20
   was an enumeration/region-formation boundary effect, not a window-mean
   collapse.
 
@@ -319,8 +319,8 @@ recorded as a direction, measured once at N = 100.
 ```
 
 The sample-variance relative error over `m` observations is ≈ √(2/(m−1)). At
-N = 20 (m ≈ 10 per half) that is ≈ 0.47 and swamps any signal; only at
-N ≳ 100 (m ≈ 50, ≈ 0.20) does variance *stability* become informative. The
+N = 20 (m ≈ 10 per half) that is ≈ 0.47 and swamps any signal. Variance *stability* becomes
+informative only at N ≳ 100 (m ≈ 50, ≈ 0.20). The
 subsample-stability instrument splits the captures into two complementary
 halves (`--emit-halves`), computes per-byte variance on each, and scores every
 candidate window by how closely the two halves agree — rewarding windows that
@@ -330,7 +330,7 @@ Measured at N = 100: the key window's cross-half agreement (rel-err 0.212)
 matches the theoretical scale (0.202) almost exactly — confirming the regime is
 finally large enough for the signal to exist. The stability-aware ranking gives
 `R_stable = 6,660` vs `R_var = 7,179` (a 7.2 % reduction — more than the
-uniformity gate's 2.9 %). It is a real, if modest, gain that grows with N, but
+uniformity test's 2.9 %). It is a real, if modest, gain that grows with N, but
 it remains far from oracle-competitive: on a per-run-fresh-clutter target,
 stability cannot rank the key first. Whether it becomes useful on same-secret
 corpora, or at N ≫ 100, is open.

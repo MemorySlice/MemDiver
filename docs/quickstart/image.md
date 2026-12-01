@@ -105,8 +105,8 @@ Every command prints a JSON payload, or writes it with `-o FILE`.
    Members are grouped by ELF build-id (fallback: executable path, then
    `comm`), one group per process family. Within a group, a pair is the
    same exec (`forked`) when `mm->exe_file` is shared or an `anon_vma` root
-   is shared; `AT_RANDOM` only confirms (Go zeroes it). Evidence that
-   disagrees gives `conflict`; `independent` needs the absence of any
+   is shared. `AT_RANDOM` only confirms (Go zeroes it). Evidence that
+   disagrees gives `conflict`. `independent` needs the absence of any
    evidence. `ppid` and the address-space layout are diagnostics, not the
    rule. Single-member groups are listed too, as `single` (`--min-members`
    defaults to 1). The listener is listed but
@@ -122,10 +122,10 @@ Every command prints a JSON payload, or writes it with `-o FILE`.
    memdiver image sibling-diff memory.lime --comm dropbear
    ```
 
-   It aligns the members `module_relative` for every group shape (the shape
-   and a reason are reported in `regime`; `--align-by virtual_address`
-   compares raw addresses instead), compares the frames private to one member with pointer
-   propagation, and returns the top candidates with every member's VA, share
+   It aligns the members `module_relative` for every group shape. The result
+   reports the shape and a reason in `regime`. `--align-by virtual_address`
+   compares raw addresses instead. The command compares the frames private to one member with pointer
+   propagation and returns the top candidates with every member's VA, share
    class and a taxonomy label (`session_secret_candidate`, `group_tier`), plus
    the `per_process_long_term` regions. `--pids` or `--group` select a group
    when the `comm` is ambiguous. The same capability is

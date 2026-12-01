@@ -37,7 +37,7 @@ against ground truth. The try-loop below exists for exactly this.
 ## Probes
 
 A probe reads one kind of fact from the raw image. The CLI form is
-`memdiver isf probe IMAGE PROBE`; the web form is **Probe the image** in the
+`memdiver isf probe IMAGE PROBE`. The web form is **Probe the image** in the
 **ISF Builder** panel (**ProbeRunner**).
 
 | Probe | Finds |
@@ -53,7 +53,7 @@ A probe reads one kind of fact from the raw image. The CLI form is
 | `layout_legs` | struct field offsets inferred from the live process list |
 
 `--arch` sets the architecture (default `auto`). `--params` takes JSON such as
-`'{"limit": 50, "va_bits": 48}'`; pass `va_bits` 57 only when the probes say
+`'{"limit": 50, "va_bits": 48}'`. Pass `va_bits` 57 only when the probes say
 the image uses 5-level paging. Rows carry `Location`s. Check `counts`,
 `truncated` and `timings` before relying on a result.
 
@@ -167,8 +167,8 @@ take a while. Reference runs:
 
 | Image | Result |
 |---|---|
-| arista-eos x86_64 | 90,792 leaves, 66,037 runs in 0.42 s; 2.51 GB captured, 438 KB failed; the banner read matches the ISF view |
-| debian-12 arm64 | root `0x1d4fa0000` (from vmcoreinfo, verified); 450 runs in 5.8 s; 8.75 GB captured, 269 MB failed; `Linux version 6.1.0-44-cloud-arm64` found at `0xffff800008c100e8` |
+| arista-eos x86_64 | 90,792 leaves, 66,037 runs in 0.42 s. 2.51 GB captured, 438 KB failed. The banner read matches the ISF view. |
+| debian-12 arm64 | root `0x1d4fa0000` (from vmcoreinfo, verified). 450 runs in 5.8 s. 8.75 GB captured, 269 MB failed. `Linux version 6.1.0-44-cloud-arm64` found at `0xffff800008c100e8` |
 
 Failed leaves (frame not in the image, unreadable table) are reported as
 failed, never as zeros.
@@ -192,18 +192,20 @@ independent functions agree on.
 It needs a **verified** `init_task` and page-table root. Otherwise reads are
 refused (`code_evidence.image_reads_failed`). A declining architecture shows in
 `coverage.declined`, never as an empty success. Only `current`-based accesses
-join to `task_struct`; `arg0`-based ones are reported but not joined. The first
+join to `task_struct`. MemDiver reports `arg0`-based ones but does not join them. The first
 call takes about 35 s to set up a session.
 
 Proven on real images:
 
 - **x86_64, arista-eos** (against its shipped ISF): `__x64_sys_getuid` ->
   `current+0x678` = `task_struct.cred`, `deref+4` = `cred.uid`, `+0x88` =
-  `cred.user_ns`; `__x64_sys_getppid` -> `current+0x478` = `real_parent`;
+  `cred.user_ns`.
+  `__x64_sys_getppid` -> `current+0x478` = `real_parent`.
   `__task_pid_nr_ns` -> `current+0x4d0` = `thread_pid`, `deref+4` =
   `pid.level`. 6 of 6 `current`-based accesses matched.
 - **aarch64:** `__arm64_sys_getuid` on ubuntu-24.04 -> `current+2120` =
-  `task_struct.cred`; `__arm64_sys_getppid` on fedora-40 and sonic ->
+  `task_struct.cred`.
+  `__arm64_sys_getppid` on fedora-40 and sonic ->
   `current+2032` and `current+1368` = `real_parent`.
 
 ## Worked example: arista-eos

@@ -9,11 +9,12 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { cancelPipelineRun, getPipelineRun } from "@/api/pipeline";
+import { cancelPipelineRun, getPipelineRun, type EmitSummary } from "@/api/pipeline";
 import { useFtueStore } from "@/ftue/store";
 import { useTaskProgress } from "@/hooks/useTaskProgress";
 import type { RegisteredVol3Target } from "@/api/vol3";
 import { SynthesizeDialog } from "@/components/vol3/SynthesizeDialog";
+import { oracleSamplesFor } from "@/components/vol3/synth-utils";
 import { FunnelChart } from "@/components/pipeline/run/FunnelChart";
 import { EmitRefusalNotice } from "@/components/pipeline/run/EmitRefusalNotice";
 import { EmitOutcomeSummary } from "@/components/pipeline/run/EmitOutcomeSummary";
@@ -24,6 +25,7 @@ import { OracleRefusalNotice } from "@/components/pipeline/run/OracleRefusalNoti
 import { RunVerdictSummary } from "@/components/pipeline/run/RunVerdictSummary";
 import { HitsList, ImageHuntContribution, PipelineRunDashboard, RunDiagnostics } from "@/components/pipeline/run/PipelineRunDashboard";
 import { ArtifactsTabs } from "@/components/pipeline/results/ArtifactsTabs";
+import { EmittedPluginPanel } from "@/components/pipeline/results/EmittedPluginPanel";
 import { SignaturePreview } from "@/components/pipeline/results/SignaturePreview";
 import { RefinePanel } from "@/components/pipeline/results/RefinePanel";
 import { SurvivorCurve } from "@/components/pipeline/results/SurvivorCurve";
@@ -200,6 +202,20 @@ function ResumingBanner() {
   );
 }
 
+/**
+ * One key per source dump, from the live emit summary (``emit.keys[].key_hex``), when
+ * that summary was built from *hitKey* and proved at least two dumps' keys: each run
+ * of a program holds its own session key, so the export dialog gets all of them
+ * instead of the reference key alone. ``undefined`` otherwise (first-dump prefill).
+ */
+function emittedKeysFor(emit: EmitSummary | null, sourcePaths: readonly string[],
+  hitKey: string): string[] | undefined {
+  const keyAt = (index: number) => emit?.keys?.find((k) => k.index === index)?.key_hex ?? "";
+  if (keyAt(0).toLowerCase() !== hitKey.toLowerCase()) return undefined;
+  const keys = sourcePaths.map((_, i) => keyAt(i));
+  return keys.filter(Boolean).length > 1 ? keys : undefined;
+}
+
 function ResultsView({ onOpenRegistered }: { onOpenRegistered?: (target: RegisteredVol3Target) => void }) {
   const { t } = useTranslation("pipeline");
   const heapMethodRan = usePipelineStore((s) => s.heapSummary !== null);
@@ -212,6 +228,12 @@ function ResultsView({ onOpenRegistered }: { onOpenRegistered?: (target: Registe
   const taskId = usePipelineStore((s) => s.taskId);
   const threshold = usePipelineStore((s) => s.signatureThreshold);
   const sourcePaths = usePipelineStore((s) => s.form.sourcePaths);
+  const emitOutcome = usePipelineStore((s) => s.emitOutcome);
+  const perDumpKeys = selectedHit ? emittedKeysFor(emitOutcome, sourcePaths, selectedHit.key_hex) : undefined;
+  const oracleSamples = usePipelineStore((s) => s.form.oracleSamples);
+  const runOracleId = usePipelineStore((s) => s.form.oracleId);
+  const runOracle = useOracleStore((s) => s.uploaded.find((o) => o.id === runOracleId));
+  const samples = oracleSamplesFor(sourcePaths, runOracle?.format_sample_path, oracleSamples);
   const setPhase = usePipelineStore((s) => s.setHuntPhase);
   const isImage = useAppStore((s) => s.captureFolder?.kind === "memory-images");
   const caseDir = useImageStore((s) => s.caseDir);
@@ -257,9 +279,12 @@ function ResultsView({ onOpenRegistered }: { onOpenRegistered?: (target: Registe
       </section>
       <section id="hunt-phase-plugin" hidden={activePhase !== "plugin"} aria-labelledby="hunt-plugin-title" className="@container">
         <h3 id="hunt-plugin-title" className="mb-2 text-sm font-semibold">{label("plugin")}</h3>
+        {pluginOpened && taskId && !heapMethodRan && <EmittedPluginPanel taskId={taskId} />}
         {pluginOpened && taskId && selectedHit?.verified && selectedHit.key_hex && !heapMethodRan &&
-          <SynthesizeDialog inline onOpenRegistered={onOpenRegistered} key={`${taskId}:${selectedHit.offset}:${selectedHit.size}`}
+          <SynthesizeDialog inline onOpenRegistered={onOpenRegistered} key={`${taskId}:${selectedHit.offset}:${selectedHit.size}:${perDumpKeys ? "all" : "first"}:${samples ? "samples" : ""}`}
             initialDumps={sourcePaths} initialSecretHex={selectedHit.key_hex} initialCaseDir={caseDir}
+            initialSecretsHex={perDumpKeys} initialSamples={samples}
+            initialOracle={runOracle?.format_kind ? { kind: runOracle.format_kind } : undefined}
             huntSignature={{ task_id: taskId, offset: selectedHit.offset,
               length: selectedHit.size, threshold }} />}
         <ArtifactsTabs />

@@ -32,6 +32,8 @@ interface SynthesisInputs {
    * key); takes precedence over `initialSecretHex`. Same handling: state only.
    */
   initialSecretsHex?: readonly string[];
+  /** One oracle sample path per entry of `initialDumps` (null or blank: none). */
+  initialSamples?: readonly (string | null)[];
   /** The oracle that proved the key (kind + its chain / protocol); kept over a suggestion. */
   initialOracle?: { kind: string; chain?: string; protocol?: string };
   /** A plugin name to start from (else the oracle kind's default). */
@@ -66,7 +68,7 @@ function ParamSelect({ ns, testId, value, options, onChange }: {
 }
 
 function initialDraft(p: SynthesizeDialogProps): SynthDraft {
-  const dumps = initialDumpDrafts(p.initialDumps, p.initialSecretsHex, p.initialSecretHex ?? "");
+  const dumps = initialDumpDrafts(p.initialDumps, p.initialSecretsHex, p.initialSecretHex ?? "", p.initialSamples);
   const oracleKind = p.initialOracle?.kind ?? KNOWN_ORACLE_KINDS[0];
   return {
     dumps, name: p.initialName ?? defaultPluginName(oracleKind), oracleKind, caseDir: p.initialCaseDir ?? "",

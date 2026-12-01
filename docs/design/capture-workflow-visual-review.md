@@ -44,8 +44,8 @@ page. Open the screenshot in the fifth column to inspect the result.
 | 28 | 1 · New session wizard | 23 | Folder of memory images · step 3 Goal | [App screenshot](capture-workflow-review/page-028.png) | Goals are available after preflight. Current workflow still emphasizes extraction and lacks the reference goal cards and selectors here. |
 | 29 | 2 · Error modal | 1 | No kernel profile for this image | [App screenshot](capture-workflow-review/page-029.png) | The error modal shows actual attempted providers, fallbacks, and technical details. Reference provider grouping and header treatment differ. The error dialog is top-aligned in the reference 820 px frame. |
 | 30 | 3 · Workspace · Verification | 1 | Default: kernel view, search hit on linux_banner | [App screenshot](capture-workflow-review/page-030.png) | Kernel view shows the selected banner hit, Processes, and mapped address band. Rail and inspector placement differ. |
-| 31 | 3 · Workspace · Verification | 2 | All PID plugins shown, psscan notice dismissed | [App screenshot](capture-workflow-review/page-031.png) | Processes and Volatility are separate tools. The dismissed scan-only notice and PID filter state are visible; catalog grouping differs. |
-| 32 | 3 · Workspace · Verification | 3 | Address band in linear scale | [App screenshot](capture-workflow-review/page-032.png) | Linear scale expands gaps and retains the banner hit. The app shows mapping totals; inspector arrangement differs. |
+| 31 | 3 · Workspace · Verification | 2 | All PID plugins shown, psscan notice dismissed | [App screenshot](capture-workflow-review/page-031.png) | Processes and Volatility are separate tools. The dismissed scan-only notice and PID filter state are visible. Catalog grouping differs. |
+| 32 | 3 · Workspace · Verification | 3 | Address band in linear scale | [App screenshot](capture-workflow-review/page-032.png) | Linear scale expands gaps and retains the banner hit. The app shows mapping totals. Inspector arrangement differs. |
 | 33 | 3b · Vol3 plugins | 1 | linux.proc.Maps for PID 813, run options open | [App screenshot](capture-workflow-review/page-033.png) | Captured with a tighter Volatility filter and action toolbar. Reference row colors and panel proportions differ. |
 | 34 | 3b · Vol3 plugins | 2 | Process cross-check (pslist, pstree, psscan, pidhashtable) | [App screenshot](capture-workflow-review/page-034.png) | Recaptured the four-source comparison with the condensed toolbar, search, rerun, CSV export, and the Processes pane. |
 | 35 | 3b · Vol3 plugins | 3 | Process cross-check · only disagreements | [App screenshot](capture-workflow-review/page-035.png) | Captured with Only disagreements active. Filters and export share the condensed toolbar. |
@@ -163,7 +163,7 @@ The supplied process captures were read in place. An end-to-end hunt on
 `run_0001/memslicer.msl`, `run_0002/memslicer.msl`, and
 `run_0003/memslicer.msl` completed consensus, reduction, and oracle verification.
 Two initial runs at variance floors 3000 and 250 returned no confirmed finding.
-A floor-free run used a 4.0-bit/byte entropy gate and stride 1, then confirmed
+A floor-free run used a 4.0-bit/byte entropy threshold and stride 1, then confirmed
 one finding after 11,495 candidates using the first run’s vault sample.
 The finding resolved to `run_0001` at virtual address `0xc0000bc220`.
 

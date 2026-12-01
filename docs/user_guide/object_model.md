@@ -228,7 +228,7 @@ experiment. Held-out dumps from the same experiment cannot reveal that.
 
 The mutation test makes the problem concrete. Changing `fc` to `fd` in
 held-out BoringSSL dumps turned **0 of 8** expected secrets found (8/8 found
-before; four dumps, two secrets each). The verdict went from `pass` to `fail`,
+before, with four dumps and two secrets each). The verdict went from `pass` to `fail`,
 and every miss was a false negative. A different payload length would hide the
 object from the plugin.
 

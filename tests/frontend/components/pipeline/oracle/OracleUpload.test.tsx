@@ -86,6 +86,14 @@ describe("OracleUpload consent gate", () => {
     expect(screen.queryByRole("button", { name: DROPZONE_NAME })).toBeNull();
   });
 
+  it("still offers the built-in format oracles while uploads are disabled", () => {
+    setStatus(makeStatus());
+    render(<OracleUpload />);
+
+    expect(screen.getByTestId("oracle-consent-panel")).toBeInTheDocument();
+    expect(screen.getByTestId("format-oracle-form")).toBeInTheDocument();
+  });
+
   it("names what is being allowed and where the files land", () => {
     setStatus(makeStatus());
     render(<OracleUpload />);

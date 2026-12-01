@@ -45,20 +45,22 @@ export function Vol3ExecForm({ imagePath, caseDir, mslOnly = false }: { imagePat
       <p className="font-medium">{t("exec.title")}</p>
       <p className="md-text-muted">{t("exec.mslHint")}</p>
       <p className="font-mono md-text-secondary break-all" data-testid="vol3-exec-image">{imagePath}</p>
+      {/*
+        An `.msl` suggests MemDiver's own `msl.*` plugins but still takes any name and
+        extra `-p` directories: a plugin the pipeline emitted (or the export dialog wrote)
+        runs on the capture from here. `POST /api/vol3/exec` read-sandboxes `plugin_dirs`.
+      */}
       <label className="block space-y-0.5"><span className="md-text-secondary">{t("exec.plugin")}</span>
-        {mslOnly ? (
-          <select className={`${inputClass} font-mono`} value={plugin}
-            onChange={(e) => setPlugin(e.target.value)} data-testid="vol3-exec-plugin">
-            {MSL_PLUGINS.map((name) => <option key={name}>{name}</option>)}
-          </select>
-        ) : (
-          <input type="text" className={`${inputClass} font-mono`} value={plugin}
-            onChange={(e) => setPlugin(e.target.value)} data-testid="vol3-exec-plugin" />
-        )}
+        <input type="text" className={`${inputClass} font-mono`} value={plugin}
+          list={mslOnly ? "vol3-exec-msl-plugins" : undefined}
+          onChange={(e) => setPlugin(e.target.value)} data-testid="vol3-exec-plugin" />
       </label>
-      {!mslOnly && <label className="block space-y-0.5"><span className="md-text-secondary">{t("exec.pluginDirs")}</span>
+      {mslOnly && <datalist id="vol3-exec-msl-plugins" data-testid="vol3-exec-msl-plugins">
+        {MSL_PLUGINS.map((name) => <option key={name} value={name} />)}
+      </datalist>}
+      <label className="block space-y-0.5"><span className="md-text-secondary">{t("exec.pluginDirs")}</span>
         <textarea rows={2} className={`${inputClass} font-mono`} value={pluginDirs}
-          onChange={(e) => setPluginDirs(e.target.value)} data-testid="vol3-exec-plugin-dirs" /></label>}
+          onChange={(e) => setPluginDirs(e.target.value)} data-testid="vol3-exec-plugin-dirs" /></label>
       <label className="block space-y-0.5"><span className="md-text-secondary">{t("exec.args")}</span>
         <input type="text" className={`${inputClass} font-mono`} value={args}
           onChange={(e) => setArgs(e.target.value)} data-testid="vol3-exec-args" /></label>

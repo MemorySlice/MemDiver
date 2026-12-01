@@ -4,7 +4,7 @@ Legacy Python-side UI layer.
 
 - `memdiver ui` starts the Marimo sandbox defined in `run.py`. It renders views for inspecting a dump or dataset, including the key-presence heatmap. See [Visualization views](../visualizations/index.md) for availability.
 
-`ui/mode.py` defines `ModeManager`, whose `TESTING_VIEWS` and `RESEARCH_VIEWS` lists (returned by `available_views()`) gate which views the sandbox shows in each mode. The view implementations live in `ui/views/`.
+`ui/mode.py` defines `ModeManager`, whose `TESTING_VIEWS` and `RESEARCH_VIEWS` lists (returned by `available_views()`) decide which views the sandbox shows in each mode. The view implementations live in `ui/views/`.
 
 ## When to prefer Marimo
 

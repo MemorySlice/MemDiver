@@ -90,39 +90,39 @@ Every kept session additionally carries four accounting numbers:
 | `challenges_available` | Challenges this session would contribute with no challenge cap. |
 | `challenges_returned` | Challenges that survive `max_challenges`. |
 
-In the example above 9 records were seen and 9 returned, so nothing was clipped
-— but they produce **37** challenges, not 9, because this is a TLS 1.3 session
-(see *A challenge is not a record* below).
+In the example above the parser saw 9 records and returned 9, so nothing was
+clipped. But they produce **37** challenges, not 9, because this is a TLS 1.3
+session (see *A challenge is not a record* below).
 
 :::{note}
-The capture-level `challenges_available` / `challenges_returned` /
-`challenges_truncated` are reported *per capture* rather than only per session
-because that is the level at which `max_challenges` is spent — it truncates the
-flat challenge stream **across** sessions, in parse order, so a later session
-can legitimately report `challenges_returned: 0` while the capture total is
-non-zero. `challenges_truncated` is simply
+MemDiver reports the capture-level `challenges_available` /
+`challenges_returned` / `challenges_truncated` *per capture*, not only per
+session, because `max_challenges` applies at that level. It truncates the
+flat challenge stream **across** sessions, in parse order. Thus a later
+session can legitimately report `challenges_returned: 0` while the capture
+total is non-zero. `challenges_truncated` is
 `challenges_returned < challenges_available`.
 :::
 
 :::{important}
 `records_truncated` is **not** a statement about `max_records_per_direction`
-alone, and `records_returned` is **not** the raw record total. Both are counted
-through the very same gate the challenge emitter walks, so the report cannot
+alone, and `records_returned` is **not** the raw record total. MemDiver counts both
+through the same check the challenge emitter walks, so the report cannot
 claim coverage the oracle never had. The case that forced this: a TLS 1.2
 capture with no ChangeCipherSpec (a truncated capture start, a dropped packet, a
-one-sided CCS) carries application data that no negotiated key can decrypt. Read
-from the raw totals it looked like **full** coverage while the oracle verified
-**zero** records; it now reports `records_returned: 0` plus a
-`no_change_cipher_spec` entry in `skipped_sessions`. Measured over the whole
-corpus (2,598 captures) the numbers are unchanged — every capture there carries
-a CCS in both directions — so this changed no result, only what a broken capture
+one-sided CCS) carries application data that no negotiated key can decrypt.
+The raw totals showed **full** coverage while the oracle verified **zero**
+records. The report now shows `records_returned: 0` plus a
+`no_change_cipher_spec` entry in `skipped_sessions`. Over the whole corpus
+(2,598 captures) the numbers are unchanged, because every capture there carries
+a CCS in both directions. So this changed no result, only what a broken capture
 would have told you.
 :::
 
-`reason` is one of seven closed values. The first five drop a whole session; the
-last two do **not** — the session is kept and reported in `sessions`, with the
-entry here explaining why some or all of its records are uncoverable. A session
-can therefore legitimately appear in both lists:
+`reason` is one of seven closed values. The first five drop a whole session.
+The last two do **not**: MemDiver keeps the session and reports it in
+`sessions`, and the entry here explains why some or all of its records are
+uncoverable. A session can therefore legitimately appear in both lists:
 
 | `reason` | What the parser saw |
 |---|---|
@@ -138,23 +138,23 @@ can therefore legitimately appear in both lists:
 `no_cipher_suite` and `short_random` are **defensive guards, not expected
 outcomes**. The bundled `dpkt` cannot produce either: `TLSServerHello.unpack`
 falls back to `get_unknown_ciphersuite` rather than leaving the suite unreadable,
-and a ServerHello with a short random is rejected during unpacking and surfaces
-as `no_server_hello`. Both checks stay in place (and both values stay in the
-frontend's closed `PcapSkipReason` union) so a different `dpkt` build cannot
-produce an unlabelled row — but do not build a UI or a corpus aggregate that
-expects to see them.
+and `dpkt` rejects a ServerHello with a short random during unpacking, which
+surfaces as `no_server_hello`. Both checks stay in place (and both values stay
+in the frontend's closed `PcapSkipReason` union), so a different `dpkt` build
+cannot produce an unlabelled row. But do not build a UI or a corpus aggregate
+that expects to see them.
 :::
 
 :::{warning}
 Read `records_truncated` and `skipped_sessions` **before** you trust a
-zero-confirmation result. The dangerous case is a *partial* loss: on a capture
-holding several sessions, the one that carries your key can be dropped as
-`unsupported_cipher_suite` while the others parse fine, so the run proceeds
-happily against the remaining sessions and reports `verified_count: 0` —
-indistinguishable from "the key is not in this dump" unless you look at what was
+zero-confirmation result. The dangerous case is a *partial* loss. On a
+capture holding several sessions, MemDiver can drop the one that carries your
+key as `unsupported_cipher_suite` while the others parse fine. The run then
+continues against the remaining sessions and reports `verified_count: 0`. This
+looks the same as "the key is not in this dump" unless you look at what was
 skipped. `records_truncated: true` is the same hazard one level down: the oracle
-only ever saw part of a session's ciphertext, so a no-hit run there is a
-statement about the records that were read, not about the capture. (A capture
+saw only part of a session's ciphertext. A no-hit run there is a statement
+about the records that were read, not about the capture. (A capture
 where *every* session was dropped is at least loud about it: the arm step returns
 `session_count: 0`, and a `brute-force` run fails outright with "no complete TLS
 handshake found" rather than reporting a clean no-hit.)
@@ -174,7 +174,7 @@ memdiver brute-force \
     -o hits.json
 ```
 
-`--pcap` is **mutually exclusive** with `--oracle` — a run confirms candidates
+`--pcap` is **mutually exclusive** with `--oracle`. A run confirms candidates
 either through your script or against a capture, never both.
 
 ## Choosing `--key-sizes`
@@ -194,9 +194,9 @@ A TLS 1.2 run left at the default `32` will never find its 48-byte master secret
 
 `--stride` is the offset step of the candidate grid, and the grid is **absolute**:
 at `--stride N` only offsets that are multiples of N are ever handed to the
-oracle. A secret that does not happen to be N-aligned is therefore never tested,
-and the run still ends *successfully* with `verified_count: 0` — which looks
-exactly like "the key is not in this dump".
+oracle. A secret that is not N-aligned is therefore never tested. The run
+still ends *successfully* with `verified_count: 0`, which looks exactly like
+"the key is not in this dump".
 
 Because a silent false negative is worse than a slow run in a forensic setting,
 the default is **`--stride 1` — full coverage**. Every offset inside every
@@ -214,41 +214,42 @@ where the true TLS traffic secret sits at offset `585148` (and `585148 % 8 == 4`
 Note that `--stride` and `--alignment` are **two different grids**, and only one
 of them can cost you the key.
 
-`--stride` is the candidate **enumeration** step: at `--stride N` only offsets
-that are multiples of N are handed to the oracle, so any stride > 1 can skip the
+`--stride` is the candidate **enumeration** step. At `--stride N` only offsets
+that are multiples of N go to the oracle. Thus any stride > 1 can skip the
 key entirely and still report a clean no-hit. Hence the full-coverage default
 of `1`.
 
 `--alignment` never discards a byte for being unaligned. It is the scan step of
-the block-density gate (`engine/candidate_pipeline._aligned_mask`, defaults
-`alignment=8` / `density_threshold=0.5`), which keeps *whole blocks* whose
-candidate density reaches the threshold. That is why the secret at offset
-`585148` — with `585148 % 8 == 4` — passes the gate fine, and is missed only by
-`--stride 8` above.
+the block-density filter (`engine/candidate_pipeline._aligned_mask`, defaults
+`alignment=8` / `density_threshold=0.5`). This filter keeps *whole blocks*
+whose candidate density reaches the threshold. That is why the secret at offset
+`585148` (with `585148 % 8 == 4`) passes the filter, and only `--stride 8`
+above misses it.
 
-So `--alignment` coarsens **where** MemDiver looks; `--stride 1` then tests
+So `--alignment` coarsens **where** MemDiver looks. `--stride 1` then tests
 **every** offset inside what it found. Leaving `--alignment` at `8` costs no
-coverage; raising `--stride` does.
+coverage, but raising `--stride` does.
 
-Raising the stride is an **opt-in speed tradeoff**: `--stride 8` hands roughly
+Raising the stride is an **opt-in speed tradeoff**. `--stride 8` hands roughly
 6× fewer candidates to the oracle on that dump, and finishes correspondingly
-faster — but it is exactly the setting that misses the key in the table above.
+faster. But it is exactly the setting that misses the key in the table above.
 Raise it only when you can afford that risk, and never conclude "no key" from a
 run that was not at full coverage.
 
-Coverage is **not** simply `1 / stride`: regions are short and the grid snaps up
+Coverage is **not** `1 / stride`. Regions are short and the grid snaps up
 to the first absolute multiple of the stride inside each region, so MemDiver
-counts it rather than deriving it. Every run reports the real numbers —
-`candidates_tested`, `candidates_possible`, `stride` and `coverage_fraction` are
-written into `hits.json` and shown on the web pipeline's brute-force stage. Read
+counts coverage rather than deriving it. Every run reports the real numbers.
+MemDiver writes `candidates_tested`, `candidates_possible`, `stride` and
+`coverage_fraction` into `hits.json` and shows them on the web pipeline's
+brute-force stage. Read
 them even on a *successful* run: one hit out of 15.7 % coverage does not mean
 exactly one key is present.
 
 When a run confirms nothing **and** coverage is below 100 %, MemDiver emits a
-`brute_force.partial_coverage` warning (stderr on the CLI, `warnings[]` in the
-producer result) telling you exactly that, with the numbers. At the default
-stride `coverage_fraction` is `1.0`, so on defaults the warning correctly never
-fires — it appears only when you deliberately raised the stride. The remedy is
+`brute_force.partial_coverage` warning with the numbers (stderr on the CLI,
+`warnings[]` in the producer result). At the default stride
+`coverage_fraction` is `1.0`, so on defaults the warning correctly never
+fires. It appears only when you deliberately raised the stride. The remedy is
 to go back to full coverage:
 
 ```bash
@@ -256,8 +257,8 @@ memdiver brute-force … --pcap traffic.pcap --key-sizes 32 --stride 1 -o hits.j
 ```
 
 One deliberate exception: the **Replicate gocryptfs IMF** recipe in the web
-UI still pins `stride 8`, because the published result was produced at that
-setting and the recipe exists to reproduce it.
+UI still pins `stride 8`. The published result used that setting, and the
+recipe exists to reproduce it.
 
 ## Restricting to one session
 
@@ -282,13 +283,17 @@ the arm step reports `records_truncated: true` and you want the whole session
 verified.
 
 `--pcap-max-challenges N` caps the **total** challenges the oracle keeps, and
-defaults to uncapped. `N` must be at least `1` on every surface: `0` and
-negative values are **rejected**, not reinterpreted — the shared producer raises
-an `INVALID_INPUT` capability error (HTTP 400 on the web surface),
-`POST /api/pipeline/run` rejects them in request validation before that, and
-`build_oracle` raises `ValueError` for a config that reaches the oracle loader
-directly. A cap below 1 verifies nothing, so it could only ever turn a real
-recovered key into an unexplained "0 confirmed" — and a `0` used to be read as
+defaults to uncapped. `N` must be at least `1` on every surface. MemDiver **rejects** `0` and
+negative values and does not reinterpret them:
+
+- The shared producer raises an `INVALID_INPUT` capability error (HTTP 400 on
+  the web surface).
+- `POST /api/pipeline/run` rejects them in request validation before that.
+- `build_oracle` raises `ValueError` for a config that reaches the oracle
+  loader directly.
+
+A cap below 1 verifies nothing, so it could only turn a real recovered key
+into an unexplained "0 confirmed". Also, older versions read a `0` as
 *falsy*, i.e. as "uncapped", the exact opposite of the request. When the cap
 fires it is logged at `INFO` (`max_challenges=N truncated M challenges to N`).
 
@@ -296,37 +301,37 @@ fires it is logged at `INFO` (`max_challenges=N truncated M challenges to N`).
 
 The two caps do not convert into each other, and this is the single most
 counter-intuitive thing about sizing a pcap run. On a TLS 1.3 session the
-handshake→application epoch change is not observable in the capture, so each
-application-data record's true record-sequence number is only known to be *at or
-below* its position on the wire; MemDiver therefore probes each record over a
-sequence-number window (up to 9 candidates — the record's own index plus the 8
-before it). One record can thus yield up to nine challenges.
+handshake→application epoch change is not observable in the capture. Thus
+MemDiver knows only that each application-data record's true record-sequence
+number is *at or below* its position on the wire. MemDiver therefore probes
+each record over a sequence-number window (up to 9 candidates: the record's
+own index plus the 8 before it). One record can thus yield up to nine challenges.
 
 Across the full corpus that averages **~3.9 challenges per record** (48,546
 challenges for 12,463 records). Size a cap from that ratio, not from the record
 count:
 
 - `--pcap-max-challenges 50` buys roughly **13 records** of verification, not 50.
-- To verify *n* records of a TLS 1.3 session, budget on the order of `4 × n`
-  challenges — and up to `9 × n` for a long session, where every record's window
-  is full.
+- To verify *n* records of a TLS 1.3 session, budget about `4 × n`
+  challenges. Budget up to `9 × n` for a long session, where every record's
+  window is full.
 - TLS 1.2 is one challenge per record, so there the two caps do line up.
 
-This is exactly why the arm step publishes `challenges_available` alongside
-`records_returned`: run `inspect-pcap` first and compare your intended cap
-against the capture's real challenge count, rather than guessing from the record
-totals. `--pcap-max-records` is the cap that maps directly onto
+This is why the arm step publishes `challenges_available` alongside
+`records_returned`. Run `inspect-pcap` first. Then compare your intended cap
+against the capture's real challenge count, rather than guessing from the
+record totals. `--pcap-max-records` is the cap that maps directly onto
 `records_returned`.
 
 :::{warning}
 A challenge cap truncates **across** sessions, not per session.
 `TlsPcapResource.challenges()` yields every challenge of the first parsed
-session, then the second, and so on; `ResourceOracle` materialises that whole
-sequence and keeps only the first `max_challenges` entries. So on a capture with
-several sessions, a small cap can be consumed entirely by the earliest session
-in parse order and leave later sessions with **zero** challenges — a key
-belonging to one of those sessions then goes unconfirmed even though the capture
-contains its records. Combine `--pcap-max-challenges` with
+session, then the second, and so on. `ResourceOracle` materialises that whole
+sequence and keeps only the first `max_challenges` entries. So on a capture
+with several sessions, the earliest session in parse order can use all of a
+small cap. Later sessions then get **zero** challenges. A key that belongs to
+one of those sessions goes unconfirmed even though the capture contains its
+records. Combine `--pcap-max-challenges` with
 `--tls-client-random` if you want a bounded run that still targets a specific
 session.
 :::
@@ -348,29 +353,30 @@ uploader above the manual path field:
 2. It is **armed automatically** — the detected TLS sessions appear as a
    selectable list (version, cipher, record counts). Click a session to pin its
    `client_random`, or leave "match any session".
-3. Advance the wizard and **run**; confirmed hits show `confirmed_by = pcap` in
+3. Advance the wizard and **run**. Confirmed hits show `confirmed_by = pcap` in
    the results.
 
 Uploaded captures persist under the server's `upload_dir/pcaps/` with an
-aggregate quota (default 5 GiB, `MEMDIVER_PCAP_QUOTA_BYTES`); the oldest are
-pruned first when the quota is exceeded. You may also type a server-side path
-directly instead of uploading.
+aggregate quota (default 5 GiB, `MEMDIVER_PCAP_QUOTA_BYTES`). MemDiver
+prunes the oldest first when the quota is exceeded. You can also type a
+server-side path directly instead of uploading.
 
-`upload_dir` has **no default** — there is deliberately no world-writable
-`/tmp` fallback, because it is also the containment root every server-side write
-path is checked against. The **first** upload therefore asks you where captures
-and dumps should live; the choice is stored in your user-local
-`~/.memdiver/config.json` (never the git-tracked repo `config.json`) and the
-directory is created owner-only (`0o700`). You can review or change it later
-under **Settings → Storage**, or pin it for the whole server with
-`MEMDIVER_UPLOAD_DIR` (in the environment or a `.env` file) — which always wins,
-and makes the UI control read-only (`POST /api/settings/upload-dir` answers
-**409**). An empty `MEMDIVER_UPLOAD_DIR=""` is treated as unset rather than as
-the server's working directory. Imported dumps share the same root
+`upload_dir` has **no default**. There is deliberately no world-writable
+`/tmp` fallback, because `upload_dir` is also the containment root for every
+server-side write path. The **first** upload therefore asks you where captures
+and dumps should live. MemDiver stores the choice in your user-local
+`~/.memdiver/config.json` (never the git-tracked repo `config.json`) and
+creates the directory owner-only (`0o700`). You can review or change it later
+under **Settings → Storage**. You can also pin it for the whole server with
+`MEMDIVER_UPLOAD_DIR` (in the environment or a `.env` file). This variable
+always wins and makes the UI control read-only (`POST /api/settings/upload-dir`
+answers **409**). MemDiver treats an empty `MEMDIVER_UPLOAD_DIR=""` as unset,
+not as the server's working directory. Imported dumps share the same root
 (`upload_dir/imports`) under their own quota, `MEMDIVER_DUMP_QUOTA_BYTES`. All
 of these variables are listed in [](../user_guide/configuration.md).
+
 An unconfigured server answers `POST /api/pcaps/upload` with **409**
-`upload_dir_unconfigured: …`; the UI turns that into the "choose a directory"
+`upload_dir_unconfigured: …`. The UI turns that into the "choose a directory"
 prompt and then retries the upload with the same file, so nothing is lost.
 If files are still sitting in the old `/tmp/memdiver_uploads`, the prompt offers
 a one-time migration.
@@ -386,12 +392,12 @@ The pcap capability follows the "one producer, four surfaces" rule:
 | **MCP** | `inspect_pcap` tool | `brute_force` tool (`pcap_path`, `tls_client_random`, `pcap_max_records`, `pcap_max_challenges`) |
 | **Library** | `tools_pipeline.inspect_pcap(pcap_path=…)` | `tools_pipeline.brute_force(pcap_path=…, tls_client_random=…, pcap_max_records=…, pcap_max_challenges=…)` |
 
-Every run-step parameter has the same meaning on all four surfaces; only the
+Every run-step parameter has the same meaning on all four surfaces. Only the
 spelling differs (CLI hyphens, everything else snake_case). Leaving a cap unset
-(`None` / omitted / `null`) keeps the defaults — 16 records per direction, no
+(`None` / omitted / `null`) keeps the defaults: 16 records per direction, no
 challenge cap. The web API additionally validates both as `>= 1`.
 
-`n-sweep` and `escalate` remain oracle-only; pcap confirmation runs through
+`n-sweep` and `escalate` remain oracle-only. Pcap confirmation runs through
 `brute-force`.
 
 The explicit capture verifier (the oracle panel's "verify one candidate")
@@ -469,7 +475,7 @@ TShark is optional for native capture verification.
 ### Adding a capture protocol: one `CaptureAdapter` entry
 
 Verification, the capture inventory and protocol detection all read the same
-`CaptureAdapter` entry in `memdiver.engine.resources.pcap_adapters`; no code
+`CaptureAdapter` entry in `memdiver.engine.resources.pcap_adapters`. No code
 path branches on a protocol name. Besides the dissector, versions,
 prerequisites and TShark rules, an adapter carries three optional groups of
 hooks, so a new protocol is one `register_capture_adapter(...)` call:
@@ -477,9 +483,9 @@ hooks, so a new protocol is one `register_capture_adapter(...)` call:
 | Field | Hook | Used by the built-in adapters for |
 | --- | --- | --- |
 | `verify` (`VerifyHooks`) | `sessions` — the whole verification by MemDiver's own session parser | TLS |
-| | `before_tshark` — a native check tried first; `None` falls through to TShark | DTLS 1.2 |
+| | `before_tshark` — a native check tried first (`None` falls through to TShark) | DTLS 1.2 |
 | | `tshark_scope` — a display filter narrowing the protected frames to the candidate's | QUIC (one direction of one connection) |
-| | `auxiliary_keys` — key-log lines for `metadata.auxiliary_keys`; without it they are refused | WireGuard |
+| | `auxiliary_keys` — key-log lines for `metadata.auxiliary_keys` (without it they are refused) | WireGuard |
 | | `companion_keys` — key-log lines TShark needs beside the candidate and never scores | QUIC |
 | `inspect` (`InspectHooks`) | `protected` — protected-frame filters beyond the TShark rules' own | TLS, WireGuard, OpenVPN |
 | | `missing` — prerequisites no capture carries, reported for every session | OpenVPN |

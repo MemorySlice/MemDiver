@@ -99,7 +99,8 @@ it("switches tools with the active capture instead of a previously opened image"
   fireEvent.click(screen.getByTestId("tab-vol3"));
   expect(screen.getByTestId("vol3-exec-plugin")).toHaveValue("msl.info");
   expect(screen.queryByTestId("vol3-mode")).toBeNull();
-  expect(screen.queryByTestId("vol3-exec-plugin-dirs")).toBeNull();
+  // An emitted plugin runs on the .msl too: its -p directory is offered.
+  expect(screen.getByTestId("vol3-exec-plugin-dirs")).toBeInTheDocument();
 });
 
 

@@ -1000,6 +1000,8 @@ operationId: browse_directory_api_path_browse_get
 param {"in": "query", "name": "all_files", "required": false, "schema": {"default": false, "type": "boolean"}}
 param {"in": "query", "name": "memory_files", "required": false, "schema": {"default": false, "type": "boolean"}}
 param {"in": "query", "name": "path", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+param {"in": "query", "name": "sort_by", "required": false, "schema": {"default": "name", "enum": ["name", "size", "modified"], "type": "string"}}
+param {"in": "query", "name": "sort_order", "required": false, "schema": {"default": "asc", "enum": ["asc", "desc"], "type": "string"}}
 response 200 {"application/json": {"schema": {}}}
 response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
 ## POST /api/path/capture-preflight
@@ -1084,6 +1086,11 @@ response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTP
 ## GET /api/pipeline/runs/{task_id}/artifacts/{name}
 operationId: download_artifact_api_pipeline_runs__task_id__artifacts__name__get
 param {"in": "path", "name": "name", "required": true, "schema": {"type": "string"}}
+param {"in": "path", "name": "task_id", "required": true, "schema": {"type": "string"}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## GET /api/pipeline/runs/{task_id}/emitted-plugin
+operationId: get_emitted_plugin_api_pipeline_runs__task_id__emitted_plugin_get
 param {"in": "path", "name": "task_id", "required": true, "schema": {"type": "string"}}
 response 200 {"application/json": {"schema": {}}}
 response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
@@ -1945,6 +1952,7 @@ prop out_dir: {"anyOf": [{"type": "string"}, {"type": "null"}]}
 prop plugin: {"type": "string"}
 prop plugin_dirs: {"items": {"type": "string"}, "type": "array"}
 prop symbol_dirs: {"items": {"type": "string"}, "type": "array"}
+prop task_id: {"anyOf": [{"type": "string"}, {"type": "null"}]}
 prop timeout_s: {"default": 900, "maximum": 900.0, "minimum": 1.0, "type": "integer"}
 prop vol_bin: {"anyOf": [{"type": "string"}, {"type": "null"}]}
 prop vol_python: {"anyOf": [{"type": "string"}, {"type": "null"}]}

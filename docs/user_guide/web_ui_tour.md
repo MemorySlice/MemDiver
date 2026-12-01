@@ -15,9 +15,9 @@ The session-landing view enumerates `.memdiver` SessionStore entries and offers 
 
 ## Starting a new session
 
-**New Session** in the workspace toolbar (or `Ctrl+N`) resets the workspace. If the workspace has changes that were not saved yet, a **Start a new session?** dialog lists what is at stake (dumps loaded, analysis results, bookmarks) and offers:
+**New Session** in the workspace toolbar (or `Ctrl+N`) resets the workspace. If the workspace has changes that were not saved yet, a **Start a new session?** dialog opens. It lists what is at stake (dumps loaded, analysis results, bookmarks) and offers:
 
-- **Save and start new** — saves under the name in **Save as** (default: `<input folder>-YYYY-MM-DD-HHmm`) and then resets. Saving under an existing name replaces that session, so when the name matches a saved session the dialog warns *"A session named “…” already exists and will be overwritten."* The saved-session list is fetched each time the dialog opens; if that fetch fails, the warning is simply not shown. The warning does not block saving.
+- **Save and start new** — saves under the name in **Save as** (default: `<input folder>-YYYY-MM-DD-HHmm`) and then resets. Saving under an existing name replaces that session, so when the name matches a saved session the dialog warns *"A session named “…” already exists and will be overwritten."* The dialog fetches the saved-session list each time it opens. If that fetch fails, the dialog does not show the warning. The warning does not block saving.
 - **Discard and start new** — keeps the discarded workspace as the **Recovered work** session on the landing page, then resets.
 - **Cancel**.
 
@@ -27,7 +27,7 @@ A clean workspace resets without asking. Closing or reloading the browser tab wi
 
 Type a path or click **Browse** to open the file-browser modal.
 
-The browser opens in the folder you last picked from (falling back to your home directory). Click **☆ Favourite** in the path bar to save the current folder; it then reads **Favourited**, and clicking it again removes it. Saved folders appear in the collapsible **Favourites** section — click one to jump there, or hover and press **✕** to remove it. Favourites and the last-browsed folder are stored per user on the server in `~/.memdiver/config.json` (or `$XDG_DATA_HOME/memdiver/config.json`), next to the upload and oracle directories, so they survive browser resets.
+The browser opens in the folder you last picked from (falling back to your home directory). Click **☆ Favourite** in the path bar to save the current folder. The button then reads **Favourited**, and clicking it again removes it. Saved folders appear in the collapsible **Favourites** section — click one to jump there, or hover and press **✕** to remove it. Favourites and the last-browsed folder are stored per user on the server in `~/.memdiver/config.json` (or `$XDG_DATA_HOME/memdiver/config.json`), next to the upload and oracle directories. They therefore survive browser resets.
 
 ```{figure} /_static/screenshots/02_wizard_select_data.png
 :alt: Wizard step one, showing path input and a file-browser modal
@@ -72,7 +72,7 @@ The IDA-Pro-style dockable workspace: main hex panel, sidebar with six tabs, det
 Structural fields are colored by class (`static`, `dynamic`, `key_material`); overlays drive the investigation panel on the right.
 ```
 
-The toolbar's search box finds a byte sequence typed as hex, text, UTF-16LE text, base64, or a 32/64-bit integer, and previews the resolved bytes before searching — see [Byte search](../visualizations/hex.md#byte-search) for the accepted formats. With two or more dumps selected, the **Main view layout** switcher offers **Single**, **Side by side**, and **Overlay**.
+The toolbar's search box finds a byte sequence typed as hex, text, UTF-16LE text, base64, or a 32/64-bit integer, and previews the resolved bytes before searching. See [Byte search](../visualizations/hex.md#byte-search) for the accepted formats. With two or more dumps selected, the **Main view layout** switcher offers **Single**, **Side by side**, and **Overlay**.
 
 ## Entropy profile
 
@@ -92,16 +92,60 @@ Sliding-window Shannon entropy: a min–max band per pixel column over every win
 Consensus over multiple dumps from the same library and phase. Classification bands: `INVARIANT`, `STRUCTURAL`, `POINTER`, `KEY_CANDIDATE`.
 ```
 
-The same consensus vector can be painted onto the hex bytes: switch the main view to **Overlay**, then use the **Regions** tab to list runs by class, filter them to an exact key size (`16 B`, `24 B`, `32 B`, `48 B`) and sort **Longest first**. See [Hex overlay](../visualizations/consensus.md#hex-overlay).
+You can paint the same consensus vector onto the hex bytes. Switch the main view to **Overlay**. Then use the **Regions** tab to list runs by class, filter them to an exact key size (`16 B`, `24 B`, `32 B`, `48 B`) and sort **Longest first**. See [Hex overlay](../visualizations/consensus.md#hex-overlay).
 
 ## Pipeline — wizard
 
-The **pipeline** bottom tab is a six-step wizard: **Recipe** → **Dumps** → **Oracle** → **Thresholds** → **Run** → **Results**.
+The **Key hunt runs** bottom tab opens the pipeline. The **New key hunt** form has four sections: **Recipe**, **Dumps**, **Oracle** and **Thresholds**. The **Run preview** panel next to the form shows the dumps, the oracle and the key sizes. After you start the run, the **Run** and **Results** steps follow.
 
-- **Recipe** — **Start blank** (store defaults) or **Replicate gocryptfs IMF result** (a preset that also turns on the N-sweep).
-- **Dumps** — paste paths and **Add paths**, or **Browse folder…**. At least one dump is required; three or more make variance filtering meaningful. Dump 1 is marked **reference**: only its bytes are verified against the oracle.
-- **Oracle** — **Upload** a `.py` oracle and **Arm oracle** it, or pick one from **Examples** (**Use this example**; examples that need config ask for it, then offer **Load + arm**). Alternatively, verify against a pcap instead of a BYO oracle. A smoke test (below) checks the oracle before you continue.
-- **Thresholds** — search-reduce and brute-force parameters, plus optional **Emit a Volatility 3 plugin from the best hit** and **Run the N-sweep harness and build the interactive report**. **Run pipeline** submits the job.
+- **Recipe**: select **Start blank** to use the store defaults. Select **Replicate gocryptfs IMF result** to use a preset that also turns on the N-sweep.
+- **Dumps**: paste paths and select **Add paths**, or select **Browse folder…**. A pasted folder is scanned for the dumps in it. You must add at least one dump. Variance filtering needs three or more dumps to be useful. Dump 1 has the **reference** badge. Brute force verifies only the bytes of dump 1 against the oracle.
+- **Oracle**: add and arm an oracle, or verify against a pcap. See [Oracle section](#oracle-section).
+- **Thresholds**: set the **Reduction method** and the search-reduce and brute-force parameters. Two options are available: **Emit a Volatility 3 plugin from the best hit** and **Run the N-sweep harness and build the interactive report**. Select **Run pipeline** to start the job.
+
+### Key material for encrypted dumps
+
+The **Dumps** section has the **Encrypted .msl dumps** panel with the **Key material** fields. Use it only when the selected `.msl` dumps are encrypted.
+
+| Field | Content |
+|---|---|
+| **Key file (32-byte raw content key)** | A file with the raw content key |
+| **Recipient private key file (X25519 / ML-KEM / hybrid)** | The private key of the recipient |
+| **Passphrase** | The passphrase of the container |
+
+One input is enough. The container header selects the input that applies. The values stay in the browser tab only. The browser does not save them, and the run results do not show them. The **Automatic** reduction method also needs this key material to read an encrypted dump.
+
+### Oracle section
+
+The **Oracle** section has two tabs: **Upload** and **Examples**. To add a built-in format oracle, do these steps:
+
+1. Select the **Upload** tab.
+2. In **Add a built-in format oracle**, select the **Format**.
+3. In **Sample path (e.g. a vault or cipher directory)**, type the path of the sample.
+4. Select **Add format oracle**. The server adds the oracle unarmed. No code is uploaded.
+5. Select **Arm oracle** to confirm the sha256 and mark the oracle as safe to run.
+
+The run accepts only an armed oracle. On the **Upload** tab, you can also upload a `.py` oracle and arm it with the same **Arm oracle** button. On the **Examples** tab, select **Use this example**. An example that needs a configuration asks for it and then shows **Load + arm**. To verify against a pcap, open **Or skip the BYO oracle — verify against a pcap instead**.
+
+**Oracle samples for the other dumps (optional)** shows when the oracle is a built-in format oracle and you added two or more dumps. Each run of a program holds its own key. The sample of the armed oracle covers dump 1. Type one **Sample for <dump>** for each other dump, for example the encrypted file of its own vault. The emit stage then proves the key of each dump with the format oracle. A blank field tells the emit stage to prove that key from memory.
+
+The web UI sends the samples as `oracle_samples`, one path or `null` for each dump. The CLI equivalent is a repeated `pipeline run --oracle-sample`. A different oracle clears all samples. When you remove a dump, its sample goes away and the other samples stay with their dumps.
+
+A smoke test (below) checks the oracle before you continue.
+
+### Reduction method
+
+The **Reduction method** picker on the **Thresholds** step has five options:
+
+| Option | Use |
+|---|---|
+| **Automatic (recommended)** | The server examines the dumps and selects the method |
+| **Positional consensus** | Compares the same byte position across dumps. Use it when the layout does not change between runs. |
+| **Android Scudo (cold boots)** | Pairs Scudo heap chunks by signature and content |
+| **Windows heap (processes)** | Pairs Windows heap blocks by signature and content |
+| **Go heap (processes)** | Pairs Go heap slots by span, anchor label and block signature |
+
+Below the picker, a notice names the method that **Automatic** selects for the dumps, and the reason. The notice reads **Automatic will use: …**, or **For these dumps the automatic method would use: …** when you select a different method. The notice never changes your selection. A plugin, the N-sweep, a region filter or a changed search-reduce setting makes **Automatic** select **Positional consensus**.
 
 ## Pipeline — oracle smoke test
 
@@ -111,9 +155,9 @@ The **pipeline** bottom tab is a six-step wizard: **Recipe** → **Dumps** → *
 
 Upload a bring-your-own decryption oracle (Python module matching the [oracle interface](../oracle/interface.md)), arm it, and smoke-test it before committing to a full sweep.
 
-The smoke test (**Test on 16 samples**) is a *discrimination* test, not a pass count. The server feeds the oracle one candidate it must accept — the master key the run's `meta.json` records — and fifteen it must reject, read at random offsets from the dump itself. The verdict is shown as a sentence; its id (`discriminates`, `accepts_noise`, `never_accepts`, `no_positive_control`, `inconclusive`) is what the API returns. A green **discriminates** verdict means both halves held, and only then does **Continue to Thresholds →** appear. **accepts_noise** means the oracle accepted arbitrary memory and would flood a real sweep with false positives; **never_accepts** means it rejected its own known-good key, so the oracle or its config is wrong. When the dump has no `meta.json` there is no ground truth to test against, and the verdict says **no_positive_control** ("Half-tested") rather than pretending to a result. **inconclusive** means the run did not produce enough clean signal to judge the oracle; check the listed errors.
+The smoke test (**Test on 16 samples**) is a *discrimination* test, not a pass count. The server feeds the oracle one candidate it must accept — the master key the run's `meta.json` records — and fifteen it must reject, read at random offsets from the dump itself. The verdict is shown as a sentence. The API returns its id (`discriminates`, `accepts_noise`, `never_accepts`, `no_positive_control`, `inconclusive`). A green **discriminates** verdict means both halves held, and only then does **Continue to Thresholds →** appear. **accepts_noise** means the oracle accepted arbitrary memory and would flood a real sweep with false positives. **never_accepts** means it rejected its own known-good key, so the oracle or its config is wrong. When the dump has no `meta.json` there is no ground truth to test against, and the verdict says **no_positive_control** ("Half-tested") rather than pretending to a result. **inconclusive** means the run did not produce enough clean signal to judge the oracle. Check the listed errors.
 
-The positive control uses the dataset's recorded answer key, so it proves the oracle works — it is not itself a finding.
+The positive control uses the dataset's recorded answer key, so it proves the oracle works. It is not itself a finding.
 ```
 
 ## Pipeline — run dashboard
@@ -122,28 +166,44 @@ The positive control uses the dataset's recorded answer key, so it proves the or
 :alt: Live pipeline run dashboard with funnel chart, stage timings, and live oracle log
 :align: center
 
-Stages: `consensus` → `search_reduce` → `brute_force`, then the optional `escalate`, `nsweep`, and `emit_plugin`. Candidates are reduced in `rank` order and escalation is on by default; it runs when brute force verifies no key, or fewer distinct keys than the expected minimum, and every additional key it verifies is merged into `escalate/hits.json`, the run's final hit set. The **Reduction funnel** shows candidates surviving each step (Raw → Variance → Aligned → Entropy → Candidates → Verified); the live log streams oracle hits, and **Verified hits** rows offer **Open in hex**.
+Stages: `consensus` → `search_reduce` → `brute_force`, then the optional `escalate`, `nsweep`, and `emit_plugin`. Candidates are reduced in `rank` order. Escalation is on by default. It runs when brute force verifies no key, or fewer distinct keys than the expected minimum. Every additional key it verifies is merged into `escalate/hits.json`, the run's final hit set. The **Reduction funnel** shows candidates surviving each step (Raw → Variance → Aligned → Entropy → Candidates → Verified). The live log streams oracle hits, and **Verified hits** rows offer **Open in hex**.
 ```
 
 ### Android Scudo heaps across cold boots
 
-After an Android cold boot Scudo has placed every heap chunk somewhere else, so the positional consensus compares unrelated bytes. Pick the **Android Scudo (cold boots)** recipe, or set **Reduction method** on the Thresholds step, to run the same chunk-consensus reduction as the [CLI](../quickstart/cli.md#android-scudo-heaps-across-cold-boots). It needs `.msl` dumps from at least two runs, and dump 1 is the reference, so the oracle or capture must belong to that run.
+After an Android cold boot Scudo has placed every heap chunk somewhere else, so the positional consensus compares unrelated bytes. Pick the **Android Scudo (cold boots)** recipe, or set **Reduction method** on the Thresholds step, to run the same chunk-consensus reduction as the [CLI](../heap/scudo_allocator.md#cli-collect-session). It needs `.msl` dumps from at least two runs, and dump 1 is the reference, so the oracle or capture must belong to that run.
 
-- **Allocator**: *Detect on dump 1* refuses a dump whose heap is not recognised as Scudo; *Force Scudo* skips that check.
+- **Allocator**: *Detect on dump 1* refuses a dump whose heap is not recognised as Scudo. *Force Scudo* skips that check.
 - **Key sizes**: the window sizes brute-force tries, for example `48` for a SHA-384 TLS 1.3 traffic secret.
 - **Scudo chunk verdicts** replaces the funnel: every chunk of the reference gets one verdict and counts as kept, dropped or *not judged*. A chunk whose signature is absent from another run was never compared, so it is not judged rather than ruled out. Warnings about the scan appear below the table.
 
-The method stops at brute-force. **Volatility 3 plugin generation is not supported yet with it**, because a plugin is built from the per-byte variance around a hit and this method compares whole chunks across runs instead of byte positions. The N-sweep, escalation and Refine need the positional consensus for the same reason. See also [Android Scudo](../heap_reduction/scudo.md).
+The method stops at brute-force. **Volatility 3 plugin generation is not supported yet with it**, because a plugin is built from the per-byte variance around a hit. This method compares whole chunks across runs instead of byte positions. The N-sweep, escalation and Refine need the positional consensus for the same reason. See also [Scudo allocator](../heap/scudo_allocator.md).
 
 ### Windows heap across processes
 
-Separate Windows processes place their heap blocks at different addresses, so the positional consensus does not line up across them. **Reduction method** on the Thresholds step defaults to **Automatic (recommended)**, which picks **Windows heap** when every dump is a Windows `.msl` with a parsed heap; the method is also selectable as **Windows heap (processes)**. Below the selector an information notice (**Automatic will use: …**, or **For these dumps the automatic method would use: …** when another method is selected) names the method `auto` picks for the selected dumps and why; it never changes the selection. It pairs segment-heap and NT-heap blocks by signature and content, needs `.msl` dumps from at least two processes, and dump 1 is the reference. **Windows heap block verdicts** replaces the funnel, and heap areas the parser cannot decode are listed as not judged with a readable reason. As with Scudo, the method stops at brute-force: no plugin generation, N-sweep, escalation or Refine. A positional run on such dumps that drops their heaps shows the warning *Heap and private memory from separate processes is not at the same addresses, so it can't be compared: …% of captured bytes were dropped. Keys stored on the heap will not be found by the differential search.* in the run verdict summary (`alignment.private_memory_not_comparable`), followed by a remedy that fits how the method was chosen: **Positional** chosen by hand points to **Automatic** or **Windows heap**; **Automatic** held to positional by an option such as an N-sweep names those options to clear; **Automatic** finding no heap method for the dumps gives the reason and points to a known-key (anchor/keylog) route. See [Windows heap blocks across processes](heap.md#windows-heap-blocks-across-processes). See also [Windows heaps](../heap_reduction/windows_heap.md).
+Separate Windows processes place their heap blocks at different addresses, so the positional consensus does not line up across them. **Automatic (recommended)** selects **Windows heap** when every dump is a Windows `.msl` with a parsed heap. You can also select **Windows heap (processes)** yourself.
+
+The method pairs segment-heap and NT-heap blocks by signature and content. It needs `.msl` dumps from at least two processes, and dump 1 is the reference. **Windows heap block verdicts** replaces the funnel. Heap areas that the parser cannot decode show as not judged, with a reason.
+
+As with Scudo, the method stops at brute-force: no plugin generation, N-sweep, escalation or Refine. A positional run on such dumps can drop their heaps. The run verdict summary then shows this warning:
+
+*Heap and private memory from separate processes is not at the same addresses, so it can't be compared: …% of captured bytes were dropped. Keys stored on the heap will not be found by the differential search.* (`alignment.private_memory_not_comparable`)
+
+A remedy follows that fits how the method was chosen:
+
+- **Positional** chosen by hand: the remedy points to **Automatic** or **Windows heap**.
+- **Automatic** held to positional by an option such as an N-sweep: the remedy names the options to clear.
+- **Automatic** with no heap method for the dumps: the remedy gives the reason and points to a known-key (anchor/keylog) route.
+
+See [Windows heap consensus](../heap/windows_nt_heap.md#windows-heap-consensus-windows_heap-method). See also [Windows NT heap](../heap/windows_nt_heap.md).
 
 ### Go heap slots across processes
 
-Separately started Go processes do not place heap objects at the same addresses either. **Go heap (processes)** under **Reduction method** pairs Go heap slots, live and freed, by span, then by anchor label and block signature; `auto` picks it when dump 1 has a validated Go heap with readable Go runtime metadata and every other dump is a native `.msl` of the same OS with a Go arena mapping. It needs `.msl` dumps from at least two processes, dump 1 is the reference, and like the other heap methods it stops at brute-force: no plugin generation, N-sweep, region filter, search-reduce settings or escalation. See [Go heap slots across processes](heap.md#go-heap-slots-across-processes-go_heap) and [Go heap](../heap_reduction/go_heap.md).
+Separately started Go processes do not place heap objects at the same addresses either. **Go heap (processes)** under **Reduction method** pairs Go heap slots, live and freed, by span, then by anchor label and block signature. `auto` selects it when dump 1 has a validated Go heap with readable Go runtime metadata. Every other dump must be a native `.msl` of the same OS with a Go arena mapping. It needs `.msl` dumps from at least two processes, and dump 1 is the reference. Like the other heap methods, it stops at brute-force: no plugin generation, N-sweep, region filter, search-reduce settings or escalation.
 
-**Automatic** also picks **Android Scudo** when every dump is a readable `.msl` of one OS that names a writable `[anon:scudo:primary*]` mapping and dump 1's heap is detected as Scudo (see [Choosing a method](../heap_reduction/index.md#choosing-a-method)); select it explicitly (or use its recipe) to force it, or select **Positional consensus** to keep such dumps on the positional method.
+See [Go heap consensus](../heap/go_allocator.md#go-heap-consensus-go_heap-method) and [Go runtime allocator](../heap/go_allocator.md).
+
+**Automatic** also selects **Android Scudo** when two conditions are true. Every dump is a readable `.msl` of one OS that names a writable `[anon:scudo:primary*]` mapping. The heap of dump 1 is detected as Scudo. See [Choose a heap method](../heap/index.md#choose-a-heap-method). Select **Android Scudo (cold boots)** (or use its recipe) to force it. Select **Positional consensus** to keep such dumps on the positional method.
 
 ## Pipeline — results
 
@@ -153,6 +213,22 @@ Separately started Go processes do not place heap objects at the same addresses 
 
 Downloadable artifacts include the finalized consensus state (`consensus/state.json`, which points at the Welford `mean.npy` / `m2.npy` arrays written next to it), the variance vector, `search_reduce/candidates.json`, the `brute_force/hits.json` catalog, the N-sweep report, and the synthesized Volatility 3 plugin with its YARA rule. The results view has **Plugin**, **Report**, and **Raw** tabs.
 ```
+
+The results have three phases: **Localize**, **Signature** and **Plugin**. For a full memory image, the **Plugin** phase is labelled **Volatility 3 plugin**.
+
+### Plugin phase
+
+The **Plugin** phase shows the form of the **Export as Volatility 3 plugin** dialog in the page. The form shows when the selected hit is verified and no heap method ran. The form is pre-filled from the run:
+
+| Field | Pre-filled value |
+|---|---|
+| **Dump n path** | The dumps of the run |
+| **Dump n key (hex)** | One key for each dump, or the key of the selected hit for dump 1 only |
+| **Case (existing case directory or name)** | The case of the current memory image, if there is one |
+
+The form gets one key for each dump when the emitted plugin proved the keys of two or more dumps. Its key for dump 1 must also be the key of the selected hit. The form then shows *Each dump's own proven key is filled in (one key per dump).* Each run of a program holds its own session key, so the plugin must find a different key in each dump. The **Oracle samples for the other dumps** field helps the emit stage to prove these keys.
+
+Select **Synthesize** to build the plugin and verify it against the dumps. Then review **Proof and registration** and select **Register proven plugin**. Below the form, the **Plugin**, **Report** and **Raw** tabs show the run artifacts.
 
 ### Return to a finding
 
@@ -179,7 +255,7 @@ exploration. Heap mode is exploration plus allocator-aware panels:
   hint, the heap regions (click one to jump there) and the chunk counts by
   state.
 - The **Heap** bottom tab holds the chunk table (filter by state, size and
-  address range; click a row to jump to the chunk), a size histogram, the
+  address range. Click a row to go to the chunk.), a size histogram, the
   free-list tree and a chunk inspector with the header fields and neighbouring
   chunks.
 - The hex viewer paints a **heap layer**: every byte is colored by its role
@@ -189,7 +265,7 @@ exploration. Heap mode is exploration plus allocator-aware panels:
   the mode.
 
 Allocators, roles and limitations are covered in
-[Heap allocator awareness](heap.md).
+[Heap analysis](../heap/index.md).
 
 ## Theme triptych
 
@@ -210,7 +286,7 @@ Light, dark, and dark+high-contrast modes. High-contrast mode passes WCAG AAA fo
 | `Ctrl+B` | Toggle sidebar |
 | `Arrow`, `Shift+Arrow` | Hex navigation / selection |
 | `PageUp`, `PageDown` | Page-wise scrolling |
-| `Home`, `End` | Start / end of the row; with `Ctrl`, start / end of the file |
+| `Home`, `End` | Start / end of the row. With `Ctrl`: start / end of the file |
 | `n`, `p` | Jump to the next / previous region of the class chosen in the **Regions** panel |
 | `Tab` | Move focus from the hex to the ASCII column (a second `Tab` leaves the grid) |
 | `Esc` | Clear selection / back in wizard |
@@ -219,4 +295,4 @@ On macOS, `⌘` works wherever `Ctrl` is listed.
 
 ## Guided tours
 
-The first time you reach the workspace a short layout tour runs, followed by a structure-overlay tour; the pipeline tab has its own tour the first time it opens. Dismissed or finished tours are remembered in the browser. Replay one from **Settings** → **Run onboarding tour**.
+The first time you reach the workspace a short layout tour runs, followed by a structure-overlay tour. The **Key hunt runs** tab has its own tour the first time it opens. Dismissed or finished tours are remembered in the browser. Replay one from **Settings** → **Run onboarding tour**.

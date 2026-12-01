@@ -35,6 +35,21 @@ describe("Vol3ExecForm", () => {
     });
     expect(screen.getAllByTestId("synth-exec-proven")).toHaveLength(2);
   });
+
+  it("runs an emitted plugin on an .msl: any name plus its -p directory", async () => {
+    api.execVol3Plugin.mockResolvedValue(EXEC);
+    render(<Vol3ExecForm imagePath={RUN2} caseDir="" mslOnly />);
+    expect(screen.getByTestId("vol3-exec-plugin")).toHaveValue("msl.info");
+    const suggested = [...screen.getByTestId("vol3-exec-msl-plugins").querySelectorAll("option")].map((o) => o.value);
+    expect(suggested).toContain("msl.keyhints");
+    fireEvent.change(screen.getByTestId("vol3-exec-plugin"), { target: { value: "memdiver_plugin" } });
+    fireEvent.change(screen.getByTestId("vol3-exec-plugin-dirs"), { target: { value: "/run/emit_plugin" } });
+    fireEvent.click(screen.getByTestId("vol3-exec-run"));
+    await screen.findByTestId("synth-exec-result");
+    expect(api.execVol3Plugin).toHaveBeenCalledWith({
+      plugin: "memdiver_plugin", image_path: RUN2, plugin_dirs: ["/run/emit_plugin"], args: [],
+    });
+  });
 });
 
 describe("Vol3Panel with an .msl", () => {

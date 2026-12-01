@@ -647,7 +647,8 @@ def vol3_exec_result(plugin: str, image_path: str, *, plugin_dirs: Any = (),
                      timeout_s: int = DEFAULT_EXEC_TIMEOUT_S,
                      max_rows: int = DEFAULT_EXEC_MAX_ROWS,
                      vol_bin: Optional[str] = None, vol_python: Optional[str] = None,
-                     out_dir: Optional[str] = None) -> ServiceResult:
+                     out_dir: Optional[str] = None,
+                     resolved_image: Optional[Path] = None) -> ServiceResult:
     """Run a Volatility 3 plugin by NAME under the stock ``vol`` launcher.
 
     ``vol -q -r json [-s <symbol_dirs> --offline] -p <dirs> [-o <out_dir>]
@@ -682,7 +683,9 @@ def vol3_exec_result(plugin: str, image_path: str, *, plugin_dirs: Any = (),
     if not plugin or not str(plugin).strip():
         raise invalid_input("plugin is required (a vol plugin name, e.g. msl.info)",
                        "vol3.exec.plugin_required")
-    image = Path(image_path).expanduser().resolve()
+    # A caller that already resolved and admitted the image (a pipeline run's own
+    # dump) passes that path, so it is not resolved a second time.
+    image = resolved_image if resolved_image is not None else Path(image_path).expanduser().resolve()
     if not image.is_file():
         raise _not_found("image", image)
     refuse_compressed_capture(image, "vol3.exec.compressed_capture")

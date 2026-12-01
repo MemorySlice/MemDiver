@@ -66,6 +66,24 @@
   },
   "phases": { "label": "Key hunt phases", "localize": "Localize", "signature": "Signature", "plugin": "Plugin",
     "volatilityPlugin": "Volatility 3 plugin" },
+  "emittedPlugin": {
+    "title": "Plugin proven by this run",
+    "folder": "Plugin folder",
+    "copy": "Copy",
+    "copied": "Copied.",
+    "name": "vol plugin name: {{name}}",
+    "proof": "Proven: {{proven}} · {{hits}} proven hit(s) · oracle {{oracle}}",
+    "selfTest": "Self-test: {{rows}} row(s), {{proven}} proven.",
+    "yes": "yes",
+    "no": "no",
+    "dump": "Dump",
+    "dumpOption": "{{name}} ({{hits}} proven hit(s))",
+    "args": "Plugin arguments: {{args}}",
+    "noArgs": "Plugin arguments: none (the plugin's own oracle sample)",
+    "run": "Run under vol",
+    "running": "Running the plugin under vol on {{name}}…",
+    "error": "Could not run the plugin: {{message}}"
+  },
   "runLog": "Run log",
   "panel": {
     "title": "Key hunt",
@@ -163,6 +181,12 @@
       "exampleHintMid": "from",
       "exampleHintTail": ", tweak it for your dataset, then drop the edited file below to upload + arm it.",
       "exampleHintGoUpload": "Go to the Upload tab",
+      "samples": {
+        "heading": "Oracle samples for the other dumps (optional)",
+        "hint": "Each run holds its own key. The armed oracle's sample covers {{name}}; give each other dump the sample of its own session (e.g. its vault's encrypted file) so the format oracle proves that dump's key too.",
+        "label": "Sample for {{name}}",
+        "placeholder": "/absolute/path/to/sample (blank: prove from memory)"
+      },
       "pcap": {
         "disclosure": "Or skip the BYO oracle — verify against a pcap instead",
         "hint": "Or skip the BYO oracle: point at a pcap/pcapng of the same TLS session and MemDiver's first-party trusted oracle will confirm a recovered key decrypts the real captured records.",

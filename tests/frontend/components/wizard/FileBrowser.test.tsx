@@ -351,3 +351,23 @@ describe("FileBrowser superseded browse replies", () => {
     errorSpy.mockRestore();
   });
 });
+
+it("commits the sort only on success and retries a failed sort", async () => {
+  open();
+  const size = await screen.findByRole("button", { name: "Size" });
+  client.browsePath.mockRejectedValueOnce(new Error("offline"));
+  fireEvent.click(size);
+  const retry = await screen.findByRole("button", { name: "Retry sort" });
+  expect(size).toHaveAttribute("aria-pressed", "false");
+  fireEvent.click(retry);
+  await waitFor(() => expect(size).toHaveAttribute("aria-description", "descending"));
+  expect(size).toHaveAttribute("aria-pressed", "true");
+  expect(client.browsePath).toHaveBeenLastCalledWith(HOME, false, false, expect.any(AbortSignal), {
+    by: "size", order: "desc",
+  });
+  fireEvent.click(size);
+  await waitFor(() => expect(size).toHaveAttribute("aria-description", "ascending"));
+  fireEvent.click(screen.getByRole("button", { name: /Parent directory/ }));
+  await waitFor(() => expect(client.browsePath).toHaveBeenLastCalledWith("/", false, false,
+    expect.any(AbortSignal), { by: "size", order: "asc" }));
+});

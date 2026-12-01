@@ -74,6 +74,15 @@ class DumpKey:
                 "sample_path": self.sample_path, "chain": self.chain,
                 "vas": [hex(v) for v in self.vas]}
 
+    def to_live_dict(self) -> Dict[str, Any]:
+        """:meth:`to_dict` plus ``key_hex``, for the LIVE run result only.
+
+        The live result already carries key bytes (brute-force hits); the web UI
+        prefills the export dialog with every dump's own key from it. The
+        persisted task record drops ``key_hex`` (``run_summary.EMIT_KEY_FIELDS``).
+        """
+        return {**self.to_dict(), "key_hex": self.key.hex() if self.key else None}
+
 
 def dump_keys(reference_key: bytes, dump_paths: Sequence[str], *, kind: str,
               params: Optional[Mapping[str, Any]], samples: Sequence[Optional[str]],

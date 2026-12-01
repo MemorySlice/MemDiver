@@ -75,7 +75,7 @@ Modules:
 - **CLI** — `present_inspect_cli` (and siblings) turn the result into
   `(payload, exit_code, stderr_msg)`, inlining any lock diagnostic augmented with
   the CLI flag names.
-- **Web** — the API routers return the `payload`; a locked read reads back empty
+- **Web** — the API routers return the `payload`. A locked read reads back empty
   (the API's empty-means-locked contract) and hard errors become HTTP status codes
   at the single exception handler.
 - **MCP** — `present_inspect_mcp` inlines the lock diagnostic augmented with the MCP

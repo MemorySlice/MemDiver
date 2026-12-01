@@ -25,7 +25,7 @@ MemDiver compares memory dumps from separate runs of the same program. It looks 
 | Web UI | `memdiver web` | React workspace on a FastAPI backend: hex viewer, consensus overlay, entropy, pipeline runs |
 | MCP server | `memdiver mcp` | 139 tools, 8 prompts and 4 resource templates over stdio for AI assistants |
 | Python library | `import memdiver` | Open and convert dumps, run consensus, reduction, brute force and plugin emission |
-| Volatility 3 plugins | `vol -p "$(memdiver vol3 plugin-dir)" ...` | Key extraction from Linux images and `.msl` slices; see [vol3plugins/README.md](https://github.com/MemorySlice/MemDiver/blob/main/vol3plugins/README.md) |
+| Volatility 3 plugins | `vol -p "$(memdiver vol3 plugin-dir)" ...` | Key extraction from Linux images and `.msl` slices (see [vol3plugins/README.md](https://github.com/MemorySlice/MemDiver/blob/main/vol3plugins/README.md)) |
 | Memory Slice (`.msl`) | `memdiver import` | Process-centric dump container with integrity chain, optional compression and encryption |
 | Marimo sandbox | `memdiver ui` | Optional notebook interface with five additional research views |
 
@@ -100,9 +100,9 @@ The run took 9.4 s on an Apple M1 Max, plugin emit included:
 | 32-byte candidates tested | 467,442 (stride 1, full coverage) |
 | Oracle-verified hits | 2: the aes master key at `0xc0000bc220` and `0xc0000bc4a0` |
 
-Exit status: 0 recovered, 2 absent, 3 inconclusive. With only two dumps the reduction falls back to entropy; three or more dumps enable the variance filter.
+Exit status: 0 recovered, 2 absent, 3 inconclusive. With only two dumps the reduction falls back to entropy. Three or more dumps enable the variance filter.
 
-The emitted plugin proves its own rows. Under the default `--template auto` the reference key is the brute-force hit, the second session's key is found at the same anchor and proven from that session's memory, and the plugin's self-test proves 4 rows across both sessions (`summary.emit.keys` names the proof of each dump's key). Without a first-party format oracle, or with fewer than two dumps that hold a key, `auto` emits the oracle-less anchor plugin and records the cause under `pipeline.emit.anchor_fallback`. `memdiver vol3 synthesize` builds the same kind of plugin from keys that are already known; the repository ships one as `samples/plugins/memdiver_gocryptfs.py`.
+The emitted plugin proves its own rows. Under the default `--template auto` the reference key is the brute-force hit, the second session's key is found at the same anchor and proven from that session's memory, and the plugin's self-test proves 4 rows across both sessions (`summary.emit.keys` names the proof of each dump's key). Without a first-party format oracle, or with fewer than two dumps that hold a key, `auto` emits the oracle-less anchor plugin and records the cause under `pipeline.emit.anchor_fallback`. `memdiver vol3 synthesize` builds the same kind of plugin from keys that are already known. The repository ships one as `samples/plugins/memdiver_gocryptfs.py`.
 
 ```bash
 # Run the synthesized plugin under stock Volatility 3
@@ -145,11 +145,11 @@ Positional comparison assumes that byte *i* is the same object in every dump. He
 
 | Method | Dumps it applies to |
 |---|---|
-| `positional` | Same-offset consensus over module, VA or file-offset alignment; heap bytes labelled by `heap_policy` |
+| `positional` | Same-offset consensus over module, VA or file-offset alignment, with heap bytes labelled by `heap_policy` |
 | `scudo` | Android processes across cold boots (Scudo allocator) |
 | `windows_heap` | Separately started Windows processes (segment and NT heap) |
 | `go_heap` | Separately started Go processes (Go heap slots) |
-| `auto` | Default. Picks one of the above from the dumps; encrypted dumps always get `positional` |
+| `auto` | Default. Picks one of the above from the dumps. Encrypted dumps always get `positional` |
 
 ```bash
 # Show which method auto would pick, then run with it
@@ -157,11 +157,11 @@ memdiver pipeline suggest-method run_*/memslicer.msl
 memdiver pipeline run run_*/memslicer.msl --output-dir out --oracle oracle.py --method go_heap
 ```
 
-Method selection, refusals and the `candidates.json` format: [Heap-aware reduction](https://memoryslice.github.io/MemDiver/heap_reduction/index.html).
+Method selection, refusals and the `candidates.json` format: [Heap-aware reduction](https://memoryslice.github.io/MemDiver/heap/consensus_integration.html).
 
 ## Command-Line Overview
 
-`memdiver` with no arguments starts the web UI. `memdiver <cmd> --help` documents every subcommand; the full reference is the [CLI reference](https://memoryslice.github.io/MemDiver/user_guide/cli_reference.html).
+`memdiver` with no arguments starts the web UI. `memdiver <cmd> --help` documents every subcommand. The full reference is the [CLI reference](https://memoryslice.github.io/MemDiver/user_guide/cli_reference.html).
 
 | Group | Subcommands |
 |---|---|
@@ -200,7 +200,7 @@ memdiver web
 - The API is open by default and bound to localhost. Setting `MEMDIVER_API_TOKEN` requires the token on every `/api/`, `/ws/` and `/notebook` route (`Authorization: Bearer`, `X-API-Key`, or `?token=` for WebSockets).
 - `memdiver web` refuses a non-localhost `MEMDIVER_HOST` without a token unless `MEMDIVER_ALLOW_INSECURE=1` is set.
 - Charts render with Plotly or a dependency-free SVG backend (Settings → Display → Chart backend).
-- An optional agent chat panel drives the MCP tools from the UI (`pip install "memdiver[agent]"`; see [agent chat](https://github.com/MemorySlice/MemDiver/blob/main/docs/user_guide/agent_chat.md)).
+- An optional agent chat panel drives the MCP tools from the UI (`pip install "memdiver[agent]"`, see [agent chat](https://github.com/MemorySlice/MemDiver/blob/main/docs/user_guide/agent_chat.md)).
 
 To register the MCP server with Claude Desktop or Claude Code:
 
@@ -226,7 +226,7 @@ MemDiver reads and writes the Memory Slice (`.msl`) container: a process-centric
 | Full documentation | <https://memoryslice.github.io/MemDiver/> |
 | Quickstarts (web, CLI, MCP, library, experiment, image) | [docs/quickstart](https://memoryslice.github.io/MemDiver/quickstart/index.html) |
 | Locating a known key | [locate_key](https://memoryslice.github.io/MemDiver/user_guide/locate_key.html) |
-| Heap-aware reduction | [heap_reduction](https://memoryslice.github.io/MemDiver/heap_reduction/index.html) |
+| Heap-aware reduction | [heap](https://memoryslice.github.io/MemDiver/heap/index.html) |
 | Volatility 3 plugins | [vol3plugins/README.md](https://github.com/MemorySlice/MemDiver/blob/main/vol3plugins/README.md), [docs/vol3](https://github.com/MemorySlice/MemDiver/blob/main/docs/vol3/README.md) |
 | Sample validation guide | [samples/README.md](https://github.com/MemorySlice/MemDiver/blob/main/samples/README.md) |
 | Architecture | [architecture](https://memoryslice.github.io/MemDiver/architecture/index.html) |
@@ -237,11 +237,11 @@ MemDiver reads and writes the Memory Slice (`.msl`) container: a process-centric
 ## Limitations
 
 - Two dumps give an entropy-only reduction. The variance filter needs three or more.
-- `pipeline run` emits a self-proving plugin only with a first-party format oracle (`--oracle-kind`) and at least two dumps that hold a key. Otherwise the default `--template auto` falls back to the anchor plugin, which has no oracle; its rows are `unverified`.
+- `pipeline run` emits a self-proving plugin only with a first-party format oracle (`--oracle-kind`) and at least two dumps that hold a key. Otherwise the default `--template auto` falls back to the anchor plugin, which has no oracle, so its rows are `unverified`.
 - `vol3 discover` on native `.msl` slices runs without pointer propagation (warning `discover.propagation_skipped`), because propagation needs a VMA listing on every dump.
 - Encrypted dumps never select a heap method under `auto`. Name the method explicitly.
 - Heap methods build no positional consensus: N-sweep, escalation and region filters do not apply to them.
-- `memdiver.gocryptfs.GocryptfsKeys` needs the Go runtime metadata of the process; the heap-only sample slices do not contain it.
+- `memdiver.gocryptfs.GocryptfsKeys` needs the Go runtime metadata of the process, and the heap-only sample slices do not contain it.
 - Volatility 3 is not part of the base install, and only releases 2.27 and 2.28 are tested.
 
 ## Citation

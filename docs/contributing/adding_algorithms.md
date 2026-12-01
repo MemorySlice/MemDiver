@@ -33,7 +33,7 @@ class MyAlgoAlgorithm(BaseAlgorithm):
         )
 ```
 
-No registration call is needed — the first `get_registry()` call in a process (`algorithms/registry.py`; the registry is a cached singleton) discovers the class via `pkgutil.walk_packages` + `issubclass(BaseAlgorithm)`.
+No registration call is needed. The registry (`algorithms/registry.py`) is a cached singleton. The first `get_registry()` call in a process discovers the class via `pkgutil.walk_packages` + `issubclass(BaseAlgorithm)`.
 
 ## 3. (Optional) Ship an algorithm from an out-of-tree package
 
@@ -54,7 +54,7 @@ equivalent is the `memdiver.kdfs` entry-point group (see
 
 ## 4. Surface in the UI
 
-Add `"my_algo"` to the matching category array in `frontend/src/stores/app-store.ts` (`SINGLE_FILE_ALGORITHMS`, `REFERENCE_ALGORITHMS`, `MULTI_DUMP_ALGORITHMS` or `PROTOCOL_ALGORITHMS`); `ALL_ALGORITHMS` is composed from those and drives the analysis panel's checkbox list. Availability gating is decided server-side: if the algorithm has input requirements (e.g. needs a keylog or 2+ dumps), add a rule to `_availability_for` in `app/tools_algorithms.py` (served by `GET /api/algorithms/availability`, `api/routers/algorithms.py`). Every algorithm without a rule is available by default.
+Add `"my_algo"` to the matching category array in `frontend/src/stores/app-store.ts` (`SINGLE_FILE_ALGORITHMS`, `REFERENCE_ALGORITHMS`, `MULTI_DUMP_ALGORITHMS` or `PROTOCOL_ALGORITHMS`). `ALL_ALGORITHMS` is composed from those and drives the analysis panel's checkbox list. The server decides availability. If the algorithm has input requirements (e.g. needs a keylog or 2+ dumps), add a rule to `_availability_for` in `app/tools_algorithms.py` (served by `GET /api/algorithms/availability`, `api/routers/algorithms.py`). Every algorithm without a rule is available by default.
 
 ## 5. Test
 

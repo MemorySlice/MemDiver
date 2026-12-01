@@ -15,9 +15,10 @@ myst:
 **Interactive platform for identifying and analyzing data structures in memory dumps.**
 
 :::{note}
-Which TLS secrets remain in process memory, and for how long? The
-accompanying study examined approximately 30,000 memory dumps from 13 TLS
-libraries that use TLS 1.2 or TLS 1.3.
+MemDiver compares memory dumps from separate runs of the same program to
+locate, verify and extract cryptographic keys. The Memory Slice paper
+(Baier and Lambertz, *Digital Threats: Research and Practice*, 2026,
+[doi:10.1145/3848418](https://doi.org/10.1145/3848418)) describes the method.
 :::
 
 ## What it does
@@ -38,7 +39,6 @@ tool clients access to the same analysis engine.
 
 :::{grid-item-card} 🚀 Quick start
 :link: quickstart/index
-quickstart/image
 :link-type: doc
 
 Install MemDiver and run the web UI, CLI, MCP server, or experiment harness in under five minutes.
@@ -48,21 +48,21 @@ Install MemDiver and run the web UI, CLI, MCP server, or experiment harness in u
 :link: user_guide/web_ui_tour
 :link-type: doc
 
-Tour the workspace, learn the CLI, wire the MCP server into Claude Code, and reproduce the hero screenshots.
+Tour the workspace, learn the CLI and the MCP server, export keys, run Volatility 3 plugins, and configure the server.
 :::
 
 :::{grid-item-card} 🏗️ Architecture
 :link: architecture/index
 :link-type: doc
 
-Walk through the ten subsystems: `core`, `engine`, `harvester`, `msl`, `architect`, `algorithms`, `api`, `mcp_server`, `ui`, `frontend`.
+Walk through the twelve subsystems: `core`, `app`, `engine`, `harvester`, `msl`, `architect`, `algorithms`, `api`, `mcp_server`, `heap`, `ui`, `frontend`.
 :::
 
 :::{grid-item-card} 🔬 Algorithms &amp; views
 :link: algorithms/index
 :link-type: doc
 
-Reference pages for the eight detection algorithms and nine visualization views shipped today.
+Reference pages for the detection algorithms and the nine visualization views.
 :::
 
 ::::
@@ -71,13 +71,13 @@ Reference pages for the eight detection algorithms and nine visualization views 
 
 | Surface | Count | Location |
 |---|---|---|
-| Detection algorithms | **8** | `algorithms/` |
-| CLI subcommands | **35** | `cli/` |
-| FastAPI routers | **19** + WebSocket | `api/routers/` |
-| MCP tools | **56** | `mcp_server/` |
+| Detection algorithms | **15** (8 generic + 7 key finders) | `algorithms/` |
+| CLI subcommands | **57** | `cli/` |
+| FastAPI routers | **31** + 2 WebSockets | `api/routers/` |
+| MCP server | **139** tools · **8** prompts · **4** resource templates | `mcp_server/` |
 | Exporters | YARA · JSON · Volatility3 | `architect/` |
 | Dump backends | `memslicer` · `lldb` · `fridump` | `core/dump_driver.py` |
-| Visualization views | 4 SPA + 5 research-mode (Marimo) | `frontend/` + `ui/` |
+| Visualization views | **9**: 5 in the web UI, 4 in the Marimo app | `frontend/` + `ui/` |
 
 See [Architecture](architecture/index.md) for how MemDiver stores cases and runs analyses, and [Plugin synthesis](vol3/SYNTHESIS.md) for how it generates Volatility 3 plugins.
 
@@ -94,29 +94,15 @@ quickstart/index
 :caption: User guide
 :hidden:
 
-user_guide/web_ui_tour
-user_guide/cli_reference
-user_guide/auto_floor
-user_guide/mcp_reference
-user_guide/agent_chat
-user_guide/keylog_export
-user_guide/locate_key
-user_guide/heap
-user_guide/vol3
-user_guide/isf_workbench
-user_guide/notebook
-user_guide/keyfinders
-user_guide/object_model
-user_guide/sandbox
-user_guide/configuration
+user_guide/index
 ```
 
 ```{toctree}
 :maxdepth: 2
-:caption: Heap-aware reduction
+:caption: Heap analysis
 :hidden:
 
-heap_reduction/index
+heap/index
 ```
 
 ```{toctree}
@@ -151,12 +137,8 @@ design/capture-workflow-visual-review
 
 algorithms/index
 visualizations/index
-file_formats/msl_v1_1_0
-file_formats/msl_v1_0_0
-file_formats/dataset_layout
-oracle/interface
-oracle/pcap_oracle
-oracle/examples
+file_formats/index
+oracle/index
 api_reference/index
 ```
 

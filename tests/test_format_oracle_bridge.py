@@ -447,10 +447,15 @@ def test_rest_add_arm_dry_run_smoke_test_delete(client, tmp_path):
     assert added.status_code == 200, added.text
     entry = added.json()
     assert entry["armed"] is False and entry["format_kind"] == "luks" and entry["shape"] == 2
+    # The resolved sample path is echoed (the UI hands it on to the export form).
+    assert entry["format_sample_path"] == str((LUKS / "luks2-default.hdr.bin").resolve())
     oid = entry["id"]
 
     armed = client.post(f"/api/oracles/{oid}/arm", json={"sha256": entry["sha256"]})
     assert armed.status_code == 200, armed.text and armed.json()["armed"] is True
+    # Arming keeps it: the entry the run uses still names its sample.
+    assert armed.json()["format_sample_path"] == entry["format_sample_path"]
+    assert client.get("/api/oracles").json()["oracles"][-1]["format_sample_path"] == entry["format_sample_path"]
 
     dry = client.post(f"/api/oracles/{oid}/dry-run", json={"samples_b64": [
         base64.b64encode(key).decode(), base64.b64encode(_wrong_key()).decode()]}).json()

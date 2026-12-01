@@ -10,7 +10,7 @@ with the selected backend.
 |---|---|---|
 | `memslicer` | `.msl` | `pip install "memdiver[capture]"` |
 | `lldb` | `.dump` | OS package (see below) |
-| `fridump` | `.dump` | the `fridump` module/script itself must be installed separately (`frida` comes with the `capture` extra: `pip install 'memdiver[capture]'`); needs an attachable target |
+| `fridump` | `.dump` | the `fridump` module/script itself must be installed separately (`frida` comes with the `capture` extra: `pip install 'memdiver[capture]'`). It needs an attachable target |
 
 ### LLDB install per OS
 

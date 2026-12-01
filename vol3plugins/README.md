@@ -22,24 +22,24 @@ The [Memory Slice paper](https://doi.org/10.1145/3848418) describes the format a
 
 | Extracted data | Plugin | Forensic application |
 |---|---|---|
-| dm-crypt volume keys (LUKS1, LUKS2, plain, VeraCrypt) | `linux.dmcrypt` | Opening encrypted block devices without the passphrase; `dmsetup` lines and `cryptsetup` open scripts |
+| dm-crypt volume keys (LUKS1, LUKS2, plain, VeraCrypt) | `linux.dmcrypt` | Opening encrypted block devices without the passphrase, plus `dmsetup` lines and `cryptsetup` open scripts |
 | fscrypt master keys (v1) and HKDF state (v2) | `linux.fscrypt` | Decrypting directory-level encrypted files |
 | eCryptfs per-file keys (FEK) and FEKEKs | `linux.ecryptfs` | Decrypting eCryptfs-protected home directories |
 | Kernel keyring payloads | `linux.keyring` | Inventory of stored keys, including keyrings `/proc/keys` hides from root |
-| Kernel WireGuard static, preshared, ephemeral and transport keys | `linux.wireguard` | Wireshark decryption of captured tunnel traffic; `wg showconf` reconstruction |
-| wireguard-go keys (also tailscaled, wireguard-android/apple) | `memdiver.wireguard_go` | The same for userspace WireGuard: identities, peers, PSK and memory-proven transport keys; key log export |
-| SSH session keys (client and server) | `memdiver.ssh` | Decryption of SSH traffic; OpenSSH keylog and Wireshark key log export |
+| Kernel WireGuard static, preshared, ephemeral and transport keys | `linux.wireguard` | Wireshark decryption of captured tunnel traffic and `wg showconf` reconstruction |
+| wireguard-go keys (also tailscaled, wireguard-android/apple) | `memdiver.wireguard_go` | The same for userspace WireGuard: identities, peers, PSK and memory-proven transport keys, plus key log export |
+| SSH session keys (client and server) | `memdiver.ssh` | Decryption of SSH traffic, plus OpenSSH keylog and Wireshark key log export |
 | OpenSSH shielded host and agent keys | `memdiver.ssh_hostkeys` | Recovery of private keys as OpenSSH key files, with `SHA256:` fingerprints |
 | gocryptfs master, content and filename keys | `memdiver.gocryptfs` | Mounting a gocryptfs vault read-only with `-masterkey` |
 | AES and ChaCha20 keys with resident state | `memdiver.keyscan` | Protocol-blind sweep for live keys of unknown role |
-| Keys of an application without a dedicated plugin | `memdiver.discover` | Blind key discovery over several processes or captures of one program, proven by memory-only oracles; `--synthesize-dir` writes a plugin for that program, checked on a held-out process |
+| Keys of an application without a dedicated plugin | `memdiver.discover` | Blind key discovery over several processes or captures of one program, proven by memory-only oracles. `--synthesize-dir` writes a plugin for that program, checked on a held-out process |
 | Per-process `.msl` slices | `memdiver.extract` | Preserving the memory of selected processes from a full image as separate evidence files, each with its SHA-256 |
 | Ranked candidate regions across sibling processes | `memdiver.sibling_diff` | Narrowing down where per-session secrets live, by comparing processes of one program in one image |
 | Per-process page share classes | `memdiver.page_sharing` | Identifying which pages can hold a per-session secret |
 | Private copies of code pages | `memdiver.page_sharing --patched-code` | Detecting code modified in place in a running process (hooks, injected patches) |
 | `.msl` integrity chain | `msl.verify` | Detection of altered capture bytes (tamper evidence) |
 
-The `memdiver.*` process plugins `ssh`, `ssh_hostkeys`, `wireguard_go`, `gocryptfs`, `keyscan`, `extract` and `discover` also run on Windows x64 full images (select the process with `--pid` or `--comm`, e.g. `--comm ssh.exe`) and on `.msl` slices; see the **Input** column of the [Plugin Overview](#plugin-overview).
+The `memdiver.*` process plugins `ssh`, `ssh_hostkeys`, `wireguard_go`, `gocryptfs`, `keyscan`, `extract` and `discover` also run on Windows x64 full images (select the process with `--pid` or `--comm`, e.g. `--comm ssh.exe`) and on `.msl` slices. See the **Input** column of the [Plugin Overview](#plugin-overview).
 
 ## Plugin Overview
 
@@ -54,19 +54,19 @@ Volatility lists 22 plugin classes and the suite includes two stackers. In the t
 | `msl.pagemap.PageMap` | msl | Runs of Captured / Failed / Unmapped / NotResident pages, observed or inferred | Same |
 | `msl.modules.Modules` | msl | Recorded modules by load address | Same |
 | `msl.threads.Threads` | msl | Threads with state, flags and pc/sp/fp | Same |
-| `msl.keyhints.KeyHints` | msl | KEY_HINT blocks as VAs; `--dump` writes the hinted bytes | Same |
-| `msl.verify.Verify` | msl | Per-block hash-chain check and a final verdict: valid, tampered, invalid structure, incomplete, not verified | Same; a BLAKE3 chain also needs `blake3` |
+| `msl.keyhints.KeyHints` | msl | KEY_HINT blocks as VAs. `--dump` writes the hinted bytes | Same |
+| `msl.verify.Verify` | msl | Per-block hash-chain check and a final verdict: valid, tampered, invalid structure, incomplete, not verified | Same. A BLAKE3 chain also needs `blake3` |
 
 ### linux: kernel plugins
 
 | Plugin | Input | What it recovers or does | Needs MemDiver? |
 |---|---|---|---|
-| `linux.dmcrypt.DmCrypt` | Linux | dm-crypt volume keys with proof; `--nosymbols` scans physical memory and proves LUKS keys against resident headers | No |
+| `linux.dmcrypt.DmCrypt` | Linux | dm-crypt volume keys with proof. `--nosymbols` scans physical memory and proves LUKS keys against resident headers | No |
 | `linux.wireguard.WireGuard` | Linux | Interfaces, peers, PSKs, in-flight ephemerals, transport keys | No |
 | `linux.keyring.Keyring` | Linux | Every key in `key_serial_tree`, decoded payloads, cross-check with `linux.dmcrypt` | No |
 | `linux.fscrypt.Fscrypt` | Linux | fscrypt v1 raw keys and v2 HKDF state, checked against inodes | No |
 | `linux.ecryptfs.Ecryptfs` | Linux | Per-file FEKs and FEKEKs | No |
-| `linux.btf_layouts.BtfLayouts` | Linux | Module struct offsets from the kernel's in-memory BTF; `--export` writes an `--offsets` file | No |
+| `linux.btf_layouts.BtfLayouts` | Linux | Module struct offsets from the kernel's in-memory BTF. `--export` writes an `--offsets` file | No |
 
 ### memdiver: process plugins
 
@@ -77,24 +77,24 @@ Volatility lists 22 plugin classes and the suite includes two stackers. In the t
 | `memdiver.wireguard_go.WireGuardGo` | msl, Linux, Win | wireguard-go keys (also tailscaled and wireguard-android/apple) | No |
 | `memdiver.gocryptfs.GocryptfsKeys` | msl, Linux, Win | gocryptfs content and EME filename keys via Go itabs, proven against a vault | No |
 | `memdiver.keyscan.KeyScan` | msl, Linux, Win | AES-128/192/256 and ChaCha20 keys with adjacent cryptographic state and an unknown protocol role | No |
-| `memdiver.page_sharing.PageSharing` | Linux | Pages per process labelled private or shared by physical frame; sibling groups; patched code pages | No |
+| `memdiver.page_sharing.PageSharing` | Linux | Pages per process labelled private or shared by physical frame, sibling groups and patched code pages | No |
 | `memdiver.sibling_diff.SiblingDiff` | Linux | Candidate regions ranked by a differential over sibling processes of one image | Yes |
 | `memdiver.extract.Extract` | Linux, Win | One `.msl` per selected process | Yes |
 | `memdiver.discover.Discover` | msl, Linux, Win | Blind run: candidates from differential and key scan, checked by memory-only oracles | Yes |
 
 ### Stackers
 
-A stacker is a Volatility 3 automagic that recognises an input file when `vol` opens it and builds the translation layers on top of it, so every plugin reads the file as ordinary memory without extra options. The [MSL layer guide](../docs/vol3/MSL_LAYER.md) describes the `.msl` stacker and the [upstream notes](../docs/vol3/UPSTREAM.md) the LA57 stacker; the [Volatility 3 basics](https://volatility3.readthedocs.io/en/latest/basics.html) explain layers and automagic in general.
+A stacker is a Volatility 3 automagic that recognises an input file when `vol` opens it and builds the translation layers on top of it, so every plugin reads the file as ordinary memory without extra options. The [MSL layer guide](../docs/vol3/MSL_LAYER.md) describes the `.msl` stacker and the [upstream notes](../docs/vol3/UPSTREAM.md) the LA57 stacker. The [Volatility 3 basics](https://volatility3.readthedocs.io/en/latest/basics.html) explain layers and automagic in general.
 
 | Stacker | Purpose |
 |---|---|
 | `MslStacker` | Stacks a `.msl` file as the primary layer, so any plugin reads it like memory |
-| `LinuxLA57IntelStacker` | 5-level paging (LA57) for x86_64 Linux images; used when Volatility lacks an LA57 layer |
+| `LinuxLA57IntelStacker` | 5-level paging (LA57) for x86_64 Linux images, used when Volatility lacks an LA57 layer |
 
 
 ## Requirements
 
-- Volatility 3 2.27 or 2.28 (2.27.0 and 2.28.2 are the tested releases; other 2.x versions are untested).
+- Volatility 3 2.27 or 2.28 (2.27.0 and 2.28.2 are the tested releases, other 2.x versions are untested).
 - MemDiver itself requires Python 3.11 or later.
 - The plugin directory imports only the Python standard library and `volatility3` at module level. A bare `vol` (a virtual environment with only `volatility3`) runs every plugin except `memdiver.discover`, `memdiver.extract` and `memdiver.sibling_diff`, which report the missing dependency as a named refusal row.
 - Kernel plugins: a Linux memory image and an ISF symbol file for its kernel.
@@ -112,7 +112,7 @@ pip install "memdiver[vol]"
 vol -p "$(memdiver vol3 plugin-dir)" -h
 ```
 
-Plain `pip install memdiver` does not install Volatility 3; use it when `vol` is already present in the same environment. Without MemDiver, run the plugins from a clone:
+Plain `pip install memdiver` does not install Volatility 3. Use it when `vol` is already present in the same environment. Without MemDiver, run the plugins from a clone:
 
 ```bash
 # Use the plugin directory of a clone
@@ -125,7 +125,7 @@ The bundled samples (`samples/`) are part of the repository only, not of the whe
 
 ## Usage Examples
 
-Kernel commands below use placeholder paths. Process-plugin commands use the bundled samples so that the output blocks are reproducible; unpack them first with `gunzip -k samples/*.msl.gz`. Long rows are trimmed with `...`, and the public sample keys are shortened.
+Kernel commands below use placeholder paths. Process-plugin commands use the bundled samples so that the output blocks are reproducible. Unpack them first with `gunzip -k samples/*.msl.gz`. Long rows are trimmed with `...`, and the public sample keys are shortened.
 
 ### Kernel images
 
@@ -297,7 +297,7 @@ Every plugin accepts its name with or without the class suffix (`linux.dmcrypt` 
 
 | Option | Description |
 |---|---|
-| `--pid PID ...`, `--comm NAME ...` | Process selection on an image (default: `sshd`, `ssh`, `dropbear`, `dbclient`); Paramiko and libssh programs need one of them, except that `--export keylog` or `wireshark` without either scans every process |
+| `--pid PID ...`, `--comm NAME ...` | Process selection on an image (default: `sshd`, `ssh`, `dropbear`, `dbclient`). Paramiko and libssh programs need one of them. The exception: `--export keylog` or `wireshark` without either scans every process |
 | `--implementation {auto,openssh,dropbear,libssh,wolfssh,paramiko,go}` | Run the locators of one implementation only |
 | `--all-regions` | Also read non-writable mappings |
 | `--max-mb N` | Read at most `N` MiB per process |
@@ -322,7 +322,7 @@ Every plugin accepts its name with or without the class suffix (`linux.dmcrypt` 
 
 | Option | Description |
 |---|---|
-| `--pid PID ...`, `--comm NAME ...` | Processes to scan; a full image needs one of them |
+| `--pid PID ...`, `--comm NAME ...` | Processes to scan. A full image needs one of them |
 | `--all-regions`, `--max-mb N` | As for `memdiver.ssh` |
 | `--max-seconds N` | Stop scanning a process after `N` seconds (default 120, 0 = no limit) |
 | `--export {json}`, `--export-file PATH` | Write proven keys with key hex (default `keyscan.json`) |
@@ -366,7 +366,7 @@ Rules that hold for every plugin:
 
 - A guessed or user-supplied structure offset on the key path never yields `proven`.
 - A time budget never yields `rejected`, only `unverified`.
-- No proof reads a packet capture. Packets left in memory can prove a key; `--dump-pcap` only writes them out with synthetic framing and timestamps.
+- No proof reads a packet capture. Packets left in memory can prove a key, but `--dump-pcap` only writes them out with synthetic framing and timestamps.
 - The `Scope` column says what was scanned: `msl:<pid>` (a slice), `process:<pid>` (a process of an image) or `physical` (the raw layer).
 
 Exports use the formats of the tools that consume them: `dmsetup table --showkeys` lines, `cryptsetup` scripts, `/proc/keys` (`keyctl`), `wg showconf`, the Wireshark WireGuard key log, the OpenSSH NEWKEYS keylog, and JSON. WireGuard key logs are paired with a transport JSON that records per-direction proof and evidence. Key bytes for transport keys are written only for proven directions unless `--export-unverified` is given:
@@ -396,29 +396,29 @@ Exported files that contain keys are secrets. Treat the `-o` directory according
 
 | Target | Status |
 |---|---|
-| Linux x86_64, 4-level paging | Tested on real captures (Ubuntu 24.04, kernel 6.8.0-136); negative-control runs on 21 further images, kernels 3.10 to 6.19 |
+| Linux x86_64, 4-level paging | Tested on real captures (Ubuntu 24.04, kernel 6.8.0-136), plus negative-control runs on 21 further images, kernels 3.10 to 6.19 |
 | Linux x86_64, 5-level paging (LA57) | Tested through the bundled `LinuxLA57IntelStacker`. Without it, stock 2.27.0 and 2.28.2 print empty tables with exit 0 |
 | Linux AArch64 images | Not supported: stock Volatility 3 has no AArch64 Linux layer |
-| `.msl` process slices | Any architecture; the samples include arm64 captures |
+| `.msl` process slices | Any architecture. The samples include arm64 captures |
 | Windows full-memory minidumps | Imported with `memdiver import` to `.msl`, then read by the process plugins (Windows 11 ARM64 and Windows 10 x64 tested) |
 | Windows x64 full images | `memdiver.ssh`, `memdiver.keyscan`, `memdiver.extract`, `memdiver.discover`, `memdiver.ssh_hostkeys`, `memdiver.wireguard_go` and synthesized pointer-path plugins, with `--pid` / `--comm`. `page_sharing` and `sibling_diff` refuse by name |
 | Windows ARM64 full images, macOS kernel images | Not supported |
 
-Kernel module layouts: `linux.wireguard` has exact built-in layouts for 60 x86_64 distribution kernels; `linux.dmcrypt` has an exact entry for 6.8.0-136. Other kernels use the kernel's in-memory BTF or an `--offsets` file (for example from `linux.btf_layouts --export`).
+Kernel module layouts: `linux.wireguard` has exact built-in layouts for 60 x86_64 distribution kernels, and `linux.dmcrypt` has an exact entry for 6.8.0-136. Other kernels use the kernel's in-memory BTF or an `--offsets` file (for example from `linux.btf_layouts --export`).
 
 ### Key material
 
 | Target | Plugin | Algorithms | Proof |
 |---|---|---|---|
-| dm-crypt: LUKS1, LUKS2, plain, VeraCrypt (incl. cascades) | `linux.dmcrypt` | AES (incl. AES-192-XTS), Serpent, Twofish; XTS and CBC; IV modes `plain64`, `plain`, `plain64be`, `essiv` | Key schedule in the transform (O1), LUKS header digest (O2), page-cache decryption (O3) |
-| fscrypt v1 and v2 | `linux.fscrypt` | v1 raw keys, v2 HKDF state (kernel 6.1 or later) | Descriptor or identifier re-derivation; per-file key equals the inode's schedule |
+| dm-crypt: LUKS1, LUKS2, plain, VeraCrypt (incl. cascades) | `linux.dmcrypt` | AES (incl. AES-192-XTS), Serpent, Twofish. XTS and CBC. IV modes `plain64`, `plain`, `plain64be`, `essiv` | Key schedule in the transform (O1), LUKS header digest (O2), page-cache decryption (O3) |
+| fscrypt v1 and v2 | `linux.fscrypt` | v1 raw keys, v2 HKDF state (kernel 6.1 or later) | Descriptor or identifier re-derivation. Per-file key equals the inode's schedule |
 | eCryptfs | `linux.ecryptfs` | Per-file FEK, FEKEK | `MD5(FEK) == root_iv`, transform schedule, keyring |
 | Kernel keyring | `linux.keyring` | Decoded payloads | Cross-proofs with eCryptfs, dm-crypt and fscrypt |
 | Kernel WireGuard | `linux.wireguard` | X25519, ChaCha20-Poly1305 transport keys | X25519 self-consistency, Noise chaining key, leftover data-message tag |
 | wireguard-go | `memdiver.wireguard_go` | Static, peer, ephemeral, PSK, send/receive | Same oracles in process memory |
-| SSH | `memdiver.ssh` | `aes*-ctr`, `chacha20-poly1305@openssh.com`, HMAC-SHA2 | RFC 4253 re-derivation (Tier A); AES schedule or HMAC midstates; leftover packet tags |
+| SSH | `memdiver.ssh` | `aes*-ctr`, `chacha20-poly1305@openssh.com`, HMAC-SHA2 | RFC 4253 re-derivation (Tier A), AES schedule or HMAC midstates, leftover packet tags |
 | OpenSSH host and agent keys | `memdiver.ssh_hostkeys` | Ed25519, ECDSA, RSA | The private part re-derives the public key |
-| gocryptfs | `memdiver.gocryptfs`, synthesized plugin | AES-GCM, XChaCha20-Poly1305 | AEAD tag of the vault's first content block; EME filename decryption |
+| gocryptfs | `memdiver.gocryptfs`, synthesized plugin | AES-GCM, XChaCha20-Poly1305 | AEAD tag of the vault's first content block, EME filename decryption |
 | Any AES or ChaCha20 key | `memdiver.keyscan` | AES-128/192/256, ChaCha20 | The stored schedule or state recomputes from the key |
 
 ## Plugin Synthesis
@@ -428,10 +428,10 @@ A synthesized plugin is produced from a key that is known or proven in N capture
 1. Locate every occurrence of the key in each capture.
 2. Measure which neighbouring bytes stay identical across captures with different keys. The key bytes are wildcarded and the static run becomes an anchor pattern. A high-entropy static run next to the key is refused unless the captures prove it is a program constant, and any bytes derived from the key (AES schedules, ESSIV salt) are always wildcarded.
 3. Write a recipe (`memdiver-vol3-recipe/2`): locators, decoder, oracle specification and provenance. The recipe stores a domain-separated key fingerprint, never the key.
-4. Render one `.py` file. The oracle's source is copied in between marker lines with its SHA-256; at load time the plugin re-hashes each block and runs it only on a match.
+4. Render one `.py` file. The oracle's source is copied in between marker lines with its SHA-256. At load time the plugin re-hashes each block and runs it only on a match.
 5. Self-test the plugin on the source captures and report `proven` only when the plugin's own `Proven` column says so on every verify target.
 
-Design rule: the anchor only proposes candidates; the oracle alone decides `Proven`. Locator kinds are `anchor_regex`, an `entropy` fallback, and `pointer_path` (chains from a module global, a static-data value or a thread stack frame to the key). Generated plugins stay under a 262,144-byte source cap; each plugin carries only the crypto primitives its oracles use.
+Design rule: the anchor only proposes candidates, and the oracle alone decides `Proven`. Locator kinds are `anchor_regex`, an `entropy` fallback, and `pointer_path` (chains from a module global, a static-data value or a thread stack frame to the key). Generated plugins stay under a 262,144-byte source cap. Each plugin carries only the crypto primitives its oracles use.
 
 Oracle kinds available to synthesis:
 
@@ -466,6 +466,8 @@ A single capture is refused for this target by design: from one capture a consta
 
 `memdiver pipeline run DUMP DUMP ... --output-dir DIR --oracle-kind KIND --oracle-sample FILE` finds the key without being given it (consensus, search reduction, oracle brute force). On the two gocryptfs samples it reports `Recovered` with 2 verified hits in 9.4 s and, under the default `--template auto`, emits a plugin that proves its own rows (`template=proven`, 4 proven hits over the two sessions). The second session's key is found at the reference key's anchor and proven from that session's memory, or by the format oracle when a second `--oracle-sample` is given. Without a first-party format oracle, or with fewer than two dumps that hold a key, `auto` emits the oracle-less anchor plugin and records the cause (`pipeline.emit.anchor_fallback`).
 
+The same result in the web UI: a key hunt over the two gocryptfs samples with the built-in `gocryptfs-gcm` format oracle emits the plugin, proves it on both dumps and runs it under `vol` from the Plugin tab. No key is typed in, and every row is proven by the vault oracle. [Reproduce with the web UI](VALIDATION.md#9-reproduce-with-the-web-ui) lists the steps, the figures and the keys compared with `samples/samples.json`.
+
 The blind route over slices needs no key and no oracle sample. With defaults on the two gocryptfs samples, `memdiver vol3 discover` skips pointer propagation (native `.msl`, warning `discover.propagation_skipped`), uses its 120 s budget per member and proves the master key of both sessions by `hkdf-sha256` (`verdict=recovered proven_rows=13 slots=9`, 245 s). The key scan alone is faster:
 
 ```bash
@@ -490,10 +492,10 @@ The validation uses guest logs, encrypted artifacts, and captures reserved for t
 - **Mount proof.** The real encrypted containers of one capture (LUKS1, LUKS2, VeraCrypt, fscrypt v1 and v2, eCryptfs, gocryptfs) are opened in Docker with only the keys the plugins exported. 28 of 28 planted files match the hashes the guest wrote, on Volatility 2.27.0 and 2.28.2. [check: mount and files](../tests/test_vol3plugins_corpus_gate.py#L2733)
 - **Negative controls.** Every plugin ran on the six captures and on 21 further acquisition images (kernels 3.10 to 6.19). No `proven` row appeared on an image that lacks the target. On those 21 images, every proven SSH row belonged to the SSH session the image was acquired over and was re-verified independently with `cryptography`. [check: negative controls](../tests/test_vol3plugins_corpus_gate.py#L4000) · [check: SSH key recheck](../tests/test_vol3plugins_corpus_gate.py#L5029)
 - **Synthesis.** Over 95 gocryptfs sessions, the synthesized plugin proved 95 of 95 keys, rejected 95 of 95 after a one-bit flip, and rejected 94 of 94 neighbour keys. [Backend coverage for the synthesis sweep](../docs/vol3/SYNTHESIS.md#crypto-backend-chain)
-- **Samples.** The in-repo samples carry ground-truth keys logged in-process while each sample was built (`samples/samples.json`). The sample commands were re-run under a bare Volatility 2.27.0 and under 2.28.2; every row compared was identical to the stock 2.27.0 run. [check: bare Volatility parity](../tests/test_vol3plugins_corpus_gate.py#L1089)
+- **Samples.** The in-repo samples carry ground-truth keys logged in-process while each sample was built (`samples/samples.json`). The sample commands were re-run under a bare Volatility 2.27.0 and under 2.28.2. Every row compared was identical to the stock 2.27.0 run. [check: bare Volatility parity](../tests/test_vol3plugins_corpus_gate.py#L1089)
 - **Version and environment.** The full validation suite ran on Volatility 2.27.0, 2.28.2 and a bare `vol`, and from fresh installs on Docker `ubuntu:24.04` and on macOS.
 
-The Linux reference captures and datasets are published as the Zenodo record [10.5281/zenodo.24723019](https://doi.org/10.5281/zenodo.24723019). The redacted Windows 10 ChaCha image and minidumps were prepared for a separate Zenodo record (DOI pending). The Windows 11 dumps and Windows 10 AES set are private. The automated checks skip when their datasets are unavailable.
+The Linux reference captures and datasets are published as the Zenodo record [10.5281/zenodo.24723019](https://doi.org/10.5281/zenodo.24723019). The redacted Windows 10 ChaCha image and minidumps are published as the separate Zenodo record [10.5281/zenodo.24726133](https://doi.org/10.5281/zenodo.24726133). The Windows 11 dumps and Windows 10 AES set are private. The automated checks skip when their datasets are unavailable.
 
 Three documents cover validation, at different scales:
 
@@ -508,16 +510,16 @@ Three documents cover validation, at different scales:
 
 - Stock Volatility 3 has no AArch64 Linux layer, so AArch64 kernel images are not supported. The page-cache proof (O3) for dm-crypt does not apply there either.
 - `memdiver.gocryptfs.GocryptfsKeys` returns 0 rows on the bundled gocryptfs slices. They hold only the Go heap, and the plugin needs the binary's pclntab in captured memory (warning: `no Go pcHeader`). On the samples, only the synthesized plugin demonstrates gocryptfs.
-- gocryptfs AES-SIV vaults are not supported by `memdiver.gocryptfs.GocryptfsKeys`; their keys stay `unverified`.
+- gocryptfs AES-SIV vaults are not supported by `memdiver.gocryptfs.GocryptfsKeys`. Their keys stay `unverified`.
 - `memdiver pipeline run` emits a self-proving plugin only with a first-party format oracle (`--oracle-kind`) and at least two dumps that hold a key. Otherwise it emits the oracle-less anchor plugin, whose rows are `unverified`.
 - `memdiver vol3 discover --source keyscan` proves live AES key schedules of unknown role. On the gocryptfs samples these are not the vault master key.
-- WireGuard transport keys are proven only when a data message sealed with them is still in memory. Without such residue they stay `unverified`; absence is not evidence against the key. The kernel preshared key is reported as `PSK:bound-to-proven-peer`, not oracle-proven.
-- `linux.wireguard` has no no-symbols mode. `linux.dmcrypt --nosymbols` proves only LUKS keys whose header is resident; VeraCrypt and plain dm-crypt keys stay `unverified:nosymbols`.
+- WireGuard transport keys are proven only when a data message sealed with them is still in memory. Without such residue they stay `unverified`. Absence is not evidence against the key. The kernel preshared key is reported as `PSK:bound-to-proven-peer`, not oracle-proven.
+- `linux.wireguard` has no no-symbols mode. `linux.dmcrypt --nosymbols` proves only LUKS keys whose header is resident. VeraCrypt and plain dm-crypt keys stay `unverified:nosymbols`.
 - dm-crypt: Camellia, Kuznyechik and the IV modes `benbi`, `null`, `lmk`, `tcw`, `eboiv` are not supported. Serpent and Twofish run in pure Python only.
-- SSH: OpenSSH and Dropbear wipe `K`, so their keys are proven from derived state or packet residue, not by Tier A; IVs stay `unverified`. Paramiko keys rely on the encoded `K` left resident. libssh2 is tested with synthetic data only.
+- SSH: OpenSSH and Dropbear wipe `K`, so their keys are proven from derived state or packet residue, not by Tier A. IVs stay `unverified`. Paramiko keys rely on the encoded `K` left resident. libssh2 is tested with synthetic data only.
 - fscrypt 6.16+ and hardware-wrapped key paths, and several eCryptfs paths, are tested with synthetic structures only.
 - A scan of a `.msl` misses a needle that starts in captured bytes and ends in NotResident pages.
-- An encrypted `.msl` needs MemDiver; a bare `vol` cannot open it, even with the key.
+- An encrypted `.msl` needs MemDiver. A bare `vol` cannot open it, even with the key.
 - Path arguments such as `--offsets` and `--oracle-sample` are read as given. Volatility does not sandbox them.
 
 
@@ -531,7 +533,7 @@ Three documents cover validation, at different scales:
 | Rows `unverified` with offsets reported as `guessed` | No exact layout and no trusted in-memory BTF. Supply `--offsets` from `linux.btf_layouts --export` |
 | An encrypted `.msl` logs `dump is encrypted; no valid decryption key was supplied` and a synthesized plugin prints `rejected` rows with Scope `physical` | Volatility fell back to the raw file. Set `MEMDIVER_MSL_KEY_FILE`, `MEMDIVER_MSL_PASSPHRASE` or `MEMDIVER_MSL_KEM_KEY_FILE` |
 | `.msl` fails with `pip install memdiver (MemDiver's reader opens it)` | Encrypted or compressed capture under a bare `vol`. Install MemDiver in vol's environment |
-| `--pid` seems ignored by a synthesized plugin | Check the `Scope` column; `physical` means the raw layer was scanned |
+| `--pid` seems ignored by a synthesized plugin | Check the `Scope` column: `physical` means the raw layer was scanned |
 | Warning: `proves keys with pure-Python crypto (correct but slower)` | No crypto library in vol's environment. Install `cryptography` or `pycryptodome` for speed |
 | `refused memdiver_not_installed` row | `memdiver.discover`, `memdiver.extract` and `memdiver.sibling_diff` need MemDiver |
 | `msl.verify` verdict `not verified` | BLAKE3 hash chain without the `blake3` package. Install MemDiver |
@@ -544,4 +546,4 @@ Three documents cover validation, at different scales:
 3. T. Ylonen, C. Lonvick. "The Secure Shell (SSH) Transport Layer Protocol." RFC 4253, 2006. https://www.rfc-editor.org/rfc/rfc4253
 4. J. A. Donenfeld. "WireGuard: Next Generation Kernel Network Tunnel." NDSS 2017. https://www.wireguard.com/papers/wireguard.pdf
 5. gocryptfs. https://github.com/rfjakob/gocryptfs
-6. MemDiver documentation: [USAGE](../docs/vol3/USAGE.md), [TECHNICAL_DETAILS](../docs/vol3/TECHNICAL_DETAILS.md), [SYNTHESIS](../docs/vol3/SYNTHESIS.md), [SIBLINGS](../docs/vol3/SIBLINGS.md), [MSL_LAYER](../docs/vol3/MSL_LAYER.md), [COMPATIBILITY](../docs/vol3/COMPATIBILITY.md), [VALIDATION](../docs/vol3/VALIDATION.md).
+6. MemDiver documentation: [USAGE](../docs/vol3/USAGE.md), [TECHNICAL_DETAILS](../docs/vol3/TECHNICAL_DETAILS.md), [SYNTHESIS](../docs/vol3/SYNTHESIS.md), [SIBLINGS](../docs/vol3/SIBLINGS.md), [MSL_LAYER](../docs/vol3/MSL_LAYER.md), [COMPATIBILITY](../docs/vol3/COMPATIBILITY.md), [VALIDATION](../docs/vol3/VALIDATION.md), [Volatility 3 inside MemDiver](../docs/user_guide/vol3.md), [Web UI tour](../docs/user_guide/web_ui_tour.md).

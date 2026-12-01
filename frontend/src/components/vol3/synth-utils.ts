@@ -48,14 +48,16 @@ export interface SynthDumpDraft {
 /**
  * The dialog's dump rows for `paths`: dump i gets `perDump[i]` when one secret per dump
  * is given (several runs of one program, each with its own key), else the first dump
- * gets `first` and the others stay blank (= reuse the first dump's key).
+ * gets `first` and the others stay blank (= reuse the first dump's key). Dump i's oracle
+ * sample is `samples[i]` when given (blank otherwise).
  */
 export function initialDumpDrafts(
   paths: readonly string[], perDump?: readonly string[], first = "",
+  samples?: readonly (string | null | undefined)[],
 ): SynthDumpDraft[] {
   const secretOf = (i: number) => (perDump ? perDump[i] ?? "" : i === 0 ? first : "");
   const list = paths.length > 0 ? paths : [""];
-  return list.map((path, i) => ({ path, secretHex: secretOf(i), samplePath: "" }));
+  return list.map((path, i) => ({ path, secretHex: secretOf(i), samplePath: samples?.[i] ?? "" }));
 }
 
 /** One labelled key of a multi-key (`keys_kind`) synthesis. */
@@ -309,4 +311,15 @@ export function contextDumpPaths(): string[] {
   const { dumps, activeDumpId } = useDumpStore.getState();
   const active = dumps.find((d) => d.id === activeDumpId);
   return active ? [active.path] : dumps.map((d) => d.path);
+}
+
+/**
+ * One oracle sample per source dump for the export form: dump 1 gets the sample the
+ * run's format oracle was added with, the others their "Oracle samples for the other
+ * dumps". ``undefined`` when there is none at all.
+ */
+export function oracleSamplesFor(sourcePaths: readonly string[], firstSample: string | null | undefined,
+  others: readonly (string | null)[] | null | undefined): (string | null)[] | undefined {
+  const samples = sourcePaths.map((_, i) => (i === 0 ? firstSample : others?.[i])?.trim() || null);
+  return samples.some(Boolean) ? samples : undefined;
 }

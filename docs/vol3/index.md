@@ -13,7 +13,7 @@ uses findings from process captures to build a standalone plugin.
 | Page | Read it for |
 |---|---|
 | [Overview](README.md) | Plugin list, installation, and examples using the repository samples |
-| [Usage](USAGE.md) | one section per plugin: options, examples, output columns, exports |
+| [Usage](USAGE.md) | how to load the plugins, then one page per plugin: options, examples, output columns, exports |
 | [Technical details](TECHNICAL_DETAILS.md) | Oracle types, structure walks, verification results, and limits |
 | [Sibling processes](SIBLINGS.md) | the differential inside one image: frame classes, sibling groups, alignment, ranks, learning plugins from siblings, memory-only proof |
 | [Plugin synthesis](SYNTHESIS.md) | recipe v2, locators, inlined oracles, the self-test, the nine format kinds |

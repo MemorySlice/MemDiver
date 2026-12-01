@@ -7,7 +7,7 @@ The reader uses a memory map to access the file. See the
 
 - `MslReader` — mmap, endian-aware, decrypts encrypted containers when key material is supplied (`tag_status` reports the outcome), zstd/lz4 block decompression, integrity checks based on the container hash algorithm, cached per-block collectors.
 - `MslWriter` — Writes containers and computes `END_OF_CAPTURE.file_hash` as a streaming digest.
-- `importer` — `import_dump` converts foreign dumps (ELF core, Windows minidump, legacy raw `.dump`; existing `.msl` is passed through) to `.msl`, mapping `CryptoSecret` → `MslKeyType` / `MslProtocol`.
+- `importer` — `import_dump` converts foreign dumps (ELF core, Windows minidump, legacy raw `.dump`, and passes an existing `.msl` through) to `.msl`, mapping `CryptoSecret` → `MslKeyType` / `MslProtocol`.
 - Block types: `MEMORY_REGION`, `MODULE_ENTRY`, `KEY_HINT`, `PROCESS_IDENTITY`, `VAS_MAP`, `PROCESS_TABLE`, `CONNECTION_TABLE`, `HANDLE_TABLE`, `RELATED_DUMP`, `IMPORT_PROVENANCE`, `END_OF_CAPTURE`, plus a `MslGenericBlock` fallback for forward compatibility.
 
 :::{note}

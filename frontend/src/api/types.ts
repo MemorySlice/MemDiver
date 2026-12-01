@@ -347,12 +347,18 @@ export interface PathInfo {
   detected_mode: "single_file" | "run_directory" | "dataset" | "unknown";
 }
 
+export interface BrowseSort {
+  by: "name" | "size" | "modified";
+  order: "asc" | "desc";
+}
+
 export interface BrowseEntry {
   name: string;
   path: string;
   is_dir: boolean;
   size: number;
   extension: string;
+  modified_at?: number;
 }
 
 export interface BrowseResult {

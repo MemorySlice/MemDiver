@@ -33,22 +33,22 @@ out-of-tree package can register into them:
 | Binary format | `register_format(FormatDescriptor(...))` | YES (`memdiver.formats`) | [adding_binary_format](adding_binary_format.md) |
 | Pipeline stage | `register_stage(Stage(...))` (import-time) | YES (`memdiver.pipeline_stages`) | [adding_pipeline_stage](adding_pipeline_stage.md) |
 | Verification resource | `register_resource_type(name, factory)` in `engine/resources/builtin_oracle.py` | YES (`memdiver.oracles`) | [adding_oracles](adding_oracles.md) |
-| Heap allocator | `register_allocator(AllocatorDescriptor(...))`; built-ins in `heap/builtin.py` | YES (`memdiver.allocators`; existing kinds only) | [adding_allocator](adding_allocator.md) |
+| Heap allocator | `register_allocator(AllocatorDescriptor(...))` (built-ins in `heap/builtin.py`) | YES (`memdiver.allocators`, existing kinds only) | [adding_allocator](adding_allocator.md) |
 
 Seven of the eight extension points support out-of-tree registration by an installed
-package via an `entry_points` group (all except **Oracle**, which is loaded from
-a user-supplied `.py` file at runtime rather than an installed package — see
-[adding_oracles](adding_oracles.md)). For the two subclass-based points the entry
-point resolves to a subclass (or a module exposing one); for the five
-register-call-based points it resolves to a module (imported for its
+package via an `entry_points` group. The exception is **Oracle**: MemDiver loads it
+from a user-supplied `.py` file at runtime, not from an installed package (see
+[adding_oracles](adding_oracles.md)). For the two subclass-based points, the entry
+point resolves to a subclass (or a module exposing one). For the five
+register-call-based points, it resolves to a module (imported for its
 `register_*` side effects) or a callable (invoked to self-register). Discovery is
-additive and failure-isolated — a silent no-op when nothing is installed.
+additive and failure-isolated. It is a silent no-op when nothing is installed.
 
 **Verification resources carry no trust.** The first-party pcap resource is
-loaded with the untrusted-code sandbox disabled (our own module, and a pcap is
-data rather than executable; sandboxing a large capture's parse would misread a
-slow parse as a hang). That exemption is granted per resource type and only to
-in-tree factories: `register_resource_type` records the provenance of every
+loaded with the untrusted-code sandbox disabled. It is our own module, and a pcap
+is data, not executable code. Also, a sandbox would misread the slow parse of a
+large capture as a hang. That exemption is granted per resource type and only to
+in-tree factories. `register_resource_type` records the provenance of every
 registration, and a type that arrived through `memdiver.oracles` is always
 loaded under the sandbox. Otherwise installing a package would be enough to run
 its code unsandboxed.
@@ -59,8 +59,8 @@ up until the process restarts.
 
 ## Code style
 
-- Python: Google-style docstrings, strict type hints; stdlib-only in `core/`.
-- React: TypeScript + Zustand slices; no shadcn/radix dependency.
+- Python: Google-style docstrings and strict type hints. Use only the stdlib in `core/`.
+- React: TypeScript + Zustand slices. Do not add a shadcn/radix dependency.
 - Comments explain **why**, not **what**. Self-documenting names preferred.
 - Never delete existing code without explicit approval — preserve all functionality unless asked otherwise.
 
@@ -90,15 +90,15 @@ CI asserts that exactly one copy of `react` exists.
 
 - **Unit** (~90 files) — one per subsystem module.
 - **Integration** — `test_integration.py`, `test_aes_e2e.py`, `test_pipeline.py`.
-- **Real-dump E2E** — gated by the `requires_dataset` marker; skipped when no dataset is configured.
+- **Real-dump E2E** — controlled by the `requires_dataset` marker. These tests are skipped when no dataset is configured.
 - **Python browser E2E (pytest-playwright)** — `tests/e2e_*_test.py` (manually invoked, not collected by pytest default discovery).
 - **Frontend unit (vitest)** — 32 files / 305 tests under `tests/frontend/`,
   mirroring the `frontend/src/` tree. Tests are **never** co-located with the
-  module under test, and the directory anchor is load-bearing: it is what keeps
-  vitest and the Playwright suite apart (Playwright's files are all `*.spec.ts`
-  under `tests/e2e/specs/`, and vitest's include pattern accepts `spec` too).
-  jsdom + `@testing-library/react`; `@/` → `frontend/src`, `@tests/` →
-  `tests/frontend`. Run with `make fe-test`. Typechecked by
+  module under test. The directory anchor is load-bearing: it keeps vitest and
+  the Playwright suite apart. Playwright's files are all `*.spec.ts` under
+  `tests/e2e/specs/`, and vitest's include pattern accepts `spec` too.
+  The tests use jsdom + `@testing-library/react`, with the aliases
+  `@/` → `frontend/src` and `@tests/` → `tests/frontend`. Run with `make fe-test`. Typechecked by
   `frontend/tsconfig.test.json` via `make fe-typecheck` — deliberately a
   *separate* TS project from `tsconfig.app.json`, which is what `vite build`
   compiles and must stay test-free.
@@ -119,7 +119,7 @@ sphinx-build -W --keep-going -b html docs docs/_build/html
 open docs/_build/html/index.html
 ```
 
-Warnings-as-errors (`-W`) is mandatory; fix them, don't suppress.
+Warnings-as-errors (`-W`) is mandatory. Fix warnings. Do not suppress them.
 
 ```{toctree}
 :hidden:
@@ -131,4 +131,5 @@ adding_binary_format
 adding_kdf
 adding_pipeline_stage
 adding_allocator
+writing_style
 ```

@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { browsePath } from "@/api/client";
 import { useLatestRequest } from "@/hooks/useLatestRequest";
 import { Modal } from "@/components/common/Modal";
-import type { BrowseEntry } from "@/api/types";
+import type { BrowseEntry, BrowseSort } from "@/api/types";
 import { useBrowserStore, normalizePath } from "@/stores/browser-store";
 import { FileBrowserFavourites } from "./FileBrowserFavourites";
 import { FileBrowserPathBar } from "./FileBrowserPathBar";
@@ -53,6 +53,9 @@ export function FileBrowser({
   const [entries, setEntries] = useState<BrowseEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [sort, setSort] = useState<BrowseSort>();
+  const [failedSort, setFailedSort] = useState<BrowseSort>();
+  const [sorting, setSorting] = useState(false);
   const listRef = useRef<HTMLDivElement>(null);
 
   const addFavourite = useBrowserStore((s) => s.addFavourite);
@@ -95,32 +98,44 @@ export function FileBrowser({
    * one; a superseded request resolves `true` so callers never act on it
    * (e.g. the seed's fall-back-to-home must not undo a newer navigation).
    */
-  const loadDirectory = useCallback(async (path?: string): Promise<boolean> => {
+  const loadDirectory = useCallback(async (path?: string, order?: BrowseSort, sortingOnly = false): Promise<boolean> => {
     const { signal, isCurrent } = latestBrowse.begin();
     const editGenerationAtStart = editGenerationRef.current;
-    setLoading(true);
+    setSorting(sortingOnly);
+    setFailedSort(undefined);
+    if (!sortingOnly) setLoading(true);
     setError(null);
     try {
       // `allFiles` wins over `memoryFiles`: only one filter is ever asked for.
-      const result = await browsePath(path, allFiles, !allFiles && memoryFiles, signal);
+      const args = [path, allFiles, !allFiles && memoryFiles, signal] as const;
+      const result = await (order ? browsePath(...args, order) : browsePath(...args));
       if (!isCurrent()) return true;
       if (result.error) {
+        if (sortingOnly) {
+          setFailedSort(order);
+          return false;
+        }
         setError(result.error);
         setEntries([]);
         return false;
       }
       setCurrentPath(result.current);
-      if (editGenerationRef.current === editGenerationAtStart) setEditPath(null);
+      setSort(order);
+      if (!sortingOnly && editGenerationRef.current === editGenerationAtStart) setEditPath(null);
       setParentPath(result.parent);
       setEntries(result.entries);
       return true;
     } catch {
       // An aborted request is never current, so its AbortError is dropped here.
       if (!isCurrent()) return true;
-      setError(t("browser.browseError"));
+      if (sortingOnly) setFailedSort(order);
+      else setError(t("browser.browseError"));
       return false;
     } finally {
-      if (isCurrent()) setLoading(false);
+      if (isCurrent()) {
+        setLoading(false);
+        setSorting(false);
+      }
     }
   }, [t, allFiles, memoryFiles, latestBrowse]);
 
@@ -154,9 +169,19 @@ export function FileBrowser({
     })();
   }, [favouritesLoaded, lastDir, loadDirectory]);
 
+  const navigate = (path: string) => loadDirectory(path, sort);
+  const changeSort = (by: BrowseSort["by"]) => {
+    if (loading || sorting || !currentPath) return;
+    const active = sort ?? { by: "name", order: "asc" };
+    const order = active.by === by
+      ? (active.order === "asc" ? "desc" : "asc")
+      : (by === "name" ? "asc" : "desc");
+    void loadDirectory(currentPath, { by, order }, true);
+  };
+
   const handleEntryClick = (entry: BrowseEntry) => {
     if (entry.is_dir) {
-      loadDirectory(entry.path);
+      navigate(entry.path);
     } else {
       // The containing directory, not the file: what we reopen on is a place
       // to browse, and a file is not one.
@@ -193,7 +218,7 @@ export function FileBrowser({
 
   return (
     <Modal title={t("browser.title")} onClose={onClose} closeOnBackdrop={false} testId="file-browser"
-      icon="kind-directory"
+      icon="kind-directory" maxWidth={960}
       footer={<>
         <button type="button" onClick={onClose} className="md-control-button">{t("common:cancel")}</button>
         {allowDirectorySelection && <button type="button" onClick={handleSelectCurrentDir}
@@ -211,7 +236,7 @@ export function FileBrowser({
               handleEntryClick(displayEntries[0]);
               return;
             }
-            if (editPath?.trim()) loadDirectory(editPath.trim());
+            if (editPath?.trim()) navigate(editPath.trim());
           } else if (e.key === "Tab" && !e.shiftKey && filter && displayEntries.length > 0) {
             e.preventDefault();
             const norm = normalizePath(currentPath);
@@ -231,16 +256,27 @@ export function FileBrowser({
         onToggleFavourite={toggleCurrentFavourite}
       />
 
-      <FileBrowserFavourites onNavigate={loadDirectory} />
+      <FileBrowserFavourites onNavigate={navigate} />
+
+      {failedSort && (
+        <div role="alert" className="flex items-center justify-between gap-2 p-2 text-sm">
+          {t("browser.sortError")}
+          <button type="button" className="md-control-button"
+            onClick={() => void loadDirectory(currentPath, failedSort, true)}>{t("browser.retrySort")}</button>
+        </div>
+      )}
 
       <FileBrowserEntryList
         ref={listRef}
         loading={loading}
+        sorting={sorting}
+        sort={sort ?? { by: "name", order: "asc" }}
+        onSort={changeSort}
         error={error}
         parentPath={parentPath}
         displayEntries={displayEntries}
         filter={filter}
-        onNavigateParent={loadDirectory}
+        onNavigateParent={navigate}
         onEntryClick={handleEntryClick}
       />
     </Modal>

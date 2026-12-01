@@ -255,8 +255,8 @@ export function SessionLanding({ background = false }: { background?: boolean })
                 placeholder={t("pathPlaceholder")} onChange={(event) => { setPath(event.target.value); setDropNotice(""); }} />
             </label>
             <div className="flex gap-2">
-              <button type="button" className={button} onClick={() => setBrowsing("new")}>{t("browse")}</button>
-              <button className={`${primary} flex-1`} disabled={!path.trim()}>{t("open")}</button>
+              <button type="button" className={path.trim() ? button : primary} onClick={() => setBrowsing("new")}>{t("browse")}</button>
+              <button className={`${path.trim() ? primary : "md-control-button cursor-not-allowed"} flex-1`} disabled={!path.trim()}>{t("open")}</button>
             </div>
             {dropNotice && <p role="status" className="text-xs md-text-secondary">{dropNotice}</p>}
           </form>
@@ -326,7 +326,10 @@ export function SessionLanding({ background = false }: { background?: boolean })
         directoriesOnly={browsing === "hunt"}
         onSelect={(chosen) => {
           setBrowsing(null);
-          if (typeof browsing === "string") start(chosen, undefined, browsing === "hunt");
+          if (browsing === "new") {
+            setPath(chosen);
+            setDropNotice("");
+          } else if (browsing === "hunt") start(chosen, undefined, true);
           else void load(browsing.name, { from: browsing.input_path, to: chosen });
         }} />}
     </div>

@@ -13,7 +13,7 @@ Both shapes are loaded by `engine.oracle.load_oracle`, which refuses oracle file
 - HTTP: `POST /api/oracles/upload` (or `POST /api/oracles/examples/{filename}/load` for a bundled example), then `POST /api/oracles/{id}/arm`. Both need an enabled oracle directory: turn it on from the pipeline's Oracle stage (`POST /api/oracles/enable`) or pin it with `MEMDIVER_ORACLE_DIR`, which wins over the UI choice. Otherwise they answer 503. See [](../oracle/interface.md#running-oracles-from-the-web-ui).
 - MCP: the `brute_force` / `n_sweep` tools accept an oracle path.
 
-To ship a new bundled example, drop `<name>.py` (and, for Shape 2, a sibling `<name>.toml` config template) into `docs/oracle/examples/`; files starting with `_` are skipped. `GET /api/oracles/examples` picks it up with no registration step, and the `.toml` becomes the form the web UI prefills. See [](../oracle/examples.md#using-the-examples-from-the-web-ui) for the reserved `[memdiver]` table that drives config auto-fill.
+To ship a new bundled example, drop `<name>.py` (and, for Shape 2, a sibling `<name>.toml` config template) into `docs/oracle/examples/`. Files starting with `_` are skipped. `GET /api/oracles/examples` picks it up with no registration step, and the `.toml` becomes the form the web UI prefills. See [](../oracle/examples.md#using-the-examples-from-the-web-ui) for the reserved `[memdiver]` table that drives config auto-fill.
 
 ## Verification resources (`memdiver.oracles`)
 

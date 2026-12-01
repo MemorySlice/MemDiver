@@ -57,7 +57,7 @@ plugin tool accepts it like any dump.
 |---|---|---|
 | `physical` | physical offsets | raw physical memory |
 | `kernel` | kernel virtual addresses | kernel structures, process list |
-| `process` (with `--pid`) | that process's virtual addresses | one process; plugins scope `pid` automatically |
+| `process` (with `--pid`) | that process's virtual addresses | one process. Plugins scope `pid` automatically |
 
 Every address is a `Location` that carries its coordinate system (`physical`,
 `kernel_va`, `process_va`) and the capture it belongs to. A bare integer is
@@ -197,6 +197,15 @@ including the 5-level paging fix. Pass it to the stock `vol` CLI with `-c`.
 For a plugin emitted by MemDiver, the reference run reproduced the same key
 offset from stock `vol` as the `.msl` had.
 
+### In the web UI
+
+The **Key hunt** pipeline can emit a plugin and prove it. Tick **Emit a
+Volatility 3 plugin from the best hit** in the Thresholds step. After the run,
+the Plugin tab shows the panel **Plugin proven by this run** with the plugin
+folder and a **Run under vol** button. The table there shows **KeyOffset** in
+decimal. For all steps on the two gocryptfs samples, see
+[Reproduce with the web UI](https://github.com/MemorySlice/MemDiver/blob/main/vol3plugins/VALIDATION.md#9-reproduce-with-the-web-ui).
+
 ### SSH session keys: `memdiver.ssh.SSHKeys`
 
 ```bash
@@ -209,8 +218,8 @@ image (default: every `ssh`, `sshd`, `dropbear` process). Each row names its pro
 
 | Tier | Implementations | What is checked | `Proven` |
 |---|---|---|---|
-| A | Go x/crypto/ssh, Paramiko, libssh, wolfSSH, any process whose encoded K is still resident | K, H and session_id found in memory; at least two of the RFC 4253 keys A–F derived from them are found in the same memory | `oracle:ssh-kdf-consistency` |
-| B | OpenSSH | `newkeys` → `sshenc` name, cipher and lengths agree; direction from `newkeys[MODE_MAX]` | `unverified` (OpenSSH wipes K) |
+| A | Go x/crypto/ssh, Paramiko, libssh, wolfSSH, any process whose encoded K is still resident | K, H and session_id found in memory. At least two of the RFC 4253 keys A–F derived from them are found in the same memory | `oracle:ssh-kdf-consistency` |
+| B | OpenSSH | `newkeys` → `sshenc` name, cipher and lengths agree. Direction comes from `newkeys[MODE_MAX]` | `unverified` (OpenSSH wipes K) |
 | C | Dropbear, libssh2 | a ChaCha20 state pair or an AES schedule re-expands from the key | `unverified` |
 
 `rejected` appears only when a trusted Tier A struct (K and its own key buffers) does not
@@ -218,7 +227,7 @@ derive its keys. One matching key is never called a proof. `--export keylog` wri
 the OpenSSH keylog-patch `NEWKEYS` lines (proven keys only unless `--export-unverified`).
 `--export wireshark` writes `ssh_keys.wireshark.log` for Wireshark's `ssh.keylog_file`
 (`<KEXINIT cookie> SHARED_SECRET <K>`) for each proven K whose KEXINIT cookie is located in
-the same process (libssh, Paramiko); OpenSSH and Dropbear sessions get no line, since their
+the same process (libssh, Paramiko). OpenSSH and Dropbear sessions get no line, since their
 processes no longer hold K (see the [plugin reference](../vol3/USAGE.md)).
 The wolfSSH layout is checked on captures of wolfSSH 1.4.20 only.
 

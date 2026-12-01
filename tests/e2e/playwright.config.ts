@@ -18,15 +18,27 @@ const REPO_ROOT = path.resolve(__dirname, "..", "..");
  * `00-first-use-upload-dir.spec.ts` observe the configure-on-first-use 409 for
  * real instead of stubbing one.
  *
+ * `MEMDIVER_E2E_HOME` relocates it, e.g. to a neutral `/tmp/...` directory
+ * for documentation screenshots that must not show a developer's home path
+ * (see specs/vol3-ui-walkthrough.spec.ts).
+ *
  * The directory is STABLE rather than per-run: `memdiver_home()` also backs
  * `project.duckdb` and the session store, and re-creating those every run would
  * be a needless cost for the ~40 specs that do not care. Only the preferences
  * file is reset.
  */
-const E2E_HOME = path.join(__dirname, ".memdiver-home");
+const E2E_HOME = process.env.MEMDIVER_E2E_HOME || path.join(__dirname, ".memdiver-home");
 
 /** The user preferences file — the one thing reset on every backend spawn. */
 const E2E_PREFS = path.join(E2E_HOME, "memdiver", "config.json");
+
+/**
+ * The pipeline task store. `Settings.task_root` defaults to `~/.memdiver/tasks`
+ * WITHOUT consulting `XDG_DATA_HOME` (api/config.py `_default_task_root`), so
+ * every e2e hunt used to land in the developer's real home. Pinned here, next
+ * to the rest of the suite's home, through the `MEMDIVER_TASK_ROOT` setting.
+ */
+const E2E_TASK_ROOT = path.join(E2E_HOME, "memdiver", "tasks");
 
 /**
  * The backend's environment.
@@ -42,6 +54,7 @@ function backendEnv(): Record<string, string> {
     ...process.env,
     PYTHONUNBUFFERED: "1",
     XDG_DATA_HOME: E2E_HOME,
+    MEMDIVER_TASK_ROOT: E2E_TASK_ROOT,
   };
   delete env.MEMDIVER_UPLOAD_DIR;
   return env as Record<string, string>;

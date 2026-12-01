@@ -7,15 +7,15 @@ the settings below to change server or analysis behavior.
 ## How the web backend reads settings
 
 The FastAPI backend's settings live in one Pydantic `Settings` class
-(`api/config.py`) with `env_prefix="MEMDIVER_"` and `env_file=".env"`. So every
-field `foo` can be set as the environment variable `MEMDIVER_FOO`, or as a
+(`api/config.py`) with `env_prefix="MEMDIVER_"` and `env_file=".env"`. So you can set every
+field `foo` as the environment variable `MEMDIVER_FOO`, or as a
 `MEMDIVER_FOO=…` line in a `.env` file in the directory the server is started
 from. A real environment variable beats the `.env` file. List-typed fields
 (`cors_origins`) take a JSON array, e.g.
 `MEMDIVER_CORS_ORIGINS='["http://localhost:5173"]'`.
 
-Settings are read once, when the server starts (`get_settings()` is cached), so
-changing a variable needs a restart. The exceptions are `upload_dir` and
+The server reads settings once, when it starts (`get_settings()` is cached).
+So a changed variable needs a restart. The exceptions are `upload_dir` and
 `oracle_dir`, which the UI can also set while the server is running (see
 [Directories chosen in the UI](#directories-chosen-in-the-ui)).
 
@@ -26,27 +26,27 @@ changing a variable needs a restart. The exceptions are `upload_dir` and
 | `MEMDIVER_HOST` | `127.0.0.1` | Interface `memdiver web` binds. A non-loopback host is refused unless `MEMDIVER_API_TOKEN` or `MEMDIVER_ALLOW_INSECURE` is set (see [Middleware](../architecture/api.md#middleware)). There is no `--host` flag. | `api/config.py`, `cli/dataset.py`, `api/security.py` |
 | `MEMDIVER_PORT` | `8080` | Port `memdiver web` (and bare `memdiver`) binds when `--port` is not given. Precedence: `--port N` > `MEMDIVER_PORT` / `.env` > `8080`. The startup log line reports the port actually bound. | `api/config.py`, `cli/dataset.py`, `api/main.py` |
 | `MEMDIVER_API_TOKEN` | unset | Opt-in token auth. When set, every `/api`, `/ws` and `/notebook` route needs `Authorization: Bearer <token>` or `X-API-Key: <token>` (WebSockets may also use `?token=<token>`). `/health`, `/docs`, `/redoc`, `/openapi.json` and the static frontend stay open. | `api/config.py`, `api/security.py` |
-| `MEMDIVER_ALLOW_INSECURE` | `false` | Lets `memdiver web` bind a non-loopback host **without** a token; logs a loud warning. | `api/config.py`, `api/security.py` |
-| `MEMDIVER_CORS_ORIGINS` | `["http://localhost:5173"]` | Allowed CORS origins (JSON array). A literal `"*"` is dropped; if nothing is left the default is used. The allowed methods are fixed at `GET`, `POST`, `PUT`, `DELETE` and `OPTIONS` (`PATCH` is refused). | `api/config.py`, `api/main.py` |
+| `MEMDIVER_ALLOW_INSECURE` | `false` | Lets `memdiver web` bind a non-loopback host **without** a token. It logs a loud warning. | `api/config.py`, `api/security.py` |
+| `MEMDIVER_CORS_ORIGINS` | `["http://localhost:5173"]` | Allowed CORS origins (JSON array). MemDiver drops a literal `"*"`. If nothing is left, it uses the default. The allowed methods are fixed at `GET`, `POST`, `PUT`, `DELETE` and `OPTIONS` (`PATCH` is refused). | `api/config.py`, `api/main.py` |
 | `MEMDIVER_FRONTEND_PORT` | unset (`FRONTEND_PORT`, else `5173`) | Port of the Vite dev server whose origins (`http://localhost:<port>`, `http://127.0.0.1:<port>`) the cross-site guard trusts in addition to `MEMDIVER_CORS_ORIGINS`. Not needed when going through the Vite proxy (that is same-origin). See [Security model](#security-model). | `api/security.py` |
-| `MEMDIVER_ALLOWED_HOSTS` | unset | Extra `Host` header names (comma-separated, no port) the API answers to, besides `127.0.0.1`, `localhost` and `::1`. Any other `Host` gets `421` — this defeats DNS rebinding. A non-loopback `MEMDIVER_HOST` that passed the bind guardrail is added automatically; set this when you reach the server by a different name (e.g. bound to `0.0.0.0`). `*` disables the check (not recommended). See [Security model](#security-model). | `api/config.py`, `api/security.py` |
-| `MEMDIVER_ALLOWED_ROOTS` | unset (unrestricted) | **Opt-in read-path sandbox.** `os.pathsep`-separated directories (`:` on macOS/Linux, `;` on Windows). When set, every client-supplied read path must resolve (symlinks followed) inside one of them, the upload dir, the dataset root, `<memdiver home>`, a file-browser favourite, the server's startup working directory, or the system temp dir (`$TMPDIR`); anything else gets `403`. MCP tool arguments, MCP resources and saved sessions are checked too, and MCP output paths are then confined to `<memdiver home>` + the upload dir. The file browser's "up" stops at the boundary. See [Read sandbox](sandbox.md). | `api/config.py`, `api/path_policy.py`, `core/path_sandbox.py` |
+| `MEMDIVER_ALLOWED_HOSTS` | unset | Extra `Host` header names (comma-separated, no port) the API answers to, besides `127.0.0.1`, `localhost` and `::1`. Any other `Host` gets `421` This defeats DNS rebinding. MemDiver adds a non-loopback `MEMDIVER_HOST` that passed the bind guardrail automatically. Set this variable when you reach the server by a different name (e.g. bound to `0.0.0.0`). `*` disables the check (not recommended). See [Security model](#security-model). | `api/config.py`, `api/security.py` |
+| `MEMDIVER_ALLOWED_ROOTS` | unset (unrestricted) | **Opt-in read-path sandbox.** `os.pathsep`-separated directories (`:` on macOS/Linux, `;` on Windows). When set, every client-supplied read path must resolve (symlinks followed) inside one of them, the upload dir, the dataset root, `<memdiver home>`, a file-browser favourite, the server's startup working directory, or the system temp dir (`$TMPDIR`). Any other path gets `403`. MCP tool arguments, MCP resources and saved sessions are checked too, and MCP output paths are then confined to `<memdiver home>` + the upload dir. The file browser's "up" stops at the boundary. See [Read sandbox](sandbox.md). | `api/config.py`, `api/path_policy.py`, `core/path_sandbox.py` |
 | `MEMDIVER_WEB_GRACEFUL_TIMEOUT_S` | `10` | Seconds uvicorn may spend draining open connections on shutdown (`timeout_graceful_shutdown`). Without a bound, a parked progress WebSocket would make Ctrl-C hang. | `api/config.py`, `cli/dataset.py` |
 | `MEMDIVER_DATASET_ROOT` | `""` | Dataset loaded into the tool session at startup. When unset, `dataset_root` is read from the file named by `MEMDIVER_CONFIG_PATH`. An unusable root is logged and ignored. | `api/config.py`, `api/main.py` |
 | `MEMDIVER_CONFIG_PATH` | `config.json` (relative to the server's working directory) | The repo-level `config.json` that `dataset_root` falls back to. Not the user-local prefs file. | `api/config.py` |
 | `MEMDIVER_SESSION_DIR` | `<memdiver home>/sessions` | Where `.memdiver` session snapshots are listed, saved, loaded and deleted. | `api/config.py`, `api/routers/sessions.py` |
 | `MEMDIVER_UPLOAD_DIR` | unset (chosen in the UI) | Root for uploaded captures (`pcaps/`) and imported dumps (`imports/`), and the containment root for server-side writes. Pins the value and makes the UI control read-only. | `api/config.py`, `api/routers/settings.py` |
-| `MEMDIVER_ORACLE_DIR` | unset (oracles disabled) | Directory BYO oracles are stored in and executed from. Pins the value; the UI can no longer change it. | `api/config.py`, `api/routers/oracles.py` |
+| `MEMDIVER_ORACLE_DIR` | unset (oracles disabled) | Directory BYO oracles are stored in and executed from. Pins the value. The UI can no longer change it. | `api/config.py`, `api/routers/oracles.py` |
 | `MEMDIVER_TASK_ROOT` | `~/.memdiver/tasks` | Where pipeline task records (`<id>/record.json`) and artifacts are written. Note: built from `Path.home()`, so it does not follow `XDG_DATA_HOME`. | `api/config.py`, `api/main.py` |
 | `MEMDIVER_TASK_QUOTA_BYTES` | `5368709120` (5 GiB) | Aggregate size cap for the task artifact store. | `api/config.py`, `api/main.py` |
 | `MEMDIVER_PIPELINE_MAX_WORKERS` | `2` | Worker processes in the pipeline task manager's process pool. | `api/config.py`, `api/main.py` |
-| `MEMDIVER_PCAP_QUOTA_BYTES` | `5368709120` (5 GiB) | Aggregate cap for `upload_dir/pcaps`; oldest captures are pruned first. `<= 0` disables pruning. | `api/config.py`, `api/routers/pcaps.py` |
+| `MEMDIVER_PCAP_QUOTA_BYTES` | `5368709120` (5 GiB) | Aggregate cap for `upload_dir/pcaps`. MemDiver prunes the oldest captures first. `<= 0` disables pruning. | `api/config.py`, `api/routers/pcaps.py` |
 | `MEMDIVER_DUMP_QUOTA_BYTES` | `5368709120` (5 GiB) | Aggregate cap for imported dumps (`upload_dir/imports`, or `<memdiver home>/imports` when no upload dir is chosen). `<= 0` disables pruning. | `api/config.py`, `api/routers/dumps.py` |
 | `MEMDIVER_FRONTEND_DIST` | `<package>/frontend/dist` | Directory the prebuilt React bundle is served from, for packaged or relocated installs. Read directly from the environment (not via `.env`). | `api/frontend_build.py` |
 
 `Settings` also declares `max_workers` (default `min(4, cpu_count - 1)`, at least
-1) and `db_path` (`<memdiver home>/project.duckdb`), so `MEMDIVER_MAX_WORKERS` and
-`MEMDIVER_DB_PATH` are accepted, but no code currently reads those two fields.
+1) and `db_path` (`<memdiver home>/project.duckdb`). So MemDiver accepts `MEMDIVER_MAX_WORKERS` and
+`MEMDIVER_DB_PATH`, but no code currently reads those two fields.
 Setting them has no effect.
 
 ### Analysis memory budget
@@ -56,14 +56,18 @@ analysis memory budget computed by `core/memory_budget.py`. The budget is
 
     budget = min(available_memory × 0.7, max_rss_mb, MEMDIVER_MEMORY_BUDGET_MB)
 
-where the smallest configured cap wins and an unset or non-positive cap is
-ignored. Available memory is measured with `psutil` when it is installed
-(optional, not a dependency), otherwise `/proc/meminfo` `MemAvailable` on Linux
-(lowered to the cgroup v2 `memory.max` headroom inside containers),
-`vm_stat` free + inactive + speculative + purgeable pages on macOS, and as a last
-resort total physical RAM (reported as source `total`, which overestimates what
-is free). Operations whose estimated peak exceeds the budget are refused with a
-message giving the estimate, the budget and how it was measured (error code
+The smallest configured cap wins. MemDiver ignores an unset or non-positive cap.
+MemDiver measures available memory from the first source that works:
+
+- `psutil`, when it is installed (optional, not a dependency).
+- On Linux, `/proc/meminfo` `MemAvailable` (lowered to the cgroup v2
+  `memory.max` headroom inside containers).
+- On macOS, `vm_stat` free + inactive + speculative + purgeable pages.
+- As a last resort, total physical RAM (reported as source `total`, which
+  overestimates what is free).
+
+MemDiver refuses an operation whose estimated peak exceeds the budget. The
+message gives the estimate, the budget and how it was measured (error code
 `memory_budget_exceeded`). Every interface has an explicit override that proceeds
 anyway (a warning is logged):
 
@@ -71,7 +75,7 @@ anyway (a warning is logged):
 |---|---|---|
 | CLI | `--force-memory` on `consensus`, `consensus-window`, `consensus-regions`, `analyze-candidates`, `analyze`, `batch`, `experiment`, `export --auto` | message + "Re-run with --force-memory", non-zero exit |
 | MCP | `force_memory=true` on every tool that builds a consensus | tool error with code `memory_budget_exceeded`, `estimate_bytes`, `budget_bytes` |
-| REST | `"force_memory": true` in the request body (consensus, aligned-window, regions, candidates, analysis/pipeline runs); `/api/consensus/begin` keeps `force` | HTTP 507 `{code, message, estimate_bytes, budget_bytes, ...}` |
+| REST | `"force_memory": true` in the request body (consensus, aligned-window, regions, candidates, analysis/pipeline runs). `/api/consensus/begin` keeps `force` | HTTP 507 `{code, message, estimate_bytes, budget_bytes, ...}` |
 | Web UI | "Run anyway" in the memory-budget dialog (re-sends with `force_memory: true`) | dialog with estimate vs budget |
 | Python | `force=True` on the app/engine builders | `CapabilityError` (PRECONDITION) |
 
@@ -149,16 +153,16 @@ file does not apply to them.
 | `MEMDIVER_ORACLE_SANDBOX_MEM` | `2147483648` (2 GiB) | `RLIMIT_AS` for that probe subprocess (Unix, best effort). | `engine/oracle.py` |
 | `MEMDIVER_VOL3_BIN` | unset | Explicit `vol` / `vol.py` launcher used to run emitted Volatility 3 plugins. Checked before `vol` and `vol.py` on `PATH`. A `vol_bin` parameter on a request beats it. | `engine/vol3_subproc.py` |
 | `MEMDIVER_VOL3_PYTHON` | unset | Interpreter that runs a `vol.py` script (the checkout's own venv). Unset means MemDiver's own interpreter, with a warning. A `vol_python` parameter beats it. | `engine/vol3_subproc.py` |
-| `MEMDIVER_MCP_RESULT_BUDGET` | unset (off) | Opt-in cap in bytes (min 1024) on each MCP tool result; larger results are truncated with a `_result_budget` marker. See [](mcp_reference.md). | `mcp_server/result_budget.py` |
-| `MEMDIVER_AGENT_BACKEND` | `sdk` | Backend of the in-UI agent chat: `sdk` (real model of the selected provider, needs `memdiver[agent]` and server-side credentials), `scripted` (no model, demo/test, through the Claude runtime) or `scripted-compat` (no model, demo/test, through the OpenAI-compatible loop; needs neither the SDK nor `openai`). See [](agent_chat.md). | `api/services/agent_chat.py` |
-| `MEMDIVER_AGENT_SCRIPT` | unset | Script JSON (`{"turns": [[step, ...], ...]}`) played by the `scripted` and `scripted-compat` agent backends; required for them. | `api/services/agent_chat.py` |
-| `OPENAI_API_KEY` | unset | API key of the agent chat's `openai` provider; the provider is unavailable without it. Never sent to the browser or the MCP child. | `app/agent_chat/providers.py` |
-| `DEEPSEEK_API_KEY` | unset | API key of the agent chat's `deepseek` provider; the provider is unavailable without it. Never sent to the browser or the MCP child. | `app/agent_chat/providers.py` |
+| `MEMDIVER_MCP_RESULT_BUDGET` | unset (off) | Opt-in cap in bytes (min 1024) on each MCP tool result. MemDiver truncates larger results and adds a `_result_budget` marker. See [](mcp_reference.md). | `mcp_server/result_budget.py` |
+| `MEMDIVER_AGENT_BACKEND` | `sdk` | Backend of the in-UI agent chat: `sdk`, `scripted` or `scripted-compat`. `sdk` uses the real model of the selected provider and needs `memdiver[agent]` and server-side credentials. `scripted` uses no model (demo/test) and runs through the Claude runtime. `scripted-compat` uses no model (demo/test), runs through the OpenAI-compatible loop and needs neither the SDK nor `openai`. See [](agent_chat.md). | `api/services/agent_chat.py` |
+| `MEMDIVER_AGENT_SCRIPT` | unset | Script JSON (`{"turns": [[step, ...], ...]}`) played by the `scripted` and `scripted-compat` agent backends. These backends require it. | `api/services/agent_chat.py` |
+| `OPENAI_API_KEY` | unset | API key of the agent chat's `openai` provider. Without it, the provider is unavailable. Never sent to the browser or the MCP child. | `app/agent_chat/providers.py` |
+| `DEEPSEEK_API_KEY` | unset | API key of the agent chat's `deepseek` provider. Without it, the provider is unavailable. Never sent to the browser or the MCP child. | `app/agent_chat/providers.py` |
 | `VLLM_API_KEY` | unset | Optional API key for the agent chat's `vllm` provider (`http://127.0.0.1:8000/v1`), when the vLLM server was started with `--api-key`. | `app/agent_chat/providers.py` |
-| `MEMDIVER_AGENT_OPENAI_BASE_URL` | unset | Base URL of the agent chat's `custom` OpenAI-compatible provider (e.g. `http://gpu-box:8000/v1`); the provider is only offered when this is set. Server-side only: the browser can never set a URL, because the server attaches the API key to it. | `app/agent_chat/providers.py` |
+| `MEMDIVER_AGENT_OPENAI_BASE_URL` | unset | Base URL of the agent chat's `custom` OpenAI-compatible provider (e.g. `http://gpu-box:8000/v1`). MemDiver offers the provider only when this is set. Server-side only: the browser can never set a URL, because the server attaches the API key to it. | `app/agent_chat/providers.py` |
 | `MEMDIVER_AGENT_OPENAI_API_KEY` | unset | Optional API key sent to `MEMDIVER_AGENT_OPENAI_BASE_URL`. | `app/agent_chat/providers.py` |
 | `MEMDIVER_DATASET_ROOT` | unset | Also read by the Marimo notebook app (`run.py`) to preselect a dataset. | `run.py` |
-| `MEMDIVER_LANG` | `en` | Locale of the Marimo UI strings (`ui/locales/<lang>.json`); anything after a `.` is dropped (`de.UTF-8` → `de`). Unknown locales fall back to `en`. Does not affect the React web UI. | `ui/locales.py` |
+| `MEMDIVER_LANG` | `en` | Locale of the Marimo UI strings (`ui/locales/<lang>.json`). MemDiver drops anything after a `.` (`de.UTF-8` → `de`). Unknown locales fall back to `en`. Does not affect the React web UI. | `ui/locales.py` |
 
 Other variables that matter:
 
@@ -186,19 +190,19 @@ experiment dump driver (`core/dump_driver.py`), see
 `upload_dir` and `oracle_dir` have no silent default. Both resolve by the same
 precedence (`api/config.py`):
 
-1. `MEMDIVER_UPLOAD_DIR` / `MEMDIVER_ORACLE_DIR` from the environment or `.env`;
-2. otherwise the value saved in the user-local prefs file
-   `<memdiver home>/config.json` (`api/user_prefs.py`) — never the git-tracked
-   repo `config.json`;
-3. otherwise unconfigured (`None`).
+1. `MEMDIVER_UPLOAD_DIR` / `MEMDIVER_ORACLE_DIR` from the environment or `.env`.
+2. Otherwise, the value saved in the user-local prefs file
+   `<memdiver home>/config.json` (`api/user_prefs.py`), never the git-tracked
+   repo `config.json`.
+3. Otherwise, unconfigured (`None`).
 
 An **empty** value (`MEMDIVER_ORACLE_DIR=""`) would otherwise parse as the
-server's working directory; it is treated as unset and logged as a warning.
+server's working directory. MemDiver treats it as unset and logs a warning.
 
 When the variable is set in the environment or in `.env`, the setting is
-**pinned**: the save endpoints refuse with **409** (`… is pinned by
-MEMDIVER_…; unset it to configure the directory from the UI`), because a value
-saved to the prefs file would be shadowed by the variable forever. The status
+**pinned**. The save endpoints refuse with **409**
+(`… is pinned by MEMDIVER_…; unset it to configure the directory from the UI`). The reason: the variable
+would always shadow a value saved to the prefs file. The status
 endpoints report this as `env_pinned: true`.
 
 | | Upload directory | Oracle directory |
@@ -210,8 +214,8 @@ endpoints report this as `env_pinned: true`.
 
 `GET /api/oracles/status` always answers 200 with `enabled`, `path`, `source`
 (`"env"`, `"user_config"` or `null`), `env_pinned`, `default_path` and
-`orphans` (oracle files with no metadata; `DELETE /api/oracles/orphans` removes
-them). Enabling the oracle directory validates the path, creates it with mode
+`orphans` (oracle files with no metadata, which `DELETE /api/oracles/orphans`
+removes). Enabling the oracle directory validates the path, creates it with mode
 `0o700`, writes the prefs file and points the running registry at it — no
 restart needed. See [](../oracle/interface.md#running-oracles-from-the-web-ui).
 
@@ -221,7 +225,7 @@ restart needed. See [](../oracle/interface.md#running-oracles-from-the-web-ui).
 MEMDIVER_WEB_GRACEFUL_TIMEOUT_S`. On a normal shutdown the app's lifespan closes
 the task manager (an in-flight run still publishes its terminal event), resets
 the oracle registry and closes cached dump readers. A second Ctrl-C makes uvicorn
-skip the lifespan shutdown; `memdiver web` then tears the task manager down
+skip the lifespan shutdown. `memdiver web` then tears the task manager down
 itself so its process pool and `multiprocessing` manager child do not outlive the
 server (`cli/dataset.py:_teardown_task_manager`).
 

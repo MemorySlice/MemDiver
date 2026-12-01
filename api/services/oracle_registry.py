@@ -106,6 +106,10 @@ class OracleEntry:
     # the shipped builtin oracle module, not a file in the oracle dir, so it is
     # never written, purged, persisted or deleted -- only the entry is.
     format_kind: Optional[str] = None
+    # The sample path a format entry was added with (the sample itself is packed
+    # inline in ``config``): echoed so the UI can hand the same sample on, e.g.
+    # to the Plugin phase's export form. Display only; never re-read from disk.
+    format_sample_path: Optional[str] = None
 
     @property
     def is_format(self) -> bool:
@@ -125,6 +129,7 @@ class OracleEntry:
             "description": self.description,
             "config": dict(self.config),
             "format_kind": self.format_kind,
+            "format_sample_path": self.format_sample_path,
         }
 
 
@@ -762,6 +767,7 @@ class OracleRegistry:
             description=description,
             config=config,
             format_kind=kind,
+            format_sample_path=sample_path or None,
         )
         with self._lock:
             self._entries[entry.oracle_id] = entry

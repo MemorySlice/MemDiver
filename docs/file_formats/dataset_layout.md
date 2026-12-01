@@ -14,7 +14,7 @@ Use this directory layout for dataset and experiment workflows. To inspect a sin
           *.json / *.meta                         # optional sidecars
 ```
 
-Protocol versions recognized today: `TLS12`, `TLS13`, `SSH2`. Scenarios and libraries are free-form; MemDiver auto-discovers them by name.
+Protocol versions recognized today: `TLS12`, `TLS13`, `SSH2`. Scenarios and libraries are free-form. MemDiver auto-discovers them by name.
 
 Configure the root via `config.json` (`dataset_root` key), `MEMDIVER_DATASET_ROOT` env var, or the UI file browser. Command-line overrides: `--root` on `memdiver scan`, positional `library_dirs` on `memdiver analyze`.
 

@@ -1,24 +1,28 @@
 # MCP server quickstart
 
-Connect an MCP client to MemDiver over standard input and output (stdio)
-or server-sent events (SSE). Use the client's tool picker or `tools/list`
-to list the registered tools.
+Start the MemDiver MCP server and connect a client in 5 minutes.
+For the tool families, the prompts, the resources and the security notes, see the [MCP server hub](../user_guide/mcp_reference.md).
 
-## Stdio (default — recommended for Claude Desktop / Claude Code)
+## 1. Start the server
+
+Run this command to start the server on stdio:
 
 ```bash
 memdiver mcp
 ```
 
-## Server-Sent Events transport
+Stdio is the default transport. Claude Code and Claude Desktop use it.
+For the Server-Sent Events (SSE) transport, run `memdiver mcp --sse --port 8080`.
+
+## 2. Connect a client
+
+For Claude Code, run this command:
 
 ```bash
-memdiver mcp --sse --port 8080
+claude mcp add memdiver -- memdiver mcp
 ```
 
-## Claude Desktop / Claude Code configuration
-
-Add this block to `~/Library/Application Support/Claude/claude_desktop_config.json` (macOS) or the equivalent on your OS / editor:
+For Claude Desktop, add this block to `~/Library/Application Support/Claude/claude_desktop_config.json` (macOS) or to the equivalent file on your operating system or editor:
 
 ```json
 {
@@ -31,20 +35,10 @@ Add this block to `~/Library/Application Support/Claude/claude_desktop_config.js
 }
 ```
 
-Restart the MCP client. The MemDiver tools appear in the tool picker.
+Restart the MCP client. The MemDiver tools show in the tool picker.
 
-## Playbooks: start with `memdiver_start`
+## 3. Get the first playbook
 
-The server publishes MCP prompts: numbered, copy-able procedures that name the exact tools, the checks to make on each result, and the traps hit on real data. Fetch `memdiver_start` first (what MemDiver is, the playbook list, the resources, the conventions), then the one that fits your task: `vol3_inside_memdiver`, `vol3_plugin_dev`, `isf_workbench`, `image_to_process_keys`, `n_image_variance`, `object_model_from_keylog`, `code_evidence`. Arguments, URIs and the case resources are listed in [](../user_guide/mcp_reference.md).
-
-Working on a full memory image rather than a dump? See [](image.md), [](../user_guide/vol3.md), [](../user_guide/isf_workbench.md), [](../user_guide/keyfinders.md) and [](../user_guide/object_model.md).
-
-## Tool catalogue
-
-See [](../user_guide/mcp_reference.md) for the full list of tools, input schemas, and example prompts.
-
-## Security notes
-
-- Set `MEMDIVER_ALLOWED_ROOTS` to enable the path policy. Reads use the admitted roots. Writes use the MemDiver home and upload directory. See the [path sandbox](../user_guide/sandbox.md).
-- The MCP server is **local-only**. No authentication is performed; do not expose the SSE port to untrusted networks.
-- Tools that load user Python (`brute_force`, `n_sweep`) call through `engine.oracle.load_oracle`, which refuses world-writable paths and prints a sha256 fingerprint of the loaded oracle on stderr.
+Ask the client to get the MCP prompt `memdiver_start`.
+This prompt tells what MemDiver is and lists the other playbooks, the resources and the conventions.
+Then select the playbook for your task. The [prompt table](../user_guide/mcp_reference.md#prompts-playbooks) lists them.

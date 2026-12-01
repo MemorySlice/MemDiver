@@ -9,6 +9,7 @@ the endpoints against real files created under ``tmp_path``.
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -472,3 +473,28 @@ def test_capture_preflight_does_not_accept_raw_as_memory_slice(client, tmp_path)
     assert not checked["platform_compatible"]
     assert checked["binary_identity"] == "unverified"
     assert checked["captures"][0]["error"]
+
+
+def test_browse_sorts_before_applying_entry_limit(client, isolated_env):
+    root = isolated_env / "sort"
+    root.mkdir()
+    (root / "folder").mkdir()
+    for i in range(500):
+        file = root / f"{i:03}.msl"
+        file.write_bytes(b"x")
+        os.utime(file, (100, 100))
+    last = root / "z.msl"
+    last.write_bytes(b"xx")
+    os.utime(last, (200, 200))
+
+    for sort_by in ("size", "modified"):
+        params = {"path": str(root), "sort_by": sort_by}
+        ascending = client.get("/api/path/browse", params=params).json()["entries"]
+        assert len(ascending) == 500
+        assert [entry["name"] for entry in ascending[:2]] == ["folder", "000.msl"]
+        assert all(entry["name"] != last.name for entry in ascending)
+        descending = client.get(
+            "/api/path/browse", params={**params, "sort_order": "desc"}
+        ).json()["entries"]
+        assert [entry["name"] for entry in descending[:3]] == ["folder", "z.msl", "000.msl"]
+        assert descending[1]["modified_at"] == 200

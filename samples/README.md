@@ -1,6 +1,6 @@
 # MemDiver Samples: Quick Validation (No Download)
 
-> Quick check on the small slices committed in this folder; it runs in minutes on a fresh checkout. The full check on the reference memory images (Zenodo, [10.5281/zenodo.24723019](https://doi.org/10.5281/zenodo.24723019)) is [vol3plugins/VALIDATION.md](../vol3plugins/VALIDATION.md); the plugin reference is [vol3plugins/README.md](../vol3plugins/README.md).
+> Quick check on the small slices committed in this folder. It runs in minutes on a fresh checkout. The full check on the reference memory images (Zenodo, [10.5281/zenodo.24723019](https://doi.org/10.5281/zenodo.24723019)) is [vol3plugins/VALIDATION.md](../vol3plugins/VALIDATION.md). The plugin reference is [vol3plugins/README.md](../vol3plugins/README.md).
 
 ## Introduction
 
@@ -47,7 +47,7 @@ cd samples && shasum -a 256 -c SHA256SUMS && cd ..
 gunzip -k samples/*.msl.gz
 ```
 
-The `samples/` directory is part of the git repository only; neither the wheel nor the source distribution contains it.
+The `samples/` directory is part of the git repository only. Neither the wheel nor the source distribution contains it.
 
 Every `.msl` here carries a SHA-256 integrity chain (HashAlgo `0x01`, MSL specification Table 12) instead of the specification default BLAKE3. The Python standard library verifies SHA-256, so a bare `pip install volatility3` with no MemDiver can check the chain.
 
@@ -59,18 +59,18 @@ The expected keys were recorded by a source independent of the memory capture. `
 
 ### gocryptfs
 
-The master key of each session was recorded in the dataset run's metadata (`meta.json`) at capture time; `build_samples.py` copied it into `samples.json` and located its two copies on the Go heap. The session's vault confirms it independently: the key authenticates the first block of an encrypted file of that vault. The `.oracle` file holds the vault's `FeatureFlags` and that one block, and nothing that could be cracked (no `EncryptedKey`, no scrypt parameters).
+The master key of each session was recorded in the dataset run's metadata (`meta.json`) at capture time. `build_samples.py` copied it into `samples.json` and located its two copies on the Go heap. The session's vault confirms it independently: the key authenticates the first block of an encrypted file of that vault. The `.oracle` file holds the vault's `FeatureFlags` and that one block, and nothing that could be cracked (no `EncryptedKey`, no scrypt parameters).
 
 | Session | Cipher | PID | Master key | Key VAs |
 |---|---|---|---|---|
 | aes | aes-gcm | 65219 | `ee2813d66ee64fd0a1eb7b2efa58b92f5315fd27e6017d81693e552bf57859a2` | `0xc0000bc220`, `0xc0000bc4a0` |
 | xchacha | xchacha20-poly1305 | 65361 | `b543ae0f4605f03ad252ec5953e6ad9a434676dec4e16daffa0a29b9785afd62` | `0xc00001c2a0`, `0xc00001c520` |
 
-The tamper demo is a copy of the aes slice with the byte at file offset 778208 xor `0x01`. That byte is the first byte of the key copy at `0xc0000bc220`; the copy at `0xc0000bc4a0` is intact. The encrypted demo is the aes slice rewritten with zstd-compressed regions and AES-256-GCM container encryption under the raw 32-byte key in `gocryptfs_aes_encrypted.msl.key`.
+The tamper demo is a copy of the aes slice with the byte at file offset 778208 xor `0x01`. That byte is the first byte of the key copy at `0xc0000bc220`, and the copy at `0xc0000bc4a0` is intact. The encrypted demo is the aes slice rewritten with zstd-compressed regions and AES-256-GCM container encryption under the raw 32-byte key in `gocryptfs_aes_encrypted.msl.key`.
 
 ### SSH
 
-Each client connected to a Paramiko server whose `_compute_key` hook logged the six keys RFC 4253 derives for the session (A, B: initial IVs; C, D: encryption keys; E, F: MAC keys). Both sessions used `curve25519-sha256`, `aes256-ctr` and `hmac-sha2-256`.
+Each client connected to a Paramiko server whose `_compute_key` hook logged the six keys RFC 4253 derives for the session (A and B are the initial IVs, C and D the encryption keys, E and F the MAC keys). Both sessions used `curve25519-sha256`, `aes256-ctr` and `hmac-sha2-256`.
 
 | Key | libssh 0.10.6 (PID 15) | wolfSSH 1.4.20 (PID 15) |
 |---|---|---|
@@ -83,7 +83,7 @@ Each client connected to a Paramiko server whose `_compute_key` hook logged the 
 
 ### wireguard-go
 
-A test rig ran two `wireguard-go` 0.0.20250522 processes (Go 1.25, linux/arm64) under the Delve debugger and wrote a keylog from inside the traced process at each breakpoint. The initiator slice was taken right after it sent a rekey initiation; the PSK slice is a responder configured with a `PresharedKey` (32 bytes from `openssl rand`), taken right after it created the handshake response. `samples.json` stores the keys as hex; the plugin prints them in WireGuard's base64, which the table also shows.
+A test rig ran two `wireguard-go` 0.0.20250522 processes (Go 1.25, linux/arm64) under the Go debugger `dlv` and wrote a keylog from inside the traced process at each breakpoint. The initiator slice was taken right after it sent a rekey initiation. The PSK slice is a responder configured with a `PresharedKey` (32 bytes from `openssl rand`), taken right after it created the handshake response. `samples.json` stores the keys as hex. The plugin prints them in WireGuard's base64, which the table also shows.
 
 | Slice | Key | Hex (samples.json) | Base64 |
 |---|---|---|---|
@@ -105,7 +105,7 @@ A test rig ran two `wireguard-go` 0.0.20250522 processes (Go 1.25, linux/arm64) 
 
 ### Preparation
 
-`pip install "memdiver[vol]"` installs MemDiver and Volatility 3 (2.27 or later, below 3). `memdiver vol3 plugin-dir` prints the installed plugin directory. `-p` takes several directories separated by `;` on every OS; the synthesized gocryptfs plugin lives in `samples/plugins`. Run every command from the repository root after the `gunzip` step above.
+`pip install "memdiver[vol]"` installs MemDiver and Volatility 3 (2.27 or later, below 3). `memdiver vol3 plugin-dir` prints the installed plugin directory. `-p` takes several directories separated by `;` on every OS. The synthesized gocryptfs plugin lives in `samples/plugins`. Run every command from the repository root after the `gunzip` step above.
 
 ```bash
 # Plugin directories: MemDiver's plugins plus the synthesized gocryptfs plugin
@@ -307,7 +307,7 @@ KeyOffset	KeyHex	KeyEntropy	KeyLength	PatternOffset	StaticRatio	Proven	Detail	Sc
 0xc00001c520	b543ae0f4605f03ad252ec5953e6ad9a434676dec4e16daffa0a29b9785afd62	4.875	32	0xc00001c4e0	0.8	oracle:gocryptfs-gcm	via anchor; xchacha block 0 authenticated	msl:65361
 ```
 
-On the tamper demo the flipped copy fails the oracle. By default the plugin prints proven rows only; `--show-unverified` adds the rejected candidate:
+On the tamper demo the flipped copy fails the oracle. By default the plugin prints proven rows only. `--show-unverified` adds the rejected candidate:
 
 ```bash
 # Run the plugin on the tamper demo and show the rejected candidate
@@ -328,7 +328,7 @@ The built-in `memdiver.gocryptfs.GocryptfsKeys` plugin returns no rows on these 
 
 ### Encrypted .msl
 
-The encrypted demo opens only with its key. MemDiver's reader takes the key file from `MEMDIVER_MSL_KEY_FILE`; the rows equal those of the plaintext slice:
+The encrypted demo opens only with its key. MemDiver's reader takes the key file from `MEMDIVER_MSL_KEY_FILE`. The rows equal those of the plaintext slice:
 
 ```bash
 # Run the plugin on the encrypted demo with its key file
@@ -425,7 +425,7 @@ PID	Process	Kind	Key	Peer	Slot	LocalIndex	RemoteIndex	Address	Copies	Proven	Loca
 42	-	receive	XUTHYYJtspIy4Yzi7Bmk0qmyZwkwhl4Z8VPtXBi93oY=	UJl98VTBSou+J0yZzIuyij9/H2N7LNyXdW5VcAuCME8=	current	0x3d116496	0x36aa5c6f	0x400050c2a0	1	oracle:packet-residue	device_backpointer	msl:42	O_pkt(recv+send); recv: ciphertext counter=3 va=0x4000438000 copies=2 receiver_index 0x3d116496 (receiver-index); Keypair 0x4000182488 slot current, initiator True
 ```
 
-On the PSK responder the plugin reports four keys. The preshared key is an input of the responder's chaining key: recomputing that chaining key from the ephemeral and the PSK gives the value in memory, so both carry `oracle:noise-chaining-key`. `--export keylog` writes `wireguard_go.keylog` in Wireshark's WireGuard key log format, plus `wireguard_go.wg-transport.json`; `--export showconf` writes a `wg showconf` file instead.
+On the PSK responder the plugin reports four keys. The preshared key is an input of the responder's chaining key: recomputing that chaining key from the ephemeral and the PSK gives the value in memory, so both carry `oracle:noise-chaining-key`. `--export keylog` writes `wireguard_go.keylog` in Wireshark's WireGuard key log format, plus `wireguard_go.wg-transport.json`. `--export showconf` writes a `wg showconf` file instead.
 
 ```bash
 # Extract the PSK responder's keys and write a Wireshark keylog to out/
@@ -475,7 +475,7 @@ KeyOffset	KeyHex	KeyEntropy	KeyLength	PatternOffset	StaticRatio	Proven	Detail	Sc
 WARNING  volatility3.plugins.memdiver_gocryptfs: oracle gocryptfs-gcm proves keys with pure-Python crypto (correct but slower); pip install cryptography or pycryptodome to speed it up
 ```
 
-The WARNING goes to stderr; the result is the same. `volatility3[full]` brings `pycryptodome`, which the oracle uses when present. On the bare install `msl.verify` gives `valid` on every intact slice and `tampered` on the tamper demo, `memdiver.ssh.SSHKeys` and `memdiver.wireguard_go.WireGuardGo` print the same rows as above, and each run takes 0.4 to 1.2 s.
+The WARNING goes to stderr, but the result is the same. `volatility3[full]` brings `pycryptodome`, which the oracle uses when present. On the bare install `msl.verify` gives `valid` on every intact slice and `tampered` on the tamper demo, `memdiver.ssh.SSHKeys` and `memdiver.wireguard_go.WireGuardGo` print the same rows as above, and each run takes 0.4 to 1.2 s.
 
 ```bash
 # Tamper evidence without MemDiver
@@ -491,7 +491,7 @@ summary	N/A	N/A	extension segments	N/A	0/0 verified	0 trailing byte(s)
 summary	N/A	N/A	verdict	N/A	tampered	Hash mismatch at block 0x4401DC0: expected 08d09336a8aad04d..., got 400a8b2c77d85e78...; EoC FileHash mismatch: stored 67a4685d689eb835... does not cover the bytes before the EoC block
 ```
 
-Some inputs and plugins need MemDiver. The slim reader refuses the encrypted demo even with `MEMDIVER_MSL_KEY_FILE` set (`the standard library cannot decrypt it; pip install memdiver`). A BLAKE3 chain, the specification default for new captures, gives `not verified` in `msl.verify`. `memdiver.discover`, `memdiver.extract` and `memdiver.sibling_diff` import MemDiver; on a bare install `memdiver.discover` prints one `refused memdiver_not_installed` row.
+Some inputs and plugins need MemDiver. The slim reader refuses the encrypted demo even with `MEMDIVER_MSL_KEY_FILE` set (`the standard library cannot decrypt it; pip install memdiver`). A BLAKE3 chain, the specification default for new captures, gives `not verified` in `msl.verify`. `memdiver.discover`, `memdiver.extract` and `memdiver.sibling_diff` import MemDiver. On a bare install `memdiver.discover` prints one `refused memdiver_not_installed` row.
 
 Volatility 3 2.28.2 gives the same rows as 2.27.0 for the synthesized plugin, `msl.verify` and `memdiver.ssh.SSHKeys`.
 
@@ -530,7 +530,7 @@ The tables compare the ground truth from `samples.json` with the plugin output a
 
 ### wireguard-go
 
-The extracted keys are base64; the expected values are the hex keys of `samples.json` in the same encoding (see [Ground Truth](#wireguard-go)).
+The extracted keys are base64. The expected values are the hex keys of `samples.json` in the same encoding (see [Ground Truth](#wireguard-go)).
 
 | Slice | Key | Expected | Extracted | Proof (expected = reported) | Match |
 |---|---|---|---|---|---|
@@ -556,7 +556,7 @@ A matching table shows that the plugin found the recorded key. Putting the key t
 
 ### Decrypting a gocryptfs Vault Block
 
-The `.oracle` file of the aes session carries the header and first block of one file from the session's vault. gocryptfs derives the content key from the master key with HKDF-SHA256 and encrypts each 4 KiB block with AES-256-GCM; the block number and the file ID are the associated data. The following script decrypts that block with a master key given on the command line. It needs the `cryptography` package, which MemDiver installs.
+The `.oracle` file of the aes session carries the header and first block of one file from the session's vault. gocryptfs derives the content key from the master key with HKDF-SHA256 and encrypts each 4 KiB block with AES-256-GCM. The block number and the file ID are the associated data. The following script decrypts that block with a master key given on the command line. It needs the `cryptography` package, which MemDiver installs.
 
 ```python
 # decrypt_block.py: decrypt block 0 of the file in a MemDiver gocryptfs oracle sample (aes-gcm vaults)
@@ -631,11 +631,11 @@ tshark -r samples/wg_responder_20261112_124707.pcap -Y 'wg.type==4' -T fields -e
 Wireshark takes WireGuard keys in two places, both under Edit, then Preferences, then Protocols, then WireGuard:
 
 - "WireGuard static keys", Edit: a table with one row per static key. Add the `LOCAL_STATIC_PRIVATE_KEY` of the key log as type `Private` and the `REMOTE_STATIC_PUBLIC_KEY` as type `Public`.
-- "Key log filename": the key log written by the plugin, `out/psk/wireguard_go.keylog`. The ephemeral private key and the preshared key are accepted only here; Wireshark needs both to derive the transport keys of this handshake.
+- "Key log filename": the key log written by the plugin, `out/psk/wireguard_go.keylog`. The ephemeral private key and the preshared key are accepted only here, and Wireshark needs both to derive the transport keys of this handshake.
 
 ![Figure 3: WireGuard key configuration in Wireshark](figures/03_wireguard_prefs_keys.png)
 
-*Figure 3: The WireGuard preferences with the static keys table open (framed) and the key log file set. Each entry is one key extracted by `memdiver.wireguard_go`: the static private key and the peer's public key in the table; the ephemeral private key and the preshared key in the key log.*
+*Figure 3: The WireGuard preferences with the static keys table open (framed) and the key log file set. Each entry is one key extracted by `memdiver.wireguard_go`: the static private key and the peer's public key in the table, and the ephemeral private key and the preshared key in the key log.*
 
 On the command line the same settings are `-o 'uat:wg_keys:"Private","iLBmCeE9EhgXWtUQNDfUSY7QG3Nc7VPeMp2fhBPATWE="'` and `-o wg.keylog_file:out/psk/wireguard_go.keylog`. The key log alone is enough, since it also carries both static keys.
 
@@ -775,7 +775,7 @@ The receiver index of the send direction (`0x36AA5C6F`) and of the receive direc
 
 *Figure 6: The pcapng written by `--dump-pcap`. These packets were not captured on a network: they are plaintext copies found in the process memory, each followed by the WireGuard message it came from, with synthetic addresses (192.0.2.11, 192.0.2.12) and timestamps.*
 
-The SSH plugin does the same for SSH binary packets. The libssh sample has no wire capture, so the packets recovered from memory are the only traffic shown here; [entry 1 of the full validation guide](../vol3plugins/VALIDATION.md#1-ssh-session-keys-memdiverssh) decrypts a wire capture with the Wireshark SSH key log that `--export wireshark` writes (`<KEXINIT cookie> SHARED_SECRET <K>`).
+The SSH plugin does the same for SSH binary packets. The libssh sample has no wire capture, so the packets recovered from memory are the only traffic shown here. [Entry 1 of the full validation guide](../vol3plugins/VALIDATION.md#1-ssh-session-keys-memdiverssh) decrypts a wire capture with the Wireshark SSH key log that `--export wireshark` writes (`<KEXINIT cookie> SHARED_SECRET <K>`).
 
 ```bash
 # Prove the libssh keys, write a Wireshark SSH key log and the tag-verified packets
@@ -817,13 +817,13 @@ tshark -r out/ssh_residue.pcapng
 
 ![Figure 7: SSH packets recovered from libssh memory](figures/07_ssh_residue_exit_status.png)
 
-*Figure 7: The SSH pcapng written by `--dump-pcap`, packet 4 expanded. The packets are plaintext copies found in the libssh process memory, not a network capture; addresses, timestamps and the two identification strings are synthetic. The Channel Request carries `exit-status`, the remote command's exit code.*
+*Figure 7: The SSH pcapng written by `--dump-pcap`, packet 4 expanded. The packets are plaintext copies found in the libssh process memory, not a network capture. Addresses, timestamps and the two identification strings are synthetic. The Channel Request carries `exit-status`, the remote command's exit code.*
 
 ---
 
 ## Reproducing with MemDiver
 
-The synthesized gocryptfs plugin did not come from a known key. MemDiver finds the key by comparing captures of different sessions and testing the candidates against the vault oracle; it then turns the proven key into the plugin. This section repeats both steps on the two gocryptfs slices.
+The synthesized gocryptfs plugin did not come from a known key. MemDiver finds the key by comparing captures of different sessions and testing the candidates against the vault oracle. It then turns the proven key into the plugin. This section repeats both steps on the two gocryptfs slices.
 
 ### Blind Key Recovery
 
@@ -869,11 +869,11 @@ The offsets are positions in the 68 MiB heap arena: 770592 is `0xc0000bc220` and
 
 *Figure 8: The pipeline run on the two gocryptfs slices: verdict Recovered, two hits verified by the vault oracle, both the aes master key.*
 
-The emitted plugin `out/pipeline/emit_plugin/memdiver_plugin.py` proves its own rows (`template=proven`, 4 proven hits: two key copies in each capture). The aes key is the brute-force hit; the xchacha key is found at the same anchor and proven from that session's memory by `hkdf-sha256` derived state. Repeating `--oracle-sample` with `samples/gocryptfs_xchacha.oracle` proves the xchacha key with the vault oracle instead. `summary.emit.keys` in the JSON names the proof of each capture's key.
+The emitted plugin `out/pipeline/emit_plugin/memdiver_plugin.py` proves its own rows (`template=proven`, 4 proven hits: two key copies in each capture). The aes key is the brute-force hit. The xchacha key is found at the same anchor and proven from that session's memory by `hkdf-sha256` derived state. Repeating `--oracle-sample` with `samples/gocryptfs_xchacha.oracle` proves the xchacha key with the vault oracle instead. `summary.emit.keys` in the JSON names the proof of each capture's key.
 
 ### From the Proven Key to a Self-Proving Plugin
 
-`memdiver vol3 synthesize` takes the captures, one key per capture and one oracle sample per capture, and renders a Volatility 3 plugin that locates the key by the bytes around it and proves it with the inlined oracle. It runs the new plugin on the training captures and prints the result (`proven=True`, 4 proven hits: two key copies in each capture). The keys are read from stdin; here they are the keys from `samples.json`, which the blind run above recovers for the aes session.
+`memdiver vol3 synthesize` takes the captures, one key per capture and one oracle sample per capture, and renders a Volatility 3 plugin that locates the key by the bytes around it and proves it with the inlined oracle. It runs the new plugin on the training captures and prints the result (`proven=True`, 4 proven hits: two key copies in each capture). The keys are read from stdin. Here they are the keys from `samples.json`, which the blind run above recovers for the aes session.
 
 ```bash
 # Create the case that receives the plugin
@@ -912,6 +912,10 @@ KeyOffset	KeyHex	KeyEntropy	KeyLength	PatternOffset	StaticRatio	Proven	Detail	Sc
 
 The whole chain (blind recovery with plugin emission, synthesis, a vol run) takes about 15 s on these samples.
 
+### In the Web UI
+
+The web UI runs the same chain with clicks only: a key hunt over the two gocryptfs slices, the built-in `gocryptfs-gcm` format oracle, the emitted plugin and a `vol` run from the Plugin tab. Both master keys match `samples.json`. The steps and figures are in [Reproduce with the web UI](../vol3plugins/VALIDATION.md#9-reproduce-with-the-web-ui).
+
 ### Limitations
 
 - `pipeline run` emits a self-proving plugin only with a first-party format oracle (`--oracle-kind`) and at least two captures that hold a key. Otherwise the default `--template auto` emits the oracle-less anchor plugin, whose rows are `unverified`, and records the cause under `pipeline.emit.anchor_fallback`.
@@ -925,7 +929,7 @@ The whole chain (blind recovery with plugin emission, synthesis, a vol run) take
 
 ### gocryptfs slices
 
-`memslicer`, MemDiver's companion live-process acquisition tool, attached to a running `gocryptfs` 2.4.0 daemon (`/usr/bin/gocryptfs`, Go) on Linux x86_64 and wrote one `.msl` per session, about 110 regions and 210 MB each. The two sessions are `run_0001` (aes-gcm) and `run_0002` (xchacha20-poly1305) of a 95-session gocryptfs dataset. The capture does not record the kernel version; a process slice holds only the process's own address space.
+`memslicer`, MemDiver's companion live-process acquisition tool, attached to a running `gocryptfs` 2.4.0 daemon (`/usr/bin/gocryptfs`, Go) on Linux x86_64 and wrote one `.msl` per session, about 110 regions and 210 MB each. The two sessions are `run_0001` (aes-gcm) and `run_0002` (xchacha20-poly1305) of a 95-session gocryptfs dataset. The capture does not record the kernel version, and a process slice holds only the process's own address space.
 
 `build_samples.py` cut each capture down with `memdiver.msl.importer.import_msl_passthrough(..., materialize=True)` and a region selection that keeps exactly the regions containing the key, the Go heap arena. Nothing inside a region changes. The process identity, module list and End-of-Capture blocks are copied, a VAS map of all original regions is added, and an import provenance block records the selection. The same script wrote the oracle samples (`FeatureFlags` of `gocryptfs.conf` plus the first block of one content file), the tamper demo, the encrypted demo, the synthesized plugin and `samples.json`, and rewrites `SHA256SUMS` last.
 
@@ -939,11 +943,11 @@ python samples/build_samples.py --derived
 
 ### SSH slices
 
-A throwaway Docker rig (linux/arm64) ran each client against a Paramiko server whose `_compute_key` hook logged the six keys of the session. The client ran one command and stayed idle; then `memslicer acquire <pid> -b gdb --scope heap,stack` (memslicer 0.5.2) captured it. The rig's login is a demo `testuser`/`password` pair that exists nowhere else. The SSH slices have no build script; they are memslicer captures.
+A throwaway Docker rig (linux/arm64) ran each client against a Paramiko server whose `_compute_key` hook logged the six keys of the session. The client ran one command and stayed idle. Then `memslicer acquire <pid> -b gdb --scope heap,stack` (memslicer 0.5.2) captured it. The rig's login is a demo `testuser`/`password` pair that exists nowhere else. The SSH slices have no build script. They are memslicer captures.
 
 ### wireguard-go slices
 
-A Docker rig (linux/arm64) ran two `wireguard-go` processes under Delve. At each lifecycle breakpoint it wrote a flat process dump with a maps sidecar and the keylog from inside the process. The build scripts convert one dump with `msl.importer.import_regioned_raw` and keep, with a region selection, the Go heap arena at `0x4000000000` that holds every key, byte for byte.
+A Docker rig (linux/arm64) ran two `wireguard-go` processes under the Go debugger `dlv`. At each lifecycle breakpoint it wrote a flat process dump with a maps sidecar and the keylog from inside the process. The build scripts convert one dump with `msl.importer.import_regioned_raw` and keep, with a region selection, the Go heap arena at `0x4000000000` that holds every key, byte for byte.
 
 | Slice | Source run | Dump | Handshake state |
 |---|---|---|---|
@@ -958,7 +962,7 @@ MEMDIVER_WG_GO_CORPUS=/abs/WireGuard/archive python samples/build_wireguard_go_p
 
 ### Integrity chain
 
-The slices were first written with a BLAKE3 chain. `rechain_msl.py` re-chained them to SHA-256 so that a bare Volatility 3 can verify them. It verifies the input chain first and refuses a broken file, because re-chaining would launder tampering. Only the header's HashAlgo byte, the PrevHash of each block and the End-of-Capture FileHash change; every captured page stays byte-identical. The output is verified with MemDiver and with the slim reader. The build scripts now write SHA-256 directly.
+The slices were first written with a BLAKE3 chain. `rechain_msl.py` re-chained them to SHA-256 so that a bare Volatility 3 can verify them. It verifies the input chain first and refuses a broken file, because re-chaining would launder tampering. Only the header's HashAlgo byte, the PrevHash of each block and the End-of-Capture FileHash change. Every captured page stays byte-identical. The output is verified with MemDiver and with the slim reader. The build scripts now write SHA-256 directly.
 
 ```bash
 # Re-chain a plaintext .msl under SHA-256, in place
@@ -967,4 +971,4 @@ python samples/rechain_msl.py --algo sha256 samples/ssh_libssh_client.msl
 
 ### Automated checks
 
-`make validate` runs the sample checks of this guide as part of the project's test suite; for the samples it needs no environment variable. `MEMDIVER_VOL3_ALT_VOL_PY` points it at a second Volatility 3 tree's `vol.py` to repeat every check on that version, and `MEMDIVER_VOL3_BARE_VOL` at a bare `vol` (as above) for the bare-install checks.
+`make validate` runs the sample checks of this guide as part of the project's test suite. For the samples it needs no environment variable. `MEMDIVER_VOL3_ALT_VOL_PY` points it at a second Volatility 3 tree's `vol.py` to repeat every check on that version, and `MEMDIVER_VOL3_BARE_VOL` at a bare `vol` (as above) for the bare-install checks.
