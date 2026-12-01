@@ -10,19 +10,26 @@ MemDiver can also generate a plugin from several captures of the same program. I
 
 ## Forensic Applications
 
-| Extracted data | Forensic application |
-|---|---|
-| dm-crypt volume keys (LUKS1, LUKS2, plain, VeraCrypt) | Opening encrypted block devices without the passphrase; `dmsetup` lines and `cryptsetup` open scripts |
-| fscrypt master keys (v1) and HKDF state (v2) | Decrypting directory-level encrypted files |
-| eCryptfs per-file keys (FEK) and FEKEKs | Decrypting eCryptfs-protected home directories |
-| Kernel keyring payloads | Inventory of stored keys, including keyrings `/proc/keys` hides from root |
-| WireGuard static, preshared, ephemeral and transport keys | Wireshark decryption of captured tunnel traffic; `wg showconf` reconstruction |
-| SSH session keys (client and server) | Decryption of SSH traffic; OpenSSH keylog and Wireshark key log export |
-| OpenSSH shielded host and agent keys | Recovery of private keys as OpenSSH key files, with `SHA256:` fingerprints |
-| gocryptfs master, content and filename keys | Mounting a gocryptfs vault read-only with `-masterkey` |
-| AES and ChaCha20 keys with resident state | Protocol-blind sweep for live keys of unknown role |
-| `.msl` integrity chain | Detection of altered capture bytes (tamper evidence) |
-| Per-process page share classes | Identifying which pages can hold a per-session secret |
+| Extracted data | Plugin | Forensic application |
+|---|---|---|
+| dm-crypt volume keys (LUKS1, LUKS2, plain, VeraCrypt) | `linux.dmcrypt` | Opening encrypted block devices without the passphrase; `dmsetup` lines and `cryptsetup` open scripts |
+| fscrypt master keys (v1) and HKDF state (v2) | `linux.fscrypt` | Decrypting directory-level encrypted files |
+| eCryptfs per-file keys (FEK) and FEKEKs | `linux.ecryptfs` | Decrypting eCryptfs-protected home directories |
+| Kernel keyring payloads | `linux.keyring` | Inventory of stored keys, including keyrings `/proc/keys` hides from root |
+| Kernel WireGuard static, preshared, ephemeral and transport keys | `linux.wireguard` | Wireshark decryption of captured tunnel traffic; `wg showconf` reconstruction |
+| wireguard-go keys (also tailscaled, wireguard-android/apple) | `memdiver.wireguard_go` | The same for userspace WireGuard: identities, peers, PSK and memory-proven transport keys; key log export |
+| SSH session keys (client and server) | `memdiver.ssh` | Decryption of SSH traffic; OpenSSH keylog and Wireshark key log export |
+| OpenSSH shielded host and agent keys | `memdiver.ssh_hostkeys` | Recovery of private keys as OpenSSH key files, with `SHA256:` fingerprints |
+| gocryptfs master, content and filename keys | `memdiver.gocryptfs` | Mounting a gocryptfs vault read-only with `-masterkey` |
+| AES and ChaCha20 keys with resident state | `memdiver.keyscan` | Protocol-blind sweep for live keys of unknown role |
+| Keys of an application without a dedicated plugin | `memdiver.discover` | Blind key discovery over several processes or captures of one program, proven by memory-only oracles; `--synthesize-dir` writes a plugin for that program, checked on a held-out process |
+| Per-process `.msl` slices | `memdiver.extract` | Preserving the memory of selected processes from a full image as separate evidence files, each with its SHA-256 |
+| Ranked candidate regions across sibling processes | `memdiver.sibling_diff` | Narrowing down where per-session secrets live, by comparing processes of one program in one image |
+| Per-process page share classes | `memdiver.page_sharing` | Identifying which pages can hold a per-session secret |
+| Private copies of code pages | `memdiver.page_sharing --patched-code` | Detecting code modified in place in a running process (hooks, injected patches) |
+| `.msl` integrity chain | `msl.verify` | Detection of altered capture bytes (tamper evidence) |
+
+The `memdiver.*` process plugins `ssh`, `ssh_hostkeys`, `wireguard_go`, `gocryptfs`, `keyscan`, `extract` and `discover` also run on Windows x64 full images (select the process with `--pid` or `--comm`, e.g. `--comm ssh.exe`) and on `.msl` slices; see the **Input** column of the [Plugin Overview](#plugin-overview).
 
 ## Plugin Overview
 
