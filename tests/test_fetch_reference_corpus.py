@@ -101,6 +101,7 @@ def test_record_id_accepts_id_url_and_doi():
     assert fetch.record_id("1234567") == "1234567"
     assert fetch.record_id("https://zenodo.org/records/1234567") == "1234567"
     assert fetch.record_id("https://doi.org/10.5281/zenodo.1234567") == "1234567"
+    assert fetch.record_id("10.5281/zenodo.24723019") == "24723019"
     for bad in ("", "not-a-record"):
         with pytest.raises(fetch.FetchError):
             fetch.record_id(bad)

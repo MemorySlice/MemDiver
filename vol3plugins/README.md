@@ -1,12 +1,22 @@
 # MemDiver Volatility 3 Plugins
 
-Volatility 3 plugins for inspecting Linux and Windows memory images and MemDiver Memory Slices (`.msl`).
+Cryptographic key recovery, verification, and plugin synthesis for Linux and Windows memory images and Memory Slices (`.msl`).
 
-## Abstract
 
-The plugins recover cryptographic keys from kernel and process memory. Each key row gives the result of a verification check, called an *oracle*. Depending on the plugin, the check uses a stored key digest, an authentication tag, a decrypted filesystem structure, or cryptographic state found in the capture. The [output format](#output-format) explains when a row is marked proven, unverified, or rejected.
+## Overview
 
-MemDiver can also generate a plugin from several captures of the same program. It uses bytes that stay constant between runs to locate candidate keys and an oracle to check them. A held-out capture is a separate input reserved for testing the generated plugin. The [Memory Slice paper](https://doi.org/10.1145/3848418) describes the format and the original synthesis method.
+The plugins recover cryptographic keys from kernel and process memory. Supported targets include encrypted volumes and filesystems, SSH, and WireGuard. For each candidate, the output reports the verification status and explains which check passed or failed, or why verification was not possible. 
+Verification checks, called *oracles*, use evidence such as stored key digests, authentication tags, decrypted filesystem structures, or cryptographic relationships within the capture. 
+The [output format](#output-format) explains when candidates are marked proven, unverified, or rejected.
+
+MemDiver can also discover keys without knowing their values in advance. It uses differential memory analysis to identify candidates across process dumps of the same program or multiple instances within one memory image. An oracle checks these candidates. 
+MemDiver then uses the verified key locations to learn stable byte patterns or pointer paths and generate a reusable Volatility 3 plugin. The generated plugin uses these patterns or paths to locate candidates in subsequent captures and an oracle to verify them. It can be tested on a separate process or capture that was not used to learn those patterns or paths.
+
+The [bundled samples](../samples/README.md) provide runnable examples with reference keys. The [validation guide](VALIDATION.md) documents key verification, decryption examples, and tests of generated plugins on held-out inputs.
+
+
+The [Memory Slice paper](https://doi.org/10.1145/3848418) describes the format and the original synthesis method which has since then evolved.
+
 
 ## Forensic Applications
 
@@ -74,10 +84,13 @@ Volatility lists 22 plugin classes and the suite includes two stackers. In the t
 
 ### Stackers
 
+A stacker is a Volatility 3 automagic that recognises an input file when `vol` opens it and builds the translation layers on top of it, so every plugin reads the file as ordinary memory without extra options. The [MSL layer guide](../docs/vol3/MSL_LAYER.md) describes the `.msl` stacker and the [upstream notes](../docs/vol3/UPSTREAM.md) the LA57 stacker; the [Volatility 3 basics](https://volatility3.readthedocs.io/en/latest/basics.html) explain layers and automagic in general.
+
 | Stacker | Purpose |
 |---|---|
 | `MslStacker` | Stacks a `.msl` file as the primary layer, so any plugin reads it like memory |
 | `LinuxLA57IntelStacker` | 5-level paging (LA57) for x86_64 Linux images; used when Volatility lacks an LA57 layer |
+
 
 ## Requirements
 
@@ -108,6 +121,7 @@ vol -p MemDiver/vol3plugins -f memory.lime linux.dmcrypt
 ```
 
 The bundled samples (`samples/`) are part of the repository only, not of the wheel. `-p` joins several directories with `;` on every operating system.
+
 
 ## Usage Examples
 
@@ -464,6 +478,8 @@ memdiver vol3 discover samples/ssh_libssh_client.msl samples/ssh_wolfssh_client.
 memdiver: verdict=recovered proven_rows=7 slots=0 (a key was proven by an oracle from memory alone)
 ```
 
+Inside Volatility the same key scan is `memdiver.keyscan.KeyScan`, run once per slice and without MemDiver installed (`vol -p vol3plugins -f ssh_libssh_client.msl memdiver.keyscan.KeyScan` proves 5 keys, the wolfSSH slice 2). `memdiver.discover.Discover` (`-f a.msl --peer b.msl ...`, needs MemDiver) always runs both sources, the differential and the key scan, and names the proving source per row.
+
 Recipe format, locators, the anchor guards and the inlined-oracle contract are described in [docs/vol3/SYNTHESIS.md](../docs/vol3/SYNTHESIS.md).
 
 ## Validation
@@ -477,7 +493,7 @@ The validation uses guest logs, encrypted artifacts, and captures reserved for t
 - **Samples.** The in-repo samples carry ground-truth keys logged in-process while each sample was built (`samples/samples.json`). The sample commands were re-run under a bare Volatility 2.27.0 and under 2.28.2; every row compared was identical to the stock 2.27.0 run. [check: bare Volatility parity](../tests/test_vol3plugins_corpus_gate.py#L1089)
 - **Version and environment.** The full validation suite ran on Volatility 2.27.0, 2.28.2 and a bare `vol`, and from fresh installs on Docker `ubuntu:24.04` and on macOS.
 
-The redacted Windows 10 ChaCha image and minidumps were prepared for a separate Zenodo record. The Windows 11 dumps and Windows 10 AES set are private. The automated checks skip when their datasets are unavailable.
+The Linux reference captures and datasets are published as the Zenodo record [10.5281/zenodo.24723019](https://doi.org/10.5281/zenodo.24723019). The redacted Windows 10 ChaCha image and minidumps were prepared for a separate Zenodo record (DOI pending). The Windows 11 dumps and Windows 10 AES set are private. The automated checks skip when their datasets are unavailable.
 
 Three documents cover validation, at different scales:
 
@@ -486,6 +502,7 @@ Three documents cover validation, at different scales:
 | [Quick validation](../samples/README.md) | Slices committed in `samples/` (~3 MB) | Minutes, no download | Every plugin family on small process slices, compared with keys logged at capture time |
 | [Full validation](VALIDATION.md) | Reference images and dumps on Zenodo | Hours, ~29 GB download | Traffic decryption in Wireshark, opening a VeraCrypt container, plugins synthesized and tested on held-out processes |
 | [Automated validation](../docs/vol3/VALIDATION.md) | Same Zenodo data, plus private sets where noted | ~8 h | Every dataset, check and result of the strict test suite, with reproduction steps |
+
 
 ## Limitations
 
@@ -501,7 +518,8 @@ Three documents cover validation, at different scales:
 - fscrypt 6.16+ and hardware-wrapped key paths, and several eCryptfs paths, are tested with synthetic structures only.
 - A scan of a `.msl` misses a needle that starts in captured bytes and ends in NotResident pages.
 - An encrypted `.msl` needs MemDiver; a bare `vol` cannot open it, even with the key.
-- Path arguments such as `--offsets` and `--oracle-sample` are read as given; Volatility does not sandbox them.
+- Path arguments such as `--offsets` and `--oracle-sample` are read as given. Volatility does not sandbox them.
+
 
 ## Troubleshooting
 
@@ -517,6 +535,7 @@ Three documents cover validation, at different scales:
 | Warning: `proves keys with pure-Python crypto (correct but slower)` | No crypto library in vol's environment. Install `cryptography` or `pycryptodome` for speed |
 | `refused memdiver_not_installed` row | `memdiver.discover`, `memdiver.extract` and `memdiver.sibling_diff` need MemDiver |
 | `msl.verify` verdict `not verified` | BLAKE3 hash chain without the `blake3` package. Install MemDiver |
+
 
 ## References
 

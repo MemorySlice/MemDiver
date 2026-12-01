@@ -2,107 +2,66 @@
 
 Used by the corpus gate (C-WG5, C-WGGO3): the keys come from ``wireguard.wg-transport.json`` /
 ``wireguard_go.wg-transport.json`` (written by ``--export keylog``), the packets from the capture's
-wire pcap. Standard library pcap parsing plus ``cryptography``'s ChaCha20Poly1305; never prints or
+wire pcap. The decryption itself is the user-facing tool ``tools/wireguard/decrypt_pcap.py``
+(one implementation); this module keeps the gate's interface on top of it and never prints or
 returns key bytes (only ``sha256`` prefixes).
 
 A type-4 message (``type, 3 reserved, receiver index u32 LE, counter u64 LE, ciphertext+tag``)
 carries the RECEIVER's index: the receiver's ``recv_key`` (its ``local_index``) and the sender's
 ``send_key`` (its ``remote_index``) both open it. Nonce = 4 zero bytes || counter (LE).
 """
-import base64
 import collections
-import struct
+import importlib.util
+import sys
+from pathlib import Path
 
 from tests._wg_go_corpus import sha256_prefix
 
-PCAP_MAGIC = {b"\xd4\xc3\xb2\xa1": "<", b"\xa1\xb2\xc3\xd4": ">",
-              b"\x4d\x3c\xb2\xa1": "<", b"\xa1\xb2\x3c\x4d": ">"}
-LINKTYPE_ETHERNET = 1
-ETHERTYPE_IPV4 = 0x0800
-ETHERTYPE_VLAN = 0x8100
-IPPROTO_UDP = 17
-WG_TRANSPORT = 4
-WG_TRANSPORT_HEADER = 16
+TOOL_PATH = Path(__file__).resolve().parents[1] / "tools" / "wireguard" / "decrypt_pcap.py"
+TOOL_MODULE = "memdiver_tools_wireguard_decrypt_pcap"
 
+
+def load_tool():
+    """The ``tools/wireguard/decrypt_pcap.py`` module (``tools/`` is not a package)."""
+    if TOOL_MODULE not in sys.modules:
+        spec = importlib.util.spec_from_file_location(TOOL_MODULE, TOOL_PATH)
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[TOOL_MODULE] = module        # dataclasses resolve annotations via sys.modules
+        spec.loader.exec_module(module)
+    return sys.modules[TOOL_MODULE]
+
+
+tool = load_tool()
 
 # A key's digest: the residency reports' sha256 prefix, so gate rows compare with either source.
 fingerprint = sha256_prefix
 
 
 def pcap_frames(path):
-    """Yield the captured bytes of each frame of a classic (non-ng) Ethernet pcap."""
-    with open(path, "rb") as handle:
-        header = handle.read(24)
-        order = PCAP_MAGIC.get(header[:4])
-        if order is None:
-            raise ValueError("%s: not a classic pcap (magic %s)" % (path, header[:4].hex()))
-        linktype = struct.unpack(order + "I", header[20:24])[0]
-        if linktype != LINKTYPE_ETHERNET:
-            raise ValueError("%s: linktype %d, only Ethernet (1) is read" % (path, linktype))
-        while True:
-            record = handle.read(16)
-            if len(record) < 16:
-                return
-            caplen = struct.unpack(order + "I", record[8:12])[0]
-            yield handle.read(caplen)
+    """Yield the captured bytes of each frame of a capture (pcap or pcapng)."""
+    for frame in tool.read_capture(path):
+        yield frame.data
 
 
 def udp_payload(frame: bytes):
     """The UDP payload of an Ethernet/IPv4 frame (optionally VLAN-tagged), else None."""
-    offset, ethertype = 14, struct.unpack_from(">H", frame, 12)[0] if len(frame) >= 14 else 0
-    if ethertype == ETHERTYPE_VLAN and len(frame) >= 18:
-        offset, ethertype = 18, struct.unpack_from(">H", frame, 16)[0]
-    if ethertype != ETHERTYPE_IPV4 or len(frame) < offset + 20:
-        return None
-    ihl = (frame[offset] & 0x0F) * 4
-    total = struct.unpack_from(">H", frame, offset + 2)[0]
-    if frame[offset + 9] != IPPROTO_UDP:
-        return None
-    udp = offset + ihl
-    end = min(len(frame), offset + total)
-    return frame[udp + 8:end] if end >= udp + 8 else None
+    return tool.udp_payload(frame, tool.LINKTYPE_ETHERNET)
 
 
 def keys_by_receiver(transport_doc: dict) -> dict:
     """``{receiver index: [(label, key)]}`` of every exported key (a key is exported only where
-    that direction is ``proven``)."""
+    that direction is ``proven``); the label carries the key's fingerprint, never the key."""
     out = collections.defaultdict(list)
-    for pair in transport_doc["keypairs"]:
-        for direction, index in (("recv", "local_index"), ("send", "remote_index")):
-            if pair.get(direction + "_key") and pair.get(index) is not None:
-                key = base64.b64decode(pair[direction + "_key"])
-                out[int(pair[index])].append(("%s/%s" % (direction, fingerprint(key)), key))
+    for index, keys in tool.keys_by_receiver(transport_doc).items():
+        out[index].extend(("key/%s" % fingerprint(key), key) for key in keys)
     return out
 
 
 def decrypt_transport(pcap_path, transport_doc: dict) -> dict:
     """``{"types": {msg type: n}, "transport": n, "decrypted": n, "by_receiver": {index: (packets,
     decrypted)}}``: every type-4 packet opened (ChaCha20-Poly1305 tag valid) by an exported key."""
-    from cryptography.exceptions import InvalidTag
-    from cryptography.hazmat.primitives.ciphers.aead import ChaCha20Poly1305
-
-    keys = {index: [(label, ChaCha20Poly1305(key)) for label, key in entries]
-            for index, entries in keys_by_receiver(transport_doc).items()}
-    types, by_receiver = collections.Counter(), collections.defaultdict(lambda: [0, 0])
-    for frame in pcap_frames(pcap_path):
-        payload = udp_payload(frame)
-        if payload is None or len(payload) < 4:
-            continue
-        types[payload[0]] += 1
-        if payload[0] != WG_TRANSPORT or len(payload) < WG_TRANSPORT_HEADER + 16:
-            continue
-        receiver, counter = struct.unpack_from("<IQ", payload, 4)
-        nonce = bytes(4) + struct.pack("<Q", counter)
-        tally = by_receiver[receiver]
-        tally[0] += 1
-        for _label, aead in keys.get(receiver, ()):
-            try:
-                aead.decrypt(nonce, payload[WG_TRANSPORT_HEADER:], None)
-            except InvalidTag:
-                continue
-            tally[1] += 1
-            break
-    return {"types": dict(sorted(types.items())),
-            "transport": sum(t[0] for t in by_receiver.values()),
-            "decrypted": sum(t[1] for t in by_receiver.values()),
-            "by_receiver": {k: tuple(v) for k, v in by_receiver.items()}}
+    result = tool.decrypt_frames(tool.read_capture(pcap_path), tool.keys_by_receiver(transport_doc))
+    return {"types": dict(sorted(result.message_types.items())),
+            "transport": result.transport,
+            "decrypted": result.decrypted,
+            "by_receiver": {k: tuple(v) for k, v in result.by_receiver.items()}}

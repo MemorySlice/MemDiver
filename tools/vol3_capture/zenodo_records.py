@@ -10,7 +10,10 @@
   (``README.md``, ``zenodo_record.json``) and both checksum lists are written for the whole record.
 
 The two records cite each other through ``related_identifiers``; their DOIs are unknown before the
-upload, so the text carries the placeholders ``<ZENODO_DOI_LINUX>`` and ``<ZENODO_DOI_WINDOWS>``.
+upload, so the text carries the placeholders ``<ZENODO_DOI_LINUX>`` and ``<ZENODO_DOI_WINDOWS>`` by
+default. Once a record has its DOI, pass it to ``record`` with ``--doi-linux 10.5281/zenodo.<id>`` /
+``--doi-windows 10.5281/zenodo.<id>``: the README then links it (``https://doi.org/<doi>``), and
+``related_identifiers``, ``notes`` and the fetch commands carry the bare DOI.
 Record text never uses the internal validation vocabulary (``BANNED_TERMS``).
 """
 
@@ -37,6 +40,9 @@ BANNED_TERMS = re.compile(r"(?i)\b(gates?|claims?|proof inputs?|claim rows?|stri
                           r"|\bC-[A-Z]+[0-9]")
 
 
+DOI_FORM = re.compile(r"10\.\d{4,9}/\S+")
+
+
 class RecordError(ValueError):
     """A part does not verify or the record text breaks a publication rule."""
 
@@ -47,6 +53,29 @@ def banned_terms(text: str) -> list:
 
 
 # --------------------------------------------------------------------------- files (a part from a directory)
+
+
+def resolve_dois(linux=None, windows=None) -> dict:
+    """``{"linux": doi, "windows": doi}``: a given DOI must be a bare ``10.<registrant>/<suffix>``."""
+    dois = {"linux": linux or DOI_LINUX, "windows": windows or DOI_WINDOWS}
+    for kind, given in (("linux", linux), ("windows", windows)):
+        if given and not DOI_FORM.fullmatch(given):
+            raise RecordError("--doi-%s takes a bare DOI (10.5281/zenodo.<id>), got %r" % (kind, given))
+    return dois
+
+
+def _is_placeholder(doi: str) -> bool:
+    return doi in (DOI_LINUX, DOI_WINDOWS)
+
+
+def doi_markdown(doi: str) -> str:
+    """A DOI as a Markdown link; a placeholder stays as it is."""
+    return doi if _is_placeholder(doi) else "[%s](https://doi.org/%s)" % (doi, doi)
+
+
+def doi_html(doi: str) -> str:
+    """A DOI as an HTML link; a placeholder stays as it is."""
+    return doi if _is_placeholder(doi) else '<a href="https://doi.org/%s">%s</a>' % (doi, doi)
 
 
 def _matches(rel: str, globs) -> bool:
@@ -148,14 +177,19 @@ def check_record_text(core, name: str, data: bytes, pattern) -> None:
         raise RecordError("%s uses internal validation terms: %s" % (name, ", ".join(bad)))
 
 
-def assemble(core, kind: str, out: Path, parts, version: str, cff: Path, pattern, log=print) -> dict:
-    """Build the ``kind`` record (``linux`` / ``windows``) in ``out`` from finished ``parts``."""
+def assemble(core, kind: str, out: Path, parts, version: str, cff: Path, pattern, log=print,
+             dois=None) -> dict:
+    """Build the ``kind`` record (``linux`` / ``windows``) in ``out`` from finished ``parts``.
+
+    ``dois`` (from ``resolve_dois``) names both records' DOIs; the default keeps the placeholders.
+    """
+    dois = dois or resolve_dois()
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     got = gather_parts(core, out, parts, log)
     sizes = {n: (out / n).stat().st_size for n in got["published"]}
     authors = core.citation_authors(cff)
-    text, meta = KINDS[kind](core, out, sizes, authors, version)
+    text, meta = KINDS[kind](core, out, sizes, authors, version, dois)
     payload = {"README.md": text.encode(), "zenodo_record.json": (json.dumps(meta, indent=2) + "\n").encode()}
     for name, data in payload.items():
         check_record_text(core, name, data, pattern)
@@ -270,14 +304,14 @@ def ssh_section(core, sizes: dict) -> list:
     ] + _file_lines(core, sizes, SSH + ".") + [""]
 
 
-def linux_usage(core) -> list:
+def linux_usage(core, doi_linux: str = DOI_LINUX) -> list:
     return [
         "## Use with MemDiver",
         "",
         "```sh",
         "# Fetch this record, verify it, lay it out and run the Volatility 3 checks",
         "git clone %s && cd MemDiver" % core.REPO_URL,
-        "make validate CORPUS_FETCH=1 CORPUS_RECORD=%s CORPUS_DIR=/path/to/corpus" % DOI_LINUX,
+        "make validate CORPUS_FETCH=1 CORPUS_RECORD=%s CORPUS_DIR=/path/to/corpus" % doi_linux,
         "# Same, from a local copy of the record",
         "make validate CORPUS_FETCH=1 CORPUS_MIRROR=/path/to/record CORPUS_DIR=/path/to/corpus",
         "```",
@@ -291,7 +325,8 @@ def linux_usage(core) -> list:
     ]
 
 
-def linux_record(core, out: Path, sizes: dict, authors, version: str):
+def linux_record(core, out: Path, sizes: dict, authors, version: str, dois=None):
+    dois = dois or resolve_dois()
     stems = _lime_stems(core, sizes)
     redactions = {s: json.loads((out / (s + ".meta.json")).read_text()).get("redactions", []) for s in stems}
     sections = wggo_section(core, sizes) + ssh_section(core, sizes)
@@ -301,11 +336,11 @@ def linux_record(core, out: Path, sizes: dict, authors, version: str):
             "The record also holds two userspace datasets: 140 wireguard-go process dumps from five "
             "key-lifecycle runs, and SSH session slices (`.msl`) of four SSH implementations.",
             "",
-            "Companion record: the Windows 10 x64 memory image and `ssh.exe` minidumps (%s)." % DOI_WINDOWS,
+            "Companion record: the Windows 10 x64 memory image and `ssh.exe` minidumps (%s)." % doi_markdown(dois["windows"]),
             "",
         ],
         "before_usage": sections,
-        "usage": linux_usage(core),
+        "usage": linux_usage(core, dois["linux"]),
     })
     paragraph = (
         "<p>The record also holds two userspace datasets. wireguard-go key-lifecycle runs: 140 Delve process "
@@ -313,13 +348,13 @@ def linux_record(core, out: Path, sizes: dict, authors, version: str):
         "residency reports that identify each key by a SHA-256 prefix; no packet captures, keylogs or "
         "preshared keys. SSH session slices: <code>.msl</code> slices of Go x/crypto/ssh, libssh (six "
         "sessions), Paramiko and wolfSSH test connections with the derived session keys of each.</p>"
-        "<p>Companion record: Windows 10 x64 memory image and ssh.exe minidumps (%s).</p>") % DOI_WINDOWS
+        "<p>Companion record: Windows 10 x64 memory image and ssh.exe minidumps (%s).</p>") % doi_html(dois["windows"])
     meta = core.record_metadata(authors, version, len(stems), stems, extra_paragraphs=paragraph)
     meta["title"] = ("MemDiver Linux reference memory captures and synthesis datasets "
                      "(Volatility 3 plugin validation data)")
     meta["keywords"] = meta["keywords"] + ["wireguard-go", "Memory Slice", "libssh", "Paramiko", "wolfSSH"]
-    meta["related_identifiers"] = _related(core, DOI_WINDOWS)
-    meta["notes"] = "Software DOI: %s. Companion Windows record: %s." % (core.DOI_TODO, DOI_WINDOWS)
+    meta["related_identifiers"] = _related(core, dois["windows"])
+    meta["notes"] = "Software DOI: %s. Companion Windows record: %s." % (core.DOI_TODO, dois["windows"])
     return text, meta
 
 
@@ -334,7 +369,8 @@ WINDOWS_FILES = (
 )
 
 
-def windows_record(core, _out: Path, sizes: dict, authors, version: str):
+def windows_record(core, _out: Path, sizes: dict, authors, version: str, dois=None):
+    dois = dois or resolve_dois()
     rows = ["| `%s` | %s |" % row for row in WINDOWS_FILES]
     text = "\n".join([
         "# MemDiver Windows 10 x64 memory image and ssh.exe minidumps",
@@ -350,7 +386,7 @@ def windows_record(core, _out: Path, sizes: dict, authors, version: str):
         "",
         "Authors: " + "; ".join("%s %s" % (g, f) for f, g, _o in authors) + ".",
         "",
-        "Companion record: the Linux reference captures and synthesis datasets (%s)." % DOI_LINUX,
+        "Companion record: the Linux reference captures and synthesis datasets (%s)." % doi_markdown(dois["linux"]),
         "",
         "## Files",
         "",
@@ -365,7 +401,7 @@ def windows_record(core, _out: Path, sizes: dict, authors, version: str):
         "",
         "```sh",
         "# Fetch this record, verify it and lay it out under /path/to/corpus/windows/%s/" % WINDOWS_DIR,
-        "python scripts/fetch_reference_corpus.py --windows-record %s --target /path/to/corpus" % DOI_WINDOWS,
+        "python scripts/fetch_reference_corpus.py --windows-record %s --target /path/to/corpus" % dois["windows"],
         "# Same, from a local copy of the record",
         "python scripts/fetch_reference_corpus.py --windows-mirror /path/to/record --target /path/to/corpus",
         "```",
@@ -378,8 +414,8 @@ def windows_record(core, _out: Path, sizes: dict, authors, version: str):
         "",
         "Identity strings (computer name, domain, addresses, SIDs, account names), lsass credential "
         "material, the sshd host private keys and Microsoft account tokens were overwritten in place with "
-        "fillers of the same length, so no offset or structure moves. The pages that hold the `ssh.exe` "
-        "session keys keep their bytes. `REDACTION.md` lists the categories and counts per file.",
+        "fillers of the same length, so no offset or structure moves. The `ssh.exe` session keys and "
+        "their cipher state are byte-identical to the capture. `REDACTION.md` lists the categories and counts per file.",
         "",
         "## Licence",
         "",
@@ -401,15 +437,16 @@ def windows_record(core, _out: Path, sizes: dict, authors, version: str):
             "alone. The data checks the Windows paths of the MemDiver Volatility 3 plugins.</p>"
             "<p>Identity strings, credential material, host private keys and account tokens were "
             "overwritten with same-length fillers before publication (<code>REDACTION.md</code>); the "
-            "session-key pages are unchanged.</p>"
-            "<p>Companion record: Linux reference memory captures and synthesis datasets (%s).</p>") % DOI_LINUX,
+            "session keys and their cipher state are byte-identical to the capture.</p>"
+            "<p>Companion record: Linux reference memory captures and synthesis datasets (%s).</p>")
+        % doi_html(dois["linux"]),
         "access_right": "open",
         "license": "cc-by-4.0",
         "keywords": ["memory forensics", "Volatility 3", "Windows", "minidump", "OpenSSH", "ssh.exe",
                      "ChaCha20-Poly1305", "NT heap", "key recovery"],
-        "related_identifiers": _related(core, DOI_LINUX),
+        "related_identifiers": _related(core, dois["linux"]),
         "version": version,
-        "notes": "Software DOI: %s. Companion Linux record: %s." % (core.DOI_TODO, DOI_LINUX),
+        "notes": "Software DOI: %s. Companion Linux record: %s." % (core.DOI_TODO, dois["linux"]),
     }
     return text, meta
 
@@ -445,8 +482,9 @@ def cmd_files(core, args) -> int:
 
 def cmd_record(core, args) -> int:
     repo = Path(core.__file__).resolve().parents[2]
+    dois = resolve_dois(args.doi_linux, args.doi_windows)
     res = assemble(core, args.kind, Path(args.out), args.part, args.version, repo / "CITATION.cff",
-                   _pattern(core, args))
+                   _pattern(core, args), dois=dois)
     print("record %s: %d file(s), %d bytes%s" % (args.kind, res["files"], res["bytes"],
                                                  "; STRAY %s" % res["stray"] if res["stray"] else ""))
     return 2 if res["stray"] else 0
@@ -470,6 +508,10 @@ def add_parsers(sub) -> None:
             p.add_argument("--kind", choices=sorted(KINDS), required=True)
             p.add_argument("--part", action="append", required=True, metavar="DIR")
             p.add_argument("--version", default="1.0")
+            for kind in ("linux", "windows"):
+                p.add_argument("--doi-" + kind, default=None, metavar="DOI",
+                               help="the %s record's DOI (10.5281/zenodo.<id>); default: the placeholder %s"
+                                    % (kind, DOI_LINUX if kind == "linux" else DOI_WINDOWS))
 
 
 HANDLERS = {"files": cmd_files, "record": cmd_record}

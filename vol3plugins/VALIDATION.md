@@ -10,7 +10,7 @@ Examples 1–4 use three LiME images of an Ubuntu 24.04 guest (kernel 6.8.0-136-
 
 The tables and output excerpts identify lab keys by the first 16 hexadecimal digits of their SHA-256 hash (MemDiver's `key_id`). Where the capture logged full lab keys, the corresponding `secrets.json` contains those values. The excerpts use `...` where output was shortened.
 
-The recorded runs used Volatility 3 Framework 2.27.0, MemDiver 1.3.0 and Wireshark/TShark 4.6.10. The Linux and redacted Windows datasets were prepared for separate Zenodo records. The record identifiers in this guide are placeholders pending verified public links. For examples you can run with files in the repository, see the [bundled samples](../samples/README.md). For the automated checks, see the [validation suite and results](../docs/vol3/VALIDATION.md).
+The recorded runs used Volatility 3 Framework 2.27.0, MemDiver 1.3.0 and Wireshark/TShark 4.6.10. The Linux datasets are published as the Zenodo record [10.5281/zenodo.24723019](https://doi.org/10.5281/zenodo.24723019); the redacted Windows dataset was prepared for a separate Zenodo record whose DOI is pending. For examples you can run with files in the repository, see the [bundled samples](../samples/README.md). For the automated checks, see the [validation suite and results](../docs/vol3/VALIDATION.md).
 
 ---
 
@@ -53,7 +53,7 @@ The Linux captures (v2b, v2f, v2g) are LiME images of a 4 GiB QEMU guest, acquir
 | 8b | Held-out slice | `S_libssh_r5_client_pid15.small.msl` | 655 KB | `01d2aaf8d9f1cb7e` |
 | 8b | Ground truth of the held-out session | `S_libssh_r5/gt.json` | 1.9 KB | `9b2475b240d02530` |
 
-Sizes are those of the uncompressed files; the records ship `.xz` copies and a `SHA256SUMS` for both forms. In the Linux images prepared for release one word of an SSH authorised-key comment was overwritten with a filler of the same length; the overwritten ranges and both hashes are in each `.meta.json` (`redactions`, `dump_sha256_as_acquired`). The Windows files were redacted the same way (same-length overwrites of identity strings, credentials and host keys, never of the `ssh.exe` key material); `REDACTION.md` in the Windows record (`<ZENODO_DOI_WINDOWS>`) lists every range. No plugin output below depends on the overwritten bytes.
+The Linux artifacts are in the Zenodo record [10.5281/zenodo.24723019](https://doi.org/10.5281/zenodo.24723019); the Windows artifacts are in a separate record (DOI pending). Sizes are those of the uncompressed files; the records ship `.xz` copies and a `SHA256SUMS` for both forms. In the Linux images prepared for release one word of an SSH authorised-key comment was overwritten with a filler of the same length; the overwritten ranges and both hashes are in each `.meta.json` (`redactions`, `dump_sha256_as_acquired`). The Windows files were redacted the same way (same-length overwrites of identity strings, credentials and host keys, never of the `ssh.exe` key material); `REDACTION.md` in the Windows record (`<ZENODO_DOI_WINDOWS>`) lists every range. No plugin output below depends on the overwritten bytes.
 
 For the Linux images, point `-s` at a directory that holds the symbol file as `linux/<stem>.json`, not at the download folder itself (it also holds JSON files that are not symbol tables):
 
@@ -144,15 +144,16 @@ All 63 ground-truth values (the session identifier excepted) occur in the plugin
 
 ### SSH Decryption in Wireshark
 
-The key log holds one `<KEXINIT cookie> SHARED_SECRET <K>` line per connection, the format of Wireshark's SSH dissector. The comment lines carry the fingerprint of each K:
+The key log holds one `<KEXINIT cookie> SHARED_SECRET <K>` line per connection, the format of Wireshark's SSH dissector. The comment lines carry the fingerprint of each K. The capture's keys are lab data, so the first lines are shown in full:
 
 ```
 # memdiver.ssh Wireshark SSH key log (tshark -o ssh.keylog_file:<this file>)
 # <KEXINIT cookie> SHARED_SECRET <K>: K proven by oracle:ssh-kdf-consistency; the cookie is located in the same process, a lookup key only
 # pid 11595 libssh_client: libssh K sha256:07c95a235160cd9f (32 bytes) proven; cookie(s) located: ...
-<cookie> SHARED_SECRET <K>
-<cookie> SHARED_SECRET <K>
+d887521869f18d6159abd93a50ea8642 SHARED_SECRET 5b364cccb5e57d76b1fa901d6fa05324771d862db20c63e7ec389b4900c9787f
+5de047d7896dff693d9ba5981f9bd875 SHARED_SECRET 5b364cccb5e57d76b1fa901d6fa05324771d862db20c63e7ec389b4900c9787f
 # pid 11641 python3: python/paramiko K sha256:3cff7c78e1948ccf (32 bytes) proven; cookie(s) located: ...
+858691999b3d584ba8c73998c9264a64 SHARED_SECRET 26dceef6a450501bf85799dbe82d12d3abd32eb46ea6ee278ad371d192eb686c
 ...
 # 10 SHARED_SECRET line(s) for 9 proven K with a located cookie; 0 proven K without one: no line; 14 process(es) hold session keys without a resident K (OpenSSH/Dropbear free or zero K after the KEX, a Paramiko server may hold no encoded K): no line; ...
 ```
@@ -161,13 +162,13 @@ Opening `ssh_lo.pcap` without keys shows the key exchange in clear and every lat
 
 ![Figure 1: SSH connection before key import](figures/01_ssh_encrypted.png)
 
-*Figure 1: The libssh to Paramiko connection on port 2200. After NEWKEYS, Wireshark lists only encrypted packets.*
+*Figure 1: The libssh to Paramiko connection on port 2200. After NEWKEYS, Wireshark lists only encrypted packets. Without the decryption keys, the encapsulated payload remains inaccessible.*
 
 To load the keys, open Edit, then Preferences, then Protocols, then SSH, and set the key log file to `out/ssh_keys.wireshark.log` (Figure 2). On the command line the same setting is `-o ssh.keylog_file:out/ssh_keys.wireshark.log`.
 
 ![Figure 2: Wireshark SSH key log preference](figures/02_ssh_prefs_keylog.png)
 
-*Figure 2: The SSH protocol preferences with the key log written by `memdiver.ssh`.*
+*Figure 2: The SSH protocol preferences with the key log written by `memdiver.ssh`. Each line of that file is one shared secret K extracted by `memdiver.ssh`.*
 
 With the key log loaded, Wireshark derives the session keys from K and decrypts the nine aes256-ctr connections. Every decrypted packet carries a verified MAC:
 
@@ -181,7 +182,7 @@ tshark -r ssh_lo.pcap -o ssh.keylog_file:out/ssh_keys.wireshark.log -Y 'ssh.mac.
 
 ![Figure 3: Decrypted SSH connection](figures/03_ssh_decrypted_overview.png)
 
-*Figure 3: The same connection after key import: service request, user authentication, channel open and channel data are decrypted.*
+*Figure 3: Following key import, Wireshark decrypts the SSH connection and displays the encapsulated messages: service request, user authentication, channel open and channel data.*
 
 ![Figure 4: Detailed view of a decrypted SSH packet](figures/04_ssh_decrypted_detail.png)
 
@@ -216,7 +217,7 @@ tshark -X lua_script:ssh_session_keys.lua -o sshdec.keyfile:ssh_session_keys.txt
 
 The demo decrypts 57 messages of the OpenSSH connection and 55 of the Dropbear connection, all eleven connections of the capture together with the stock dissector. Figure 5 shows the OpenSSH public-key authentication.
 
-![Figure 5: OpenSSH chacha20-poly1305 decrypted by the Lua demo](figures/12_ssh_lua_openssh_chacha.png)
+![Figure 5: OpenSSH chacha20-poly1305 decrypted by the Lua demo](figures/05_ssh_lua_openssh_chacha.png)
 
 *Figure 5: The OpenSSH connection on port 22 (chacha20-poly1305, sntrup761x25519 KEX) decrypted with the session keys from memory. Frame 26 is the signed USERAUTH_REQUEST.*
 
@@ -289,17 +290,23 @@ REMOTE_STATIC_PUBLIC_KEY = <b64>
 ...
 ```
 
-Without keys, Wireshark shows the seven handshake initiations with an encrypted static key and timestamp (Figure 6).
+#### Initial State: Encrypted Traffic
 
-![Figure 6: WireGuard handshake before key import](figures/05_wggo_encrypted.png)
+Without keys, Wireshark shows the seven handshake initiations with an encrypted static key and timestamp, and all 1661 transport messages as encrypted payloads (Figure 6).
 
-*Figure 6: Frame 1 of `wggo_gtgvA.pcap`, a Handshake Initiation. The initiator's static key and timestamp are encrypted.*
+![Figure 6: WireGuard capture before key import](figures/06_wggo_encrypted.png)
 
-Set the key log under Edit, Preferences, Protocols, WireGuard (Figure 7), or pass `-o wg.keylog_file:out/wireguard_go.keylog`.
+*Figure 6: Frame 1 of `wggo_gtgvA.pcap`, a Handshake Initiation; the initiator's static key and timestamp are encrypted, and the transport messages below it carry only receiver index and counter in clear. Without the decryption keys, the encapsulated payload remains inaccessible.*
 
-![Figure 7: Wireshark WireGuard key log preference](figures/06_wggo_prefs_keylog.png)
+#### Importing the Keys into Wireshark
 
-*Figure 7: The WireGuard protocol preferences with the key log written by `memdiver.wireguard_go`.*
+Open Edit, then Preferences, then Protocols, then WireGuard. Under "WireGuard static keys", Edit, add one row per static key: each `LOCAL_STATIC_PRIVATE_KEY` of the key log as type `Private`, each `REMOTE_STATIC_PUBLIC_KEY` as type `Public`. Set "Key log filename" to `out/wireguard_go.keylog`; the key log alone gives the same result, since it carries the same four keys. On the command line: `-o wg.keylog_file:out/wireguard_go.keylog`.
+
+![Figure 7: WireGuard key configuration in Wireshark](figures/07_wggo_prefs_keys.png)
+
+*Figure 7: The WireGuard preferences with the static keys table open (framed) and the key log file set. Each row is one key extracted by `memdiver.wireguard_go`: the static private keys of pids 8068 and 8080 and their peers' public keys.*
+
+#### What Wireshark Decrypts: the Handshakes
 
 ```bash
 # Handshake initiations whose static key Wireshark could decrypt
@@ -317,29 +324,63 @@ tshark -r wggo_gtgvA.pcap -o wg.keylog_file:out/wireguard_go.keylog -Y 'wg.type=
 1466	10.198.0.1	10.198.0.2	0x22961471	2026-11-30T18:31:41.738197504Z
 ```
 
-All 7 of 7 initiations decrypt, and Wireshark identifies the static key of the receiver in all 14 handshake messages (Figure 8).
+All 7 of 7 initiations decrypt, and Wireshark identifies the static key of the receiver in all 14 handshake messages (Figure 8). With the four static keys in the table and no key log, the same filter also matches 7 initiations.
 
-![Figure 8: Decrypted WireGuard handshake](figures/07_wggo_decrypted_handshake.png)
+![Figure 8: Decrypted WireGuard handshake](figures/08_wggo_decrypted_handshake.png)
 
-*Figure 8: The same initiation after key import: the initiator's static public key and the TAI64N timestamp are decrypted.*
+*Figure 8: The initiation of Figure 6 after key import: the initiator's static public key and the TAI64N timestamp are decrypted.*
 
-Wireshark decrypts transport data only with the ephemeral keys of a handshake, which a finished handshake zeroes. The transport keys from memory are written to `out/wireguard_go.wg-transport.json` instead. A short ChaCha20-Poly1305 script (nonce = the packet counter, no other input) opens the type-4 packets with them; [`tests/_wg_pcap_decrypt.py`](../tests/_wg_pcap_decrypt.py) holds the same logic:
+#### Decrypted Traffic: a Step outside Wireshark
+
+Wireshark decrypts transport data only with the ephemeral keys of a handshake, which a finished handshake zeroes; the static keys alone never open a transport message. The transport keys from memory are in `out/wireguard_go.wg-transport.json`. [`tools/wireguard/decrypt_pcap.py`](../tools/wireguard/decrypt_pcap.py) (in the MemDiver repository, not in the wheel; [usage](../tools/wireguard/README.md)) is a decryption step outside Wireshark: it opens each transport message with those keys (ChaCha20-Poly1305, the counter as nonce, no other input) and writes the inner IP packets with their original timestamps to a new pcap. It needs only the `cryptography` package, which MemDiver installs, and prints counts, never keys. The automated check uses the same code through [`tests/_wg_pcap_decrypt.py`](../tests/_wg_pcap_decrypt.py).
+
+The complete sequence, from a directory holding the image, the symbol directory and the capture tar, with a MemDiver checkout in `MemDiver/` (the plugin command is the one from [Running the Plugin](#running-the-plugin); the first run took 114 s, a repeat with warm caches 10 s):
 
 ```bash
-# Count the transport packets the memory-proven keys open
-python -c "import json,sys; sys.path.insert(0,'tests'); from _wg_pcap_decrypt import decrypt_transport as d; \
-r=d('wggo_gtgvA.pcap', json.load(open('out/wireguard_go.wg-transport.json'))); print(r['types'], r['transport'], r['decrypted'])"
+# 1. Keys of every wireguard-go process: Wireshark key log + transport keys
+mkdir -p out
+vol -q -p "$(memdiver vol3 plugin-dir)" -s symbols -f ubuntu-24.04-secrets-x86-4level-v2g-wggo-traffic_6.8.0-136-generic.lime \
+    -o out memdiver.wireguard_go --export keylog
+
+# 2. The wire capture from the tar
+tar -xf ubuntu-24.04-secrets-x86-4level-v2g-wggo-traffic_6.8.0-136-generic.traffic.tar ./wggo_gtgvA.pcap
+
+# 3. Decrypt the transport messages with the memory-proven transport keys
+python MemDiver/tools/wireguard/decrypt_pcap.py wggo_gtgvA.pcap out/wireguard_go.wg-transport.json \
+    -o out/wggo_gtgvA_decrypted.pcap
+
+# 4. Open the decrypted inner packets
+wireshark -r out/wggo_gtgvA_decrypted.pcap
 ```
 
+Step 3 prints (expected: 490 of 1661):
+
 ```
-{1: 7, 2: 7, 4: 1661} 1661 490
+WireGuard messages: initiation 7, response 7, transport 1661
+transport packets decrypted: 490 of 1661 (2 keepalive(s))
+inner packets: ICMP 488
+  receiver 0x535fb2fb: 125 of 125
+  receiver 0x44a10e5e: 124 of 124
+  receiver 0x8e004c63: 121 of 121
+  receiver 0x78af4428: 120 of 120
+  receiver 0x22961471: 0 of 103
+  receiver 0x4b5b0aa0: 0 of 121
+  receiver 0x6335c16b: 0 of 121
+  receiver 0x72308c64: 0 of 121
+  receiver 0x8893601d: 0 of 120
+  receiver 0x9e0035ad: 0 of 120
+  receiver 0xa5cde9c7: 0 of 120
+  receiver 0xc38078d6: 0 of 121
+  receiver 0xd018e840: 0 of 104
+  receiver 0xd8a1e0c6: 0 of 120
+wrote 488 decrypted packet(s) to out/wggo_gtgvA_decrypted.pcap
 ```
 
-490 of 1661 transport packets decrypt with a valid tag: every packet of the four keypairs still in memory (receiver indices 0x535fb2fb, 0x44a10e5e, 0x8e004c63, 0x78af4428). The other ten indices belong to keypairs replaced by earlier rekeys (Figure 9).
+490 of 1661 transport packets decrypt with a valid tag: every packet of the four keypairs still in memory (receiver indices 0x535fb2fb, 0x44a10e5e, 0x8e004c63, 0x78af4428). The other ten indices belong to keypairs replaced by earlier rekeys. The two keepalives carry no inner packet, so the output holds 488 packets. Opened in Wireshark, it shows the encapsulated protocol (Figure 9).
 
-![Figure 9: WireGuard transport packets decrypted with keys from memory](figures/08_wggo_transport_decrypt.png)
+![Figure 9: WireGuard transport packets decrypted with keys from memory](figures/09_wggo_decrypted_transport.png)
 
-*Figure 9: Per receiver index: packets, decrypted packets and the inner payload (ICMP echo request and reply, keepalives). Indices without a resident keypair decrypt nothing.*
+*Figure 9: `out/wggo_gtgvA_decrypted.pcap` in Wireshark: the inner packets of the tunnel, ICMP echo requests and replies between 10.202.0.1 and 10.202.0.2, decrypted by `decrypt_pcap.py` with the transport keys extracted by `memdiver.wireguard_go`. Frame 1 is expanded.*
 
 ---
 
@@ -483,11 +524,41 @@ The plugin walks `struct wg_device` per network namespace. The `Verified` column
 
 ### WireGuard Decryption in Wireshark
 
-The key log carries both static private keys and, for the in-flight handshake, the ephemeral private key. Figure 10 shows an initiation to the live peer before key import (`-Y 'ip.dst!=192.0.2.1'` hides the 162 retries to the unreachable peer).
+The key log carries both static private keys with their peers' public keys and, for the in-flight handshake, the ephemeral private key:
 
-![Figure 10: Kernel WireGuard handshake before key import](figures/09_kwg_encrypted.png)
+```
+# linux.wireguard keylog (Wireshark WireGuard key log format)
+# wg0 netns 4026532321 peer <b64> handshake zeroed
+LOCAL_STATIC_PRIVATE_KEY = <b64>
+REMOTE_STATIC_PUBLIC_KEY = <b64>
+# PRESHARED_KEY not written: Wireshark links a PSK to the preceding LOCAL_EPHEMERAL_PRIVATE_KEY and no proven ephemeral is resident (the PSK is in the showconf/json exports)
+# wg0 netns 4026532264 peer <b64> handshake zeroed
+LOCAL_STATIC_PRIVATE_KEY = <b64>
+REMOTE_STATIC_PUBLIC_KEY = <b64>
+# PRESHARED_KEY not written: ...
+# wg0 netns 4026532264 peer <b64> handshake created_initiation
+LOCAL_STATIC_PRIVATE_KEY = <b64>
+REMOTE_STATIC_PUBLIC_KEY = <b64>
+LOCAL_EPHEMERAL_PRIVATE_KEY = <b64>
+```
 
-*Figure 10: Frame 2 of `wg_gtvethA.pcap`, a Handshake Initiation from `gtwgA` with encrypted static key and timestamp.*
+#### Initial State: Encrypted Traffic
+
+Figure 10 shows an initiation to the live peer before key import (`-Y 'ip.dst!=192.0.2.1'` hides the 162 retries to the unreachable peer).
+
+![Figure 10: Kernel WireGuard handshake before key import](figures/10_kwg_encrypted.png)
+
+*Figure 10: Frame 2 of `wg_gtvethA.pcap`, a Handshake Initiation from `gtwgA` with encrypted static key and timestamp. Without the decryption keys, the encapsulated payload remains inaccessible.*
+
+#### Importing the Keys into Wireshark
+
+Open Edit, then Preferences, then Protocols, then WireGuard. Under "WireGuard static keys", Edit, add one row per static key: the two `LOCAL_STATIC_PRIVATE_KEY` values as type `Private`, the three `REMOTE_STATIC_PUBLIC_KEY` values as type `Public`. Set "Key log filename" to `out/wireguard.keylog`: the ephemeral private key of the in-flight handshake is accepted only there. On the command line: `-o wg.keylog_file:out/wireguard.keylog`.
+
+![Figure 11: WireGuard key configuration in Wireshark](figures/11_kwg_prefs_keys.png)
+
+*Figure 11: The WireGuard preferences with the static keys table open (framed) and the key log file set. Each row is one key extracted by `linux.wireguard`: the private keys of `gtwgA` and `gtwgB` and the public keys of their peers, including the unreachable peer; the key log adds the ephemeral private key.*
+
+#### What Wireshark Decrypts: the Handshakes
 
 ```bash
 # Handshake initiations whose static key Wireshark could decrypt
@@ -506,29 +577,61 @@ tshark -r wg_gtvethA.pcap -o wg.keylog_file:out/wireguard.keylog -Y 'wg.type==1 
 1608	10.199.0.1	10.199.0.2	0x6dc42349	2026-11-20T08:04:54.100663296Z
 ```
 
-8 of the 169 initiations decrypt: all 7 sent to the live peer and the one in-flight initiation to 192.0.2.1 (sender index 0xf812c98c, the handshake the plugin reports as `created_initiation`). The other 161 are retries to the unreachable peer with ephemeral keys that are no longer in memory (Figure 11).
+8 of the 169 initiations decrypt: all 7 sent to the live peer and the one in-flight initiation to 192.0.2.1 (sender index 0xf812c98c, the handshake the plugin reports as `created_initiation`). The other 161 are retries to the unreachable peer with ephemeral keys that are no longer in memory. With only the static keys table, the 7 initiations to the live peer decrypt; frame 884 needs the ephemeral key from the key log (Figure 12).
 
-![Figure 11: Decrypted kernel WireGuard handshake](figures/10_kwg_decrypted_handshake.png)
+![Figure 12: Decrypted kernel WireGuard handshake](figures/12_kwg_decrypted_handshake.png)
 
-*Figure 11: The initiation of Figure 10 after key import, with the static public key and timestamp decrypted.*
+*Figure 12: The initiation of Figure 10 after key import, with the static public key and timestamp decrypted.*
 
-The transport keys in `out/wireguard.wg-transport.json` open the data packets with the same script as in entry 2:
+#### Decrypted Traffic: a Step outside Wireshark
+
+The handshakes to the live peer are finished, so their ephemeral keys are gone and Wireshark cannot derive their transport keys; the in-flight handshake never got a response and has no transport data. The transport keys in `out/wireguard.wg-transport.json` open the data packets with the same decryption step outside Wireshark as in entry 2 ([`tools/wireguard/decrypt_pcap.py`](../tools/wireguard/decrypt_pcap.py), [usage](../tools/wireguard/README.md)). The complete sequence, laid out as in entry 2:
 
 ```bash
-# Count the transport packets the memory-proven keys open
-python -c "import json,sys; sys.path.insert(0,'tests'); from _wg_pcap_decrypt import decrypt_transport as d; \
-r=d('wg_gtvethA.pcap', json.load(open('out/wireguard.wg-transport.json'))); print(r['types'], r['transport'], r['decrypted'])"
+# 1. Every WireGuard interface: Wireshark key log + transport keys
+mkdir -p out
+vol -q -p "$(memdiver vol3 plugin-dir)" -s symbols -f ubuntu-24.04-secrets-x86-4level-v2f-traffic_6.8.0-136-generic.lime \
+    -o out linux.wireguard.WireGuard --export keylog
+
+# 2. The wire capture from the tar
+tar -xf ubuntu-24.04-secrets-x86-4level-v2f-traffic_6.8.0-136-generic.traffic.tar ./wg_gtvethA.pcap
+
+# 3. Decrypt the transport messages with the memory-proven transport keys
+python MemDiver/tools/wireguard/decrypt_pcap.py wg_gtvethA.pcap out/wireguard.wg-transport.json \
+    -o out/wg_gtvethA_decrypted.pcap
+
+# 4. Open the decrypted inner packets
+wireshark -r out/wg_gtvethA_decrypted.pcap
 ```
 
+Step 3 prints (expected: 482 of 1661):
+
 ```
-{1: 169, 2: 7, 4: 1661} 1661 482
+WireGuard messages: initiation 169, response 7, transport 1661
+transport packets decrypted: 482 of 1661 (2 keepalive(s))
+inner packets: ICMP 480
+  receiver 0x56897525: 121 of 121
+  receiver 0xbd8abfdd: 121 of 121
+  receiver 0x47de1faf: 120 of 120
+  receiver 0x672a2492: 120 of 120
+  receiver 0x37c06032: 0 of 121
+  receiver 0x67820105: 0 of 120
+  receiver 0x678b4de1: 0 of 104
+  receiver 0x6dc42349: 0 of 103
+  receiver 0x7044acf3: 0 of 121
+  receiver 0x943ce682: 0 of 120
+  receiver 0x9ea39107: 0 of 121
+  receiver 0xc1e4267b: 0 of 120
+  receiver 0xf9b87956: 0 of 125
+  receiver 0xfd449db8: 0 of 124
+wrote 480 decrypted packet(s) to out/wg_gtvethA_decrypted.pcap
 ```
 
-482 of 1661 transport packets decrypt: every packet of the current and previous keypair (receiver indices 0x56897525, 0xbd8abfdd, 0x47de1faf, 0x672a2492). Older keypairs were wiped by the kernel after rekeying (Figure 12).
+482 of 1661 transport packets decrypt: every packet of the current and previous keypair (receiver indices 0x56897525, 0xbd8abfdd, 0x47de1faf, 0x672a2492). Older keypairs were wiped by the kernel after rekeying. Figure 13 shows the output in Wireshark.
 
-![Figure 12: Kernel WireGuard transport packets decrypted with keys from memory](figures/11_kwg_transport_decrypt.png)
+![Figure 13: Kernel WireGuard transport packets decrypted with keys from memory](figures/13_kwg_decrypted_transport.png)
 
-*Figure 12: Per receiver index of `wg_gtvethA.pcap`: the four resident keypairs open all their packets (ICMP echo and keepalives); earlier keypairs open none.*
+*Figure 13: `out/wg_gtvethA_decrypted.pcap` in Wireshark: the inner packets of the tunnel, ICMP echo requests and replies between 10.200.0.1 and 10.200.0.2, decrypted by `decrypt_pcap.py` with the transport keys extracted by `linux.wireguard`. Frame 1 is expanded.*
 
 ---
 
@@ -928,7 +1031,7 @@ No keylog was captured. Before publication, identity strings (computer name, dom
 
 ### wireguard-go process dumps
 
-The five wireguard-go runs come from the keys-in-flux framework ([fkie-cad/keys-in-flux-paper-material](https://github.com/fkie-cad/keys-in-flux-paper-material), `WireGuard/`), started with `./run_experiment.sh --strict`. Each run starts two instrumented wireguard-go processes (0.0.20250522, go1.25.14, linux/arm64) in Docker, establishes a tunnel, sends traffic and writes 14 lifecycle dumps per role with a `.maps.txt` sidecar and an in-process key log. Each run directory has a `PROVENANCE.md` and a `SHA256SUMS`. Only the `post_active` dump of each role is used here. In three runs, `/proc/self/mountinfo` text left in the Go heap exposed a host path; it was overwritten with fillers of the same length (described in the README of the Linux record, `<ZENODO_DOI_LINUX>`), and every key offset was verified unchanged. The key logs and pcaps are not published; each run's residency report identifies every key by a SHA-256 prefix instead.
+The five wireguard-go runs come from the keys-in-flux framework ([fkie-cad/keys-in-flux-paper-material](https://github.com/fkie-cad/keys-in-flux-paper-material), `WireGuard/`), started with `./run_experiment.sh --strict`. Each run starts two instrumented wireguard-go processes (0.0.20250522, go1.25.14, linux/arm64) in Docker, establishes a tunnel, sends traffic and writes 14 lifecycle dumps per role with a `.maps.txt` sidecar and an in-process key log. Each run directory has a `PROVENANCE.md` and a `SHA256SUMS`. Only the `post_active` dump of each role is used here. In three runs, `/proc/self/mountinfo` text left in the Go heap exposed a host path; it was overwritten with fillers of the same length (described in the README of the Linux record, [10.5281/zenodo.24723019](https://doi.org/10.5281/zenodo.24723019)), and every key offset was verified unchanged. The key logs and pcaps are not published; each run's residency report identifies every key by a SHA-256 prefix instead.
 
 ### SSH process slices
 

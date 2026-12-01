@@ -20,9 +20,9 @@ The final run of 2026-11-30 executed 52 checks as 387 result rows (one row per c
 
 ## Test Captures
 
-The Zenodo identifiers below are placeholders pending verified public links.
+The Linux record is published as [10.5281/zenodo.24723019](https://doi.org/10.5281/zenodo.24723019). The Windows record identifier below is a placeholder until its DOI is assigned.
 
-The checks run on three groups of data: small samples committed to the repository, data prepared for two Zenodo records (the Linux record `<ZENODO_DOI_LINUX>`: the six x86_64 reference captures, the traffic captures, the wireguard-go dumps and the SSH slices; the Windows record `<ZENODO_DOI_WINDOWS>`: the redacted Windows 10 ChaCha set), and further corpora that are private.
+The checks run on three groups of data: small samples committed to the repository, data prepared for two Zenodo records (the Linux record [10.5281/zenodo.24723019](https://doi.org/10.5281/zenodo.24723019): the six x86_64 reference captures, the traffic captures, the wireguard-go dumps and the SSH slices; the Windows record `<ZENODO_DOI_WINDOWS>`: the redacted Windows 10 ChaCha set), and further corpora that are private.
 
 | Capture | OS / kernel / arch | Workload (planted secrets) | Size | Where to get it | SHA-256 (short) |
 |---|---|---|---|---|---|
@@ -45,7 +45,7 @@ The checks run on three groups of data: small samples committed to the repositor
 
 The short hashes are the first eight hex digits of the SHA-256 of each capture's `.lime.xz` in the Linux record; the record's `SHA256SUMS` lists the full hashes of every file. All six reference captures share one ISF (`.isf.json.xz`, SHA-256 `c12e4a4b`). Every in-repo `.msl` carries a SHA-256 integrity chain that a bare `vol` can verify; the ground truth of the samples is in `samples.json`, their hashes in `SHA256SUMS`.
 
-The Linux record (`<ZENODO_DOI_LINUX>`, 81 files) holds the six reference captures, about 15.0 GB compressed and 26.5 GB decompressed, and the traffic captures v2f and v2g (about 4.9 GB compressed and 8.8 GB decompressed), which only the traffic-decryption checks use. It also holds the wireguard-go runs (five `.tar.xz`, 10.6 GB unpacked) and the SSH sessions (eleven `.tar.xz` with the capture rig, 0.65 GB unpacked), about 0.2 GB compressed together, so the whole record is about 20.1 GB compressed and 46.5 GB laid out. The Windows record (`<ZENODO_DOI_WINDOWS>`) holds the redacted Windows 10 ChaCha set: the raw image and the four minidumps as `.xz`, the symbol file in `symbols.tar` and `REDACTION.md`. The v2b capture includes the earlier v2 cases, so the six captures cover every reference case.
+The Linux record ([10.5281/zenodo.24723019](https://doi.org/10.5281/zenodo.24723019), 81 files) holds the six reference captures, about 15.0 GB compressed and 26.5 GB decompressed, and the traffic captures v2f and v2g (about 4.9 GB compressed and 8.8 GB decompressed), which only the traffic-decryption checks use. It also holds the wireguard-go runs (five `.tar.xz`, 10.6 GB unpacked) and the SSH sessions (eleven `.tar.xz` with the capture rig, 0.65 GB unpacked), about 0.2 GB compressed together, so the whole record is about 20.1 GB compressed and 46.5 GB laid out. The Windows record (`<ZENODO_DOI_WINDOWS>`) holds the redacted Windows 10 ChaCha set: the raw image and the four minidumps as `.xz`, the symbol file in `symbols.tar` and `REDACTION.md`. The v2b capture includes the earlier v2 cases, so the six captures cover every reference case.
 
 The reference captures were made with the [capture tools](https://github.com/MemorySlice/MemDiver/tree/main/tools/vol3_capture): a QEMU guest, LiME, and `pahole` for layout evidence. In the recorded Apple-silicon TCG runs the four-level capture took 53 minutes and the five-level capture 3 hours 23 minutes.
 
@@ -102,7 +102,7 @@ NOT A FULL VALIDATION: 4 claim row(s) did not pass (see result and reason; 4 ski
 
 ```bash
 # Fetch the Linux record, verify and lay it out, then run in strict mode
-make validate CORPUS_FETCH=1 CORPUS_RECORD=<ZENODO_DOI_LINUX> CORPUS_DIR=/path/with/70GB/free
+make validate CORPUS_FETCH=1 CORPUS_RECORD=10.5281/zenodo.24723019 CORPUS_DIR=/path/with/70GB/free
 # Same, from a local copy of the record
 make validate CORPUS_FETCH=1 CORPUS_MIRROR=/local/copy/of/the/record CORPUS_DIR=/path/with/50GB/free
 # Run a subset: VALIDATE_ARGS is passed to pytest

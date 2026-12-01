@@ -1,6 +1,6 @@
 # MemDiver Samples: Quick Validation (No Download)
 
-> Quick check on the small slices committed in this folder; it runs in minutes on a fresh checkout. The full check on the reference memory images (Zenodo) is [vol3plugins/VALIDATION.md](../vol3plugins/VALIDATION.md); the plugin reference is [vol3plugins/README.md](../vol3plugins/README.md).
+> Quick check on the small slices committed in this folder; it runs in minutes on a fresh checkout. The full check on the reference memory images (Zenodo, [10.5281/zenodo.24723019](https://doi.org/10.5281/zenodo.24723019)) is [vol3plugins/VALIDATION.md](../vol3plugins/VALIDATION.md); the plugin reference is [vol3plugins/README.md](../vol3plugins/README.md).
 
 ## Introduction
 
@@ -594,9 +594,143 @@ With the flipped key from the tamper demo (`ef2813d6...`), the same script stops
 
 The samples contain one block of the vault, not the vault itself. With the complete cipher directory, gocryptfs mounts a vault from the master key alone (`gocryptfs -masterkey=<hex> CIPHERDIR MOUNTPOINT`), without the password.
 
-### Packets Recovered from Memory
+### WireGuard Traffic Decryption in Wireshark
 
-The wireguard-go and SSH plugins prove transport keys with data messages that are still in the process memory. `--dump-pcap` writes every packet whose authentication tag verified under a proven key to a pcapng file, so the recovered traffic opens in Wireshark without any further configuration. Framing and timestamps are synthetic; every packet carries a comment saying which bytes came from memory.
+Each wireguard-go slice comes with the wire capture of the same run, taken by tcpdump on the tunnel's underlay. This section decrypts the PSK responder's capture with the keys the plugin exports (see [WireGuard keys of wireguard-go](#wireguard-keys-of-wireguard-go) for the key rows). Wireshark 4.6.10 and TShark 4.6.10 produced the figures and listings. The complete sequence:
+
+```bash
+# 1. Export the PSK responder's keys as a Wireshark key log to out/psk
+mkdir -p out/psk
+vol -p "$P" -o out/psk -f samples/wireguard_go_psk.msl memdiver.wireguard_go.WireGuardGo --export keylog
+
+# 2. Open the paired wire capture in Wireshark with that key log
+wireshark -r samples/wg_responder_20261112_124707.pcap -o wg.keylog_file:out/psk/wireguard_go.keylog
+```
+
+Expected result: 273 of the 318 transport messages decrypt and show ICMP and UDP inside. The steps below show the same in the Wireshark dialogs.
+
+#### Initial State: Encrypted Traffic
+
+Opening `samples/wg_responder_20261112_124707.pcap` without keys shows two handshakes and 318 transport messages. Figure 2 shows one of them: the receiver index and the counter are in clear, the rest is an encrypted payload.
+
+![Figure 2: WireGuard capture before key import](figures/02_wireguard_encrypted.png)
+
+*Figure 2: The wire capture of the PSK responder run, frame 3 expanded. Without the decryption keys, the encapsulated payload remains inaccessible.*
+
+```bash
+# Protocol column of the transport messages, without keys
+tshark -r samples/wg_responder_20261112_124707.pcap -Y 'wg.type==4' -T fields -e _ws.col.Protocol | sort | uniq -c
+```
+
+```
+    318 WireGuard
+```
+
+#### Importing the Keys into Wireshark
+
+Wireshark takes WireGuard keys in two places, both under Edit, then Preferences, then Protocols, then WireGuard:
+
+- "WireGuard static keys", Edit: a table with one row per static key. Add the `LOCAL_STATIC_PRIVATE_KEY` of the key log as type `Private` and the `REMOTE_STATIC_PUBLIC_KEY` as type `Public`.
+- "Key log filename": the key log written by the plugin, `out/psk/wireguard_go.keylog`. The ephemeral private key and the preshared key are accepted only here; Wireshark needs both to derive the transport keys of this handshake.
+
+![Figure 3: WireGuard key configuration in Wireshark](figures/03_wireguard_prefs_keys.png)
+
+*Figure 3: The WireGuard preferences with the static keys table open (framed) and the key log file set. Each entry is one key extracted by `memdiver.wireguard_go`: the static private key and the peer's public key in the table; the ephemeral private key and the preshared key in the key log.*
+
+On the command line the same settings are `-o 'uat:wg_keys:"Private","iLBmCeE9EhgXWtUQNDfUSY7QG3Nc7VPeMp2fhBPATWE="'` and `-o wg.keylog_file:out/psk/wireguard_go.keylog`. The key log alone is enough, since it also carries both static keys.
+
+#### Decrypted Traffic
+
+With the keys loaded, Wireshark decrypts the transport messages of the handshake the slice was taken in. The protocol column now shows the encapsulated protocol: ICMP echo requests and replies between the tunnel addresses 10.9.0.1 and 10.9.0.2, and UDP datagrams to port 9001 that the peer answers with ICMP port unreachable (Figure 4).
+
+```bash
+# Protocol column of the transport messages, per receiver index, with the plugin's key log
+tshark -r samples/wg_responder_20261112_124707.pcap -o wg.keylog_file:out/psk/wireguard_go.keylog \
+       -Y 'wg.type==4' -T fields -e wg.receiver -e _ws.col.Protocol | sort | uniq -c
+```
+
+```
+    129 0x157a4ff5	ICMP
+      8 0x157a4ff5	UDP
+    136 0x6f805cde	ICMP
+     22 0xd4363773	WireGuard
+     23 0xda9c25a2	WireGuard
+```
+
+273 of 318 transport messages decrypt: every message of the session whose handshake the plugin reports (LocalIndex `0x157a4ff5`, RemoteIndex `0x6f805cde`). The 45 messages of the next session stay encrypted, because that session's ephemeral key was created after the capture of the slice.
+
+![Figure 4: Decrypted WireGuard traffic](figures/04_wireguard_decrypted_overview.png)
+
+*Figure 4: After key import, Wireshark decrypts the WireGuard transport messages and displays the encapsulated ICMP and UDP packets.*
+
+Expanding a packet shows the inner IP header and ICMP message below the WireGuard header. The "Decrypted Packet" byte tab holds the 84-byte inner packet (Figure 5).
+
+![Figure 5: Detailed view of a decrypted WireGuard packet](figures/05_wireguard_decrypted_detail.png)
+
+*Figure 5: Frame 3, the first echo request of the session (id 0x0001, seq 1), with the decrypted inner packet. The decryption confirms that the keys extracted by `memdiver.wireguard_go` are the keys of the session.*
+
+#### The Initiator Capture: Transport Keys outside Wireshark
+
+The initiator slice holds the ephemeral key of a rekey initiation and the transport keys of the session before it. Wireshark derives transport keys only from a handshake, so with the key log it opens the 48 messages after the rekey and none of the 279 before it:
+
+```bash
+# Write the initiator's key log and transport keys to their own directory
+mkdir -p out/initiator
+vol -p "$P" -o out/initiator -f samples/wireguard_go_initiator.msl memdiver.wireguard_go.WireGuardGo --export keylog
+
+# What Wireshark decrypts with the key log, per receiver index
+tshark -r samples/wg_initiator_20260808_125548.pcap -o wg.keylog_file:out/initiator/wireguard_go.keylog \
+       -Y 'wg.type==4' -T fields -e wg.receiver -e _ws.col.Protocol | sort | uniq -c
+```
+
+```
+     23 0x22c38ab7	ICMP
+    140 0x36aa5c6f	WireGuard
+    139 0x3d116496	WireGuard
+     23 0xc96ab469	ICMP
+      2 0xc96ab469	WireGuard
+```
+
+The two `WireGuard` lines of `0xc96ab469` are keepalives (no inner packet). The send and receive keys of the earlier session are in `out/initiator/wireguard_go.wg-transport.json`. [`tools/wireguard/decrypt_pcap.py`](../tools/wireguard/decrypt_pcap.py) ([usage](../tools/wireguard/README.md)) is a decryption step outside Wireshark: it opens each transport message with those keys (ChaCha20-Poly1305, the counter as nonce) and writes the inner IP packets with their original timestamps to a new pcap. It needs only the `cryptography` package, which MemDiver installs, and prints counts, never keys.
+
+```bash
+# Decrypt the transport messages with the transport keys from memory
+python tools/wireguard/decrypt_pcap.py samples/wg_initiator_20260808_125548.pcap \
+    out/initiator/wireguard_go.wg-transport.json -o out/initiator/wg_initiator_decrypted.pcap
+```
+
+```
+WireGuard messages: initiation 2, response 2, transport 327
+transport packets decrypted: 279 of 327 (0 keepalive(s))
+inner packets: ICMP 271, UDP 8
+  receiver 0x36aa5c6f: 140 of 140
+  receiver 0x3d116496: 139 of 139
+  receiver 0x22c38ab7: 0 of 23
+  receiver 0xc96ab469: 0 of 25
+wrote 279 decrypted packet(s) to out/initiator/wg_initiator_decrypted.pcap
+```
+
+The two routes together open all 327 transport messages of the capture. Wireshark opens the output file like any capture:
+
+```bash
+# Open the decrypted inner packets in Wireshark
+wireshark -r out/initiator/wg_initiator_decrypted.pcap
+
+# Or list them
+tshark -r out/initiator/wg_initiator_decrypted.pcap
+```
+
+```
+    1   0.000000     10.9.0.1 → 10.9.0.2     ICMP 84 Echo (ping) request  id=0x04a9, seq=1/256, ttl=64
+    2   0.000054     10.9.0.1 → 10.9.0.2     ICMP 84 Echo (ping) request  id=0x04aa, seq=1/256, ttl=64
+    3   0.000065     10.9.0.1 → 10.9.0.2     ICMP 84 Echo (ping) request  id=0x04ab, seq=1/256, ttl=64
+    4   0.000076     10.9.0.1 → 10.9.0.2     ICMP 84 Echo (ping) request  id=0x04ac, seq=1/256, ttl=64
+...
+```
+
+### Packets Recovered from Process Memory (No Wire Capture Needed)
+
+The wireguard-go and SSH plugins prove transport keys with data messages that are still in the process memory. `--dump-pcap` writes every such packet whose authentication tag verified under a proven key to a pcapng file. No wire capture is read: the packets are plaintext copies found in memory, and their framing and timestamps are synthetic. Every packet carries a comment saying which bytes came from memory.
 
 ```bash
 # Prove the wireguard-go keys and write the tag-verified packets as pcapng
@@ -611,7 +745,7 @@ The five key rows are the same as above, followed by one export row (13.8 s on a
 -1	-	pcap-export	-	-	-	0x0	0x0	0x0	7	written	--dump-pcap	out/wireguard_go_residue.pcapng	--dump-pcap written: 7 tag-verified packet(s) -> out/wireguard_go_residue.pcapng; 14 pcapng block(s) incl. 0 synthetic SSH banner(s), 0 skipped; synthetic framing and timestamps; no pcap is ever read; an export is never a verification input
 ```
 
-Each of the seven packets appears twice: as the decrypted inner IP packet (bytes from memory) and as the WireGuard transport message as it was on the wire. The inner packets are ICMP echo requests and replies on the tunnel addresses 10.9.0.1 and 10.9.0.2.
+Each of the seven packets appears twice: as the decrypted inner IP packet (bytes from memory) and as the WireGuard transport message it came from. The inner packets are ICMP echo requests and replies on the tunnel addresses 10.9.0.1 and 10.9.0.2.
 
 ```bash
 # List the recovered packets
@@ -635,17 +769,13 @@ tshark -r out/wireguard_go_residue.pcapng
    14   0.000006   192.0.2.12 → 192.0.2.11   WireGuard 156 Transport Data, receiver=0x3D116496, counter=135, datalen=96
 ```
 
-The receiver index of the send direction (`0x36AA5C6F`) and of the receive direction (`0x3D116496`) are the RemoteIndex and LocalIndex of the transport-key rows. Figure 2 shows the capture in Wireshark; Figure 3 shows the comment of a transport message.
+The receiver index of the send direction (`0x36AA5C6F`) and of the receive direction (`0x3D116496`) are the RemoteIndex and LocalIndex of the transport-key rows. Figure 6 shows the file in Wireshark.
 
-![Figure 2: Packets recovered from wireguard-go memory](figures/02_wireguard_residue_overview.png)
+![Figure 6: Packets recovered from wireguard-go memory](figures/06_wireguard_residue.png)
 
-*Figure 2: The pcapng written by `--dump-pcap` in Wireshark. Decrypted ICMP packets alternate with the WireGuard transport messages they came from.*
+*Figure 6: The pcapng written by `--dump-pcap`. These packets were not captured on a network: they are plaintext copies found in the process memory, each followed by the WireGuard message it came from, with synthetic addresses (192.0.2.11, 192.0.2.12) and timestamps.*
 
-![Figure 3: A recovered WireGuard transport message](figures/03_wireguard_residue_detail.png)
-
-*Figure 3: Packet 2 expanded. The packet comment states the synthetic framing, the key fingerprint and the counter; the WireGuard dissector shows receiver index `0x36AA5C6F` and counter 3.*
-
-The SSH plugin does the same for SSH binary packets. With `--export wireshark` it also writes `ssh_keys.wireshark.log`, a Wireshark SSH key log (`<KEXINIT cookie> SHARED_SECRET <K>`) for a network capture of the same session; the samples include no such capture.
+The SSH plugin does the same for SSH binary packets. The libssh sample has no wire capture, so the packets recovered from memory are the only traffic shown here; [entry 1 of the full validation guide](../vol3plugins/VALIDATION.md#1-ssh-session-keys-memdiverssh) decrypts a wire capture with the Wireshark SSH key log that `--export wireshark` writes (`<KEXINIT cookie> SHARED_SECRET <K>`).
 
 ```bash
 # Prove the libssh keys, write a Wireshark SSH key log and the tag-verified packets
@@ -685,9 +815,9 @@ tshark -r out/ssh_residue.pcapng
     6   0.000003    192.0.2.2 → 192.0.2.1    SSHv2 56 Server: Channel Close
 ```
 
-![Figure 4: SSH packets recovered from libssh memory](figures/04_ssh_residue_exit_status.png)
+![Figure 7: SSH packets recovered from libssh memory](figures/07_ssh_residue_exit_status.png)
 
-*Figure 4: The SSH pcapng in Wireshark with packet 4 expanded. The decrypted Channel Request carries `exit-status`, the remote command's exit code.*
+*Figure 7: The SSH pcapng written by `--dump-pcap`, packet 4 expanded. The packets are plaintext copies found in the libssh process memory, not a network capture; addresses, timestamps and the two identification strings are synthetic. The Channel Request carries `exit-status`, the remote command's exit code.*
 
 ---
 
@@ -735,9 +865,9 @@ The offsets are positions in the 68 MiB heap arena: 770592 is `0xc0000bc220` and
 | Candidate 32-byte windows tested against the oracle | 467,442 (stride 1, exhaustive) |
 | Verified hits | 2, both the aes master key |
 
-![Figure 5: Blind recovery of the gocryptfs key](figures/05_pipeline_recovered.png)
+![Figure 8: Blind recovery of the gocryptfs key](figures/08_pipeline_recovered.png)
 
-*Figure 5: The pipeline run on the two gocryptfs slices: verdict Recovered, two hits verified by the vault oracle, both the aes master key.*
+*Figure 8: The pipeline run on the two gocryptfs slices: verdict Recovered, two hits verified by the vault oracle, both the aes master key.*
 
 The emitted plugin `out/pipeline/emit_plugin/memdiver_plugin.py` proves its own rows (`template=proven`, 4 proven hits: two key copies in each capture). The aes key is the brute-force hit; the xchacha key is found at the same anchor and proven from that session's memory by `hkdf-sha256` derived state. Repeating `--oracle-sample` with `samples/gocryptfs_xchacha.oracle` proves the xchacha key with the vault oracle instead. `summary.emit.keys` in the JSON names the proof of each capture's key.
 

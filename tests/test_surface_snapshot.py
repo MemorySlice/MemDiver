@@ -35,13 +35,19 @@ def _dump(value: Any) -> str:
 
 
 def _action_line(action: argparse.Action) -> str:
+    required = action.required
+    # argparse versions disagree on the flag for zero-or-more positionals.
+    if not action.option_strings and action.nargs in (
+        argparse.ZERO_OR_MORE, argparse.REMAINDER
+    ):
+        required = False
     return _dump({
         "options": list(action.option_strings),
         "dest": action.dest,
         "choices": None if action.choices is None else [str(c) for c in action.choices],
         "default": None if action.default is argparse.SUPPRESS else action.default,
         "nargs": action.nargs,
-        "required": bool(getattr(action, "required", False)),
+        "required": bool(required),
         "type": getattr(action.type, "__name__", None) if action.type else None,
         "metavar": action.metavar,
         "action": type(action).__name__,

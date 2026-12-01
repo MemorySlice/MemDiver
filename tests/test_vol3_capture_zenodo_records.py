@@ -229,3 +229,32 @@ def test_record_and_files_commands_run_from_the_cli(tmp_path, capsys):
     assert pkg.main(["record", "--kind", "windows", "--out", str(rec), "--part", str(part),
                      "--host-path", "/Users/someone"]) == 0
     assert "record windows: 11 file(s)" in capsys.readouterr().out
+
+
+def test_resolve_dois_keeps_the_placeholders_and_refuses_a_non_doi():
+    assert zr.resolve_dois() == {"linux": zr.DOI_LINUX, "windows": zr.DOI_WINDOWS}
+    assert zr.resolve_dois("10.5281/zenodo.24723019")["linux"] == "10.5281/zenodo.24723019"
+    for bad in ("https://doi.org/10.5281/zenodo.1", "zenodo.1", "10.5281/ zenodo"):
+        with pytest.raises(zr.RecordError, match="bare DOI"):
+            zr.resolve_dois(windows=bad)
+
+
+@needs_xz
+def test_record_command_writes_the_given_dois(tmp_path):
+    src = _windows_source(tmp_path)
+    part, rec = tmp_path / "part", tmp_path / "rec"
+    assert pkg.main(["files", "--source", str(src), "--out", str(part), "--xz", "*.DMP", "--xz", "*.raw",
+                     "--copy", "REDACTION.md", "--tar", "symbols.tar=symbols", "--xz-preset", "0",
+                     "--host-path", "/Users/someone"]) == 0
+    assert pkg.main(["record", "--kind", "windows", "--out", str(rec), "--part", str(part),
+                     "--host-path", "/Users/someone", "--doi-linux", "10.5281/zenodo.24723019",
+                     "--doi-windows", "10.5281/zenodo.7"]) == 0
+    readme, meta = (rec / "README.md").read_text(), json.loads((rec / "zenodo_record.json").read_text())
+    assert "[10.5281/zenodo.24723019](https://doi.org/10.5281/zenodo.24723019)" in readme
+    assert "--windows-record 10.5281/zenodo.7 " in readme and "<ZENODO_DOI" not in readme
+    assert {"relation": "references", "identifier": "10.5281/zenodo.24723019", "resource_type": "dataset",
+            "scheme": "doi"} in meta["related_identifiers"]
+    assert '<a href="https://doi.org/10.5281/zenodo.24723019">' in meta["description"]
+    assert "byte-identical to the capture" in meta["description"] and "<ZENODO_DOI" not in json.dumps(meta)
+    sums = _sums(rec / "SHA256SUMS")
+    assert all(_sha((rec / n).read_bytes()) == d for n, d in sums.items())
