@@ -87,10 +87,27 @@ def add_pipeline_stage_parsers(sub) -> None:
                          "either way.")
     sr.add_argument("--key-sizes", default="32",
                     help="Scudo / Windows heap / Go heap session only: "
-                         "comma-separated key sizes for the "
-                         "reported window estimate (never filters; default 32, "
-                         "brute-force's default; 48 for TLS_AES_256_GCM_SHA384). "
-                         "Ignored by the generic/Welford path.")
+                         "comma-separated key sizes (default 32, brute-force's "
+                         "default; 48 for TLS_AES_256_GCM_SHA384). They size the "
+                         "reported window estimate and never filter, except in a "
+                         "Scudo session with window refinement (the default): "
+                         "there they are the sizes the regions are cut for, so "
+                         "brute-force must use the same --key-sizes. Ignored by "
+                         "the generic/Welford path.")
+    sr.add_argument("--no-window-refine", action="store_true",
+                    help="Scudo session only: write every kept chunk whole instead "
+                         "of cutting it down to the windows that can hold a "
+                         "per-run key (8-byte words no other dump holds, plus the "
+                         "entropy gate; every offset, no 8-byte grid). Refinement "
+                         "cuts a real app heap ~200x; word novelty adds a ~1e-11 "
+                         "chance per key of dropping it. Ignored by the "
+                         "generic/Welford path.")
+    sr.add_argument("--no-entropy-filter", action="store_true",
+                    help="Scudo session only: refine by word novelty alone, "
+                         "without the entropy gate. Removes the gate's chance of "
+                         "dropping a uniformly random key (1.4e-4 at 32 bytes, "
+                         "8.7e-6 at 48), at ~15x the windows. Ignored by the "
+                         "generic/Welford path and with --no-window-refine.")
     sr.add_argument("-o", "--output", required=True, help="Output candidates.json")
     sr.add_argument("-v", "--verbose", action="store_true")
     # Heap roles come from the --state session's per-dump projections

@@ -265,7 +265,8 @@ Entry points for each heap method (library functions are in `memdiver.services`)
 `pipeline run --heap-allocator` accepts only `auto`, `segment_heap` and
 `nt_heap`. It is a parser hint for `windows_heap`. The reduce functions share
 one parameter set and one return shape. `key_sizes` only sizes the window
-estimate. It never filters a region.
+estimate. It never filters a region, except under the window refinement of
+`scudo` (see [Window refinement](scudo_allocator.md#window-refinement)).
 
 ## Heap internals
 

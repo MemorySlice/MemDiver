@@ -38,6 +38,7 @@ prefix is `scudo`, `winheap` or `goheap`.
 | `<method>.dump_not_found`, `<method>.duplicate_dumps` | A path does not exist, or the same dump is given twice | Give each dump once. A dump compared with itself makes its own values look shared. |
 | `<method>.reference_not_in_dumps` | The reference dump is not one of the compared dumps | Set `--reference-dump` to one of the dumps. |
 | `<method>.invalid_key_sizes` | A key size is 0, negative or not a number | Give one or more positive integers. |
+| `scudo.refine_key_sizes` | `brute-force` got key sizes that the refined Scudo candidates were not cut for | Use the `--key-sizes` of `search-reduce`. Or run `search-reduce` again with `--no-window-refine`. |
 | `cohort.mixed` | The `meta.json` files of the dumps name different experiment cohorts | Use dumps of one cohort, or add `--mixed-ok` (`mixed_ok`). |
 | `pipeline.method_conflict` | A REST run names two methods, for example `method` and a different heap parameter object | Name one method. |
 | **Method** line says the dump is encrypted (`method.encrypted`) | `auto` could not read an encrypted `.msl` | Give the key material, or name the method. See [Encrypted dumps under auto](#encrypted-dumps-under-auto). |

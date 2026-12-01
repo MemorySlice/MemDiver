@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
@@ -469,6 +470,46 @@ def _oracle_gate_fields(result_dict: Dict[str, Any]) -> Dict[str, Any]:
             if k in result_dict}
 
 
+#: brute-force was asked for a key size the candidate regions were not refined for.
+REFINE_KEY_SIZES_CODE = "scudo.refine_key_sizes"
+
+
+def _refuse_unrefined_key_sizes(candidates_path: Path,
+                                key_sizes: Sequence[int]) -> None:
+    """Refuse key sizes a window-refined ``candidates.json`` was not cut for.
+
+    A Scudo ``search-reduce`` with window refinement (the default;
+    :mod:`memdiver.engine.chunk_window_refine`) writes the runs of windows that
+    survived FOR ITS key sizes. A key of another size can straddle a boundary
+    that was cut, so testing it there would miss it without a word -- the
+    refusal names the two ways out instead. An artifact without an enabled
+    ``refinement`` block (the generic pipeline, an unrefined Scudo run, an
+    older file) is left alone, as is one that cannot be read or holds key sizes
+    that are not integers: the engine reports those itself.
+    """
+    try:
+        payload = json.loads(candidates_path.read_text())
+    except (OSError, ValueError):
+        return
+    refinement = payload.get("refinement") if isinstance(payload, dict) else None
+    if not isinstance(refinement, dict) or not refinement.get("enabled"):
+        return
+    try:
+        refined = {int(k) for k in refinement.get("key_sizes", ())}
+        asked = sorted({int(k) for k in key_sizes} - refined)
+    except (TypeError, ValueError):
+        return
+    if asked:
+        raise CapabilityError(
+            f"the candidate regions were refined to key windows of "
+            f"{sorted(refined)} bytes, but brute-force was asked for {asked}: a "
+            "key of another size can straddle a boundary the refinement cut. "
+            "Run search-reduce again with these key sizes (--key-sizes), or with "
+            "window refinement off (--no-window-refine).",
+            category=ErrorCategory.PRECONDITION, code=REFINE_KEY_SIZES_CODE,
+            details={"refined_key_sizes": sorted(refined), "key_sizes": asked})
+
+
 def brute_force(
     *,
     candidates_path: str,
@@ -572,6 +613,7 @@ def brute_force(
         if oracle_config is not None:
             bf_oracle_kwargs["oracle_config"] = dict(oracle_config)
 
+    _refuse_unrefined_key_sizes(Path(candidates_path), key_sizes)
     region_filter = _resolve_stage_region_filter(
         region_filter, Path(candidates_path))
     km = key_material_kwargs(key_file, passphrase, kem_key_file)

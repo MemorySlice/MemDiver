@@ -291,7 +291,10 @@ For each kept block, the engine does these checks:
    If not, it skips the block as `bytes_mismatch`.
 
 These checks do not fail on an intact capture. A count that is not zero shows
-in `skipped`. The engine sorts the regions by offset. The `go_heap` method
+in `skipped`. The `scudo` method can replace a kept block by the runs that
+[window refinement](scudo_allocator.md#window-refinement) keeps. The engine
+then checks the full block and writes one region for each run. The engine
+sorts the regions by offset. The `go_heap` method
 then sorts its regions again by rank.
 
 The `scudo` and `windows_heap` methods refuse a reference with a truncated

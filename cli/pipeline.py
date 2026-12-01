@@ -326,14 +326,21 @@ def _search_reduce_heap_session(spec: "HeapMethodSpec", args: argparse.Namespace
     prints the method's funnel. *method_record* is written into the file; unset,
     the producer records its own method as explicitly requested. A Scudo
     session also hands its recorded allocator on (``scudo`` forces, ``auto``
-    detects Scudo on the reference). A refusal propagates as a CapabilityError
-    to the dispatcher's backstop.
+    detects Scudo on the reference). Each of *spec*'s ``session_opt_outs`` is
+    on unless its ``--no-<switch>`` flag is given (Scudo: ``--no-window-refine``,
+    ``--no-entropy-filter``). A refusal propagates as a CapabilityError to the
+    dispatcher's backstop.
     """
     from ._scudo_report import FUNNEL_PRINTERS
 
     _warn_ignored_positional_flags(args, spec.session_label)
     allocator = state.get("allocator", "auto") if spec.forwards_session_allocator else "auto"
-    result = _run_heap_block_session(spec.producer(), args, state, allocator, method_record)
+    producer = spec.producer()
+    if spec.session_opt_outs:
+        producer = functools.partial(producer, **{
+            switch: not getattr(args, f"no_{switch}", False)
+            for switch in spec.session_opt_outs})
+    result = _run_heap_block_session(producer, args, state, allocator, method_record)
     FUNNEL_PRINTERS[spec.name](result, args.output)
     return 0
 

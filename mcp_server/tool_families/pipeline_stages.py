@@ -484,24 +484,32 @@ def register(mcp, ctx: ToolContext) -> None:
         allocator: ScudoAllocatorName = "auto",
         mixed_ok: bool = False,
         force_memory: Optional[bool] = None,
+        window_refine: bool = True,
+        entropy_filter: bool = True,
     ) -> str:
         """Reduce Android Scudo process dumps to brute-force candidates by heap chunk.
 
         Scudo re-places every chunk each run, so primary chunks are paired
         across ``dump_paths`` (>= 2 native ``.msl``) by signature and
         pointer-masked content, and every chunk of ``reference_path`` (one of
-        them) gets a verdict. The kept chunks are written as
-        ``output_dir/candidates.json`` in the reference's ``vas`` view -- the
-        file ``brute_force`` reads with that reference. The result carries the
-        verdict ``funnel`` and ``diagnostics``. ``allocator`` ``auto`` requires
+        them) gets a verdict. The kept chunks, cut down by window refinement
+        to the windows of ``key_sizes`` that can hold a per-run key, are
+        written as ``output_dir/candidates.json`` in the reference's ``vas``
+        view -- the file ``brute_force`` reads with that reference and the same
+        ``key_sizes``. The result carries the verdict ``funnel``, the
+        ``refinement`` and ``diagnostics``. ``allocator`` ``auto`` requires
         the reference heap to be detected as Scudo, ``scudo`` forces the path.
         ``force_memory`` None skips the memory-budget check.
+        ``window_refine`` False writes every kept chunk whole (then any key
+        size can be brute-forced); ``entropy_filter`` False refines by word
+        novelty alone, at about 15x the windows.
         """
         return json.dumps(tools_pipeline_android.search_reduce_android(
             dump_paths=dump_paths, reference_path=reference_path,
             output_dir=output_dir, key_sizes=tuple(key_sizes or (32,)),
             key_file=key_file, passphrase=passphrase, kem_key_file=kem_key_file,
             allocator=allocator, mixed_ok=mixed_ok, force_memory=force_memory,
+            window_refine=window_refine, entropy_filter=entropy_filter,
         ))
 
     @mcp.tool()

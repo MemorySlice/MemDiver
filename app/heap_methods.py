@@ -70,6 +70,9 @@ class HeapMethodSpec:
     says whether the CLI hands the session's recorded ``allocator`` to the
     producer (Scudo: ``scudo`` forces, ``auto`` detects) or leaves the
     producer's default (the session's allocator is then the method name).
+    ``session_opt_outs`` names the producer's boolean switches, on by default,
+    that the CLI collect session turns off with ``--no-<switch>`` (Scudo:
+    ``window_refine`` and ``entropy_filter``).
     """
 
     name: str
@@ -80,6 +83,7 @@ class HeapMethodSpec:
     plugin_message: str
     session_label: str
     forwards_session_allocator: bool
+    session_opt_outs: Tuple[str, ...]
     producer_module: str
     producer_name: str
     validator_name: str
@@ -138,6 +142,7 @@ _SCUDO = HeapMethodSpec(
         "positions, so that data is not available."),
     session_label="Scudo",
     forwards_session_allocator=True,
+    session_opt_outs=("window_refine", "entropy_filter"),
     producer_module="tools_pipeline_android",
     producer_name="search_reduce_android",
     validator_name="validate_scudo_dumps",
@@ -158,6 +163,7 @@ _WINDOWS_HEAP = HeapMethodSpec(
         "positions, so that data is not available."),
     session_label="Windows heap",
     forwards_session_allocator=False,
+    session_opt_outs=(),
     producer_module="tools_pipeline_windows",
     producer_name="search_reduce_windows_heap",
     validator_name="validate_windows_heap_dumps",
@@ -181,6 +187,7 @@ _GO_HEAP = HeapMethodSpec(
         "across processes instead, so that data is not available."),
     session_label="Go heap",
     forwards_session_allocator=False,
+    session_opt_outs=(),
     producer_module="goheap_reduce",
     producer_name="search_reduce_go_heap",
     validator_name="validate_go_heap_dumps",

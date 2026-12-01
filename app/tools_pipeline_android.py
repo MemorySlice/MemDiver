@@ -12,6 +12,18 @@ content alignment on), gives every chunk of ONE reference dump a verdict
 chunks as ``candidates.json`` in the reference's flat ``"vas"`` view: the
 coordinates ``brute-force --dump <reference>`` slices its windows from.
 
+By default a kept chunk is not written whole: window refinement
+(:mod:`memdiver.engine.chunk_window_refine`) cuts it down to the runs of
+windows whose 8-byte words occur in no other dump and whose entropy reaches the
+key-material gate, for the run's key sizes and at every offset (no 8-byte
+grid). On real Android heaps that turns ~19 M windows into ~70-100 k; the
+false-negative rates it adds are in that module's docstring. The CLI can turn
+it (``--no-window-refine``) or only its entropy gate (``--no-entropy-filter``)
+off, and so can the MCP tool ``search_reduce_scudo`` (``window_refine`` /
+``entropy_filter``). The pipeline run (web, CLI ``pipeline run``, MCP
+``pipeline_run``) always refines, with its brute-force key sizes: a heap method
+takes no reduce options there.
+
 The ``search-reduce`` command reaches it through the kind of its ``--state``
 session and the web pipeline through a run's ``scudo`` params; it is registered
 as ``pipeline.search_reduce_android`` in :mod:`memdiver.app.capabilities`.
@@ -80,6 +92,7 @@ __all__ = [
     "PLUGIN_UNSUPPORTED_MESSAGE",
     "REFERENCE_NOT_IN_DUMPS_CODE",
     "REFERENCE_TRUNCATED_CODE",
+    "REFINE_EMPTY_CODE",
     "SCOPE_FALLBACK_CODE",
     "SCUDO_SOURCE",
     "TOO_FEW_DUMPS_CODE",
@@ -108,6 +121,8 @@ CANDIDATES_EMPTY_CODE = "scudo.candidates_empty"
 CANDIDATES_SKIPPED_CODE = "scudo.candidates_skipped"
 NOT_JUDGED_CODE = "scudo.not_judged"
 SCOPE_FALLBACK_CODE = "scudo.scope_fallback"
+#: Chunks were kept, but window refinement left no window of any of them.
+REFINE_EMPTY_CODE = "scudo.refine_empty"
 #: The reference is not a Scudo heap (``--allocator`` named a non-Scudo
 #: allocator, or ``auto`` detected one): a Scudo session reduces Scudo heaps only.
 WRONG_ALLOCATOR_CODE = _SPEC.wrong_allocator_code
@@ -231,6 +246,7 @@ def _empty_reason(funnel: Dict[str, Dict[str, int]], total_chunks: int,
 def _diagnostics(
     *, funnel: Dict[str, Dict[str, int]], total_chunks: int, num_regions: int,
     skipped: Counter, not_judged: Dict[str, Any], fallback_dumps: List[str],
+    refinement: Optional[Dict[str, Any]] = None,
 ) -> List[Dict[str, Any]]:
     out: List[Diagnostic] = []
     if fallback_dumps:
@@ -256,7 +272,24 @@ def _diagnostics(
                      "at least one other dump were never compared: neither kept "
                      "nor ruled out"),
             severity=Severity.INFO, details=dict(not_judged)))
-    if not num_regions:
+    refined_away = bool(
+        refinement and refinement.get("enabled") and not num_regions
+        and refinement["chunks"]["in"] and not refinement["runs"])
+    if refined_away:
+        assert refinement is not None
+        gate = ("word novelty and the entropy gate"
+                if refinement["entropy"]["enabled"] else "word novelty")
+        out.append(Diagnostic(
+            code=REFINE_EMPTY_CODE,
+            message=(f"No candidate regions: {refinement['chunks']['in']} chunk(s) "
+                     f"were kept, but no window of them passed {gate} -- every "
+                     "window holds a word another dump holds too, or is not "
+                     "random enough for key material. Reduce again with window "
+                     "refinement or its entropy gate off (CLI: --no-window-refine "
+                     "/ --no-entropy-filter) to test the kept chunks whole."),
+            severity=Severity.INFO,
+            details={"funnel": funnel, "refinement": refinement}))
+    elif not num_regions:
         out.append(Diagnostic(
             code=CANDIDATES_EMPTY_CODE,
             message="No candidate regions: "
@@ -285,6 +318,8 @@ def search_reduce_android(
     on_progress: Optional[Callable[..., None]] = None,
     is_cancelled: Optional[Callable[[], bool]] = None,
     force_memory: Optional[bool] = None,
+    window_refine: bool = True,
+    entropy_filter: bool = True,
     method_record: Optional[Mapping[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Reduce N Android Scudo dumps to ``brute-force`` candidates of one reference.
@@ -300,8 +335,22 @@ def search_reduce_android(
     No ``region_filter`` is recorded, so brute-force opens the reference
     unfiltered, which is the view the offsets are in.
 
-    ``key_sizes`` only sizes the reported window estimate (how many windows
-    brute-force will test at stride 1); it never filters a region.
+    ``window_refine`` (on by default) cuts every kept chunk down to the runs of
+    windows that can still hold a per-run value
+    (:mod:`memdiver.engine.chunk_window_refine`): every 8-byte word a window
+    covers completely occurs in no chunk of any other dump, and -- unless
+    ``entropy_filter`` is off -- the window's entropy reaches the key-material
+    gate. Windows are judged at every offset; there is no 8-byte grid. The
+    ``refinement`` block of the artifact says what ran. ``False`` writes every
+    kept chunk whole, as before. The false-negative rates the refinement adds
+    (word novelty ~1e-11, the entropy gate 1.42e-4 per 32-byte and 8.7e-6 per
+    48-byte uniformly random key) are in that module's docstring.
+
+    ``key_sizes`` sizes the reported window estimate (how many windows
+    brute-force will test at stride 1). Without window refinement it never
+    filters a region; with it the runs are cut FOR these sizes, so brute-force
+    must test the same ones (``refinement.key_sizes``; brute-force refuses
+    others with ``scudo.refine_key_sizes``).
     ``key_file`` / ``passphrase`` / ``kem_key_file`` decrypt encrypted dumps,
     the same three parameters ``search_reduce`` takes. ``allocator`` picks the
     heap: ``"scudo"`` forces this path, ``"auto"`` requires allocator detection
@@ -312,8 +361,9 @@ def search_reduce_android(
 
     ``on_progress`` / ``is_cancelled`` are the same optional surface hooks the
     other pipeline producers take: the ``search_reduce`` stage stream, with
-    sub-stages ``chunk_consensus`` / ``classify`` / ``regions``, and cooperative
-    cancellation. Unset, the artifact and the return value do not change.
+    sub-stages ``chunk_consensus`` / ``classify`` / ``refine`` (when window
+    refinement runs) / ``regions``, and cooperative cancellation. Unset, the
+    artifact and the return value do not change.
 
     ``force_memory`` gates the build on the memory budget: ``None`` (the CLI)
     applies no gate, ``False`` refuses an over-budget build with
@@ -326,7 +376,7 @@ def search_reduce_android(
 
     Returns the run summary (no region list -- that is the artifact):
     ``candidates_path``, ``num_regions``, ``totals``, ``funnel``,
-    ``not_judged``, ``skipped``, ``diagnostics``, ``consensus``,
+    ``refinement``, ``not_judged``, ``skipped``, ``diagnostics``, ``consensus``,
     ``region_scope``, ``reference_dump``, ``reference_index``, ``cohort`` and
     the method record (``method_effective`` / ``method_source`` /
     ``method_reason``).
@@ -371,11 +421,24 @@ def search_reduce_android(
     funnel = verdict_funnel(verdicts)
     kept = sorted((v for v in verdicts if v.kept), key=lambda v: v.va)
 
+    runs: Optional[List[List[Any]]] = None
+    refinement: Dict[str, Any] = {"enabled": False}
+    if window_refine:
+        from memdiver.engine.chunk_window_refine import refine_chunks
+
+        stage.check_cancelled()
+        stage.progress("refine", 0.87,
+                       f"refining {len(kept)} kept chunk(s) to key windows")
+        runs, refine_report = refine_chunks(
+            scc, ref_index, [v.chunk for v in kept], sizes,
+            entropy=bool(entropy_filter))
+        refinement = refine_report.to_dict()
+
     stage.check_cancelled()
     stage.progress("regions", 0.9, f"verifying {len(kept)} kept chunk(s)")
     regions, skipped, dump_len = reference_regions(
         reference_path, km, on_source,
-        verified_block_regions(kept, reference_path, _LABELS))
+        verified_block_regions(kept, reference_path, _LABELS, runs))
 
     not_judged = not_judged_record(verdicts, VERDICT_MISSING)
     scopes = [scope.to_dict() for scope in scc.per_dump_scopes]
@@ -384,7 +447,8 @@ def search_reduce_android(
     totals = totals_record(regions, sizes, dump_len)
     diagnostics = _diagnostics(
         funnel=funnel, total_chunks=len(verdicts), num_regions=len(regions),
-        skipped=skipped, not_judged=not_judged, fallback_dumps=fallback)
+        skipped=skipped, not_judged=not_judged, fallback_dumps=fallback,
+        refinement=refinement)
     summary = {
         "source": SCUDO_SOURCE,
         "version": SCUDO_CANDIDATES_VERSION,
@@ -397,6 +461,7 @@ def search_reduce_android(
         "cohort": cohort,
         "region_scope": scopes[ref_index],
         "funnel": funnel,
+        "refinement": refinement,
         "not_judged": not_judged,
         "skipped": {reason: skipped.get(reason, 0) for reason in SKIP_REASONS},
         "totals": totals,
@@ -404,4 +469,5 @@ def search_reduce_android(
     }
     return write_candidates(
         summary, regions, output_dir=output_dir, method=_SPEC.name,
-        method_record=method_record, stage=stage, log_tag="scudo")
+        method_record=method_record, stage=stage, log_tag="scudo",
+        extra_keys=("refinement",))

@@ -64,6 +64,19 @@ smallest class whose block is large enough. For example, a 32-byte AES-256
 key needs 48 bytes and goes to class 2 (block 0x30). A 48-byte TLS 1.3
 SHA-384 secret needs 64 bytes and goes to class 3 (block 0x40).
 
+### Grown heap regions
+
+Scudo maps a size-class region in steps. On some devices, for example a Galaxy
+S20+, each step is a separate `[anon:scudo:primary]` mapping. The block scan
+reads adjacent primary mappings as one block grid. Thus it finds the blocks in
+the later mappings and a block that crosses from one mapping into the next.
+Before this fix (chunk consensus 0.2.0), the scan found only about one sixth of
+the block bytes on such a device. The provenance counts the joined mappings in
+`region_scope.joined_regions`.
+
+Dumps without a VAS map use the all-RW fallback. This scan still reads each
+region on its own grid.
+
 ### Chunk header
 
 Each block starts with a 16-byte header area. The pointer that `malloc`
@@ -208,6 +221,58 @@ first rule that applies sets the verdict:
 The rule expects the target value to change between runs. A block with one
 changed byte is kept.
 
+### Window refinement
+
+Window refinement is on by default. Most kept blocks differ from the other runs
+in one field only. Thus most windows of a kept block cannot hold a per-run key,
+and a test of all windows is slow. On a real app heap (Snapchat, ten runs), a
+reference has about 19 million windows. Refinement cuts each kept block down to
+the runs of windows that can hold a per-run key. It tests every offset, with no
+8-byte grid.
+
+A window stays when both of these conditions are true:
+
+- Each 8-byte word that the window fully covers occurs in no block of another
+  dump (word novelty).
+- The entropy of the window reaches the key-material threshold for its size
+  (entropy check). The threshold is 4.5 bits per byte at 32 bytes and 4.985
+  at 48 bytes.
+
+About 70,000 to 100,000 windows remain. Thus brute-force takes minutes instead
+of hours. The `refinement` block in `candidates.json` and the funnel on stderr
+show each step. Refinement can drop a fresh random key with these
+probabilities:
+
+| Step | Probability that a fresh random key is dropped |
+|---|---|
+| Word novelty | About 1e-11 for a 32-byte key. A word of the key must be equal to one of about 1e8 words of the other dumps by chance. |
+| Entropy check | 1.42e-4 for a 32-byte key, 8.7e-6 for a 48-byte key (Monte Carlo, 1e7 keys) |
+
+The method looks for values that are new in each run. Thus it drops a key that
+another run also holds. The verdicts drop such a key only when its full block
+is unchanged. Refinement also drops it when other fields of its block change.
+OpenVPN (Galaxy S20+ and emulator, ten runs each) shows this. Its static
+tls-crypt key is the same in each run: it was in kept blocks before, and
+refinement drops it now.
+
+Each per-run key of OpenVPN (data-channel epoch keys, dynamic tls-crypt keys)
+stayed in the refined regions for each choice of reference.
+
+With refinement, `--key-sizes` selects the windows, not only the estimate. The
+runs are cut for these sizes. Thus `brute-force` must use the same
+`--key-sizes`, and it refuses other sizes with `scudo.refine_key_sizes`. Two
+`search-reduce` flags turn refinement off:
+
+- `--no-entropy-filter` keeps word novelty and removes the entropy check. The
+  entropy check then drops no key, but there are about 15 times more windows.
+- `--no-window-refine` writes each kept block whole, as before. Then
+  `brute-force` accepts any key size.
+
+The MCP tool `search_reduce_scudo` has the same two switches: `window_refine`
+and `entropy_filter`. The full pipeline run (web UI, `pipeline run`, MCP
+`pipeline_run`) always refines with its brute-force key sizes. A heap method
+takes no reduce options in a pipeline run.
+
 ### Outputs
 
 Each kept block is translated to an offset in the flat `vas` view of the
@@ -225,10 +290,11 @@ The result is a `candidates.json` with the same contract as every
 | `consensus` | `method` (`scudo_chunk_signature`), `version`, `aligned_rows` and the counts of ambiguous, missing and empty signatures |
 | `region_scope` | The scan scope of the reference dump |
 | `funnel` | Blocks and bytes for each verdict |
+| `refinement` | What window refinement did: the key sizes, the entropy thresholds, and the blocks, bytes, words and windows before and after each step. Without refinement: `{"enabled": false}` |
 | `not_judged` | Blocks, bytes and signatures with the `missing` verdict |
 | `skipped` | Counts of the three translation checks |
-| `diagnostics` | `scudo.scope_fallback`, `scudo.candidates_skipped`, `scudo.not_judged`, `scudo.candidates_empty` |
-| `regions` | One entry for each kept block: `offset`, `length`, `va`, `signature`, `selected_as` (the verdict) |
+| `diagnostics` | `scudo.scope_fallback`, `scudo.candidates_skipped`, `scudo.not_judged`, `scudo.candidates_empty`, `scudo.refine_empty` |
+| `regions` | One entry for each kept block, or for each refined run of a kept block: `offset`, `length`, `va`, `signature`, `selected_as` (the verdict). A refined run also has `chunk_va`, `chunk_offset` and `chunk_length`, which give its position in the block. A run that the entropy check scored also has `mean_entropy` |
 
 The file also records how the heap method was chosen, in five fields:
 `method_effective`, `method_source`, `method_reason`, `method_reason_code`
@@ -238,7 +304,9 @@ The `regions` list is sorted by offset. The method does not rank the
 regions. `brute-force` uses `mean_variance` only to rank its zero-hit
 `top_k`. `totals.windows` estimates the number of windows that `brute-force`
 tests at stride 1: `max(0, length - k + 1)` for each region and key size `k`.
-`--key-sizes` changes only this estimate. It does not filter regions.
+Without window refinement, `--key-sizes` changes only this estimate. With
+refinement, the regions are cut for these key sizes (see
+[Window refinement](#window-refinement)).
 
 ### Worked example
 
@@ -273,7 +341,9 @@ the reference, the funnel is:
 
 The output has one region: offset 4304 in the flat `vas` view, VA
 `0x7f00000000d0`, `selected_as` `signature_unique`. With `--key-sizes 40,32,8`
-the window estimate is 43 (1 + 9 + 33). With run 3 as the reference, no
+the window estimate is 43 (1 + 9 + 33). Window refinement keeps the full
+block. None of its 5 words occurs in another dump, and each window passes the
+entropy check. With run 3 as the reference, no
 block is `missing`, because run 3 has no `s8` block.
 
 ## Use it
@@ -300,7 +370,8 @@ memdiver pipeline run rnd-1.msl rnd-2.msl rnd-3.msl --method scudo \
 ```
 
 The first dump is the reference. The run has no N-sweep, region filter,
-reduce flags, escalation or plugin. With `--method auto` (the default), the
+reduce flags, escalation or plugin. It always refines the kept blocks with its
+`--key-sizes`. With `--method auto` (the default), the
 run selects `scudo` for a Scudo cohort.
 
 ### CLI: collect session
@@ -319,6 +390,9 @@ memdiver brute-force --candidates cand.json --dump rnd-1.msl --pcap rnd-1.pcap \
 - `--size` together with `--allocator scudo` is refused (`consensus.size_allocator_xor`).
 - `--reference-dump` must be one of the collected dumps.
 - `--mixed-ok` allows dumps from more than one experiment cohort.
+- `--no-window-refine` writes each kept block whole.
+- `--no-entropy-filter` keeps window refinement without its entropy check.
+- After a refined `search-reduce`, `brute-force` must use the same `--key-sizes`.
 - `--key-file`, `--passphrase` and `--kem-key-file` open encrypted dumps.
 - For a collect session, `search-reduce` ignores `--allocator`.
 
@@ -329,9 +403,12 @@ The heap workflows show the same chain:
 
 The tool `search_reduce_scudo` runs the reduce step alone. It takes
 `dump_paths`, `reference_path`, `output_dir`, `key_sizes`, the key material
-fields, `allocator` (`auto` or `scudo`) and `mixed_ok`. It writes
-`output_dir/candidates.json` in the `vas` view of the reference. The tool
-`brute_force` reads that file with the same reference. `pipeline_run` with
+fields, `allocator` (`auto` or `scudo`), `mixed_ok`, `window_refine` and
+`entropy_filter`. It writes `output_dir/candidates.json` in the `vas` view of
+the reference. By default, window refinement cuts the regions for `key_sizes`.
+`window_refine` and `entropy_filter` turn refinement or its entropy check off.
+The tool `brute_force` reads that file with the same reference and the same
+`key_sizes`. `pipeline_run` with
 `method="scudo"` runs the full chain.
 
 ### REST
@@ -404,9 +481,10 @@ session refuses with `consensus.no_heap_method` immediately.
 
 ## Limits
 
-- **No real-data results.** Tests on synthetic fixtures and a browser test
-  cover the method. The repository records no reduction on a real Android
-  cold-boot cohort.
+- **Few real-data results.** Tests on synthetic fixtures and a browser test
+  cover the method. The repository records real cold-boot cohorts only for the
+  window refinement: OpenVPN and a toy app. See
+  [Adding an allocator](../contributing/adding_allocator.md#9-heap-block-methods-window-refinement).
 - **Android version.** The extractor uses the Android 17 size-class table.
   A release with a different table can make valid headers fail the class
   check. These blocks are then not extracted, and no message tells you.

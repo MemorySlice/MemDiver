@@ -37,9 +37,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   output. The pcap oracle (`ResourceOracle`) uses it to report `protocol`,
   `client_random` and the opened `challenge` for each hit. TLS 1.3 and QUIC
   challenges now carry their session's `client_random` in `DerivationContext`.
+- Added window refinement to the Android Scudo `search-reduce`, on by default: kept chunks are cut down to the windows whose 8-byte words no other run holds and whose entropy reaches the key-material threshold, at every offset. On real app heaps this cuts about 19 million windows to under 100,000. It adds a chance of about 1.4e-4 per 32-byte key of missing it. `--no-entropy-filter` and `--no-window-refine` opt out on the CLI, `entropy_filter` and `window_refine` in the MCP tool `search_reduce_scudo`.
 
 ### Changed
 - `memdiver.ssh.SSHKeys` default output is a session overview. Under the `vol` command line with the default renderer it prints a text overview: processes read, analysed and with recovered material; one line per SSH session (the keys that both ends of a connection hold are joined, e.g. a Paramiko client and its Dropbear server) with its processes, cipher, best check, unverified count and key-log status; the material records per kind; the verification legend; the Wireshark export; and the files written. `--details` adds one block per session with its key records (PID, process, direction, material, value fingerprint, address, verification such as `KDF match`, `Peer KDF (PID n)`, `Structure`), a legend, the provenance per process and the export status. `--full-keys` prints the full key hex there. The text mode also writes `ssh_keys.report.txt` to the `-o` directory: the overview, then per session, process and key the full key hex (ChaCha20 as `K2`/`K1` lines), every address, the copy count, each full `Proven` verdict and `Detail` once per process, an `Exports` section and a `Legend`. `--no-report` skips the file. `--view` is removed: with a machine renderer (`-r json`, `-r csv`, `-r pretty`, `-r none`) and in library use the plugin always gives the flat 14-column rows with full hex and `Detail`, unchanged; passing `--view` is now an argument error. MemDiver no longer adds `--view rows` to its runs (`engine.vol3_subproc.with_flat_view` and `FLAT_VIEW_ARGS` are removed); its runs use `-r json` and get the flat rows. Each key row (and each `--export json` row) gains a `context` field naming the per-process locator its keys came from. New option `--summary {auto,always,never}`: with a machine renderer it prints the overview on stderr after the rows (stdout stays clean for `-r json` / `-r csv`); `auto` (the default) only when run from the `vol` command line with stderr on a terminal, `always` also for e.g. `&> run.log`. MemDiver's web UI and tools run `vol` with stderr piped and get no overview. The flat output was hard to read: long `Detail`, 128-hex-digit keys, and one session split across processes.
+- Scudo `search-reduce` key sizes now decide which windows are kept, and `brute-force` refuses key sizes the candidates were not refined for (`scudo.refine_key_sizes`). Scudo candidates format 0.2.0.
 
 ### Fixed
 - The pcap oracle confirmed every 32-byte TLS 1.3 / QUIC secret a second time as
@@ -53,6 +55,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   server timestamps of its `progress` events and marked as running. A stage
   that has not run, or whose end was never recorded, shows "—". Durations use
   ms, s, or min/h as they grow.
+- Fixed the Scudo chunk scan losing size-class regions that Scudo grew in several mappings. It now reads back-to-back primary mappings as one block grid, including chunks that cross a mapping boundary (chunk consensus 0.3.0). On a Galaxy S20+ the scan saw only about a sixth of the chunk bytes before, so the unrefined candidate windows grow about 13-fold there.
 
 ## [1.3.0] — 2026-11-30
 

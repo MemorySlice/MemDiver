@@ -660,7 +660,7 @@ def test_mixed_dumps_record_their_own_scope_and_still_align(tmp_path):
     assert [s.kind for s in scc.per_dump_scopes] == [SCOPE_VAS_PRIMARY, SCOPE_ALL_RW]
     assert {r.sig for r in scc.signatures} >= {SECRET_SIG, CONST_SIG, NEW_SIG}
     prov = scc.alignment_provenance()
-    assert prov["version"] == "0.2.0"
+    assert prov["version"] == "0.3.0"
     assert [e["dump"] for e in prov["region_scope"]] == [p_vas, p_nov]
     assert [e["kind"] for e in prov["region_scope"]] == [SCOPE_VAS_PRIMARY, SCOPE_ALL_RW]
 
@@ -734,6 +734,242 @@ def test_scope_matches_exactly_the_primary_named_regions(tmp_path, seed):
     else:
         assert scope.kind == SCOPE_ALL_RW
         assert scope.rw_regions_scanned == n
+
+
+# ---------------------------------------------------------------------------
+# Grown class regions: one block grid across adjacent primary mappings
+# ---------------------------------------------------------------------------
+#
+# Scudo maps a class region on demand, in steps. When the kernel keeps the
+# steps apart, the VAS map lists back-to-back [anon:scudo:primary] mappings and
+# memslicer stores one region per mapping. The block grid runs on from the
+# FIRST mapping's base: measured from a continuation's own base every real
+# header there is off-grid, and a block can straddle the boundary.
+
+#: Class 15 = 800-byte blocks. A 4 KiB page is no multiple of 800
+#: (4096 % 800 = 96), so a continuation one page in is off its own grid -- the
+#: Galaxy S20+ shape (+256 KiB, 262144 % 800 = 544) at fixture scale.
+CLASS_15, BLOCK_C15 = 15, 0x320
+
+
+def _grown_user(slot, size):
+    """Distinct per slot and per byte, so a misplaced read cannot match."""
+    return bytes(((slot * 31 + i * 7 + 1) & 0xFF) for i in range(size))
+
+
+def _grown_sig(size):
+    return f"scudo:c{CLASS_15}:o0:s{size}"
+
+
+def _grown_dump(tmp_path, name, mappings, chunks, *, names=None, vas=True,
+                own_grid=()):
+    """One dump: mappings cut from ONE class-15 span that starts at ``BASE``.
+
+    ``mappings`` are ``(first_page, pages)`` or ``(first_page, pages,
+    page_states)`` -- one memory region (and one VAS entry) each. ``chunks`` are
+    ``(slot, size)`` at ``BASE + slot * 800`` on the span's grid, so a chunk can
+    straddle two mappings. ``own_grid`` are ``(byte_offset, size)`` placed at an
+    explicit span offset instead. ``names`` gives each mapping's VAS name (all
+    primary by default); ``vas=False`` writes no VAS map at all.
+    """
+    span = max(m[0] + m[1] for m in mappings) * PAGE_SIZE
+    buf = bytearray(span)
+    for slot, size in chunks:
+        place_chunk_at(buf, slot * BLOCK_C15, CLASS_15, size, _grown_user(slot, size))
+    for offset, size in own_grid:
+        place_chunk_at(buf, offset, CLASS_15, size, _grown_user(offset, size))
+    names = names or [PRIMARY_NAME] * len(mappings)
+    regions, entries = [], []
+    for mapping, mapping_name in zip(mappings, names, strict=True):
+        first, pages = mapping[0], mapping[1]
+        states = mapping[2] if len(mapping) > 2 else None
+        lo = first * PAGE_SIZE
+        page_bytes = [bytes(buf[lo + i * PAGE_SIZE:lo + (i + 1) * PAGE_SIZE])
+                      for i in range(pages)]
+        kwargs = {}
+        if states is not None:
+            kwargs["page_states"] = states
+            page_bytes = [p for p, st in zip(page_bytes, states, strict=True)
+                          if st == PageState.CAPTURED]
+        regions.append((BASE + lo, b"".join(page_bytes), kwargs))
+        entries.append(vas_entry(BASE + lo, pages * PAGE_SIZE, mapping_name))
+    return str(write_scudo_msl(tmp_path / name, regions,
+                               vas_entries=entries if vas else None))
+
+
+def _found(chunks):
+    """``{sig: (user_va, slot, data)}`` -- every signature here is unique."""
+    out = {c.sig: (c.user_va, c.slot, c.data) for c in chunks}
+    assert len(out) == len(chunks)
+    return out
+
+
+def _expected(slot, size):
+    return _grown_sig(size), (BASE + slot * BLOCK_C15 + HEADER_SIZE, slot,
+                              _grown_user(slot, size))
+
+
+def test_a_continuation_mapping_is_read_on_the_first_mappings_grid(tmp_path):
+    """A class region over two back-to-back primary mappings is ONE grid.
+
+    Slots 6 and 9 lie in the second mapping, 704 bytes off ITS grid; read from
+    the first mapping's base they are exactly on it. So both come back with
+    their signature, user VA, slot and bytes -- the S20+ case, where the old
+    per-mapping grid dropped every chunk of every continuation.
+    """
+    assert PAGE_SIZE % BLOCK_C15 != 0            # the continuation is off its own grid
+    layout = [(0, 600), (2, 608), (6, 616), (9, 624)]
+    regions, chunks, scope = _extract_full(_grown_dump(
+        tmp_path, "grown.msl", [(0, 1), (1, 2)], layout))
+
+    assert _found(chunks) == dict(_expected(s, z) for s, z in layout)
+    assert len(regions) == 1
+    region = regions[0]
+    assert (region.base, region.class_id, region.vmas) == (BASE, CLASS_15, 2)
+    assert (region.chunks, region.off_grid_plausible) == (4, 0)
+    assert region.to_dict()["vmas"] == 2
+    assert scope.kind == SCOPE_VAS_PRIMARY
+    assert (scope.rw_regions_scanned, scope.joined_regions) == (2, 1)
+    assert scope.to_dict()["joined_regions"] == 1
+
+
+def test_a_block_straddling_the_mapping_boundary_is_extracted_whole(tmp_path):
+    """Slot 5's header is in the first mapping, its user bytes in both.
+
+    The 640 user bytes run from 4016 to 4656 across the boundary at 4096: the
+    first 80 come from the first region, the rest from the second, and the
+    chunk is the exact concatenation -- no byte from anywhere else.
+    """
+    regions, chunks, _scope = _extract_full(_grown_dump(
+        tmp_path, "straddle.msl", [(0, 1), (1, 2)], [(0, 600), (5, 640)]))
+    start = 5 * BLOCK_C15 + HEADER_SIZE
+    assert start < PAGE_SIZE < start + 640          # really straddles
+
+    assert _found(chunks) == dict(_expected(s, z) for s, z in [(0, 600), (5, 640)])
+    assert regions[0].vmas == 2
+
+
+def test_an_uncaptured_page_in_a_continuation_is_never_spliced(tmp_path):
+    """The joined page map keeps the hole: nothing is shifted into it.
+
+    The second mapping's first page FAILED. The straddling slot 5 needs that
+    page, so it is skipped; slot 11 sits in the page AFTER the hole and must
+    still be read from its true address -- a page map that concatenated the
+    captured pages would hand back bytes from the wrong place.
+    """
+    states = [PageState.FAILED, PageState.CAPTURED]
+    layout = [(0, 600), (5, 640), (11, 648)]
+    _regions, chunks, _scope = _extract_full(_grown_dump(
+        tmp_path, "hole.msl", [(0, 1), (1, 2, states)], layout))
+
+    assert _found(chunks) == dict(_expected(s, z) for s, z in [(0, 600), (11, 648)])
+
+
+def test_a_gap_between_primary_mappings_is_not_joined(tmp_path):
+    """``base != previous end``: two class regions, two grids.
+
+    One page lies between the mappings, so they are not one region; slot 11
+    of the first mapping's grid falls 608 bytes into the second mapping, off
+    the second mapping's own grid, and is NOT extracted.
+    """
+    regions, chunks, scope = _extract_full(_grown_dump(
+        tmp_path, "gap.msl", [(0, 1), (2, 1)], [(0, 600), (11, 648)]))
+
+    assert set(_found(chunks)) == {_grown_sig(600)}
+    assert [r.vmas for r in regions] == [1]
+    assert scope.joined_regions == 0
+
+
+def test_a_differently_named_neighbour_breaks_the_chain(tmp_path):
+    """primary | dalvik | primary, back to back: the outer two are NOT joined.
+
+    The middle mapping is out of scope, so the third mapping is its own class
+    region: its chunk at its own offset 0 is found, while slot 13 of the first
+    mapping's grid (608 bytes off the third mapping's grid) is not.
+    """
+    own = (2 * PAGE_SIZE, 640)                      # offset 0 of the third mapping
+    regions, chunks, scope = _extract_full(_grown_dump(
+        tmp_path, "named.msl", [(0, 1), (1, 1), (2, 1)], [(0, 600), (13, 648)],
+        names=[PRIMARY_NAME, DALVIK_NAME, PRIMARY_NAME], own_grid=[own]))
+
+    found = _found(chunks)
+    assert set(found) == {_grown_sig(600), _grown_sig(640)}
+    assert found[_grown_sig(640)] == (BASE + own[0] + HEADER_SIZE, 0,
+                                      _grown_user(own[0], 640))
+    assert sorted((r.base, r.vmas) for r in regions) == [
+        (BASE, 1), (BASE + 2 * PAGE_SIZE, 1)]
+    assert (scope.rw_regions_scanned, scope.joined_regions) == (2, 0)
+
+
+def test_the_all_rw_fallback_still_reads_every_region_on_its_own(tmp_path):
+    """Without a VAS map nothing proves a neighbour is heap: no joining.
+
+    The same two-mapping class region as the continuation test, minus the VAS
+    map: the fallback reads each region on its own grid, exactly as before,
+    so only the first mapping's chunks are found.
+    """
+    layout = [(0, 600), (2, 608), (6, 616), (9, 624)]
+    regions, chunks, scope = _extract_full(_grown_dump(
+        tmp_path, "fallback.msl", [(0, 1), (1, 2)], layout, vas=False))
+
+    assert scope.kind == SCOPE_ALL_RW
+    assert _found(chunks) == dict(_expected(s, z) for s, z in [(0, 600), (2, 608)])
+    assert [(r.base, r.vmas) for r in regions] == [(BASE, 1)]
+    assert scope.joined_regions == 0
+
+
+@pytest.mark.parametrize("released", [0, 1], ids=["first", "middle"])
+def test_a_mapping_with_no_captured_page_still_links_its_neighbours(tmp_path, released):
+    """A released mapping is still a stored region, so the chain runs through it.
+
+    Its pages were all released (none captured), so it has no page to scan,
+    but the region table still records its base and size. The grid origin
+    stays the first mapping's base either way: chunks behind the released
+    mapping keep their true slot and VA.
+    """
+    mappings = [(0, 1), (1, 1), (2, 1)]
+    first, pages = mappings[released]
+    mappings[released] = (first, pages, [PageState.FAILED])
+    layout = [(0, 600), (13, 648)]
+    if released == 0:
+        layout = [(6, 616), (13, 648)]
+    regions, chunks, scope = _extract_full(_grown_dump(
+        tmp_path, f"released{released}.msl", mappings, layout))
+
+    assert _found(chunks) == dict(_expected(s, z) for s, z in layout)
+    assert [(r.base, r.vmas) for r in regions] == [(BASE, 2)]
+    assert scope.joined_regions == 1
+
+
+@pytest.mark.parametrize("seed", range(8))
+def test_cutting_a_class_region_into_mappings_changes_no_chunk(tmp_path, seed):
+    """Property: however a class region is cut into back-to-back mappings,
+    the extracted chunks are those of the uncut region, byte for byte.
+
+    Six pages of class-15 chunks (some straddling page boundaries) are written
+    once as one mapping and once cut at random page boundaries; signature, user
+    VA, slot and bytes must agree, and only the ``vmas`` count may differ.
+    """
+    rng = np.random.default_rng(seed)
+    pages = 6
+    slots = sorted(int(s) for s in rng.choice(30, size=8, replace=False))
+    layout = [(slot, 600 + 8 * i) for i, slot in enumerate(slots)]
+    cuts = sorted(int(c) for c in rng.choice(np.arange(1, pages),
+                                             size=int(rng.integers(1, 4)),
+                                             replace=False))
+    bounds = [0, *cuts, pages]
+    mappings = [(lo, hi - lo) for lo, hi in zip(bounds, bounds[1:], strict=False)]
+
+    whole_regions, whole, _ = _extract_full(_grown_dump(
+        tmp_path, f"whole{seed}.msl", [(0, pages)], layout))
+    cut_regions, cut, scope = _extract_full(_grown_dump(
+        tmp_path, f"cut{seed}.msl", mappings, layout))
+
+    assert _found(cut) == _found(whole) == dict(_expected(s, z) for s, z in layout)
+    assert [r.vmas for r in cut_regions] == [len(mappings)]
+    assert [(r.base, r.class_id, r.chunks) for r in cut_regions] == \
+        [(r.base, r.class_id, r.chunks) for r in whole_regions]
+    assert scope.joined_regions == len(mappings) - 1
 
 
 # ---------------------------------------------------------------------------

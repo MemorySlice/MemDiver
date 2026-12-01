@@ -15,7 +15,8 @@ and pointer-masked content instead of by address. This module turns that
 consensus into what ``brute-force`` needs: the chunks of ONE reference dump
 that can still hold a value that is freshly random in every run -- a key, a
 TLS traffic secret -- and the honest bookkeeping of everything that was ruled
-out or could not be judged.
+out or could not be judged. ``search-reduce`` then cuts the kept chunks down to
+key windows by default (:mod:`memdiver.engine.chunk_window_refine`).
 
 The rule: every chunk of the reference gets exactly one verdict
 ---------------------------------------------------------------
@@ -109,7 +110,11 @@ __all__ = [
 #: Format version of the Scudo ``candidates.json`` summary, stamped beside the
 #: chunk-consensus version it read. It counts changes to this method's output
 #: and is independent of the MemDiver package version.
-SCUDO_CANDIDATES_VERSION = "0.1.0"
+#: 0.2.0: a ``refinement`` block; with window refinement on (the default) the
+#: regions are runs of key windows inside the kept chunks (``chunk_va`` /
+#: ``chunk_offset`` / ``chunk_length``), cut for ``totals.key_sizes`` -- which
+#: therefore no longer only size the window estimate, but decide the windows.
+SCUDO_CANDIDATES_VERSION = "0.2.0"
 
 #: The verdict strings, the rule and :class:`ChunkVerdict` are allocator-agnostic
 #: and live in :mod:`memdiver.engine.heap_block_verdicts`; they are re-exported

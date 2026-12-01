@@ -392,3 +392,44 @@ that has rows (an optional `title=` goes above it). Export
 `AllocatorKind` order, and a descriptor's own blocks print in tuple order
 (`nt_heap` lists its census, then the composed `windows_heaps` block). Keep the facts free of key
 material, as every existing census is.
+
+## 9. Heap-block methods: window refinement
+
+The Android Scudo `search-reduce` (`app/tools_pipeline_android.py`) cuts its
+kept blocks down to key windows with `engine/chunk_window_refine.py`. The
+refinement does not depend on the allocator. It reads only the
+`per_dump_chunks` of the consensus: objects with `.data`, `.user_va` and `.sig`
+(see its `ChunkSource` protocol). Thus another heap-block method needs no code
+for it, but it needs evidence. Turn refinement on by default for a method only
+when a real corpus of that allocator shows all of these points. The ground
+truth is a key log or secrets that an oracle verified.
+
+- [ ] Each secret of the unrefined run is still inside a region of the refined
+      run, for each choice of reference.
+- [ ] The same is true with `entropy_filter=False`.
+- [ ] The offsets of the secrets inside their blocks are known, also unaligned
+      offsets. BoringSSL stores TLS secrets at a 49-byte stride. A unit test in
+      `tests/test_chunk_window_refine.py` covers such a layout.
+
+Scudo refines by default. The CLI `search-reduce` (`--no-window-refine`,
+`--no-entropy-filter`) and the MCP tool `search_reduce_scudo` (`window_refine`,
+`entropy_filter`) can turn it off. The pipeline run (web UI, `pipeline run`,
+MCP `pipeline_run`) always refines. The table shows the evidence from
+2026-12-01. Each dump of each corpus was the reference once, and an exact search
+for the key log of the run gave the ground truth.
+
+| Corpus (10 runs) | Windows for each reference: unrefined / refined / no entropy check | Per-run key occurrences over all references: unrefined → refined, no entropy check |
+|---|---|---|
+| OpenVPN, Galaxy S20+ | 163 k / 19.7 k / 29.2 k | 80 → 80, 80 |
+| OpenVPN, Galaxy S20+ (second set) | 163 k / 19.6 k / 29.1 k | 80 → 80, 80 |
+| OpenVPN, Android emulator | 166 k / 19.0 k / 28.2 k | 80 → 80, 80 |
+| Toy `malloc(32)` secret, emulator (8 runs) | 2.7 k / 1 / 8 | 8 → 8, 8 |
+
+On the S20+ set, brute-force with the OpenVPN oracle verified the same 3 keys
+for each reference before and after refinement. The static tls-crypt key of
+OpenVPN is the same in each run, and refinement drops it by design. Snapchat on
+a Galaxy S20+ has ten 3.3 GB dumps with 32-byte TLS 1.3 secrets. There,
+refinement cut about 19 M windows to about 70–100 k and kept each secret that
+the oracle verified (prototype measurement). The test
+`test_unaligned_secrets_at_a_49_byte_stride_all_survive` covers the unaligned
+49-byte-stride layout.

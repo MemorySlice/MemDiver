@@ -2,7 +2,7 @@
 
 import sys
 from pathlib import Path
-from typing import Any, Dict, TextIO
+from typing import Any, Dict, Optional, TextIO
 
 #: How each verdict reads in the funnel.
 _KEPT, _DROPPED, _NOT_JUDGED = "kept", "dropped", "not judged"
@@ -53,8 +53,33 @@ def _print_totals_and_diagnostics(result: Dict[str, Any], output: str,
         print(f"memdiver: {tag} {diag['message']}", file=err)
 
 
+def _print_refinement(refinement: Optional[Dict[str, Any]], err: TextIO) -> None:
+    """The window refinement's stages, when one ran: kept chunks to key windows."""
+    if not refinement or not refinement.get("enabled"):
+        print("memdiver: window refinement off: every kept chunk is written whole",
+              file=err)
+        return
+    entropy = refinement["entropy"]
+    gate = ("entropy gate " + ", ".join(
+        f">= {bits} @ {size} B" for size, bits in entropy["thresholds"].items())
+        if entropy["enabled"] else "entropy gate off")
+    words = refinement["words"]
+    print(f"memdiver: window refinement {refinement['version']}: "
+          f"{words['novel']} of {words['in']} {refinement['word_bytes']}-byte "
+          f"word(s) occur in none of the {refinement['foreign_dumps']} other "
+          f"dump(s); {gate}", file=err)
+    for size, stage in refinement["windows"].items():
+        print(f"memdiver:   key size {size:>4}: {stage['in']:>10} window(s) -> "
+              f"{stage['novel']:>9} new -> {stage['kept']:>9} kept", file=err)
+    chunks, nbytes = refinement["chunks"], refinement["bytes"]
+    print(f"memdiver:   {chunks['kept']} of {chunks['in']} kept chunk(s) hold "
+          f"{refinement['runs']} run(s), {_kib(nbytes['kept'])} of "
+          f"{_kib(nbytes['in'])}", file=err)
+
+
 def print_scudo_funnel(result: Dict[str, Any], output: str) -> None:
-    """The funnel on stderr: scope, every verdict, the total, the diagnostics."""
+    """The funnel on stderr: scope, every verdict, the refinement, the total,
+    the diagnostics."""
     err = sys.stderr
     _print_consensus_line(result, "scudo", err)
     scope = result["region_scope"]
@@ -65,6 +90,7 @@ def print_scudo_funnel(result: Dict[str, Any], output: str) -> None:
           f"RW region(s), {_kib(scope['bytes_scanned'])} scanned]: {chunks} "
           f"chunk(s), {_kib(nbytes)}", file=err)
     _print_funnel_rows(funnel, "chunk", err)
+    _print_refinement(result.get("refinement"), err)
     _print_totals_and_diagnostics(result, output, err)
 
 

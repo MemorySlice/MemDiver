@@ -212,21 +212,36 @@ def truncation_cutoff(source: Any) -> Optional[int]:
 # --------------------------------------------------------------------------
 
 
-def region_row(verdict: Any, offset: int) -> Dict[str, Any]:
+def region_row(verdict: Any, offset: int, run: Any = None) -> Dict[str, Any]:
     """One ``candidates.json`` region. ``offset``/``length`` are all brute-force needs.
+
+    ``offset`` is the BLOCK's flat offset. Without ``run`` the region is the
+    whole block; with one (a
+    :class:`~memdiver.engine.chunk_window_refine.RefinedRun`) it is that run of
+    the block, and ``chunk_va`` / ``chunk_offset`` / ``chunk_length`` say where
+    in which block it lies.
 
     ``mean_variance`` and ``row`` are present only for a block paired across
     the dumps: brute-force ranks its zero-hit ``top_k`` with
     ``float(region.get("mean_variance", 0.0))``, which an explicit ``null``
     would crash, and an unpaired block has no cross-dump variance to report.
+    ``mean_entropy`` (read by the same ranking) is present only for a run the
+    entropy gate scored.
     """
+    start = run.start if run is not None else 0
     row: Dict[str, Any] = {
-        "offset": int(offset),
-        "length": verdict.length,
-        "va": hex(verdict.va),
+        "offset": int(offset) + start,
+        "length": run.length if run is not None else verdict.length,
+        "va": hex(verdict.va + start),
         "signature": verdict.chunk.sig,
         "selected_as": verdict.verdict,
     }
+    if run is not None:
+        row["chunk_va"] = hex(verdict.va)
+        row["chunk_offset"] = start
+        row["chunk_length"] = verdict.length
+        if run.mean_entropy is not None:
+            row["mean_entropy"] = round(float(run.mean_entropy), 4)
     if verdict.row_key is not None:
         row["row"] = verdict.row_key
     if verdict.mean_variance is not None:
@@ -234,12 +249,21 @@ def region_row(verdict: Any, offset: int) -> Dict[str, Any]:
     return row
 
 
-def translate_regions(source: Any, kept: Sequence[Any]
+def translate_regions(source: Any, kept: Sequence[Any],
+                      runs: Optional[Sequence[Sequence[Any]]] = None,
                       ) -> Tuple[List[Dict[str, Any]], Counter]:
-    """``(regions, skipped)``: kept blocks as verified flat ``"vas"`` regions."""
+    """``(regions, skipped)``: kept blocks as verified flat ``"vas"`` regions.
+
+    ``runs`` (window refinement, one list per kept block) replaces each block
+    by its surviving runs; a block without one yields nothing. The WHOLE block
+    is verified either way, so a run can never name bytes the block does not hold.
+    """
     regions: List[Dict[str, Any]] = []
     skipped: Counter = Counter()
-    for verdict in kept:
+    for index, verdict in enumerate(kept):
+        block_runs = runs[index] if runs is not None else None
+        if block_runs is not None and not block_runs:
+            continue
         offset = source.va_to_vas_offset(verdict.va)
         if offset is None:
             skipped[SKIP_NOT_CAPTURED] += 1
@@ -251,7 +275,10 @@ def translate_regions(source: Any, kept: Sequence[Any]
         if source.read_range(offset, verdict.length) != verdict.chunk.data:
             skipped[SKIP_BYTES_MISMATCH] += 1
             continue
-        regions.append(region_row(verdict, offset))
+        if block_runs is None:
+            regions.append(region_row(verdict, offset))
+        else:
+            regions.extend(region_row(verdict, offset, run) for run in block_runs)
     regions.sort(key=lambda r: (r["offset"], r["length"]))
     return regions, skipped
 
@@ -388,11 +415,15 @@ def reference_regions(
 
 def verified_block_regions(
     kept: Sequence[Any], reference_path: str, labels: MethodLabels,
+    runs: Optional[Sequence[Sequence[Any]]] = None,
 ) -> Callable[[Any], Tuple[List[Dict[str, Any]], Counter]]:
-    """A :func:`reference_regions` reader: refuse a truncated reference, then translate."""
+    """A :func:`reference_regions` reader: refuse a truncated reference, then translate.
+
+    ``runs`` is handed to :func:`translate_regions` (window refinement).
+    """
     def to_regions(source: Any) -> Tuple[List[Dict[str, Any]], Counter]:
         refuse_truncated(source, reference_path, labels)
-        return translate_regions(source, kept)
+        return translate_regions(source, kept, runs)
     return to_regions
 
 

@@ -28,15 +28,25 @@ counts zero-size, missing, and unresolved signatures separately.
 Secondary allocations are outside this scan. If the dump has no named
 Scudo primary ranges, the scan uses all writable regions and can
 mistake unrelated bytes for a valid chunk header.
+
+Scudo can grow a size-class region in several adjacent mappings. Under the
+VAS scope, where the map names every piece ``[anon:scudo:primary]``, the scan
+reads back-to-back primary mappings as one block grid (:func:`_scan_runs`).
+The all-RW fallback cannot tell a heap continuation from an unrelated
+neighbour, so it reads each region on its own grid and loses a continuation
+whose start is not a multiple of the block size.
 """
 
 from __future__ import annotations
 
+import collections.abc
 import logging
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple, Union
+from typing import (
+    Any, Callable, Dict, Iterator, List, Mapping, Optional, Sequence, Tuple, Union,
+)
 
 import numpy as np
 
@@ -135,7 +145,9 @@ SCOPE_ALL_RW = "all_rw_fallback"
 #: Format version of the chunk-consensus provenance, stamped into the
 #: ``scudo_alignment`` block and into ``candidates.json``. It counts changes to
 #: this method's output and is independent of the MemDiver package version.
-CHUNK_CONSENSUS_VERSION = "0.2.0"
+#: 0.3.0: a class region grown in several adjacent primary mappings is read as
+#: one block grid (:func:`_scan_runs`), so its continuations are no longer lost.
+CHUNK_CONSENSUS_VERSION = "0.3.0"
 
 # --------------------------------------------------------------------------
 # Content alignment: pointer masking + invariant-content pairing
@@ -216,6 +228,12 @@ class ScudoRegion:
     #: whatever the map says under the fallback, ``""`` when the map does not
     #: cover its base). Additive; names WHY a region was in scope.
     name: str = ""
+    #: How many captured memory regions (one per kernel mapping) were read as
+    #: this one class region: more than 1 when Scudo grew it in adjacent
+    #: primary mappings (:func:`_scan_runs`). ``key`` is then the first one's,
+    #: ``base`` the grid origin (the first mapping's base), and slots count
+    #: from ``base``. Additive.
+    vmas: int = 1
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -224,6 +242,7 @@ class ScudoRegion:
             "off_grid_plausible": self.off_grid_plausible,
             "other_class_votes": self.other_class_votes,
             "name": self.name,
+            "vmas": self.vmas,
         }
 
 
@@ -243,6 +262,11 @@ class ScudoScanScope:
     rw_regions_scanned: int
     bytes_scanned: int
     bytes_skipped: int
+    #: Scanned regions read as the continuation of the address-contiguous
+    #: primary region before them, i.e. ``rw_regions_scanned`` minus the
+    #: number of block grids the scan ran (:func:`_scan_runs`). Always 0 under
+    #: the all-RW fallback. Additive.
+    joined_regions: int = 0
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -251,6 +275,7 @@ class ScudoScanScope:
             "rw_regions_scanned": self.rw_regions_scanned,
             "bytes_scanned": self.bytes_scanned,
             "bytes_skipped": self.bytes_skipped,
+            "joined_regions": self.joined_regions,
         }
 
 
@@ -267,10 +292,12 @@ class ScudoChunk:
 def _region_slots(region: Any) -> Tuple[np.ndarray, np.ndarray]:
     """``(rel_offsets, header_words)`` for every 16-byte slot of the region.
 
-    A real header is the first u64 of a 16-byte-aligned slot (the user pointer
-    is 16 bytes in), so the region's captured pages are scanned as a grid of
-    16-byte slots and only the low 8 bytes of each are taken as a candidate.
-    Uncaptured pages leave gaps in ``captured_pages`` and are simply absent.
+    *region* is anything with ``captured_pages`` -- a memory region or a
+    :class:`_ScanRun` of several. A real header is the first u64 of a
+    16-byte-aligned slot (the user pointer is 16 bytes in), so the captured
+    pages are scanned as a grid of 16-byte slots and only the low 8 bytes of
+    each are taken as a candidate. Uncaptured pages leave gaps in
+    ``captured_pages`` and are simply absent.
     """
     rels: List[np.ndarray] = []
     hdrs: List[np.ndarray] = []
@@ -349,6 +376,123 @@ def _scope_from_vas(
     return (lambda _base: True, SCOPE_ALL_RW, reason)
 
 
+class _RunPages(collections.abc.Mapping):
+    """Run-relative ``{page_offset: page_bytes}`` over several regions, lazily.
+
+    Holds only ``(region pages, page offset)`` references, shifted by each
+    region's distance from the run base; a page's bytes are read from its own
+    region only when indexed, exactly as :class:`LazyCapturedPages` does for
+    one region. So joining regions costs metadata, never a copy of the heap.
+    """
+
+    __slots__ = ("_refs",)
+
+    def __init__(self, members: Sequence[Tuple[int, Mapping[int, bytes]]]) -> None:
+        refs: Dict[int, Tuple[Mapping[int, bytes], int]] = {}
+        for shift, pages in members:
+            for page_off in pages:  # keys only: no page is read here
+                refs[shift + page_off] = (pages, page_off)
+        self._refs = refs
+
+    def __getitem__(self, page_off: int) -> bytes:
+        pages, own_off = self._refs[page_off]
+        return pages[own_off]
+
+    def __contains__(self, page_off: object) -> bool:
+        return page_off in self._refs
+
+    def __iter__(self) -> Iterator[int]:
+        return iter(self._refs)
+
+    def __len__(self) -> int:
+        return len(self._refs)
+
+
+@dataclass(frozen=True)
+class _ScanRun:
+    """One block grid: a scanned region, or several address-contiguous ones.
+
+    ``base`` is the grid origin -- the base of the chain's first mapping, which
+    is the first scanned region's base unless that mapping has no captured
+    page -- and ``captured_pages`` is keyed by page offset from it, so a
+    header's run-relative offset is what the block-size test and ``slot``
+    count from. ``key`` is the first scanned region's key.
+    """
+
+    key: str
+    base: int
+    page_size: int
+    captured_pages: Mapping[int, bytes]
+    vmas: int = 1
+
+
+def _scan_runs(
+    scanned: Sequence[Any], stored: Sequence[Any], in_scope: Callable[[int], bool],
+    *, join: bool,
+) -> List[_ScanRun]:
+    """The block grids one dump's scanned regions are read as.
+
+    Scudo carves a size class's blocks contiguously from the start of its class
+    region and maps that region on demand, in ``MapSizeIncrement`` steps
+    (AOSP ``standalone/primary64.h``). When the kernel keeps the steps apart,
+    ``/proc/<pid>/maps`` -- and so the VAS map and memslicer's region table --
+    lists one ``[anon:scudo:primary]`` mapping per step, back to back. The
+    block grid runs on across those boundaries: measured from a continuation's
+    own base it is shifted by ``first_length % block_size``, so every real
+    header there is off-grid, and a block that straddles the boundary is in
+    neither mapping alone. (Observed on a Galaxy S20+: a class-15 region of
+    800-byte blocks as ``+256 KiB`` then ``+1 MiB``; 262144 % 800 = 544.)
+
+    With ``join`` (the VAS scope) regions whose bases chain without a gap --
+    ``base == previous base + previous region_size``, both in scope (named
+    exactly :data:`PRIMARY_MAPPING_NAME`), same page size -- form ONE run whose
+    grid starts at the first base. Two DIFFERENT class regions never touch:
+    each lives in its own slice of the primary reservation, behind a random
+    offset, with the unmapped rest of the slice left as a PROT_NONE
+    ``[anon:scudo:primary_reserve]`` mapping. The chain is built over every
+    STORED region (*stored*, from ``reader.collect_regions()``), captured or
+    not, so a mapping whose pages were all released still links the mappings
+    on either side of it. Without ``join`` (the all-RW fallback, which cannot
+    tell a heap continuation from an unrelated neighbour) every region is its
+    own run, exactly as before.
+
+    Runs come back in the order of their first region in *scanned*, so with
+    nothing to join the scan order -- and its output -- is unchanged.
+    """
+    if not join:
+        return [_ScanRun(key=r.key, base=r.source_base_addr, page_size=r.page_size,
+                         captured_pages=r.captured_pages) for r in scanned]
+
+    chained = sorted(
+        (r for r in stored if r.protection == PROT_RW and in_scope(r.base_addr)),
+        key=lambda r: r.base_addr)
+    origin_of: Dict[int, int] = {}
+    origin = prev_end = prev_page = None
+    for r in chained:
+        if origin is None or r.base_addr != prev_end or r.page_size != prev_page:
+            origin = r.base_addr
+        origin_of[r.base_addr] = origin
+        prev_end, prev_page = r.base_addr + r.region_size, r.page_size
+
+    groups: Dict[int, List[Any]] = {}
+    for region in scanned:
+        base = region.source_base_addr
+        groups.setdefault(origin_of.get(base, base), []).append(region)
+
+    runs: List[_ScanRun] = []
+    for origin, members in groups.items():
+        members.sort(key=lambda m: m.source_base_addr)
+        first = members[0]
+        if len(members) == 1 and first.source_base_addr == origin:
+            pages: Mapping[int, bytes] = first.captured_pages
+        else:
+            pages = _RunPages([(m.source_base_addr - origin, m.captured_pages)
+                               for m in members])
+        runs.append(_ScanRun(key=first.key, base=origin, page_size=first.page_size,
+                             captured_pages=pages, vmas=len(members)))
+    return runs
+
+
 def extract_chunks(
     reader: Any,
 ) -> Tuple[List[ScudoRegion], List[ScudoChunk], ScudoScanScope]:
@@ -358,12 +502,16 @@ def extract_chunks(
     read/write regions are considered, and the scan is narrowed to the regions
     the dump's VAS map names :data:`PRIMARY_MAPPING_NAME` (:func:`_scope_from_vas`),
     falling back to every RW region when the map is absent or names no primary
-    region. Within each scanned region a class is accepted when its plausible
-    headers land on the stride of that class's block size, and the dominant
-    on-grid class names the region. The returned :class:`ScudoScanScope` records
-    which scope ran and how many RW regions / captured bytes it read vs skipped.
+    region. Under the VAS scope, address-contiguous primary regions -- one class
+    region Scudo grew in several mappings -- are read as one block grid
+    (:func:`_scan_runs`). Within each grid a class is accepted when its
+    plausible headers land on the stride of that class's block size, and the
+    dominant on-grid class names the region. The returned
+    :class:`ScudoScanScope` records which scope ran, how many RW regions /
+    captured bytes it read vs skipped, and how many regions it joined.
     """
-    prot = {r.base_addr: r.protection for r in reader.collect_regions()}
+    stored = reader.collect_regions()
+    prot = {r.base_addr: r.protection for r in stored}
     rmap = build_dump_region_map(0, reader)
 
     vas = reader.effective_vas_map()
@@ -371,10 +519,9 @@ def extract_chunks(
     index = MappingNameIndex.from_vas_entries(entries)
     in_scope, scope_kind, scope_reason = _scope_from_vas(entries, index)
 
-    regions: List[ScudoRegion] = []
-    chunks: List[ScudoChunk] = []
+    scanned: List[Any] = []
     rw_regions = rw_scanned = bytes_scanned = bytes_skipped = 0
-    for key, region in rmap.regions.items():
+    for region in rmap.regions.values():
         if prot.get(region.source_base_addr) != PROT_RW:
             continue
         rw_regions += 1
@@ -386,13 +533,23 @@ def extract_chunks(
             continue
         rw_scanned += 1
         bytes_scanned += region_bytes
+        scanned.append(region)
+    runs = _scan_runs(scanned, stored, in_scope, join=scope_kind == SCOPE_VAS_PRIMARY)
+    joined = len(scanned) - len(runs)
+    if joined:
+        logger.info("scudo chunk scan: %d address-contiguous primary region(s) "
+                    "joined their predecessor; %d region(s) read as %d block grid(s)",
+                    joined, len(scanned), len(runs))
 
-        rel, hdr = _region_slots(region)
+    regions: List[ScudoRegion] = []
+    chunks: List[ScudoChunk] = []
+    for run in runs:
+        rel, hdr = _region_slots(run)
         if not len(hdr):
             continue
         ok, cls, size = _plausible(hdr)
         # The sharpest test: a real chunk begins exactly on its class's block
-        # grid, i.e. its region-relative offset is a multiple of the block
+        # grid, i.e. its offset from the grid origin is a multiple of the block
         # size. 1 is a placeholder divisor for the words already rejected.
         on_grid = ok & (rel % _BLOCK_SIZE[np.where(ok, cls, 1)] == 0)
         if not on_grid.any():
@@ -400,30 +557,32 @@ def extract_chunks(
         votes = Counter(cls[on_grid].tolist())
         region_cls, n = votes.most_common(1)[0]
         regions.append(ScudoRegion(
-            key=key, base=region.source_base_addr, class_id=region_cls,
+            key=run.key, base=run.base, class_id=region_cls,
             block_size=CLASSES[region_cls - 1], chunks=n,
             off_grid_plausible=int(ok.sum() - on_grid.sum()),
             other_class_votes=sum(votes.values()) - n,
-            name=index.name_for(region.source_base_addr) or ""))
+            name=index.name_for(run.base) or "", vmas=run.vmas))
 
-        pages = region.captured_pages
-        ps = region.page_size
+        pages = run.captured_pages
+        ps = run.page_size
         for i in np.nonzero(on_grid & (cls == region_cls))[0]:
             r, h = int(rel[i]), int(hdr[i])
             sz = int(size[i])
             user_rel = r + HEADER_SIZE
+            # Across a joined boundary too: every page the user bytes touch
+            # must be captured, in whichever region it lies.
             user = _captured_user_bytes(pages, ps, user_rel, sz)
             if user is None:  # some byte of it lies in an uncaptured page
                 continue
             chunks.append(ScudoChunk(
                 sig=f"scudo:c{region_cls}:o{(h >> 10) & 3}:s{sz}",
-                user_va=region.source_base_addr + user_rel,
+                user_va=run.base + user_rel,
                 slot=r // CLASSES[region_cls - 1], data=user))
 
     scope = ScudoScanScope(
         kind=scope_kind, reason=scope_reason, rw_regions=rw_regions,
         rw_regions_scanned=rw_scanned, bytes_scanned=bytes_scanned,
-        bytes_skipped=bytes_skipped)
+        bytes_skipped=bytes_skipped, joined_regions=joined)
     return regions, chunks, scope
 
 

@@ -32,6 +32,7 @@ from memdiver.app.tools_pipeline_android import (  # noqa: E402
     PLUGIN_UNSUPPORTED_CODE,
     REFERENCE_NOT_IN_DUMPS_CODE,
     REFERENCE_TRUNCATED_CODE,
+    REFINE_EMPTY_CODE,
     SCOPE_FALLBACK_CODE,
     TOO_FEW_DUMPS_CODE,
     WRONG_ALLOCATOR_CODE,
@@ -250,8 +251,13 @@ def test_t1_the_chain_finds_each_runs_own_secret(scudo_runs, tmp_path, ref):
 @pytest.mark.parametrize("ref", range(N_RUNS))
 def test_t1_an_unpaired_dynamic_candidate_is_found_too(crowded_runs, tmp_path, ref):
     """Two per-run chunks content alignment cannot pair: both are candidates,
-    and brute-force picks out the one the oracle knows."""
-    result, cand = _reduce(crowded_runs, tmp_path, ref=ref)
+    and brute-force picks out the one the oracle knows.
+
+    The fixture's per-run chunks are runs of small integers -- new every run,
+    but nothing like key material -- so the entropy gate would drop them; word
+    novelty alone keeps them whole, which is what this verdict test needs.
+    """
+    result, cand = _reduce(crowded_runs, tmp_path, ref=ref, entropy_filter=False)
     assert {r["selected_as"] for r in cand["regions"]} == {VERDICT_DYNAMIC_CANDIDATE}
     assert {int(r["va"], 16) for r in cand["regions"]} == {
         content_dynamic_user_va(ref, statics=1, k=k) for k in (0, 1)}
@@ -376,15 +382,45 @@ def test_a_dump_index_outside_the_build_is_refused(scudo_runs):
 
 @pytest.mark.parametrize("ref", range(N_RUNS))
 def test_every_region_is_the_chunk_in_brute_forces_view(family_runs, tmp_path, ref):
+    """Without window refinement every region is one kept chunk, whole."""
     _name, paths = family_runs
     by_va = _by_va(_verdicts(paths, ref))
-    _result, cand = _reduce(paths, tmp_path, ref=ref)
+    _result, cand = _reduce(paths, tmp_path, ref=ref, window_refine=False)
     data = _reference_bytes(paths[ref])
     assert cand["regions"]
+    assert cand["refinement"] == {"enabled": False}
     for region in cand["regions"]:
         chunk = by_va[int(region["va"], 16)].chunk
+        assert "chunk_va" not in region
         assert region["length"] == len(chunk.data)
         assert data[region["offset"]:region["offset"] + region["length"]] == chunk.data
+
+
+@pytest.mark.parametrize("ref", range(N_RUNS))
+def test_every_refined_region_is_a_slice_of_its_chunk_in_brute_forces_view(
+        family_runs, tmp_path, ref):
+    """With window refinement every region is a run INSIDE one kept chunk.
+
+    ``chunk_va`` / ``chunk_offset`` / ``chunk_length`` name the chunk, and the
+    bytes brute-force slices at ``offset`` are exactly the chunk's own bytes at
+    ``chunk_offset`` -- the whole chunk was verified before it was cut. The
+    entropy gate is off so that every family keeps a run (its per-run stand-ins
+    are small integers the gate would drop).
+    """
+    _name, paths = family_runs
+    by_va = _by_va(_verdicts(paths, ref))
+    _result, cand = _reduce(paths, tmp_path, ref=ref, entropy_filter=False)
+    data = _reference_bytes(paths[ref])
+    assert cand["regions"]
+    assert cand["refinement"]["enabled"] is True
+    for region in cand["regions"]:
+        chunk = by_va[int(region["chunk_va"], 16)].chunk
+        start = region["chunk_offset"]
+        assert region["chunk_length"] == len(chunk.data)
+        assert int(region["va"], 16) == chunk.user_va + start
+        assert 0 <= start and start + region["length"] <= len(chunk.data)
+        assert data[region["offset"]:region["offset"] + region["length"]] == \
+            chunk.data[start:start + region["length"]]
 
 
 def test_candidates_json_carries_the_contract(scudo_runs, tmp_path):
@@ -412,9 +448,11 @@ def test_candidates_json_carries_the_contract(scudo_runs, tmp_path):
 def test_unpaired_regions_carry_no_null_brute_force_would_choke_on(crowded_runs, tmp_path):
     """Omit the mean variance for an unpaired candidate.
 
-    Candidate ranking can use its default when the field is absent.
+    Candidate ranking can use its default when the field is absent. The
+    per-run stand-ins are small integers: without the entropy gate word
+    novelty keeps them whole, so both reach brute-force.
     """
-    result, cand = _reduce(crowded_runs, tmp_path)
+    result, cand = _reduce(crowded_runs, tmp_path, entropy_filter=False)
     assert all("mean_variance" not in r and "row" not in r for r in cand["regions"])
     bf = _brute_force(result["candidates_path"], crowded_runs[0],
                       _oracle(tmp_path, b"\x00" * SECRET_SIZE), tmp_path)
@@ -432,12 +470,26 @@ def test_the_window_estimate_is_brute_forces_own_count(family_runs, tmp_path):
         assert result["totals"]["key_sizes"] == sorted(sizes)
 
 
-def test_key_sizes_change_only_the_estimate(scudo_runs, tmp_path):
-    small, cand_small = _reduce(scudo_runs, tmp_path, key_sizes=(8,), name="a")
-    large, cand_large = _reduce(scudo_runs, tmp_path, key_sizes=(64,), name="b")
+def test_without_refinement_key_sizes_change_only_the_estimate(scudo_runs, tmp_path):
+    small, cand_small = _reduce(scudo_runs, tmp_path, key_sizes=(8,), name="a",
+                                window_refine=False)
+    large, cand_large = _reduce(scudo_runs, tmp_path, key_sizes=(64,), name="b",
+                                window_refine=False)
     assert cand_small["regions"] == cand_large["regions"]
     assert small["totals"]["windows"] == SECRET_SIZE - 8 + 1
     assert large["totals"]["windows"] == 0   # a 64-byte key cannot fit a 40-byte chunk
+
+
+def test_with_refinement_key_sizes_decide_the_windows(scudo_runs, tmp_path):
+    """The runs are cut FOR the key sizes: a key that fits no chunk leaves
+    nothing, and the empty answer says that refinement emptied it."""
+    fits, cand_fits = _reduce(scudo_runs, tmp_path, name="fits")
+    too_big, cand_big = _reduce(scudo_runs, tmp_path, key_sizes=(64,), name="big")
+    assert cand_fits["regions"] and cand_fits["refinement"]["key_sizes"] == [SECRET_SIZE]
+    assert cand_big["regions"] == [] and cand_big["refinement"]["key_sizes"] == [64]
+    assert cand_big["refinement"]["chunks"] == {"in": 1, "kept": 0}
+    assert [d["code"] for d in too_big["diagnostics"]
+            if d["code"] in (REFINE_EMPTY_CODE, CANDIDATES_EMPTY_CODE)] == [REFINE_EMPTY_CODE]
 
 
 def test_the_artifact_is_deterministic(scudo_runs, tmp_path):
@@ -459,6 +511,92 @@ def test_the_artifact_holds_no_chunk_bytes_and_no_key(tmp_path, aes_key):
     (region,) = cand["regions"]
     data = _reference_bytes(paths[0], key=aes_key)
     assert data[region["offset"]:region["offset"] + SECRET_SIZE] == secret_value(0)
+
+
+# ---------------------------------------------------------------------------
+# Window refinement: on by default, cut for the key sizes, never a new miss
+# ---------------------------------------------------------------------------
+
+
+def test_refinement_is_on_by_default_and_reported(scudo_runs, tmp_path):
+    """The default run refines, and the artifact says exactly what ran."""
+    from memdiver.core.entropy import default_entropy_threshold
+
+    events = _Events()
+    result, cand = _reduce(scudo_runs, tmp_path, on_progress=events)
+    block = cand["refinement"]
+    assert block == result["refinement"]
+    assert block["enabled"] is True and block["key_sizes"] == [SECRET_SIZE]
+    assert block["word_bytes"] == 8 and block["foreign_dumps"] == N_RUNS - 1
+    assert block["entropy"] == {
+        "enabled": True,
+        "thresholds": {str(SECRET_SIZE): round(default_entropy_threshold(SECRET_SIZE), 4)}}
+    kept = sum(result["funnel"][v]["chunks"] for v in KEEP_VERDICTS)
+    assert block["chunks"] == {"in": kept, "kept": 1} and block["runs"] == 1
+    stage = block["windows"][str(SECRET_SIZE)]
+    assert stage["in"] >= stage["novel"] >= stage["kept"] >= 1
+    (end,) = events.named("stage_end")
+    assert end["extra"]["refinement"] == block
+
+
+def test_entropy_filter_off_keeps_a_superset_and_says_so(crowded_runs, tmp_path):
+    """Without the gate word novelty alone decides: never fewer windows."""
+    gated, cand_gated = _reduce(crowded_runs, tmp_path, name="gated")
+    ungated, cand_ungated = _reduce(crowded_runs, tmp_path, name="ungated",
+                                    entropy_filter=False)
+    assert cand_gated["refinement"]["entropy"]["enabled"] is True
+    assert cand_ungated["refinement"]["entropy"] == {"enabled": False}
+    assert ungated["totals"]["windows"] >= gated["totals"]["windows"]
+    spans = [(r["offset"], r["offset"] + r["length"]) for r in cand_ungated["regions"]]
+    for region in cand_gated["regions"]:
+        assert any(lo <= region["offset"] and region["offset"] + region["length"] <= hi
+                   for lo, hi in spans)
+
+
+@pytest.mark.parametrize("ref", range(N_RUNS))
+def test_refined_regions_lie_inside_the_whole_chunks(family_runs, tmp_path, ref):
+    """Refinement only ever cuts: every run lies inside a whole kept chunk
+    of the unrefined answer, and brute-force tests no more windows."""
+    _name, paths = family_runs
+    whole, cand_whole = _reduce(paths, tmp_path, ref=ref, name="whole",
+                                window_refine=False)
+    refined, cand_refined = _reduce(paths, tmp_path, ref=ref, name="refined")
+    spans = {r["offset"]: r["offset"] + r["length"] for r in cand_whole["regions"]}
+    for region in cand_refined["regions"]:
+        chunk_offset = region["offset"] - region["chunk_offset"]
+        assert region["offset"] + region["length"] <= spans[chunk_offset]
+    assert refined["totals"]["windows"] <= whole["totals"]["windows"]
+
+
+def test_brute_force_refuses_key_sizes_the_regions_were_not_refined_for(
+        scudo_runs, tmp_path):
+    """A key of another size could straddle a cut: refused, never searched."""
+    from memdiver.app.tools_pipeline import REFINE_KEY_SIZES_CODE
+
+    result, _ = _reduce(scudo_runs, tmp_path, key_sizes=(32, SECRET_SIZE))
+    oracle = _oracle(tmp_path, secret_value(0))
+    with pytest.raises(CapabilityError) as exc_info:
+        brute_force(candidates_path=result["candidates_path"],
+                    reference_path=scudo_runs[0], oracle_path=oracle,
+                    output_dir=str(tmp_path / "bf"), key_sizes=(48,), stride=1)
+    assert exc_info.value.code == REFINE_KEY_SIZES_CODE
+    assert exc_info.value.category is ErrorCategory.PRECONDITION
+    assert exc_info.value.details == {"refined_key_sizes": [32, SECRET_SIZE],
+                                      "key_sizes": [48]}
+    assert not (tmp_path / "bf").exists()
+    # A subset of the refined sizes is fine.
+    (hit,) = _brute_force(result["candidates_path"], scudo_runs[0], oracle,
+                          tmp_path, name="ok")["hits"]
+    assert hit["confirmed_by"] == "oracle"
+
+
+def test_an_unrefined_artifact_takes_any_key_size(scudo_runs, tmp_path):
+    result, _ = _reduce(scudo_runs, tmp_path, window_refine=False)
+    bf = brute_force(candidates_path=result["candidates_path"],
+                     reference_path=scudo_runs[0],
+                     oracle_path=_oracle(tmp_path, b"\x00" * 16),
+                     output_dir=str(tmp_path / "bf"), key_sizes=(16,), stride=1)
+    assert bf["verified_count"] == 0 and bf["total_candidates"] == SECRET_SIZE - 16 + 1
 
 
 # ---------------------------------------------------------------------------
@@ -803,6 +941,9 @@ def test_cli_pipeline_writes_candidates_and_prints_the_funnel(
     assert "not judged" in funnel[VERDICT_MISSING]
     assert "dropped" in funnel[VERDICT_CONTENT_SHARED]
     assert f"-> 1 region(s), 0.0 KiB, 1 window(s) (key sizes {SECRET_SIZE}" in err
+    assert "memdiver: window refinement 0.1.0: " in err
+    assert f"memdiver:   key size {SECRET_SIZE:>4}: " in err
+    assert "memdiver:   1 of 1 kept chunk(s) hold 1 run(s)" in err
     assert "memdiver: WARNING —" in err      # the all-RW fallback scope
     assert "memdiver: note —" in err         # the unjudged class-1 chunk
 
@@ -833,6 +974,7 @@ def test_cli_pipeline_chain_into_brute_force_cli(scudo_runs, tmp_path, monkeypat
     hits = tmp_path / "hits.json"
     assert _run_cli(monkeypatch, ["search-reduce", "--state", str(state),
                                   "--reference-dump", scudo_runs[2],
+                                  "--key-sizes", str(SECRET_SIZE),
                                   "-o", str(cand)]) == 0
     assert _run_cli(monkeypatch, [
         "brute-force", "--candidates", str(cand), "--dump", scudo_runs[2],
@@ -840,6 +982,36 @@ def test_cli_pipeline_chain_into_brute_force_cli(scudo_runs, tmp_path, monkeypat
         "--key-sizes", str(SECRET_SIZE), "-o", str(hits)]) == 0
     (hit,) = json.loads(hits.read_text())["hits"]
     assert hit["offset"] == json.loads(cand.read_text())["regions"][0]["offset"]
+
+
+def test_cli_brute_force_refuses_key_sizes_the_regions_were_not_refined_for(
+        scudo_runs, tmp_path, monkeypatch, capsys):
+    """search-reduce refined for 32 (its default), brute-force asked for 40:
+    a refusal naming both ways out, never a silent miss. --no-window-refine
+    writes whole chunks, which any key size may then search."""
+    state = _begin_and_collect(monkeypatch, tmp_path, scudo_runs)
+    refined, whole = tmp_path / "refined.json", tmp_path / "whole.json"
+    for out, extra in ((refined, []), (whole, ["--no-window-refine"])):
+        assert _run_cli(monkeypatch, ["search-reduce", "--state", str(state),
+                                      "--reference-dump", scudo_runs[0],
+                                      "-o", str(out), *extra]) == 0
+    capsys.readouterr()
+    oracle = _oracle(tmp_path, secret_value(0))
+
+    def _bf(cand, name):
+        return _run_cli(monkeypatch, [
+            "brute-force", "--candidates", str(cand), "--dump", scudo_runs[0],
+            "--oracle", oracle, "--key-sizes", str(SECRET_SIZE),
+            "-o", str(tmp_path / name)])
+
+    assert _bf(refined, "refused.json") != 0
+    err = capsys.readouterr().err
+    assert "refined to key windows of [32] bytes" in err
+    assert "--no-window-refine" in err and "Traceback" not in err
+    assert not (tmp_path / "refused.json").exists()
+    assert _bf(whole, "hits.json") == 0
+    (hit,) = json.loads((tmp_path / "hits.json").read_text())["hits"]
+    assert hit["confirmed_by"] == "oracle"
 
 
 def _refusal_one_dump(runs, tmp_path, out, mp):
@@ -1278,7 +1450,8 @@ def test_the_stage_stream_is_bracketed_and_reports_each_dump(scudo_runs, tmp_pat
             if name != "progress"} == {"search_reduce"}
     stages = [fields["stage"] for fields in events.named("progress")]
     assert stages == [*["search_reduce:chunk_consensus"] * N_RUNS,
-                      "search_reduce:classify", "search_reduce:regions"]
+                      "search_reduce:classify", "search_reduce:refine",
+                      "search_reduce:regions"]
     percentages = [fields["pct"] for fields in events.named("progress")]
     assert percentages == sorted(percentages)
 

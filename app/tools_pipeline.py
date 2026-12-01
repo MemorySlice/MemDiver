@@ -154,6 +154,7 @@ from .tools_candidates import (  # noqa: F401 - re-exported
 from .tools_brute_force import (  # noqa: F401 - re-exported
     DEFAULT_RESOURCE_TYPE as DEFAULT_RESOURCE_TYPE,
     PARTIAL_COVERAGE_CODE as PARTIAL_COVERAGE_CODE,
+    REFINE_KEY_SIZES_CODE as REFINE_KEY_SIZES_CODE,
     _corpus_axes_kwargs as _corpus_axes_kwargs,
     _partial_coverage_diagnostic as _partial_coverage_diagnostic,
     _pcap_oracle_config as _pcap_oracle_config,
