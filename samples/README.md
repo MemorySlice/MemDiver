@@ -1,4 +1,6 @@
-# MemDiver Samples: Validation Guide
+# MemDiver Samples: Quick Validation (No Download)
+
+> Quick check on the small slices committed in this folder; it runs in minutes on a fresh checkout. The full check on the reference memory images (Zenodo) is [vol3plugins/VALIDATION.md](../vol3plugins/VALIDATION.md); the plugin reference is [vol3plugins/README.md](../vol3plugins/README.md).
 
 ## Introduction
 

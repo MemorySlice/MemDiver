@@ -8,6 +8,9 @@ dist/
 build/
 *.png
 !docs/design/capture-workflow-review/page-*.png
+!vol3plugins/figures/*.png
+!samples/figures/*.png
+!docs/_static/**/*.png
 
 # npm workspaces: one hoisted install lives at the repo root. frontend/ and
 # tests/e2e/ no longer get their own tree from npm, but vite still writes

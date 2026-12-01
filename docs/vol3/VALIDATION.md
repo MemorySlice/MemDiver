@@ -187,7 +187,7 @@ Each table lists what was checked, on which data, against which reference, and t
 
 ### Memory Slice container and plugin synthesis
 
-[C-MSL4 (reader parity)](https://github.com/MemorySlice/MemDiver/blob/main/tests/test_vol3plugins_corpus_gate.py#L1041) · [C-SYN1 (synthesis and proof)](https://github.com/MemorySlice/MemDiver/blob/main/tests/test_vol3plugins_corpus_gate.py#L1142)
+[check: reader parity](https://github.com/MemorySlice/MemDiver/blob/main/tests/test_vol3plugins_corpus_gate.py#L1041) · [check: synthesis and proof](https://github.com/MemorySlice/MemDiver/blob/main/tests/test_vol3plugins_corpus_gate.py#L1142)
 
 | What was checked | Data | Checked against | Final run |
 |---|---|---|---|
@@ -202,7 +202,7 @@ Each table lists what was checked, on which data, against which reference, and t
 
 ### dm-crypt, LUKS and VeraCrypt (`linux.dmcrypt`)
 
-[C-DM1 (volume keys)](https://github.com/MemorySlice/MemDiver/blob/main/tests/test_vol3plugins_corpus_gate.py#L1252) · [C-DM2 (proof status)](https://github.com/MemorySlice/MemDiver/blob/main/tests/test_vol3plugins_corpus_gate.py#L1263)
+[check: volume keys](https://github.com/MemorySlice/MemDiver/blob/main/tests/test_vol3plugins_corpus_gate.py#L1252) · [check: proof status](https://github.com/MemorySlice/MemDiver/blob/main/tests/test_vol3plugins_corpus_gate.py#L1263)
 
 | What was checked | Data | Checked against | Final run |
 |---|---|---|---|
@@ -215,7 +215,7 @@ Each table lists what was checked, on which data, against which reference, and t
 
 ### Kernel WireGuard (`linux.wireguard`)
 
-[C-WG5 (traffic packet checks)](https://github.com/MemorySlice/MemDiver/blob/main/tests/test_vol3plugins_corpus_gate.py#L6753)
+[check: traffic packets](https://github.com/MemorySlice/MemDiver/blob/main/tests/test_vol3plugins_corpus_gate.py#L6753)
 
 | What was checked | Data | Checked against | Final run |
 |---|---|---|---|
@@ -238,7 +238,7 @@ The `previous` slot of each capture, as `send / recv` per interface (gtwgA is th
 
 ### Kernel keyring, fscrypt and eCryptfs
 
-[C-KR1 (keyring)](https://github.com/MemorySlice/MemDiver/blob/main/tests/test_vol3plugins_corpus_gate.py#L1662) · [C-FS3 (per-file fscrypt proof)](https://github.com/MemorySlice/MemDiver/blob/main/tests/test_vol3plugins_corpus_gate.py#L1794) · [C-EC1 (eCryptfs)](https://github.com/MemorySlice/MemDiver/blob/main/tests/test_vol3plugins_corpus_gate.py#L1807)
+[check: keyring](https://github.com/MemorySlice/MemDiver/blob/main/tests/test_vol3plugins_corpus_gate.py#L1662) · [check: per-file fscrypt proof](https://github.com/MemorySlice/MemDiver/blob/main/tests/test_vol3plugins_corpus_gate.py#L1794) · [check: eCryptfs](https://github.com/MemorySlice/MemDiver/blob/main/tests/test_vol3plugins_corpus_gate.py#L1807)
 
 | What was checked | Data | Checked against | Final run |
 |---|---|---|---|
@@ -253,7 +253,7 @@ The `previous` slot of each capture, as `send / recv` per interface (gtwgA is th
 
 ### Five-level paging (LA57)
 
-[C-LA57 (kernel plugin verdict parity)](https://github.com/MemorySlice/MemDiver/blob/main/tests/test_vol3plugins_corpus_gate.py#L2158)
+[check: kernel plugin verdict parity](https://github.com/MemorySlice/MemDiver/blob/main/tests/test_vol3plugins_corpus_gate.py#L2158)
 
 | What was checked | Data | Checked against | Final run |
 |---|---|---|---|
@@ -261,7 +261,7 @@ The `previous` slot of each capture, as `send / recv` per interface (gtwgA is th
 
 ### SSH session and host keys
 
-[C-SSH8 (TShark MAC verification)](https://github.com/MemorySlice/MemDiver/blob/main/tests/test_vol3plugins_corpus_gate.py#L6704) · [C-SSH6 (host keys)](https://github.com/MemorySlice/MemDiver/blob/main/tests/test_vol3plugins_corpus_gate.py#L5343)
+[check: TShark MAC verification](https://github.com/MemorySlice/MemDiver/blob/main/tests/test_vol3plugins_corpus_gate.py#L6704) · [check: host keys](https://github.com/MemorySlice/MemDiver/blob/main/tests/test_vol3plugins_corpus_gate.py#L5343)
 
 | What was checked | Data | Checked against | Final run |
 |---|---|---|---|
@@ -277,7 +277,7 @@ The `previous` slot of each capture, as `send / recv` per interface (gtwgA is th
 
 ### wireguard-go (`memdiver.wireguard_go`)
 
-[C-WGGO3 (image and packet checks)](https://github.com/MemorySlice/MemDiver/blob/main/tests/test_vol3plugins_corpus_gate.py#L6781) · [C-WGGO4 (held-out run)](https://github.com/MemorySlice/MemDiver/blob/main/tests/test_vol3plugins_corpus_gate.py#L7159)
+[check: image and packets](https://github.com/MemorySlice/MemDiver/blob/main/tests/test_vol3plugins_corpus_gate.py#L6781) · [check: held-out run](https://github.com/MemorySlice/MemDiver/blob/main/tests/test_vol3plugins_corpus_gate.py#L7159)
 
 | What was checked | Data | Checked against | Final run |
 |---|---|---|---|
@@ -288,7 +288,7 @@ The `previous` slot of each capture, as `send / recv` per interface (gtwgA is th
 
 ### Process sharing, siblings and extraction
 
-[C-SIB1 (page sharing and sibling recall)](https://github.com/MemorySlice/MemDiver/blob/main/tests/test_vol3plugins_corpus_gate.py#L2804) · [C-EXT1 (extraction parity)](https://github.com/MemorySlice/MemDiver/blob/main/tests/test_vol3plugins_corpus_gate.py#L4272)
+[check: page sharing and sibling recall](https://github.com/MemorySlice/MemDiver/blob/main/tests/test_vol3plugins_corpus_gate.py#L2804) · [check: extraction parity](https://github.com/MemorySlice/MemDiver/blob/main/tests/test_vol3plugins_corpus_gate.py#L4272)
 
 | What was checked | Data | Checked against | Final run |
 |---|---|---|---|
@@ -311,7 +311,7 @@ Dropbear's encryption keys are not ranked because the sidecar records page frame
 
 ### Protocol-blind scan and blind discovery
 
-[C-SCAN1 (session keys)](https://github.com/MemorySlice/MemDiver/blob/main/tests/test_vol3plugins_corpus_gate.py#L5154) · [C-DISC1 (held-out process and second image)](https://github.com/MemorySlice/MemDiver/blob/main/tests/test_vol3plugins_corpus_gate.py#L5738) · [C-DISC2 (held-out slice)](https://github.com/MemorySlice/MemDiver/blob/main/tests/test_vol3plugins_corpus_gate.py#L7047)
+[check: session keys](https://github.com/MemorySlice/MemDiver/blob/main/tests/test_vol3plugins_corpus_gate.py#L5154) · [check: held-out process and second image](https://github.com/MemorySlice/MemDiver/blob/main/tests/test_vol3plugins_corpus_gate.py#L5738) · [check: held-out slice](https://github.com/MemorySlice/MemDiver/blob/main/tests/test_vol3plugins_corpus_gate.py#L7047)
 
 | What was checked | Data | Checked against | Final run |
 |---|---|---|---|
@@ -334,7 +334,7 @@ Synthesis from the blind keys (Dropbear, OpenSSH and gocryptfs, in the stock v2b
 
 ### gocryptfs (`memdiver.gocryptfs`) and plugin scoring
 
-[C-GOI1 (vault proof)](https://github.com/MemorySlice/MemDiver/blob/main/tests/test_vol3plugins_corpus_gate.py#L6553) · [C-REF1 (plugin scores)](https://github.com/MemorySlice/MemDiver/blob/main/tests/test_vol3plugins_corpus_gate.py#L3940)
+[check: vault proof](https://github.com/MemorySlice/MemDiver/blob/main/tests/test_vol3plugins_corpus_gate.py#L6553) · [check: plugin scores](https://github.com/MemorySlice/MemDiver/blob/main/tests/test_vol3plugins_corpus_gate.py#L3940)
 
 | What was checked | Data | Checked against | Final run |
 |---|---|---|---|
@@ -344,7 +344,7 @@ Synthesis from the blind keys (Dropbear, OpenSSH and gocryptfs, in the stock v2b
 
 ### Windows OpenSSH client (optional datasets)
 
-[C-XOS3 (image-only synthesis and held-out verification)](https://github.com/MemorySlice/MemDiver/blob/main/tests/test_vol3plugins_corpus_gate.py#L6850) · [C-XOS2 (held-out minidump)](https://github.com/MemorySlice/MemDiver/blob/main/tests/test_vol3plugins_corpus_gate.py#L6201) · [C-XOS2 (same plugin on the image)](https://github.com/MemorySlice/MemDiver/blob/main/tests/test_vol3plugins_corpus_gate.py#L6261)
+[check: image-only synthesis and held-out verification](https://github.com/MemorySlice/MemDiver/blob/main/tests/test_vol3plugins_corpus_gate.py#L6850) · [check: held-out minidump](https://github.com/MemorySlice/MemDiver/blob/main/tests/test_vol3plugins_corpus_gate.py#L6201) · [check: same plugin on the image](https://github.com/MemorySlice/MemDiver/blob/main/tests/test_vol3plugins_corpus_gate.py#L6261)
 
 These checks are keyed on `MEMDIVER_WINDOWS_CORPUS` and, for the image rows, `MEMDIVER_WINDOWS_IMAGE` and `MEMDIVER_WINDOWS_IMAGE_AES`. The Windows 10 ChaCha set (`win10_x64/` and its image) was redacted for the Windows record (`<ZENODO_DOI_WINDOWS>`); the Windows 11 dumps and the Windows 10 AES set are private. The rows skip with their reason when the variables are unset; a missing dump is a corpus gap only when a variable is set. Every minidump is converted with `memdiver import` to a `.msl` first, and every key is pinned by its SHA-256, never as bytes.
 
@@ -358,7 +358,7 @@ These checks are keyed on `MEMDIVER_WINDOWS_CORPUS` and, for the image rows, `ME
 (mount-proof-c-mount1)=
 ### Mount proof
 
-[C-MOUNT1 (container and file checks)](https://github.com/MemorySlice/MemDiver/blob/main/tests/test_vol3plugins_corpus_gate.py#L2733)
+[check: containers and files](https://github.com/MemorySlice/MemDiver/blob/main/tests/test_vol3plugins_corpus_gate.py#L2733)
 
 <a id="mount-proof-c-mount1"></a>
 

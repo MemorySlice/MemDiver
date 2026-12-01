@@ -1,4 +1,6 @@
-# MemDiver Volatility 3 Plugin Validation
+# MemDiver Volatility 3 Plugins: Full Validation on the Reference Captures
+
+> Full check on the reference memory images and process dumps published on Zenodo. For a quick check without a download, use the slices committed in [samples/](../samples/README.md); the plugin reference is [README.md](README.md).
 
 ## Introduction
 
@@ -64,7 +66,7 @@ mkdir -p symbols/linux && ln -s "$PWD/<stem>.isf.json" symbols/linux/<stem>.json
 
 ## 1. SSH Session Keys (`memdiver.ssh`)
 
-[C-SSH8 (TShark MAC verification)](../tests/test_vol3plugins_corpus_gate.py#L6704)
+[check: TShark MAC verification](../tests/test_vol3plugins_corpus_gate.py#L6704)
 
 ### Ground Truth
 
@@ -222,7 +224,7 @@ The demo decrypts 57 messages of the OpenSSH connection and 55 of the Dropbear c
 
 ## 2. wireguard-go (`memdiver.wireguard_go`)
 
-[C-WGGO3 (image and packet checks)](../tests/test_vol3plugins_corpus_gate.py#L6781)
+[check: image and packets](../tests/test_vol3plugins_corpus_gate.py#L6781)
 
 ### Ground Truth
 
@@ -343,7 +345,7 @@ r=d('wggo_gtgvA.pcap', json.load(open('out/wireguard_go.wg-transport.json'))); p
 
 ## 3. VeraCrypt Container (`linux.dmcrypt`)
 
-[C-MOUNT1 (container and file checks)](../tests/test_vol3plugins_corpus_gate.py#L2733) · [Mount verification script](../tools/vol3_capture/mount_proof.sh)
+[check: containers and files](../tests/test_vol3plugins_corpus_gate.py#L2733) · [Mount verification script](../tools/vol3_capture/mount_proof.sh)
 
 ### Ground Truth
 
@@ -436,7 +438,7 @@ All four files match the SHA-256 values the guest wrote at capture time. Unmount
 
 ## 4. Kernel WireGuard (`linux.wireguard`)
 
-[C-WG5 (traffic packet checks)](../tests/test_vol3plugins_corpus_gate.py#L6753)
+[check: traffic packets](../tests/test_vol3plugins_corpus_gate.py#L6753)
 
 ### Ground Truth
 
@@ -532,7 +534,7 @@ r=d('wg_gtvethA.pcap', json.load(open('out/wireguard.wg-transport.json'))); prin
 
 ## 5. Windows Full Image: Discovery and Synthesis without Process Dumps
 
-[C-XOS3 (image-only synthesis and held-out verification)](../tests/test_vol3plugins_corpus_gate.py#L6850)
+[check: image-only synthesis and held-out verification](../tests/test_vol3plugins_corpus_gate.py#L6850)
 
 ### Ground Truth
 
@@ -604,7 +606,7 @@ It proves both keys of PID 5996 by `packet-residue` at `0x17763d4cc40` and `0x17
 
 ## 6. Windows Process Dumps: Synthesis from Three Minidumps
 
-[C-XOS2 (held-out minidump)](../tests/test_vol3plugins_corpus_gate.py#L6201) · [C-XOS2 (same plugin on the image)](../tests/test_vol3plugins_corpus_gate.py#L6261)
+[check: held-out minidump](../tests/test_vol3plugins_corpus_gate.py#L6201) · [check: same plugin on the image](../tests/test_vol3plugins_corpus_gate.py#L6261)
 
 ### Ground Truth
 
@@ -667,7 +669,7 @@ On the minidump the plugin returns two rows (Scope `msl:5996`, 36 s), on the ima
 
 ## 7. Linux Full Image: Sibling Processes and a Second Capture
 
-[C-DISC1 (held-out process and second image)](../tests/test_vol3plugins_corpus_gate.py#L5738)
+[check: held-out process and second image](../tests/test_vol3plugins_corpus_gate.py#L5738)
 
 ### Ground Truth
 
@@ -755,7 +757,7 @@ These two checks use Linux arm64 process dumps from separate runs of wireguard-g
 
 ### 8a. wireguard-go, Five Runs per Role
 
-[C-WGGO4 (discovery)](../tests/test_vol3plugins_corpus_gate.py#L7125) · [C-WGGO4 (held-out run)](../tests/test_vol3plugins_corpus_gate.py#L7159)
+[check: discovery](../tests/test_vol3plugins_corpus_gate.py#L7125) · [check: held-out run](../tests/test_vol3plugins_corpus_gate.py#L7159)
 
 #### Ground Truth
 
@@ -817,7 +819,7 @@ KeyOffset     Key               KeyLength Proven                Detail          
 
 ### 8b. libssh Client, Five Sessions
 
-[C-DISC2 (discovery)](../tests/test_vol3plugins_corpus_gate.py#L7019) · [C-DISC2 (held-out slice)](../tests/test_vol3plugins_corpus_gate.py#L7047)
+[check: discovery](../tests/test_vol3plugins_corpus_gate.py#L7019) · [check: held-out slice](../tests/test_vol3plugins_corpus_gate.py#L7047)
 
 #### Ground Truth
 
