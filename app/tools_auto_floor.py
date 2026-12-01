@@ -12,6 +12,7 @@ from memdiver.core.service_errors import (
     FileNotFoundServiceError,
 )
 from memdiver.engine.brute_force import DEFAULT_NEIGHBORHOOD_PAD
+from memdiver.engine.oracle_memory_screen import shared_memory_index
 
 from ._progress import _emit, _experiment_check_cancelled, _progress_bridge
 from .artifact_cache import mmapped_variance
@@ -101,6 +102,9 @@ def auto_floor(
         region_filter, *_consensus_artifacts(variance_path))
     km = key_material_kwargs(key_file, passphrase, kem_key_file)
     with ExitStack() as _vstack:
+        # The oracle bound below and any the sweep binds again to the same
+        # reference bytes share one screen index (``engine.oracle_memory_screen``).
+        _vstack.enter_context(shared_memory_index())
         try:
             # enter_context runs np.load(mmap_mode="r"); its FileNotFound /
             # OSError / ValueError stay translated exactly as the old np.load.

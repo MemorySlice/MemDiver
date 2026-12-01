@@ -24,6 +24,7 @@ from typing import Callable, List, Optional
 from memdiver.core.slab_variance import sliceable_flat_size
 from memdiver.core.variance import WelfordVariance
 from memdiver.engine.candidate_pipeline import DEFAULT_ESCALATE
+from memdiver.engine.oracle_memory_screen import shared_memory_index
 from memdiver.engine.progress import (
     ProgressEvent,
     ProgressFn,
@@ -211,6 +212,10 @@ def _refuse_unhealthy_oracle(result: NSweepResult, oracle: Callable[[bytes], boo
     return True
 
 
+# Every checkpoint (and the escalation) binds a fresh memory-proof oracle to the
+# same reference bytes: the scope lets them share its screen index instead of
+# rebuilding it per bind. Verdicts and stats stay per oracle.
+@shared_memory_index()
 def run_nsweep(
     sources: List,
     *,

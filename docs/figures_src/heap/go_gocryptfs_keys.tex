@@ -7,29 +7,29 @@
 \usepackage{memdiver-figures}
 \tikzset{
   go b/.style={md box, font=\sffamily\scriptsize, align=left},
-  go route/.style={md box, font=\sffamily\scriptsize, align=left, text width=5.0cm,
-    fill=mdKept!12, draw=mdKept},
+  % a route is a method, not a verdict: plain box (green fill = kept only)
+  go route/.style={md box, font=\sffamily\scriptsize, align=left, text width=5.0cm},
 }
 \begin{document}
 \begin{tikzpicture}
   % ---------------- derivation ----------------
-  \node[go b, text width=2.7cm, fill=mdKeyCand!20, draw=mdKeyCand, thick] (mk) at (-0.3, 3.6)
+  \node[go b, text width=2.7cm, md key] (mk) at (-0.3, 3.6)
     {\textbf{master key}\\32 B, unwrapped from \texttt{gocryptfs.conf} with the password};
   \node[go b, text width=2.7cm] (hkdf) at (3.6, 3.6)
     {\textbf{HKDF-SHA256}\\salt = 32 zero bytes;\\built on HMAC-SHA256};
-  \node[go b, text width=3.3cm, fill=mdKeyCand!12] (ck) at (7.9, 5.4)
+  \node[go b, text width=3.3cm, md key] (ck) at (7.9, 5.4)
     {\textbf{content key} (32 B)\\info \texttt{"AES-GCM file content encryption"} or the XChaCha20 one};
-  \node[go b, text width=3.3cm, fill=mdKeyCand!12] (ek) at (7.9, 3.0)
+  \node[go b, text width=3.3cm, md key] (ek) at (7.9, 3.0)
     {\textbf{EME filename key} (32 B)\\info \texttt{"EME filename encryption"}};
   \draw[md arrow] (mk) -- (hkdf);
   \draw[md arrow] (hkdf.east) -- (ck.west);
   \draw[md arrow] (hkdf.east) -- (ek.west);
 
   % ---------------- where the copies live ----------------
-  \node[go b, text width=4.2cm, fill=mdUserData!25] (cl) at (12.6, 5.4)
+  \node[go b, text width=4.2cm, md user] (cl) at (12.6, 5.4)
     {\textbf{live}: \texttt{CryptoCore.AEADCipher} =\\\texttt{cipher.AEAD} $\to$ \texttt{*aes.gcmAsm}
      (or \texttt{xchacha20poly1305}); AES keys as a 240-B AES-256 key schedule};
-  \node[go b, text width=4.2cm, fill=mdUserData!25] (el) at (12.6, 3.0)
+  \node[go b, text width=4.2cm, md user] (el) at (12.6, 3.0)
     {\textbf{live}: \texttt{EMECipher} $\to$ \texttt{cipher.Block} $\to$\\\texttt{*aes.aesCipherGCM};
      a 240-B AES-256 key schedule};
   % text on white; the freed-slot dots only frame it so they never sit under the text
@@ -38,7 +38,7 @@
      key at +32); every ground-truth copy in the test corpus is in such a FREE slot.
      The layout fits a freed SHA-256 digest buffer of the HMAC (inferred, not pinned).};
   \begin{pgfonlayer}{background}
-    \node[fit=(flt), inner sep=4pt, md freed, draw=mdKeyCand, very thick, rounded corners=2pt] (fl) {};
+    \node[fit=(flt), inner sep=4pt, md freed key, rounded corners=2pt] (fl) {};
   \end{pgfonlayer}
   \draw[md arrow] (ck) -- (cl);
   \draw[md arrow] (ek) -- (el);

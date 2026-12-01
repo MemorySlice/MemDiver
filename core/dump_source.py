@@ -124,6 +124,12 @@ class DumpSource(Protocol):
     # :func:`read_range_with_validity`, which falls back to ``read_range`` and
     # claims full coverage for every source whose views return short.
 
+    # NOTE: ``iter_range_views`` is deliberately NOT a member of this Protocol
+    # either, for the same ``runtime_checkable`` reason. :class:`MslDumpSource`
+    # and :class:`RawDumpSource` implement it; callers must go through the
+    # tolerant module-level helper :func:`iter_range_views`, which falls back
+    # to ``iter_ranges`` data for every other source.
+
     def iter_ranges(self, *args: Any, **kwargs: Any) -> Iterator[Tuple[int, int, Any]]:
         """Iterate captured ranges.
 
@@ -251,6 +257,32 @@ def read_range_with_validity(
     return (data, [(0, len(data))] if data else [])
 
 
+def iter_range_views(source: Any) -> Iterator[Tuple[int, Any]]:
+    """Yield ``(va, data)`` per captured range of an OPEN *source*.
+
+    Use the source's own ``iter_range_views`` method when present (a Memory
+    Slice source yields zero-copy ``memoryview`` objects over its reader).
+    Otherwise yield the bytes of each ``iter_ranges`` range (read from the
+    file offset for region-table sources that yield an ``int`` there).
+
+    Lifetime contract: a yielded ``memoryview`` is valid only while *source*
+    stays open. The caller must ``release()`` every view (or drop every
+    reference to it) BEFORE closing the source, since an mmap refuses to
+    close while a view is exported, and must copy (``bytes(view)``) anything
+    that has to outlive the source. ``bytes`` data carries no such limit.
+    """
+    views = getattr(source, "iter_range_views", None)
+    if callable(views):
+        yield from views()
+        return
+    for va, second, data in source.iter_ranges():
+        if isinstance(data, int):
+            # Region-table sources (gcore, regioned raw) yield
+            # ``(start_va, end_va, file_offset)``: read the bytes there.
+            data = source.read_range(data, int(second) - int(va), view="raw")
+        yield int(va), data
+
+
 class RawDumpSource:
     """Read a flat binary capture without mapping metadata.
 
@@ -360,6 +392,15 @@ class RawDumpSource:
         data = self.read_all()
         if data:
             yield (0, len(data), data)
+
+    def iter_range_views(self) -> Iterator[Tuple[int, bytes]]:
+        """Yield ``(va, data)`` per :meth:`iter_ranges` range.
+
+        The data is ``bytes`` (a raw file has no zero-copy run views), so it
+        stays valid after :meth:`close`. See :func:`iter_range_views`.
+        """
+        for va, _length, data in self.iter_ranges():
+            yield int(va), data
 
     def metadata(self) -> Dict[str, Any]:
         """Return the raw format identifier and the backing file path."""
@@ -1072,6 +1113,23 @@ class MslDumpSource:
         for run in index.runs:
             yield (run.va_start, run.length,
                    bytes(run_view(run, 0, run.avail)))
+
+    def iter_range_views(self) -> Iterator[Tuple[int, memoryview]]:
+        """Yield ``(va, view)`` per included captured run, zero-copy.
+
+        Same runs and order as :meth:`iter_ranges`, without its per-run
+        ``bytes`` copy: each view is the reader's run view (an mmap slice
+        for uncompressed runs). A view is valid only while this source is
+        open; release every view before :meth:`close` (an mmap refuses to
+        close while a view is exported) and copy anything that must outlive
+        it. See :func:`iter_range_views`.
+        """
+        index = self._run_index()
+        if index is None:
+            return
+        run_view = self._reader.run_view
+        for run in index.runs:
+            yield int(run.va_start), run_view(run, 0, run.avail)
 
     def metadata(self) -> Dict[str, Any]:
         """Describe the container and add capture metadata when the reader is open."""

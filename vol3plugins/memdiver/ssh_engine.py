@@ -203,6 +203,19 @@ class Memory(object):
                     yield start + position, match
 
 
+#: What every SSH session leaves in its process: the identification strings the exchange hash
+#: covers (RFC 4253 4.2, kept for the session's life) and the negotiated KEX name. The pre-filter
+#: of a widened ``--export`` scan (``memdiver.ssh``); the banner is tried first (most common).
+SSH_MARKERS = (b"SSH-2.0-", b"SSH-1.99-", b"curve25519-sha256", b"diffie-hellman-group",
+               b"ecdh-sha2-nistp", b"sntrup761x25519", b"mlkem768x25519")
+
+
+def holds_ssh_marker(memory):
+    """The process's memory holds an SSH identification string or KEX name (``bytes.find``
+    over the readable segments: C speed, no regex; contiguous reads are one segment)."""
+    return any(marker in data for marker in SSH_MARKERS for _start, data in memory.segments)
+
+
 # --------------------------------------------------------------------------- findings
 
 

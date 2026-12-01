@@ -6,7 +6,9 @@
 \usepackage{memdiver-figures}
 \begin{document}
 \begin{tikzpicture}[node distance=0.5cm]
-  \node[md box, fill=mdUserData!12, text width=7.2cm, align=left, anchor=north west]
+  % plain boxes: tints in these figures carry data meanings (sky = user data,
+  % vermillion = key, green = kept), none of which a parser or the matrix is
+  \node[md box, text width=7.2cm, align=left, anchor=north west]
     (hm) at (0, 0)
     {\textbf{Heap-mode parser}\\ \texttt{heap/allocators/scudo.py}\\[2pt]
      \footnotesize
@@ -15,7 +17,7 @@
      $\bullet$ block stride \emph{inferred from the bytes}, no class table\\
      $\bullet$ every state: allocated, available, quarantined\\
      $\bullet$ per-slot confidence; secondary regions listed, not decoded};
-  \node[md box, fill=mdKeyCand!10, text width=7.2cm, align=left, anchor=north west]
+  \node[md box, text width=7.2cm, align=left, anchor=north west]
     (cx) at (8.4, 0)
     {\textbf{Consensus extractor}\\ \texttt{engine/scudo\_chunk\_consensus.py}\\[2pt]
      \footnotesize
@@ -33,7 +35,7 @@
   \draw[md arrow] (hm.south -| view.north) -- (view.north);
 
   % consensus side
-  \node[md box, fill=mdKept!15, anchor=north, text width=7.2cm] (mx) at (cx.south |- det.north)
+  \node[md box, anchor=north, text width=7.2cm] (mx) at (cx.south |- det.north)
     {reduced heap consensus matrix\\\footnotesize signatures, pairing, strip, verdicts, \texttt{candidates.json}};
   \draw[md arrow] (cx.south) -- (mx.north);
 

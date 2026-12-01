@@ -22,12 +22,14 @@ import {
   effectiveOverlayRenderMode,
   useOverlayRenderStore,
 } from "@/stores/overlay-render-store";
-import { VARIANCE_META, varianceCategoryForCode } from "@/utils/variance-classes";
+import { varianceCategoryForCode } from "@/utils/variance-classes";
 import { ConsensusDifferences, type Difference } from "./ConsensusDifferences";
 import { HEAP_ROLE_NONE } from "@/utils/heap-roles";
 import { chunkErrorSignature } from "./chunk-error-signal";
 import { ConsensusErrorBanner } from "./ConsensusErrorBanner";
+import { ConsensusLaneRow } from "./ConsensusLaneRow";
 import { overlayAbsenceAt, pluralityAt } from "./consensus-byte";
+import { rowDifferenceLabel, varianceCategoryLabels } from "./row-difference-label";
 import { DumpRail } from "./DumpRail";
 import { OverlayAlignSwitch } from "./OverlayAlignSwitch";
 import { OverlayModeLegend } from "./OverlayModeLegend";
@@ -283,6 +285,9 @@ export function HexOverlayPane({ differencesTarget }: { differencesTarget?: HTML
     return runs;
   }, [firstOffset, endOffset, getDiffersAt, getClassificationAt, includedPaths, soloPath, chunkErrorKey]);
 
+  // Translated once per language, not once per differing byte per render.
+  const categoryLabels = useMemo(() => varianceCategoryLabels(t), [t]);
+
   const getConsensusGlyph = useCallback((offset: number) => {
     if (!getDiffersAt(offset)) return undefined;
     const vote = pluralityAt(offset, includedPaths, weightFor);
@@ -481,13 +486,6 @@ export function HexOverlayPane({ differencesTarget }: { differencesTarget?: HTML
             */}
             {virtualItems.map((vItem) => {
               const rowStart = absRow(vItem.index) * BYTES_PER_ROW;
-              const categories = new Set<string>();
-              for (let index = 0; index < BYTES_PER_ROW; index++) {
-                const offset = rowStart + index;
-                if (!getDiffersAt(offset)) continue;
-                const category = varianceCategoryForCode(getClassificationAt(offset) ?? -1);
-                categories.add(t(VARIANCE_META[category && category !== "invariant" ? category : "differs"].labelKey));
-              }
               return (
                 <div
                   key={vItem.index}
@@ -514,35 +512,21 @@ export function HexOverlayPane({ differencesTarget }: { differencesTarget?: HTML
                     getAbsenceAt={getAbsenceAt}
                     offsetBase={gutter.offsetBase}
                     addressDigits={gutter.addressDigits}
-                    trailing={categories.size > 0 ? <span aria-label={t("consensusDetail.rowDifference")}
-                      title={[...categories].join(" · ")}
-                      className="ml-2 min-w-0 truncate border-l border-[var(--md-border)] pl-2 font-sans text-xs md-text-secondary">
-                      {[...categories].join(" · ")}
-                    </span> : undefined}
+                    trailingLabel={rowDifferenceLabel(rowStart, getDiffersAt, getClassificationAt, categoryLabels)}
                   />
-                  {lanes.map((path, laneIndex) => {
-                    const store = useMultiHexStore.getState();
-                    const name = selected.find((dump) => dump.path === path)?.name ?? path;
-                    const laneColor = ["blue", "orange", "purple", "green"][laneIndex];
-                    const color = `var(--md-accent-${laneColor})`;
-                    return <div key={path} className="hex-row font-mono md-bg-secondary" aria-label={t("consensusDetail.lane", { name })}>
-                      <span className="hex-offset font-semibold" style={{ color }} title={name}>{String.fromCharCode(65 + laneIndex)}</span>
-                      <span className="hex-bytes">
-                        {Array.from({ length: BYTES_PER_ROW }, (_, index) => {
-                          const offset = rowStart + index;
-                          const absence = store.absenceAt(path, offset);
-                          const byte = absence === null ? store.getByteAt(path, offset) : undefined;
-                          const matching = byte !== undefined && byte === getByteAt(offset) && getConsensusGlyph(offset) === undefined;
-                          return <span key={index} data-offset={offset} data-col="hex"
-                            className={`hex-byte ${matching || byte === undefined ? "md-text-muted" : ""}`}
-                            style={{ marginLeft: index === 8 ? 6 : undefined, color: !matching && byte !== undefined && showVarianceHighlight(offset) ? color : undefined }}
-                            title={absence ?? (byte === undefined ? undefined : byte.toString(16).padStart(2, "0"))}>
-                            {byte === undefined ? "··" : matching ? "·" : byte.toString(16).padStart(2, "0")}
-                          </span>;
-                        })}
-                      </span>
-                    </div>;
-                  })}
+                  {lanes.map((path, laneIndex) => (
+                    <ConsensusLaneRow
+                      key={path}
+                      path={path}
+                      name={selected.find((dump) => dump.path === path)?.name ?? path}
+                      laneIndex={laneIndex}
+                      rowStart={rowStart}
+                      getByteAt={getByteAt}
+                      getConsensusGlyph={getConsensusGlyph}
+                      showVarianceHighlight={showVarianceHighlight}
+                      chunkErrorKey={chunkErrorKey}
+                    />
+                  ))}
                 </div>
               );
             })}

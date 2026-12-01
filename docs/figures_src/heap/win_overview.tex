@@ -14,23 +14,27 @@
     {dump 0\\\scriptsize heap @ 0x1\_2340\_0000};
   \node[md label, anchor=east, align=right] at (-0.15, 0.25)
     {dump 1\\\scriptsize heap @ 0x2\_7710\_0000};
-  % dump 0: header, b32 subsegment (6 slots), b80 subsegment (8 slots), backend
-  \mdByteStrip{a}{0}{1.7}{hdr/md meta, {}/md user, {}/md user, {}/md freed,
+  % dump 0: header, b32 subsegment (UserBlocks header + 5 slots), b80
+  % subsegment (UserBlocks header + 8 slots), backend
+  \mdByteStrip{a}{0}{1.7}{hdr/md meta, ud/md meta, {}/md user, {}/md freed,
     {}/md user, {}/md freed, {}/md user, ud/md meta, {}/md user, K/md key,
     {}/md user, {}/md freed, {}/md user, {}/md user, {}/md freed, {}/md user,
     {}/md user, {}/md user}
-  % dump 1: the b80 subsegment comes first, the key sits in another slot
+  % dump 1: the b80 subsegment comes first, the key sits in another slot;
+  % then the b32 subsegment (UserBlocks header + 5 slots), backend
   \mdByteStrip{b}{0}{0}{hdr/md meta, ud/md meta, {}/md user, {}/md freed,
     {}/md user, {}/md user, {}/md user, K/md key, {}/md user, {}/md freed,
-    {}/md user, {}/md user, {}/md user, {}/md freed, {}/md user, {}/md user,
+    ud/md meta, {}/md user, {}/md user, {}/md freed, {}/md user, {}/md user,
     {}/md user, {}/md freed}
   % subsegment braces
   \draw[md brace] ($(a-2.north west)+(0,0.05)$) -- ($(a-7.north east)+(-0.06,0.05)$)
     node[midway, above=3pt, md tiny] {LFH b32 subsegment};
   \draw[md brace] ($(a-8.north west)+(0.06,0.05)$) -- ($(a-16.north east)+(0,0.05)$)
     node[midway, above=3pt, md tiny] {LFH b80 subsegment (stride 0x50)};
-  \draw[md brace mirrored] ($(b-2.south west)+(0,-0.05)$) -- ($(b-10.south east)+(0,-0.05)$)
+  \draw[md brace mirrored] ($(b-2.south west)+(0,-0.05)$) -- ($(b-10.south east)+(-0.06,-0.05)$)
     node[midway, below=3pt, md tiny] {LFH b80 subsegment (stride 0x50)};
+  \draw[md brace mirrored] ($(b-11.south west)+(0.06,-0.05)$) -- ($(b-16.south east)+(0,-0.05)$)
+    node[midway, below=3pt, md tiny] {LFH b32 subsegment};
   % same offset: wrong
   \draw[md bad link, {Stealth[length=1.6mm]}-{Stealth[length=1.6mm]}]
     (a-10.south) -- (b-10.north) coordinate[pos=0.5] (x);
@@ -58,7 +62,7 @@
     \node[right=0.42cm of s3] (s4) {N $\times$ L slab,\\per-byte variance};
     \node[right=0.42cm of s4] (s5) {one verdict per reference block};
     \node[right=0.42cm of s5] (s6) {kept blocks $\to$ \texttt{candidates.json} (vas offsets)};
-    \node[right=0.42cm of s6, fill=mdKept!20] (s7) {brute force with a memory-only oracle};
+    \node[right=0.42cm of s6] (s7) {brute force with a memory-only oracle};
   \end{scope}
   \foreach \a/\b in {s1/s2, s2/s3, s3/s4, s4/s5, s5/s6, s6/s7}
     \draw[md arrow] (\a) -- (\b);

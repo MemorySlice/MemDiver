@@ -412,7 +412,10 @@ def _worker_init(oracle_path: str, oracle_config: dict) -> None:
     # this invariant is genuinely established for BOTH branches. The W pool
     # workers must NOT each re-spawn a redundant validation subprocess on this
     # hot startup path.
-    _WORKER_ORACLE = load_oracle(Path(oracle_path), oracle_config, sandbox=False)
+    # audited=True: the parent logged this file's sha256 when it loaded it; the
+    # workers (no logging setup: Python's last-resort handler) log it at DEBUG.
+    _WORKER_ORACLE = load_oracle(Path(oracle_path), oracle_config, sandbox=False,
+                                 audited=True)
 
 
 def _worker_verify(job: Tuple[int, int, int, bytes]) -> Tuple[int, int, int, bool]:

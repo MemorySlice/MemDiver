@@ -11,6 +11,7 @@
 import { useTranslation } from "react-i18next";
 
 import type { MethodSuggestion, PipelineMethod } from "@/api/pipeline";
+import { methodReasonText } from "@/components/pipeline/run/method-reason-text";
 import type { PositionalOnlyOption } from "@/stores/pipeline-store";
 
 interface Props {
@@ -43,6 +44,8 @@ export function MethodSuggestionNotice({ suggestion, method, positionalOptions }
     );
   }
   if (!suggestion) return null;
+  const reason = methodReasonText(
+    { code: suggestion.reason_code, params: suggestion.reason_params, fallback: suggestion.reason }, t);
   if (method === "auto") {
     return (
       <div role="status" className={NOTICE_CLASS} data-testid="pipeline-method-suggestion"
@@ -50,8 +53,7 @@ export function MethodSuggestionNotice({ suggestion, method, positionalOptions }
         <div className="font-semibold md-text-secondary">
           {t("stages.thresholds.method.suggestion.autoUses", { method: methodName(suggestion.method) })}
         </div>
-        {/* `reason` is a complete English sentence composed by the backend. */}
-        <p className="md-text-muted">{suggestion.reason}</p>
+        <p className="md-text-muted">{reason}</p>
       </div>
     );
   }
@@ -62,7 +64,7 @@ export function MethodSuggestionNotice({ suggestion, method, positionalOptions }
       <div className="md-text-secondary">
         {t("stages.thresholds.method.suggestion.autoWouldUse", { method: methodName(suggestion.method) })}
       </div>
-      <p className="md-text-muted">{suggestion.reason}</p>
+      <p className="md-text-muted">{reason}</p>
     </div>
   );
 }

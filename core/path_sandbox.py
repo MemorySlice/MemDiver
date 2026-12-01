@@ -41,6 +41,10 @@ READ_PATH_KEYS = frozenset({
     # and symbol_dirs read by ``vol -s``.
     "oracle_sample_path", "sample_path", "full_image", "full_image_sample", "symbol_dirs",
     "plugin_dirs",
+    # synthesize_vol3_plugin held-out mode: the plugin is run on these captures.
+    "prove_paths",
+    # pipeline_run / POST /api/pipeline/run: one oracle sample (or null) per dump.
+    "oracle_samples",
     # The ``vol`` launcher and its interpreter are EXECUTED (verify-plugin,
     # synthesize, vol3 exec): a sandboxed deployment confines them like reads.
     "vol_bin", "vol_python",

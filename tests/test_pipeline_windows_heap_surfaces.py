@@ -85,10 +85,11 @@ def test_surface_vocabulary_matches_the_producer():
     )
 
     from memdiver.app.goheap_reduce import GO_HEAP_METHOD
-    from memdiver.app.pipeline_method import METHOD_AUTO
+    from memdiver.app.pipeline_method import METHOD_AUTO, METHOD_SCUDO
 
     assert PIPELINE_METHOD_CHOICES == (METHOD_AUTO, tpw.POSITIONAL_METHOD,
-                                       tpw.WINDOWS_HEAP_METHOD, GO_HEAP_METHOD)
+                                       tpw.WINDOWS_HEAP_METHOD, GO_HEAP_METHOD,
+                                       METHOD_SCUDO)
     assert PIPELINE_METHODS == PIPELINE_METHOD_CHOICES
     assert WINHEAP_ALLOCATOR_CHOICES == tpw.WINHEAP_ALLOCATORS
     assert tpw.WINDOWS_HEAP_METHOD in CONSENSUS_BEGIN_ALLOCATOR_CHOICES
@@ -249,7 +250,7 @@ def test_the_dump_checks_run_before_the_oracle(winheap_runs, tmp_path):
 
 
 @pytest.mark.parametrize("kwargs, code", [
-    ({"method": "scudo"}, None),
+    ({"method": "glibc_heap"}, None),
     ({"heap_allocator": "nt_heap"}, None),
     ({"method": "windows_heap", "heap_allocator": "ptmalloc2"}, tpw.WRONG_ALLOCATOR_CODE),
 ])
@@ -344,5 +345,6 @@ def test_mcp_search_reduce_tool_refuses_a_bad_allocator_in_its_schema():
     tool = _mcp_tool("search_reduce_windows_heap")
     assert tool.parameters["properties"]["allocator"]["enum"] == list(tpw.WINHEAP_ALLOCATORS)
     run = _mcp_tool("pipeline_run").parameters["properties"]
-    assert run["method"]["enum"] == ["auto", "positional", "windows_heap", "go_heap"]
+    assert run["method"]["enum"] == ["auto", "positional", "windows_heap", "go_heap",
+                                     "scudo"]
     assert run["heap_allocator"]["enum"] == list(tpw.WINHEAP_ALLOCATORS)

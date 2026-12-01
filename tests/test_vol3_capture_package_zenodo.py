@@ -1,7 +1,7 @@
 """tools/vol3_capture/package_zenodo.py: chunk-boundary leak check, protected ranges, --check-only.
 
 Synthetic data only (no corpus, no network). The round trip with the fetcher lives in
-tests/test_fetch_contest_corpus.py.
+tests/test_fetch_reference_corpus.py.
 """
 
 from __future__ import annotations
@@ -12,6 +12,7 @@ import importlib.util
 import io
 import json
 import lzma
+import re
 import shutil
 import struct
 import sys
@@ -228,7 +229,20 @@ def test_published_stems_include_capture_v2d_with_its_note():
 def test_published_stems_end_with_capture_v2e_with_its_note():
     v2e = "ubuntu-24.04-secrets-x86-4level-v2e_6.8.0-136-generic"
     assert pkg.PUBLISHED_STEMS[-1] == v2e and len(pkg.PUBLISHED_STEMS) == 6
-    assert "Serpent" in pkg.STEM_NOTES[v2e] and "cascade" in pkg.STEM_NOTES[v2e] and "C-DM6" in pkg.STEM_NOTES[v2e]
+    assert "Serpent" in pkg.STEM_NOTES[v2e] and "cascade" in pkg.STEM_NOTES[v2e] and "C-DM6" not in pkg.STEM_NOTES[v2e]
+
+
+def test_generated_record_text_carries_no_claim_ids():
+    """Public record text names the evidence in plain words, never an internal claim ID (C-XXX)."""
+    stems = list(pkg.PUBLISHED_STEMS) + list(pkg.DEMO_STEMS)
+    sizes = {s + ".lime.xz": 1 for s in stems}
+    sizes[pkg.DEMO_STEMS[0] + ".traffic.tar.xz"] = 1
+    sizes[pkg.DEMO_TARBALL] = 1
+    text = pkg.readme(stems, sizes, {}, [("F", "G", None)])
+    text += json.dumps(pkg.record_metadata([("F", "G", None)], "1.0", len(stems), pkg.DEMO_STEMS))
+    text += "".join(pkg.STEM_NOTES.values()) + "".join(pkg.DEMO_NOTES.values())
+    assert not re.search(r"\bC-[A-Z]+[0-9]", text)
+    assert "fetch_reference_corpus.py" in text and "fetch_contest_corpus" not in text
 
 
 @needs_xz

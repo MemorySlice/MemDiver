@@ -132,7 +132,7 @@ def _assert_safe_path(path: Path) -> None:
         )
 
 
-def _log_module_fingerprint(path: Path) -> str:
+def _log_module_fingerprint(path: Path, level: int = logging.WARNING) -> str:
     """Emit the sha256 of the loaded file so the user can audit what ran.
 
     SECURITY audit trail: loading an oracle executes arbitrary user-supplied
@@ -143,7 +143,7 @@ def _log_module_fingerprint(path: Path) -> str:
     the logging system (capturable to a file/SIEM) rather than a raw print.
     """
     digest = sha256_streamed(path)
-    logger.warning("memdiver: loaded oracle %s sha256=%s", path, digest)
+    logger.log(level, "memdiver: loaded oracle %s sha256=%s", path, digest)
     return digest
 
 
@@ -509,6 +509,7 @@ def load_oracle(
     config: dict[str, Any] | None = None,
     *,
     sandbox: bool = True,
+    audited: bool = False,
 ) -> OracleFn:
     """Load a user oracle script and return a flat ``verify(bytes) -> bool``.
 
@@ -529,10 +530,14 @@ def load_oracle(
     resource-limit/crash blocks here. Pass ``sandbox=False`` for
     already-validated re-loads (e.g. per-worker loads in the brute-force pool)
     so they don't each pay for a redundant validation.
+
+    ``audited=True`` (a re-load of a file whose load the caller already logged,
+    e.g. the brute-force pool workers) logs the fingerprint at DEBUG instead of
+    WARNING, so one run prints the audit line once, not once per worker.
     """
     oracle_path = Path(path).resolve()
     _assert_safe_path(oracle_path)
-    _log_module_fingerprint(oracle_path)
+    _log_module_fingerprint(oracle_path, logging.DEBUG if audited else logging.WARNING)
     if sandbox:
         # Same probe, same verdict as before — now expressed through the named
         # policy so this guard and the registry's upload-time check cannot

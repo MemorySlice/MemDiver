@@ -41,7 +41,7 @@ Handles LUKS1, LUKS2 and VeraCrypt volumes opened through dm-crypt. Cipher strin
 
 ### Requirements
 
-- A Linux kernel image and its ISF. x86_64 is the judged architecture (4-level and 5-level paging). AArch64 works only through a third-party Volatility fork.
+- A Linux kernel image and its ISF. The reference captures are x86_64 (4-level and 5-level paging). AArch64 works only through a third-party Volatility fork.
 - Offsets for `crypt_config` and the device-mapper core. An explicit
   `--offsets` file takes precedence. Otherwise, the plugin uses validated
   BTF from the capture when available, then the built-in table. A guessed
@@ -149,7 +149,7 @@ Recovered: interface private and public keys, peers, preshared keys, in-flight e
 
 ### Requirements
 
-- A Linux kernel image with an ISF; x86_64 judged.
+- A Linux kernel image with an ISF; the reference captures are x86_64.
 - WireGuard struct offsets from the in-memory BTF, an exact built-in entry (60 x86_64 kernel entries from distribution module BTF), or `--offsets`.
 - No crypto library (the X25519 ladder falls back to pure Python; `cryptography` only speeds it up).
 
@@ -343,7 +343,7 @@ Implementations, clients and servers: OpenSSH (`ssh` client, `sshd` server), Dro
 
 ### Requirements
 
-A `.msl` process capture, or a Linux image (with ISF) plus `--pid` and/or `--comm`. Without either on an image, every task named like an OpenSSH, Dropbear or wolfSSH server (`sshd`, `sshd-session`, `sshd-auth`, `dropbear`, `wolfsshd`) or an OpenSSH/Dropbear client (`ssh`, `dbclient`, `scp`, `sftp`) is scanned. A program built on an SSH library runs under its own name and is selected only by `--pid` or `--comm`: Paramiko clients and servers run as `python3`, a libssh program under its program name. No MemDiver and no crypto library: `hashlib` does the key derivation.
+A `.msl` process capture, or a Linux image (with ISF) plus `--pid` and/or `--comm`. Without either on an image, every task named like an OpenSSH, Dropbear or wolfSSH server (`sshd`, `sshd-session`, `sshd-auth`, `dropbear`, `wolfsshd`) or an OpenSSH/Dropbear client (`ssh`, `dbclient`, `scp`, `sftp`) is scanned. A program built on an SSH library runs under its own name and is selected only by `--pid` or `--comm`: Paramiko clients and servers run as `python3`, a libssh program under its program name. `--export keylog` and `--export wireshark` without `--pid` or `--comm` scan every process of the image instead, so such library programs are exported too: a process whose memory holds no SSH identification string or KEX name is skipped after the read, and a log line says that every process is scanned. `--export json` keeps the default selection. No MemDiver and no crypto library: `hashlib` does the key derivation.
 
 ### Options
 
@@ -391,7 +391,7 @@ Writes `ssh_keys.wireshark.log` (mode 0600) in the format of Wireshark's `ssh.ke
 | Implementation | Cookie source |
 |---|---|
 | libssh | `ssh_crypto_struct.server_kex` / `client_kex` (`struct ssh_kex_struct`), the two structs right before the elected `kex_methods[]`; each side only when its offered name lists contain the elected kex, host-key and cipher names |
-| Paramiko | `Transport.local_kex_init` / `remote_kex_init`: live bytes objects holding one whole KEXINIT payload, referenced from the same attribute storage as the proven `K` int or, after NEWKEYS (the proof from the encoded `K`), as the proven `H` bytes object; a KEXINIT that Paramiko already freed is referenced by nothing and gives no cookie (on v2b, each Paramiko client still holds its own, client-side one) |
+| Paramiko | `Transport.local_kex_init` / `remote_kex_init`: live bytes objects holding one whole KEXINIT payload, referenced from the same attribute storage as the proven `K` int or, after NEWKEYS (the proof from the encoded `K`), as the proven `H` bytes object; a KEXINIT that Paramiko already freed is referenced by nothing and gives no cookie (on v2b, one of the [test captures](VALIDATION.md#test-captures), each Paramiko client still holds its own, client-side one) |
 
 `K` is proven; the cookie is only Wireshark's lookup key (it looks the server's cookie up first, then the client's): a wrong cookie matches no session in the capture, so it can make Wireshark decrypt nothing, never decrypt wrongly. `K` is written as Wireshark parses it (packet-ssh.c `ssh_keylog_hash_write_secret`): the encoding that entered `H` without its 4-byte length, i.e. the mpint body (with its 0x00 sign byte) for DH/ECDH/curve25519 and the raw string for the sntrup761/mlkem768 hybrids, so Wireshark hashes exactly the proven `K`. Wireshark re-derives the session keys from `K` and the key exchange in the capture; it takes no session keys.
 
@@ -570,10 +570,25 @@ ground-truth key.
   `--image IMAGE` and select a group with `--comm`, `--pids`, or `--group`.
   The image options also include `--isf`, `--include-parent`, `--align-by`,
   `--no-propagate`, `--top`, and `--case`.
+- Windows x64 image: `--image IMAGE --isf <ntkrnlmp ISF>` (plus `-s DIR`
+  for further symbol directories) and `--comm` or `--pids`. The selected
+  processes are written as `.msl` slices by `vol ... memdiver.extract
+  --threads`, and discovery runs over those slices. `--group` needs a Linux
+  image.
+- Native `.msl` slices cannot propagate pointers (they align by module and
+  offset, not by VA). Discovery then runs the differential without
+  propagation and adds the warning `discover.propagation_skipped`; it does
+  not refuse the dumps.
 - Use `--source differential|keyscan` to choose candidate sources. Repeat
-  the option to select both, which is the default. Set `--length`, the
-  per-member `--budget`, and `--max-regions` to bound the search. Use
-  `--unaligned` to allow unaligned candidates.
+  the option to select both, which is the default. Set `--length`,
+  `--budget SECONDS`, and `--max-regions` to bound the search. `--budget`
+  (default 120, `<= 0` unlimited) is one wall-clock deadline per member that
+  keyscan and the differential sweep share. Use `--unaligned` to allow
+  unaligned candidates.
+- Candidate windows sit on a 16-byte grid of absolute addresses plus each
+  region's start, so a key is found whatever byte its region begins at.
+  When the budget is tight, the `hkdf-sha256` chain runs before
+  `hmac-sha256`.
 - Use `--oracle-kind`, `--oracle-param`, and `--oracle-sample` to override
   the suggested verifier. The image-sample and residue flags control which
   evidence sources discovery can use.
@@ -584,11 +599,21 @@ ground-truth key.
 - By default the rows contain `key_id` and `fingerprint`. Use
   `--include-keys` to include key bytes. Use `--json` to suppress the
   summary on stderr.
+- A member has one proof row per (address, key): a key proven at two
+  addresses is two rows. `regions` lists every ranked region that proved the
+  row, and `sources` the candidate sources. A low-entropy key (such as an
+  all-zero HKDF salt) is one row per chain whose `copies` counts its proven
+  addresses. The payload's `proven_by` lists the chains that proved keys.
 
 The result records the plugin path in `synthesis.plugin_path`. Set
 `--synth-case` to place it in a case. Otherwise it is in a temporary
 directory. Synthesis also accepts `-s DIR`, `--vol-bin`, and
-`--vol-python`.
+`--vol-python`. With N dumps the plugin is proven by running it on the
+held-out dump (`vol3 synthesize --prove-path`); on an image it is proven on
+the held-out PID. Pairing tries rank slots, then pointer paths; on dumps
+with thread registers (`memdiver.extract --threads`) thread-rooted paths are
+the last fallback. On a native memslicer `.msl`, pointer paths root at the
+modules of the slice's recorded memory map.
 
 Windows minidump slices can use decoded heap blocks to constrain pointer
 paths. The fallback uses a fixed 0x800-byte window. See
@@ -599,7 +624,11 @@ for the distinction and the recorded validation results.
 memdiver vol3 discover --image ubuntu.lime --isf kernel.isf.json --comm dropbear \
     --synthesize memdiver_dropbear -o discovered.json
 memdiver vol3 discover a.msl b.msl c.msl --source keyscan --json
+memdiver vol3 discover --image win10_x64.raw --isf ntkrnlmp.json.xz --comm ssh \
+    -s symbols -o discovered.json
 ```
+
+On the two gocryptfs sample slices, `memdiver vol3 discover samples/gocryptfs_aes.msl samples/gocryptfs_xchacha.msl` with defaults skips propagation (warning above), uses its full 120 s budget per member (245 s in all) and reports `verdict=recovered proven_rows=13 slots=9`, `proven_by` `ds:aes` and `ds:hkdf-sha256`: the gocryptfs master key is proven by `hkdf-sha256` at both of its addresses in each session.
 
 The exit code is 0 when the group `verdict` is `recovered`, 3 for `none_proven` / `inconclusive`. The same call is `analysis.discover` in the library (`memdiver.services.discover_keys_result`), `POST /api/vol3/discover` (always a job: `vol3_discover` kind, `vol3_discover_result` artifact; no `include_keys`, and `synth_options` limited to `case_dir`, `symbol_dirs`, `verify_on`, `context`) and the MCP tool `vol3_discover` (same `synth_options` limit).
 
@@ -611,7 +640,23 @@ The exit code is 0 for Recovered and Floor too high, 2 for Absent, 3 for Inconcl
 
 Defaults, shared with the web UI, REST, MCP and the library: candidates are reduced in `rank` order (`--order rank`: the variance floor stays, strongest candidates first; unset, the floor scales with the number of dumps, 0 for N≤5, 2000 for N=30 to 40, up to 2500 for N≥50; `--order offset` keeps the floor in offset order; `--order variance` drops the floor), and escalation is on (`--no-escalate` turns it off). Escalation sweeps the floor-free candidate set when brute force verifies no key. With `--expected-keys N` (a minimum: at least N keys) it also runs when brute force verified fewer than N distinct keys: the keys already found are skipped, every additional distinct key the escalation verifies is kept (not just the missing number; a TLS 1.3 session often holds five or more secrets), and they are merged into `escalate/hits.json`, which becomes the run's hit set (sorted by offset; the plugin is built from it). A key found only below the floor makes the run verdict Floor too high; if escalation finds nothing more, the brute-force Recovered verdict stands and the reason says so.
 
-`--template anchor|proven` chooses the emitted plugin. `anchor` (the default) is the variance-anchor plugin, unchanged. `proven` produces a self-proving plugin and needs a first-party format oracle (`--oracle-kind`); with any other oracle the emit stage records the named refusal `pipeline.emit.proven_needs_format_oracle`. This refusal is recorded in `summary["emit"]` when the run starts, so it also appears when brute force finds no hit; the run itself is not failed, and its brute-force and escalation results stay usable. `--no-emit` skips the plugin. The same call is the MCP tool `pipeline_run` (WRITE).
+`--template auto|anchor|proven` chooses the emitted plugin.
+
+- `auto` (the default): the proven plugin when the run allows it, else the anchor plugin with a coded fallback `pipeline.emit.anchor_fallback`. Its `cause` is the proven refusal: `pipeline.emit.proven_needs_format_oracle` (the oracle is not a first-party format oracle; severity `info`), `pipeline.emit.proven_single_capture` (fewer than two dumps hold a key), `pipeline.emit.proven_synthesis_refused` (the synthesizer refused; its own code is in `cause_detail`) or `pipeline.emit.proven_failed` (the proven path raised an unexpected error; the message names the error type and text with the key hex replaced by `<key>`, and `error_type` names the type). A cancelled run is never turned into a fallback, and `--template proven` lets an unexpected error propagate instead. A `warning`-severity fallback is also a run warning. A proven plugin whose own self-test does not prove it on every dump is still emitted, with the run warning `pipeline.emit.self_test_unproven`.
+- `anchor`: the variance-anchor plugin, which carries no oracle.
+- `proven`: the proven plugin through the same synthesizer as `vol3 synthesize`, else the named refusal and no plugin. It needs a first-party format oracle (`--oracle-kind`). The refusal is recorded in `summary["emit"]` when the run starts, so it also appears when brute force finds no hit; the run itself is not failed, and its brute-force and escalation results stay usable.
+
+The proven plugin learns one key per dump: the reference dump's verified key, and each other dump's key, found at the reference key's anchor and proven by the format oracle with that dump's own sample, else from its memory alone. `--oracle-sample` given once is the first dump's sample; repeated, it is one per dump in dump order (`-` for none). `summary.emit.keys` names each dump's proof (`brute_force`, `format_oracle`, `derived_state`, or `none` with the reason). The verdict line carries `plugin=<path> template=<template>`, or `plugin=none [<code>] <message>` when no plugin was emitted. `--no-emit` skips the plugin. The same call is the MCP tool `pipeline_run` (WRITE).
+
+On the two gocryptfs sample slices with `--oracle-kind gocryptfs-gcm --oracle-sample samples/gocryptfs_aes.oracle`, the run takes 9.4 s and emits a proven plugin (`template=proven`, 4 proven hits): the aes key by `brute_force`, the xchacha key by `derived_state`. With a second `--oracle-sample samples/gocryptfs_xchacha.oracle` the xchacha key is proven by `format_oracle`.
+
+Encrypted `.msl` dumps take one of `--key-file PATH` (a 32-byte raw content key), `--passphrase TEXT` (Argon2id-derived key) or `--kem-key-file PATH` (X25519 / ML-KEM / hybrid recipient private key); the container header decides which one applies. The key material opens every dump for the method detection and for every stage, the emitted plugin's peer dumps included. Without it an encrypted cohort under `--method auto` resolves to `positional` with the reason code `method.encrypted`. The same inputs are `key_file` / `passphrase` / `kem_key_file` in the library, the MCP tool `pipeline_run` and `POST /api/pipeline/run`, and the key-material panel on the dumps stage of the web pipeline form. A passphrase is never stored: the REST task record shows it as `<redacted>`, the method probe given key material is never cached, and the web form keeps the three inputs out of browser storage, so a reload asks for them again.
+
+The CLI collect session `consensus-begin --allocator auto` (no `--size`) picks the heap method at `search-reduce` time, opening the dumps with `search-reduce`'s `--key-file` / `--passphrase` / `--kem-key-file`, so an encrypted Windows heap, Go heap or Scudo cohort is detected decrypted. When that detection gives up on an encrypted cohort (no or wrong key material), on a reference with no heap method, or on a Scudo cohort whose dumps do not all name a `[anon:scudo:primary]` mapping, `search-reduce` falls back to the Scudo session: it detects the allocator on the reference opened with `search-reduce`'s own `--key-file` / `--passphrase` / `--kem-key-file` and also finds a primary through anonymous mappings. It prints `memdiver: heap method scudo (auto): fell back to Scudo detection with key material (...)` on stderr. A reference that is not Scudo there is refused with `consensus.no_heap_method`, naming both reasons.
+
+### memdiver pipeline suggest-method
+
+`memdiver pipeline suggest-method DUMP DUMP ...` probes the dumps read-only and prints the method `--method auto` would pick with its reason (`windows_heap`, `go_heap`, `scudo` or `positional`). It takes the same `--key-file` / `--passphrase` / `--kem-key-file` as `pipeline run`: an encrypted cohort is probed decrypted, so the answer is the keyed run's method; without key material it suggests `positional` (`method.encrypted`). The exit code is 0 either way. The same call is `suggest_pipeline_method` in the library and MCP and `POST /api/pipeline/method-suggestion` (`dump_paths`, `key_file`, `passphrase`, `kem_key_file`); the web pipeline form sends its key-material panel with the suggestion.
 
 ---
 
@@ -662,7 +707,7 @@ A protocol-blind sweep for symmetric keys. It finds every AES-128/192/256 key wh
 
 ### Proof wording
 
-A proven row is memory-only proof class D: the key's own stored state re-computes from it. It says `live key, role unknown`: a live key of that algorithm is in that process, but which session, peer or direction it serves is not known. Keys that library self-tests use (`00 01 02 ...`, the SP 800-38A AES keys) are shown as `test-vector`, never as live. A ChaCha20 state whose structure is right but whose block is gone is `unverified` (`candidate key, role unknown`). Gate claim `C-SCAN1` checks it on captures v2b and v2c under both trees: the server session processes prove the same ChaCha20 key halves that `memdiver.ssh` proves for them (see [VALIDATION.md](VALIDATION.md)).
+A proven row is memory-only proof class D: the key's own stored state re-computes from it. It says `live key, role unknown`: a live key of that algorithm is in that process, but which session, peer or direction it serves is not known. Keys that library self-tests use (`00 01 02 ...`, the SP 800-38A AES keys) are shown as `test-vector`, never as live. A ChaCha20 state whose structure is right but whose block is gone is `unverified` (`candidate key, role unknown`). `make validate` checks it on captures v2b and v2c under both trees: the server session processes prove the same ChaCha20 key halves that `memdiver.ssh` proves for them (see [VALIDATION.md](VALIDATION.md)).
 
 ### Requirements
 
@@ -710,7 +755,7 @@ From one slice a key can be found and proven, but an anchor plugin cannot be lea
 
 ### Description
 
-The blind run: keys PROVEN from memory alone, with no ground truth as input. It takes one sibling group of a full image (`--comm`, `--pid` or `--group`, as in `memdiver.sibling_diff`; `--include-parent` adds the listener) or a `.msl` slice plus its peers, builds differential candidates and keyscan candidates, and checks each candidate window with a memory-only oracle against the memory of the member it came from. The default oracles are the derived-state chains `aes`, `hmac-sha256` and `hkdf-sha256`; `--residue` adds the SSH packet-residue oracle. The result is the proven keys with a role label (chain plus slot), a rank and a source, and one verdict per group. It is the Volatility front end of the CLI `memdiver vol3 discover` (see [memdiver vol3 discover](#memdiver-vol3-discover)), the REST job `POST /api/vol3/discover` and the MCP tool `vol3_discover`.
+The blind run: keys PROVEN from memory alone, with no ground truth as input. It takes one sibling group of a full image (`--comm`, `--pid` or `--group`, as in `memdiver.sibling_diff`; `--include-parent` adds the listener) or a `.msl` slice plus its peers, builds differential candidates and keyscan candidates, and checks each candidate window with a memory-only oracle against the memory of the member it came from. The default oracles are the derived-state chains `aes`, `hmac-sha256` and `hkdf-sha256`; `--residue` adds the SSH packet-residue oracle. The result is the proven keys with a role label (chain plus slot), a rank and a source, and one verdict per group. It is the Volatility front end of the CLI `memdiver vol3 discover` (see [memdiver vol3 discover](#memdiver-vol3-discover)), the REST job `POST /api/vol3/discover` and the MCP tool `vol3_discover`. Coded warnings of the run, such as `discover.propagation_skipped` on native `.msl` slices, go to Volatility's log.
 
 ### Requirements
 
@@ -794,7 +839,7 @@ by keyscan and verify the 64-byte key against packet residue. Use
 
 ### Description
 
-Recovers the long-lived private keys of OpenSSH processes (sshd host keys, `ssh-agent` identities) and proves each one from the image alone. OpenSSH 8.1 and later keeps such keys *shielded*: the SHA-512 of a 16 KiB random pre-key gives an AES-256-CTR key (bytes 0-31) and IV (bytes 32-47), and the private serialisation, padded `01 02 03 ...`, is encrypted with them. `struct sshkey` ends with the members `shielded_private`, `shielded_len`, `shield_prekey` and `shield_prekey_len` (always 16384). The pre-key and the blob live in the same process, so a memory image holds everything needed to unshield the key. The plugin finds each `struct sshkey` by those four trailing members, reads the pre-key and the blob, and decrypts the blob. It needs neither MemDiver nor a crypto library (standard library and Volatility 3 only; checked under a bare vol, claim C-SSH6).
+Recovers the long-lived private keys of OpenSSH processes (sshd host keys, `ssh-agent` identities) and proves each one from the image alone. OpenSSH 8.1 and later keeps such keys *shielded*: the SHA-512 of a 16 KiB random pre-key gives an AES-256-CTR key (bytes 0-31) and IV (bytes 32-47), and the private serialisation, padded `01 02 03 ...`, is encrypted with them. `struct sshkey` ends with the members `shielded_private`, `shielded_len`, `shield_prekey` and `shield_prekey_len` (always 16384). The pre-key and the blob live in the same process, so a memory image holds everything needed to unshield the key. The plugin finds each `struct sshkey` by those four trailing members, reads the pre-key and the blob, and decrypts the blob. It needs neither MemDiver nor a crypto library (standard library and Volatility 3 only; checked under a bare vol by `make validate`).
 
 ### Proof
 
@@ -845,7 +890,7 @@ Measured on the public captures v2b and v2c (Volatility 2.27.0, warm symbol cach
 
 ### Validation
 
-Claim C-SSH6 (see [Validation](VALIDATION.md)). In the robustness matrix `scripts/vol3_matrix.py` the plugin is an opt-in `--extra` column with target feature `ssh`; the C-ROB1 default columns are unchanged. The same engine is the MemDiver key finder `openssh_shielded_key` (`memdiver keys scan <dump> --finder openssh_shielded_key`).
+`make validate` checks it on captures v2b and v2c: 24 proven rows per capture (see [Validation](VALIDATION.md)). In the robustness matrix `scripts/vol3_matrix.py` the plugin is an opt-in `--extra` column with target feature `ssh`; the default columns are unchanged. The same engine is the MemDiver key finder `openssh_shielded_key` (`memdiver keys scan <dump> --finder openssh_shielded_key`).
 
 ### Limits
 
@@ -924,7 +969,7 @@ vol -p "$P" -f ssh_session1.msl memdiver.ssh.SSHKeys
 memdiver vol3 discover s1.msl s2.msl s3.msl s4.msl --residue --json -o discovered.json   # blind, no key given
 ```
 
-Validated on OpenSSH for Windows `ssh.exe` client dumps (optional private claims `C-XOS1` and `C-XOS2`, see [Validation](VALIDATION.md)): `memdiver.ssh` proves the session keys from memory alone on Windows 11 ARM64 (segment heap; ChaCha20-Poly1305, and AES with HMAC-SHA2-256) and on Windows 10 x64 22H2 (NT heap with LFH; ChaCha20-Poly1305), blind `discover` recovers every key of the Windows 10 set, and a plugin synthesized from the other dumps proves the held-out dump's keys on both. The heap parsers and the `windows_heap` pipeline method are in [Heap allocator awareness](../user_guide/heap.md#windows-segment-heap).
+Validated on OpenSSH for Windows `ssh.exe` client dumps (optional checks on private captures, see [Validation](VALIDATION.md)): `memdiver.ssh` proves the session keys from memory alone on Windows 11 ARM64 (segment heap; ChaCha20-Poly1305, and AES with HMAC-SHA2-256) and on Windows 10 x64 22H2 (NT heap with LFH; ChaCha20-Poly1305), blind `discover` recovers every key of the Windows 10 set, and a plugin synthesized from the other dumps proves the held-out dump's keys on both. The heap parsers and the `windows_heap` pipeline method are in [Heap allocator awareness](../user_guide/heap.md#windows-segment-heap).
 
 Separate Windows processes keep their heaps at different addresses, so a positional differential across them does not line up: a virtual-address or module-relative consensus drops heap and other private memory and reports `alignment.private_memory_not_comparable` with the amount dropped. Use the `windows_heap` method, an anchor or a keylog route instead.
 
@@ -1033,6 +1078,7 @@ memdiver vol3 synthesize --name memdiver_gocryptfs --oracle-kind gocryptfs-gcm -
 | `--verify-on TARGET`, `--no-verify` | verify targets (default `msl`) or skip verification |
 | `--allow-high-entropy-context` | accept an anchor that may embed another secret |
 | `--full-image IMAGE`, `--pid PID`, `--full-image-sample PATH`, `--full-image-key-hex-file FILE`, `-s DIR` | also run the new plugin under `vol` on a full image |
+| `--prove-pid PID`, `--prove-path DUMP` | held-out mode: also prove the plugin on a PID of the image or on a dump it did not learn from, judged by its oracle alone (repeatable) |
 | `--case CASE_DIR` | store the plugin in a case |
 | `--key-file`, `--passphrase`, `--kem-key-file` | key material for encrypted `.msl` input |
 
@@ -1052,7 +1098,7 @@ All `--export` files are written by Volatility's own file mechanism into the `-o
 memdiver vol3 referee --plugin linux.dmcrypt --corpus "$MEMDIVER_SECRETS_CORPUS" [--alt-vol PATH] [--capture STEM] [--spec FILE] [--timeout SECONDS]
 ```
 
-Runs the plugin (a vol plugin name, or a plugin `.py` file) over every capture of the corpus that has a `<stem>.secrets.json` sidecar, under the stock `vol` and the optional alternative tree, and prints per capture x tree the **recall** (proven rows found / expected), the **false rows** (proven rows no ground truth explains), the runtime and the exit status. A plugin that crashes, times out or finds nothing is a row with recall 0, never an error. Exit 0 when every run exited ok. `--capture TEXT` keeps only captures whose stem contains TEXT, `--pid N` passes `--pid N` to the plugin, `-p DIR` adds a plugin directory (each repeatable), and `--timeout` limits each run (default 900 s). What the referee scores on the reference captures is claim `C-REF1` in [Validation](VALIDATION.md).
+Runs the plugin (a vol plugin name, or a plugin `.py` file) over every capture of the corpus that has a `<stem>.secrets.json` sidecar, under the stock `vol` and the optional alternative tree, and prints per capture x tree the **recall** (proven rows found / expected), the **false rows** (proven rows no ground truth explains), the runtime and the exit status. A plugin that crashes, times out or finds nothing is a row with recall 0, never an error. Exit 0 when every run exited ok. `--capture TEXT` keeps only captures whose stem contains TEXT, `--pid N` passes `--pid N` to the plugin, `-p DIR` adds a plugin directory (each repeatable), and `--timeout` limits each run (default 900 s). What the referee scores on the reference captures is described in [Validation](VALIDATION.md).
 
 The mapping from plugin rows to the sidecar is a small column spec: a built-in for `linux.dmcrypt`, `linux.wireguard`, `memdiver.ssh`, the gocryptfs sample plugin and `memdiver.page_sharing --patched-code`, or `--spec FILE` (`.json` / `.toml`):
 

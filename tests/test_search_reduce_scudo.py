@@ -681,6 +681,21 @@ def _begin_and_collect(monkeypatch, tmp_path, paths, allocator="scudo",
     return state
 
 
+def _legacy_auto_session(monkeypatch, tmp_path, paths):
+    """An ``--allocator auto`` collect session as written before heap-auto.
+
+    Older versions wrote ``allocator: auto`` and no ``method`` key; such a state
+    is still the Scudo session (allocator detected on the reference by the
+    Scudo producer). Today's ``--allocator auto`` writes ``method: auto`` (the
+    heap-auto session), so the key is dropped to reproduce the old state.
+    """
+    state = _begin_and_collect(monkeypatch, tmp_path, paths, allocator="auto")
+    payload = json.loads(state.read_text())
+    assert payload.pop("method") == "auto"
+    state.write_text(json.dumps(payload))
+    return state
+
+
 def test_cli_dispatch_registers_search_reduce():
     import importlib
     import inspect
@@ -966,7 +981,9 @@ def test_an_explicit_non_scudo_allocator_is_refused(
 # The pipeline uses memdiver's OWN allocator awareness
 # ---------------------------------------------------------------------------
 #
-# A Scudo session begun with --allocator auto defers the allocator decision to
+# A Scudo session with allocator auto (a state written before heap-auto: no
+# ``method`` key; see tests/test_consensus_begin_heap_auto.py for today's
+# --allocator auto) defers the allocator decision to
 # search-reduce, where the producer calls heap.detect.detect_allocator on the
 # (decrypted) reference and proceeds only for Scudo. These tests prove the
 # whole pipeline -- begin/add/search-reduce through main() -- routes through
@@ -992,7 +1009,7 @@ def test_cli_pipeline_auto_consults_memdiver_allocator_detection(
         return detected(*args, **kwargs)
 
     monkeypatch.setattr(detect, "detect_allocator", _spy)
-    state = _begin_and_collect(monkeypatch, tmp_path, scudo_runs, allocator="auto")
+    state = _legacy_auto_session(monkeypatch, tmp_path, scudo_runs)
     capsys.readouterr()
     out = tmp_path / "candidates.json"
     assert _run_cli(monkeypatch, [
@@ -1015,7 +1032,7 @@ def test_cli_pipeline_auto_refuses_a_non_scudo_reference(
 
     monkeypatch.setattr(detect, "detect_allocator",
                         _fake_detection(AllocatorKind.PTMALLOC2))
-    state = _begin_and_collect(monkeypatch, tmp_path, scudo_runs, allocator="auto")
+    state = _legacy_auto_session(monkeypatch, tmp_path, scudo_runs)
     capsys.readouterr()
     out = tmp_path / "candidates.json"
     code = _run_cli(monkeypatch, [

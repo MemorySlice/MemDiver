@@ -57,6 +57,8 @@ secrets_stage.sh [--out DIR] [--state DIR] [--wg-rekey-wait SECS] [--no-install]
   --wg-rekey-wait N   wait up to N s for one WireGuard rekey (default 135; 0 = no wait)
   --skip LIST         comma list of luks2,luks1,veracrypt,wireguard,fscrypt,ecryptfs,gocryptfs,ssh,ssh_tier_a,btf
                       (also wg_lone_host, item 4b, which has no flag: see "WireGuard lone host")
+  --wireguard-go      also plant item 17 (wireguard-go, userspace WireGuard)
+  --wireguard-go-only plant ONLY item 17 (capture v2g): see "wireguard-go"
 ```
 
 The script is idempotent: key material and images persist in `--state`; an
@@ -79,6 +81,7 @@ It never drops caches.
 | 8 | SSH | user `gtuser`; OpenSSH client → OpenSSH server on 127.0.0.1:22 and → dropbear on 127.0.0.1:2022, both `-N`, detached | client/server PIDs, kex / host-key / cipher names from the client's `-v` log. Session keys are **not** available without instrumentation (recorded as such). No traffic is captured |
 | 8b | SSH Tier A | `ssh_tier_a/libssh_client.c` built in the guest (`gcc … -lssh`, Ubuntu `libssh-dev`), connected to `ssh_tier_a/gt_server.py` (Ubuntu `python3-paramiko`) on 127.0.0.1:2200; curve25519-sha256, aes256-ctr, hmac-sha2-256, password auth, one exec, then idle (7 days) | `ssh_tier_a[]`: client pid, server pid, versions, negotiated algorithms, `K_hex` (mpint), `K_int_hex`, `H_hex`, `session_id_hex`, keys A–F; also `keys[]` entries `ssh_tier_a.{K,session_id,A..F}`. The values come from the paramiko peer's own `_compute_key`, not from the client |
 | 9 | layouts | `pahole -C` over `/sys/kernel/btf/*`. WireGuard: `wg_device`, `wg_peer`, `noise_handshake`, `noise_keypair`, `noise_static_identity`, `noise_keypairs`, `noise_symmetric_key`, `cookie_checker`, `cookie`, `index_hashtable_entry`, `allowedips_node`. dm: `crypt_config` plus dm core `mapped_device`, `dm_table`, `dm_target`, `dm_dev`, `hash_cell` (from `dm_mod` when it is a module, else `vmlinux`). Also `fscrypt_master_key`, `ecryptfs_crypt_stat`, `ecryptfs_auth_tok`. Raw `/sys/kernel/btf/{dm_crypt,dm_mod,wireguard}` copies. `paging_probe.py` records page-table depth | `btf_offsets{}` (`{size, members: {name: {offset, size, decl}}}`; a struct pahole cannot find becomes a `btf:<struct>` gap); `uname -a`, `/proc/cmdline`, `lsmod`, `kernel.paging` |
+| 17 | wireguard-go (opt-in, `--wireguard-go` / `--wireguard-go-only`) | netns `gtgoA` ↔ `gtgoB` over veth `gtgvA`/`gtgvB` (10.198.0.0/24), one `wireguard-go -f` daemon per side (`wggoA` 10.202.0.1 ↔ `wggoB` 10.202.0.2), PSK, no dead peer, ping from A, waits for one rekey | `wireguard[]` per netns from the UAPI `wg show all dump` plus `implementation`, `pid`, `comm`, `binary_sha256`, `wireguard_go_commit`, `go_version`, `netns_inum`, `role`, `rekey_observed`, `session_keys: unavailable-without-instrumentation`; `keys[]` `wireguard_go.{A,B}.private`, `wireguard_go.psk`; `kernel.wireguard_module_loaded`; `artefacts/wireguard_go.wireshark.keylog` (statics + PSK) |
 | 10 | global | — | `dmsetup table --showkeys`, `keyctl show @u/@s`, `/proc/keys`, `losetup -a`, mounts, `ps -efww` |
 
 Long-lived processes (pings, dropbear, SSH clients, gocryptfs) are started with
@@ -452,6 +455,32 @@ the captures after the dump and writes `<artifact>.traffic.tar`). The sidecar ge
 - Addresses are the stage's own (127.0.0.1, 10.199.0.0/24, 192.0.2.1). The pcaps hold
   no host MAC or host address: lo has all-zero MACs and the veth MACs are random.
   Timestamps are the guest's real clock, which is the capture date.
+
+## wireguard-go (item 17, capture v2g)
+
+Userspace WireGuard: the keys live in a Go process's heap, not in the kernel's
+`wg_device`. `--wireguard-go` adds item 17 to the normal run; `--wireguard-go-only`
+runs only packages, item 17, the kernel identity part of item 9 and the sidecar (no
+`load_modules`, so the kernel `wireguard` module stays unloaded and
+`kernel.wireguard_module_loaded` records it; no other item, so no `--skip` gaps).
+
+- Binary: `bin/wireguard-go` next to this script when present (with
+  `bin/wireguard-go.buildinfo` from `go version -m`), else `wireguard-go` from PATH. It is
+  installed as `/usr/local/sbin/wireguard-go`, so the process `comm` is `wireguard-go`.
+  The repo ships no binary: build one into a scratch copy of this directory and pass that
+  copy as the rig's `--secrets-stage`. v2g used the stock upstream source at commit
+  f333402 (0.0.20250522), `CGO_ENABLED=0 GOOS=linux GOARCH=amd64`, go1.25.14. The apt
+  package (0.0.20230223 on Ubuntu 24.04) is older than the layout the
+  `memdiver.wireguard_go` plugin was checked against.
+- Interface names differ per side: the UAPI socket `/var/run/wireguard/<if>.sock` is
+  shared across netns. For the same reason `wg show all dump` lists the wireguard-go
+  interfaces in every netns, so items 4 and 4b keep only their own interfaces' lines.
+- With `--capture-traffic`, `wggo_gtgvA.pcap` (netns `gtgoA`, `gtgvA`, UDP) starts after
+  the tunnel is configured and before the first ping.
+- Ephemeral and transport keys are not observable from a stock binary; the sidecar says
+  so. They can be checked against the pcap instead: a transport key that decrypts the
+  captured type-4 packets is right. The Wireshark key log holds statics + PSK only, so
+  Wireshark itself decrypts handshake initiations but not transport data.
 
 ## Building the ISF (symbol table) for the dump
 

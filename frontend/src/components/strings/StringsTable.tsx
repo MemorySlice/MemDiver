@@ -7,6 +7,7 @@ import {
   type StringsTable as Table, type StringsTableRow,
 } from "@/api/strings";
 import { readableFailure } from "@/api/client";
+import { useLatestRequest } from "@/hooks/useLatestRequest";
 import { useTaskProgress } from "@/hooks/useTaskProgress";
 import { useHexStore } from "@/stores/hex-store";
 import {
@@ -69,9 +70,8 @@ export function StringsTable({ dumpPath }: Props) {
   const [query, setQuery] = useState("");
   const [onlyIocs, setOnlyIocs] = useState(false);
   const [hint, setHint] = useState<string | null>(null);
-  // Bumped on every (dump, view) change and every new scan: a late answer of an older one is dropped.
-  const requestId = useRef(0);
-  const controller = useRef<AbortController | null>(null);
+  // Retired on every (dump, view) change, new scan, job payload fetch and cancel: a late answer of an older one is dropped.
+  const latestRequest = useLatestRequest();
   const taskRef = useRef<string | null>(null);
 
   // The server turns a scan over 64 MiB into a JOB, and a request cannot refuse that, so a
@@ -87,18 +87,14 @@ export function StringsTable({ dumpPath }: Props) {
   }, []);
 
   const scan = useCallback(() => {
-    requestId.current += 1;
-    const mine = requestId.current;
-    controller.current?.abort();
+    const { signal, isCurrent } = latestRequest.begin();
     stopJob();
-    const abort = new AbortController();
-    controller.current = abort;
     setTable(null);
     setError(null);
     setLoading(true);
-    getStringsTable({ dump_path: dumpPath, view }, abort.signal)
+    getStringsTable({ dump_path: dumpPath, view }, signal)
       .then((res) => {
-        if (mine !== requestId.current) return;
+        if (!isCurrent()) return;
         if (isJobTicket(res)) {
           taskRef.current = res.task_id;
           setProgress({ pct: null, msg: null });
@@ -109,16 +105,15 @@ export function StringsTable({ dumpPath }: Props) {
         setLoading(false);
       })
       .catch((e: unknown) => {
-        if (mine !== requestId.current) return;
+        if (!isCurrent()) return;
         setError(readableFailure(e));
         setLoading(false);
       });
-  }, [dumpPath, view, stopJob]);
+  }, [dumpPath, view, stopJob, latestRequest]);
 
   useEffect(() => {
     if (needsExplicitScan) {
-      requestId.current += 1;
-      controller.current?.abort();
+      latestRequest.abort();
       stopJob();
       setTable(null);
       setError(null);
@@ -126,8 +121,8 @@ export function StringsTable({ dumpPath }: Props) {
     } else {
       scan();
     }
-    return () => { controller.current?.abort(); };
-  }, [scan, needsExplicitScan, stopJob]);
+    return () => { latestRequest.abort(); };
+  }, [scan, needsExplicitScan, stopJob, latestRequest]);
 
   // Leaving the tab must not leave a job nobody follows.
   useEffect(() => stopJob, [stopJob]);
@@ -135,17 +130,17 @@ export function StringsTable({ dumpPath }: Props) {
   useTaskProgress(taskId, {
     onProgress: (pct, msg) => { if (taskRef.current === taskId) setProgress({ pct, msg }); },
     onDone: () => {
-      const mine = requestId.current;
+      const { isCurrent } = latestRequest.begin();
       void getStringsJobPayload(taskId ?? "")
         .then((payload) => {
-          if (mine !== requestId.current || taskRef.current !== taskId) return;
+          if (!isCurrent() || taskRef.current !== taskId) return;
           taskRef.current = null;
           setTaskId(null);
           setLoading(false);
           if (payload) setTable(payload); else setError(t("strings.table.noPayload"));
         })
         .catch((e: unknown) => {
-          if (mine !== requestId.current) return;
+          if (!isCurrent()) return;
           setError(readableFailure(e));
           setLoading(false);
         });
@@ -160,10 +155,10 @@ export function StringsTable({ dumpPath }: Props) {
   });
 
   const cancel = useCallback(() => {
-    requestId.current += 1;
+    latestRequest.abort();
     stopJob();
     setLoading(false);
-  }, [stopJob]);
+  }, [stopJob, latestRequest]);
 
   const rows = useMemo(() => {
     const kept = onlyIocs ? (table?.rows ?? []).filter((r) => r.iocs.length > 0) : (table?.rows ?? []);

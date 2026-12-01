@@ -235,6 +235,7 @@ def register(mcp, ctx: ToolContext) -> None:
         kem_key_file: Optional[str] = None, allow_high_entropy_context: bool = False,
         full_image_sample: Optional[str] = None, full_image_key_hex: str = "",
         symbol_dirs: Optional[List[str]] = None, prove_pids: Optional[List[int]] = None,
+        prove_paths: Optional[List[str]] = None,
         locator: str = "auto", key_label: Optional[str] = None,
         keys: Optional[List[dict]] = None, keys_kind: Optional[str] = None,
         field_views: Optional[List[FieldProofTarget]] = None,
@@ -253,7 +254,9 @@ def register(mcp, ctx: ToolContext) -> None:
         Use an existing case to save the plugin with case artifacts.
         For single-key synthesis, each ``field_views`` entry supplies a
         ``view_path`` and a ``sample_path``. A ``negative_control`` supplies
-        the ``dump_path`` of a separate Memory Slice capture.
+        the ``dump_path`` of a separate Memory Slice capture. Each of
+        ``prove_paths`` is a held-out capture the plugin did not learn from;
+        it is run there with stock Volatility and judged by its oracle alone.
         """
         from memdiver.analysis.case import existing_case_dir
         from memdiver.core.path_sandbox import admit
@@ -280,6 +283,7 @@ def register(mcp, ctx: ToolContext) -> None:
             allow_high_entropy_context=allow_high_entropy_context,
             full_image_sample=full_image_sample, full_image_key_hex=full_image_key_hex,
             symbol_dirs=list(symbol_dirs or []), prove_pids=prove_pids,
+            prove_paths=[str(admit(path, roots)) for path in prove_paths or ()] or None,
             locator=locator, key_label=key_label, keys=keys, keys_kind=keys_kind,
             **targets))
 

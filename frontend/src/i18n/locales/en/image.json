@@ -266,7 +266,20 @@
       "exportShort": "Export plugin",
       "exportAria": "Export {{label}} as a Volatility 3 plugin (one key per member)",
       "slotRank": "r{{rank}}",
-      "slotKey": "{{n}} member(s) · key {{keyId}}"
+      "slotKey": "{{n}} member(s) · key {{keyId}}",
+      "copies_one": "proven at {{count}} address",
+      "copies_other": "proven at {{count}} addresses",
+      "copiesTitle": "A low-entropy key is listed once per chain; this counts the addresses its bytes were proven at.",
+      "provenBy": "Proven by {{chains}}.",
+      "propagation": {
+        "on": "Pointer propagation: on.",
+        "off": "Pointer propagation: off.",
+        "skipped": "Pointer propagation: requested, but these dumps cannot propagate, so the differential ran without it."
+      },
+      "warnings": {
+        "discover.propagation_skipped": "Pointer propagation was skipped: these dumps cannot propagate (for example native .msl slices), so the differential ran without it.",
+        "sibling_diff.include_parent_needs_linux": "Include parent was ignored: a Windows image has no fork lineage."
+      }
     }
   },
   "ramMap": {

@@ -54,6 +54,10 @@ A large pass (``ctx["pending"]``: the keys the caller verifies in this pass, wit
 searched with ONE sweep over the memory for the needles of every pending key
 (``state_proof.NeedleSweep``, from SWEEP_MIN_NEEDLES needles on): the same hits as
 ``ctx["find"]``, which is used otherwise (a smaller pass, a ctx without those keys).
+Preparing that pass is the dear part (pure-Python HMAC / HKDF per pending key), so it honours
+``ctx["deadline"]`` (a ``time.monotonic()`` value): once it passes, the pass is left
+unprepared (no sweep) and the verify searches with ``ctx["find"]``; the caller's budget,
+checked between verifies, then stops the pass.
 
 The primitives are the stdlib-only ``aes``, ``hkdf_midstate`` and ``state_proof`` (the
 needle and search logic, shared with ``memdiver.ssh``; ``vol3plugins/linux/secrets/``),
@@ -89,6 +93,9 @@ CHACHA_CHAIN = "chacha20-keystream"
 CHACHA_KEY_LENGTHS = (32, 64)
 GOCRYPTFS_INFOS = ("AES-GCM file content encryption", "EME filename encryption")
 NO_STATE = "no derived state resident"
+#: A pass with ``ctx["deadline"]`` checks it every this many pending keys while it
+#: prepares their needles (an hkdf-sha256 key costs ~1 ms in pure Python).
+DEADLINE_CHECK_KEYS = 32
 #: Schedule bytes searched after round key 0 (two round keys: 2^-256 by chance).
 SCHEDULE_NEEDLE_BYTES = 32
 
@@ -158,6 +165,12 @@ def _infos(info, params):
     if isinstance(infos, str):
         infos = (infos,)
     return tuple(str(i) for i in (infos or GOCRYPTFS_INFOS))
+
+
+def _deadline(ctx):
+    """``ctx["deadline"]`` (a ``time.monotonic()`` value), or None when absent / unusable."""
+    deadline = ctx.get("deadline")
+    return float(deadline) if isinstance(deadline, (int, float)) else None
 
 
 def _aes():
@@ -297,16 +310,21 @@ class DerivedStateOracle:
         runs = readable()
         if self._pass is None or self._pass[0] is not pending or self._pass[1] != id(runs):
             self._pass = (pending, id(runs), None, {})
-            needles = self._pass_needles(pending)
-            if len(needles) >= _core().SWEEP_MIN_NEEDLES:
-                self._pass = (pending, id(runs), _core().NeedleSweep(runs, needles, limit),
-                              self._pass[3])
+            deadline = _deadline(ctx)
+            needles = self._pass_needles(pending, deadline)
+            if needles is not None and len(needles) >= _core().SWEEP_MIN_NEEDLES:
+                sweep = _core().NeedleSweep(runs, needles, limit, deadline)
+                if getattr(sweep, "complete", True):
+                    self._pass = (pending, id(runs), sweep, self._pass[3])
         return self._pass[2]
 
-    def _pass_needles(self, pending):
-        """Every needle of the pending keys this chain searches memory for."""
+    def _pass_needles(self, pending, deadline=None):
+        """Every needle of the pending keys this chain searches memory for; None when
+        *deadline* (``time.monotonic()``) passed first (the pass is then not prepared)."""
         needles = set()
-        for key in pending:
+        for index, key in enumerate(pending):
+            if index % DEADLINE_CHECK_KEYS == 0 and _core().deadline_passed(deadline):
+                return None
             key = bytes(key)
             if len(key) not in self.candidate_lengths or (
                     self.chain == "aes" and len(key) in _shared("AES_SCHEDULE_LENGTHS")):

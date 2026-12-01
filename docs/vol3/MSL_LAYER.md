@@ -46,7 +46,7 @@ MEMDIVER_MSL_KEY_FILE=samples/gocryptfs_aes_encrypted.msl.key \
     memdiver_gocryptfs.MemDiverSynthGocryptfs --oracle-sample samples/gocryptfs_aes.oracle
 ```
 
-The demo file uses zstd-compressed regions and AES-256-GCM container encryption (specification section 10, raw key). Claim `C-MSL2` checks that it yields the same rows as the plaintext slice and that without the key no row is proven.
+The demo file uses zstd-compressed regions and AES-256-GCM container encryption (specification section 10, raw key). `make validate` checks that it yields the same rows as the plaintext slice and that without the key no row is proven.
 
 ## Without MemDiver: the slim reader
 
@@ -76,7 +76,7 @@ Evidence of equivalence: 95 captures and 10,512 regions with identical structure
 
 Columns and options are in [Usage](USAGE.md#the-msl-plugins).
 
-**Parity evidence.** Seven plugins by eleven files by three Volatility trees all exit 0, and 2.27.0 output equals 2.28.2 output on all 77 outputs; under the bare Volatility the table plugins give rows identical to the stock one. Claim `C-MSL4` compares the plugins' rows with what MemDiver's own reader decodes.
+**Parity evidence.** Seven plugins by eleven files by three Volatility trees all exit 0, and 2.27.0 output equals 2.28.2 output on all 77 outputs; under the bare Volatility the table plugins give rows identical to the stock one. `make validate` also compares the plugins' rows with what MemDiver's own reader decodes.
 
 **Tamper demo.** One byte of the first in-memory copy of the gocryptfs key is flipped (offset 778,208, xor 0x01). `msl.info` then reports `Integrity BROKEN`; `msl.verify` ends in `tampered` and names the link that broke: the VAS_MAP block that follows MEMORY_REGION block 13, plus the end-of-capture file hash. The synthesized plugin prints that copy as `rejected` while the intact copy stays `oracle:gocryptfs-gcm`.
 

@@ -4,16 +4,18 @@
 % blocks of a class-3 region become chunks.
 \documentclass[tikz,border=6pt]{standalone}
 \usepackage{memdiver-figures}
+% a mapping the extractor does not read: plain cell, grey name
+\tikzset{not scanned/.style={md plain, text=mdBlack!60}}
 \begin{document}
 \begin{tikzpicture}
   % ---------------- (a) scope ----------------
   \node[md title, anchor=south west] at (0, 5.0)
     {(a) Which mappings are scanned (one dump)};
   \foreach \y/\name/\sty/\verdict in {
-      4.35/{[anon:scudo:primary]}/md kept/{scanned (exact name, RW)},
-      3.75/{[anon:scudo:primary\_reserve]}/md dropped/{skipped: PROT\_NONE reserve},
-      3.15/{[anon:scudo:secondary]}/md dropped/{skipped: large allocations},
-      2.55/{[anon:dalvik-main space], stacks, \dots}/md dropped/{skipped while a primary is named}} {
+      4.35/{[anon:scudo:primary]}/md highlight/{scanned (exact name, RW)},
+      3.75/{[anon:scudo:primary\_reserve]}/not scanned/{skipped: PROT\_NONE reserve},
+      3.15/{[anon:scudo:secondary]}/not scanned/{skipped: large allocations},
+      2.55/{[anon:dalvik-main space], stacks, \dots}/not scanned/{skipped while a primary is named}} {
     \node[md cell, \sty, minimum width=5.2cm, anchor=south west, font=\sffamily\scriptsize\ttfamily]
       at (0, \y) {\name};
     \node[md tiny, anchor=west] at (5.35, \y+0.25) {\verdict};
@@ -31,46 +33,58 @@
     \pgfmathsetmacro{\cy}{4.35 - \i*0.5}
     \node[md cell, md user, minimum width=3.6cm, anchor=south west] at (11.2, \cy) {\txt};
   }
-  \node[md cell, md key, minimum width=3.6cm, anchor=south west] at (11.2, 3.35)
+  \node[md cell, md user, md highlight, minimum width=3.6cm, anchor=south west] at (11.2, 3.35)
     {class 3 (block 0x40)};
   \node[md tiny, anchor=west, align=left] at (14.95, 3.6)
     {zoomed below};
   \node[md tiny, anchor=north west, align=left, text width=5.4cm] at (11.2, 1.75)
     {Block sizes include the 16-byte header area (AOSP
      \texttt{android-17.0.0\_r1}, 32 classes, largest request 65536\,B; class 0 is the
-     allocator's internal BatchClass).};
+     allocator's internal \mbox{BatchClass}).};
 
   % ---------------- (c) the class-3 region ----------------
   \node[md title, anchor=south west] at (0, -0.15)
     {(c) A class-3 region, read as a grid of 16-byte slots; each block is 0x40 bytes};
   \def\bw{2.1}
-  % block k at x = k*\bw ; header part 0.5 cm, body rest
-  \foreach \k/\hsty/\bsty/\head/\body in {
-      0/md meta/md user/{c3 A}/{s40},
-      1/md freed/md freed/{c3 F}/{available},
-      2/md meta/md user/{c3 A}/{s48},
-      3/md freed/md freed/{c3 Q}/{quarantined},
-      4/md meta/md user/{c3 A}/{s48},
-      5/md freed/md freed/{0}/{never used},
-      6/md meta/md user/{c3 A}/{o1 s36},
-      7/md meta/md dropped/{c1 A}/{s8}} {
-    \draw[draw=mdBlack!70, \hsty] (\k*\bw, -1.25) rectangle (\k*\bw+0.55, -0.55);
-    \node[md tiny, fill=white, inner sep=0.4pt] at (\k*\bw+0.275, -0.9) {\head};
-    \draw[draw=mdBlack!70, \bsty] (\k*\bw+0.55, -1.25) rectangle (\k*\bw+\bw, -0.55);
-    \node[md tiny, fill=white, inner sep=0.4pt] at (\k*\bw+1.32, -0.9) {\body};
+  \def\bb{0.0328125} % cm per byte (\bw / 64)
+  % block k at x = k*\bw, to scale: 16-byte header area, then the user bytes
+  % (\used = requested size; 0 = no chunk), then the tail padding up to 0x40
+  \foreach \k/\hsty/\used/\head/\body in {
+      0/md meta/40/{c3 A}/{s40},
+      1/md freed/0/{c3 F}/{available},
+      2/md meta/48/{c3 A}/{s48},
+      3/md freed/0/{c3 Q}/{quarantined},
+      4/md meta/48/{c3 A}/{s48},
+      5/md freed/0/{0}/{never used},
+      6/md meta/36/{c3 A}/{o1 s36},
+      7/md meta/0/{c1 A}/{s8}} {
+    \pgfmathsetmacro{\xh}{\k*\bw + 16*\bb}
+    \pgfmathsetmacro{\xu}{\k*\bw + (16+\used)*\bb}
+    \draw[draw=mdBlack!70, \hsty] (\k*\bw, -1.25) rectangle (\xh, -0.55);
+    \node[md tiny, fill=white, inner sep=0.4pt] at ({(\k*\bw+\xh)/2}, -0.9) {\head};
+    \ifnum\used>0
+      \draw[draw=mdBlack!70, md user] (\xh, -1.25) rectangle (\xu, -0.55);
+      \node[md tiny, fill=white, inner sep=0.4pt] at ({(\xh+\xu)/2}, -0.9) {\body};
+      \ifnum\used<48
+        \draw[draw=mdBlack!70, md freed] (\xu, -1.25) rectangle (\k*\bw+\bw, -0.55);
+      \fi
+    \else
+      \draw[draw=mdBlack!70, md freed] (\xh, -1.25) rectangle (\k*\bw+\bw, -0.55);
+      \node[md tiny, fill=white, inner sep=0.4pt] at ({(\xh+\k*\bw+\bw)/2}, -0.9) {\body};
+    \fi
   }
   \foreach \t [count=\k from 0] in {0x000,0x040,0x080,0x0c0,0x100,0x140,0x180,0x1c0,0x200}
     \node[md tiny, anchor=south] at (\k*\bw, -0.53) {\t};
   % verdict per block
   \foreach \k/\txt/\col in {
-      0/{chunk\\scudo:c3:o0:s40}/mdGreen,
+      0/{chunk\\scudo:c3:o0:s40}/mdBlack,
       1/{skipped\\State 0}/mdBlack!60,
-      2/{chunk\\scudo:c3:o0:s48}/mdGreen,
+      2/{chunk\\scudo:c3:o0:s48}/mdBlack,
       3/{skipped\\State 2}/mdBlack!60,
-      4/{chunk\\scudo:c3:o0:s48}/mdGreen,
+      4/{chunk\\scudo:c3:o0:s48}/mdBlack,
       5/{skipped\\ClassId 0}/mdBlack!60,
-      6/{chunk\\scudo:c3:o1:s36}/mdGreen,
-      7/{other class:\\only counted}/mdVermillion} {
+      6/{chunk\\scudo:c3:o1:s36}/mdBlack,
+      7/{other class:\\only counted}/mdBlack!60} {
     \node[md tiny, text=\col, anchor=north] at (\k*\bw+\bw/2, -1.65) {\txt};
   }
   \node[md tiny, anchor=east] at (-0.1, -0.9) {header\,|\,user};
@@ -87,9 +101,8 @@
 
   % legend
   \mdLegendItem{0}{-5.35}{md meta}{allocated header}
-  \mdLegendItem{3.6}{-5.35}{md user}{user bytes kept}
-  \mdLegendItem{7.0}{-5.35}{md freed}{not a live chunk}
-  \mdLegendItem{10.6}{-5.35}{md dropped}{dropped / out of scope}
-  \mdLegendItem{14.6}{-5.35}{md kept}{in scope}
+  \mdLegendItem{3.3}{-5.35}{md user}{user bytes (the requested size)}
+  \mdLegendItem{8.0}{-5.35}{md freed}{no chunk bytes: free block, other class, tail pad}
+  \mdLegendItem{14.4}{-5.35}{md highlight}{in focus}
 \end{tikzpicture}
 \end{document}

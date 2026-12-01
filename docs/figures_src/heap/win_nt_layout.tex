@@ -79,6 +79,10 @@
       \node[md cell, \s, minimum width=1.25cm, anchor=south west] (blk\i)
         at ($(bm.south east)+(1.25*\i,0)$) {\scriptsize \t};
     }
+    % freed cells: the label sits on white so the dots only frame it
+    \foreach \i in {2, 5} {
+      \node[fill=white, inner sep=2.5pt] at (blk\i) {\scriptsize blk \i};
+    }
     \node[md tiny, anchor=west] at ($(blk6.east)+(0.05,0)$) {\dots\ tail};
     \draw[md brace] ($(ud.north west)+(0,0.05)$) -- ($(bm.north east)+(0,0.05)$)
       node[midway, above=3pt, md tiny] {FirstAllocationOffset (FAO)};
@@ -102,7 +106,7 @@
     \node[md cell, md meta, minimum width=0.9cm, anchor=south west] (mid) at (code.south east) {\scriptsize };
     \node[md cell, md meta, minimum width=0.6cm, anchor=south west] (so) at (mid.south east) {\scriptsize SO};
     \node[md cell, md meta, minimum width=0.6cm, anchor=south west] (ub) at (so.south east) {\scriptsize UB};
-    \node[md cell, md key, minimum width=5.6cm, anchor=south west] (user) at (ub.south east)
+    \node[md cell, md user, minimum width=5.6cm, anchor=south west] (user) at (ub.south east)
       {\scriptsize user data: \texttt{stride} $-$ 8 bytes (\texttt{s72} for stride 0x50)};
     \node[md tiny, anchor=north] at (prev.south west) {\texttt{e}};
     \node[md tiny, anchor=north] at (code.south west) {\texttt{e+8}};

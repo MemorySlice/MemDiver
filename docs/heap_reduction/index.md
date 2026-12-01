@@ -123,7 +123,7 @@ A pipeline run names its method or leaves it on `auto`, the default on every
 surface. The figure shows how `auto` decides (`app.pipeline_method`).
 
 ```{figure} ../_static/figures/heap/common_method_chooser.svg
-:alt: Decision diagram. An explicitly named method is used as named. Under auto, any positional-only option gives positional. Fewer than two dumps or a first dump that is not a native .msl gives positional. A first dump from a Windows process leads to windows_heap if every dump is a Windows .msl whose segment or NT heap parses with at least one allocated block, else positional. Otherwise go_heap if the first dump has a validated Go heap and readable runtime metadata and every other dump is a native .msl of the same OS with a Go arena mapping, else positional. A note says auto never picks scudo.
+:alt: Decision diagram. An explicitly named method (positional, windows_heap, go_heap or scudo) is used as named. Under auto, any positional-only option gives positional. Fewer than two dumps or a first dump that is not a native .msl gives positional. A first dump from a Windows process leads to windows_heap if every dump is a Windows .msl whose segment or NT heap parses with at least one allocated block, else positional. Otherwise, a first dump with a validated Go heap leads to go_heap if its runtime metadata is readable and every other dump is a native .msl of the same OS with a Go arena mapping, else positional. Otherwise, a first dump that names a writable anon:scudo:primary mapping leads to scudo if its heap is detected as Scudo and every other dump is a readable .msl of the same OS naming such a mapping, else positional. Every other path gives positional. A note says encrypted dumps never pick a heap method, only the first dump is Go-parsed and Scudo-detected, and a Go cohort that also names Scudo mappings stays go_heap with a reason pointing to --method scudo.
 :width: 100%
 :align: center
 
@@ -137,28 +137,72 @@ How a pipeline run resolves `--method auto`: the first question that decides win
   included), or a plugin request (`emit` set to true or, on REST, to a
   parameters object, or a plugin knob off its default; `emit: false` declines
   the plugin like leaving it unset and never steers the choice).
-- **Otherwise the dumps decide.** `windows_heap` when every dump is a Windows
-  `.msl` whose segment / NT heap parses with at least one allocated block.
-  `go_heap` when the first dump has a validated Go heap and readable Go
-  runtime metadata, and every other dump is a native `.msl` of the same OS
-  with a Go arena mapping. Everything else is `positional`. Only the first
-  dump is fully Go-parsed (about 2 s per gocryptfs dump, per the code's
-  probe-cost note); a later dump without a Go heap makes the `go_heap` run
-  refuse with `goheap.wrong_allocator`. Encrypted dumps are probed without key
-  material and never pick a heap method.
-- **`auto` never picks `scudo`.** The Scudo method runs only when it is asked
-  for: the REST / web pipeline (`method: "scudo"` or a `scudo` parameter
-  object), the CLI collect session (`consensus-begin --allocator scudo`, or
-  `--allocator auto` without `--size`, which then requires the reference to
-  be detected as Scudo) and the library function `search_reduce_android`. The
-  CLI and MCP `pipeline run --method` choices are `auto`, `positional`,
-  `windows_heap` and `go_heap`, and there is no MCP Scudo tool.
+- **Otherwise the dumps decide**, in this order:
+  - `windows_heap` when every dump is a Windows `.msl` whose segment / NT
+    heap parses with at least one allocated block. A Windows first dump
+    that fails this gives `positional`.
+  - `go_heap` when the first dump has a validated Go heap and readable Go
+    runtime metadata, and every other dump is a native `.msl` of the same OS
+    with a Go arena mapping. A first dump with a Go heap that fails the rest
+    gives `positional`, never `scudo`. When every dump also names a Scudo
+    primary mapping (a Go process on Android), the reason adds *(also a
+    Scudo heap; `--method scudo` pairs Scudo chunks)*.
+  - `scudo` when every dump is a readable (plaintext or decrypted) `.msl` of
+    the same OS that names a writable `[anon:scudo:primary*]` mapping, and the
+    first dump's heap is detected as Scudo by allocator detection: the same
+    check the Scudo method itself applies, so `auto` never picks a `scudo` run
+    that then refuses with `scudo.wrong_allocator`.
+  - everything else is `positional`.
+
+  Only the first dump is fully Go-parsed (about 0.5 s per gocryptfs dump, per
+  the code's probe-cost note) and allocator-detected; the others are checked
+  for a Go arena or Scudo mapping name only, and a later dump without a Go
+  heap makes the `go_heap` run refuse with `goheap.wrong_allocator`.
+  An encrypted `.msl` cohort is probed decrypted when the run gets its key
+  material (`--key-file`, `--passphrase` or `--kem-key-file` on `pipeline
+  run` and `pipeline suggest-method`; `key_file` / `passphrase` /
+  `kem_key_file` in the library, MCP and REST; the key-material panel of
+  the web pipeline form), and the same key material opens every dump in
+  every stage of the run. Without it an encrypted first dump gives
+  `positional` with the reason code `method.encrypted`, which names the
+  key inputs and the explicit method as the two ways out. A keyed probe is
+  never cached.
+- **An Android Scudo cohort runs `scudo` under `auto`.** Releases before
+  this one never picked `scudo`, so such a cohort ran the positional
+  reduction; `--method positional` (REST / MCP `method: "positional"`) still
+  runs it that way. `scudo` is a `--method` choice on every surface (CLI and
+  MCP `pipeline run`, REST / web `method: "scudo"` or a `scudo` parameter
+  object), and MCP also has the stand-alone tool `search_reduce_scudo`.
 
 Every run records the outcome as `method_effective`, `method_source`
-(`explicit` or `auto`) and `method_reason`. To see the choice without running
+(`explicit` or `auto`) and `method_reason` (an English sentence;
+`method_reason_code`, for example `method.no_heap_fits`, and
+`method_reason_params` give the same reason in structured form); a heap-method run, and a CLI heap
+collect session, also write them at the top level of `candidates.json` (see
+[What `candidates.json` holds](block_consensus.md#what-candidatesjson-holds)).
+To see the choice without running
 anything, ask for a suggestion: CLI `memdiver pipeline suggest-method DUMP...`,
 MCP `suggest_pipeline_method`, REST `POST /api/pipeline/method-suggestion`; the
 web pipeline shows it as information.
+
+The CLI collect session can leave the choice to `search-reduce` as well:
+`consensus-begin --allocator auto` **without `--size`** begins a heap-auto
+session, `consensus-add` records each dump, and `search-reduce --state S
+--reference-dump R` then applies the same detection to the collected dumps,
+with `R` as the first dump (`detect_heap_method`). It prints
+`memdiver: heap method <method> (auto): <reason>` on stderr and reduces the
+session as that method's session. This detection reads no key material, so
+for an encrypted cohort, a reference with no heap method, or a Scudo cohort
+whose dumps do not all name the primary mapping, `search-reduce` falls back to
+the Scudo session, which detects the allocator on the reference opened with
+its own `--key-file` / `--passphrase` / `--kem-key-file` and also finds a
+primary through anonymous mappings. When no heap method fits after that it
+refuses with `consensus.no_heap_method` (begin again with `--size` for a positional
+session, or force one with `--allocator scudo`, `windows_heap` or `go_heap`).
+`brute-force --state` on a heap-auto session is refused with
+`consensus.heap_auto_plugin_unsupported`. A state file written before this
+session kind existed (`allocator: auto` without a `method` field) is still the
+Scudo session it was. REST and MCP have no collect sessions.
 
 ### What a heap method refuses, and why
 
@@ -187,7 +231,7 @@ blocks. The refusal is shared by the library, CLI, MCP and REST
 | duplicates | pointer-masked content | pointer-masked content | left-over slots go through the shared block engine with signature `go:sc<spanclass>:s<size>` |
 | free blocks | not compared (allocated primary chunks only; secondary allocations not scanned) | not compared (allocated blocks only; undecodable heap areas are reported as `opaque`) | compared: live and freed slots |
 | what is emitted | each kept chunk whole | each kept block whole | sub-slot regions: the positional reduce gates (N-scaled floor, entropy, alignment, minimum region) run inside the kept slots; ranked reachable-live, other live, freed |
-| picked by `auto` | never | yes | yes (needs readable runtime metadata) |
+| picked by `auto` | yes (readable Scudo `.msl` cohort, reference detected as Scudo) | yes | yes (needs readable runtime metadata) |
 | measured | no real-data result recorded yet | Windows `ssh.exe` dumps (Windows 11 ARM64 segment heap, Windows 10 x64 NT heap): every proven session key kept and found by brute force | gocryptfs (Go 1.22.1), N = 3, 5, 10, 20: the reference's own master key verified in 18/18 pipeline runs |
 
 The measurements are the ones recorded in the
@@ -226,8 +270,8 @@ Entry points per method (library = `memdiver.services`):
 | method | library | CLI | MCP | REST / web |
 |---|---|---|---|---|
 | choose | `suggest_pipeline_method(dump_paths)` | `memdiver pipeline suggest-method DUMP...` | `suggest_pipeline_method` | `POST /api/pipeline/method-suggestion` |
-| whole run | `pipeline_run(..., method=...)` | `memdiver pipeline run --method {auto,positional,windows_heap,go_heap}` (`--heap-allocator` for Windows) | `pipeline_run(method=...)` | `POST /api/pipeline/run` with `method` (also `scudo`) or a `scudo` / `windows_heap` / `go_heap` parameter object |
-| `scudo` reduce | `search_reduce_android` | `consensus-begin --allocator scudo` (or `auto`, no `--size`), `consensus-add`, `search-reduce --state S --reference-dump R -o OUT` | none | `POST /api/pipeline/run` (`method: "scudo"`), web method **Android Scudo (cold boots)** |
+| whole run | `pipeline_run(..., method=...)` | `memdiver pipeline run --method {auto,positional,windows_heap,go_heap,scudo}` (`--heap-allocator` for Windows) | `pipeline_run(method=...)` | `POST /api/pipeline/run` with `method` or a `scudo` / `windows_heap` / `go_heap` parameter object |
+| `scudo` reduce | `search_reduce_android` | `consensus-begin --allocator scudo` (or `auto` without `--size`, when the dumps fit Scudo), `consensus-add`, `search-reduce --state S --reference-dump R -o OUT` | `search_reduce_scudo` | `POST /api/pipeline/run` (`method: "scudo"`), web method **Android Scudo (cold boots)** |
 | `windows_heap` reduce | `search_reduce_windows_heap` | `consensus-begin --allocator windows_heap`, `consensus-add`, `search-reduce` | `search_reduce_windows_heap` | `POST /api/pipeline/run` (`windows_heap: {allocator}`) |
 | `go_heap` reduce | `search_reduce_go_heap` | `consensus-begin --allocator go_heap`, `consensus-add`, `search-reduce` | `search_reduce_go_heap` | `POST /api/pipeline/run` (`go_heap: {allocator}`) |
 

@@ -28,7 +28,7 @@ from __future__ import annotations
 
 import bisect
 from dataclasses import dataclass
-from typing import Any, Iterable, Iterator, List, Optional, Sequence, Tuple
+from typing import Any, Dict, Iterable, Iterator, List, Mapping, Optional, Sequence, Tuple
 
 #: Diagnostic code: private memory was dropped because it does not co-locate.
 PRIVATE_MEMORY_NOT_COMPARABLE = "alignment.private_memory_not_comparable"
@@ -36,7 +36,16 @@ PRIVATE_MEMORY_NOT_COMPARABLE = "alignment.private_memory_not_comparable"
 #: Dropped private bytes, as a share of all captured bytes, that earn a warning.
 PRIVATE_DROP_WARN_FRACTION = 0.05
 
-_REMEDY = "use a known-key route (anchor or keylog) for keys stored on the heap"
+#: ``details.remedy_code`` of the remedy this module attaches itself: outside a
+#: pipeline run nothing says which method was or could be used, so it names the
+#: heap-block method that pairs Windows heaps and the known-key fallback. A
+#: pipeline run replaces it with one chosen from its method record
+#: (:mod:`memdiver.app.pipeline.private_memory_remedy`, via :func:`with_remedy`).
+REMEDY_HEAP_METHOD = "heap_method"
+
+_REMEDY = ("For Windows .msl dumps the windows_heap method pairs heap blocks across "
+           "processes: run the pipeline with method windows_heap. Otherwise use a "
+           "known-key route (anchor or keylog) for keys stored on the heap.")
 
 
 @dataclass(frozen=True)
@@ -188,8 +197,7 @@ def _diagnostic(losses: Sequence[_DumpPrivateLoss], dropped: int, captured: int,
         message=(f"Heap and private memory from separate processes is not at the "
                  f"same addresses, so it can't be compared: {fraction:.1%} of "
                  f"captured bytes were dropped. Keys stored on the heap will not "
-                 f"be found by the differential search; use a known-key "
-                 f"(anchor/keylog) route instead."),
+                 f"be found by the differential search. {_REMEDY}"),
         severity=Severity.WARNING,
         details={
             "dropped_bytes": dropped,
@@ -201,5 +209,24 @@ def _diagnostic(losses: Sequence[_DumpPrivateLoss], dropped: int, captured: int,
             "heap_fully_dropped_dumps": [i for i, x in enumerate(losses)
                                          if x.heap_fully_dropped],
             "remedy": _REMEDY,
+            "remedy_code": REMEDY_HEAP_METHOD,
+            "remedy_params": {},
         },
     )
+
+
+def with_remedy(diagnostic: Mapping[str, Any], code: str, remedy: str,
+                params: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
+    """*diagnostic* (a ``Diagnostic.to_dict``) with *remedy* in place of its own.
+
+    The message always ends with ``details.remedy`` (:func:`_diagnostic`), so
+    that suffix is swapped; ``remedy_code`` / ``remedy_params`` let a surface
+    render the remedy in its own words.
+    """
+    details = dict(diagnostic.get("details") or {})
+    message = str(diagnostic.get("message") or "")
+    previous = str(details.get("remedy") or "")
+    if previous and message.endswith(previous):
+        message = message[:-len(previous)].rstrip()
+    details.update(remedy=remedy, remedy_code=code, remedy_params=dict(params or {}))
+    return {**diagnostic, "message": f"{message} {remedy}", "details": details}

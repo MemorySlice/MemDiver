@@ -499,7 +499,7 @@ The Scudo method runs as a **collect session**. `consensus-add` only records
 each dump's path, because the pairing needs all dumps at once:
 
 ```bash
-memdiver consensus-begin --state scudo.json --allocator scudo   # or: --allocator auto
+memdiver consensus-begin --state scudo.json --allocator scudo   # or: --allocator auto (picks the method)
 for run in rnd-*.msl; do memdiver consensus-add --state scudo.json "$run"; done
 memdiver search-reduce --state scudo.json --reference-dump rnd-1.msl \
   --key-sizes 48 -o cand.json
@@ -507,16 +507,22 @@ memdiver brute-force --candidates cand.json --dump rnd-1.msl --pcap rnd-1.pcap \
   --key-sizes 48 --stride 1 -o hits.json
 ```
 
-- `--allocator scudo` skips detection. `--allocator auto` runs MemDiver's
-  allocator detection on the reference at `search-reduce` time and refuses
-  with `scudo.wrong_allocator` unless it finds Scudo. Detection combines
-  mapping names (`[anon:scudo:*]`, a `libscudo*` module, Android) with the
-  heap-mode parser's header probe.
-- `consensus-begin --allocator auto` **without `--size` always creates a
-  Scudo session**. Windows and Go heap sessions need `--allocator
-  windows_heap` or `--allocator go_heap`. With `--size`, `--allocator` keeps
-  its generic meaning (which heap roles a positional session records), and
-  `--size` together with `--allocator scudo` is refused
+- `--allocator scudo` forces this method and skips allocator detection.
+  Detection, which `auto` relies on to decide Scudo, combines mapping names
+  (`[anon:scudo:*]`, a `libscudo*` module, Android) with the heap-mode
+  parser's header probe.
+- `consensus-begin --allocator auto` **without `--size`** begins a heap-auto
+  session: `search-reduce` picks Windows heap, Go heap or Scudo from the
+  collected dumps (the `auto` rules of
+  [Choosing a method](index.md#choosing-a-method), with `--reference-dump` as
+  the first dump), prints `memdiver: heap method scudo (auto): <reason>` on
+  stderr and reduces as this method. When no heap method fits it refuses with
+  `consensus.no_heap_method`. A state file written before heap-auto sessions
+  existed (`allocator: auto` without a `method` field) stays a Scudo session:
+  `search-reduce` detects the reference's allocator and refuses with
+  `scudo.wrong_allocator` unless it finds Scudo, as before. With `--size`, `--allocator` keeps its generic
+  meaning (which heap roles a positional session records), and `--size`
+  together with `--allocator scudo` is refused
   (`consensus.size_allocator_xor`).
 - The reference must be one of the collected dumps. Fewer than two dumps, a
   dump named twice, a missing file, a non-`.msl` dump, a locked encrypted
@@ -554,6 +560,18 @@ Over REST, `POST /api/pipeline/run` selects the method with
 - a `method` that names another method than the params object given is
   refused with `pipeline.method_conflict`.
 
+### CLI and MCP `pipeline run`, MCP tool
+
+`memdiver pipeline run --method scudo` (MCP `pipeline_run(method="scudo")`)
+runs the whole chain with the first dump as the reference, Scudo allocator
+detection on, and the same refusals as the REST run (`scudo.plugin_unsupported`,
+`scudo.unsupported_option`). Under `--method auto` (the default) the run picks
+`scudo` by itself for a Scudo cohort (see [What `auto` means here](#what-auto-means-here)).
+The MCP tool `search_reduce_scudo(dump_paths, reference_path, output_dir,
+key_sizes, ..., allocator="auto" | "scudo")` is the reduce step on its own: it
+writes `output_dir/candidates.json` in the reference's `vas` view, which
+`brute_force` reads with the same reference.
+
 ### Library
 
 ```python
@@ -576,22 +594,38 @@ dump.
 
 ### What `auto` means here
 
-There are two different "auto" settings, and neither picks the Scudo method
-on its own:
+There are two different "auto" settings:
 
-- **Allocator auto** (`consensus-begin --allocator auto`, the web
-  *Detect on dump 1*, REST `scudo: {"allocator": "auto"}`) only checks that
-  the reference is a Scudo heap once the Scudo method is chosen.
-- **Method auto** (`pipeline run --method auto`, REST `method: "auto"`, the
-  web *Automatic*) chooses between `windows_heap`, `go_heap` and
-  `positional`. It never resolves to `scudo`, so an Android cohort under
-  method auto runs the positional reduction.
+- **Allocator auto** (the web *Detect on dump 1*, REST and MCP
+  `allocator: "auto"`, `search_reduce_android(allocator="auto")`) only checks
+  that the reference is a Scudo heap once the Scudo method is chosen.
+- **Method auto** (`pipeline run --method auto`, MCP
+  `pipeline_run(method="auto")`, REST `method: "auto"`, the web *Automatic*,
+  and the CLI heap-auto session `consensus-begin --allocator auto` without
+  `--size`) chooses between `windows_heap`, `go_heap`, `scudo` and
+  `positional`; where a pipeline run falls back to `positional`, the
+  heap-auto session refuses with `consensus.no_heap_method` instead. It picks `scudo` when every dump is a readable `.msl` of the
+  same OS that names a writable `[anon:scudo:primary*]` mapping and the
+  reference's heap is detected as Scudo, the same check this method applies
+  itself (see [Choosing a method](index.md#choosing-a-method)). A Go process
+  whose reference has a validated Go heap is checked for `go_heap` first and
+  never falls through to `scudo`; when it also names Scudo mappings, the
+  reason says *(also a Scudo heap; `--method scudo` pairs Scudo chunks)*.
+  An encrypted reference is probed decrypted when the run is given its key
+  material (`--key-file`, `--passphrase` or `--kem-key-file`, or the same
+  fields on the other surfaces); without it `auto` resolves to `positional`
+  (`method.encrypted`). The heap-auto session's own detection reads no key
+  material: for an encrypted cohort, or a Scudo heap found only through
+  anonymous mappings, `search-reduce` falls back to the Scudo session, which
+  detects the allocator on the reference opened with `search-reduce`'s key
+  flags.
 
-In the current release the Scudo method is reachable through the CLI collect
-session, the REST and web pipeline and the library. The CLI and MCP
-`pipeline run --method` choices are `auto`, `positional`, `windows_heap` and
-`go_heap`, and there is no MCP tool for it; the capability registry lists
-`pipeline.search_reduce_android` on MCP as a known parity gap.
+The method is reachable on every surface: `pipeline run --method scudo` (CLI
+and MCP `pipeline_run`), the stand-alone MCP tool `search_reduce_scudo`, the
+CLI collect session, the REST and web pipeline and the library
+(`search_reduce_android`). `--method positional` runs an Android cohort
+through the positional reduction, which is what method auto did before it
+could pick `scudo`.
 
 ## 7. Validation status, limits and open issues
 
@@ -651,7 +685,6 @@ session, the REST and web pipeline and the library. The CLI and MCP
 - Whether secondary allocations should be compared.
 - The per-class `slot` and the header checksum are recorded or decoded but
   unused.
-- Scudo on CLI and MCP `pipeline run`, and in method auto.
 - The chunk vector carries a layout that the N-dump hex workspace could show,
   but no surface wires a Scudo chunk vector into it yet.
 

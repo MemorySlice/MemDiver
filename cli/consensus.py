@@ -6,6 +6,8 @@ import logging
 import sys
 from pathlib import Path
 
+from memdiver.app.heap_methods import HEAP_METHOD_NAMES, HEAP_METHODS, heap_method_spec
+
 from ._shared import (
     _key_material_from_args,
     _resolve_dump_paths,
@@ -62,6 +64,33 @@ def _region_filter_or_exit(args: argparse.Namespace) -> "tuple[bool, str | None]
         return False, None
 
 
+#: CLI-only addition to the ``heap_method`` remedy: the core text stays free of
+#: flag syntax, so the collect-session route is named here.
+_HEAP_METHOD_CLI_HINT = ("on the CLI also: consensus-begin --allocator windows_heap "
+                         "(without --size), consensus-add, search-reduce")
+
+
+def _cli_remedy_hints() -> dict:
+    """``remedy_code`` -> the CLI-only flag route printed after that remedy."""
+    from memdiver.core.private_memory_alignment import REMEDY_HEAP_METHOD
+
+    return {REMEDY_HEAP_METHOD: _HEAP_METHOD_CLI_HINT}
+
+
+def _cli_hint(diagnostic) -> "str | None":
+    """The extra CLI ``hint:`` line for *diagnostic*, if any.
+
+    Chosen from ``details.remedy_code``: a coded remedy already ends the message
+    (``core.private_memory_alignment.with_remedy``), so only its CLI route (if
+    any) is added. An uncoded ``details.remedy`` is printed as the hint.
+    """
+    details = diagnostic.get("details") or {}
+    code = details.get("remedy_code")
+    if code is not None:
+        return _cli_remedy_hints().get(code)
+    return details.get("remedy") or None
+
+
 def _warn_alignment_diagnostics(diagnostics) -> None:
     """Print structured alignment diagnostics to stderr for a human reader.
 
@@ -71,9 +100,11 @@ def _warn_alignment_diagnostics(diagnostics) -> None:
     for diagnostic in diagnostics or ():
         print(f"warning [{diagnostic['code']}]: {diagnostic['message']}",
               file=sys.stderr)
-        remedy = (diagnostic.get("details") or {}).get("remedy")
-        if remedy:
-            print(f"  hint: {remedy}", file=sys.stderr)
+        # A remedy the message already ends with (private_memory_not_comparable)
+        # is not printed twice; the heap_method remedy gets its CLI route instead.
+        hint = _cli_hint(diagnostic)
+        if hint:
+            print(f"  hint: {hint}", file=sys.stderr)
 
 
 def _payload_alignment_diagnostics(payload: dict) -> list:
@@ -217,19 +248,28 @@ def _load_welford_session(state_path: Path):
 # Session-kind discriminant (generic Welford vs. Android Scudo collect)
 # --------------------------------------------------------------------------
 
-#: The persisted consensus-session kinds.
+#: The persisted consensus-session kinds. A heap method's collect session is
+#: named after the method (``app.heap_methods``).
 STATE_MODE_WELFORD = "welford"
-STATE_MODE_SCUDO = "scudo"
-STATE_MODE_WINHEAP = "windows_heap"
-STATE_MODE_GOHEAP = "go_heap"
+STATE_MODE_SCUDO = heap_method_spec("scudo").name
+STATE_MODE_WINHEAP = heap_method_spec("windows_heap").name
+STATE_MODE_GOHEAP = heap_method_spec("go_heap").name
+#: ``consensus-begin --allocator auto`` without ``--size``: the heap method
+#: (Windows heap, Go heap or Scudo) is picked from the collected dumps at
+#: search-reduce time (``app.pipeline_method.detect_heap_method``).
+STATE_MODE_HEAP_AUTO = "heap_auto"
+
+#: The ``method`` a heap-auto state records (absent from every other state).
+HEAP_AUTO_METHOD = "auto"
 
 #: Collect sessions: consensus-add records paths, search-reduce aligns them all.
-COLLECT_STATE_MODES = (STATE_MODE_SCUDO, STATE_MODE_WINHEAP, STATE_MODE_GOHEAP)
+COLLECT_STATE_MODES = (*HEAP_METHOD_NAMES, STATE_MODE_HEAP_AUTO)
 
 #: Heap-block collect sessions named by their ``--allocator`` (the state's
-#: ``allocator`` is the discriminant), with the label the CLI prints.
-_HEAP_BLOCK_SESSION_LABELS = {STATE_MODE_WINHEAP: "Windows heap",
-                              STATE_MODE_GOHEAP: "Go heap"}
+#: ``allocator`` is the discriminant), with the label the CLI prints. The Scudo
+#: session is not among them: it is the collect session of any other allocator.
+_HEAP_BLOCK_SESSION_LABELS = {spec.name: spec.session_label for spec in HEAP_METHODS
+                              if spec.name != STATE_MODE_SCUDO}
 
 
 def _consensus_state_mode(state: dict) -> str:
@@ -240,12 +280,16 @@ def _consensus_state_mode(state: dict) -> str:
     ``dump_paths`` list and no Welford arrays. Exactly one discriminator is
     present in a well-formed state. A collect state whose allocator is
     ``windows_heap`` / ``go_heap`` is the Windows heap-block / Go heap-slot
-    session.
+    session. A collect state that records ``method: auto`` is the heap-auto
+    session; an ``allocator: auto`` state WITHOUT ``method`` (written before
+    heap-auto existed) stays the Scudo session it always was.
     """
     from memdiver.core.service_errors import CapabilityError, ErrorCategory
 
     if "mean_path" in state:
         return STATE_MODE_WELFORD
+    if state.get("method") == HEAP_AUTO_METHOD:
+        return STATE_MODE_HEAP_AUTO
     if state.get("allocator") in _HEAP_BLOCK_SESSION_LABELS:
         return str(state["allocator"])
     if state.get("allocator") or "dump_paths" in state:
@@ -277,12 +321,13 @@ def _cmd_consensus_begin(args: argparse.Namespace) -> int:
 
     * ``--size N`` -> the generic (Welford) session: a fixed-width variance
       accumulator folded one dump at a time by consensus-add.
-    * ``--allocator scudo`` / ``--allocator auto`` (no ``--size``) -> the
-      Android Scudo collect session. Scudo chunk alignment is cohort-global
-      (every dump is needed at once), so it cannot be folded incrementally;
-      consensus-add only records each dump's path and search-reduce aligns them.
-      ``scudo`` forces the Scudo path; ``auto`` defers to memdiver's allocator
-      detection on the reference at search-reduce time.
+    * ``--allocator scudo`` (no ``--size``) -> the Android Scudo collect
+      session. Scudo chunk alignment is cohort-global (every dump is needed at
+      once), so it cannot be folded incrementally; consensus-add only records
+      each dump's path and search-reduce aligns them.
+    * ``--allocator auto`` (no ``--size``) -> the heap-auto collect session:
+      the same collect shape, and search-reduce picks the heap method (Windows
+      heap, Go heap or Scudo) from the collected dumps.
 
     * ``--allocator windows_heap`` (no ``--size``) -> the Windows heap-block
       collect session: the same collect-then-align shape, reduced at
@@ -320,25 +365,26 @@ def _cmd_consensus_begin(args: argparse.Namespace) -> int:
                 code="consensus.size_allocator_xor")
         return _consensus_begin_welford(args)
 
-    # No --size: a Scudo collect session, which needs an explicit Scudo-family
-    # allocator (the generic pipeline is the one that needs --size).
-    if allocator in ("scudo", "auto", *_HEAP_BLOCK_SESSION_LABELS):
+    # No --size: a collect session, which needs a heap-method allocator (the
+    # generic pipeline is the one that needs --size).
+    if allocator in (*HEAP_METHOD_NAMES, HEAP_AUTO_METHOD):
         return _consensus_begin_scudo(args, allocator)
     if allocator is None:
         raise CapabilityError(
             "consensus-begin needs either --size (the generic Welford "
-            "pipeline) or --allocator scudo / --allocator auto (the Android "
-            "Scudo pipeline) or --allocator windows_heap (the Windows heap "
-            "pipeline) or --allocator go_heap (the Go heap pipeline).",
+            "pipeline) or --allocator auto (pick the heap method from the "
+            "collected dumps at search-reduce time) or --allocator scudo (the "
+            "Android Scudo pipeline) or --allocator windows_heap (the Windows "
+            "heap pipeline) or --allocator go_heap (the Go heap pipeline).",
             category=ErrorCategory.INVALID_INPUT,
             code="consensus.mode_required")
     raise CapabilityError(
-        f"--allocator {allocator} without --size is not a Scudo session; the "
-        "Scudo pipeline reduces Scudo heaps only, so pass --allocator scudo "
-        "(force) or --allocator auto (detect on the reference), --allocator "
-        "windows_heap for Windows process heaps, --allocator go_heap for Go "
-        "process heaps, or add --size for the generic "
-        "(Welford) pipeline.",
+        f"--allocator {allocator} without --size is not a heap-method session; "
+        "pass --allocator auto (pick Windows heap, Go heap or Scudo from the "
+        "collected dumps at search-reduce time), --allocator scudo (force the "
+        "Android Scudo pipeline), --allocator windows_heap for Windows process "
+        "heaps, --allocator go_heap for Go process heaps, or add --size for the "
+        "generic (Welford) pipeline.",
         category=ErrorCategory.INVALID_INPUT,
         code="consensus.bad_scudo_allocator")
 
@@ -387,11 +433,11 @@ def _consensus_begin_scudo(args: argparse.Namespace, allocator: str) -> int:
     Records only the cohort of any dumps named at begin (as the Welford path
     does) and an empty ``dump_paths`` list; consensus-add appends to it. No
     Welford arrays and no ``size`` -- Scudo alignment is cohort-global and
-    happens at search-reduce. ``allocator`` is ``scudo`` (forced) or ``auto``
-    (detected on the reference at search-reduce via memdiver's allocator
-    detection), or ``windows_heap`` / ``go_heap`` for the Windows heap-block /
-    Go heap-slot session (the same collect shape; the heap parsers detect the
-    heap).
+    happens at search-reduce. ``allocator`` is ``scudo`` (forced), or
+    ``windows_heap`` / ``go_heap`` for the Windows heap-block / Go heap-slot
+    session (the same collect shape; the heap parsers detect the heap), or
+    ``auto``: the heap-auto session (``method: auto``), whose heap method is
+    picked from the collected dumps at search-reduce.
     """
     from memdiver.engine.cohorts import require_single_cohort
 
@@ -405,13 +451,22 @@ def _consensus_begin_scudo(args: argparse.Namespace, allocator: str) -> int:
         "num_dumps": 0,
         "dump_paths": [],
     }
+    if allocator == HEAP_AUTO_METHOD:
+        state["method"] = HEAP_AUTO_METHOD
     if cohort is not None:
         state["cohort"] = cohort
     state_path.write_text(json.dumps(state, indent=2))
-    kind = _HEAP_BLOCK_SESSION_LABELS.get(allocator, "Scudo")
-    print(f"Begun {kind} consensus session (allocator={allocator}): "
-          f"state={state_path}")
+    print(f"Begun {_collect_session_label(allocator)} consensus session "
+          f"(allocator={allocator}): state={state_path}")
     return 0
+
+
+def _collect_session_label(allocator: str) -> str:
+    """What ``consensus-begin`` calls the collect session of *allocator*."""
+    if allocator == HEAP_AUTO_METHOD:
+        return "heap-auto (Windows heap, Go heap or Scudo, picked at search-reduce)"
+    return _HEAP_BLOCK_SESSION_LABELS.get(allocator,
+                                          heap_method_spec(STATE_MODE_SCUDO).session_label)
 
 
 def _cohort_of_prefolded(state: dict, args: argparse.Namespace) -> "str | None":
@@ -612,6 +667,8 @@ def _consensus_finalize_scudo(state: dict, args: argparse.Namespace,
         "num_dumps": int(state.get("num_dumps", len(dump_paths))),
         "dump_paths": dump_paths,
     }
+    if state.get("method") is not None:
+        result["method"] = state["method"]
     if state.get("cohort") is not None:
         result["cohort"] = state["cohort"]
     _write_output(result, args.output)

@@ -1176,7 +1176,8 @@ describe("reducePipelineEvent Scudo search_reduce", () => {
       baseState(),
       event("stage_end", { stage: "search_reduce", extra: SUMMARY }),
     );
-    expect(patch.scudoSummary).toEqual(SUMMARY);
+    expect(patch.heapSummary).toEqual(SUMMARY);
+    expect(patch.heapSummaryMethod).toBe("scudo");
     expect(patch.activeStage).toBe("search_reduce");
   });
 
@@ -1185,24 +1186,26 @@ describe("reducePipelineEvent Scudo search_reduce", () => {
       baseState(),
       event("stage_end", { stage: "search_reduce", extra: { num_regions: 4 } }),
     );
-    expect(patch).not.toHaveProperty("scudoSummary");
+    expect(patch).not.toHaveProperty("heapSummary");
+    expect(patch).not.toHaveProperty("heapSummaryMethod");
   });
 
   it("does not let a brute_force stage_end touch the Scudo diagnostics", () => {
     const patch = reducePipelineEvent(
-      baseState({ scudoSummary: SUMMARY }),
+      baseState({ heapSummary: SUMMARY, heapSummaryMethod: "scudo" }),
       event("stage_end", { stage: "brute_force", extra: { warnings: [] } }),
     );
     expect(patch.warnings).toEqual([]);
-    expect(patch).not.toHaveProperty("scudoSummary");
+    expect(patch).not.toHaveProperty("heapSummary");
   });
 
   it("starts every new run without a summary", () => {
     const PRISTINE = usePipelineStore.getState();
     try {
-      usePipelineStore.setState({ scudoSummary: SUMMARY });
+      usePipelineStore.setState({ heapSummary: SUMMARY, heapSummaryMethod: "scudo" });
       usePipelineStore.getState().setTaskId("next-task");
-      expect(usePipelineStore.getState().scudoSummary).toBeNull();
+      expect(usePipelineStore.getState().heapSummary).toBeNull();
+      expect(usePipelineStore.getState().heapSummaryMethod).toBeNull();
     } finally {
       usePipelineStore.setState(PRISTINE, true);
     }
@@ -1228,21 +1231,21 @@ describe("reducePipelineEvent Windows heap search_reduce", () => {
     diagnostics: [{ code: "winheap.opaque", message: "2 areas undecoded", severity: "warning" }],
   };
 
-  it("keeps the verdict summary apart from the Scudo one", () => {
+  it("keeps the verdict summary marked as the Windows heap one, not Scudo", () => {
     const patch = reducePipelineEvent(
       baseState(),
       event("stage_end", { stage: "search_reduce", extra: SUMMARY }),
     );
-    expect(patch.windowsHeapSummary).toEqual(SUMMARY);
-    expect(patch).not.toHaveProperty("scudoSummary");
+    expect(patch.heapSummary).toEqual(SUMMARY);
+    expect(patch.heapSummaryMethod).toBe("windows_heap");
   });
 
   it("starts every new run without a summary", () => {
     const PRISTINE = usePipelineStore.getState();
     try {
-      usePipelineStore.setState({ windowsHeapSummary: SUMMARY });
+      usePipelineStore.setState({ heapSummary: SUMMARY, heapSummaryMethod: "windows_heap" });
       usePipelineStore.getState().setTaskId("next-task");
-      expect(usePipelineStore.getState().windowsHeapSummary).toBeNull();
+      expect(usePipelineStore.getState().heapSummary).toBeNull();
     } finally {
       usePipelineStore.setState(PRISTINE, true);
     }

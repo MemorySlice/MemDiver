@@ -27,6 +27,8 @@ import struct
 from dataclasses import dataclass
 from typing import Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
 
+import numpy as np
+
 from memdiver.heap.allocators.golang_layouts_data import LAYOUTS
 from memdiver.heap.allocators.golang_runtime import (
     PAGE_SIZE, SPAN_DEAD, GoSpan, RuntimeProfile, go_minor)
@@ -108,20 +110,33 @@ def tables_via_arena_map(pieces: Iterable[Tuple[int, bytes]], read_word: Callabl
     order = "<Q" if little else ">Q"
     wanted = {table - spans_offset: key for key, (table, _votes) in known.items()}
     needles = {struct.pack(order, arena): key for arena, key in wanted.items()}
+    dtype = np.dtype("<u8" if little else ">u8")
+    targets = [(np.frombuffer(needle, dtype)[0], key) for needle, key in needles.items()]
+    values = np.array([value for value, _key in targets], dtype=dtype)
     out: Dict[int, int] = {}
     for va, data in pieces:
-        for needle, key in needles.items():
-            for slot in _aligned_hits(va, data, needle):
-                _derive(slot, key, missing, read_word, spans_offset, out)
+        hits = _aligned_word_hits(va, data, values, dtype)
+        # Needle-major, then address order: the first slot to derive a key wins.
+        for value, key in targets:
+            for slot in hits[1][hits[0] == value]:
+                _derive(int(slot), key, missing, read_word, spans_offset, out)
+        if len(out) == len(missing):
+            break  # every missing key is derived; later slots cannot change it
     return out
 
 
-def _aligned_hits(va: int, data: bytes, needle: bytes) -> Iterable[int]:
-    pos = data.find(needle)
-    while pos >= 0:
-        if (va + pos) % 8 == 0:
-            yield va + pos
-        pos = data.find(needle, pos + 1)
+def _aligned_word_hits(va: int, data: bytes, values: np.ndarray,
+                       dtype: np.dtype) -> Tuple[np.ndarray, np.ndarray]:
+    """``(word values, slot VAs)`` of every 8-aligned word of *data* in *values*.
+
+    One vectorised pass over the piece for all needles (``bytes.find`` per
+    needle rescans the whole piece once per known arena)."""
+    skip = -va % 8
+    count = max(0, (len(data) - skip) // 8)
+    words = np.frombuffer(data, dtype=dtype, count=count, offset=skip) if count else \
+        np.empty(0, dtype=dtype)
+    index = np.flatnonzero(np.isin(words, values))
+    return words[index], va + skip + 8 * index.astype(np.int64)
 
 
 def _derive(slot: int, key: int, missing: Sequence[int],

@@ -84,12 +84,14 @@ describe("StageThresholds request body", () => {
     runPipelineMock.mockResolvedValue({
       task_id: "task-1", status: "pending",
       method_effective: "go_heap", method_source: "auto", method_reason: "Go.",
+      method_reason_code: "method.go_heap", method_reason_params: { go_version: "go1.22" },
     });
     await renderStage();
     await submit();
     await waitFor(() => expect(usePipelineStore.getState().taskId).toBe("task-1"));
     expect(usePipelineStore.getState().methodOutcome).toEqual({
       method_effective: "go_heap", method_source: "auto", method_reason: "Go.",
+      method_reason_code: "method.go_heap", method_reason_params: { go_version: "go1.22" },
     });
   });
 
@@ -142,22 +144,38 @@ describe("StageThresholds request body", () => {
     expect(body.emit).toEqual({
       name: "memdiver_plugin",
       min_static_ratio: 0.3,
+      template: "auto",
     });
     // Enabling emit must not smuggle in nsweep.
     expect("nsweep" in body).toBe(false);
   });
 
-  it("leaves the default template out of the body (byte-identical to before)", async () => {
+  it("defaults to the auto template and sends it explicitly", async () => {
     await renderStage();
     fireEvent.click(screen.getByTestId("emit-enable"));
-    expect(screen.getByTestId("emit-template")).toHaveValue("anchor");
+    expect(screen.getByTestId("emit-template")).toHaveValue("auto");
+    expect(screen.getByTestId("emit-template-hint")).toHaveTextContent(/anchor plugin instead/);
     const body = await submit();
 
-    expect("template" in (body.emit ?? {})).toBe(false);
+    expect(body.emit?.template).toBe("auto");
     expect("escalate" in body).toBe(false);
   });
 
-  it("sends template=proven when the proven plugin is chosen, and drops it again for anchor", async () => {
+  it("offers auto, anchor and proven, auto first", async () => {
+    await renderStage();
+    fireEvent.click(screen.getByTestId("emit-enable"));
+    const options = [...(screen.getByTestId("emit-template") as HTMLSelectElement).options].map((o) => o.value);
+    expect(options).toEqual(["auto", "anchor", "proven"]);
+  });
+
+  it("sends an emit form persisted without a template as auto", async () => {
+    usePipelineStore.getState().updateForm({ emit: { name: "old" } });
+    await renderStage();
+    expect(screen.getByTestId("emit-template")).toHaveValue("auto");
+    expect((await submit()).emit).toEqual({ name: "old", template: "auto" });
+  });
+
+  it("sends template=proven when the proven plugin is chosen, and template=anchor explicitly for anchor", async () => {
     await renderStage();
     fireEvent.click(screen.getByTestId("emit-enable"));
     fireEvent.change(screen.getByTestId("emit-template"), { target: { value: "proven" } });
@@ -170,7 +188,9 @@ describe("StageThresholds request body", () => {
     });
 
     fireEvent.change(screen.getByTestId("emit-template"), { target: { value: "anchor" } });
-    expect("template" in (usePipelineStore.getState().form.emit ?? {})).toBe(false);
+    expect(usePipelineStore.getState().form.emit?.template).toBe("anchor");
+    runPipelineMock.mockClear();
+    expect((await submit()).emit?.template).toBe("anchor");
   });
 
   it("checks escalation by default and leaves it to the server default (ON)", async () => {

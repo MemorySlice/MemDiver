@@ -57,8 +57,12 @@ test-corpus:
 #   MEMDIVER_VOL3_BARE_VOL    a `vol` with neither MemDiver nor a crypto library (claim C-SYN2)
 #   MEMDIVER_SECRETS_CORPUS   absolute dir of the x86_64 acquired-secrets captures (DM/WG/KR/FS/EC/LA57)
 #
-# Fetch the public capture corpus first (scripts/fetch_contest_corpus.py: download or local
-# mirror, SHA256SUMS verified, .xz decompressed) and run the gate against it:
+# Fetch the public Linux data record first (scripts/fetch_reference_corpus.py: download or local
+# mirror, SHA256SUMS verified, .xz decompressed, the wireguard-go run and SSH session tarballs
+# unpacked into CORPUS_DIR/wireguard-go-lifecycle/ and CORPUS_DIR/ssh-msl-corpus/) and run the gate
+# against it (MEMDIVER_SECRETS_CORPUS, MEMDIVER_TRAFFIC_CORPUS, MEMDIVER_WG_GO_CORPUS and
+# MEMDIVER_SSH_CORPUS all point into CORPUS_DIR). The Windows record is fetched separately
+# (--windows-record / --windows-mirror; the script prints its export lines):
 #
 #   make validate CORPUS_FETCH=1 CORPUS_RECORD=<zenodo id|URL|DOI> [CORPUS_DIR=/path]
 #   make validate CORPUS_FETCH=1 CORPUS_MIRROR=/local/copy/of/record [CORPUS_DIR=/path]
@@ -81,9 +85,11 @@ CORPUS_DIR ?= $(HOME)/.cache/memdiver/contest_corpus
 VALIDATE_ARGS ?=
 validate:
 ifeq ($(CORPUS_FETCH),1)
-	python scripts/fetch_contest_corpus.py --target "$(CORPUS_DIR)" \
+	python scripts/fetch_reference_corpus.py --target "$(CORPUS_DIR)" \
 		$(if $(CORPUS_MIRROR),--mirror "$(CORPUS_MIRROR)",--record "$(CORPUS_RECORD)")
-	MEMDIVER_SECRETS_CORPUS="$(CORPUS_DIR)" MEMDIVER_CORPUS_REQUIRED=1 \
+	MEMDIVER_SECRETS_CORPUS="$(CORPUS_DIR)" MEMDIVER_TRAFFIC_CORPUS="$(CORPUS_DIR)" \
+	MEMDIVER_WG_GO_CORPUS="$(CORPUS_DIR)/wireguard-go-lifecycle" MEMDIVER_SSH_CORPUS="$(CORPUS_DIR)/ssh-msl-corpus" \
+	MEMDIVER_CORPUS_REQUIRED=1 \
 		python -m pytest -q -p no:cacheprovider -rs tests/test_vol3plugins_corpus_gate.py $(VALIDATE_ARGS)
 else
 	python -m pytest -q -p no:cacheprovider -rs tests/test_vol3plugins_corpus_gate.py $(VALIDATE_ARGS)

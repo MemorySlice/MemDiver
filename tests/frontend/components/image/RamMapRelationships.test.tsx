@@ -11,7 +11,10 @@ vi.mock("@/api/client", async (original) => ({
   ...await original<typeof import("@/api/client")>(),
   ...transport,
 }));
-vi.mock("@/components/image/ram-map-navigation", () => navigation);
+vi.mock("@/components/image/ram-map-navigation", async (original) => ({
+  ...await original<typeof import("@/components/image/ram-map-navigation")>(),
+  ...navigation,
+}));
 
 it("pins the resolved fragments and opens the exact virtual range in process hex", async () => {
   const projection = {

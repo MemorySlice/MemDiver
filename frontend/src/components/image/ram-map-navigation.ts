@@ -4,6 +4,22 @@ import { useDumpStore } from "@/stores/dump-store";
 import { useImageStore } from "@/stores/image-store";
 import { openViewInWorkspace } from "./open-view-in-workspace";
 
+/** Bytes per physical page frame. */
+export const RAM_MAP_PAGE_SIZE = 4096n;
+
+/** Shared look of the RAM map's bordered buttons, inputs and selects. */
+export const RAM_MAP_CONTROL_CLASS = "px-2 py-1 border rounded border-[var(--md-border)]";
+
+/** `0x`-prefixed hex address of the first byte of page frame `pfn`. */
+export function pfnToAddress(pfn: number): string {
+  return `0x${(BigInt(pfn) * RAM_MAP_PAGE_SIZE).toString(16)}`;
+}
+
+/** Page frame number holding the byte at `address` (a hex string or a bigint). */
+export function addressToPfn(address: string | bigint): number {
+  return Number(BigInt(address) / RAM_MAP_PAGE_SIZE);
+}
+
 interface HexTarget {
   view_path: string;
   view: "vas";

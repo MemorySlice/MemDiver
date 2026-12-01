@@ -99,7 +99,8 @@ def _state(tmp_path: Path, sources: List[str], **kw: Any) -> pr.PipelineState:
     return pr.PipelineState(
         ctx=_FakeCtx(), artifact_dir=tmp_path, reduce_kwargs={}, oracle_path=tmp_path / "o.py",
         bf_kwargs={"key_sizes": [48]}, nsweep_params=None, emit_params=None,
-        source_paths=sources, windows_heap_params={"allocator": "nt_heap"}, **kw)
+        source_paths=sources, heap_method="windows_heap",
+        heap_params={"allocator": "nt_heap"}, **kw)
 
 
 # ---------------------------------------------------------------------------

@@ -16,6 +16,7 @@ import type { RegisteredVol3Target } from "@/api/vol3";
 import { SynthesizeDialog } from "@/components/vol3/SynthesizeDialog";
 import { FunnelChart } from "@/components/pipeline/run/FunnelChart";
 import { EmitRefusalNotice } from "@/components/pipeline/run/EmitRefusalNotice";
+import { EmitOutcomeSummary } from "@/components/pipeline/run/EmitOutcomeSummary";
 import { EscalationVerdict } from "@/components/pipeline/run/EscalationVerdict";
 import { HeapPolicySummary } from "@/components/pipeline/run/HeapPolicySummary";
 import { MethodSummary } from "@/components/pipeline/run/MethodSummary";
@@ -39,7 +40,6 @@ import {
   DEFAULT_KEY_SIZES,
   heapMethodOf,
   pipelineMethodOf,
-  selectHeapReduceSummary,
   usePipelineStore,
 } from "@/stores/pipeline-store";
 import { defaultFloorForN } from "@/utils/variance-floor";
@@ -202,7 +202,7 @@ function ResumingBanner() {
 
 function ResultsView({ onOpenRegistered }: { onOpenRegistered?: (target: RegisteredVol3Target) => void }) {
   const { t } = useTranslation("pipeline");
-  const heapMethodRan = usePipelineStore((s) => selectHeapReduceSummary(s) !== null);
+  const heapMethodRan = usePipelineStore((s) => s.heapSummary !== null);
   const hasFunnel = usePipelineStore((s) => s.funnel.raw > 0);
   const hasSweep = usePipelineStore((s) => s.nsweepPoints.length > 0);
   const activePhase = usePipelineStore((s) => s.huntPhase);
@@ -243,6 +243,7 @@ function ResultsView({ onOpenRegistered }: { onOpenRegistered?: (target: Registe
             {!heapMethodRan && hasFunnel && <FunnelChart />}
             <RunDiagnostics />
             <EmitRefusalNotice />
+            <EmitOutcomeSummary />
           </div>
           <SurvivorCurve />
         </div>
@@ -257,7 +258,7 @@ function ResultsView({ onOpenRegistered }: { onOpenRegistered?: (target: Registe
       <section id="hunt-phase-plugin" hidden={activePhase !== "plugin"} aria-labelledby="hunt-plugin-title" className="@container">
         <h3 id="hunt-plugin-title" className="mb-2 text-sm font-semibold">{label("plugin")}</h3>
         {pluginOpened && taskId && selectedHit?.verified && selectedHit.key_hex && !heapMethodRan &&
-          <SynthesizeDialog inline onOpenRegistered={onOpenRegistered} key={`${taskId}:${selectedHit.offset}:${selectedHit.size}:${threshold}`}
+          <SynthesizeDialog inline onOpenRegistered={onOpenRegistered} key={`${taskId}:${selectedHit.offset}:${selectedHit.size}`}
             initialDumps={sourcePaths} initialSecretHex={selectedHit.key_hex} initialCaseDir={caseDir}
             huntSignature={{ task_id: taskId, offset: selectedHit.offset,
               length: selectedHit.size, threshold }} />}

@@ -446,36 +446,6 @@ export function isEmitPluginStageEnd(
   return event.type === "stage_end" && event.stage === "emit_plugin";
 }
 
-export function isScudoReduceStageEnd(
-  event: TaskProgressEvent,
-): event is ScudoReduceStageEndEvent {
-  return (
-    event.type === "stage_end" &&
-    event.stage === "search_reduce" &&
-    event.extra?.source === SCUDO_REDUCE_SOURCE
-  );
-}
-
-export function isWindowsHeapReduceStageEnd(
-  event: TaskProgressEvent,
-): event is WindowsHeapReduceStageEndEvent {
-  return (
-    event.type === "stage_end" &&
-    event.stage === "search_reduce" &&
-    event.extra?.source === WINDOWS_HEAP_REDUCE_SOURCE
-  );
-}
-
-export function isGoHeapReduceStageEnd(
-  event: TaskProgressEvent,
-): event is GoHeapReduceStageEndEvent {
-  return (
-    event.type === "stage_end" &&
-    event.stage === "search_reduce" &&
-    event.extra?.source === GO_HEAP_REDUCE_SOURCE
-  );
-}
-
 // ---- runtime validation boundary -------------------------------------------
 
 /**

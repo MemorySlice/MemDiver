@@ -38,7 +38,8 @@ from memdiver.heap.allocators.golang_runtime import (
     PROFILES, SPAN_IN_USE, SPAN_MANUAL, GoSpan, RuntimeProfile, decode_mspan,
     go_minor, heap_arena_bytes, is_arena_hint, parse_buildinfo,
     profile_for_minor, profile_violations)
-from memdiver.heap.allocators.golang_semantics import GoSemantics, build_go_semantics
+from memdiver.heap.allocators.golang_semantics import (
+    GoSemantics, SlotTally, build_go_semantics)
 from memdiver.heap.memory import VaMemory
 from memdiver.heap.model import (AllocatorKind, ChunkState, Evidence, HeapArena,
                                  HeapChunk, HeapLayout, HeapRegion)
@@ -351,10 +352,24 @@ class _RecordCache:
 def _index_tables(cap: _Captured, bases: Dict[int, Tuple[int, int]],
                   profile: RuntimeProfile, ranges: Sequence[Tuple[int, int]],
                   arena_bytes: int) -> _TableIndex:
-    records = _RecordCache(cap, profile, ranges)
-    index = _TableIndex(bases=bases, records=records)
-    accepted: Dict[int, GoSpan] = {}
+    index = _TableIndex(records=_RecordCache(cap, profile, ranges))
+    _add_tables(cap, index, bases, arena_bytes)
+    return index
+
+
+def _add_tables(cap: _Captured, index: _TableIndex, bases: Dict[int, Tuple[int, int]],
+                arena_bytes: int) -> None:
+    """Index the tables at *bases* into *index*, after the ones it already holds.
+
+    Spans keep first-seen order and a later table's entry for an accepted
+    span re-accepts the same record, so adding tables equals indexing the
+    union from scratch -- without re-reading the tables already indexed."""
+    records = index.records
+    if records is None:
+        raise ValueError("a span-table index needs its record cache")
+    accepted: Dict[int, GoSpan] = {span.va: span for span in index.spans}
     for key, (base, _votes) in bases.items():
+        index.bases[key] = (base, _votes)
         index.in_use_starts |= _in_use_starts(cap, key, base, arena_bytes)
         for page, mspan_va in _table_entries(cap, key, base, arena_bytes):
             index.indexed_pages.add(page)
@@ -367,7 +382,6 @@ def _index_tables(cap: _Captured, bases: Dict[int, Tuple[int, int]],
             if valid:
                 accepted[span.va] = replace(span, source="table")
     index.spans = list(accepted.values())
-    return index
 
 
 def _valid_entries(cap: _Captured, key: int, base: int, records: "_RecordCache",
@@ -570,6 +584,13 @@ class _LayoutBuilder:
         # Arenas holding only span-less pages are appended, so existing ids never shift.
         self.keys += sorted({self._key(r.va) for r in heap.spanless_pages} - set(self.keys))
         self.truncated = False
+        # The summary counts every slot of heap.spans; when the chunks walk the
+        # same spans in the same order, they count it as they go and the
+        # summary only types what they did not reach (``resume``).
+        self.spans = _in_arenas(heap.spans, self.arenas)
+        self.tally = SlotTally() if semantics is not None and \
+            len(self.spans) == len(heap.spans) else None
+        self.resume = (len(heap.spans), 0)
 
     def _key(self, va: int) -> int:
         return va // heap_arena_bytes(self.heap.platform.os if self.heap.platform else "")
@@ -588,10 +609,11 @@ class _LayoutBuilder:
 
     def _chunks(self) -> List[HeapChunk]:
         chunks: List[HeapChunk] = []
-        for span in _in_arenas(self.heap.spans, self.arenas):
+        for position, span in enumerate(self.spans):
             for obj in self.heap.iter_objects(span):
                 if len(chunks) >= self.max_chunks:
                     self.truncated = True
+                    self.resume = (position, obj.index)
                     return chunks
                 chunks.append(self._chunk(obj))
         for run in self.heap.spanless_pages:
@@ -625,13 +647,13 @@ class _LayoutBuilder:
     def _extra(self, obj: GoObject) -> Dict[str, Any]:
         extra = _chunk_extra(obj)
         if self.semantics is not None:
-            extra.update(self.semantics.chunk_extra(obj))
+            extra.update(self.semantics.chunk_extra(obj, self.tally))
         return extra
 
     def _coverage(self) -> Dict[str, Any]:
         coverage = dict(self.heap.coverage)
         if self.semantics is not None:
-            coverage["go_runtime"] = self.semantics.summary(self.heap)
+            coverage["go_runtime"] = self.semantics.summary(self.heap, self.tally, self.resume)
         return coverage
 
     def _heap_arenas(self) -> Tuple[HeapArena, ...]:
@@ -735,7 +757,7 @@ class _Parse:
                                  spans_field_offset(profile, self.version), arena_bytes)
         if not extra:
             return tables
-        tables = _index_tables(self.cap, {**bases, **extra}, profile, ranges, arena_bytes)
+        _add_tables(self.cap, tables, extra, arena_bytes)
         tables.recovered = set(extra)
         return tables
 

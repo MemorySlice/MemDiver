@@ -11,12 +11,9 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { WizardStage } from "@/stores/pipeline-store";
-import { DEFAULT_KEY_SIZES, DEFAULT_SCUDO, DEFAULT_WINDOWS_HEAP, usePipelineStore } from "@/stores/pipeline-store";
+import { usePipelineStore } from "@/stores/pipeline-store";
 
-/** Every heap method off; the recipe that selects one sets it after this. */
-const NO_HEAP_METHOD = { scudo: null, windowsHeap: null, goHeap: null } as const;
-
-import { GOCRYPTFS_RECIPE } from "./recipes";
+import { recipeFormPatch, type PipelineRecipe } from "./recipes";
 
 interface Props {
   onAdvance: (next: WizardStage) => void;
@@ -26,54 +23,12 @@ export function StageRecipe({ onAdvance }: Props) {
   const { t } = useTranslation("pipeline");
   const updateForm = usePipelineStore((s) => s.updateForm);
   const bruteForce = usePipelineStore((s) => s.form.bruteForce);
-  const [selected, setSelected] = useState<"blank" | "gocryptfs" | "scudo" | "windowsHeap">();
+  const [selected, setSelected] = useState<PipelineRecipe>();
   const recipeClass = "md-panel rounded-lg p-3 text-left hover:bg-[var(--md-bg-hover)]! aria-pressed:border-[var(--md-accent-blue)]!";
 
-  function startBlank(): void {
-    setSelected("blank");
-    // A blank start leaves the method to the server (``auto``).
-    updateForm({ ...NO_HEAP_METHOD, autoMethod: true, expectedKeys: null,
-      bruteForce: { ...bruteForce, key_sizes: DEFAULT_KEY_SIZES } });
-    onAdvance("dumps");
-  }
-
-  function startGocryptfs(): void {
-    setSelected("gocryptfs");
-    updateForm({
-      reduce: GOCRYPTFS_RECIPE.reduce,
-      bruteForce: GOCRYPTFS_RECIPE.bruteForce,
-      nsweep: GOCRYPTFS_RECIPE.nsweep,
-      expectedKeys: GOCRYPTFS_RECIPE.expectedKeys,
-      autoMethod: GOCRYPTFS_RECIPE.autoMethod,
-      ...NO_HEAP_METHOD,
-    });
-    onAdvance("dumps");
-  }
-
-  function startScudo(): void {
-    setSelected("scudo");
-    updateForm({
-      ...NO_HEAP_METHOD,
-      scudo: DEFAULT_SCUDO,
-      nsweep: null,
-      emit: null,
-      // A secret can sit anywhere in a chunk, and the gocryptfs recipe would
-      // otherwise leave its stride of 8 behind.
-      bruteForce: { ...bruteForce, stride: 1, exhaustive: true },
-    });
-    onAdvance("dumps");
-  }
-
-  function startWindowsHeap(): void {
-    setSelected("windowsHeap");
-    updateForm({
-      ...NO_HEAP_METHOD,
-      windowsHeap: DEFAULT_WINDOWS_HEAP,
-      nsweep: null,
-      emit: null,
-      // Same reason as Scudo: a secret can sit anywhere in a heap block.
-      bruteForce: { ...bruteForce, stride: 1, exhaustive: true },
-    });
+  function start(recipe: PipelineRecipe): void {
+    setSelected(recipe);
+    updateForm(recipeFormPatch(recipe, bruteForce));
     onAdvance("dumps");
   }
 
@@ -94,7 +49,7 @@ export function StageRecipe({ onAdvance }: Props) {
       >
         <button
           type="button"
-          onClick={startBlank}
+          onClick={() => start("blank")}
           aria-pressed={selected === "blank"} className={recipeClass}
         >
           <div className="md-text-accent font-semibold text-sm mb-1">
@@ -108,7 +63,7 @@ export function StageRecipe({ onAdvance }: Props) {
         <button
           type="button"
           data-tour-id="pipeline-recipe-gocryptfs"
-          onClick={startGocryptfs}
+          onClick={() => start("gocryptfs")}
           aria-pressed={selected === "gocryptfs"} className={recipeClass}
         >
           <div className="md-text-accent font-semibold text-sm mb-1">
@@ -122,7 +77,7 @@ export function StageRecipe({ onAdvance }: Props) {
         <button
           type="button"
           data-testid="pipeline-recipe-scudo"
-          onClick={startScudo}
+          onClick={() => start("scudo")}
           aria-pressed={selected === "scudo"} className={recipeClass}
         >
           <div className="md-text-accent font-semibold text-sm mb-1">
@@ -136,7 +91,7 @@ export function StageRecipe({ onAdvance }: Props) {
         <button
           type="button"
           data-testid="pipeline-recipe-windows-heap"
-          onClick={startWindowsHeap}
+          onClick={() => start("windowsHeap")}
           aria-pressed={selected === "windowsHeap"} className={recipeClass}
         >
           <div className="md-text-accent font-semibold text-sm mb-1">

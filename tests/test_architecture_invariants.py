@@ -1102,6 +1102,9 @@ _MCP_TOOL_PRODUCERS = {
     "suggest_pipeline_method": "suggest_pipeline_method",
     # Its Go heap-slot twin (pipeline.search_reduce_go_heap), same 1:1 mirror.
     "search_reduce_go_heap": "search_reduce_go_heap",
+    # Its Android Scudo chunk twin (pipeline.search_reduce_android), same 1:1
+    # mirror under the method's name.
+    "search_reduce_scudo": "search_reduce_android",
     # The capture-adapter pair (pcap.protocols / pcap.verify_candidate). Both
     # live in app.tools_pcap_capture (see producer_modules below) and mirror
     # their producer 1:1, so they need no _MCP_ALLOWED_OMISSIONS entry.
@@ -1113,9 +1116,12 @@ _MCP_TOOL_PRODUCERS = {
 #: key_file/passphrase/kem_key_file args, so it is never a direct tool param;
 #: ``session`` is the ToolSession the surface owns (the MCP server closes over
 #: its own ``_session``), so an inspect producer's leading parameter is likewise
-#: never a tool param.
+#: never a tool param. ``method_record`` is the ``auto`` resolution a pipeline
+#: run / collect session hands a heap-block producer; a stand-alone tool call
+#: is the explicit method, which the producer records by default.
 _INTERNAL_PRODUCER_PARAMS = {
     "on_progress", "on_source", "is_cancelled", "key_material", "session",
+    "method_record",
 }
 #: Real MCP-surface gaps the parity guard discovered — a shrink-only baseline
 #: (same philosophy as capabilities.KNOWN_PARITY_GAPS). Each entry is a producer
@@ -1152,6 +1158,7 @@ def test_mcp_pipeline_tools_expose_all_producer_params():
         tools_pipeline,
         tools_discover,
         tools_pcap_capture,
+        tools_pipeline_android,
         tools_pipeline_run,
         tools_pipeline_windows,
         tools_sibling_diff,
@@ -1175,6 +1182,7 @@ def test_mcp_pipeline_tools_expose_all_producer_params():
         "search_reduce_windows_heap": tools_pipeline_windows,
         "suggest_pipeline_method": tools_pipeline_windows,
         "search_reduce_go_heap": goheap_reduce,
+        "search_reduce_android": tools_pipeline_android,
         "capture_protocols_result": tools_pcap_capture,
         "capture_verify_result": tools_pcap_capture,
     }

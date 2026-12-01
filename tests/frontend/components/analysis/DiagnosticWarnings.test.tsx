@@ -46,7 +46,7 @@ const MIXED: Diagnostic = {
 const EXPECTED_PRIVATE_TEXT =
   "Heap and private memory from separate processes is not at the same addresses, so it " +
   "can't be compared: 42.4% of captured bytes were dropped. Keys stored on the heap will " +
-  "not be found by the differential search; use a known-key (anchor/keylog) route instead.";
+  "not be found by the differential search. Use a known-key (anchor/keylog) route instead.";
 
 describe("privateMemoryDroppedPercent", () => {
   it.each([
@@ -83,6 +83,24 @@ describe("DiagnosticWarnings", () => {
     expect(line).toHaveAttribute("data-code", PRIVATE_MEMORY_NOT_COMPARABLE);
     expect(line).toHaveTextContent(EXPECTED_PRIVATE_TEXT);
     expect(banner).not.toHaveTextContent(BACKEND_PRIVATE_MESSAGE);
+  });
+
+  it("words the consensus remedy (heap_method) itself, not the server's remedy text", () => {
+    const d = privateMemory(0.4237);
+    d.details = { ...d.details, remedy: "SERVER REMEDY", remedy_code: "heap_method", remedy_params: {} };
+    render(<DiagnosticWarnings diagnostics={[d]} scope="consensus" />);
+    const line = screen.getByTestId("diagnostic-warning");
+    expect(line).toHaveTextContent("42.4% of captured bytes were dropped");
+    expect(line).toHaveTextContent("run the pipeline with the Windows heap reduction method");
+    expect(line).not.toHaveTextContent("SERVER REMEDY");
+  });
+
+  it("shows the server's remedy text for a remedy code it does not know", () => {
+    const d = privateMemory(0.4237);
+    d.details = { ...d.details, remedy: "Future server remedy.", remedy_code: "future_code" };
+    render(<DiagnosticWarnings diagnostics={[d]} scope="consensus" />);
+    expect(screen.getByTestId("diagnostic-warning")).toHaveTextContent(
+      "differential search. Future server remedy.");
   });
 
   it("falls back to the backend message when dropped_fraction is unusable", () => {

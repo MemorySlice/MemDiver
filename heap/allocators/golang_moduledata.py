@@ -395,10 +395,10 @@ class GoTypes:
         if not itab or itab % 8:
             return None
         inter = self.words.u64(itab)
+        if not self.is_type(inter) or self.kind(inter or 0) != "interface":
+            return None  # only a types-section word can be an itab's inter
         typ = self.words.u64(itab + self.layout.itab_type_off)
-        if self.kind(inter or 0) != "interface" or not self.is_type(typ):
-            return None
-        return typ
+        return typ if self.is_type(typ) else None
 
     def interface_of(self, itab: int) -> Optional[str]:
         """The interface type name of an ``itab`` (``cipher.AEAD``)."""

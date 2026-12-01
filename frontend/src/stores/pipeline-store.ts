@@ -31,6 +31,7 @@ import type {
   BruteForceParams,
   EmitParams,
   EmitRefusal,
+  EmitSummary,
   EscalationHit,
   EscalationVerdict,
   GoHeapParams,
@@ -52,7 +53,18 @@ import type {
   TaskRecord,
   TaskStatus,
 } from "@/api/pipeline";
-import { HEAP_PIPELINE_METHODS, isHeapMethodRequest } from "@/api/pipeline";
+import { isHeapMethodRequest } from "@/api/pipeline";
+import {
+  HEAP_METHODS,
+  HEAP_METHOD_WIRE,
+  heapMethodOfSummarySource,
+  heapParamsBody,
+  isHeapWireMethod,
+  noHeapMethodPatch,
+  selectedHeapMethod,
+  type HeapMethodKey,
+  type HeapWireMethod,
+} from "@/api/heap-methods";
 import {
   isBruteForceStageEnd,
   isConsensusStageEnd,
@@ -66,25 +78,13 @@ import type {
 // ``StageDiagnostic`` is only declared in the wire-schema module and is not
 // part of the ``@/api/websocket`` re-export surface, so it is imported from
 // its defining module rather than redeclared here.
-import type {
-  GoHeapReduceSummary,
-  HeapReduceSummary,
-  ScudoReduceSummary,
-  StageDiagnostic,
-  WindowsHeapReduceSummary,
-} from "@/api/progress-events";
-import {
-  isGoHeapReduceStageEnd,
-  isGoHeapSummary,
-  isScudoReduceStageEnd,
-  isWindowsHeapReduceStageEnd,
-  isWindowsHeapSummary,
-} from "@/api/progress-events";
+import type { HeapReduceSummary, StageDiagnostic } from "@/api/progress-events";
 import { runFloorFromStageEnd, runPipeline } from "@/api/pipeline";
 import { readableFailure } from "@/api/client";
 import {
   offerForcedResubmit,
   withForceMemory,
+  withMemoryBudgetOverride,
   type TaskFailureSource,
 } from "@/api/memory-budget";
 
@@ -285,6 +285,11 @@ export interface PipelineFormValues {
   sourcePaths: string[];
   oracleId: string | null;
   oracleSha256: string | null;
+  // One oracle sample path (or ``null``) per source path for a first-party
+  // format oracle (``oracle_samples`` on the wire); absent / null / all-blank
+  // sends nothing, so only the armed oracle's own sample is used. Optional so
+  // a persisted form from before this field existed is still valid.
+  oracleSamples?: (string | null)[] | null;
   // Alternative to a BYO oracle: a pcap/pcapng of the same TLS session, routed
   // through the first-party trusted pcap oracle. Mutually exclusive with
   // oracleId. tlsClientRandom (hex) optionally restricts matching to one session.
@@ -323,6 +328,15 @@ export interface PipelineFormValues {
   autoMethod?: boolean;
 }
 
+/** Key material for encrypted ``.msl`` dumps (in-memory only, never persisted). */
+export interface PipelineKeyInputs {
+  keyFile: string;
+  passphrase: string;
+  kemKeyFile: string;
+}
+
+export const EMPTY_KEY_INPUTS: PipelineKeyInputs = { keyFile: "", passphrase: "", kemKeyFile: "" };
+
 export type HuntPhase = "localize" | "signature" | "plugin";
 
 export interface PipelineState {
@@ -351,6 +365,12 @@ export interface PipelineState {
    * ``force_memory: true`` when the run fails on the server memory guard.
    */
   lastRunRequest: PipelineRunRequest | null;
+  /**
+   * Key material for encrypted ``.msl`` dumps. NOT persisted (kept out of
+   * ``form`` and ``partialize`` on purpose): a passphrase must never reach
+   * local storage. A reload simply asks for it again.
+   */
+  keyInputs: PipelineKeyInputs;
   imageExtraction: PipelineRunRequest["image_extraction"];
   sweepEnabled: boolean;
   verifyProgress: { tested: number; total?: number } | null;
@@ -381,12 +401,14 @@ export interface PipelineState {
    * sentence composed by the backend and is rendered verbatim.
    */
   warnings: StageDiagnostic[];
-  /** Holds its own diagnostics because the brute_force ``stage_end`` replaces ``warnings``. */
-  scudoSummary: ScudoReduceSummary | null;
-  /** The Windows heap counterpart of ``scudoSummary``; at most one heap summary is set. */
-  windowsHeapSummary: WindowsHeapReduceSummary | null;
-  /** The Go heap counterpart of ``scudoSummary``. */
-  goHeapSummary: GoHeapReduceSummary | null;
+  /**
+   * The heap-method verdict partition of the current run (search_reduce
+   * ``stage_end``), whichever heap method produced it. Holds its own
+   * diagnostics because the brute_force ``stage_end`` replaces ``warnings``.
+   */
+  heapSummary: HeapReduceSummary | null;
+  /** The heap method (wire name) that produced ``heapSummary``; set together with it. */
+  heapSummaryMethod: HeapWireMethod | null;
   /**
    * The method the run actually used, where it came from (explicit or auto)
    * and the backend's English reason; ``null`` until ``done`` / on an older
@@ -398,6 +420,12 @@ export interface PipelineState {
   escalation: EscalationVerdict | null;
   /** The named refusal from ``summary["emit"]`` (``template="proven"`` only), else ``null``. */
   emitRefusal: EmitRefusal | null;
+  /**
+   * ``summary["emit"]`` as the live ``done`` event or the persisted task record
+   * carries it (template, ``auto`` fallback, per-dump key proofs); ``null`` unless
+   * it has a fallback or per-dump keys.
+   */
+  emitOutcome: EmitSummary | null;
   /** ``summary["run_verdict"]`` from the live ``done`` event or the persisted task record. */
   runVerdict: RunVerdict | null;
   /**
@@ -432,6 +460,7 @@ export interface PipelineState {
   setStage: (stage: WizardStage) => void;
   updateForm: (patch: Partial<PipelineFormValues>) => void;
   setPcapSessions: (sessions: PcapSession[]) => void;
+  updateKeyInputs: (patch: Partial<PipelineKeyInputs>) => void;
   /**
    * Start tracking a run. ``method`` is the reduction method the submit
    * response announced, so the dashboard lays out the right stages (a heap
@@ -442,6 +471,12 @@ export interface PipelineState {
   hydrateFromRecord: (record: TaskRecord) => void;
   resetRun: () => void;
   setLastRunRequest: (body: PipelineRunRequest | null) => void;
+  /**
+   * Submit *body* (offering the memory-guard "Run anyway" dialog), then track
+   * the task, keep *body* for a forced re-run, and switch to ``running``.
+   * Rejects, leaving the store untouched, when the submit fails.
+   */
+  startRun: (body: PipelineRunRequest) => Promise<void>;
   /**
    * If the current run failed on the memory guard (terminal ``error`` event or
    * task record), offer the "Run anyway" dialog and re-submit the last body
@@ -521,9 +556,9 @@ function escalatesFor(body: PipelineRunRequest | null): boolean {
     body.oracle_id && !body.pcap_path);
 }
 
-export const DEFAULT_SCUDO: ScudoParams = { allocator: "auto" };
-export const DEFAULT_WINDOWS_HEAP: WindowsHeapParams = { allocator: "auto" };
-export const DEFAULT_GO_HEAP: GoHeapParams = { allocator: "auto" };
+export const DEFAULT_SCUDO: ScudoParams = HEAP_METHODS.scudo.defaultParams;
+export const DEFAULT_WINDOWS_HEAP: WindowsHeapParams = HEAP_METHODS.windows_heap.defaultParams;
+export const DEFAULT_GO_HEAP: GoHeapParams = HEAP_METHODS.go_heap.defaultParams;
 
 /** The method fields of a form; any of them may be absent on an older shape. */
 type HeapMethodForm = Partial<Pick<PipelineFormValues, "scudo" | "windowsHeap" | "goHeap" | "autoMethod">>;
@@ -538,26 +573,17 @@ export function usesHeapMethod(form: HeapMethodForm): boolean {
   return heapMethodOf(form) !== null;
 }
 
-/** Which heap method the form selects; doubles as the i18n key prefix of its copy. */
-export type HeapMethodKey = "scudo" | "windowsHeap" | "goHeap";
+export type { HeapMethodKey } from "@/api/heap-methods";
+export { HEAP_METHOD_WIRE } from "@/api/heap-methods";
 
+/** Which heap method the form selects (its form key), ``null`` for auto / positional. */
 export function heapMethodOf(form: HeapMethodForm): HeapMethodKey | null {
-  if (form.scudo != null) return "scudo";
-  if (form.windowsHeap != null) return "windowsHeap";
-  return form.goHeap != null ? "goHeap" : null;
+  return selectedHeapMethod(form)?.formKey ?? null;
 }
-
-/** The wire method name (and request field) of each heap method key. */
-export const HEAP_METHOD_WIRE: Record<HeapMethodKey, "scudo" | "windows_heap" | "go_heap"> = {
-  scudo: "scudo",
-  windowsHeap: "windows_heap",
-  goHeap: "go_heap",
-};
 
 /** The heap method key of a wire method name, ``null`` for auto / positional / unknown. */
 export function heapMethodKeyOf(method: string | null | undefined): HeapMethodKey | null {
-  const entry = Object.entries(HEAP_METHOD_WIRE).find(([, wire]) => wire === method);
-  return entry ? entry[0] as HeapMethodKey : null;
+  return isHeapWireMethod(method) ? HEAP_METHODS[method].formKey : null;
 }
 
 /** The method the form selects, as the request's ``method`` names it. */
@@ -576,15 +602,13 @@ export function methodSelectionPatch(
   method: PipelineMethod,
   form: Pick<PipelineFormValues, "bruteForce"> & HeapMethodForm,
 ): Partial<PipelineFormValues> {
-  const none = { scudo: null, windowsHeap: null, goHeap: null };
-  const heapOff = { emit: null, nsweep: null };
-  switch (method) {
-    case "scudo": return { ...none, ...heapOff, scudo: form.scudo ?? DEFAULT_SCUDO };
-    case "windows_heap": return { ...none, ...heapOff, windowsHeap: form.windowsHeap ?? DEFAULT_WINDOWS_HEAP };
-    case "go_heap": return { ...none, ...heapOff, goHeap: form.goHeap ?? DEFAULT_GO_HEAP };
-    default: return { ...none, autoMethod: method === "auto",
-      bruteForce: { ...form.bruteForce, key_sizes: DEFAULT_KEY_SIZES } };
+  const none = noHeapMethodPatch();
+  if (isHeapWireMethod(method)) {
+    const { formKey, defaultParams } = HEAP_METHODS[method];
+    return { ...none, emit: null, nsweep: null, [formKey]: form[formKey] ?? defaultParams };
   }
+  return { ...none, autoMethod: method === "auto",
+    bruteForce: { ...form.bruteForce, key_sizes: DEFAULT_KEY_SIZES } };
 }
 
 /** True when ``reduce`` differs from the defaults (a key set or removed counts). */
@@ -622,22 +646,10 @@ export function autoPositionalOptions(
 export function reductionMethodBody(
   form: HeapMethodForm & Pick<PipelineFormValues, "reduce">,
 ): Pick<PipelineRunRequest, "scudo" | "windows_heap" | "go_heap" | "reduce" | "method"> {
-  if (form.scudo) return { scudo: form.scudo };
-  if (form.windowsHeap) return { windows_heap: form.windowsHeap };
-  if (form.goHeap) return { go_heap: form.goHeap };
+  const heapBody = heapParamsBody(form);
+  if (heapBody) return heapBody;
   if (form.autoMethod === false) return { method: "positional", reduce: form.reduce };
   return { method: "auto", ...(reduceChangedFromDefaults(form.reduce) ? { reduce: form.reduce } : {}) };
-}
-
-/** The heap-method verdict partition of the current run, whichever method produced it. */
-export const selectHeapReduceSummary = (
-  s: Pick<PipelineState, "scudoSummary" | "windowsHeapSummary"> & Partial<Pick<PipelineState, "goHeapSummary">>,
-): HeapReduceSummary | null => s.scudoSummary ?? s.windowsHeapSummary ?? s.goHeapSummary ?? null;
-
-/** The heap method key a heap summary was produced by. */
-function heapMethodOfSummary(summary: HeapReduceSummary): HeapMethodKey {
-  if (isWindowsHeapSummary(summary)) return "windowsHeap";
-  return isGoHeapSummary(summary) ? "goHeap" : "scudo";
 }
 
 /**
@@ -647,12 +659,11 @@ function heapMethodOfSummary(summary: HeapReduceSummary): HeapMethodKey {
  * and only then the form (an explicit heap method, or a run still in flight).
  */
 export function selectRunHeapMethod(
-  s: Pick<PipelineState, "form" | "methodOutcome" | "scudoSummary" | "windowsHeapSummary" | "goHeapSummary">,
+  s: Pick<PipelineState, "form" | "methodOutcome" | "heapSummaryMethod">,
 ): HeapMethodKey | null {
   const effective = s.methodOutcome?.method_effective;
   if (typeof effective === "string") return heapMethodKeyOf(effective);
-  const summary = selectHeapReduceSummary(s);
-  return summary ? heapMethodOfSummary(summary) : heapMethodOf(s.form);
+  return s.heapSummaryMethod ? HEAP_METHODS[s.heapSummaryMethod].formKey : heapMethodOf(s.form);
 }
 
 const DEFAULT_FUNNEL: FunnelCounts = {
@@ -684,13 +695,13 @@ function baseRunState(): Pick<
   | "coverage"
   | "throughput"
   | "warnings"
-  | "scudoSummary"
-  | "windowsHeapSummary"
-  | "goHeapSummary"
+  | "heapSummary"
+  | "heapSummaryMethod"
   | "methodOutcome"
   | "inferredFields"
   | "escalation"
   | "emitRefusal"
+  | "emitOutcome"
   | "runVerdict"
   | "heapPolicyOutcome"
   | "reduceFloor"
@@ -721,13 +732,13 @@ function baseRunState(): Pick<
     coverage: null,
     throughput: null,
     warnings: [],
-    scudoSummary: null,
-    windowsHeapSummary: null,
-    goHeapSummary: null,
+    heapSummary: null,
+    heapSummaryMethod: null,
     methodOutcome: null,
     inferredFields: [],
     escalation: null,
     emitRefusal: null,
+    emitOutcome: null,
     runVerdict: null,
     heapPolicyOutcome: null,
     reduceFloor: null,
@@ -795,7 +806,7 @@ function pickActiveStage(stages: StageRecord[]): StageRecord | null {
  * that is missing or malformed contributes nothing (never a reset).
  */
 type RunSummaryFields =
-  | "escalation" | "emitRefusal" | "runVerdict" | "oracleSelfTest" | "heapPolicyOutcome" | "methodOutcome";
+  | "escalation" | "emitRefusal" | "emitOutcome" | "runVerdict" | "oracleSelfTest" | "heapPolicyOutcome" | "methodOutcome";
 
 /**
  * The method fields of a run summary, a submit response or a task record's
@@ -806,10 +817,15 @@ export function methodOutcome(summary: MethodOutcome | Record<string, unknown> |
   if (typeof effective !== "string" || !effective) return null;
   const source = summary?.method_source;
   const reason = summary?.method_reason;
+  const code = summary?.method_reason_code;
+  const params = summary?.method_reason_params;
   return {
     method_effective: effective,
     method_source: typeof source === "string" ? source : null,
     method_reason: typeof reason === "string" ? reason : null,
+    method_reason_code: typeof code === "string" ? code : null,
+    method_reason_params: params && typeof params === "object" && !Array.isArray(params)
+      ? (params as Record<string, unknown>) : null,
   };
 }
 
@@ -837,6 +853,11 @@ export function runSummaryPatch(
   const refusal: EmitRefusal | null | undefined = summary?.emit?.refusal;
   if (refusal && typeof refusal.code === "string") {
     patch.emitRefusal = refusal;
+  }
+  // Passed through as is when it has something ``EmitOutcomeSummary`` shows.
+  const emit = summary?.emit;
+  if (emit?.fallback || emit?.keys?.length) {
+    patch.emitOutcome = emit;
   }
   const runVerdict = summary?.run_verdict;
   if (runVerdict && typeof runVerdict === "object" && "verdict" in runVerdict) {
@@ -1011,14 +1032,12 @@ export function reducePipelineEvent(
         }
         patch.activeStageMsg = event.msg ?? "";
       }
-      if (isScudoReduceStageEnd(event)) {
-        patch.scudoSummary = event.extra;
-      }
-      if (isWindowsHeapReduceStageEnd(event)) {
-        patch.windowsHeapSummary = event.extra;
-      }
-      if (isGoHeapReduceStageEnd(event)) {
-        patch.goHeapSummary = event.extra;
+      // The summary's ``source`` names its heap method (see heapMethodOfSummarySource).
+      const heapSummaryMethod = event.stage === "search_reduce"
+        ? heapMethodOfSummarySource(event.extra?.source) : null;
+      if (heapSummaryMethod) {
+        patch.heapSummary = event.extra as HeapReduceSummary;
+        patch.heapSummaryMethod = heapSummaryMethod;
       }
       if (event.stage === "search_reduce") {
         const floor = runFloorFromStageEnd(event.extra as Record<string, unknown> | null | undefined);
@@ -1164,8 +1183,7 @@ export function reducePipelineEvent(
       }
       // An ``auto`` run that resolved to a heap method never had the stage.
       const effective = summaryPatch.methodOutcome?.method_effective;
-      const heapRun = typeof effective === "string" &&
-        (HEAP_PIPELINE_METHODS as readonly string[]).includes(effective);
+      const heapRun = isHeapWireMethod(effective);
       if (state.escalateStage === "requested") patch.escalateStage = heapRun ? null : "skipped";
       patch.status = "succeeded";
       patch.activeStagePct = 1;
@@ -1268,6 +1286,7 @@ export const usePipelineStore = create<PipelineState>()(
       lastSeq: 0,
       pcapSessions: [],
       lastRunRequest: null,
+      keyInputs: { ...EMPTY_KEY_INPUTS },
       ...baseRunState(),
 
       setStage: (stage) => set({ stage }),
@@ -1277,6 +1296,8 @@ export const usePipelineStore = create<PipelineState>()(
       updateForm: (patch) =>
         set((prev) => ({ form: { ...prev.form, ...patch } })),
       setPcapSessions: (sessions) => set({ pcapSessions: sessions }),
+      updateKeyInputs: (patch) =>
+        set((prev) => ({ keyInputs: { ...prev.keyInputs, ...patch } })),
       setTaskId: (taskId, method) =>
         set({
           taskId,
@@ -1354,6 +1375,12 @@ export const usePipelineStore = create<PipelineState>()(
       setRefineLoading: (loading) => set({ refineLoading: loading }),
       setLastRunRequest: (body) => set({ lastRunRequest: body, imageExtraction: body?.image_extraction, sweepEnabled: !!body?.nsweep,
         escalateStage: escalatesFor(body) ? "requested" : null }),
+      startRun: async (body) => {
+        const resp = await withMemoryBudgetOverride((force) => runPipeline(withForceMemory(body, force)));
+        get().setTaskId(resp.task_id, methodOutcome(resp));
+        get().setLastRunRequest(body);
+        set({ stage: "running" });
+      },
       offerForcedRerun: async (source) => {
         const { taskId, lastRunRequest } = get();
         if (!taskId || !lastRunRequest) return;

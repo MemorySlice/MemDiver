@@ -145,7 +145,8 @@ function useRefusalCapture() {
       throw err;
     }
   }, []);
-  return { refusal, clearRefusal: () => setRefusal(null), submit };
+  const clearRefusal = useCallback(() => setRefusal(null), []);
+  return { refusal, clearRefusal, submit };
 }
 
 /**
@@ -173,10 +174,19 @@ function useSynthJob(onSynthesized?: (result: Vol3SynthesizeResult) => void) {
   const { elapsedS, restart } = useElapsedSeconds(phase !== null);
   useCancelOnUnmount(phase !== null, reset);
 
-  const start = (req: Vol3SynthesizeRequest) => {
+  const clearJobOutcome = useCallback(() => {
     clearRefusal();
     setAdmitted(false);
     setJobCode(null);
+  }, [clearRefusal]);
+  /** Drop the shown result (and cancel a job in flight): the context it was built for changed. */
+  const discard = useCallback(() => {
+    reset();
+    clearJobOutcome();
+  }, [reset, clearJobOutcome]);
+
+  const start = (req: Vol3SynthesizeRequest) => {
+    clearJobOutcome();
     restart();
     // Always a job: the dialog follows it (queue, progress, cancel) instead of holding one long POST.
     return run({ ...req, async: true });
@@ -187,7 +197,7 @@ function useSynthJob(onSynthesized?: (result: Vol3SynthesizeResult) => void) {
   const failure: SynthFailure | null = state.status !== "error" || cancelledElsewhere ? null
     : refusal ?? { code: jobCode, message: state.error ?? "" };
   return {
-    phase, elapsedS, msg: state.msg, failure, start, cancel,
+    phase, elapsedS, msg: state.msg, failure, start, cancel, discard,
     result: state.status === "done" ? state.result : null,
     cancelled: state.status === "cancelled" || cancelledElsewhere,
   };
@@ -215,6 +225,16 @@ function SynthJobStatus({ phase, elapsedS, msg, onCancel }: {
       <p aria-live="polite" className="font-mono md-text-muted break-all" data-testid="synth-job-msg">{msg}</p>
     </div>
   );
+}
+
+/** Call `onChange` whenever `value` differs from the one seen on the previous render (not on mount). */
+function useOnValueChange(value: unknown, onChange: () => void) {
+  const seen = useRef(value);
+  useEffect(() => {
+    if (Object.is(seen.current, value)) return;
+    seen.current = value;
+    onChange();
+  }, [value, onChange]);
 }
 
 const SUGGEST_DEBOUNCE_MS = 400;
@@ -273,6 +293,9 @@ export function SynthesizeDialog(props: SynthesizeDialogProps) {
   const job = useSynthJob(onSynthesized);
   const busy = job.phase !== null;
   const kinds = useOracleKinds();
+  // A result built for another committed signature threshold would show a plugin
+  // that no longer matches the hunt signature: drop it without remounting.
+  useOnValueChange(props.huntSignature?.threshold, job.discard);
   // An oracle handed in (the one that proved the key) counts as chosen: a suggestion never replaces it.
   const kindTouched = useRef(props.initialOracle !== undefined);
   // The sample path the LAST suggestion filled in: a later suggestion (the first

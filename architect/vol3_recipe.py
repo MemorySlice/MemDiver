@@ -1563,16 +1563,17 @@ def _open_pointer_sources(stack: Any, paths: Sequence[str],
                           opener: Optional[Callable[..., Any]]) -> List[Any]:
     """*paths* opened on *stack*; :class:`NoPointerPathError` if one has no VMA listing."""
     from memdiver.core.dump_source import open_dump
-    from memdiver.core.module_relative import alignment_vmas
+    from memdiver.core.module_relative import process_vmas
 
     sources = [stack.enter_context((opener or open_dump)(Path(p), **(key_material or {})))
                for p in paths]
     flat = [_no_vma_listing(Path(p).name, s) for p, s in zip(paths, sources)
-            if not alignment_vmas(s)]
+            if not process_vmas(s)]
     if flat:
         raise NoPointerPathError(f"pointer paths need process memory with a VMA listing "
-                                 f"(.mdview process image views, image-extracted .msl, or "
-                                 f"minidump .msl with a module list): {flat}")
+                                 f"(.mdview process image views, native, maps-imported or "
+                                 f"image-extracted .msl with a VAS map, or minidump .msl "
+                                 f"with a module list): {flat}")
     return sources
 
 

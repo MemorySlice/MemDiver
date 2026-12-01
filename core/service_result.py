@@ -108,6 +108,20 @@ class KeyStatus:
         return {"error": self.hint, "tag_status": self.tag_status.value}
 
 
+def raise_if_source_locked(source: Any, fallback_message: Optional[str] = None) -> None:
+    """Raise ``EncryptedDumpLockedError`` when *source* cannot be decrypted.
+
+    The message is the key-status hint, or *fallback_message* when the
+    status carries no hint. This is the one locked-source check shared by
+    the engine and app surfaces.
+    """
+    from memdiver.core.service_errors import EncryptedDumpLockedError
+
+    key = KeyStatus.from_source(source)
+    if not key.decrypted:
+        raise EncryptedDumpLockedError(key.hint or fallback_message)
+
+
 @dataclass(frozen=True)
 class StatusBlock:
     """The complete non-payload status attached to a :class:`ServiceResult`."""

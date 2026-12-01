@@ -107,3 +107,11 @@ def print_goheap_funnel(result: Dict[str, Any], output: str) -> None:
           f"{_kib(nbytes)}", file=err)
     _print_funnel_rows(funnel, "slot", err)
     _print_totals_and_diagnostics(result, output, err)
+
+
+#: Each heap method's funnel printer (``app.heap_methods`` names the methods).
+FUNNEL_PRINTERS = {
+    "scudo": print_scudo_funnel,
+    "windows_heap": print_winheap_funnel,
+    "go_heap": print_goheap_funnel,
+}

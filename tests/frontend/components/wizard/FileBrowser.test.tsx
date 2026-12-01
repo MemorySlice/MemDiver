@@ -138,7 +138,7 @@ describe("FileBrowser favourites actions", () => {
     const row = await screen.findByTestId("file-browser-favourite");
     fireEvent.click(screen.getByTestId("file-browser-favourite-open"));
 
-    await waitFor(() => expect(client.browsePath).toHaveBeenCalledWith(DUMPS));
+    await waitFor(() => expect(client.browsePath).toHaveBeenCalledWith(DUMPS, false, false, expect.any(AbortSignal)));
     expect(row).toHaveTextContent(DUMPS);
   });
 
@@ -158,9 +158,9 @@ describe("FileBrowser reopens where it was", () => {
     api.getLastDir.mockResolvedValue(DUMPS);
     open();
 
-    await waitFor(() => expect(client.browsePath).toHaveBeenCalledWith(DUMPS));
+    await waitFor(() => expect(client.browsePath).toHaveBeenCalledWith(DUMPS, false, false, expect.any(AbortSignal)));
     // Not the server default: that is the whole point.
-    expect(client.browsePath).not.toHaveBeenCalledWith(undefined);
+    expect(client.browsePath).not.toHaveBeenCalledWith(undefined, false, false, expect.any(AbortSignal));
   });
 
   /**
@@ -177,7 +177,7 @@ describe("FileBrowser reopens where it was", () => {
     );
     open();
 
-    await waitFor(() => expect(client.browsePath).toHaveBeenCalledWith(undefined));
+    await waitFor(() => expect(client.browsePath).toHaveBeenCalledWith(undefined, false, false, expect.any(AbortSignal)));
     await waitFor(() =>
       expect(screen.getByTestId("file-browser-path")).toHaveValue(HOME),
     );
@@ -229,4 +229,125 @@ it("closes just the nested browser on Escape and restores its launch button focu
   expect(screen.getByRole("dialog", { name: "Storage" })).toBeInTheDocument();
   expect(onCloseParent).not.toHaveBeenCalled();
   expect(launch).toHaveFocus();
+});
+
+/**
+ * Out-of-order browse replies (Playwright, 00-first-use-upload-dir under load).
+ *
+ * The opening browse (home) and a user-started browse (a typed path) race. If
+ * the OLDER home reply lands last it must not overwrite the folder on screen —
+ * otherwise "Select This Directory" saves home.
+ */
+describe("FileBrowser superseded browse replies", () => {
+  type Deferred = { resolve: (r: BrowseResult) => void; reject: (e: unknown) => void };
+
+  /** Each browsePath call parks until the test settles it, keyed by path. */
+  function deferBrowses(): Map<string, Deferred> {
+    const pending = new Map<string, Deferred>();
+    client.browsePath.mockImplementation(
+      (path?: string) =>
+        new Promise<BrowseResult>((resolve, reject) => {
+          pending.set(path ?? HOME, { resolve, reject });
+        }),
+    );
+    return pending;
+  }
+
+  async function navigateByTyping(path: string) {
+    const bar = await screen.findByTestId("file-browser-path");
+    fireEvent.focus(bar);
+    fireEvent.change(bar, { target: { value: path } });
+    fireEvent.keyDown(bar, { key: "Enter" });
+  }
+
+  async function startRace(): Promise<Map<string, Deferred>> {
+    const pending = deferBrowses();
+    open();
+    await waitFor(() => expect(pending.has(HOME)).toBe(true));
+    await navigateByTyping(DUMPS);
+    await waitFor(() => expect(pending.has(DUMPS)).toBe(true));
+    return pending;
+  }
+
+  it("keeps the targeted folder when the older home reply arrives last", async () => {
+    const onSelect = vi.fn();
+    const pending = deferBrowses();
+    render(<FileBrowser onSelect={onSelect} onClose={vi.fn()} />);
+    await waitFor(() => expect(pending.has(HOME)).toBe(true));
+    await navigateByTyping(DUMPS);
+    await waitFor(() => expect(pending.has(DUMPS)).toBe(true));
+
+    pending.get(DUMPS)!.resolve(listing(DUMPS));
+    await waitFor(() => expect(screen.getByTestId("file-browser-path")).toHaveValue(DUMPS));
+    pending.get(HOME)!.resolve(listing(HOME));
+    // Let the stale reply's continuation run before asserting it changed nothing.
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(screen.getByTestId("file-browser-path")).toHaveValue(DUMPS);
+    fireEvent.click(screen.getByRole("button", { name: "Select This Directory" }));
+    expect(onSelect).toHaveBeenCalledWith(DUMPS);
+  });
+
+  it("does not surface an error from a superseded request", async () => {
+    const pending = await startRace();
+
+    pending.get(DUMPS)!.resolve(listing(DUMPS));
+    await waitFor(() => expect(screen.getByTestId("file-browser-path")).toHaveValue(DUMPS));
+    pending.get(HOME)!.reject(new Error("network down"));
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(screen.queryByText(/could not|error/i)).not.toBeInTheDocument();
+    expect(screen.getByTestId("file-browser-path")).toHaveValue(DUMPS);
+  });
+
+  it("ignores a superseded reply carrying a server error", async () => {
+    const pending = await startRace();
+
+    pending.get(DUMPS)!.resolve(listing(DUMPS));
+    await waitFor(() => expect(screen.getByTestId("file-browser-path")).toHaveValue(DUMPS));
+    pending.get(HOME)!.resolve({ ...listing(HOME), error: "stale-home-error" } as BrowseResult);
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(screen.queryByText("stale-home-error")).not.toBeInTheDocument();
+  });
+
+  it("keeps a path typed while the opening browse was in flight, so Enter still browses it", async () => {
+    const pending = deferBrowses();
+    open();
+    await waitFor(() => expect(pending.has(HOME)).toBe(true));
+    const bar = await screen.findByTestId("file-browser-path");
+    fireEvent.focus(bar);
+    fireEvent.change(bar, { target: { value: DUMPS } });
+
+    pending.get(HOME)!.resolve(listing(HOME));
+    // The home listing rendering proves the reply was applied before Enter.
+    await waitFor(() => expect(screen.getByRole("button", { name: "Select This Directory" })).toBeEnabled());
+    expect(bar).toHaveValue(DUMPS);
+
+    fireEvent.keyDown(bar, { key: "Enter" });
+    await waitFor(() => expect(pending.has(DUMPS)).toBe(true));
+  });
+
+  it("still applies the home reply when it is the newest request", async () => {
+    const pending = deferBrowses();
+    open();
+    await waitFor(() => expect(pending.has(HOME)).toBe(true));
+    pending.get(HOME)!.resolve(listing(HOME));
+
+    await waitFor(() => expect(screen.getByTestId("file-browser-path")).toHaveValue(HOME));
+  });
+
+  it("drops a reply that lands after the dialog unmounted", async () => {
+    const pending = deferBrowses();
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { unmount } = render(<FileBrowser onSelect={vi.fn()} onClose={vi.fn()} />);
+    await waitFor(() => expect(pending.has(HOME)).toBe(true));
+    unmount();
+
+    pending.get(HOME)!.resolve(listing(HOME));
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(errorSpy).not.toHaveBeenCalled();
+    errorSpy.mockRestore();
+  });
 });

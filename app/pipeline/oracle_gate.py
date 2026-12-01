@@ -10,7 +10,6 @@ called again once it is known to be unusable.
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional
 
@@ -20,11 +19,10 @@ REFUSAL_ORACLE_UNHEALTHY = "pipeline.emit.oracle_unhealthy"
 
 def oracle_gate_record(hits_path: Optional[Path]) -> Optional[Dict[str, Any]]:
     """Return the ``oracle_self_test`` summary entry for a refused sweep, else None."""
-    if hits_path is None:
-        return None
-    try:
-        payload = json.loads(Path(hits_path).read_text())
-    except (OSError, ValueError):
+    from memdiver.app.pipeline.escalation_hits import read_hits
+
+    payload = read_hits(hits_path)
+    if payload is None:
         return None
     if payload.get("inconclusive_reason") != "oracle":
         return None

@@ -13,10 +13,10 @@ on the allocator and live here. Refusal codes are namespaced per method
 
 from __future__ import annotations
 
+import logging
 from collections import Counter
-from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from memdiver.core.service_errors import (
     CapabilityError,
@@ -25,7 +25,12 @@ from memdiver.core.service_errors import (
     UnsupportedFormatError,
 )
 
+from ._pipeline_common import _dump_json, _ensure_dir
+from ._progress import _emit, _experiment_check_cancelled
+from .heap_methods import MethodLabels
 from .tools_consensus import _single_cohort
+
+logger = logging.getLogger("memdiver.app.heap_block_reduce")
 
 __all__ = [
     "CANDIDATES_FILENAME",
@@ -43,6 +48,15 @@ __all__ = [
     "translate_regions",
     "count_windows",
     "stage_end_extra",
+    "summary_with_method",
+    "BUDGET_SUGGESTIONS",
+    "ReduceStage",
+    "reference_regions",
+    "verified_block_regions",
+    "not_judged_record",
+    "consensus_record",
+    "totals_record",
+    "write_candidates",
 ]
 
 #: Name of the artifact written into ``output_dir`` -- the same file name
@@ -59,22 +73,12 @@ SKIP_NOT_CONTIGUOUS = "not_contiguous"
 SKIP_BYTES_MISMATCH = "bytes_mismatch"
 SKIP_REASONS = (SKIP_NOT_CAPTURED, SKIP_NOT_CONTIGUOUS, SKIP_BYTES_MISMATCH)
 
-
-@dataclass(frozen=True)
-class MethodLabels:
-    """How one heap-block method names itself in refusals.
-
-    ``prefix`` namespaces the refusal codes (``<prefix>.too_few_dumps``);
-    ``title`` is the method's name in prose ("the Scudo method");
-    ``msl_reason`` says why it reads native ``.msl`` dumps only.
-    """
-
-    prefix: str
-    title: str
-    msl_reason: str
-
-    def code(self, name: str) -> str:
-        return f"{self.prefix}.{name}"
+#: What an over-budget refusal suggests. No region filter among these: a heap
+#: method refuses one.
+BUDGET_SUGGESTIONS = (
+    "use fewer dumps, raise MEMDIVER_MEMORY_BUDGET_MB / max_rss_mb, or pass "
+    "force to override."
+)
 
 
 # --------------------------------------------------------------------------
@@ -266,6 +270,23 @@ def count_windows(regions: Sequence[Dict[str, Any]], key_sizes: Sequence[int],
                for r in regions)
 
 
+def summary_with_method(summary: Mapping[str, Any], method: str,
+                        method_record: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
+    """*summary* carrying the run's method record, so ``candidates.json`` does.
+
+    *method_record* is the run's ``method_effective`` / ``method_source`` /
+    ``method_reason`` (:data:`memdiver.app.pipeline_method.METHOD_FIELDS`) when
+    a caller resolved the method (``auto`` -> this one); unset, a stand-alone
+    call records *method* as explicitly requested. The producer writes the file
+    once with it, so no caller re-stamps (and re-hashes) the artifact, and the
+    returned summary still mirrors ``candidates.json`` minus its regions.
+    """
+    from .pipeline_method import explicit_method_record, with_method_record
+
+    record = method_record if method_record else explicit_method_record(method)
+    return with_method_record(summary, record)
+
+
 def stage_end_extra(summary: Dict[str, Any], *extra_keys: str) -> Dict[str, Any]:
     """The summary a live surface needs, without its unbounded detail.
 
@@ -292,3 +313,141 @@ def stage_end_extra(summary: Dict[str, Any], *extra_keys: str) -> Dict[str, Any]
     }
     out.update({key: summary[key] for key in extra_keys})
     return out
+
+
+# --------------------------------------------------------------------------
+# The producer skeleton: stage events, the reference read, the artifact
+# --------------------------------------------------------------------------
+
+
+class ReduceStage:
+    """The ``search_reduce`` stage stream and cooperative cancellation of one producer.
+
+    ``on_progress`` / ``is_cancelled`` are the optional surface hooks every
+    heap producer takes; unset, every call here is a no-op.
+    """
+
+    def __init__(self, on_progress: Optional[Callable[..., None]],
+                 is_cancelled: Optional[Callable[[], bool]]) -> None:
+        self.on_progress = on_progress
+        self._is_cancelled = is_cancelled
+
+    def check_cancelled(self) -> None:
+        _experiment_check_cancelled(self._is_cancelled, self.on_progress)
+
+    def progress(self, sub_stage: str, pct: float, msg: str) -> None:
+        _emit(self.on_progress, "progress", stage=f"search_reduce:{sub_stage}",
+              pct=pct, msg=msg)
+
+    def start(self, msg: str) -> None:
+        """Open the stage, then honour a cancel that arrived before it."""
+        _emit(self.on_progress, "stage_start", stage="search_reduce", pct=0.0, msg=msg)
+        self.check_cancelled()
+
+    def dump_scanned_hook(
+        self, *, estimate: Callable[[Sequence[Any], int], Any],
+        force_memory: Optional[bool], sub_stage: str, share: float, message: str,
+    ) -> Callable[[int, int, Sequence[Any]], None]:
+        """The engine's ``on_dump_scanned`` callback.
+
+        After the first dump real block counts exist and most of the peak does
+        not, so the memory budget is checked there (``force_memory`` ``None``
+        applies no gate). The scan is the slow part, so it gets ``share`` of the
+        stage's bar. ``message`` is formatted with ``done`` and ``total``.
+        """
+        def hook(done: int, total: int, items: Sequence[Any]) -> None:
+            from memdiver.core.memory_budget import check_budget
+
+            self.check_cancelled()
+            if done == 1 and force_memory is not None:
+                check_budget(estimate(items, total), force=force_memory,
+                             suggestions=BUDGET_SUGGESTIONS)
+            self.progress(sub_stage, share * done / total,
+                          message.format(done=done, total=total))
+        return hook
+
+
+def reference_regions(
+    reference_path: str, key_material: Mapping[str, Any],
+    on_source: Optional[Callable[[Any], None]],
+    to_regions: Callable[[Any], Tuple[List[Dict[str, Any]], Counter]],
+) -> Tuple[List[Dict[str, Any]], Counter, int]:
+    """``(regions, skipped, dump_len)``: *to_regions* over the opened reference.
+
+    ``on_source`` sees the opened reference first (the CLI reports AEAD tag
+    status through it); ``dump_len`` is its flat ``"vas"`` size.
+    """
+    from memdiver.core.dump_source import open_dump
+
+    with open_dump(Path(reference_path), **key_material) as source:
+        if on_source is not None:
+            on_source(source)
+        regions, skipped = to_regions(source)
+        return regions, skipped, source.size_for("vas")
+
+
+def verified_block_regions(
+    kept: Sequence[Any], reference_path: str, labels: MethodLabels,
+) -> Callable[[Any], Tuple[List[Dict[str, Any]], Counter]]:
+    """A :func:`reference_regions` reader: refuse a truncated reference, then translate."""
+    def to_regions(source: Any) -> Tuple[List[Dict[str, Any]], Counter]:
+        refuse_truncated(source, reference_path, labels)
+        return translate_regions(source, kept)
+    return to_regions
+
+
+def not_judged_record(verdicts: Sequence[Any], missing_verdict: str) -> Dict[str, Any]:
+    """The reference's blocks absent from another dump: never compared."""
+    missing = [v for v in verdicts if v.verdict == missing_verdict]
+    return {
+        "chunks": len(missing),
+        "bytes": sum(v.length for v in missing),
+        "signatures": sorted({v.chunk.sig for v in missing}),
+    }
+
+
+def consensus_record(consensus: Any, method: str, version: str) -> Dict[str, Any]:
+    """The ``consensus`` block of ``candidates.json``."""
+    return {
+        "method": method,
+        "version": version,
+        "aligned_rows": len(consensus.signatures),
+        "ambiguous_signatures": len(consensus.ambiguous),
+        "missing_signatures": len(consensus.missing),
+        "empty_signatures": len(consensus.empty),
+    }
+
+
+def totals_record(regions: Sequence[Dict[str, Any]], sizes: Sequence[int],
+                  dump_len: int) -> Dict[str, Any]:
+    """The ``totals`` block: regions, bytes and the stride-1 window estimate."""
+    return {
+        "regions": len(regions),
+        "bytes": sum(r["length"] for r in regions),
+        "key_sizes": list(sizes),
+        "stride": ESTIMATE_STRIDE,
+        "windows": count_windows(regions, sizes, dump_len),
+    }
+
+
+def write_candidates(
+    summary: Mapping[str, Any], regions: Sequence[Dict[str, Any]], *,
+    output_dir: str, method: str, method_record: Optional[Mapping[str, Any]],
+    stage: ReduceStage, log_tag: str, extra_keys: Sequence[str] = (),
+) -> Dict[str, Any]:
+    """Write ``candidates.json`` once, close the stage and return the run summary.
+
+    The summary carries the method record (:func:`summary_with_method`); the
+    return value is that summary plus ``candidates_path`` and ``num_regions``.
+    """
+    candidates_path = _ensure_dir(Path(output_dir)) / CANDIDATES_FILENAME
+    summary = summary_with_method(summary, method, method_record)
+    _dump_json({**summary, "regions": regions}, candidates_path)
+    totals = summary["totals"]
+    logger.info("search-reduce[%s]: %d region(s), %d bytes, %d window(s) -> %s",
+                log_tag, totals["regions"], totals["bytes"], totals["windows"],
+                candidates_path)
+    _emit(stage.on_progress, "stage_end", stage="search_reduce", pct=1.0,
+          msg=f"{len(regions)} regions", extra=stage_end_extra(summary, *extra_keys))
+    return {**summary, "candidates_path": str(candidates_path),
+            "num_regions": len(regions)}

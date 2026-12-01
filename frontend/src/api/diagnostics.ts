@@ -98,6 +98,46 @@ export function classificationBasisDetails(
  */
 export const PRIVATE_MEMORY_NOT_COMPARABLE = "alignment.private_memory_not_comparable";
 
+/**
+ * `details.remedy_code` values of a `PRIVATE_MEMORY_NOT_COMPARABLE` warning that
+ * the UI words itself: `heap_method` outside a pipeline run
+ * (`core.private_memory_alignment`), the others chosen from a pipeline run's
+ * method record (`app.pipeline.private_memory_remedy`).
+ */
+export const PRIVATE_MEMORY_REMEDY_CODES: readonly string[] = [
+  "heap_method", "explicit_positional", "positional_options", "no_heap_method",
+];
+
+/** A remedy to render: an i18n key under `diagnostics:` with its params, or server text. */
+export type PrivateMemoryRemedy =
+  | { key: string; params: Record<string, string> }
+  | { text: string };
+
+function remedyParams(value: unknown): Record<string, string> {
+  const raw = value && typeof value === "object" ? (value as Record<string, unknown>) : {};
+  const params: Record<string, string> = {};
+  if (Array.isArray(raw.options)) {
+    params.options = raw.options.filter((o): o is string => typeof o === "string").join(", ");
+  }
+  if (typeof raw.reason === "string") params.reason = raw.reason;
+  return params;
+}
+
+/**
+ * The remedy of a `PRIVATE_MEMORY_NOT_COMPARABLE` warning, keyed by its
+ * `details.remedy_code`. An unknown code falls back to the server's
+ * `details.remedy`; no code at all (an older server) to the generic advice.
+ */
+export function privateMemoryRemedy(diagnostic: Pick<Diagnostic, "details">): PrivateMemoryRemedy {
+  const details = diagnostic.details ?? {};
+  const code = details.remedy_code;
+  if (typeof code === "string" && PRIVATE_MEMORY_REMEDY_CODES.includes(code)) {
+    return { key: `privateMemoryRemedies.${code}`, params: remedyParams(details.remedy_params) };
+  }
+  if (typeof code === "string" && typeof details.remedy === "string") return { text: details.remedy };
+  return { key: "privateMemoryRemedies.default", params: {} };
+}
+
 /** Codes with a dedicated banner of their own; the generic list skips them. */
 const CODES_WITH_OWN_BANNER: ReadonlySet<string> = new Set([CLASSIFICATION_BASIS_MIXED]);
 

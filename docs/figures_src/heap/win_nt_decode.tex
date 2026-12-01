@@ -23,8 +23,9 @@
     56/md meta, 0d/md meta, 6b/md meta, d4/md meta}
   \mdByteStrip{msk}{0}{-0.85}{3a/md plain, 7c/md plain, 91/md plain, e2/md plain,
     55/md plain, 0d/md plain, 6b/md plain, c4/md plain}
-  \mdByteStrip{dec}{0}{-1.7}{04/md user, 00/md user, 01/md user, 05/md user,
-    03/md user, 00/md user, 00/md user, 10/md user}
+  % decoded bytes are still header fields (md meta), not user data
+  \mdByteStrip{dec}{0}{-1.7}{04/md meta, 00/md meta, 01/md meta, 05/md meta,
+    03/md meta, 00/md meta, 00/md meta, 10/md meta}
   \node[win row] at (-0.15, 0.25) {stored at \texttt{e+8}};
   \node[win row] at (-0.15, -0.6) {$\oplus$ mask = \texttt{\_HEAP+0x88}};
   \node[win row] at (-0.15, -1.45) {decoded};
@@ -49,10 +50,11 @@
      segment walk by name; there is no resync.};
 
   % ---------------- (b) LFH block header ----------------
-  \begin{scope}[yshift=-5.4cm]
+  % (b) sits just under (a)'s field braces (its lowest content), no empty band
+  \begin{scope}[yshift=-4.35cm]
   \node[md title, anchor=south west] at (-3.6, 1.0)
     {(b) LFH block header: SubSegmentCode (u32 at \texttt{e+8}) and UnusedBytes (\texttt{e+0xF})};
-  \node[md box, anchor=west, font=\sffamily\scriptsize, align=left] (terms) at (-3.6, -0.55) {%
+  \node[md box, anchor=north west, font=\sffamily\scriptsize, align=left] (terms) at (-3.6, 0.6) {%
     \begin{tabular}{@{}r@{\ \ }l@{\ \ }l@{}}
       & \texttt{0x6B5091AA} & stored SubSegmentCode\\
       $\oplus$ & \texttt{K} & RtlpLFHKey (recovered, next figure)\\
@@ -68,11 +70,11 @@
      and block position reproduce the stored word exactly
      (\texttt{header\_ok}), so the headers can vote between two key
      candidates.};
-  \mdByteStrip{ub}{0.1}{-2.6}{90/md meta}
+  \mdByteStrip{ub}{0.1}{-2.15}{90/md meta}
   \node[md label, anchor=west, align=left] at ($(ub-1.east)+(0.2,0)$)
     {UnusedBytes \texttt{0x90} = \texttt{0x80|0x10}:\\busy, 16 unused bytes;\\
      requested = stride $-$ 16 = 64;\\\texttt{0x80} alone = free};
-  \node[win row] at (-0.05, -2.35) {\texttt{e+0xF}};
+  \node[win row] at (-0.05, -1.9) {\texttt{e+0xF}};
   \end{scope}
 \end{tikzpicture}
 \end{document}

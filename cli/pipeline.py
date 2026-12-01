@@ -5,12 +5,13 @@ Use stderr for progress and diagnostics when a stage reports them.
 """
 
 import argparse
+import functools
 import json
 import logging
 import os
 import sys
 from pathlib import Path
-from typing import Any, Dict, Optional, Sequence
+from typing import TYPE_CHECKING, Any, Dict, Optional, Sequence
 
 from memdiver.app.vocabulary import DEFAULT_CANDIDATE_ORDER
 from memdiver.core.service_errors import CapabilityError, ErrorCategory
@@ -29,6 +30,9 @@ from ._search_reduce_heap import (attach_reduce_heap, effective_allocator, heap_
 from ._consensus_options import consensus_regime_kwargs
 from .consensus import _load_welford_session
 from .heap_report import report_candidate_heap, report_locate_key_heap
+
+if TYPE_CHECKING:
+    from memdiver.app.heap_methods import HeapMethodSpec
 
 logger = logging.getLogger("memdiver.cli")
 
@@ -92,27 +96,134 @@ def _cmd_search_reduce(args: argparse.Namespace) -> int:
     * a Go heap collect session (``consensus-begin --allocator go_heap``) ->
       pair Go heap slots by span / anchor / signature across separately started
       processes (:func:`app.goheap_reduce.search_reduce_go_heap`).
+    * a heap-auto collect session (``consensus-begin --allocator auto``
+      without ``--size``) -> the heap method is picked from the collected
+      dumps (:func:`app.pipeline_method.detect_heap_method`) and the session is
+      reduced as that method's session; no heap method -> refused
+      (``consensus.no_heap_method``).
 
     All write the identical ``candidates.json`` contract, so the command's CLI
-    surface (``--state --reference-dump -o``) is the same for every pipeline.
+    surface (``--state --reference-dump -o``) is the same for every pipeline. A
+    collect session's ``candidates.json`` also records the heap method it was
+    reduced with (``method_effective`` / ``method_source`` / ``method_reason``,
+    :func:`app.pipeline_method.with_method_record`): ``auto`` + the detector's
+    reason for a heap-auto session, ``explicit`` + ``requested`` otherwise.
     """
-    from .consensus import (
-        STATE_MODE_GOHEAP,
-        STATE_MODE_SCUDO,
-        STATE_MODE_WINHEAP,
-        _load_consensus_state,
-    )
+    from .consensus import _load_consensus_state
 
     # A contradictory flag pair is refused before any work, whatever the session.
     allocator = effective_allocator(args)
     mode, state = _load_consensus_state(Path(args.state))
-    if mode == STATE_MODE_SCUDO:
-        return _search_reduce_scudo(args, state)
-    if mode == STATE_MODE_WINHEAP:
-        return _search_reduce_windows_heap(args, state)
-    if mode == STATE_MODE_GOHEAP:
-        return _search_reduce_go_heap(args, state)
+    reducer = _collect_session_reducers().get(mode)
+    if reducer is not None:
+        return reducer(args, state)
     return _search_reduce_generic(args, allocator)
+
+
+def _collect_session_reducers() -> Dict[str, Any]:
+    """The search-reduce handler of each collect-session mode.
+
+    A heap method's collect-session mode is its name (``app.heap_methods``),
+    so every heap method gets the one session handler; heap-auto picks one.
+    """
+    from memdiver.app.heap_methods import HEAP_METHODS
+
+    from .consensus import STATE_MODE_HEAP_AUTO
+
+    reducers: Dict[str, Any] = {
+        spec.name: functools.partial(_search_reduce_heap_session, spec)
+        for spec in HEAP_METHODS}
+    reducers[STATE_MODE_HEAP_AUTO] = _search_reduce_heap_auto
+    return reducers
+
+
+#: A heap-auto session whose dumps fit no heap method.
+NO_HEAP_METHOD_CODE = "consensus.no_heap_method"
+
+
+def _search_reduce_heap_auto(args: argparse.Namespace, state: dict) -> int:
+    """Reduce a heap-auto collect session as the heap method its dumps fit.
+
+    The method is picked now, when every dump is known, by the same detector
+    ``pipeline run --method auto`` uses (with ``--reference-dump`` as the
+    reference and the ``--key-file``/``--passphrase``/``--kem-key-file`` key
+    material, so an encrypted cohort is probed decrypted), printed to stderr, and the session is then reduced by that
+    method's own handler exactly as a session begun with that allocator.
+    An encrypted cohort, or a Scudo heap without the named primary mapping, is
+    reduced as the Scudo session it was before heap-auto
+    (:func:`_search_reduce_scudo_fallback`); any other cohort that fits no heap
+    method is refused (``consensus.no_heap_method``). The choice is recorded in candidates.json with ``method_source`` ``auto``.
+    """
+    from memdiver.app.pipeline_method import (
+        METHOD_POSITIONAL,
+        auto_method_record,
+        detect_heap_method,
+    )
+
+    key_material = _key_material_from_args(args)
+    found = detect_heap_method(list(state.get("dump_paths") or []), args.reference_dump,
+                               key_material=key_material if any(key_material.values()) else None)
+    method = found["method"]
+    if method == METHOD_POSITIONAL:
+        if found.get("reason_code") in _scudo_fallback_reasons():
+            return _search_reduce_scudo_fallback(args, state, found)
+        raise _no_heap_method_error(found["reason"])
+    print(f"memdiver: heap method {method} (auto): {found['reason']}", file=sys.stderr)
+    return _collect_session_reducers()[method](
+        args, {**state, "allocator": method}, auto_method_record(found))
+
+
+def _no_heap_method_error(reason: str) -> CapabilityError:
+    """The ``consensus.no_heap_method`` refusal of a heap-auto session."""
+    return CapabilityError(
+        f"no heap method fits this session's dumps: {reason}. Re-run "
+        "consensus-begin with --size (the generic positional pipeline) or with "
+        "a forced allocator (--allocator scudo).",
+        category=ErrorCategory.PRECONDITION, code=NO_HEAP_METHOD_CODE,
+        details={"reason": reason})
+
+
+def _scudo_fallback_reasons() -> tuple:
+    """Detector refusals the Scudo session (before heap-auto) still handled.
+
+    It detects the allocator on the reference opened WITH key material, and its
+    Scudo probe also accepts a primary found via anonymous mappings.
+    """
+    from memdiver.app.pipeline_method import (
+        REASON_ENCRYPTED,
+        REASON_NO_HEAP_FITS,
+        REASON_SCUDO_MIXED_COHORT,
+    )
+
+    return (REASON_ENCRYPTED, REASON_NO_HEAP_FITS, REASON_SCUDO_MIXED_COHORT)
+
+
+def _search_reduce_scudo_fallback(args: argparse.Namespace, state: dict,
+                                  found: Dict[str, Any]) -> int:
+    """Reduce a heap-auto session as the Scudo session it was before heap-auto.
+
+    The key-less detector found no heap method for a reason the Scudo session
+    resolves itself (an encrypted cohort, a Scudo heap without the named
+    ``[anon:scudo:primary]`` mapping): the Scudo producer detects the allocator
+    on the decrypted reference (``allocator="auto"``). A reference that is not
+    Scudo there is refused as ``consensus.no_heap_method`` with both reasons.
+    """
+    from memdiver.app.pipeline_method import METHOD_SCUDO, auto_method_record
+    from memdiver.app.tools_pipeline_android import WRONG_ALLOCATOR_CODE
+
+    from .consensus import STATE_MODE_SCUDO
+
+    reason = ("fell back to Scudo detection with key material (the key-less "
+              f"probe found: {found['reason']})")
+    print(f"memdiver: heap method {METHOD_SCUDO} (auto): {reason}", file=sys.stderr)
+    record = auto_method_record({"method": METHOD_SCUDO, "reason": reason})
+    try:
+        return _collect_session_reducers()[STATE_MODE_SCUDO](
+            args, {**state, "allocator": "auto"}, record)
+    except CapabilityError as exc:
+        if exc.code != WRONG_ALLOCATOR_CODE:
+            raise
+        raise _no_heap_method_error(f"{found['reason']}; {exc}") from exc
 
 
 def _search_reduce_generic(args: argparse.Namespace, allocator: str) -> int:
@@ -206,40 +317,24 @@ def _warn_ignored_positional_flags(args: argparse.Namespace,
               file=sys.stderr)
 
 
-def _search_reduce_scudo(args: argparse.Namespace, state: dict) -> int:
-    """Reduce an Android Scudo collect session to candidates.json.
+def _search_reduce_heap_session(spec: "HeapMethodSpec", args: argparse.Namespace, state: dict,
+                                method_record: Optional[Dict[str, Any]] = None) -> int:
+    """Reduce a heap-method collect session (Scudo, Windows or Go heap) to candidates.json.
 
-    Feeds the paths collected by consensus-add to the Scudo chunk-consensus
-    producer, which resolves the allocator from the session (``scudo`` forces,
-    ``auto`` detects Scudo on the reference via memdiver's allocator detection),
-    relays the written candidates.json to --output and prints the funnel. A
-    refusal propagates as a CapabilityError to the dispatcher's backstop.
+    Feeds the paths collected by consensus-add to *spec*'s producer
+    (``app.heap_methods``), relays the written candidates.json to --output and
+    prints the method's funnel. *method_record* is written into the file; unset,
+    the producer records its own method as explicitly requested. A Scudo
+    session also hands its recorded allocator on (``scudo`` forces, ``auto``
+    detects Scudo on the reference). A refusal propagates as a CapabilityError
+    to the dispatcher's backstop.
     """
-    import tempfile
+    from ._scudo_report import FUNNEL_PRINTERS
 
-    from memdiver.app.tools_pipeline_android import search_reduce_android
-
-    from ._scudo_report import print_scudo_funnel
-
-    _warn_ignored_positional_flags(args)
-    key_sizes = _collect_key_sizes(args)
-    dump_paths = [str(p) for p in (state.get("dump_paths") or [])]
-    with tempfile.TemporaryDirectory() as scratch:
-        result = search_reduce_android(
-            dump_paths=dump_paths,
-            reference_path=args.reference_dump,
-            output_dir=scratch,
-            key_sizes=key_sizes,
-            key_file=args.key_file,
-            passphrase=args.passphrase,
-            kem_key_file=args.kem_key_file,
-            allocator=state.get("allocator", "auto"),
-            mixed_ok=getattr(args, "mixed_ok", False),
-            on_source=_warn_tag_status,
-        )
-        payload = json.loads(Path(result["candidates_path"]).read_text())
-    _write_output(payload, args.output)
-    print_scudo_funnel(result, args.output)
+    _warn_ignored_positional_flags(args, spec.session_label)
+    allocator = state.get("allocator", "auto") if spec.forwards_session_allocator else "auto"
+    result = _run_heap_block_session(spec.producer(), args, state, allocator, method_record)
+    FUNNEL_PRINTERS[spec.name](result, args.output)
     return 0
 
 
@@ -251,49 +346,14 @@ def _collect_key_sizes(args: argparse.Namespace) -> list:
     return list(raw_sizes)
 
 
-def _search_reduce_windows_heap(args: argparse.Namespace, state: dict) -> int:
-    """Reduce a Windows heap collect session to candidates.json.
-
-    The Windows twin of :func:`_search_reduce_scudo`: the paths collected by
-    consensus-add go to the heap-block producer (the parsers detect segment /
-    NT heap), the written candidates.json is relayed to --output and the funnel
-    is printed. A refusal propagates as a CapabilityError to the backstop.
-    """
-    from memdiver.app.tools_pipeline_windows import search_reduce_windows_heap
-
-    from ._scudo_report import print_winheap_funnel
-
-    _warn_ignored_positional_flags(args, "Windows heap")
-    result = _run_heap_block_session(search_reduce_windows_heap, args, state)
-    print_winheap_funnel(result, args.output)
-    return 0
-
-
-def _search_reduce_go_heap(args: argparse.Namespace, state: dict) -> int:
-    """Reduce a Go heap collect session to candidates.json.
-
-    The Go twin of :func:`_search_reduce_windows_heap`: the collected paths go
-    to the heap-slot producer, the written candidates.json is relayed to
-    --output and the funnel is printed. A refusal propagates as a
-    CapabilityError to the backstop.
-    """
-    from memdiver.app.goheap_reduce import search_reduce_go_heap
-
-    from ._scudo_report import print_goheap_funnel
-
-    _warn_ignored_positional_flags(args, "Go heap")
-    result = _run_heap_block_session(search_reduce_go_heap, args, state)
-    print_goheap_funnel(result, args.output)
-    return 0
-
-
-def _run_heap_block_session(producer: Any, args: argparse.Namespace,
-                            state: dict) -> Dict[str, Any]:
+def _run_heap_block_session(producer: Any, args: argparse.Namespace, state: dict,
+                            allocator: str,
+                            method_record: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     """Run a heap-block producer over a collect session; relay candidates.json.
 
     The producer writes into a scratch directory; its ``candidates.json`` is
-    copied to ``--output`` and the producer's result is returned for the
-    funnel printer.
+    copied to ``--output`` (the producer wrote *method_record* into it) and the
+    producer's result is returned for the funnel printer.
     """
     import tempfile
 
@@ -307,8 +367,10 @@ def _run_heap_block_session(producer: Any, args: argparse.Namespace,
             key_file=args.key_file,
             passphrase=args.passphrase,
             kem_key_file=args.kem_key_file,
+            allocator=allocator,
             mixed_ok=getattr(args, "mixed_ok", False),
             on_source=_warn_tag_status,
+            method_record=method_record,
         )
         payload = json.loads(Path(result["candidates_path"]).read_text())
     _write_output(payload, args.output)
@@ -366,22 +428,41 @@ def _cmd_analyze_candidates(args: argparse.Namespace) -> int:
     return 0
 
 
+#: The brute-force ``--state`` refusal ``(code, message)`` of a heap-auto
+#: session, shaped like a heap method's (``app.heap_methods``) so
+#: :func:`_refuse_scudo_session_as_state` treats it alike. The session's method
+#: is not known until search-reduce, so the message names the session.
+_HEAP_AUTO_PLUGIN_REFUSAL = (
+    "consensus.heap_auto_plugin_unsupported",
+    "Volatility 3 plugin generation is not supported yet with a heap-auto "
+    "session (consensus-begin --allocator auto: Windows heap, Go heap or "
+    "Scudo, picked at search-reduce). A plugin is built from the per-byte "
+    "variance around a hit, and these methods compare whole heap blocks "
+    "across processes instead of byte positions, so that data is not "
+    "available.")
+
+
+def _session_plugin_refusal(mode: str) -> "Optional[tuple[str, str]]":
+    """``(code, message)`` refusing a plugin for collect-session *mode*, if any."""
+    from memdiver.app.heap_methods import find_heap_method
+
+    from .consensus import STATE_MODE_HEAP_AUTO
+
+    if mode == STATE_MODE_HEAP_AUTO:
+        return _HEAP_AUTO_PLUGIN_REFUSAL
+    spec = find_heap_method(mode)
+    return (spec.plugin_code, spec.plugin_message) if spec is not None else None
+
+
 def _refuse_scudo_session_as_state(state_path: Optional[str]) -> None:
     """Refuse a collect session as ``brute-force --state`` before the search runs.
 
-    ``--state`` attaches the variance a plugin is built from, which a Scudo or
-    Windows heap session does not have, so the search would run and lead
-    nowhere. A state this cannot read keeps its old treatment: one warning per
-    hit.
+    ``--state`` attaches the variance a plugin is built from, which a Scudo,
+    Windows heap, Go heap or heap-auto session does not have, so the search
+    would run and lead nowhere. A state this cannot read keeps its old
+    treatment: one warning per hit.
     """
-    from memdiver.app import goheap_reduce, tools_pipeline_android, tools_pipeline_windows
-
-    from .consensus import (
-        STATE_MODE_GOHEAP,
-        STATE_MODE_SCUDO,
-        STATE_MODE_WINHEAP,
-        _load_consensus_state,
-    )
+    from .consensus import _load_consensus_state
 
     if not state_path:
         return
@@ -389,14 +470,12 @@ def _refuse_scudo_session_as_state(state_path: Optional[str]) -> None:
         mode, _state = _load_consensus_state(Path(state_path))
     except (OSError, ValueError, CapabilityError):
         return
-    method = {STATE_MODE_SCUDO: tools_pipeline_android,
-              STATE_MODE_WINHEAP: tools_pipeline_windows,
-              STATE_MODE_GOHEAP: goheap_reduce}.get(mode)
-    if method is not None:
+    refusal = _session_plugin_refusal(mode)
+    if refusal is not None:
+        code, message = refusal
         raise CapabilityError(
-            f"{method.PLUGIN_UNSUPPORTED_MESSAGE} Run brute-force without --state to "
-            "verify the candidates.",
-            category=ErrorCategory.INVALID_INPUT, code=method.PLUGIN_UNSUPPORTED_CODE)
+            f"{message} Run brute-force without --state to verify the candidates.",
+            category=ErrorCategory.INVALID_INPUT, code=code)
 
 
 def _cmd_brute_force(args: argparse.Namespace) -> int:

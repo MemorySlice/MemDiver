@@ -148,8 +148,8 @@ def world(monkeypatch):
         state["opened"].append(pid)  # type: ignore[attr-defined]
         proc = state["procs"][int(path.split("/")[-1].split(".")[0])]  # type: ignore[index]
         indexed = IndexedMember.of(proc.member())
-        yield indexed.member, indexed.index
-    monkeypatch.setattr(dp, "open_member", opener)
+        yield (indexed.member, indexed.index), lambda: None     # no thread registers
+    monkeypatch.setattr(dp, "open_learner", opener)
     return state
 
 
@@ -251,7 +251,7 @@ def test_an_unreadable_learner_keeps_the_no_common_key_refusal(world, monkeypatc
     def missing(pid, path):
         raise FileNotFoundError(path)
         yield  # pragma: no cover
-    monkeypatch.setattr(dp, "open_member", missing)
+    monkeypatch.setattr(dp, "open_learner", missing)
     synthesis = _run(sources=["keyscan"], synthesize=True)["synthesis"]
     assert synthesis["code"] == "discover.no_common_key"
     assert "/views/21.mdview" in synthesis["pointer_path"]["reason"]
@@ -268,7 +268,7 @@ def test_an_input_that_rank_pairs_today_gives_exactly_todays_result(world, monke
 
     def never(pid, path):
         raise AssertionError("rank pairing must not open a learner for pointer paths")
-    monkeypatch.setattr(dp, "open_member", never)
+    monkeypatch.setattr(dp, "open_learner", never)
     out = _run(sources=["keyscan"], synthesize=True)
     assert out["key_slots"] == [{
         "slot": "enc@r1+32/32", "rank": 1, "offset": 32, "length": 32, "key_kind": "enc",

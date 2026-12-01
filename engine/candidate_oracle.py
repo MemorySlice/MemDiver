@@ -31,7 +31,10 @@ the oracle's own tag match (stage ``completion``); a protocol without a MAC role
 
 Verdicts: ``undecided`` stays ``unverified`` (never ``rejected``); an exhausted per-member
 budget (seconds, the template's ``--oracle-budget`` semantics, with the oracle's
-``cost_us`` estimate of what was left) leaves the rest unverified. One oracle instance is
+``cost_us`` estimate of what was left) leaves the rest unverified. The budget is a wall-clock
+deadline: it is checked before every window, it rides in the oracle ctx (``ctx["deadline"]``)
+so an oracle that prepares a whole pass up front stops preparing, and a stage reached after it
+counts its windows without reading them. One oracle instance is
 reused per (member, chain), so ``derived-state``'s per-pass needle sweep is built once per
 pass. Regions without a member VA, not contiguous in the member's VA (``va_last`` when the
 row carries it, else a hole in the member's readable memory) or unreadable are skipped and
@@ -41,7 +44,16 @@ counted. Key bytes are never reported unless asked (``include_keys``): a proof c
 Group confidence (exposed, never filtered): ``agreement.agreed`` -- the same slot (rank,
 offset, length, chain) proven in >= 2 members with distinct keys; ``low_entropy`` -- the
 window's Shannon entropy is below the template's prefilter floor (the all-zero HKDF salt
-key proves in every gocryptfs member).
+key proves in every gocryptfs member). A low-entropy key is reported ONCE per chain, at its
+first proven site, with ``copies`` = how many addresses proved it (a zero-filled region
+proves the zero key at every aligned offset of every length).
+
+One proof row per (address, key bytes) per member: candidate regions can overlap in a
+member's VA (pointer propagation pairs one heap object along several paths, each its own
+ranked region), and on the address-aligned grid every overlapping region tries the same
+window. A later proof of the same bytes at the same address joins the first row: its
+``regions`` lists every ``{rank, offset, chain}`` that proved it (the row's own first), so
+the slots (:func:`proof_sites`) stay as they were; it is never a second row or ``copy``.
 """
 
 from __future__ import annotations
@@ -55,7 +67,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, Iterator, List, Mapping, Optional, Sequence, Tuple
 
-from memdiver.engine.candidate_grid import iter_region_grid
+from memdiver.engine.candidate_grid import count_region_grid, iter_region_grid
 from memdiver.engine.oracle_memory import MemoryVerdict, verdict_outcome, oracle_context
 from memdiver.oracles import get_format, verdict_from
 from memdiver.vol3plugins.linux.secrets import aes
@@ -111,6 +123,20 @@ def derived_chain(name: str) -> Chain:
 def residue_chain(params: Optional[Mapping[str, Any]] = None) -> Chain:
     merged = dict(DEFAULT_RESIDUE_PARAMS, **dict(params or {}))
     return Chain("pr:" + str(merged["protocol"]), PACKET_RESIDUE, merged)
+
+
+#: Residue protocols whose proof needs no partner key: one key authenticates its packet
+#: alone (WireGuard mode W: two ChaCha20 blocks and a Poly1305 per header site, ~2 ms a
+#: window on a 75 MB wireguard-go slice). Their pass runs over EVERY ranked region, not the
+#: ``residue_top`` cap the seconds-per-key SSH pairing (mode C) needs: a Go heap places a
+#: transport key at a different address in every process, so under VA alignment its region
+#: ranks anywhere (318th and 11963rd of 19579 on the wireguard-go initiator runs).
+UNCAPPED_RESIDUE_PROTOCOLS = frozenset({"wireguard"})
+
+
+def residue_uncapped(chain: Chain) -> bool:
+    """Whether *chain*'s residue pass covers every ranked region (:data:`UNCAPPED_RESIDUE_PROTOCOLS`)."""
+    return str(chain.params.get("protocol", "")) in UNCAPPED_RESIDUE_PROTOCOLS
 
 
 @dataclass(frozen=True)
@@ -344,20 +370,66 @@ def _member_region(pid: int, row: Mapping[str, Any],
 
 
 def region_offsets(length: int, sizes: Sequence[int], alignment: int,
-                   stage: str) -> Iterator[Tuple[int, int]]:
-    """``(offset in region, size)``: aligned grid, or every offset off that grid."""
+                   stage: str, va: int = 0) -> Iterator[Tuple[int, int]]:
+    """``(offset in region, size)``: the aligned grid, or every offset off that grid.
+
+    The grid is the region's start (offset 0: a region often begins at its key) plus every
+    offset whose ADDRESS ``va + offset`` is *alignment*-aligned. Allocators align keys by
+    address, and a differential region's start is byte-precise: a grid relative to it
+    missed the gocryptfs master key (region at ``...1fa``, key at ``...220``).
+    """
+    first = (-va) % alignment
     if stage == STAGE_UNALIGNED:
         grid = iter_region_grid(0, length, sizes, 1, length)
-        yield from ((o, s) for o, s in grid if o % alignment)
-    else:
-        yield from iter_region_grid(0, length, sizes, alignment, length)
+        yield from ((o, s) for o, s in grid if o and (o - first) % alignment)
+        return
+    if first:
+        yield from ((0, s) for s in sizes if s <= length)
+    end = va + length
+    yield from ((o - va, s) for o, s in iter_region_grid(va, end, sizes, alignment, end))
+
+
+def region_window_count(length: int, sizes: Sequence[int], alignment: int,
+                        stage: str, va: int = 0) -> int:
+    """How many pairs :func:`region_offsets` yields, computed without walking them."""
+    first = (-va) % alignment
+    if stage == STAGE_UNALIGNED:
+        return sum(_off_grid_count(length - s, first, alignment) for s in sizes if s <= length)
+    head = sum(1 for s in sizes if s <= length) if first else 0
+    return head + count_region_grid(va, va + length, sizes, alignment, va + length)
+
+
+def _off_grid_count(last: int, first: int, alignment: int) -> int:
+    """Offsets in ``[1, last]`` not congruent to *first* modulo *alignment*."""
+    on_grid = (last - first) // alignment + 1 if first <= last else 0
+    return last - (on_grid - (first == 0))
+
+
+def windows_count(regions: Sequence[Region], sizes: Sequence[int], alignment: int,
+                  stage: str) -> int:
+    return sum(region_window_count(r.length, sizes, alignment, stage, r.va) for r in regions)
 
 
 def windows_of(regions: Sequence[Region], sizes: Sequence[int], alignment: int, stage: str,
                read: Any) -> List[Window]:
     """Every window of *regions* (rank order) for one stage, its bytes read from memory."""
     return [Window(r.rank, off, size, r.va + off, read(r.va + off, size), stage)
-            for r in regions for off, size in region_offsets(r.length, sizes, alignment, stage)]
+            for r in regions
+            for off, size in region_offsets(r.length, sizes, alignment, stage, r.va)]
+
+
+def iter_unique_windows(regions: Sequence[Region], sizes: Sequence[int], alignment: int,
+                        stage: str, read: Any) -> Iterator[Window]:
+    """``unique_windows(windows_of(...))`` lazily: each region read once, its windows
+    sliced from those bytes, a window whose key was already seen never built."""
+    seen: set = set()
+    for r in regions:
+        data = read(r.va, r.length)
+        for off, size in region_offsets(r.length, sizes, alignment, stage, r.va):
+            key = data[off:off + size]
+            if key not in seen:
+                seen.add(key)
+                yield Window(r.rank, off, size, r.va + off, key, stage)
 
 
 def unique_windows(windows: Iterable[Window]) -> List[Window]:
@@ -409,16 +481,47 @@ class MemberSweep:
         self.budget_exhausted = False
         self.residue_tried: set = set()
         self.completion: Optional[Dict[str, Any]] = None
+        #: (chain label, key) -> the first proof row of a LOW-ENTROPY key (see _record)
+        self._low_entropy_rows: Dict[Tuple[str, bytes], Dict[str, Any]] = {}
+        #: (va, key) -> the proof row at that address, None for a counted low-entropy copy
+        self._proven_at: Dict[Tuple[int, bytes], Optional[Dict[str, Any]]] = {}
 
     def run(self, rows: Sequence[Mapping[str, Any]]) -> None:
         regions = self.regions = member_regions(self.pid, rows, self.segments, self.skipped)
+        chains = self._chain_order(regions)
         for stage in self.plan.stages():
-            for chain in self.plan.chains:
+            for chain in chains:
                 self._run_stage(chain, regions, stage)
         if self.plan.residue is not None:
             self._run_residue(self.plan.residue, regions)
             if self.plan.residue_complete:
                 self._complete_residue(self.plan.residue, regions)
+
+    def _chain_order(self, regions: Sequence[Region]) -> Tuple[Chain, ...]:
+        """The plan's chains; under a TIGHT budget (the chains' cost estimate exceeds the
+        time left) every ``hkdf-*`` chain moves before the first ``hmac-*`` one: an HKDF
+        proof names a master key (gocryptfs), an HMAC one mostly the zero salt key."""
+        chains = self.plan.chains
+        if self.deadline is None or not self._tight(chains, regions):
+            return chains
+        hkdf: List[Chain] = []
+        rest: List[Chain] = []
+        for chain in chains:
+            (hkdf if _derived_name(chain).startswith("hkdf") else rest).append(chain)
+        at = next((i for i, c in enumerate(rest) if _derived_name(c).startswith("hmac")), None)
+        if not hkdf or at is None:
+            return chains
+        return tuple(rest[:at] + hkdf + rest[at:])
+
+    def _tight(self, chains: Sequence[Chain], regions: Sequence[Region]) -> bool:
+        left = (self.deadline or 0.0) - time.monotonic()
+        need = 0.0
+        for chain in chains:
+            oracle = self._oracle(chain)
+            unit = cost_us(oracle, chain.kind) or 0.0
+            need += unit / 1e6 * windows_count(regions, self._sizes(oracle),
+                                               self.plan.alignment, STAGE_ALIGNED)
+        return need > left
 
     def _oracle(self, chain: Chain) -> Any:
         if chain.label not in self.oracles:
@@ -431,16 +534,31 @@ class MemberSweep:
 
     def _run_stage(self, chain: Chain, regions: Sequence[Region], stage: str) -> None:
         oracle = self._oracle(chain)
-        windows = windows_of(regions, self._sizes(oracle), self.plan.alignment, stage,
-                             self.ctx["read"])
+        sizes = self._sizes(oracle)
+        if self._expired() and getattr(oracle, "prefilter", None) is None:
+            self._skip_stage(chain, oracle, regions, sizes, stage)
+            return
+        windows = windows_of(regions, sizes, self.plan.alignment, stage, self.ctx["read"])
         self._verify_pass(chain, oracle, windows, partners=None)
+
+    def _skip_stage(self, chain: Chain, oracle: Any, regions: Sequence[Region],
+                    sizes: Sequence[int], stage: str) -> None:
+        """A stage reached after the deadline: its windows counted, not read (an oracle
+        without a prefilter would have left every one of them unverified)."""
+        left = windows_count(regions, sizes, self.plan.alignment, stage)
+        stats = self.stats.setdefault(chain.label, ChainStats())
+        unit = cost_us(oracle, chain.kind)
+        stats.windows += left
+        stats.estimate_s = _add(stats.estimate_s, _estimate(unit, left))
+        if left:
+            self._exhaust(left, unit)
 
     def _run_residue(self, chain: Chain, regions: Sequence[Region]) -> None:
         oracle = self._oracle(chain)
-        top = list(regions)[:self.plan.residue_top]
-        windows = unique_windows(windows_of(top, self._sizes(oracle),
-                                            self.plan.residue_alignment, STAGE_RESIDUE,
-                                            self.ctx["read"]))
+        top = list(regions) if residue_uncapped(chain) else list(regions)[:self.plan.residue_top]
+        windows = list(iter_unique_windows(top, self._sizes(oracle),
+                                           self.plan.residue_alignment, STAGE_RESIDUE,
+                                           self.ctx["read"]))
         self.residue_tried = {w.key for w in windows}
         self._verify_pass(chain, oracle, windows, partners=self._partners())
 
@@ -497,9 +615,9 @@ class MemberSweep:
         """MAC-length windows past ``residue_top`` in rank order; not those the residue pass
         tried, nor those overlapping a proven key or inside a proven cipher key's schedule."""
         sizes = [n for n in mac_lengths if not self.plan.lengths or n in self.plan.lengths]
-        windows = unique_windows(windows_of(list(regions)[self.plan.residue_top:], sizes,
-                                            self.plan.residue_alignment, STAGE_COMPLETION,
-                                            self.ctx["read"]))
+        windows = iter_unique_windows(list(regions)[self.plan.residue_top:], sizes,
+                                      self.plan.residue_alignment, STAGE_COMPLETION,
+                                      self.ctx["read"])
         spans = [(row["va"], row["va"] + row["length"]) for row in self.proven]
         known = {row["_key"] for row in self.proven} | self.residue_tried
         state = cipher_state(self._cipher_keys(enc_lengths))
@@ -518,7 +636,9 @@ class MemberSweep:
         unit = cost_us(oracle, chain.kind)
         stats.estimate_s = _add(stats.estimate_s, _estimate(unit, len(pending)))
         keys = partners if partners is not None else tuple(w.key for w in pending)
-        ctx = dict(self.ctx, found=keys, pending=keys)
+        # The member's deadline rides in ctx: an oracle that prepares the whole pass up
+        # front (derived-state's needles) stops preparing when it passes.
+        ctx = dict(self.ctx, found=keys, pending=keys, deadline=self.deadline)
         started = time.monotonic()
         for index, window in enumerate(pending):
             if self._expired():
@@ -549,7 +669,31 @@ class MemberSweep:
         stats.outcomes[result.outcome] += 1
         if result.proven:
             stats.proven += 1
-            self.proven.append(_proof_row(chain, window, result))
+            self._add_proof(_proof_row(chain, window, result))
+
+    def _add_proof(self, row: Dict[str, Any]) -> None:
+        """Append *row*, unless its bytes are already proven at its address (module doc:
+        one row per (address, key); the site joins that row's ``regions``) or it is a
+        LOW-ENTROPY key the chain already proved elsewhere (it counts as a copy).
+
+        A low-entropy key (the all-zero HKDF salt key) proves at every site its bytes fill:
+        171,695 rows of 6 keys on one gocryptfs sample. It stays flagged, never dropped,
+        but as ONE row per (chain, key) whose ``copies`` counts its proven addresses.
+        """
+        at = (row["va"], row["_key"])
+        if at in self._proven_at:
+            _join_site(self._proven_at[at], row)
+            return
+        if row["low_entropy"]:
+            first = self._low_entropy_rows.setdefault((row["chain"], row["_key"]), row)
+            if first is not row:
+                first["copies"] += 1
+                self._proven_at[at] = None
+                return
+            row["copies"] = 1
+        row["regions"] = [_site(row)]
+        self._proven_at[at] = row
+        self.proven.append(row)
 
     def report(self, seconds: float) -> Dict[str, Any]:
         by_length: Counter = Counter()
@@ -565,6 +709,11 @@ class MemberSweep:
                 "not_verified_estimate_s": round(self.left_estimate_s, 3),
                 "residue_completion": self.completion,
                 "proven": self.proven, "seconds": round(seconds, 3)}
+
+
+def _derived_name(chain: Chain) -> str:
+    """A derived-state chain's name (``hkdf-sha256``), else ``""``."""
+    return str(chain.params.get("chain") or "") if chain.kind == DERIVED_STATE else ""
 
 
 def _member_ctx(memory: Any) -> Dict[str, Any]:
@@ -596,18 +745,40 @@ def _proof_row(chain: Chain, window: Window, result: MemoryVerdict) -> Dict[str,
     return row
 
 
+def _site(row: Mapping[str, Any]) -> Dict[str, Any]:
+    """The candidate-region window that proved *row*: ``{rank, offset, chain}``."""
+    return {"rank": row["rank"], "offset": row["offset"], "chain": row["chain"]}
+
+
+def _join_site(same: Optional[Dict[str, Any]], row: Mapping[str, Any]) -> None:
+    """*row* proves bytes *same* already holds at the same address: record its region
+    window on *same* (None: a low-entropy copy already counted at that address)."""
+    if same is not None and _site(row) not in same["regions"]:
+        same["regions"].append(_site(row))
+
+
+def proof_sites(row: Mapping[str, Any]) -> List[Dict[str, Any]]:
+    """Every ``{rank, offset, chain}`` window that proved *row* at its address; a row
+    without ``regions`` (a keyscan row, an older report) has its own one, if it has a rank."""
+    if row.get("regions"):
+        return list(row["regions"])
+    return [] if row.get("rank") is None else [_site(row)]
+
+
 # --------------------------------------------------------------------------- group
 
 
 def slot_agreement(members: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """Per proven slot (rank, offset, length, chain): members, distinct keys, ``agreed``.
 
-    Annotates every proof row in place with its slot's ``agreement``."""
+    A row holds a slot per window that proved it (:func:`proof_sites`). Annotates every
+    proof row in place with its own (first) slot's ``agreement``."""
     slots: Dict[Tuple[int, int, int, str], Dict[int, str]] = {}
     for member in members:
         for row in member.get("proven", ()):
-            slot = (row["rank"], row["offset"], row["length"], row["chain"])
-            slots.setdefault(slot, {})[member["pid"]] = row["key_id"]
+            for site in proof_sites(row):
+                slot = (site["rank"], site["offset"], row["length"], site["chain"])
+                slots.setdefault(slot, {})[member["pid"]] = row["key_id"]
     summary = {slot: _agreement(pids) for slot, pids in slots.items()}
     for member in members:
         for row in member.get("proven", ()):
@@ -648,17 +819,20 @@ def make_plan(*, chains: Sequence[Any] = DEFAULT_CHAINS, lengths: Optional[Seque
 
 
 def candidate_sweep(differential: Mapping[str, Any], memories: Mapping[int, Any],
-                    plan: Optional[SweepPlan] = None, **options: Any) -> Dict[str, Any]:
+                    plan: Optional[SweepPlan] = None, *, deadline: Optional[float] = None,
+                    **options: Any) -> Dict[str, Any]:
     """Sweep the differential's candidate regions in every member with memory.
 
     *memories* maps a member pid to its memory: an opened dump source (``iter_ranges()``
     yielding ``(va, length, bytes)``) or ``[(start, bytes)]`` runs. Members without one are
     reported ``skipped: no memory``. *plan* or *options* (:func:`make_plan`'s keywords).
+    *deadline* (a ``time.monotonic()`` value) caps every member's sweep, e.g. a per-member
+    budget the caller shares with other work on the member; it never extends the plan's.
     Returns ``{"plan", "num_regions", "members": [...], "slot_agreement": [...]}``.
     """
     plan = plan if plan is not None else make_plan(**options)
     rows = ranked_rows(differential, plan.max_regions)
-    members = [_sweep_member(int(m["pid"]), memories.get(int(m["pid"])), rows, plan)
+    members = [_sweep_member(int(m["pid"]), memories.get(int(m["pid"])), rows, plan, deadline)
                for m in differential.get("members") or ()]
     agreement = slot_agreement(members)
     for member in members:
@@ -671,11 +845,12 @@ def candidate_sweep(differential: Mapping[str, Any], memories: Mapping[int, Any]
 
 
 def _sweep_member(pid: int, memory: Any, rows: Sequence[Mapping[str, Any]],
-                  plan: SweepPlan) -> Dict[str, Any]:
+                  plan: SweepPlan, cap: Optional[float] = None) -> Dict[str, Any]:
     if memory is None:
         return {"pid": pid, "skipped": "no memory", "proven": []}
     started = time.monotonic()
-    deadline = None if plan.budget_s is None else started + plan.budget_s
+    own = None if plan.budget_s is None else started + plan.budget_s
+    deadline = min((d for d in (own, cap) if d is not None), default=None)
     sweep = MemberSweep(pid, memory, plan, deadline)
     sweep.run(rows)
     return sweep.report(time.monotonic() - started)
@@ -685,6 +860,6 @@ __all__: Tuple[str, ...] = (
     "Chain", "DEFAULT_ALIGNMENT", "DEFAULT_BUDGET_S", "DEFAULT_CHAINS", "KIND_ENC", "KIND_KEY",
     "KIND_MAC", "LOW_ENTROPY_BITS", "OPT_IN_CHAINS", "RESIDUE_ALIGNMENT", "SweepPlan",
     "candidate_sweep", "cipher_state", "completion_roles", "derived_chain", "entropy_bits", "make_plan",
-    "VERDICT_ROLE", "proof_kind", "residue_chain", "residue_role", "role_lengths",
+    "VERDICT_ROLE", "proof_kind", "proof_sites", "residue_chain", "residue_role", "role_lengths",
     "slot_agreement", "verify_built", "word_order_canonical",
 )

@@ -687,8 +687,9 @@ pipeline kept 1,105 bytes at its floor, then 86,094 regions / 5,199,384 bytes in
 its heap fallback, followed by floor-free escalation; no key was in its slab
 and the run ended `ABSENT` after 306 s, against 5.3 s for `windows_heap`.
 
-These numbers come from private run artifacts, not from a test. No gate claim
-covers the `windows_heap` pipeline: the `C-XOS1` / `C-XOS2` gate rows cover the
+These numbers come from private run artifacts, not from a test. No validation check
+covers the `windows_heap` pipeline: the optional checks on the private Windows 11
+ARM64 and Windows 10 x64 `ssh.exe` minidumps ([VALIDATION](../vol3/VALIDATION.md)) cover the
 vol3 plugins (`memdiver.ssh`, held-out synthesis, `discover`, the image `--pid`
 route) on the same corpus.
 
@@ -704,8 +705,10 @@ block extractor and picks `windows_heap` only when every dump is a native
 check instead. The result says why. `auto` always resolves to `positional` when a
 positional-only option (N-sweep, plugin, explicit escalation, region filter,
 reduce knobs including `heap_policy`) was given. Encrypted dumps are probed
-without key material and never pick a heap method. An explicit `method` always
-wins. To see the choice without running anything:
+decrypted when the run gets their key material (`--key-file`, `--passphrase`,
+`--kem-key-file`; `key_file` / `passphrase` / `kem_key_file` elsewhere);
+without it an encrypted Windows reference resolves to `positional` with
+`method.encrypted`. An explicit `method` always wins. To see the choice without running anything:
 
 ```bash
 memdiver pipeline suggest-method ssh_session1.msl ssh_session2.msl ssh_session3.msl ssh_session4.msl
@@ -838,7 +841,11 @@ method.
   `warnings` when it drops a heap, but stays silent when the dumps' heaps have
   equal size and are compared at the same region key and page offset, which
   still compares unrelated bytes. So its absence does not mean the keys were
-  compared.
+  compared. The warning's remedy (`details.remedy_code`) follows how the run
+  chose its method: `explicit_positional` (use `auto` or `windows_heap`),
+  `positional_options` (an option such as N-sweep forced positional; drop it)
+  or `no_heap_method` (no heap method fits these dumps; use an anchor or
+  keylog).
 - **Too many bytes not compared** (coverage warning): large ambiguous
   signatures (for example many NT blocks of one bucket, whose `s<len>` is the
   slot size, not the requested size) do not pair. Their per-run blocks are
@@ -882,7 +889,7 @@ and [Consensus projection](../architecture/heap.md#consensus-projection).
 - **Provenance not persisted.** The per-signature dynamic-candidate lists are
   not written to `candidates.json`.
 - **No plugin.** A Volatility 3 plugin cannot be generated from this method.
-- **No gate claim** covers the method; the measured numbers above are run
+- **No validation check** covers the method; the measured numbers above are run
   artifacts and may change with more data.
 
 ## 8. Source map

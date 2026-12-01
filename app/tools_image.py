@@ -201,7 +201,8 @@ def _profile_for_view(image: Path, sha: str, isf: Optional[Path]) -> ProfileRef:
     except CapabilityError as exc:
         raise CapabilityError(
             "no kernel profile is known for this image; run `memdiver image profile` "
-            f"first (or pass isf). {exc.message}",
+            f"first (or pass isf; a Windows image needs its kernel ISF, e.g. "
+            f"windows/ntkrnlmp.pdb/<GUID>-<age>.json.xz, passed as isf). {exc.message}",
             category=ErrorCategory.PRECONDITION, code="profile_required",
             details=exc.details) from exc
 
@@ -246,6 +247,14 @@ def _variant_tag(kind: ViewKind, profile: Optional[ProfileRef],
     return f"isf-{sha[:8]}"
 
 
+def _case_views_dir(image: Path, case_dir: Optional[str]) -> Path:
+    """The ``views/`` directory of *case_dir*, else of the image-named case (created)."""
+    from memdiver.analysis.case import Case
+    views = Case.init(case_dir if case_dir else image.stem).dir / "views"
+    views.mkdir(exist_ok=True)
+    return views
+
+
 def _view_target(image: Path, kind: ViewKind, pid: Optional[int],
                  case_dir: Optional[str], out_path: Optional[str], *,
                  profile: Optional[ProfileRef] = None,
@@ -263,10 +272,7 @@ def _view_target(image: Path, kind: ViewKind, pid: Optional[int],
                            "view_out_exists")
         target.parent.mkdir(parents=True, exist_ok=True)
         return target
-    from memdiver.analysis.case import Case
-    case = Case.init(case_dir if case_dir else image.stem)
-    views = case.dir / "views"
-    views.mkdir(exist_ok=True)
+    views = _case_views_dir(image, case_dir)
     tag = _variant_tag(kind, profile, paging, draft_tag)
     if kind is ViewKind.PROCESS:
         name = f"{image.stem}.process.pid{pid}.{tag}"

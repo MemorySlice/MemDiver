@@ -78,7 +78,7 @@ def _note(extras: Dict[str, Any], code: str, severity: str, message: str) -> Non
 
 def sibling_process_sources(sources: Any) -> bool:
     """Check that at least two sources each have a usable process mapping list."""
-    from memdiver.core.module_relative import alignment_vmas
+    from memdiver.core.module_relative import process_vmas
 
     sources = list(sources)
-    return len(sources) >= 2 and all(alignment_vmas(s) for s in sources)
+    return len(sources) >= 2 and all(process_vmas(s) for s in sources)

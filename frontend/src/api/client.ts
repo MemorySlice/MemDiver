@@ -396,8 +396,14 @@ export const getPathInfo = (path: string, detectMemoryKind = false) =>
  *
  * Set `allFiles` to show files outside the default dump extension
  * filter. The memory-file filter applies when `allFiles` is false.
+ * Pass `signal` to abort a listing a newer one has superseded.
  */
-export const browsePath = (path?: string, allFiles = false, memoryFiles = false) => {
+export const browsePath = (
+  path?: string,
+  allFiles = false,
+  memoryFiles = false,
+  signal?: AbortSignal,
+) => {
   const qs = new URLSearchParams();
   if (path) qs.set("path", path);
   if (allFiles) qs.set("all_files", "true");
@@ -405,6 +411,7 @@ export const browsePath = (path?: string, allFiles = false, memoryFiles = false)
   const query = qs.toString();
   return request<BrowseResult>(
     query ? `/api/path/browse?${query}` : "/api/path/browse",
+    { signal },
   );
 };
 

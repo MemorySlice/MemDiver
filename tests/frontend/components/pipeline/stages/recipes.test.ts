@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest";
 import {
   EXPECTED_KEYS_BY_RECIPE,
   GOCRYPTFS_RECIPE,
+  PIPELINE_RECIPES,
+  recipeFormPatch,
   recipeForOracle,
 } from "@/components/pipeline/stages/recipes";
 import { defaultFloorForN } from "@/utils/variance-floor";
@@ -36,5 +38,27 @@ describe("defaultFloorForN (preview mirror of default_floor_for_n)", () => {
     [40, 2000], [45, 2250], [50, 2500], [200, 2500],
   ])("N=%i -> %i", (n, floor) => {
     expect(defaultFloorForN(n)).toBe(floor);
+  });
+});
+
+describe("recipeFormPatch", () => {
+  // A form a previous recipe left behind: stride 8, a 48-byte key size.
+  const bruteForce = { key_sizes: [48], stride: 8, jobs: 3, exhaustive: false, top_k: 5 };
+  const noHeap = { scudo: null, windowsHeap: null, goHeap: null };
+
+  it.each([
+    ["blank", { ...noHeap, autoMethod: true, expectedKeys: null, bruteForce: { ...bruteForce, key_sizes: [32] } }],
+    ["gocryptfs", { ...noHeap, reduce: GOCRYPTFS_RECIPE.reduce, bruteForce: GOCRYPTFS_RECIPE.bruteForce,
+      nsweep: GOCRYPTFS_RECIPE.nsweep, expectedKeys: 1, autoMethod: false }],
+    ["scudo", { ...noHeap, scudo: { allocator: "auto" }, nsweep: null, emit: null,
+      bruteForce: { ...bruteForce, stride: 1, exhaustive: true } }],
+    ["windowsHeap", { ...noHeap, windowsHeap: { allocator: "auto" }, nsweep: null, emit: null,
+      bruteForce: { ...bruteForce, stride: 1, exhaustive: true } }],
+  ] as const)("applies the %s recipe", (recipe, expected) => {
+    expect(recipeFormPatch(recipe, bruteForce)).toStrictEqual(expected);
+  });
+
+  it("covers every offered recipe", () => {
+    expect(PIPELINE_RECIPES).toEqual(["blank", "gocryptfs", "scudo", "windowsHeap"]);
   });
 });

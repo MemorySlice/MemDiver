@@ -274,11 +274,13 @@ def test_dumps_mode_uses_the_sibling_diff_ranking_and_member_vas(world, monkeypa
     def build(view_paths, regime, frames, propagate):
         built.append((list(view_paths), regime, frames, propagate))
         return SimpleNamespace(alignment_report=SimpleNamespace(to_dict=lambda: {"m": 1}),
+                               classification_counts=lambda: {}, size=0,
                                slab_to_va=lambda i, off: REGION_VA - 0x500 + off)
     region = SimpleNamespace(offset=0x500, length=REGION_LEN, to_dict=lambda: {
         "rank": 1, "offset": 0x500, "length": REGION_LEN})
     monkeypatch.setattr(sd, "_build", build)
-    monkeypatch.setattr(sd, "_rank", lambda cm, classes: SimpleNamespace(regions=[region]))
+    monkeypatch.setattr(sd, "_rank", lambda cm, classes: SimpleNamespace(
+        regions=[region], stages=SimpleNamespace(to_dict=dict), thresholds={}))
     for index, path in enumerate(paths):
         world["memory"][path] = _memory((REGION_VA + OFFSET, aes.expand_key(KEYS[PIDS[index]])))
     out = T.discover_keys_result(dump_paths=paths, budget_s=None).payload

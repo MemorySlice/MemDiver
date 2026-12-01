@@ -21,6 +21,17 @@ def key_material_kwargs(
     return from_files(key_file, passphrase, kem_key_file)
 
 
+#: The decryption inputs every surface names alike (file-path idiom: library,
+#: CLI ``--key-file`` / ``--passphrase`` / ``--kem-key-file``, MCP, REST).
+KEY_INPUT_FIELDS = ("key_file", "passphrase", "kem_key_file")
+
+
+def given_key_inputs(key_inputs: Optional[dict]) -> dict:
+    """The non-empty entries of *key_inputs* (a :data:`KEY_INPUT_FIELDS` mapping)."""
+    return {name: key_inputs[name] for name in KEY_INPUT_FIELDS
+            if (key_inputs or {}).get(name)}
+
+
 def has_key_material(km: dict) -> bool:
     """Return true if any decryption material is present in a kwargs dict."""
     return any(v is not None for v in km.values())

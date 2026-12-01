@@ -1,5 +1,14 @@
 /** Published pipeline recipes, shared by the Recipe stage and the wizard. */
 
+import type { BruteForceParams } from "@/api/pipeline";
+import { noHeapMethodPatch } from "@/api/heap-methods";
+import {
+  DEFAULT_KEY_SIZES,
+  DEFAULT_SCUDO,
+  DEFAULT_WINDOWS_HEAP,
+  type PipelineFormValues,
+} from "@/stores/pipeline-store";
+
 export const GOCRYPTFS_RECIPE = {
   // The published result is a positional consensus, so the recipe names it
   // explicitly rather than leaving the method to the server's probe (its
@@ -94,4 +103,46 @@ export function recipeForOracle(oracle: OracleIdentity): ExpectedKeysRecipe | nu
   if (name.includes("tls13") || name.includes("tls1.3") || name.includes("tls_1_3")) return "tls13";
   if (name.includes("ssh")) return "ssh";
   return null;
+}
+
+/** A starting point the Recipe stage and the wizard's hunt goal both offer. */
+export type PipelineRecipe = "blank" | "gocryptfs" | "scudo" | "windowsHeap";
+
+export const PIPELINE_RECIPES: readonly PipelineRecipe[] = ["blank", "gocryptfs", "scudo", "windowsHeap"];
+
+/**
+ * The form patch that applies *recipe* over a form whose brute-force settings
+ * are *bruteForce* (the settings a blank or heap recipe keeps). Every recipe
+ * clears all heap methods before it selects at most one.
+ */
+export function recipeFormPatch(recipe: PipelineRecipe, bruteForce: BruteForceParams): Partial<PipelineFormValues> {
+  const none = noHeapMethodPatch();
+  switch (recipe) {
+    case "blank":
+      // A blank start leaves the method to the server (``auto``).
+      return { ...none, autoMethod: true, expectedKeys: null,
+        bruteForce: { ...bruteForce, key_sizes: DEFAULT_KEY_SIZES } };
+    case "gocryptfs":
+      return { ...none, reduce: GOCRYPTFS_RECIPE.reduce, bruteForce: GOCRYPTFS_RECIPE.bruteForce,
+        nsweep: GOCRYPTFS_RECIPE.nsweep, expectedKeys: GOCRYPTFS_RECIPE.expectedKeys,
+        autoMethod: GOCRYPTFS_RECIPE.autoMethod };
+    case "scudo":
+      return heapRecipePatch({ scudo: DEFAULT_SCUDO }, bruteForce);
+    case "windowsHeap":
+      return heapRecipePatch({ windowsHeap: DEFAULT_WINDOWS_HEAP }, bruteForce);
+  }
+}
+
+/**
+ * A heap recipe: the method it selects, no sweep or plugin (a heap method
+ * refuses both), and stride 1 / exhaustive, because a secret can sit anywhere
+ * in a chunk or block (the gocryptfs recipe would otherwise leave its stride
+ * of 8 behind).
+ */
+function heapRecipePatch(
+  method: Partial<Pick<PipelineFormValues, "scudo" | "windowsHeap">>,
+  bruteForce: BruteForceParams,
+): Partial<PipelineFormValues> {
+  return { ...noHeapMethodPatch(), ...method, nsweep: null, emit: null,
+    bruteForce: { ...bruteForce, stride: 1, exhaustive: true } };
 }

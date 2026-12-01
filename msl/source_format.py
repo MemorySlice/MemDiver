@@ -135,3 +135,19 @@ def reader_is_minidump_import(reader) -> bool:
     return any(effective_source_format(p.source_format, p.tool_name, p.note or "")
                == SourceFormat.MINIDUMP
                for p in reader.collect_import_provenance())
+
+
+def reader_is_maps_import(reader) -> bool:
+    """True for an imported ``.msl`` ``memdiver import`` wrote from a raw dump plus
+    its maps sidecar.
+
+    ``regioned_raw``: one region per mapping at its real VA and the VAS map of
+    the ``/proc/<pid>/maps`` it was imported with -- the same facts an
+    image-extracted ``.msl`` carries, so it aligns by address and lists its
+    VMAs like one (its pages are read back through ``"vas"``).
+    """
+    if not reader.file_header.imported:
+        return False
+    return any(effective_source_format(p.source_format, p.tool_name, p.note or "")
+               == SourceFormat.REGIONED_RAW
+               for p in reader.collect_import_provenance())

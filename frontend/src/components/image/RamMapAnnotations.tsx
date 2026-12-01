@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 
 import { readableFailure, request } from "@/api/client";
 
-import { openRamMapHex } from "./ram-map-navigation";
+import { openRamMapHex, RAM_MAP_CONTROL_CLASS as button } from "./ram-map-navigation";
 
 interface Annotation {
   id: string;
@@ -21,7 +21,6 @@ interface AnnotationPage {
 }
 
 const PAGE_SIZE = 30;
-const button = "px-2 py-1 border rounded border-[var(--md-border)]";
 
 export function RamMapAnnotations({ viewPath, start, end }: {
   viewPath: string;

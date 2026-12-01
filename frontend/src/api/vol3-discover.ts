@@ -42,6 +42,26 @@ export interface DiscoverProvenRow {
   schedule_of: string | null;
   /** The oracle spec that proved it; absent on older payloads, null for a chain the run does not hold. */
   oracle?: WireOracle | null;
+  /** A low-entropy key: how many addresses its bytes were proven at (one row per chain + key). */
+  copies?: number;
+  /** Every region window that proved the row at its address (absent on keyscan rows / older payloads). */
+  regions?: DiscoverProofSite[];
+}
+
+/** One candidate-region window that proved a row (`candidate_oracle._site`). */
+export interface DiscoverProofSite {
+  rank: number | null;
+  offset: number | null;
+  chain: string;
+}
+
+/** A coded discovery warning (`discover.propagation_skipped`, ...). */
+export interface DiscoverWarning {
+  code: string;
+  severity?: string;
+  /** English sentence from the backend: the fallback for an unknown code. */
+  message?: string;
+  details?: Record<string, unknown>;
 }
 
 export interface DiscoverMember {
@@ -75,7 +95,17 @@ export interface DiscoverKeySlot {
 export type DiscoverVerdict = "recovered" | "none_proven" | "inconclusive";
 
 export interface DiscoverResult {
-  differential: { mode: string; regime?: { regime: string; shape: string; explanation?: string } } & Record<string, unknown>;
+  differential: {
+    mode: string;
+    regime?: { regime: string; shape: string; explanation?: string };
+    /** Pointer propagation as requested, and as the differential ran it (members that cannot propagate run without). */
+    propagate?: boolean;
+    propagate_effective?: boolean;
+  } & Record<string, unknown>;
+  /** Coded warnings (absent on older payloads). */
+  warnings?: DiscoverWarning[];
+  /** The proving chains, first proof first (`ds:aes`, `ks:chacha20-poly1305+packet-residue`); absent on older payloads. */
+  proven_by?: string[];
   sources: string[];
   oracle: { source?: string; reason?: string; chains?: string[] } & Record<string, unknown>;
   members: DiscoverMember[];

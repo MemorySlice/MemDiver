@@ -273,9 +273,12 @@ re-places every heap chunk each run — so `search-reduce` takes a second kind o
 (the reference among them), then run `search-reduce --state …` as usual: it
 pairs heap chunks by allocator signature and content across the runs, keeping
 the reference's chunks that can hold a per-run value. `--allocator scudo`
-forces the Scudo path; `--allocator auto` defers to memdiver's own allocator
-detection on the reference at `search-reduce` time and requires Scudo (any
-other allocator is refused — use `--size` for the generic pipeline). With
+forces the Scudo path. `--allocator auto` begins a heap-auto session instead:
+at `search-reduce` time it picks the heap method (Windows heap, Go heap or
+Scudo) from the collected dumps, with `--reference-dump` as the reference,
+prints `memdiver: heap method scudo (auto): <reason>` on stderr and reduces as
+that method; when none fits it refuses with `consensus.no_heap_method` (use
+`--size` for the generic pipeline, or force `--allocator scudo`). With
 `--size`, `--allocator` keeps its generic meaning and only sets which heap roles
 the session records.
 `search-reduce`'s CLI surface is unchanged (`--state --reference-dump -o`); the
@@ -301,16 +304,21 @@ yet with this method: a plugin is built from the per-byte variance around a hit,
 and this method compares whole heap chunks across runs instead of byte positions.
 
 The web UI runs the same reduction; see the [web UI tour](../user_guide/web_ui_tour.md#android-scudo-heaps-across-cold-boots).
-`memdiver pipeline run` has no Scudo method (`--method` takes `auto`,
-`positional`, `windows_heap` and `go_heap`, and `auto` never picks Scudo), and
-there is no MCP Scudo tool. See also [Android Scudo](../heap_reduction/scudo.md).
+`memdiver pipeline run --method scudo` runs the whole chain in one command
+with the first dump as the reference, and `--method auto` (the default) picks
+`scudo` by itself when every dump is a readable `.msl` of one OS that names a
+writable `[anon:scudo:primary*]` mapping and the reference's heap is detected
+as Scudo; `--method positional` keeps such a cohort on the positional
+reduction. MCP has the same `pipeline_run` method and the tool
+`search_reduce_scudo`. See also [Android Scudo](../heap_reduction/scudo.md).
 
 ## Windows heap blocks across processes
 
 Separate Windows processes keep their heaps at different addresses, so a
 positional consensus across them drops heap memory (warning
 `alignment.private_memory_not_comparable`, printed on stderr by
-`consensus --align-by` and `pipeline run --method positional`). `consensus-begin --allocator
+`consensus --align-by` and `pipeline run --method positional`, each with the
+remedy that fits the run). `consensus-begin --allocator
 windows_heap` begins the same kind of collect session as Scudo, for
 Windows `.msl` dumps (minidumps imported with `memdiver import`): segment-heap
 and NT-heap blocks are paired across the dumps by block signature and
@@ -356,10 +364,10 @@ for d in run_*/memslicer.msl; do memdiver consensus-add --state go.json "$d"; do
 memdiver search-reduce --state go.json --reference-dump run_0/memslicer.msl -o cand.json
 ```
 
-Without `--method` (`auto`) the run picks `windows_heap`, `go_heap` or
-`positional` from the dumps and the stderr line names it
+Without `--method` (`auto`) the run picks `windows_heap`, `go_heap`, `scudo`
+or `positional` from the dumps and the stderr line names it
 (`method=go_heap (auto)`); `memdiver pipeline suggest-method DUMP...` shows the
-choice without running; `auto` never picks Scudo. See
+choice without running. See
 [Which method a run uses](../user_guide/heap.md#which-method-a-run-uses) and
 [Go heap](../heap_reduction/go_heap.md).
 

@@ -49,6 +49,11 @@ jobs:
       - name: Verify logo raster parity
         run: python scripts/build_logo.py --check
 
+      - name: Verify heap figure sources and SVGs
+        # Needs no LaTeX: fails when a TikZ source has no committed SVG, an
+        # SVG has no source, or an SVG is not referenced from any docs page.
+        run: python scripts/build_doc_figures.py --check
+
       - name: Sphinx strict build
         run: python -m sphinx -W --keep-going -b html docs docs/_build/html
 

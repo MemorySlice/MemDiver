@@ -273,6 +273,19 @@ def _isolate_user_structures(tmp_path_factory, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _fresh_method_probe_cache():
+    """Start every test without memoized pipeline-method dump probes.
+
+    A test may monkeypatch a probe's detector over a module-scoped fixture
+    dump; a probe memoized by an earlier test would hide the patch.
+    """
+    from memdiver.app.pipeline_method import clear_probe_cache
+
+    clear_probe_cache()
+    yield
+
+
+@pytest.fixture(autouse=True)
 def _sandbox_without_implicit_temp_root(monkeypatch):
     """Keep the opt-in read sandbox's implicit system-temp root out of tests.
 

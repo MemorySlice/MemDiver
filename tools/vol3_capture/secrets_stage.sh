@@ -27,6 +27,10 @@
 #  16 (opt-in, --capture-traffic) tcpdump of the planted sessions, a
 #     DEMONSTRATION only (no plugin, oracle or gate reads a pcap): SSH on lo,
 #     WireGuard outer UDP on gtvethA; stays live through the dump
+#  17 (opt-in, --wireguard-go / --wireguard-go-only) userspace WireGuard:
+#     two wireguard-go daemons (netns gtgoA/gtgoB, wggoA <-> wggoB with PSK)
+#     over a veth underlay, ping + rekey; --wireguard-go-only runs nothing
+#     else (no kernel WireGuard, no SSH, no dm/fs items) -> capture v2g
 #  4b (automatic, no flag) WireGuard lone host: gtwgL in the root netns, its
 #     peer OUTSIDE the VM; only when the host put wg_lone_host.peer into
 #     --state first (acquire_dump.sh --wg-lone-host, wg_lone_host_peer.sh)
@@ -40,6 +44,7 @@
 #                         [--no-install] [--skip ITEM[,ITEM...]] [--siblings]
 #                         [--lineage-cases] [--patched-code] [--dm-aes192]
 #                         [--dm-ciphers] [--capture-traffic]
+#                         [--wireguard-go | --wireguard-go-only]
 #   --out DIR            sidecar dir (default /var/tmp/memdiver-secrets)
 #   --state DIR          disk-backed dir for loop images + key files
 #                        (default /var/lib/memdiver-gt)
@@ -51,7 +56,7 @@
 #                        siblings,siblings_frames,lineage,lineage_collect,
 #                        patched_code,patched_code_collect,luks2_x192,plain_x192,
 #                        luks2_serpent,luks2_twofish,plain_serpent_cbc,vc_cascade,
-#                        wg_lone_host,traffic
+#                        wg_lone_host,traffic,wireguard_go
 #   --siblings           also plant item 11 (sibling groups, capture v2b);
 #                        off by default, so older captures are reproducible
 #   --lineage-cases      also plant item 12 (lineage edge cases, capture v2c);
@@ -67,6 +72,11 @@
 #                        traffic_capture.sh); the host stops it after the dump.
 #                        Off by default: tcpdump and its buffers end up in the
 #                        image, so a capture with it is a demonstration image
+#   --wireguard-go       also plant item 17 (wireguard-go, userspace); uses the
+#                        staged bin/wireguard-go next to this script if present,
+#                        else wireguard-go from PATH. Off by default
+#   --wireguard-go-only  plant ONLY item 17 (+ packages, kernel identity and
+#                        the sidecar): no kernel WireGuard module is loaded
 #
 # Idempotent: key material and images persist in --state and are reused; an
 # already-open mapping / mount / session is left as is and only re-recorded.
@@ -88,6 +98,8 @@ PATCHED_CODE=0
 DM_AES192=0
 DM_CIPHERS=0
 TRAFFIC=0
+WGGO=0
+WGGO_ONLY=0
 VERACRYPT_VERSION="${VERACRYPT_VERSION:-1.26.24}"
 ORIG_ARGS=("$@")
 
@@ -104,7 +116,9 @@ while (( $# > 0 )); do
         --dm-aes192) DM_AES192=1; shift ;;
         --dm-ciphers) DM_CIPHERS=1; shift ;;
         --capture-traffic) TRAFFIC=1; shift ;;
-        -h|--help) sed -n '2,70p' "$0"; exit 0 ;;
+        --wireguard-go) WGGO=1; shift ;;
+        --wireguard-go-only) WGGO=1; WGGO_ONLY=1; shift ;;
+        -h|--help) sed -n '2,80p' "$0"; exit 0 ;;
         *) echo "unknown flag: $1" >&2; exit 2 ;;
     esac
 done
@@ -628,7 +642,9 @@ item_wireguard_finish() {
     log "wireguard: rekey observed=${rekeyed} after ${waited}s"
     local ns role
     for ns in "${WG_A}" "${WG_B}"; do
-        ip netns exec "${ns}" wg show all dump > "${ART}/wg_dump_${ns}.txt"
+        # Only wg0: `wg show all` also lists item 17's wireguard-go interfaces,
+        # whose UAPI sockets are visible from every netns.
+        ip netns exec "${ns}" wg show all dump | awk -F'\t' '$1=="wg0"' > "${ART}/wg_dump_${ns}.txt"
         role='"responder-side peer of A"'
         [[ "${ns}" == "${WG_A}" ]] && role='"initiator; peer C endpoint 192.0.2.1 is unreachable (handshake in flight)"'
         gt wg "${FRAGS}" "${ns}" "${ART}/wg_dump_${ns}.txt" \
@@ -642,6 +658,175 @@ item_wireguard_finish() {
     done
     gt key "${FRAGS}" wireguard.psk wireguard-psk \
         "$(base64 -d < "${STATE}/wg.psk" | od -An -v -tx1 | tr -d ' \n')" "wireguard:A<->B"
+}
+
+# --------------------------------------------------------------------------
+# Item 17 (opt-in, --wireguard-go / --wireguard-go-only): userspace WireGuard
+# --------------------------------------------------------------------------
+# Two netns over a veth underlay, one wireguard-go daemon per side, run in the
+# foreground (-f) so the recorded pid IS the daemon (ip netns exec and env both
+# exec). The interface names differ because the UAPI socket path
+# /var/run/wireguard/<if>.sock is shared across netns. No dead peer. Ground
+# truth = the UAPI view (`wg show`); ephemeral and transport keys are not
+# available from a stock binary and are recorded as such.
+
+WGGO_NS_A=gtgoA
+WGGO_NS_B=gtgoB
+WGGO_IF_A=wggoA
+WGGO_IF_B=wggoB
+WGGO_INSTALLED=/usr/local/sbin/wireguard-go   # basename => comm "wireguard-go"
+
+wggo_binary() {   # the staged build next to this script, else one on PATH
+    if [[ -x "${HERE}/bin/wireguard-go" ]]; then
+        echo "${HERE}/bin/wireguard-go"
+    elif command -v wireguard-go >/dev/null; then
+        command -v wireguard-go
+    else
+        return 1
+    fi
+}
+
+wggo_keys() {
+    local k
+    for k in A B; do
+        [[ -s "${STATE}/wggo${k}.key" ]] || { (umask 077; wg genkey > "${STATE}/wggo${k}.key"); }
+        wg pubkey < "${STATE}/wggo${k}.key" > "${STATE}/wggo${k}.pub"
+    done
+    [[ -s "${STATE}/wggo.psk" ]] || { (umask 077; wg genpsk > "${STATE}/wggo.psk"); }
+}
+
+wggo_underlay() {
+    local netns
+    netns="$(ip netns list)"   # not `| grep -qw`: SIGPIPE + pipefail = false
+    grep -qw "${WGGO_NS_A}" <<<"${netns}" && return 0
+    ip netns add "${WGGO_NS_A}"; ip netns add "${WGGO_NS_B}"
+    ip link add gtgvA netns "${WGGO_NS_A}" type veth peer name gtgvB netns "${WGGO_NS_B}"
+    ip -n "${WGGO_NS_A}" addr add 10.198.0.1/24 dev gtgvA
+    ip -n "${WGGO_NS_B}" addr add 10.198.0.2/24 dev gtgvB
+    ip -n "${WGGO_NS_A}" link set lo up; ip -n "${WGGO_NS_A}" link set gtgvA up
+    ip -n "${WGGO_NS_B}" link set lo up; ip -n "${WGGO_NS_B}" link set gtgvB up
+}
+
+wggo_up() {   # NETNS IFACE: start the daemon and wait for its UAPI socket
+    local sock="/var/run/wireguard/$2.sock" i
+    start_detached "${STATE}/wggo_$1.pid" ip netns exec "$1" env LOG_LEVEL=error "${WGGO_INSTALLED}" -f "$2"
+    for i in $(seq 1 60); do [[ -S "${sock}" ]] && return 0; sleep 1; done
+    log "wireguard-go: no UAPI socket ${sock} after 60 s"
+    return 1
+}
+
+wggo_configure() {   # NETNS IFACE SELF PEER PEER_UNDERLAY_IP OVERLAY_SELF OVERLAY_PEER [wg set args...]
+    local ns="$1" iface="$2" self="$3" peer="$4" endpoint="$5" addr="$6" peer_addr="$7"
+    shift 7
+    ip netns exec "${ns}" wg set "${iface}" private-key "${STATE}/wggo${self}.key" listen-port 51820 \
+        peer "$(cat "${STATE}/wggo${peer}.pub")" preshared-key "${STATE}/wggo.psk" \
+            endpoint "${endpoint}:51820" allowed-ips "${peer_addr}/32" "$@"
+    local addrs
+    addrs="$(ip -n "${ns}" addr show dev "${iface}")"   # not `| grep -q`: SIGPIPE + pipefail
+    grep -q "inet ${addr}/" <<<"${addrs}" || ip -n "${ns}" addr add "${addr}/24" dev "${iface}"
+    ip -n "${ns}" link set "${iface}" up
+}
+
+wggo_latest_handshake() {   # IFACE PEER_PUB -> unix time of the last handshake (0 = none)
+    wg show "$1" latest-handshakes | awk -v p="$2" '$1==p{print $2}'
+}
+
+item_wireguard_go_start() {
+    local bin i
+    bin="$(wggo_binary)" || { log "wireguard-go: no staged bin/wireguard-go and none on PATH"; return 1; }
+    install -m 0755 "${bin}" "${WGGO_INSTALLED}"
+    sha256sum "${WGGO_INSTALLED}" > "${ART}/wireguard-go.sha256"
+    cp "${HERE}/bin/wireguard-go.buildinfo" "${ART}/" 2>/dev/null || true
+    wggo_keys
+    wggo_underlay
+    wggo_up "${WGGO_NS_A}" "${WGGO_IF_A}"
+    wggo_up "${WGGO_NS_B}" "${WGGO_IF_B}"
+    wggo_configure "${WGGO_NS_A}" "${WGGO_IF_A}" A B 10.198.0.2 10.202.0.1 10.202.0.2 persistent-keepalive 5
+    wggo_configure "${WGGO_NS_B}" "${WGGO_IF_B}" B A 10.198.0.1 10.202.0.2 10.202.0.1
+    # Item 16: the outer UDP of wggoA <-> wggoB, started before the first ping
+    # so the first handshake is in the pcap.
+    if (( TRAFFIC )); then
+        traffic_start wggo_gtgvA "${WGGO_NS_A}" gtgvA udp \
+            || gt gap "${FRAGS}" traffic_wggo "tcpdump on ${WGGO_NS_A}/gtgvA did not start"
+    fi
+    start_detached "${STATE}/wggo_ping_B.pid" ip netns exec "${WGGO_NS_A}" ping -i 1 10.202.0.2
+    local pub_b first=0
+    pub_b="$(cat "${STATE}/wggoB.pub")"
+    for i in $(seq 1 30); do
+        first="$(wggo_latest_handshake "${WGGO_IF_A}" "${pub_b}")"
+        [[ -n "${first}" && "${first}" != 0 ]] && break
+        sleep 1
+    done
+    echo "${first:-0}" > "${STATE}/wggo_first_handshake.txt"
+    log "wireguard-go: first handshake ${first:-0}"
+}
+
+wggo_buildinfo_field() {   # REGEX -> the first capture of the staged buildinfo, else empty
+    [[ -r "${ART}/wireguard-go.buildinfo" ]] || return 0
+    sed -nE "s/${1}/\\1/p" "${ART}/wireguard-go.buildinfo" | head -1
+}
+
+wggo_record() {   # NETNS IFACE ROLE REKEYED FIRST
+    local ns="$1" iface="$2" pid sha commit gover
+    pid="$(cat "${STATE}/wggo_${ns}.pid")"
+    sha="$(awk '{print $1}' "${ART}/wireguard-go.sha256")"
+    commit="$(wggo_buildinfo_field '^[[:space:]]*build[[:space:]]+vcs\.revision=([0-9a-f]+).*')"
+    gover="$(wggo_buildinfo_field '^[^:]+: (go[0-9.]+).*')"
+    awk -F'\t' -v i="${iface}" '$1==i' "${ART}/wggo_show_all_dump.txt" > "${ART}/wg_dump_${ns}.txt"
+    gt wg "${FRAGS}" "${ns}" "${ART}/wg_dump_${ns}.txt" "$(printf '{"implementation": "wireguard-go", "pid": %s, "comm": "%s", "binary_sha256": "%s", "wireguard_go_commit": %s, "go_version": %s, "netns_inum": %s, "role": "%s", "rekey_observed": %s, "first_handshake_unix": %s, "session_keys": "unavailable-without-instrumentation"}' \
+        "${pid}" "$(cat "/proc/${pid}/comm" 2>/dev/null || echo '?')" "${sha}" \
+        "$([[ -n ${commit} ]] && echo "\"${commit}\"" || echo null)" \
+        "$([[ -n ${gover} ]] && echo "\"${gover}\"" || echo null)" \
+        "$(stat -L -c %i "/run/netns/${ns}")" "$3" "$4" "$5")"
+}
+
+wggo_wireshark_keylog() {   # statics + PSK of both sides, Wireshark's WireGuard key log labels
+    local out="${ART}/wireguard_go.wireshark.keylog" psk
+    psk="$(cat "${STATE}/wggo.psk")"
+    (umask 077; {
+        printf 'LOCAL_STATIC_PRIVATE_KEY = %s\nREMOTE_STATIC_PUBLIC_KEY = %s\nPRESHARED_KEY = %s\n' \
+            "$(cat "${STATE}/wggoA.key")" "$(cat "${STATE}/wggoB.pub")" "${psk}"
+        printf 'LOCAL_STATIC_PRIVATE_KEY = %s\nREMOTE_STATIC_PUBLIC_KEY = %s\nPRESHARED_KEY = %s\n' \
+            "$(cat "${STATE}/wggoB.key")" "$(cat "${STATE}/wggoA.pub")" "${psk}"
+    } > "${out}")
+}
+
+item_wireguard_go_finish() {
+    local first now waited=0 rekeyed=false pub_b
+    pub_b="$(cat "${STATE}/wggoB.pub")"
+    first="$(cat "${STATE}/wggo_first_handshake.txt")"
+    while (( waited < WG_REKEY_WAIT )); do
+        now="$(wggo_latest_handshake "${WGGO_IF_A}" "${pub_b}")"
+        if [[ -n "${first}" && "${first}" != 0 && "${now}" -gt "${first}" ]]; then
+            rekeyed=true; break
+        fi
+        sleep 5; waited=$(( waited + 5 ))
+    done
+    log "wireguard-go: rekey observed=${rekeyed} after ${waited}s"
+    wg show all dump > "${ART}/wggo_show_all_dump.txt"   # UAPI sockets are visible from any netns
+    wggo_record "${WGGO_NS_A}" "${WGGO_IF_A}" "initiator (pings ${WGGO_IF_B})" "${rekeyed}" "${first:-0}"
+    wggo_record "${WGGO_NS_B}" "${WGGO_IF_B}" "responder-side peer of ${WGGO_IF_A}" "${rekeyed}" "${first:-0}"
+    local k
+    for k in A B; do
+        gt key "${FRAGS}" "wireguard_go.${k}.private" wireguard-x25519-private \
+            "$(base64 -d < "${STATE}/wggo${k}.key" | od -An -v -tx1 | tr -d ' \n')" \
+            "wireguard-go:wggo${k}" "netns gtgo${k}"
+    done
+    gt key "${FRAGS}" wireguard_go.psk wireguard-psk \
+        "$(base64 -d < "${STATE}/wggo.psk" | od -An -v -tx1 | tr -d ' \n')" "wireguard-go:A<->B"
+    wggo_wireshark_keylog
+    lsmod > "${ART}/lsmod_wireguard_go.txt"
+    gt kernel "${FRAGS}" wireguard_module_loaded \
+        "$(awk '$1=="wireguard"{f=1}END{print f?"true":"false"}' "${ART}/lsmod_wireguard_go.txt")"
+}
+
+install_packages_wggo() {
+    (( INSTALL )) || { log "--no-install: skipping packages"; return 0; }
+    command -v apt-get >/dev/null || { gt gap "${FRAGS}" packages "no apt-get; install tools manually"; return 0; }
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get update -qq
+    apt-get install -y -qq wireguard-tools iproute2 iputils-ping python3 >/dev/null
+    if (( TRAFFIC )); then apt-get install -y -qq tcpdump >/dev/null; fi
 }
 
 # --------------------------------------------------------------------------
@@ -739,7 +924,7 @@ item_wg_lone_host_finish() {
     log "wireguard lone host: first handshake ${first:-0}, rekey observed=${rekeyed}"
     netns_inum="$(stat -L -c %i /proc/self/ns/net)"
     # The root netns holds only this WireGuard interface (A/B live in their netns).
-    wg show all dump > "${ART}/wg_dump_${WG_LONE_IF}.txt"
+    wg show all dump | awk -F'\t' -v i="${WG_LONE_IF}" '$1==i' > "${ART}/wg_dump_${WG_LONE_IF}.txt"
     gt wg "${FRAGS}" root "${ART}/wg_dump_${WG_LONE_IF}.txt" \
         "{\"role\": \"lone host; peer outside the VM (${WGL_RUNNER} on the capture host)\", \"rekey_observed\": ${rekeyed}, \"first_handshake_unix\": ${first:-0}, \"netns_inum\": ${netns_inum}, \"peer_runner\": \"${WGL_RUNNER}\"}"
     gt key "${FRAGS}" wireguard.L.private wireguard-x25519-private \
@@ -1151,7 +1336,8 @@ pahole_struct() {   # STRUCT BTF_NAME
     gt btf "${FRAGS}" "btf:$2" "${out}"
 }
 
-item_btf() {
+# Kernel identity + paging depth (part of item 9; alone in --wireguard-go-only).
+item_kernel_identity() {
     uname -a > "${ART}/uname_a.txt"
     cat /proc/cmdline > "${ART}/proc_cmdline.txt"
     lsmod > "${ART}/lsmod.txt"
@@ -1159,6 +1345,10 @@ item_btf() {
     grep -E '^[[:xdigit:]]+ . (__pgtable_l5_enabled|pgdir_shift|ptrs_per_p4d|page_offset_base)$' \
         /proc/kallsyms > "${ART}/kallsyms_paging.txt" 2>/dev/null || true
     gt kernel "${FRAGS}" paging "$(cat "${ART}/paging.json")"
+}
+
+item_btf() {
+    item_kernel_identity
     local mod s dm_core=vmlinux
     for mod in dm_crypt dm_mod wireguard; do
         [[ -r "/sys/kernel/btf/${mod}" ]] && cp "/sys/kernel/btf/${mod}" "${ART}/btf_${mod}.bin"
@@ -1194,8 +1384,21 @@ finalize() {
     log "gaps: $(python3 -c 'import json,sys; print([g["item"] for g in json.load(open(sys.argv[1]))["gaps"]])' "${OUT}/secrets.json")"
 }
 
+# --wireguard-go-only (capture v2g): item 17 alone. No load_modules, so the
+# kernel WireGuard module stays unloaded (recorded); no other item runs, so
+# no --skip gaps either.
+main_wireguard_go_only() {
+    run_item packages install_packages_wggo
+    run_item wireguard_go item_wireguard_go_start
+    run_item btf item_kernel_identity
+    run_item wireguard_go item_wireguard_go_finish
+    global_ground_truth
+    finalize
+}
+
 main() {
     log "start: out=${OUT} state=${STATE} kernel=$(uname -r) arch=$(uname -m)"
+    if (( WGGO_ONLY )); then main_wireguard_go_only; return 0; fi
     run_item packages install_packages
     load_modules
     # Possess root's user keyring (link @u into this session keyring): its keys
@@ -1205,6 +1408,7 @@ main() {
     if (( TRAFFIC )); then run_item traffic item_traffic_lo; fi
     run_item wireguard item_wireguard_start
     if (( WG_LONE )); then run_item wg_lone_host item_wg_lone_host_start; fi
+    if (( WGGO )); then run_item wireguard_go item_wireguard_go_start; fi
     run_item luks2 item_luks2
     run_item luks1 item_luks1
     run_item veracrypt item_veracrypt
@@ -1224,6 +1428,7 @@ main() {
     if (( PATCHED_CODE )); then run_item patched_code item_patched_code; fi
     run_item btf item_btf
     if (( WG_LONE )); then run_item wg_lone_host item_wg_lone_host_mark; fi
+    if (( WGGO )); then run_item wireguard_go item_wireguard_go_finish; fi
     run_item wireguard item_wireguard_finish
     if (( WG_LONE )); then run_item wg_lone_host item_wg_lone_host_finish; fi
     global_ground_truth

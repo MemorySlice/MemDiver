@@ -16,7 +16,6 @@ import {
   pipelineMethodOf,
   reduceChangedFromDefaults,
   reductionMethodBody,
-  selectHeapReduceSummary,
   selectRunHeapMethod,
   usePipelineStore,
 } from "@/stores/pipeline-store";
@@ -139,6 +138,13 @@ describe("escalate stage guess", () => {
     expect(usePipelineStore.getState().escalateStage).toBeNull();
   });
 
+  it("does not call an auto run that resolved to Scudo 'skipped'", () => {
+    usePipelineStore.setState({ escalateStage: "requested" });
+    ingest("done", { method_effective: "scudo", method_source: "auto", method_reason: "Scudo." });
+    expect(usePipelineStore.getState().escalateStage).toBeNull();
+    expect(selectRunHeapMethod(usePipelineStore.getState())).toBe("scudo");
+  });
+
   it("still reports a skipped escalation when auto resolved to positional", () => {
     usePipelineStore.setState({ escalateStage: "requested" });
     ingest("done", { method_effective: "positional", method_source: "auto", method_reason: "Not Go." });
@@ -150,9 +156,10 @@ describe("Go heap summary", () => {
   it("captures the search-reduce:goheap stage_end like the Windows one", () => {
     ingest("stage_end", GO_HEAP_EXTRA, "search_reduce");
     const state = usePipelineStore.getState();
-    expect(state.goHeapSummary?.go_heap?.span_pairing?.paired_spans).toBe(12);
-    expect(state.windowsHeapSummary).toBeNull();
-    expect(selectHeapReduceSummary(state)?.source).toBe("search-reduce:goheap");
+    const summary = state.heapSummary;
+    expect(summary && "go_heap" in summary ? summary.go_heap?.span_pairing?.paired_spans : null).toBe(12);
+    expect(state.heapSummaryMethod).toBe("go_heap");
+    expect(summary?.source).toBe("search-reduce:goheap");
     expect(selectRunHeapMethod(state)).toBe("goHeap");
   });
 });
@@ -163,6 +170,8 @@ describe("method outcome", () => {
     const state = usePipelineStore.getState();
     expect(state.methodOutcome).toEqual({
       method_effective: "windows_heap", method_source: "auto", method_reason: "Windows.",
+      // An older server's event: no structured reason.
+      method_reason_code: null, method_reason_params: null,
     });
     expect(selectRunHeapMethod(state)).toBe("windowsHeap");
   });
@@ -192,7 +201,10 @@ describe("method outcome", () => {
 });
 
 describe("method announced at submit", () => {
-  const GO_AUTO = { method_effective: "go_heap", method_source: "auto", method_reason: "Go." };
+  const GO_AUTO = {
+    method_effective: "go_heap", method_source: "auto", method_reason: "Go.",
+    method_reason_code: "method.go_heap", method_reason_params: { go_version: "go1.22.2" },
+  };
   const record = (extra: Partial<TaskRecord>): TaskRecord => ({
     task_id: "t", kind: "pipeline", status: "running", params: {}, stages: [], artifacts: [],
     ...extra,

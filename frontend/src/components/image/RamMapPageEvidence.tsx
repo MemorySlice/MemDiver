@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { readableFailure, request } from "@/api/client";
+import { RAM_MAP_CONTROL_CLASS } from "./ram-map-navigation";
 
 interface Evidence {
   entropy: { sample_bytes: number; bits_per_byte: number | null };
@@ -32,7 +33,7 @@ export function RamMapPageEvidence({ viewPath, pfn }: { viewPath: string; pfn: n
 
   return <section aria-label={t("ramMap.evidence.region")} className="space-y-1">
     {!result && <button type="button" disabled={busy} onClick={() => void load()}
-      className="px-2 py-1 border rounded border-[var(--md-border)]">
+      className={RAM_MAP_CONTROL_CLASS}>
       {busy ? t("ramMap.evidence.checking") : t("ramMap.evidence.check")}
     </button>}
     {error && <p role="alert">{error}</p>}

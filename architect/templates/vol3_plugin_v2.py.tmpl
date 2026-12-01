@@ -577,6 +577,13 @@ def target_candidates(candidates):
     return current() if current is not None else candidates
 
 
+def proven_first(candidates, keys):
+    """``found`` for a verify pass: the proven *candidates*' keys first, then *keys*
+    without those -- a pair proof tries its proven partner before the unproven windows."""
+    proven = [c.key for c in candidates if c.is_proven]
+    return tuple(proven) + tuple(k for k in keys if k not in proven)
+
+
 class Candidate(object):
     """One unique candidate key, the places it was found and its verdict."""
 
@@ -588,6 +595,7 @@ class Candidate(object):
         self.site_scopes = {}    # key_offset -> Scope of the layer it was read from
         self.labels = []         # pointer_path labels that reached this key
         self.detail = ""
+        self.partner = ""        # 4-byte hex prefix of the key a pair proof proved it with
         self._entropy = None
 
     @property
@@ -1324,8 +1332,27 @@ class @@CLASS_NAME@@(interfaces.plugins.PluginInterface):
                 break
             self._verify_one(candidate, oracle, kind, ctx)
             proven_before = proven_before or candidate.is_proven
+        if not unique and (deadline is None or time.monotonic() < deadline):
+            self._verify_partners(pending, oracle, kind, ctx)
         if left is not None:
             self._budget_left = max(0.0, left - (time.monotonic() - started))
+
+    def _verify_partners(self, pending, oracle, kind, ctx):
+        """Verify again each undecided candidate a pair proof of this pass named as partner.
+
+        A pair proof (``packet-residue`` mode C: an encryption key and a MAC key that
+        decrypt and authenticate one resident packet) proves both keys, but the partner
+        verified EARLIER saw only the first ``max_partners`` keys of ``found`` -- an
+        anchor key verified before the entropy key it pairs with ranks behind dozens of
+        higher-entropy windows. It is verified once more with the proven keys first."""
+        prefixes = set(c.partner for c in pending if c.is_proven and c.partner)
+        retry = [c for c in pending if c.proven == "unverified" and
+                 c.key[:4].hex() in prefixes]
+        if not retry:
+            return
+        found = proven_first(pending, ctx.get("found") or ())
+        for candidate in retry:
+            self._verify_one(candidate, oracle, kind, dict(ctx, found=found))
 
     def _mark_over_budget(self, leftovers, oracle):
         """Budget exhausted: the rest stay ``unverified`` (never ``rejected``)."""
@@ -1355,6 +1382,9 @@ class @@CLASS_NAME@@(interfaces.plugins.PluginInterface):
         candidate.detail = str(verdict.get("detail", "")) if isinstance(verdict, dict) else ""
         if status == "proven":
             candidate.proven = "oracle:%s" % kind
+            derived = verdict.get("derived")
+            candidate.partner = str(derived.get("partner") or "") \
+                if isinstance(derived, dict) else ""
         elif status == "rejected":
             self._reject(candidate, candidate.detail)
         elif isinstance(verdict, dict) and verdict.get("undecided"):  # no evidence either way
@@ -1404,23 +1434,43 @@ class @@CLASS_NAME@@(interfaces.plugins.PluginInterface):
         return chain or [0]
 
     def _judge_chains(self, candidates, layer_name):
-        """Stage k verifies every undecided candidate with the k-th oracle of its chain."""
+        """Stage k verifies every undecided candidate with the k-th oracle of its chain.
+
+        Within a stage the cheapest oracle runs first (:meth:`_entry_order`), so a
+        seconds-per-key oracle cannot spend the target's budget before a
+        milliseconds-per-key one had its turn; and ``found`` lists the keys already
+        proven first, so a pair proof (``packet-residue`` mode C) tries its proven
+        partner before the unproven windows."""
         proven_before = any(c.is_proven for c in candidates.values())
         todo = [c for c in target_candidates(candidates).values() if c.proven == "unverified"]
         if not todo:
             return
         todo.sort(key=self._verify_order_key())
-        found = tuple(c.key for c in todo)
         outcomes = dict((id(c), []) for c in todo)
         for stage in range(max(len(self._chain_of(c)) for c in todo)):
-            for index, entry in enumerate(self._entries):
+            for index in self._entry_order():
                 group = [c for c in todo if not c.is_proven
                          and self._chain_of(c)[stage:stage + 1] == [index]]
                 if group:
-                    self._judge_stage(group, entry, found, layer_name, proven_before, outcomes)
+                    found = proven_first(todo, [c.key for c in todo])
+                    self._judge_stage(group, self._entries[index], found, layer_name,
+                                      proven_before, outcomes)
         for candidate in todo:
             if not candidate.is_proven:
                 self._settle(candidate, outcomes[id(candidate)])
+
+    def _entry_order(self):
+        """Indices of ``self._entries``, cheapest estimated verify first (ties: recipe order)."""
+        def cost(index):
+            entry = self._entries[index]
+            value = getattr(entry["oracle"], "cost_us", None)
+            if value is None:
+                value = entry.get("cost_us")
+            try:
+                return float(value)
+            except (TypeError, ValueError):
+                return float("inf")
+        return sorted(range(len(self._entries)), key=cost)
 
     def _judge_stage(self, group, entry, found, layer_name, proven_before, outcomes):
         """One oracle over *group*; an unproven candidate's verdict is kept for ``_settle``."""

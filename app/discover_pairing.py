@@ -33,8 +33,8 @@ include key identifiers and omit key bytes.
 from __future__ import annotations
 
 import time
-from collections import Counter
-from contextlib import contextmanager
+from collections import Counter, OrderedDict
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import (Any, Callable, Dict, Iterator, List, Mapping, Optional, Sequence, Set,
@@ -49,6 +49,10 @@ SUMMARY_PATHS = 3
 Signature = Tuple[Any, ...]
 #: ``(learner pid, path) -> context manager yielding (Member, pointer index)``.
 MemberOpener = Callable[[int, str], Any]
+#: ``(learner pid, path) -> context manager yielding ((Member, pointer index), search)``:
+#: *search* finds one key's paths, ``None`` when it does not apply to the learner (a
+#: thread-rooted search without thread registers).
+SearchOpener = Callable[[int, str], Any]
 
 
 @dataclass
@@ -142,23 +146,101 @@ class Pairing:
 
 
 @contextmanager
-def _opened(path: str, member_factory: Callable[[Any], Any]) -> Iterator[Tuple[Any, Any]]:
-    """Yield a member and pointer index while its dump source stays open."""
+def _opened(path: str, member_factory: Callable[[Any], Any]
+            ) -> Iterator[Tuple[Tuple[Any, Any], Any]]:
+    """Yield ``((member, pointer index), source)`` while the dump source stays open."""
     from memdiver.core.dump_source import open_dump
     from memdiver.engine.pointer_paths import IndexedMember
 
     with open_dump(Path(path)) as source:
         indexed = IndexedMember.of(member_factory(source))
-        yield indexed.member, indexed.index
+        yield (indexed.member, indexed.index), source
+
+
+@contextmanager
+def open_learner(pid: int, path: str) -> Iterator[Tuple[Tuple[Any, Any], Callable[[], Any]]]:
+    """Yield a learner's member and pointer index, and a call reading its thread registers
+    (``engine.thread_paths.thread_facts``), while its dump source stays open."""
+    from memdiver.engine.pointer_alignment import member_from_source
+    from memdiver.engine.thread_paths import thread_facts
+
+    with _opened(path, member_from_source) as (opened, source):
+        yield opened, lambda: thread_facts(source, opened[0])
 
 
 @contextmanager
 def open_member(pid: int, path: str) -> Iterator[Tuple[Any, Any]]:
     """Yield a learner's member and pointer index while its dump source stays open."""
-    from memdiver.engine.pointer_alignment import member_from_source
-
-    with _opened(path, member_from_source) as opened:
+    with open_learner(pid, path) as (opened, _threads):
         yield opened
+
+
+#: How many learners a :class:`LearnerPool` keeps open at once. Up to this many learners
+#: are opened once for every stage; beyond it the least recently used is closed and
+#: reopened on its next stage, so memory stays bounded by this many members + indexes.
+DEFAULT_MAX_OPEN_LEARNERS = 5
+
+
+class LearnerPool:
+    """Open each learner once for every member-based pairing stage (module-, value- and
+    thread-rooted): the member and pointer index are built once, so the index's ``find``
+    memo serves every stage and key form; thread registers are read on the first ask.
+
+    At most *max_open* learners stay open (None = all): opening one more closes the least
+    recently used, which a later stage reopens (same member, index and paths; more time).
+    Use as a context manager; it closes every learner it still holds on exit.
+    """
+
+    def __init__(self, max_open: Optional[int] = DEFAULT_MAX_OPEN_LEARNERS) -> None:
+        if max_open is not None and max_open < 1:
+            raise ValueError("max_open must be at least 1, got %r" % (max_open,))
+        self._max_open = max_open
+        self._stacks: "OrderedDict[str, ExitStack]" = OrderedDict()
+        self._learners: Dict[str, Tuple[Tuple[Any, Any], Callable[[], Any]]] = {}
+        self._thread_search: Dict[str, Optional[Callable[..., Any]]] = {}
+
+    def __enter__(self) -> "LearnerPool":
+        return self
+
+    def __exit__(self, *exc: Any) -> Optional[bool]:
+        closing = ExitStack()     # most recently used first; every one, even if one fails
+        for stack in self._stacks.values():
+            closing.push(stack)
+        self._stacks.clear()
+        self._learners.clear()
+        self._thread_search.clear()
+        return closing.__exit__(*exc)
+
+    def _close(self, path: str) -> None:
+        """Close one learner and forget what was read through it."""
+        stack = self._stacks.pop(path)
+        self._learners.pop(path, None)
+        self._thread_search.pop(path, None)
+        stack.close()
+
+    def _learner(self, pid: int, path: str) -> Tuple[Tuple[Any, Any], Callable[[], Any]]:
+        if path in self._learners:
+            self._stacks.move_to_end(path)
+            return self._learners[path]
+        if self._max_open is not None and len(self._stacks) >= self._max_open:
+            self._close(next(iter(self._stacks)))     # the least recently used
+        stack = ExitStack()
+        self._learners[path] = stack.enter_context(open_learner(pid, path))
+        self._stacks[path] = stack
+        return self._learners[path]
+
+    @contextmanager
+    def member(self, pid: int, path: str) -> Iterator[Tuple[Any, Any]]:
+        """A :data:`MemberOpener` over the pool (the learner stays open after the block)."""
+        yield self._learner(pid, path)[0]
+
+    @contextmanager
+    def thread_member(self, pid: int, path: str) -> Iterator[Tuple[Tuple[Any, Any], Any]]:
+        """A :data:`SearchOpener` of thread-rooted paths over the pool."""
+        opened, threads = self._learner(pid, path)
+        if path not in self._thread_search:
+            self._thread_search[path] = _thread_search(threads())
+        yield opened, self._thread_search[path]
 
 
 def key_forms(row: Mapping[str, Any]) -> Tuple[bytes, ...]:
@@ -188,37 +270,52 @@ def learner_nodes(learner: int, member: Mapping[str, Any],
 
 
 def _with_paths(nodes: Sequence[KeyNode], opened: Tuple[Any, Any],
-                search: Optional[Callable[..., Any]] = None) -> None:
+                search: Callable[..., Any]) -> None:
     """Record the paths to each form and the first form reached by each signature."""
-    from memdiver.engine.pointer_paths import paths_to_key
     member, index = opened
     for node in nodes:
         for form in key_forms(node.row):
-            for path in (search or paths_to_key)(member, form, index=index).paths:
+            for path in search(member, form, index=index).paths:
                 node.paths.setdefault(path.signature, path)
                 node.form_of.setdefault(path.signature, form)
 
 
 def collect_nodes(learners: Sequence[Mapping[str, Any]], rows_of: Callable[[Any], Sequence[Any]],
-                  opener: Optional[MemberOpener] = None,
-                  is_cancelled: Optional[Callable[[], bool]] = None
-                  ) -> Tuple[List[KeyNode], List[str]]:
-    """Collect key nodes and paths, and report learners that could not be read."""
+                  opener: SearchOpener, is_cancelled: Optional[Callable[[], bool]] = None
+                  ) -> Tuple[List[KeyNode], List[str], List[int]]:
+    """Collect key nodes and the paths *opener*'s search finds to them.
+
+    Also return the learners that could not be read (``"pid: error"``) and the pids
+    whose search does not apply (the opener yields ``None`` for it).
+    """
     from memdiver.engine.pointer_paths import search_each_source
     unreadable: List[str] = []
+    missing: List[int] = []
 
     def learner(item: Tuple[int, Mapping[str, Any]], _key: Any) -> List[KeyNode]:
         index, member = item
         mine = learner_nodes(index, member, rows_of(member))
         try:
-            with (opener or open_member)(int(member["pid"]), str(member["path"])) as opened:
-                _with_paths(mine, opened)
+            with opener(int(member["pid"]), str(member["path"])) as (opened, search):
+                if search is None:
+                    missing.append(int(member["pid"]))
+                else:
+                    _with_paths(mine, opened, search)
         except (OSError, ValueError) as exc:
             unreadable.append("%s: %s" % (member["pid"], exc))
         return mine
     per_learner = search_each_source(list(enumerate(learners)), [None] * len(learners),
                                      learner, is_cancelled)
-    return [node for mine in per_learner for node in mine], unreadable
+    return [node for mine in per_learner for node in mine], unreadable, missing
+
+
+def _searching(opener: MemberOpener, search: Callable[..., Any]) -> SearchOpener:
+    """A :data:`SearchOpener` running *search* over each member *opener* yields."""
+    @contextmanager
+    def opened(pid: int, path: str) -> Iterator[Tuple[Tuple[Any, Any], Callable[..., Any]]]:
+        with opener(pid, path) as member_and_index:
+            yield member_and_index, search
+    return opened
 
 
 # --------------------------------------------------------------------------- slots
@@ -368,21 +465,71 @@ def pointer_pairing(learners: Sequence[Mapping[str, Any]],
     and ``key_id``. The opener defaults to :func:`open_member`.
     If a learner cannot be read, report the reason and return no slots.
     """
+    from memdiver.engine.pointer_paths import paths_to_key
+    return _stage_pairing(learners, rows_of, _searching(opener or open_member, paths_to_key),
+                          is_cancelled, roots="module-rooted", needs="pointer paths")
+
+
+def _stage_pairing(learners: Sequence[Mapping[str, Any]],
+                   rows_of: Callable[[Any], Sequence[Any]], opener: SearchOpener,
+                   is_cancelled: Optional[Callable[[], bool]], *, roots: str, needs: str,
+                   root_kind: Optional[str] = None) -> Pairing:
+    """Pair learners strictly by the paths *opener*'s search finds.
+
+    *roots* names the paths in the no-slot reason, *needs* in the unreadable-learner
+    reason; *root_kind* (if any) goes to the info. Pair nothing when a learner cannot be
+    read or its search does not apply (a thread search without thread registers).
+    """
     started = time.perf_counter()
-    nodes, unreadable = collect_nodes(learners, rows_of, opener, is_cancelled)
-    slots, refused, left_out = pair_nodes(nodes, len(learners)) if not unreadable \
-        else ([], [], [])
+    nodes, unreadable, missing = collect_nodes(learners, rows_of, opener, is_cancelled)
+    slots, refused, left_out = ([], [], []) if unreadable or missing \
+        else pair_nodes(nodes, len(learners))
     per_pid = Counter(n.pid for n in nodes)
     info: Dict[str, Any] = {
+        **({"root_kind": root_kind} if root_kind else {}),
         "keys": {str(m["pid"]): per_pid[int(m["pid"])] for m in learners},
         "keys_with_paths": sum(1 for n in nodes if n.paths),
         "seconds": round(time.perf_counter() - started, 3)}
     if unreadable:
-        info["reason"] = "pointer paths need every learner's memory: " + "; ".join(unreadable)
+        info["reason"] = "%s need every learner's memory: %s" % (needs, "; ".join(unreadable))
+    elif missing:
+        info["reason"] = _no_thread_reason(missing, len(learners))
     elif not slots:
-        info["reason"] = ("no proven key shares a module-rooted pointer path with a key of "
-                          "every other learner")
+        info["reason"] = ("no proven key shares a %s pointer path with a key of every other "
+                          "learner" % roots)
     return Pairing(slots, refused, left_out, info)
+
+
+# --------------------------------------------------------------------------- value roots
+#
+# A Go heap places the keys at a different address in every run, and the module-rooted
+# paths to them cross runtime hash maps / goroutine stacks whose slots move per process, so
+# no module-rooted path is common (wireguard-go N=5: 2 of 5 runs had one, all different).
+# The objects on the way are typed by static data instead: wireguard-go's ``device.Keypair``
+# and ``device.Peer`` start with a Go malloc header holding their ``*_type`` (a pointer into
+# the binary's read-only data), so ``[Keypair type]@T+0x18 -> key`` (send) and ``@T+0x28``
+# (receive) hold in every run and every build (``engine.pointer_paths._ValueRootSearch``
+# reads the header in front of the object). The synthesizer tries these value-rooted paths
+# after the module-rooted ones (``architect.vol3_recipe_multikey``: module, value, thread);
+# discover pairs by them in the same place, so both name the same locator.
+
+
+def value_pairing(learners: Sequence[Mapping[str, Any]],
+                  rows_of: Callable[[Any], Sequence[Any]], *,
+                  opener: Optional[MemberOpener] = None,
+                  is_cancelled: Optional[Callable[[], bool]] = None) -> Pairing:
+    """Pair learners by value-rooted paths (a read-only static-data tag in the live object
+    holding the referrer; ``engine.pointer_paths.value_rooted_paths_to_key``).
+
+    Every key is paired strictly, as by :func:`pointer_pairing`: a tag shared by two keys of
+    one learner (the ``cipher.AEAD`` itab beside both AEADs of a keypair) never pairs them by
+    itself, the paths that tell them apart do. The opener defaults to :func:`open_member`.
+    """
+    from memdiver.engine.pointer_paths import ROOT_VALUE, value_rooted_paths_to_key
+    return _stage_pairing(learners, rows_of,
+                          _searching(opener or open_member, value_rooted_paths_to_key),
+                          is_cancelled, roots="value-rooted (static-data tag)",
+                          needs="value-rooted paths", root_kind=ROOT_VALUE)
 
 
 # --------------------------------------------------------------------------- Windows
@@ -391,9 +538,8 @@ def pointer_pairing(learners: Sequence[Mapping[str, Any]],
 #: A static-anchor component whose learners hold different numbers of keys.
 AMBIGUOUS_STATIC_ANCHOR = "discover.ambiguous_static_anchor"
 #: The Windows precedence's heap-bounded stages, in order (``engine.pointer_paths`` root
-#: kinds). Deliberately no thread stage: a discover pairing keys every proven key by its
-#: paths per learner, and thread-rooted pairing is not proven on the Windows matrix (the
-#: synthesis' recipe still tries thread roots per label, ``engine.pointer_paths``).
+#: kinds). Thread roots are not a heap-bounded stage: discover tries them afterwards as
+#: its own stage (:func:`thread_pairing`, after the module- and value-rooted stages).
 BOUNDED_STAGES = ("module", "value")
 
 
@@ -413,7 +559,7 @@ def _heap_bounded_member(source: Any) -> Any:
 @contextmanager
 def open_bounded_member(pid: int, path: str) -> Iterator[Tuple[Any, Any]]:
     """Yield the indexed Windows heap member or raise :class:`NotHeapBounded`."""
-    with _opened(path, _heap_bounded_member) as opened:
+    with _opened(path, _heap_bounded_member) as (opened, _source):
         yield opened
 
 
@@ -518,7 +664,63 @@ def windows_bounded_pairing(learners: Sequence[Mapping[str, Any]],
                                      "seconds": round(time.perf_counter() - started, 3)})
 
 
-__all__ = ["AMBIGUOUS", "AMBIGUOUS_STATIC_ANCHOR", "PAIRING_POINTER_PATH", "PAIRING_RANK",
-           "KeyNode", "NotHeapBounded", "Pairing", "PointerSlot", "key_forms", "learner_nodes",
-           "open_bounded_member", "open_member", "pair_nodes", "pair_static_anchor_nodes",
-           "pointer_pairing", "windows_bounded_pairing"]
+# --------------------------------------------------------------------------- thread roots
+#
+# The synthesizer's last resort (``architect.vol3_recipe.with_window_thread_fallback`` /
+# ``engine.pointer_paths.pointer_precedence``): paths rooted in a live thread stack slot.
+# On Win10 x64 OpenSSH the session keys sit in an LFH subsegment the NT-heap parser cannot
+# decode, no module-rooted path is common, and ``vol3 synthesize`` reaches the keys only
+# through these. Discover pairs by the same paths, so both give the same plugin.
+
+
+@contextmanager
+def open_thread_member(pid: int, path: str) -> Iterator[Tuple[Any, Any]]:
+    """Yield ``((member, index), search)``: the learner's indexed member and its
+    thread-rooted search, ``search`` None when the learner records no thread registers."""
+    with open_learner(pid, path) as (opened, threads):
+        yield opened, _thread_search(threads())
+
+
+def _thread_search(facts: Any) -> Optional[Callable[..., Any]]:
+    """The thread-rooted search over a learner's thread registers (``None`` without)."""
+    from memdiver.engine.thread_paths import thread_rooted_paths_to_key
+    if facts is None:
+        return None
+
+    def search(member: Any, key: bytes, index: Any = None) -> Any:
+        return thread_rooted_paths_to_key(member, key, facts, index=index)
+    return search
+
+
+def _no_thread_reason(missing: Sequence[int], learners: int) -> str:
+    from memdiver.engine.thread_paths import NO_THREAD_CONTEXT
+    if len(missing) == learners:
+        return ("%s: no learner carries thread registers (MSL Thread Context blocks; a slice "
+                "extracted from an image needs memdiver.extract --threads)" % NO_THREAD_CONTEXT)
+    return ("%s: learner(s) %s carry no thread registers (MSL Thread Context blocks)"
+            % (NO_THREAD_CONTEXT, list(missing)))
+
+
+def thread_pairing(learners: Sequence[Mapping[str, Any]],
+                   rows_of: Callable[[Any], Sequence[Any]], *,
+                   opener: Optional[SearchOpener] = None,
+                   is_cancelled: Optional[Callable[[], bool]] = None) -> Pairing:
+    """Pair learners by thread-rooted paths (frame- or SP-anchored stack slots).
+
+    The opener yields ``((member, index), search)`` (default :func:`open_thread_member`;
+    ``search`` None for a learner without thread registers). A learner without them, or
+    unreadable, gives no slots and the reason (with none, the synthesizer's thread stage,
+    ``engine.pointer_paths.any_threads``, does not run either).
+    """
+    from memdiver.engine.pointer_paths import ROOT_THREAD
+    return _stage_pairing(learners, rows_of, opener or open_thread_member, is_cancelled,
+                          roots="thread-rooted", needs="thread-rooted paths",
+                          root_kind=ROOT_THREAD)
+
+
+__all__ = ["AMBIGUOUS", "AMBIGUOUS_STATIC_ANCHOR", "DEFAULT_MAX_OPEN_LEARNERS",
+           "PAIRING_POINTER_PATH", "PAIRING_RANK",
+           "KeyNode", "LearnerPool", "NotHeapBounded", "Pairing", "PointerSlot",
+           "key_forms", "learner_nodes", "open_bounded_member", "open_learner", "open_member",
+           "open_thread_member", "pair_nodes", "pair_static_anchor_nodes", "pointer_pairing",
+           "thread_pairing", "value_pairing", "windows_bounded_pairing"]

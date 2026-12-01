@@ -111,6 +111,13 @@ C-WG4      Kernel WireGuard transport keys proven by packet residue (O_pkt) on c
            makes every transport row ``unverified`` and leaves the identity and handshake
            rows unchanged; no row is ``conflict``. Checked against: the capture's own
            bytes (raw ``.lime``) and ``cryptography``; the sidecar names the interfaces.
+C-WG5      Optional, ``MEMDIVER_TRAFFIC_CORPUS``. ``linux.wireguard --export keylog`` on   corpus
+           the v2f image: the exported transport keys (proven directions only) open 482 of
+           the 1661 type-4 packets of the capture's ``wg_gtvethA.pcap`` (message types
+           1/2/4 = 169/7/1661), every packet of each receiver index that has a key, none
+           partially; ChaCha20-Poly1305 with ``cryptography`` and a stdlib pcap reader
+           (``tests/_wg_pcap_decrypt.py``). The other receiver indices belong to keypairs no
+           longer in memory. Checked against: the wire capture (AEAD tag of every packet).
 C-KR1      ``linux.keyring``: the ``key_serial_tree`` walk reproduces the guest's          capture
            ``/proc/keys`` (type + FULL description per serial; at most 2 keys garbage-
            collected before the dump; every extra plugin row is a ``_ses``/``_uid.N``/
@@ -266,6 +273,14 @@ C-SSH7     Both ends. ``memdiver.ssh.SSHKeys --comm sshd dropbear ssh python3 --
            23 in-image SSH ends (those 18, the main OpenSSH/Dropbear sessions' 4, the
            acquisition sshd) all 23 give proven rows: v2b 9 by KDF, 13 memory-only, 1
            peer-bound; v2c 10 / 13 / 0. Checked against guest ground truth (the sidecar).
+C-SSH8     Optional, ``MEMDIVER_TRAFFIC_CORPUS`` (traffic-demo captures; unset it skips).    corpus
+           ``memdiver.ssh.SSHKeys --export wireshark`` on the v2f image (no ``--pid``: every
+           process) writes a key log with which stock TShark >= 4.6 (host, else the
+           ``memdiver-wsdemo:audit46`` Docker image; neither skips) decrypts 9 of the 11 TCP
+           connections of the capture's ``ssh_lo.pcap``: 59 frames, every SSH MAC ``Good``,
+           0 bad; without the key log no MAC is checked. The two OpenSSH/Dropbear
+           chacha20-poly1305 + sntrup761 sessions stay encrypted (stock Wireshark takes no
+           key log for that KEX). Checked against: the wire capture (Wireshark's MAC check).
 C-PKT1     Packets exported by ``--dump-packets DIR`` / ``--dump-pcap FILE`` of             capture
            ``memdiver.ssh`` (v2b 48, v2c 49 packets) and ``linux.wireguard`` (v2b 9, v2c 7,
            each with 2 key labels) re-verify from the written files alone: the Poly1305 (or
@@ -314,6 +329,15 @@ C-DISC1    Blind run ``memdiver.discover.Discover`` (differential -> memory-only
            value-rooted pointer paths, the master key by a labelled anchor), memory-only,
            0 false. Checked against:
            guest ground truth (sidecar, scoring only) and an independent AES expansion.
+C-DISC2    Optional, ``MEMDIVER_SSH_CORPUS``. MemDiver-side (vol column ``memdiver``):   slices
+           ``memdiver vol3 discover S_libssh_r{1..5}/*.small.msl --residue --synthesize
+           <name> --hold-out 4`` (five libssh 0.10.6 client sessions, aes256-ctr +
+           hmac-sha2-256), given no key: verdict ``recovered``, every member proves the
+           ground-truth keys C, D, E, F (key_id = sha256 prefix of ``gt.json``; other proven
+           keys are not scored); the synthesis is ``done``, learned on r1..r4, and proves the
+           held-out r5 (``held_out_proven``). The synthesized plugin under each tree's vol on
+           the r5 slice proves C, D, E, F by ``derived-state`` / ``packet-residue``. Checked
+           against: ``gt.json`` (the Paramiko peer's KDF hook; scoring only).
 C-WGGO1    ``memdiver.wireguard_go.WireGuardGo``. In-repo wireguard-go slice: static       sample
            key ``oracle:x25519-pubkey``, peer ``oracle:x25519-dh-consistency``, ephemeral
            ``oracle:noise-chaining-key``, send AND receive ``oracle:packet-residue``
@@ -329,7 +353,10 @@ C-WGGO1    ``memdiver.wireguard_go.WireGuardGo``. In-repo wireguard-go slice: st
            keylog, the peer key likewise (trusted ``device_backpointer``), no row is
            ``rejected``, and the send/receive rows are exactly the keylog's
            ``WG_SEND_KEY_EPOCH0``/``WG_RECV_KEY_EPOCH0``, each ``oracle:packet-residue``
-           (no transport row unverified, rejected or conflict).
+           (no transport row unverified, rejected or conflict). A run without keylogs (the
+           published, redacted archive) is checked against its residency report instead:
+           SHA-256 of each found key, first 16 hex digits, equals the report's
+           ``sha256_prefix`` of the same secret (``tests/_wg_go_corpus.py``).
 C-WGGO2    ``memdiver.wireguard_go.WireGuardGo`` preshared key on REAL data: the        sample
            in-repo PSK slice (responder caught in ``responseCreated``, rig run with
            ``WG_PRESHARED_KEY``) gives the static key ``oracle:x25519-pubkey``, the peer
@@ -337,6 +364,27 @@ C-WGGO2    ``memdiver.wireguard_go.WireGuardGo`` preshared key on REAL data: the
            ``oracle:noise-chaining-key``, each equal to ``samples.json`` (the in-process
            keylog) at its VA; ``--export keylog`` has ``PRESHARED_KEY`` = the ground-truth
            PSK right after the ephemeral line. Checked against: build-time keylog.
+C-WGGO3    Optional, ``MEMDIVER_TRAFFIC_CORPUS``. ``memdiver.wireguard_go --export keylog``   corpus
+           on the full v2g image (two wireguard-go daemons, kernel module not loaded): per
+           daemon the static key is ``oracle:x25519-pubkey`` and the peer key
+           ``oracle:x25519-dh-consistency``, both equal to the sidecar (sha256 prefix), the
+           PSK ``bound:peer-handshake`` and equal to the sidecar's, and the 4 transport rows
+           (send/receive x current/previous) ``oracle:packet-residue``: 8 in all, one
+           daemon's send key = the other's receive key per slot. The exported transport keys
+           open 490 of the 1661 type-4 packets of ``wggo_gtgvA.pcap`` (as C-WG5);
+           ``linux.wireguard`` (negative control) gives 0 rows. Checked against: guest
+           ground truth (``wg show``) and the wire capture.
+C-WGGO4    Optional, ``MEMDIVER_WG_GO_CORPUS``. MemDiver-side (vol column ``memdiver``):  dumps
+           per role, the ``post_active`` dumps of the five archive runs as ``.msl`` (as
+           C-WGGO1), ``memdiver vol3 discover <5 .msl> --oracle-kind packet-residue
+           --oracle-param protocol=wireguard --length 32 --top 100000 --synthesize <name>
+           --hold-out 3``, given no key: verdict ``recovered``, every member proves exactly
+           its epoch-0 send and receive keys (key_id = sha256 prefix of the keylog, or of
+           the residency report when the archive has no keylogs), by packet residue; the
+           synthesis is ``done`` and proves the held-out run (``held_out_proven``). The
+           synthesized plugin under each tree's vol on the held-out ``.msl`` gives exactly
+           those 2 keys proven (``oracle:packet-residue``). Checked against: in-process
+           keylog / residency report (scoring only).
 C-SIB1     ``memdiver.page_sharing.PageSharing`` on captures v2b, v2c (groups of the       capture
            sidecar's ``siblings[]``): ``--pid <the 17 members> --group`` gives exactly the
            three groups (dropbear ``forked``, gocryptfs ``independent``, OpenSSH ``mixed``:
@@ -474,6 +522,14 @@ C-XOS2     Optional, same corpus; image rows also need ``MEMDIVER_WINDOWS_IMAGE`
            ``MEMDIVER_WINDOWS_IMAGE_AES``): 4/4 keys per dump and per PID by
            ``oracle:derived-state``; held-out plugins prove the 2 enc keys (0 on a ChaCha
            slice); discover recovers the 8 enc keys plus the 2 measured HMAC keys.
+C-XOS3     Optional, ``MEMDIVER_WINDOWS_IMAGE`` only (no minidump). MemDiver-side (vol      corpus
+           column ``memdiver``): ``memdiver vol3 discover --image <raw> -s <symbols> --isf
+           <ntkrnlmp ISF> --comm ssh.exe --synthesize <name> --hold-out 5996``, given no key:
+           verdict ``recovered``, each of the four ``ssh.exe`` processes proves exactly its
+           two C-XOS2 pinned ChaCha keys (key_id = sha256 prefix, packet residue); the
+           synthesis is ``done``, learned on the other three pids, and proves both labels of
+           held-out pid 5996 (``held_out_proven``). Checked against: the C-XOS2 pins
+           (self-consistency; no keylog exists).
 =======================================================================================  ======
 
 Environment
@@ -489,11 +545,15 @@ Environment
 * ``MEMDIVER_SSH_CORPUS``: directory of SSH ``.msl`` capture sessions, each ``<session>/gt.json``
   (C-SSH1 Tier A part).
 * ``MEMDIVER_WG_GO_CORPUS``: the WireGuard rig's ``archive`` directory (``run_*/<role>/{dumps,
-  keylogs}``, see ``tests/_wg_go_corpus.py``; C-WGGO1 corpus part).
+  keylogs}``, see ``tests/_wg_go_corpus.py``; C-WGGO1 corpus part). The published archive has no
+  keylogs: a run's residency report (``residency_*.json``) is the ground truth then.
 * ``MEMDIVER_WINDOWS_CORPUS``: private Windows ``ssh.exe`` minidumps (``win11_arm64/{chacha,aes}/``,
   ``win10_x64/``, ``win10_x64_aes/``; C-XOS1, C-XOS2). ``MEMDIVER_WINDOWS_IMAGE``: the Win10 x64 raw
   image, its ISF in ``symbols/`` beside it (C-XOS2 image rows); ``MEMDIVER_WINDOWS_IMAGE_AES``: the same
   for the AES set's own image. All optional; unset, those rows skip.
+* ``MEMDIVER_TRAFFIC_CORPUS``: the traffic-demo captures v2f and v2g (``<stem>.{lime,isf.json,secrets.json,
+  traffic.tar}``; C-SSH8, C-WG5, C-WGGO3). Optional; C-SSH8 also needs TShark >= 4.6 (or Docker with
+  ``memdiver-wsdemo:audit46``), else it skips.
 
 Every vol run gets a fresh, pre-created ``--cache-path`` (one per tree and image per session).
 """
@@ -541,6 +601,10 @@ STEM_V2D = "ubuntu-24.04-secrets-x86-4level-v2d_6.8.0-136-generic"
 # Capture v2e: v2b's kernel and ISF plus Serpent/Twofish volumes and a VeraCrypt
 # AES-Twofish-Serpent cascade (``secrets_stage.sh --dm-ciphers``, C-DM6).
 STEM_V2E = "ubuntu-24.04-secrets-x86-4level-v2e_6.8.0-136-generic"
+# Traffic-demo captures (``MEMDIVER_TRAFFIC_CORPUS``, C-SSH8 / C-WG5 / C-WGGO3): v2f SSH + kernel WireGuard,
+# v2g wireguard-go only; each with the wire pcaps recorded while the image was taken.
+STEM_V2F = "ubuntu-24.04-secrets-x86-4level-v2f-traffic_6.8.0-136-generic"
+STEM_V2G = "ubuntu-24.04-secrets-x86-4level-v2g-wggo-traffic_6.8.0-136-generic"
 HIDE_TABLE_ENV = "MEMDIVER_TEST_HIDE_OFFSET_TABLE"
 KEY_FILE_ENV = "MEMDIVER_MSL_KEY_FILE"
 SCRUBBED_ENV = ("PYTHONPATH", KEY_FILE_ENV, "MEMDIVER_MSL_KEM_KEY_FILE", "MEMDIVER_MSL_PASSPHRASE",
@@ -610,7 +674,7 @@ def claim_of(item):
 def _case_id(value) -> str:
     """A short id of a claim parameter: capture stems by their variant, corpus runs by name."""
     short = {STEM_4LEVEL: "4level", STEM_LA57: "la57", STEM_V2B: "v2b", STEM_V2C: "v2c",
-             STEM_V2D: "v2d", STEM_V2E: "v2e"}
+             STEM_V2D: "v2d", STEM_V2E: "v2e", STEM_V2F: "v2f", STEM_V2G: "v2g"}
     if isinstance(value, (tuple, list)):
         return "-".join(_case_id(v) for v in value)
     if value is None:
@@ -2469,7 +2533,7 @@ def test_C_WGGO2_preshared_key_proven_on_real_data(tree, vols, samples, claim):
 def _wg_go_sessions():
     from tests import _wg_go_corpus
 
-    return _wg_go_corpus.sessions()
+    return _wg_go_corpus.sessions(keylog_required=False)
 
 
 @pytest.fixture(scope="session")
@@ -2502,23 +2566,51 @@ def test_C_WGGO1_static_key_proven_on_every_archive_run(tree, session, vols, wg_
     from tests import _wg_go_corpus
 
     run, role = session
-    truth = _wg_go_corpus.ground_truth(run, role)
     rows, _out, _res = vol.run(wg_go_slices(run, role), [WG_GO_PLUGIN])
     claim.version(vol.version)
     found = _wg_go_by_kind(rows)
+    if _wg_go_corpus.keylog_path(run, role).is_file():
+        _wg_go_check_against_keylog(found, run, role)
+    else:  # published archive: no keylog, the residency report's sha256 prefixes are the truth
+        _wg_go_check_against_residency(found, run, role)
+    assert {r["Locator"] for r in rows if r["Kind"] == "peer-public"} == {"device_backpointer"}
+    assert not [r for r in rows if r["Proven"] == "rejected"]
+    assert not [r for r in rows if r["Kind"] in WG_GO_TRANSPORT_KINDS
+                and r["Proven"] in ("rejected", "conflict", "unverified")]
+
+
+def _wg_go_check_against_keylog(found: dict, run: Path, role: str) -> None:
+    """C-WGGO1 corpus row, keylog present: static, peer and epoch-0 transport keys byte-exact."""
+    from tests import _wg_go_corpus
+
+    truth = _wg_go_corpus.ground_truth(run, role)
     assert [k for k, p, _a in found["static-private"] if p == "oracle:x25519-pubkey"] == [
         truth["static_private"].hex()]
     assert [k for k, p, _a in found["peer-public"] if p == "oracle:x25519-dh-consistency"] == [
         truth["peer_public"].hex()]
-    assert {r["Locator"] for r in rows if r["Kind"] == "peer-public"} == {"device_backpointer"}
-    assert not [r for r in rows if r["Proven"] == "rejected"]
     epoch0 = _wg_go_epoch_transport(_wg_go_corpus.keylog_path(run, role).read_text())
     assert sorted(epoch0) == sorted(WG_GO_TRANSPORT_KINDS)
     for kind in WG_GO_TRANSPORT_KINDS:
         assert [(k, p) for k, p, _a in found.get(kind, [])] == [(epoch0[kind], WG_GO_PROVEN_PKT)], kind
         assert bytes.fromhex(epoch0[kind]) in truth["transport"]
-    assert not [r for r in rows if r["Kind"] in WG_GO_TRANSPORT_KINDS
-                and r["Proven"] in ("rejected", "conflict", "unverified")]
+
+
+def _wg_go_check_against_residency(found: dict, run: Path, role: str) -> None:
+    """C-WGGO1 corpus row, no keylog: the same keys matched by the residency report's
+    ``sha256_prefix`` (SHA-256 of the found key bytes, first 16 hex digits)."""
+    from tests import _wg_go_corpus
+
+    digests = _wg_go_corpus.truth_digests(run, role)
+
+    def proven_digests(kind: str, label: str) -> list:
+        return [_wg_go_corpus.sha256_prefix(bytes.fromhex(k)) for k, p, _a in found.get(kind, [])
+                if p == label]
+
+    assert proven_digests("static-private", "oracle:x25519-pubkey") == [digests["static_private"]]
+    assert proven_digests("peer-public", "oracle:x25519-dh-consistency") == [digests["peer_public"]]
+    for kind in WG_GO_TRANSPORT_KINDS:
+        assert [p for _k, p, _a in found.get(kind, [])] == [WG_GO_PROVEN_PKT], kind
+        assert proven_digests(kind, WG_GO_PROVEN_PKT) == [digests[kind]], kind
 
 
 def test_wg_go_transport_checkers_self_test():
@@ -6214,9 +6306,12 @@ XOS2_AES_DUMPS = {
 }
 XOS_DUMPS[XOS2_AES_SET] = XOS2_AES_DUMPS
 XOS2_AES_CASES = sorted(XOS2_AES_DUMPS)
-#: Blind discover proves every enc key (keyscan) and, of the HMAC keys, only these (differential; the other
-#: six HMAC buffers are not at VA-comparable addresses). Measured 2026-11-29.
-XOS2_AES_DISCOVER_MACS = {"aes-pid1960": {"s2c"}, "aes-pid432": {"c2s"}}
+#: Blind discover proves every enc key (keyscan) and, of the HMAC keys, only these (differential; pid8232's
+#: two are not proven). Measured 2026-11-30: 6, up from 2 on 2026-11-29, after the discover grid change
+#: (windows on absolute 16-byte addresses, hkdf before hmac under a tight budget): the propagated regions
+#: holding these keys start one byte before the key, so only the address-aligned grid tries it (offset 1).
+XOS2_AES_DISCOVER_MACS = {"aes-pid1960": {"c2s", "s2c"}, "aes-pid432": {"c2s", "s2c"},
+                          "aes-pid9592": {"c2s", "s2c"}}
 
 
 @pytest.mark.parametrize("impl", ["ssh"])
@@ -6269,11 +6364,15 @@ def test_C_XOS2_aes_blind_discover_over_the_four_dumps_recovers_every_enc_key(im
                           timeout=XOS_DISCOVER_TIMEOUT_S, cwd=str(xos["work"]))
     assert done.returncode == 0 and out.is_file(), (done.returncode, done.stderr[-2000:])
     payload = json.loads(out.read_text())
-    found = _xos_discover_members(payload)
     assert payload["verdict"] == "recovered", (payload["verdict"], payload.get("verdict_reason"))
+    # One row per (key, address); a key proven at two real addresses (raw copy + the copy beside the AES
+    # schedule) is two rows, so the pins are compared per distinct key.
+    sites = [(Path(m["path"]).stem, p["key_id"], p["va"]) for m in payload["members"] for p in m["proven"]]
+    assert len(sites) == len(set(sites)), sorted(s for s in set(sites) if sites.count(s) > 1)
+    found = {stem: sorted(set(rows)) for stem, rows in _xos_discover_members(payload).items()}
     assert found == _xos2_aes_discover_expected(), {k: [i[0][:8] for i in v] for k, v in found.items()}
-    print("C-XOS2 aes discover: verdict %s, %d members, %d keys recovered (%s), %.1fs" % (
-        payload["verdict"], len(found), sum(map(len, found.values())),
+    print("C-XOS2 aes discover: verdict %s, %d members, %d rows, %d keys recovered (%s), %.1fs" % (
+        payload["verdict"], len(found), len(sites), sum(map(len, found.values())),
         " ".join(i[0][:8] for v in found.values() for i in v), time.monotonic() - started))
 
 
@@ -6504,3 +6603,574 @@ def test_goi1_hkdf_and_key_check_reject_a_flipped_key():
     assert _goi1_proven(swapped) != _goi1_expected(daemons)
     assert _goi1_proven(good + [dict(good[1])]) != _goi1_expected(daemons)
     assert _goi1_proven([dict(good[0], PID=8)] + good[1:]) != _goi1_expected(daemons)
+
+
+# --------------------------------------------------------------------------- C-SSH8 / C-WG5 / C-WGGO3 (traffic demo)
+# ``MEMDIVER_TRAFFIC_CORPUS`` (optional; unset skips): the practical-scenario captures, each a full LiME image
+# plus the wire pcaps tcpdump recorded while the image was taken (``<stem>.traffic.tar``) and the guest ground
+# truth. v2f: SSH (``ssh_lo.pcap``) + kernel WireGuard (``wg_gtvethA.pcap``); v2g: wireguard-go only
+# (``wggo_gtgvA.pcap``). The pcaps are read only here, after the plugin has run: no plugin reads them.
+
+TRAFFIC_CORPUS_ENV = "MEMDIVER_TRAFFIC_CORPUS"
+TSHARK_MIN_VERSION = (4, 6)
+#: Used only when the host tshark is older than 4.6 and Docker works (C-MOUNT1's Docker convention).
+TSHARK_DOCKER_IMAGE = "memdiver-wsdemo:audit46"
+#: Wireshark ``ssh.mac.status`` (``proto_checksum_enum_e``): 0 bad, 1 good.
+SSH_MAC_GOOD, SSH_MAC_BAD = "1", "0"
+#: Measured 2026-11-30 (TShark 4.6.7 host and 4.6.10 Docker): of the 11 TCP connections of ``ssh_lo.pcap`` the
+#: stock dissector decrypts 9 (libssh -> Paramiko, Paramiko -> Dropbear/OpenSSH); the two OpenSSH/Dropbear
+#: chacha20-poly1305 + sntrup761 sessions need the Lua demo (stock Wireshark has no hybrid-KEX key log).
+SSH8_CONNECTIONS, SSH8_DECRYPTED_STREAMS, SSH8_MAC_GOOD_FRAMES = 11, 9, 59
+#: ``{message type: count}`` of the WireGuard UDP payloads and the type-4 packets the proven keys open.
+WG5_TYPES, WG5_DECRYPTED = {1: 169, 2: 7, 4: 1661}, 482
+WGGO3_TYPES, WGGO3_DECRYPTED = {1: 7, 2: 7, 4: 1661}, 490
+WGGO3_SLOTS = ("current", "previous")
+
+
+def _traffic_capture(stem: str, tmp_root: Path) -> dict:
+    """``{".lime", ".secrets.json", "symbols", "pcaps"}`` of a traffic-demo capture (pcaps unpacked once)."""
+    root = os.environ.get(TRAFFIC_CORPUS_ENV, "")
+    if not root:
+        _optional_corpus_missing(TRAFFIC_CORPUS_ENV, "traffic-demo capture")
+    files = {ext: Path(root) / (stem + ext) for ext in (".lime", ".isf.json", ".secrets.json", ".traffic.tar")}
+    missing = [p.name for p in files.values() if not p.is_file()]
+    if missing:
+        _corpus_missing("%s=%s: %s not present" % (TRAFFIC_CORPUS_ENV, root, ", ".join(missing)))
+    work = tmp_root / ("traffic-" + stem)
+    if not work.is_dir():
+        (work / "symbols" / "linux").mkdir(parents=True)
+        (work / "symbols" / "linux" / (stem + ".json")).symlink_to(files[".isf.json"])
+        with tarfile.open(files[".traffic.tar"]) as tar:
+            for member in tar.getmembers():
+                if member.isfile() and member.name.endswith(".pcap"):
+                    member.name = Path(member.name).name   # flat, no path from the archive
+                    tar.extract(member, work / "pcaps")
+    return dict(files, symbols=work / "symbols", pcaps=work / "pcaps", work=work)
+
+
+@pytest.fixture(scope="session")
+def traffic(tmp_path_factory):
+    root = tmp_path_factory.mktemp("traffic")
+    return lambda stem: _traffic_capture(stem, root)
+
+
+def _tshark_version(argv: list):
+    try:
+        done = subprocess.run(argv + ["--version"], capture_output=True, text=True, timeout=120)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    match = re.search(r"TShark \(Wireshark\) (\d+)\.(\d+)\.(\d+)", done.stdout)
+    return tuple(int(g) for g in match.groups()) if match else None
+
+
+def _tshark(work: Path) -> tuple:
+    """``(argv prefix run in *work*, "tshark X.Y.Z (host|docker)")``: the host tshark when >= 4.6, else the
+    ``memdiver-wsdemo:audit46`` image when Docker works; neither skips (an optional tool, like Docker)."""
+    host = shutil.which("tshark")
+    version = _tshark_version([host]) if host else None
+    if version and version[:2] >= TSHARK_MIN_VERSION:
+        return [host], "tshark %d.%d.%d (host)" % version
+    reason = "host tshark %s" % (".".join(map(str, version)) if version else "absent")
+    if _docker_works() and subprocess.run(["docker", "image", "inspect", TSHARK_DOCKER_IMAGE],
+                                          capture_output=True, timeout=60).returncode == 0:
+        argv = ["docker", "run", "--rm", "-v", "%s:/w" % work, "-w", "/w", "--entrypoint", "tshark",
+                TSHARK_DOCKER_IMAGE]
+        version = _tshark_version(argv)
+        if version and version[:2] >= TSHARK_MIN_VERSION:
+            return argv, "tshark %d.%d.%d (docker %s)" % (version + (TSHARK_DOCKER_IMAGE,))
+    pytest.skip("needs TShark >= %d.%d (%s; Docker image %s not usable)" % (
+        TSHARK_MIN_VERSION + (reason, TSHARK_DOCKER_IMAGE)))
+
+
+def _tshark_fields(argv: list, work: Path, args: list) -> list:
+    """Tab-split ``-T fields`` lines of one tshark run (cwd *work*: every path is a bare file name)."""
+    done = subprocess.run(argv + args, capture_output=True, text=True, cwd=str(work), timeout=600)
+    assert done.returncode == 0, (args, done.stderr[-2000:])
+    return [line.split("\t") for line in done.stdout.splitlines() if line.strip()]
+
+
+def _ssh8_mac_status(lines: list) -> dict:
+    """``{tcp stream: [mac status per SSH message]}`` of ``-e tcp.stream -e ssh.mac.status`` lines."""
+    per_stream = {}
+    for line in lines:
+        stream, statuses = (line + [""])[:2]
+        per_stream.setdefault(int(stream), []).extend(s for s in statuses.split(",") if s)
+    return per_stream
+
+
+@pytest.mark.parametrize("stem", [STEM_V2F])
+@pytest.mark.parametrize("tree", sorted(TREES))
+def test_C_SSH8_wireshark_key_log_decrypts_the_wire_capture(tree, stem, vols, traffic, claim):
+    """``memdiver.ssh --export wireshark`` on the v2f image (no ``--pid``: every process) gives a key log
+    with which stock TShark >= 4.6 verifies the MAC of every decrypted SSH packet of ``ssh_lo.pcap``."""
+    claim("C-SSH8", tree)
+    started = time.monotonic()
+    files = traffic(stem)
+    vol = _tree(vols, tree, claim)
+    _rows, out, _res = vol.run(files[".lime"], [SSH_PLUGIN, "--export", "wireshark"], symbols=files["symbols"])
+    claim.version(vol.version)
+    assert _ssh_wireshark_lines(out)   # every data line parses; key bytes never leave the 0600 file
+    work = files["work"] / ("tshark-" + tree)
+    work.mkdir(exist_ok=True)
+    shutil.copy(files["pcaps"] / "ssh_lo.pcap", work / "ssh_lo.pcap")
+    shutil.copy(out / SSH_WIRESHARK_LOG, work / SSH_WIRESHARK_LOG)
+    argv, which = _tshark(work)
+    streams = {int(s[0]) for s in _tshark_fields(argv, work, ["-r", "ssh_lo.pcap", "-Y", "tcp", "-T", "fields",
+                                                             "-e", "tcp.stream"])}
+    mac_args = ["-r", "ssh_lo.pcap", "-Y", "ssh.mac.status", "-T", "fields", "-e", "tcp.stream",
+                "-e", "ssh.mac.status"]
+    without = _tshark_fields(argv, work, mac_args)
+    lines = _tshark_fields(argv, work, ["-o", "ssh.keylog_file:" + SSH_WIRESHARK_LOG] + mac_args)
+    per_stream = _ssh8_mac_status(lines)
+    statuses = [s for values in per_stream.values() for s in values]
+    assert len(streams) == SSH8_CONNECTIONS, sorted(streams)
+    assert not without   # no key log: no SSH packet is decrypted, no MAC is checked
+    assert len(per_stream) == SSH8_DECRYPTED_STREAMS, sorted(per_stream)
+    assert statuses.count(SSH_MAC_BAD) == 0 and set(statuses) == {SSH_MAC_GOOD}, sorted(set(statuses))
+    assert len(lines) == SSH8_MAC_GOOD_FRAMES, len(lines)
+    print("C-SSH8 %s %s: %s decrypts %d/%d connections (streams %s), %d frames MAC Good (%d messages), "
+          "0 MAC bad; without the key log 0; %.1fs" % (
+              stem[-30:], tree, which, len(per_stream), len(streams), sorted(per_stream), len(lines),
+              len(statuses), time.monotonic() - started))
+
+
+def _wg_transport_check(pcap: Path, transport: Path, types: dict, decrypted: int) -> dict:
+    """Decrypt *pcap*'s type-4 packets with the exported keys; every receiver index with a key opens every
+    one of its packets (no partial decrypt), and the totals equal the pinned ones."""
+    from tests import _wg_pcap_decrypt
+
+    result = _wg_pcap_decrypt.decrypt_transport(pcap, json.loads(transport.read_text()))
+    assert result["types"] == types, result["types"]
+    partial = {"0x%08x" % i: t for i, t in result["by_receiver"].items() if 0 < t[1] < t[0]}
+    assert not partial, partial
+    assert result["decrypted"] == decrypted, (result["decrypted"], result["transport"])
+    return result
+
+
+@pytest.mark.parametrize("stem", [STEM_V2F])
+@pytest.mark.parametrize("tree", sorted(TREES))
+def test_C_WG5_kernel_transport_keys_decrypt_the_wire_capture(tree, stem, vols, traffic, claim):
+    """``linux.wireguard --export keylog`` on the v2f image: the transport keys it exports (proven
+    directions only) open 482 of the 1661 type-4 packets of ``wg_gtvethA.pcap`` (ChaCha20-Poly1305 with
+    ``cryptography``; the other receiver indices belong to keypairs no longer in memory)."""
+    claim("C-WG5", tree)
+    started = time.monotonic()
+    files = traffic(stem)
+    vol = _tree(vols, tree, claim)
+    _rows, out, _res = vol.run(files[".lime"], ["linux.wireguard", "--export", "keylog"], symbols=files["symbols"])
+    claim.version(vol.version)
+    assert (out / "wireguard.keylog").is_file()
+    result = _wg_transport_check(files["pcaps"] / "wg_gtvethA.pcap", out / "wireguard.wg-transport.json",
+                                 WG5_TYPES, WG5_DECRYPTED)
+    opened = sorted(t[1] for t in result["by_receiver"].values() if t[1])
+    print("C-WG5 %s %s: %d/%d type-4 packets decrypted, %d receiver indices %s, %.1fs" % (
+        stem[-30:], tree, result["decrypted"], result["transport"], len(opened), opened,
+        time.monotonic() - started))
+
+
+def _wggo3_fp(value: str, b64: bool = True) -> str:
+    """sha256 prefix (16 hex) of a key given as base64 (plugin rows) or hex (sidecar)."""
+    from tests import _wg_pcap_decrypt
+
+    return _wg_pcap_decrypt.fingerprint(base64.b64decode(value) if b64 else bytes.fromhex(value))
+
+
+@pytest.mark.parametrize("stem", [STEM_V2G])
+@pytest.mark.parametrize("tree", sorted(TREES))
+def test_C_WGGO3_wireguard_go_image_proven_and_wire_decrypted(tree, stem, vols, traffic, claim):
+    """``memdiver.wireguard_go`` on the v2g image (two wireguard-go daemons, kernel module not loaded): both
+    identities proven and equal to the sidecar, the PSK bound to the proven peer and equal to the sidecar,
+    8 transport rows proven by packet residue (one daemon's send = the other's receive per slot); the
+    exported transport keys open 490 of the 1661 type-4 packets of ``wggo_gtgvA.pcap``; ``linux.wireguard``
+    (kernel WireGuard) gives 0 rows on this image."""
+    claim("C-WGGO3", tree)
+    started = time.monotonic()
+    files = traffic(stem)
+    truth = json.loads(files[".secrets.json"].read_text())
+    vol = _tree(vols, tree, claim)
+    rows, out, _res = vol.run(files[".lime"], [WG_GO_PLUGIN, "--export", "keylog"], symbols=files["symbols"])
+    claim.version(vol.version)
+    daemons = {int(w["pid"]): w for w in truth["wireguard"] if w.get("implementation") == "wireguard-go"}
+    assert len(daemons) == 2 and not truth["kernel"]["wireguard_module_loaded"], sorted(daemons)
+    by_pid = {}
+    for row in rows:
+        by_pid.setdefault(int(row["PID"]), []).append(row)
+    assert sorted(by_pid) == sorted(daemons), sorted(by_pid)
+    transport = {}
+    for pid, side in daemons.items():
+        own = {(r["Kind"], r["Slot"]): r for r in by_pid[pid]}
+        assert len(own) == len(by_pid[pid]), "duplicate (kind, slot) rows for pid %d" % pid
+        peer = side["peers"][0]
+        identity = own[("static-private", "-")]
+        assert identity["Proven"] == "oracle:x25519-pubkey"
+        assert _wggo3_fp(identity["Key"]) == _wggo3_fp(side["private_key_hex"], b64=False), pid
+        remote = own[("peer-public", "-")]
+        assert remote["Proven"] == "oracle:x25519-dh-consistency"
+        assert _wggo3_fp(remote["Key"]) == _wggo3_fp(peer["public_key_b64"]), pid
+        psk = own[("preshared", "-")]
+        assert psk["Proven"] == "bound:peer-handshake"
+        assert _wggo3_fp(psk["Key"]) == _wggo3_fp(peer["preshared_key_hex"], b64=False), pid
+        for kind in WG_GO_TRANSPORT_KINDS:
+            for slot in WGGO3_SLOTS:
+                row = own[(kind, slot)]
+                assert row["Proven"] == WG_GO_PROVEN_PKT, (pid, kind, slot, row["Proven"])
+                transport[(pid, kind, slot)] = _wggo3_fp(row["Key"])
+        assert {r["Scope"] for r in by_pid[pid]} == {"process:%d" % pid}
+    assert len(transport) == 8
+    first, second = sorted(daemons)
+    for slot in WGGO3_SLOTS:   # one packet seals both ends: send of one daemon == receive of the other
+        assert transport[(first, "send", slot)] == transport[(second, "receive", slot)], slot
+        assert transport[(first, "receive", slot)] == transport[(second, "send", slot)], slot
+    result = _wg_transport_check(files["pcaps"] / "wggo_gtgvA.pcap", out / "wireguard_go.wg-transport.json",
+                                 WGGO3_TYPES, WGGO3_DECRYPTED)
+    kernel, _out, _res = vol.run(files[".lime"], ["linux.wireguard"], symbols=files["symbols"])
+    assert kernel == [], len(kernel)
+    print("C-WGGO3 %s %s: pids %s, 2 identities + 2 PSK bound + %d transport rows proven; %d/%d type-4 "
+          "packets decrypted; linux.wireguard 0 rows; %.1fs" % (
+              stem[-30:], tree, sorted(daemons), len(transport), result["decrypted"], result["transport"],
+              time.monotonic() - started))
+
+
+# --------------------------------------------------------------------------- C-XOS3 (Windows image only)
+
+XOS3_HOLD_OUT = 5996
+XOS3_SYNTH_NAME = "memdiver_xos3_image_synth"
+
+
+def _xos3_isf(symbols: Path) -> Path:
+    """The one ntkrnlmp ISF under ``symbols/windows/`` beside the image."""
+    found = sorted((symbols / "windows").glob("ntkrnlmp.pdb/*.json*"))
+    if len(found) != 1:
+        _optional_corpus_missing(WINDOWS_IMAGE_ENV, "single ntkrnlmp ISF in symbols/windows/ntkrnlmp.pdb/")
+    return found[0]
+
+
+@pytest.mark.parametrize("impl", ["image-discover-synth"])
+def test_C_XOS3_image_only_discover_synthesizes_and_proves_the_held_out_pid(impl, xos, claim, request, tmp_path):
+    """``memdiver vol3 discover --image <win10 x64 raw> --comm ssh.exe --synthesize`` with no minidump and no
+    key: every ``ssh.exe`` process of the image proves its two pinned ChaCha keys (key_id = sha256 prefix,
+    packet residue), the plugin learned on the other three proves the held-out pid's 2 keys. MemDiver-side."""
+    claim("C-XOS3", "stock")
+    request.node.user_properties.append(("vol", NO_VOL_LABEL))  # MemDiver-side: no vol tree
+    started = time.monotonic()
+    raw, symbols = _xos_image()
+    out = tmp_path / "discover-image.json"
+    env = {k: v for k, v in os.environ.items() if k not in SCRUBBED_ENV}
+    done = subprocess.run([sys.executable, "-m", "memdiver.cli", "vol3", "discover", "--image", str(raw),
+                           "-s", str(symbols), "--isf", str(_xos3_isf(symbols)), "--comm", XOS_PROCESS,
+                           "--case", str(tmp_path / "case"), "--synthesize", XOS3_SYNTH_NAME,
+                           "--hold-out", str(XOS3_HOLD_OUT), "--json", "-o", str(out)],
+                          capture_output=True, text=True, env=env, timeout=XOS_DISCOVER_TIMEOUT_S, cwd=str(tmp_path))
+    assert done.returncode == 0 and out.is_file(), (done.returncode, done.stderr[-2000:])
+    payload = json.loads(out.read_text())
+    synthesis = payload["synthesis"]
+    if synthesis.get("result", {}).get("plugin_dir"):   # the synthesizer's temporary directory
+        shutil.rmtree(synthesis["result"]["plugin_dir"], ignore_errors=True)
+    found = {int(m["pid"]): sorted((p["key_id"], p["length"], p["oracle"]["kind"]) for p in m["proven"])
+             for m in payload["members"]}
+    expected = {_xos_pid(rel): sorted((pins[(d, "key")][:16], 64, "packet-residue") for d in XOS_DIRECTIONS)
+                for rel, _cipher, pins in XOS2_DUMPS.values()}
+    assert payload["verdict"] == "recovered", (payload["verdict"], payload.get("verdict_reason"))
+    assert found == expected, {k: [i[0][:8] for i in v] for k, v in found.items()}
+    assert synthesis["status"] == "done" and synthesis["held_out"] == XOS3_HOLD_OUT, (
+        synthesis["status"], synthesis.get("reason"))
+    assert sorted(synthesis["learners"]) == sorted(set(expected) - {XOS3_HOLD_OUT})
+    result = synthesis["result"]
+    assert result["keys"]["refused"] == {} and result["held_out_proven"] is True
+    # the held-out proof runs on the full image, ``--pid 5996`` (process scope), not on a slice
+    (held,) = [v for v in result["verdicts"] if v.get("held_out")]
+    assert (held["target"], held.get("pid_scope"), held.get("pid_honoured")) == ("full_image", "process", True)
+    labels = sorted(h["label"] for h in held["proven_hits"] if h["proven"] == XOS_ORACLE["chacha"])
+    assert held["proven"] and labels == ["enc_1", "enc_2"], (held["status"], labels)
+    print("C-XOS3 image-only: verdict %s, %d ssh.exe members, %d keys (%s); synthesis %s on %s, held-out %d "
+          "proves %d/2; %.1fs" % (payload["verdict"], len(found), sum(map(len, found.values())),
+                                  " ".join(i[0][:8] for v in found.values() for i in v), synthesis["status"],
+                                  synthesis["learners"], XOS3_HOLD_OUT, len(labels), time.monotonic() - started))
+
+
+def test_traffic_demo_checkers_self_test(tmp_path):
+    """Self-test of the C-SSH8 / C-WG5 / C-WGGO3 helpers (no vol, no corpus): a one-packet pcap sealed with a
+    known key decrypts once, a forged tag does not; tshark field lines group per stream."""
+    from cryptography.hazmat.primitives.ciphers.aead import ChaCha20Poly1305
+
+    from tests import _wg_pcap_decrypt
+
+    key, receiver = bytes(range(32)), 0x11223344
+
+    def frame(counter: int, forge: bool = False) -> bytes:
+        sealed = bytearray(ChaCha20Poly1305(key).encrypt(bytes(4) + struct.pack("<Q", counter), b"ping", None))
+        sealed[-1] ^= forge
+        wg = struct.pack("<B3xIQ", 4, receiver, counter) + bytes(sealed)
+        udp = struct.pack(">HHHH", 51820, 51820, 8 + len(wg), 0) + wg
+        ip = struct.pack(">BBHHHBBH4s4s", 0x45, 0, 20 + len(udp), 0, 0, 64, 17, 0, bytes(4), bytes(4)) + udp
+        return bytes(12) + b"\x08\x00" + ip
+
+    pcap = tmp_path / "one.pcap"
+    records = b"".join(struct.pack("<IIII", 0, 0, len(f), len(f)) + f for f in (frame(7), frame(8, forge=True)))
+    pcap.write_bytes(struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1) + records)
+    doc = {"keypairs": [{"local_index": receiver, "recv_key": base64.b64encode(key).decode(),
+                         "remote_index": 1, "send_key": None}]}
+    result = _wg_pcap_decrypt.decrypt_transport(pcap, doc)
+    assert (result["types"], result["transport"], result["decrypted"]) == ({4: 2}, 2, 1)
+    assert result["by_receiver"] == {receiver: (2, 1)}
+    assert _wg_pcap_decrypt.decrypt_transport(pcap, {"keypairs": []})["decrypted"] == 0
+    assert _ssh8_mac_status([["2", "1"], ["2", "1,1"], ["7", "0"], ["9"]]) == {2: ["1", "1", "1"], 7: ["0"], 9: []}
+
+
+def test_wg_go_residency_fallback_self_test(tmp_path, monkeypatch):
+    """Self-test of the C-WGGO1 residency fallback (no vol): a keylog-less run is listed only with
+    ``keylog_required=False``, and its digests are the report's ``sha256_prefix`` per role tag."""
+    from tests import _wg_go_corpus
+
+    run = tmp_path / "run_1"
+    (run / "initiator" / "dumps").mkdir(parents=True)
+    dump = run / "initiator" / "dumps" / "20260808_125754_100024_post_active.dump"
+    dump.write_bytes(b"")
+    Path(str(dump) + ".maps.txt").write_text("")
+    tags = {"WG_STATIC_PRIV_LOCAL": "a", "WG_STATIC_PUB_INITIATOR": "b", "WG_STATIC_PUB_RESPONDER": "c",
+            "WG_SEND_KEY_EPOCH0": "d", "WG_RECV_KEY_EPOCH0": "e"}
+    report = {"schema": _wg_go_corpus.RESIDENCY_SCHEMA,
+              "secrets": [{"role_tag": t, "sha256_prefix": _wg_go_corpus.sha256_prefix(v.encode())}
+                          for t, v in tags.items()]}
+    monkeypatch.setenv(_wg_go_corpus.CORPUS_ENV, str(tmp_path))
+    assert _wg_go_corpus.sessions() == [] and _wg_go_corpus.sessions(keylog_required=False) == []
+    (run / "residency_initiator.json").write_text(json.dumps(report))
+    assert _wg_go_corpus.sessions() == []
+    assert _wg_go_corpus.sessions(keylog_required=False) == [(run, "initiator")]
+    digests = _wg_go_corpus.truth_digests(run, "initiator")
+    assert digests == {name: _wg_go_corpus.sha256_prefix(v.encode()) for name, v in
+                       (("static_private", "a"), ("static_public", "b"), ("peer_public", "c"),
+                        ("send", "d"), ("receive", "e"))}
+    (run / "residency_initiator.json").write_text(json.dumps(dict(report, schema="other/1")))
+    with pytest.raises(ValueError):
+        _wg_go_corpus.truth_digests(run, "initiator")
+
+
+# --------------------------------------------------------------------------- C-DISC2 (Linux N .msl synthesis)
+# Five libssh 0.10.6 client sessions of ``MEMDIVER_SSH_CORPUS`` (``S_libssh_r1..r5``, aes256-ctr +
+# hmac-sha2-256), one small ``.msl`` each; ``gt.json`` (the Paramiko peer's KDF hook) scores the rows only.
+
+DISC2_SESSIONS = tuple("S_libssh_r%d" % n for n in range(1, 6))
+DISC2_HOLD_OUT = 4   # dump index (0-based) of S_libssh_r5
+DISC2_SYNTH_NAME = "memdiver_libssh_synth"
+#: The RFC 4253 7.2 letters every member must prove: enc keys C/D and MAC keys E/F (A/B are IVs, no oracle).
+DISC2_LETTERS = ("C", "D", "E", "F")
+
+
+def _disc2_slices() -> list:
+    """``[(small .msl, {key_id: letter})]`` of the five sessions, in hold-out index order."""
+    root = os.environ.get("MEMDIVER_SSH_CORPUS", "")
+    if not root:
+        _optional_corpus_missing("MEMDIVER_SSH_CORPUS", "S_libssh_r1..r5")
+    slices = []
+    for name in DISC2_SESSIONS:
+        found = sorted((Path(root) / name).glob("*.small.msl"))
+        gt = Path(root) / name / "gt.json"
+        if len(found) != 1 or not gt.is_file():
+            _optional_corpus_missing("MEMDIVER_SSH_CORPUS", "%s/{*.small.msl,gt.json}" % name)
+        keys = json.loads(gt.read_text())[0]["keys"]
+        slices.append((found[0], {_xos_sha(v)[:16]: k for k, v in keys.items() if v}))
+    return slices
+
+
+@pytest.fixture(scope="session")
+def disc2(tmp_path_factory):
+    """Session memo of C-DISC2: the one discover + synthesis run and its plugin (copied out of the temp dir)."""
+    return {"work": tmp_path_factory.mktemp("disc2"), "memo": {}}
+
+
+def _disc2_run(disc2) -> tuple:
+    """``(payload, (plugin dir, vol target, ""), slices, seconds)`` of ``memdiver vol3 discover`` over the
+    five slices with ``--residue --synthesize --hold-out 4`` (once per session; MemDiver-side)."""
+    slices = _disc2_slices()
+
+    def make():
+        started = time.monotonic()
+        out = disc2["work"] / "discover.json"
+        env = {k: v for k, v in os.environ.items() if k not in SCRUBBED_ENV}
+        done = subprocess.run([sys.executable, "-m", "memdiver.cli", "vol3", "discover",
+                               *(str(path) for path, _ids in slices), "--residue", "--synthesize", DISC2_SYNTH_NAME,
+                               "--hold-out", str(DISC2_HOLD_OUT), "--json", "-o", str(out)],
+                              capture_output=True, text=True, env=env, timeout=XOS_DISCOVER_TIMEOUT_S,
+                              cwd=str(disc2["work"]))
+        assert done.returncode == 0 and out.is_file(), (done.returncode, done.stderr[-2000:])
+        payload = json.loads(out.read_text())
+        result = payload["synthesis"].get("result") or {}
+        plugin = None
+        if result.get("plugin_dir"):
+            source = Path(result["plugin_dir"]) / (result["recipe"]["name"] + ".py")
+            plugin_dir = disc2["work"] / "plugin"
+            plugin_dir.mkdir()
+            shutil.copy(source, plugin_dir / source.name)
+            shutil.rmtree(result["plugin_dir"], ignore_errors=True)   # the synthesizer's temporary directory
+            plugin = (plugin_dir, "%s.%s" % (result["recipe"]["name"], result["recipe"]["class_name"]), "")
+        return payload, plugin, time.monotonic() - started
+    payload, plugin, seconds = _xos_memo(disc2, "run", make)
+    return payload, plugin, slices, seconds
+
+
+def _disc2_letters(key_ids, ids: dict) -> list:
+    """The ground-truth letters among *key_ids* (sha256 prefixes); other proven keys are not scored."""
+    return sorted({ids[k[:16]] for k in key_ids if k[:16] in ids})
+
+
+@pytest.mark.parametrize("impl", ["discover"])
+def test_C_DISC2_blind_discover_over_five_libssh_slices_synthesizes_a_plugin(impl, disc2, claim, request):
+    """``memdiver vol3 discover S_libssh_r{1..5}/*.small.msl --residue --synthesize --hold-out 4``, given no
+    key: every member proves ground-truth keys C, D, E, F (key_id = sha256 prefix of ``gt.json``); the
+    synthesis is ``done``, learned on r1..r4, and proves the held-out r5. MemDiver-side, no vol tree."""
+    claim("C-DISC2", "stock")
+    request.node.user_properties.append(("vol", NO_VOL_LABEL))  # MemDiver-side: no vol tree
+    payload, plugin, slices, seconds = _disc2_run(disc2)
+    assert payload["verdict"] == "recovered", (payload["verdict"], payload.get("verdict_reason"))
+    members = {Path(m["path"]).name: m for m in payload["members"]}
+    assert sorted(members) == sorted(path.name for path, _ids in slices)
+    for path, ids in slices:
+        letters = _disc2_letters((p["key_id"] for p in members[path.name]["proven"]), ids)
+        assert letters == list(DISC2_LETTERS), (path.name, letters)
+    synthesis = payload["synthesis"]
+    assert synthesis["status"] == "done" and synthesis["held_out"] == DISC2_HOLD_OUT, (
+        synthesis["status"], synthesis.get("reason"))
+    assert sorted(synthesis["learners"]) == list(range(DISC2_HOLD_OUT)) and plugin is not None
+    result = synthesis["result"]
+    assert result["keys"]["refused"] == {} and result["held_out_proven"] is True
+    (held,) = [v for v in result["verdicts"] if v["name"] == slices[DISC2_HOLD_OUT][0].name]
+    assert held["proven"], held["status"]
+    print("C-DISC2 discover: verdict %s, %d members each prove %s; synthesis %s (%d labels) on %s, held-out "
+          "r5 proven; %.1fs" % (payload["verdict"], len(members), "".join(DISC2_LETTERS), synthesis["status"],
+                                len(result["keys"]["labels"]), synthesis["learners"], seconds))
+
+
+@pytest.mark.parametrize("impl", ["plugin"])
+@pytest.mark.parametrize("tree", sorted(TREES))
+def test_C_DISC2_synthesized_plugin_proves_cdef_on_the_held_out_slice(tree, impl, vols, disc2, claim):
+    """The plugin from the blind run, under this tree's vol on the held-out r5 slice, proves its
+    ground-truth keys C, D, E, F (sha256 prefix of ``gt.json``), each by a memory-only oracle."""
+    claim("C-DISC2", tree)
+    started = time.monotonic()
+    vol = _tree(vols, tree, claim)
+    _payload, plugin, slices, _seconds = _disc2_run(disc2)
+    assert plugin is not None, "the discover run wrote no plugin"
+    held, ids = slices[DISC2_HOLD_OUT]
+    rows = _xos_run_plugin(vol, held, plugin)
+    claim.version(vol.version)
+    proven = _xos_proven(rows)
+    letters = _disc2_letters((_xos_sha(r["KeyHex"]) for r in proven), ids)
+    assert letters == list(DISC2_LETTERS), letters
+    assert {r["Proven"] for r in proven} <= {"oracle:derived-state", "oracle:packet-residue"}, sorted(
+        {r["Proven"] for r in proven})
+    print("C-DISC2 plugin %s on %s: proves %s (%d proven rows of %d), %.1fs" % (
+        tree, held.name, "".join(letters), len(proven), len(rows), time.monotonic() - started))
+
+
+# --------------------------------------------------------------------------- C-WGGO4 (wireguard-go N-dump synthesis)
+# Per role, the ``post_active`` dump of each of the five wireguard-go archive runs (``MEMDIVER_WG_GO_CORPUS``),
+# converted to ``.msl`` as C-WGGO1 does; ground truth (keylog, else the residency report) scores only.
+
+WGGO4_RUNS = 5
+WGGO4_HOLD_OUT = 3   # dump index (0-based) in run-name order: run_20260821_141224_copyfate2
+WGGO4_DISCOVER_ARGS = ("--oracle-kind", "packet-residue", "--oracle-param", "protocol=wireguard", "--length", "32",
+                       "--top", "100000")
+
+
+def _wggo4_truth(run: Path, role: str) -> list:
+    """sha256 prefixes (16 hex) of the run's epoch-0 send and receive keys: keylog, else residency report."""
+    from tests import _wg_go_corpus
+
+    keylog = _wg_go_corpus.keylog_path(run, role)
+    if keylog.is_file():
+        epoch0 = _wg_go_epoch_transport(keylog.read_text())
+        return sorted(_wg_go_corpus.sha256_prefix(bytes.fromhex(epoch0[k])) for k in WG_GO_TRANSPORT_KINDS)
+    digests = _wg_go_corpus.truth_digests(run, role)
+    return sorted(digests[k] for k in WG_GO_TRANSPORT_KINDS)
+
+
+def _wggo4_run(disc2, wg_go_slices, role: str) -> tuple:
+    """``(payload, plugin, [(.msl, truth)], seconds)`` of one discover + synthesis run over the role's five
+    slices (once per session and role; MemDiver-side)."""
+    runs = sorted(run for run, r in _wg_go_sessions() if r == role)
+    if len(runs) != WGGO4_RUNS:
+        _optional_corpus_missing("MEMDIVER_WG_GO_CORPUS", "%d wireguard-go %s runs (found %d)" % (
+            WGGO4_RUNS, role, len(runs)))
+    slices = [(wg_go_slices(run, role), _wggo4_truth(run, role)) for run in runs]
+
+    def make():
+        started = time.monotonic()
+        work = disc2["work"] / ("wggo4-" + role)
+        work.mkdir()
+        out = work / "discover.json"
+        env = {k: v for k, v in os.environ.items() if k not in SCRUBBED_ENV}
+        done = subprocess.run([sys.executable, "-m", "memdiver.cli", "vol3", "discover",
+                               *(str(path) for path, _t in slices), *WGGO4_DISCOVER_ARGS,
+                               "--synthesize", "memdiver_wggo_" + role, "--hold-out", str(WGGO4_HOLD_OUT),
+                               "--json", "-o", str(out)],
+                              capture_output=True, text=True, env=env, timeout=XOS_DISCOVER_TIMEOUT_S, cwd=str(work))
+        assert done.returncode == 0 and out.is_file(), (done.returncode, done.stderr[-2000:])
+        payload = json.loads(out.read_text())
+        result = payload["synthesis"].get("result") or {}
+        plugin = None
+        if result.get("plugin_dir"):
+            source = Path(result["plugin_dir"]) / (result["recipe"]["name"] + ".py")
+            (work / "plugin").mkdir()
+            shutil.copy(source, work / "plugin" / source.name)
+            shutil.rmtree(result["plugin_dir"], ignore_errors=True)   # the synthesizer's temporary directory
+            plugin = (work / "plugin", "%s.%s" % (result["recipe"]["name"], result["recipe"]["class_name"]), "")
+        return payload, plugin, time.monotonic() - started
+    payload, plugin, seconds = _xos_memo(disc2, ("wggo4", role), make)
+    return payload, plugin, slices, seconds
+
+
+@pytest.mark.parametrize("impl", ["discover-initiator", "discover-responder"])
+def test_C_WGGO4_blind_discover_over_five_runs_synthesizes_a_plugin(impl, disc2, wg_go_slices, claim, request):
+    """``memdiver vol3 discover <5 .msl> --oracle-kind packet-residue --oracle-param protocol=wireguard
+    --length 32 --top 100000 --synthesize --hold-out 3`` per role, given no key: every member proves exactly
+    its epoch-0 send and receive keys (key_id = sha256 prefix of the keylog / residency report); the synthesis
+    is ``done`` and proves the held-out run. MemDiver-side, no vol tree."""
+    claim("C-WGGO4", "stock")
+    request.node.user_properties.append(("vol", NO_VOL_LABEL))  # MemDiver-side: no vol tree
+    role = impl.split("-", 1)[1]
+    if os.environ.get("MEMDIVER_WG_GO_CORPUS", "") == "":
+        _optional_corpus_missing("MEMDIVER_WG_GO_CORPUS", "wireguard-go run")
+    payload, plugin, slices, seconds = _wggo4_run(disc2, wg_go_slices, role)
+    assert payload["verdict"] == "recovered", (payload["verdict"], payload.get("verdict_reason"))
+    members = {Path(m["path"]).name: m for m in payload["members"]}
+    assert sorted(members) == sorted(path.name for path, _t in slices)
+    for path, truth in slices:
+        proven = members[path.name]["proven"]
+        assert sorted(p["key_id"][:16] for p in proven) == truth, (path.name, [p["key_id"][:8] for p in proven])
+        assert {(p["length"], p["oracle"]["kind"]) for p in proven} == {(32, "packet-residue")}
+    synthesis = payload["synthesis"]
+    assert synthesis["status"] == "done" and synthesis["held_out"] == WGGO4_HOLD_OUT, (
+        synthesis["status"], synthesis.get("reason"))
+    assert sorted(synthesis["learners"]) == sorted(set(range(WGGO4_RUNS)) - {WGGO4_HOLD_OUT}) and plugin
+    result = synthesis["result"]
+    assert result["keys"]["refused"] == {} and result["held_out_proven"] is True
+    (held,) = [v for v in result["verdicts"] if v.get("held_out")]
+    assert held["name"] == slices[WGGO4_HOLD_OUT][0].name and held["proven"], (held["name"], held["status"])
+    print("C-WGGO4 discover %s: verdict %s, %d members each prove send+recv epoch 0; synthesis %s (%d labels) "
+          "on %s, held-out %s proven; %.1fs" % (role, payload["verdict"], len(members), synthesis["status"],
+                                                len(result["keys"]["labels"]), synthesis["learners"],
+                                                slices[WGGO4_HOLD_OUT][0].name, seconds))
+
+
+@pytest.mark.parametrize("impl", ["plugin-initiator", "plugin-responder"])
+@pytest.mark.parametrize("tree", sorted(TREES))
+def test_C_WGGO4_synthesized_plugin_proves_the_held_out_run(tree, impl, vols, disc2, wg_go_slices, claim):
+    """The role's synthesized plugin under this tree's vol (``-p "vol3plugins;<plugin dir>"``) on the held-out
+    run's ``.msl`` gives exactly 2 proven rows, the run's epoch-0 send and receive keys, by packet residue."""
+    claim("C-WGGO4", tree)
+    started = time.monotonic()
+    vol = _tree(vols, tree, claim)
+    role = impl.split("-", 1)[1]
+    if os.environ.get("MEMDIVER_WG_GO_CORPUS", "") == "":
+        _optional_corpus_missing("MEMDIVER_WG_GO_CORPUS", "wireguard-go run")
+    _payload, plugin, slices, _seconds = _wggo4_run(disc2, wg_go_slices, role)
+    assert plugin is not None, "the discover run wrote no plugin"
+    held, truth = slices[WGGO4_HOLD_OUT]
+    rows = _xos_run_plugin(vol, held, plugin)
+    claim.version(vol.version)
+    proven = _xos_proven(rows)
+    assert sorted(_xos_sha(r["KeyHex"])[:16] for r in proven) == truth, [_xos_sha(r["KeyHex"])[:8] for r in proven]
+    assert {r["Proven"] for r in proven} == {WG_GO_PROVEN_PKT}
+    print("C-WGGO4 plugin %s %s on %s: %d proven rows (send+recv epoch 0) of %d, %.1fs" % (
+        role, tree, held.name, len(proven), len(rows), time.monotonic() - started))

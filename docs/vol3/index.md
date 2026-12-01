@@ -8,8 +8,7 @@ myst:
 
 Use these Volatility 3 plugins to inspect memory for cryptographic key
 material and examine the evidence for each candidate. The synthesis workflow
-uses findings from process captures to build a standalone plugin. These
-pages document the MemDiver entry to the 2026 Volatility 3 Plugin Contest.
+uses findings from process captures to build a standalone plugin.
 
 | Page | Read it for |
 |---|---|
@@ -19,7 +18,7 @@ pages document the MemDiver entry to the 2026 Volatility 3 Plugin Contest.
 | [Sibling processes](SIBLINGS.md) | the differential inside one image: frame classes, sibling groups, alignment, ranks, learning plugins from siblings, memory-only proof |
 | [Plugin synthesis](SYNTHESIS.md) | recipe v2, locators, inlined oracles, the self-test, the nine format kinds |
 | [The .msl layer](MSL_LAYER.md) | `vol -f capture.msl`, the slim reader, the `msl.*` plugins |
-| [Validation](VALIDATION.md) | every claim ID, what it proves and on which data, `make validate`, the mount proof |
+| [Validation](VALIDATION.md) | what is checked, on which data and how, `make validate`, the mount proof |
 | [Compatibility](COMPATIBILITY.md) | Volatility versions, kernels, paging modes, platforms |
 | [Upstream](UPSTREAM.md) | LA57 pull requests #1939 and #1991 and how the stacker relates to them |
 

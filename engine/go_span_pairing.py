@@ -217,8 +217,8 @@ def _content_split(sig: str, members: Sequence[List[_SpanView]], counts: Counter
 # -- shift pairing of the rest ------------------------------------------------------
 
 
-def _geometry(view: _SpanView) -> Tuple[int, int, int, int]:
-    span = view.span
+def _geometry(span: Any) -> Tuple[int, int, int, int]:
+    """A span's geometry: two spans can pair slot by slot only when it is equal."""
     return (span.spanclass, span.npages, span.object_count, span.object_size)
 
 
@@ -231,7 +231,7 @@ def _leftovers(per_member: Sequence[Sequence[_SpanView]],
     for i, views in enumerate(per_member):
         for view in views:
             if id(view) not in taken[i]:
-                out.setdefault(_geometry(view), [[] for _ in per_member])[i].append(view)
+                out.setdefault(_geometry(view.span), [[] for _ in per_member])[i].append(view)
     return out
 
 

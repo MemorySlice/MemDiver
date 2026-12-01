@@ -234,7 +234,8 @@ describe("StageThresholds method suggestion", () => {
     expect(notice).toHaveTextContent("Automatic will use: Windows heap");
     expect(notice).toHaveTextContent(SUGGEST_WINDOWS.reason);
     expect(notice).toHaveAttribute("data-mode", "auto");
-    expect(suggestMock).toHaveBeenCalledWith(DUMPS, expect.any(AbortSignal));
+    // No key material entered: no key field rides along.
+    expect(suggestMock).toHaveBeenCalledWith(DUMPS, expect.any(AbortSignal), {});
     // Informational only: no apply button, and the method stays on auto.
     expect(screen.queryByRole("button", { name: /Windows heap/ })).toBeNull();
     expect(usePipelineStore.getState().form.windowsHeap).toBeNull();
@@ -247,6 +248,36 @@ describe("StageThresholds method suggestion", () => {
     const notice = await screen.findByTestId("pipeline-method-suggestion");
     expect(notice).toHaveTextContent("Automatic will use: Go heap");
     expect(notice).toHaveAttribute("data-method", "go_heap");
+  });
+
+  it("names Android Scudo when auto picks it", async () => {
+    suggestMock.mockResolvedValue({ method: "scudo", reason: "Every dump is a Scudo process slice.", dumps: [] });
+    await renderStage();
+    const notice = await screen.findByTestId("pipeline-method-suggestion");
+    expect(notice).toHaveTextContent("Automatic will use: Android Scudo");
+    expect(notice).toHaveAttribute("data-method", "scudo");
+  });
+
+  it("notes auto would pick Android Scudo next to an explicit other method", async () => {
+    suggestMock.mockResolvedValue({ method: "scudo", reason: "Every dump is a Scudo process slice.", dumps: [] });
+    await renderStage();
+    fireEvent.click(screen.getByTestId("pipeline-method-go-heap"));
+    const notice = await screen.findByTestId("pipeline-method-suggestion");
+    expect(notice).toHaveAttribute("data-mode", "explicit");
+    expect(notice).toHaveTextContent("Android Scudo");
+  });
+
+  it("hides the notice when the explicit method is the Scudo auto would pick", async () => {
+    suggestMock.mockResolvedValue({ method: "scudo", reason: "Every dump is a Scudo process slice.", dumps: [] });
+    await renderStage();
+    await screen.findByTestId("pipeline-method-suggestion");
+    fireEvent.click(screen.getByTestId("pipeline-method-scudo"));
+    expect(screen.queryByTestId("pipeline-method-suggestion")).toBeNull();
+  });
+
+  it("mentions Android Scudo in the automatic method's hint", async () => {
+    await renderStage();
+    expect(screen.getByTestId("pipeline-method-auto").closest("label")).toHaveTextContent(/Android Scudo/);
   });
 
   it("names positional consensus when auto picks it", async () => {
@@ -326,6 +357,37 @@ describe("StageThresholds method suggestion", () => {
 
     act(() => usePipelineStore.getState().updateForm({ sourcePaths: OTHER_DUMPS }));
     await act(async () => { first.resolve(SUGGEST_WINDOWS); });
+    expect(screen.queryByTestId("pipeline-method-suggestion")?.getAttribute("data-method")).not.toBe("windows_heap");
+  });
+
+  it("asks again with the key material of an encrypted cohort and shows the keyed method", async () => {
+    const SUGGEST_ENCRYPTED: MethodSuggestion = {
+      method: "positional", reason: "encrypted", dumps: [],
+      reason_code: "method.encrypted", reason_params: { dump: "proc-1.msl", tag_status: "missing_key" },
+    };
+    const SUGGEST_SCUDO: MethodSuggestion = { method: "scudo", reason: "Every dump is a Scudo process slice.", dumps: [] };
+    suggestMock.mockResolvedValueOnce(SUGGEST_ENCRYPTED).mockResolvedValue(SUGGEST_SCUDO);
+    await renderStage();
+    const notice = await screen.findByTestId("pipeline-method-suggestion");
+    expect(notice).toHaveAttribute("data-method", "positional");
+    expect(notice).toHaveTextContent("proc-1.msl is encrypted (missing_key)");
+
+    act(() => usePipelineStore.getState().updateKeyInputs({ keyFile: " /keys/cek.bin ", passphrase: "s3cret" }));
+    await waitFor(() => expect(suggestMock).toHaveBeenCalledTimes(2));
+    expect(suggestMock.mock.calls[1]).toEqual([
+      DUMPS, expect.any(AbortSignal), { key_file: "/keys/cek.bin", passphrase: "s3cret" }]);
+    await waitFor(() =>
+      expect(screen.getByTestId("pipeline-method-suggestion")).toHaveAttribute("data-method", "scudo"));
+  });
+
+  it("ignores the keyless answer once key material is entered", async () => {
+    const keyless = deferred<MethodSuggestion>();
+    suggestMock.mockReturnValueOnce(keyless.promise).mockResolvedValue(SUGGEST_POSITIONAL);
+    await renderStage();
+    await waitFor(() => expect(suggestMock).toHaveBeenCalledTimes(1));
+
+    act(() => usePipelineStore.getState().updateKeyInputs({ keyFile: "/keys/cek.bin" }));
+    await act(async () => { keyless.resolve(SUGGEST_WINDOWS); });
     expect(screen.queryByTestId("pipeline-method-suggestion")?.getAttribute("data-method")).not.toBe("windows_heap");
   });
 });

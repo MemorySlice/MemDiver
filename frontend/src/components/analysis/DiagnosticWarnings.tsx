@@ -8,6 +8,7 @@ import {
   privateMemoryDroppedPercent,
   type Diagnostic,
 } from "@/api/diagnostics";
+import { privateMemoryRemedyText } from "./private-memory-text";
 
 const NAMESPACE = "diagnostics";
 
@@ -25,6 +26,11 @@ const PARAMS_BY_CODE: Record<string, (d: Diagnostic) => Params | undefined> = {
   },
 };
 
+/** Codes whose localized sentence is followed by a remedy chosen from `details`. */
+const REMEDY_BY_CODE: Record<string, (d: Diagnostic, t: TFunction) => string> = {
+  [PRIVATE_MEMORY_NOT_COMPARABLE]: privateMemoryRemedyText,
+};
+
 function hasLocalizedText(i18n: I18n, key: string): boolean {
   return typeof i18n.getResource(i18n.language, NAMESPACE, key) === "string";
 }
@@ -34,7 +40,9 @@ function warningText(d: Diagnostic, t: TFunction, i18n: I18n): string {
   const key = diagnosticTextKey(d.code);
   if (!hasLocalizedText(i18n, key)) return d.message;
   const params = (PARAMS_BY_CODE[d.code] ?? ((x: Diagnostic) => x.details ?? {}))(d);
-  return params === undefined ? d.message : t(key, params);
+  if (params === undefined) return d.message;
+  const remedy = REMEDY_BY_CODE[d.code];
+  return remedy ? `${t(key, params)} ${remedy(d, t)}` : t(key, params);
 }
 
 export interface DiagnosticWarningsProps {

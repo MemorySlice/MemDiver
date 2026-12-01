@@ -184,7 +184,7 @@ def test_a_scudo_run_only_turns_off_the_consensus_stage():
     state = _make_state()
     assert stages["consensus"].enabled(state) is True
 
-    state.scudo_params = {"allocator": "auto"}
+    state.heap_method, state.heap_params = "scudo", {"allocator": "auto"}
 
     assert stages["consensus"].enabled(state) is False
     assert stages["search_reduce"].enabled(state) is True
@@ -198,7 +198,7 @@ def test_a_windows_heap_run_only_turns_off_the_consensus_stage():
     state = _make_state()
     assert stages["consensus"].enabled(state) is True
 
-    state.windows_heap_params = {"allocator": "auto"}
+    state.heap_method, state.heap_params = "windows_heap", {"allocator": "auto"}
 
     assert stages["consensus"].enabled(state) is False
     assert stages["search_reduce"].enabled(state) is True

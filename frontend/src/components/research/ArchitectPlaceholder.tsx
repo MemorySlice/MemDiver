@@ -15,6 +15,7 @@ import type { AutoExportResult } from "@/api/types";
 import { EmptyState } from "@/components/common/EmptyState";
 import { ArchitectIcon } from "@/components/common/Icons";
 import { LocatedKeysSection } from "./LocatedKeysSection";
+import { downloadTextFile } from "@/utils/download";
 
 const BTN = "px-2 py-1 rounded border border-[var(--md-border)] hover:bg-[var(--md-bg-hover)] text-xs";
 const BTN_ACCENT = "px-2 py-1 rounded text-xs bg-[var(--md-accent-blue)] md-text-on-accent";
@@ -156,15 +157,8 @@ export function ArchitectPlaceholder() {
   const copyToClipboard = (text: string | null | undefined) =>
     text && navigator.clipboard.writeText(text).catch(() => {});
 
-  const downloadVol3 = (content: string) => {
-    const blob = new Blob([content], { type: "text/x-python" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `${patternName}_vol3_plugin.py`;
-    a.click();
-    URL.revokeObjectURL(url);
-  };
+  const downloadVol3 = (content: string) =>
+    downloadTextFile(content, `${patternName}_vol3_plugin.py`, "text/x-python");
 
   if (!hasDumps) {
     return (

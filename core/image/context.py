@@ -204,6 +204,9 @@ def _profile_build_failed(exc: BaseException, isf_path: Path) -> CapabilityError
     from memdiver.isf.tryloop import (
         _TYPE_NOT_IN_TABLE, implicated_by_error, missing_required_types)
     message = f"{type(exc).__name__}: {exc}"
+    mismatch = _profile_os_mismatch(isf_path, message)
+    if mismatch is not None:
+        return mismatch
     implicated = implicated_by_error(message)
     if _TYPE_NOT_IN_TABLE.search(message):
         known = {i["item"] for i in implicated}
@@ -212,6 +215,29 @@ def _profile_build_failed(exc: BaseException, isf_path: Path) -> CapabilityError
         f"profile {isf_path.name} cannot be loaded: {message}"[:2000],
         category=ErrorCategory.PRECONDITION, code="profile_build_failed",
         details={"isf": str(isf_path), "implicated": implicated})
+
+
+#: Code of a profile whose OS (from its ISF metadata) is not the Linux kernel image views read.
+PROFILE_OS_MISMATCH = "profile_os_mismatch"
+
+
+def _profile_os_mismatch(isf_path: Path, message: str) -> Optional[CapabilityError]:
+    """A named refusal when the failed profile is not a Linux kernel ISF, else None.
+
+    Only computed after a load failed, so a working Linux profile never pays for the sniff.
+    """
+    from memdiver.core.image.isf_os import OS_LINUX, OS_WINDOWS, isf_os_family
+    os_family = isf_os_family(isf_path)
+    if os_family in (None, OS_LINUX):
+        return None
+    hint = (" A Windows image is analysed by the sibling differential and key discovery "
+            "with this ISF, which extract the selected processes as .msl slices first."
+            if os_family == OS_WINDOWS else "")
+    return CapabilityError(
+        f"profile {isf_path.name} is a {os_family} kernel profile; MemDiver's image views "
+        f"read Linux kernels only.{hint}"[:2000],
+        category=ErrorCategory.PRECONDITION, code=PROFILE_OS_MISMATCH,
+        details={"isf": str(isf_path), "os": os_family, "vol3_error": message[:500]})
 
 
 def _new_vol3_context() -> Any:

@@ -4,11 +4,11 @@ import { postJson, readableFailure } from "@/api/client";
 import { wireIntToBigInt } from "@/api/lossless-json";
 import { useKeyFinderStore } from "@/stores/keyfinder-store";
 import { useYaraStore } from "@/stores/yara-store";
+import { addressToPfn } from "./ram-map-navigation";
 
 export type TrackFragment = { physical: string; virtual?: string; length: number; mapped?: boolean };
 type Projection = { fragments: TrackFragment[]; covered_bytes: number; requested_bytes: number };
 type Entry = { label: string; address: string; length: number };
-const PAGE = 4096n;
 const BATCH = 16;
 
 export function RamMapFindingTrack({ viewPath, start, width, cells, selectedCell, pid, onSelect }: {
@@ -67,7 +67,7 @@ export function RamMapFindingTrack({ viewPath, start, width, cells, selectedCell
     const seen = new Set<number>();
     for (const fragment of location.fragments) {
       if (pid !== undefined && !fragment.mapped) continue;
-      const frame = Number(BigInt(fragment.physical) / PAGE);
+      const frame = addressToPfn(fragment.physical);
       const cell = Math.floor((frame - start) / width);
       if (cell < 0 || cell >= cells || seen.has(cell)) continue;
       seen.add(cell);

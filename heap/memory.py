@@ -80,6 +80,43 @@ class VaMemory:
             return self._read_sparse(va, n)
         return self._read_dense(va, n)
 
+    def captured(self, va: int, n: int) -> bool:
+        """Would :meth:`read` return the *n* bytes at *va*? Reads no memory.
+
+        Answers from the capture table alone; only flat mode (no table) reads.
+        """
+        if n <= 0:
+            return n == 0
+        if va < 0:
+            return False
+        if self._base_va is not None:
+            return self._read_flat(va, n) is not None
+        if self._has_sparse_va_view:
+            return self._captured_sparse(va, n)
+        first = self.va_to_view_offset(va, "vas")
+        return first is not None and self.va_to_view_offset(va + n - 1, "vas") == first + n - 1
+
+    def _captured_sparse(self, va: int, n: int) -> bool:
+        """The sparse read's test: one merged captured VA run covers ``[va, va + n)``."""
+        runs = self._captured_va_runs
+        idx = bisect.bisect_right(runs[0], va) - 1
+        return idx >= 0 and va + n <= runs[1][idx] and self._va_view_offset(va) is not None
+
+    @cached_property
+    def _captured_va_runs(self) -> Tuple[List[int], List[int]]:
+        """Starts and ends of the captured VA runs, adjacent runs merged."""
+        starts: List[int] = []
+        ends: List[int] = []
+        for _offset, run_va, length in sorted(self._vas_runs(), key=lambda r: r[1]):
+            if length <= 0:
+                continue
+            if ends and run_va <= ends[-1]:
+                ends[-1] = max(ends[-1], run_va + length)
+            else:
+                starts.append(run_va)
+                ends.append(run_va + length)
+        return starts, ends
+
     def _read_flat(self, va: int, n: int) -> Optional[bytes]:
         offset = va - (self._base_va or 0)
         if offset < 0:

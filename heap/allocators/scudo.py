@@ -453,6 +453,16 @@ def _primary_images(memory: VaMemory, ctx: DetectContext,
 # -- public API -------------------------------------------------------------------
 
 
+def has_primary_mapping(ctx: DetectContext) -> bool:
+    """Is a writable ``[anon:scudo:primary*]`` mapping named? Cheap: reads no bytes.
+
+    Only the kernel label Android's Scudo gives its primary heap counts (the
+    PROT_NONE ``primary_reserve`` is not writable); a pipeline-method probe uses
+    it on every dump of a cohort (:mod:`memdiver.app.pipeline_method`).
+    """
+    return any("w" in r.perms for r in _named(ctx, _PRIMARY))
+
+
 def probe_scudo(ctx: DetectContext) -> DetectScore:
     """Score repeated Scudo headers in selected writable mappings.
 
@@ -501,4 +511,4 @@ DESCRIPTOR_OVERRIDES: Dict[AllocatorKind, Tuple[DetectFn, ParseFn]] = {
 }
 
 __all__ = ["HEADER_LEN", "ScudoHeader", "structural_score", "probe_scudo",
-           "parse_scudo", "DESCRIPTOR_OVERRIDES"]
+           "parse_scudo", "has_primary_mapping", "DESCRIPTOR_OVERRIDES"]

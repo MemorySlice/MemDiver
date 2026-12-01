@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { browsePath } from "@/api/client";
+import { useLatestRequest } from "@/hooks/useLatestRequest";
 import { Modal } from "@/components/common/Modal";
 import type { BrowseEntry } from "@/api/types";
 import { useBrowserStore, normalizePath } from "@/stores/browser-store";
@@ -62,33 +63,66 @@ export function FileBrowser({
   const lastDir = useBrowserStore((s) => s.lastDir);
   const isFavourite = useBrowserStore((s) => s.isFavourite(currentPath));
 
-  /** Browse to `path` (or the server's default). Returns whether it landed. */
+  /**
+   * Only the newest browse request may touch state.
+   *
+   * Two browses can be in flight at once — the opening one (home or the
+   * remembered dir) and one the user started by typing a path, clicking an
+   * entry or a favourite. Under load the OLDER reply can arrive last; without
+   * this guard it overwrote `currentPath`, and "Select This Directory" then
+   * saved the home dir instead of the folder on screen. Each new browse aborts
+   * the previous one, and unmounting aborts whatever is still in flight.
+   */
+  const latestBrowse = useLatestRequest();
+
+  /**
+   * Bumped on every keystroke in the path bar.
+   *
+   * A browse that lands must not wipe a path the user typed WHILE it was in
+   * flight: the opening browse (home) often resolves between typing and
+   * pressing Enter, and clearing `editPath` then made Enter a no-op on home.
+   */
+  const editGenerationRef = useRef(0);
+  const handlePathEdit = useCallback((value: string) => {
+    editGenerationRef.current += 1;
+    setEditPath(value);
+  }, []);
+
+  /**
+   * Browse to `path` (or the server's default).
+   *
+   * Resolves `false` only when THIS request failed and is still the newest
+   * one; a superseded request resolves `true` so callers never act on it
+   * (e.g. the seed's fall-back-to-home must not undo a newer navigation).
+   */
   const loadDirectory = useCallback(async (path?: string): Promise<boolean> => {
+    const { signal, isCurrent } = latestBrowse.begin();
+    const editGenerationAtStart = editGenerationRef.current;
     setLoading(true);
     setError(null);
     try {
-      // Only asked for when the caller wants it: the default browse keeps its
-      // single-argument call, so nothing downstream changes behaviour.
-      const result = allFiles
-        ? await browsePath(path, true)
-        : memoryFiles ? await browsePath(path, false, true) : await browsePath(path);
+      // `allFiles` wins over `memoryFiles`: only one filter is ever asked for.
+      const result = await browsePath(path, allFiles, !allFiles && memoryFiles, signal);
+      if (!isCurrent()) return true;
       if (result.error) {
         setError(result.error);
         setEntries([]);
         return false;
       }
       setCurrentPath(result.current);
-      setEditPath(null);
+      if (editGenerationRef.current === editGenerationAtStart) setEditPath(null);
       setParentPath(result.parent);
       setEntries(result.entries);
       return true;
     } catch {
+      // An aborted request is never current, so its AbortError is dropped here.
+      if (!isCurrent()) return true;
       setError(t("browser.browseError"));
       return false;
     } finally {
-      setLoading(false);
+      if (isCurrent()) setLoading(false);
     }
-  }, [t, allFiles, memoryFiles]);
+  }, [t, allFiles, memoryFiles, latestBrowse]);
 
   useEffect(() => {
     void loadFavourites();
@@ -108,6 +142,9 @@ export function FileBrowser({
    * empty dialog with no way forward. So a failed seed falls back to home.
    */
   const openedRef = useRef(false);
+  // Unmounting aborts the opening browse, so a remount (StrictMode's
+  // mount→unmount→mount) must be allowed to issue it again.
+  useEffect(() => () => { openedRef.current = false; }, []);
   useEffect(() => {
     if (!favouritesLoaded || openedRef.current) return;
     openedRef.current = true;
@@ -164,7 +201,7 @@ export function FileBrowser({
       </>}>
       <FileBrowserPathBar
         value={editPath ?? (currentPath || t("browser.loading"))}
-        onChange={setEditPath}
+        onChange={handlePathEdit}
         onFocus={() => { if (editPath === null) setEditPath(currentPath); }}
         onBlur={() => { if (editPath === currentPath) setEditPath(null); }}
         onKeyDown={(e) => {

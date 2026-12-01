@@ -6,27 +6,42 @@
 \begin{document}
 \begin{tikzpicture}[
     mq/.style={md box, text width=5.6cm, font=\sffamily\footnotesize, minimum height=1.0cm},
-    mpos/.style={md box, fill=mdGrey!15, font=\sffamily\footnotesize\ttfamily, minimum width=2.3cm},
-    mheap/.style={md box, fill=mdGreen!18, draw=mdGreen, thick, font=\sffamily\footnotesize\ttfamily,
+    mside/.style={mq, text width=4.4cm},
+    mpos/.style={md box, font=\sffamily\footnotesize\ttfamily, minimum width=2.3cm},
+    % a heap method picked: neutral emphasis (green fill means kept by the reduction)
+    mheap/.style={md box, md highlight, font=\sffamily\footnotesize\ttfamily,
       minimum width=2.3cm},
     lbl/.style={md tiny, fill=white, inner sep=1.5pt},
   ]
-  \node[mq] (q0) at (0, 0) {method named explicitly?\\(\texttt{positional}, \texttt{windows\_heap}, \texttt{go\_heap};\\\texttt{scudo} on the REST / web runner only)};
-  \node[md box, fill=mdBlue!12, text width=2.6cm, font=\sffamily\footnotesize] (named) at (5.6, 0)
+  % main column: explicit, positional-only options, input shape, then the heaps
+  \node[mq] (q0) at (0, 0) {method named explicitly?\\(\texttt{positional}, \texttt{windows\_heap},\\\texttt{go\_heap}, \texttt{scudo})};
+  \node[md box, text width=2.6cm, font=\sffamily\footnotesize] (named) at (5.6, 0)
     {used as named\\\texttt{method\_source}:\\\texttt{explicit}};
   \node[mq] (q1) at (0, -1.75) {\texttt{auto}: a positional-only option set?\\(plugin, \texttt{nsweep}, \texttt{escalate}, \texttt{region\_filter},\\any reduce knob incl.\ \texttt{heap\_policy})};
   \node[mpos] (p1) at (5.6, -1.75) {positional};
   \node[mq] (q2) at (0, -3.4) {at least 2 dumps, and the first dump\\(the reference) a native \texttt{.msl}?};
   \node[mpos] (p2) at (5.6, -3.4) {positional};
   \node[mq] (q4) at (0, -4.95) {first dump from a Windows process?};
-  \node[mq, text width=4.4cm] (q5) at (-6.3, -4.95) {every dump a Windows \texttt{.msl} whose segment / NT heap parses with $\ge 1$ allocated block?};
+  \node[mq] (q6) at (0, -6.5) {first dump: a validated Go heap (spans)?};
+  \node[mq] (q8) at (0, -8.05) {first dump names a writable\\\texttt{[anon:scudo:primary*]} mapping?};
+  \node[mpos] (p8) at (5.6, -8.05) {positional};
+  \node[mq] (q9) at (0, -9.6) {its heap detected as Scudo\\(allocator detection)?};
+  \node[mpos] (p9) at (5.6, -9.6) {positional};
+  \node[mq] (q10) at (0, -11.15) {every other dump a readable \texttt{.msl} of the\\same OS naming such a mapping?};
+  \node[mpos] (p10) at (5.6, -11.15) {positional};
+  \node[mheap] (scudo) at (0, -12.65) {scudo};
+
+  % Windows branch
+  \node[mside] (q5) at (-6.3, -4.95) {every dump a Windows \texttt{.msl} whose segment / NT heap parses with $\ge 1$ allocated block?};
   \node[mpos] (p5) at (-6.3, -3.25) {positional};
-  \node[mheap] (win) at (-6.3, -6.65) {windows\_heap};
-  \node[mq] (q6) at (0, -6.5) {first dump: a validated Go heap (spans)\\AND readable runtime metadata?};
-  \node[mpos] (p6) at (5.6, -6.5) {positional};
-  \node[mq] (q7) at (0, -8.05) {every other dump a native \texttt{.msl} of the\\same OS with a Go arena mapping?};
-  \node[mpos] (p7) at (5.6, -8.05) {positional};
-  \node[mheap] (go) at (0, -9.55) {go\_heap};
+  \node[mheap] (win) at (-11.2, -4.95) {windows\_heap};
+
+  % Go branch
+  \node[mside] (q7) at (-6.3, -8.05) {readable Go runtime metadata\\(module data)?};
+  \node[mpos] (p7) at (-11.2, -8.05) {positional};
+  \node[mside] (q7b) at (-6.3, -9.8) {every other dump a native \texttt{.msl} of the same OS with a Go arena mapping?};
+  \node[mpos] (p7b) at (-11.2, -9.8) {positional};
+  \node[mheap] (go) at (-6.3, -11.4) {go\_heap};
 
   \draw[md arrow] (q0) -- node[lbl] {yes} (named);
   \draw[md arrow] (q0) -- node[lbl] {no} (q1);
@@ -38,14 +53,22 @@
   \draw[md arrow] (q4) -- node[lbl] {no} (q6);
   \draw[md arrow] (q5) -- node[lbl] {no} (p5);
   \draw[md arrow] (q5) -- node[lbl] {yes} (win);
-  \draw[md arrow] (q6) -- node[lbl] {no} (p6);
-  \draw[md arrow] (q6) -- node[lbl] {yes} (q7);
+  \draw[md arrow] (q6.west) -| node[lbl, pos=0.25] {yes} (q7.north);
+  \draw[md arrow] (q6) -- node[lbl] {no} (q8);
   \draw[md arrow] (q7) -- node[lbl] {no} (p7);
-  \draw[md arrow] (q7) -- node[lbl] {yes} (go);
+  \draw[md arrow] (q7) -- node[lbl] {yes} (q7b);
+  \draw[md arrow] (q7b) -- node[lbl] {no} (p7b);
+  \draw[md arrow] (q7b) -- node[lbl] {yes} (go);
+  \draw[md arrow] (q8) -- node[lbl] {no} (p8);
+  \draw[md arrow] (q8) -- node[lbl] {yes} (q9);
+  \draw[md arrow] (q9) -- node[lbl] {no} (p9);
+  \draw[md arrow] (q9) -- node[lbl] {yes} (q10);
+  \draw[md arrow] (q10) -- node[lbl] {no} (p10);
+  \draw[md arrow] (q10) -- node[lbl] {yes} (scudo);
 
-  \node[md note, anchor=north west, text width=5.0cm] at (-8.9, -7.75)
-    {\texttt{auto} never picks \texttt{scudo}.\\
-     Encrypted dumps are probed without key material and never pick a heap method.\\
-     Only the first dump is Go-parsed (about 2 s per gocryptfs dump); the others are checked for an arena mapping.};
+  \node[md note, anchor=north west, text width=5.6cm] at (-13.0, -12.2)
+    {Encrypted dumps are probed decrypted with the run's key material (\texttt{-{}-key-file}, \texttt{-{}-passphrase}, \texttt{-{}-kem-key-file}); without it an encrypted first dump gives positional (\texttt{method.encrypted}).\\
+     Only the first dump is Go-parsed (about 0.5 s per gocryptfs dump) and Scudo-detected; the others are checked for a mapping only.\\
+     A Go cohort that also names Scudo mappings stays \texttt{go\_heap}; the reason points to \texttt{-{}-method scudo}.};
 \end{tikzpicture}
 \end{document}

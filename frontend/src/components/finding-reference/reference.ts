@@ -1,5 +1,6 @@
 import { getPathInfo } from "@/api/client";
 import { getHuntReferenceLocation, getPipelineRun } from "@/api/pipeline";
+import { isHeapWireMethod, type HeapWireMethod } from "@/api/heap-methods";
 import type { HexViewMode } from "@/stores/hex-store";
 import { sameFilePath } from "@/utils/path";
 
@@ -14,8 +15,7 @@ export interface FindingLocation {
 }
 
 /** Heap-method hunt kinds; each names the request field that selected the method. */
-export type HeapHuntKind = "scudo" | "windows_heap" | "go_heap";
-const HEAP_HUNT_KINDS: readonly string[] = ["scudo", "windows_heap", "go_heap"];
+export type HeapHuntKind = HeapWireMethod;
 
 interface FindingReference extends FindingLocation {
   version: 1;
@@ -46,7 +46,7 @@ function parseReference(input: string): FindingReference {
       (ref.verify !== undefined && typeof ref.verify !== "boolean") ||
       (ref.hunt !== undefined && (typeof ref.hunt?.id !== "string" || !ref.hunt.id.trim() ||
         !validRange(ref.hunt.offset, ref.length) ||
-        (ref.hunt.kind !== undefined && !HEAP_HUNT_KINDS.includes(ref.hunt.kind))))) throw new Error();
+        (ref.hunt.kind !== undefined && !isHeapWireMethod(ref.hunt.kind))))) throw new Error();
     return ref;
   } catch {
     throw new Error("Paste a valid MemDiver finding reference.");

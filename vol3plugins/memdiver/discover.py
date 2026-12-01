@@ -124,7 +124,8 @@ def key_rows(payload: Dict[str, Any]) -> List[Tuple]:
 def verdict_row(payload: Dict[str, Any]) -> Tuple:
     members = payload.get("members", [])
     keys = sum(1 for m in members for k in m.get("proven", []) if k.get("schedule_of") is None)
-    chains = ",".join((payload.get("oracle") or {}).get("chains") or []) or "-"
+    chains = ",".join(payload.get("proven_by") or (payload.get("oracle") or {}).get(
+        "chains") or []) or "-"     # the oracles that proved keys, else the configured ones
     detail = "%s; %d key(s) in %d member(s), %d slot(s)" % (
         payload.get("verdict_reason", ""), keys, len(members), len(payload.get("key_slots", [])))
     verdict = str(payload.get("verdict", "?"))
@@ -140,6 +141,13 @@ def plugin_row(group: str, status: str, path: str, proven: bool, detail: str) ->
 
 def payload_rows(payload: Dict[str, Any]) -> List[Tuple]:
     return key_rows(payload) + [verdict_row(payload)]
+
+
+def log_warnings(payload: Dict[str, Any]) -> None:
+    """The producer's coded warnings (e.g. ``discover.propagation_skipped``) on vol's log."""
+    for warning in payload.get("warnings") or []:
+        vollog.warning("%s: %s (%s)", PLUGIN, warning.get("message", "?"),
+                       warning.get("code", "?"))
 
 
 # --- --synthesize-dir ---------------------------------------------------------------------
@@ -215,10 +223,11 @@ def label_slice_members(payload: Dict[str, Any],
 
 
 def extract_slices(context, config, pids: List[int], comms: List[str],
-                   directory: str) -> Dict[str, Tuple[int, str]]:
+                   directory: str, threads: bool = False) -> Dict[str, Tuple[int, str]]:
     """Write the selected Windows processes as ``.msl`` slices into *directory*; return
     ``{path: (pid, name)}`` (pid order). Unselectable or unreadable members are logged and
-    left out."""
+    left out. *threads* also writes each thread's registers (the synthesis' thread-rooted
+    pointer paths need them, as ``memdiver vol3 synthesize`` on minidumps has them)."""
     members, refusals = extract.windows_members(context, config, pids, comms)
     for row in refusals:
         if row[1] == process_scope.NO_WINDOWS_KERNEL:
@@ -228,7 +237,7 @@ def extract_slices(context, config, pids: List[int], comms: List[str],
     for member in members:
         target = os.path.join(directory, extract.msl_name(member))
         try:
-            extract.write_windows_member(context, config, member, target)
+            extract.write_windows_member(context, config, member, target, threads)
         except (ValueError, OSError, exceptions.InvalidAddressException) as err:
             vollog.warning("%s: pid %d not extracted (%s): %s", PLUGIN, member["pid"],
                            extract.EXTRACT_FAILED, err)
@@ -269,7 +278,8 @@ class Discover(interfaces.plugins.PluginInterface):
                 description="Ranked regions swept (default: MemDiver's, 1000)"),
             requirements.IntRequirement(
                 name="budget", optional=True,
-                description="Seconds per member (default: MemDiver's, 120; <= 0 unlimited)"),
+                description="Wall-clock seconds per member, both candidate sources "
+                            "(default: MemDiver's, 120; <= 0 unlimited)"),
             requirements.StringRequirement(
                 name="synthesize_dir", optional=True,
                 description="Directory: write the plugin synthesized from the proven keys"),
@@ -366,7 +376,8 @@ class Discover(interfaces.plugins.PluginInterface):
         calls = []
         for group_pids, group_comms in windows_groups(pids, comms):
             slices = extract_slices(self.context, self.config, group_pids, group_comms,
-                                    tempfile.mkdtemp(dir=self._scratch))
+                                    tempfile.mkdtemp(dir=self._scratch),
+                                    threads=bool(common.get("synthesize")))
             if len(slices) < 2:
                 raise Refusal("too_few_dumps", "a differential needs >= 2 processes; %d of "
                                                "%s extracted" % (len(slices),
@@ -415,6 +426,7 @@ class Discover(interfaces.plugins.PluginInterface):
                     rows.append(refusal_row(getattr(err, "code", None) or "capability_error",
                                             str(err), call.get("comm") or "-"))
                     continue
+                log_warnings(payload)
                 rows += payload_rows(payload)
                 if call.get("synthesize"):
                     rows.append(synthesis_row(payload, self.config["synthesize_dir"],

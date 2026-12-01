@@ -225,7 +225,9 @@ def place_chunk_at(buf: bytearray, offset: int, class_id: int, size: int,
 
 def write_scudo_msl(path, regions: Sequence[RegionSpec], *,
                     key: Optional[bytes] = None, pid: int = 4321,
-                    vas_entries: Optional[Sequence[Any]] = None) -> Path:
+                    vas_entries: Optional[Sequence[Any]] = None,
+                    os_type: Optional[int] = None,
+                    arch_type: Optional[int] = None) -> Path:
     """One NATIVE (``imported=False``) ``.msl`` holding ``regions``.
 
     Native on purpose: an imported container takes the flat-offset fallback, so
@@ -236,11 +238,19 @@ def write_scudo_msl(path, regions: Sequence[RegionSpec], *,
     a VAS map (block ``0x1001``) so the scan can scope by mapping name;
     ``None`` (the default) writes NO VAS map, so the dump takes the all-RW
     fallback.
+
+    ``os_type`` / ``arch_type`` (:class:`~memdiver.msl.enums.OSType` /
+    ``ArchType`` values) go into the file header; ``None`` keeps the writer's
+    ``UNKNOWN`` default.
     """
     from memdiver.msl.writer import MslEncryptionConfig, MslWriter
 
     encryption = MslEncryptionConfig(raw_key=key) if key is not None else None
-    writer = MslWriter(str(path), pid=pid, imported=False, encryption=encryption)
+    platform = {name: value for name, value in
+                (("os_type", os_type), ("arch_type", arch_type))
+                if value is not None}
+    writer = MslWriter(str(path), pid=pid, imported=False, encryption=encryption,
+                       **platform)
     writer.add_process_identity(exe_path="/system/bin/scudo_toy")
     for base_addr, data, kwargs in regions:
         writer.add_memory_region(base_addr, data, **kwargs)
@@ -430,6 +440,89 @@ def write_content_runs(root, n_runs: int = 3, *, statics: int = 1,
         write_content_run(root / f"content_run_{run + 1}.msl", run,
                           statics=statics, dynamics=dynamics, repeated=repeated,
                           key=key, vas=vas)
+        for run in range(n_runs)
+    ]
+
+
+# ---------------------------------------------------------------------------
+# Android runs: an Android-headed capture the REAL allocator detection calls Scudo
+# ---------------------------------------------------------------------------
+#
+# The other writer-built runs carry an UNKNOWN OS and too few headers for
+# ``probe_scudo``, so tests that need ``detect_allocator`` to pick Scudo had to
+# patch it. These runs stamp ``OSType.ANDROID`` / ``ArchType.ARM64`` into the
+# header and fill a dense class-3 run of ``ANDROID_SLOTS`` blocks: one per-run
+# secret (``scudo:c3:o0:s40``) plus fillers with distinct sizes, each one
+# signature and constant content across runs. Every slot carries a header, so
+# the probe sees ``ANDROID_SLOTS`` anchors on ``ANDROID_SLOTS`` slots.
+
+ANDROID_SLOTS = 32
+_ANDROID_HEAP_0 = 0x7C0000000000
+#: Filler user sizes: every class-3 size except the secret's, one per filler.
+_ANDROID_FILLER_SIZES = tuple(s for s in range(17, 17 + ANDROID_SLOTS)
+                              if s != SECRET_SIZE)[:ANDROID_SLOTS - 1]
+
+
+def android_heap_base(run: int) -> int:
+    """Per-run (ASLR) base VA of the Android run's primary region."""
+    return _ANDROID_HEAP_0 + run * _ASLR_STRIDE
+
+
+def android_secret_slot(run: int) -> int:
+    """The secret's slot in Android run ``run``: moves every run."""
+    return (run * 5 + 3) % ANDROID_SLOTS
+
+
+def android_secret_user_va(run: int) -> int:
+    """Absolute VA of the secret's user bytes in Android run ``run``."""
+    return android_heap_base(run) + android_secret_slot(run) * BLOCK_C3 + HEADER_SIZE
+
+
+def android_secret(run: int) -> bytes:
+    """The 32-byte key-sized secret of Android run ``run`` (0-based)."""
+    return secret_value(run)[:32]
+
+
+def android_page(run: int) -> bytes:
+    """One page: ``ANDROID_SLOTS`` class-3 chunks, the secret among them."""
+    page = bytearray(PAGE_SIZE)
+    secret = android_secret_slot(run)
+    place_chunk_at(page, secret * BLOCK_C3, SECRET_CLASS, SECRET_SIZE,
+                   android_secret(run) + bytes(SECRET_SIZE - 32))
+    fillers = [s for s in range(ANDROID_SLOTS) if s != secret]
+    for slot, size in zip(fillers, _ANDROID_FILLER_SIZES):
+        place_chunk_at(page, slot * BLOCK_C3, SECRET_CLASS, size,
+                       bytes([size]) * size)
+    return bytes(page)
+
+
+def write_android_scudo_run(path, run: int, *, key: Optional[bytes] = None,
+                            primary_name: Optional[str] = PRIMARY_NAME) -> Path:
+    """Write Android run ``run`` (0-based); ``primary_name=None`` omits the VAS map."""
+    from memdiver.msl.enums import ArchType, OSType
+
+    base = android_heap_base(run)
+    vas_entries = ([vas_entry(base, PAGE_SIZE, primary_name)]
+                   if primary_name is not None else None)
+    return write_scudo_msl(path, [(base, android_page(run), {})], key=key,
+                           pid=7000 + run, vas_entries=vas_entries,
+                           os_type=OSType.ANDROID, arch_type=ArchType.ARM64)
+
+
+def write_android_scudo_runs(root, n_runs: int = 3, *,
+                             key: Optional[bytes] = None,
+                             primary_name: Optional[str] = PRIMARY_NAME
+                             ) -> List[Path]:
+    """Write ``root/android_scudo_run_<k>.msl`` for ``k`` in 1..n_runs.
+
+    ``key`` writes the AES-256-GCM variant; ``primary_name=None`` writes no VAS
+    map (the "no named mapping" variant, scanned by the anonymous-RW fallback).
+    """
+    root = Path(root)
+    root.mkdir(parents=True, exist_ok=True)
+    return [
+        write_android_scudo_run(root / f"android_scudo_run_{run + 1}.msl", run,
+                                key=key, primary_name=primary_name)
         for run in range(n_runs)
     ]
 

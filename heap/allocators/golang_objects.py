@@ -21,6 +21,7 @@ typed value points at the pointee. :func:`interface_values` lists them.
 
 from __future__ import annotations
 
+import struct
 from dataclasses import dataclass
 from typing import Dict, Iterator, List, Optional, Tuple
 
@@ -82,31 +83,58 @@ class InterfaceValue:
     data: int                # the data word
 
 
+#: The type knowledge of every slot of a kind that records no type.
+_STACK_SLOT = SlotType(TYPE_STACK)
+_NOSCAN_SLOT = SlotType(TYPE_NOSCAN, pointer_offsets=())
+
+
 class ObjectTyper:
-    """Types heap slots of one :class:`~.golang.GoHeap` (results cached per span)."""
+    """Types heap slots of one :class:`~.golang.GoHeap`.
+
+    Each slot is typed once (:meth:`slot_type` is asked by the walk, the
+    chunk attributes, the summary and the slot consensus) and each
+    ``(type, base, size)`` pointer-offset expansion is built once."""
 
     def __init__(self, heap, words: Words, types: GoTypes, large_type_off: int):
         self.heap, self.words, self.types = heap, words, types
         self.large_type_off = large_type_off
         self.green_tea = heap.profile is not None and heap.profile.geometry is SpanGeometry.GREEN_TEA
         self._bits: Dict[int, Optional[np.ndarray]] = {}
+        self._slots: Dict[Tuple[int, int], SlotType] = {}
+        self._pointers: Dict[Tuple[int, int, int], Optional[Tuple[int, ...]]] = {}
 
     # -- one slot ------------------------------------------------------------------
 
-    def slot_type(self, obj) -> SlotType:
-        """The allocator-recorded type of *obj* (a :class:`~.golang.GoObject`)."""
+    def slot_type(self, obj, head: Optional[bytes] = None) -> SlotType:
+        """The allocator-recorded type of *obj* (a :class:`~.golang.GoObject`).
+
+        *head* is optional: the slot's captured first bytes when the caller
+        already read them, so a malloc header is not read a second time."""
         span = obj.span
         if span.kind == "manual":
-            return SlotType(TYPE_STACK)
+            return _STACK_SLOT
         if span.noscan:
-            return SlotType(TYPE_NOSCAN, pointer_offsets=())
+            return _NOSCAN_SLOT
+        key = (span.va, obj.start)
+        slot = self._slots.get(key)
+        if slot is None:
+            slot = self._slots[key] = self._scan_slot_type(obj, head)
+        return slot
+
+    def _scan_slot_type(self, obj, head: Optional[bytes]) -> SlotType:
+        span = obj.span
         if span.kind == "large":
             return self._typed(TYPE_LARGE, self.words.u64(span.va + self.large_type_off),
                                0, span.limit - span.start)
         if span.elemsize > MIN_SIZE_FOR_MALLOC_HEADER:
-            return self._typed(TYPE_MALLOC_HEADER, self.words.u64(obj.start),
+            return self._typed(TYPE_MALLOC_HEADER, self._first_word(obj.start, head),
                                MALLOC_HEADER_SIZE, obj.size)
         return SlotType(TYPE_HEAP_BITS, pointer_offsets=self._heap_bits(obj))
+
+    def _first_word(self, va: int, head: Optional[bytes]) -> Optional[int]:
+        if head is not None and len(head) >= 8:
+            return int(struct.unpack_from(self.words.order + "Q", head)[0])
+        return self.words.u64(va)
 
     def _typed(self, source: str, type_va: Optional[int], base: int, size: int) -> SlotType:
         if type_va is None or not self.types.is_type(type_va):
@@ -116,6 +144,12 @@ class ObjectTyper:
 
     def value_pointers(self, type_va: int, base: int, size: int) -> Optional[Tuple[int, ...]]:
         """Pointer offsets of values of *type_va* repeated from *base* up to *size*."""
+        key = (type_va, base, size)
+        if key not in self._pointers:
+            self._pointers[key] = self._value_pointers(type_va, base, size)
+        return self._pointers[key]
+
+    def _value_pointers(self, type_va: int, base: int, size: int) -> Optional[Tuple[int, ...]]:
         head = self.types.header(type_va)
         mask = self.types.ptrmask(type_va)
         if head is None or mask is None or head.size == 0:

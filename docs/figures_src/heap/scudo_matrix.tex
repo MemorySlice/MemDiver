@@ -7,8 +7,9 @@
 % ambiguous and missing cases, added for illustration.
 \documentclass[tikz,border=6pt]{standalone}
 \usepackage{memdiver-figures}
-% missing = never compared / not judged (not the dropped hatch)
-\tikzset{md missing/.style={fill=white, draw=mdGrey, dashed}}
+% Tiles: the fill is the chunk's content (md key / md user), the border its
+% pairing status (md paired / md ambiguous / md missing, from the shared .sty);
+% verdicts (md kept / md dropped) appear only in the verdict row of (b).
 \begin{document}
 \begin{tikzpicture}
   % ---------------- (a) chunks per dump ----------------
@@ -21,28 +22,28 @@
   \foreach \row/\y/\lbl in {0/5.1/dump 0, 1/4.25/dump 1, 2/3.4/dump 2}
     \node[md label, anchor=east] at (1.15, \y+0.31) {\lbl};
   % dump 0
-  \tile{a0}{1.3}{5.1}{md key}{c3:o0:s40\\\ttfamily ..0000d0}
-  \tile{a1}{3.6}{5.1}{md user}{c3:o1:s36\\\ttfamily ..000110}
-  \tile{a2}{5.9}{5.1}{md dropped}{c3:o0:s48}
-  \tile{a3}{8.2}{5.1}{md user}{c3:o0:s36\\\ttfamily ..0005d0}
-  \tile{a4}{10.5}{5.1}{md dropped}{c3:o0:s48}
-  \tile{a5}{12.8}{5.1}{md missing}{c1:o0:s8}
+  \tile{a0}{1.3}{5.1}{md key, md paired}{c3:o0:s40\\\ttfamily ..0000d0}
+  \tile{a1}{3.6}{5.1}{md user, md paired}{c3:o1:s36\\\ttfamily ..000110}
+  \tile{a2}{5.9}{5.1}{md user, md ambiguous}{c3:o0:s48}
+  \tile{a3}{8.2}{5.1}{md user, md paired}{c3:o0:s36\\\ttfamily ..0005d0}
+  \tile{a4}{10.5}{5.1}{md user, md ambiguous}{c3:o0:s48}
+  \tile{a5}{12.8}{5.1}{md user, md missing}{c1:o0:s8}
   % dump 1
-  \tile{b0}{1.3}{4.25}{md dropped}{c3:o0:s48}
-  \tile{b1}{3.6}{4.25}{md key}{c3:o0:s40\\\ttfamily ..000290}
-  \tile{b2}{5.9}{4.25}{md user}{c3:o1:s36\\\ttfamily ..0002d0}
-  \tile{b3}{8.2}{4.25}{md missing}{c1:o0:s8}
-  \tile{b4}{10.5}{4.25}{md dropped}{c3:o0:s48}
-  \tile{b5}{12.8}{4.25}{md user}{c3:o0:s36\\\ttfamily ..000790}
+  \tile{b0}{1.3}{4.25}{md user, md ambiguous}{c3:o0:s48}
+  \tile{b1}{3.6}{4.25}{md key, md paired}{c3:o0:s40\\\ttfamily ..000290}
+  \tile{b2}{5.9}{4.25}{md user, md paired}{c3:o1:s36\\\ttfamily ..0002d0}
+  \tile{b3}{8.2}{4.25}{md user, md missing}{c1:o0:s8}
+  \tile{b4}{10.5}{4.25}{md user, md ambiguous}{c3:o0:s48}
+  \tile{b5}{12.8}{4.25}{md user, md paired}{c3:o0:s36\\\ttfamily ..000790}
   % dump 2 (no c1:o0:s8 chunk)
-  \tile{c0}{1.3}{3.4}{md dropped}{c3:o0:s48}
-  \tile{c1}{3.6}{3.4}{md key}{c3:o0:s40\\\ttfamily ..000450}
-  \tile{c2}{5.9}{3.4}{md user}{c3:o1:s36\\\ttfamily ..000490}
-  \tile{c3}{8.2}{3.4}{md dropped}{c3:o0:s48}
-  \tile{c4}{10.5}{3.4}{md user}{c3:o0:s36\\\ttfamily ..000950}
-  \node[md tiny, anchor=west, text=mdVermillion] at (12.85, 3.71) {(absent)};
+  \tile{c0}{1.3}{3.4}{md user, md ambiguous}{c3:o0:s48}
+  \tile{c1}{3.6}{3.4}{md key, md paired}{c3:o0:s40\\\ttfamily ..000450}
+  \tile{c2}{5.9}{3.4}{md user, md paired}{c3:o1:s36\\\ttfamily ..000490}
+  \tile{c3}{8.2}{3.4}{md user, md ambiguous}{c3:o0:s48}
+  \tile{c4}{10.5}{3.4}{md user, md paired}{c3:o0:s36\\\ttfamily ..000950}
+  \node[md tiny, anchor=west, text=mdBlack!60] at (12.85, 3.71) {(absent)};
   \node[md tiny, anchor=north west] at (1.3, 3.33)
-    {Tiles are listed by address in their dump. A signature found exactly once in every dump pairs those chunks; hatched: ambiguous, then dropped; dashed: missing, not judged.};
+    {Tiles are listed by address in their dump; fill = content, border = pairing status. A signature found exactly once in every dump pairs those chunks.};
 
   % ---------------- (b) the matrix ----------------
   \node[md title, anchor=south west] at (0, 2.25)
@@ -80,10 +81,15 @@
   \foreach \o/\l/\c in {0/36/18, 36/40/56, 76/36/94}
     \node[md tiny] at (\xo+\c*\bx, -1.15) {(\o, \l, [3 user VAs])};
   % verdict row
-  \node[md label, anchor=east] at (\xo-0.1, -1.6) {verdict};
-  \node[md tiny, text=mdBlack!70] at (\xo+18*\bx, -1.6) {signature\_unique\_invariant: drop};
-  \node[md tiny, text=mdGreen, font=\sffamily\scriptsize\bfseries] at (\xo+56*\bx, -1.6) {signature\_unique: keep};
-  \node[md tiny, text=mdBlack!70] at (\xo+94*\bx, -1.6) {signature\_unique\_invariant: drop};
+  % verdict boxes in the md kept / md dropped styles of common_matrix and win_matrix
+  \node[md label, anchor=east] at (\xo-0.1, -1.75) {verdict};
+  \newcommand{\verdict}[4]{% start, len, style, text
+    \node[md cell, #3, minimum width=#2*\bx cm, minimum height=0.72cm, anchor=center,
+      align=center, font=\sffamily\scriptsize] at (\xo+#1*\bx+#2*\bx/2, -1.75) {#4};}
+  \newcommand{\onwhite}[2]{\colorbox{white}{\begin{tabular}{@{}c@{}}#1\\#2\end{tabular}}}
+  \verdict{0}{36}{md dropped}{\onwhite{signature\_unique\_invariant}{dropped}}
+  \verdict{36}{40}{md kept}{signature\_unique\\kept}
+  \verdict{76}{36}{md dropped}{\onwhite{signature\_unique\_invariant}{dropped}}
 
   % ---------------- side notes ----------------
   \node[md note, anchor=north west, text width=5.3cm] at (13.0, 2.2)
@@ -97,10 +103,16 @@
      Never compared, so neither kept nor ruled out: \emph{not judged}.};
 
   % legend
-  \mdLegendItem{0}{-2.35}{md dumpA}{dump 0 (reference bytes)}
-  \mdLegendItem{4.2}{-2.35}{md dumpB}{dump 1}
-  \mdLegendItem{6.4}{-2.35}{md dumpC}{dump 2}
-  \mdLegendItem{8.6}{-2.35}{md invariant}{variance 0}
-  \mdLegendItem{11.2}{-2.35}{md key}{variance $>$ 0}
+  \mdLegendItem{0}{-2.7}{md dumpA}{dump 0 (reference bytes)}
+  \mdLegendItem{4.2}{-2.7}{md dumpB}{dump 1}
+  \mdLegendItem{6.4}{-2.7}{md dumpC}{dump 2}
+  \mdLegendItem{8.6}{-2.7}{md invariant}{variance 0}
+  \mdLegendItem{11.2}{-2.7}{md key}{key chunk / variance $>$ 0}
+  \mdLegendItem{0}{-3.2}{md user}{user data}
+  \mdLegendItem{2.4}{-3.2}{md paired}{paired}
+  \mdLegendItem{4.2}{-3.2}{md ambiguous}{ambiguous}
+  \mdLegendItem{6.4}{-3.2}{md missing}{missing}
+  \mdLegendItem{8.6}{-3.2}{md kept}{kept}
+  \mdLegendItem{11.2}{-3.2}{md dropped}{dropped}
 \end{tikzpicture}
 \end{document}

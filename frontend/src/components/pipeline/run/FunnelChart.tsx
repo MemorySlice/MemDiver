@@ -11,7 +11,7 @@ import type { JSX } from "react";
 import { useTranslation } from "react-i18next";
 
 import { SEQUENTIAL_RAMP } from "@/components/charts/tokens";
-import { selectHeapReduceSummary, usePipelineStore } from "@/stores/pipeline-store";
+import { usePipelineStore } from "@/stores/pipeline-store";
 import type { FunnelCounts } from "@/stores/pipeline-store";
 
 import { ScudoFunnel } from "./ScudoFunnel";
@@ -45,7 +45,7 @@ function logFraction(count: number, raw: number): number {
 export function FunnelChart(): JSX.Element {
   const { t } = useTranslation("pipeline");
   const funnel = usePipelineStore((s) => s.funnel);
-  const heapSummary = usePipelineStore(selectHeapReduceSummary);
+  const heapSummary = usePipelineStore((s) => s.heapSummary);
   const raw = funnel.raw;
 
   if (heapSummary) {

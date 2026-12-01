@@ -12,6 +12,7 @@ import { SynthExecResult } from "./SynthExecResult";
 import { VerdictBadge } from "./VerdictBadge";
 import { buttonClass } from "./styles";
 import { execRequestForVerdict } from "./synth-utils";
+import { downloadTextFile } from "@/utils/download";
 
 const BADGE: Record<Vol3SynthStatus, Vol3Verdict> = {
   proven: "pass", not_proven: "fail", error: "indeterminate",
@@ -20,14 +21,8 @@ const BADGE: Record<Vol3SynthStatus, Vol3Verdict> = {
 /** The dump's directory and file name: runs of one dataset share the file name. */
 const shortPath = (path: string) => path.split(/[\\/]/).filter(Boolean).slice(-2).join("/") || path;
 
-function downloadSource(source: string, fileName: string) {
-  const url = URL.createObjectURL(new Blob([source], { type: "text/x-python" }));
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = fileName;
-  a.click();
-  URL.revokeObjectURL(url);
-}
+const downloadSource = (source: string, fileName: string) =>
+  downloadTextFile(source, fileName, "text/x-python");
 
 type ExecState =
   | { status: "idle" }

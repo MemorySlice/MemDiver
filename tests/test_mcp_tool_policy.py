@@ -115,6 +115,7 @@ REVIEWED = frozenset({
     "search_bytes",
     "search_reduce",
     "search_reduce_go_heap",
+    "search_reduce_scudo",
     "search_reduce_windows_heap",
     "set_region_filter",
     "strings_table",
@@ -196,7 +197,7 @@ def test_set_region_filter_stays_read():
 
 def test_exact_read_write_counts():
     reads = sum(c.access == tp.READ for c in CLS.values())
-    assert (reads, len(CLS) - reads) == (75, 63)  # goheap: +search_reduce_go_heap (WRITE: output_dir); winheap: +suggest_pipeline_method (READ: probes dumps only), +search_reduce_windows_heap (WRITE: output_dir); pcap: +inspect_pcap_protocols/verify_pcap_candidate (READ: pcap_path read only, tshark temp files); L2: +pipeline_run (WRITE: output_dir + oracle_path code exec); J4: +vol3_discover (WRITE: case_dir / .mdview per member); R11: +vol3_referee (READ: plugin NAMES only, no code-exec param); C1: +3 format-oracle READ tools; S2: +image_siblings (WRITE); R3: +image_sibling_diff (WRITE)
+    assert (reads, len(CLS) - reads) == (75, 64)  # scudo: +search_reduce_scudo (WRITE: output_dir); goheap: +search_reduce_go_heap (WRITE: output_dir); winheap: +suggest_pipeline_method (READ: probes dumps only), +search_reduce_windows_heap (WRITE: output_dir); pcap: +inspect_pcap_protocols/verify_pcap_candidate (READ: pcap_path read only, tshark temp files); L2: +pipeline_run (WRITE: output_dir + oracle_path code exec); J4: +vol3_discover (WRITE: case_dir / .mdview per member); R11: +vol3_referee (READ: plugin NAMES only, no code-exec param); C1: +3 format-oracle READ tools; S2: +image_siblings (WRITE); R3: +image_sibling_diff (WRITE)
 
 
 @pytest.mark.parametrize("name", [

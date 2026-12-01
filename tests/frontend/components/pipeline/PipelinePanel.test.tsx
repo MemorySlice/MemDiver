@@ -139,7 +139,8 @@ describe("PipelinePanel results of an Android Scudo run", { timeout: 20_000 }, (
       stage: "results",
       taskId: "task-42",
       status: "succeeded",
-      scudoSummary: {
+      heapSummaryMethod: "scudo",
+      heapSummary: {
         source: "search-reduce:scudo",
         num_regions: 0,
         num_dumps: 2,

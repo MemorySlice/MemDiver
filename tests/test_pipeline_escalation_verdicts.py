@@ -154,7 +154,11 @@ def test_proven_with_a_non_format_oracle_and_no_hit_is_still_refused(tmp_path):
     refusal = result["summary"]["emit"]["refusal"]
     # Same code AND message as the refusal a run with a hit reports.
     assert refusal == EP.not_format_oracle_refusal()
-    assert result["record_summary"]["emit"] == {"template": "proven", "refusal": refusal}
+    # The refusal is also the emit stage's own warning (kept in run_verdict too).
+    assert result["record_summary"]["emit"] == {
+        "template": "proven", "refusal": refusal,
+        "warnings": [{"code": refusal["code"], "severity": "warning",
+                      "message": refusal["message"], "cause": None}]}
 
 
 def test_the_up_front_refusal_matches_the_emit_stage_refusal(tmp_path):
@@ -165,7 +169,7 @@ def test_the_up_front_refusal_matches_the_emit_stage_refusal(tmp_path):
     assert with_hit["summary"]["emit"] == without["summary"]["emit"]
 
 
-@pytest.mark.parametrize("emit", [None, {"name": "p"}, {"name": "p", "template": "anchor"}])
+@pytest.mark.parametrize("emit", [None, {"name": "p", "template": "anchor"}])
 def test_anchor_runs_gain_no_emit_summary(tmp_path, emit):
     result = _run(tmp_path, _matching_case(), escalate=False, emit=emit)
     assert "emit" not in result["summary"] and "emit" not in result["record_summary"]

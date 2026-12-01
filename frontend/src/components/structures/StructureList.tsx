@@ -6,7 +6,7 @@ import { useHexStore } from "@/stores/hex-store";
 import { useDumpStore } from "@/stores/dump-store";
 import { useActiveDump } from "@/hooks/useActiveDump";
 import { useSingleGutterAddressing } from "@/hooks/useGutterAddressing";
-import { autoDetectStructure, applyStructure } from "@/api/client";
+import { autoDetectStructure, applyStructure, request } from "@/api/client";
 import { Modal } from "@/components/common/Modal";
 import { SessionIcon } from "@/components/common/SessionIcon";
 
@@ -32,11 +32,6 @@ function groupByProtocol(items: StructureEntry[]) {
 }
 
 const actionClass = "rounded-md border border-[var(--md-border)] md-bg-secondary px-2 py-1 font-medium hover:bg-[var(--md-bg-hover)]! disabled:opacity-40";
-
-async function requireSuccess(response: Response) {
-  if (!response.ok) throw new Error(`HTTP ${response.status}`);
-  return response;
-}
 
 export function StructureList() {
   const { t } = useTranslation("structures");
@@ -72,9 +67,7 @@ export function StructureList() {
   const reload = useCallback(() => {
     setLoading(true);
     setLoadFailed(false);
-    fetch("/api/structures/list")
-      .then(requireSuccess)
-      .then((r) => r.json())
+    request<StructureEntry[]>("/api/structures/list", undefined, { requireBody: true })
       .then(setStructures)
       .catch(() => setLoadFailed(true))
       .finally(() => setLoading(false));
@@ -143,7 +136,7 @@ export function StructureList() {
     setDeleting(true);
     setError(null);
     try {
-      await requireSuccess(await fetch(`/api/structures/${encodeURIComponent(deleteName)}`, { method: "DELETE" }));
+      await request(`/api/structures/${encodeURIComponent(deleteName)}`, { method: "DELETE" });
       setDeleteName(null);
       reload();
     } catch {
@@ -156,8 +149,8 @@ export function StructureList() {
   const handleExport = async (name: string) => {
     setError(null);
     try {
-      const response = await requireSuccess(await fetch(`/api/structures/${encodeURIComponent(name)}/export`));
-      downloadJsonFile(await response.json(), `${name}.json`);
+      const exported = await request<unknown>(`/api/structures/${encodeURIComponent(name)}/export`, undefined, { requireBody: true });
+      downloadJsonFile(exported, `${name}.json`);
     } catch {
       setError(t("list.exportFailed"));
     }

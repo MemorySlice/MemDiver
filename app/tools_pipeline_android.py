@@ -42,10 +42,9 @@ two dumps, a non-``.msl`` input, a locked encrypted dump, mixed cohorts.
 
 from __future__ import annotations
 
-import logging
 from collections import Counter
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from memdiver.core.service_errors import (
     CapabilityError,
@@ -53,22 +52,20 @@ from memdiver.core.service_errors import (
 )
 from memdiver.core.service_result import Diagnostic, Severity
 
-from ._progress import _emit, _experiment_check_cancelled
 from .heap_block_reduce import (
     CANDIDATES_FILENAME,
-    ESTIMATE_STRIDE,
     SKIP_REASONS,
-    MethodLabels,
-    count_windows,
-    refuse_truncated,
-    stage_end_extra,
-    translate_regions,
+    ReduceStage,
+    consensus_record,
+    not_judged_record,
+    reference_regions,
+    totals_record,
     validate_block_dumps,
+    verified_block_regions,
+    write_candidates,
 )
+from .heap_methods import heap_method_spec
 from .key_material import has_key_material, key_material_kwargs
-from .tools_pipeline import _dump_json, _ensure_dir
-
-logger = logging.getLogger("memdiver.app.tools_pipeline_android")
 
 __all__ = [
     "CANDIDATES_FILENAME",
@@ -88,11 +85,15 @@ __all__ = [
     "TOO_FEW_DUMPS_CODE",
     "UNSUPPORTED_OPTION_CODE",
     "WRONG_ALLOCATOR_CODE",
+    "validate_scudo_dumps",
 ]
+
+#: This method's registry entry (``app.heap_methods``): labels, codes, choices.
+_SPEC = heap_method_spec("scudo")
 
 #: ``source`` stamped into the artifact, so a reader can tell a Scudo-mode
 #: ``search-reduce`` output from a positional (Welford) ``search-reduce`` one.
-SCUDO_SOURCE = "search-reduce:scudo"
+SCUDO_SOURCE = _SPEC.source
 
 # Refusals (CapabilityError.code) and diagnostics (Diagnostic.code). Stable
 # strings in the ``scudo.`` namespace.
@@ -109,18 +110,13 @@ NOT_JUDGED_CODE = "scudo.not_judged"
 SCOPE_FALLBACK_CODE = "scudo.scope_fallback"
 #: The reference is not a Scudo heap (``--allocator`` named a non-Scudo
 #: allocator, or ``auto`` detected one): a Scudo session reduces Scudo heaps only.
-WRONG_ALLOCATOR_CODE = "scudo.wrong_allocator"
-PLUGIN_UNSUPPORTED_CODE = "scudo.plugin_unsupported"
-UNSUPPORTED_OPTION_CODE = "scudo.unsupported_option"
+WRONG_ALLOCATOR_CODE = _SPEC.wrong_allocator_code
+PLUGIN_UNSUPPORTED_CODE = _SPEC.plugin_code
+UNSUPPORTED_OPTION_CODE = _SPEC.option_code
 
 #: The web UI repeats this sentence from its locale file, because its form has
 #: to say so before any request.
-PLUGIN_UNSUPPORTED_MESSAGE = (
-    "Volatility 3 plugin generation is not supported yet with the Android "
-    "Scudo method. A plugin is built from the per-byte variance around a hit, "
-    "and this method compares whole heap chunks across runs instead of byte "
-    "positions, so that data is not available."
-)
+PLUGIN_UNSUPPORTED_MESSAGE = _SPEC.plugin_message
 
 #: The allocator is fixed when a session begins, so both ways out start a new one.
 _NEW_SESSION_HINT = (
@@ -128,21 +124,9 @@ _NEW_SESSION_HINT = (
     "pipeline, or with consensus-begin --allocator scudo to force the Scudo path"
 )
 
-#: No region filter among these: a Scudo run refuses one.
-_BUDGET_SUGGESTIONS = (
-    "use fewer dumps, raise MEMDIVER_MEMORY_BUDGET_MB / max_rss_mb, or pass "
-    "force to override."
-)
 
 #: The method's name in refusals; the shared helpers namespace its codes.
-_LABELS = MethodLabels(
-    prefix="scudo", title="the Scudo method",
-    msl_reason="the Scudo scan needs their region table and VAS map")
-
-#: Historical names of the shared translation guards and window step.
-SKIP_NOT_CAPTURED, SKIP_NOT_CONTIGUOUS, SKIP_BYTES_MISMATCH = SKIP_REASONS
-_SKIP_REASONS = SKIP_REASONS
-_ESTIMATE_STRIDE = ESTIMATE_STRIDE
+_LABELS = _SPEC.labels
 
 
 # --------------------------------------------------------------------------
@@ -164,6 +148,11 @@ def _validate_scudo_dumps(
     :raises CapabilityError: on the refusals named in the module docstring.
     """
     return validate_block_dumps(dump_paths, reference_path, key_sizes, _LABELS, mixed_ok)
+
+
+#: The public name of the no-heap-read checks (the library ``pipeline_run``
+#: dispatches to it, like ``validate_windows_heap_dumps`` / ``validate_go_heap_dumps``).
+validate_scudo_dumps = _validate_scudo_dumps
 
 
 def _require_scudo(reference_path: str, allocator: str,
@@ -296,6 +285,7 @@ def search_reduce_android(
     on_progress: Optional[Callable[..., None]] = None,
     is_cancelled: Optional[Callable[[], bool]] = None,
     force_memory: Optional[bool] = None,
+    method_record: Optional[Mapping[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Reduce N Android Scudo dumps to ``brute-force`` candidates of one reference.
 
@@ -329,17 +319,22 @@ def search_reduce_android(
     applies no gate, ``False`` refuses an over-budget build with
     ``memory_budget_exceeded``, ``True`` proceeds with a warning.
 
+    ``method_record`` is the run's ``method_effective`` / ``method_source`` /
+    ``method_reason``, written at the top level of ``candidates.json``. A
+    caller that resolved ``auto`` to this method passes its record; unset, the
+    file records ``scudo`` as explicitly requested. Never on a tool surface.
+
     Returns the run summary (no region list -- that is the artifact):
     ``candidates_path``, ``num_regions``, ``totals``, ``funnel``,
     ``not_judged``, ``skipped``, ``diagnostics``, ``consensus``,
-    ``region_scope``, ``reference_dump``, ``reference_index``, ``cohort``.
+    ``region_scope``, ``reference_dump``, ``reference_index``, ``cohort`` and
+    the method record (``method_effective`` / ``method_source`` /
+    ``method_reason``).
 
     :raises CapabilityError: on every refusal named in the module docstring;
         :class:`~memdiver.core.service_errors.EncryptedDumpLockedError` for a
         locked dump.
     """
-    from memdiver.core.dump_source import open_dump
-    from memdiver.core.memory_budget import check_budget
     from memdiver.engine.scudo_candidates import (
         SCUDO_CANDIDATES_VERSION,
         VERDICT_MISSING,
@@ -359,78 +354,42 @@ def search_reduce_android(
         paths, reference_path, key_sizes, mixed_ok)
     km = key_material_kwargs(key_file, passphrase, kem_key_file)
     key_material = km if has_key_material(km) else None
+    stage = ReduceStage(on_progress, is_cancelled)
 
-    def _check_cancelled() -> None:
-        _experiment_check_cancelled(is_cancelled, on_progress)
-
-    def _progress(sub_stage: str, pct: float, msg: str) -> None:
-        _emit(on_progress, "progress", stage=f"search_reduce:{sub_stage}",
-              pct=pct, msg=msg)
-
-    def _on_dump_scanned(done: int, total: int, chunks: Sequence[Any]) -> None:
-        _check_cancelled()
-        # After one dump: real chunk counts exist, and most of the peak does not.
-        if done == 1 and force_memory is not None:
-            check_budget(chunk_consensus_estimate(chunks, total), force=force_memory,
-                         suggestions=_BUDGET_SUGGESTIONS)
-        # The scan is the slow part, so it gets most of the stage's bar.
-        _progress("chunk_consensus", 0.8 * done / total,
-                  f"scanned Scudo chunks of dump {done}/{total}")
-
-    _emit(on_progress, "stage_start", stage="search_reduce", pct=0.0,
-          msg=f"Scudo chunk consensus over {len(paths)} dumps")
-    _check_cancelled()
+    stage.start(f"Scudo chunk consensus over {len(paths)} dumps")
     _require_scudo(reference_path, allocator, km)
 
     scc = build_chunk_consensus(
         paths, key_material=key_material, content_alignment=True,
-        on_dump_scanned=_on_dump_scanned)
-    _check_cancelled()
-    _progress("classify", 0.85, "classifying the reference's chunks")
+        on_dump_scanned=stage.dump_scanned_hook(
+            estimate=chunk_consensus_estimate, force_memory=force_memory,
+            sub_stage="chunk_consensus", share=0.8,
+            message="scanned Scudo chunks of dump {done}/{total}"))
+    stage.check_cancelled()
+    stage.progress("classify", 0.85, "classifying the reference's chunks")
     verdicts = classify_chunks(scc, ref_index)
     funnel = verdict_funnel(verdicts)
     kept = sorted((v for v in verdicts if v.kept), key=lambda v: v.va)
 
-    _check_cancelled()
-    _progress("regions", 0.9, f"verifying {len(kept)} kept chunk(s)")
-    with open_dump(Path(reference_path), **km) as source:
-        if on_source is not None:
-            on_source(source)
-        refuse_truncated(source, reference_path, _LABELS)
-        regions, skipped = translate_regions(source, kept)
-        dump_len = source.size_for("vas")
+    stage.check_cancelled()
+    stage.progress("regions", 0.9, f"verifying {len(kept)} kept chunk(s)")
+    regions, skipped, dump_len = reference_regions(
+        reference_path, km, on_source,
+        verified_block_regions(kept, reference_path, _LABELS))
 
-    missing = [v for v in verdicts if v.verdict == VERDICT_MISSING]
-    not_judged = {
-        "chunks": len(missing),
-        "bytes": sum(v.length for v in missing),
-        "signatures": sorted({v.chunk.sig for v in missing}),
-    }
+    not_judged = not_judged_record(verdicts, VERDICT_MISSING)
     scopes = [scope.to_dict() for scope in scc.per_dump_scopes]
     fallback = [path for path, scope in zip(paths, scopes, strict=True)
                 if scope["kind"] == SCOPE_ALL_RW]
-    totals = {
-        "regions": len(regions),
-        "bytes": sum(r["length"] for r in regions),
-        "key_sizes": list(sizes),
-        "stride": _ESTIMATE_STRIDE,
-        "windows": count_windows(regions, sizes, dump_len),
-    }
+    totals = totals_record(regions, sizes, dump_len)
     diagnostics = _diagnostics(
         funnel=funnel, total_chunks=len(verdicts), num_regions=len(regions),
         skipped=skipped, not_judged=not_judged, fallback_dumps=fallback)
-    consensus = {
-        "method": ALIGNMENT_SCUDO_CHUNK,
-        "version": CHUNK_CONSENSUS_VERSION,
-        "aligned_rows": len(scc.signatures),
-        "ambiguous_signatures": len(scc.ambiguous),
-        "missing_signatures": len(scc.missing),
-        "empty_signatures": len(scc.empty),
-    }
     summary = {
         "source": SCUDO_SOURCE,
         "version": SCUDO_CANDIDATES_VERSION,
-        "consensus": consensus,
+        "consensus": consensus_record(scc, ALIGNMENT_SCUDO_CHUNK,
+                                      CHUNK_CONSENSUS_VERSION),
         "N": len(paths),
         "dumps": list(scc.dump_paths),
         "reference_dump": paths[ref_index],
@@ -439,20 +398,10 @@ def search_reduce_android(
         "region_scope": scopes[ref_index],
         "funnel": funnel,
         "not_judged": not_judged,
-        "skipped": {reason: skipped.get(reason, 0) for reason in _SKIP_REASONS},
+        "skipped": {reason: skipped.get(reason, 0) for reason in SKIP_REASONS},
         "totals": totals,
         "diagnostics": diagnostics,
     }
-
-    out = _ensure_dir(Path(output_dir))
-    candidates_path = out / CANDIDATES_FILENAME
-    _dump_json({**summary, "regions": regions}, candidates_path)
-    logger.info("search-reduce[scudo]: %d region(s), %d bytes, %d window(s) -> %s",
-                totals["regions"], totals["bytes"], totals["windows"], candidates_path)
-    _emit(on_progress, "stage_end", stage="search_reduce", pct=1.0,
-          msg=f"{len(regions)} regions", extra=stage_end_extra(summary))
-    return {
-        **summary,
-        "candidates_path": str(candidates_path),
-        "num_regions": len(regions),
-    }
+    return write_candidates(
+        summary, regions, output_dir=output_dir, method=_SPEC.name,
+        method_record=method_record, stage=stage, log_tag="scudo")

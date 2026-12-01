@@ -17,6 +17,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, field_validator
 
+from memdiver.api.routers._common import submit_job
 from memdiver.api.dependencies import (
     oracle_registry_or_503 as _oracle_registry_or_503,
     task_manager_or_503 as _task_manager_or_503,
@@ -36,11 +37,17 @@ from memdiver.api.models import MemoryOverrideFields, MixedCohortFields, RegionF
 from memdiver.api.region_filter_resolution import request_region_filter
 from memdiver.api.services.task_manager import TERMINAL_STATUSES
 from memdiver.app.pipeline.pipeline_runner import get_pipeline_stages
+from memdiver.app.pipeline.run_setup import (
+    checked_oracle_samples, heap_methods_given, positional_only_options, prepare_pipeline_run,
+)
 from memdiver.app.vocabulary import (
     DEFAULT_CANDIDATE_ORDER,
     DEFAULT_ESCALATE,
     CandidateOrderName,
+    GoHeapAllocatorName,
     HeapPolicyName,
+    PipelineMethodName,
+    WinHeapAllocatorName,
 )
 from memdiver.core.service_errors import CapabilityError, ErrorCategory
 from memdiver.engine.brute_force import DEFAULT_NEIGHBORHOOD_PAD
@@ -103,6 +110,7 @@ class ScudoParams(BaseModel):
     Automatic selection requires Scudo detection on the first dump.
     """
 
+    # Not ``ScudoAllocatorName``: the published enum keeps its historical order.
     allocator: Literal["scudo", "auto"] = "auto"
 
 
@@ -113,7 +121,7 @@ class WindowsHeapParams(BaseModel):
     force a parser (each still composes the other kind's blocks).
     """
 
-    allocator: Literal["auto", "segment_heap", "nt_heap"] = "auto"
+    allocator: WinHeapAllocatorName = "auto"
 
 
 class GoHeapParams(BaseModel):
@@ -123,17 +131,27 @@ class GoHeapParams(BaseModel):
     by anchor label, then by block signature; live and freed slots alike.
     """
 
-    allocator: Literal["auto", "golang"] = "auto"
+    allocator: GoHeapAllocatorName = "auto"
 
 
-#: ``PipelineRunRequest.method``: ``auto`` (or unset) picks from the dumps.
-PipelineRunMethod = Literal["auto", "positional", "windows_heap", "go_heap", "scudo"]
+#: ``PipelineRunRequest.method``: ``auto`` (or unset) picks from the dumps. The
+#: shared vocabulary (``app.vocabulary.PIPELINE_METHOD_CHOICES``), so the web
+#: enum is the library / CLI / MCP one.
+PipelineRunMethod = PipelineMethodName
 
 
 class MethodSuggestionRequest(BaseModel):
-    """Dumps to probe for ``POST /api/pipeline/method-suggestion``."""
+    """Dumps to probe for ``POST /api/pipeline/method-suggestion``.
+
+    ``key_file`` / ``passphrase`` / ``kem_key_file`` are ``PipelineRunRequest``'s
+    decryption inputs: an encrypted ``.msl`` cohort is probed decrypted, so the
+    hint names the method the keyed run picks. The key files are read paths.
+    """
 
     dump_paths: List[str] = Field(min_length=1, max_length=500)
+    key_file: Optional[str] = None
+    passphrase: Optional[str] = None
+    kem_key_file: Optional[str] = None
 
 
 class EmitParams(BaseModel):
@@ -142,11 +160,14 @@ class EmitParams(BaseModel):
     hit_index: int = 0
     min_static_ratio: float = 0.3
     variance_threshold: Optional[float] = None
-    #: ``"anchor"`` (default): the variance-anchor plugin. ``"proven"``: a plugin
-    #: synthesized with the run's first-party format oracle inlined, which proves
-    #: the key on every dump (``app.pipeline.emit_proven``); any other oracle is a
-    #: named refusal in the run's ``summary["emit"]``, never a silent anchor.
-    template: Literal["anchor", "proven"] = "anchor"
+    #: ``"auto"`` (default): the proven plugin when the run allows it, else the
+    #: anchor plugin with the reason in ``summary["emit"]["fallback"]``
+    #: (``pipeline.emit.anchor_fallback``). ``"anchor"``: the variance-anchor plugin
+    #: (no oracle). ``"proven"``: a plugin synthesized with the run's first-party
+    #: format oracle inlined from one key per capture (``app.pipeline.emit_proven``);
+    #: anything that prevents it is a named refusal in ``summary["emit"]``, never a
+    #: silent anchor.
+    template: Literal["auto", "anchor", "proven"] = "auto"
 
 
 class RefineRequest(BaseModel):
@@ -202,6 +223,11 @@ class PipelineRunRequest(RegionFilterFields, MemoryOverrideFields, MixedCohortFi
     #: ``POST /api/pcaps/validate`` reports the caps a capture actually loses
     #: records to (``caps`` + ``records_truncated``).
     oracle_id: Optional[str] = None
+    #: One oracle sample path (or ``null``) per source path, for a first-party
+    #: format oracle: a dump with its own sample has its key proven by that oracle
+    #: for the proven plugin, a dump without one by its memory alone. ``null`` /
+    #: unset: only the armed oracle's own sample (the first dump's).
+    oracle_samples: Optional[List[Optional[str]]] = None
     pcap_path: Optional[str] = None
     tls_client_random: Optional[str] = None
     pcap_max_records: Optional[int] = Field(default=None, ge=1)
@@ -239,6 +265,14 @@ class PipelineRunRequest(RegionFilterFields, MemoryOverrideFields, MixedCohortFi
     #: (``positional`` whenever a positional-only option is set). The run
     #: summary records ``method_effective`` / ``method_source`` / ``method_reason``.
     method: Optional[PipelineRunMethod] = None
+    #: Decryption inputs of an encrypted ``.msl`` cohort, the library / CLI / MCP
+    #: names: a 32-byte raw content-key file, an Argon2id passphrase, a KEM
+    #: recipient private-key file. The two key files are read paths (the path
+    #: sandbox admits them like ``source_paths``); the task record redacts the
+    #: passphrase (``api.services.task_manager.SECRET_PARAM_KEYS``).
+    key_file: Optional[str] = None
+    passphrase: Optional[str] = None
+    kem_key_file: Optional[str] = None
 
     @field_validator("emit", mode="before")
     @classmethod
@@ -300,7 +334,11 @@ class PipelineRunResponse(BaseModel):
     #: (a heap method has no separate consensus stage) before any event.
     method_effective: Optional[str] = None
     method_source: Optional[str] = None
+    #: English sentence; ``method_reason_code`` / ``method_reason_params`` are
+    #: the same reason, structured (``app.pipeline_method.REASON_CODES``).
     method_reason: Optional[str] = None
+    method_reason_code: Optional[str] = None
+    method_reason_params: Optional[Dict[str, Any]] = None
 
 
 # ------------------------------------------------------------------
@@ -393,14 +431,12 @@ def _build_worker_params(
         "reduce_kwargs": reduce_kwargs,
         "brute_force": bf_kwargs,
     }
-    if request.nsweep is not None:
-        nsweep_dict = request.nsweep.model_dump()
-        if nsweep_dict.get("reduce_kwargs") is None:
-            nsweep_dict["reduce_kwargs"] = reduce_kwargs
-        worker["nsweep"] = nsweep_dict
+    # ``escalate``, ``nsweep`` and the method record come from the shared run
+    # setup (``app.pipeline.run_setup``): the endpoint adds its worker_fields().
     if isinstance(request.emit, EmitParams):
         worker["emit"] = request.emit.model_dump()
-    worker["escalate"] = _escalates(request)
+    if request.oracle_samples:
+        worker["oracle_samples"] = list(request.oracle_samples)
     worker["escalate_oracle_budget"] = request.escalate_oracle_budget
     worker["expected_keys"] = request.expected_keys
     # Memory-budget override for the consensus stage (runner reads
@@ -422,57 +458,42 @@ def _build_worker_params(
     return worker
 
 
-#: ``(method, request field)`` of the heap-block methods.
-_HEAP_METHOD_FIELDS = (("scudo", "scudo"), ("windows_heap", "windows_heap"),
-                       ("go_heap", "go_heap"))
+#: Each heap-block method's params model; the request field is the method's
+#: name (``app.heap_methods``), so the three optional objects stay on the wire.
 _HEAP_METHOD_PARAMS = {"scudo": ScudoParams, "windows_heap": WindowsHeapParams,
                        "go_heap": GoHeapParams}
 
 
-def _uses_heap_blocks(request: PipelineRunRequest) -> bool:
-    """The request selects a heap-block method (Android Scudo, Windows or Go heap)."""
-    return any(getattr(request, field) is not None for _m, field in _HEAP_METHOD_FIELDS)
-
-
-def _escalates(request: PipelineRunRequest) -> bool:
-    """Escalation is requested and applicable (the heap-block methods have none).
-
-    Escalation descends a positional variance floor over ``variance.npy``. The
-    Scudo, Windows heap and Go heap methods build no positional consensus, so there is
-    nothing to escalate along, and their verdict partition is already
-    floor-free: the default-on escalation is silently off for them, and an
-    explicit ``escalate: true`` is refused (``_positional_only_options``).
-    """
-    return request.escalate and not _uses_heap_blocks(request)
-
-
 def _positional_only_options(request: PipelineRunRequest) -> List[str]:
-    """Names of the requested options that only mean something positionally."""
-    return [
-        name
-        for name, requested in (
-            ("nsweep", request.nsweep is not None),
-            # Only an EXPLICIT request: escalation is on by default, and a
-            # heap-block method simply runs without it (``_escalates``).
-            ("escalate", "escalate" in request.model_fields_set and request.escalate),
-            ("region_filter", request_region_filter(request) is not None),
-            ("reduce", bool(request.reduce.model_fields_set)),
-        )
-        if requested
-    ]
+    """Names of the requested options that only mean something positionally.
 
-
-def _refuse_heap_block_options(request: PipelineRunRequest, *, method: str) -> None:
-    """Refuse a plugin request and every positional-only option, by name.
-
-    The refusal itself is shared with the library / CLI / MCP ``pipeline_run``
-    (``app.heap_block_options``), so every surface answers with one code and
-    message.
+    ``"plugin"`` first when the request asks for the plugin
+    (``app.pipeline.run_setup.positional_only_options``).
     """
-    from memdiver.app.heap_block_options import plugin_requested, refuse_heap_block_options
+    from memdiver.app.heap_block_options import plugin_requested
 
-    refuse_heap_block_options(method, plugin=plugin_requested(request.emit),
-                              options=_positional_only_options(request))
+    return positional_only_options(
+        plugin=plugin_requested(request.emit),
+        nsweep=request.nsweep is not None,
+        # Only an EXPLICIT request: escalation is on by default, and a
+        # heap-block method simply runs without it (``resolve_escalate``).
+        escalate=_explicit_escalate(request) is True,
+        region_filter=request_region_filter(request) is not None,
+        reduce=bool(request.reduce.model_fields_set),
+    )
+
+
+def _explicit_escalate(request: PipelineRunRequest) -> Optional[bool]:
+    """``escalate`` as the caller set it, ``None`` when left at its default."""
+    return request.escalate if "escalate" in request.model_fields_set else None
+
+
+def _explicit_nsweep(request: PipelineRunRequest) -> Optional[Dict[str, Any]]:
+    """The N-sweep fields the caller set; the shared setup inherits the rest."""
+    if request.nsweep is None:
+        return None
+    dumped = request.nsweep.model_dump()
+    return {name: dumped[name] for name in request.nsweep.model_fields_set}
 
 
 def _requested_method(request: PipelineRunRequest) -> Optional[str]:
@@ -481,7 +502,7 @@ def _requested_method(request: PipelineRunRequest) -> Optional[str]:
     A run selects at most one method: two heap params objects, or a ``method``
     naming another method than the params object given, are refused.
     """
-    given = [m for m, field in _HEAP_METHOD_FIELDS if getattr(request, field) is not None]
+    given = heap_methods_given(dict(request))
     named = request.method if request.method not in (None, "auto") else None
     methods = sorted(set(given) | ({named} if named else set()))
     if len(methods) > 1:
@@ -494,64 +515,53 @@ def _requested_method(request: PipelineRunRequest) -> Optional[str]:
     return methods[0] if methods else None
 
 
-def _resolve_method(request: PipelineRunRequest) -> tuple:
-    """``(request with its method's params set, method record)`` (``app.pipeline_method``)."""
-    from memdiver.app.heap_block_options import plugin_requested
-    from memdiver.app.pipeline_method import resolve_pipeline_method
+def _prepare_run(request: PipelineRunRequest) -> tuple:
+    """``(request with its method's params set, prepared run)`` (``app.pipeline.run_setup``).
 
-    options = _positional_only_options(request)
-    if plugin_requested(request.emit):
-        options = ["plugin", *options]
-    choice = resolve_pipeline_method(_requested_method(request), request.source_paths,
-                                     positional_options=options)
-    method = choice["method_effective"]
-    if method in _HEAP_METHOD_PARAMS and getattr(request, method) is None:
+    The method, the heap-block refusals, escalation and the N-sweep inheritance
+    are decided by the setup the library / CLI / MCP ``pipeline_run`` shares,
+    so every surface answers a request alike.
+    """
+    prepared = prepare_pipeline_run(
+        sources=request.source_paths, method=_requested_method(request),
+        positional_options=_positional_only_options(request),
+        escalate=_explicit_escalate(request),
+        # REST: an unset ``emit`` is no plugin (``EmitParams`` or ``None``).
+        emit=isinstance(request.emit, EmitParams),
+        brute_force=request.brute_force.model_dump(),
+        reduce_kwargs=request.reduce.model_dump(),
+        nsweep=_explicit_nsweep(request), mixed_ok=request.mixed_ok,
+        key_inputs={"key_file": request.key_file, "passphrase": request.passphrase,
+                    "kem_key_file": request.kem_key_file})
+    method = prepared.heap_method
+    if method is not None and getattr(request, method) is None:
         request = request.model_copy(update={method: _HEAP_METHOD_PARAMS[method]()})
-    return request, choice
-
-
-def _refuse_invalid_scudo_run(request: PipelineRunRequest) -> None:
-    """Reject unsupported options before submitting a Scudo chunk comparison."""
-    from memdiver.app.tools_pipeline_android import _validate_scudo_dumps
-
-    _refuse_heap_block_options(request, method="scudo")
-    _validate_scudo_dumps(
-        request.source_paths,
-        request.source_paths[0],
-        request.brute_force.key_sizes,
-        request.mixed_ok,
-    )
-
-
-def _refuse_invalid_go_heap_run(request: PipelineRunRequest) -> None:
-    """Reject unsupported options before submitting a Go heap-slot comparison."""
-    from memdiver.app.goheap_reduce import validate_go_heap_dumps
-
-    _refuse_heap_block_options(request, method="go_heap")
-    validate_go_heap_dumps(
-        request.source_paths,
-        request.source_paths[0],
-        request.brute_force.key_sizes,
-        request.mixed_ok,
-    )
-
-
-def _refuse_invalid_windows_heap_run(request: PipelineRunRequest) -> None:
-    """Reject unsupported options before submitting a Windows heap-block comparison."""
-    from memdiver.app.tools_pipeline_windows import validate_windows_heap_dumps
-
-    _refuse_heap_block_options(request, method="windows_heap")
-    validate_windows_heap_dumps(
-        request.source_paths,
-        request.source_paths[0],
-        request.brute_force.key_sizes,
-        request.mixed_ok,
-    )
+    return request, prepared
 
 
 # ------------------------------------------------------------------
 # routes
 # ------------------------------------------------------------------
+
+
+def _checked_oracle_samples(request: PipelineRunRequest, oracle_path: Optional[Path],
+                            oracle_config: Optional[Dict[str, Any]]) -> PipelineRunRequest:
+    """*request* with its ``oracle_samples`` checked and ``~``-expanded (400 when refused).
+
+    The library's check (``app.pipeline.run_setup.checked_oracle_samples``): a
+    first-party format oracle, one entry per source, every sample present.
+    """
+    if not request.oracle_samples:
+        return request
+    from memdiver.app.pipeline.emit_proven import first_party_format_kind
+    try:
+        samples = checked_oracle_samples(
+            request.oracle_samples, request.source_paths,
+            first_party_format_kind(oracle_path, oracle_config),
+            oracle_hint="first-party, armed as format:<KIND>")
+    except CapabilityError as exc:
+        raise HTTPException(status_code=400, detail=exc.message) from exc
+    return request.model_copy(update={"oracle_samples": samples})
 
 
 @router.post("/run", response_model=PipelineRunResponse)
@@ -611,14 +621,9 @@ def run_pipeline_endpoint(request: PipelineRunRequest):
                 status_code=400,
                 detail=f"source path not found: {p}",
             )
+    request = _checked_oracle_samples(request, oracle_path, oracle_config)
 
-    request, method_record = _resolve_method(request)
-    if request.scudo is not None:
-        _refuse_invalid_scudo_run(request)
-    if request.windows_heap is not None:
-        _refuse_invalid_windows_heap_run(request)
-    if request.go_heap is not None:
-        _refuse_invalid_go_heap_run(request)
+    request, prepared = _prepare_run(request)
 
     # Seed the UI progress stages from the real pipeline registry (in
     # execution order) rather than a hardcoded literal, so a stage added via
@@ -628,11 +633,11 @@ def run_pipeline_endpoint(request: PipelineRunRequest):
     # ``state.emit_params``); every other (always-enabled) stage is kept.
     optional_stage_present = {
         # A seeded stage that never runs would stay "pending" for the whole run.
-        "consensus": not _uses_heap_blocks(request),
-        "nsweep": request.nsweep is not None,
-        "emit_plugin": request.emit is not None,
+        "consensus": prepared.heap_method is None,
+        "nsweep": prepared.nsweep is not None,
+        "emit_plugin": prepared.emit,
         # Escalation needs an oracle FILE; a pcap run never reaches it.
-        "escalate": _escalates(request) and bool(request.oracle_id),
+        "escalate": prepared.escalate and bool(request.oracle_id),
     }
     stage_names = [
         stage.name
@@ -646,28 +651,22 @@ def run_pipeline_endpoint(request: PipelineRunRequest):
         task_root=manager.artifact_store.root,
         oracle_config=oracle_config,
     )
-    worker_params.update(method_record)
-    record = manager.submit(
-        kind="pipeline",
-        params=worker_params,
-        runner_dotted="memdiver.app.pipeline.pipeline_runner.run_pipeline",
-        stage_names=stage_names,
-    )
-    return PipelineRunResponse(
-        task_id=record.task_id,
-        status=record.status.value,
-        oracle_sha256=oracle_sha256,
-        **method_record,
-    )
+    worker_params.update(prepared.worker_fields())
+    submitted = submit_job(manager, "pipeline",
+                           "memdiver.app.pipeline.pipeline_runner.run_pipeline",
+                           worker_params, stage_names=stage_names)
+    return PipelineRunResponse(**submitted, oracle_sha256=oracle_sha256,
+                               **prepared.method_record)
 
 
 @router.post("/method-suggestion")
 async def suggest_method_endpoint(body: MethodSuggestionRequest):
     """The method a run left on ``auto`` picks for these dumps (``windows_heap``,
-    ``go_heap`` or ``positional``).
+    ``go_heap``, ``scudo`` or ``positional``).
 
-    Informational and read-only: every dump must be readable under the read-path
-    policy and exist, then the heap probe runs off the event loop.
+    Informational and read-only: every dump (and key file) must be readable
+    under the read-path policy and exist, then the heap probe runs off the event
+    loop, decrypting an encrypted cohort with the given key inputs.
     """
     from memdiver.api.path_policy import admit_read_path
     from memdiver.app.tools_pipeline_windows import suggest_pipeline_method
@@ -676,7 +675,11 @@ async def suggest_method_endpoint(body: MethodSuggestionRequest):
     for path in paths:
         if not Path(path).is_file():
             raise HTTPException(status_code=400, detail=f"dump not found: {path}")
-    return await asyncio.to_thread(suggest_pipeline_method, paths)
+    key_files = {name: str(admit_read_path(value)) for name, value in
+                 (("key_file", body.key_file), ("kem_key_file", body.kem_key_file))
+                 if value}
+    return await asyncio.to_thread(suggest_pipeline_method, paths,
+                                   passphrase=body.passphrase, **key_files)
 
 
 @router.post("/auto-floor")

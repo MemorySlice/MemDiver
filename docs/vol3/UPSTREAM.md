@@ -2,7 +2,7 @@
 
 ## 5-level paging (LA57)
 
-Stock Volatility 3 (2.27.0 and the contest target 2.28.2) cannot translate addresses on a Linux image that runs with five-level page tables: `linux.pslist` finds no process. Two upstream pull requests address this:
+Stock Volatility 3 (2.27.0 and 2.28.2) cannot translate addresses on a Linux image that runs with five-level page tables: `linux.pslist` finds no process. Two upstream pull requests address this:
 
 - [#1939](https://github.com/volatilityfoundation/volatility3/pull/1939) (amebius)
 - [#1991](https://github.com/volatilityfoundation/volatility3/pull/1991) (ricardojrdez, with tests)
@@ -19,7 +19,7 @@ Across the 20-image x86_64 LiME corpus, PR #1991 fixes `pslist` on all 10 five-l
 
 ## What the suite's stacker does
 
-`LinuxLA57IntelStacker` is a fallback so that the entry works on a judge's stock install. It is self-contained and **steps aside when Volatility supports five-level paging itself**: it checks for `intel.LinuxIntel32e_LA57` and does nothing when that class exists. It acts only on the exact stock four-level layer classes, so it cannot change the result on a four-level image. Details are in [Technical details](TECHNICAL_DETAILS.md#stackers-5-level-paging-la57).
+`LinuxLA57IntelStacker` is a fallback so that the plugins work on a stock Volatility 3 install. It is self-contained and **steps aside when Volatility supports five-level paging itself**: it checks for `intel.LinuxIntel32e_LA57` and does nothing when that class exists. It acts only on the exact stock four-level layer classes, so it cannot change the result on a four-level image. Details are in [Technical details](TECHNICAL_DETAILS.md#stackers-5-level-paging-la57).
 
 This comparison records the two upstream changes evaluated during development.
 

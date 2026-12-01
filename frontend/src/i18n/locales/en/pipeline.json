@@ -137,7 +137,17 @@
       "pasteMoreFolders_one": "{{paths}} is a folder too, and folders are scanned one at a time. It is still in the box — add these dumps first, then paste it again.",
       "pasteMoreFolders_other": "{{count}} more folders were pasted ({{paths}}), and folders are scanned one at a time. They are still in the box — add these dumps first, then paste them again.",
       "referenceBadge": "reference",
-      "referenceNote": "Dump 1 is the reference: only its bytes are verified against the oracle. The others refine the variance filter, so make sure dump 1 comes from the same run as the oracle you configure next."
+      "referenceNote": "Dump 1 is the reference: only its bytes are verified against the oracle. The others refine the variance filter, so make sure dump 1 comes from the same run as the oracle you configure next.",
+      "keyMaterial": {
+        "title": "Encrypted .msl dumps",
+        "legend": "Key material",
+        "help": "Only needed when the selected .msl dumps are encrypted. One input is enough: the container header decides which one applies.",
+        "keyFile": "Key file (32-byte raw content key)",
+        "kemKeyFile": "Recipient private key file (X25519 / ML-KEM / hybrid)",
+        "passphrase": "Passphrase",
+        "browse": "Browse…",
+        "notStored": "Kept in this tab only: never saved in the browser and never shown in run results."
+      }
     },
     "oracle": {
       "title": "Pick or upload your oracle",
@@ -231,7 +241,7 @@
       "method": {
         "title": "Reduction method",
         "auto": "Automatic (recommended)",
-        "autoHint": "The server inspects the dumps and picks the method: Windows heap for Windows process slices with a parsed heap, Go heap for Go processes with readable runtime metadata, positional consensus otherwise. Turning on a plugin, the N-sweep, a region filter or a changed search-reduce setting makes it pick positional consensus.",
+        "autoHint": "The server inspects the dumps and picks the method: Windows heap for Windows process slices with a parsed heap, Go heap for Go processes with readable runtime metadata, Android Scudo for Android processes whose dumps all name a Scudo primary mapping and whose reference heap is detected as Scudo, positional consensus otherwise. Turning on a plugin, the N-sweep, a region filter or a changed search-reduce setting makes it pick positional consensus.",
         "autoPositionalNote": "With the automatic method, turning this on (or changing it) makes the run use positional consensus.",
         "positional": "Positional consensus",
         "positionalHint": "Compares the same byte position across dumps. Use it when the layout stays put between runs.",
@@ -316,12 +326,14 @@
         "nsweepStride": "sweep stride",
         "nsweepStrideHelp": "Candidate iteration step for the sweep only, independent of the brute-force stride above. 1 walks every offset for full coverage; raising it is faster but only tests offsets that are multiples of the stride, so an unaligned secret can never be found. The published gocryptfs run used 8.",
         "emitTemplate": "Plugin template",
-        "emitTemplateHelp": "Anchor writes the default variance-anchor plugin. Proven writes a plugin that carries the run's format oracle and proves the key on every dump."
+        "emitTemplateHelp": "Automatic (the default) writes the proven plugin when the run's oracle and keys allow it, else the anchor plugin with the reason. Anchor always writes the variance-anchor plugin. Proven writes a plugin that carries the run's format oracle and proves the key on every dump, or nothing."
       },
       "chainSweep": " → sweep",
       "chainEmit": " → emit",
-      "emitTemplateAnchor": "Anchor plugin (default)",
+      "emitTemplateAuto": "Automatic (default): proven when possible, else anchor",
+      "emitTemplateAnchor": "Anchor plugin (no oracle inside)",
       "emitTemplateProven": "Proven plugin (carries the oracle)",
+      "emitTemplateAutoHint": "Tries the proven plugin first. If the run cannot produce one (not a built-in format oracle, a single capture, a refused synthesis), it writes the anchor plugin instead and the result says why.",
       "emitTemplateAnchorHint": "Matches the key's variance anchor on every dump. Fast and works with any oracle, but it does not prove the key itself.",
       "emitTemplateProvenHint": "Inlines the run's first-party format oracle into the plugin so it proves the key on every dump. Needs a built-in format oracle; any other oracle is refused, never silently downgraded to the anchor plugin.",
       "escalate": "Escalation",
@@ -537,6 +549,28 @@
       "bruteForce": "Brute-force",
       "total": "Total"
     },
+    "imageTimeline": {
+      "label": "Image hunt timeline",
+      "step": "{{stage}} · {{state}}",
+      "stages": {
+        "extract": "Extract (Vol3)",
+        "consensus": "Consensus",
+        "search_reduce": "Reduce",
+        "brute_force": "Verify",
+        "nsweep": "N-sweep"
+      },
+      "states": {
+        "complete": "Complete",
+        "active": "Active",
+        "cancelled": "Cancelled",
+        "failed": "Failed",
+        "queued": "Queued"
+      },
+      "windowsChecked": "{{tested}} / {{total}} windows checked",
+      "windowsCheckedOpen": "{{tested}} windows checked",
+      "verifying": "{{seconds}} s verifying",
+      "confirmed": "{{count}} confirmed"
+    },
     "dashboard": {
       "cohortImages": "Images in this hunt",
       "cohortImage": "Image",
@@ -640,6 +674,24 @@
       "sources": {
         "explicit": "chosen",
         "auto": "picked automatically"
+      },
+      "unknownAllocator": "an unknown allocator",
+      "reasons": {
+        "requested": "You chose this method.",
+        "positional_options": "These options only work with positional consensus: {{options}}.",
+        "too_few_dumps": "A heap method needs at least two dumps (this run has {{count}}).",
+        "not_msl": "{{dump}} is not a native .msl dump; the heap methods read .msl dumps only.",
+        "encrypted": "{{dump}} is encrypted ({{tag_status}}) and the automatic choice cannot read it: enter its key material under Encrypted .msl dumps, or choose the method yourself.",
+        "no_heap_fits": "{{dump}} has no heap a heap method reads: no parsed Windows heap, no validated Go heap and no named Scudo primary mapping.",
+        "windows_heap": "Every dump is a Windows process slice with a parsed {{heap_kinds}} heap. Heaps of separate processes are not at the same addresses, so blocks are paired by signature.",
+        "windows_mixed_cohort": "Not every dump is a Windows .msl with a parsed segment or NT heap: {{offenders}}.",
+        "go_heap": "Every dump is a Go process slice ({{go_version}}, runtime metadata read). Go heaps of separate processes are not at the same addresses, so slots are paired by span.",
+        "go_heap_also_scudo": "Every dump is a Go process slice ({{go_version}}, runtime metadata read). Go heaps of separate processes are not at the same addresses, so slots are paired by span. The dumps also have a Scudo heap: the Android Scudo method pairs its chunks.",
+        "go_no_runtime_metadata": "{{dump}} has a Go heap, but its runtime metadata (module data) could not be read.",
+        "go_mixed_cohort": "Not every dump is a Go process .msl: {{offenders}}.",
+        "scudo": "Every dump is a Scudo process slice ({{os}}) with a named Scudo primary mapping, and the reference heap was detected as Scudo. Scudo heaps of separate processes are not at the same addresses, so chunks are paired by signature.",
+        "scudo_not_detected": "{{dump}} names a Scudo primary mapping, but its heap was detected as {{detected}}, not Scudo.",
+        "scudo_mixed_cohort": "Not every dump is a readable Scudo process .msl with a named Scudo primary mapping: {{offenders}}."
       }
     },
     "heapPolicy": {
@@ -676,9 +728,57 @@
       "codes": {
         "pipeline.emit.proven_needs_format_oracle": "A proven plugin needs a built-in format oracle, and this run uses a different oracle. No plugin was written. Switch the template to Anchor, or use a first-party format oracle.",
         "pipeline.emit.proven_synthesis_refused": "The proven plugin could not be synthesized for this hit. No plugin was written.",
-        "pipeline.emit.oracle_unhealthy": "No plugin was written: the oracle failed its self-test before the sweep, so no key was verified."
+        "pipeline.emit.oracle_unhealthy": "No plugin was written: the oracle failed its self-test before the sweep, so no key was verified.",
+        "pipeline.emit.proven_single_capture": "A proven plugin needs a key in at least two captures, and fewer had one. No plugin was written. Add captures, add per-dump oracle samples, or switch the template to Automatic or Anchor."
       },
       "unknown": "The plugin was refused ({{code}}): {{message}}"
+    },
+    "emitOutcome": {
+      "title": "Emitted plugin",
+      "template": "Template: {{template}}",
+      "templateRequested": "Template: {{template}} (requested {{requested}})",
+      "templates": {
+        "auto": "automatic",
+        "anchor": "anchor",
+        "proven": "proven"
+      },
+      "fallback": {
+        "codes": {
+          "pipeline.emit.anchor_fallback": "The anchor plugin (no oracle inside) was written instead of a proven one."
+        },
+        "causes": {
+          "pipeline.emit.proven_needs_format_oracle": "The run's oracle is not a built-in format oracle, so it cannot be embedded in the plugin.",
+          "pipeline.emit.proven_single_capture": "Fewer than two captures had a key of their own.",
+          "pipeline.emit.proven_synthesis_refused": "The proven plugin's synthesis refused this hit.",
+          "pipeline.emit.proven_failed": "Building the proven plugin failed with an unexpected error. The run summary names the error.",
+          "pipeline.emit.self_test_unproven": "The plugin's own self-test did not prove it on every capture."
+        },
+        "causeUnknown": "Cause: {{cause}}",
+        "causeDetail": "Synthesis refusal: {{detail}}"
+      },
+      "keys": {
+        "title": "Key per capture",
+        "caption": "The key of each capture the proven plugin was built from, and how it was proven",
+        "colDump": "Capture",
+        "colProof": "Proof",
+        "colKeyId": "Key id",
+        "proofs": {
+          "brute_force": "Verified by the run's brute force",
+          "format_oracle": "Proven by the format oracle with this capture's sample",
+          "derived_state": "Proven from this capture's memory alone (derived state)",
+          "none": "No key found"
+        },
+        "noKeyId": "—"
+      },
+      "warnings": {
+        "codes": {
+          "pipeline.emit.anchor_fallback": "The anchor plugin was written instead of a proven one.",
+          "pipeline.emit.self_test_unproven": "The plugin's own self-test did not prove it on every capture.",
+          "pipeline.emit.proven_needs_format_oracle": "A proven plugin needs a built-in format oracle.",
+          "pipeline.emit.proven_single_capture": "A proven plugin needs a key in at least two captures.",
+          "pipeline.emit.proven_synthesis_refused": "The proven plugin could not be synthesized for this hit."
+        }
+      }
     }
   },
   "scudo": {

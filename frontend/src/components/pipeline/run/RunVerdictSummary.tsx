@@ -12,8 +12,10 @@
 import { useEffect, useState, type JSX } from "react";
 import { useTranslation } from "react-i18next";
 
-import { PRIVATE_MEMORY_NOT_COMPARABLE, diagnosticTextKey, privateMemoryDroppedPercent } from "@/api/diagnostics";
+import { PRIVATE_MEMORY_NOT_COMPARABLE } from "@/api/diagnostics";
 import { getRunFloor, type RunFloor, type RunVerdictWarning } from "@/api/pipeline";
+import { privateMemoryWarningText } from "@/components/analysis/private-memory-text";
+import { codedWarningText } from "@/components/common/coded-warning-text";
 import { usePipelineStore } from "@/stores/pipeline-store";
 
 import { floorText } from "./floor-label";
@@ -72,10 +74,11 @@ function warningText(t: ReturnType<typeof useTranslation>["t"], warning: RunVerd
     return t("run.verdict.warnings.manyKeys", { count: warning.escalated_keys });
   }
   if (warning.code === PRIVATE_MEMORY_NOT_COMPARABLE) {
-    const pct = privateMemoryDroppedPercent(warning);
-    return pct === undefined ? warning.message : t(diagnosticTextKey(warning.code), { ns: "diagnostics", pct });
+    // The dropped share and the remedy for how this run chose its method.
+    return privateMemoryWarningText(warning, t) ?? warning.message;
   }
-  return warning.message;
+  // The emit stage's warnings (fallback, refusal, unproven plugin) are shown only here.
+  return codedWarningText(t, "run.emitOutcome.warnings.codes.", warning);
 }
 
 export function RunVerdictSummary(): JSX.Element | null {

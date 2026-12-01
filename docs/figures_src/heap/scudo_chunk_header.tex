@@ -36,12 +36,14 @@
   % ---------------- (b) the packed fields ----------------
   \node[md title, anchor=south west] at (0, 1.55)
     {(b) \texttt{Chunk::UnpackedHeader}, bit 63 on the left};
-  \fld{63}{48}{0.5}{md freed}{Checksum (16)}{0x7f27}
-  \fld{47}{32}{0.5}{md kept}{Offset (16)}{0}
-  \fld{31}{12}{0.5}{md kept}{SizeOrUnusedBytes (20)}{32}
-  \fld{11}{10}{0.5}{md user}{}{0}
-  \fld{9}{8}{0.5}{md kept}{}{1}
-  \fld{7}{0}{0.5}{md kept}{ClassId (8)}{2}
+  % every field is header metadata (md meta); md highlight marks the fields the
+  % extractor checks (drawn last, so their heavy border stays on top)
+  \fld{63}{48}{0.5}{md meta}{Checksum (16)}{0x7f27}
+  \fld{11}{10}{0.5}{md meta}{}{0}
+  \fld{47}{32}{0.5}{md meta, md highlight}{Offset (16)}{0}
+  \fld{31}{12}{0.5}{md meta, md highlight}{SizeOrUnusedBytes (20)}{32}
+  \fld{9}{8}{0.5}{md meta, md highlight}{}{1}
+  \fld{7}{0}{0.5}{md meta, md highlight}{ClassId (8)}{2}
   \node[md tiny, anchor=north] at (64*\bw-0.08, 0.48) {0};
   % narrow-field labels above
   \draw[md link] (12.82, 1.5) -- (12.82, 1.27);
@@ -87,8 +89,9 @@
     {header and padding\\are never compared};
 
   % legend
-  \mdLegendItem{0}{-4.45}{md kept}{checked by the extractor}
-  \mdLegendItem{4.6}{-4.45}{md user}{carried into the signature only}
-  \mdLegendItem{9.6}{-4.45}{md freed}{not used}
+  \mdLegendItem{0}{-4.45}{md meta}{header bits / bytes}
+  \mdLegendItem{3.3}{-4.45}{md meta, md highlight}{field checked by the extractor}
+  \mdLegendItem{8.0}{-4.45}{md user}{user data}
+  \mdLegendItem{10.6}{-4.45}{md freed}{unused: header slack, tail pad}
 \end{tikzpicture}
 \end{document}

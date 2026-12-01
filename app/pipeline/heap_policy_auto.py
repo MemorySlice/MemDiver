@@ -235,27 +235,15 @@ def merge_fallback_hits(doc: Mapping[str, Any], fallback: Mapping[str, Any],
     (``engine.key_identity``) is already in *doc*. Nothing is written when no
     row is new.
     """
-    from memdiver.engine.key_identity import key_identities, key_identity_hex, link_copies
+    from memdiver.app.pipeline.escalation_hits import merge_new_hits
+    from memdiver.engine.key_identity import key_identities
 
-    hits = [dict(h) for h in doc.get("hits") or []]
-    taken = {(int(h["offset"]), int(h["length"])) for h in hits}
-    known = set(key_identities(hits))
-    seen_rows = {h.get("key_hex") for h in hits}
-    added: List[Dict[str, Any]] = []
-    for hit in fallback.get("hits") or []:
-        place = (int(hit["offset"]), int(hit["length"]))
-        if place in taken or hit["key_hex"] in seen_rows or key_identity_hex(hit) in known:
-            continue
-        taken.add(place)
-        seen_rows.add(hit["key_hex"])
-        # Not from the run's own candidates.json: the fallback's set found it.
-        added.append({**hit, "region_index": -1, "source": HEAP_FALLBACK_HIT_SOURCE})
+    # Not from the run's own candidates.json: the fallback's set found it.
+    merged, added, known = merge_new_hits(
+        doc, fallback.get("hits") or [],
+        lambda hit: {**hit, "region_index": -1, "source": HEAP_FALLBACK_HIT_SOURCE})
     if not added:
         return 0, 0
-    merged = sorted(hits + added, key=lambda h: (int(h["offset"]),
-                                                 int(h.get("region_index", 0)),
-                                                 int(h["length"])))
-    link_copies(merged)
     payload = {**doc, "hits": merged, "verified_count": len(merged),
                "heap_fallback_count": len(added)}
     Path(out_path).write_text(json.dumps(payload, indent=2))

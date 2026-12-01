@@ -23,7 +23,7 @@ from __future__ import annotations
 import json
 import logging
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Optional
+from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Set, Tuple
 
 from memdiver.app.pipeline.run_verdict import ESCALATED_HIT_SOURCE, distinct_keys
 from memdiver.engine.key_identity import key_identities, key_identity_hex, link_copies
@@ -95,17 +95,38 @@ def known_keys_hex(doc: Mapping[str, Any]) -> List[str]:
     return key_identities(doc.get("hits") or [])
 
 
-def keys_to_collect(known: int, expected_keys: Optional[int]) -> Optional[int]:
-    """How many NEW keys the escalation sweep collects: ``None``, every one it verifies.
+def merge_new_hits(
+    doc: Mapping[str, Any], candidates: Iterable[Mapping[str, Any]],
+    as_row: Callable[[Mapping[str, Any]], Dict[str, Any]],
+) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], Set[str]]:
+    """``(merged, added, known)``: *doc*'s hits plus the NEW rows of *candidates*.
 
-    ``expected_keys`` is a minimum, so reaching it is no reason to stop: the
-    sweep keeps every additional distinct key (the oracle budget still caps
-    it). The same holds without ``expected_keys`` (escalation after no hit).
-    *known* and *expected_keys* only decide WHETHER to escalate
-    (:func:`escalation_needed`), never how many keys to keep.
+    A candidate is new when neither its place, its bytes nor its key identity
+    (``engine.key_identity``) is already in *doc* or among the rows added
+    before it; *as_row* turns it into a ``hits.json`` row. ``merged`` is sorted
+    the way brute force sorts its own hits, with stored copies linked; with
+    nothing added it is *doc*'s hits unchanged. ``known`` is *doc*'s key
+    identities.
     """
-    del known, expected_keys
-    return None
+    hits = [dict(h) for h in doc.get("hits") or []]
+    taken = {(int(h["offset"]), int(h["length"])) for h in hits}
+    known = set(key_identities(hits))
+    seen_rows = {h.get("key_hex") for h in hits}
+    added: List[Dict[str, Any]] = []
+    for hit in candidates:
+        place = (int(hit["offset"]), int(hit["length"]))
+        if place in taken or hit["key_hex"] in seen_rows or key_identity_hex(hit) in known:
+            continue
+        taken.add(place)
+        seen_rows.add(hit["key_hex"])
+        added.append(as_row(hit))
+    if not added:
+        return hits, added, known
+    merged = sorted(hits + added, key=lambda h: (int(h["offset"]),
+                                                 int(h.get("region_index", 0)),
+                                                 int(h["length"])))
+    link_copies(merged)
+    return merged, added, known
 
 
 def merge_escalated_hits(doc: Mapping[str, Any], escalation: Mapping[str, Any],
@@ -117,26 +138,14 @@ def merge_escalated_hits(doc: Mapping[str, Any], escalation: Mapping[str, Any],
     (``engine.key_identity``) is kept beside it; a copy of a key brute force
     already had is not new.
     """
-    hits = [dict(h) for h in doc.get("hits") or []]
-    taken = {(int(h["offset"]), int(h["length"])) for h in hits}
-    known = set(key_identities(hits))
-    seen_rows = {h.get("key_hex") for h in hits}
-    added: List[Dict[str, Any]] = []
-    for hit in escalation.get("hits") or []:
-        place = (int(hit["offset"]), int(hit["length"]))
-        if place in taken or hit["key_hex"] in seen_rows or key_identity_hex(hit) in known:
-            continue
-        taken.add(place)
-        seen_rows.add(hit["key_hex"])
-        added.append(_as_brute_force_hit(hit, confirmed_by))
+    merged, added, _known = merge_new_hits(
+        doc, escalation.get("hits") or [],
+        lambda hit: _as_brute_force_hit(hit, confirmed_by))
     if not added:
         return 0
-    merged = sorted(hits + added, key=lambda h: (int(h["offset"]),
-                                                 int(h.get("region_index", 0)),
-                                                 int(h["length"])))
-    link_copies(merged)
     payload = {**doc, "hits": merged, "verified_count": len(merged),
-               "brute_force_verified_count": len(hits), "escalated_count": len(added)}
+               "brute_force_verified_count": len(merged) - len(added),
+               "escalated_count": len(added)}
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(payload, indent=2))
     return len(added)

@@ -1,11 +1,10 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
-  readRamMapBookmarks, writeRamMapBookmarks, type RamMapBookmark,
+  pfnToAddress as address, RAM_MAP_CONTROL_CLASS as button, readRamMapBookmarks, writeRamMapBookmarks,
+  type RamMapBookmark,
 } from "./ram-map-navigation";
 
-const button = "px-2 py-1 border rounded border-[var(--md-border)]";
-const address = (pfn: number) => `0x${(BigInt(pfn) * 4096n).toString(16)}`;
 
 export function RamMapBookmarks({ captureId, current, onRestore }: {
   captureId: string;

@@ -7,7 +7,10 @@ const transport = vi.hoisted(() => ({ request: vi.fn() }));
 const navigation = vi.hoisted(() => ({ openRamMapHex: vi.fn() }));
 
 vi.mock("@/api/client", () => ({ request: transport.request, readableFailure: String }));
-vi.mock("@/components/image/ram-map-navigation", () => navigation);
+vi.mock("@/components/image/ram-map-navigation", async (original) => ({
+  ...await original<typeof import("@/components/image/ram-map-navigation")>(),
+  ...navigation,
+}));
 
 import { RamMapAnnotations } from "@/components/image/RamMapAnnotations";
 

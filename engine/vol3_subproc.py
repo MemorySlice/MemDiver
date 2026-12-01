@@ -948,6 +948,11 @@ def run_vol(
 ISF_SUFFIXES = (".json", ".json.xz", ".json.gz", ".json.bz2")
 
 
+def isf_suffix(name: str) -> str:
+    """The ISF suffix *name* ends in (one of :data:`ISF_SUFFIXES`), else ``.json``."""
+    return next((s for s in ISF_SUFFIXES if name.endswith(s)), ".json")
+
+
 def isf_link_name(isf: Path) -> str:
     """A collision-free ``linux/`` file name for *isf*: a digest of its path, then its name."""
     import hashlib
@@ -957,19 +962,22 @@ def isf_link_name(isf: Path) -> str:
     return f"{tag}-{name}"
 
 
-def isf_symbol_dir(isf: PathText, work_dir: Path) -> Path:
-    """*work_dir* as a ``vol -s`` directory holding *isf* under ``linux/`` (idempotent).
+def isf_symbol_dir(isf: PathText, work_dir: Path, os_subdir: PathText = "linux",
+                   link_name: Optional[str] = None) -> Path:
+    """*work_dir* as a ``vol -s`` directory holding *isf* under *os_subdir* (idempotent).
 
-    vol matches ISFs by banner under ``linux/``. The entry is a symlink named by a
-    digest of the resolved ISF path, so two ISFs with equal file names never collide;
-    on a filesystem without symlinks the file is copied instead.
+    vol matches Linux ISFs by banner under ``linux/``. The entry is a symlink named
+    *link_name*, by default a digest of the resolved ISF path, so two ISFs with equal
+    file names never collide; on a filesystem without symlinks the file is copied
+    instead. A Windows kernel ISF passes vol's PDB-lookup folder and name
+    (:func:`memdiver.core.image.isf_os.windows_symbol_dir`).
     """
     import shutil
 
     resolved = Path(isf).resolve()
-    linux = Path(work_dir) / "linux"
-    linux.mkdir(parents=True, exist_ok=True)
-    link = linux / isf_link_name(resolved)
+    folder = Path(work_dir) / os_subdir
+    folder.mkdir(parents=True, exist_ok=True)
+    link = folder / (link_name or isf_link_name(resolved))
     if not (link.exists() or link.is_symlink()):
         try:
             link.symlink_to(resolved)

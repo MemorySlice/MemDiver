@@ -96,7 +96,8 @@ def _state(tmp_path: Path, sources: List[str], **kw: Any) -> pr.PipelineState:
     return pr.PipelineState(
         ctx=_FakeCtx(), artifact_dir=tmp_path, reduce_kwargs={}, oracle_path=tmp_path / "o.py",
         bf_kwargs={"key_sizes": [48]}, nsweep_params=None, emit_params=None,
-        source_paths=sources, scudo_params={"allocator": "auto"}, **kw)
+        source_paths=sources, heap_method="scudo",
+        heap_params={"allocator": "auto"}, **kw)
 
 
 # ---------------------------------------------------------------------------
@@ -183,6 +184,34 @@ def test_the_stage_stream_carries_the_verdict_funnel(scudo_runs, tmp_path):
     assert end["extra"]["source"] == "search-reduce:scudo"
     assert end["extra"]["funnel"]["signature_unique"]["chunks"] == 1
     assert end["extra"]["reference_dump"] == scudo_runs[0]
+
+
+def test_the_candidates_record_the_runs_method(scudo_runs, tmp_path):
+    """The run's method fields are stamped into candidates.json before it is hashed."""
+    from memdiver.core.artifact_util import sha256_streamed
+
+    params = _params(tmp_path, scudo_runs, secret_value(0))
+    result = pr.run_pipeline(params, _FakeCtx())
+
+    candidates = _candidates(params)
+    assert {k: candidates[k] for k in ("method_effective", "method_source", "method_reason")} == {
+        "method_effective": "scudo", "method_source": "explicit", "method_reason": "requested"}
+    assert list(candidates)[-1] == "regions"
+    (artifact,) = [a for a in result["artifacts"] if a["name"] == "candidates"]
+    path = Path(params["artifact_dir"]) / artifact["relpath"]
+    assert artifact["sha256"] == sha256_streamed(path)
+    assert artifact["size"] == path.stat().st_size
+
+
+def test_the_candidates_carry_an_auto_choice_from_the_surface(scudo_runs, tmp_path):
+    record = {"method_effective": "scudo", "method_source": "auto",
+              "method_reason": "every dump names a Scudo primary"}
+    params = _params(tmp_path, scudo_runs, secret_value(0), **record)
+    result = pr.run_pipeline(params, _FakeCtx())
+
+    candidates = _candidates(params)
+    assert {k: candidates[k] for k in record} == record
+    assert {k: result["summary"][k] for k in record} == record
 
 
 # ---------------------------------------------------------------------------

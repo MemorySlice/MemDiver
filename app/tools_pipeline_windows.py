@@ -32,30 +32,26 @@ reported as ``opaque`` -- never kept, never ruled out.
 
 from __future__ import annotations
 
-import logging
 from collections import Counter
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Sequence
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence
 
 from memdiver.core.service_errors import CapabilityError, ErrorCategory
 from memdiver.core.service_result import Diagnostic, Severity
 
-from ._progress import _emit, _experiment_check_cancelled
 from .heap_block_reduce import (
-    CANDIDATES_FILENAME,
-    ESTIMATE_STRIDE,
     SKIP_REASONS,
-    MethodLabels,
-    count_windows,
-    refuse_truncated,
-    stage_end_extra,
-    translate_regions,
+    ReduceStage,
+    consensus_record,
+    not_judged_record,
+    reference_regions,
+    totals_record,
     validate_block_dumps,
+    verified_block_regions,
+    write_candidates,
 )
+from .heap_methods import heap_method_spec
 from .key_material import has_key_material, key_material_kwargs
-from .tools_pipeline import _dump_json, _ensure_dir
-
-logger = logging.getLogger("memdiver.app.tools_pipeline_windows")
 
 __all__ = [
     "WINDOWS_HEAP_METHOD",
@@ -80,19 +76,20 @@ __all__ = [
 #: The pipeline method name (REST/MCP/CLI ``method``, the UI's method radio).
 WINDOWS_HEAP_METHOD = "windows_heap"
 
+#: This method's registry entry (``app.heap_methods``): labels, codes, choices.
+_SPEC = heap_method_spec(WINDOWS_HEAP_METHOD)
+
 #: The default pipeline method: a positional (Welford) consensus.
 POSITIONAL_METHOD = "positional"
 
 #: ``source`` stamped into the artifact (cf. ``search-reduce:scudo``).
-WINHEAP_SOURCE = "search-reduce:winheap"
+WINHEAP_SOURCE = _SPEC.source
 
 #: Parser hints this method accepts; ``auto`` detects, the others force a parser
 #: (each composes the other kind's blocks, so both kinds are judged either way).
-WINHEAP_ALLOCATORS = ("auto", "segment_heap", "nt_heap")
+WINHEAP_ALLOCATORS = _SPEC.allocators
 
-_LABELS = MethodLabels(
-    prefix="winheap", title="the Windows heap method",
-    msl_reason="the heap parsers need their region table, VAS map and module list")
+_LABELS = _SPEC.labels
 
 # Refusals (CapabilityError.code) and diagnostics (Diagnostic.code). Stable
 # strings in the ``winheap.`` namespace; the shared validation emits
@@ -105,22 +102,13 @@ NOT_JUDGED_CODE = "winheap.not_judged"
 OPAQUE_CODE = "winheap.opaque"
 UNCAPTURED_CODE = "winheap.uncaptured_blocks"
 TRUNCATED_SCAN_CODE = "winheap.scan_truncated"
-WRONG_ALLOCATOR_CODE = "winheap.wrong_allocator"
-PLUGIN_UNSUPPORTED_CODE = "winheap.plugin_unsupported"
-UNSUPPORTED_OPTION_CODE = "winheap.unsupported_option"
+WRONG_ALLOCATOR_CODE = _SPEC.wrong_allocator_code
+PLUGIN_UNSUPPORTED_CODE = _SPEC.plugin_code
+UNSUPPORTED_OPTION_CODE = _SPEC.option_code
 
 #: The web UI repeats this sentence from its locale file.
-PLUGIN_UNSUPPORTED_MESSAGE = (
-    "Volatility 3 plugin generation is not supported yet with the Windows heap "
-    "method. A plugin is built from the per-byte variance around a hit, and this "
-    "method compares whole heap blocks across processes instead of byte "
-    "positions, so that data is not available."
-)
+PLUGIN_UNSUPPORTED_MESSAGE = _SPEC.plugin_message
 
-_BUDGET_SUGGESTIONS = (
-    "use fewer dumps, raise MEMDIVER_MEMORY_BUDGET_MB / max_rss_mb, or pass "
-    "force to override."
-)
 
 
 def validate_windows_heap_dumps(
@@ -224,43 +212,40 @@ def _diagnostics(
     return [d.to_dict() for d in out]
 
 
-def _probe_dump(path: str) -> Dict[str, Any]:
-    """What :func:`suggest_pipeline_method` learns about one dump (no bytes kept)."""
-    from memdiver.core.dump_source import open_dump
-    from memdiver.engine.winheap_block_consensus import extract_blocks
-    from memdiver.heap.platform import platform_of
-
-    row: Dict[str, Any] = {"path": path, "format": None, "os": None,
-                           "allocator": None, "heap_kinds": [], "blocks": 0}
-    try:
-        with open_dump(Path(path)) as source:
-            row["format"] = getattr(source, "format_name", "") or None
-            if row["format"] != "msl":
-                return row
-            row["os"] = platform_of(source).os
-            _blocks, scan = extract_blocks(source)
-    except Exception as exc:  # noqa: BLE001 -- a probe must never break a run
-        row["error"] = f"{type(exc).__name__}: {exc}"
-        return row
-    row.update(allocator=scan.allocator, heap_kinds=scan.heap_kinds, blocks=scan.blocks)
-    return row
-
-
-def suggest_pipeline_method(dump_paths: Sequence[str]) -> Dict[str, Any]:
+def suggest_pipeline_method(
+    dump_paths: Sequence[str],
+    *,
+    key_file: Optional[str] = None,
+    passphrase: Optional[str] = None,
+    kem_key_file: Optional[str] = None,
+) -> Dict[str, Any]:
     """Suggest the pipeline method for these dumps: what ``method="auto"`` picks.
 
     ``windows_heap`` when there are at least two dumps and every one is a
     native ``.msl`` of a Windows process whose segment / NT heap the parsers
     read with at least one allocated block; ``go_heap`` for a Go cohort whose
     reference has a validated Go heap and readable runtime metadata;
+    ``scudo`` for a readable cohort that names an ``[anon:scudo:primary]``
+    mapping in every dump and whose reference heap is detected as Scudo;
     otherwise ``positional``, with the reason. Read-only and informational:
     a run left on ``auto`` makes the same choice itself
-    (:func:`memdiver.app.pipeline_method.detect_pipeline_method`). Encrypted
-    dumps are probed without key material and so never suggest a heap method.
+    (:func:`memdiver.app.pipeline_method.detect_pipeline_method`).
+
+    ``key_file`` / ``passphrase`` / ``kem_key_file`` decrypt an encrypted
+    ``.msl`` cohort, admitted like ``pipeline_run``'s
+    (:func:`memdiver.app.pipeline.run_setup.checked_key_inputs`: a key file that
+    is not a file is refused, ``pipeline.key_file_not_found``), so the hint names
+    the method the keyed run picks. Without them an encrypted cohort suggests
+    ``positional`` (``method.encrypted``). A keyed probe is never memoized and no
+    key byte or passphrase appears in the result.
     """
+    from memdiver.app.pipeline.run_setup import checked_key_inputs
     from memdiver.app.pipeline_method import detect_pipeline_method
 
-    return detect_pipeline_method(dump_paths)
+    admitted = checked_key_inputs({"key_file": key_file, "passphrase": passphrase,
+                                   "kem_key_file": kem_key_file})
+    key_material = key_material_kwargs(**admitted) if admitted else None
+    return detect_pipeline_method(dump_paths, key_material=key_material)
 
 
 def search_reduce_windows_heap(
@@ -278,6 +263,7 @@ def search_reduce_windows_heap(
     on_progress: Optional[Callable[..., None]] = None,
     is_cancelled: Optional[Callable[[], bool]] = None,
     force_memory: Optional[bool] = None,
+    method_record: Optional[Mapping[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Reduce N Windows process dumps to ``brute-force`` candidates of one reference.
 
@@ -291,8 +277,6 @@ def search_reduce_windows_heap(
         :class:`~memdiver.core.service_errors.EncryptedDumpLockedError` for a
         locked dump.
     """
-    from memdiver.core.dump_source import open_dump
-    from memdiver.core.memory_budget import check_budget
     from memdiver.engine.heap_block_verdicts import VERDICT_MISSING, verdict_funnel
     from memdiver.engine.winheap_block_consensus import (
         ALIGNMENT_WINHEAP_BLOCK,
@@ -311,75 +295,40 @@ def search_reduce_windows_heap(
     hint = _checked_allocator(allocator)
     km = key_material_kwargs(key_file, passphrase, kem_key_file)
     key_material = km if has_key_material(km) else None
+    stage = ReduceStage(on_progress, is_cancelled)
 
-    def _check_cancelled() -> None:
-        _experiment_check_cancelled(is_cancelled, on_progress)
-
-    def _progress(sub_stage: str, pct: float, msg: str) -> None:
-        _emit(on_progress, "progress", stage=f"search_reduce:{sub_stage}",
-              pct=pct, msg=msg)
-
-    def _on_dump_scanned(done: int, total: int, blocks: Sequence[Any]) -> None:
-        _check_cancelled()
-        if done == 1 and force_memory is not None:
-            check_budget(winheap_consensus_estimate(blocks, total), force=force_memory,
-                         suggestions=_BUDGET_SUGGESTIONS)
-        _progress("block_consensus", 0.8 * done / total,
-                  f"parsed Windows heap blocks of dump {done}/{total}")
-
-    _emit(on_progress, "stage_start", stage="search_reduce", pct=0.0,
-          msg=f"Windows heap block consensus over {len(paths)} dumps")
-    _check_cancelled()
-
+    stage.start(f"Windows heap block consensus over {len(paths)} dumps")
     wc = build_winheap_consensus(
         paths, key_material=key_material, content_alignment=True, allocator=hint,
-        on_dump_scanned=_on_dump_scanned)
+        on_dump_scanned=stage.dump_scanned_hook(
+            estimate=winheap_consensus_estimate, force_memory=force_memory,
+            sub_stage="block_consensus", share=0.8,
+            message="parsed Windows heap blocks of dump {done}/{total}"))
     _refuse_non_windows(wc)
-    _check_cancelled()
-    _progress("classify", 0.85, "classifying the reference's heap blocks")
+    stage.check_cancelled()
+    stage.progress("classify", 0.85, "classifying the reference's heap blocks")
     verdicts = classify_winheap_blocks(wc, ref_index)
     funnel = verdict_funnel(verdicts)
     kept = sorted((v for v in verdicts if v.kept), key=lambda v: v.va)
 
-    _check_cancelled()
-    _progress("regions", 0.9, f"verifying {len(kept)} kept block(s)")
-    with open_dump(Path(reference_path), **km) as source:
-        if on_source is not None:
-            on_source(source)
-        refuse_truncated(source, reference_path, _LABELS)
-        regions, skipped = translate_regions(source, kept)
-        dump_len = source.size_for("vas")
+    stage.check_cancelled()
+    stage.progress("regions", 0.9, f"verifying {len(kept)} kept block(s)")
+    regions, skipped, dump_len = reference_regions(
+        reference_path, km, on_source,
+        verified_block_regions(kept, reference_path, _LABELS))
 
-    missing = [v for v in verdicts if v.verdict == VERDICT_MISSING]
-    not_judged = {
-        "chunks": len(missing),
-        "bytes": sum(v.length for v in missing),
-        "signatures": sorted({v.chunk.sig for v in missing}),
-    }
+    not_judged = not_judged_record(verdicts, VERDICT_MISSING)
     ref_scan = wc.per_dump_scans[ref_index]
-    totals = {
-        "regions": len(regions),
-        "bytes": sum(r["length"] for r in regions),
-        "key_sizes": list(sizes),
-        "stride": ESTIMATE_STRIDE,
-        "windows": count_windows(regions, sizes, dump_len),
-    }
+    totals = totals_record(regions, sizes, dump_len)
     diagnostics = _diagnostics(
         funnel=funnel, total_blocks=len(verdicts), num_regions=len(regions),
         skipped=skipped, not_judged=not_judged, scan=ref_scan)
-    consensus = {
-        "method": ALIGNMENT_WINHEAP_BLOCK,
-        "version": WINHEAP_CONSENSUS_VERSION,
-        "aligned_rows": len(wc.signatures),
-        "ambiguous_signatures": len(wc.ambiguous),
-        "missing_signatures": len(wc.missing),
-        "empty_signatures": len(wc.empty),
-    }
     summary = {
         "source": WINHEAP_SOURCE,
         "method": WINDOWS_HEAP_METHOD,
         "version": WINHEAP_CANDIDATES_VERSION,
-        "consensus": consensus,
+        "consensus": consensus_record(wc, ALIGNMENT_WINHEAP_BLOCK,
+                                      WINHEAP_CONSENSUS_VERSION),
         "N": len(paths),
         "dumps": list(wc.dump_paths),
         "reference_dump": paths[ref_index],
@@ -393,17 +342,7 @@ def search_reduce_windows_heap(
         "totals": totals,
         "diagnostics": diagnostics,
     }
-
-    out = _ensure_dir(Path(output_dir))
-    candidates_path = out / CANDIDATES_FILENAME
-    _dump_json({**summary, "regions": regions}, candidates_path)
-    logger.info("search-reduce[winheap]: %d region(s), %d bytes, %d window(s) -> %s",
-                totals["regions"], totals["bytes"], totals["windows"], candidates_path)
-    _emit(on_progress, "stage_end", stage="search_reduce", pct=1.0,
-          msg=f"{len(regions)} regions",
-          extra=stage_end_extra(summary, "method", "opaque"))
-    return {
-        **summary,
-        "candidates_path": str(candidates_path),
-        "num_regions": len(regions),
-    }
+    return write_candidates(
+        summary, regions, output_dir=output_dir, method=_SPEC.name,
+        method_record=method_record, stage=stage, log_tag="winheap",
+        extra_keys=("method", "opaque"))

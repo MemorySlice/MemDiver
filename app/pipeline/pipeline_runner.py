@@ -18,13 +18,15 @@ import logging
 import os
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Sequence, TYPE_CHECKING
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, TYPE_CHECKING
 
 from memdiver.app.pipeline.artifact_paths import resolve_artifact_dir
 from memdiver.app.pipeline.artifact_events import EmittingArtifactList
 from memdiver.app.pipeline.emit_proven import (
+    DEFAULT_TEMPLATE,
     TEMPLATE_ANCHOR,
     TEMPLATE_PROVEN,
+    anchor_fallback,
     ProvenEmitInputs,
     emit_proven_plugin,
     proven_template_precheck,
@@ -38,7 +40,6 @@ from memdiver.app.pipeline.escalation_hits import (
     BRUTE_FORCE_HITS_RELPATH,
     MERGED_HITS_RELPATH,
     escalation_needed,
-    keys_to_collect,
     known_keys_hex,
     merge_escalated_hits,
     read_hits,
@@ -57,9 +58,11 @@ from memdiver.app.pipeline.heap_policy_auto import (
     resolve_heap_policy,
 )
 from memdiver.app._pipeline_heap import checked_heap_policy
+from memdiver.app.key_material import given_key_inputs
 from memdiver.app.pipeline.run_summary import record_summary
 from memdiver.app.pipeline.run_verdict import run_verdict
 from memdiver.engine.brute_force import DEFAULT_NEIGHBORHOOD_PAD
+from memdiver.engine.oracle_memory_screen import shared_memory_index
 from memdiver.app.vocabulary import DEFAULT_ESCALATE
 
 from memdiver.core.artifact_util import register_artifact, sha256_streamed
@@ -435,7 +438,7 @@ def _run_reduce(
 
 
 def _run_reduce_heap_blocks(
-    producer: Callable[..., Any],
+    method: str,
     source_paths: Sequence[str],
     allocator: str,
     *,
@@ -445,18 +448,28 @@ def _run_reduce_heap_blocks(
     ctx,
     artifact_dir: Path,
     artifacts: List[Dict[str, Any]],
+    method_record: Optional[Dict[str, Any]] = None,
+    key_inputs: Optional[Mapping[str, str]] = None,
 ) -> Path:
-    """Run a heap-block reduction producer and persist its candidates.json.
+    """Run heap method *method*'s reduction producer and persist its candidates.json.
 
-    Shared by the Android Scudo, the Windows heap and the Go heap methods: each
-    takes every dump at once with the first one as the reference (heap blocks
-    are paired across dumps, so the block consensus is built here and not in a
-    consensus stage), and each writes the positional stage's artifact name and path
-    because it is the same contract for ``brute_force``.
+    One path for every heap-block method (``app.heap_methods``: Android Scudo,
+    Windows heap, Go heap): each takes every dump at once with the first one as
+    the reference (heap blocks are paired across dumps, so the block consensus
+    is built here and not in a consensus stage), and each writes the positional
+    stage's artifact name and path because it is the same contract for
+    ``brute_force``. *method_record* (the run's ``method_effective`` /
+    ``method_source`` / ``method_reason``) is handed to the producer, which
+    writes it into that candidates.json (once) before it is registered (and
+    hashed); unset, the producer records its own method as explicitly requested.
+    *key_inputs* (``key_file`` / ``passphrase`` / ``kem_key_file``) decrypt an
+    encrypted ``.msl`` cohort; none given, the producer is called as before.
     """
+    from memdiver.app.heap_methods import heap_method_spec
+
     out_dir = artifact_dir / "search_reduce"
     _run_producer(
-        producer,
+        heap_method_spec(method).producer(),
         dump_paths=list(source_paths),
         reference_path=source_paths[0],
         output_dir=str(out_dir),
@@ -466,6 +479,8 @@ def _run_reduce_heap_blocks(
         force_memory=force_memory,
         on_progress=_producer_sink(ctx),
         is_cancelled=ctx.is_cancelled,
+        method_record=method_record,
+        **dict(key_inputs or {}),
     )
     register_artifact(
         artifacts, artifact_dir,
@@ -474,85 +489,6 @@ def _run_reduce_heap_blocks(
         media_type="application/json",
     )
     return out_dir / "candidates.json"
-
-
-def _run_reduce_scudo(
-    source_paths: Sequence[str],
-    scudo_params: Dict[str, Any],
-    *,
-    key_sizes: Sequence[int],
-    mixed_ok: bool,
-    force_memory: bool,
-    ctx,
-    artifact_dir: Path,
-    artifacts: List[Dict[str, Any]],
-) -> Path:
-    """Run the Android Scudo reduction and persist the resulting candidates.json.
-
-    Scudo alignment needs every dump at once, so the chunk consensus is built
-    here and not in a consensus stage. The artifact keeps the positional stage's
-    name and path because it is the same contract for ``brute_force``.
-    """
-    from memdiver.app.tools_pipeline_android import search_reduce_android
-
-    return _run_reduce_heap_blocks(
-        search_reduce_android, source_paths, scudo_params["allocator"],
-        key_sizes=key_sizes, mixed_ok=mixed_ok, force_memory=force_memory,
-        ctx=ctx, artifact_dir=artifact_dir, artifacts=artifacts,
-    )
-
-
-def _run_reduce_windows_heap(
-    source_paths: Sequence[str],
-    windows_heap_params: Dict[str, Any],
-    *,
-    key_sizes: Sequence[int],
-    mixed_ok: bool,
-    force_memory: bool,
-    ctx,
-    artifact_dir: Path,
-    artifacts: List[Dict[str, Any]],
-) -> Path:
-    """Run the Windows heap-block reduction and persist the resulting candidates.json.
-
-    The Windows sibling of :func:`_run_reduce_scudo`: heaps of separately
-    started processes do not co-locate, so segment / NT heap blocks are paired
-    by signature across every dump here instead of in a consensus stage.
-    """
-    from memdiver.app.tools_pipeline_windows import search_reduce_windows_heap
-
-    return _run_reduce_heap_blocks(
-        search_reduce_windows_heap, source_paths,
-        windows_heap_params.get("allocator", "auto"),
-        key_sizes=key_sizes, mixed_ok=mixed_ok, force_memory=force_memory,
-        ctx=ctx, artifact_dir=artifact_dir, artifacts=artifacts,
-    )
-
-
-def _run_reduce_go_heap(
-    source_paths: Sequence[str],
-    go_heap_params: Dict[str, Any],
-    *,
-    key_sizes: Sequence[int],
-    mixed_ok: bool,
-    force_memory: bool,
-    ctx,
-    artifact_dir: Path,
-    artifacts: List[Dict[str, Any]],
-) -> Path:
-    """Run the Go heap-slot reduction and persist the resulting candidates.json.
-
-    The Go sibling of :func:`_run_reduce_windows_heap`: Go heap slots of
-    separately started processes are paired by span (then anchor label, then
-    block signature) across every dump here instead of in a consensus stage.
-    """
-    from memdiver.app.goheap_reduce import search_reduce_go_heap
-
-    return _run_reduce_heap_blocks(
-        search_reduce_go_heap, source_paths, go_heap_params.get("allocator", "auto"),
-        key_sizes=key_sizes, mixed_ok=mixed_ok, force_memory=force_memory,
-        ctx=ctx, artifact_dir=artifact_dir, artifacts=artifacts,
-    )
 
 
 def _run_brute_force(
@@ -570,6 +506,7 @@ def _run_brute_force(
     variance_threshold: Optional[float] = None,
     expected_keys: Optional[int] = None,
     screen_fallback_budget: Optional[int] = None,
+    key_inputs: Optional[Mapping[str, str]] = None,
     ctx,
     artifact_dir: Path,
     artifacts: List[Dict[str, Any]],
@@ -579,6 +516,8 @@ def _run_brute_force(
     Use the configured oracle file or the capture-based oracle. If Welford
     state is available, the producer can include neighborhood variance in
     each hit. Pass parsed oracle configuration through to the producer.
+    *key_inputs* decrypt a reference that is an encrypted ``.msl`` (a
+    heap-block run reads the first dump itself).
     """
     from memdiver.app import tools_pipeline
 
@@ -603,6 +542,7 @@ def _run_brute_force(
         on_progress=_producer_sink(ctx),
         is_cancelled=ctx.is_cancelled,
         **bf_kwargs,
+        **dict(key_inputs or {}),
     )
     hits_path = out_dir / "hits.json"
     register_artifact(
@@ -629,11 +569,13 @@ def _run_nsweep(
     artifacts: List[Dict[str, Any]],
     region_filter: Optional[str] = None,
     mixed_ok: bool = False,
+    key_inputs: Optional[Mapping[str, str]] = None,
 ) -> Dict[str, Any]:
     """Run the N-sweep harness and persist report.{json,md,html}.
 
     ``region_filter`` is the run's region view filter, so the sweep folds the
-    same filtered view the consensus stage did.
+    same filtered view the consensus stage did. *key_inputs* decrypt an
+    encrypted ``.msl`` cohort, as in the consensus stage.
 
     Delegates to :func:`memdiver.app.tools_pipeline.n_sweep`, which opens the
     sources itself from ``source_paths`` — the harness re-folds a fresh
@@ -684,6 +626,7 @@ def _run_nsweep(
         is_cancelled=ctx.is_cancelled,
         region_filter=region_filter,
         mixed_ok=mixed_ok,
+        **dict(key_inputs or {}),
     )
     # Register in the same order the pre-refactor write_nsweep_artifacts dict
     # yielded (json, html, md); the filenames are fixed by the writer.
@@ -712,11 +655,10 @@ def _run_emit_plugin(
     """Emit and register a Volatility plugin for the selected hit.
 
     Skip the stage when there are no hits. Clamp the index to the range of
-    available hits. The anchor template can also write inferred fields.
-    Use the proven template path when requested.
+    available hits. ``auto`` (the default) tries the proven plugin and falls
+    back to the anchor plugin with a coded reason (``summary["emit"]["fallback"]``);
+    ``proven`` never falls back; ``anchor`` never tries the proven plugin.
     """
-    from memdiver.app import tools_pipeline
-
     payload = json.loads(Path(hits_path).read_text())
     hits = payload.get("hits", [])
     if not hits:
@@ -728,11 +670,40 @@ def _run_emit_plugin(
         return None
     hit_index = int(emit_params.get("hit_index", 0))
     hit_index = max(0, min(hit_index, len(hits) - 1))
-    if emit_params.get("template", TEMPLATE_ANCHOR) == TEMPLATE_PROVEN:
-        return _run_emit_proven(
-            hits[hit_index], emit_params, proven or ProvenEmitInputs((), None, None),
-            ctx=ctx, artifact_dir=artifact_dir, artifacts=artifacts,
-        )
+    template = emit_params.get("template", DEFAULT_TEMPLATE)
+    if template != TEMPLATE_ANCHOR:
+        inputs = proven or ProvenEmitInputs((), None, None)
+        plugin = _run_emit_proven(hits[hit_index], emit_params, inputs,
+                                  ctx=ctx, artifact_dir=artifact_dir, artifacts=artifacts,
+                                  final=template == TEMPLATE_PROVEN)
+        if template == TEMPLATE_PROVEN or plugin is not None:
+            return plugin
+        # ``auto``: the proven plugin was refused -> the anchor plugin, with the reason.
+        anchor = _run_emit_anchor(hits_path, reference_path, emit_params, hit_index,
+                                  ctx=ctx, artifact_dir=artifact_dir, artifacts=artifacts)
+        refused = inputs.summary["emit"]
+        inputs.summary["emit"] = {
+            "template": TEMPLATE_ANCHOR, "template_requested": template,
+            "plugin_path": str(anchor), "fallback": anchor_fallback(refused),
+            **({"keys": refused["keys"]} if "keys" in refused else {})}
+        return anchor
+    return _run_emit_anchor(hits_path, reference_path, emit_params, hit_index,
+                            ctx=ctx, artifact_dir=artifact_dir, artifacts=artifacts)
+
+
+def _run_emit_anchor(
+    hits_path: Path,
+    reference_path: Path,
+    emit_params: Dict[str, Any],
+    hit_index: int,
+    *,
+    ctx,
+    artifact_dir: Path,
+    artifacts: List[Dict[str, Any]],
+) -> Path:
+    """The anchor template: the variance-anchor plugin (no oracle inside)."""
+    from memdiver.app import tools_pipeline
+
     name = emit_params.get("name", "memdiver_plugin")
     description = emit_params.get("description")
     v_thresh = emit_params.get("variance_threshold")
@@ -800,12 +771,14 @@ def _run_emit_proven(
     ctx,
     artifact_dir: Path,
     artifacts: List[Dict[str, Any]],
+    final: bool = True,
 ) -> Optional[Path]:
     """``template="proven"``: synthesize a self-proving plugin (``app.pipeline.emit_proven``).
 
     Records ``summary["emit"]`` (template, proven, or the named refusal),
     registers the written files, and translates the synthesis' cancel signal.
-    Returns the plugin path, or ``None`` on a refusal.
+    Returns the plugin path, or ``None`` on a refusal. Not *final* (``auto``):
+    a refusal or an unexpected error leaves the stage open for the anchor plugin.
     """
     from memdiver.engine.progress import Cancelled
 
@@ -813,6 +786,7 @@ def _run_emit_proven(
         record = emit_proven_plugin(
             hit, emit_params, proven, emit=_producer_sink(ctx),
             is_cancelled=ctx.is_cancelled, output_dir=artifact_dir / "emit_plugin",
+            final=final,
         )
     except Cancelled as exc:
         raise _CancelledByContext() from exc
@@ -823,10 +797,15 @@ def _run_emit_proven(
                 artifacts, artifact_dir, name=name,
                 relpath=f"emit_plugin/{files[role].name}", media_type=media_type,
             )
-    proven.summary["emit"] = record
+    requested = emit_params.get("template", DEFAULT_TEMPLATE)
+    proven.summary["emit"] = (record if requested == record.get("template")
+                              else dict(record, template_requested=requested))
     return files.get("plugin")
 
 
+# The bind below and every oracle the sweep binds again to the same reference
+# bytes share one screen index (``engine.oracle_memory_screen``).
+@shared_memory_index()
 def run_auto_floor_stage(
     *,
     variance_path: str,
@@ -952,6 +931,14 @@ class PipelineState:
     # copies could drift apart within one run. ``None`` for a pcap run (which
     # builds its own config) or for an oracle that needs no configuration.
     oracle_config: Optional[Dict[str, Any]] = None
+    # One oracle sample per source (``None``: that dump has none) for the proven
+    # plugin's per-dump keys (``app.pipeline.emit_peers``); empty: the reference's only.
+    oracle_samples: List[Optional[str]] = field(default_factory=list)
+    # The decryption inputs of an encrypted ``.msl`` cohort (``key_file`` /
+    # ``passphrase`` / ``kem_key_file``; ``{}``: plaintext), admitted by
+    # ``app.pipeline.run_setup``. Every stage that opens a dump gets them; out of
+    # ``repr`` so a logged state never shows the passphrase.
+    key_inputs: Dict[str, str] = field(default_factory=dict, repr=False)
     # Pcap-oracle source (mutually exclusive with ``oracle_path``).
     pcap_path: Optional[str] = None
     tls_client_random: Optional[str] = None
@@ -976,15 +963,12 @@ class PipelineState:
     # Cohort-mix override (params key ``mixed_ok``) forwarded to the consensus
     # and n-sweep stages; unset, a multi-cohort source set is refused.
     mixed_ok: bool = False
-    # The router refuses every option the Scudo method cannot honour, so the
-    # stages below only branch on reduce and verify.
-    scudo_params: Optional[Dict[str, Any]] = None
-    # The Windows heap-block method (params key ``windows_heap``); refused
-    # options as for Scudo, and never set together with ``scudo_params``.
-    windows_heap_params: Optional[Dict[str, Any]] = None
-    # The Go heap-slot method (params key ``go_heap``); refused options as for
-    # the other heap-block methods, never set together with them.
-    go_heap_params: Optional[Dict[str, Any]] = None
+    # The heap-block method of the run (``app.heap_methods``: ``scudo`` /
+    # ``windows_heap`` / ``go_heap``, also its params key) and its params;
+    # ``None`` for a positional run. Every surface refuses the options a heap
+    # method cannot honour, so the stages below only branch on reduce and verify.
+    heap_method: Optional[str] = None
+    heap_params: Optional[Dict[str, Any]] = None
     artifacts: List[Dict[str, Any]] = field(default_factory=list)
     summary: Dict[str, Any] = field(default_factory=dict)
     # Escalation (floor-free fall-through), on by default: it runs when brute
@@ -1008,22 +992,28 @@ class PipelineState:
     oracle_gate: Optional[Dict[str, Any]] = None
 
 
-#: Runner params key -> pipeline method, for a run whose surface did not
-#: record the method (``app.pipeline_method.METHOD_FIELDS``).
-_METHOD_PARAMS = (("scudo", "scudo"), ("windows_heap", "windows_heap"),
-                  ("go_heap", "go_heap"))
+def _heap_method_of(params: Dict[str, Any]) -> Optional[str]:
+    """The heap method whose params key *params* carries (``None``: positional).
+
+    Each heap method's params ride under its own name (``scudo`` /
+    ``windows_heap`` / ``go_heap``); surfaces set at most one.
+    """
+    from memdiver.app.pipeline.run_setup import heap_methods_given
+
+    return next(iter(heap_methods_given(params)), None)
 
 
 def _method_record(params: Dict[str, Any]) -> Dict[str, Any]:
-    """The run's ``method_effective`` / ``method_source`` / ``method_reason``."""
-    from memdiver.app.pipeline_method import METHOD_FIELDS, SOURCE_EXPLICIT
+    """The run's ``method_effective`` / ``method_source`` / ``method_reason``.
+
+    A run whose surface did not record the method
+    (``app.pipeline_method.METHOD_FIELDS``) is the method of its params key.
+    """
+    from memdiver.app.pipeline_method import METHOD_FIELDS, explicit_method_record
 
     if params.get("method_effective"):
         return {k: params.get(k) for k in METHOD_FIELDS}
-    method = next((name for key, name in _METHOD_PARAMS if params.get(key) is not None),
-                  "positional")
-    return {"method_effective": method, "method_source": SOURCE_EXPLICIT,
-            "method_reason": "requested"}
+    return explicit_method_record(_heap_method_of(params) or "positional")
 
 
 def _always_enabled(state: "PipelineState") -> bool:
@@ -1032,8 +1022,7 @@ def _always_enabled(state: "PipelineState") -> bool:
 
 def _uses_heap_blocks(state: "PipelineState") -> bool:
     """True for a heap-block method (Android Scudo, Windows heap or Go heap) run."""
-    return (state.scudo_params is not None or state.windows_heap_params is not None
-            or state.go_heap_params is not None)
+    return state.heap_method is not None
 
 
 def _consensus_enabled(state: "PipelineState") -> bool:
@@ -1113,6 +1102,7 @@ def _stage_consensus(state: "PipelineState") -> None:
         # The reference heap roles the reduce stage's heap_policy reads; skipped
         # only for an explicit "off" (heap_policy_auto.consensus_allocator).
         allocator=consensus_allocator(state.heap_policy_requested),
+        **state.key_inputs,
     )
     register_artifact(
         state.artifacts, state.artifact_dir,
@@ -1129,12 +1119,31 @@ def _stage_consensus(state: "PipelineState") -> None:
         name="consensus_state", relpath="consensus/state.json",
         media_type="application/json",
     )
+    consensus = _with_private_memory_remedy(consensus, state.summary)
     state.consensus = consensus
     state.summary["consensus"] = consensus
 
 
+def _with_private_memory_remedy(consensus: Dict[str, Any],
+                                summary: Dict[str, Any]) -> Dict[str, Any]:
+    """*consensus* whose private-memory warning names this run's remedy.
+
+    The consensus does not know how the run chose its method; the summary's
+    method record does (``app.pipeline.private_memory_remedy``).
+    """
+    from memdiver.app.pipeline.private_memory_remedy import with_pipeline_remedy
+    from memdiver.app.pipeline_method import recorded_method_fields
+
+    if not consensus.get("diagnostics"):
+        return consensus
+    return {**consensus, "diagnostics": with_pipeline_remedy(
+        consensus["diagnostics"], recorded_method_fields(summary))}
+
+
 def _heap_block_reduce_kwargs(state: "PipelineState") -> Dict[str, Any]:
-    """The keyword arguments both heap-block reductions take from the state."""
+    """The keyword arguments every heap-block reduction takes from the state."""
+    from memdiver.app.pipeline_method import recorded_method_fields
+
     return {
         "key_sizes": state.bf_kwargs.get("key_sizes", (32,)),
         "mixed_ok": state.mixed_ok,
@@ -1142,23 +1151,16 @@ def _heap_block_reduce_kwargs(state: "PipelineState") -> Dict[str, Any]:
         "ctx": state.ctx,
         "artifact_dir": state.artifact_dir,
         "artifacts": state.artifacts,
+        "method_record": recorded_method_fields(state.summary),
+        "key_inputs": state.key_inputs,
     }
 
 
 def _stage_reduce(state: "PipelineState") -> None:
-    if state.scudo_params is not None:
-        state.candidates_path = _run_reduce_scudo(
-            state.source_paths, state.scudo_params,
-            **_heap_block_reduce_kwargs(state),
-        )
-    elif state.windows_heap_params is not None:
-        state.candidates_path = _run_reduce_windows_heap(
-            state.source_paths, state.windows_heap_params,
-            **_heap_block_reduce_kwargs(state),
-        )
-    elif state.go_heap_params is not None:
-        state.candidates_path = _run_reduce_go_heap(
-            state.source_paths, state.go_heap_params,
+    if state.heap_method is not None:
+        state.candidates_path = _run_reduce_heap_blocks(
+            state.heap_method, state.source_paths,
+            (state.heap_params or {}).get("allocator", "auto"),
             **_heap_block_reduce_kwargs(state),
         )
     else:
@@ -1287,8 +1289,12 @@ def _stage_brute_force(state: "PipelineState") -> None:
     # first dump's own flat view and it has no Welford state, so its hits carry
     # no neighborhood variance.
     if _uses_heap_blocks(state):
+        # The first dump itself, so an encrypted one needs the run's key; the
+        # positional reference.bin is the consensus's plaintext copy.
         reference_path, consensus_state = Path(state.source_paths[0]), None
+        key_inputs = state.key_inputs
     else:
+        key_inputs = None
         reference_path = Path(state.consensus["reference_path"])
         consensus_state = Path(state.consensus["state_path"])
     # A reused output dir (library / CLI / MCP) may hold an earlier run's merged
@@ -1310,6 +1316,7 @@ def _stage_brute_force(state: "PipelineState") -> None:
         # fallback of a memory-proof oracle (``engine.screen_fallback``).
         expected_keys=state.expected_keys,
         screen_fallback_budget=state.escalate_oracle_budget,
+        key_inputs=key_inputs,
         ctx=state.ctx,
         artifact_dir=state.artifact_dir,
         artifacts=state.artifacts,
@@ -1337,7 +1344,20 @@ def _stage_nsweep(state: "PipelineState") -> None:
         artifacts=state.artifacts,
         region_filter=state.region_filter,
         mixed_ok=state.mixed_ok,
+        key_inputs=state.key_inputs,
     )
+
+
+def _open_key_material(state: "PipelineState") -> Optional[Dict[str, Any]]:
+    """``open_dump`` key material of the run's ``key_inputs``, ``None`` for a plaintext run.
+
+    Decoded in the worker only (key bytes never travel in ``params``).
+    """
+    if not state.key_inputs:
+        return None
+    from memdiver.app.key_material import key_material_kwargs
+
+    return key_material_kwargs(**state.key_inputs)
 
 
 def _stage_emit_plugin(state: "PipelineState") -> None:
@@ -1353,6 +1373,8 @@ def _stage_emit_plugin(state: "PipelineState") -> None:
         artifacts=state.artifacts,
         proven=ProvenEmitInputs(
             state.source_paths, state.oracle_path, state.oracle_config, state.summary,
+            oracle_samples=list(state.oracle_samples or ()),
+            key_material=_open_key_material(state),
         ),
     )
     state.summary["plugin_path"] = str(plugin_path) if plugin_path else None
@@ -1360,7 +1382,7 @@ def _stage_emit_plugin(state: "PipelineState") -> None:
 
 def _refuse_emit_for_oracle(state: "PipelineState") -> None:
     """Record the named emit refusal for a run whose oracle failed its self-test."""
-    template = (state.emit_params or {}).get("template", TEMPLATE_ANCHOR)
+    template = (state.emit_params or {}).get("template", DEFAULT_TEMPLATE)
     record = emit_refusal(template, state.oracle_gate or {})
     state.ctx.emit("stage_end", stage="emit_plugin", pct=1.0,
                    msg=record["refusal"]["message"],
@@ -1437,7 +1459,10 @@ def _stage_escalate(state: "PipelineState") -> None:
         stride=int(bf.get("stride", 1)),
         oracle_budget=state.escalate_oracle_budget,
         known_keys_hex=known,
-        max_hits=keys_to_collect(len(known), state.expected_keys),
+        # No cap: ``expected_keys`` is a minimum and only decides WHETHER to
+        # escalate (``escalation_needed``); the sweep keeps every additional
+        # distinct key it verifies (the oracle budget still caps it).
+        max_hits=None,
         expected_keys=state.expected_keys,
         on_progress=_producer_sink(state.ctx),
         is_cancelled=state.ctx.is_cancelled,
@@ -1471,6 +1496,23 @@ def _adopt_escalated_hits(state: "PipelineState") -> None:
     )
     state.hits_path = merged_path
     state.summary["hits_path"] = str(merged_path)
+
+
+def _attach_emit_warnings(summary: Dict[str, Any]) -> None:
+    """Expose the emit stage's own warnings under ``summary["emit"]["warnings"]``.
+
+    The same entries also stay in ``run_verdict.warnings``; this copy lets the
+    emit outcome view (and a reload of the persisted record) show them beside
+    the fallback and the per-dump keys. A record without warnings is unchanged.
+    """
+    from memdiver.app.pipeline.emit_proven import emit_warnings
+
+    emit = summary.get("emit")
+    if not isinstance(emit, dict):
+        return
+    warnings = emit_warnings(emit)
+    if warnings:
+        summary["emit"] = {**emit, "warnings": warnings}
 
 
 def _report_run_warnings(state: "PipelineState") -> None:
@@ -1647,6 +1689,9 @@ def run_pipeline(params: Dict[str, Any], ctx) -> Dict[str, Any]:
     accepts a ``region_filter``, ``mixed_ok``, and ``force_memory``.
     Set ``emit`` to use the anchor or proven plugin template. The proven
     template reports a reason when its requirements are unavailable.
+    ``key_inputs`` (``key_file`` / ``passphrase`` / ``kem_key_file``, admitted
+    by ``app.pipeline.run_setup``) decrypt an encrypted ``.msl`` cohort in every
+    stage that opens a dump; they never reach the summary or an artifact.
 
     The returned dictionary contains ``artifacts`` and ``summary``. It
     can also carry ``record_summary`` with information the task manager
@@ -1701,6 +1746,7 @@ def run_pipeline(params: Dict[str, Any], ctx) -> Dict[str, Any]:
     escalate = bool(params.get("escalate", DEFAULT_ESCALATE))
     escalate_oracle_budget = params.get("escalate_oracle_budget")
     expected_keys = params.get("expected_keys")
+    heap_method = _heap_method_of(params)
 
     state = PipelineState(
         ctx=ctx,
@@ -1714,12 +1760,13 @@ def run_pipeline(params: Dict[str, Any], ctx) -> Dict[str, Any]:
         region_filter=params.get("region_filter"),
         force_memory=bool(params.get("force_memory", False)),
         mixed_ok=bool(params.get("mixed_ok", False)),
-        scudo_params=params.get("scudo"),
-        windows_heap_params=params.get("windows_heap"),
-        go_heap_params=params.get("go_heap"),
+        heap_method=heap_method,
+        heap_params=params.get(heap_method) if heap_method is not None else None,
         reduce_kwargs=reduce_kwargs,
         oracle_path=oracle_path,
         oracle_config=oracle_config,
+        oracle_samples=list(params.get("oracle_samples") or ()),
+        key_inputs=given_key_inputs(params.get("key_inputs")),
         pcap_path=pcap_path,
         tls_client_random=tls_client_random,
         pcap_max_records=pcap_max_records,
@@ -1765,6 +1812,7 @@ def run_pipeline(params: Dict[str, Any], ctx) -> Dict[str, Any]:
             state.summary, escalate=state.escalate, pcap=bool(state.pcap_path),
             expected_keys=state.expected_keys)
         _report_run_warnings(state)
+    _attach_emit_warnings(state.summary)
     result: Dict[str, Any] = {"artifacts": state.artifacts, "summary": state.summary}
     # The non-secret slice of the summary the TaskManager persists on the task
     # record (escalation verdict / emit refusal) so a reload can repaint it.

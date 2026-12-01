@@ -434,8 +434,8 @@ directly. HKDF-SHA256 (salt = 32 zero bytes) derives two keys from it:
 AES keys are stored as their expanded **240-byte AES-256 key schedule**.
 
 Where the master key ends up is a matter of evidence, and the evidence has
-limits. What the repository pins (corpus-gated tests) is that on the v2b/v2c
-gocryptfs daemons every ground-truth master-key copy sits in a **freed 128-byte
+limits. What the repository pins (tests that run only when the corpus is present) is that on the v2b/v2c
+gocryptfs daemons ([test captures](../vol3/VALIDATION.md#test-captures)) every ground-truth master-key copy sits in a **freed 128-byte
 `noscan` slot (span class 21), at slot offset 32**. The docs and the code say
 "every copy", which refers to the observed ground-truth copies. That the slot is a freed
 `crypto/sha256.digest` of the HKDF's HMAC is an **inference from the layout**:
@@ -778,10 +778,12 @@ standalone REST endpoint. The web UI offers the method in its method selector.
 Any positional-only option (N-sweep, explicit escalation, region filter, reduce
 knobs including `heap_policy`, plugin) makes `auto` resolve to `positional`.
 Otherwise, with at least two dumps that are native `.msl`, the reference is
-**fully** parsed (about 2 s per gocryptfs dump, which is why only the reference
+**fully** parsed (about 0.5 s per gocryptfs dump, which is why only the reference
 is). The result is `go_heap` only if the reference has validated spans **and**
 readable module data, and every other dump is an `.msl` of the same OS with an
-anonymous mapping at a Go arena hint. Otherwise the result is `positional`. A Go
+anonymous mapping at a Go arena hint. Otherwise a reference with validated spans
+gives `positional`; one without them goes on to the `scudo` check
+([Choosing a method](index.md#choosing-a-method)). A Go
 reference without readable metadata stays positional ("has a Go heap but its
 runtime metadata (module data) could not be read"). An explicit
 `--method go_heap` still runs on such dumps, untyped (`goheap.untyped`).
@@ -814,10 +816,10 @@ runs on an `.msl` slice or on a Linux image:
 vol -p "$P" -f run_0001/memslicer.msl memdiver.gocryptfs.GocryptfsKeys --vault run_0001/cipher
 ```
 
-Its gate claim **C-GOI1** (`tests/test_vol3plugins_corpus_gate.py`, corpus-gated)
-is: on the public captures v2b and v2c, one run without `--pid` with all four
+Its validation check (in `tests/test_vol3plugins_corpus_gate.py`, run only when the
+corpus is present; see [VALIDATION](../vol3/VALIDATION.md)) is: on the public captures v2b and v2c, one run without `--pid` with all four
 daemons' vaults gives exactly 8 proven rows, the EME key and the content key of
-each daemon, each proven by its own vault, byte-equal to the gate's own
+each daemon, each proven by its own vault, byte-equal to the test's own
 HKDF-SHA256 of the sidecar master key, with the same proven rows under vol 2.27.0
 and 2.28.2.
 
@@ -829,7 +831,7 @@ not always say:
 - the **dataset runs** (gocryptfs built with **Go 1.22.1**, amd64, non-PIE;
   N-run cohorts), measured once and reported in prose;
 - the public **v2b/v2c captures** (stripped **go1.22.2** daemons), pinned by
-  corpus-gated tests that need `MEMDIVER_SECRETS_CORPUS`.
+  tests that need `MEMDIVER_SECRETS_CORPUS`.
 
 **Pinned by tests (re-run whenever the corpus is present):**
 
@@ -838,11 +840,13 @@ not always say:
 | v2b/v2c daemons parse as `go1.22.2` with the `go1.22-1.25` profile; every ground-truth master-key address is in a **free** slot of size 128, span class 21, key at offset 32; in-use coverage ≥ 0.95; every `pageInUse` start matched | `tests/test_heap_golang_corpus.py` |
 | gocryptfs daemons detect as `golang`; ssh sessions stay ptmalloc2 (golang score 0) | `tests/test_heap_golang_corpus.py` |
 | positional + propagation + span pairing ranks the master-key copies 5 and 6 on v2b and 11 and 12 on v2c (spans pair only under a slot shift of 2), member-order independent | `tests/test_go_span_pairing_corpus.py` |
-| C-GOI1 (section 7) | `tests/test_vol3plugins_corpus_gate.py` |
+| `GocryptfsKeys` on v2b/v2c: 8 proven rows, same under vol 2.27.0 and 2.28.2 (section 7) | `tests/test_vol3plugins_corpus_gate.py` |
 
 **Measured once, documented in prose only (no committed test or script re-runs
-them).** Sources: the [user guide](../user_guide/heap.md#go-heap-slots-across-processes-go_heap)
-and `CHANGELOG.md`.
+them).** This table is their only complete record (run times, ranks and the
+escalation figures appear nowhere else); the
+[user guide](../user_guide/heap.md#go-heap-slots-across-processes-go_heap) and
+`CHANGELOG.md` quote only headline figures from it and link here.
 
 | result | corpus |
 |---|---|
@@ -900,5 +904,5 @@ anchors and fallback together). They are not a measurement of span pairing alone
 | producer, refusals, output | `app/goheap_reduce.py` | `tests/test_goheap_reduce.py` |
 | automatic method choice | `app/pipeline_method.py` | `tests/test_pipeline_method_auto.py` |
 | `golang` in heap policy / `user_data` | `app/_pipeline_heap.py`, `heap/builtin.py` | |
-| itab route (vol3) | `vol3plugins/memdiver/go_itab.py`, `gocryptfs_engine.py`, `gocryptfs.py` | `tests/test_vol3plugins_go_itab.py`, `tests/test_vol3plugins_corpus_gate.py` (C-GOI1) |
+| itab route (vol3) | `vol3plugins/memdiver/go_itab.py`, `gocryptfs_engine.py`, `gocryptfs.py` | `tests/test_vol3plugins_go_itab.py`, `tests/test_vol3plugins_corpus_gate.py` (v2b/v2c validation check) |
 | gocryptfs oracle | `oracles/formats/gocryptfs_gcm.py` | |

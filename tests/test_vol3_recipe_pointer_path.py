@@ -326,6 +326,7 @@ def test_the_flat_refusal_names_every_qualifying_input_and_a_moduleless_minidump
 
     flat = SimpleNamespace(format_name="msl", get_reader=lambda: "reader")
     monkeypatch.setattr(module_relative, "alignment_vmas", lambda source: None)
+    monkeypatch.setattr(module_relative, "process_vmas", lambda source: None)
     monkeypatch.setattr(source_format, "reader_is_minidump_import", lambda reader: True)
     with pytest.raises(vr.NoPointerPathError) as info:
         with contextlib.ExitStack() as stack:

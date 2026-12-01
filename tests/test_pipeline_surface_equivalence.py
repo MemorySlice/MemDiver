@@ -337,32 +337,44 @@ def _winheap_inputs(root: Path) -> Dict[str, Any]:
     return {"dumps": dumps, "oracle": str(oracle), "source": source}
 
 
-def _winheap_observed(observed: Dict[str, Any], candidates: Dict[str, Any]) -> Dict[str, Any]:
+def _winheap_observed(observed: Dict[str, Any], candidates: Dict[str, Any],
+                      summary: Dict[str, Any]) -> Dict[str, Any]:
+    from memdiver.app.pipeline_method import METHOD_FIELDS
+
     return {**observed,
             "method": candidates.get("method"),
+            "method_record": {k: summary.get(k) for k in METHOD_FIELDS},
             "regions": [(r.get("offset"), r.get("length")) for r in candidates["regions"]]}
 
 
 def _winheap_from_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
     out_dir = Path(payload["output_dir"])
     candidates = json.loads((out_dir / "search_reduce" / "candidates.json").read_text())
-    return _winheap_observed(_from_payload(payload), candidates)
+    return _winheap_observed(_from_payload(payload), candidates, payload)
 
 
-def _winheap_library(inputs, out_dir: Path) -> Dict[str, Any]:
+#: The heap runners' ``method``: an explicit heap method, or ``None`` for auto.
+HeapMethod = Optional[str]
+
+
+def _winheap_library(inputs, out_dir: Path, method: HeapMethod = "windows_heap",
+                     ) -> Dict[str, Any]:
     from memdiver.app.tools_pipeline_run import pipeline_run
 
     return _winheap_from_payload(pipeline_run(
         dump_paths=inputs["dumps"], output_dir=str(out_dir), oracle_path=inputs["oracle"],
-        method="windows_heap"))
+        method=method))
 
 
-def _winheap_cli(inputs, out_dir: Path) -> Dict[str, Any]:
+def _winheap_cli(inputs, out_dir: Path, method: HeapMethod = "windows_heap",
+                 ) -> Dict[str, Any]:
     from memdiver.cli import _build_parser, _cmd_pipeline
 
     out_file = out_dir.parent / f"{out_dir.name}.json"
     argv = ["pipeline", "run", *inputs["dumps"], "--output-dir", str(out_dir),
-            "--oracle", inputs["oracle"], "--method", "windows_heap", "-o", str(out_file)]
+            "--oracle", inputs["oracle"], "-o", str(out_file)]
+    if method is not None:
+        argv += ["--method", method]
     with contextlib.redirect_stderr(io.StringIO()):
         code = _cmd_pipeline(_build_parser().parse_args(argv))
     payload = json.loads(out_file.read_text())
@@ -370,17 +382,19 @@ def _winheap_cli(inputs, out_dir: Path) -> Dict[str, Any]:
     return _winheap_from_payload(payload)
 
 
-def _winheap_mcp(inputs, out_dir: Path) -> Dict[str, Any]:
+def _winheap_mcp(inputs, out_dir: Path, method: HeapMethod = "windows_heap",
+                 ) -> Dict[str, Any]:
     pytest.importorskip("mcp")
     from memdiver.mcp_server.server import create_server
 
     tool = {t.name: t for t in create_server()._tool_manager.list_tools()}["pipeline_run"]
     return _winheap_from_payload(json.loads(tool.fn(
         dump_paths=inputs["dumps"], output_dir=str(out_dir), oracle_path=inputs["oracle"],
-        method="windows_heap")))
+        method=method or "auto")))
 
 
-def _winheap_rest(inputs, _out_dir: Path) -> Dict[str, Any]:
+def _winheap_rest(inputs, _out_dir: Path, method: HeapMethod = "windows_heap",
+                  ) -> Dict[str, Any]:
     from fastapi.testclient import TestClient
 
     from memdiver.api.main import create_app
@@ -392,9 +406,10 @@ def _winheap_rest(inputs, _out_dir: Path) -> Dict[str, Any]:
         oracle_id, sha = r.json()["id"], r.json()["sha256"]
         assert client.post(f"/api/oracles/{oracle_id}/arm",
                            json={"sha256": sha}).status_code == 200
-        # No emit: the heap method refuses a plugin request.
+        # No emit: the heap method refuses a plugin request. Auto sends no method.
         r = client.post("/api/pipeline/run", json={
-            "source_paths": inputs["dumps"], "oracle_id": oracle_id, "windows_heap": {}})
+            "source_paths": inputs["dumps"], "oracle_id": oracle_id,
+            **({method: {}} if method else {})})
         assert r.status_code == 200, r.text
         task_id = r.json()["task_id"]
         record = _wait_terminal(client, task_id, timeout=120.0)
@@ -413,7 +428,7 @@ def _winheap_rest(inputs, _out_dir: Path) -> Dict[str, Any]:
             verdict=summary.get("run_verdict") or {},
             hits=json.loads(artifact("hits")).get("hits", []),
             candidates=candidates, escalation=summary.get("escalation"),
-            plugin_sha=None), candidates)
+            plugin_sha=None), candidates, summary)
 
 
 WINHEAP_RUNNERS: Dict[str, Callable[..., Dict[str, Any]]] = {
@@ -442,9 +457,53 @@ def test_every_surface_reports_the_same_windows_heap_run(tmp_env, tmp_path):  # 
     assert result["plugin_sha256"] is None and result["escalation_floor"] is None
 
 
+# ----------------------------------------------------------------------------- scudo
+
+#: Three Android cold boots (synthetic Scudo ``.msl``): the secret chunk sits in
+#: a different slot at a different primary-region base per run.
+SCUDO_RUNS = 3
+
+
+def _scudo_inputs(root: Path) -> Dict[str, Any]:
+    from tests.fixtures.generate_scudo_msl_fixtures import android_secret, write_android_scudo_runs
+
+    dumps = [str(p) for p in write_android_scudo_runs(root / "dumps", SCUDO_RUNS)]
+    source = (f"SECRET = bytes.fromhex({android_secret(0).hex()!r})\n"
+              "def verify(candidate):\n"
+              "    return candidate[:len(SECRET)] == SECRET\n")
+    oracle = root / "oracle.py"
+    oracle.write_text(source)
+    os.chmod(oracle, 0o600)
+    return {"dumps": dumps, "oracle": str(oracle), "source": source}
+
+
+@pytest.mark.parametrize("method", ["scudo", None])
+def test_every_surface_reports_the_same_scudo_run(tmp_env, tmp_path, method):  # noqa: F811
+    """``method=scudo`` (and ``auto`` on an Android Scudo cohort): Scudo chunks
+    instead of a positional consensus -- one answer and one method record on
+    every surface, no escalation, no plugin."""
+    from memdiver.app.pipeline_method import (
+        auto_method_record, detect_pipeline_method, explicit_method_record,
+    )
+
+    inputs = _scudo_inputs(tmp_path)
+    result = _assert_identical({
+        surface: WINHEAP_RUNNERS[surface](inputs, tmp_path / f"scudo_{surface}", method)
+        for surface in SURFACES})
+    expected = (explicit_method_record("scudo") if method else
+                auto_method_record(detect_pipeline_method(inputs["dumps"])))
+    assert expected["method_reason_code"] == ("method.requested" if method else "method.scudo")
+    assert result["method_record"] == expected
+    assert result["verdict"] == "RECOVERED" and result["exit_code"] == 0
+    assert result["keys_found"] == 1 and len(result["hit_offsets"]) == 1
+    (offset,) = result["hit_offsets"]
+    assert any(start <= offset < start + length for start, length in result["regions"])
+    assert result["plugin_sha256"] is None and result["escalation_floor"] is None
+
+
 # ----------------------------------------------------------------------------- heap-block refusals
 #
-# ``method=windows_heap`` (and the REST-only ``scudo``) has no positional
+# ``method=windows_heap`` (and ``scudo``) has no positional
 # consensus: an EXPLICIT escalation or plugin request is refused with ONE code
 # and message on every surface (``app.heap_block_options``), while leaving them
 # unset silently resolves both to off.
@@ -453,23 +512,25 @@ def _refusal(exc: Any) -> Dict[str, Any]:
     return {"code": exc.code, "message": exc.message, "category": exc.category.name}
 
 
-def _winheap_refusal_library(inputs, out_dir: Path, request: str) -> Dict[str, Any]:
+def _winheap_refusal_library(inputs, out_dir: Path, request: str,
+                             method: str = "windows_heap") -> Dict[str, Any]:
     from memdiver.app.tools_pipeline_run import pipeline_run
     from memdiver.core.service_errors import CapabilityError
 
     with pytest.raises(CapabilityError) as exc_info:
         pipeline_run(dump_paths=inputs["dumps"], output_dir=str(out_dir),
-                     oracle_path=inputs["oracle"], method="windows_heap", **{request: True})
+                     oracle_path=inputs["oracle"], method=method, **{request: True})
     return _refusal(exc_info.value)
 
 
-def _winheap_refusal_cli(inputs, out_dir: Path, request: str) -> Dict[str, Any]:
+def _winheap_refusal_cli(inputs, out_dir: Path, request: str,
+                         method: str = "windows_heap") -> Dict[str, Any]:
     from memdiver.cli import _build_parser, _cmd_pipeline
     from memdiver.cli._shared import to_cli_exit
     from memdiver.core.service_errors import CapabilityError
 
     argv = ["pipeline", "run", *inputs["dumps"], "--output-dir", str(out_dir),
-            "--oracle", inputs["oracle"], "--method", "windows_heap", f"--{request}"]
+            "--oracle", inputs["oracle"], "--method", method, f"--{request}"]
     with pytest.raises(CapabilityError) as exc_info:
         _cmd_pipeline(_build_parser().parse_args(argv))
     # What ``memdiver`` prints for it (the CLI backstop in ``cli.main``).
@@ -479,14 +540,15 @@ def _winheap_refusal_cli(inputs, out_dir: Path, request: str) -> Dict[str, Any]:
     return _refusal(exc_info.value)
 
 
-def _winheap_refusal_mcp(inputs, out_dir: Path, request: str) -> Dict[str, Any]:
+def _winheap_refusal_mcp(inputs, out_dir: Path, request: str,
+                         method: str = "windows_heap") -> Dict[str, Any]:
     pytest.importorskip("mcp")
     from memdiver.mcp_server.server import create_server
 
     # The registered tool presents the refusal as its JSON error body.
     tool = {t.name: t for t in create_server()._tool_manager.list_tools()}["pipeline_run"]
     body = json.loads(tool.fn(dump_paths=inputs["dumps"], output_dir=str(out_dir),
-                              oracle_path=inputs["oracle"], method="windows_heap",
+                              oracle_path=inputs["oracle"], method=method,
                               **{request: True}))
     return {"code": body["code"], "message": body["error"], "category": body["category"]}
 
@@ -514,8 +576,9 @@ def _rest_refusal(inputs, extra: Dict[str, Any]) -> Dict[str, Any]:
 _REST_REQUEST = {"escalate": {"escalate": True}, "emit": {"emit": {}}}
 
 
-def _winheap_refusal_rest(inputs, _out_dir: Path, request: str) -> Dict[str, Any]:
-    return _rest_refusal(inputs, {"windows_heap": {}, **_REST_REQUEST[request]})
+def _winheap_refusal_rest(inputs, _out_dir: Path, request: str,
+                          method: str = "windows_heap") -> Dict[str, Any]:
+    return _rest_refusal(inputs, {method: {}, **_REST_REQUEST[request]})
 
 
 WINHEAP_REFUSAL_RUNNERS: Dict[str, Callable[..., Dict[str, Any]]] = {
@@ -546,8 +609,10 @@ def test_windows_heap_refuses_an_explicit_escalate_or_emit_identically(
 
 
 @pytest.mark.parametrize("request_name", ["escalate", "emit"])
-def test_scudo_rest_refusal_is_the_shared_refusal(tmp_env, tmp_path, request_name):  # noqa: F811
-    """Scudo is a REST-only pipeline method: its refusal is the shared one too."""
+def test_scudo_refuses_an_explicit_escalate_or_emit_identically(
+    tmp_env, tmp_path, request_name,  # noqa: F811
+):
+    """Scudo is a pipeline method on every surface: its refusal is the shared one."""
     from memdiver.app import tools_pipeline_android as tpa
     from memdiver.app.heap_block_options import refuse_heap_block_options
     from memdiver.core.service_errors import CapabilityError
@@ -556,9 +621,12 @@ def test_scudo_rest_refusal_is_the_shared_refusal(tmp_env, tmp_path, request_nam
         refuse_heap_block_options("scudo", plugin=request_name == "emit",
                                   options=[request_name] if request_name == "escalate" else [])
     shared = _refusal(exc_info.value)
-    # The option checks run before the Scudo dump checks: any two files will do.
-    rest = _rest_refusal(_winheap_inputs(tmp_path), {"scudo": {}, **_REST_REQUEST[request_name]})
-    assert rest == shared
+    inputs = _scudo_inputs(tmp_path)
+    refused = {surface: WINHEAP_REFUSAL_RUNNERS[surface](
+        inputs, tmp_path / f"refused_{surface}", request_name, "scudo") for surface in SURFACES}
+    assert _assert_identical(refused) == shared
+    for surface in SURFACES:
+        assert not (tmp_path / f"refused_{surface}").exists(), surface
     assert shared["code"] == (tpa.UNSUPPORTED_OPTION_CODE if request_name == "escalate"
                               else tpa.PLUGIN_UNSUPPORTED_CODE)
 
@@ -1076,15 +1144,16 @@ METHOD_RUNNERS: Dict[str, Callable[..., Dict[str, Any]]] = {
 def test_every_surface_records_the_same_auto_method_on_windows_dumps(
     tmp_env, tmp_path,  # noqa: F811
 ):
-    from memdiver.app.pipeline_method import detect_pipeline_method
+    from memdiver.app.pipeline_method import auto_method_record, detect_pipeline_method
 
     inputs = _winheap_inputs(tmp_path)
     result = _assert_identical({
         surface: METHOD_RUNNERS[surface](inputs, tmp_path / f"auto_{surface}", None)
         for surface in SURFACES})
-    assert result == {"method_effective": "windows_heap", "method_source": "auto",
-                      "method_reason": detect_pipeline_method(inputs["dumps"])["reason"],
-                      "verdict": "RECOVERED"}
+    record = auto_method_record(detect_pipeline_method(inputs["dumps"]))
+    assert record["method_reason_code"] == "method.windows_heap"
+    assert record["method_reason_params"] == {"heap_kinds": ["segment_heap"]}
+    assert result == {**record, "verdict": "RECOVERED"}
 
 
 def test_every_surface_records_the_same_explicit_positional_method(
@@ -1096,7 +1165,8 @@ def test_every_surface_records_the_same_explicit_positional_method(
                                          "positional")
         for surface in SURFACES})
     assert result == {"method_effective": "positional", "method_source": "explicit",
-                      "method_reason": "requested", "verdict": "RECOVERED"}
+                      "method_reason": "requested", "method_reason_code": "method.requested",
+                      "method_reason_params": {}, "verdict": "RECOVERED"}
 
 
 def test_every_surface_suggests_what_auto_detects(tmp_env, tmp_path):  # noqa: F811

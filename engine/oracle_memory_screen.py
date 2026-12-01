@@ -28,11 +28,21 @@ a whole batch at once, which candidates are worth that search:
 
 A screen never proves anything: an admitted candidate still needs the
 oracle's ``proven`` verdict.
+
+Building the index is the expensive part (``np.unique`` over every aligned
+word: ~12 s on a 220 MB dump), and an N-sweep binds a fresh oracle per
+checkpoint and again for its escalation, all over the same reference. Inside a
+:func:`shared_memory_index` scope every :class:`MemoryIndex` of one reference
+buffer shares the tables built for it; outside a scope each index builds its
+own, as before.
 """
 
 from __future__ import annotations
 
-from typing import Any, List, Optional, Sequence, Set
+import contextlib
+from contextvars import ContextVar
+from dataclasses import dataclass
+from typing import Any, Dict, Iterator, List, Optional, Sequence, Set
 
 import numpy as np
 
@@ -50,26 +60,81 @@ SIGMA = b"expand 32-byte k"
 _WORD = 8
 
 
+@dataclass
+class _IndexTables:
+    """The lazily built tables of one reference buffer (shareable within a scope)."""
+
+    words: Optional[np.ndarray] = None
+    sigma_keys: Optional[Set[bytes]] = None
+
+
+@dataclass(frozen=True)
+class _SharedTables:
+    """A scope entry. Holding *data* pins ``id(data)`` to this buffer for the scope."""
+
+    data: bytes
+    length: int
+    tables: _IndexTables
+
+
+_SCOPE: ContextVar[Optional[Dict[int, _SharedTables]]] = ContextVar(
+    "memdiver_shared_memory_index", default=None)
+
+
+@contextlib.contextmanager
+def shared_memory_index() -> Iterator[None]:
+    """Share each reference buffer's index tables among the indexes built in this scope.
+
+    Only an immutable ``bytes`` buffer is shared, and only with the same object
+    (identity, held for the scope so its id cannot be reused) of the same
+    length: its tables are a pure function of its content, so a shared index
+    answers exactly as a fresh one. Any other buffer (``bytearray``,
+    ``memoryview``, numpy) may change, so it gets fresh tables. A nested scope
+    joins the outer one; leaving the outermost scope frees every table.
+    """
+    if _SCOPE.get() is not None:
+        yield
+        return
+    token = _SCOPE.set({})
+    try:
+        yield
+    finally:
+        _SCOPE.reset(token)
+
+
+def _tables_for(data: bytes) -> _IndexTables:
+    """The active scope's tables for *data*, else fresh (unshared) tables."""
+    scope = _SCOPE.get()
+    if scope is None or type(data) is not bytes:
+        return _IndexTables()
+    entry = scope.get(id(data))
+    if entry is not None and entry.data is data and entry.length == len(data):
+        return entry.tables
+    tables = _IndexTables()
+    scope[id(data)] = _SharedTables(data, len(data), tables)
+    return tables
+
+
 class MemoryIndex:
     """The reference memory's aligned 8-byte words and ChaCha states, built lazily."""
 
     def __init__(self, data: bytes) -> None:
         self._data = data
-        self._words: Optional[np.ndarray] = None
-        self._sigma_keys: Optional[Set[bytes]] = None
+        self._tables = _tables_for(data)
 
     @property
     def words(self) -> np.ndarray:
         """Sorted unique little-endian ``uint64`` of every 8-aligned word of the buffer."""
-        if self._words is None:
+        if self._tables.words is None:
             usable = len(self._data) // _WORD * _WORD
-            self._words = np.unique(np.frombuffer(self._data, dtype="<u8", count=usable // _WORD))
-        return self._words
+            self._tables.words = np.unique(
+                np.frombuffer(self._data, dtype="<u8", count=usable // _WORD))
+        return self._tables.words
 
     @property
     def sigma_keys(self) -> Set[bytes]:
         """Every 32 bytes that directly follow ``expand 32-byte k`` in the buffer."""
-        if self._sigma_keys is None:
+        if self._tables.sigma_keys is None:
             keys: Set[bytes] = set()
             position = self._data.find(SIGMA)
             while position >= 0:
@@ -78,8 +143,8 @@ class MemoryIndex:
                 if len(key) == CHACHA_HALF:
                     keys.add(bytes(key))
                 position = self._data.find(SIGMA, position + 1)
-            self._sigma_keys = keys
-        return self._sigma_keys
+            self._tables.sigma_keys = keys
+        return self._tables.sigma_keys
 
     def has_any_word(self, blocks: np.ndarray) -> np.ndarray:
         """Per row of 16-byte *blocks*: does any 8-byte sub-word occur aligned in memory?"""
@@ -155,5 +220,6 @@ def swap_words(rows: np.ndarray) -> np.ndarray:
 
 __all__ = [
     "AES_SCREEN_LENGTHS", "EXACT_SCREENS", "MemoryIndex", "SCREEN_AES", "SCREEN_CHACHA", "SCREEN_NONE",
-    "aes_schedule_resident", "next_round_words", "screen", "screen_name", "swap_words",
+    "aes_schedule_resident", "next_round_words", "screen", "screen_name", "shared_memory_index",
+    "swap_words",
 ]

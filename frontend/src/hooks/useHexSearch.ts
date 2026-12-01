@@ -1,4 +1,5 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useState } from "react";
+import { isAbortError, useLatestRequest } from "./useLatestRequest";
 
 interface SearchResult {
   offsets: number[];
@@ -28,7 +29,8 @@ const EMPTY_RESULT: SearchResult = {
 
 export function useHexSearch(dumpPath: string) {
   const [results, setResults] = useState<SearchResult>(EMPTY_RESULT);
-  const abortRef = useRef<AbortController | null>(null);
+  // A newer search (or cancel/clear/unmount) aborts the one in flight.
+  const latestSearch = useLatestRequest();
 
   const search = useCallback(
     async (
@@ -36,9 +38,7 @@ export function useHexSearch(dumpPath: string) {
       view: string = "raw",
       patternFormat: string = "hex",
     ) => {
-      abortRef.current?.abort();
-      const controller = new AbortController();
-      abortRef.current = controller;
+      const { signal, isCurrent } = latestSearch.begin();
 
       setResults({ ...EMPTY_RESULT, isSearching: true });
 
@@ -48,10 +48,11 @@ export function useHexSearch(dumpPath: string) {
             `&pattern_hex=${encodeURIComponent(pattern)}` +
             `&pattern_format=${encodeURIComponent(patternFormat)}` +
             `&view=${encodeURIComponent(view)}&max_results=500`,
-          { signal: controller.signal },
+          { signal },
         );
         if (!res.ok) throw new Error(`Search failed: ${res.status}`);
         const data = await res.json();
+        if (!isCurrent()) return;
         if (data.error) {
           setResults({ ...EMPTY_RESULT, error: data.error });
           return;
@@ -65,7 +66,7 @@ export function useHexSearch(dumpPath: string) {
           error: null,
         });
       } catch (e) {
-        if ((e as Error).name !== "AbortError") {
+        if (!isAbortError(e) && isCurrent()) {
           setResults((prev) => ({
             ...prev,
             isSearching: false,
@@ -74,18 +75,18 @@ export function useHexSearch(dumpPath: string) {
         }
       }
     },
-    [dumpPath],
+    [dumpPath, latestSearch],
   );
 
   const cancel = useCallback(() => {
-    abortRef.current?.abort();
+    latestSearch.abort();
     setResults((prev) => ({ ...prev, isSearching: false }));
-  }, []);
+  }, [latestSearch]);
 
   const clear = useCallback(() => {
-    abortRef.current?.abort();
+    latestSearch.abort();
     setResults(EMPTY_RESULT);
-  }, []);
+  }, [latestSearch]);
 
   return { ...results, search, cancel, clear };
 }

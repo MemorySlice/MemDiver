@@ -18,7 +18,7 @@ import numpy as np
 
 from memdiver.core.module_relative import BSS_KEY_MARK, MODULE_KEY_PREFIX, module_basename, parse_key
 from memdiver.engine.pointer_alignment import (
-    PAGE, STALE_STATES, STATE_IN_USE, WORD, Member, MemoryReader, member_from_source,
+    PAGE, STALE_STATES, STATE_HEADER, STATE_IN_USE, WORD, Member, MemoryReader, member_from_source,
     pointer_window_of)
 
 __all__ = [
@@ -545,16 +545,32 @@ class _ValueRootSearch(_ReverseSearch):
         extent = self.member.objects.object_at(slot)
         if extent is None or extent.state != STATE_IN_USE:
             return []
-        lo = max(extent.start, slot - self.tag_window)
+        first = self._tag_start(extent)
+        lo = max(first, slot - self.tag_window)
         hi = min(extent.start + extent.size, slot + self.tag_window + WORD)
         roots = []
-        for at in range(lo - (lo - extent.start) % WORD, hi - WORD + 1, WORD):
+        for at in range(lo - (lo - first) % WORD, hi - WORD + 1, WORD):
             found = None if at == slot else self._tag_at(at)
             if found is not None:
                 name, value_offset = found
                 roots.append(ValueRootedPath(module_basename(name), value_offset, slot - at,
                                              tail[:-1], tail[-1], self.key_length))
         return roots
+
+    def _tag_start(self, extent: Any) -> int:
+        """The first address whose word may type-tag the live object at *extent*: its start,
+        or the start of the allocator header in front of it when that header belongs to the
+        same allocation. A Go object of 512 B .. 32 KiB starts with a malloc header holding
+        its ``*_type`` -- a pointer into the binary's read-only data, the object's own type
+        tag (wireguard-go's ``device.Peer`` / ``device.Keypair``) -- and the parsed heap
+        reports the user extent past it."""
+        if extent.start < WORD:
+            return extent.start
+        head = self.member.objects.object_at(extent.start - WORD)
+        if head is not None and head.state == STATE_HEADER and head.start < extent.start \
+                and head.start + head.size >= extent.start + extent.size:
+            return head.start
+        return extent.start
 
     def _tag_at(self, at: int) -> Optional[Tuple[str, int]]:
         data = self.member.memory.read(at, WORD)

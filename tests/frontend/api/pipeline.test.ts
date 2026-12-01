@@ -4,6 +4,7 @@ import { artifactDownloadUrl, runPipeline, suggestPipelineMethod } from "@/api/p
 import { useRegionSelectionStore } from "@/stores/region-selection-store";
 import type {
   LocateFieldPairsResult,
+  MethodSuggestion,
   PcapField,
   PcapFieldIndexEntry,
   PcapFieldSource,
@@ -556,5 +557,28 @@ describe("suggestPipelineMethod", () => {
     expect(url).toBe("/api/pipeline/method-suggestion");
     expect(init.method).toBe("POST");
     expect(JSON.parse(init.body as string)).toEqual({ dump_paths: ["/d/a.msl", "/d/b.msl"] });
+  });
+
+  it("sends the key material of an encrypted cohort beside the dump paths", async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ method: "scudo", reason: "", dumps: [] }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await suggestPipelineMethod(["/d/a.msl", "/d/b.msl"], undefined, { key_file: "/k/cek.bin", passphrase: "s3cret" });
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(JSON.parse(init.body as string)).toEqual({
+      dump_paths: ["/d/a.msl", "/d/b.msl"], key_file: "/k/cek.bin", passphrase: "s3cret" });
+  });
+
+  it("passes through an auto pick of Scudo with the probe rows' Scudo facts", async () => {
+    const row = {
+      path: "/d/a.msl", format: "msl", os: "android", allocator: null,
+      tag_status: "not_encrypted", go_arena: false, scudo_primary: true, detected_allocator: "scudo",
+    };
+    const answer: MethodSuggestion = { method: "scudo", reason: "Every dump is a Scudo process slice.", dumps: [row] };
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(answer), { status: 200 })));
+
+    const suggestion = await suggestPipelineMethod(["/d/a.msl", "/d/b.msl"]);
+    expect(suggestion.method).toBe("scudo");
+    expect(suggestion.dumps[0]).toMatchObject({ scudo_primary: true, detected_allocator: "scudo", go_arena: false });
   });
 });

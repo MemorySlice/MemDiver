@@ -30,20 +30,15 @@ import type {
   EmitParams,
   EmitTemplate,
   NSweepParams,
-  PipelineRunRequest,
 } from "@/api/pipeline";
 import { readableFailure } from "@/api/client";
-import { runPipeline } from "@/api/pipeline";
-import { withMemoryBudgetOverride, withForceMemory } from "@/api/memory-budget";
 import type { WizardStage } from "@/stores/pipeline-store";
 import {
   heapMethodOf,
-  methodOutcome,
   pipelineMethodOf,
-  reductionMethodBody,
-  runOptionsFromForm,
   usePipelineStore,
 } from "@/stores/pipeline-store";
+import { imageExtractionEvidence, runRequestFromForm } from "@/stores/pipeline-run-request";
 import { useOracleStore } from "@/stores/oracle-store";
 import type { HeapPolicy } from "@/api/types";
 import { HeapPolicySelect } from "@/components/charts/HeapPolicySelect";
@@ -214,7 +209,13 @@ function TextField({ label, help, value, testId, onChange }: TextFieldProps) {
 const DEFAULT_EMIT: EmitParams = {
   name: "memdiver_plugin",
   min_static_ratio: 0.3,
+  template: "auto",
 };
+
+/** The selector's order: the backend default first. */
+const EMIT_TEMPLATES: readonly EmitTemplate[] = ["auto", "anchor", "proven"];
+/** The i18n suffix of each template's option label and hint. */
+const EMIT_TEMPLATE_KEY: Record<EmitTemplate, string> = { auto: "Auto", anchor: "Anchor", proven: "Proven" };
 
 
 interface Props {
@@ -226,7 +227,6 @@ export function StageThresholds({ onAdvance, runBlocked = false }: Props) {
   const { t } = useTranslation("pipeline");
   const form = usePipelineStore((s) => s.form);
   const updateForm = usePipelineStore((s) => s.updateForm);
-  const setTaskId = usePipelineStore((s) => s.setTaskId);
 
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -278,12 +278,13 @@ export function StageThresholds({ onAdvance, runBlocked = false }: Props) {
   const patchEmit = (patch: Partial<EmitParams>): void => {
     updateForm({ emit: { ...DEFAULT_EMIT, ...form.emit, ...patch } });
   };
-  // "anchor" is the backend default, so choosing it REMOVES the key and the
-  // request body stays byte-identical to what it was before this control existed.
+  // Every template is kept (and sent) explicitly: an omitted one means "auto"
+  // server-side, so dropping "anchor" would silently turn it into "auto".
   const setEmitTemplate = (template: EmitTemplate): void => {
-    const { template: _previous, ...rest } = { ...DEFAULT_EMIT, ...form.emit };
-    updateForm({ emit: template === "anchor" ? rest : { ...rest, template } });
+    updateForm({ emit: { ...DEFAULT_EMIT, ...form.emit, template } });
   };
+  const chosenTemplate = form.emit?.template;
+  const emitTemplate: EmitTemplate = chosenTemplate && EMIT_TEMPLATES.includes(chosenTemplate) ? chosenTemplate : "auto";
   const toggleEmit = (on: boolean): void => {
     updateForm({ emit: on ? { ...DEFAULT_EMIT, ...form.emit } : null });
   };
@@ -337,48 +338,9 @@ export function StageThresholds({ onAdvance, runBlocked = false }: Props) {
     setSubmitError(null);
     setSubmitting(true);
     try {
-      const clientRandom = form.tlsClientRandom?.trim() ?? "";
-      const folder = useAppStore.getState().captureFolder;
-      const evidence = folder?.kind === "memory-images" && !folder.extraction_pending
-        ? form.sourcePaths.flatMap((artifact) => {
-          const capture = folder.captures.find((entry) => entry.extraction_path === artifact && entry.selected && !entry.excluded);
-          return capture?.pid ? [{ artifact, image: capture.path, pid: capture.pid,
-            captured_bytes: capture.captured_bytes, reused: capture.reused }] : [];
-        }) : [];
-      const includedImages = new Set(evidence.map(({ image }) => image));
-      const omitted = (folder?.captures ?? []).filter((capture) => !includedImages.has(capture.path))
-        .map((capture) => ({ image: capture.path, pid: capture.pid, excluded: true,
-          failed: capture.check === "failed", contribution_issue: capture.contribution_issue }));
-      const body: PipelineRunRequest = {
-        ...(evidence.length && evidence.length === form.sourcePaths.length
-          ? { image_extraction: [...evidence, ...omitted] } : {}),
-        source_paths: form.sourcePaths,
-        // Exactly one reduction method: the server refuses thresholds that a
-        // heap method could only ignore.
-        ...reductionMethodBody(form),
-        brute_force: form.bruteForce,
-        // Opt-in tail stages: the key is absent (not null) while the box is
-        // off, so an unchanged form posts exactly the body it always did.
-        ...(form.emit ? { emit: form.emit } : {}),
-        // Escalation is ON server-side by default: an unchecked box is sent
-        // as an explicit ``false``; ``expected_keys`` only when set.
-        ...runOptionsFromForm(form),
-        // nsweep runs on either oracle source; the worker picks up the same
-        // pcap_path / tls_client_random the brute-force stage uses.
-        ...(form.nsweep ? { nsweep: form.nsweep } : {}),
-        ...(pcapPath
-          ? {
-              pcap_path: pcapPath,
-              ...(clientRandom ? { tls_client_random: clientRandom } : {}),
-            }
-          : { oracle_id: form.oracleId }),
-      };
-      const resp = await withMemoryBudgetOverride((force) =>
-        runPipeline(withForceMemory(body, force)),
-      );
-      setTaskId(resp.task_id, methodOutcome(resp));
-      // Kept so a memory-guard failure of the background run can be re-sent forced.
-      usePipelineStore.getState().setLastRunRequest(body);
+      const imageExtraction = imageExtractionEvidence(form.sourcePaths, useAppStore.getState().captureFolder);
+      const { keyInputs, startRun } = usePipelineStore.getState();
+      await startRun(runRequestFromForm(form, { imageExtraction, keyInputs }));
       onAdvance("running");
     } catch (err) {
       setSubmitError(readableFailure(err));
@@ -597,17 +559,18 @@ export function StageThresholds({ onAdvance, runBlocked = false }: Props) {
               />
               <select
                 data-testid="emit-template"
-                value={form.emit?.template ?? "anchor"}
+                value={emitTemplate}
                 onChange={(e) => setEmitTemplate(e.target.value as EmitTemplate)}
                 className={FIELD_INPUT_CLASS}
               >
-                <option value="anchor">{t("stages.thresholds.emitTemplateAnchor")}</option>
-                <option value="proven">{t("stages.thresholds.emitTemplateProven")}</option>
+                {EMIT_TEMPLATES.map((template) => (
+                  <option key={template} value={template}>
+                    {t(`stages.thresholds.emitTemplate${EMIT_TEMPLATE_KEY[template]}`)}
+                  </option>
+                ))}
               </select>
               <p className="text-[10px] md-text-muted mt-1" data-testid="emit-template-hint">
-                {form.emit?.template === "proven"
-                  ? t("stages.thresholds.emitTemplateProvenHint")
-                  : t("stages.thresholds.emitTemplateAnchorHint")}
+                {t(`stages.thresholds.emitTemplate${EMIT_TEMPLATE_KEY[emitTemplate]}Hint`)}
               </p>
             </label>
           </div>

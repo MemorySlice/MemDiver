@@ -10,7 +10,14 @@
   },
   "codes": {
     "alignment": {
-      "private_memory_not_comparable": "Heap and private memory from separate processes is not at the same addresses, so it can't be compared: {{pct}}% of captured bytes were dropped. Keys stored on the heap will not be found by the differential search; use a known-key (anchor/keylog) route instead."
+      "private_memory_not_comparable": "Heap and private memory from separate processes is not at the same addresses, so it can't be compared: {{pct}}% of captured bytes were dropped. Keys stored on the heap will not be found by the differential search."
     }
+  },
+  "privateMemoryRemedies": {
+    "default": "Use a known-key (anchor/keylog) route instead.",
+    "heap_method": "For Windows .msl dumps, run the pipeline with the Windows heap reduction method, which pairs heap blocks across processes; otherwise use a known-key (anchor/keylog) route.",
+    "explicit_positional": "The positional method cannot pair heaps across processes: choose Automatic, which picks a heap method (Windows heap for Windows .msl dumps with a parsed heap) when the dumps support one, or choose Windows heap directly.",
+    "positional_options": "Automatic fell back to positional because of these options: {{options}}. Heap methods don't support them: clear them and run again with Automatic or Windows heap.",
+    "no_heap_method": "No heap method fits these dumps ({{reason}}), so Windows heap can't pair their heaps: use a known-key (anchor/keylog) route for keys stored on the heap."
   }
 }

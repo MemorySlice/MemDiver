@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import type { SiblingCandidate, SiblingDiffResult } from "@/api/image-siblings";
 import type { DiscoverResult } from "@/api/vol3-discover";
 import {
-  canExportSlot, chainsOf, provenSlots, shortKeyIdOf, slotsByRank, type ProvenSlot,
+  canExportSlot, chainsOf, copiesOf, provenSlots, shortKeyIdOf, slotsByRank, type ProvenSlot,
 } from "./discover-slots";
 
 interface Props {
@@ -47,12 +47,15 @@ const pathOf = (c: SiblingCandidate): string => c.propagation?.[0]?.path ?? "—
 function SlotSummary({ slot, pid }: { slot: ProvenSlot; pid: number }) {
   const { t } = useTranslation("image");
   const keyId = shortKeyIdOf(slot, pid);
+  const copies = copiesOf(slot, pid);
   return (
     <div className="leading-4" data-testid="sibling-proven-slot" data-slot={slot.id} data-key-id={keyId ?? ""}>
       <span className="md-text-accent font-semibold">{slot.label}</span>
       <span className="md-text-muted">{" "}{t("siblings.discover.slotRank", { rank: slot.rank ?? "—" })}</span>
       <span className="md-text-muted block">{t("siblings.discover.slotKey", {
         n: slot.members.length, keyId: keyId ?? "—" })}</span>
+      {copies > 1 && <span className="md-text-muted block" data-testid="sibling-proof-copies"
+        title={t("siblings.discover.copiesTitle")}>{t("siblings.discover.copies", { count: copies })}</span>}
       {slot.sameKeyAs && <span className="md-text-muted" data-testid="sibling-same-key">
         {" "}{t("siblings.discover.sameKeyAs", { label: slot.sameKeyAs })}</span>}
     </div>

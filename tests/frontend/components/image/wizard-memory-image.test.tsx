@@ -54,7 +54,7 @@ describe("wizard Memory image choice", () => {
     fireEvent.click(screen.getByRole("button", { name: /^Memory image$/ }));
     fireEvent.click(screen.getByRole("button", { name: "Browse…" }));
     fireEvent.click(await screen.findByRole("button", { name: /memory\.lime/ }));
-    expect(browsePath).toHaveBeenCalledWith("/captures", true);
+    expect(browsePath).toHaveBeenCalledWith("/captures", true, false, expect.any(AbortSignal));
     expect(useAppStore.getState().inputPath).toBe("/captures/memory.lime");
   });
 
@@ -91,7 +91,7 @@ describe("wizard Memory image choice", () => {
     browsePath.mockResolvedValue({ current: "/captures", parent: "/", entries: [] });
     renderWizard();
     fireEvent.click(screen.getByRole("button", { name: "Browse…" }));
-    await waitFor(() => expect(browsePath).toHaveBeenCalledWith("/captures", false, true));
+    await waitFor(() => expect(browsePath).toHaveBeenCalledWith("/captures", false, true, expect.any(AbortSignal)));
   });
 
   it("treats an explicitly selected directory as an image capture folder", async () => {

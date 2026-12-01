@@ -16,11 +16,39 @@
 %   The SVG lands in docs/_static/figures/<section>/<name>.svg (commit it).
 %
 % Design rules
-%   * Sans-serif text (Helvetica + sansmath) to match the HTML theme.
+%   * Sans-serif text (Helvetica + sansmath) to match the HTML theme; words
+%     are never hyphenated (widen the node instead).
 %   * Palette = Okabe-Ito (colour-blind safe). Fills are light tints so black
 %     text stays readable; strokes use the full-strength colour.
 %   * Never rely on colour alone: freed / dropped / key-candidate styles also
 %     carry a hatch pattern or a heavier border, and figures label bands.
+%   * One meaning <-> one style, in every figure. Never borrow a style for its
+%     colour; use md highlight for plain emphasis. Legends name the meaning.
+%
+% Visual language (style -> the ONE thing it means)
+%   md dumpA / dumpB / dumpC  row tint: dump 0 (reference) / dump 1 / dump 2
+%   md invariant   grey           byte(s) with variance 0 (ByteClass INVARIANT)
+%   md structural  blue           structural field / bits (ByteClass STRUCTURAL)
+%   md pointer     purple+border  a pointer word (ByteClass POINTER)
+%   md key         vermillion+border  key bytes / key candidate (varies per run)
+%   md meta        yellow         allocator- or runtime-specific: header, metadata
+%   md user        sky            allocator user data (a live block)
+%   md freed       grey dots      freed or unused bytes (free slot, padding)
+%   md freed key   dots + vermillion border  a freed slot that holds a key copy
+%   md kept        green+border   KEPT by the reduction (the only green fill)
+%   md dropped     vermillion hatch  DROPPED by the reduction
+%   pairing status (border only, so it composes with a content fill):
+%   md paired      double border  paired (signature unique / matched in every dump)
+%   md ambiguous   dotted border  ambiguous (several times in some dump)
+%   md missing     dashed grey    missing from some dump: never compared, not judged
+%   md highlight   heavy black border  neutral emphasis ("look here"; the label
+%                  says why); composes with any fill
+%   md good link / md bad link  green / dashed vermillion line: the right match
+%                  or route / the wrong comparison (green text and red text only
+%                  label such a link or a pass / failure, never a region)
+%   Box tints in flow / structure diagrams follow the same table (light yellow
+%   = allocator- or runtime-specific, sky = live data, vermillion = a key);
+%   any other box stays white.
 % ---------------------------------------------------------------------------
 \NeedsTeXFormat{LaTeX2e}
 \ProvidesPackage{memdiver-figures}[2026/11/29 MemDiver documentation figures]
@@ -30,6 +58,8 @@
 \renewcommand{\familydefault}{\sfdefault}
 \RequirePackage{sansmath}
 \sansmath
+% no automatic hyphenation: a broken word in a narrow node reads as a typo
+\hyphenpenalty=10000
 \RequirePackage{tikz}
 \usetikzlibrary{arrows.meta,positioning,calc,fit,patterns,
   decorations.pathreplacing,backgrounds,shapes.misc}
@@ -51,7 +81,7 @@
 \colorlet{mdDumpC}{mdPurple}        % dump 2
 \colorlet{mdInvariant}{mdGrey}      % ByteClass INVARIANT   (variance 0)
 \colorlet{mdStructural}{mdBlue}     % ByteClass STRUCTURAL
-\colorlet{mdPointer}{mdGreen}       % ByteClass POINTER
+\colorlet{mdPointer}{mdPurple}      % ByteClass POINTER (green = kept only)
 \colorlet{mdKeyCand}{mdVermillion}  % ByteClass KEY_CANDIDATE
 \colorlet{mdHeapMeta}{mdYellow!80!black} % allocator header / chunk metadata
 \colorlet{mdUserData}{mdSky}        % allocator user data
@@ -95,15 +125,25 @@
   % ByteClass bands (pattern on the two non-trivial bands)
   md invariant/.style={fill=mdInvariant!20},
   md structural/.style={fill=mdStructural!22},
-  md pointer/.style={fill=mdPointer!25},
+  % (the border keeps a pointer apart from the dump-2 row tint)
+  md pointer/.style={fill=mdPointer!25, draw=mdPointer, thick},
   md key/.style={fill=mdKeyCand!30, draw=mdKeyCand, thick},
   % heap anatomy
   md meta/.style={fill=mdYellow!45, pattern color=mdBlack!35},
   md user/.style={fill=mdUserData!25},
   md freed/.style={fill=white, pattern=dots, pattern color=mdFreed},
+  md freed key/.style={md freed, draw=mdKeyCand, very thick},
+  % reduction verdicts (green fill = kept, and nothing else)
   md kept/.style={fill=mdKept!25, draw=mdKept, thick},
   md dropped/.style={pattern=north east lines, pattern color=mdDropped,
     draw=mdDropped},
+  % pairing status: border only, never a verdict colour
+  md paired/.style={draw=mdBlack!85, double, double distance=0.9pt,
+    line width=0.45pt},
+  md ambiguous/.style={draw=mdBlack!85, densely dotted, thick},
+  md missing/.style={draw=mdGrey, dashed, thin},
+  % neutral emphasis: border only, so it keeps the fill it is combined with
+  md highlight/.style={draw=mdBlack, very thick},
   md plain/.style={},
 }
 

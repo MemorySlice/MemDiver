@@ -7,7 +7,14 @@ Every dump is a flat process image ``<stamp>_<pre|post>_<phase>.dump`` with a
 captured by Delve from a wireguard-go process; the keylog (one ``<date> <time> NAME: hex`` line
 per secret, written from inside the process) is the ground truth. Runs without a wireguard-go
 keylog (the kernel-module runs, which hold kcore windows, not process memory) are skipped.
+
+The published (redacted) archive ships no keylogs. With ``keylog_required=False`` a session
+without a keylog is still listed when its residency report (schema ``keys-in-flux/residency/1``,
+``<role>/lldb_results/residency_wireguard-go-<role>.json`` or the run root's
+``residency_<role>.json``) is there; its ground truth is then the per-secret ``sha256_prefix``
+(first 16 hex digits of SHA-256 of the key bytes), see ``truth_digests``.
 """
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -23,21 +30,59 @@ def corpus():
     return Path(value) if value and Path(value).is_dir() else None
 
 
-def sessions():
-    """``[(run_dir, role)]`` that hold a wireguard-go keylog and dumps."""
+def sessions(keylog_required=True):
+    """``[(run_dir, role)]`` that hold dumps and a wireguard-go keylog (or, with
+    ``keylog_required=False``, at least a residency report as ground truth)."""
     root = corpus()
     if root is None:
         return []
     found = []
     for run in sorted(root.glob("run_*")):
         for role in ROLES:
-            if keylog_path(run, role).is_file() and dumps(run, role):
+            has_truth = keylog_path(run, role).is_file() or (
+                not keylog_required and residency_path(run, role) is not None)
+            if has_truth and dumps(run, role):
                 found.append((run, role))
     return found
 
 
 def keylog_path(run, role):
     return Path(run) / role / "keylogs" / ("keylog_wireguard-go-%s.txt" % role)
+
+
+RESIDENCY_SCHEMA = "keys-in-flux/residency/1"
+SHA256_PREFIX_LEN = 16
+
+
+def residency_path(run, role):
+    """The run's residency report for ``role`` (per-role ``lldb_results`` first), else None."""
+    for path in (Path(run) / role / "lldb_results" / ("residency_wireguard-go-%s.json" % role),
+                 Path(run) / ("residency_%s.json" % role)):
+        if path.is_file():
+            return path
+    return None
+
+
+def sha256_prefix(key: bytes) -> str:
+    """The residency report's key digest: first 16 hex digits of SHA-256."""
+    return hashlib.sha256(key).hexdigest()[:SHA256_PREFIX_LEN]
+
+
+def truth_digests(run, role):
+    """Residency ground truth as ``sha256_prefix`` digests: static private/public, peer public
+    and the epoch-0 transport keys (``send``/``receive``, the local process's view)."""
+    report = json.loads(residency_path(run, role).read_text())
+    if report.get("schema") != RESIDENCY_SCHEMA:
+        raise ValueError("%s: schema %r, want %r" % (residency_path(run, role), report.get("schema"),
+                                                       RESIDENCY_SCHEMA))
+    tags = {s["role_tag"]: s["sha256_prefix"].lower() for s in report["secrets"]}
+    return {
+        "static_private": tags["WG_STATIC_PRIV_LOCAL"],
+        "static_public": tags[SELF_OF[role]],
+        "peer_public": tags[PEER_OF[role]],
+        "send": tags["WG_SEND_KEY_EPOCH0"],
+        "receive": tags["WG_RECV_KEY_EPOCH0"],
+    }
 
 
 def dumps(run, role):

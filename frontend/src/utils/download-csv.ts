@@ -1,3 +1,5 @@
+import { downloadTextFile } from "@/utils/download";
+
 /** Quote all fields and neutralize formulas in untrusted string values. */
 export function downloadCsv(filename: string, records: readonly (readonly unknown[])[]): void {
   const csv = records.map((record) => record.map((field) => {
@@ -6,10 +8,5 @@ export function downloadCsv(filename: string, records: readonly (readonly unknow
       ? "'" + value : value;
     return '"' + literal.replaceAll('"', '""') + '"';
   }).join(",")).join("\r\n");
-  const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = filename;
-  link.click();
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  downloadTextFile(csv, filename, "text/csv;charset=utf-8");
 }

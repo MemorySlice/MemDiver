@@ -8,7 +8,8 @@
 \tikzset{
   win step/.style={md box, text width=3.35cm, minimum height=2.35cm,
     font=\sffamily\scriptsize, align=left, anchor=north west},
-  win num/.style={circle, fill=mdBlue, text=white, font=\sffamily\bfseries\scriptsize,
+  % step badge as in the other figures (white circle); blue is a data colour
+  win num/.style={circle, draw=mdBlack!70, fill=white, font=\sffamily\bfseries\scriptsize,
     inner sep=1pt, minimum size=4mm},
 }
 \begin{document}
@@ -34,7 +35,7 @@
     $>$1: the one whose block headers match most (unique, $>$ 0)\\
     0 or tie: no key; place each subsegment by UnusedBytes vs BusyBitmap or its only legal FAO, else
     \texttt{nt\_lfh\_subsegment\_opaque}};
-  \node[win step, right=0.35cm of s4.north east, anchor=north west, fill=mdKept!15] (s5)
+  \node[win step, right=0.35cm of s4.north east, anchor=north west] (s5)
     {\textbf{Use it}\\[2pt]
     \texttt{FAO$_s$ = lo16(x$_s$ $\oplus$ K)}\\
     check every block header\\
@@ -60,10 +61,12 @@
   \begin{scope}[shift={(12.9,-3.95)}]
     \foreach \v [count=\c] in {0x91C7, 0x91E7, 0x91F7}
       \node[md tiny] at ({(\c - 0.5) * \mdCellW}, 0.15) {\texttt{\v}};
-    \mdByteStrip{la}{0}{-0.55}{{}/md plain, \texttt{A}/md user, \texttt{A}/md user}
-    \mdByteStrip{lb}{0}{-1.05}{\texttt{B}/md user, \texttt{B}/md user, \texttt{B}/md user}
-    \mdByteStrip{lc}{0}{-1.55}{{}/md plain, \texttt{C}/md user, {}/md plain}
-    \mdByteStrip{li}{0}{-2.25}{{}/md dropped, K$_{lo}$/md kept, {}/md dropped}
+    % set membership, not heap data and not a reduction verdict: plain cells,
+    % the one value left in the intersection in md highlight
+    \mdByteStrip{la}{0}{-0.55}{{}/md plain, \texttt{A}/md plain, \texttt{A}/md plain}
+    \mdByteStrip{lb}{0}{-1.05}{\texttt{B}/md plain, \texttt{B}/md plain, \texttt{B}/md plain}
+    \mdByteStrip{lc}{0}{-1.55}{{}/md plain, \texttt{C}/md plain, {}/md plain}
+    \mdByteStrip{li}{0}{-2.25}{{}/md plain, K$_{lo}$/md highlight, {}/md plain}
     \node[md label, anchor=east] at (-0.1, -0.3) {lo16(x$_A$) $\oplus$ FAO};
     \node[md label, anchor=east] at (-0.1, -0.8) {lo16(x$_B$) $\oplus$ FAO};
     \node[md label, anchor=east] at (-0.1, -1.3) {lo16(x$_C$) $\oplus$ FAO};

@@ -98,7 +98,8 @@ def test_fires_for_private_regions_that_do_not_colocate(separate_processes):
     assert note.details["dropped_bytes_per_dump"] == [4 * PAGE] * 3
     assert note.details["heap_fully_dropped_dumps"] == []
     assert f"{dropped / captured:.1%} of captured bytes were dropped" in note.message
-    assert "known-key (anchor/keylog) route" in note.message
+    assert note.message.endswith(note.details["remedy"])
+    assert "known-key route (anchor or keylog)" in note.message
     assert "anchor or keylog" in note.details["remedy"]
 
 
@@ -259,7 +260,11 @@ def test_cli_consensus_json_and_stderr(monkeypatch, capsys, tmp_path,
     assert _note(json.loads(out.read_text())["diagnostics"]) is not None
     err = capsys.readouterr().err
     assert f"warning [{PRIVATE_MEMORY_NOT_COMPARABLE}]" in err
-    assert "hint: use a known-key route" in err
+    # The remedy ends the message, so it is not repeated; the CLI adds only the
+    # collect-session route (flag syntax stays out of core/).
+    assert err.count("method windows_heap") == 1
+    assert err.count("hint: ") == 1
+    assert "hint: on the CLI also: consensus-begin --allocator windows_heap" in err
 
 
 def test_cli_consensus_quiet_when_colocated(monkeypatch, capsys, tmp_path,

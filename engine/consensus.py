@@ -1669,12 +1669,15 @@ def _va_capable(source) -> bool:
     minidump-imported ``.msl`` that carries the module list is VA-capable
     the same way (its regions sit at their real VAs, its modules are named);
     one without a module list keeps the file-offset fallback.
+    So is a raw dump imported with its ``/proc/<pid>/maps`` sidecar
+    (``regioned_raw``): one region per mapping at its real VA.
     """
     if supports_va_alignment(source):
         return True
-    from memdiver.core.module_relative import (is_image_extracted_msl,
+    from memdiver.core.module_relative import (is_image_extracted_msl, is_maps_import_msl,
                                                is_minidump_module_msl)
-    return is_image_extracted_msl(source) or is_minidump_module_msl(source)
+    return (is_image_extracted_msl(source) or is_minidump_module_msl(source)
+            or is_maps_import_msl(source))
 
 
 def _is_msl(source) -> bool:

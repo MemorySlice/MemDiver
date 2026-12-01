@@ -238,3 +238,41 @@ describe("SynthesizeDialog job", () => {
     expect(calls(CANCEL)).toHaveLength(0);
   });
 });
+
+describe("SynthesizeDialog hunt-signature threshold", () => {
+  const ORACLE_LIST = "GET /api/oracles/formats";
+  const huntAt = (threshold: number) => ({ task_id: "hunt-1", offset: 64, length: 32, threshold });
+  const mountHunt = (threshold: number) => (
+    <SynthesizeDialog inline initialDumps={[RUN1]} initialSecretHex={KEY1} initialCaseDir="my-case"
+      onSynthesized={onSynthesized} huntSignature={huntAt(threshold)} />);
+
+  it("drops a finished result when the committed threshold changes, without remounting", async () => {
+    route(ORACLE_LIST, { formats: [{ kind: "gocryptfs-gcm" }] });
+    const view = render(mountHunt(2000));
+    fireEvent.click(screen.getByTestId("synth-submit"));
+    await screen.findByTestId("synth-job-cancel");
+    emit(ADMITTED);
+    emit({ type: "done", extra: { proven: true } });
+    await screen.findByTestId("synth-result");
+    const oracleFetches = calls(ORACLE_LIST).length;
+    expect(oracleFetches).toBe(1);
+
+    // Same threshold (an unrelated re-render) keeps the result.
+    view.rerender(mountHunt(2000));
+    expect(screen.getByTestId("synth-result")).toBeInTheDocument();
+
+    view.rerender(mountHunt(3000));
+    await waitFor(() => expect(screen.queryByTestId("synth-result")).toBeNull());
+    expect(screen.getByTestId("synth-submit")).toBeEnabled();
+    expect(calls(ORACLE_LIST)).toHaveLength(oracleFetches);
+  });
+
+  it("submits the new threshold after the change", async () => {
+    const view = render(mountHunt(2000));
+    view.rerender(mountHunt(4000));
+    fireEvent.click(screen.getByTestId("synth-submit"));
+    await screen.findByTestId("synth-job-cancel");
+    const body = JSON.parse(calls(SYNTH_POST)[0][1]!.body as string);
+    expect(body.hunt_signature).toEqual(huntAt(4000));
+  });
+});

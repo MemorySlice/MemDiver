@@ -18,6 +18,8 @@ export interface ProvenSlotMember {
   vaHex: string;
   length: number;
   keyId: string;
+  /** Addresses the key was proven at in this member (a low-entropy key's `copies`; else 1). */
+  copies: number;
 }
 
 /** A proven key position: one region rank + offset + length + kind, held by >= 1 member. */
@@ -64,7 +66,7 @@ export function provenSlots(result: DiscoverResult): ProvenSlot[] {
       slot.lowEntropy ||= row.low_entropy;
       if (!slot.members.some((m) => m.pid === member.pid)) {
         slot.members.push({ pid: member.pid, viewPath: member.path, va: row.va, vaHex: row.va_hex,
-          length: row.length, keyId: row.key_id });
+          length: row.length, keyId: row.key_id, copies: row.copies ?? 1 });
       }
       slots.set(id, slot);
     }
@@ -103,6 +105,17 @@ export const shortKeyIdOf = (slot: ProvenSlot, pid: number): string | null => {
   const at = slot.members.find((m) => m.pid === pid) ?? slot.members[0];
   return at ? at.keyId.slice(0, 8) : null;
 };
+
+/** How many addresses a slot's key was proven at in one member (its first member's when absent). */
+export const copiesOf = (slot: ProvenSlot, pid: number): number =>
+  (slot.members.find((m) => m.pid === pid) ?? slot.members[0])?.copies ?? 1;
+
+/** Pointer propagation as the discovery ran it, or `null` when the payload does not say. */
+export function propagationOf(result: Pick<DiscoverResult, "differential">): { requested: boolean | null; effective: boolean } | null {
+  const { propagate, propagate_effective: effective } = result.differential;
+  if (typeof effective !== "boolean") return null;
+  return { requested: typeof propagate === "boolean" ? propagate : null, effective };
+}
 
 /** The slots of each differential rank (a region may hold several keys). */
 export function slotsByRank(slots: readonly ProvenSlot[]): Map<number, ProvenSlot[]> {

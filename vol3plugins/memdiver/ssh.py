@@ -13,9 +13,12 @@ The default selection on an image is every task named like an OpenSSH/Dropbear/w
 ``sftp``). A library client or server runs under its program's name (Paramiko under
 ``python3``, a libssh program under its own): select it with ``--pid`` or ``--comm NAME...``
 (exact task names; ``--pid`` and ``--comm`` together select a union, and ``--comm`` replaces
-the default set). On a Windows x64 image the same selection applies to the image names, with
-or without ``.exe`` (``ssh.exe``, ``sshd.exe``); each process is read from its VADs
-(``memdiver.windows_scope``).
+the default set). ``--export keylog`` / ``--export wireshark`` without ``--pid`` or ``--comm``
+scans every process instead (said on the log): processes whose memory holds no SSH
+identification string or KEX name are skipped after the read, the others are analysed, so
+the library clients and servers above are exported too. On a Windows x64 image the same
+selection applies to the image names, with or without ``.exe`` (``ssh.exe``, ``sshd.exe``);
+each process is read from its VADs (``memdiver.windows_scope``).
 
 Each row is one key, IV or MAC key with its ``Tier`` and ``Proven`` verdict
 (``ssh_engine`` documents the tiers):
@@ -37,7 +40,7 @@ Each row is one key, IV or MAC key with its ``Tier`` and ``Proven`` verdict
   C/D as cipher state (an AES schedule / ChaCha20 blocks, or an unbound Tier C row), E/F as bytes
   present here, for a session whose C or D is bound. The row takes that key's letter and
   direction and stays Tier C: never a KDF proof in this process. Only when the run holds both
-  processes (``--comm`` / ``--pid``); the default selection is unchanged.
+  processes (``--comm`` / ``--pid``, or a key export's every-process scan).
 
 The plugin reads only the process's writable mappings unless ``--all-regions`` is given
 (keys never live in read-only file mappings), at most ``--max-mb`` MiB per process.
@@ -82,9 +85,25 @@ SSH_PROCESS_NAMES = frozenset(ssh_engine.SERVER_NAMES + ssh_engine.CLIENT_NAMES)
 WIRESHARK_KEYLOG = "ssh_keys.wireshark.log"
 
 
+KEY_EXPORTS = ("keylog", "wireshark")
+
+
 def is_ssh_process(name: str) -> bool:
     """The default ``--pid``-less selection on an image: every ssh/sshd/dropbear task."""
     return name in SSH_PROCESS_NAMES
+
+
+def any_process(_name: str) -> bool:
+    """The widened selection of a key export without ``--pid``/``--comm``: every task."""
+    return True
+
+
+def scans_every_process(export, pids, comms) -> bool:
+    """A key export (``keylog``/``wireshark``) with neither ``--pid`` nor ``--comm`` scans every
+    process of an image: the processes that keep the shared secret are often library
+    clients/servers outside the default names (Paramiko under ``python3``, libssh programs).
+    ``json`` mirrors the listing and keeps its selection."""
+    return export in KEY_EXPORTS and not pids and not comms
 
 
 class SSHKeys(packet_dump.PacketDumpMixin, interfaces.plugins.PluginInterface):
@@ -92,12 +111,14 @@ class SSHKeys(packet_dump.PacketDumpMixin, interfaces.plugins.PluginInterface):
 
     _required_framework_version = (2, 0, 0)
     _version = (1, 0, 0)
+    _prefilter = False   # set by _every_process: skip processes without an SSH marker
 
     @classmethod
     def get_requirements(cls) -> List[interfaces.configuration.RequirementInterface]:
         return process_scope.target_requirements(
             "Process IDs (default on an image: every OpenSSH/Dropbear server (sshd, dropbear) "
-            "and client (ssh, dbclient); Paramiko/libssh programs need --pid or --comm)") + [
+            "and client (ssh, dbclient); Paramiko/libssh programs need --pid or --comm; "
+            "--export keylog/wireshark without either scans every process)") + [
             process_scope.comm_requirement(
                 "Process names (task comm, exact match; with --pid a union) instead of the "
                 "default ssh/sshd/dropbear set, e.g. python3 for Paramiko"),
@@ -119,10 +140,28 @@ class SSHKeys(packet_dump.PacketDumpMixin, interfaces.plugins.PluginInterface):
 
     # ------------------------------------------------------------------ output
 
+    def _is_slice(self) -> bool:
+        base = process_scope.base_layer(self.context, self.config)
+        return bool(self.context.layers[base].metadata.get("msl"))
+
+    def _every_process(self):
+        """The widened selection of :func:`scans_every_process`, said on the log; only the
+        processes holding an SSH marker are analysed (``_prefilter``)."""
+        found = process_scope.targets(self.context, self.config, "memdiver.ssh", any_process)
+        vollog.warning("memdiver.ssh: --export %s without --pid/--comm: scanning all %d processes "
+                       "(those holding an SSH identification string or KEX name are analysed); "
+                       "use --comm to narrow", self.config.get("export"), len(found))
+        self._prefilter = True
+        return found
+
     def _targets(self):
         """``--pid`` and/or ``--comm`` (a union, as in ``memdiver.keyscan``), else every
-        ssh/sshd/dropbear task; a ``.msl`` slice is its one process."""
+        ssh/sshd/dropbear task -- every process for a key export (:func:`scans_every_process`);
+        a ``.msl`` slice is its one process."""
         comms = list(self.config.get("comm", None) or [])
+        if (scans_every_process(self.config.get("export"), self.config.get("pid", None), comms)
+                and not self._is_slice()):
+            return self._every_process()
         if not comms:
             return process_scope.targets(self.context, self.config, "memdiver.ssh", is_ssh_process)
         if process_scope.is_windows_image(self.context, self.config):
@@ -156,11 +195,14 @@ class SSHKeys(packet_dump.PacketDumpMixin, interfaces.plugins.PluginInterface):
                         bound)
 
     def _analyse(self):
-        results = []
-        for target in self._targets():
+        results, targets, skipped = [], self._targets(), 0
+        for target in targets:
             began = time.time()
             memory = ssh_engine.Memory(process_scope.target_segments(self.context, self.config,
                                                                      target))
+            if self._prefilter and not ssh_engine.holds_ssh_marker(memory):
+                skipped += 1
+                continue
             analysis = ssh_engine.analyze(memory, target.name,
                                           self.config.get("implementation") or "auto",
                                           bool(self.config.get("show_unbound")))
@@ -176,6 +218,9 @@ class SSHKeys(packet_dump.PacketDumpMixin, interfaces.plugins.PluginInterface):
                 except Exception as error:  # reported as a refusal row per option
                     self._collection_error = error
             results.append((target, analysis))
+        if skipped:
+            vollog.info("memdiver.ssh: %d of %d process(es) hold no SSH identification string or "
+                        "KEX name; not analysed", skipped, len(targets))
         self._bind_peers(results)
         return results
 

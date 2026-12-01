@@ -3,7 +3,9 @@ import { useTranslation } from "react-i18next";
 import { postJson, readableFailure } from "@/api/client";
 import { useDumpStore } from "@/stores/dump-store";
 import { RamMapPageEvidence } from "./RamMapPageEvidence";
-import { openRamMapHex } from "./ram-map-navigation";
+import {
+  addressToPfn, openRamMapHex, pfnToAddress, RAM_MAP_CONTROL_CLASS as FIELD,
+} from "./ram-map-navigation";
 
 type Mode = "physical" | "virtual" | "artifact";
 type ByteState = "equal" | "changed" | "before_only" | "after_only" | "unavailable";
@@ -25,7 +27,6 @@ type Comparison = {
   after_capture: string;
 };
 
-const FIELD = "rounded border border-[var(--md-border)] px-2 py-1";
 // Translation keys, resolved with t() at render time (t() cannot run at module load).
 const STATE_LABEL_KEYS: Record<ByteState, string> = {
   equal: "ramMap.compare.states.equal",
@@ -55,7 +56,7 @@ export function RamMapCompare({ viewPath, startPfn }: { viewPath: string; startP
   const [pending, setPending] = useState(false);
   const [inspectOffset, setInspectOffset] = useState<number>();
   const [error, setError] = useState("");
-  const defaultAddress = startPfn === undefined ? "" : `0x${(BigInt(startPfn) * 4096n).toString(16)}`;
+  const defaultAddress = startPfn === undefined ? "" : pfnToAddress(startPfn);
   const beforeAddress = address || (mode === "virtual" ? "" : defaultAddress);
   const matchingBytes = result?.counts.equal === length;
   const inspected = result?.rows.find((row) => row.offset === inspectOffset);
@@ -199,7 +200,7 @@ export function RamMapCompare({ viewPath, startPfn }: { viewPath: string; startP
                 .catch((err) => setError(readableFailure(err)));
             }}>{t("ramMap.compare.openHex")}</button>
             <RamMapPageEvidence key={`${source}:${physical}`} viewPath={source}
-              pfn={Number(BigInt(physical) / 4096n)} />
+              pfn={addressToPfn(physical)} />
           </section>
         ))}
       </div>}

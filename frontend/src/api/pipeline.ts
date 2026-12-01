@@ -12,6 +12,7 @@ import { withSessionRegionFilter } from "@/stores/region-selection-store";
 // the paired-field result below reuses it rather than declaring a second.
 import type { StageDiagnostic } from "./progress-events";
 import type { HeapPolicy } from "./types";
+import { HEAP_WIRE_METHODS } from "./heap-methods";
 
 // ---- request models (must match api/routers/pipeline.py) ----
 
@@ -70,14 +71,14 @@ export interface EmitParams {
   min_static_ratio?: number;
   variance_threshold?: number | null;
   /**
-   * ``"anchor"`` (the backend default) or ``"proven"``. The form leaves this
-   * unset for the default so an unchanged request body is byte-identical.
+   * ``"auto"`` (the backend default), ``"anchor"`` or ``"proven"``. The run
+   * form always sends it explicitly: an omitted value means ``auto``.
    */
   template?: EmitTemplate;
 }
 
 /** Mirrors ``EmitParams.template`` in api/routers/pipeline.py. */
-export type EmitTemplate = "anchor" | "proven";
+export type EmitTemplate = "auto" | "anchor" | "proven";
 
 /**
  * Mirrors the verdict constants in engine/auto_floor.py. Kept as a closed union
@@ -222,6 +223,56 @@ export interface EmitRefusal {
   message?: string;
 }
 
+/** ``summary["emit"].fallback``: an ``auto`` emit wrote the anchor plugin instead (app/pipeline/emit_proven.py). */
+export interface EmitFallback {
+  /** ``pipeline.emit.anchor_fallback``. */
+  code: string;
+  severity?: "info" | "warning" | string;
+  /** The proven refusal's code (``pipeline.emit.proven_*``). */
+  cause?: string | null;
+  /** The synthesis' own refusal code, when ``cause`` is ``proven_synthesis_refused``. */
+  cause_detail?: string | null;
+  /** English sentence from the backend: the fallback for an unknown code. */
+  message?: string;
+}
+
+/** How one dump's key for the proven plugin was proven (``app.pipeline.emit_peers``). */
+export type EmitKeyProof = "brute_force" | "format_oracle" | "derived_state" | "none";
+
+/** One entry of ``summary["emit"].keys`` (``DumpKey.to_dict``; no key bytes). */
+export interface EmitKeyRecord {
+  index: number;
+  dump_path: string;
+  proof: EmitKeyProof | string;
+  detail?: string | null;
+  key_id?: string | null;
+  sample_path?: string | null;
+  chain?: string | null;
+  vas?: string[];
+}
+
+/** A coded emit warning (``code``, ``severity``, ``message``[, ``cause``]). */
+export interface EmitWarning {
+  code: string;
+  severity?: string;
+  message?: string;
+  cause?: string | null;
+}
+
+/** ``summary["emit"]``: which template ran, its per-dump keys, any fallback / refusal / warnings. */
+export interface EmitSummary {
+  template?: string | null;
+  template_requested?: string | null;
+  plugin_path?: string | null;
+  proven?: boolean;
+  targets?: (string | null)[];
+  proven_targets?: (string | null)[];
+  refusal?: EmitRefusal | null;
+  fallback?: EmitFallback | null;
+  keys?: EmitKeyRecord[];
+  warnings?: EmitWarning[];
+}
+
 export interface ScudoParams {
   allocator: "scudo" | "auto";
 }
@@ -243,7 +294,7 @@ export interface GoHeapParams {
 export type PipelineMethod = "auto" | "positional" | "windows_heap" | "go_heap" | "scudo";
 
 /** The methods ``auto`` may resolve to (``app.pipeline_method.AUTO_METHODS``). */
-export type AutoPipelineMethod = "positional" | "windows_heap" | "go_heap";
+export type AutoPipelineMethod = "positional" | "windows_heap" | "go_heap" | "scudo";
 
 /** One dump's heap probe in ``POST /api/pipeline/method-suggestion``. */
 export interface MethodSuggestionDump {
@@ -254,6 +305,14 @@ export interface MethodSuggestionDump {
   heap_kinds?: string[];
   blocks?: number;
   error?: string | null;
+  /** ``.msl`` only: the AEAD tag status (``TagStatus`` value); auto skips encrypted dumps. */
+  tag_status?: string;
+  /** ``.msl`` only: the dump carries a Go arena hint (no memory read). */
+  go_arena?: boolean;
+  /** ``.msl`` only: the dump names an ``[anon:scudo:primary*]`` mapping. */
+  scudo_primary?: boolean;
+  /** Reference only, when Scudo is in question: the detected allocator (``"scudo"`` lets auto pick it). */
+  detected_allocator?: string;
 }
 
 /**
@@ -262,7 +321,10 @@ export interface MethodSuggestionDump {
  */
 export interface MethodSuggestion {
   method: AutoPipelineMethod;
+  /** English fallback for ``reason_code`` (absent on older servers). */
   reason: string;
+  reason_code?: string | null;
+  reason_params?: Record<string, unknown> | null;
   dumps: MethodSuggestionDump[];
 }
 
@@ -284,6 +346,13 @@ export interface PipelineRunRequest {
   // pcap/pcapng of the same TLS session (pcap_path), which routes the
   // brute-force stage through the first-party trusted pcap oracle.
   oracle_id?: string | null;
+  /**
+   * One oracle sample path (or ``null``) per source path, for a first-party
+   * format oracle: a dump with its own sample has its key proven by that
+   * oracle for the proven plugin, one without by its memory alone. Absent:
+   * only the armed oracle's own sample (the first dump's).
+   */
+  oracle_samples?: (string | null)[] | null;
   pcap_path?: string | null;
   tls_client_random?: string | null;
   // Pcap-oracle work caps, both validated server-side as >= 1 (api/routers/
@@ -326,6 +395,15 @@ export interface PipelineRunRequest {
   force_memory?: boolean;
   /** Allow dumps from different experiment cohorts (else refused: `cohort.mixed`). */
   mixed_ok?: boolean;
+  // Key material for encrypted ``.msl`` dumps. Each is omitted while empty;
+  // one input is enough, the container header decides which one applies.
+  // The server never echoes the passphrase (the task record redacts it).
+  /** Server-side path of a 32-byte raw content-encryption key file. */
+  key_file?: string;
+  /** Passphrase for an Argon2id-derived key; sent verbatim (whitespace kept). */
+  passphrase?: string;
+  /** Server-side path of a recipient private key file (X25519 / ML-KEM / hybrid). */
+  kem_key_file?: string;
 }
 
 /**
@@ -801,8 +879,11 @@ export type MethodSource = "explicit" | "auto";
 export interface MethodOutcome {
   method_effective?: string | null;
   method_source?: MethodSource | string | null;
-  /** English sentence composed by the backend; shown verbatim. */
+  /** English sentence composed by the backend: the fallback for an unknown code. */
   method_reason?: string | null;
+  /** The reason, structured (``app.pipeline_method.REASON_CODES``); worded by the UI. */
+  method_reason_code?: string | null;
+  method_reason_params?: Record<string, unknown> | null;
 }
 
 /** ``TaskRecord.run_summary`` -- the slice of ``done.extra`` a reload keeps. */
@@ -812,11 +893,11 @@ export interface RunSummary extends HeapPolicyOutcome, MethodOutcome {
   run_verdict?: RunVerdict | null;
   /** Present (live and persisted) only when the oracle failed its self-test. */
   oracle_self_test?: OracleSelfTest | null;
-  emit?: { template?: string | null; refusal?: EmitRefusal | null } | null;
+  emit?: EmitSummary | null;
 }
 
 /** The heap-block methods: no plugin, N-sweep, region filter, reduce knobs or escalation. */
-export const HEAP_PIPELINE_METHODS: readonly PipelineMethod[] = ["scudo", "windows_heap", "go_heap"];
+export const HEAP_PIPELINE_METHODS: readonly PipelineMethod[] = HEAP_WIRE_METHODS;
 
 /** True when the body explicitly selects a heap-block method (params object or ``method``). */
 export function isHeapMethodRequest(
@@ -839,11 +920,22 @@ export const runPipeline = (body: PipelineRunRequest) =>
     body: JSON.stringify(isHeapMethodRequest(body) ? body : withSessionRegionFilter(body)),
   });
 
-/** Ask the server which reduction method fits these dumps (heap probe of each). */
-export const suggestPipelineMethod = (dumpPaths: string[], signal?: AbortSignal) =>
+/** The run request's decryption inputs, which the method suggestion takes too. */
+export type PipelineKeyMaterialFields = Pick<PipelineRunRequest, "key_file" | "passphrase" | "kem_key_file">;
+
+/**
+ * Ask the server which reduction method fits these dumps (heap probe of each).
+ * ``keyMaterial`` decrypts an encrypted ``.msl`` cohort for the probe, so the
+ * answer is the keyed run's method; its absent fields are not sent.
+ */
+export const suggestPipelineMethod = (
+  dumpPaths: string[],
+  signal?: AbortSignal,
+  keyMaterial: PipelineKeyMaterialFields = {},
+) =>
   request<MethodSuggestion>("/api/pipeline/method-suggestion", {
     method: "POST",
-    body: JSON.stringify({ dump_paths: dumpPaths }),
+    body: JSON.stringify({ dump_paths: dumpPaths, ...keyMaterial }),
     signal,
   });
 

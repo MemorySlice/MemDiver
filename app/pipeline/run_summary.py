@@ -1,6 +1,7 @@
 """Select result fields for the persisted pipeline task record.
 
-Keep the escalation verdict, the run verdict and any emit refusal using
+Keep the escalation verdict, the run verdict and the emit outcome (refusal,
+``auto`` fallback, per-dump key proofs by key id, emit warnings) using
 explicit field lists. The live result contains details such as key bytes
 that the task summary omits: escalation hits are kept WITHOUT ``key_hex``
 (the run's ``hits.json`` artifacts already hold the keys; the task record
@@ -26,6 +27,13 @@ RUN_VERDICT_FIELDS = (
 )
 #: Refusal fields the persisted summary keeps.
 REFUSAL_FIELDS = ("code", "message")
+#: ``summary["emit"]["fallback"]`` fields the persisted summary keeps (``auto`` -> anchor).
+EMIT_FALLBACK_FIELDS = ("code", "severity", "cause", "cause_detail", "message")
+#: Fields of each ``summary["emit"]["keys"]`` row the persisted summary keeps: the proof
+#: kind and the key's *id* (a hash prefix), never the key bytes nor the per-dump VAs.
+EMIT_KEY_FIELDS = ("index", "dump_path", "proof", "detail", "key_id", "chain")
+#: Fields of each ``summary["emit"]["warnings"]`` entry the persisted summary keeps.
+EMIT_WARNING_FIELDS = ("code", "severity", "message", "cause")
 #: Fields of a failed pre-sweep oracle self-test the persisted summary keeps.
 ORACLE_SELF_TEST_FIELDS = (
     "verdict", "inconclusive_reason", "code", "message", "oracle_health",
@@ -33,8 +41,11 @@ ORACLE_SELF_TEST_FIELDS = (
 #: Heap-policy fields (``app.pipeline.heap_policy_auto``) the persisted summary
 #: keeps; ``heap_fallback`` is a counts-only block (no key bytes).
 HEAP_POLICY_FIELDS = ("heap_policy_effective", "heap_policy_source", "heap_fallback")
-#: The run's reduction method and how it was chosen (``app.pipeline_method``).
-METHOD_FIELDS = ("method_effective", "method_source", "method_reason")
+#: The run's reduction method and how it was chosen (``app.pipeline_method``):
+#: ``method_reason`` is the English sentence, ``method_reason_code`` /
+#: ``method_reason_params`` the same reason, structured.
+METHOD_FIELDS = ("method_effective", "method_source", "method_reason",
+                 "method_reason_code", "method_reason_params")
 
 
 def record_summary(summary: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
@@ -46,7 +57,7 @@ def record_summary(summary: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
     verdict = summary.get("run_verdict")
     if isinstance(verdict, Mapping) and "verdict" in verdict:
         out["run_verdict"] = {k: verdict[k] for k in RUN_VERDICT_FIELDS if k in verdict}
-    emit = _emit_refusal(summary.get("emit"))
+    emit = _emit_record(summary.get("emit"))
     if emit is not None:
         out["emit"] = emit
     gate = summary.get("oracle_self_test")
@@ -68,13 +79,44 @@ def _escalation(value: Any) -> Optional[Dict[str, Any]]:
     return out
 
 
-def _emit_refusal(value: Any) -> Optional[Dict[str, Any]]:
+def _emit_record(value: Any) -> Optional[Dict[str, Any]]:
+    """The emit refusal, ``auto`` fallback, per-dump key proofs and emit warnings, or
+    None when the record carries none of them (a plain successful emit is not persisted)."""
     if not isinstance(value, Mapping):
         return None
-    refusal = value.get("refusal")
+    out: Dict[str, Any] = {}
+    refusal = _emit_refusal(value.get("refusal"))
+    if refusal is not None:
+        out["refusal"] = refusal
+    fallback = value.get("fallback")
+    if isinstance(fallback, Mapping) and isinstance(fallback.get("code"), str):
+        out["fallback"] = _pick(fallback, EMIT_FALLBACK_FIELDS)
+    keys = _rows(value.get("keys"), EMIT_KEY_FIELDS)
+    if keys:
+        out["keys"] = keys
+    warnings = [w for w in _rows(value.get("warnings"), EMIT_WARNING_FIELDS)
+                if isinstance(w.get("code"), str)]
+    if warnings:
+        out["warnings"] = warnings
+    if not out:
+        return None
+    out["template"] = value.get("template")
+    if value.get("template_requested") is not None:
+        out["template_requested"] = value["template_requested"]
+    return out
+
+
+def _emit_refusal(refusal: Any) -> Optional[Dict[str, Any]]:
     if not isinstance(refusal, Mapping) or not isinstance(refusal.get("code"), str):
         return None
-    return {
-        "template": value.get("template"),
-        "refusal": {k: refusal[k] for k in REFUSAL_FIELDS if k in refusal},
-    }
+    return _pick(refusal, REFUSAL_FIELDS)
+
+
+def _rows(value: Any, fields: tuple) -> list:
+    if not isinstance(value, list):
+        return []
+    return [_pick(row, fields) for row in value if isinstance(row, Mapping)]
+
+
+def _pick(row: Mapping[str, Any], fields: tuple) -> Dict[str, Any]:
+    return {k: row[k] for k in fields if k in row}

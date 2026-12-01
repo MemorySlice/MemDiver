@@ -1,8 +1,10 @@
 """L2: the proven emit template and ``pipeline.run`` on its surfaces.
 
-* ``emit_plugin`` stage, ``template="proven"``: a first-party format oracle routes the
-  verified key to ``synthesize_vol3_plugin(hit={"key_hex": ...})`` (mocked); any other
-  oracle is a NAMED refusal in the stage result; the default stays the anchor path.
+* ``emit_plugin`` stage, ``template="proven"``: a first-party format oracle routes one
+  key per capture (the verified key + each other dump's, ``app.pipeline.emit_peers``,
+  mocked here) to ``synthesize_vol3_plugin`` (mocked); any other oracle is a NAMED
+  refusal in the stage result. ``auto`` (the default) falls back to the anchor plugin
+  with the reason; ``anchor`` never synthesizes.
 * ``pipeline_run`` (library), ``memdiver pipeline run`` (CLI) and the MCP tool
   ``pipeline_run``: kwargs, oracle resolution, the escalation verdict, exit codes.
 """
@@ -69,7 +71,7 @@ def synth(monkeypatch, tmp_path):
         for suffix in (".py", ".recipe.json", ".yar"):
             files.append(temp / f"{kwargs['name']}{suffix}")
             files[-1].write_text(f"# {suffix}\n")
-        calls[-1]["sample_bytes"] = Path(kwargs["oracle_sample_path"]).read_bytes()
+        calls[-1]["sample_bytes"] = Path(kwargs["oracle_sample_path"][0]).read_bytes()
         return {"source": "SECRET SOURCE", "recipe": {"key_sha256": "x"}, "oracle": {},
                 "self_test": None, "proven": False, "proven_hits": 1,
                 "verdicts": [{"name": "d0.bin", "proven": True, "vol_command": f"vol -p {temp}"},
@@ -80,6 +82,27 @@ def synth(monkeypatch, tmp_path):
                                 {"code": "vol3_recipe.single_dump"}]}
     monkeypatch.setattr("memdiver.app.vol3_synth.synthesize_vol3_plugin", fake)
     return calls
+
+
+@pytest.fixture(autouse=True)
+def peers(monkeypatch):
+    """``emit_peers.dump_keys`` replaced: d0 = the verified key, d1 = its own key proven
+    by the format oracle with its own sample (``state["keys"]`` overrides)."""
+    from memdiver.app.pipeline import emit_peers as P
+    state: Dict[str, Any] = {"calls": [], "keys": None}
+
+    def fake(reference_key, dump_paths, *, kind, params, samples, is_cancelled=None,
+             key_material=None):
+        state["calls"].append({"key": reference_key, "dumps": dump_paths, "kind": kind,
+                               "params": params, "samples": samples,
+                               "key_material": key_material})
+        if state["keys"] is not None:
+            return state["keys"]
+        return [P.DumpKey(0, dump_paths[0], P.PROOF_BRUTE_FORCE, "bf", reference_key,
+                          samples[0]),
+                P.DumpKey(1, dump_paths[1], P.PROOF_FORMAT, "fmt", b"\x11" * 32, "/s1")]
+    monkeypatch.setattr(P, "dump_keys", fake)
+    return state
 
 
 def _emit(hits_path, tmp_path, params, oracle_path, oracle_config, ctx=None):
@@ -100,7 +123,8 @@ def test_proven_template_synthesizes_with_the_hit_key(hits_path, tmp_path, synth
         hits_path, tmp_path, {"name": "plug", "hit_index": 1, "template": "proven"},
         Path(BUILTIN_ORACLE_PATH), FORMAT_CONFIG)
     (kw,) = synth
-    assert kw["hit"] == {"key_hex": KEY_HEX} and kw["oracle_kind"] == "x25519-pubkey"
+    assert kw["key_hex"] == [KEY_HEX, "11" * 32] and kw["oracle_kind"] == "x25519-pubkey"
+    assert kw["oracle_sample_path"][1] == "/s1" and "hit" not in kw
     assert kw["dump_paths"] == ["d0.bin", "d1.bin"] and kw["name"] == "plug"
     assert kw["oracle_params"] == FORMAT_CONFIG["params"] and kw["sample_bytes"] == SAMPLE
     art = tmp_path / "art" / "emit_plugin"
@@ -110,6 +134,8 @@ def test_proven_template_synthesizes_with_the_hit_key(hits_path, tmp_path, synth
     emit = summary["emit"]
     assert (emit["template"], emit["proven"], emit["proven_targets"]) == (
         "proven", False, ["d0.bin"])
+    assert [k["proof"] for k in emit["keys"]] == ["brute_force", "format_oracle"]
+    assert "template_requested" not in emit
     proof = json.loads((art / "plug_proof.json").read_text())
     assert "source" not in proof and str(tmp_path / "synth_tmp") not in json.dumps(proof)
     assert [d["code"] for d in proof["diagnostics"]] == ["vol3_recipe.single_dump"]
@@ -164,7 +190,7 @@ def test_anchor_template_never_synthesizes(hits_path, tmp_path, synth, monkeypat
     seen = []
     monkeypatch.setattr("memdiver.app.tools_pipeline.emit_plugin",
                         lambda **kw: seen.append(kw))
-    for params in ({"name": "p"}, {"name": "p", "template": "anchor"}):
+    for params in ({"name": "p", "template": "anchor"},) * 2:
         _out, _ctx, artifacts, summary = _emit(hits_path, tmp_path, params,
                                                Path(BUILTIN_ORACLE_PATH), FORMAT_CONFIG)
         assert summary == {} and artifacts[0]["name"] == "vol3_plugin"
@@ -178,7 +204,8 @@ def test_emit_params_template_default_and_choices():
     from pydantic import ValidationError
 
     from memdiver.api.routers.pipeline import EmitParams
-    assert EmitParams().template == "anchor"
+    assert EmitParams().template == "auto"
+    assert EmitParams(template="anchor").template == "anchor"
     assert EmitParams(template="proven").template == "proven"
     with pytest.raises(ValidationError):
         EmitParams(template="other")
@@ -226,8 +253,10 @@ def test_producer_builds_runner_params_for_a_format_oracle(dumps, tmp_path, runn
     assert params["oracle_config"]["resource_type"] == "format:x25519-pubkey"
     assert params["emit"]["template"] == "proven" and params["escalate"] is True
     assert params["brute_force"]["key_sizes"] == [32, 16] and params["brute_force"]["stride"] == 4
+    # The N-sweep inherits the brute force's settings and the run's reduce
+    # (``app.pipeline.run_setup``); no reduce given is ``{}``, the runner's default.
     assert params["nsweep"] == {"n_values": [2], "key_sizes": [32, 16], "stride": 4,
-                                "exhaustive": True}
+                                "exhaustive": True, "reduce_kwargs": {}}
     assert events == ["stage_start"]
     assert (out["verdict"], out["verdict_label"], out["verdict_source"], out["exit_code"]) == (
         "RECOVERED", "Recovered", "brute_force", 0)
@@ -311,7 +340,13 @@ def test_producer_runs_the_real_pipeline(tmp_path):
                        "min_region": 8, "alignment": 8, "block_size": 16}, stride=8)
     assert out["verdict_label"] == "Recovered" and out["verified_count"] == 1
     assert out["hits"][0]["key_hex"] == KEY_BYTES.hex()
-    assert Path(out["plugin_path"]).is_file() and out["emit"] is None
+    assert Path(out["plugin_path"]).is_file()
+    # ``auto`` with a BYO oracle: the anchor plugin, the reason as an ``info`` fallback.
+    emit = out["emit"]
+    assert (emit["template"], emit["template_requested"]) == ("anchor", "auto")
+    assert emit["fallback"]["code"] == EP.FALLBACK_ANCHOR
+    assert emit["fallback"]["cause"] == EP.REFUSAL_NOT_FORMAT_ORACLE
+    assert emit["fallback"]["severity"] == "info" and out["warnings"] == []
 
 
 # ----------------------------------------------------------------------------- library / registry
@@ -370,7 +405,7 @@ def test_cli_defaults(producer, dumps, tmp_path, capsys):
     # Unset flags reach the producer as None ("not given"); it resolves them
     # (DEFAULT_ESCALATE / plugin on for the positional method).
     assert (kw["emit_template"], kw["escalate"], kw["emit"], kw["reduce_kwargs"]) == (
-        "anchor", None, None, None)
+        "auto", None, None, None)
     assert kw["nsweep_n_values"] is None and kw["oracle_path"] == "/o.py"
 
 

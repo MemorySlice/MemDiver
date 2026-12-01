@@ -9,7 +9,7 @@
   go area/.style={draw=mdBlack!40, dashed, rounded corners=3pt, inner sep=6pt},
   go ro/.style={md box, fill=mdYellow!18, text width=4.7cm, align=left,
     font=\sffamily\scriptsize},
-  go rw/.style={md box, fill=mdBlue!8, text width=4.7cm, align=left,
+  go rw/.style={md box, text width=4.7cm, align=left,
     font=\sffamily\scriptsize},
   go slot/.style={md box, text width=4.3cm, align=left, font=\sffamily\scriptsize},
   go step/.style={circle, draw=mdBlack!70, fill=white, inner sep=1pt,
@@ -35,7 +35,9 @@
     node[pos=0.25, right, md tiny] {Type @8};
 
   % ------------------------------ writable module data ------------------------------
-  \node[go rw, anchor=north west] (md) at (6.6, 8)
+  % firstmoduledata is runtime metadata (yellow, like the r/o records); the
+  % .data / .bss box below holds the program's globals (plain)
+  \node[go ro, anchor=north west] (md) at (6.6, 8)
     {\textbf{runtime.firstmoduledata} (go1.22)\\
      word 0 = address of the pcHeader\\
      data @208, bss @224\\types @296, etypes @304\\
@@ -52,7 +54,7 @@
   % ------------------------------ heap ------------------------------
   \node[go slot, anchor=north west, fill=mdUserData!25] (s1) at (13.4, 2.9)
     {\textbf{live slot, tier 0}\\named \texttt{main.gcm} by the (itab, data)\\pair that points at it};
-  \node[go slot, anchor=north west, md kept] (s2) at (13.4, 4.6)
+  \node[go slot, anchor=north west, md key] (s2) at (13.4, 4.6)
     {\textbf{live slot, tier 0}: \texttt{[32]uint8}\\anchor label \texttt{main.gcm->ks}};
   \node[go slot, anchor=north west, fill=mdUserData!25] (s3) at (13.4, 6.3)
     {\textbf{live slot, tier 1}: reached only from a\\goroutine stack, so \texttt{reachable = false}};
@@ -63,7 +65,7 @@
     \node[fit=(s4t), inner sep=2pt, md freed, draw=mdBlack!70, rounded corners=2pt] (s4) {};
   \end{pgfonlayer}
   \node[go area, fit=(s1)(s2)(s3)(s4), label={[md tiny, anchor=south east]north east:Go heap arenas (parsed spans)}] (hp) {};
-  \node[md box, fill=mdFreed!15, font=\sffamily\scriptsize, anchor=west] (stk) at (19.3, 5.85)
+  \node[md box, font=\sffamily\scriptsize, anchor=west] (stk) at (19.3, 5.85)
     {goroutine\\stack};
   \draw[md bad link] (stk.west) -- (s3.east |- stk.west) node[midway, above, md tiny] {not a root};
   \draw[md good link] (s1.north) -- (s2.south) node[midway, right, md tiny] {field \texttt{ks}};
@@ -76,7 +78,7 @@
   \draw[md link] (md.south) -- (db.north)
     node[midway, go step] {3} node[midway, right=7pt, md tiny, align=left] {validate: mask bits\\= section words?};
   \draw[md link] ($(md.west)+(0,-0.6)$) -- ($(ty.east)+(0,0.3)$)
-    node[pos=0.15, go step] {4} node[pos=0.62, above, sloped, md tiny] {types, typelinks};
+    node[pos=0.15, go step] {4} node[pos=0.55, below=3pt, xshift=2.4pt, md tiny, align=center] {types,\\typelinks};
   \draw[md link] (mk-2.south) -- ++(0,-0.3) -| ($(it.east)+(0.45,-0.3)$)
     -- ($(it.east)+(0,-0.3)$);
   \node[md tiny, below] at ($(mk-2.south)+(-1.6,-0.3)$) {itab word};

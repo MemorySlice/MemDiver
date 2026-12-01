@@ -37,13 +37,16 @@ def add_pipeline_stage_parsers(sub) -> None:
         "search-reduce",
         help="Reduce candidate set: variance → alignment → entropy "
              "(generic/Welford), or an Android Scudo / Windows heap / Go heap "
-             "session",
+             "session (auto: the method picked from the collected dumps)",
         parents=[_decrypt_parent_parser()],
     )
     sr.add_argument("--state", required=True,
                     help="Path to a consensus state JSON: a generic (Welford) "
-                         "session, an Android Scudo collect session "
-                         "(consensus-begin --allocator scudo/auto), a Windows "
+                         "session, a heap-auto collect session "
+                         "(consensus-begin --allocator auto: the heap method - "
+                         "Windows heap, Go heap, or Scudo - is picked from the "
+                         "collected dumps here), an Android Scudo collect "
+                         "session (consensus-begin --allocator scudo), a Windows "
                          "heap collect session (consensus-begin --allocator "
                          "windows_heap) or a Go heap collect session "
                          "(consensus-begin --allocator go_heap). The state's "

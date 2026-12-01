@@ -95,7 +95,9 @@ def register(mcp, ctx: ToolContext) -> None:
                            comm: Optional[str] = None, pids: Optional[List[int]] = None,
                            group: Optional[int] = None, include_parent: bool = False,
                            frames: str = "private", top: int = 50, align_by: str = "auto",
-                           propagate: bool = True, case_dir: Optional[str] = None) -> str:
+                           propagate: bool = True, case_dir: Optional[str] = None,
+                           symbol_dirs: Optional[List[str]] = None,
+                           threads: bool = False) -> str:
         """Differential over the sibling processes of ONE image: N processes of one binary
         stand in for N captures; returns ranked key candidates with every member's VA.
 
@@ -109,7 +111,10 @@ def register(mcp, ctx: ToolContext) -> None:
         and a ``taxonomy``: session_secret_candidate / group_tier / unclassified; plus
         ``per_process_long_term`` (invariant, high entropy, private in every member).
         Writes one process ``.mdview`` per member into ``case_dir``. Seconds per member.
+        A Windows kernel ISF as ``isf`` extracts each member as an ``.msl`` slice via
+        ``vol`` instead (``symbol_dirs``: extra ``vol -s`` dirs; ``threads``: also store
+        each thread's registers, needed for thread-rooted synthesis).
         """
         return tools_sibling_diff.sibling_diff_result(
             image_path, isf, comm, pids, group, include_parent, frames, top, align_by,
-            propagate, case_dir)
+            propagate, case_dir, symbol_dirs=list(symbol_dirs or ()), threads=threads)

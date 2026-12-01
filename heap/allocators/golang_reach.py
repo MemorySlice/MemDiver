@@ -134,11 +134,15 @@ class _Walker:
         self.queue: Deque[Tuple[int, object]] = deque()
         self.bounds = sorted((a.va, a.end) for a in heap.arenas)
         self.dtype = np.dtype(typer.words.order + "u8")
+        merged = _merge_bounds(self.bounds)
+        self._arena_lo = np.array([lo for lo, _hi in merged], dtype=np.uint64)
+        self._arena_hi = np.array([hi for _lo, hi in merged], dtype=np.uint64)
 
     def run(self) -> GoReachability:
         for section, word_va, value, prev in root_words(self.module, self.typer.words.read, self.dtype):
             edge = Edge(None, word_va, word_va - self.module.fields[section], 0, section)
-            if self._reach(value, edge, self._iface_type(prev)):
+            named = None if self._in_arena(prev) else self._iface_type(prev)
+            if self._reach(value, edge, named):
                 self.result.stats["roots"] += 1
         while self.queue and not self.result.truncated:
             self._scan(*self.queue.popleft())
@@ -147,6 +151,16 @@ class _Walker:
 
     def _in_arena(self, value: int) -> bool:
         return any(lo <= value < hi for lo, hi in self.bounds)
+
+    def _in_arena_mask(self, values: np.ndarray) -> np.ndarray:
+        """:meth:`_in_arena` of every word of *values*, vectorised."""
+        values = values.astype(np.uint64, copy=False)
+        if len(self._arena_lo) == 1:  # the usual case: one contiguous arena range
+            return (values >= self._arena_lo[0]) & (values < self._arena_hi[0])
+        pos = np.searchsorted(self._arena_lo, values, side="right") - 1
+        inside = pos >= 0
+        inside[inside] = values[inside] < self._arena_hi[pos[inside]]
+        return inside
 
     def _reach(self, value: int, edge: Edge, named: Optional[SlotType]) -> bool:
         if not value or not self._in_arena(value):
@@ -168,16 +182,21 @@ class _Walker:
         return True
 
     def _scan(self, start: int, obj) -> None:
-        own = self.typer.slot_type(obj)
-        if own.name:
-            self.result.own_names[start] = own.name
         _, size = self.typer.extent(obj)
         size = min(size, MAX_OBJECT_READ)
         stats = self.result.stats
-        if stats["bytes_read"] + size > self.max_bytes:
+        within = stats["bytes_read"] + size <= self.max_bytes
+        # One read per slot: the body's first word is a small slot's malloc
+        # header, so typing it needs no second read. A slot that holds no
+        # pointer words keeps its bytes unread for the budget, as before.
+        body = self.typer.words.read(start, size) if within and _may_hold_pointers(obj) else None
+        own = self.typer.slot_type(obj, body)
+        if own.name:
+            self.result.own_names[start] = own.name
+        if not within:
             self.result.truncated = True
             return
-        raw = self.typer.words.read(start, size) if own.pointer_offsets != () else None
+        raw = body if own.pointer_offsets != () else None
         if raw is None:
             return
         stats["bytes_read"] += size
@@ -202,15 +221,21 @@ class _Walker:
             return
         values = words[indexes]
         lo, hi = self.bounds[0][0], self.bounds[-1][1]
-        for index in indexes[(values >= np.uint64(lo)) & (values < np.uint64(hi))]:
-            index = int(index)
+        follow = indexes[(values >= np.uint64(lo)) & (values < np.uint64(hi))]
+        if not len(follow):
+            return
+        prevs = words[follow - 1]  # word 0 has no previous word (wraps; never used)
+        # An itab is never in a heap arena (module data or persistentalloc), so a
+        # previous word pointing into one is no interface word: skip its itab reads.
+        no_iface = self._in_arena_mask(prevs).tolist()
+        for index, value, prev, in_arena in zip(follow.tolist(), words[follow].tolist(),
+                                                prevs.tolist(), no_iface):
             offset = 8 * index
-            prev = int(words[index - 1]) if index else 0
-            named = self._iface_type(prev)
+            named = None if in_arena or not index else self._iface_type(prev)
             hop = named.via if named else None
             if named is None:
                 named, hop = self._field_type(parent_type, offset)
-            self._reach(int(words[index]), Edge(start, start + offset, offset, 0, hop=hop), named)
+            self._reach(value, Edge(start, start + offset, offset, 0, hop=hop), named)
 
     # -- naming targets ------------------------------------------------------------
 
@@ -245,6 +270,23 @@ class _Walker:
         if kind == "slice" and name:
             name = "[]" + name           # a slice's backing array of *target* values
         return SlotType(TYPE_FIELD, name, target, hop), hop
+
+
+def _may_hold_pointers(obj) -> bool:
+    """False for a slot :meth:`~.ObjectTyper.slot_type` knows has no pointer words
+    without reading it (a goroutine stack is typed ``stack`` with unknown words)."""
+    return not (obj.span.kind != "manual" and obj.span.noscan)
+
+
+def _merge_bounds(bounds: List[Tuple[int, int]]) -> List[Tuple[int, int]]:
+    """Sorted ``[lo, hi)`` ranges merged where they overlap or touch."""
+    merged: List[Tuple[int, int]] = []
+    for lo, hi in bounds:
+        if merged and lo <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], hi))
+        else:
+            merged.append((lo, hi))
+    return merged
 
 
 def field_path(types: GoTypes, type_va: int, rel: int,

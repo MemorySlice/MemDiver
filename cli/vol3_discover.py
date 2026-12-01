@@ -43,7 +43,8 @@ def add_discover_parser(actions, key_value, pid_list) -> None:
     d.add_argument("--align-by", choices=ALIGN_BY_CHOICES, default=ALIGN_BY_AUTO,
                    dest="align_by", help="Override the regime the group's shape chooses")
     d.add_argument("--no-propagate", action="store_true", dest="no_propagate",
-                   help="Skip pointer propagation of heap objects")
+                   help="Skip pointer propagation of heap objects (dumps that cannot "
+                        "propagate, e.g. native .msl, skip it anyway, with a warning)")
     d.add_argument("--case", dest="case_dir",
                    help="Case directory or bare name for the member .mdview files")
     d.add_argument("--source", action="append", choices=SOURCES, dest="sources",
@@ -63,7 +64,8 @@ def add_discover_parser(actions, key_value, pid_list) -> None:
     d.add_argument("--length", type=int, action="append", dest="lengths", metavar="BYTES",
                    help="Candidate key length (repeatable; default: the oracle's)")
     d.add_argument("--budget", type=float, default=DEFAULT_BUDGET_S, dest="budget_s",
-                   metavar="SECONDS", help="Per member (<= 0: unlimited)")
+                   metavar="SECONDS", help="Wall-clock deadline per member, keyscan and the "
+                                           "differential sweep together (<= 0: unlimited)")
     d.add_argument("--max-regions", type=int, dest="max_regions", help="Regions swept per member")
     d.add_argument("--include-keys", action="store_true", dest="include_keys",
                    help="Add key_hex to the proven rows (secrets: off by default)")
@@ -136,6 +138,8 @@ def cmd_vol3_discover(args: argparse.Namespace) -> int:
     from memdiver.app.tools_discover import discover_keys_result
     payload = dict(discover_keys_result(**discover_kwargs(args)).payload)
     if not args.json:
+        for warning in payload.get("warnings") or ():
+            print(f"memdiver: warning {warning['code']}: {warning['message']}", file=sys.stderr)
         keys = sum(len(m["proven"]) for m in payload["members"])
         print(f"memdiver: verdict={payload['verdict']} proven_rows={keys} "
               f"slots={len(payload['key_slots'])} ({payload['verdict_reason']})",

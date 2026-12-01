@@ -26,20 +26,26 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from memdiver.core.dump_source import open_dump  # noqa: E402
 from memdiver.core.variance import ByteClass, classify_variance  # noqa: E402
+from memdiver.engine.heap_block_consensus import (  # noqa: E402
+    MASK_MIN_POINTER,
+)
+from memdiver.engine.heap_block_consensus import (  # noqa: E402
+    align_blocks as align_chunks,
+)
+from memdiver.engine.heap_block_consensus import (  # noqa: E402
+    mask_pointer_words as _mask_pointer_words,
+)
 from memdiver.engine.scudo_chunk_consensus import (  # noqa: E402
     ALIGNMENT_SCUDO_CHUNK,
     CLASSES,
     CONTENT_DYNAMIC_RESIDUE,
     CONTENT_INVARIANT,
-    MASK_MIN_POINTER,
     PRIMARY_MAPPING_NAME,
     SCOPE_ALL_RW,
     SCOPE_VAS_PRIMARY,
     ScudoChunk,
-    _mask_pointer_words,
     _parse_signature,
     _plausible,
-    align_chunks,
     build_chunk_consensus,
     chunk_consensus_estimate,
     class_id_by_size,

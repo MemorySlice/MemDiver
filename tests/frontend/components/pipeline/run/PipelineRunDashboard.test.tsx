@@ -313,7 +313,8 @@ describe("Android Scudo run", () => {
     usePipelineStore.setState({
       form: { ...PRISTINE.form, sourcePaths: [REFERENCE, "/dumps/run-2.msl"], scudo: { allocator: "auto" } },
       hits: [HIT],
-      scudoSummary: {
+      heapSummaryMethod: "scudo",
+      heapSummary: {
         source: "search-reduce:scudo",
         num_regions: 1,
         num_dumps: 2,
@@ -413,7 +414,8 @@ describe("Windows heap run", () => {
     usePipelineStore.setState({
       form: { ...PRISTINE.form, sourcePaths: [REFERENCE, "/dumps/proc-2.msl"], windowsHeap: { allocator: "auto" } },
       hits: [HIT],
-      windowsHeapSummary: {
+      heapSummaryMethod: "windows_heap",
+      heapSummary: {
         source: "search-reduce:winheap",
         method: "windows_heap",
         num_regions: 1,

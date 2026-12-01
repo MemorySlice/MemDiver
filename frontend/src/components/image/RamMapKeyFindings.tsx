@@ -6,6 +6,7 @@ import { keyMapVerification, type KeyMapScan } from "@/components/keyfinders/key
 import { useKeyFinderStore } from "@/stores/keyfinder-store";
 import { useVerificationStore } from "@/stores/verification-store";
 import { openViewInWorkspace } from "./open-view-in-workspace";
+import { addressToPfn, RAM_MAP_CONTROL_CLASS as button } from "./ram-map-navigation";
 
 type Fragment = { physical: string; virtual?: string; length: number };
 type Projection = {
@@ -14,7 +15,6 @@ type Projection = {
   requested_bytes: number;
 };
 
-const button = "px-2 py-1 border rounded border-[var(--md-border)]";
 
 /** Translation key for an oracle outcome: true verified, false failed, null inconclusive, undefined no result. */
 function outcomeKey(outcome: boolean | null | undefined) {
@@ -94,7 +94,7 @@ function KeyFindingProjection({ scan, viewPath, onShowPhysical }: {
       <div className="flex flex-wrap gap-1">
         {selected.projection.fragments.map((fragment) => (
           <button type="button" className={button} key={fragment.physical + (fragment.virtual ?? "")}
-            onClick={() => onShowPhysical(Number(BigInt(fragment.physical) / 4096n), fragment)}>
+            onClick={() => onShowPhysical(addressToPfn(fragment.physical), fragment)}>
             {t("ramMap.findings.fragment", {
               physical: fragment.physical, count: fragment.length, bytes: fragment.length.toLocaleString(),
             })}

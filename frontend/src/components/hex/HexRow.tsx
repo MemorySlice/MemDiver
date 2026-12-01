@@ -208,7 +208,12 @@ interface HexRowProps {
   offsetBase?: number | null;
   /** Hex digits of the gutter; widen for addresses above 32 bits. */
   addressDigits?: number;
-  trailing?: ReactElement;
+  /**
+   * A short "what differs in this row" caption printed after the ASCII column.
+   * A primitive string rather than an element on purpose: a fresh element per
+   * render would defeat this component's memo on every row of the overlay.
+   */
+  trailingLabel?: string;
 }
 
 export const HexRow = memo(function HexRow({
@@ -233,7 +238,7 @@ export const HexRow = memo(function HexRow({
   getHeapCellAt,
   offsetBase = null,
   addressDigits = OFFSET_DIGITS_DEFAULT,
-  trailing,
+  trailingLabel,
 }: HexRowProps) {
   const { t } = useTranslation("hex");
   const hexCells: ReactElement[] = [];
@@ -526,7 +531,15 @@ export const HexRow = memo(function HexRow({
       <span className="hex-bytes">{hexCells}</span>
       <span className="hex-separator" />
       <span className="hex-ascii">{asciiCells}</span>
-      {trailing}
+      {trailingLabel && (
+        <span
+          aria-label={t("consensusDetail.rowDifference")}
+          title={trailingLabel}
+          className="ml-2 min-w-0 truncate border-l border-[var(--md-border)] pl-2 font-sans text-xs md-text-secondary"
+        >
+          {trailingLabel}
+        </span>
+      )}
     </div>
   );
 });

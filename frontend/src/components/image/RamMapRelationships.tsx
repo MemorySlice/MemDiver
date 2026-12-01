@@ -2,7 +2,9 @@ import { useId, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 
 import { readableFailure, request } from "@/api/client";
-import { openRamMapHex } from "./ram-map-navigation";
+import {
+  addressToPfn, openRamMapHex, pfnToAddress, RAM_MAP_CONTROL_CLASS as button,
+} from "./ram-map-navigation";
 
 interface MappingEvidence {
   label: string;
@@ -33,8 +35,6 @@ export interface Projection {
 
 type ShowPhysical = (pfn: number, fragment?: Projection["fragments"][number]) => void;
 
-const button = "px-2 py-1 border rounded border-[var(--md-border)]";
-const pageSize = 4096n;
 const hex = (value: bigint) => `0x${value.toString(16)}`;
 
 export function RamMapRelationships({ viewPath, spaces, onShowPhysical, pinned, onPinProjection }: {
@@ -141,7 +141,7 @@ export function RamMapRelationships({ viewPath, spaces, onShowPhysical, pinned, 
             <td>{mappingText(group.left, unnamedMapping)}</td><td>{mappingText(group.right, unnamedMapping)}</td>
             <td>{group.frames.toLocaleString()}</td>
             <td><button className={button} type="button" onClick={() => onShowPhysical(group.example_pfn)}>
-              {hex(BigInt(group.example_pfn) * pageSize)}
+              {pfnToAddress(group.example_pfn)}
             </button></td>
           </tr>)}</tbody>
         </table>}
@@ -216,7 +216,7 @@ function ScatterPlot({ start, projection, onShowPhysical }: {
             focus:z-10 focus:outline hover:z-10"
           style={{ top: `${y * 100}%`, left: `${x * 100}%`, background: "currentColor",
             width: `${point.length / projection.requested_bytes * 100}%` }}
-          onClick={() => onShowPhysical(Number(point.pa / pageSize), point)} />;
+          onClick={() => onShowPhysical(addressToPfn(point.pa), point)} />;
       })}
     </div>
     <p className="text-xs">{t("ramMap.relationships.virtualAxis", {
@@ -225,7 +225,7 @@ function ScatterPlot({ start, projection, onShowPhysical }: {
     <ol className="max-h-32 overflow-auto">
       {points.map((point) => (
         <li key={`${point.virtual}:${point.physical}`}>
-          <button type="button" className="underline" onClick={() => onShowPhysical(Number(point.pa / pageSize), point)}>
+          <button type="button" className="underline" onClick={() => onShowPhysical(addressToPfn(point.pa), point)}>
             {pointLabel(point)}
           </button>
         </li>

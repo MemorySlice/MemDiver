@@ -41,27 +41,23 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 import numpy as np
 
 from memdiver.core.memory_budget import MemoryEstimate
-from memdiver.core.region_align import AlignmentCoverage, build_dump_region_map
+from memdiver.core.region_align import build_dump_region_map
 from memdiver.msl.region_names import MappingNameIndex
-from memdiver.core.service_errors import EncryptedDumpLockedError
-from memdiver.core.service_result import KeyStatus
 from memdiver.core.variance import VarianceThresholds
 from memdiver.engine.consensus import ConsensusVector
 from memdiver.engine.heap_block_consensus import (
     CONTENT_DYNAMIC_RESIDUE,
     CONTENT_INVARIANT,
     CONTENT_SIGNATURE_UNIQUE,
-    MASK_MIN_POINTER,  # noqa: F401 -- re-exported under its historical home
     MASK_SOURCE_REGIONS,
     MASK_SOURCE_VAS,
+    BlockConsensus,
     ContentAlignment,
     align_and_assemble,
-    align_blocks,
     block_consensus_estimate,
-    content_align,
-    coverage_warnings,
-    mask_pointer_words,
-    pointer_ranges,
+    log_alignment,
+    open_unlocked_sources,
+    scan_each,
 )
 from memdiver.engine.object_consensus import ObjectSegment
 
@@ -85,7 +81,6 @@ __all__ = [
     "SignatureRow",
     "ScudoChunkConsensus",
     "extract_chunks",
-    "align_chunks",
     "build_chunk_consensus",
     "chunk_consensus_estimate",
 ]
@@ -147,8 +142,7 @@ CHUNK_CONSENSUS_VERSION = "0.2.0"
 # --------------------------------------------------------------------------
 #
 # The constants, the pointer mask and the content pairing are allocator-
-# agnostic and live in :mod:`memdiver.engine.heap_block_consensus`; they are
-# re-exported here under their historical names.
+# agnostic and live in :mod:`memdiver.engine.heap_block_consensus`.
 
 
 def _compute_class_id(size: int) -> int:
@@ -437,11 +431,6 @@ def extract_chunks(
 # Cross-dump alignment by signature + content (see heap_block_consensus)
 # --------------------------------------------------------------------------
 
-#: Historical names of the allocator-agnostic pieces.
-align_chunks = align_blocks
-_pointer_ranges = pointer_ranges
-_mask_pointer_words = mask_pointer_words
-_content_align = content_align
 
 
 # --------------------------------------------------------------------------
@@ -483,30 +472,23 @@ class SignatureRow:
 
 
 @dataclass
-class ScudoChunkConsensus:
-    """A chunk-signature consensus: the vector plus its alignment provenance."""
+class ScudoChunkConsensus(BlockConsensus[SignatureRow, ScudoChunk]):
+    """A chunk-signature consensus: the vector plus its alignment provenance.
 
-    vector: ConsensusVector
-    signatures: List[SignatureRow] = field(default_factory=list)
-    ambiguous: List[str] = field(default_factory=list)
-    missing: List[str] = field(default_factory=list)
-    #: Present exactly once in every dump but with no user bytes to compare
-    #: (``malloc(0)``): pairable, yet nothing to put in the slab.
-    empty: List[str] = field(default_factory=list)
+    ``empty`` (:class:`BlockConsensus`) holds the signatures present exactly
+    once in every dump but with no user bytes to compare (``malloc(0)``):
+    pairable, yet nothing to put in the slab. ``per_dump_chunks`` is kept so the
+    producer can name the signature at an anchor VA that fell in no aligned row
+    (e.g. a dynamic chunk content alignment could not uniquely pair); the rows
+    of ``content`` are already folded into ``signatures`` / the vector, it
+    holds the provenance and the per-signature candidate counts.
+    """
+
+    vector: ConsensusVector = field(kw_only=True)
     per_dump_regions: List[List[ScudoRegion]] = field(default_factory=list)
     #: One :class:`ScudoScanScope` per dump, in ``dump_paths`` order: which
     #: region scope the header scan ran under and how much it read vs skipped.
     per_dump_scopes: List[ScudoScanScope] = field(default_factory=list)
-    #: Every extracted chunk per dump, in ``dump_paths`` order. Kept so the
-    #: producer can name the signature at an anchor VA that fell in no aligned
-    #: row (e.g. a dynamic chunk content alignment could not uniquely pair).
-    per_dump_chunks: List[List[ScudoChunk]] = field(default_factory=list)
-    #: Pointer-masked content pairing over the ambiguous signatures, or ``None``
-    #: when content alignment was turned off. Its rows are already folded into
-    #: ``signatures`` / the vector; this holds the provenance and the per-signature
-    #: candidate counts.
-    content: Optional[ContentAlignment] = None
-    dump_paths: List[str] = field(default_factory=list)
 
     def row_for_signature(self, signature: str) -> Optional[SignatureRow]:
         for row in self.signatures:
@@ -531,22 +513,9 @@ class ScudoChunkConsensus:
         ``content_class``, and ``ambiguous_skipped`` means "at least partially
         unpaired".
         """
-        block = {
-            "method": ALIGNMENT_SCUDO_CHUNK,
-            "version": CHUNK_CONSENSUS_VERSION,
-            "aligned_signatures": [r.to_dict() for r in self.signatures],
-            "ambiguous_skipped": list(self.ambiguous),
-            "missing_skipped": list(self.missing),
-            "empty_skipped": list(self.empty),
-            "region_scope": [
-                {"dump": path, **scope.to_dict()}
-                for path, scope in zip(self.dump_paths, self.per_dump_scopes,
-                                       strict=False)
-            ],
-            "content_alignment": (self.content.provenance() if self.content
-                                  else {"enabled": False}),
-        }
-        return block
+        return self._alignment_provenance(
+            ALIGNMENT_SCUDO_CHUNK, CHUNK_CONSENSUS_VERSION, "region_scope",
+            self.per_dump_scopes)
 
 
 def _parse_signature(sig: str) -> Tuple[int, int, int]:
@@ -567,18 +536,6 @@ def _parse_signature(sig: str) -> Tuple[int, int, int]:
         elif part.startswith("s"):
             size = int(part[1:])
     return cls, origin, size
-
-
-def _coverage_warnings(
-    coverage: AlignmentCoverage,
-    per_dump: Sequence[Sequence[ScudoChunk]],
-    ambiguous: Sequence[str],
-    missing: Sequence[str],
-    content_ran: bool = False,
-) -> Tuple[str, ...]:
-    """The chunk path's own warnings (see :func:`heap_block_consensus.coverage_warnings`)."""
-    return coverage_warnings(ALIGNMENT_SCUDO_CHUNK, coverage, per_dump, ambiguous,
-                             missing, content_ran)
 
 
 def _signature_row(
@@ -644,44 +601,23 @@ def build_chunk_consensus(
         chunk counts: an exception it raises propagates, and the sources are
         closed on the way out.
     """
-    from memdiver.engine.consensus_service import open_consensus_sources
-
     paths = [str(p) for p in dump_paths]
-    with open_consensus_sources(paths, key_material=key_material) as sources:
-        for path, src in zip(paths, sources, strict=True):
-            key = KeyStatus.from_source(src)
-            if not key.decrypted:
-                raise EncryptedDumpLockedError(
-                    key.hint or f"dump is encrypted and locked: {path}")
-        per_regions: List[List[ScudoRegion]] = []
-        per_dump: List[List[ScudoChunk]] = []
-        per_scopes: List[ScudoScanScope] = []
-        per_ranges: List[Tuple[np.ndarray, np.ndarray, str]] = []
-        for done, src in enumerate(sources, start=1):
-            reader = src.get_reader()
-            regions, chunks, scope = extract_chunks(reader)
-            per_regions.append(regions)
-            per_dump.append(chunks)
-            per_scopes.append(scope)
-            if content_alignment:
-                per_ranges.append(_pointer_ranges(reader))
-            if on_dump_scanned is not None:
-                on_dump_scanned(done, len(sources), chunks)
+    with open_unlocked_sources(paths, key_material) as sources:
+        scans, per_ranges = scan_each(
+            sources, lambda src: extract_chunks(src.get_reader()), lambda r: r[1],
+            with_pointer_ranges=content_alignment, on_dump_scanned=on_dump_scanned)
+    per_regions = [regions for regions, _chunks, _scope in scans]
+    per_dump = [chunks for _regions, chunks, _scope in scans]
+    per_scopes = [scope for _regions, _chunks, scope in scans]
 
     aligned = align_and_assemble(
         per_dump, per_ranges, paths, method=ALIGNMENT_SCUDO_CHUNK, log=logger,
         row_factory=_signature_row, thresholds=thresholds,
         content_alignment=content_alignment)
-    unique_slices, rows, content = aligned.unique_slices, aligned.rows, aligned.content
-    reported_ambiguous, missing, empty = aligned.ambiguous, aligned.missing, aligned.empty
-    cm = aligned.vector
-    logger.info(
-        "Scudo chunk consensus: %d aligned row(s) (%d signature-unique, %d by "
-        "content), %d ambiguous, %d missing, %d empty across %d dumps",
-        len(rows), len(unique_slices), len(rows) - len(unique_slices),
-        len(reported_ambiguous), len(missing), len(empty), len(paths))
+    log_alignment(logger, "Scudo chunk consensus", aligned, len(paths))
     return ScudoChunkConsensus(
-        vector=cm, signatures=rows, ambiguous=reported_ambiguous, missing=missing,
-        empty=empty, per_dump_regions=per_regions, per_dump_scopes=per_scopes,
-        per_dump_chunks=[list(chunks) for chunks in per_dump], content=content,
+        vector=aligned.vector, signatures=aligned.rows, ambiguous=aligned.ambiguous,
+        missing=aligned.missing, empty=aligned.empty, per_dump_regions=per_regions,
+        per_dump_scopes=per_scopes,
+        per_dump_chunks=[list(chunks) for chunks in per_dump], content=aligned.content,
         dump_paths=paths)

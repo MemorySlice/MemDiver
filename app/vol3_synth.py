@@ -1482,6 +1482,26 @@ def _synth_prove_held_out(prover: _SynthProver, *, image: Path, image_sha: str,
     return verdicts
 
 
+def _synth_prove_held_out_dumps(prover: _SynthProver, dumps: Sequence[Path],
+                                steps: _SynthSteps) -> List[Dict[str, Any]]:
+    """One stock-``vol`` run per held-out dump, judged keyless by the plugin's oracle.
+
+    The held-out capture's keys are unknown to the synthesis (that is the point
+    of holding it out), so a row counts when the oracle proved it -- per label
+    for a multi-key plugin, whose rows name the label that reached the key.
+    """
+    from memdiver.engine.artifact_validation import capture_identity, is_held_out
+
+    verdicts = []
+    for number, dump in enumerate(dumps):
+        verdict = prover.prove(dump, None, prover.symbol_dirs(None),
+                               steps.within(number / len(dumps), (number + 1) / len(dumps)),
+                               attempts=[(None, None, [])])
+        verdict["held_out"] = is_held_out(capture_identity(str(dump)), prover.learned)
+        verdicts.append(verdict)
+    return verdicts
+
+
 def _synth_held_out_proven(verdicts: Sequence[Dict[str, Any]]) -> Optional[bool]:
     """Check whether every held-out proof proved; ``None`` when no verdict is held out."""
     held = [v for v in verdicts if v.get("held_out")]
@@ -1589,6 +1609,7 @@ def synthesize_vol3_plugin(
     is_cancelled: Optional[Callable[[], bool]] = None,
     on_progress: Optional[Callable[[float, str], None]] = None,
     prove_pids: Any = None,
+    prove_paths: Any = None,
     locator: str = LOCATOR_AUTO,
     key_label: Optional[str] = None,
     keys: Optional[Sequence[Mapping[str, Any]]] = None,
@@ -1645,6 +1666,11 @@ def synthesize_vol3_plugin(
             or in the single backing image of the process views. A check
             is held out when its capture identity differs from the
             learning sources.
+        prove_paths: Held-out captures (a ``.msl`` or other dump the recipe did
+            NOT learn from) the plugin is run on with stock Volatility. Each is
+            judged keyless by the plugin's oracle (per label for a multi-key
+            plugin) and is held out when its capture identity differs from the
+            learning sources.
         locator: Select ``anchor_regex``, ``pointer_path``, or ``auto``.
         key_label: Display label for pointer-path hits.
         keys: Labelled key specifications for multi-key synthesis. Each
@@ -1688,9 +1714,15 @@ def synthesize_vol3_plugin(
         views = _synth_views(paths, formats)
         held_out_pids = _synth_prove_pids(prove_pids)
         held_out_image = _synth_prove_image(full_image, views) if held_out_pids else None
+        held_out_dumps = [Path(p) for p in _synth_paths(prove_paths)]
+        # One progress slice per vol-run verification target, in run order.
+        image_jobs = [job for job, wanted in (
+            ("full_image", full_image), ("held_out_pids", held_out_pids),
+            ("held_out_dumps", held_out_dumps)) if wanted]
         launcher = _synth_require_launcher(
             launcher, vol_bin, vol_python,
-            bool(field_views) or bool(held_out_pids) or (SYNTH_TARGET_MSL in verify_on and any(views)))
+            bool(field_views) or any(job != "full_image" for job in image_jobs)
+            or (SYNTH_TARGET_MSL in verify_on and any(views)))
         # With *run* the inputs always carry the pool and every dump's key (a hit is read).
         if sources is None or key_hexes is None:  # narrows the types; cannot happen on this path
             raise RuntimeError("synthesis inputs lack the keyed sources or key hexes")
@@ -1724,9 +1756,8 @@ def synthesize_vol3_plugin(
     verdicts: List[Dict[str, Any]] = []
     control = None
     legacy_steps = steps.within(0.0, 0.75) if field_views or negative_control else steps
-    msl_span, image_span = _synth_spans(SYNTH_TARGET_MSL in verify_on,
-                                        bool(full_image) or bool(held_out_pids))
-    image_jobs = int(bool(full_image)) + int(bool(held_out_pids))
+    msl_span, image_span = _synth_spans(
+        SYNTH_TARGET_MSL in verify_on, bool(image_jobs))
     prover = _SynthProver(plugin_dir, target, pkg_dir, launcher, judge, keys, samples,
                           command, image_symbol_dirs, case_dir, _synth_learned_identities(paths))
     try:
@@ -1736,6 +1767,11 @@ def synthesize_vol3_plugin(
                 formats=formats, key_file=key_file, kem_key_file=kem_key_file, command=command,
                 steps=legacy_steps.within(*msl_span), route=_synth_route_views(prover, views))
         image_steps = legacy_steps.within(*image_span)
+
+        def job_steps(job: str) -> Any:
+            slot = image_jobs.index(job)
+            return image_steps.within(slot / len(image_jobs), (slot + 1) / len(image_jobs))
+
         if full_image:
             verdicts.append(_synth_verify_full_image(
                 plugin_dir=plugin_dir, target=target, image=Path(full_image).expanduser(),
@@ -1743,7 +1779,7 @@ def synthesize_vol3_plugin(
                 launcher=launcher,
                 command=lambda dump, extra: command(dump, extra, image_symbol_dirs),
                 image_sample=image_sample, image_key=image_key,
-                steps=image_steps.within(0.0, 1.0 / image_jobs)))
+                steps=job_steps("full_image")))
             full_image_path = Path(full_image).expanduser().resolve()
             verdicts[-1].update(_synth_held_out_fields(
                 _synth_image_sha(full_image_path, views, prover.learned, may_hash=False),
@@ -1756,7 +1792,10 @@ def synthesize_vol3_plugin(
                 image_sha=cast(str, _synth_image_sha(held_out_image, views, prover.learned)),
                 pids=held_out_pids, symbol_dirs=prover.symbol_dirs(isf),
                 image_sample=image_sample, image_key=image_key,
-                steps=image_steps.within(1.0 - 1.0 / image_jobs, 1.0))
+                steps=job_steps("held_out_pids"))
+        if held_out_dumps:
+            verdicts += _synth_prove_held_out_dumps(
+                prover, held_out_dumps, job_steps("held_out_dumps"))
         if field_views:
             verdicts += _verify_field_views(prover, field_views, steps.within(0.75, 0.95 if negative_control else 1.0))
         if negative_control:

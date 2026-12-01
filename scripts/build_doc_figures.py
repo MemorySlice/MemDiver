@@ -42,6 +42,7 @@ _DVISVGM_COMMENT = re.compile(r"<!--.*?-->\s*", re.DOTALL)
 
 # ---------------------------------------------------------------- discovery
 
+
 def source_files(sections: tuple[str, ...] = SECTIONS) -> list[Path]:
     """Every figure source, sorted."""
     return sorted(p for s in sections for p in (SOURCE_ROOT / s).glob("*.tex"))
@@ -64,6 +65,7 @@ def source_path_for(svg: Path) -> Path:
 
 # -------------------------------------------------------------------- check
 
+
 def _docs_markdown_text() -> str:
     pages = (p for p in DOCS_DIR.rglob("*.md") if "_build" not in p.parts)
     return "\n".join(p.read_text(encoding="utf-8") for p in pages)
@@ -74,8 +76,10 @@ def check_figures(sections: tuple[str, ...] = SECTIONS) -> list[str]:
     problems = []
     for source in source_files(sections):
         if not svg_path_for(source).is_file():
-            problems.append(f"missing SVG for {source.relative_to(REPO_ROOT)}"
-                            f" (run scripts/build_doc_figures.py {source.stem})")
+            problems.append(
+                f"missing SVG for {source.relative_to(REPO_ROOT)}"
+                f" (run scripts/build_doc_figures.py {source.stem})"
+            )
     markdown = _docs_markdown_text()
     for svg in svg_files(sections):
         if not source_path_for(svg).is_file():
@@ -88,6 +92,7 @@ def check_figures(sections: tuple[str, ...] = SECTIONS) -> list[str]:
 
 # -------------------------------------------------------------------- build
 
+
 def _run(command: list[str], cwd: Path, env: dict[str, str] | None = None) -> bool:
     result = subprocess.run(command, cwd=cwd, env=env, capture_output=True, text=True)
     if result.returncode != 0:
@@ -99,8 +104,13 @@ def _run(command: list[str], cwd: Path, env: dict[str, str] | None = None) -> bo
 def compile_pdf(source: Path, workdir: Path) -> Path:
     """Compile one standalone .tex to PDF inside *workdir*."""
     env = dict(os.environ, TEXINPUTS=f"{SOURCE_ROOT}{os.pathsep}")
-    command = ["pdflatex", "-interaction=nonstopmode", "-halt-on-error",
-               f"-output-directory={workdir}", str(source)]
+    command = [
+        "pdflatex",
+        "-interaction=nonstopmode",
+        "-halt-on-error",
+        f"-output-directory={workdir}",
+        str(source),
+    ]
     if not _run(command, cwd=source.parent, env=env):
         raise RuntimeError(f"pdflatex failed for {source.name}")
     return workdir / f"{source.stem}.pdf"
@@ -108,8 +118,7 @@ def compile_pdf(source: Path, workdir: Path) -> Path:
 
 def pdf_to_svg(pdf: Path, svg: Path) -> None:
     """Convert with dvisvgm (glyphs as paths); fall back to pdftocairo."""
-    dvisvgm = ["dvisvgm", "--pdf", "--no-fonts", "--exact-bbox",
-               f"--output={svg}", str(pdf)]
+    dvisvgm = ["dvisvgm", "--pdf", "--no-fonts", "--exact-bbox", f"--output={svg}", str(pdf)]
     if shutil.which("dvisvgm") and _run(dvisvgm, cwd=pdf.parent) and svg.is_file():
         return
     print("  dvisvgm unavailable or failed; using pdftocairo", file=sys.stderr)
@@ -145,18 +154,21 @@ def select_sources(names: list[str]) -> list[Path]:
     by_name = {s.stem: s for s in sources}
     unknown = sorted(set(names) - set(by_name))
     if unknown:
-        raise SystemExit(f"unknown figure(s): {', '.join(unknown)}; "
-                         f"known: {', '.join(sorted(by_name))}")
+        raise SystemExit(
+            f"unknown figure(s): {', '.join(unknown)}; known: {', '.join(sorted(by_name))}"
+        )
     return [by_name[n] for n in names]
 
 
 # ---------------------------------------------------------------------- cli
 
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("names", nargs="*", help="figure names (default: all)")
-    parser.add_argument("--check", action="store_true",
-                        help="verify sources/SVGs/references; needs no LaTeX")
+    parser.add_argument(
+        "--check", action="store_true", help="verify sources/SVGs/references; needs no LaTeX"
+    )
     args = parser.parse_args(argv)
     if args.check:
         problems = check_figures()

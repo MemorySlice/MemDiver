@@ -114,6 +114,15 @@ describe("RunVerdictSummary", () => {
     expect(screen.getByTestId("pipeline-run-verdict-warning")).toHaveTextContent("something new");
   });
 
+  it("words an emit-stage warning by its code (shown only here, not in the emit outcome)", () => {
+    render(<RunVerdictSummary />);
+    done({ run_verdict: { verdict: "RECOVERED", keys_found: 1,
+      warnings: [{ code: "pipeline.emit.self_test_unproven", message: "server text" }] } });
+    const warning = screen.getByTestId("pipeline-run-verdict-warning");
+    expect(warning).toHaveTextContent("The plugin's own self-test did not prove it on every capture.");
+    expect(warning).not.toHaveTextContent("server text");
+  });
+
   it("localizes the consensus private-memory warning with its dropped share", () => {
     render(<RunVerdictSummary />);
     done({ run_verdict: { verdict: null, keys_found: 0,
@@ -123,6 +132,24 @@ describe("RunVerdictSummary", () => {
     expect(warning).toHaveAttribute("data-code", "alignment.private_memory_not_comparable");
     expect(warning).toHaveTextContent("45.5% of captured bytes were dropped");
     expect(warning).not.toHaveTextContent("server text");
+  });
+
+  it.each([
+    ["explicit_positional", {}, "choose Automatic, which picks a heap method"],
+    ["positional_options", { options: ["nsweep", "region_filter"] },
+      "because of these options: nsweep, region_filter. Heap methods don't support them"],
+    ["no_heap_method", { reason: "not every dump is a Windows .msl" },
+      "No heap method fits these dumps (not every dump is a Windows .msl)"],
+  ])("renders the %s remedy for how the run chose its method", (code, params, expected) => {
+    render(<RunVerdictSummary />);
+    done({ run_verdict: { verdict: null, keys_found: 0,
+      warnings: [{ code: "alignment.private_memory_not_comparable", severity: "warning",
+        message: "server text", details: { dropped_fraction: 0.4545, remedy: "SERVER REMEDY",
+          remedy_code: code, remedy_params: params } }] } });
+    const warning = screen.getByTestId("pipeline-run-verdict-warning");
+    expect(warning).toHaveTextContent("45.5% of captured bytes were dropped");
+    expect(warning).toHaveTextContent(expected);
+    expect(warning).not.toHaveTextContent("SERVER REMEDY");
   });
 
   it("falls back to the server message when the private-memory share is missing", () => {

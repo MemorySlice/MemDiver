@@ -368,8 +368,11 @@ def test_discover_pairs_linux_learners_exactly_as_before(monkeypatch):
     monkeypatch.setattr(dp, "pointer_pairing", lambda *a, **k: today)
     pairing, bounded = td._pointer_pairing([], None)
     assert pairing is today and bounded is False
+    # the module-rooted result leads; the value- and thread-rooted stages (after it, as in the
+    # synthesis precedence) add only their own summaries when they pair nothing
     assert set(pairing.summary()) == {"slots", "refused", "left_out", "keys", "keys_with_paths",
-                                      "seconds", "reason"}
+                                      "seconds", "reason", "value", "thread"}
+    assert pairing.info["value"]["root_kind"] == "value" and not pairing.info["value"]["slots"]
 
 
 def test_discover_falls_back_to_the_window_and_names_it(monkeypatch):

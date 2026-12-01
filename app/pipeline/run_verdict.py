@@ -29,12 +29,13 @@ The consensus stage's alignment warnings in :data:`CONSENSUS_WARNING_CODES`
 (``alignment.private_memory_not_comparable``: the positional consensus
 dropped heap memory that separate processes keep at different addresses)
 follow them, as the stage's ``Diagnostic`` dicts, so a run that ends without
-a key says why the differential search could not see it.
+a key says why the differential search could not see it. The consensus stage
+has already fitted that warning's remedy to how the run chose its method
+(:mod:`memdiver.app.pipeline.private_memory_remedy`).
 """
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional
 
@@ -65,13 +66,10 @@ CONSENSUS_WARNING_CODES = (PRIVATE_MEMORY_NOT_COMPARABLE,)
 
 def load_hits(summary: Mapping[str, Any]) -> Dict[str, Any]:
     """The run's final ``hits.json`` document, or ``{}`` when there is none."""
+    from memdiver.app.pipeline.escalation_hits import read_hits
+
     hits_path = summary.get("hits_path")
-    if not hits_path:
-        return {}
-    try:
-        return json.loads(Path(hits_path).read_text())
-    except (OSError, ValueError):
-        return {}
+    return (read_hits(Path(hits_path)) if hits_path else None) or {}
 
 
 def distinct_keys(hits: List[Mapping[str, Any]]) -> int:
@@ -88,6 +86,7 @@ def run_verdict(summary: Mapping[str, Any], *, escalate: bool, pcap: bool,
                    - set(key_identities([h for h in hits if h.get("source") != ESCALATED_HIT_SOURCE])))
     counts = key_counts(distinct_keys(hits), expected_keys, new_keys)
     counts["warnings"] += consensus_warnings(summary)
+    counts["warnings"] += _emit_warnings(summary)
     gate = summary.get("oracle_self_test")
     if gate:
         return {**_oracle_gate_verdict(gate), **counts}
@@ -111,6 +110,14 @@ def consensus_warnings(summary: Mapping[str, Any]) -> List[Dict[str, Any]]:
     diagnostics = consensus.get("diagnostics") if isinstance(consensus, Mapping) else None
     return [dict(d) for d in diagnostics or ()
             if isinstance(d, Mapping) and d.get("code") in CONSENSUS_WARNING_CODES]
+
+
+def _emit_warnings(summary: Mapping[str, Any]) -> List[Dict[str, Any]]:
+    """The emit stage's fallback / refusal / unproven-plugin warnings
+    (``app.pipeline.emit_proven.emit_warnings``)."""
+    from memdiver.app.pipeline.emit_proven import emit_warnings
+    emit = summary.get("emit")
+    return emit_warnings(emit if isinstance(emit, Mapping) else None)
 
 
 def run_warnings(keys_found: int, expected_keys: Optional[int],

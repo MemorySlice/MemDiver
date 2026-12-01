@@ -101,15 +101,17 @@ def module_basename(path: str) -> str:
 
 # -- VMA listings ------------------------------------------------------------------
 
-def alignment_vmas(source: Any) -> Optional[List[AlignmentVma]]:
-    """Return normalized process mappings for module-relative alignment.
+def process_vmas(source: Any) -> Optional[List[AlignmentVma]]:
+    """Return normalized process mappings of *source*, else ``None``.
 
-    Use a process image view, a Memory Slice process extraction, or a
-    Memory Slice minidump import with module records. If there is no
-    usable mapping list, return ``None``.
+    Use a process image view, or any ``.msl`` that records the process's
+    mappings: an image extraction, a minidump import with module records, a raw
+    dump imported with its maps sidecar, or a native slice (memslicer, not
+    imported), whose VAS map is the live process's ``/proc/<pid>/maps`` -- every
+    mapping at its real VA with its path, region type and protection.
     """
     if getattr(source, "format_name", "") == "msl":
-        return _extracted_msl_vmas(source) or _minidump_msl_vmas(source)
+        return _msl_vmas(source.get_reader())
     listing = getattr(source, "vmas", None)
     if not (callable(listing) and getattr(source, "supports_va_alignment", False)):
         return None
@@ -122,6 +124,38 @@ def alignment_vmas(source: Any) -> Optional[List[AlignmentVma]]:
     return vmas or None
 
 
+def alignment_vmas(source: Any) -> Optional[List[AlignmentVma]]:
+    """:func:`process_vmas` for module-relative alignment: ``None`` for a native ``.msl``.
+
+    A native cohort keeps its own ``module_offset`` alignment regime (chosen in
+    ``engine.consensus``), so alignment must not see a native slice's VAS map;
+    only pointer-path learning (:func:`process_vmas`) reads it.
+    """
+    if getattr(source, "format_name", "") == "msl" and \
+            not source.get_reader().file_header.imported:
+        return None
+    return process_vmas(source)
+
+
+def _msl_vmas(reader: Any) -> Optional[List[AlignmentVma]]:
+    """The mappings of an ``.msl`` *reader*, by how the slice was written."""
+    from memdiver.msl.source_format import reader_is_image_extracted, reader_is_maps_import
+    if not reader.file_header.imported:
+        return _vas_map_vmas(reader)
+    return ((_vas_map_vmas(reader) if reader_is_image_extracted(reader) else None)
+            or _minidump_msl_vmas(reader)
+            or (_vas_map_vmas(reader) if reader_is_maps_import(reader) else None))
+
+
+def is_maps_import_msl(source: Any) -> bool:
+    """An ``.msl`` imported from a raw dump plus its maps sidecar
+    (:func:`memdiver.msl.source_format.reader_is_maps_import`)."""
+    if getattr(source, "format_name", "") != "msl":
+        return False
+    from memdiver.msl.source_format import reader_is_maps_import
+    return reader_is_maps_import(source.get_reader())
+
+
 def is_image_extracted_msl(source: Any) -> bool:
     """An ``.msl`` that ``msl.image_extract`` wrote from a process view."""
     if getattr(source, "format_name", "") != "msl":
@@ -130,11 +164,10 @@ def is_image_extracted_msl(source: Any) -> bool:
     return reader_is_image_extracted(source.get_reader())
 
 
-def _extracted_msl_vmas(source: Any) -> Optional[List[AlignmentVma]]:
-    if not is_image_extracted_msl(source):
-        return None
+def _vas_map_vmas(reader: Any) -> Optional[List[AlignmentVma]]:
+    """One :class:`AlignmentVma` per entry of *reader*'s effective VAS map."""
     from memdiver.msl.enums import RegionType
-    vas_map = source.get_reader().effective_vas_map()
+    vas_map = reader.effective_vas_map()
     if vas_map is None:
         return None
     file_types = {int(RegionType.IMAGE), int(RegionType.MAPPED_FILE)}
@@ -157,12 +190,15 @@ def is_minidump_module_msl(source: Any) -> bool:
     """
     if getattr(source, "format_name", "") != "msl":
         return False
+    return _has_minidump_modules(source.get_reader())
+
+
+def _has_minidump_modules(reader: Any) -> bool:
     from memdiver.msl.source_format import reader_is_minidump_import
-    reader = source.get_reader()
     return reader_is_minidump_import(reader) and bool(reader.collect_modules())
 
 
-def _minidump_msl_vmas(source: Any) -> Optional[List[AlignmentVma]]:
+def _minidump_msl_vmas(reader: Any) -> Optional[List[AlignmentVma]]:
     """One :class:`AlignmentVma` per committed region of a minidump ``.msl``.
 
     A region inside a module's ``[base, base + size)`` takes the module path; a
@@ -170,10 +206,9 @@ def _minidump_msl_vmas(source: Any) -> Optional[List[AlignmentVma]]:
     copy-on-write counts as writable (an image's not-yet-written ``.data``
     pages are ``PAGE_WRITECOPY``).
     """
-    if not is_minidump_module_msl(source):
+    if not _has_minidump_modules(reader):
         return None
     from memdiver.msl.enums import RegionType
-    reader = source.get_reader()
     modules = sorted((int(m.base_addr), int(m.base_addr) + int(m.module_size), str(m.path))
                      for m in reader.collect_modules())
     starts = [m[0] for m in modules]

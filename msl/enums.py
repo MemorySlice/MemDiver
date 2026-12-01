@@ -362,6 +362,11 @@ class TagStatus(Enum):
     CORRUPTED = "corrupted"           # tag mismatch — wrong key or tampering
     MISSING_KEY = "missing_key"       # encrypted, but no key/passphrase supplied
 
+    @property
+    def readable(self) -> bool:
+        """Plaintext or a verified decryption: the dump's bytes can be read."""
+        return self in (TagStatus.NOT_ENCRYPTED, TagStatus.VALID)
+
 
 class NodeKind(IntEnum):
     """POINTER_GRAPH node-kind discriminator (uint8).

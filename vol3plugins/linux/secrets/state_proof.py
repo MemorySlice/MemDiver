@@ -23,11 +23,13 @@ Functions
   own bytes, given ``find(needle) -> [position]``.
 * :func:`detail` -- the ``derived-state:<chain>:<encodings>; <n> hit(s)`` proof detail.
 * :class:`NeedleSweep` -- ``find`` for a known needle set by ONE pass over the memory (a
-  large pass: hundreds of candidates, each with its needles).
+  large pass: hundreds of candidates, each with its needles), stopping at a deadline.
+* :func:`deadline_passed` -- the deadline check (``time.monotonic``) a caller's pass uses.
 * :func:`schedule_is_consistent` -- a 176/208/240-byte blob that IS an AES schedule
   (FIPS-197 recurrence over its own bytes, natural or word-swapped).
 """
 import re
+import time
 
 AES_KEY_LENGTHS = (16, 24, 32)
 #: Whole-schedule lengths (recurrence mode) -> the key length they expand from.
@@ -41,6 +43,8 @@ SWEEP_PREFIX_BYTES = 8
 #: A pass with at least this many needles sweeps its memory once (~0.2 us/byte) instead of
 #: one ``bytes.find`` per needle (~0.2 ns/byte/needle).
 SWEEP_MIN_NEEDLES = 512
+#: :class:`NeedleSweep` checks its deadline every this many positions (~0.1 s).
+SWEEP_CHECK_BYTES = 1 << 19
 _NONZERO = re.compile(b"[^\\x00]")
 
 
@@ -131,6 +135,12 @@ def search(find, needles, own_start, own_length):
     return counts
 
 
+def deadline_passed(deadline, clock=None):
+    """Whether *deadline* (a ``clock()`` value, default ``time.monotonic``; None = never)
+    has passed: the clock of every deadline a derived-state pass is given."""
+    return deadline is not None and (clock or time.monotonic)() >= deadline
+
+
 def detail(chain, counts):
     """``derived-state:<chain>:<enc>[+<enc>...]; <n> hit(s)`` of :func:`search`'s counts."""
     return "%s:%s:%s; %d hit(s)" % (DERIVED_STATE, chain, "+".join(sorted(counts)),
@@ -145,34 +155,48 @@ class NeedleSweep(object):
     ``None`` for a needle it was not built with (or one shorter than SWEEP_PREFIX_BYTES):
     the caller falls back to its own find. Zero runs are skipped unless a needle starts
     with SWEEP_PREFIX_BYTES zero bytes.
+
+    *deadline* (a ``clock()`` value, default clock ``time.monotonic``) is checked every
+    SWEEP_CHECK_BYTES positions; once it passes the sweep stops and ``complete`` is False:
+    its hits are then partial, so a caller must not take a missing hit as an absence.
     """
 
-    def __init__(self, runs, needles, limit):
+    def __init__(self, runs, needles, limit, deadline=None, clock=None):
         self._groups = {}
         for needle in set(bytes(n) for n in needles):
             if len(needle) >= SWEEP_PREFIX_BYTES:
                 self._groups.setdefault(needle[:SWEEP_PREFIX_BYTES], []).append(needle)
         self._hits = dict((n, []) for group in self._groups.values() for n in group)
         self._limit = limit
+        self.complete = True
+        clock = clock or time.monotonic
         for start, data in runs:
-            self._sweep(start, data)
+            if not self._sweep(start, data, deadline, clock):
+                self.complete = False
+                break
 
     def find(self, needle):
         hits = self._hits.get(bytes(needle))
         return None if hits is None else list(hits)
 
-    def _sweep(self, start, data):
+    def _sweep(self, start, data, deadline=None, clock=time.monotonic):
+        """Sweep one run; False when *deadline* passed before it was finished."""
         width, groups, hits, limit = SWEEP_PREFIX_BYTES, self._groups, self._hits, self._limit
         zeros = bytes(width)
         skip_zeros = zeros not in groups
         position, end = 0, len(data) - width + 1
         while position < end:
-            window = data[position:position + width]
-            if skip_zeros and window == zeros:
-                nonzero = _NONZERO.search(data, position)
-                position = (nonzero.start() if nonzero else len(data)) - width + 1
-                continue
-            for needle in groups.get(window, ()):
-                if len(hits[needle]) < limit and data.startswith(needle, position):
-                    hits[needle].append(start + position)
-            position += 1
+            if deadline is not None and clock() >= deadline:
+                return False
+            stop = min(end, position + SWEEP_CHECK_BYTES)
+            while position < stop:
+                window = data[position:position + width]
+                if skip_zeros and window == zeros:
+                    nonzero = _NONZERO.search(data, position)
+                    position = (nonzero.start() if nonzero else len(data)) - width + 1
+                    continue
+                for needle in groups.get(window, ()):
+                    if len(hits[needle]) < limit and data.startswith(needle, position):
+                        hits[needle].append(start + position)
+                position += 1
+        return True

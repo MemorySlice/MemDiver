@@ -11,7 +11,8 @@
   \foreach \b [count=\c] in {7,6,5,4,3,2,1,0}
     \node[md tiny] at ({(\c - 0.5) * \mdCellW}, 0.75) {bit \b};
   \mdByteStrip{s}{0}{0}{0/md structural, 0/md structural, 0/md structural,
-    1/md structural, 0/md structural, 1/md structural, 0/md structural, 1/md key}
+    1/md structural, 0/md structural, 1/md structural, 0/md structural,
+    1/{md structural, md highlight}}  % the noscan flag: emphasis only, not a key
   % size class part
   \draw[md brace mirrored] ($(s-1.south west)+(0,-0.06)$) -- ($(s-7.south east)+(0,-0.06)$)
     node[midway, below=4pt, md label] (sc) {spanclass $\gg$ 1 = size class 10};

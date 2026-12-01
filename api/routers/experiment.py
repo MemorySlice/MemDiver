@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 
 from memdiver.api.dependencies import task_manager_or_503 as _task_manager_or_503
 from memdiver.api.models import MemoryOverrideFields
+from memdiver.api.routers._common import submit_job
 
 logger = logging.getLogger("memdiver.api.routers.experiment")
 
@@ -75,21 +76,12 @@ def run_experiment_endpoint(request: ExperimentRunRequest):
     # absent or broken capture extra is the same 412 the SPA renders as its
     # install notice (CapabilityError -> app-level handler), never a 500.
     _capture_orchestrator(request.tools)
-    params = request.model_dump()
-    # Hand the worker the same task_root pipeline_runner uses so it can
-    # derive ``<task_root>/<task_id>`` itself from ctx.task_id.
-    params["task_root"] = str(Path(manager.artifact_store.root))
-
-    record = manager.submit(
-        kind="experiment",
-        params=params,
-        runner_dotted="memdiver.app.pipeline.experiment_task_runner.run_experiment",
-        stage_names=["capture", "consensus", "verify"],
-    )
-    return ExperimentRunResponse(
-        task_id=record.task_id,
-        status=record.status.value,
-    )
+    # submit_job hands the worker the same task_root pipeline_runner uses, so
+    # it derives ``<task_root>/<task_id>`` itself from ctx.task_id.
+    return ExperimentRunResponse(**submit_job(
+        manager, "experiment",
+        "memdiver.app.pipeline.experiment_task_runner.run_experiment",
+        request.model_dump(), stage_names=["capture", "consensus", "verify"]))
 
 
 class CaptureRequest(BaseModel):

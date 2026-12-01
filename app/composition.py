@@ -53,12 +53,9 @@ from memdiver.core.key_material import (
 
 def raise_if_locked(source: object) -> None:
     """Raise ``EncryptedDumpLockedError`` when the source cannot be decrypted."""
-    from memdiver.core.service_errors import EncryptedDumpLockedError
-    from memdiver.core.service_result import KeyStatus
+    from memdiver.core.service_result import raise_if_source_locked
 
-    key = KeyStatus.from_source(source)
-    if not key.decrypted:
-        raise EncryptedDumpLockedError(key.hint)
+    raise_if_source_locked(source)
 
 
 # ── The compressed-capture guard (vol3 exec + vol3 synth) ─────────────

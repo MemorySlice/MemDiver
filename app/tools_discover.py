@@ -8,10 +8,19 @@ by default. The oracle checks candidates against evidence from
 the same member.
 
 The report gives each proof's address, length, source, oracle,
-and region rank when available. Group slots use region rank,
-offset, length, and key kind. Low-entropy proofs alone do not
+and region rank when available: one row per address and key
+bytes in a member, however many overlapping regions or sources
+proved it (``sources``; ``regions`` lists the region windows).
+Group slots use region rank, offset, length, and key kind, one
+per region window that proved the row. Low-entropy proofs alone do not
 produce a recovered verdict. Search limits and missing memory
-can lead to an inconclusive result.
+can lead to an inconclusive result. The budget is one wall-clock
+deadline per member that both sources share; keyscan runs first and
+stops at its share, so the differential sweep is never starved.
+
+Pointer propagation is on by default. Dumps that cannot propagate,
+such as native ``.msl`` slices (aligned by module and offset), are
+compared without it, with a coded warning, never refused.
 
 Optional plugin synthesis reserves one member for verification.
 It needs at least two other members with verified keys. It first
@@ -31,9 +40,11 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import (Any, Callable, Dict, List, Mapping, NamedTuple, Optional, Sequence, Set,
+                    Tuple)
 
 from memdiver.app.discover_pairing import PAIRING_POINTER_PATH, PAIRING_RANK
+from memdiver.app.tools_sibling_diff import PROPAGATION_SKIPPED
 from memdiver.engine.progress import raise_if_cancelled
 from memdiver.core.service_errors import invalid_input, CapabilityError, ErrorCategory
 from memdiver.core.service_result import ServiceResult
@@ -45,6 +56,9 @@ VERDICT_RECOVERED, VERDICT_NONE, VERDICT_INCONCLUSIVE = "recovered", "none_prove
 #: Ranked candidate regions taken from the differential (the sweep budget bounds the work).
 DEFAULT_TOP = 1000
 MIN_LEARNERS = 2
+#: keyscan's share of a member's budget when the differential sweep runs after it: the sweep
+#: keeps the whole deadline, so it gets at least the rest plus whatever keyscan leaves unused.
+KEYSCAN_BUDGET_SHARE = 0.5
 KIND_ENC, KIND_MAC, KIND_KEY = co.KIND_ENC, co.KIND_MAC, co.KIND_KEY
 #: The vault daemons whose page-cache sample ``suggest_format_oracle`` can recover.
 VAULT_DAEMONS = frozenset({"gocryptfs"})
@@ -75,6 +89,8 @@ class Differential:
     members: List[Member]
     info: Dict[str, Any]          # what the payload reports about the differential
     image: Optional[str] = None
+    #: Coded warnings (``{"code", "severity", "message", "details"}``) for the payload.
+    warnings: List[Dict[str, Any]] = field(default_factory=list)
 
 
 def _checked_sources(sources: Sequence[str]) -> Tuple[str, ...]:
@@ -93,24 +109,32 @@ def _image_differential(image_path: str, selector: Dict[str, Any],
     members = [Member(int(m["pid"]), str(m["view_path"]), m.get("comm"), int(m["pid"]))
                for m in payload["members"]]
     return Differential(_sweep_input(payload["candidates"], members),
-                        members, _diff_info(payload, "image"), payload["image"])
+                        members, _diff_info(payload, "image"), payload["image"],
+                        warnings=list(payload.get("warnings") or ()))
 
 
 def _dumps_differential(dump_paths: Sequence[str], align_by: str, propagate: bool,
                         top: int) -> Differential:
-    """The sibling-diff ranking and member VAs over N dumps (member id = dump index)."""
-    from memdiver.app import tools_sibling_diff as sd
+    """The sibling-diff ranking and member VAs over N dumps (member id = dump index).
+
+    Propagation is on by default, but the dumps may not support it (a native ``.msl``
+    aligns by module + offset): such a run proceeds WITHOUT it and says so in a
+    :data:`PROPAGATION_SKIPPED` warning rather than refusing valid dumps
+    (:func:`memdiver.app.tools_sibling_diff._rank_members`).
+    """
+    from memdiver.app.tools_sibling_diff import _rank_members
     from memdiver.core.image import sibling_diff as rules
     rules.validate_align_by(align_by)
     started = time.perf_counter()
-    cm = sd._build(list(dump_paths), align_by, "all", propagate)
     ids = list(range(len(dump_paths)))
-    index = rules.ShareClassIndex([[] for _ in ids])
-    rows = sd._labelled(sd._rank(cm, sd._non_invariant_classes()), cm, ids, index, False)
+    analysis = _rank_members(dump_paths, ids, align_by, "all", propagate, top)
     members = [Member(i, str(p), None, _view_pid(p)) for i, p in zip(ids, dump_paths)]
-    info = {"mode": "dumps", "alignment": cm.alignment_report.to_dict(),
-            "num_candidates": len(rows), "seconds": round(time.perf_counter() - started, 3)}
-    return Differential(_sweep_input(rows[:top], members), members, info)
+    info = {"mode": "dumps", "alignment": analysis["alignment"], "propagate": propagate,
+            "propagate_effective": analysis["propagate_effective"],
+            "num_candidates": analysis["num_candidates"],
+            "seconds": round(time.perf_counter() - started, 3)}
+    return Differential(_sweep_input(analysis["candidates"], members), members, info,
+                        warnings=analysis["warnings"])
 
 
 def _view_pid(path: Any) -> Optional[int]:
@@ -131,8 +155,11 @@ def _sweep_input(candidates: Sequence[Dict[str, Any]],
 
 
 def _diff_info(payload: Mapping[str, Any], mode: str) -> Dict[str, Any]:
+    """The differential payload's reported fields (``propagate`` / ``propagate_effective``
+    as every differential states them; its ``warnings`` go to :class:`Differential`)."""
     keep = ("image", "capture_id", "isf", "selector", "group", "regime", "frames",
-            "alignment", "num_candidates", "taxonomy_counts", "timings")
+            "propagate", "propagate_effective", "alignment", "num_candidates",
+            "taxonomy_counts", "timings")
     return {"mode": mode, **{k: payload[k] for k in keep if k in payload}}
 
 
@@ -263,12 +290,11 @@ def _keyscan_row(hit: Mapping[str, Any], pid: int,
 
 
 def _keyscan_member(runs: Sequence[Tuple[int, bytes]], pid: int,
-                    candidates: Sequence[Mapping[str, Any]], run: "_Run"
-                    ) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
-    """keyscan's proven keys within ``run.budget_s``; with ``run.chachapoly`` also its
-    unverified OpenSSH ChaCha halves paired and proven by packet residue
-    (``summary["chachapoly"]``, only when a pair exists)."""
-    deadline = None if run.budget_s is None else time.monotonic() + run.budget_s
+                    candidates: Sequence[Mapping[str, Any]], run: "_Run",
+                    deadline: Optional[float]) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
+    """keyscan's proven keys until the member's *deadline* (``time.monotonic()``; None =
+    unlimited); with ``run.chachapoly`` also its unverified OpenSSH ChaCha halves paired and
+    proven by packet residue (``summary["chachapoly"]``, only when a pair exists)."""
     hits, stats = _keyscan(runs, deadline)
     live = [h for h in hits if h["proof"] == "proven" and not h["test_vector"]]
     summary = {k: stats.get(k) for k in ("bytes_scanned", "bytes_total", "seconds",
@@ -314,9 +340,11 @@ def _key_kind(row: Mapping[str, Any]) -> str:
 
 def _merge_keyscan(proven: List[Dict[str, Any]], scanned: Sequence[Dict[str, Any]]) -> None:
     """Add keyscan rows; one at the VA of an existing proof with the same bytes joins it."""
+    at: Dict[Tuple[int, bytes], Dict[str, Any]] = {}
+    for p in proven:
+        at.setdefault((p["va"], p["_key"]), p)
     for row in scanned:
-        same = next((p for p in proven if p["va"] == row["va"] and p["_key"] == row["_key"]),
-                    None)
+        same = at.get((row["va"], row["_key"]))
         if same is not None:
             same["sources"].append(SOURCE_KEYSCAN)
             same.setdefault("keyscan_detail", row["detail"])
@@ -333,13 +361,16 @@ def _annotate(proven: List[Dict[str, Any]]) -> None:
     the shortest proven prefix at the same address.
     """
     from memdiver.vol3plugins.memdiver.keyscan import fingerprint
+    by_va: Dict[int, List[Dict[str, Any]]] = {}
+    for row in proven:
+        by_va.setdefault(row["va"], []).append(row)
     for row in proven:
         row["key_kind"] = _key_kind(row)
         stored = fingerprint(row["_key"])
         row["fingerprint"] = row.pop("fingerprint_natural", None) or stored
         if row["fingerprint"] != stored:
             row["fingerprint_stored"] = stored
-        shorter = [p for p in proven if p["va"] == row["va"] and p["length"] < row["length"]
+        shorter = [p for p in by_va[row["va"]] if p["length"] < row["length"]
                    and row["_key"].startswith(p["_key"])]
         row["schedule_of"] = min(shorter, key=lambda p: p["length"])["role"] if shorter else None
 
@@ -366,10 +397,12 @@ def _keys_of(member: Mapping[str, Any]) -> List[Dict[str, Any]]:
 # --------------------------------------------------------------------------- group
 
 
-def _slot(row: Mapping[str, Any]) -> Optional[Tuple[int, int, int, str]]:
-    if row.get("rank") is None:
-        return None
-    return int(row["rank"]), int(row["offset"]), int(row["length"]), str(row["key_kind"])
+def _slots(row: Mapping[str, Any]) -> List[Tuple[int, int, int, str]]:
+    """The row's ``(rank, offset, length, key kind)`` slots: one per candidate-region window
+    that proved its bytes at its address (:func:`co.proof_sites`), first one first."""
+    slots = [(int(site["rank"]), int(site["offset"]), int(row["length"]), str(row["key_kind"]))
+             for site in co.proof_sites(row)]
+    return list(dict.fromkeys(slots))
 
 
 def key_slots(members: Sequence[Mapping[str, Any]]) -> List[Dict[str, Any]]:
@@ -377,8 +410,7 @@ def key_slots(members: Sequence[Mapping[str, Any]]) -> List[Dict[str, Any]]:
     slots: Dict[Tuple[int, int, int, str], Dict[int, Dict[str, Any]]] = {}
     for member in members:
         for row in _keys_of(member):
-            slot = _slot(row)
-            if slot is not None:
+            for slot in _slots(row):
                 slots.setdefault(slot, {}).setdefault(int(member["pid"]), row)
     out = []
     for slot in sorted(slots):
@@ -416,6 +448,26 @@ def group_verdict(members: Sequence[Mapping[str, Any]]) -> Tuple[str, str]:
         return VERDICT_INCONCLUSIVE, ("nothing proven, and no candidate window was tested in "
                                       "any member (regions usable per member: %s)" % usable)
     return VERDICT_NONE, "every window was verified and none was proven"
+
+
+def _proven_by(members: Sequence[Mapping[str, Any]]) -> List[str]:
+    """The oracles that proved the members' keys, first proof first: each key row's chain,
+    with ``+<kind>`` when the oracle that proved it is another kind (a keyscan
+    ``chacha20-poly1305`` pair proven by packet residue). Empty when nothing was proven;
+    ``oracle.chains`` stays the configured chains."""
+    labels: Dict[str, None] = {}
+    for member in members:
+        for row in _keys_of(member):
+            labels[_proof_label(row)] = None
+    return list(labels)
+
+
+def _proof_label(row: Mapping[str, Any]) -> str:
+    chain = str(row.get("chain") or "?")
+    kind = (row.get("oracle") or {}).get("kind")
+    if chain.startswith("ks:") and kind == co.PACKET_RESIDUE:
+        return "%s+%s" % (chain, kind)
+    return chain
 
 
 def _windows_tested(member: Mapping[str, Any]) -> int:
@@ -504,12 +556,15 @@ def _wire_labels_and_oracles(members: Sequence[Dict[str, Any]], slots: Sequence[
     for member in members:
         for row in member["proven"]:
             row["oracle"] = _row_oracle(row, choice)
+    first: Dict[Tuple[int, int, int, str], Mapping[str, Any]] = {}
+    for member in members:
+        for slot_key, row in _first_row_by_slot(member).items():
+            first.setdefault(slot_key, row)
     label = _Labeller()
     for slot in slots:
         slot["label"] = label(slot["key_kind"])
-        first = next((row for member in members for row in _keys_of(member)
-                      if _slot(row) == _slot_of(slot)), None)
-        slot["oracle"] = None if first is None else first["oracle"]
+        row = first.get(_slot_of(slot))
+        slot["oracle"] = None if row is None else row["oracle"]
 
 
 def _residue_chains(choice: OracleChoice) -> List[co.Chain]:
@@ -533,11 +588,12 @@ def synthesis_entries(learners: Sequence[Mapping[str, Any]], slots: Sequence[Dic
     """One labelled entry per slot proven in EVERY learner (low-entropy slots left out)."""
     entries, left_out, label = [], [], _Labeller()
     pids = {int(m["pid"]) for m in learners}
+    first = [_first_row_by_slot(m) for m in learners]
     for slot in slots:
         if not pids <= set(slot["pids"]) or slot["low_entropy"]:
             left_out.append(slot["slot"])
             continue
-        rows = [next(r for r in _keys_of(m) if _slot(r) == _slot_of(slot)) for m in learners]
+        rows = [by_slot[_slot_of(slot)] for by_slot in first]
         entries.append({"label": label(slot["key_kind"]), "slot": slot["slot"],
                         "_keys": [r["_key"].hex() for r in rows],
                         "oracle": _entry_oracle(rows[0], choice)})
@@ -546,6 +602,16 @@ def synthesis_entries(learners: Sequence[Mapping[str, Any]], slots: Sequence[Dic
 
 def _slot_of(slot: Mapping[str, Any]) -> Tuple[int, int, int, str]:
     return slot["rank"], slot["offset"], slot["length"], slot["key_kind"]
+
+
+def _first_row_by_slot(member: Mapping[str, Any]
+                       ) -> Dict[Tuple[int, int, int, str], Mapping[str, Any]]:
+    """The member's first key row in each slot (one pass: a member may hold many proofs)."""
+    first: Dict[Tuple[int, int, int, str], Mapping[str, Any]] = {}
+    for row in _keys_of(member):
+        for slot in _slots(row):
+            first.setdefault(slot, row)
+    return first
 
 
 def _synth_call(entries: Sequence[Dict[str, Any]], learners: Sequence[Mapping[str, Any]],
@@ -558,7 +624,12 @@ def _synth_call(entries: Sequence[Dict[str, Any]], learners: Sequence[Mapping[st
     kwargs: Dict[str, Any] = dict(options, dump_paths=[m["path"] for m in learners],
                                   name=name, locator=vol3_synth.LOCATOR_AUTO)
     if held_out.get("process_pid") is not None:
-        kwargs["prove_pids"] = [held_out["process_pid"]]
+        if kwargs.get("full_image"):   # sliced image members: verify the held-out pid there only
+            kwargs.setdefault("pid", held_out["process_pid"])
+        else:
+            kwargs["prove_pids"] = [held_out["process_pid"]]
+    elif held_out.get("path"):  # N dumps: run the plugin on the held-out dump itself
+        kwargs["prove_paths"] = [held_out["path"]]
     if len(entries) == 1 and not labelled:
         oracle = entries[0]["oracle"]
         kwargs.update(key_hex=list(entries[0]["_keys"]), key_label=entries[0]["label"],
@@ -569,6 +640,20 @@ def _synth_call(entries: Sequence[Dict[str, Any]], learners: Sequence[Mapping[st
         kwargs["keys"] = [{"label": e["label"], "key_hex": list(e["_keys"]),
                            "oracles": [e["oracle"]]} for e in entries]
     return vol3_synth.synthesize_vol3_plugin(**kwargs)
+
+
+def _image_synth_options(diff: Differential,
+                         synth_options: Optional[Mapping[str, Any]]) -> Dict[str, Any]:
+    """*synth_options*, plus ``full_image`` = the differential's image when its members are
+    slices extracted from it (Windows ``.msl``), not ``.mdview`` views: the held-out pid is
+    then proven in that image (``_synth_call`` passes it as the image's ``pid``), which
+    slices alone cannot name."""
+    options = dict(synth_options or {})
+    sliced = diff.image is not None and not all(
+        str(m.path).endswith(".mdview") for m in diff.members)
+    if sliced and not options.get("full_image"):
+        options["full_image"] = str(diff.image)
+    return options
 
 
 def _synthesize(members: Sequence[Mapping[str, Any]], slots: Sequence[Dict[str, Any]],
@@ -663,7 +748,7 @@ def _after_rank_refusal(run: _SynthRun, choice: OracleChoice,
 @dataclass
 class _PointerEntries:
     """The pointer-path pairing's synthesis entries, its summary, and whether they must
-    synthesize as labelled keys (a heap-bounded pairing)."""
+    synthesize as labelled keys (a heap-bounded or thread-rooted pairing)."""
 
     entries: List[Dict[str, Any]]
     summary: Dict[str, Any]
@@ -681,38 +766,107 @@ def _pointer_path_entries(learners: Sequence[Mapping[str, Any]], choice: OracleC
     return _PointerEntries(entries, pairing.summary(), bounded)
 
 
+class _PointerStage(NamedTuple):
+    """One stage of the pointer-path precedence."""
+
+    key: str                       # where a slot-less stage's summary goes in the result
+    label: str                     # its name in a refusal's reasons
+    pairing: str                   # its ``discover_pairing`` function
+    labelled: bool                 # its slots synthesize as labelled keys
+    opener: Optional[str] = None   # the ``LearnerPool`` opener it reads the learners by
+
+
+#: The precedence ``vol3 synthesize`` learns each label by (heap-bounded, window
+#: module-rooted, value-rooted, thread-rooted: its ``with_window_thread_fallback``).
+POINTER_STAGES = (
+    _PointerStage("heap_bounded", "heap-bounded", "windows_bounded_pairing", True),
+    _PointerStage("module_window", "module-rooted", "pointer_pairing", False, "member"),
+    _PointerStage("value", "value-rooted", "value_pairing", True, "member"),
+    _PointerStage("thread", "thread-rooted", "thread_pairing", True, "thread_member"))
+#: The stage whose result leads when no stage pairs: its summary is the pairing's top level.
+FALLBACK_STAGE = "module_window"
+
+
 def _pointer_pairing(learners: Sequence[Mapping[str, Any]],
                      is_cancelled: Optional[Callable[[], bool]]) -> Tuple[Any, bool]:
-    """Try Windows heap-bounded pairing and then window-based paths.
+    """Pair by the precedence ``vol3 synthesize`` learns each label by: Windows heap-bounded
+    paths, then window module-rooted paths, then value-rooted (static-data tag) paths, then
+    thread-rooted paths (its ``with_window_thread_fallback``). Like the synthesizer's per-label precedence, each
+    later stage pairs only the keys no earlier stage paired, so one key can be reached by a
+    static anchor and the other by a thread stack.
 
-    Return the pairing and whether the heap-bounded stage produced it.
-    If that stage ran without slots, include its summary with the
-    window-based result.
+    Return the pairing (the first stage with slots, later stages' slots appended; without
+    any, the window pairing) and whether it must synthesize as labelled keys (any slot not
+    from the window stage). A stage that ran without slots leaves its summary on the result
+    (``heap_bounded`` / ``module_window`` / ``value`` / ``thread``).
     """
-    from memdiver.app.discover_pairing import pointer_pairing, windows_bounded_pairing
+    from memdiver.app import discover_pairing as dp
     from memdiver.engine.pointer_paths import ROOT_MODULE_WINDOW
-    bounded = windows_bounded_pairing(learners, _keys_of, is_cancelled=is_cancelled)
-    if bounded is not None and bounded.slots:
-        return bounded, True
-    pairing = pointer_pairing(learners, _keys_of, is_cancelled=is_cancelled)
-    if bounded is not None:
-        if pairing.slots:
-            pairing.info["root_kind"] = ROOT_MODULE_WINDOW
-        pairing.info["heap_bounded"] = bounded.summary()
-    return pairing, False
+    paired: Set[str] = set()
+
+    def rows_of(member: Mapping[str, Any]) -> List[Dict[str, Any]]:
+        return [r for r in _keys_of(member) if r["key_id"] not in paired]
+    result, labelled, failed = None, False, {}
+    with dp.LearnerPool() as pool:
+        for stage in POINTER_STAGES:
+            if result is not None and not all(rows_of(m) for m in learners):
+                break
+            opener = getattr(pool, stage.opener) if stage.opener else None
+            pairing = getattr(dp, stage.pairing)(learners, rows_of, opener=opener,
+                                                 is_cancelled=is_cancelled)
+            if pairing is None:      # heap-bounded: some learner has no parsed Windows heap
+                continue
+            if not pairing.slots:
+                failed[stage.key] = pairing
+                continue
+            paired.update(n.row["key_id"] for s in pairing.slots for n in s.nodes + s.peers)
+            if result is None:
+                result, labelled = pairing, stage.labelled
+                if stage.key == FALLBACK_STAGE and "heap_bounded" in failed:
+                    result.info["root_kind"] = ROOT_MODULE_WINDOW
+            else:
+                _append_stage(result, stage.key, pairing)
+                labelled = True
+    if result is None:
+        result = failed.pop(FALLBACK_STAGE)
+    for name, pairing in failed.items():
+        result.info[name] = pairing.summary()
+    return result, labelled
+
+
+def _append_stage(result: Any, name: str, pairing: Any) -> None:
+    """Add a later precedence stage's slots (and its summary under *name*) to *result*."""
+    result.slots.extend(pairing.slots)
+    result.refused.extend(pairing.refused)
+    result.info[name] = pairing.summary()
 
 
 def _no_slot_refusal(held: Mapping[str, Any], learners: Sequence[Mapping[str, Any]],
                      left_out: List[str], pointer: Mapping[str, Any]) -> Dict[str, Any]:
     """No rank slot and no pointer-path slot: ``no_common_key`` (rank's refusal, with the
-    pointer-path summary), or the pointer pairing's named ambiguity when it refused one."""
+    pointer-path summary and every pointer stage's reason), or the pointer pairing's named
+    ambiguity when it refused one."""
     from memdiver.app.discover_pairing import AMBIGUOUS
     code, reason = "discover.no_common_key", "no key slot is proven in every learner"
+    stages = _pointer_path_reasons(pointer)
     if pointer.get("refused"):
         code, reason = AMBIGUOUS, "%s; pointer-path pairing: %s" % (
             reason, pointer["refused"][0]["reason"])
+    elif stages:
+        reason = "%s; %s" % (reason, stages)
     return _refusal(code, reason, held_out=held["pid"], learners=[m["pid"] for m in learners],
                     left_out=left_out, pointer_path=dict(pointer))
+
+
+def _pointer_path_reasons(pointer: Mapping[str, Any]) -> str:
+    """Why each pointer-path stage found no slot, in precedence order (heap-bounded,
+    window module-rooted, value-rooted, thread-rooted), as one line for a refusal."""
+    parts = []
+    for stage in POINTER_STAGES:
+        info = pointer if stage.key == FALLBACK_STAGE else pointer.get(stage.key)
+        if isinstance(info, Mapping) and info.get("reason"):
+            parts.append("%s: %s" % (stage.label, info["reason"]))
+    return "; ".join(parts)
 
 
 # --------------------------------------------------------------------------- entry point
@@ -723,14 +877,33 @@ def _report(on_progress: Progress, fraction: float, message: str) -> None:
         on_progress(max(0.0, min(1.0, fraction)), message)
 
 
+def _keyscan_deadline(started: float, run: "_Run") -> Optional[float]:
+    """keyscan's deadline: the member's whole budget, or its share of it when the
+    differential sweep runs after it (None = unbounded)."""
+    if run.budget_s is None:
+        return None
+    sweeps = run.plan is not None     # the plan exists only with the differential source
+    return started + run.budget_s * (KEYSCAN_BUDGET_SHARE if sweeps else 1.0)
+
+
 def _sweep_one(member: Member, run: "_Run") -> Dict[str, Any]:
+    """Both sources over one member, within ONE deadline (``run.budget_s`` from the start).
+
+    keyscan goes first: one bounded linear scan, so the open-ended differential chains
+    cannot starve it; the differential sweep gets what is left of the same budget. When
+    both run, keyscan stops at its share (:data:`KEYSCAN_BUDGET_SHARE`) so it cannot starve
+    the sweep either.
+    """
+    started = time.monotonic()
+    deadline = None if run.budget_s is None else started + run.budget_s
     runs = _member_runs(member.path)
     candidates = run.diff.rows["candidates"]
-    one = {"candidates": candidates, "members": [{"pid": member.pid}]}
-    swept = (co.candidate_sweep(one, {member.pid: runs}, run.plan)["members"][0] if run.plan
-             else {"pid": member.pid, "proven": []})
-    scanned, stats = (_keyscan_member(runs, member.pid, candidates, run)
+    scanned, stats = (_keyscan_member(runs, member.pid, candidates, run,
+                                      _keyscan_deadline(started, run))
                       if SOURCE_KEYSCAN in run.sources else (None, None))
+    one = {"candidates": candidates, "members": [{"pid": member.pid}]}
+    swept = (co.candidate_sweep(one, {member.pid: runs}, run.plan, deadline=deadline)
+             ["members"][0] if run.plan else {"pid": member.pid, "proven": []})
     return _member_report(member, swept, scanned, stats)
 
 
@@ -751,6 +924,7 @@ class _Run:
     choice: OracleChoice
     plan: Optional[co.SweepPlan]
     sources: Tuple[str, ...]
+    #: One wall-clock deadline per member, shared by keyscan and the differential sweep.
     budget_s: Optional[float]
     #: keyscan's OpenSSH ChaCha halves proven by packet residue (off only with residue=False).
     chachapoly: bool = True
@@ -773,7 +947,8 @@ def _resolve(diff: Differential, sources: Tuple[str, ...], oracle: Dict[str, Any
 
 
 def _budget(budget_s: Optional[float]) -> Optional[float]:
-    """Seconds per member; None / <= 0 / inf = unlimited (``make_plan``'s rule)."""
+    """Wall-clock seconds per member (both sources); None / <= 0 / inf = unlimited
+    (``make_plan``'s rule)."""
     return None if budget_s is None or budget_s <= 0 or budget_s == float("inf") else float(budget_s)
 
 
@@ -852,8 +1027,12 @@ def discover_keys_result(
     For dumps, the member identifier is the zero-based dump index.
     Select differential windows, keyscan, or both in ``sources``.
     Set the oracle kind and parameters explicitly or use the
-    suggestion for the first member. The search budget is per member.
+    suggestion for the first member. ``budget_s`` is one wall-clock
+    deadline per member, shared by both sources (keyscan first, up to
+    its share ``KEYSCAN_BUDGET_SHARE``; the sweep gets the rest).
     Use ``include_keys`` to include key bytes as hex in the report.
+    Dumps that cannot propagate (a native ``.msl``) run without it
+    and the payload's ``warnings`` say so (``discover.propagation_skipped``).
 
     Set ``synthesize`` to build a Volatility plugin from the shared
     verified slots. ``hold_out`` selects a member by identifier or by
@@ -871,7 +1050,9 @@ def discover_keys_result(
         image_path, dump_paths,
         {"isf": isf, "comm": comm, "pids": pids, "group": group,
          "include_parent": include_parent},
-        {"top": top, "align_by": align_by, "propagate": propagate, "case_dir": case_dir})
+        {"top": top, "align_by": align_by, "propagate": propagate, "case_dir": case_dir,
+         "symbol_dirs": list((synth_options or {}).get("symbol_dirs") or ()),
+         "threads": synthesize})
     raise_if_cancelled(is_cancelled)
     run = _resolve(diff, chosen, {
         "kind": oracle_kind, "params": oracle_params, "sample_path": oracle_sample_path,
@@ -889,13 +1070,16 @@ def discover_keys_result(
         raise_if_cancelled(is_cancelled)
         _report(on_progress, 0.9, "synthesis")
         synthesis = _synthesize(members, slots, run.choice, synth_name, hold_out,
-                                dict(synth_options or {}, is_cancelled=is_cancelled))
+                                dict(_image_synth_options(diff, synth_options),
+                                     is_cancelled=is_cancelled))
     _redact(members, include_keys)
     _report(on_progress, 1.0, "done")
     return ServiceResult.ok({
-        "differential": diff.info, "sources": list(chosen), "oracle": run.choice.info,
+        "differential": diff.info, "warnings": list(diff.warnings),
+        "sources": list(chosen), "oracle": run.choice.info,
         "plan": run.plan.to_dict() if run.plan else None, "members": members,
         "slot_agreement": agreement, "key_slots": slots, "verdict": verdict, "verdict_reason": why,
+        "proven_by": _proven_by(members),
         "synthesis": synthesis, "seconds": round(time.perf_counter() - started, 3)})
 
 

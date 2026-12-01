@@ -6,7 +6,8 @@ Tool defaults come from the shared analysis services.
 import json
 from typing import Any, Dict, List, Optional
 
-from memdiver.app import goheap_reduce, tools_pipeline_run, tools_pipeline_windows
+from memdiver.app import (goheap_reduce, tools_pipeline_android, tools_pipeline_run,
+                          tools_pipeline_windows)
 # Same reason again: the pcap verification resource default is the app
 # layer's constant, so the MCP spelling cannot drift from the producer's.
 from memdiver.app.tools_pipeline import DEFAULT_RESOURCE_TYPE
@@ -19,6 +20,7 @@ from memdiver.app.vocabulary import (
     HeapPolicyName,
     PipelineAllocatorName,
     PipelineMethodName,
+    ScudoAllocatorName,
     WinHeapAllocatorName,
 )
 # The pinned per-side neighborhood width, imported (never re-literalled) so
@@ -326,6 +328,7 @@ def register(mcp, ctx: ToolContext) -> None:
         oracle_kind: Optional[str] = None,
         oracle_sample_path: Optional[str] = None,
         oracle_params: Optional[Dict[str, Any]] = None,
+        oracle_samples: Optional[List[Optional[str]]] = None,
         pcap_path: Optional[str] = None,
         tls_client_random: Optional[str] = None,
         pcap_max_records: Optional[int] = None,
@@ -336,21 +339,28 @@ def register(mcp, ctx: ToolContext) -> None:
         escalate: Optional[bool] = None, escalate_oracle_budget: Optional[int] = None,
         expected_keys: Optional[int] = None,
         nsweep_n_values: Optional[List[int]] = None,
-        emit: Optional[bool] = None, emit_template: str = "anchor",
+        emit: Optional[bool] = None, emit_template: str = "auto",
         plugin_name: str = "memdiver_plugin", hit_index: int = 0,
         variance_threshold: Optional[float] = None, min_static_ratio: float = 0.3,
         region_filter: Optional[str] = None,
         force_memory: bool = False, mixed_ok: bool = False,
         method: PipelineMethodName = "auto",
         heap_allocator: WinHeapAllocatorName = "auto",
+        key_file: Optional[str] = None, passphrase: Optional[str] = None,
+        kem_key_file: Optional[str] = None,
     ) -> str:
         """Run the analysis pipeline and save its artifacts.
 
         Supply exactly one oracle source: a script, a built-in format
         oracle, or a packet capture. Optional stages include escalation,
-        N-sweep, and plugin generation. The proven plugin template
-        requires a first-party format oracle. An unavailable template
-        is reported under ``emit.refusal``.
+        N-sweep, and plugin generation. ``emit_template="auto"`` (default)
+        emits the proven plugin (format oracle inside, one key per dump) when
+        the run allows it, else the anchor plugin with the reason under
+        ``emit.fallback`` and in ``warnings``; ``"proven"`` reports an
+        unavailable plugin under ``emit.refusal``; ``"anchor"`` never embeds an
+        oracle. ``oracle_samples`` (one path or null per dump, format oracles
+        only) gives each dump its own sample; ``emit.keys`` names the proof
+        each dump's key got.
 
         Left unset, escalation and the plugin (``emit``) are on for the
         positional method (``escalate=False`` / ``emit=False`` turn them off).
@@ -368,22 +378,30 @@ def register(mcp, ctx: ToolContext) -> None:
         ``escalate_oracle_budget``).
 
         ``method="windows_heap"`` reduces Windows process dumps by heap block
-        (first dump = reference; ``heap_allocator`` hints the parser) and
-        ``method="go_heap"`` Go process dumps by heap slot, instead of a
-        positional consensus: they refuse N-sweep, region filter, reduce
+        (first dump = reference; ``heap_allocator`` hints the parser),
+        ``method="go_heap"`` Go process dumps by heap slot and
+        ``method="scudo"`` Android Scudo process dumps by heap chunk, instead
+        of a positional consensus: they refuse N-sweep, region filter, reduce
         knobs, an explicit ``escalate=true``, ``emit=true`` and plugin options
         (the REST refusal codes and messages), and with them unset run without
         escalation or a plugin. ``method="auto"`` (the default) picks the
         method from the dumps (positional whenever a positional-only option is
         given); the result's ``method_effective`` / ``method_source`` /
-        ``method_reason`` say which and why, and ``suggest_pipeline_method``
+        ``method_reason`` say which and why (``method_reason_code`` /
+        ``method_reason_params``: the reason, structured), and ``suggest_pipeline_method``
         shows the choice without running.
+
+        ``key_file`` / ``passphrase`` / ``kem_key_file`` decrypt an encrypted
+        ``.msl`` cohort (method probe, reduction, brute force, N-sweep, proven
+        plugin); without them such a cohort is refused as
+        ``encrypted_dump_locked``. No secret is echoed in the result.
         """
         return json.dumps(tools_pipeline_run.pipeline_run(
             dump_paths=dump_paths, output_dir=output_dir,
             oracle_path=oracle_path, oracle_config=oracle_config,
             oracle_config_path=oracle_config_path, oracle_kind=oracle_kind,
             oracle_sample_path=oracle_sample_path, oracle_params=oracle_params,
+            oracle_samples=oracle_samples,
             pcap_path=pcap_path, tls_client_random=tls_client_random,
             pcap_max_records=pcap_max_records, pcap_max_challenges=pcap_max_challenges,
             reduce_kwargs=reduce_kwargs, key_sizes=tuple(key_sizes or (32,)),
@@ -395,6 +413,7 @@ def register(mcp, ctx: ToolContext) -> None:
             variance_threshold=variance_threshold, min_static_ratio=min_static_ratio,
             region_filter=region_filter, force_memory=force_memory, mixed_ok=mixed_ok,
             method=method, heap_allocator=heap_allocator,
+            key_file=key_file, passphrase=passphrase, kem_key_file=kem_key_file,
         ))
 
     @mcp.tool()
@@ -457,14 +476,54 @@ def register(mcp, ctx: ToolContext) -> None:
         ))
 
     @mcp.tool()
-    def suggest_pipeline_method(dump_paths: List[str]) -> str:
+    def search_reduce_scudo(
+        dump_paths: List[str], reference_path: str, output_dir: str,
+        key_sizes: Optional[List[int]] = None,
+        key_file: Optional[str] = None, passphrase: Optional[str] = None,
+        kem_key_file: Optional[str] = None,
+        allocator: ScudoAllocatorName = "auto",
+        mixed_ok: bool = False,
+        force_memory: Optional[bool] = None,
+    ) -> str:
+        """Reduce Android Scudo process dumps to brute-force candidates by heap chunk.
+
+        Scudo re-places every chunk each run, so primary chunks are paired
+        across ``dump_paths`` (>= 2 native ``.msl``) by signature and
+        pointer-masked content, and every chunk of ``reference_path`` (one of
+        them) gets a verdict. The kept chunks are written as
+        ``output_dir/candidates.json`` in the reference's ``vas`` view -- the
+        file ``brute_force`` reads with that reference. The result carries the
+        verdict ``funnel`` and ``diagnostics``. ``allocator`` ``auto`` requires
+        the reference heap to be detected as Scudo, ``scudo`` forces the path.
+        ``force_memory`` None skips the memory-budget check.
+        """
+        return json.dumps(tools_pipeline_android.search_reduce_android(
+            dump_paths=dump_paths, reference_path=reference_path,
+            output_dir=output_dir, key_sizes=tuple(key_sizes or (32,)),
+            key_file=key_file, passphrase=passphrase, kem_key_file=kem_key_file,
+            allocator=allocator, mixed_ok=mixed_ok, force_memory=force_memory,
+        ))
+
+    @mcp.tool()
+    def suggest_pipeline_method(
+        dump_paths: List[str], key_file: Optional[str] = None,
+        passphrase: Optional[str] = None, kem_key_file: Optional[str] = None,
+    ) -> str:
         """Show the method ``pipeline_run(method="auto")`` picks for these dumps.
 
         ``windows_heap`` when every dump (>= 2) is a native ``.msl`` of a
         Windows process whose segment / NT heap parses with at least one
         block; ``go_heap`` for a Go process cohort whose reference has a
-        validated Go heap and readable runtime metadata; otherwise
-        ``positional``. Returns ``method``, ``reason`` and a per-dump probe.
-        Read-only and informational.
+        validated Go heap and readable runtime metadata; ``scudo`` for a
+        readable cohort whose dumps all name an ``[anon:scudo:primary]``
+        mapping and whose reference heap is detected as Scudo; otherwise
+        ``positional``. Returns ``method``, ``reason`` (English),
+        ``reason_code`` / ``reason_params`` (structured) and a per-dump probe.
+        Read-only and informational. ``key_file`` / ``passphrase`` /
+        ``kem_key_file`` decrypt an encrypted ``.msl`` cohort (``pipeline_run``'s
+        inputs), so the hint names the keyed run's method instead of
+        ``positional`` (``method.encrypted``).
         """
-        return json.dumps(tools_pipeline_windows.suggest_pipeline_method(dump_paths))
+        return json.dumps(tools_pipeline_windows.suggest_pipeline_method(
+            dump_paths, key_file=key_file, passphrase=passphrase,
+            kem_key_file=kem_key_file))

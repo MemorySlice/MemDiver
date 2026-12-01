@@ -23,3 +23,37 @@ committed under `docs/_static/figures/<section>/`, so the docs build needs no La
    source, or an SVG is not referenced from any page.
 
 New sections need their name added to `SECTIONS` in the script.
+
+## Visual language: one meaning, one style
+
+Every figure uses the shared styles of `memdiver-figures.sty` for the meaning
+they are named after, and for nothing else. Never pick a style for its colour;
+for plain emphasis use `md highlight`. Each legend entry must name the style
+the figure actually draws.
+
+| Style | Look | Means (only this) |
+|---|---|---|
+| `md dumpA` / `md dumpB` / `md dumpC` | blue / orange / purple row tint | dump 0 (reference) / dump 1 / dump 2 |
+| `md invariant` | grey | variance 0 |
+| `md structural` | blue | structural field or bits |
+| `md pointer` | purple, purple border | a pointer word |
+| `md key` | vermillion, vermillion border | key bytes / key candidate (varies per run) |
+| `md meta` | yellow | allocator- or runtime-specific: a header, metadata |
+| `md user` | sky | allocator user data (a live block) |
+| `md freed` | grey dots | freed or unused bytes (free slot, padding) |
+| `md freed key` | dots, vermillion border | a freed slot holding a key copy |
+| `md kept` | green, green border | kept by the reduction (the only green fill) |
+| `md dropped` | vermillion hatch | dropped by the reduction |
+| `md paired` | double border | pairing status: paired |
+| `md ambiguous` | dotted border | pairing status: ambiguous |
+| `md missing` | dashed grey border | pairing status: missing, never compared |
+| `md highlight` | heavy black border | neutral emphasis; the label says why |
+| `md good link` / `md bad link` | green line / dashed vermillion line | the right match or route / the wrong comparison |
+
+The pairing styles and `md highlight` are borders only, so they combine with a
+content fill (`md key, md paired`; `md user, md highlight`). Box tints in
+flow and structure diagrams follow the same table (a light yellow box is
+allocator- or runtime-specific, a sky box live data, a vermillion one a key);
+any other box stays white.
+Words are never hyphenated (`\hyphenpenalty=10000` in the style): widen a node
+instead.

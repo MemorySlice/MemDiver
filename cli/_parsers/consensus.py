@@ -54,16 +54,20 @@ def add_consensus_parsers(sub) -> None:
     cb = sub.add_parser(
         "consensus-begin",
         help="Create a new consensus session on disk (generic Welford, or "
-             "Android Scudo / Windows heap / Go heap collect)",
+             "a heap collect session: auto-picked, Android Scudo, Windows "
+             "heap or Go heap)",
     )
     cb.add_argument("--state", required=True, help="Path to session state JSON")
     cb.add_argument("--size", type=int, default=None,
                     help="Consensus width in bytes (generic/Welford pipeline). "
-                         "Omit and pass --allocator scudo/auto for the Android "
-                         "Scudo pipeline, --allocator windows_heap for the "
-                         "Windows heap pipeline or --allocator go_heap for the "
-                         "Go heap pipeline; mutually exclusive with "
-                         "--allocator scudo / windows_heap / go_heap.")
+                         "Omit and pass --allocator auto to pick the heap "
+                         "method (Windows heap, Go heap, or Scudo) from the "
+                         "collected dumps at search-reduce time, --allocator "
+                         "scudo for the Android Scudo pipeline, --allocator "
+                         "windows_heap for the Windows heap pipeline or "
+                         "--allocator go_heap for the Go heap pipeline; "
+                         "mutually exclusive with --allocator scudo / "
+                         "windows_heap / go_heap.")
     cb.add_argument("dumps", nargs="*",
                     help="Optional dumps the session will be fed: their "
                          "experiment cohort is recorded and enforced by "
@@ -75,10 +79,10 @@ def add_consensus_parsers(sub) -> None:
         help_text="With --size: heap allocator whose per-dump projections feed "
                   f"search-reduce ({', '.join(SEARCH_REDUCE_ALLOCATOR_CHOICES)}; "
                   "default auto). "
-                  "Without --size: selects the Android Scudo pipeline, where "
-                  "'scudo' forces it and 'auto' defers to memdiver's allocator "
-                  "detection on the reference dump at search-reduce time and "
-                  "requires Scudo; 'windows_heap' selects the Windows heap-block "
+                  "Without --size: 'auto' picks the heap method (Windows heap, "
+                  "Go heap, or Scudo) from the collected dumps at search-reduce "
+                  "time; 'scudo' forces the Android Scudo pipeline; "
+                  "'windows_heap' selects the Windows heap-block "
                   "pipeline (segment / NT heap blocks paired across processes); "
                   "'go_heap' selects the Go heap-slot pipeline (Go heap slots "
                   "paired by span across processes). 'scudo' / 'windows_heap' / "

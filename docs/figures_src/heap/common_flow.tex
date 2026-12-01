@@ -8,9 +8,10 @@
 \begin{document}
 \begin{tikzpicture}[
     fstep/.style={md box, minimum height=1.25cm, text width=2.75cm, font=\sffamily\footnotesize},
-    shared/.style={fstep, fill=mdSky!12},
+    shared/.style={fstep},
     own/.style={fstep, fill=mdYellow!18},
-    fout/.style={fstep, fill=mdGreen!14},
+    % output: neutral emphasis (green fill means kept by the reduction, nothing else)
+    fout/.style={fstep, md highlight},
   ]
   % ---------------- row 1 ----------------
   \node[own] (dumps) at (0, 0) {\textbf{N dumps}\\native \texttt{.msl}, same\\program, separate runs};
@@ -45,9 +46,9 @@
   % legend
   \node[md cell, minimum width=0.4cm, minimum height=0.3cm, fill=mdYellow!18] (l1) at (-1.4, -4.85) {};
   \node[md label, anchor=west] at (l1.east) {\,allocator-specific};
-  \node[md cell, minimum width=0.4cm, minimum height=0.3cm, fill=mdSky!12] (l2) at (3.6, -4.85) {};
+  \node[md cell, minimum width=0.4cm, minimum height=0.3cm] (l2) at (3.6, -4.85) {};
   \node[md label, anchor=west] at (l2.east) {\,shared engine (\texttt{heap\_block\_consensus}, \texttt{heap\_block\_verdicts}, \texttt{heap\_block\_reduce})};
-  \node[md cell, minimum width=0.4cm, minimum height=0.3cm, fill=mdGreen!14] (l3) at (1.4, -4.85) {};
+  \node[md cell, minimum width=0.4cm, minimum height=0.3cm, md highlight] (l3) at (1.4, -4.85) {};
   \node[md label, anchor=west] at (l3.east) {\,output};
 \end{tikzpicture}
 \end{document}

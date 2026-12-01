@@ -47,6 +47,7 @@ from memdiver.api.config import Settings
 from memdiver.api.dependencies import get_api_settings, upload_dir_or_409
 from memdiver.api.path_safety import ensure_within, safe_filename, write_denial
 from memdiver.api.region_filter_resolution import request_region_filter
+from memdiver.api.routers._common import submit_job
 from memdiver.api.services.key_material import decode_key_material
 from memdiver.core.service_errors import CapabilityError
 from memdiver.api.memory_budget_errors import reraise_if_memory_budget
@@ -75,16 +76,9 @@ def run_analysis(request: AnalyzeRequestAPI):
     worker_params: dict = analyze_run_params(
         request, task_root=str(manager.artifact_store.root)
     )
-    record = manager.submit(
-        kind="analysis",
-        params=worker_params,
-        runner_dotted="memdiver.app.pipeline.analysis_task_runner.run_analysis",
-        stage_names=["analyze"],
-    )
-    return AnalysisRunResponse(
-        task_id=record.task_id,
-        status=record.status.value,
-    )
+    return AnalysisRunResponse(**submit_job(
+        manager, "analysis", "memdiver.app.pipeline.analysis_task_runner.run_analysis",
+        worker_params, stage_names=["analyze"]))
 
 
 @router.post("/consensus")
@@ -715,16 +709,9 @@ def run_file_analysis(request: AnalyzeFileRequest):
         "key_hex": request.key_hex,
         "kem_key_hex": request.kem_key_hex,
     }
-    record = manager.submit(
-        kind="analysis",
-        params=worker_params,
-        runner_dotted="memdiver.app.pipeline.analysis_task_runner.run_file",
-        stage_names=["analyze"],
-    )
-    return AnalysisRunResponse(
-        task_id=record.task_id,
-        status=record.status.value,
-    )
+    return AnalysisRunResponse(**submit_job(
+        manager, "analysis", "memdiver.app.pipeline.analysis_task_runner.run_file",
+        worker_params, stage_names=["analyze"]))
 
 
 @router.get("/patterns")
@@ -761,16 +748,9 @@ def run_batch(request: BatchRunRequest):
     worker_params: dict = batch_run_params(
         request, task_root=str(manager.artifact_store.root)
     )
-    record = manager.submit(
-        kind="batch",
-        params=worker_params,
-        runner_dotted="memdiver.app.pipeline.batch_task_runner.run_batch",
-        stage_names=["batch"],
-    )
-    return BatchRunResponse(
-        task_id=record.task_id,
-        status=record.status.value,
-    )
+    return BatchRunResponse(**submit_job(
+        manager, "batch", "memdiver.app.pipeline.batch_task_runner.run_batch",
+        worker_params))
 
 
 @router.post("/convergence")

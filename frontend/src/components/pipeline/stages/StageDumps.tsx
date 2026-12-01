@@ -30,6 +30,7 @@ import { useTranslation } from "react-i18next";
 import { discoverDumps, readableFailure } from "@/api/client";
 import type { DiscoverDumpsResult } from "@/api/types";
 import { FileBrowser } from "@/components/wizard/FileBrowser";
+import { PipelineKeyMaterial } from "@/components/pipeline/stages/PipelineKeyMaterial";
 import type { WizardStage } from "@/stores/pipeline-store";
 import { usePipelineStore } from "@/stores/pipeline-store";
 
@@ -516,6 +517,8 @@ export function StageDumps({ onAdvance }: Props) {
           {t("stages.dumps.empty")}
         </div>
       )}
+
+      <PipelineKeyMaterial />
 
       <div className="flex justify-between items-center pt-2">
         <button

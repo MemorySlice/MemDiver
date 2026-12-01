@@ -276,5 +276,49 @@
       }
     ],
     "selection": "regions=key-holding(0x40003c4090,0x40004880a0,0x40004880c0,0x40004880e8)"
+  },
+  "wireguard_go_pcaps": {
+    "initiator": {
+      "file": "wg_initiator_20260808_125548.pcap",
+      "pairs_with": "wireguard_go_initiator.msl",
+      "role": "initiator",
+      "packets": 331,
+      "link_type": "Linux cooked-mode capture v2",
+      "endpoints": "172.28.9.10:51820 <-> 172.28.9.11:51820 (UDP)",
+      "wireguard_messages": {
+        "initiation": 2,
+        "response": 2,
+        "transport_data": 327
+      },
+      "wireshark_check": "tshark 4.6.7 with the run's keylog decrypted 325/327 transport packets",
+      "source": {
+        "corpus_run": "run_20260808_125548",
+        "file": "initiator/captures/wg_initiator_20260808_125548.pcap",
+        "bytes": 63336,
+        "sha256": "de874e6fe46c0f8060a4bf35c3a33fee57d6a87daa290ae7b845db5565806c1f",
+        "capture_tool": "tcpdump in the rig container (underlay of the tunnel)"
+      }
+    },
+    "psk_responder": {
+      "file": "wg_responder_20261112_124707.pcap",
+      "pairs_with": "wireguard_go_psk.msl",
+      "role": "responder",
+      "packets": 322,
+      "link_type": "Linux cooked-mode capture v2",
+      "endpoints": "172.28.9.10:51820 <-> 172.28.9.11:51820 (UDP)",
+      "wireguard_messages": {
+        "initiation": 2,
+        "response": 2,
+        "transport_data": 318
+      },
+      "wireshark_check": "tshark 4.6.7 with the run's keylog decrypted 317/318 transport packets",
+      "source": {
+        "corpus_run": "run_20261112_124707_psk",
+        "file": "responder/captures/wg_responder_20261112_124707.pcap",
+        "bytes": 61704,
+        "sha256": "49732b97828a74a61a14f6c16646c500fd68b6d96106a8168d89b5f29f16ca7f",
+        "capture_tool": "tcpdump in the rig container (underlay of the tunnel)"
+      }
+    }
   }
 }

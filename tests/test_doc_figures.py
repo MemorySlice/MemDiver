@@ -1,4 +1,5 @@
 """Tests for scripts/build_doc_figures.py (the --check mode needs no LaTeX)."""
+
 import importlib.util
 from pathlib import Path
 

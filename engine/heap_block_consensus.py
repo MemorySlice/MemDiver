@@ -27,13 +27,18 @@ from __future__ import annotations
 import hashlib
 import logging
 from collections import Counter
+from contextlib import contextmanager
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import (
+    Any, Callable, Dict, Generic, Iterator, List, Mapping, Optional, Sequence, Tuple,
+    TypeVar,
+)
 
 import numpy as np
 
 from memdiver.core.memory_budget import MemoryEstimate
 from memdiver.core.region_align import AlignedSlice, AlignmentCoverage
+from memdiver.core.service_result import raise_if_source_locked
 from memdiver.core.variance import VarianceThresholds
 from memdiver.engine.consensus import (
     SIGNIFICANT_DISCARD_FRACTION,
@@ -65,6 +70,10 @@ __all__ = [
     "assemble_vector",
     "align_and_assemble",
     "block_consensus_estimate",
+    "BlockConsensus",
+    "open_unlocked_sources",
+    "scan_each",
+    "log_alignment",
 ]
 
 #: ``content_class`` of an aligned row. A signature-unique row is paired by
@@ -167,6 +176,17 @@ def pointer_ranges(reader: Any) -> PointerRanges:
     return starts, ends, source
 
 
+def _pointer_word_mask(words: np.ndarray, starts: np.ndarray, ends: np.ndarray) -> np.ndarray:
+    """Boolean mask of the ``u64`` *words* that are pointers into a mapping.
+
+    A word is a pointer when it is >= :data:`MASK_MIN_POINTER` and lies in
+    ``[start, end]`` (END INCLUSIVE) of one of the sorted ranges. *starts*
+    must be non-empty."""
+    idx = np.searchsorted(starts, words, side="right") - 1
+    safe = np.where(idx >= 0, idx, 0)
+    return (idx >= 0) & (words >= MASK_MIN_POINTER) & (words <= ends[safe])
+
+
 def mask_pointer_words(
     data: bytes, starts: np.ndarray, ends: np.ndarray,
 ) -> Tuple[bytes, Tuple[int, ...]]:
@@ -196,9 +216,7 @@ def mask_pointer_words(
     if n == 0 or not len(starts):
         return data, ()
     words = np.frombuffer(data[: n * 8], dtype="<u8").copy()
-    idx = np.searchsorted(starts, words, side="right") - 1
-    safe = np.where(idx >= 0, idx, 0)
-    is_ptr = (idx >= 0) & (words >= MASK_MIN_POINTER) & (words <= ends[safe])
+    is_ptr = _pointer_word_mask(words, starts, ends)
     if not is_ptr.any():
         return data, ()
     offsets = tuple(int(o) for o in (np.nonzero(is_ptr)[0] * 8))
@@ -206,9 +224,44 @@ def mask_pointer_words(
     return words.tobytes() + data[n * 8:], offsets
 
 
+def mask_pointer_words_batch(
+    datas: Sequence[bytes], starts: np.ndarray, ends: np.ndarray,
+) -> List[Tuple[bytes, Tuple[int, ...]]]:
+    """:func:`mask_pointer_words` of every block of *datas*, in one vectorised pass.
+
+    The blocks' whole words are tested together (one ``searchsorted`` over
+    the concatenation instead of one per block); each block's result is
+    exactly :func:`mask_pointer_words` of it, unmasked blocks returned as is."""
+    counts = np.array([len(d) // 8 for d in datas], dtype=np.int64)
+    if not len(starts) or not counts.sum():
+        return [(d, ()) for d in datas]
+    joined = b"".join(d[: n * 8] for d, n in zip(datas, counts.tolist()))
+    words = np.frombuffer(joined, dtype="<u8").copy()
+    is_ptr = _pointer_word_mask(words, starts, ends)
+    words[is_ptr] = 0
+    bounds = np.concatenate(([0], np.cumsum(counts)))
+    pointer_words = np.flatnonzero(is_ptr)
+    cuts = np.searchsorted(pointer_words, bounds)
+    out: List[Tuple[bytes, Tuple[int, ...]]] = []
+    for i, data in enumerate(datas):
+        lo, hi = int(bounds[i]), int(bounds[i + 1])
+        hits = pointer_words[cuts[i]:cuts[i + 1]]
+        if not len(hits):
+            out.append((data, ()))
+            continue
+        offsets = tuple(int(w - lo) * 8 for w in hits)
+        out.append((words[lo:hi].tobytes() + data[(hi - lo) * 8:], offsets))
+    return out
+
+
+def blake2b_label(data: bytes, digest_size: int) -> str:
+    """Short, deterministic hex label of *data* (the heap consensus row labels)."""
+    return hashlib.blake2b(data, digest_size=digest_size).hexdigest()
+
+
 def _content_label(masked: bytes) -> str:
     """Short, deterministic hex label for a content-invariant group."""
-    return hashlib.blake2b(masked, digest_size=_CONTENT_LABEL_BYTES).hexdigest()
+    return blake2b_label(masked, _CONTENT_LABEL_BYTES)
 
 
 @dataclass(frozen=True)
@@ -271,6 +324,24 @@ class ContentAlignment:
         }
 
 
+#: Block bytes masked per vectorised pass (bounds the joined copy).
+_MASK_BATCH_BYTES = 1 << 26
+
+
+def _byte_bounded(chunks: Sequence[Any], limit: int) -> List[List[Any]]:
+    """*chunks* in order, split into runs of at most *limit* data bytes (one
+    oversized chunk is a run of its own)."""
+    groups: List[List[Any]] = []
+    size = 0
+    for c in chunks:
+        if not groups or size + len(c.data) > limit:
+            groups.append([])
+            size = 0
+        groups[-1].append(c)
+        size += len(c.data)
+    return groups
+
+
 def _mask_ambiguous(
     per_dump: Sequence[Sequence[Any]],
     ambiguous: Sequence[str],
@@ -282,9 +353,9 @@ def _mask_ambiguous(
     for d, chunks in enumerate(per_dump):
         starts, ends, _src = ranges[d]
         bucket: Dict[str, List[_MaskedChunk]] = {}
-        for c in chunks:
-            if c.sig in amb:
-                content, offs = mask_pointer_words(c.data, starts, ends)
+        for group in _byte_bounded([c for c in chunks if c.sig in amb], _MASK_BATCH_BYTES):
+            results = mask_pointer_words_batch([c.data for c in group], starts, ends)
+            for c, (content, offs) in zip(group, results):
                 bucket.setdefault(c.sig, []).append(_MaskedChunk(content, offs, c))
         masked.append(bucket)
     return masked
@@ -620,3 +691,103 @@ def block_consensus_estimate(
         "slab": user_bytes * _SLAB_BYTES_PER_USER_BYTE,
     }
     return MemoryEstimate(sum(breakdown.values()), label, breakdown)
+
+
+# --------------------------------------------------------------------------
+# Build scaffolding shared by the allocator consensus builders
+# --------------------------------------------------------------------------
+
+RowT = TypeVar("RowT")
+BlockT = TypeVar("BlockT")
+ScanT = TypeVar("ScanT")
+
+
+@dataclass
+class BlockConsensus(Generic[RowT, BlockT]):
+    """The fields every heap-block consensus has, as the verdict rule reads them.
+
+    ``signatures`` are the aligned rows, ``ambiguous`` / ``missing`` / ``empty``
+    the signatures left out and why, ``per_dump_chunks`` every extracted block
+    per dump (in ``dump_paths`` order) and ``content`` the pointer-masked
+    content pairing (``None`` when it did not run).
+    """
+
+    signatures: List[RowT] = field(default_factory=list)
+    ambiguous: List[str] = field(default_factory=list)
+    missing: List[str] = field(default_factory=list)
+    empty: List[str] = field(default_factory=list)
+    per_dump_chunks: List[List[BlockT]] = field(default_factory=list)
+    content: Optional[ContentAlignment] = None
+    dump_paths: List[str] = field(default_factory=list)
+
+    def _alignment_provenance(self, method: str, version: str, scope_key: str,
+                              scopes: Sequence[Any]) -> Dict[str, Any]:
+        """The alignment block; *scope_key* names the per-dump *scopes* list."""
+        return {
+            "method": method,
+            "version": version,
+            "aligned_signatures": [r.to_dict() for r in self.signatures],  # type: ignore[attr-defined]
+            "ambiguous_skipped": list(self.ambiguous),
+            "missing_skipped": list(self.missing),
+            "empty_skipped": list(self.empty),
+            scope_key: [{"dump": path, **scope.to_dict()}
+                        for path, scope in zip(self.dump_paths, scopes, strict=False)],
+            "content_alignment": (self.content.provenance() if self.content
+                                  else {"enabled": False}),
+        }
+
+
+@contextmanager
+def open_unlocked_sources(paths: Sequence[str],
+                          key_material: Optional[Mapping[str, Any]]) -> Iterator[List[Any]]:
+    """Open every dump together; refuse a LOCKED one before any block is read.
+
+    A locked source reads back empty, so every signature of the other dumps
+    would otherwise be reported "missing" from it -- a confident claim about
+    bytes nobody decrypted. The sources close on the way out, also when the
+    caller raises.
+    """
+    from memdiver.engine.consensus_service import open_consensus_sources
+
+    with open_consensus_sources(paths, key_material=key_material) as sources:
+        for path, src in zip(paths, sources, strict=True):
+            raise_if_source_locked(src, f"dump is encrypted and locked: {path}")
+        yield sources
+
+
+def scan_each(
+    sources: Sequence[Any],
+    scan: Callable[[Any], ScanT],
+    blocks_of: Callable[[ScanT], Sequence[Any]],
+    *,
+    with_pointer_ranges: bool,
+    on_dump_scanned: Optional[Callable[[int, int, Sequence[Any]], None]],
+) -> Tuple[List[ScanT], List[PointerRanges]]:
+    """``(scans, per_ranges)``: *scan* every source in order.
+
+    ``per_ranges`` holds one :func:`pointer_ranges` per dump when
+    *with_pointer_ranges* (content alignment needs them), else nothing.
+    ``on_dump_scanned(done, total, blocks_of(result))`` runs after each dump
+    (progress, cancellation, the memory gate); an exception it raises propagates.
+    """
+    scans: List[ScanT] = []
+    per_ranges: List[PointerRanges] = []
+    for done, src in enumerate(sources, start=1):
+        result = scan(src)
+        scans.append(result)
+        if with_pointer_ranges:
+            per_ranges.append(pointer_ranges(src.get_reader()))
+        if on_dump_scanned is not None:
+            on_dump_scanned(done, len(sources), blocks_of(result))
+    return scans, per_ranges
+
+
+def log_alignment(log: logging.Logger, label: str, aligned: BlockAlignment,
+                  num_dumps: int) -> None:
+    """One INFO line summarising an :func:`align_and_assemble` result."""
+    log.info(
+        "%s: %d aligned row(s) (%d signature-unique, %d by content), %d ambiguous, "
+        "%d missing, %d empty across %d dumps",
+        label, len(aligned.rows), len(aligned.unique_slices),
+        len(aligned.rows) - len(aligned.unique_slices), len(aligned.ambiguous),
+        len(aligned.missing), len(aligned.empty), num_dumps)

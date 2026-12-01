@@ -36,23 +36,36 @@ SEARCH_REDUCE_ALLOCATOR_CHOICES: Tuple[str, ...] = (
     (ALLOCATOR_AUTO,) + tuple(k.value for k in reduce_ready_kinds())
     + (ALLOCATOR_OFF,))
 
-#: ``consensus-begin``: the reduce-ready names plus ``scudo``, ``windows_heap``
-#: and ``go_heap`` (which select the Android Scudo / Windows heap-block / Go
-#: heap-slot collect session rather than heap-role reduction).
+#: The heap-block pipeline methods (Android Scudo chunks, Windows heap blocks,
+#: Go heap slots), each declared once in ``app.heap_methods``. Every surface's
+#: method list below is derived from this tuple, never re-typed.
+HEAP_METHOD_NAMES: Tuple[str, ...] = ("scudo", "windows_heap", "go_heap")
+
+#: ``consensus-begin``: the reduce-ready names plus the heap methods (which
+#: select the Android Scudo / Windows heap-block / Go heap-slot collect session
+#: rather than heap-role reduction).
 CONSENSUS_BEGIN_ALLOCATOR_CHOICES: Tuple[str, ...] = (
-    SEARCH_REDUCE_ALLOCATOR_CHOICES + ("scudo", "windows_heap", "go_heap"))
+    SEARCH_REDUCE_ALLOCATOR_CHOICES + HEAP_METHOD_NAMES)
 
 #: Pipeline reductions: ``auto`` (the default: picked from the dumps,
-#: ``app.pipeline_method``), a positional consensus, Windows heap blocks or Go
-#: heap slots.
-PIPELINE_METHOD_CHOICES: Tuple[str, ...] = ("auto", "positional", "windows_heap", "go_heap")
+#: ``app.pipeline_method``), a positional consensus, Windows heap blocks, Go
+#: heap slots or Android Scudo chunks. ``scudo`` (the first heap method) is
+#: last so the REST enum keeps its historical order.
+PIPELINE_METHOD_CHOICES: Tuple[str, ...] = (
+    "auto", "positional", *HEAP_METHOD_NAMES[1:], HEAP_METHOD_NAMES[0])
 
-#: Parser hints of the Windows heap method
-#: (``app.tools_pipeline_windows.WINHEAP_ALLOCATORS``).
+#: Parser hints of the Windows heap method (``app.heap_methods``; the producer's
+#: ``app.tools_pipeline_windows.WINHEAP_ALLOCATORS`` is this tuple).
 WINHEAP_ALLOCATOR_CHOICES: Tuple[str, ...] = ("auto", "segment_heap", "nt_heap")
 
-#: Parser hints of the Go heap method (``app.goheap_reduce.GOHEAP_ALLOCATORS``).
+#: Parser hints of the Go heap method (``app.heap_methods``; the producer's
+#: ``app.goheap_reduce.GOHEAP_ALLOCATORS`` is this tuple).
 GOHEAP_ALLOCATOR_CHOICES: Tuple[str, ...] = ("auto", "golang")
+
+#: Allocator choices of the Android Scudo method
+#: (``app.tools_pipeline_android._require_scudo``): ``auto`` requires Scudo
+#: detection on the reference, ``scudo`` forces the path.
+SCUDO_ALLOCATOR_CHOICES: Tuple[str, ...] = ("auto", "scudo")
 
 #: Candidate-pipeline heap policies (off / annotate / mask / user_data).
 HEAP_POLICIES: Tuple[str, ...] = tuple(_ENGINE_HEAP_POLICIES)
@@ -81,6 +94,7 @@ if TYPE_CHECKING:
     PipelineMethodName = str
     WinHeapAllocatorName = str
     GoHeapAllocatorName = str
+    ScudoAllocatorName = str
 else:
     AllocatorName = Literal[ALLOCATOR_CHOICES]
     PipelineAllocatorName = Literal[PIPELINE_ALLOCATOR_CHOICES]
@@ -89,13 +103,15 @@ else:
     PipelineMethodName = Literal[PIPELINE_METHOD_CHOICES]
     WinHeapAllocatorName = Literal[WINHEAP_ALLOCATOR_CHOICES]
     GoHeapAllocatorName = Literal[GOHEAP_ALLOCATOR_CHOICES]
+    ScudoAllocatorName = Literal[SCUDO_ALLOCATOR_CHOICES]
 
 __all__ = [
     "ALLOCATOR_AUTO", "ALLOCATOR_CHOICES", "ALLOCATOR_OFF", "AllocatorName",
     "CANDIDATE_ORDERS", "CandidateOrderName", "DEFAULT_CANDIDATE_ORDER", "DEFAULT_ESCALATE",
-    "CONSENSUS_BEGIN_ALLOCATOR_CHOICES", "HEAP_POLICIES", "HeapPolicyName",
+    "CONSENSUS_BEGIN_ALLOCATOR_CHOICES", "HEAP_METHOD_NAMES", "HEAP_POLICIES", "HeapPolicyName",
     "PIPELINE_ALLOCATOR_CHOICES", "PIPELINE_METHOD_CHOICES", "PipelineAllocatorName",
     "PipelineMethodName", "WINHEAP_ALLOCATOR_CHOICES", "WinHeapAllocatorName",
     "GOHEAP_ALLOCATOR_CHOICES", "GoHeapAllocatorName",
+    "SCUDO_ALLOCATOR_CHOICES", "ScudoAllocatorName",
     "SEARCH_REDUCE_ALLOCATOR_CHOICES", "VA_VIEW_MODES", "VIEW_MODES",
 ]

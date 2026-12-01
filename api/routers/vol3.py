@@ -338,6 +338,9 @@ class SynthesizeRequest(StrictModel, KeyMaterialFields):
     symbol_dirs: List[str] = Field(default_factory=list)
     #: Held-out mode: also prove on these pids of the image (see the producer).
     prove_pids: List[int] = Field(default_factory=list)
+    #: Held-out mode: also prove on these captures the plugin did not learn from
+    #: (read-sandboxed like every other path field; see the producer).
+    prove_paths: List[str] = Field(default_factory=list, max_length=SYNTH_MAX_DUMPS)
     #: How the plugin finds the key: auto | anchor_regex | pointer_path (see the producer).
     locator: str = "auto"
     key_label: Optional[str] = None
@@ -466,6 +469,7 @@ def plugin_dir():
 def _synth_kwargs(req: SynthesizeRequest) -> Dict[str, Any]:
     """Resolve the case and prepare synthesis arguments before decoding job state."""
     from memdiver.analysis.case import existing_case_dir
+    from memdiver.api.path_policy import admit_read_path
 
     return {"dump_paths": list(req.dump_paths), "name": req.name, "key_hex": req.secret_hex,
             "hit": req.hit, "oracle_kind": req.oracle_kind,
@@ -477,6 +481,7 @@ def _synth_kwargs(req: SynthesizeRequest) -> Dict[str, Any]:
             "full_image_sample": req.full_image_sample,
             "full_image_key_hex": req.full_image_secret_hex,
             "symbol_dirs": list(req.symbol_dirs), "prove_pids": list(req.prove_pids) or None,
+            "prove_paths": [str(admit_read_path(p)) for p in req.prove_paths] or None,
             "locator": req.locator, "key_label": req.key_label,
             "keys": req.keys, "keys_kind": req.keys_kind}
 
@@ -525,8 +530,8 @@ def _verification_targets(req: SynthesizeRequest) -> Dict[str, Any]:
 
 def _is_synth_job(req: SynthesizeRequest) -> bool:
     """Check whether this synthesis must run as a background job."""
-    return bool(req.review_only or req.async_ or req.full_image or req.prove_pids or req.field_views
-                or req.negative_control)
+    return bool(req.review_only or req.async_ or req.full_image or req.prove_pids or req.prove_paths
+                or req.field_views or req.negative_control)
 
 
 @router.post("/synthesize")

@@ -15,7 +15,7 @@ extractor that produces the block lists and the format of their signatures
 :width: 100%
 :align: center
 
-From N dumps to brute-force candidates: the yellow step is allocator-specific, the blue steps are the shared engine, the green ones are its output.
+From N dumps to brute-force candidates: the yellow steps are allocator-specific, the plain steps are the shared engine, the heavily outlined ones are its output.
 ```
 
 The engine lives in three modules: `memdiver.engine.heap_block_consensus`
@@ -260,6 +260,9 @@ example below (Windows method; two of its four regions shown):
   "totals": {"regions": 4, "bytes": 32, "key_sizes": [8], "stride": 1, "windows": 4},
   "diagnostics": [{"code": "winheap.not_judged", "severity": "info",
                    "...": "1 block(s) (8 bytes) in 1 signature(s) ... never compared"}],
+  "method_effective": "windows_heap",
+  "method_source": "explicit",
+  "method_reason": "requested",
   "regions": [
     {"offset": 4096, "length": 8, "va": "0x1a2b3c0", "signature": "sigA",
      "selected_as": "signature_unique", "row": "sigA", "mean_variance": 2652.67},
@@ -277,6 +280,28 @@ example below (Windows method; two of its four regions shown):
   `search-reduce:goheap` / `go_heap` plus its pairing report and reduce
   record, and ranked regions (`rank`, `score`, `pairing`, `slot_va`,
   `slot_state`, `reachable`, optionally `type_name`).
+- Reduction method (top level, just ahead of `regions`): the
+  `candidates.json` that `search-reduce` writes for a heap collect session
+  (`consensus-begin --allocator auto|scudo|windows_heap|go_heap`, no `--size`),
+  the `search_reduce/candidates.json` of a `pipeline run` that used a heap
+  method, and the `candidates.json` of the stand-alone MCP / library heap
+  reductions (`search_reduce_scudo`, `search_reduce_windows_heap`,
+  `search_reduce_go_heap`) record which method reduced the dumps, with the
+  same keys and values as the run summary (see
+  [Choosing a method](index.md#choosing-a-method)):
+  - `method_effective`: `scudo`, `windows_heap` or `go_heap`.
+  - `method_source`: `auto` when MemDiver chose the method (a heap-auto
+    session, or `pipeline run --method auto`); `explicit` when it was named
+    (a forced `--allocator`, `--method <name>`, or a stand-alone heap
+    reduction, which names its method by being called).
+  - `method_reason`: for `auto`, the detector's reason, the same text as the
+    stderr line `memdiver: heap method <method> (auto): <reason>`; for
+    `explicit`, `requested`.
+
+  The fields are additive. A stand-alone heap reduction records
+  `explicit` / `requested` and also returns the three fields in its summary.
+  The generic (Welford / positional) `search-reduce` output does not carry
+  them.
 
 **Not written:** the synthetic variance vector and its layout (no
 `variance.npy`, no consensus state: brute force runs without neighbourhood
@@ -394,7 +419,7 @@ block_consensus(dumps, reference):            # dumps: N >= 2 native .msl
 | `memdiver.engine.heap_block_verdicts` | `classify_blocks`, the eight `VERDICT_*` strings, `KEEP_VERDICTS`, `NOT_JUDGED_VERDICTS`, `verdict_funnel` |
 | `memdiver.app.heap_block_reduce` | `validate_block_dumps`, `refuse_truncated`, `translate_regions`, `region_row`, `count_windows`, `CANDIDATES_FILENAME` |
 | `memdiver.app.heap_block_options` | the options a heap method refuses; escalate / emit defaults |
-| `memdiver.app.pipeline_method` | `detect_pipeline_method`, `resolve_pipeline_method` (`--method auto`) |
+| `memdiver.app.pipeline_method` | `detect_pipeline_method`, `resolve_pipeline_method` (`--method auto`), `detect_heap_method` (the CLI heap-auto session) |
 | `memdiver.engine.scudo_chunk_consensus`, `memdiver.engine.scudo_candidates`, `memdiver.app.tools_pipeline_android` | Scudo extractor, verdict wrapper, producer |
 | `memdiver.engine.winheap_block_consensus`, `memdiver.engine.winheap_candidates`, `memdiver.app.tools_pipeline_windows` | Windows extractor, verdict wrapper, producer (and `suggest_pipeline_method`) |
 | `memdiver.engine.goheap_block_consensus`, `memdiver.app.goheap_reduce` | Go span / anchor pairing, block fallback, in-slot reduce, producer |

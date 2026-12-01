@@ -7,8 +7,6 @@ import { FileBrowser } from "@/components/wizard/FileBrowser";
 import { discoverDumps, getPathInfo, postJson, readableFailure } from "@/api/client";
 import { probeImage, type ImageProbe } from "@/api/image";
 import { listOracles, type OracleEntry } from "@/api/oracles";
-import { runPipeline, type PipelineRunRequest } from "@/api/pipeline";
-import { withForceMemory, withMemoryBudgetOverride } from "@/api/memory-budget";
 import { useAppStore, VERIFICATION_ALGORITHMS, EXPLORATION_ALGORITHMS } from "@/stores/app-store";
 import { useDebounced } from "@/hooks/useDebounced";
 import { AllocatorSelector } from "@/components/heap/HeapOverview";
@@ -20,15 +18,9 @@ import { SessionIcon } from "@/components/common/SessionIcon";
 import { categoriesToSpec } from "@/components/import/region-categories";
 import { formatBytes } from "@/utils/format-bytes";
 import { getAlgorithmAvailability, type AlgorithmAvailability } from "@/api/algorithms";
-import { GOCRYPTFS_RECIPE } from "@/components/pipeline/stages/recipes";
-import {
-  DEFAULT_SCUDO,
-  DEFAULT_WINDOWS_HEAP,
-  methodOutcome,
-  reductionMethodBody,
-  runOptionsFromForm,
-  usePipelineStore,
-} from "@/stores/pipeline-store";
+import { PIPELINE_RECIPES, recipeFormPatch, type PipelineRecipe } from "@/components/pipeline/stages/recipes";
+import { usePipelineStore } from "@/stores/pipeline-store";
+import { runRequestFromForm } from "@/stores/pipeline-run-request";
 import type { DiscoverDumpsResult, ImportPreview, PathInfo } from "@/api/types";
 import { StepRegions, type WizardDecryption } from "@/components/wizard/StepRegions";
 import { applyRegionSelection } from "@/components/wizard/apply-region-selection";
@@ -345,8 +337,6 @@ function StepDirectoryType({ onCaptureInventory }: { onCaptureInventory: (data: 
   );
 }
 
-type FolderRecipe = "blank" | "gocryptfs" | "scudo" | "windowsHeap";
-
 type FolderGoal = "hunt" | "compare" | "one" | "analysis";
 
 interface ProcessCaptureCheck {
@@ -370,8 +360,8 @@ function FolderGoalStep({ goal, onGoal, inventory, capture, onCapture, multiForm
   oracles: OracleEntry[];
   oracleId: string;
   onOracle: (id: string) => void;
-  recipe: FolderRecipe;
-  onRecipe: (recipe: FolderRecipe) => void;
+  recipe: PipelineRecipe;
+  onRecipe: (recipe: PipelineRecipe) => void;
   submitting: boolean;
 }) {
   const { t } = useTranslation("wizard");
@@ -404,8 +394,8 @@ function FolderGoalStep({ goal, onGoal, inventory, capture, onCapture, multiForm
         <label className="grid gap-1 text-sm">
           {t("step.goal.hunt.recipe")}
           <select className="rounded border border-[var(--md-border)] md-bg-secondary p-2"
-            value={recipe} onChange={(event) => onRecipe(event.target.value as FolderRecipe)}>
-            {(["blank", "gocryptfs", "scudo", "windowsHeap"] as const).map((option) => <option key={option} value={option}>
+            value={recipe} onChange={(event) => onRecipe(event.target.value as PipelineRecipe)}>
+            {PIPELINE_RECIPES.map((option) => <option key={option} value={option}>
               {t(`pipeline:stages.recipe.${option}Title`)}
             </option>)}
           </select>
@@ -678,7 +668,7 @@ export function Wizard() {
   };
   const [requestedGoal, setGoal] = useState<FolderGoal>(() => useAppStore.getState().pendingWorkspaceTool === "key-hunt" ? "hunt" : "analysis");
   const [quickStart, setQuickStart] = useState(false);
-  const [recipe, setRecipe] = useState<FolderRecipe>("blank");
+  const [recipe, setRecipe] = useState<PipelineRecipe>("blank");
   const [armedOracles, setArmedOracles] = useState<OracleEntry[]>([]);
   const [oracleId, setOracleId] = useState("");
   useEffect(() => {
@@ -832,31 +822,21 @@ export function Wizard() {
     const pipeline = usePipelineStore.getState();
     const oracle = armedOracles.find((entry) => entry.id === oracleId);
     const defaults = usePipelineStore.getInitialState().form;
-    // A heap recipe sweeps every byte of a chunk/block: stride 1, exhaustive.
-    const heapBruteForce = { ...defaults.bruteForce, stride: 1, exhaustive: true };
-    const recipeForm = recipe === "gocryptfs" ? { ...defaults, ...GOCRYPTFS_RECIPE }
-      : recipe === "scudo" ? { ...defaults, scudo: DEFAULT_SCUDO, bruteForce: heapBruteForce }
-        : recipe === "windowsHeap" ? { ...defaults, windowsHeap: DEFAULT_WINDOWS_HEAP, bruteForce: heapBruteForce }
-          : defaults;
+    // The recipe applies over a FRESH form, not whatever the last hunt left.
+    const recipeForm = { ...defaults, ...recipeFormPatch(recipe, defaults.bruteForce) };
     if (goal === "hunt" && quickStart) {
       if (!oracle) return;
-      const body: PipelineRunRequest = {
-        source_paths: sourcePaths,
-        oracle_id: oracle.id,
-        ...reductionMethodBody(recipeForm),
-        brute_force: recipeForm.bruteForce,
-        ...(recipeForm.nsweep ? { nsweep: recipeForm.nsweep } : {}),
-        ...runOptionsFromForm(recipeForm),
-      };
+      // The wizard offers no plugin, pcap or memory-image controls: a fresh
+      // form leaves ``emit`` and ``pcapPath`` unset, and the folder is a
+      // process-dump capture, so there is no image-extraction evidence.
+      const runForm = { ...recipeForm, sourcePaths, oracleId: oracle.id, oracleSha256: oracle.sha256 };
       setFinishing(true);
       setFinishError(null);
       try {
-        const task = await withMemoryBudgetOverride((force) => runPipeline(withForceMemory(body, force)));
-        pipeline.resetRun();
-        pipeline.updateForm({ ...recipeForm, sourcePaths, oracleId: oracle.id, oracleSha256: oracle.sha256 });
-        pipeline.setTaskId(task.task_id, methodOutcome(task));
-        pipeline.setLastRunRequest(body);
-        pipeline.setStage("running");
+        // Key material entered on the pipeline's dumps stage (this tab only,
+        // never persisted) unlocks encrypted ``.msl`` dumps here too.
+        await pipeline.startRun(runRequestFromForm(runForm, { keyInputs: pipeline.keyInputs }));
+        pipeline.updateForm(runForm);
       } catch (error) {
         setFinishError(readableFailure(error));
         return;

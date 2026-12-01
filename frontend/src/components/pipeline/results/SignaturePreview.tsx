@@ -3,8 +3,9 @@ import { useTranslation } from "react-i18next";
 
 import { getHuntSignaturePreview, matchHuntSignature, type HuntSignatureMatches, type HuntSignaturePreview } from "@/api/pipeline";
 import { readableFailure } from "@/api/client";
-import { useDebounced } from "@/hooks/useDebounced";
+import { useSliderCommit } from "@/hooks/useSliderCommit";
 import { baseName } from "@/utils/path";
+import { downloadTextFile } from "@/utils/download";
 import { usePipelineStore } from "@/stores/pipeline-store";
 
 const views = ["pattern", "reference", "variance"] as const;
@@ -19,9 +20,13 @@ export function SignaturePreview({ enabled }: { enabled: boolean }) {
   const taskId = usePipelineStore((state) => state.taskId);
   const hit = usePipelineStore((state) => state.hits[state.selectedHit]);
   const revision = usePipelineStore((state) => state.convergenceHistory.length);
-  const threshold = usePipelineStore((state) => state.signatureThreshold);
+  const committedThreshold = usePipelineStore((state) => state.signatureThreshold);
   const setThreshold = usePipelineStore((state) => state.setSignatureThreshold);
-  const requestThreshold = useDebounced(threshold, 160);
+  // The slider moves on local state; the persisted store is written once per
+  // gesture and the preview is fetched once the value rests.
+  const slider = useSliderCommit(committedThreshold, setThreshold, 160);
+  const threshold = slider.value;
+  const requestThreshold = slider.settled;
   const [mode, setMode] = useState<(typeof views)[number]>("pattern");
   const [active, setActive] = useState(0);
   const buttons = useRef<(HTMLButtonElement | null)[]>([]);
@@ -65,12 +70,7 @@ export function SignaturePreview({ enabled }: { enabled: boolean }) {
       return !findingByte && cell.type === "anchor" && /^[\da-f]{2}$/i.test(cell.reference ?? "")
         ? cell.reference : "??";
     }).join(" ");
-    const url = URL.createObjectURL(new Blob([pattern + "\n"], { type: "text/plain;charset=utf-8" }));
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = "signature-pattern.txt";
-    link.click();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    downloadTextFile(pattern + "\n", "signature-pattern.txt", "text/plain;charset=utf-8");
   };
   const focus = (index: number) => {
     const next = Math.max(0, Math.min((preview?.cells.length ?? 1) - 1, index));
@@ -98,7 +98,8 @@ export function SignaturePreview({ enabled }: { enabled: boolean }) {
       <label className="flex items-center gap-2">
         {t("signature.threshold")}
         <input type="range" min={0} max={16256} step={1} value={threshold}
-          onChange={(event) => setThreshold(Number(event.target.value))} />
+          onChange={(event) => slider.change(Number(event.target.value))}
+          onPointerUp={slider.end} onKeyUp={slider.end} onBlur={slider.end} />
         <output className="font-mono">{threshold}</output>
       </label>
     </div>

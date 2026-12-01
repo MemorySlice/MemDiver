@@ -44,7 +44,6 @@ not all captured is counted and left out, never paired on partial bytes.
 from __future__ import annotations
 
 import bisect
-import hashlib
 import logging
 from collections import Counter
 from dataclasses import dataclass, field
@@ -52,16 +51,17 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
-from memdiver.core.service_errors import EncryptedDumpLockedError
-from memdiver.core.service_result import KeyStatus
+from memdiver.core.variance import compute_variance
 from memdiver.engine.heap_block_consensus import (
     CONTENT_SIGNATURE_UNIQUE,
-    ContentAlignment,
+    BlockConsensus,
     PointerRanges,
     align_and_assemble,
     block_consensus_estimate,
-    pointer_ranges,
+    open_unlocked_sources,
+    scan_each,
 )
+from memdiver.engine.go_span_pairing import _digest, _geometry
 from memdiver.engine.object_consensus import ObjectSegment
 
 logger = logging.getLogger("memdiver.engine.goheap_block_consensus")
@@ -115,11 +115,6 @@ _SLAB_ALIGN = 16
 
 _LIVE, _FREED = "live", "freed"
 _SLOT_STATES = {"allocated": _LIVE, "free": _FREED}
-_LABEL_BYTES = 6
-
-
-def _digest(text: str) -> str:
-    return hashlib.blake2b(text.encode(), digest_size=_LABEL_BYTES).hexdigest()
 
 
 # --------------------------------------------------------------------------
@@ -233,20 +228,22 @@ class _Dump:
             if span.kind == "manual":
                 continue  # goroutine stacks hold no object slots
             scan.spans += 1
+            pages = _SpanBytes(memory, span.start, span.span_bytes)
             for obj in self.heap.iter_objects(span):
                 state = _SLOT_STATES.get(obj.alloc_state)
                 if state is None:
                     scan.unknown_slots += 1
                     continue
                 va, size = self.heap.user_extent(obj)
-                data = memory.read(va, size) if size > 0 else None
+                data = pages.read(va, size) if size > 0 else None
                 if data is None:
                     scan.uncaptured_slots += 1
                     continue
-                self.slots[va] = self._slot(obj, va, size, state, bytes(data), semantics)
+                self.slots[va] = self._slot(obj, va, size, state, data, semantics,
+                                            pages.head(obj.start))
 
     def _slot(self, obj: Any, va: int, size: int, state: str, data: bytes,
-              semantics: Optional[Any]) -> _Slot:
+              semantics: Optional[Any], head: Optional[bytes] = None) -> _Slot:
         scan = self.scan
         if state == _LIVE:
             scan.live_slots += 1
@@ -256,11 +253,45 @@ class _Dump:
         if semantics is not None:
             reachable = semantics.reachable(obj)
             anchor = semantics.anchor(obj) if reachable else None
-            slot_type = semantics.slot_type(obj)
+            slot_type = semantics.slot_type(obj, head)
             type_name = getattr(slot_type, "name", None) or None
             scan.reachable_slots += bool(reachable)
             scan.anchored_slots += anchor is not None
         return _Slot(obj, va, size, state, data, reachable, anchor, type_name)
+
+
+class _SpanBytes:
+    """One span's pages, read once (lazily) and sliced per slot.
+
+    :meth:`VaMemory.read` is all-or-nothing, so a slice of a whole-span read
+    equals the slot's own read. A span not captured in full falls back to one
+    read per slot, which keeps a partly captured span's captured slots."""
+
+    def __init__(self, memory: Any, start: int, length: int) -> None:
+        self.memory, self.start, self.length = memory, start, length
+        self._data: Optional[bytes] = None
+        self._tried = False
+
+    def _whole(self) -> Optional[bytes]:
+        if not self._tried:
+            self._tried = True
+            data = self.memory.read(self.start, self.length) if self.length > 0 else None
+            self._data = None if data is None else bytes(data)
+        return self._data
+
+    def read(self, va: int, size: int) -> Optional[bytes]:
+        whole = self._whole()
+        lo = va - self.start
+        if whole is not None and 0 <= lo and lo + size <= len(whole):
+            return whole[lo:lo + size]
+        data = self.memory.read(va, size)
+        return None if data is None else bytes(data)
+
+    def head(self, va: int) -> Optional[bytes]:
+        """The 8 bytes at *va* when the whole span was captured (else ``None``)."""
+        whole = self._whole()
+        lo = va - self.start
+        return whole[lo:lo + 8] if whole is not None and 0 <= lo <= len(whole) - 8 else None
 
 
 # --------------------------------------------------------------------------
@@ -279,7 +310,6 @@ class GoSlotRow:
     pairing: str
     content_class: str = CONTENT_SIGNATURE_UNIQUE
     slab_offset: Optional[int] = None
-    masked_word_offsets: Tuple[int, ...] = ()
 
     def to_dict(self) -> Dict[str, Any]:
         return {"signature": self.sig, "pairing": self.pairing, "length": self.length,
@@ -289,33 +319,32 @@ class GoSlotRow:
 
 
 def _block_row(seg: ObjectSegment, content_class: str,
-               masked_word_offsets: Tuple[int, ...]) -> GoSlotRow:
+               _masked_word_offsets: Tuple[int, ...]) -> GoSlotRow:
     return GoSlotRow(sig=seg.key, user_vas=seg.member_vas, length=seg.length,
                      mean_variance=seg.mean_variance, pairing=PAIRING_BLOCK,
-                     content_class=content_class, slab_offset=seg.slab_offset,
-                     masked_word_offsets=masked_word_offsets)
+                     content_class=content_class, slab_offset=seg.slab_offset)
 
 
 @dataclass
-class GoHeapConsensus:
+class GoHeapConsensus(BlockConsensus[GoSlotRow, GoSlotBlock]):
     """The Go heap slot consensus, duck-typed for :func:`classify_blocks`."""
 
-    signatures: List[GoSlotRow] = field(default_factory=list)
-    ambiguous: List[str] = field(default_factory=list)
-    missing: List[str] = field(default_factory=list)
-    empty: List[str] = field(default_factory=list)
-    per_dump_chunks: List[List[GoSlotBlock]] = field(default_factory=list)
     per_dump_scans: List[GoHeapScan] = field(default_factory=list)
-    content: Optional[ContentAlignment] = None
-    dump_paths: List[str] = field(default_factory=list)
     report: Dict[str, Any] = field(default_factory=dict)
     #: Per-byte variance of the block-fallback slab (rows with a ``slab_offset``).
     block_variance: Optional[np.ndarray] = None
+    #: Per-byte variance of the span/anchor-paired rows, laid end to end, and
+    #: each such row's offset in it (by ``(sig, user_vas)``).
+    paired_variance: Optional[np.ndarray] = None
+    paired_offsets: Dict[Tuple[str, Tuple[int, ...]], int] = field(default_factory=dict)
 
     def row_variance(self, row: GoSlotRow) -> np.ndarray:
         """Per-byte variance of *row* across the dumps (float32, ``row.length``)."""
         if row.slab_offset is not None and self.block_variance is not None:
             return self.block_variance[row.slab_offset:row.slab_offset + row.length]
+        offset = self.paired_offsets.get((row.sig, row.user_vas))
+        if offset is not None and self.paired_variance is not None:
+            return self.paired_variance[offset:offset + row.length]
         return _variance(self._row_bytes(row))
 
     def _row_bytes(self, row: GoSlotRow) -> List[bytes]:
@@ -327,25 +356,43 @@ class GoHeapConsensus:
 
 
 def _variance(datas: Sequence[bytes]) -> np.ndarray:
-    mat = np.stack([np.frombuffer(d, dtype=np.uint8) for d in datas]).astype(np.float32)
-    return mat.var(axis=0)
+    return compute_variance(list(datas), min(len(d) for d in datas))
 
 
-def _paired_row(sig: str, slots: Sequence[_Slot], pairing: str
-                ) -> Tuple[GoSlotRow, List[GoSlotBlock]]:
-    length = min(s.size for s in slots)
-    blocks = [s.block(sig, length) for s in slots]
-    mean = float(_variance([b.data for b in blocks]).mean()) if length else 0.0
-    row = GoSlotRow(sig, tuple(s.va for s in slots), length, mean, pairing)
-    return row, blocks
+#: Bytes per dump joined at a time when the paired rows' variance is computed.
+_VARIANCE_GROUP_BYTES = 1 << 22
+
+
+def _slab_variance(per_dump: Sequence[Sequence[GoSlotBlock]], lengths: Sequence[int]
+                   ) -> np.ndarray:
+    """Per-byte variance of rows laid end to end (``per_dump[d][r]`` is row
+    ``r``'s block of dump ``d``), joined in bounded groups. Column-local, so
+    equal to each row's own variance."""
+    out = np.empty(sum(lengths), dtype=np.float32)
+    first = offset = 0
+    while first < len(lengths):
+        last, size = first, 0
+        while last < len(lengths) and (last == first or
+                                       size + lengths[last] <= _VARIANCE_GROUP_BYTES):
+            size += lengths[last]
+            last += 1
+        if size:
+            out[offset:offset + size] = compute_variance(
+                [b"".join(b.data for b in blocks[first:last]) for blocks in per_dump], size)
+        first, offset = last, offset + size
+    return out
 
 
 class _Rows:
-    """The paired rows of steps 1--2 and the slots they claimed, per dump."""
+    """The paired rows of steps 1--2 and the slots they claimed, per dump.
+
+    A row's blocks are kept when it is added; its variance is computed for all
+    rows at once by :meth:`finish` (one slab, never recomputed for the reduce)."""
 
     def __init__(self, dumps: Sequence[_Dump]) -> None:
         self.dumps = dumps
         self.rows: List[GoSlotRow] = []
+        self._pending: List[Tuple[str, Tuple[int, ...], int, str]] = []
         self.blocks: List[List[GoSlotBlock]] = [[] for _ in dumps]
         self.claimed: List[set] = [set() for _ in dumps]
         self.counts: Counter = Counter()
@@ -359,13 +406,26 @@ class _Rows:
         if any(va in claimed for va, claimed in zip(vas, self.claimed)):
             self.counts[f"{pairing}_rows_claimed"] += 1
             return False
-        row, blocks = _paired_row(sig, slots, pairing)
-        self.rows.append(row)
-        for d, block in enumerate(blocks):
-            self.blocks[d].append(block)
-            self.claimed[d].add(block.user_va)
+        length = min(s.size for s in slots)
+        self._pending.append((sig, tuple(s.va for s in slots), length, pairing))
+        for d, slot in enumerate(slots):
+            self.blocks[d].append(slot.block(sig, length))
+            self.claimed[d].add(slot.va)
         self.counts[f"{pairing}_rows"] += 1
         return True
+
+    def finish(self, consensus: "GoHeapConsensus") -> None:
+        """Build :attr:`rows` (with their mean variance) and hand *consensus*
+        the paired rows' variance slab."""
+        lengths = [length for _sig, _vas, length, _pairing in self._pending]
+        slab = _slab_variance(self.blocks, lengths)
+        offset = 0
+        for sig, vas, length, pairing in self._pending:
+            mean = float(slab[offset:offset + length].mean()) if length else 0.0
+            self.rows.append(GoSlotRow(sig, vas, length, mean, pairing))
+            consensus.paired_offsets.setdefault((sig, vas), offset)
+            offset += length
+        consensus.paired_variance = slab
 
     def claimed_spans(self, d: int) -> set:
         heap = self.dumps[d].heap
@@ -397,10 +457,6 @@ def _label_tuples(dumps: Sequence[_Dump], rows: _Rows) -> List[Tuple[_Slot, ...]
     keys = set.intersection(*(set(g) for g in groups)) if groups else set()
     unique = sorted(k for k in keys if all(len(g[k]) == 1 for g in groups))
     return [tuple(g[k][0] for g in groups) for k in unique]
-
-
-def _geometry(span: Any) -> Tuple[int, int, int, int]:
-    return (span.spanclass, span.npages, span.object_count, span.object_size)
 
 
 def _span_votes(dumps: Sequence[_Dump], rows: _Rows, tuples: Sequence[Tuple[_Slot, ...]]
@@ -441,7 +497,7 @@ def _emit_span_rows(dumps: Sequence[_Dump], rows: _Rows, starts: Sequence[int],
     spans = [d.heap.span_at(start) for d, start in zip(dumps, starts)]
     objs = [list(d.heap.iter_objects(sp)) for d, sp in zip(dumps, spans)]
     count = min(len(o) - s for o, s in zip(objs, shifts))
-    label = _digest("/".join(f"{s:x}@{k}" for s, k in zip(starts, shifts)))
+    label = _digest("/".join(f"{s:x}@{k}" for s, k in zip(starts, shifts)).encode())
     for p in range(max(0, count)):
         vas = [d.heap.user_extent(o[p + k])[0] for d, o, k in zip(dumps, objs, shifts)]
         rows.add(f"go:anchor_span:{label}#{p}", vas, PAIRING_ANCHOR_SPAN)
@@ -452,7 +508,7 @@ def _pair_anchors(dumps: Sequence[_Dump], rows: _Rows) -> Dict[str, Any]:
     spans = _pair_anchor_spans(dumps, rows, tuples)
     for slots in tuples:  # labels no span pairing absorbed stay single-slot rows
         if all(s.va not in claimed for s, claimed in zip(slots, rows.claimed)):
-            rows.add(f"go:anchor:{_digest(slots[0].anchor or '')}:s{slots[0].size}",
+            rows.add(f"go:anchor:{_digest((slots[0].anchor or '').encode())}:s{slots[0].size}",
                      [s.va for s in slots], PAIRING_ANCHOR)
     return {"label_pairs": len(tuples), "anchor_spans": spans}
 
@@ -489,22 +545,11 @@ def build_goheap_consensus(
     runs and the caller decides whether to refuse. ``shift_window`` bounds the
     span pairing's slot-shift search (``None``: its default).
     """
-    from memdiver.engine.consensus_service import open_consensus_sources
-
     paths = [str(p) for p in dump_paths]
-    with open_consensus_sources(paths, key_material=key_material) as sources:
-        for path, src in zip(paths, sources, strict=True):
-            key = KeyStatus.from_source(src)
-            if not key.decrypted:
-                raise EncryptedDumpLockedError(
-                    key.hint or f"dump is encrypted and locked: {path}")
-        dumps: List[_Dump] = []
-        per_ranges: List[PointerRanges] = []
-        for done, src in enumerate(sources, start=1):
-            dumps.append(_Dump(src))
-            per_ranges.append(pointer_ranges(src.get_reader()))
-            if on_dump_scanned is not None:
-                on_dump_scanned(done, len(sources), list(dumps[-1].slots.values()))
+    with open_unlocked_sources(paths, key_material) as sources:
+        dumps, per_ranges = scan_each(
+            sources, _Dump, lambda dump: list(dump.slots.values()),
+            with_pointer_ranges=True, on_dump_scanned=on_dump_scanned)
         scans = [d.scan for d in dumps]
         if not all(s.go_heap for s in scans):
             return GoHeapConsensus(per_dump_scans=scans, dump_paths=paths,
@@ -520,6 +565,7 @@ def _assemble(dumps: Sequence[_Dump], per_ranges: Sequence[PointerRanges],
     fallback = _fallback_blocks(dumps, rows)
     consensus = GoHeapConsensus(per_dump_scans=[d.scan for d in dumps],
                                 dump_paths=list(paths))
+    rows.finish(consensus)
     signatures = list(rows.rows)
     if any(fallback):
         aligned = align_and_assemble(

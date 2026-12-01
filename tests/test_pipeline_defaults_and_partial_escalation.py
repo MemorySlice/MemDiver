@@ -417,12 +417,16 @@ def test_an_escalation_after_no_hit_keeps_every_key_it_finds(three_keys):
     assert (verdict["keys_found"], verdict["expected_keys"]) == (2, None)
 
 
-def test_escalation_collects_without_a_cap():
-    from memdiver.app.pipeline.escalation_hits import keys_to_collect
+def test_escalation_collects_without_a_cap(three_keys, monkeypatch):
+    """The escalate stage asks the sweep for every key (``max_hits=None``)."""
+    from memdiver.app import tools_pipeline
 
-    assert keys_to_collect(1, 2) is None
-    assert keys_to_collect(0, None) is None
-    assert keys_to_collect(3, 2) is None
+    real, seen = tools_pipeline.auto_floor, []
+    monkeypatch.setattr(tools_pipeline, "auto_floor",
+                        lambda **kw: seen.append(kw.get("max_hits", "unset")) or real(**kw))
+    Path(three_keys["oracle"]).write_text(_oracle_for(KEY_B, KEY_C))   # KEY_A rejected
+    _run(three_keys, expected_keys=2, emit=False)
+    assert seen == [None]
 
 
 def test_engine_max_hits_none_collects_every_key_within_the_budget(three_keys):

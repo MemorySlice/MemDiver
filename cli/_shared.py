@@ -60,10 +60,12 @@ def add_force_memory_argument(parser: argparse.ArgumentParser) -> None:
 #:   (``consensus-begin``) whose heap projections feed ``search-reduce``: the
 #:   ``reduce_ready_kinds()`` (priority order) between ``auto`` and ``off``;
 #: * ``CONSENSUS_BEGIN_ALLOCATOR_CHOICES`` -- ``consensus-begin``: a ``--size``
-#:   session takes the reduce-ready names above; ``scudo`` (or ``auto`` without
-#:   ``--size``) selects the Android Scudo collect session, which pairs whole
-#:   chunks and does not use heap-role reduction; ``windows_heap`` / ``go_heap``
-#:   select the Windows heap-block / Go heap-slot collect sessions alike;
+#:   session takes the reduce-ready names above; ``scudo`` (without ``--size``)
+#:   selects the Android Scudo collect session, which pairs whole chunks and
+#:   does not use heap-role reduction; ``windows_heap`` / ``go_heap`` select the
+#:   Windows heap-block / Go heap-slot collect sessions alike; ``auto`` without
+#:   ``--size`` selects the heap-auto collect session (method picked from the
+#:   collected dumps at search-reduce time);
 #: * ``HEAP_POLICY_CHOICES`` -- ``--heap-policy``
 #:   (``engine.candidate_pipeline.HEAP_POLICIES``);
 #: * ``VIEW_CHOICES`` -- ``--view`` byte views in ``ViewMode`` order
@@ -88,8 +90,8 @@ def add_allocator_argument(parser: argparse.ArgumentParser,
     """Register ``--allocator`` (heap-role annotation of the consensus).
 
     ``default=None`` is for a command that must tell an omitted flag from an
-    explicit ``auto`` (``consensus-begin``, where the flag can select the Scudo
-    pipeline); every other caller keeps the auto-detect default.
+    explicit ``auto`` (``consensus-begin``, where the flag can select a heap
+    collect session); every other caller keeps the auto-detect default.
     """
     parser.add_argument("--allocator", choices=choices, default=default,
                         help=help_text)

@@ -46,29 +46,26 @@ kept up to that run and any region reaching it is left out and counted
 
 from __future__ import annotations
 
-import logging
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Sequence
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence
 
 from memdiver.core.service_errors import CapabilityError, ErrorCategory
 from memdiver.core.service_result import Diagnostic, Severity
 
-from ._progress import _emit, _experiment_check_cancelled
 from .heap_block_reduce import (
-    CANDIDATES_FILENAME,
-    ESTIMATE_STRIDE,
     SKIP_REASONS,
-    MethodLabels,
-    count_windows,
-    truncation_cutoff,
-    stage_end_extra,
+    ReduceStage,
+    consensus_record,
+    not_judged_record,
+    reference_regions,
+    totals_record,
     translate_regions,
+    truncation_cutoff,
     validate_block_dumps,
+    write_candidates,
 )
+from .heap_methods import heap_method_spec
 from .key_material import has_key_material, key_material_kwargs
-from .tools_pipeline import _dump_json, _ensure_dir
-
-logger = logging.getLogger("memdiver.app.goheap_reduce")
 
 __all__ = [
     "GO_HEAP_METHOD",
@@ -91,18 +88,19 @@ __all__ = [
 #: The pipeline method name (REST/MCP/CLI ``method``, the UI's method radio).
 GO_HEAP_METHOD = "go_heap"
 
+#: This method's registry entry (``app.heap_methods``): labels, codes, choices.
+_SPEC = heap_method_spec(GO_HEAP_METHOD)
+
 #: Parser hints this method accepts (``allocator``): ``auto`` detects, ``golang``
-#: names the Go heap explicitly. Kept equal to the surfaces' vocabulary
-#: (``app.vocabulary.GOHEAP_ALLOCATOR_CHOICES``).
-GOHEAP_ALLOCATORS = ("auto", "golang")
+#: names the Go heap explicitly. The surfaces' vocabulary
+#: (``app.vocabulary.GOHEAP_ALLOCATOR_CHOICES``), through the registry.
+GOHEAP_ALLOCATORS = _SPEC.allocators
 
 #: ``source`` stamped into the artifact (cf. ``search-reduce:winheap``).
-GOHEAP_SOURCE = "search-reduce:goheap"
+GOHEAP_SOURCE = _SPEC.source
 GOHEAP_CANDIDATES_VERSION = "0.1.0"
 
-_LABELS = MethodLabels(
-    prefix="goheap", title="the Go heap method",
-    msl_reason="the Go heap parser needs their region table and VAS map")
+_LABELS = _SPEC.labels
 
 #: Why a candidate was left out beyond the shared translation guards.
 SKIP_BEHIND_TRUNCATED = "behind_truncated_run"
@@ -113,22 +111,13 @@ CANDIDATES_SKIPPED_CODE = "goheap.candidates_skipped"
 NOT_JUDGED_CODE = "goheap.not_judged"
 UNCAPTURED_CODE = "goheap.uncaptured_slots"
 UNTYPED_CODE = "goheap.untyped"
-WRONG_ALLOCATOR_CODE = "goheap.wrong_allocator"
-PLUGIN_UNSUPPORTED_CODE = "goheap.plugin_unsupported"
-UNSUPPORTED_OPTION_CODE = "goheap.unsupported_option"
+WRONG_ALLOCATOR_CODE = _SPEC.wrong_allocator_code
+PLUGIN_UNSUPPORTED_CODE = _SPEC.plugin_code
+UNSUPPORTED_OPTION_CODE = _SPEC.option_code
 
 #: The web UI repeats this sentence from its locale file.
-PLUGIN_UNSUPPORTED_MESSAGE = (
-    "Volatility 3 plugin generation is not supported yet with the Go heap "
-    "method. A plugin is built from the per-byte variance around a hit along the "
-    "reference's address space, and this method compares Go heap slots paired "
-    "across processes instead, so that data is not available."
-)
+PLUGIN_UNSUPPORTED_MESSAGE = _SPEC.plugin_message
 
-_BUDGET_SUGGESTIONS = (
-    "use fewer dumps, raise MEMDIVER_MEMORY_BUDGET_MB / max_rss_mb, or pass "
-    "force to override."
-)
 
 
 def validate_go_heap_dumps(
@@ -239,6 +228,7 @@ def search_reduce_go_heap(
     on_progress: Optional[Callable[..., None]] = None,
     is_cancelled: Optional[Callable[[], bool]] = None,
     force_memory: Optional[bool] = None,
+    method_record: Optional[Mapping[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Reduce N Go process dumps to ``brute-force`` candidates of one reference.
 
@@ -253,8 +243,6 @@ def search_reduce_go_heap(
 
     :raises CapabilityError: on every refusal named in the module docstring.
     """
-    from memdiver.core.dump_source import open_dump
-    from memdiver.core.memory_budget import check_budget
     from memdiver.engine.goheap_block_consensus import (
         ALIGNMENT_GOHEAP_SLOT, GOHEAP_CONSENSUS_VERSION, build_goheap_consensus,
         goheap_consensus_estimate, reduce_kept_slots)
@@ -270,61 +258,39 @@ def search_reduce_go_heap(
             f"got {allocator!r}", category=ErrorCategory.INVALID_INPUT,
             code=WRONG_ALLOCATOR_CODE)
     km = key_material_kwargs(key_file, passphrase, kem_key_file)
+    stage = ReduceStage(on_progress, is_cancelled)
 
-    def _check_cancelled() -> None:
-        _experiment_check_cancelled(is_cancelled, on_progress)
-
-    def _progress(sub_stage: str, pct: float, msg: str) -> None:
-        _emit(on_progress, "progress", stage=f"search_reduce:{sub_stage}", pct=pct, msg=msg)
-
-    def _on_dump_scanned(done: int, total: int, slots: Sequence[Any]) -> None:
-        _check_cancelled()
-        if done == 1 and force_memory is not None:
-            check_budget(goheap_consensus_estimate(slots, total), force=force_memory,
-                         suggestions=_BUDGET_SUGGESTIONS)
-        _progress("slot_consensus", 0.7 * done / total,
-                  f"parsed Go heap slots of dump {done}/{total}")
-
-    _emit(on_progress, "stage_start", stage="search_reduce", pct=0.0,
-          msg=f"Go heap slot consensus over {len(paths)} dumps")
-    _check_cancelled()
-    gc = build_goheap_consensus(paths, key_material=km if has_key_material(km) else None,
-                                on_dump_scanned=_on_dump_scanned)
+    stage.start(f"Go heap slot consensus over {len(paths)} dumps")
+    gc = build_goheap_consensus(
+        paths, key_material=km if has_key_material(km) else None,
+        on_dump_scanned=stage.dump_scanned_hook(
+            estimate=goheap_consensus_estimate, force_memory=force_memory,
+            sub_stage="slot_consensus", share=0.7,
+            message="parsed Go heap slots of dump {done}/{total}"))
     _refuse_non_go(gc)
-    _check_cancelled()
-    _progress("classify", 0.8, "classifying the reference's heap slots")
+    stage.check_cancelled()
+    stage.progress("classify", 0.8, "classifying the reference's heap slots")
     verdicts = classify_blocks(gc, ref_index, label="goheap",
                                needs_content_message="Go heap consensus without content")
     funnel = verdict_funnel(verdicts)
-    _progress("reduce", 0.85, "reduce gates over the kept slots")
+    stage.progress("reduce", 0.85, "reduce gates over the kept slots")
     slices, reduce_stats = reduce_kept_slots(gc, verdicts, len(paths))
 
-    _check_cancelled()
-    _progress("regions", 0.9, f"verifying {len(slices)} candidate range(s)")
-    with open_dump(Path(reference_path), **km) as source:
-        if on_source is not None:
-            on_source(source)
-        cutoff = truncation_cutoff(source)
-        regions, skipped = _region_rows(source, slices, cutoff)
-        dump_len = source.size_for("vas")
+    stage.check_cancelled()
+    stage.progress("regions", 0.9, f"verifying {len(slices)} candidate range(s)")
+    regions, skipped, dump_len = reference_regions(
+        reference_path, km, on_source,
+        lambda source: _region_rows(source, slices, truncation_cutoff(source)))
 
-    missing = [v for v in verdicts if v.verdict == VERDICT_MISSING]
-    not_judged = {"chunks": len(missing), "bytes": sum(v.length for v in missing),
-                  "signatures": sorted({v.chunk.sig for v in missing})}
+    not_judged = not_judged_record(verdicts, VERDICT_MISSING)
     ref_scan = gc.per_dump_scans[ref_index]
-    totals = {"regions": len(regions), "bytes": sum(r["length"] for r in regions),
-              "key_sizes": list(sizes), "stride": ESTIMATE_STRIDE,
-              "windows": count_windows(regions, sizes, dump_len)}
+    totals = totals_record(regions, sizes, dump_len)
     skipped_all = {reason: skipped.get(reason, 0) for reason in _SKIP_REASONS}
     summary = {
         "source": GOHEAP_SOURCE,
         "method": GO_HEAP_METHOD,
         "version": GOHEAP_CANDIDATES_VERSION,
-        "consensus": {"method": ALIGNMENT_GOHEAP_SLOT, "version": GOHEAP_CONSENSUS_VERSION,
-                      "aligned_rows": len(gc.signatures),
-                      "ambiguous_signatures": len(gc.ambiguous),
-                      "missing_signatures": len(gc.missing),
-                      "empty_signatures": len(gc.empty)},
+        "consensus": consensus_record(gc, ALIGNMENT_GOHEAP_SLOT, GOHEAP_CONSENSUS_VERSION),
         "N": len(paths),
         "dumps": list(gc.dump_paths),
         "reference_dump": paths[ref_index],
@@ -341,13 +307,7 @@ def search_reduce_go_heap(
                                     skipped=skipped_all, not_judged=not_judged,
                                     scan=ref_scan),
     }
-    out = _ensure_dir(Path(output_dir))
-    candidates_path = out / CANDIDATES_FILENAME
-    _dump_json({**summary, "regions": regions}, candidates_path)
-    logger.info("search-reduce[goheap]: %d region(s), %d bytes -> %s",
-                totals["regions"], totals["bytes"], candidates_path)
-    _emit(on_progress, "stage_end", stage="search_reduce", pct=1.0,
-          msg=f"{len(regions)} regions",
-          extra=stage_end_extra(summary, "method", "go_heap"))
-    return {**summary, "candidates_path": str(candidates_path),
-            "num_regions": len(regions)}
+    return write_candidates(
+        summary, regions, output_dir=output_dir, method=_SPEC.name,
+        method_record=method_record, stage=stage, log_tag="goheap",
+        extra_keys=("method", "go_heap"))

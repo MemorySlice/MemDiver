@@ -58,20 +58,19 @@ import logging
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
+from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Tuple, Union
 
 from memdiver.core.memory_budget import MemoryEstimate
-from memdiver.core.service_errors import EncryptedDumpLockedError
-from memdiver.core.service_result import KeyStatus
 from memdiver.core.variance import VarianceThresholds
 from memdiver.engine.consensus import ConsensusVector
 from memdiver.engine.heap_block_consensus import (
     CONTENT_SIGNATURE_UNIQUE,
-    ContentAlignment,
-    PointerRanges,
+    BlockConsensus,
     align_and_assemble,
     block_consensus_estimate,
-    pointer_ranges,
+    log_alignment,
+    open_unlocked_sources,
+    scan_each,
 )
 from memdiver.engine.object_consensus import ObjectSegment
 
@@ -91,7 +90,9 @@ __all__ = [
     "block_signature",
     "parse_block_signature",
     "blocks_from_layout",
+    "scan_from_layout",
     "extract_blocks",
+    "scan_blocks",
     "build_winheap_consensus",
     "winheap_consensus_estimate",
 ]
@@ -252,31 +253,26 @@ def _opaque_area(chunk: Any, heap_kind: str, reason: str) -> OpaqueArea:
                       bin=chunk.bin, reason=reason)
 
 
-def blocks_from_layout(
-    layout: Any, read: Callable[[int, int], Optional[bytes]],
-) -> Tuple[List[WinHeapBlock], WinHeapScan]:
-    """Split a parsed Windows heap layout into blocks and opaque areas.
-
-    *read* is ``(va, n) -> bytes | None`` (``None`` when any byte is not
-    captured, e.g. :meth:`memdiver.heap.memory.VaMemory.read`). Pure over its
-    inputs, so it is testable on a hand-made layout.
-    """
-    from memdiver.heap.registry import windows_heap_kinds
-
-    kinds = windows_heap_kinds()
+def _new_scan(layout: Any, kinds: Sequence[str]) -> WinHeapScan:
+    """The scan record of *layout* before its chunks are judged."""
     allocator = getattr(layout.allocator, "value", str(layout.allocator))
     scan = WinHeapScan(allocator=allocator, windows_heap=allocator in kinds)
     scan.diagnostics = [str(d) for d in (layout.diagnostics or ())][:20]
     scan.truncated = any("stopped after" in d for d in scan.diagnostics)
-    if not scan.windows_heap:
-        return [], scan
+    return scan
 
-    blocks: List[WinHeapBlock] = []
+
+def _allocated_chunks(layout: Any, scan: WinHeapScan,
+                      kinds: Sequence[str]) -> Iterator[Tuple[Any, str, str]]:
+    """``(chunk, heap kind, component)`` of every allocated block chunk of *layout*.
+
+    Judges every chunk without reading memory: the heap kinds, opaque areas
+    and free blocks go into *scan* as the chunks pass.
+    """
     heap_kinds: set = set()
-    by_component: Counter = Counter()
     for chunk in layout.chunks:
         extra = chunk.extra or {}
-        heap_kind = str(extra.get("allocator") or allocator)
+        heap_kind = str(extra.get("allocator") or scan.allocator)
         if heap_kind not in kinds:
             continue
         heap_kinds.add(heap_kind)
@@ -290,21 +286,75 @@ def blocks_from_layout(
         if _state_name(chunk) != "IN_USE":
             scan.free_blocks += 1
             continue
+        yield chunk, heap_kind, component
+    scan.heap_kinds = sorted(heap_kinds)
+
+
+def _finish_scan(scan: WinHeapScan, by_component: Counter, blocks: int,
+                 block_bytes: int) -> WinHeapScan:
+    scan.blocks = blocks
+    scan.block_bytes = block_bytes
+    scan.by_component = dict(sorted(by_component.items()))
+    return scan
+
+
+def blocks_from_layout(
+    layout: Any, read: Callable[[int, int], Optional[bytes]],
+) -> Tuple[List[WinHeapBlock], WinHeapScan]:
+    """Split a parsed Windows heap layout into blocks and opaque areas.
+
+    *read* is ``(va, n) -> bytes | None`` (``None`` when any byte is not
+    captured, e.g. :meth:`memdiver.heap.memory.VaMemory.read`). Pure over its
+    inputs, so it is testable on a hand-made layout.
+    """
+    from memdiver.heap.registry import windows_heap_kinds
+
+    kinds = windows_heap_kinds()
+    scan = _new_scan(layout, kinds)
+    if not scan.windows_heap:
+        return [], scan
+
+    blocks: List[WinHeapBlock] = []
+    by_component: Counter = Counter()
+    for chunk, heap_kind, component in _allocated_chunks(layout, scan, kinds):
         data = read(int(chunk.user_va), int(chunk.user_len))
         if data is None:
             scan.uncaptured_blocks += 1
             continue
+        extra = chunk.extra or {}
         sig = block_signature(heap_kind, extra.get("heap_role"), component,
                               extra.get("block_size"), chunk.user_len)
         blocks.append(WinHeapBlock(sig=sig, user_va=int(chunk.user_va), data=data,
                                    heap_kind=heap_kind, component=component,
                                    bin=chunk.bin))
         by_component[component] += 1
-    scan.heap_kinds = sorted(heap_kinds)
-    scan.blocks = len(blocks)
-    scan.block_bytes = sum(len(b.data) for b in blocks)
-    scan.by_component = dict(sorted(by_component.items()))
-    return blocks, scan
+    return blocks, _finish_scan(scan, by_component, len(blocks),
+                                sum(len(b.data) for b in blocks))
+
+
+def scan_from_layout(layout: Any, captured: Callable[[int, int], bool]) -> WinHeapScan:
+    """:func:`blocks_from_layout`'s scan record without reading any block byte.
+
+    *captured* is ``(va, n) -> bool``, true exactly when *read* would return
+    the bytes (e.g. :meth:`memdiver.heap.memory.VaMemory.captured`): the
+    counts then equal those of :func:`blocks_from_layout`.
+    """
+    from memdiver.heap.registry import windows_heap_kinds
+
+    kinds = windows_heap_kinds()
+    scan = _new_scan(layout, kinds)
+    if not scan.windows_heap:
+        return scan
+    by_component: Counter = Counter()
+    blocks = block_bytes = 0
+    for chunk, _heap_kind, component in _allocated_chunks(layout, scan, kinds):
+        if not captured(int(chunk.user_va), int(chunk.user_len)):
+            scan.uncaptured_blocks += 1
+            continue
+        blocks += 1
+        block_bytes += int(chunk.user_len)
+        by_component[component] += 1
+    return _finish_scan(scan, by_component, blocks, block_bytes)
 
 
 def extract_blocks(source: Any, allocator: str = "auto"
@@ -320,6 +370,19 @@ def extract_blocks(source: Any, allocator: str = "auto"
     layout = analyze_heap(source, allocator, max_chunks=_MAX_CHUNKS)
     memory = VaMemory(source)
     return blocks_from_layout(layout, memory.read)
+
+
+def scan_blocks(source: Any, allocator: str = "auto") -> WinHeapScan:
+    """:func:`extract_blocks`'s scan record: the heap metadata only, no block bytes.
+
+    What a method probe needs (``app.pipeline_method``): the heap kinds and
+    how many allocated, fully captured blocks the parsers found.
+    """
+    from memdiver.heap.analyze import analyze_heap
+    from memdiver.heap.memory import VaMemory
+
+    layout = analyze_heap(source, allocator, max_chunks=_MAX_CHUNKS)
+    return scan_from_layout(layout, VaMemory(source).captured)
 
 
 # --------------------------------------------------------------------------
@@ -367,38 +430,20 @@ def _signature_row(seg: ObjectSegment, content_class: str,
 
 
 @dataclass
-class WinHeapBlockConsensus:
+class WinHeapBlockConsensus(BlockConsensus[WinHeapSignatureRow, WinHeapBlock]):
     """A Windows heap-block consensus: the vector plus its provenance.
 
     Same shape as :class:`~memdiver.engine.scudo_chunk_consensus.ScudoChunkConsensus`
-    where the verdict rule reads it (``per_dump_chunks``, ``signatures``,
-    ``content``, ``missing``, ``ambiguous``).
+    where the verdict rule reads it (:class:`BlockConsensus`).
     """
 
-    vector: ConsensusVector
-    signatures: List[WinHeapSignatureRow] = field(default_factory=list)
-    ambiguous: List[str] = field(default_factory=list)
-    missing: List[str] = field(default_factory=list)
-    empty: List[str] = field(default_factory=list)
-    per_dump_chunks: List[List[WinHeapBlock]] = field(default_factory=list)
+    vector: ConsensusVector = field(kw_only=True)
     per_dump_scans: List[WinHeapScan] = field(default_factory=list)
-    content: Optional[ContentAlignment] = None
-    dump_paths: List[str] = field(default_factory=list)
 
     def alignment_provenance(self) -> Dict[str, Any]:
-        return {
-            "method": ALIGNMENT_WINHEAP_BLOCK,
-            "version": WINHEAP_CONSENSUS_VERSION,
-            "aligned_signatures": [r.to_dict() for r in self.signatures],
-            "ambiguous_skipped": list(self.ambiguous),
-            "missing_skipped": list(self.missing),
-            "empty_skipped": list(self.empty),
-            "heap_scan": [{"dump": path, **scan.to_dict()}
-                          for path, scan in zip(self.dump_paths, self.per_dump_scans,
-                                                strict=False)],
-            "content_alignment": (self.content.provenance() if self.content
-                                  else {"enabled": False}),
-        }
+        return self._alignment_provenance(
+            ALIGNMENT_WINHEAP_BLOCK, WINHEAP_CONSENSUS_VERSION, "heap_scan",
+            self.per_dump_scans)
 
 
 def winheap_consensus_estimate(first_dump_blocks: Sequence[WinHeapBlock],
@@ -431,37 +476,19 @@ def build_winheap_consensus(
     caller decides whether to refuse. ``allocator`` is the parser hint
     (:func:`extract_blocks`).
     """
-    from memdiver.engine.consensus_service import open_consensus_sources
-
     paths = [str(p) for p in dump_paths]
-    per_dump: List[List[WinHeapBlock]] = []
-    per_scans: List[WinHeapScan] = []
-    per_ranges: List[PointerRanges] = []
-    with open_consensus_sources(paths, key_material=key_material) as sources:
-        for path, src in zip(paths, sources, strict=True):
-            key = KeyStatus.from_source(src)
-            if not key.decrypted:
-                raise EncryptedDumpLockedError(
-                    key.hint or f"dump is encrypted and locked: {path}")
-        for done, src in enumerate(sources, start=1):
-            blocks, scan = extract_blocks(src, allocator)
-            per_dump.append(blocks)
-            per_scans.append(scan)
-            if content_alignment:
-                per_ranges.append(pointer_ranges(src.get_reader()))
-            if on_dump_scanned is not None:
-                on_dump_scanned(done, len(sources), blocks)
+    with open_unlocked_sources(paths, key_material) as sources:
+        scans, per_ranges = scan_each(
+            sources, lambda src: extract_blocks(src, allocator), lambda r: r[0],
+            with_pointer_ranges=content_alignment, on_dump_scanned=on_dump_scanned)
+    per_dump = [blocks for blocks, _scan in scans]
+    per_scans = [scan for _blocks, scan in scans]
 
     aligned = align_and_assemble(
         per_dump, per_ranges, paths, method=ALIGNMENT_WINHEAP_BLOCK, log=logger,
         row_factory=_signature_row, thresholds=thresholds,
         content_alignment=content_alignment)
-    logger.info(
-        "Windows heap block consensus: %d aligned row(s) (%d signature-unique, %d by "
-        "content), %d ambiguous, %d missing, %d empty across %d dumps",
-        len(aligned.rows), len(aligned.unique_slices),
-        len(aligned.rows) - len(aligned.unique_slices), len(aligned.ambiguous),
-        len(aligned.missing), len(aligned.empty), len(paths))
+    log_alignment(logger, "Windows heap block consensus", aligned, len(paths))
     return WinHeapBlockConsensus(
         vector=aligned.vector, signatures=aligned.rows, ambiguous=aligned.ambiguous,
         missing=aligned.missing, empty=aligned.empty, per_dump_chunks=per_dump,

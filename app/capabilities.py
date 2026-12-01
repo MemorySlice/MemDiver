@@ -124,11 +124,12 @@ CAPABILITIES: Tuple[Capability, ...] = (
     _cap("pipeline.search_reduce", "memdiver.app.tools_pipeline.search_reduce",
          ("library", "cli", "web", "mcp")),
     # Android Scudo heaps across cold boots: the chunk-signature reduction behind
-    # `search-reduce` on a Scudo session and behind a web pipeline run with `scudo`
-    # params. Not on MCP yet (KNOWN_PARITY_GAPS).
+    # `search-reduce` on a Scudo session, ``pipeline run --method scudo``, MCP
+    # ``search_reduce_scudo`` (+ ``pipeline_run`` ``method``) and a web pipeline
+    # run with `scudo` params.
     _cap("pipeline.search_reduce_android",
          "memdiver.app.tools_pipeline_android.search_reduce_android",
-         ("library", "cli", "web")),
+         ("library", "cli", "web", "mcp")),
     # Windows process heaps across separately started processes: the heap-block
     # reduction (segment-heap / NT-heap blocks paired by signature + content).
     # Library ``services``; CLI ``search-reduce`` on a ``consensus-begin
@@ -149,8 +150,8 @@ CAPABILITIES: Tuple[Capability, ...] = (
     _cap("pipeline.search_reduce_go_heap",
          "memdiver.app.goheap_reduce.search_reduce_go_heap",
          ("library", "cli", "web", "mcp")),
-    # Advisory, read-only: ``windows_heap``, ``go_heap`` or ``positional`` for a
-    # dump set, with the reason. CLI ``pipeline suggest-method``, MCP
+    # Advisory, read-only: ``windows_heap``, ``go_heap``, ``scudo`` or
+    # ``positional`` for a dump set, with the reason. CLI ``pipeline suggest-method``, MCP
     # ``suggest_pipeline_method``, web ``POST /api/pipeline/method-suggestion``.
     _cap("pipeline.suggest_method",
          "memdiver.app.tools_pipeline_windows.suggest_pipeline_method",
@@ -605,8 +606,6 @@ CAPABILITIES: Tuple[Capability, ...] = (
 #:     and the `/auto-export` route both route through the producer.
 #:   * dataset scan / list_* / analyze have CLI implementations that do not
 #:     route through the app producer.
-#:   * pipeline.search_reduce_android has no MCP tool yet that routes to the
-#:     producer.
 KNOWN_PARITY_GAPS: FrozenSet[Tuple[str, str]] = frozenset({
     ("inspect.hex_raw", "cli"),
     ("inspect.resolve_va", "cli"),
@@ -628,7 +627,6 @@ KNOWN_PARITY_GAPS: FrozenSet[Tuple[str, str]] = frozenset({
     ("analysis.infer_fields", "mcp"),
     ("analysis.algorithm_availability", "cli"),
     ("analysis.algorithm_availability", "mcp"),
-    ("pipeline.search_reduce_android", "mcp"),
 })
 
 

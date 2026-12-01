@@ -1930,7 +1930,7 @@ prop description: {"anyOf": [{"type": "string"}, {"type": "null"}]}
 prop hit_index: {"default": 0, "type": "integer"}
 prop min_static_ratio: {"default": 0.3, "type": "number"}
 prop name: {"default": "memdiver_plugin", "type": "string"}
-prop template: {"default": "anchor", "enum": ["anchor", "proven"], "type": "string"}
+prop template: {"default": "auto", "enum": ["auto", "anchor", "proven"], "type": "string"}
 prop variance_threshold: {"anyOf": [{"type": "number"}, {"type": "null"}]}
 ## schema EnableRequest
 required: []
@@ -2153,6 +2153,9 @@ prop passphrase: {"anyOf": [{"type": "string"}, {"type": "null"}]}
 ## schema MethodSuggestionRequest
 required: ["dump_paths"]
 prop dump_paths: {"items": {"type": "string"}, "maxItems": 500, "minItems": 1, "type": "array"}
+prop kem_key_file: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop key_file: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop passphrase: {"anyOf": [{"type": "string"}, {"type": "null"}]}
 ## schema ModelBuildRequest
 required: ["name", "out_path"]
 prop anchor_label: {"anyOf": [{"type": "string"}, {"type": "null"}]}
@@ -2234,10 +2237,14 @@ prop expected_keys: {"anyOf": [{"minimum": 1.0, "type": "integer"}, {"type": "nu
 prop force_memory: {"default": false, "type": "boolean"}
 prop go_heap: {"anyOf": [{"$ref": "#/components/schemas/GoHeapParams"}, {"type": "null"}]}
 prop image_extraction: {"anyOf": [{"items": {"$ref": "#/components/schemas/HuntExtractionEvidence"}, "type": "array"}, {"type": "null"}]}
+prop kem_key_file: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop key_file: {"anyOf": [{"type": "string"}, {"type": "null"}]}
 prop method: {"anyOf": [{"enum": ["auto", "positional", "windows_heap", "go_heap", "scudo"], "type": "string"}, {"type": "null"}]}
 prop mixed_ok: {"default": false, "type": "boolean"}
 prop nsweep: {"anyOf": [{"$ref": "#/components/schemas/NSweepParams"}, {"type": "null"}]}
 prop oracle_id: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop oracle_samples: {"anyOf": [{"items": {"anyOf": [{"type": "string"}, {"type": "null"}]}, "type": "array"}, {"type": "null"}]}
+prop passphrase: {"anyOf": [{"type": "string"}, {"type": "null"}]}
 prop pcap_max_challenges: {"anyOf": [{"minimum": 1.0, "type": "integer"}, {"type": "null"}]}
 prop pcap_max_records: {"anyOf": [{"minimum": 1.0, "type": "integer"}, {"type": "null"}]}
 prop pcap_path: {"anyOf": [{"type": "string"}, {"type": "null"}]}
@@ -2252,6 +2259,8 @@ prop windows_heap: {"anyOf": [{"$ref": "#/components/schemas/WindowsHeapParams"}
 required: ["status", "task_id"]
 prop method_effective: {"anyOf": [{"type": "string"}, {"type": "null"}]}
 prop method_reason: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop method_reason_code: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop method_reason_params: {"anyOf": [{"additionalProperties": true, "type": "object"}, {"type": "null"}]}
 prop method_source: {"anyOf": [{"type": "string"}, {"type": "null"}]}
 prop oracle_sha256: {"anyOf": [{"type": "string"}, {"type": "null"}]}
 prop status: {"type": "string"}
@@ -2587,6 +2596,7 @@ prop oracle_params: {"anyOf": [{"additionalProperties": true, "type": "object"},
 prop oracle_sample_path: {"anyOf": [{"type": "string"}, {"items": {"anyOf": [{"type": "string"}, {"type": "null"}]}, "type": "array"}, {"type": "null"}]}
 prop passphrase: {"anyOf": [{"type": "string"}, {"type": "null"}]}
 prop pid: {"anyOf": [{"type": "integer"}, {"type": "null"}]}
+prop prove_paths: {"items": {"type": "string"}, "maxItems": 16, "type": "array"}
 prop prove_pids: {"items": {"type": "integer"}, "type": "array"}
 prop review_only: {"default": false, "type": "boolean"}
 prop secret_hex: {"anyOf": [{"type": "string"}, {"items": {"type": "string"}, "type": "array"}], "default": ""}

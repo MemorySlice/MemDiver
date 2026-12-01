@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { postJson, readableFailure, request } from "@/api/client";
+import { useDebounced } from "@/hooks/useDebounced";
 import { useYaraStore } from "@/stores/yara-store";
 import type { ImageJobTicket } from "@/api/image";
 import { openViewInWorkspace } from "./open-view-in-workspace";
@@ -13,7 +14,10 @@ import { RamMapFindingTrack } from "./RamMapFindingTrack";
 import { RamMapRelationships, type Projection } from "./RamMapRelationships";
 import { RamMapAnnotations } from "./RamMapAnnotations";
 import { RamMapBookmarks } from "./RamMapBookmarks";
-import { openRamMapHex } from "./ram-map-navigation";
+import {
+  addressToPfn, openRamMapHex, pfnToAddress as address, RAM_MAP_CONTROL_CLASS as button,
+  RAM_MAP_PAGE_SIZE as PAGE,
+} from "./ram-map-navigation";
 import { useImageJob } from "./useImageJob";
 
 type FindingFragment = { physical: string; virtual?: string; length: number };
@@ -38,10 +42,9 @@ type Page = {
   more: boolean;
   mappings: [number, string, string, string, number][];
 };
-const PAGE = 4096n;
 const CELLS = 64;
-const address = (pfn: number) => `0x${(BigInt(pfn) * PAGE).toString(16)}`;
-const button = "px-2 py-1 border rounded border-[var(--md-border)]";
+/** The filter refetches tiles once typing pauses, not on every keystroke. */
+const SEARCH_DEBOUNCE_MS = 250;
 // Server walk-note codes -> translation keys, resolved with t() at render time
 // (t() cannot run at module load). Unknown codes fall back to WALK_NOTE_FALLBACK_KEY.
 const WALK_NOTE_KEYS: Record<string, string> = {
@@ -80,6 +83,7 @@ export function RamMap({ viewPath, onClose, onResolveProfile }: {
   const [aliasOffset, setAliasOffset] = useState(0);
   const [search, setSearch] = useState("");
   const [sharing, setSharing] = useState("all");
+  const settledSearch = useDebounced(search, SEARCH_DEBOUNCE_MS);
   const job = useImageJob<{ ready: boolean }>();
   const query = new URLSearchParams({ view_path: viewPath }).toString();
 
@@ -106,13 +110,13 @@ export function RamMap({ viewPath, onClose, onResolveProfile }: {
     if (!status?.ready) return;
     const controller = new AbortController();
     const params = new URLSearchParams({ start: String(start), width: String(width),
-      buckets: String(CELLS), offset: String(offset), search, sharing });
+      buckets: String(CELLS), offset: String(offset), search: settledSearch, sharing });
     void request<Tiles>(`/api/image/ram-map/tiles?${query}&${params}`, { signal: controller.signal })
       .then(setTiles).catch((err) => {
         if (!controller.signal.aborted) setError(readableFailure(err));
       });
     return () => controller.abort();
-  }, [status?.ready, query, start, width, offset, search, sharing]);
+  }, [status?.ready, query, start, width, offset, settledSearch, sharing]);
 
   useEffect(() => {
     if (width !== 1 || selectedPfn === undefined || !status?.ready) return;
@@ -307,7 +311,7 @@ export function RamMap({ viewPath, onClose, onResolveProfile }: {
             <p>{t("ramMap.findings.resolved", { covered: finding.covered_bytes, requested: finding.requested_bytes })}</p>
             {finding.fragments.map((fragment) => (
               <button key={fragment.physical + (fragment.virtual ?? "")} className={button}
-                onClick={() => showPhysical(Number(BigInt(fragment.physical) / PAGE), fragment)}>
+                onClick={() => showPhysical(addressToPfn(fragment.physical), fragment)}>
                 {t("ramMap.findings.fragment", {
                   physical: fragment.physical, count: fragment.length, bytes: fragment.length,
                 })}
@@ -324,7 +328,7 @@ export function RamMap({ viewPath, onClose, onResolveProfile }: {
         {tiles && row(t("ramMap.rows.observed"))}
         {status.ready && <RamMapFindingTrack viewPath={viewPath} start={start} width={width} cells={CELLS}
           selectedCell={selected?.cell} pid={selected?.pid} onSelect={(cell, fragment) => {
-            if (fragment) showPhysical(Number(BigInt(fragment.physical) / PAGE), fragment);
+            if (fragment) showPhysical(addressToPfn(fragment.physical), fragment);
             else select(cell, selected?.pid);
           }} />}
         {pinned && <div className="space-y-1">
@@ -338,12 +342,12 @@ export function RamMap({ viewPath, onClose, onResolveProfile }: {
             <div className="grid flex-1 gap-px" style={{ gridTemplateColumns: `repeat(${CELLS}, minmax(0, 1fr))` }}>
               {captured.map((_, cell) => {
                 const fragment = pinned.fragments.find((part) => {
-                  const frame = Number(BigInt(part.physical) / PAGE);
+                  const frame = addressToPfn(part.physical);
                   return Math.floor((frame - start) / width) === cell;
                 });
                 return fragment ? <button key={cell} type="button" className="h-5 border border-current md-text-accent"
                   aria-label={t("ramMap.pin.fragmentInCell", { cell: cell + 1 })}
-                  onClick={() => showPhysical(Number(BigInt(fragment.physical) / PAGE), fragment)}>●</button> : <span key={cell} />;
+                  onClick={() => showPhysical(addressToPfn(fragment.physical), fragment)}>●</button> : <span key={cell} />;
               })}
             </div>
           </div>

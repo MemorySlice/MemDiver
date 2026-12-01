@@ -23,7 +23,8 @@ import numpy as np
 
 from memdiver.core.image.adapters import VM_SHARED
 from memdiver.core.module_relative import (MODULE_KEY_PREFIX, AlignmentVma,
-                                           ModuleRelativeKeyer, alignment_vmas, parse_key)
+                                           ModuleRelativeKeyer, alignment_vmas, parse_key,
+                                           process_vmas)
 from memdiver.core.region_align import AlignedSlice
 from memdiver.heap.registry import object_provider_hook, windows_heap_kinds
 
@@ -59,6 +60,8 @@ EXTENT_ALLOCATOR = "allocator"
 EXTENT_WINDOW = "window"
 STATE_IN_USE = "in_use"
 STATE_UNKNOWN = "unknown"
+#: An allocator header in front of an object (never followed; a Go malloc header type-tags it).
+STATE_HEADER = "header"
 #: Allocator states of a freed object whose bytes may still hold residue.
 STALE_STATES = frozenset({"free", "cached", "quarantined"})
 MODULE_ROOT_PREFIX = MODULE_KEY_PREFIX
@@ -244,7 +247,7 @@ class _NoObjects:
 
 
 def member_from_source(source: Any, allocator: str = "auto") -> Member:
-    """A :class:`Member` of an open process view / extracted ``.msl``.
+    """A :class:`Member` of an open process view / native or extracted ``.msl``.
 
     Objects come from :func:`memdiver.heap.analyze.analyze_heap` and the layout's
     allocator (:func:`_objects_of`): ptmalloc2
@@ -266,7 +269,7 @@ def member_from_source(source: Any, allocator: str = "auto") -> Member:
         return _unparsed_heap_member(source)
     layout, ctx = analyze_heap_in_context(source, allocator)
     return Member(memory=VaMemory(source), objects=_objects_of(source, layout, ctx),
-                  vmas=alignment_vmas(source) or [])
+                  vmas=process_vmas(source) or [])
 
 
 def windows_heap_bounded_member(source: Any) -> Optional[Member]:

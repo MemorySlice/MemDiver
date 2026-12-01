@@ -24,7 +24,8 @@ additive to the parser's own ``extra``):
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
-from typing import Any, Dict, Iterator, List, Optional, Sequence
+from itertools import islice
+from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple
 
 from memdiver.heap.allocators.golang_meta_layouts import MIN_TYPING_MINOR
 from memdiver.heap.allocators.golang_moduledata import GoModule, GoTypes, Words, find_moduledata
@@ -52,11 +53,14 @@ class GoSemantics:
     def types(self) -> Optional[GoTypes]:
         return self.typer.types if self.typer else None
 
-    def slot_type(self, obj) -> Optional[SlotType]:
-        """The slot's type: the allocator's record, else the name an edge inferred."""
+    def slot_type(self, obj, head: Optional[bytes] = None) -> Optional[SlotType]:
+        """The slot's type: the allocator's record, else the name an edge inferred.
+
+        *head*: the slot's first captured bytes, if already read (see
+        :meth:`~.golang_objects.ObjectTyper.slot_type`)."""
         if self.typer is None:
             return None
-        own = self.typer.slot_type(obj)
+        own = self.typer.slot_type(obj, head)
         if own.named or self.reach is None:
             return own
         inferred = self.reach.inferred.get(self.typer.extent(obj)[0])
@@ -85,11 +89,16 @@ class GoSemantics:
                     (dynamic is None or value.dynamic == dynamic):
                 yield value
 
-    def chunk_extra(self, obj) -> Dict[str, Any]:
-        """The additive chunk attributes of one slot (empty without typing)."""
+    def chunk_extra(self, obj, tally: Optional["SlotTally"] = None) -> Dict[str, Any]:
+        """The additive chunk attributes of one slot (empty without typing).
+
+        With *tally*, the slot is also counted for :meth:`summary` (so a
+        layout build need not type the heap a second time)."""
         slot = self.slot_type(obj)
         if slot is None:
             return {}
+        if tally is not None:
+            tally.add(obj, slot, self.reachable(obj))
         extra: Dict[str, Any] = {"type_source": slot.source}
         if slot.name:
             extra["type_name"] = slot.name
@@ -105,37 +114,64 @@ class GoSemantics:
                 extra["anchor"] = anchor
         return extra
 
-    def summary(self, heap) -> Dict[str, Any]:
-        """Coverage facts: module, typed / named / reachable live slots."""
+    def summary(self, heap, tally: Optional["SlotTally"] = None,
+                resume: Tuple[int, int] = (0, 0)) -> Dict[str, Any]:
+        """Coverage facts: module, typed / named / reachable live slots.
+
+        *tally* holds the slots of ``heap.spans`` already counted, in order,
+        up to *resume* ``(span position, slot index)``; only the rest is typed
+        here. Without it every slot of the heap is typed and counted."""
         out: Dict[str, Any] = {"diagnostics": list(self.diagnostics)}
         if self.module is not None:
             out["module"] = self.module.summary()
         if self.typer is None:
             return out
-        out.update(_slot_counts(self, heap))
+        if tally is None:
+            tally, resume = SlotTally(), (0, 0)
+        out.update(_slot_counts(self, heap, tally, resume))
         if self.reach is not None:
             out["roots"] = self.reach.stats.get("roots", 0)
             out["reach_truncated"] = self.reach.truncated
         return out
 
 
-def _slot_counts(semantics: GoSemantics, heap) -> Dict[str, Any]:
-    live = named = reachable = 0
-    sources: Dict[str, int] = {}
-    for span in heap.spans:
+@dataclass
+class SlotTally:
+    """Running counts of the live heap slots (non-manual spans) for :meth:`GoSemantics.summary`."""
+
+    live: int = 0
+    named: int = 0
+    reachable: int = 0
+    sources: Dict[str, int] = field(default_factory=dict)
+
+    def add(self, obj, slot: Optional[SlotType], reachable: Optional[bool]) -> None:
+        if obj.span.kind == "manual" or obj.alloc_state != ALLOCATED:
+            return
+        self.live += 1
+        if slot is not None:
+            self.sources[slot.source] = self.sources.get(slot.source, 0) + 1
+            self.named += slot.named
+        self.reachable += bool(reachable)
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {"live_slots": self.live, "named_live_slots": self.named,
+                "reachable_live_slots": self.reachable,
+                "live_slots_by_type_source": self.sources}
+
+
+def _slot_counts(semantics: GoSemantics, heap, tally: SlotTally,
+                 resume: Tuple[int, int]) -> Dict[str, Any]:
+    first_span, first_index = resume
+    for position, span in enumerate(heap.spans[first_span:], start=first_span):
         if span.kind == "manual":
             continue
-        for obj in heap.iter_objects(span):
-            if obj.alloc_state != ALLOCATED:
-                continue
-            live += 1
-            slot = semantics.slot_type(obj)
-            if slot is not None:
-                sources[slot.source] = sources.get(slot.source, 0) + 1
-                named += slot.named
-            reachable += bool(semantics.reachable(obj))
-    return {"live_slots": live, "named_live_slots": named,
-            "reachable_live_slots": reachable, "live_slots_by_type_source": sources}
+        objects = heap.iter_objects(span)
+        if position == first_span and first_index:
+            objects = islice(objects, first_index, None)
+        for obj in objects:
+            if obj.alloc_state == ALLOCATED:
+                tally.add(obj, semantics.slot_type(obj), semantics.reachable(obj))
+    return tally.to_dict()
 
 
 def build_go_semantics(memory: VaMemory, regions: Sequence[MappedRegion], heap,
@@ -169,4 +205,4 @@ def build_go_semantics(memory: VaMemory, regions: Sequence[MappedRegion], heap,
     return semantics
 
 
-__all__ = ["GoSemantics", "build_go_semantics", "POINTER_OFFSETS_MAX_SLOT"]
+__all__ = ["GoSemantics", "SlotTally", "build_go_semantics", "POINTER_OFFSETS_MAX_SLOT"]

@@ -48,7 +48,6 @@ from memdiver.core.variance import ByteClass
 from memdiver.core.vas_runs import vas_run_table, vas_runs
 from memdiver.core.service_errors import (
     CapabilityError,
-    EncryptedDumpLockedError,
     ErrorCategory,
     FileNotFoundServiceError,
     OffsetOutOfRangeError,
@@ -845,11 +844,9 @@ def _va_is_addressable(
 
 def _require_anchor_unlocked(source: Any) -> None:
     """Raise a locked-dump error when the anchor is unavailable for reading."""
-    from memdiver.core.service_result import KeyStatus
+    from memdiver.core.service_result import raise_if_source_locked
 
-    key = KeyStatus.from_source(source)
-    if not key.decrypted:
-        raise EncryptedDumpLockedError(key.hint or "anchor dump is locked")
+    raise_if_source_locked(source, "anchor dump is locked")
 
 
 def _anchor_source(

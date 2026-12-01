@@ -19,18 +19,19 @@ import { useHexStore } from "@/stores/hex-store";
 import {
   ESCALATED_HIT_SOURCE,
   HEAP_METHOD_WIRE,
-  selectHeapReduceSummary,
   selectRunHeapMethod,
   usePipelineStore,
   type HitRecord,
   type Throughput,
 } from "@/stores/pipeline-store";
-import { isGoHeapSummary, isWindowsHeapSummary } from "@/api/progress-events";
+import { HEAP_METHODS } from "@/api/heap-methods";
+import { useDebounced } from "@/hooks/useDebounced";
 import { splitDuration } from "@/utils/duration";
 import { baseName, sameFilePath } from "@/utils/path";
 import { notifyError } from "@/utils/errorNotifier";
 
 import { FunnelChart } from "./FunnelChart";
+import { ImageHuntTimeline } from "./ImageHuntTimeline";
 import { MethodSummary } from "./MethodSummary";
 import { LiveOracleLog } from "./LiveOracleLog";
 import { ORACLE_UNHEALTHY_WARNING, OracleRefusalNotice } from "./OracleRefusalNotice";
@@ -97,7 +98,7 @@ async function openHitInHex(
 
 function SelectedFindingPreview({ taskId, hit }: { taskId: string; hit: HitRecord }) {
   const { t } = useTranslation("pipeline");
-  const threshold = usePipelineStore((state) => state.signatureThreshold);
+  const threshold = useDebounced(usePipelineStore((state) => state.signatureThreshold), 160);
   const [result, setResult] = useState<{ threshold: number; bytes?: string }>();
   useEffect(() => {
     const request = new AbortController();
@@ -327,11 +328,11 @@ export function RunDiagnostics(): JSX.Element | null {
   const allWarnings = usePipelineStore((s) => s.warnings);
   // The oracle refusal has its own localized notice (OracleRefusalNotice).
   const warnings = allWarnings.filter((w) => w.code !== ORACLE_UNHEALTHY_WARNING);
-  const heapSummary = usePipelineStore(selectHeapReduceSummary);
+  const heapSummary = usePipelineStore((s) => s.heapSummary);
+  const heapSummaryMethod = usePipelineStore((s) => s.heapSummaryMethod);
   const heapDiagnostics = heapSummary?.diagnostics ?? [];
   // Title copy and test id per method; the diagnostic messages are the backend's.
-  const heapMethod = heapSummary && isWindowsHeapSummary(heapSummary) ? "windowsHeap"
-    : heapSummary && isGoHeapSummary(heapSummary) ? "goHeap" : "scudo";
+  const heapMethod = HEAP_METHODS[heapSummaryMethod ?? "scudo"].formKey;
   const heapDiagnosticTestId = HEAP_DIAGNOSTIC_TEST_ID[heapMethod];
 
   if (!coverage && warnings.length === 0 && heapDiagnostics.length === 0) return null;
@@ -501,24 +502,6 @@ export function PipelineRunDashboard(): JSX.Element {
   const throughput = usePipelineStore((s) => s.throughput);
   const hasHits = usePipelineStore((s) => s.hits.length > 0);
 
-  const extraction = usePipelineStore((s) => s.imageExtraction);
-  const heapMethodRun = usePipelineStore((s) => selectRunHeapMethod(s) !== null);
-  const sweepEnabled = usePipelineStore((s) => s.sweepEnabled);
-  const coverage = usePipelineStore((s) => s.coverage);
-  const verifyProgress = usePipelineStore((s) => s.verifyProgress);
-  const verifiedCount = usePipelineStore((s) => s.hits.filter((hit) => hit.verified).length);
-  const stageKeys = ["consensus", "search_reduce", "brute_force", "nsweep"];
-  const stageLabels = ["Consensus", "Reduce", "Verify", "N-sweep"];
-  const stage = activeStage?.split(":")[0] ?? "";
-  const activeIndex = stage === "escalate" ? 2 : stage === "emit_plugin" ? stageKeys.length : stageKeys.indexOf(stage);
-  const verifyStarted = usePipelineStore((s) => s.timingStarts.brute_force_ms);
-  const [clock, setClock] = useState(() => Date.now() / 1000);
-  useEffect(() => {
-    if (status !== "running" || stage !== "brute_force" || verifyStarted == null) return;
-    const timer = window.setInterval(() => setClock(Date.now() / 1000), 1000);
-    return () => window.clearInterval(timer);
-  }, [status, stage, verifyStarted]);
-
   const isRunning = status === "running" || status === "pending";
   const pctClamped = Math.max(0, Math.min(1, activeStagePct));
 
@@ -572,23 +555,7 @@ export function PipelineRunDashboard(): JSX.Element {
         </div>
       )}
 
-      {extraction?.length ? <section aria-label="Image hunt timeline" className="md-panel space-y-3 p-3">
-        <ol className="grid gap-2 sm:grid-cols-5">
-          <li className="rounded border p-2">Extract (Vol3) · Complete</li>
-          {stageKeys.map((key, index) => (key !== "nsweep" || sweepEnabled) && (key !== "consensus" || !heapMethodRun) && <li
-            key={key} className="rounded border p-2" aria-current={index === activeIndex && isRunning ? "step" : undefined}>
-            {stageLabels[index]} · {status === "succeeded" || index < activeIndex ? "Complete"
-              : index === activeIndex ? isRunning ? "Active" : status === "cancelled" ? "Cancelled" : "Failed"
-                : "Queued"}
-          </li>)}
-        </ol>
-        <ImageHuntContribution />
-        {coverage ? <p>{coverage.tested.toLocaleString()} / {coverage.possible.toLocaleString()} windows checked</p>
-          : verifyProgress && <p>{verifyProgress.tested.toLocaleString()}{verifyProgress.total != null && ` / ${verifyProgress.total.toLocaleString()}`} windows checked</p>}
-        {stage === "brute_force" && isRunning && verifyStarted != null &&
-          <p>{Math.max(0, Math.floor(clock - verifyStarted))} s verifying</p>}
-        {verifiedCount > 0 && <p>{verifiedCount} confirmed</p>}
-      </section> : null}
+      <ImageHuntTimeline><ImageHuntContribution /></ImageHuntTimeline>
       <StageTimingTable />
 
       <div className={hasHits ? "grid items-start gap-3 @min-[790px]:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]" : ""}>

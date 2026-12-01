@@ -438,6 +438,9 @@ def _add_synthesize(actions) -> None:
     img.add_argument("--prove-pid", type=int, action="append", dest="prove_pids", default=[],
                      metavar="PID", help="Held-out mode: also prove on this pid of the image "
                      "(--full-image, else the .mdview sources' image); repeatable")
+    img.add_argument("--prove-path", action="append", dest="prove_paths", default=[],
+                     metavar="DUMP", help="Held-out mode: also run the plugin on this capture "
+                     "it did not learn from, judged by its oracle alone; repeatable")
     _add_launcher(syn)
 
 
@@ -522,6 +525,7 @@ def _synth_kwargs(args: argparse.Namespace) -> Dict[str, Any]:
         "full_image_key_hex": _synth_image_key_hex(args),
         "symbol_dirs": list(args.symbol_dirs), "vol_bin": args.vol_bin,
         "prove_pids": list(args.prove_pids) or None,
+        "prove_paths": list(args.prove_paths) or None,
         "locator": args.locator, "key_label": args.key_label,
         "vol_python": args.vol_python, "key_file": args.key_file,
         "passphrase": args.passphrase, "kem_key_file": args.kem_key_file,
