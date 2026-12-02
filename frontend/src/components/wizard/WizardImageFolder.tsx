@@ -1,5 +1,5 @@
 import { imagePreflightIssue } from "@/components/pipeline/image-contribution";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { startCaptureFolderJob, startExtractFolderJob, startOpenViewJob,
@@ -17,10 +17,11 @@ import { baseName } from "@/utils/path";
 const field = "rounded-md border border-[var(--md-border)] md-bg-secondary px-2 py-1.5";
 const button = `${field} hover:bg-[var(--md-bg-hover)]! disabled:opacity-50`;
 
-export function WizardImageFolder({ path, step, includeAmbiguous }: {
+export function WizardImageFolder({ path, step, includeAmbiguous, onCanAdvanceChange }: {
   path: string;
   step: "Image captures" | "Goal";
   includeAmbiguous: boolean;
+  onCanAdvanceChange: (canAdvance: boolean) => void;
 }) {
   const { t } = useTranslation("wizard");
   const [isf, setIsf] = useState("");
@@ -38,6 +39,8 @@ export function WizardImageFolder({ path, step, includeAmbiguous }: {
   const chosen = captures.find((capture) => capture.path === chosenPath) ?? captures[0];
   const current = submitted.isf === isf.trim() && submitted.name === name.trim() && submitted.binary === binary.trim();
   const busy = job.state.status === "running";
+  const canAdvance = current && !busy && captures.length > 0;
+  useLayoutEffect(() => onCanAdvanceChange(canAdvance), [canAdvance, onCanAdvanceChange]);
   const selected = captures.filter((capture) => !excluded.has(capture.path));
   const extracted = new Map((extractionInputs === submitted ? extraction.state.result?.captures : [])
     ?.map((capture) => [capture.path, capture]));
@@ -277,7 +280,7 @@ export function WizardImageFolder({ path, step, includeAmbiguous }: {
         </li>)}
       </ul>
     </div>}
-    <button type="button" className={button} disabled={!current || busy || captures.length === 0}
+    <button type="button" className={button} disabled={!canAdvance}
       onClick={() => useAppStore.getState().setWizardStep(2)}>{t("common:next")}</button>
   </div>;
 }

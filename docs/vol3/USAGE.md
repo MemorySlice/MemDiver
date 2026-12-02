@@ -15,13 +15,40 @@ vol -p "$P" -h                               # lists the plugins below
 
 From a clone, use `-p MemDiver/vol3plugins` instead. To join several directories, use `;` (`-p "$P;/my/plugins"`) on every OS.
 
-### Common shape of a command
+### Run a plugin on a Linux memory image
+
+Use the ISF (Volatility's kernel symbol table) that came with the capture.
+In this example, replace `/path/to/unpacked-capture` and `ubuntu` with
+the directory and shared filename stem of your image and ISF.
 
 ```bash
-# A Linux kernel image: needs an ISF for the kernel
-vol -p "$P" -s /path/to/symbols --offline -f ubuntu.lime linux.dmcrypt
+capture_dir=/path/to/unpacked-capture
+stem=ubuntu
+work="$PWD/vol3-run"
+mkdir -p "$work/symbols/linux" "$work/out"
+cp "$capture_dir/$stem.isf.json" "$work/symbols/linux/"
 
-# A process capture (.msl): no symbols needed
+vol -q --offline -p "$P" -s "$work/symbols" \
+  -f "$capture_dir/$stem.lime" linux.pslist
+
+vol -q --offline -p "$P" -s "$work/symbols" \
+  -f "$capture_dir/$stem.lime" -o "$work/out" linux.dmcrypt
+```
+
+If your symbol file still ends in `.isf.json.xz`, use
+`xz -dc "$capture_dir/$stem.isf.json.xz" > "$work/symbols/linux/$stem.isf.json"`
+in place of `cp`. Pass the parent of `linux/` to `-s`. Volatility selects
+the ISF by matching the kernel banner in the image. When `linux.pslist`
+lists processes, you can reuse the same image and symbol arguments with
+the MemDiver plugin you want to run. This applies to process plugins such
+as SSHKeys when reading a full Linux image.
+
+### Run a plugin on a process slice
+
+An `.msl` process slice already contains the process's virtual address
+space. You can run a process plugin without a kernel symbol table.
+
+```bash
 vol -p "$P" -f capture.msl memdiver.ssh.SSHKeys
 ```
 
@@ -119,7 +146,7 @@ Symbols: on first use, Volatility builds the Windows kernel ISF from the PDB of 
 memdiver vol3 referee --plugin linux.dmcrypt --corpus "$MEMDIVER_SECRETS_CORPUS" [--alt-vol PATH] [--capture STEM] [--spec FILE] [--timeout SECONDS]
 ```
 
-The referee runs the plugin (a vol plugin name, or a plugin `.py` file) over every capture of the corpus that has a `<stem>.secrets.json` sidecar. It runs under the stock `vol` and the optional alternative tree. For each capture and tree it prints:
+The referee runs the plugin (a vol plugin name, or a plugin `.py` file) over every capture of the corpus that has a `<stem>.secrets.json` file. It runs under the stock `vol` and the optional alternative tree. For each capture and tree it prints:
 
 - the **recall** (proven rows found / expected)
 - the **false rows** (proven rows that no ground truth explains)
@@ -136,7 +163,7 @@ A plugin that crashes, times out or finds nothing is a row with recall 0, never 
 
 [Validation](VALIDATION.md) describes what the referee scores on the reference captures.
 
-A small column spec maps plugin rows to the sidecar. Built-in specs exist for `linux.dmcrypt`, `linux.wireguard`, `memdiver.ssh`, the gocryptfs sample plugin and `memdiver.page_sharing --patched-code`. For other plugins, pass `--spec FILE` (`.json` / `.toml`):
+A small column spec maps plugin rows to the reference file. Built-in specs exist for `linux.dmcrypt`, `linux.wireguard`, `memdiver.ssh`, the gocryptfs sample plugin and `memdiver.page_sharing --patched-code`. For other plugins, pass `--spec FILE` (`.json` / `.toml`):
 
 ```json
 {"plugin_args": ["--verbose"],
@@ -145,7 +172,7 @@ A small column spec maps plugin rows to the sidecar. Built-in specs exist for `l
              "proven_column": "Status", "proven_values": ["proven"]}]}
 ```
 
-`match` is `hex_equal`, `contains` or `pid_va`. With `pid_va`, `row_pid_column` / `row_va_column` locate the rows, and `secret_pid` / `secret_va` / `secret_where` read the sidecar records. `encoding` is `hex`, `base64` or `text`. `proven_values` are fnmatch globs. A `plugin_args` item `@gt:<path>` expands to sidecar values. TP/FP/FN come from the same scorer that the artifact-model validation uses.
+`match` is `hex_equal`, `contains` or `pid_va`. With `pid_va`, `row_pid_column` / `row_va_column` locate the rows, and `secret_pid` / `secret_va` / `secret_where` read the reference records. `encoding` is `hex`, `base64` or `text`. `proven_values` are fnmatch globs. A `plugin_args` item `@gt:<path>` expands to values from the reference file. TP/FP/FN come from the same scorer that the artifact-model validation uses.
 
 The MCP tool `vol3_referee` and `POST /api/vol3/referee` take plugin **names** and built-in or inline specs only (a plugin file is code vol imports).
 
@@ -153,8 +180,9 @@ The MCP tool `vol3_referee` and `POST /api/vol3/referee` take plugin **names** a
 
 | Symptom | Cause and fix |
 |---|---|
+| `no kernel was identified` on a Linux image | Run [the process-list check](#run-a-plugin-on-a-linux-memory-image). Check that `-s` points to the directory containing `linux/` and that the ISF matches the capture. |
 | `linux.pslist` shows 0 rows on a 5-level-paging image | stock Volatility 3 2.27 has no LA57 support. Pass `-p "$P"` so the bundled stacker applies |
-| Offsets reported as `guessed` or rows are `unverified` | the kernel has no exact table entry and no trusted in-memory BTF. Supply `--offsets` from a capture sidecar or `linux.btf_layouts --export` |
+| Offsets reported as `guessed` or rows are `unverified` | the kernel has no exact table entry and no trusted in-memory BTF. Supply `--offsets` from the capture’s offset file or `linux.btf_layouts --export` |
 | `.msl` fails with `pip install memdiver` | the capture is encrypted or compressed. The slim reader handles plaintext, uncompressed files only |
 | An encrypted `.msl` fails to stack with one log line naming the remedy | set `MEMDIVER_MSL_KEY_FILE` (or `MEMDIVER_MSL_KEM_KEY_FILE`, `MEMDIVER_MSL_PASSPHRASE`) |
 | `--pid` seems ignored on a synthesized plugin | check the `Scope` column: `physical` means the scan ran over the raw layer |

@@ -9,6 +9,7 @@ import { invalidateImageViewFacts } from "@/hooks/useImageViewFacts";
 import { useAppStore } from "@/stores/app-store";
 import { useDumpStore } from "@/stores/dump-store";
 import { useImageStore } from "@/stores/image-store";
+import { useSelectionStore } from "@/stores/selection-store";
 
 const api = vi.hoisted(() => ({
   listVol3Plugins: vi.fn(), describeVol3Plugin: vi.fn(), runVol3Plugin: vi.fn(),
@@ -65,6 +66,7 @@ beforeEach(() => {
   invalidateImageViewFacts();
   useDumpStore.getState().clearAll();
   useImageStore.getState().reset();
+  useSelectionStore.getState().setPid(null);
   api.listVol3Plugins.mockResolvedValue({ os_family: "linux", target: "image", count: PLUGINS.length, plugins: PLUGINS });
   api.describeVol3Plugin.mockResolvedValue({ name: PSLIST, description: "", version: "1", satisfied_by_context: [],
     requirements: [{ name: "pid", type: "array", items: { type: "integer" }, requirement: "ListRequirement", description: "", optional: true, default: null }] });
@@ -157,6 +159,31 @@ describe("Vol3Panel process sub-view target", () => {
 });
 
 describe("Vol3Panel exec-view results", () => {
+  it("uses the kernel selection for a subprocess and publishes its rows in the workspace results pane", async () => {
+    activate(KERNEL, "kernel");
+    useSelectionStore.getState().setPid(10004);
+    api.execVol3OnView.mockResolvedValue(execResult({
+      plugin: SSH, rows: [{ PID: 10004, Name: "selected process" }], row_count: 1,
+    }));
+    const target = document.createElement("div");
+    document.body.appendChild(target);
+    const openRuns = vi.fn();
+    const panel = render(<Vol3Panel resultsTarget={target} onRunStarted={openRuns} />);
+    try {
+      await pick(SSH);
+      fireEvent.click(await screen.findByTestId("vol3-exec-view-run"));
+      await waitFor(() => expect(api.execVol3OnView).toHaveBeenCalledWith(expect.objectContaining({
+        args: ["--pid", "10004"], view_path: KERNEL,
+      })));
+      expect(openRuns).toHaveBeenCalled();
+      expect(await within(target).findByText("selected process")).toBeInTheDocument();
+      expect(within(panel.container).queryByText("selected process")).toBeNull();
+    } finally {
+      panel.unmount();
+      target.remove();
+    }
+  });
+
   it("shows an inline result as rows with the command line and elapsed time", async () => {
     activate(KERNEL, "kernel");
     api.execVol3OnView.mockResolvedValue(execResult());

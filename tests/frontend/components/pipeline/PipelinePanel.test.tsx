@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 // See ErrorBoundary.test.tsx: needed so `tsc -b` sees jest-dom's augmentation.
 import "@testing-library/jest-dom/vitest";
 import "@/i18n";
@@ -243,6 +243,26 @@ describe("PipelinePanel setup scroll viewport", { timeout: 20_000 }, () => {
 
   afterEach(() => {
     usePipelineStore.setState(PRISTINE, true);
+  });
+
+  it("revisits setup sections in both directions without changing the form", async () => {
+    usePipelineStore.setState({ ...PRISTINE, stage: "recipe", taskId: null });
+    const { default: PipelinePanel } = await import("@/components/pipeline/PipelinePanel");
+    render(<PipelinePanel />);
+    const recipe = screen.getByRole("button", { name: "Recipe" });
+    const dumps = screen.getByRole("button", { name: "Dumps" });
+    expect(dumps).toBeDisabled();
+
+    fireEvent.click(screen.getByTestId("pipeline-scroll").querySelector('[data-tour-id="pipeline-recipe-gocryptfs"]')!);
+    expect(dumps).toHaveAttribute("aria-current", "step");
+    const configuredForm = usePipelineStore.getState().form;
+    fireEvent.click(recipe);
+    expect(recipe).toHaveAttribute("aria-current", "step");
+    expect(dumps).toBeEnabled();
+    fireEvent.click(dumps);
+    expect(document.activeElement).toHaveAttribute("data-hunt-section", "dumps");
+    expect(usePipelineStore.getState().form).toBe(configuredForm);
+    expect(usePipelineStore.getState().taskId).toBeNull();
   });
 
   it("reserves bottom scroll padding for the Oracle step's sticky footer", async () => {

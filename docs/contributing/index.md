@@ -92,18 +92,16 @@ CI asserts that exactly one copy of `react` exists.
 - **Unit** (~90 files) — one per subsystem module.
 - **Integration** — `test_integration.py`, `test_aes_e2e.py`, `test_pipeline.py`.
 - **Real-dump E2E** — controlled by the `requires_dataset` marker. These tests are skipped when no dataset is configured.
-- **Python browser E2E (pytest-playwright)** — `tests/e2e_*_test.py` (manually invoked, not collected by pytest default discovery).
-- **Frontend unit (vitest)** — 32 files / 305 tests under `tests/frontend/`,
-  mirroring the `frontend/src/` tree. Tests are **never** co-located with the
-  module under test. The directory anchor is load-bearing: it keeps vitest and
-  the Playwright suite apart. Playwright's files are all `*.spec.ts` under
-  `tests/e2e/specs/`, and vitest's include pattern accepts `spec` too.
+- **Python browser E2E** — run `tests/e2e_*_test.py` manually. Pytest does not collect these files by default.
+- **Frontend unit (Vitest)** — tests under `tests/frontend/` mirror
+  `frontend/src/`. The directory keeps frontend unit tests separate from
+  the browser specifications in `tests/e2e/specs/`.
   The tests use jsdom + `@testing-library/react`, with the aliases
   `@/` → `frontend/src` and `@tests/` → `tests/frontend`. Run with `make fe-test`. Typechecked by
   `frontend/tsconfig.test.json` via `make fe-typecheck` — deliberately a
   *separate* TS project from `tsconfig.app.json`, which is what `vite build`
   compiles and must stay test-free.
-- **Browser and accessibility tests (Playwright)**. Run
+- **Browser and accessibility tests**. Run
   `scripts/test-e2e.sh` or `npm run e2e`. The specifications are in
   `tests/e2e/specs/`. CI runs the `a11y-*` subset for frontend changes.
 
@@ -112,13 +110,8 @@ CI asserts that exactly one copy of `react` exists.
 The corpus suite runs Volatility 3 plugins through the web UI on the published captures. It compares each result with the ground truth of the capture. The check uses `tools/check_corpus_rows.py`.
 The specifications are in `tests/e2e/specs/corpus/`. The suite is not part of CI.
 
-1. Download and decompress the published Linux corpus.
-2. Run the suite from `tests/e2e`.
-
-```bash
-cd tests/e2e
-MEMDIVER_SECRETS_CORPUS=/path/to/corpus npx playwright test -c playwright.corpus.config.ts
-```
+Download and decompress the published Linux corpus. Point
+`MEMDIVER_SECRETS_CORPUS` at the extracted directory when running the corpus suite.
 
 | Spec | What it covers |
 |---|---|

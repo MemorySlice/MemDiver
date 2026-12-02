@@ -22,7 +22,7 @@ export interface Vol3RunState {
  * is `cancelling` until the task WebSocket reports a terminal event, then `cancelled`.
  */
 export function useVol3Run() {
-  const { state, run, cancel } = useJobRun<Vol3RunRequest, Vol3RunResult, Vol3JobTicket>({
+  const { state, run, cancel, reset } = useJobRun<Vol3RunRequest, Vol3RunResult, Vol3JobTicket>({
     submit: runVol3Plugin,
     isTicket: isJobTicket,
     getPayload: getVol3JobPayload,
@@ -34,5 +34,5 @@ export function useVol3Run() {
     cancelMode: "awaitTerminal",
   });
   const typed: Vol3RunState = state;
-  return { state: typed, run, cancel };
+  return { state: typed, run, cancel, reset };
 }

@@ -39,6 +39,10 @@ interface ImageState {
   ramMapProcessViewPath: string;
   /** The physical view last opened for this image ("" until one is opened). */
   physicalViewPath: string;
+  /** Image-only sessions whose physical evidence is shown in a sibling view. */
+  physicalViewSources: Record<string, string>;
+  /** Newly created profiled kernel whose banner should be shown when it activates. */
+  pendingBannerView: string;
   /** Process views opened inside this image, keyed by their `.mdview` path. */
   imageSubViews: Record<string, ImageSubView>;
   addImageSubView: (viewPath: string, subView: ImageSubView) => void;
@@ -58,6 +62,8 @@ interface ImageState {
   setKernelViewPath: (path: string) => void;
   setRamMapProcessViewPath: (path: string) => void;
   setPhysicalViewPath: (path: string) => void;
+  setPhysicalViewSource: (physicalPath: string, sourcePath: string) => void;
+  setPendingBannerView: (viewPath: string) => void;
   setWizardImageMode: (on: boolean) => void;
   setProbe: (path: string, probe: ImageProbe | null) => void;
   reset: () => void;
@@ -70,6 +76,8 @@ const INITIAL = {
   kernelViewPath: "",
   ramMapProcessViewPath: "",
   physicalViewPath: "",
+  physicalViewSources: {} as Record<string, string>,
+  pendingBannerView: "",
   imageSubViews: {} as Record<string, ImageSubView>,
   ramMapRequest: null as RamMapRequest | null,
   wizardImageMode: false,
@@ -88,13 +96,17 @@ export const useImageStore = create<ImageState>((set) => ({
   setImagePath: (imagePath) => set((state) => ({
     imagePath, kernelViewPath: "", ramMapProcessViewPath: "",
     ...(imagePath !== state.imagePath
-      ? { isfPath: "", physicalViewPath: "", imageSubViews: {}, ramMapRequest: null } : {}),
+      ? { isfPath: "", physicalViewPath: "", physicalViewSources: {}, pendingBannerView: "",
+        imageSubViews: {}, ramMapRequest: null } : {}),
   })),
   setIsfPath: (isfPath) => set({ isfPath }),
   setCaseDir: (caseDir) => set({ caseDir }),
   setKernelViewPath: (kernelViewPath) => set({ kernelViewPath }),
   setRamMapProcessViewPath: (ramMapProcessViewPath) => set({ ramMapProcessViewPath }),
   setPhysicalViewPath: (physicalViewPath) => set({ physicalViewPath }),
+  setPhysicalViewSource: (physicalPath, sourcePath) =>
+    set((state) => ({ physicalViewSources: { ...state.physicalViewSources, [physicalPath]: sourcePath } })),
+  setPendingBannerView: (pendingBannerView) => set({ pendingBannerView }),
   addImageSubView: (viewPath, subView) =>
     set((state) => ({ imageSubViews: { ...state.imageSubViews, [viewPath]: subView } })),
   removeImageSubView: (viewPath) =>
@@ -122,11 +134,15 @@ export const useImageStore = create<ImageState>((set) => ({
  */
 export function forgetClosedViews(closed: ReadonlySet<string>): void {
   if (closed.size === 0) return;
-  const { imageSubViews, physicalViewPath } = useImageStore.getState();
+  const { imageSubViews, physicalViewPath, physicalViewSources } = useImageStore.getState();
   const kept = Object.fromEntries(Object.entries(imageSubViews).filter(([path]) => !closed.has(path)));
   const physicalClosed = closed.has(physicalViewPath);
-  if (Object.keys(kept).length === Object.keys(imageSubViews).length && !physicalClosed) return;
-  useImageStore.setState({ imageSubViews: kept, ...(physicalClosed ? { physicalViewPath: "" } : {}) });
+  const sources = Object.fromEntries(Object.entries(physicalViewSources)
+    .filter(([physical, source]) => !closed.has(physical) && !closed.has(source)));
+  if (Object.keys(kept).length === Object.keys(imageSubViews).length &&
+      Object.keys(sources).length === Object.keys(physicalViewSources).length && !physicalClosed) return;
+  useImageStore.setState({ imageSubViews: kept, physicalViewSources: sources,
+    ...(physicalClosed ? { physicalViewPath: "" } : {}) });
 }
 
 useDumpStore.subscribe((state, previous) => {

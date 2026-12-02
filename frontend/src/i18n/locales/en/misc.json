@@ -196,6 +196,7 @@
     "chartBackendSvg": "SVG (lightweight)",
     "entropyThreshold": "Entropy Threshold",
     "autoRunOnLoad": "Auto-run on Load",
+    "autoListImageProcesses": "Automatically list memory image processes",
     "autoSaveSession": "Auto-save Session",
     "keyboardShortcuts": "Keyboard Shortcuts",
     "confirmBeforeReset": "Confirm Before Reset",

@@ -254,7 +254,7 @@ class KeyRow(object):
     """One output row (a key, IV or MAC key) with its tier and verdict."""
 
     def __init__(self, implementation, tier, direction, kind, cipher, key, addresses,
-                 proven, detail, letter="", locator="", session=None):
+                 proven, detail, letter="", locator="", session=None, context=""):
         self.implementation = implementation
         self.tier = tier
         self.direction = direction
@@ -268,13 +268,17 @@ class KeyRow(object):
         self.locator = locator
         #: a Tier A row's ``session_id`` (groups the rows of one proof); never rendered
         self.session = session
+        #: the per-process derivation context the row's keys came from (e.g. ``H 0x...``,
+        #: ``newkeys[] 0x...``, ``key_context 0x...``): the c2s and s2c rows of one session in
+        #: a process share it; "" when unknown
+        self.context = context
 
     def as_dict(self):
         return {"implementation": self.implementation, "tier": self.tier,
                 "direction": self.direction, "kind": self.kind, "letter": self.letter,
                 "cipher": self.cipher, "key_hex": self.key.hex(), "length": len(self.key),
                 "addresses": ["0x%x" % a for a in self.addresses], "proven": self.proven,
-                "detail": self.detail, "locator": self.locator}
+                "detail": self.detail, "locator": self.locator, "context": self.context}
 
 
 # --------------------------------------------------------------------------- Tier A locators
@@ -682,8 +686,9 @@ def _needles(material):
         yield struct.unpack("<Q", chunk[3::-1] + chunk[7:3:-1])[0], offset, True
 
 
-def _derivations(kex):
-    """``[(hash, encoded K, {letter: 64 bytes})]`` for every hash/encoding option of a tuple."""
+def _derivations(kex, length=ssh_kdf.MAX_DERIVED):
+    """``[(hash, encoded K, {letter: 64 bytes})]`` for every hash/encoding option of a tuple
+    (``length`` < 64: only that prefix of each letter, e.g. the fast mode's first block)."""
     hashes = [kex.hash_name] if kex.hash_name else [ssh_kdf.guess_hash(kex.exchange_hash)]
     out = []
     for hash_name in hashes:
@@ -691,7 +696,7 @@ def _derivations(kex):
             continue
         for k_encoded in kex.k_options:
             out.append((hash_name, k_encoded, ssh_kdf.derive_all(
-                k_encoded, kex.exchange_hash, kex.session_id, ssh_kdf.MAX_DERIVED, hash_name)))
+                k_encoded, kex.exchange_hash, kex.session_id, length, hash_name)))
     return out
 
 
@@ -738,27 +743,37 @@ class Evidence(object):
         return "".join(sorted(self.matches))
 
 
-def prove(memory, tuples, max_combinations=MAX_COMBINATIONS):
+def prove(memory, tuples, max_combinations=MAX_COMBINATIONS, *, fast=False):
     """Re-derive A..F for every tuple and find the derived keys in ``memory``.
 
     Returns ``[Evidence]`` with at least one match, best first. The final judgement is
     re-done by :func:`ssh_kdf.matched_letters` on the bytes actually read back, i.e. the
     exact rule of the ``ssh-kdf-consistency`` oracle.
+
+    ``fast`` (opt-in, ``--fast``) screens the tuples first and runs this exact pipeline
+    only on those that pass (:func:`_prove_fast`): faster, not exhaustive.
     """
     unique, seen = [], set()
     for kex in tuples:
         if kex.key() not in seen:
             seen.add(kex.key())
             unique.append(kex)
-    probes, table, evidences = set(), {}, []
-    for kex in unique[:max_combinations]:
-        for hash_name, k_encoded, derived in _derivations(kex):
-            evidence = Evidence(kex, hash_name, k_encoded, derived)
-            evidences.append(evidence)
-            for letter, material in derived.items():
-                for probe, offset, swapped in _needles(material):
-                    probes.add(probe)
-                    table.setdefault(probe, []).append((evidence, letter, offset, swapped))
+    if fast:
+        return _prove_fast(memory, unique[:max_combinations])
+    evidences = [Evidence(kex, hash_name, k_encoded, derived)
+                 for kex in unique[:max_combinations]
+                 for hash_name, k_encoded, derived in _derivations(kex)]
+    return _prove_exact(memory, evidences)
+
+
+def _prove_exact(memory, evidences):
+    """Sweep for every evidence's 64-byte derivations; the matched evidences, best first."""
+    probes, table = set(), {}
+    for evidence in evidences:
+        for letter, material in evidence.derived.items():
+            for probe, offset, swapped in _needles(material):
+                probes.add(probe)
+                table.setdefault(probe, []).append((evidence, letter, offset, swapped))
     if not probes:
         return []
     for probe, vas in _sweep(memory, probes).items():
@@ -856,6 +871,143 @@ def verdict(evidence, memory):
     letters = ssh_kdf.matched_letters(evidence.derived, blobs)
     status = ssh_kdf.proof_status(len(letters), trusted=False)
     return status, "".join(sorted(letters))
+
+
+# --------------------------------------------------------------------------- fast mode (--fast)
+#
+# Opt-in; trades exhaustiveness for speed. Three steps, each documented below:
+#   B. drop tuples whose H / session_id cannot come from the kex hash, try session_id == H first;
+#   A. screen every tuple with the FIRST hash block of each letter only (6 hashes instead of the
+#      64-byte expansion), and fully derive only the tuples whose prefix occurs in memory;
+#   C. in batches of FAST_BATCH: once a tuple proves all six letters, later tuples of the same
+#      (session_id, H) -- the same, settled exchange -- are skipped (a rekey has another H).
+# The survivors then go through the exact pipeline (:func:`_prove_exact`), so their Evidence is
+# what the default mode computes. Accepted loss: keys found only as their second 32-byte half
+# (offset 32, e.g. a chacha20-poly1305 K1-only copy) and duplicate tuples of a settled exchange.
+
+# Tuples screened per memory sweep. One batch per process: smaller batches let step C settle
+# earlier but re-sweep memory and re-search every anchor window each batch, which on a real
+# image (v2f, 32 SSH processes) cost more than the derivations they saved.
+FAST_BATCH = MAX_COMBINATIONS
+FIRST_BLOCK = ssh_kdf.MIN_MATCH   # bytes of K1 kept per letter (sha1's block is 20 >= 12)
+
+
+def _prove_fast(memory, unique):
+    """The fast-mode :func:`prove` over the de-duplicated, capped tuples."""
+    queue = _fast_order(_drop_impossible(list(enumerate(unique))))
+    settled, survivors = set(), []
+    for start in range(0, len(queue), FAST_BATCH):
+        batch = [(index, kex) for index, kex in queue[start:start + FAST_BATCH]
+                 if _exchange_of(kex) not in settled]
+        confirmed = _fully_derive(batch, _screen(memory, batch))
+        settled |= _settled_exchanges(memory, confirmed)
+        survivors.extend(confirmed)
+    survivors.sort(key=lambda survivor: survivor[0])   # the default mode's tuple order
+    return _prove_exact(memory, [Evidence(kex, *derivation)
+                                 for _index, kex, derivations, _hits in survivors
+                                 for derivation in derivations])
+
+
+def _exchange_of(kex):
+    """One key exchange: its session_id and H (a rekey keeps session_id, changes H)."""
+    return kex.session_id, kex.exchange_hash
+
+
+def _digest_size(hash_name):
+    try:
+        return hashlib.new(hash_name).digest_size
+    except (ValueError, TypeError):
+        return None
+
+
+def _drop_impossible(indexed):
+    """Step B: with a known kex hash, H and session_id must be one digest long."""
+    kept = []
+    for index, kex in indexed:
+        size = _digest_size(kex.hash_name) if kex.hash_name else None
+        if size is None or len(kex.exchange_hash) == len(kex.session_id) == size:
+            kept.append((index, kex))
+    return kept
+
+
+def _fast_order(indexed):
+    """Step B: tuples whose session_id is their own H (a first exchange) first; stable."""
+    return sorted(indexed, key=lambda item: (item[1].session_id != item[1].exchange_hash,
+                                             item[0]))
+
+
+def _screen(memory, batch):
+    """Step A: ``{index: [(letter, swapped, va)]}`` of the tuples whose first-block prefix
+    of some letter occurs aligned in memory or unaligned around their own struct."""
+    candidates = [(index, kex, prefixes) for index, kex in batch
+                  for _hash, _k, prefixes in _derivations(kex, FIRST_BLOCK)]
+    hits = {}
+    _screen_aligned(memory, candidates, hits)
+    _screen_near(memory, candidates, hits)
+    return hits
+
+
+def _prefix_needles(prefix):
+    """The two 8-byte probes of a prefix at offset 0: natural and word-swapped."""
+    chunk = prefix[:8]
+    yield struct.unpack("<Q", chunk)[0], False
+    yield struct.unpack("<Q", chunk[3::-1] + chunk[7:3:-1])[0], True
+
+
+def _screen_aligned(memory, candidates, hits):
+    table = {}   # probe -> [(index, letter, swapped)]
+    for index, _kex, prefixes in candidates:
+        for letter, prefix in prefixes.items():
+            for probe, swapped in _prefix_needles(prefix):
+                table.setdefault(probe, []).append((index, letter, swapped))
+    if not table:
+        return
+    for probe, vas in _sweep(memory, set(table)).items():
+        for index, letter, swapped in table[probe]:
+            hits.setdefault(index, []).extend((letter, swapped, va) for va in vas)
+
+
+def _screen_near(memory, candidates, hits):
+    """The 12-byte prefixes searched around each anchor, as :func:`_near_structs` does."""
+    by_anchor = {}
+    for index, kex, prefixes in candidates:
+        for anchor in set(kex.where.values()):
+            by_anchor.setdefault(anchor, []).append((index, prefixes))
+    for anchor, sharing in by_anchor.items():
+        found = _anchor_window(memory, anchor)
+        if found is None:
+            continue
+        needles = {}   # 12-byte prefix -> {index}
+        for index, prefixes in sharing:
+            for prefix in prefixes.values():
+                needles.setdefault(prefix[:ssh_kdf.MIN_MATCH], set()).add(index)
+        for needle, _at in _window_hits(found[1], needles):
+            for index in needles[needle]:
+                hits.setdefault(index, [])
+
+
+def _fully_derive(batch, hits):
+    """``[(index, kex, derivations, hits)]``: the full 64-byte derivations of screened tuples."""
+    return [(index, kex, _derivations(kex), hits[index]) for index, kex in batch if index in hits]
+
+
+def _settled_exchanges(memory, confirmed):
+    """Step C: the exchanges a confirmed tuple proves with all six letters, judged by
+    :func:`verdict` on the screen's hits and the near-struct search (a trial evidence)."""
+    trial = []
+    for _index, kex, derivations, hits in confirmed:
+        evidences = [Evidence(kex, *derivation) for derivation in derivations]
+        for letter, swapped, va in hits:
+            for evidence in evidences:
+                _extend(memory, evidence, letter, 0, swapped, va)
+        trial.extend(evidences)
+    _near_structs(memory, trial)
+    return {_exchange_of(e.kex) for e in trial if e.matches and _proves_all_letters(e, memory)}
+
+
+def _proves_all_letters(evidence, memory):
+    status, letters = verdict(evidence, memory)
+    return status == "proven" and letters == ssh_kdf.LETTERS
 
 
 # --------------------------------------------------------------------------- Tier B (OpenSSH)
@@ -978,6 +1130,32 @@ def openssh_modes(memory, encs, slots=None):
                 modes.setdefault(enc.va, "out")
                 modes.setdefault(before, "in")
     return modes
+
+
+def openssh_newkeys_arrays(memory, encs, slots=None):
+    """``{sshenc va: newkeys[MODE_MAX] va}``: the ``session_state.newkeys`` array (two adjacent
+    pointers, ``in`` then ``out``) both sshenc of one session hang off, read like
+    :func:`openssh_modes`. *slots* is :func:`newkeys_slots` of *encs* when known."""
+    addresses = {e.va for e in encs}
+    if slots is None:
+        slots = newkeys_slots(memory, encs)
+    arrays = {}
+    for enc in encs:
+        for slot_va in slots[enc.va]:
+            after, before = memory.qword(slot_va + 8), memory.qword(slot_va - 8)
+            if after in addresses and after != enc.va:
+                arrays.setdefault(enc.va, slot_va)
+                arrays.setdefault(after, slot_va)
+            elif before in addresses and before != enc.va:
+                arrays.setdefault(enc.va, slot_va - 8)
+                arrays.setdefault(before, slot_va - 8)
+    return arrays
+
+
+def openssh_context(arrays, enc):
+    """A Tier B row's context: its ``newkeys[MODE_MAX]`` array, else ``openssh``."""
+    array = arrays.get(enc.va)
+    return "newkeys[] 0x%x" % array if array is not None else "openssh"
 
 
 # --------------------------------------------------------------------------- pinned layouts
@@ -1455,6 +1633,13 @@ def _locate(memory, implementation):
     return tuples, stats
 
 
+def tier_a_context(where):
+    """A Tier A row's context: the H address, else the first located field (sorted), else ""."""
+    if "H" in where:
+        return "H 0x%x" % where["H"]
+    return "%s 0x%x" % sorted(where.items())[0] if where else ""
+
+
 def _tier_a_rows(memory, evidences, encs=()):
     rows, proven_keys = [], set()
     used = set()
@@ -1479,7 +1664,8 @@ def _tier_a_rows(memory, evidences, encs=()):
             key = evidence.derived[letter][:length]
             addresses = [entry[0] for entry in evidence.matches[letter]]
             rows.append(KeyRow(kex.implementation, "A", direction, kind, name, key, addresses,
-                               PROVEN, detail, letter, kex.locator, kex.session_id))
+                               PROVEN, detail, letter, kex.locator, kex.session_id,
+                               tier_a_context(kex.where)))
             proven_keys.add(key[:16])
             for entry in evidence.matches[letter]:
                 if entry[1] == 32:
@@ -1519,6 +1705,7 @@ def _tier_b_rows(memory, role, proven_keys, stats, encs=None, role_note="", slot
         encs = find_openssh_newkeys(memory)
     stats["openssh-newkeys"] = len(encs)
     modes = openssh_modes(memory, encs, slots)
+    arrays = openssh_newkeys_arrays(memory, encs, slots)
     for enc in encs:
         if enc.key[:16] in proven_keys:
             continue
@@ -1531,15 +1718,45 @@ def _tier_b_rows(memory, role, proven_keys, stats, encs=None, role_note="", slot
                   "consistent; K not resident, no KDF proof%s%s"
                   % (enc.va, enc.name, len(enc.key), len(enc.iv),
                      ", sshcipher checked" if enc.cipher_checked else "", halves, role_note))
+        context = openssh_context(arrays, enc)
         rows.append(KeyRow("openssh", "B", direction, "key", enc.name, enc.key,
-                           [enc.key_ptr], UNVERIFIED, detail, "", "openssh:newkeys"))
+                           [enc.key_ptr], UNVERIFIED, detail, "", "openssh:newkeys",
+                           context=context))
         if enc.iv:
             rows.append(KeyRow("openssh", "B", direction, "iv", enc.name, enc.iv,
-                               [], UNVERIFIED, detail, "", "openssh:newkeys"))
+                               [], UNVERIFIED, detail, "", "openssh:newkeys",
+                               context=context))
         if enc.mac_key:
             rows.append(KeyRow("openssh", "B", direction, "mac", enc.mac_name,
-                               enc.mac_key, [], UNVERIFIED, detail, "", "openssh:newkeys"))
+                               enc.mac_key, [], UNVERIFIED, detail, "", "openssh:newkeys",
+                               context=context))
     return rows
+
+
+def dropbear_key_context(mode, half):
+    """The ``key_context`` (``ses.keys``) va of its ``recv``/``trans`` half at *half*."""
+    return half - DROPBEAR_DIRECTIONAL if mode == "trans" else half
+
+
+def chacha_contexts(pairs, modes, anchor):
+    """``{pair va: context}`` of ChaCha20 state pairs: the Dropbear ``key_context`` a
+    ``ses.keys``-anchored pair sits in; with the ``address order`` reading, the one
+    ``key_context`` both pairs are taken from (at the ``recv`` pair); else ``dropbear`` /
+    ``openssh`` (one per process)."""
+    recv = [va for va, mode in modes.items() if mode == "recv"]
+    contexts = {}
+    for va, _key, layout in pairs:
+        mode = modes.get(va)
+        if layout != "libtomcrypt":
+            contexts[va] = "openssh"
+        elif mode and anchor == "ses.keys":
+            half = va - DROPBEAR_CIPHER_STATE
+            contexts[va] = "key_context 0x%x" % dropbear_key_context(mode, half)
+        elif mode and len(recv) == 1:
+            contexts[va] = "key_context 0x%x" % (recv[0] - DROPBEAR_CIPHER_STATE)
+        else:
+            contexts[va] = "dropbear"
+    return contexts
 
 
 def _tier_c_chacha_rows(memory, role, proven_keys, tier_b, stats, anchors=None):
@@ -1554,6 +1771,7 @@ def _tier_c_chacha_rows(memory, role, proven_keys, tier_b, stats, anchors=None):
     anchor = "ses.keys"
     if not modes:
         modes, anchor = dropbear_modes(pairs), "address order"
+    contexts = chacha_contexts(pairs, modes, anchor)
     for va, key, layout in pairs:
         if key[:16] in proven_keys or any(r.key[:32] == key[:32] for r in tier_b):
             continue
@@ -1565,7 +1783,7 @@ def _tier_c_chacha_rows(memory, role, proven_keys, tier_b, stats, anchors=None):
                            "to this 64-byte key%s; no KDF proof"
                            % (layout, va, (", key_context.%s (%s)" % (mode, anchor))
                               if mode else ""),
-                           "", "chacha-state-pair"))
+                           "", "chacha-state-pair", context=contexts[va]))
     return rows
 
 
@@ -1600,28 +1818,29 @@ def _dropbear_ctr_rows(memory, role, va, key, byteorder, claim):
     mode, half = claim
     direction = _direction(mode, role)
     where = "Dropbear key_context.%s at 0x%x (ses.keys, CTR header)" % (mode, half)
+    context = "key_context 0x%x" % dropbear_key_context(mode, half)
     rows = [KeyRow("dropbear", "C", direction, "key", "aes%d-ctr" % (len(key) * 8), key, [va],
                    UNVERIFIED, "tier C: AES key schedule at 0x%x (%s-endian words) re-expands "
                    "from this key; %s; no KDF proof" % (va, byteorder, where),
-                   "", "dropbear:key_context")]
+                   "", "dropbear:key_context", context=context)]
     mac = dropbear_mac_key(memory, half)
     if mac is not None:
         name, mac_key, mac_va = mac
         rows.append(KeyRow("dropbear", "C", direction, "mac", name, mac_key, [mac_va],
                            UNVERIFIED, "tier C: mackey at 0x%x (%d bytes, zero tail) of %s; "
                            "no KDF proof" % (mac_va, len(mac_key), where),
-                           "", "dropbear:key_context"))
+                           "", "dropbear:key_context", context=context))
     return rows
 
 
 def analyze(memory, process_name=None, implementation="auto", show_unbound=False,
-            memory_proofs=True):
+            memory_proofs=True, fast=False):
     """Analyse one process's memory; returns an :class:`Analysis`.
 
     ``memory_proofs`` runs the memory-only oracles over the Tier B/C rows
-    (:func:`ssh_memproof.upgrade`)."""
+    (:func:`ssh_memproof.upgrade`). ``fast``: the opt-in fast Tier A proof (:func:`prove`)."""
     tuples, stats = _locate(memory, implementation)
-    evidences = prove(memory, tuples)
+    evidences = prove(memory, tuples, fast=fast)
     want = (implementation or "auto").lower()
     # OpenSSH sshenc records: Tier B rows, and the negotiated cipher of a Tier A proof
     encs = find_openssh_newkeys(memory) if want in ("auto", "openssh") else []
@@ -1692,10 +1911,17 @@ def _peer_note(letter, pids, peer):
                                                      peer.implementation, PROVEN))
 
 
+def peer_context(pids, peer):
+    """A peer-bound row's context (when it has none of its own): the peer proof's, prefixed
+    with its pid(s) -- shared by the rows of one peer session."""
+    return "peer %s %s" % (",".join(str(p) for p in pids), peer.context or peer.locator)
+
+
 def _bind(row, letter, pids, peer, resident):
     """Bind ``row`` (in place) to the peer key's letter, direction and algorithm."""
     row.kind, row.direction = ssh_kdf.LETTER_ROLE[letter]
     row.letter, row.cipher = letter, peer.cipher
+    row.context = row.context or peer_context(pids, peer)
     row.proven = PEER_BOUND + ",".join(str(p) for p in pids)
     row.detail = (row.detail + "; " if row.detail else "tier C: ") + \
         _peer_note(letter, pids, peer) + ("; resident here: %s" % resident if resident else "")

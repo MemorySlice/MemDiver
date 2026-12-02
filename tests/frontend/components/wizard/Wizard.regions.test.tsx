@@ -77,10 +77,16 @@ describe("Wizard Regions step", () => {
     await reachRegions("/d/a.core", ".core", false);
     fireEvent.click(screen.getByTestId("region-category-stack"));
     expect(useRegionSelectionStore.getState().wizardCategories).toEqual(["heap", "unclassified"]);
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    fireEvent.click(screen.getByRole("button", { name: "Select Data" }));
+    fireEvent.click(screen.getByRole("button", { name: "Regions" }));
+    expect(screen.getByTestId("region-category-stack")).not.toBeChecked();
+    expect(screen.getByRole("button", { name: "Analysis" })).toBeVisible();
 
     fireEvent.click(screen.getByTestId("region-category-heap"));
     fireEvent.click(screen.getByTestId("region-category-unclassified"));
     expect(screen.getByRole("button", { name: "Next" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Analysis" })).not.toBeInTheDocument();
   });
 
   it("sets the session filter for an .msl without rewriting it", async () => {

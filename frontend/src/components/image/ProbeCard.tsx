@@ -1,9 +1,10 @@
+import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { ImageProbe } from "@/api/image";
 import { formatBytes } from "@/utils/format-bytes";
 
-function Row({ label, value, testId }: { label: string; value: string; testId: string }) {
+function Row({ label, value, testId }: { label: string; value: ReactNode; testId: string }) {
   return (
     <div className="flex gap-2">
       <dt className="md-text-muted w-24 shrink-0">{label}</dt>
@@ -13,9 +14,12 @@ function Row({ label, value, testId }: { label: string; value: string; testId: s
 }
 
 /** Facts from the cheap probe: format, size, hash, banner, profile status. */
-export function ProbeCard({ probe, onScanBanners }: {
+export function ProbeCard({ probe, onScanBanners, verifiedBanner, bannerChecked, onShowBanner }: {
   probe: ImageProbe;
   onScanBanners: () => void;
+  verifiedBanner?: string;
+  bannerChecked?: boolean;
+  onShowBanner?: () => void;
 }) {
   const { t } = useTranslation("image");
   const profile = probe.profile;
@@ -23,7 +27,7 @@ export function ProbeCard({ probe, onScanBanners }: {
   const profileText = builtBy === "pakunoda"
     ? t("profile.foundBuilt", { origin: profile.origin, tool: builtBy })
     : t(`profile.${profile.status}`, { origin: profile.origin ?? "" });
-  const banner = probe.banners?.[0] ?? profile.banner ?? "";
+  const banner = verifiedBanner || probe.banners?.[0] || profile.banner || "";
   const tools = Object.entries(probe.versions)
     .map(([name, v]) => `${name} ${v ?? t("probe.toolMissing")}`).join(", ");
   return (
@@ -35,7 +39,10 @@ export function ProbeCard({ probe, onScanBanners }: {
         <Row label={t("probe.sha256")} testId="probe-sha"
           value={probe.image_sha256 ?? t("probe.sha256Unknown")} />
         <Row label={t("probe.banner")} testId="probe-banner"
-          value={banner || t("probe.bannerNone")} />
+          value={verifiedBanner && onShowBanner
+            ? <button type="button" className="text-left underline md-text-accent"
+                title={t("probe.showBanner")} onClick={onShowBanner}>{verifiedBanner}</button>
+            : banner || t(bannerChecked ? "probe.bannerUnavailable" : "probe.bannerNone")} />
         <Row label={t("probe.profile")} testId="probe-profile" value={profileText} />
         <Row label={t("probe.tools")} testId="probe-tools" value={tools} />
       </dl>

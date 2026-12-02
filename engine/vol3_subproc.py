@@ -788,6 +788,28 @@ def has_flag(args: Sequence[Any], names: Sequence[str]) -> bool:
     return any(text in flags or text.startswith(prefixes) for text in map(str, args))
 
 
+#: Plugins whose DEFAULT output is not the flat, one-row-per-finding table that
+#: MemDiver parses by column name, mapped to the arguments that select that table.
+#: ``memdiver.ssh.SSHKeys`` defaults to ``--view sessions`` (a session tree for a human
+#: reading vol's text); every MemDiver run renders ``-r json`` and reads ``KeyHex`` /
+#: ``Proven`` / ``Scope`` by name, so it asks for ``--view rows``. Keyed by every name
+#: vol accepts for the plugin (the full class path and the unique module path).
+FLAT_VIEW_ARGS = {
+    "memdiver.ssh.SSHKeys": ("--view", "rows"),
+    "memdiver.ssh": ("--view", "rows"),
+}
+
+
+def with_flat_view(plugin: str, plugin_args: Sequence[Any]) -> List[str]:
+    """*plugin_args*, plus :data:`FLAT_VIEW_ARGS` of *plugin* unless they already choose
+    a view (a caller's explicit ``--view sessions`` is kept as given)."""
+    args = [str(a) for a in plugin_args]
+    extra = FLAT_VIEW_ARGS.get(str(plugin), ())
+    if not extra or has_flag(args, [extra[0]]):
+        return args
+    return args + list(extra)
+
+
 def read_spooled(handle, cap: int, *, tail: bool) -> str:
     """At most *cap* bytes of a spooled output file: the tail, or the whole (else refuse)."""
     size = handle.seek(0, 2)
@@ -1029,13 +1051,15 @@ def named_plugin_spec(
     """The :class:`VolSpec` of a plugin run by NAME, every path made absolute.
 
     vol runs in the launcher's directory, so a relative path would point
-    elsewhere; ``-q -r json`` because the rows are parsed.
+    elsewhere; ``-q -r json`` because the rows are parsed -- and, for the same
+    reason, a plugin with a non-flat default view gets its flat view
+    (:func:`with_flat_view`, e.g. ``memdiver.ssh.SSHKeys --view rows``).
     """
     return VolSpec(
         plugin=plugin, image=str(Path(image).resolve()),
         plugin_dirs=[str(Path(d).resolve()) for d in plugin_dirs],
         symbol_dirs=[str(Path(d).resolve()) for d in symbol_dirs],
-        plugin_args=tuple(plugin_args),
+        plugin_args=tuple(with_flat_view(plugin, plugin_args)),
         output_dir=None if output_dir is None else str(Path(output_dir).resolve()))
 
 

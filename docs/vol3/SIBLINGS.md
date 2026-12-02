@@ -14,7 +14,7 @@ The measurements below use the [test captures](VALIDATION.md#test-captures) v2b 
 five-level paging. See [Validation](VALIDATION.md) for how each
 measurement is checked against ground truth.
 
-The figure shows the whole pipeline: find the sibling groups, compare their members, then learn a plugin and prove it on a member it has not seen.
+Follow the three bands from top to bottom. Start by grouping processes, then compare their private memory. The last band shows how MemDiver uses the candidate keys to generate a plugin and tests it on a process excluded from learning.
 
 :::{figure} ../_static/figures/vol3/sibling_diff.svg
 :alt: A pipeline in three horizontal bands, plus an example. Band one, Find the siblings with image siblings: one full RAM image (LiME, AVML or raw, with --isf) leads to sibling groups, grouped by build-id, else executable path, else comm. Then the shape of each pair is decided from exe_file and the anon_vma root, giving forked, independent or mixed. Then each page gets a frame class such as private_dirty, shared_lineage or zero. An arrow labelled --frames private leads into band two, Compare the members with image sibling-diff, which runs right to left: align the members with module_relative, then pointers up to depth 5 and Go span signatures; compare every aligned byte across the members; and output ranked regions, each with a label session_secret_candidate, group_tier or per_process_long_term. An arrow labelled candidate keys leads into band three, Learn and prove with vol3 synthesize: learn a pointer_path on N minus 1 members, keeping only paths equal in all of them; prove the held-out member, selected with --prove-pid, with the derived-state or packet-residue oracle; and output a verdict with the key, its role label and held_out true. A dashed box below gives an example of a learned path: a pointer word at sshd+0xe1f90 in the module points to a heap object, whose pointer at +0x0 points to a second heap object, whose pointer at +0x158 or +0x160 points to newkeys, whose pointer at +0x20 (sshenc) or +0x40 (sshmac) points to the key bytes. This one depth-4 path reaches the OpenSSH session keys in all 4 sessions of capture v2b. A legend marks outside MemDiver, a MemDiver step, an output, a pointer word and key bytes.
@@ -156,7 +156,7 @@ Each candidate gets a taxonomy label: `session_secret_candidate`, `group_tier` (
 | v2b, 4-level | `mac_s2c` 4, `mac_c2s` 5 | `enc_s2c` 2, `enc_c2s` 6, `mac_s2c` 7, `mac_c2s` 8 | master key 5 |
 | v2c, 5-level | `mac_c2s` 6, `mac_s2c` 9 | `mac_s2c` 2, `enc_c2s` 3, `mac_c2s` 5, `enc_s2c` 7 | master key 11 |
 
-This is not a universal top 10. The v2c gocryptfs key ranks 11, because freed residue slots of the key's span outrank it. On v2c the gocryptfs master key ranks 11 when the differential compares the three gocryptfs daemons the capture records (the table above). It ranks 8 when the `memdiver.sibling_diff` plugin selects the group by name with `--comm gocryptfs`, which adds a fourth gocryptfs process. dropbear's encryption keys are not ranked. They are not stored raw in process memory (only the word-swapped AES schedule is), and the sidecar records page frames only for the MAC keys.
+This is not a universal top 10. The v2c gocryptfs key ranks 11, because freed residue slots of the key's span outrank it. On v2c the gocryptfs master key ranks 11 when the differential compares the three gocryptfs daemons the capture records (the table above). It ranks 8 when the `memdiver.sibling_diff` plugin selects the group by name with `--comm gocryptfs`, which adds a fourth gocryptfs process. dropbear's encryption keys are not ranked. They are not stored raw in process memory (only the word-swapped AES schedule is), and the reference records page frames only for the MAC keys.
 
 **The private filter saves cost, not precision.** Comparing only private frames cut the compared bytes by 95.2 % (dropbear), 75.8 % (OpenSSH) and 92.1 % (gocryptfs). The number of key-candidate regions stayed the same: 3/3, 183/183, 0/0. No rank changed. A frame shared at the same aligned position is invariant by construction, so removing it cannot change the result. The filter buys lower cost, an explanation per page, and a use with a single process (N=1). The private pages of one process are already a small candidate set.
 
@@ -182,7 +182,7 @@ Ranking proposes candidates, but it proves nothing. The step to proof is synthes
 | gocryptfs, v2b to v2c, memory only | the v2b-learned plugin, proven on a v2c daemon | memory only: `derived-state`, chain `hkdf-sha256` | proven, `held_out` true |
 | OpenSSH, v2b | one multi-key plugin learned on 3 sessions, proven on the 4th | memory only: `derived-state` for all 4 labels | 4/4 labels |
 | dropbear, v2b | one multi-key plugin learned on 3 sessions, proven on the 4th | memory only: `derived-state` (encryption keys), `packet-residue` (MAC keys) | 4/4 labels |
-| OpenSSH and dropbear, v2b to v2c | the v2b plugins, on all 4 v2c sessions each (5-level paging, other ASLR) | memory only | 4 labels x 4 sessions each, every key equal to the v2c sidecar |
+| OpenSSH and dropbear, v2b to v2c | the v2b plugins, on all 4 v2c sessions each (5-level paging, other ASLR) | memory only | 4 labels x 4 sessions each, every key equal to the v2c reference values |
 
 Over the held-out and cross-image runs, the two SSH plugins proved 40 of 40 key slots from memory alone. Every row passed on stock Volatility 2.27.0 and 2.28.2.
 
@@ -234,7 +234,7 @@ memdiver image sibling-diff capture.lime --isf kernel.isf.json --pids 11970,1201
 
 **The `.msl` share-class block.** A process extracted from an image to `.msl` can carry its share classes in an extension segment (block type `0x1F5C`, a producer-defined structural type, tag `memdiver.shareclass/1`). This uses the extension mechanism of the Memory Slice specification v1.1.0. The specification is unchanged. The block round-trips the classification page for page, and stock readers skip it. A flipped byte in it is detected while the capture chain stays valid. This was checked on v2b for the OpenSSH and dropbear sibling groups.
 
-**The referee** (`memdiver vol3 referee`). It runs any plugin over every capture that has a ground-truth sidecar and prints recall, false rows, runtime and exit status per capture and Volatility tree. It scores `linux.dmcrypt` at recall 1.0 with 0 false rows. It scores a copy of the gocryptfs plugin with its key offset shifted by 8 bytes at recall 0.0, without a crash. See [Usage](USAGE.md#scoring-a-plugin-against-ground-truth-vol3-referee).
+**The referee** (`memdiver vol3 referee`). It runs any plugin over every capture that has a file of recorded reference values and prints recall, false rows, runtime and exit status per capture and Volatility tree. It scores `linux.dmcrypt` at recall 1.0 with 0 false rows. It scores a copy of the gocryptfs plugin with its key offset shifted by 8 bytes at recall 0.0, without a crash. See [Usage](USAGE.md#scoring-a-plugin-against-ground-truth-vol3-referee).
 
 ## Honest limits
 

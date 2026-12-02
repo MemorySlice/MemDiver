@@ -1,5 +1,7 @@
 import type { Vol3ExecRow } from "@/api/vol3";
 import type { DiscoverArgs, DiscoverSynthesis } from "@/api/vol3-discover";
+import type { Location } from "@/api/image";
+import { wireIntToBigInt } from "@/api/lossless-json";
 
 /**
  * Helpers of an "image" view session: a memory image (e.g. Windows) that MemDiver does not
@@ -30,6 +32,7 @@ export interface ImageOnlyProcess {
   pid: number;
   ppid: number | null;
   name: string;
+  location?: Location;
 }
 
 export interface ImageOnlyGroup {
@@ -47,11 +50,18 @@ const intOf = (value: unknown): number | null => {
 const processName = (row: Vol3ExecRow): string => String(row.ImageFileName ?? row.COMM ?? "");
 
 /** The processes of a `pslist` run (rows without a pid are skipped), in pid order. */
-export function processesOfPslist(rows: readonly Vol3ExecRow[]): ImageOnlyProcess[] {
+export function processesOfPslist(rows: readonly Vol3ExecRow[], captureId?: string | null): ImageOnlyProcess[] {
   return rows.flatMap((row) => {
     const pid = intOf(row.PID);
     if (pid === null) return [];
-    return [{ pid, ppid: intOf(row.PPID), name: processName(row) }];
+    const physical = Object.keys(row).find((key) => /^offset\s*\(p\)$/i.test(key.trim()));
+    const value = physical ? row[physical] : null;
+    const address = typeof value === "string" && /^0x[0-9a-f]+$/i.test(value)
+      ? BigInt(value) : wireIntToBigInt(value);
+    const location = address !== null && address >= 0n ? {
+      space: "physical", value: address.toString(), capture_id: captureId,
+    } : undefined;
+    return [{ pid, ppid: intOf(row.PPID), name: processName(row), ...(location ? { location } : {}) }];
   }).sort((a, b) => a.pid - b.pid);
 }
 

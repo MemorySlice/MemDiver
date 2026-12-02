@@ -882,6 +882,14 @@ def claim(request):
 # --------------------------------------------------------------------------- vol runner
 
 
+def _with_flat_view(plugin_args) -> list:
+    """``[plugin, *args]`` with the plugin's flat-view arguments (``engine.vol3_subproc``'s map)."""
+    from memdiver.engine.vol3_subproc import with_flat_view
+
+    args = list(plugin_args)
+    return args[:1] + with_flat_view(args[0], args[1:]) if args else args
+
+
 class Vol:
     """One vol tree with a fresh cache per image; runs are memoised for the session."""
 
@@ -899,7 +907,10 @@ class Vol:
     def run(self, image: Path, plugin_args: list, plugin_dirs=(PLUGINS,), symbols: Path = None,
             env: dict = None, renderer: str = "json", check: bool = True, fresh: bool = False):
         """``(rows or text, output dir, completed process)`` of one vol run (memoised; ``fresh`` runs it
-        again, e.g. to see what a second run into the same output paths does, and replaces the memo)."""
+        again, e.g. to see what a second run into the same output paths does, and replaces the memo).
+        A plugin with a non-flat default view (SSHKeys' session tree) runs its flat view, the
+        table the claims read by column name, unless *plugin_args* choose ``--view``."""
+        plugin_args = _with_flat_view(plugin_args)
         key = (str(image), tuple(plugin_args), tuple(map(str, plugin_dirs)), str(symbols),
                tuple(sorted((env or {}).items())), renderer)
         if key in self._done and not fresh:

@@ -54,6 +54,11 @@ jobs:
         # SVG has no source, or an SVG is not referenced from any docs page.
         run: python scripts/build_doc_figures.py --check
 
+      - name: Check doc links into tests
+        # Every #L<n> link into a tests/*.py file must carry the test function
+        # name as its link title, and the line must match that def.
+        run: python scripts/check_doc_test_links.py --check
+
       - name: Sphinx strict build
         run: python -m sphinx -W --keep-going -b html docs docs/_build/html
 

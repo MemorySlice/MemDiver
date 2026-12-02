@@ -10,5 +10,8 @@ import { useImageStore } from "@/stores/image-store";
  */
 export function recordViewDescriptor(viewPath: string, descriptor: Record<string, unknown> | undefined): void {
   invalidateImageViewFacts(viewPath);
-  if (descriptor) useImageStore.getState().setViewHasProfile(viewPath, Boolean(descriptor.profile));
+  if (!descriptor) return;
+  const image = useImageStore.getState();
+  image.setViewHasProfile(viewPath, Boolean(descriptor.profile));
+  image.setPendingBannerView(descriptor.view === "kernel" && descriptor.profile ? viewPath : "");
 }

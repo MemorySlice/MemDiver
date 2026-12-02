@@ -502,7 +502,7 @@ Three documents cover validation, at different scales:
 |---|---|---|---|
 | [Quick validation](../samples/README.md) | Slices committed in `samples/` (~3 MB) | Minutes, no download | Every plugin family on small process slices, compared with keys logged at capture time |
 | [Full validation](VALIDATION.md) | Reference images and dumps on Zenodo | Hours, ~29 GB download | Traffic decryption in Wireshark, opening a VeraCrypt container, plugins synthesized and tested on held-out processes |
-| [Automated validation](../docs/vol3/VALIDATION.md) | Same Zenodo data, plus private sets where noted | ~8 h | Every dataset, check and result of the strict test suite, with reproduction steps |
+| [Recorded validation results](../docs/vol3/VALIDATION.md) | Public and private captures as noted | — | Captures, results, and verification limits |
 
 
 ## Limitations

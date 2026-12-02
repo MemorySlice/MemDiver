@@ -12,8 +12,11 @@ import { ThemeToggle } from "@/components/ThemeToggle";
 import { SettingsMenu } from "@/components/settings/SettingsMenu";
 import { useImageStore, type ImageSubView } from "@/stores/image-store";
 import { ImageBreadcrumb } from "@/components/image/ImageBreadcrumb";
+import { KernelBannerFocus } from "@/components/image/KernelBannerFocus";
 import { ImageOnlyMain } from "@/components/image/ImageOnlyMain";
 import { ProcessInImageSection } from "@/components/image/ProcessInImageSection";
+import { ProcessInventoryContext, useProcessInventoryController } from "@/components/image/useProcessInventory";
+import { ProcessInventoryProgress } from "@/components/image/ProcessInventoryProgress";
 import { useAppStore } from "@/stores/app-store";
 import { useAnalysisStore } from "@/stores/analysis-store";
 import { useResultsStore } from "@/stores/results-store";
@@ -192,7 +195,8 @@ function Sidebar({ context, openHunt, huntOpen, onCloseHunt, openVol3, vol3Targe
   // vol3 follows its target view: switching between process sub-views keeps the kernel's pane.
   const vol3Key = context.vol3ViewPath || activePath;
   const [openedVol3Path, setOpenedVol3Path] = useState("");
-  if (selected === "vol3" && openedVol3Path !== vol3Key) setOpenedVol3Path(vol3Key);
+  if ((selected === "vol3" || (selected === "processes" && context.kernelWithProfile))
+      && openedVol3Path !== vol3Key) setOpenedVol3Path(vol3Key);
   const [lastRequest, setLastRequest] = useState(imageSettingsRequest);
   if (lastRequest !== imageSettingsRequest) {
     setLastRequest(imageSettingsRequest);
@@ -822,7 +826,7 @@ function BottomTabs({ context, vol3TargetRef, vol3RunRequest, openHunt, crossChe
       {/* Focusable + labelled so keyboard users can scroll panels whose
           content has no focusable child (e.g. the entropy chart). */}
       <div
-        className="flex-1 overflow-auto"
+        className="min-h-0 flex-1 overflow-auto"
         tabIndex={0}
         role="region"
         aria-label={t("bottomPanelContentAria")}
@@ -875,6 +879,11 @@ export function Workspace() {
   const detailRef = useRef<PanelImperativeHandle>(null);
   const detailWasExpanded = useRef<boolean | null>(null);
   const context = useWorkspaceMemoryContext();
+  const processInventory = useProcessInventoryController({
+    viewPath: context.imageSession ? context.vol3ViewPath : "",
+    imageOnly: context.imageOnly,
+    nativeEligible: context.kernelWithProfile,
+  });
   const [huntOpen, setHuntOpen] = useState(false);
   const [differencesTarget, setDifferencesTarget] = useState<HTMLDivElement | null>(null);
   const selectedHuntHit = usePipelineStore((state) => state.hits[state.selectedHit]);
@@ -1044,6 +1053,7 @@ export function Workspace() {
   useKeyboardShortcuts(shortcuts);
 
   return (
+    <ProcessInventoryContext.Provider value={processInventory}>
     <div className="md-session-redesign h-screen flex flex-col" style={{ background: "var(--md-bg-primary)" }}>
       <Toolbar onFindingOpen={() => { setHuntOpen(false); setAgentOpen(false); }} onNewSession={guard.requestNewSession} image={context.imageSession ? context.imagePath : ""}
         onImageSettings={showImageSettings} showHeap={!context.imageSession} agentOpen={agentOpen} onAgent={toggleAgent} />
@@ -1066,6 +1076,7 @@ export function Workspace() {
             <ResizeHandle />
             <Panel id="main" defaultSize={context.imageSession ? "55%" : "49%"} minSize="20%">
               <HexFocusBridge />
+              <KernelBannerFocus activePath={context.activePath} />
               <div data-tour-id="workspace-main" className="h-full flex flex-col min-h-0">
                 {!context.imageSession && <HeapModeBridge />}
                 {Object.keys(captureIssues).length > 0 && <ul className="max-h-28 overflow-auto border-b border-[var(--md-border)] p-2 text-xs" aria-label={t("captureIssues.title")}>
@@ -1093,7 +1104,7 @@ export function Workspace() {
                     ? <ImageBreadcrumb context={context} onShowImage={showImageSettings} />
                     : <MainAreaDumpBar fullImage={false} />}
                   {/* An image session is always one view at a time: the N-dump layouts stay stored, not shown. */}
-                  <div className="flex-1 min-h-0"><MainContent fullImage={context.imageSession} imageOnly={context.imageOnly} differencesTarget={differencesTarget} /></div>
+                  <div className="flex-1 min-h-0"><MainContent fullImage={context.imageSession} imageOnly={context.kind === "image"} differencesTarget={differencesTarget} /></div>
                 </div>
                 {huntMounted && <div hidden={!huntOpen} className="min-h-0 flex-1 overflow-auto">{extractionFolder
                   ? <ImageHuntExtraction key={extractionFolder.path} folder={extractionFolder} />
@@ -1135,7 +1146,9 @@ export function Workspace() {
       </Group>
       </div>
       <NotificationStack />
+      <ProcessInventoryProgress />
       {guard.open && <NewSessionDialog guard={guard} existingNames={existingSessionNames} />}
     </div>
+    </ProcessInventoryContext.Provider>
   );
 }

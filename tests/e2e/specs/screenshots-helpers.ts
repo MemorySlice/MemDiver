@@ -1,14 +1,14 @@
 import { existsSync, readFileSync } from "node:fs";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
-import type { Page, ViewportSize } from "@playwright/test";
+import type { Locator, Page, ViewportSize } from "@playwright/test";
 
 /**
  * Absolute path to docs/_static/screenshots/. Computed from this file's
  * location so it works regardless of cwd.
  */
 export const REPO_ROOT = path.resolve(__dirname, "..", "..", "..");
-export const STATIC_SHOTS = path.join(
+export const STATIC_SHOTS = process.env.MEMDIVER_SCREENSHOT_DIR || path.join(
   REPO_ROOT,
   "docs",
   "_static",
@@ -186,16 +186,22 @@ export async function primeAll(
 /**
  * Take a screenshot to docs/_static/screenshots/<slug>.png.
  */
-export async function takeShot(page: Page, slug: string): Promise<string> {
+export async function takeShot(page: Page, slug: string, region?: Locator): Promise<string> {
   ensureDirs();
   const file = path.join(STATIC_SHOTS, `${slug}.png`);
-  await page.screenshot({
+  await (region ?? page).screenshot({
     path: file,
-    fullPage: false,
     animations: "disabled",
     caret: "hide",
   });
   return file;
+}
+
+/** A selection can paint before its hex chunk arrives. Wait for a real byte. */
+export async function waitForSelectedHexByte(page: Page, offset?: number): Promise<void> {
+  const selector = offset === undefined ? ".hex-byte.selected" : `.hex-byte.selected[data-offset="${offset}"]`;
+  await page.locator(selector).filter({ hasText: /^[0-9a-f]{2}$/i }).first()
+    .waitFor({ state: "visible", timeout: 30_000 });
 }
 
 /**
@@ -283,6 +289,9 @@ export async function routePipelineToFixture(
   taskId: string,
   fixture: PipelineFixture,
 ): Promise<void> {
+  // The fixture task does not exist on the server. Keep its stream local so
+  // a real "task not found" event cannot replace the replayed run state.
+  await page.routeWebSocket(new RegExp(`/ws/tasks/${taskId}(?:\\?|$)`), () => {});
   await page.route(`**/api/pipeline/runs/${taskId}`, async (route) => {
     await route.fulfill({
       status: 200,

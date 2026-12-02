@@ -16,6 +16,7 @@ const api = vi.hoisted(() => ({
   startOpenViewJob: vi.fn(),
   startExtractProcessJob: vi.fn(),
   listImageProcesses: vi.fn(),
+  getImageBanner: vi.fn(),
 }));
 vi.mock("@/api/image", () => api);
 const previewImport = vi.hoisted(() => vi.fn());
@@ -62,6 +63,7 @@ beforeEach(() => {
   useImageStore.getState().reset();
   useImageStore.setState({ imagePath: "/img.lime" });
   api.probeImage.mockResolvedValue(PROBE);
+  api.getImageBanner.mockResolvedValue({ banner: null });
   api.listImageProcesses.mockResolvedValue({ processes: [row(30, "sshd"), row(2, "kthreadd"), row(1, "systemd")] });
 });
 
@@ -111,7 +113,9 @@ describe("ImagePanel", () => {
   });
 
   it("renders a backend CapabilityError as text with the install hint", async () => {
-    api.probeImage.mockRejectedValue(new Error(JSON.stringify({ error: "volatility3 is not installed", code: "x" })));
+    api.probeImage.mockRejectedValue(new Error(JSON.stringify({
+      error: 'volatility3 is not installed (pip install "memdiver[image]")', code: "x",
+    })));
     render(<ImagePanel />);
     const alert = await screen.findByTestId("image-error");
     expect(alert).toHaveTextContent("volatility3 is not installed");

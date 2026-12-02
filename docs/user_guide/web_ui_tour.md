@@ -1,16 +1,16 @@
 # Web UI tour
 
-Use this tour to open a capture, inspect its bytes, and follow an analysis through to its results. The Playwright screenshot procedure is in the [contributor guide](../contributing/index.md).
+Use this tour to open a capture, inspect its bytes, and follow an analysis through to its results.
 
 ## Session landing
 
 Open `http://127.0.0.1:8080`. Use **Load** or **Delete** on a saved session, or select **New Session** to open the wizard. If you discarded unsaved work, look for **Recovered work** at the top of the list. Deleting this entry removes the recovered copy.
 
 ```{figure} /_static/screenshots/01_landing.png
-:alt: MemDiver session landing page, listing previously saved analysis sessions
+:alt: MemDiver landing page with controls to start a new session or continue a saved one
 :align: center
 
-The session-landing view enumerates `.memdiver` SessionStore entries and offers a "New Session" entry point into the wizard.
+Start from an example, open a capture, or resume a saved session.
 ```
 
 ## Starting a new session
@@ -38,13 +38,18 @@ Accepted input types: a single `.dump` or `.msl` file, a run directory (auto-det
 
 ### Memory image wizard and profile
 
-Choose **Memory image** to open a full image (LiME, ELF core, raw). The wizard shows the step **Kernel profile**.
+Choose **Memory image** under **Treat as** to open a full capture such as LiME, ELF core, or raw RAM. Continue to **Kernel profile**.
 
-1. Select **Find or build profile**. MemDiver searches the cache. If nothing is cached, it builds the profile with pakunoda.
-2. Read the profile card. After a build it says **Found (cache, built with pakunoda)**. It also shows the SHA-256 of the profile and the kernel banner.
-3. Go to the step **View**. The view you open uses this profile.
+1. If you have a matching Volatility intermediate symbol file (ISF), enter its path and select **Apply**. For Linux, **Find or build profile** can also look up a cached profile or build one with pakunoda.
+2. Check the profile shown in **View**. Choose **Kernel view** to browse the Linux kernel with its symbols, or **Physical view** to read physical memory. Choose **Open image for Volatility 3** when using a Windows profile.
+3. Open the selected view. MemDiver keeps the capture and profile together for subsequent process listings and plugin runs.
 
-If you have your own profile, enter the file in the **ISF file** field and select **Use**.
+```{figure} /_static/screenshots/14_image_profile.png
+:alt: The memory-image wizard View step with an applied Linux profile and the Open kernel view action
+:align: center
+
+The View step shows the applied profile before you open a kernel view.
+```
 
 ### Profile in the image workspace
 
@@ -52,11 +57,27 @@ In the image workspace, select **Extract profile**. MemDiver builds the profile 
 
 The **ISF file** field and **Use** override the profile. The line **Profile in use** names the profile of the active view and where it came from.
 
+When MemDiver can read the Linux kernel banner from the profiled view, it selects the banner bytes in **Memory (VAS)**. Click the banner in **Image** to return to the same bytes. **Scan banners** remains available when you need to search the capture.
+
+```{figure} /_static/screenshots/15_image_kernel_banner.png
+:alt: Linux kernel view with the identified version banner and banner bytes selected in the middle hex pane
+:align: center
+
+The Image panel identifies the Linux banner, and the hex view selects its captured bytes.
+```
+
 ### Process inside the image
 
-1. Open the **Processes** tab.
-2. Open a process. It opens as a sub-view of the image.
-3. Use the breadcrumb to go back. It reads image, then **Kernel view** or **Physical view**, then the PID and the name.
+Open **Processes** to load the process inventory. The loading dialog offers **Continue in background**. To list processes only when requested, turn off **Automatically list memory image processes** in Settings and use **List processes**.
+
+Click a process row to select its PID and locate the process record in hex. Right-click the row or use **Run Vol3 plugin** to open the picker for that PID. On Linux, **Open process view** opens a sub-view of the process's own address space. Use the breadcrumb to return to the kernel or physical view.
+
+```{figure} /_static/screenshots/16_image_processes.png
+:alt: Linux process inventory with a selected process and the corresponding kernel bytes in the hex view
+:align: center
+
+Select a process to locate its kernel record or open a view of its address space.
+```
 
 The list **Open process views** holds each process view that is open. Select **Switch** to change to one. Select **Close** to close one. The side rail keeps the image, **Processes**, vol3 and ISF entries.
 
@@ -72,21 +93,39 @@ The panel **Process in image** shows where the byte under the cursor is stored:
 
 Select **Open physical view here** to open the physical view at this address. Select **Show in RAM Map** to see the page in the map. If you have no map yet, the button reads **Build RAM map**. When a profiled kernel view exists, the physical view keeps the **Processes** and vol3 tabs.
 
-To run a plugin on the image or the process, see [](vol3.md#run-any-plugin-from-the-vol3-tab).
+### Run a plugin for the selected PID
+
+In the picker, choose a plugin that takes a PID. Check the populated argument, then run it. The bottom **Vol3 Results** pane shows the new run and keeps earlier runs available. Click a result row with a captured address to select its bytes. Drag a column divider or focus it and use the arrow keys to resize.
+
+```{figure} /_static/screenshots/17_image_vol3_results.png
+:alt: Linux Volatility plugin form scoped to a PID with the matching process row in the bottom results pane
+:align: center
+
+A PID-scoped `linux.pslist` run and its result. Selecting the result returns to the same process record.
+```
+
+See [](vol3.md#run-any-plugin-from-the-vol3-tab) for plugin options and runner behavior.
 
 ### Windows and other non-Linux images
 
 MemDiver reads only Linux kernels itself. For a Windows or other non-Linux full image, the **View** step offers **Open image for Volatility 3**. It opens an image view.
 
-An image view has no hex view. The workspace shows a notice and hides the tabs that read bytes. Every plugin runs as a `vol` subprocess. A byte-reading request on this view fails with `image_view_no_address_space`.
+The image view starts with an overview and runs plugins as `vol` subprocesses. On Windows, select a process or a plugin row with a mappable address to open the physical evidence in hex. The breadcrumb shows the physical view while Volatility retains the original profiled image as its target.
 
 | Tab | What it does on an image view |
 |---|---|
-| **Processes** | **List processes** runs `windows.pslist`. Linux and macOS images use the plugin of their OS family. **Run plugin on this PID** opens the Vol3 tab for that process. |
-| **Siblings** | **Find siblings** groups the processes by name. |
+| **Processes** | Lists processes with the operating system's plugin, such as `windows.pslist`. Select a process record or use **Run plugin on this PID** to open the picker. |
+| **Find siblings** | Groups processes by name within **Processes**. |
 | **Vol3** | Runs any plugin of the OS family. See [](vol3.md#run-any-plugin-from-the-vol3-tab). |
 
 On a Windows image, **Find and prove keys**, **Synthesize a plugin** and the held-out proof work as on a Linux image. The CLI equivalent of the wizard step is `memdiver image open --view image`.
+
+```{figure} /_static/screenshots/18_image_windows_results.png
+:alt: Windows Volatility result with the selected PID and its physical evidence open in the center hex view
+:align: center
+
+The Windows plugin runs against the profiled image, and its selected row opens the mapped physical bytes.
+```
 
 ### Find and prove keys in sibling processes
 
@@ -121,7 +160,7 @@ that every page or object has a counterpart in all captures.
 ## Wizard — analysis algorithms
 
 ```{figure} /_static/screenshots/03_wizard_analysis.png
-:alt: Wizard step three, showing the 8-algorithm checkbox grid with availability hints
+:alt: Analysis step with Auto-Analyze and Inspect Only choices and the available algorithms
 :align: center
 
 Algorithms unavailable for the selected mode (verification vs exploration) are dimmed. Defaults match the recommended set from [](../algorithms/index.md).
@@ -130,10 +169,10 @@ Algorithms unavailable for the selected mode (verification vs exploration) are d
 ## Workspace — default layout
 
 ```{figure} /_static/screenshots/04_workspace_default.png
-:alt: MemDiver workspace in dark theme, showing hex viewer, sidebar, and bottom analysis panel
+:alt: MemDiver workspace in the light theme, showing the sidebar, hex viewer, details and analysis panels
 :align: center
 
-The IDA-Pro-style dockable workspace: main hex panel, sidebar with six tabs, detail overlay, and a mode-gated bottom-tabs row.
+The sidebar opens workspace tools, the center pane shows the bytes, and the bottom pane shows analysis controls and results. Available tabs depend on the input and the selected mode.
 ```
 
 ## Hex viewer with structure overlay
@@ -159,10 +198,10 @@ Sliding-window Shannon entropy: a min–max band per pixel column over every win
 ## Consensus view
 
 ```{figure} /_static/screenshots/07_consensus_tab.png
-:alt: Consensus view — stacked bars showing per-byte classification counts across N dumps
+:alt: Live Consensus tab with several loaded dumps and a variance trend
 :align: center
 
-Consensus over multiple dumps from the same library and phase. Classification bands: `INVARIANT`, `STRUCTURAL`, `POINTER`, `KEY_CANDIDATE`.
+Live Consensus shows how variance changes as you add dumps. Use aligned consensus when addresses move between captures.
 ```
 
 You can paint the same consensus vector onto the hex bytes. Switch the main view to **Overlay**. Then use the **Regions** tab to list runs by class, filter them to an exact key size (`16 B`, `24 B`, `32 B`, `48 B`) and sort **Longest first**. See [Hex overlay](../visualizations/consensus.md#hex-overlay).
@@ -223,7 +262,7 @@ Below the picker, a notice names the method that **Automatic** selects for the d
 ## Pipeline — oracle smoke test
 
 ```{figure} /_static/screenshots/08_pipeline_oracle.png
-:alt: Pipeline oracle-stage wizard showing uploaded decryption oracle with dry-run status
+:alt: Oracle section in the New key hunt form, showing options for adding a verification oracle
 :align: center
 
 Upload a bring-your-own decryption oracle (Python module matching the [oracle interface](../oracle/interface.md)), arm it, and smoke-test it before committing to a full sweep.
@@ -236,7 +275,7 @@ The positive control uses the dataset's recorded answer key, so it proves the or
 ## Pipeline — run dashboard
 
 ```{figure} /_static/screenshots/09_pipeline_run.png
-:alt: Live pipeline run dashboard with funnel chart, stage timings, and live oracle log
+:alt: Key hunt Run step with verification progress, stage timings, and the reduction funnel
 :align: center
 
 Stages: `consensus` → `search_reduce` → `brute_force`, then the optional `escalate`, `nsweep`, and `emit_plugin`. Candidates are reduced in `rank` order. Escalation is on by default. It runs when brute force verifies no key, or fewer distinct keys than the expected minimum. Every additional key it verifies is merged into `escalate/hits.json`, the run's final hit set. The **Reduction funnel** shows candidates surviving each step it reports (Raw → Variance → Aligned → Entropy → Candidates → Verified). The heap gate and the class gate also run between Variance and Aligned (see the [pipeline figure](../architecture/engine.md#pipelines)), but the chart has no bar for them, and the Variance count is taken before the heap gate. The live log streams oracle hits, and **Verified hits** rows offer **Open in hex**.
@@ -281,10 +320,10 @@ See [Go heap consensus](../heap/go_allocator.md#go-heap-consensus-go_heap-method
 ## Pipeline — results
 
 ```{figure} /_static/screenshots/10_pipeline_results.png
-:alt: Pipeline results with survivor-curve chart and downloadable artifacts
+:alt: Key hunt results in the Localize phase with a survivor curve from the N-sweep
 :align: center
 
-Downloadable artifacts include the finalized consensus state (`consensus/state.json`, which points at the Welford `mean.npy` / `m2.npy` arrays written next to it), the variance vector, `search_reduce/candidates.json`, the `brute_force/hits.json` catalog, the N-sweep report, and the synthesized Volatility 3 plugin with its YARA rule. The results view has **Plugin**, **Report**, and **Raw** tabs.
+The survivor curve shows how candidate counts change as the N-sweep includes more captures.
 ```
 
 The results have three phases: **Localize**, **Signature** and **Plugin**. For a full memory image, the **Plugin** phase is labelled **Volatility 3 plugin**.
@@ -346,7 +385,7 @@ Allocators, roles and limitations are covered in
 :alt: Three workspace panels side by side in light, dark, and dark-plus-high-contrast themes
 :align: center
 
-Light, dark, and dark+high-contrast modes. High-contrast mode passes WCAG AAA for text legibility.
+The same workspace in light, dark, and dark with high contrast.
 ```
 
 ## Keyboard shortcuts

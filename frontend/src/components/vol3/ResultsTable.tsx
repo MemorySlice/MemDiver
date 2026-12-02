@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useVirtualizer } from "@tanstack/react-virtual";
 
@@ -7,11 +7,11 @@ import { formatAddress } from "./vol3-address";
 import { SPACE_CHOICES, type ColumnOverrides } from "./vol3-columns";
 import { matchRow, type HighlightRule } from "./highlight-rules";
 import { RULE_MARKERS } from "./rule-markers";
+import { ColumnResize, DEFAULT_COLUMN_WIDTH } from "./ColumnResize";
 
 const NO_RULES: readonly HighlightRule[] = [];
 
 const ROW_HEIGHT = 24;
-const COL_WIDTH = 150;
 const INDENT_PX = 12;
 
 function Cell({ column, value, reason }: {
@@ -76,16 +76,21 @@ function SpaceSelect({ column, override, onChange }: {
 
 /** Virtualized plugin result grid: tree indent by depth, absent markers, space selectors. */
 export function ResultsTable({
-  result, overrides, onOverride, onRowClick, rules = NO_RULES, indices,
+  result, overrides, onOverride, onRowClick, rules = NO_RULES, indices, fillHeight, selectedPid, selectedRow, rowPid, onProcessPlugin,
 }: {
-  result: Vol3RunResult;
+  result: Pick<Vol3RunResult, "plugin" | "columns" | "rows">;
   /** Highlight rules in force; the most severe one holding on a row styles it. */
   rules?: readonly HighlightRule[];
   /** Original row numbers to show (a filter); `onRowClick` still gets ORIGINAL numbers. */
   indices?: readonly number[];
   overrides: ColumnOverrides;
-  onOverride: (column: string, space: string | null | undefined) => void;
+  onOverride?: (column: string, space: string | null | undefined) => void;
   onRowClick: (row: number) => void;
+  fillHeight?: boolean;
+  selectedPid?: number | null;
+  selectedRow?: number | null;
+  rowPid?: (row: number) => number | null;
+  onProcessPlugin?: (row: number) => void;
 }) {
   const { t } = useTranslation("vol3");
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -95,35 +100,55 @@ export function ResultsTable({
     estimateSize: () => ROW_HEIGHT,
     overscan: 8,
   });
-  const width = result.columns.length * COL_WIDTH;
-  const cols = { gridTemplateColumns: `repeat(${result.columns.length}, ${COL_WIDTH}px)`, width };
+  const [colWidths, setColWidths] = useState<Record<string, number>>({});
+  const widths = result.columns.map(({ name }) => colWidths[name] ?? DEFAULT_COLUMN_WIDTH);
+  const minWidth = widths.reduce((total, width) => total + width, 0) + result.columns.length * 4 + 8;
+  const cols = {
+    gridTemplateColumns: widths.map((width) => `minmax(${width}px, ${width}fr)`).join(" "),
+    minWidth,
+    width: "100%",
+  };
 
   return (
-    <div ref={scrollRef} className="overflow-auto max-h-96 border border-[var(--md-border)] rounded"
+    <div ref={scrollRef} className={`overflow-auto border border-[var(--md-border)] rounded ${fillHeight ? "min-h-20 flex-1" : "max-h-96"}`}
       data-testid="vol3-results-scroll">
       <div className="sticky top-0 z-10 bg-[var(--md-bg-secondary)] grid gap-1 px-1 py-1 text-xs font-medium"
         style={cols} data-testid="vol3-header">
-        {result.columns.map((column) => (
-          <div key={column.name} className="space-y-0.5 min-w-0">
+        {result.columns.map((column, index) => (
+          <div key={column.name} className="relative space-y-0.5 min-w-0 pr-2">
             <div className="truncate md-text-secondary" title={column.name}>{column.name}</div>
-            <SpaceSelect column={column} override={overrides[column.name]}
-              onChange={(space) => onOverride(column.name, space)} />
+            {onOverride && <SpaceSelect column={column} override={overrides[column.name]}
+              onChange={(space) => onOverride(column.name, space)} />}
+            <ColumnResize column={column.name} width={widths[index]}
+              onResize={(width) => setColWidths((current) => ({ ...current, [column.name]: width }))} />
           </div>
         ))}
       </div>
-      <div style={{ height: virtualizer.getTotalSize(), position: "relative", width }}>
+      <div style={{ height: virtualizer.getTotalSize(), position: "relative", minWidth }}>
         {virtualizer.getVirtualItems().map((item) => {
           const original = indices ? indices[item.index] : item.index;
           const row = result.rows[original];
           const hit = matchRow(rules, result.plugin, result.columns, row);
           const marker = hit ? RULE_MARKERS[hit.style] : null;
+          const pid = rowPid?.(original);
+          const selected = selectedRow === original || (pid != null && selectedPid === pid);
+          const pluginAction = pid != null && onProcessPlugin;
           return (
             <div key={original} data-testid="vol3-row" role="button" tabIndex={0}
               aria-label={t("table.rowLabel", { n: original + 1 })}
+              aria-pressed={selected}
+              title={pluginAction ? t("table.runOnPid", { pid }) : undefined}
               data-rule-style={hit?.style} data-rule-id={hit?.rule.id}
               onClick={() => onRowClick(original)}
-              onKeyDown={(e) => { if (e.key === "Enter") onRowClick(original); }}
-              className="grid gap-1 px-1 items-center text-xs font-mono absolute left-0 cursor-pointer hover:bg-[var(--md-bg-hover)]"
+              onContextMenu={pluginAction ? (event) => { event.preventDefault(); pluginAction(original); } : undefined}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") onRowClick(original);
+                if (pluginAction && (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10"))) {
+                  event.preventDefault();
+                  pluginAction(original);
+                }
+              }}
+              className={`grid gap-1 px-1 items-center text-xs font-mono absolute left-0 cursor-pointer ${selected ? "bg-[var(--md-bg-selected)]" : "hover:bg-[var(--md-bg-hover)]"}`}
               style={{
                 ...cols, top: item.start, height: ROW_HEIGHT,
                 ...(marker ? { boxShadow: `inset 3px 0 0 var(${marker.token})` } : {}),

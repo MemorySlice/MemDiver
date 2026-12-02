@@ -16,12 +16,12 @@ const STEM = "ubuntu-24.04-secrets-x86-4level-v2b_6.8.0-136-generic";
 const IMAGE = path.join(CORPUS, `${STEM}.lime`);
 const SHOTS = process.env.AUTOAPPLY_SHOT_DIR ?? "";
 
-async function startImageWizard(page: import("@playwright/test").Page) {
+async function startImageWizard(page: import("@playwright/test").Page, image = IMAGE) {
   await disableFtueViaStorage(page);
   await page.goto("/");
   await dismissFtueIfPresent(page);
   await page.getByRole("button", { name: /New Session/i }).first().click();
-  await page.getByPlaceholder("Enter path to file or directory").fill(IMAGE);
+  await page.getByPlaceholder("Enter path to file or directory").fill(image);
   await page.getByRole("group", { name: "Treat as" }).getByRole("button", { name: "Memory image" }).click();
   await page.getByRole("button", { name: "Next" }).click();
 }
@@ -70,4 +70,35 @@ test.describe.serial("image profile auto-apply (empty cache)", () => {
     await expect(page.getByLabel(/ISF file/)).toHaveValue(/pakunoda\.isf\.json$/);
     await shot(page, "workspace-extract-applied.png");
   });
+});
+
+test("wizard applies a repository-relative ISF before opening a kernel view", async ({ page }) => {
+  const capture = process.env.MEMDIVER_EXPLICIT_ISF_CAPTURE;
+  test.skip(!capture || !existsSync(capture), "set MEMDIVER_EXPLICIT_ISF_CAPTURE to the v2f traffic capture");
+  const filename = "ubuntu-24.04-secrets-x86-4level-v2f-traffic_6.8.0-136-generic.isf.json";
+  const relativeIsf = `symbols/linux/${filename}`;
+  test.skip(!existsSync(path.resolve(__dirname, "../../..", relativeIsf)), "requires the v2f traffic ISF");
+  await startImageWizard(page, capture!);
+  const input = page.getByLabel(/ISF file/i);
+  await input.fill(relativeIsf);
+  await page.getByRole("button", { name: /^Apply$/ }).click();
+  await expect(page.getByRole("button", { name: /open kernel/i })).toBeEnabled();
+  await expect(page.getByRole("button", { name: /kernel profile/i })).toContainText(filename);
+
+  await page.getByRole("button", { name: /kernel profile/i }).click();
+  await expect(input).toHaveValue(relativeIsf);
+  await page.setViewportSize({ width: 460, height: 900 });
+  await expect.poll(() => input.evaluate((element: HTMLInputElement) => {
+    const overflow = element.scrollWidth - element.clientWidth;
+    return overflow > 0 && Math.abs(overflow - element.scrollLeft) <= 1;
+  })).toBe(true);
+  const viewStep = page.getByRole("button", { name: /^View$/ });
+  await viewStep.click();
+
+  await page.route("**/api/image/open-view", (route) => route.abort());
+  const request = page.waitForRequest((req) => req.url().endsWith("/api/image/open-view"));
+  await page.getByRole("button", { name: /open kernel/i }).click();
+  const body = (await request).postDataJSON();
+  expect(body.isf).toBe(path.resolve(__dirname, "../../..", relativeIsf));
+  expect(body.view).toBe("kernel");
 });

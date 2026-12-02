@@ -279,8 +279,8 @@ def test_export_requirement_offers_wireshark(ssh_plugin):
 def test_plugin_rows_file_and_no_key_bytes_in_rows(ssh_plugin, tmp_path):
     found, cookies = _targets()
     results = [(target, analysis) for target, analysis, _s in found]
-    baseline = list(_plugin(ssh_plugin, {}, tmp_path)._generator(results))
-    plugin = _plugin(ssh_plugin, {"export": "wireshark"}, tmp_path)
+    baseline = list(_plugin(ssh_plugin, {"view": "rows"}, tmp_path)._generator(results))
+    plugin = _plugin(ssh_plugin, {"export": "wireshark", "view": "rows"}, tmp_path)
     plugin._wireshark = found
     plugin._export(results)
     rows = list(plugin._generator(results))
@@ -305,7 +305,7 @@ def test_plugin_rows_file_and_no_key_bytes_in_rows(ssh_plugin, tmp_path):
 
 def test_wireshark_comments_are_lines_wireshark_rejects(ssh_plugin, tmp_path):
     """packet-ssh.c splits on the first two spaces; a ``# `` line has a 1-character (odd) cookie."""
-    plugin = _plugin(ssh_plugin, {"export": "wireshark"}, tmp_path)
+    plugin = _plugin(ssh_plugin, {"export": "wireshark", "view": "rows"}, tmp_path)
     plugin._wireshark = _targets()[0]
     for line in plugin._wireshark_lines():
         assert LINE.match(line) or (line.startswith("# ") and len(line.split(" ", 2)[0]) % 2 == 1)
@@ -314,7 +314,7 @@ def test_wireshark_comments_are_lines_wireshark_rejects(ssh_plugin, tmp_path):
 def test_without_the_option_nothing_is_added(ssh_plugin, tmp_path):
     found, _cookies = _targets()
     results = [(target, analysis) for target, analysis, _s in found]
-    plugin = _plugin(ssh_plugin, {"export": "json"}, tmp_path)
+    plugin = _plugin(ssh_plugin, {"export": "json", "view": "rows"}, tmp_path)
     plugin._wireshark = found          # even with collected secrets: no row without the option
     rows = list(plugin._generator(results))
     assert all(values[5] not in ("wireshark-secret", "wireshark-export") for _level, values in rows)

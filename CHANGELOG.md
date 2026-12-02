@@ -5,6 +5,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+- `memdiver.ssh.SSHKeys --fast`: an opt-in, not exhaustive Tier A proof (`oracle:ssh-kdf-consistency`) for triage. It drops `(K, H, session_id)` candidates whose `H` or `session_id` length matches no known kex hash, tries `session_id == H` first, screens each candidate with only the first hash block of each key A–F (6 hashes instead of the full expansion; searched aligned, normal and word-swapped, and in the window around its struct), fully derives only candidates with a hit and checks them with the default pipeline, and skips further tuples of an exchange already proven. Accepted losses: a key found only as its second 32-byte half (e.g. a lone `chacha20-poly1305` K1 copy), extra rows from duplicate tuples of a settled exchange, and a rekey tuple whose `session_id` came from an earlier kex with a different hash size. On the v2f traffic image (`--export wireshark`, all 69 processes, 32 analysed) 80.1 s default vs 66.7 s with `--fast`, with `--view rows` output and `ssh_keys.wireshark.log` byte-identical. The default (no flag) proof is unchanged and exhaustive; use it for evidence and validation.
+
+### Changed
+- `memdiver.ssh.SSHKeys` now prints a session-grouped tree by default (`--view sessions`): one node per SSH session (the keys that both ends of a connection hold are joined, e.g. a Paramiko client and its Dropbear server), one per endpoint process (tier, locator such as `newkeys[] 0x…` / `key_context 0x…` / `H 0x…`, `no resident K`), then the keys. The columns are `Session`, `Endpoint`, `Tier`, `Key` (direction and kind, e.g. `c2s key/C`), `Cipher` (short name such as `chacha20-poly1305`, empty on a key row that has the session's cipher), `Value` (a short fingerprint, `first8…last4`, ChaCha20-Poly1305 as `K2=xxxx…xxxx/K1=xxxx…xxxx`), `Address`, `Proof` (`kdf`, `state`, `residue`, `peer:<pid>`, `unverified`) and `Where`; there are no `Direction`, `Kind` or `Copies` columns, and session rows carry no fingerprints. Each sessions-view run also writes `ssh_keys.report.txt` to the `-o` directory: aligned plain text per session, process and key with the full key hex (ChaCha20 as `K2`/`K1` lines), every address, the copy count, the length, each full `Proven` verdict and `Detail` once per process, an `Exports` section and a `Legend`. `--no-report` skips the file; `--view rows` never writes it. The trailing `summary` node is short: one note per export file (`wireshark: 10 lines, 9 proven K -> out/ssh_keys.wireshark.log`, paths relative to the working directory when below it) and last `full keys + proof details: out/ssh_keys.report.txt`; the long export notes and the tier legend are in the report, or in the `summary` node with `--no-report`. The `*` markers are Volatility's tree depth; the default renderer does not align the columns, `-r pretty` does. `--full-keys` prints the full key hex in the table. The flat 14-column table with full hex and `Detail` is unchanged under `--view rows`; use it for scripts, `-r json` and `-r csv`. The corpus gate and the web UI's verify and synthesis runs pass `--view rows`. Each key row (and each `--export json` row) gains a `context` field naming the per-process locator its keys came from. The flat output was hard to read: long `Detail`, 128-hex-digit keys, and one session split across processes.
+
 ## [1.3.0] — 2026-11-30
 
 1.2.8 and 1.2.9 were interim PyPI builds without separate notes; their changes are included here.
@@ -340,7 +346,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - A full-image synthesis target could not prove an image from another session; `--pid` used
   to fall back silently to a raw scan.
 - CI: the browser jobs (`a11y`, `test-e2e`, nightly docs screenshots) run on `ubuntu-24.04`.
-  `ubuntu-latest` moved to Ubuntu 26.04, where Playwright 1.59 cannot install Chromium.
+  `ubuntu-latest` moved to Ubuntu 26.04, where the pinned browser tooling cannot install Chromium.
 
 ### Security
 - `/api/analysis/run-file` persisted passphrases and key hex in the task `record.json`.
@@ -1560,14 +1566,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `.github/workflows/docs.yml` — strict Sphinx build on every push and PR,
   Pages deploy gated to `main` (re-enabled after one-time repo Settings
   configuration).
-- `.github/workflows/docs-screenshots.yml` — nightly Playwright refresh of
+- `.github/workflows/docs-screenshots.yml` — nightly browser refresh of
   the 11 baseline screenshots under `docs/_static/screenshots/`, opening a
   pull request on visual drift.
 - Logo pipeline: `docs/_static/{logo,logo_simple}.svg` (both with `<title>`,
   `<desc>`, `role="img"` for accessibility), `docs/_static/favicon.ico`
   (multi-resolution 16/32/48), `docs/_static/logo_readme.png` (PyPI-safe
   512×512 raster), regenerator at `scripts/build_logo.py --check`.
-- Playwright screenshot harness under `docs/screenshots/` — `capture.py`
+- Browser screenshot harness under `docs/screenshots/` — `capture.py`
   (deterministic Chromium driver with 10 flake-reduction techniques),
   `seed_data.py` (wraps the six `tests/fixtures/generate_*.py` generators),
   `captions.json` (per-slug alt text + viewport), and
@@ -1936,7 +1942,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   an arbitrary heuristic that inflates confidence on dense matches.
   Track a calibration task: parameterize the divisor via context, or
   compute confidence per-pattern from match density × pattern complexity.
-- **e2e dataset gate** — 24 of 25 Playwright specs in `tests/e2e/specs/`
+- **e2e dataset gate** — 24 of 25 browser specs in `tests/e2e/specs/`
   skip when no private dataset is mounted (`test.skip(!datasetAvailable, ...)`).
   CI cannot exercise the SPA without it. Track a task to either (a) build a
   minimal synthetic `.msl` fixture under `tests/e2e/fixtures/synthetic_msl/`

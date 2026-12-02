@@ -56,7 +56,7 @@ function arrangeProcesses(rows: readonly ProcessRow[], arrangement: Arrangement,
 }
 
 /** Virtualized pslist table with filter box, pid/name sorting and row actions. */
-export function ProcessTable({ rows, onOpen, onExtract, busy, selectedPid = null, onSelect, defaultArrangement = "flat" }: {
+export function ProcessTable({ rows, onOpen, onExtract, busy, selectedPid = null, onSelect, onProcessPlugin, defaultArrangement = "flat" }: {
   rows: readonly ProcessRow[];
   onOpen: (row: ProcessRow) => void;
   onExtract: (row: ProcessRow) => void;
@@ -64,6 +64,7 @@ export function ProcessTable({ rows, onOpen, onExtract, busy, selectedPid = null
   /** The pid selected across panels (D14), marked in the table. */
   selectedPid?: number | null;
   onSelect?: (row: ProcessRow) => void;
+  onProcessPlugin?: (row: ProcessRow) => void;
   defaultArrangement?: Arrangement;
 }) {
   const { t } = useTranslation("image");
@@ -150,10 +151,15 @@ export function ProcessTable({ rows, onOpen, onExtract, busy, selectedPid = null
             const { process: row, depth } = entry;
             return (
               <div key={row.pid} data-testid="process-row"
-                className={`${GRID} text-xs font-mono absolute left-0 w-full ${selectedPid === row.pid ? "bg-[var(--md-bg-selected)]" : "hover:bg-[var(--md-bg-hover)]"}`}
+                onClick={onSelect ? () => onSelect(row) : undefined}
+                onContextMenu={onProcessPlugin ? (event) => {
+                  event.preventDefault();
+                  onProcessPlugin(row);
+                } : undefined}
+                className={`${GRID} text-xs font-mono absolute left-0 w-full ${onSelect ? "cursor-pointer" : ""} ${selectedPid === row.pid ? "bg-[var(--md-bg-selected)]" : "hover:bg-[var(--md-bg-hover)]"}`}
                 style={{ top: item.start, height: ROW_HEIGHT }}>
                 {onSelect ? (
-                  <button type="button" onClick={() => onSelect(row)} data-testid="process-select"
+                  <button type="button" onClick={(event) => { event.stopPropagation(); onSelect(row); }} data-testid="process-select"
                     aria-pressed={selectedPid === row.pid} title={t("processes.select")}
                     aria-label={`${t("processes.select")} ${row.pid}`}
                     className={`text-left ${selectedPid === row.pid ? "font-bold underline" : ""}`}>
@@ -163,7 +169,16 @@ export function ProcessTable({ rows, onOpen, onExtract, busy, selectedPid = null
                 <span className="truncate" style={{ paddingInlineStart: Math.min(depth, 4) * 8 }} title={row.comm}>{row.comm}</span>
                 <span>{row.uid ?? ""}</span>
                 <span className="flex shrink-0 gap-0.5 font-sans">
-                  <button type="button" disabled={busy} onClick={() => onOpen(row)}
+                  {onProcessPlugin && <button type="button"
+                    onClick={(event) => { event.stopPropagation(); onProcessPlugin(row); }}
+                    title={t("processes.openVol3")} aria-label={t("processes.vol3ForPid", { pid: row.pid })}
+                    className={ACTION_BUTTON} data-testid="process-run-plugin">
+                    <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"
+                      strokeLinecap="round" strokeLinejoin="round" className="size-3.5">
+                      <path d="m6 3 7 5-7 5z" />
+                    </svg>
+                  </button>}
+                  <button type="button" disabled={busy} onClick={(event) => { event.stopPropagation(); onOpen(row); }}
                     title={t("processes.openProcess")} aria-label={`${t("processes.openProcess")} ${row.pid}`}
                     className={ACTION_BUTTON}>
                     <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"
@@ -171,7 +186,7 @@ export function ProcessTable({ rows, onOpen, onExtract, busy, selectedPid = null
                       <path d="M6 3H3v10h10v-3M9 3h4v4M13 3 7 9" />
                     </svg>
                   </button>
-                  <button type="button" disabled={busy} onClick={() => onExtract(row)}
+                  <button type="button" disabled={busy} onClick={(event) => { event.stopPropagation(); onExtract(row); }}
                     title={t("processes.extract")} aria-label={`${t("processes.extract")} ${row.pid}`}
                     className={ACTION_BUTTON}>
                     <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"

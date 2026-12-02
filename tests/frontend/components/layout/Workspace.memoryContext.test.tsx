@@ -18,7 +18,8 @@ vi.mock("@/hooks/useImageViewFacts", async (importOriginal) => {
     ...actual,
     useImageViewFacts: (path: string) => path.endsWith(".mdview")
       ? { status: "ready", preview: { view: {
-        kind: path.includes(".process.") ? "process" : "kernel",
+        kind: path.includes(".process.") ? "process" : path.includes(".physical.") ? "physical"
+          : path.includes(".image.") ? "image" : "kernel",
         has_profile: true, image_path: "/d/host.lime",
         pid: path.includes(".process.") ? Number(/\.process\.(\d+)\./.exec(path)?.[1]) : null,
       } } }
@@ -75,6 +76,29 @@ it("shows the selected captures in the viewer for a saved folder session", () =>
 
   act(() => { store.setMainView("single"); });
   expect(screen.getByTestId("single-hex-test")).toHaveTextContent(firstPath);
+});
+
+it("shows physical bytes and keeps the originating image's Volatility workspace", () => {
+  const source = "/d/windows.image.profile.mdview";
+  const physical = "/d/windows.physical.evidence.mdview";
+  const dumps = useDumpStore.getState();
+  const sourceId = dumps.addDump({ path: source, name: "Windows image", size: 1, format: "raw" });
+  const physicalId = dumps.addDump({ path: physical, name: "Physical evidence", size: 1, format: "raw" });
+  useImageStore.getState().setPhysicalViewPath(physical);
+  useImageStore.getState().setPhysicalViewSource(physical, source);
+  dumps.setActiveDump(physicalId);
+
+  render(<ThemeProvider><Workspace /></ThemeProvider>);
+  expect(screen.getByTestId("single-hex-test")).toHaveTextContent(physical);
+  expect(screen.getByTestId("tab-vol3")).toBeInTheDocument();
+  expect(screen.getByTestId("tab-processes")).toBeInTheDocument();
+  expect(screen.getByTestId("breadcrumb-physical")).toHaveAttribute("aria-current", "page");
+  fireEvent.click(screen.getByTestId("breadcrumb-image-view"));
+  expect(useDumpStore.getState().activeDumpId).toBe(sourceId);
+  expect(screen.queryByTestId("single-hex-test")).toBeNull();
+  fireEvent.click(screen.getByTestId("breadcrumb-physical"));
+  expect(useDumpStore.getState().activeDumpId).toBe(physicalId);
+  expect(screen.getByTestId("single-hex-test")).toHaveTextContent(physical);
 });
 
 it("switches tools with the active capture instead of a previously opened image", () => {

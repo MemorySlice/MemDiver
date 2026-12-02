@@ -38,7 +38,7 @@ from memdiver.core.image.profiles import (
     plausible_banners_first,
     scan_linux_banners,
 )
-from memdiver.core.image.isf_os import isf_os_family
+from memdiver.core.image.isf_os import isf_os_family, validate_isf_file
 from memdiver.core.image.pakunoda_view import require_va_bits
 from memdiver.core.image.staging import staged_image
 from memdiver.core.image.view_descriptor import (
@@ -119,7 +119,14 @@ def _cheap_chain(isf: Optional[Path]) -> ProfileChain:
     return ProfileChain([ExplicitProvider(isf), CacheProvider()])
 
 
-def _probe_profile(image: Path, isf: Optional[Path]) -> Dict[str, Any]:
+def _probe_profile(image: Path, isf: Optional[Path], *, validate_isf: bool = False) -> Dict[str, Any]:
+    if validate_isf:
+        if isf is None:
+            raise invalid_input("Supply an ISF file to validate", "isf_required")
+        validate_isf_file(isf)
+        explicit_only = ProfileChain([ExplicitProvider(isf)])
+        return _resolution_dict(explicit_only.resolve(image, ""), explicit_only)
+
     sha = _known_sha256(image)
     if sha is None and isf is not None:
         sha = ""   # the explicit provider never looks at the hash
@@ -134,21 +141,23 @@ def _probe_profile(image: Path, isf: Optional[Path]) -> Dict[str, Any]:
 
 
 def image_probe_result(image_path: str, banners: bool = False,
-                       isf: Optional[str] = None) -> "ServiceResult":
+                       isf: Optional[str] = None, *, validate_isf: bool = False) -> "ServiceResult":
     """Report file size, physical layers, and cached profile status.
 
     Set *banners* to scan the image for Linux banners. The probe reports a
     cached image hash if one is available. It does not build a profile or
-    calculate a new image hash.
+    calculate a new image hash. With *validate_isf*, require a readable ISF
+    at the supplied path and check its document structure.
     """
     image = _image_file(image_path)
     isf_file = _isf_file(isf)
+    profile = _probe_profile(image, isf_file, validate_isf=validate_isf)
     image_ctx = ImageContext.build(image, None)
     payload: Dict[str, Any] = {
         "image": str(image), "size": image.stat().st_size,
         "physical_layer_chain": image_ctx.describe()["physical_layer_chain"],
         "image_sha256": _known_sha256(image),
-        "profile": _probe_profile(image, isf_file), "versions": _tool_versions()}
+        "profile": profile, "versions": _tool_versions()}
     if banners:
         with staged_image(image) as physical:
             payload["banners"] = [banner.decode("utf-8", errors="replace")
@@ -522,6 +531,54 @@ def _kernel_banner(image_ctx: ImageContext) -> str:
         return ""
 
 
+def image_banner_result(view_path: str, admit_read: Callable[[Any], Path]) -> "ServiceResult":
+    """Read the banner at the profiled kernel's own symbol address."""
+    from memdiver.app.view_admission import admit_view_files
+
+    path, descriptor = admit_view_files(view_path, admit_read, address_space=False)
+    if descriptor.view is not ViewKind.KERNEL or descriptor.profile is None:
+        return ServiceResult.ok({"banner": None})
+    if file_sha256(descriptor.image_path(path)) != descriptor.image_sha256:
+        raise invalid_input("The image changed after this view was created.", "view_capture_mismatch")
+    isf = descriptor.isf_path(path)
+    if isf is not None and descriptor.profile.sha256 and file_sha256(isf) != descriptor.profile.sha256:
+        raise invalid_input("The profile changed after this view was created.", "view_profile_mismatch")
+    image_ctx = _context_for(descriptor, path)
+    with image_ctx.lock:
+        kernel = image_ctx.kernel
+        if not kernel.has_symbol("linux_banner"):
+            return ServiceResult.ok({"banner": None})
+        address = image_ctx.canonical_kernel_va(kernel.get_absolute_symbol_address("linux_banner"))
+        raw = _read_banner_bytes(image_ctx.context.layers[kernel.layer_name], address)
+    if not raw:
+        return ServiceResult.ok({"banner": None})
+    return ServiceResult.ok({
+        "banner": raw.decode("utf-8", errors="replace").strip(),
+        "length": len(raw),
+        "location": {"space": "kernel_va", "value": hex(address), "capture_id": descriptor.capture_id},
+    })
+
+
+def _read_banner_bytes(layer: Any, address: int) -> bytes:
+    """Read a terminated banner without asking for bytes beyond its captured pages."""
+    from volatility3.framework.exceptions import InvalidAddressException
+
+    result = bytearray()
+    while len(result) < 1024:
+        position = address + len(result)
+        length = min(1024 - len(result), 4096 - position % 4096)
+        try:
+            data, terminator, _ = layer.read(position, length, pad=False).partition(b"\0")
+        except InvalidAddressException:
+            break
+        result.extend(data)
+        if terminator:
+            return bytes(result) if result.startswith(b"Linux version ") else b""
+        if len(data) != length:
+            break
+    return b""
+
+
 def image_process_source_result(view_path: str, limit: int, source: str) -> "ServiceResult":
     """Read an alternate Linux process inventory through the bounded plugin runner."""
     from memdiver.app.tools_vol3 import vol3_run_result
@@ -538,6 +595,12 @@ def image_process_source_result(view_path: str, limit: int, source: str) -> "Ser
     output = vol3_run_result(str(path), plugins[source], limit=limit, max_rows=limit,
                              timeout_s=30).payload
     columns = [column["name"].casefold() for column in output["columns"]]
+    offset_column = next(
+        (column for column in output["columns"]
+         if column["name"].casefold() in {"offset", "offset (v)", "offset (p)"}
+         and column.get("space") in {"kernel_va", "physical"}),
+        None,
+    )
     processes = []
     seen = set()
     for row in output["rows"]:
@@ -546,9 +609,14 @@ def image_process_source_result(view_path: str, limit: int, source: str) -> "Ser
         if not isinstance(pid, int) or pid in seen or fields.get("tid", pid) != pid:
             continue
         seen.add(pid)
+        offset = fields.get(offset_column["name"].casefold()) if offset_column else None
+        location = ({"space": offset_column["space"], "value": offset,
+                     "capture_id": descriptor.capture_id}
+                    if offset_column and type(offset) is int and offset >= 0 else None)
         processes.append({"pid": pid, "ppid": fields.get("ppid"),
                           "comm": fields.get("comm") or str(pid), "uid": fields.get("uid"),
-                          "has_mm": None, "task_offset": None, "location": None})
+                          "has_mm": None, "task_offset": offset if location else None,
+                          "location": location})
     return ServiceResult.ok({"view_path": str(path), "capture_id": descriptor.capture_id,
                              "row_source": source, "count": len(processes), "processes": processes,
                              "truncated": output["truncated"], "stop_reason": output["stop_reason"]})

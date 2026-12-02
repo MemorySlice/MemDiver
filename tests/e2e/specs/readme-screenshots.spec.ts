@@ -11,6 +11,7 @@
  */
 import { test, expect } from "@playwright/test";
 import type { Page } from "@playwright/test";
+import path from "node:path";
 import { MSL, datasetAvailable } from "../fixtures/dataset";
 import {
   enterWorkspaceWithMsl,
@@ -71,6 +72,10 @@ test.describe("README screenshots", { tag: "@requires-dataset" }, () => {
       page.getByPlaceholder("Enter path to file or directory"),
     ).toBeVisible({ timeout: 15_000 });
     await page.getByRole("button", { name: /^Browse…$/ }).click();
+    const browserPath = page.getByTestId("file-browser").getByRole("textbox").first();
+    await browserPath.fill(path.dirname(MSL));
+    await browserPath.press("Enter");
+    await expect(page.getByTestId("file-browser").getByRole("button", { name: /memslicer\.msl/ })).toBeVisible();
     // FileBrowser is a modal; wait for its visible markers.
     await expect(
       page.getByRole("button", { name: /Cancel|Select/i }).first(),
@@ -164,6 +169,8 @@ test.describe("README screenshots", { tag: "@requires-dataset" }, () => {
     await enterWorkspaceWithMsl(page);
     await waitForHexBytes(page);
     await switchToExplorationMode(page);
+    await page.getByRole("status").filter({ hasText: "Switched to Exploration" })
+      .getByRole("button", { name: "Close", exact: true }).click();
     await page.locator(tab("entropy")).first().click();
     // Wait for the entropy tab to reach a terminal render state — the
     // loader must be gone AND one of the two expected end states must
@@ -210,6 +217,8 @@ test.describe("README screenshots", { tag: "@requires-dataset" }, () => {
     await primeAll(page, { theme: "light", mode: "exploration" });
     await enterWorkspaceWithMsl(page);
     await switchToExplorationMode(page);
+    await page.getByRole("status").filter({ hasText: "Switched to Exploration" })
+      .getByRole("button", { name: "Close", exact: true }).click();
     await page.locator(tab("live-consensus")).first().click();
     // The default consensus-size input is 1_048_576; the fixture dumps
     // we upload are only 512 bytes, so the backend rejects them with
@@ -270,7 +279,8 @@ test.describe("README screenshots", { tag: "@requires-dataset" }, () => {
     await waitForHexBytes(page);
     // Click into the Pipeline bottom tab.
     await page.locator(tab("pipeline")).first().click();
-    await page.waitForTimeout(1_500);
+    await page.locator('[data-hunt-section="oracle"]').evaluate((section) => section.scrollIntoView({ block: "start" }));
+    await expect(page.getByText("Add a built-in format oracle", { exact: true })).toBeInViewport();
     await injectStableStyles(page);
     await takeShot(page, "08_pipeline_oracle");
     await context.close();
@@ -316,11 +326,25 @@ test.describe("README screenshots", { tag: "@requires-dataset" }, () => {
     await waitForHexBytes(page);
     await page.locator(tab("pipeline")).first().click();
     if (fixture) {
-      // Cut at nsweep_point so the stepper shows stages started but the
-      // survivor curve hasn't populated yet — mid-run feel.
-      await injectPipelineEvents(page, fixture.events, "nsweep_point");
+      const sample = fixture.events.find((event) => event.type === "nsweep_point" &&
+        (event.extra as { n?: number } | undefined)?.n === 3);
+      const stages = (sample?.extra as { stages?: Record<string, number> } | undefined)?.stages;
+      if (!sample || !stages) throw new Error("Missing N=3 measurements for the pipeline screenshot");
+      const earlier = fixture.events.filter((event) => Number(event.seq) <= 5)
+        .map((event) => event.stage === "reduce" ? { ...event, stage: "search_reduce" } : event);
+      const reductions = ["variance", "aligned", "high_entropy"].map((stage, index) => ({
+        task_id: sample.task_id, type: "progress", seq: 10 + index, ts: Number(sample.ts),
+        stage: `search_reduce:${stage === "high_entropy" ? "entropy" : stage}`,
+        extra: { input_bytes: stages.total_bytes, survivor_bytes: stages[stage] },
+      }));
+      await injectPipelineEvents(page, [...earlier, ...reductions, {
+        task_id: sample.task_id, type: "progress", seq: 13, ts: Number(sample.ts),
+        stage: "brute_force", pct: 0.62, msg: "Verifying candidates",
+      }]);
     }
     await page.waitForTimeout(1_500);
+    await expect(page.getByRole("button", { name: /^Run$/ })).toHaveAttribute("aria-current", "step");
+    if (fixture) await expect(page.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "62");
     await injectStableStyles(page);
     await takeShot(page, "09_pipeline_run");
     await context.close();

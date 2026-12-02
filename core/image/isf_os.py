@@ -19,9 +19,12 @@ import json
 import lzma
 import os
 import re
+import zlib
 from functools import lru_cache
 from pathlib import Path
 from typing import IO, Any, Dict, Optional
+
+from memdiver.core.service_errors import invalid_input
 
 OS_LINUX = "linux"
 OS_WINDOWS = "windows"
@@ -39,6 +42,22 @@ _OPENERS = {".xz": lzma.open, ".gz": gzip.open, ".bz2": bz2.open}
 def _open(path: Path) -> IO[bytes]:
     opener = _OPENERS.get(path.suffix.lower())
     return opener(path, "rb") if opener else open(path, "rb")  # type: ignore[operator]
+
+
+def validate_isf_file(path: Path) -> None:
+    """Check that an explicit profile is readable JSON with the core ISF sections."""
+    try:
+        with _open(path) as handle:
+            document = json.load(handle)
+    except (OSError, EOFError, ValueError, RecursionError, lzma.LZMAError, zlib.error) as exc:
+        raise invalid_input(f"Could not read ISF JSON: {path} ({exc})", "isf_unreadable") from exc
+
+    sections = ("metadata", "base_types", "user_types", "enums", "symbols")
+    if not isinstance(document, dict) or any(not isinstance(document.get(section), dict) for section in sections):
+        raise invalid_input(f"File is missing required ISF sections: {path}", "isf_invalid")
+    format_version = document["metadata"].get("format")
+    if not isinstance(format_version, str) or not format_version.strip():
+        raise invalid_input(f"ISF metadata is missing its format version: {path}", "isf_invalid")
 
 
 def _metadata_text(handle: IO[bytes], limit: int) -> Optional[bytes]:
@@ -161,4 +180,4 @@ def isf_symbol_dir_for(isf_path: Path, work_dir: Path, os_family: Optional[str] 
 
 
 __all__ = ["OS_LINUX", "OS_MAC", "OS_WINDOWS", "is_windows_isf", "isf_metadata",
-           "isf_os_family", "isf_symbol_dir_for", "windows_pdb_identity", "windows_symbol_dir"]
+           "isf_os_family", "isf_symbol_dir_for", "validate_isf_file", "windows_pdb_identity", "windows_symbol_dir"]

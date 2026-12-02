@@ -1,10 +1,9 @@
 import { useEffect, useState } from "react";
-import { useShallow } from "zustand/react/shallow";
 import { listDatasetRuns } from "@/api/client";
-import type { ImportPreview, KeyMaterial } from "@/api/types";
+import type { ImportPreview, KeyMaterial, PathInfo } from "@/api/types";
 import { RegionSelectStep } from "@/components/import/RegionSelectStep";
-import { useAppStore } from "@/stores/app-store";
 import { useRegionSelectionStore } from "@/stores/region-selection-store";
+import { useShallow } from "zustand/react/shallow";
 
 /** First dump path under a directory input, for the preview (null = none found). */
 function useFirstDirectoryDump(root: string | null): string | null {
@@ -31,16 +30,15 @@ export interface WizardDecryption {
 }
 
 export interface StepRegionsProps {
+  path: string;
+  pathInfo: PathInfo;
   onPreviewChange: (p: ImportPreview | null) => void;
   decryption?: WizardDecryption;
   onDecryptionChange?: (next: WizardDecryption) => void;
 }
 
 /** Wizard "Regions" step: binds `RegionSelectStep` to the wizard's stores. */
-export function StepRegions({ onPreviewChange, decryption, onDecryptionChange }: StepRegionsProps) {
-  const { inputPath, pathInfo } = useAppStore(
-    useShallow((s) => ({ inputPath: s.inputPath, pathInfo: s.pathInfo })),
-  );
+export function StepRegions({ path, pathInfo, onPreviewChange, decryption, onDecryptionChange }: StepRegionsProps) {
   const { categories, materialize, setCategories, setMaterialize, maps, setMaps } = useRegionSelectionStore(
     useShallow((s) => ({
       categories: s.wizardCategories,
@@ -51,14 +49,14 @@ export function StepRegions({ onPreviewChange, decryption, onDecryptionChange }:
       setMaps: s.setWizardMaps,
     })),
   );
-  const isDirectory = pathInfo?.is_directory ?? false;
-  const firstDirectoryDump = useFirstDirectoryDump(isDirectory ? inputPath : null);
+  const isDirectory = pathInfo.is_directory;
+  const firstDirectoryDump = useFirstDirectoryDump(isDirectory ? path : null);
   const paths = isDirectory
     ? (firstDirectoryDump ? [firstDirectoryDump] : [])
-    : [inputPath];
-  const dumpCount = isDirectory ? (pathInfo?.dump_count || null) : 1;
+    : [path];
+  const dumpCount = isDirectory ? (pathInfo.dump_count || null) : 1;
   // A map chosen for another input does not describe this one.
-  const mapsPath = !isDirectory && maps?.input === inputPath ? maps.mapsPath : null;
+  const mapsPath = !isDirectory && maps?.input === path ? maps.mapsPath : null;
 
   return (
     <RegionSelectStep
@@ -78,7 +76,7 @@ export function StepRegions({ onPreviewChange, decryption, onDecryptionChange }:
         onDecryptionChange?.({ keyMaterial: decryption?.keyMaterial ?? {}, decryptOutput })}
       allowMapsFile={!isDirectory}
       mapsPath={mapsPath}
-      onMapsPathChange={(next) => setMaps(next ? { input: inputPath, mapsPath: next } : null)}
+      onMapsPathChange={(next) => setMaps(next ? { input: path, mapsPath: next } : null)}
     />
   );
 }

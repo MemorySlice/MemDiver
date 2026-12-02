@@ -11,6 +11,7 @@
   },
   "title": "Volatility 3",
   "processes": {
+    "showingInventory": "Showing {{plugin}} from the process inventory.",
     "source": "Process list source",
     "scanOnly_one": "psscan reports {{count}} PID absent from pslist.",
     "scanOnly_other": "psscan reports {{count}} PIDs absent from pslist.",
@@ -69,6 +70,9 @@
     "rerun": "Re-run",
     "export": "Export",
     "runHistory": "Vol3 runs",
+    "processInventory": "Process inventory",
+    "details": "Run details",
+    "actions": "Highlights and annotations",
     "rows": "{{returned}} of {{total}} rows",
     "elapsed": "{{s}} s",
     "truncated": "Truncated: the run stopped early ({{reason}}). These rows are NOT the complete result.",
@@ -85,6 +89,8 @@
     "approximate": "Rounded by the transport; the low bits are unreliable.",
     "highlightAs": "Treat {{column}} as",
     "rowLabel": "Row {{n}}",
+    "resize": "Resize {{column}} column",
+    "runOnPid": "Right-click or press Shift+F10 to open Vol3 for PID {{pid}}",
     "empty": "The plugin returned no rows.",
     "reRunHint": "Column reinterpretation applies on the next run.",
     "space": {
@@ -113,7 +119,8 @@
     "pageStatesPending": "The view's page map is still loading or unavailable.",
     "outOfView": "The address lies outside the open view.",
     "notCaptured": "The address is not captured in this view ({{state}}).",
-    "noAddress": "This row has no address that can be shown."
+    "noAddress": "This row has no address that can be shown.",
+    "locationUnavailable": "The captured bytes for this address could not be located."
   },
   "actions": {
     "noAddress": "This result has no address columns to highlight.",

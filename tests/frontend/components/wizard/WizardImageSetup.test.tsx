@@ -8,9 +8,11 @@ import type { ImageProbe } from "@/api/image";
 type Pending = { path: string; banners: boolean; resolve: (p: ImageProbe) => void; reject: (e: Error) => void };
 const pending = vi.hoisted(() => [] as Pending[]);
 const startOpen = vi.hoisted(() => vi.fn(async () => ({ task_id: "tv", status: "pending" })));
+const validateIsf = vi.hoisted(() => vi.fn());
 vi.mock("@/api/image", async (orig) => ({
   ...(await orig<typeof import("@/api/image")>()),
   startOpenViewJob: startOpen,
+  validateImageIsf: validateIsf,
   startProfileJob: vi.fn(async () => ({ task_id: "tp", status: "pending" })),
   probeImage: vi.fn((path: string, banners: boolean) => new Promise<ImageProbe>((resolve, reject) => {
     pending.push({ path, banners, resolve, reject });
@@ -38,7 +40,22 @@ const settle = async (index: number, how: ImageProbe | Error) => {
   });
 };
 
-beforeEach(() => { pending.length = 0; ws.calls.length = 0; useImageStore.getState().reset(); });
+beforeEach(() => {
+  pending.length = 0;
+  ws.calls.length = 0;
+  validateIsf.mockReset();
+  startOpen.mockClear();
+  useImageStore.getState().reset();
+});
+
+const explicitProbe = (isf: string) => ({
+  ...probe("/a.lime", 4096), profile: { status: "found", origin: "explicit", isf, os_family: "linux" },
+}) satisfies ImageProbe;
+
+const replaceIsf = (value: string) => {
+  fireEvent.change(screen.getByLabelText(/ISF file/i), { target: { value } });
+  fireEvent.click(screen.getByRole("button", { name: /apply/i }));
+};
 
 describe("WizardImageSetup probe card", () => {
   it("drops the previous image's card the moment the image changes, then shows the new one", async () => {
@@ -109,17 +126,61 @@ describe("WizardImageSetup profile result", () => {
     expect(useImageStore.getState().probes["/a.lime"]?.profile.status).toBe("found");
   });
 
-  it("prefers the ISF the user applied over the job's profile when opening the view", async () => {
-    const view = render(<WizardImageSetup path="/a.lime" step="Kernel profile" />);
+  it("validates a relative ISF and advances using the resolved path", async () => {
+    const advance = vi.fn();
+    const status = vi.fn();
+    const name = "ubuntu-24.04-secrets-x86-4level-v2f-traffic_6.8.0-136-generic.isf.json";
+    const typedPath = `symbols/linux/${name}`;
+    const resolved = `/repo/${typedPath}`;
+    validateIsf.mockResolvedValue(explicitProbe(resolved));
+    const view = render(<WizardImageSetup path="/a.lime" step="Kernel profile" onAdvance={advance} onProfileChange={status} />);
     await settle(0, probe("/a.lime", 4096));
-    fireEvent.change(screen.getByLabelText(/ISF file/i), { target: { value: "/mine.isf.json" } });
-    fireEvent.click(screen.getByRole("button", { name: /find or build/i }));
-    await waitFor(() => expect(ws.calls.some((c) => c.taskId === "tp")).toBe(true));
-    act(() => [...ws.calls].reverse().find((c) => c.taskId === "tp")!.cbs.onDone({
-      extra: { status: "found", isf: "/cache/other.json", origin: "cache", image: "/a.lime", image_sha256: "s" } }));
+    replaceIsf(typedPath);
+    expect(screen.getByText("Checking ISF…")).toBeInTheDocument();
+    await waitFor(() => expect(advance).toHaveBeenCalledOnce());
+    expect(validateIsf).toHaveBeenCalledWith("/a.lime", typedPath, expect.any(AbortSignal));
+    expect(status).toHaveBeenLastCalledWith({ status: "applied", path: resolved, draft: false });
     view.rerender(<WizardImageSetup path="/a.lime" step="View" />);
-    fireEvent.click(screen.getAllByRole("button").at(-1)!);
-    await waitFor(() => expect(startOpen).toHaveBeenCalledWith(expect.objectContaining({ isf: "/mine.isf.json" })));
+    expect(screen.getByRole("radio", { name: /Kernel view/ })).toBeChecked();
+    fireEvent.click(screen.getByRole("button", { name: "Open kernel view" }));
+    await waitFor(() => expect(startOpen).toHaveBeenCalledWith(expect.objectContaining({ isf: resolved })));
+  });
+
+  it("keeps the previous verified ISF after a failed replacement and discards the edit", async () => {
+    const advance = vi.fn();
+    const status = vi.fn();
+    const view = render(<WizardImageSetup path="/a.lime" step="Kernel profile" onAdvance={advance} onProfileChange={status} />);
+    validateIsf.mockResolvedValueOnce(explicitProbe("/repo/original.json"))
+      .mockRejectedValueOnce(new Error("ISF file not found: /invalid.json"));
+    replaceIsf("original.json");
+    await waitFor(() => expect(advance).toHaveBeenCalledOnce());
+    replaceIsf("/invalid.json");
+    expect(await screen.findByRole("alert")).toHaveTextContent("ISF file not found: /invalid.json");
+    expect(screen.getByLabelText(/ISF file/i)).toHaveAttribute("aria-invalid", "true");
+    expect(advance).toHaveBeenCalledOnce();
+    expect(status).toHaveBeenLastCalledWith({ status: "failed", path: "/repo/original.json", draft: true });
+    fireEvent.click(screen.getByRole("button", { name: "Discard path edit" }));
+    expect(screen.getByLabelText(/ISF file/i)).toHaveValue("original.json");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(status).toHaveBeenLastCalledWith({ status: "applied", path: "/repo/original.json", draft: false });
+    view.rerender(<WizardImageSetup path="/a.lime" step="Select Data" />);
+    view.rerender(<WizardImageSetup path="/a.lime" step="Kernel profile" />);
+    expect(screen.getByLabelText(/ISF file/i)).toHaveValue("original.json");
+  });
+
+  it("ignores a validation response after leaving the profile step", async () => {
+    const advance = vi.fn();
+    let finish!: (value: ImageProbe) => void;
+    validateIsf.mockImplementation(() => new Promise<ImageProbe>((resolve) => { finish = resolve; }));
+    const view = render(<WizardImageSetup path="/a.lime" step="Kernel profile" onAdvance={advance} />);
+    replaceIsf("original.json");
+    view.rerender(<WizardImageSetup path="/a.lime" step="Select Data" onAdvance={advance} />);
+    expect(validateIsf.mock.calls[0][2].aborted).toBe(true);
+    await act(async () => finish(explicitProbe("/repo/original.json")));
+    expect(advance).not.toHaveBeenCalled();
+    view.rerender(<WizardImageSetup path="/a.lime" step="Kernel profile" onAdvance={advance} />);
+    expect(screen.getByLabelText(/ISF file/i)).toHaveValue("original.json");
+    expect(screen.getByRole("button", { name: /apply/i })).toBeEnabled();
   });
 });
 

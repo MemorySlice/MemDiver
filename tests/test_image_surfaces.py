@@ -8,7 +8,10 @@ proof lives in the last test (``MEMDIVER_IMAGE_CORPUS``).
 """
 from __future__ import annotations
 
+import bz2
+import gzip
 import json
+import lzma
 import os
 import sys
 import time
@@ -115,6 +118,33 @@ def test_probe_banners_are_opt_in(image, fake_build):
     image.write_bytes(b"junk" + b"Linux version 5.14.0-test (gcc)\n" + b"\0" * 64)
     out = ti.image_probe_result(str(image), banners=True).payload
     assert out["banners"] == ["Linux version 5.14.0-test (gcc)"]
+
+
+def test_banner_uses_the_opened_kernel_symbol_and_exact_captured_bytes(tmp_path, image, isf, monkeypatch):
+    profile = ProfileRef(str(isf))
+    view = ViewDescriptor(str(image), file_sha256(image), ViewKind.KERNEL, profile=profile)
+    path = view.write(tmp_path / "kernel.mdview")
+    address = 0xff00000100000ff8
+    content = b"Linux version 6.8.0-test\n\0"
+    reads = []
+
+    def read(offset, length, *, pad):
+        assert not pad
+        reads.append((offset, length))
+        start = offset - address
+        return content[start:start + length].ljust(length, b"\0")
+
+    image_ctx = fake_image_ctx()
+    image_ctx.kernel = SimpleNamespace(layer_name="kernel", has_symbol=lambda _: True,
+                                       get_absolute_symbol_address=lambda _: address & ((1 << 57) - 1))
+    image_ctx.context.layers["kernel"] = SimpleNamespace(read=read)
+    monkeypatch.setattr(ti, "_context_for", lambda *_: image_ctx)
+    result = ti.image_banner_result(str(path), Path).payload
+    assert result == {
+        "banner": "Linux version 6.8.0-test", "length": len(content) - 1,
+        "location": {"space": "kernel_va", "value": hex(address), "capture_id": view.capture_id},
+    }
+    assert reads == [(address, 8), (address + 8, 1016)]
 
 
 @pytest.mark.parametrize("call,category", [
@@ -508,6 +538,48 @@ def test_rest_probe_and_processes_are_inline(client, image, isf, tmp_path, fake_
     assert r.status_code == 404
 
 
+@pytest.mark.parametrize("suffix,compress", [
+    (".json", bytes), (".json.gz", gzip.compress), (".json.xz", lzma.compress), (".json.bz2", bz2.compress),
+])
+def test_rest_probe_validates_relative_isf_without_hashing_image(
+    client, image, tmp_path, fake_build, monkeypatch, suffix, compress,
+):
+    monkeypatch.chdir(tmp_path)
+    path = image.parent / f"kernel.isf{suffix}"
+    document = {"metadata": {"format": "6.2.0", "linux": {}},
+                "base_types": {}, "user_types": {}, "enums": {}, "symbols": {}}
+    path.write_bytes(compress(json.dumps(document).encode("utf-8")))
+    response = client.get("/api/image/probe", params={
+        "image_path": str(image), "isf": str(path.relative_to(tmp_path)), "validate_isf": True,
+    })
+    assert response.status_code == 200
+    result = response.json()
+    assert result["image_sha256"] is None
+    assert result["profile"]["origin"] == "explicit"
+    assert result["profile"]["isf"] == str(path.resolve())
+    assert result["profile"]["os_family"] == "linux"
+    assert fake_build == [(image.resolve(), None)]
+
+
+@pytest.mark.parametrize("contents,status,code", [
+    (None, 404, "isf_not_found"), ("{", 400, "isf_unreadable"), ("{}", 400, "isf_invalid"),
+])
+def test_rest_probe_rejects_bad_explicit_isf_even_with_cached_profile(
+    client, image, isf, fake_build, contents, status, code,
+):
+    write_cached_isf(file_sha256(image), "cached", {"x": 1}, "pakunoda", {})
+    if contents is None:
+        isf.unlink()
+    else:
+        isf.write_text(contents, encoding="utf-8")
+    response = client.get("/api/image/probe", params={
+        "image_path": str(image), "isf": str(isf), "validate_isf": True,
+    })
+    assert response.status_code == status
+    assert response.json()["code"] == code
+    assert fake_build == []
+
+
 def test_rest_alternate_process_source_uses_bounded_plugin_and_filters_threads(
     client, image, isf, tmp_path, monkeypatch,
 ):
@@ -517,7 +589,8 @@ def test_rest_alternate_process_source_uses_bounded_plugin_and_filters_threads(
         assert limit == max_rows == 10
         assert timeout_s == 30
         return SimpleNamespace(payload={
-            "columns": [{"name": name} for name in ("OFFSET (P)", "PID", "TID", "PPID", "COMM")],
+            "columns": [{"name": "OFFSET (P)", "space": "physical"},
+                        *({"name": name} for name in ("PID", "TID", "PPID", "COMM"))],
             "rows": [{"values": [10, 7, 7, 1, "sshd"]}, {"values": [20, 7, 8, 1, "sshd"]}],
             "truncated": True,
             "stop_reason": "row_limit",
@@ -531,7 +604,9 @@ def test_rest_alternate_process_source_uses_bounded_plugin_and_filters_threads(
     assert response.status_code == 200
     result = response.json()
     assert result["row_source"] == "psscan" and result["truncated"]
-    assert [(row["pid"], row["comm"], row["location"]) for row in result["processes"]] == [(7, "sshd", None)]
+    assert [(row["pid"], row["comm"], row["location"]) for row in result["processes"]] == [
+        (7, "sshd", {"space": "physical", "value": 10, "capture_id": result["capture_id"]}),
+    ]
 
 
 def test_capture_folder_identifies_images_and_checks_exact_executable(client, tmp_path, monkeypatch):

@@ -168,6 +168,17 @@ def test_every_registry_arg_is_one_plugin_argument():
         ("--module", "wireguard"), ("--module", "dm_crypt")}
 
 
+def test_every_sshkeys_check_asks_for_the_flat_rows_view():
+    """SSHKeys defaults to ``--view sessions`` (a tree); the checkers read the flat columns."""
+    ssh = {name: check for name, check in bridge.CHECKS.items() if check.plugin == "memdiver.ssh.SSHKeys"}
+    assert set(ssh) == {"ssh_structural", "ssh_traffic", "ssh_tier_a_by_pid", "ssh_msl_slice"}
+    for name, check in ssh.items():
+        at = check.args.index("--view")
+        assert check.args[at + 1] == "rows", name
+    assert bridge.CHECKS["ssh_traffic"].args == ("--export", "wireshark", "--view", "rows")
+    assert bridge.CHECKS["ssh_tier_a_by_pid"].args == ("--pid", "<ssh_tier_a[0].pid>", "--view", "rows")
+
+
 def test_gate_module_still_exposes_the_moved_names():
     from tests import test_vol3plugins_corpus_gate as gate
 

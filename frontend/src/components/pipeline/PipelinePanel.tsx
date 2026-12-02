@@ -69,27 +69,28 @@ const STATUS_BADGE_BG: Record<string, string> = {
 function Stepper({
   stage,
   onJump,
+  visited,
 }: {
   stage: WizardStage;
+  visited: ReadonlySet<WizardStage>;
   onJump: (next: WizardStage) => void;
 }) {
   const { t } = useTranslation("pipeline");
   const activeIdx = WIZARD_STEPS.findIndex((s) => s.id === stage);
   return (
-    <div className="flex items-center gap-1 px-3 py-2 border-b border-[var(--md-border)]">
+    <div className="flex flex-wrap items-center gap-1 px-3 py-2 border-b border-[var(--md-border)]">
       {WIZARD_STEPS.map((step, idx) => {
         const isActive = idx === activeIdx;
-        const isDone = idx < activeIdx;
-        // Only allow jumping BACK to completed steps. Forward jumps
-        // would skip required form fields and are handled by each
-        // stage's own Next button.
-        const canJump = idx < activeIdx;
+        const isSetup = step.id !== "running" && step.id !== "results";
+        const isDone = isSetup && (stage === "running" || stage === "results" || visited.has(step.id));
+        const canJump = isDone && !isActive;
         return (
           <div key={step.id} className="flex items-center gap-1">
             <button
               type="button"
               disabled={!canJump}
-              onClick={() => (canJump ? onJump(step.id) : undefined)}
+              aria-current={isActive ? "step" : undefined}
+              onClick={() => onJump(step.id)}
               className={`flex items-center gap-1.5 px-2 py-0.5 rounded transition-colors text-xs ${
                 isActive
                   ? "bg-[var(--md-accent-blue)] md-text-on-accent font-semibold"
@@ -98,7 +99,7 @@ function Stepper({
                     : "md-text-muted"
               }`}
             >
-              <span
+              <span aria-hidden="true"
                 className={`inline-flex items-center justify-center w-4 h-4 rounded-full text-[10px] ${
                   isActive
                     ? "bg-white text-[var(--md-accent-blue)]"
@@ -112,7 +113,7 @@ function Stepper({
               {t(`panel.steps.${step.id}`)}
             </button>
             {idx < WIZARD_STEPS.length - 1 && (
-              <span className="md-text-muted text-xs">›</span>
+              <span aria-hidden="true" className="md-text-muted text-xs">›</span>
             )}
           </div>
         );
@@ -293,37 +294,22 @@ function ResultsView({ onOpenRegistered }: { onOpenRegistered?: (target: Registe
   );
 }
 
-function HuntSetup({ stage, onAdvance }: { stage: WizardStage; onAdvance: (next: WizardStage) => void }) {
+function HuntSetup({ onAdvance }: { onAdvance: (next: WizardStage) => void }) {
   const { t } = useTranslation("pipeline");
   const form = usePipelineStore((state) => state.form);
   const oracle = useOracleStore((state) => state.uploaded.find((entry) =>
     entry.id === form.oracleId && entry.armed && entry.sha256 === form.oracleSha256));
   const oracleReady = Boolean(oracle || form.pcapPath?.trim());
   const heapMethod = heapMethodOf(form);
-  const scrollTarget = useRef<WizardStage | null>(null);
-  const formRef = useRef<HTMLDivElement>(null);
-  const advance = (next: WizardStage) => {
-    scrollTarget.current = next;
-    onAdvance(next);
-    if (next === stage) {
-      formRef.current?.querySelector<HTMLElement>(`[data-hunt-section="${next}"]`)?.scrollIntoView?.({ block: "start" });
-    }
-  };
-  useEffect(() => {
-    if (scrollTarget.current !== stage) return;
-    scrollTarget.current = null;
-    formRef.current?.querySelector<HTMLElement>(`[data-hunt-section="${stage}"]`)?.scrollIntoView?.({ block: "start" });
-  }, [stage]);
-
-  return <div ref={formRef} className="@container p-3">
+  return <div className="@container p-3">
     <h2 className="mb-3 text-base font-semibold">{t("setup.title")}</h2>
     <div className="grid items-start gap-3 @min-[760px]:grid-cols-[minmax(0,1fr)_13rem]">
       <div className="min-w-0 space-y-3">
-        <section data-hunt-section="recipe" className="md-panel rounded-lg"><StageRecipe onAdvance={advance} /></section>
-        <section data-hunt-section="dumps" className="md-panel rounded-lg"><StageDumps onAdvance={advance} /></section>
-        <section data-hunt-section="oracle" className="md-panel rounded-lg"><StageOracle onAdvance={advance} /></section>
-        <section data-hunt-section="thresholds" className="md-panel rounded-lg">
-          <StageThresholds onAdvance={advance} runBlocked={!oracleReady || !form.sourcePaths.length} />
+        <section tabIndex={-1} data-hunt-section="recipe" className="md-panel rounded-lg"><StageRecipe onAdvance={onAdvance} /></section>
+        <section tabIndex={-1} data-hunt-section="dumps" className="md-panel rounded-lg"><StageDumps onAdvance={onAdvance} /></section>
+        <section tabIndex={-1} data-hunt-section="oracle" className="md-panel rounded-lg"><StageOracle onAdvance={onAdvance} /></section>
+        <section tabIndex={-1} data-hunt-section="thresholds" className="md-panel rounded-lg">
+          <StageThresholds onAdvance={onAdvance} runBlocked={!oracleReady || !form.sourcePaths.length} />
         </section>
       </div>
       <aside className="md-panel order-first space-y-2 rounded-lg p-3 text-xs @min-[760px]:sticky @min-[760px]:top-0 @min-[760px]:order-none"
@@ -360,6 +346,32 @@ export default function PipelinePanel({ onOpenRegistered }: { onOpenRegistered?:
   const lastSeq = usePipelineStore((s) => s.lastSeq);
   const setStage = usePipelineStore((s) => s.setStage);
   const ingestEvent = usePipelineStore((s) => s.ingestEvent);
+  const [visited, setVisited] = useState<ReadonlySet<WizardStage>>(() => new Set(["recipe", stage]));
+  const scrollTarget = useRef<WizardStage | null>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+
+  const focusSection = (next: WizardStage) => {
+    const section = scrollRef.current?.querySelector<HTMLElement>(`[data-hunt-section="${next}"]`);
+    section?.focus({ preventScroll: true });
+    section?.scrollIntoView?.({ block: "start" });
+  };
+
+  useEffect(() => {
+    setVisited((previous) => previous.has(stage) ? previous : new Set([...previous, stage]));
+    if (scrollTarget.current !== stage) return;
+    scrollTarget.current = null;
+    focusSection(stage);
+  }, [stage]);
+
+  const advance = (next: WizardStage) => {
+    if (stage === next) {
+      focusSection(next);
+      return;
+    }
+    scrollTarget.current = next;
+    setStage(next);
+  };
+
 
   // Subscribe to the task progress stream whenever there's an active
   // taskId. The hook is a no-op when taskId is null.
@@ -497,7 +509,7 @@ export default function PipelinePanel({ onOpenRegistered }: { onOpenRegistered?:
   return (
     <div className="h-full flex flex-col overflow-hidden">
       <HeaderBar />
-      {(stage === "running" || stage === "results") && <Stepper stage={stage} onJump={setStage} />}
+      <Stepper stage={stage} visited={visited} onJump={advance} />
       <ResumingBanner />
       {/*
         scroll-pb-20 reserves the height of StageOracle's sticky footer
@@ -506,8 +518,8 @@ export default function PipelinePanel({ onOpenRegistered }: { onOpenRegistered?:
         target hidden behind the footer (keyboard focus lost, clicks
         intercepted). Keep in sync with that footer's height.
       */}
-      <div data-testid="pipeline-scroll" className="flex-1 overflow-auto scroll-pb-20">
-        {stage !== "running" && stage !== "results" && <HuntSetup stage={stage} onAdvance={setStage} />}
+      <div ref={scrollRef} data-testid="pipeline-scroll" className="flex-1 overflow-auto scroll-pb-20">
+        {stage !== "running" && stage !== "results" && <HuntSetup onAdvance={advance} />}
         {stage === "running" && <PipelineRunDashboard />}
         {stage === "results" && <ResultsView onOpenRegistered={onOpenRegistered} />}
       </div>

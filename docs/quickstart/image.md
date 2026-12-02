@@ -194,17 +194,20 @@ source status before interpreting disagreements.
 
 MemDiver pages only Linux kernels itself. For a Windows image, select **Open image for Volatility 3** in the wizard. In the CLI, run `memdiver image open --view image`. You need the ISF profile of the Windows kernel.
 
-An image view has no hex view. Use the **Processes** tab to list processes with `windows.pslist` and the **Vol3** tab to run any plugin. Plugins that write files, for example `memdiver.ssh.SSHKeys --export wireshark`, show a **Download** link for each file. See the [Web UI tour](../user_guide/web_ui_tour.md#windows-and-other-non-linux-images).
+The image opens in the Volatility workspace. Use **Processes** to list
+processes with `windows.pslist`. Selecting a process or a result with a
+mappable address opens its captured bytes in the physical hex view.
+Plugins that write files show download links in their results.
+See the [Windows walkthrough](../user_guide/web_ui_tour.md#windows-and-other-non-linux-images).
 
 ## Three ways to drive it
 
-**Web.** Start the server with `memdiver web`. In the **Memory image** panel
-enter the image path, press **Probe**, then **Extract profile with pakunoda**
-if no profile is found. **Open kernel view** loads the view into the workspace
-and fills the **Processes** table. **Open process view** and
-**Extract to .msl** act on a row. The **Volatility 3** panel runs plugins on
-the active view. For the wizard path and the process sub-view, see the
-[Web UI tour](../user_guide/web_ui_tour.md#memory-image-wizard-and-profile).
+**Web.** Start the server with `memdiver web`. Choose **Memory image** in the
+wizard. Apply a matching ISF or find or build one for Linux, then open the
+view. Open **Processes** to list processes. On Linux, **Open process view**
+and **Extract to .msl** act on a row. Use **Run Vol3 plugin** on a process to
+open the picker with its PID selected. Follow the
+[illustrated walkthrough](../user_guide/web_ui_tour.md#memory-image-wizard-and-profile).
 
 **CLI.** The commands above: `memdiver image …`, `memdiver vol3 …`,
 `memdiver case …`.

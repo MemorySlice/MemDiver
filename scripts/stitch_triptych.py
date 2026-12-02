@@ -4,20 +4,20 @@
 Run after readme-screenshots.spec.ts has produced
 ``docs/_static/screenshots/.triptych_parts/part_{light,dark,dark_hc}.png``.
 
-Each part is captured at viewport_hero (1920x1080). The final is three
-scaled-down panels side by side at the same total width as hero so the
-PNG drops cleanly into the README thumbnail slot (220px constrained).
+The three captures are stitched side by side for the Web UI tour.
 """
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
 from PIL import Image
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-PARTS_DIR = REPO_ROOT / "docs" / "_static" / "screenshots" / ".triptych_parts"
-OUT = REPO_ROOT / "docs" / "_static" / "screenshots" / "11_theme_triptych.png"
+SHOTS = Path(os.environ.get("MEMDIVER_SCREENSHOT_DIR") or REPO_ROOT / "docs" / "_static" / "screenshots")
+PARTS_DIR = SHOTS / ".triptych_parts"
+OUT = SHOTS / "11_theme_triptych.png"
 
 PARTS = ("part_light.png", "part_dark.png", "part_dark_hc.png")
 
@@ -47,7 +47,7 @@ def main() -> int:
         canvas.paste(img, (i * panel_w, 0))
 
     canvas.save(OUT, format="PNG", optimize=True)
-    print(f"Wrote {OUT.relative_to(REPO_ROOT)} ({total_w}x{h})")
+    print(f"Wrote {OUT} ({total_w}x{h})")
     return 0
 
 

@@ -14,7 +14,7 @@ Per-byte variance classification across N dumps. The SPA bundles three consensus
 Backed by `POST /api/analysis/consensus`, `POST /api/consensus/begin`, `POST /api/consensus/{sid}/add-path|add-upload`, `POST /api/consensus/{sid}/finalize`.
 
 ```{figure} /_static/screenshots/07_consensus_tab.png
-:alt: Consensus chart with stacked bars showing INVARIANT / STRUCTURAL / POINTER / KEY_CANDIDATE byte counts per offset bucket
+:alt: Live Consensus builder with multiple dumps loaded and a variance trend line
 :align: center
 ```
 

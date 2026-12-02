@@ -5,9 +5,11 @@ import { useTranslation } from "react-i18next";
 import { readableFailure } from "@/api/client";
 import {
   describeVol3Plugin, listVol3Plugins, listVol3Sources, type RegisteredVol3Target, type Vol3SourceMeta, type Vol3Plugin, type Vol3PluginDescription, type Vol3QueryResult,
-  type Vol3PluginSource, type Vol3Requirement, type Vol3RunRequest, type Vol3RunResult,
+  type Vol3ExecViewRequest, type Vol3ExecViewResult, type Vol3PluginSource, type Vol3Requirement, type Vol3RunRequest, type Vol3RunResult,
 } from "@/api/vol3";
-import { caseDirOfView, pidArgsOf } from "@/components/image/image-only";
+import { caseDirOfView } from "@/components/image/image-only";
+import { cancelPendingImageFocus, focusImageLocation, imageFocusGuard } from "@/components/image/focus-image-location";
+import { useProcessInventory } from "@/components/image/useProcessInventory";
 import { isMslImage } from "@/components/image/open-view-in-workspace";
 import { useWorkspaceMemoryContext } from "@/components/layout/workspace-context";
 import { useActiveDump } from "@/hooks/useActiveDump";
@@ -29,14 +31,17 @@ import type { ColumnOverrides } from "./vol3-columns";
 import { RunSummary } from "./RunSummary";
 import { useVol3Run } from "./useVol3Run";
 import { Vol3ExecForm } from "./Vol3ExecForm";
-import { Vol3ExecViewForm } from "./Vol3ExecViewForm";
+import { Vol3ExecViewControls, Vol3ExecViewOutput, Vol3ExecViewStatus } from "./Vol3ExecViewForm";
+import { useVol3ExecView } from "./useVol3ExecView";
+import { execRowLocations, execRowPid, isExecProcessListing } from "./exec-row-location";
 import { useViewContext } from "./useViewContext";
 import { buildArgs, initialDraft, type ArgDraft, type ArgErrors } from "./vol3-args";
 import {
   QUERY_HIGHLIGHT_PLUGIN, addressRef, paintPluginHighlights, planColumnHighlights, planQueryHighlights, rowPid,
 } from "./vol3-highlights";
 import { asSubprocessPlugins, execViewTarget, isSubprocessPlugin } from "./vol3-exec-view";
-import { resolveOffset, type NavResolution } from "./vol3-navigation";
+import { resolveOffset, type AddressRef, type NavResolution } from "./vol3-navigation";
+import { cellToBigInt } from "./vol3-address";
 
 const inputClass =
   "w-full px-2 py-1 text-xs rounded border border-[var(--md-border)] bg-[var(--md-bg-secondary)]";
@@ -45,6 +50,10 @@ const buttonClass =
 
 const MODES = ["run", "editor", "processes", "query"] as const;
 type Mode = (typeof MODES)[number];
+type RunEntry =
+  | { kind: "inprocess"; result: Vol3RunResult; request: Vol3RunRequest | null }
+  | { kind: "subprocess"; result: Vol3ExecViewResult; request: Vol3ExecViewRequest };
+
 const PROCESS_PLUGIN = "linux.pstree.PsTree";
 const PROCESS_SOURCES = /^(linux\.(?:pslist|pstree|psscan|pidhashtable))(?:\.|$)/i;
 
@@ -60,9 +69,11 @@ const pidArgument = (reqs: readonly Vol3Requirement[]) =>
   reqs.find((r) => r.type === "array" && (r.name === "pid" || r.name === "pids"))?.name ?? null;
 
 /** Run a Volatility 3 plugin over the active `.mdview` and work with its rows. */
-export function Vol3Panel({ resultsTarget, onRunStarted, requestedPlugin = "", requestedSource, requestId = 0 }: {
+export function Vol3Panel({ resultsTarget, onRunStarted, requestedPlugin = "", requestedSource, requestId = 0, onProcessPlugin, active = true }: {
   resultsTarget?: HTMLElement | null;
   onRunStarted?: () => void;
+  active?: boolean;
+  onProcessPlugin?: (plugin: string) => void;
   requestedPlugin?: string;
   requestedSource?: RegisteredVol3Target;
   requestId?: number;
@@ -71,9 +82,10 @@ export function Vol3Panel({ resultsTarget, onRunStarted, requestedPlugin = "", r
   const activeDump = useActiveDump();
   const activePath = activeDump?.path ?? "";
   // The kernel view when a process sub-view is active (a process view is no in-process target).
-  const { vol3ViewPath: viewPath, subView, imageOnly } = useWorkspaceMemoryContext();
+  const { vol3ViewPath: viewPath, subView, imageOnly, kernelWithProfile } = useWorkspaceMemoryContext();
   /** The open process view: a subprocess plugin with a pid argument runs on it so the backend adds `--pid`. */
   const processViewPath = subView ? activePath : "";
+  const inventory = useProcessInventory(viewPath, { imageOnly, nativeEligible: kernelWithProfile });
   /** A `.msl` runs under stock vol (`-f x.msl`), not through the in-process `.mdview` runner. */
   const mslPath = activeDump?.format === "msl" || isMslImage(activePath) ? activePath : "";
   const caseDir = useImageStore((s) => s.caseDir);
@@ -98,6 +110,10 @@ export function Vol3Panel({ resultsTarget, onRunStarted, requestedPlugin = "", r
   const [asJob, setAsJob] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [mode, setMode] = useState<Mode>("run");
+  const visitProcesses = inventory.visit;
+  useEffect(() => {
+    if (active && mode === "processes") visitProcesses();
+  }, [active, mode, visitProcesses]);
   const [processPlugin, setProcessPlugin] = useState(PROCESS_PLUGIN);
   const [processResult, setProcessResult] = useState<Vol3RunResult | null>(null);
   const [processRuns, setProcessRuns] = useState<Record<string, Vol3RunResult>>({});
@@ -109,11 +125,35 @@ export function Vol3Panel({ resultsTarget, onRunStarted, requestedPlugin = "", r
   const pluginPids = useSelectionStore((s) => s.pluginPids);
   const lastAutoPid = useRef<string>("");
   const [hint, setHint] = useState<NavResolution | null>(null);
-  const { state, run, cancel } = useVol3Run();
+  const [selectedRow, setSelectedRow] = useState<number | null>(null);
+  const { state, run, cancel, reset: resetInProcess } = useVol3Run();
+  const execution = useVol3ExecView();
+  const { reset: resetSubprocess } = execution;
+  useEffect(() => () => {
+    resetInProcess();
+    resetSubprocess();
+  }, [resetInProcess, resetSubprocess]);
   const [submitted, setSubmitted] = useState<Vol3RunRequest | null>(null);
-  const [history, setHistory] = useState<{ result: Vol3RunResult; request: Vol3RunRequest | null }[]>([]);
-  const [openedRun, setOpenedRun] = useState<Vol3RunResult | null>(null);
-  const result = onRunStarted ? openedRun : state.result;
+  const [submittedExec, setSubmittedExec] = useState<Vol3ExecViewRequest | null>(null);
+  const [runner, setRunner] = useState<RunEntry["kind"] | null>(null);
+  const [history, setHistory] = useState<RunEntry[]>([]);
+  const [openedRun, setOpenedRun] = useState<RunEntry | null>(null);
+  const result = openedRun?.kind === "inprocess" ? openedRun.result : null;
+  const showInventory = Boolean(onRunStarted && runner === null && !openedRun);
+  const execResult = openedRun?.kind === "subprocess" ? openedRun.result : showInventory ? inventory.execResult : null;
+  const nativeInventory = showInventory && !execResult ? inventory.inventory : null;
+  const inventoryGrid = useMemo(() => !nativeInventory ? null : {
+    plugin: inventory.plugin,
+    columns: [
+      { name: "PID", type: "int", space: null },
+      { name: "PPID", type: "int", space: null },
+      { name: "COMM", type: "str", space: null },
+      { name: "Offset (V)", type: "hex", space: "kernel_va", object_type: "task_struct" },
+    ],
+    rows: nativeInventory.processes.map((row) => ({
+      values: [row.pid, row.ppid, row.comm, row.location?.value ?? null], depth: 0, absent: {},
+    })),
+  }, [nativeInventory, inventory.plugin]);
   const { ctx, loadIntervals, view } = useViewContext(viewPath, result);
   const requirements = useMemo(() => description?.requirements ?? [], [description]);
   const pidArg = pidArgument(requirements);
@@ -142,10 +182,18 @@ export function Vol3Panel({ resultsTarget, onRunStarted, requestedPlugin = "", r
         setProcessRuns({ ...processRuns, [source]: state.result });
         setNoticeDismissed(false);
       }
-      if (onRunStarted) {
-        setHistory([...history.slice(-11), { result: state.result, request: submitted }]);
-        setOpenedRun(state.result);
-      }
+      const entry: RunEntry = { kind: "inprocess", result: state.result, request: submitted };
+      setHistory((previous) => [...previous.slice(-11), entry]);
+      setOpenedRun(entry);
+    }
+  }
+  const [seenExecResult, setSeenExecResult] = useState<Vol3ExecViewResult | null>(null);
+  if (execution.state.result !== seenExecResult) {
+    setSeenExecResult(execution.state.result);
+    if (execution.state.result && submittedExec) {
+      const entry: RunEntry = { kind: "subprocess", result: execution.state.result, request: submittedExec };
+      setHistory((previous) => [...previous.slice(-11), entry]);
+      setOpenedRun(entry);
     }
   }
   // Default the plugin's pid argument to the selected scope and keep manual edits.
@@ -162,7 +210,7 @@ export function Vol3Panel({ resultsTarget, onRunStarted, requestedPlugin = "", r
 
   // Detailed listing: stock + MemDiver + case plugins, each with its runner (the view picks the OS family).
   useEffect(() => {
-    if (mslPath) return;
+    if (!active || mslPath) return;
     // A newer view / case aborts the superseded catalogue request (the cleanup), not just ignores it.
     const controller = new AbortController();
     listVol3Plugins("linux", { viewPath, caseDir: activeCaseDir }, controller.signal)
@@ -170,10 +218,10 @@ export function Vol3Panel({ resultsTarget, onRunStarted, requestedPlugin = "", r
       .then((l) => { if (!controller.signal.aborted) { setPlugins(imageOnly ? asSubprocessPlugins(l.plugins) : l.plugins); setLoadError(null); } })
       .catch((e) => { if (!controller.signal.aborted) setLoadError(readableFailure(e)); });
     return () => controller.abort();
-  }, [mslPath, viewPath, activeCaseDir, imageOnly]);
+  }, [active, mslPath, viewPath, activeCaseDir, imageOnly]);
 
   useEffect(() => {
-    if (!activeCaseDir || mslPath || mode !== "run") return;
+    if (!active || !activeCaseDir || mslPath || mode !== "run") return;
     let current = true;
     void listVol3Sources(activeCaseDir).then(({ sources }) => {
       if (!current) return;
@@ -184,7 +232,7 @@ export function Vol3Panel({ resultsTarget, onRunStarted, requestedPlugin = "", r
       if (current) setCaseSources({ caseDir: activeCaseDir, sources: [] });
     });
     return () => { current = false; };
-  }, [activeCaseDir, mode, mslPath, requestId]);
+  }, [active, activeCaseDir, mode, mslPath, requestId]);
 
   /** Clear the previous plugin's form for *name* (state only; safe while rendering). */
   const resetSelection = useCallback((name: string, from?: Vol3PluginSource) => {
@@ -205,15 +253,17 @@ export function Vol3Panel({ resultsTarget, onRunStarted, requestedPlugin = "", r
       .then((d) => {
         if (request !== describeRequest.current) return;
         setDescription(d);
+        lastAutoPid.current = "";
         setDraft(initialDraft(d.requirements));
       })
       .catch((e) => { if (request === describeRequest.current) setLoadError(readableFailure(e)); });
   }, []);
   const choose = useCallback((name: string, from?: Vol3PluginSource) => {
+    if (name !== selected || from !== selectedFrom) resetSubprocess();
     resetSelection(name, from);
     // A subprocess plugin has no in-process requirements to describe: it runs by name under `vol`.
     if (!isSubprocessPlugin(plugins.find((p) => matchesPlugin(p, name, from)))) describe(name);
-  }, [describe, resetSelection, plugins]);
+  }, [describe, resetSelection, resetSubprocess, selected, selectedFrom, plugins]);
 
   // A different view may be another OS family: drop the old list and selection before the refetch answers.
   const [listedFor, setListedFor] = useState(viewPath);
@@ -235,7 +285,7 @@ export function Vol3Panel({ resultsTarget, onRunStarted, requestedPlugin = "", r
   // switches to Run and selects it: the state reset happens while rendering (like
   // seenResult above), only the describe fetch is an effect. A `.msl` ignores requests;
   // leaving it re-applies the pending one.
-  const requestKey = (requestedSource || requestedPlugin) && !mslPath
+  const requestKey = (requestId > 0 || requestedSource || requestedPlugin) && !mslPath
     ? `${requestId}\u0000${requestedSource?.name ?? requestedPlugin}` : null;
   const [handledRequest, setHandledRequest] = useState<string | null>(null);
   if (requestKey !== handledRequest) {
@@ -249,15 +299,39 @@ export function Vol3Panel({ resultsTarget, onRunStarted, requestedPlugin = "", r
   useEffect(() => {
     if (requestKey === null) return;
     // An image view runs every plugin under `vol`: there is nothing to describe in-process.
-    if (!requestedSource) { if (!imageOnly) describe(requestedPlugin); }
+    if (!requestedSource) { if (!imageOnly && requestedPlugin) describe(requestedPlugin); }
     else if (requestedSource.destination === "run")
       describe(requestedSource.name, requestedSource.caseDir, requestedSource.sha256);
   }, [describe, requestKey, requestedPlugin, requestedSource, imageOnly]);
 
+  const running = state.status === "running" || state.status === "cancelling";
+  const execRunning = execution.state.status === "running" || execution.state.status === "cancelling";
+  const busy = running || execRunning;
+  const lastNavigation = useRef(0);
+  const resetResultSelection = () => {
+    lastNavigation.current += 1;
+    cancelPendingImageFocus();
+    setOpenedRun(null);
+    setSelectedRow(null);
+    setHint(null);
+    setFilterToPid(false);
+    setRowFilter("");
+  };
   const submit = (request: Vol3RunRequest) => {
+    if (busy) return;
+    resetResultSelection();
+    setRunner("inprocess");
     setSubmitted(request);
     onRunStarted?.();
     void run(request);
+  };
+  const submitExec = (request: Vol3ExecViewRequest) => {
+    if (busy) return;
+    resetResultSelection();
+    setRunner("subprocess");
+    setSubmittedExec(request);
+    onRunStarted?.();
+    void execution.run(request);
   };
 
   const loadProcessTree = () => {
@@ -287,18 +361,63 @@ export function Vol3Panel({ resultsTarget, onRunStarted, requestedPlugin = "", r
     });
   };
 
-  const rowClick = async (row: number) => {
-    if (!result) return;
-    const refs = result.columns.map((c) => addressRef(result, row, c.name)).filter((r) => r !== null);
-    const intervals = ctx.mode === "vas" ? await loadIntervals() : null;
+  const openProcessPlugin = (pid: number) => {
+    lastNavigation.current += 1;
+    cancelPendingImageFocus();
+    useSelectionStore.getState().setPid(pid);
+    onProcessPlugin?.("");
+  };
+  const navigateRow = async (refs: AddressRef[], sourceCaptureId = captureId) => {
+    const click = ++lastNavigation.current;
+    cancelPendingImageFocus();
+    const useLocalContext = !onRunStarted && activePath === viewPath;
+    const intervals = useLocalContext && ctx.mode === "vas" ? await loadIntervals() : null;
+    if (click !== lastNavigation.current) return;
     const tried = refs.map((ref) => resolveOffset(ref, ctx, intervals));
-    const hit = tried.find((r) => r.ok);
+    const hit = useLocalContext ? tried.find((resolution) => resolution.ok) : null;
     if (hit?.ok) {
       setHint(null);
-      useHexStore.getState().scrollToOffset(hit.offset);
-    } else {
-      setHint(tried[0] ?? { ok: false, hint: "nav.noAddress" });
+      const hex = useHexStore.getState();
+      hex.selectRange(hit.offset, hit.offset);
+      hex.scrollToOffset(hit.offset);
+      return;
     }
+    for (const ref of refs) {
+      if (click !== lastNavigation.current) return;
+      const focusing = focusImageLocation(viewPath, {
+        capture_id: sourceCaptureId, space: ref.space, value: ref.value, pid: ref.pid,
+      });
+      const ownsFocus = imageFocusGuard();
+      const opened = await focusing;
+      if (!ownsFocus()) return;
+      if (opened) {
+        if (click === lastNavigation.current) setHint(null);
+        return;
+      }
+    }
+    if (click === lastNavigation.current) {
+      const refusal = !onRunStarted && tried.find((resolution) => !resolution.ok);
+      setHint(refusal || { ok: false, hint: refs.length ? "nav.locationUnavailable" : "nav.noAddress" });
+    }
+  };
+  const navigateProcessLocation = (location: { space: string; value: unknown; capture_id?: string | null } | null, pid: number) => {
+    const value = cellToBigInt(location?.value);
+    void navigateRow(location && value !== null ? [{ space: location.space, value, pid }] : [], location?.capture_id);
+  };
+  const rowClick = (row: number) => {
+    if (!result) return;
+    setSelectedRow(row);
+    const pid = rowPid(result, row);
+    if (pid !== null && processSource(result.plugin)) useSelectionStore.getState().setPid(pid);
+    void navigateRow(result.columns.flatMap((column) => addressRef(result, row, column.name) ?? []));
+  };
+  const execRowClick = (row: number) => {
+    if (!execResult) return;
+    setSelectedRow(row);
+    const entry = execResult.rows[row];
+    const pid = execRowPid(entry);
+    if (pid !== null && isExecProcessListing(execResult.plugin)) useSelectionStore.getState().setPid(pid);
+    void navigateRow(execRowLocations(execResult.plugin, entry));
   };
 
   const highlight = async (column: string) => {
@@ -309,11 +428,16 @@ export function Vol3Panel({ resultsTarget, onRunStarted, requestedPlugin = "", r
     setHint(plan.placed === 0 ? (plan.firstRefusal ?? { ok: false, hint: "nav.noAddress" }) : null);
   };
 
-  const running = state.status === "running";
   const selectedPlugin = selectedSource ? undefined : plugins.find((p) => matchesPlugin(p, selected, selectedFrom));
   const subprocessPlugin = isSubprocessPlugin(selectedPlugin) ? selectedPlugin : undefined;
-  const execTarget = execViewTarget(subprocessPlugin, { kernelViewPath: viewPath, processViewPath });
-  const imageExecArgs = imageOnly && subprocessPlugin ? pidArgsOf(subprocessPlugin.pid_argument ?? undefined, selectedPid) : "";
+  const scopedPids = pluginPids ?? (selectedPid === null ? [] : [selectedPid]);
+  const descriptorMatches = scopedPids.length === 0 || (scopedPids.length === 1 && scopedPids[0] === subView?.pid);
+  const execTarget = execViewTarget(subprocessPlugin, {
+    kernelViewPath: viewPath, processViewPath: descriptorMatches ? processViewPath : "",
+  });
+  const execPidScoped = Boolean(processViewPath && execTarget === processViewPath);
+  const execArgs = !execPidScoped && subprocessPlugin?.pid_argument && scopedPids.length
+    ? `--${subprocessPlugin.pid_argument} ${scopedPids.join(" ")}` : "";
   const processOptions = [...new Set([PROCESS_PLUGIN, ...plugins.map(({ name }) => name).filter(processSource)])];
   const listRun = processRuns["linux.pslist"];
   const scanRun = processRuns["linux.psscan"];
@@ -327,27 +451,62 @@ export function Vol3Panel({ resultsTarget, onRunStarted, requestedPlugin = "", r
       .filter((pid) => pid !== null && !listed.has(pid))).size;
   }
   const pct = state.pct === null ? null : Math.round(state.pct * 100);
-  const rerunRequest = onRunStarted ? history.find((item) => item.result === result)?.request : submitted;
+  const rerunRequest = openedRun?.kind === "inprocess" ? openedRun.request : null;
   // A saved source may have been replaced since this result. Its current version
   // must be chosen from Your plugins before starting another run.
   const canRerun = rerunRequest && !rerunRequest.source_name && rerunRequest.view_path === viewPath;
+  const fillHeight = Boolean(resultsTarget);
+  const hasInventory = Boolean(inventory.inventory || inventory.execResult);
   const results = (
-    <>
-      {history.length > 0 && <div className="flex gap-2 overflow-x-auto" role="group" aria-label={t("result.runHistory")}>
-        {history.map(({ result: item }, index) => (
+    <div className={fillHeight ? "flex h-full min-h-40 flex-col gap-1" : "space-y-2"}>
+      {onRunStarted && history.length > 0 && <div className="flex shrink-0 gap-2 overflow-x-auto" role="group" aria-label={t("result.runHistory")}>
+        {hasInventory && <button type="button" className={`${buttonClass} shrink-0 ${showInventory ? "bg-[var(--md-bg-selected)]" : ""}`}
+          aria-pressed={showInventory} onClick={() => { resetResultSelection(); setRunner(null); }}>
+          {t("result.processInventory")}
+        </button>}
+        {history.map((item, index) => (
           <button type="button" key={index} className={`${buttonClass} shrink-0 ${item === openedRun ? "bg-[var(--md-bg-selected)]" : ""}`}
-            aria-pressed={item === openedRun} onClick={() => { setOpenedRun(item); setHint(null); setRowFilter(""); }}>
-            {item.plugin} · {item.rows_returned}
+            aria-pressed={item === openedRun} onClick={() => { resetResultSelection(); setOpenedRun(item); }}>
+            {item.result.plugin} · {item.kind === "inprocess" ? item.result.rows_returned : item.result.row_count}
           </button>
         ))}
       </div>}
-      {running && (
+      {runner === "inprocess" && state.status === "running" && (
         <p role="status" data-testid="vol3-progress">
           {state.msg ?? t("run.running")}{pct !== null && ` ${t("run.progress", { pct })}`}</p>
       )}
-      {state.status === "cancelling" && <p role="status" data-testid="vol3-cancelling">{t("run.cancelling")}</p>}
-      {state.status === "cancelled" && <p role="status" data-testid="vol3-cancelled">{t("run.cancelled")}</p>}
-      {state.status === "error" && <p role="alert" data-testid="vol3-error" style={{ color: "var(--md-accent-red)" }}>{state.error}</p>}
+      {runner === "inprocess" && state.status === "cancelling" && <p role="status" data-testid="vol3-cancelling">{t("run.cancelling")}</p>}
+      {runner === "inprocess" && state.status === "cancelled" && <p role="status" data-testid="vol3-cancelled">{t("run.cancelled")}</p>}
+      {runner === "inprocess" && state.status === "error" && <p role="alert" data-testid="vol3-error" style={{ color: "var(--md-accent-red)" }}>{state.error}</p>}
+      {runner === "subprocess" && submittedExec &&
+        <Vol3ExecViewStatus execution={execution} plugin={submittedExec.plugin} />}
+      {nativeInventory && inventoryGrid && <>
+        <h4 className="font-mono font-semibold">{inventoryGrid.plugin}</h4>
+        <p>{t("result.rows", { returned: nativeInventory.processes.length, total: nativeInventory.count })}</p>
+        <ResultsTable result={inventoryGrid} fillHeight={fillHeight} overrides={{}} selectedPid={selectedPid}
+          rowPid={(row) => nativeInventory.processes[row].pid}
+          onProcessPlugin={onProcessPlugin ? (row) => openProcessPlugin(nativeInventory.processes[row].pid) : undefined}
+          onRowClick={(row) => {
+            const process = nativeInventory.processes[row];
+            useSelectionStore.getState().setPid(process.pid);
+            navigateProcessLocation(process.location, process.pid);
+          }} />
+      </>}
+      {execResult && (
+        <>
+          {onRunStarted && <div className="flex items-center justify-between">
+            <h4 className="font-mono font-semibold">{execResult.plugin}</h4>
+            {openedRun?.kind === "subprocess" && <button type="button" className={buttonClass} disabled={busy}
+              onClick={() => submitExec(openedRun.request)}>{t("result.rerun")}</button>}
+          </div>}
+          <Vol3ExecViewOutput result={execResult} selectedRow={selectedRow} fillHeight={fillHeight}
+            selectedPid={isExecProcessListing(execResult.plugin) ? selectedPid : null}
+            onRowClick={execRowClick} onProcessPlugin={onProcessPlugin && isExecProcessListing(execResult.plugin) ? (row) => {
+              const pid = execRowPid(execResult.rows[row]);
+              if (pid !== null) openProcessPlugin(pid);
+            } : undefined} />
+        </>
+      )}
       {result && (
         <>
           {history.length > 0 && <h4 className="font-mono font-semibold">{result.plugin}</h4>}
@@ -356,7 +515,7 @@ export function Vol3Panel({ resultsTarget, onRunStarted, requestedPlugin = "", r
             <div className="flex flex-wrap items-center gap-2">
               <input type="search" aria-label={t("result.filterRows")} placeholder={t("result.filterRows")}
                 className={`${inputClass} max-w-40`} value={rowFilter} onChange={(event) => setRowFilter(event.target.value)} />
-              <button type="button" className={buttonClass} disabled={!canRerun || running || state.status === "cancelling"}
+              <button type="button" className={buttonClass} disabled={!canRerun || busy}
                 onClick={() => { if (canRerun) submit(rerunRequest); }}>{t("result.rerun")}</button>
               <button type="button" className={buttonClass} disabled={(visibleRowIndices?.length ?? result.rows.length) === 0}
                 onClick={() => downloadCsv("volatility-results.csv", [
@@ -374,20 +533,29 @@ export function Vol3Panel({ resultsTarget, onRunStarted, requestedPlugin = "", r
             </label>
           )}
           <ResultsTable result={result} overrides={overrides} rules={tableRules.rules}
-            indices={visibleRowIndices} onRowClick={(r) => void rowClick(r)}
+            indices={visibleRowIndices} onRowClick={rowClick} fillHeight={fillHeight} selectedRow={selectedRow}
+            selectedPid={processSource(result.plugin) ? selectedPid : null}
+            rowPid={processSource(result.plugin) ? (row) => rowPid(result, row) : undefined}
+            onProcessPlugin={onProcessPlugin && processSource(result.plugin) ? (row) => {
+              const pid = rowPid(result, row);
+              if (pid !== null) openProcessPlugin(pid);
+            } : undefined}
             onOverride={(column, space) => setOverrides((o) => {
               const next = { ...o };
               if (space === undefined) delete next[column]; else next[column] = space;
               return next;
             })} />
-          {hint && !hint.ok && (
-            <p role="status" data-testid="vol3-nav-hint" className="md-text-muted">{t(hint.hint, hint.params)}</p>
-          )}
-          <ResultActions result={result} caseDir={caseDir} onHighlight={(c) => void highlight(c)} />
+          {fillHeight ? <details className="shrink-0">
+            <summary className="cursor-pointer md-text-secondary">{t("result.actions")}</summary>
+            <ResultActions result={result} caseDir={caseDir} onHighlight={(c) => void highlight(c)} />
+          </details> : <ResultActions result={result} caseDir={caseDir} onHighlight={(c) => void highlight(c)} />}
         </>
       )}
 
-    </>
+      {hint && !hint.ok && (
+        <p role="status" data-testid="vol3-nav-hint" className="md-text-muted">{t(hint.hint, hint.params)}</p>
+      )}
+    </div>
   );
   return (
     <div data-testid="vol3-panel" className="h-full space-y-2.5 overflow-auto p-3.5 text-xs">
@@ -405,7 +573,7 @@ export function Vol3Panel({ resultsTarget, onRunStarted, requestedPlugin = "", r
       </div>}
       {/* Hidden, not unmounted: switching to Run must not discard the source being edited. */}
       {!mslPath && <div hidden={mode !== "editor"}>
-        <PluginEditor viewPath={viewPath} caseDir={caseDir} running={state.status === "running"}
+        <PluginEditor viewPath={viewPath} caseDir={caseDir} running={busy}
           target={requestedSource?.destination === "editor" ? requestedSource : undefined}
           requestId={requestId} onRun={submit} />
       </div>}
@@ -420,6 +588,10 @@ export function Vol3Panel({ resultsTarget, onRunStarted, requestedPlugin = "", r
               {processOptions.map((name) => <option key={name} value={name}>{processSource(name)}</option>)}
             </select>
           </label>
+          {!processResult && inventory.inventory && <p className="md-text-secondary">
+            {t("processes.showingInventory", { plugin: inventory.plugin })}
+          </p>}
+          {!processResult && inventory.error && <p role="alert" className="md-text-secondary">{inventory.error}</p>}
           {Object.keys(processRuns).length > 0 && <ul className="space-y-1 rounded border border-[var(--md-border)] p-2">
             {Object.entries(processRuns).map(([source, run]) => <li key={source} className="flex justify-between gap-1">
               <span className="font-mono">{source}</span><span>{t("result.rows", { returned: run.rows_returned, total: run.row_count })}</span>
@@ -430,7 +602,15 @@ export function Vol3Panel({ resultsTarget, onRunStarted, requestedPlugin = "", r
             <button type="button" className={buttonClass} onClick={() => setNoticeDismissed(true)}>{t("processes.dismiss")}</button>
           </div>}
           <ProcessTree result={processResult && canBuildTree(processResult.columns) ? processResult : null}
-            loading={running} onLoad={loadProcessTree} />
+            inventory={inventory.inventory} loading={busy || inventory.status === "running"} onLoad={loadProcessTree}
+            onProcessPlugin={onProcessPlugin ? openProcessPlugin : undefined}
+            onSelect={(pid, rowIndex, location) => {
+              if (location) navigateProcessLocation(location, pid);
+              else if (processResult && rowIndex !== null) {
+                void navigateRow(processResult.columns.flatMap((column) =>
+                  addressRef(processResult, rowIndex, column.name) ?? []).map((ref) => ({ ...ref, pid })));
+              } else void navigateRow([]);
+            }} />
           {processResult && !canBuildTree(processResult.columns) && <p className="md-text-secondary">{t("processes.flatResult")}</p>}
         </section>
       )}
@@ -444,13 +624,12 @@ export function Vol3Panel({ resultsTarget, onRunStarted, requestedPlugin = "", r
             <p>{t("run.context", { kind: view.kind, profile: view.profile?.origin ?? t("run.noProfile") })}</p>
             {selectedPid !== null && <span className="mt-1 inline-block rounded bg-[var(--md-bg-selected)] px-2 py-1">PID {selectedPid}</span>}
           </div>}
-          <PluginPicker plugins={plugins} selected={selectedSource ? "" : selected} selectedFrom={selectedFrom} onSelect={choose}
+          <PluginPicker key={requestId} plugins={plugins} selected={selectedSource ? "" : selected} selectedFrom={selectedFrom} onSelect={choose}
             sources={sources} selectedSource={selectedSource?.name} onSelectSource={chooseSource} />
           {subprocessPlugin && viewPath && (
-            // An image view pre-fills `--pid <selected>`: another selected pid is a new form, never a stale --pid.
-            <Vol3ExecViewForm key={`${subprocessPlugin.name}\u0000${execTarget}\u0000${imageExecArgs}`} plugin={subprocessPlugin}
-              viewPath={execTarget} pidScoped={execTarget === processViewPath && processViewPath !== ""} caseDir={activeCaseDir}
-              defaultArgs={imageExecArgs} />
+            <Vol3ExecViewControls key={`${subprocessPlugin.source}:${subprocessPlugin.name}`} plugin={subprocessPlugin}
+              execution={execution} onRun={submitExec} disabled={running}
+              viewPath={execTarget} pidScoped={execPidScoped} caseDir={activeCaseDir} defaultArgs={execArgs} />
           )}
           {!subprocessPlugin && description && (
             <ArgsForm requirements={requirements} draft={draft} errors={errors}
@@ -472,7 +651,7 @@ export function Vol3Panel({ resultsTarget, onRunStarted, requestedPlugin = "", r
             <span>{t("run.async")}</span></label>
           <div className="flex gap-2">
             <button type="button" className={buttonClass} data-testid="vol3-run"
-              disabled={!viewPath || !selected || !description || !sourceSelectionValid || running || state.status === "cancelling"} onClick={start}>{t("run.button")}</button>
+              disabled={!viewPath || !selected || !description || !sourceSelectionValid || busy} onClick={start}>{t("run.button")}</button>
             {running && state.taskId && <button type="button" className={buttonClass} data-testid="vol3-cancel"
               onClick={() => void cancel()}>{t("run.cancel")}</button>}
           </div></>}
@@ -480,7 +659,7 @@ export function Vol3Panel({ resultsTarget, onRunStarted, requestedPlugin = "", r
       )}
       {mode === "run" && !viewPath && !mslPath && <p className="md-text-muted" data-testid="needs-view">{t("run.needView")}</p>}
       {mode === "run" && mslPath && <Vol3ExecForm imagePath={mslPath} caseDir={caseDir} mslOnly />}
-      {resultsTarget ? createPortal(results, resultsTarget) : results}
+      {resultsTarget ? createPortal(results, resultsTarget) : !onRunStarted && results}
       {mode === "run" && !mslPath && (
         <details data-testid="rules-details">
           <summary className="cursor-pointer md-text-secondary">{t("rules.title")}</summary>

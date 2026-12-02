@@ -29,7 +29,7 @@ establish the type or content of a value.
 - **Neighborhood overlay** — variance slice around a selected byte offset.
 
 ```{figure} /_static/screenshots/05_hex_with_overlay.png
-:alt: Hex viewer in dark theme with a TLS structure overlay coloring bytes by field role
+:alt: Hex viewer with a TLS structure overlay coloring bytes by field role
 :align: center
 
 Hex viewer with structure overlay applied.

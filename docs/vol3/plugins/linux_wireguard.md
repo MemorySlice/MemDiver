@@ -1,5 +1,7 @@
 # linux.wireguard
 
+[Try the worked example on a public capture](https://github.com/MemorySlice/MemDiver/blob/main/vol3plugins/VALIDATION.md#example-4). See [Linux image setup](../USAGE.md#run-a-plugin-on-a-linux-memory-image) for the symbol directory and process-list check.
+
 ## Description
 
 Lists WireGuard interfaces and peers of the in-kernel implementation and recovers their keys from memory alone. It walks every network namespace for `net_device` objects whose link ops are `wireguard`. It derives `wg_device` from the device private area. It locates the static identity with a self-validating test: a 64-byte block where `X25519(block[32:64])·G == block[0:32]`.
@@ -16,7 +18,7 @@ Recovered: interface private and public keys, peers, preshared keys, in-flight e
 
 | Option | Description |
 |---|---|
-| `--offsets FILE` | JSON with WireGuard module struct offsets (a capture sidecar works) |
+| `--offsets FILE` | JSON with WireGuard module struct offsets (use the offset file supplied with the capture, if available) |
 | `--export {keylog,showconf,json}` | write a Wireshark key log plus transport JSON, `wg showconf` files, or a JSON report |
 | `--export-unverified` | also export material that is not proven (for transport keys: the key bytes of every direction in `wireguard.wg-transport.json`) |
 | `--no-packet-residue` | skip `O_pkt`, the physical scan for WireGuard data messages that prove transport keys (saves about 2 s on a 4 GiB image. Every transport key is then `unverified`) |

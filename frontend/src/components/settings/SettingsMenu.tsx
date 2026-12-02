@@ -294,6 +294,11 @@ export function SettingsMenu() {
               checked={settings.analysis.autoRunOnLoad}
               onChange={(v) => settings.updateAnalysis({ autoRunOnLoad: v })}
             />
+            <CheckboxRow
+              label={t("settings.autoListImageProcesses")}
+              checked={settings.analysis.autoListImageProcesses}
+              onChange={(v) => settings.updateAnalysis({ autoListImageProcesses: v })}
+            />
           </Section>
 
           <Section title={t("settings.sectionGeneral")}>

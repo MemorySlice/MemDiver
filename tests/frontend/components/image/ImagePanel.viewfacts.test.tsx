@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor, act } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, act } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import "@/i18n";
 
@@ -8,16 +8,19 @@ import { invalidateImageViewFacts } from "@/hooks/useImageViewFacts";
 import { useAppStore } from "@/stores/app-store";
 import { useDumpStore } from "@/stores/dump-store";
 import { useImageStore } from "@/stores/image-store";
+import { recordViewDescriptor } from "@/components/image/record-view-descriptor";
 
 const api = vi.hoisted(() => ({
   probeImage: vi.fn(), startProfileJob: vi.fn(), cancelImageJob: vi.fn(),
   startOpenViewJob: vi.fn(), startExtractProcessJob: vi.fn(), listImageProcesses: vi.fn(),
+  getImageBanner: vi.fn(),
 }));
-const client = vi.hoisted(() => ({ previewImport: vi.fn() }));
+const client = vi.hoisted(() => ({ previewImport: vi.fn(), postJson: vi.fn() }));
 vi.mock("@/api/image", () => api);
 vi.mock("@/api/client", () => ({
   getPathInfo: vi.fn(async () => ({ file_size: 1 })),
   previewImport: client.previewImport,
+  postJson: client.postJson,
   readableFailure: (e: unknown) => {
     const raw = e instanceof Error ? e.message : String(e);
     try { return (JSON.parse(raw) as { error: string }).error; } catch { return raw; }
@@ -26,6 +29,7 @@ vi.mock("@/api/client", () => ({
 vi.mock("@/hooks/useTaskProgress", () => ({ useTaskProgress: () => {} }));
 
 const { ImagePanel } = await import("@/components/image/ImagePanel");
+const { KernelBannerFocus } = await import("@/components/image/KernelBannerFocus");
 
 const VIEW = "/c/views/opened-elsewhere.mdview";
 const SHA = "ab".repeat(32);
@@ -52,15 +56,60 @@ const addMdviewDump = () => {
 beforeEach(() => {
   Object.values(api).forEach((m) => m.mockReset());
   client.previewImport.mockReset();
+  client.postJson.mockReset();
   invalidateImageViewFacts();
   useDumpStore.getState().clearAll();
+  useAppStore.getState().setHexFocus(null);
   useImageStore.getState().reset();
   api.probeImage.mockResolvedValue({ image: "/c/img.lime", size: 1, physical_layer_chain: [],
     image_sha256: null, profile: { status: "found" }, versions: {} });
   api.listImageProcesses.mockResolvedValue({ processes: [] });
+  api.getImageBanner.mockResolvedValue({ banner: null });
 });
 
 describe("ImagePanel process list gated by the view facts", () => {
+  it("shows a verified banner from the loaded profile and focuses its captured bytes", async () => {
+    client.previewImport.mockResolvedValue(preview("kernel", true));
+    api.getImageBanner.mockResolvedValue({
+      banner: "Linux version 6.8.0-test", length: 25,
+      location: { space: "kernel_va", value: "0xffffffff8dbb2600", capture_id: SHA },
+    });
+    client.postJson.mockResolvedValue({
+      view_path: VIEW, view: "vas", kind: "kernel", source_kind: "kernel", offset: 0x800, length: 25,
+    });
+    addMdviewDump();
+    render(<ImagePanel section="image" sourcePath="/c/img.lime" />);
+    const banner = await screen.findByRole("button", { name: "Linux version 6.8.0-test" });
+    expect(api.getImageBanner).toHaveBeenCalledWith(VIEW);
+    expect(api.probeImage).toHaveBeenCalledWith("/c/img.lime", false, undefined);
+    fireEvent.click(banner);
+    await waitFor(() => expect(useAppStore.getState().hexFocus).toEqual({
+      dumpPath: VIEW, view: "vas", offset: 0x800, length: 25, restoreSelection: true,
+    }));
+    expect(client.postJson).toHaveBeenCalledWith("/api/image/hex-target", {
+      view_path: VIEW, space: "kernel_va", address: "0xffffffff8dbb2600", capture_id: SHA, length: 25,
+    });
+    useAppStore.getState().setHexFocus(null);
+  });
+
+  it("automatically focuses a newly opened kernel banner even without the image sidebar", async () => {
+    api.getImageBanner.mockResolvedValue({
+      banner: "Linux version 6.8.0-test", length: 25,
+      location: { space: "kernel_va", value: "0xffffffff8dbb2600", capture_id: SHA },
+    });
+    client.postJson.mockResolvedValue({
+      view_path: VIEW, view: "vas", kind: "kernel", source_kind: "kernel", offset: 0x800, length: 25,
+    });
+    recordViewDescriptor(VIEW, { view: "kernel", profile: { isf: "p.json" } });
+    addMdviewDump();
+    const mounted = render(<KernelBannerFocus activePath={VIEW} />);
+    await waitFor(() => expect(useAppStore.getState().hexFocus?.dumpPath).toBe(VIEW));
+    expect(useImageStore.getState().pendingBannerView).toBe("");
+    mounted.rerender(<KernelBannerFocus activePath="/c/other.mdview" />);
+    mounted.rerender(<KernelBannerFocus activePath={VIEW} />);
+    expect(client.postJson).toHaveBeenCalledTimes(1);
+  });
+
   it("a profile-less view opened elsewhere: no request, the profile note", async () => {
     client.previewImport.mockResolvedValue(preview("kernel", false));
     addMdviewDump();

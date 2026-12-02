@@ -9,11 +9,15 @@ import { baseName } from "@/utils/path";
  * NEVER imported — the backend resolves it to the image view
  * (see apply-region-selection's image-view guard).
  */
-export async function openViewInWorkspace(viewPath: string): Promise<void> {
-  ensureFileWorkspace(viewPath);
+export async function openViewInWorkspace(
+  viewPath: string, shouldActivate = () => true, beforeActivate = () => {},
+): Promise<void> {
+  if (!shouldActivate()) return;
   const store = useDumpStore.getState();
   const existing = store.dumps.find((d) => d.path === viewPath);
   if (existing) {
+    beforeActivate();
+    ensureFileWorkspace(viewPath);
     store.setActiveDump(existing.id);
     return;
   }
@@ -24,7 +28,11 @@ export async function openViewInWorkspace(viewPath: string): Promise<void> {
   } catch {
     // The size is cosmetic; the view opens regardless.
   }
-  const id = store.addDump({ path: viewPath, name, size, format: /\.msl$/i.test(name) ? "msl" : "raw" });
+  if (!shouldActivate()) return;
+  beforeActivate();
+  ensureFileWorkspace(viewPath);
+  const opened = useDumpStore.getState().dumps.find((d) => d.path === viewPath);
+  const id = opened?.id ?? store.addDump({ path: viewPath, name, size, format: /\.msl$/i.test(name) ? "msl" : "raw" });
   useDumpStore.getState().setActiveDump(id);
 }
 

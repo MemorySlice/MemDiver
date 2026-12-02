@@ -7,6 +7,7 @@
  */
 
 import { compact, postJson, request } from "./client";
+import { requestLossless, type WireInt } from "./lossless-json";
 
 /** `image`: the image plus its ISF for `vol` subprocess runs only (e.g. Windows; no in-process paging). */
 export type ImageViewKind = "physical" | "kernel" | "process" | "image";
@@ -38,6 +39,24 @@ export interface ImageProbe {
 export interface ImageJobTicket {
   task_id: string;
   status: string;
+}
+
+export type ImageBanner = { banner: null } | {
+  banner: string;
+  length: number;
+  location: { space: "kernel_va"; value: string; capture_id: string };
+};
+
+const pendingBanners = new Map<string, Promise<ImageBanner>>();
+
+export function getImageBanner(viewPath: string): Promise<ImageBanner> {
+  const pending = pendingBanners.get(viewPath);
+  if (pending) return pending;
+  const query = new URLSearchParams({ view_path: viewPath });
+  const loading = request<ImageBanner>(`/api/image/banner?${query}`)
+    .finally(() => pendingBanners.delete(viewPath));
+  pendingBanners.set(viewPath, loading);
+  return loading;
 }
 
 export interface ProfileResult extends ProfileStatus {
@@ -110,8 +129,8 @@ export interface OpenViewResult {
 
 export interface Location {
   space: string;
-  value: number;
-  capture_id: string;
+  value: WireInt;
+  capture_id?: string | null;
 }
 
 export interface ProcessRow {
@@ -120,7 +139,7 @@ export interface ProcessRow {
   comm: string;
   uid: number | null;
   has_mm: boolean | null;
-  task_offset: number | null;
+  task_offset: WireInt | null;
   location: Location | null;
 }
 
@@ -172,6 +191,12 @@ export const probeImage = (imagePath: string, banners = false, isf?: string) => 
   return request<ImageProbe>(`/api/image/probe?${qs}`);
 };
 
+/** Validate a manually supplied ISF without building a profile or hashing the image. */
+export const validateImageIsf = (imagePath: string, isf: string, signal: AbortSignal) => {
+  const qs = new URLSearchParams({ image_path: imagePath, isf, validate_isf: "true" });
+  return request<ImageProbe>(`/api/image/probe?${qs}`, { signal });
+};
+
 export const startProfileJob = (imagePath: string, isf?: string, allowPakunoda = true) =>
   postJson<ImageJobTicket>("/api/image/profile", compact({
     image_path: imagePath, isf, allow_pakunoda: allowPakunoda,
@@ -189,7 +214,7 @@ export const listImageProcesses = (viewPath: string, limit?: number, source: Pro
   const qs = new URLSearchParams({ view_path: viewPath });
   if (limit !== undefined) qs.set("limit", String(limit));
   if (source !== "pslist") qs.set("source", source);
-  return request<ProcessList>(`/api/image/processes?${qs}`);
+  return requestLossless<ProcessList>(`/api/image/processes?${qs}`);
 };
 
 export const startExtractProcessJob = (viewPath: string, outPath: string) =>

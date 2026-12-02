@@ -130,6 +130,33 @@ def test_named_plugin_spec_resolves_every_path(tmp_path, monkeypatch):
     assert (spec.renderer, spec.quiet) == ("json", True)
 
 
+@pytest.mark.parametrize("plugin", ["memdiver.ssh.SSHKeys", "memdiver.ssh"])
+def test_with_flat_view_appends_sshkeys_rows_view(plugin):
+    assert vol3_subproc.with_flat_view(plugin, []) == ["--view", "rows"]
+    assert vol3_subproc.with_flat_view(plugin, ["--pid", 7]) == ["--pid", "7", "--view", "rows"]
+
+
+@pytest.mark.parametrize("args", [["--view", "sessions"], ["--view=sessions"], ["--view", "rows"]])
+def test_with_flat_view_keeps_an_explicit_view(args):
+    assert vol3_subproc.with_flat_view("memdiver.ssh.SSHKeys", args) == args
+
+
+def test_with_flat_view_leaves_other_plugins_alone():
+    assert vol3_subproc.with_flat_view("linux.dmcrypt", ["--verbose"]) == ["--verbose"]
+    assert vol3_subproc.with_flat_view("memdiver.ssh_hostkeys", []) == []
+
+
+def test_named_plugin_spec_runs_sshkeys_flat_view():
+    """Every named run parses ``-r json`` rows by column name: SSHKeys gets ``--view rows``."""
+    spec = vol3_subproc.named_plugin_spec("memdiver.ssh.SSHKeys", Path("/i.lime"),
+                                          plugin_args=["--pid", "9"])
+    assert list(spec.plugin_args) == ["--pid", "9", "--view", "rows"]
+    assert spec.display_command().endswith("memdiver.ssh.SSHKeys --pid 9 --view rows")
+    kept = vol3_subproc.named_plugin_spec("memdiver.ssh.SSHKeys", Path("/i.lime"),
+                                          plugin_args=["--view", "sessions"])
+    assert list(kept.plugin_args) == ["--view", "sessions"]
+
+
 # --------------------------------------------------------------------------- golden cross-check
 
 SPACED = "/Users/a b/My \"Dumps\"/it's here"

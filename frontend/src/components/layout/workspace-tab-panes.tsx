@@ -193,15 +193,16 @@ export function ImageSectionPane({ tabId, context, onProcessPlugin, onCrossCheck
 }
 
 /** Kept mounted (hidden) once opened for the active dump, so a running plugin survives tab switches. */
-export function Vol3Pane({ active, context, vol3 }: SidePaneProps) {
+export function Vol3Pane({ active, context, vol3, onProcessPlugin }: SidePaneProps) {
   // Keyed on the vol3 target: in an image sub-view that is the kernel view, so switching
   // between process views keeps the panel (and a running plugin).
   const { activePath, imageSession, vol3ViewPath } = context;
   return (
     <div hidden={!active}>
-      <Vol3Panel key={vol3ViewPath || activePath} resultsTarget={imageSession ? vol3.resultsTarget : null}
+      <Vol3Panel key={vol3ViewPath || activePath} active={active} resultsTarget={imageSession ? vol3.resultsTarget : null}
         onRunStarted={imageSession ? vol3.openRuns : undefined}
-        requestedPlugin={vol3.requestedPlugin} requestedSource={vol3.requestedSource} requestId={vol3.requestId} />
+        requestedPlugin={vol3.requestedPlugin} requestedSource={vol3.requestedSource} requestId={vol3.requestId}
+        onProcessPlugin={onProcessPlugin} />
     </div>
   );
 }
@@ -298,7 +299,7 @@ export function HeapPane({ dumpPath }: BottomPaneProps) {
 
 /** The portal target the Vol3 panel renders an image run's results into. */
 export function Vol3RunsPane({ active, vol3TargetRef }: BottomPaneProps) {
-  return <div ref={vol3TargetRef} hidden={!active} className="space-y-2 p-3" />;
+  return <div ref={vol3TargetRef} hidden={!active} className="h-full min-h-0 p-3" />;
 }
 
 // --- bottom tab badges -----------------------------------------------------

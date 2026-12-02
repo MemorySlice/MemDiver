@@ -46,6 +46,9 @@
     "sha256Unknown": "not hashed yet",
     "banner": "Kernel banner",
     "bannerNone": "none scanned",
+    "bannerUnavailable": "Unavailable in this kernel view",
+    "showBanner": "Show banner bytes in hex",
+    "bannerJumpUnavailable": "The banner bytes could not be opened in the hex viewer.",
     "scanBanners": "Scan banners",
     "profile": "Profile",
     "tools": "Tools",
@@ -121,6 +124,7 @@
     "scopeProcess": "This process",
     "scopeSiblings": "All siblings ({{count}})",
     "openVol3": "Run Vol3 plugin…",
+    "locationUnavailable": "The process record has no accessible location in this capture.",
     "vol3ForPid": "Run Vol3 on PID {{pid}}",
     "flat": "Flat",
     "byBinary": "By binary",
@@ -129,6 +133,8 @@
     "groupCount_other": "{{count}} processes",
     "arrangement": "Process list arrangement",
     "title": "Processes",
+    "loadTitle": "Loading processes",
+    "continueInBackground": "Continue in background",
     "loading": "Listing processes...",
     "empty": "No process matches the filter.",
     "needKernelView": "Open the kernel view to list processes.",
@@ -224,7 +230,12 @@
       }
     },
     "imageOnlyNote": "The profile is a {{os}} kernel profile. MemDiver reads only Linux kernels itself, so this image opens for Volatility 3 plugins, process listing and key discovery.",
-    "lookupProfile": "Find or build profile"
+    "lookupProfile": "Find or build profile",
+    "continueWithoutProfile": "Continue without a profile",
+    "applyIsf": "Apply",
+    "checkingIsf": "Checking ISF…",
+    "isfNotApplied": "Could not apply this ISF.",
+    "discardIsfEdit": "Discard path edit"
   },
   "siblings": {
     "switchTitle": "Comparing siblings needs Exploration",

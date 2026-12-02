@@ -190,7 +190,7 @@ def test_exec_view_runs_windows_plugins_on_an_image_view(tmp_path, windows_image
     assert argv[-1] == "windows.pslist"
     assert payload["view"]["os_family"] == "windows" and payload["view"]["pid"] is None
     held_out = _exec(view, fake_vol, "memdiver.ssh.SSHKeys", args=["--pid", "5996"])
-    assert held_out["rows"][0]["argv"][-3:] == ["memdiver.ssh.SSHKeys", "--pid", "5996"]
+    assert held_out["rows"][0]["argv"][-5:] == ["memdiver.ssh.SSHKeys", "--pid", "5996", "--view", "rows"]
     assert held_out["view"]["pid_flag"] is None
 
 

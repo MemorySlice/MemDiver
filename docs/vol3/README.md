@@ -2,7 +2,7 @@
 
 These plugins inspect Linux memory images, Windows x64 process memory, and Memory Slices (`.msl`). A key row identifies the check used to verify the candidate, such as a stored digest, an authentication tag, or cryptographic state in memory.
 
-## Abstract
+## What you can do
 
 MemDiver can generate a Volatility 3 plugin from captures of the same program. The generated plugin uses the surrounding bytes to locate candidates in compatible captures and an oracle to check each candidate. The examples cover encrypted volumes and filesystems, WireGuard peers, and SSH clients and servers.
 
@@ -21,7 +21,7 @@ Everything described here is checked by `make validate`. Each check compares plu
 2. **Every row carries a proof status.** The `Proven` / `Oracle` / `Verified` column says `oracle:<kind>` (proven), `rejected` (the oracle contradicts the candidate) or `unverified` (no oracle applies). A key bound to another process's proof says so: `peer-bound:<pid>` in `memdiver.ssh`, `PSK:bound-to-proven-peer` in `linux.wireguard`. The oracle is memory-only or disk-only. No proof reads a packet capture. Packets left in memory can prove a key. `--dump-pcap` only writes them out (synthetic framing).
 3. **Module structures without module symbols.** `crypt_config` (dm-crypt) and `wg_device` (WireGuard) live in kernel modules, so no kernel ISF contains them. The plugins find them with self-validating locators and read struct layouts from the kernel's own in-memory BTF. The locators check that AES round key 0 equals the raw key, that `X25519(private)·G` equals the stored public key, and that the HKDF identifier re-derives.
 4. **Synthesis with an embedded oracle.** A recipe locates the key, an oracle inlined into the plugin source and hash-checked on load decides `Proven`, and the plugin is self-tested at emit time.
-5. **Reproducible validation.** Six x86_64 reference captures (4- and 5-level paging) with ground-truth sidecars, small in-repo `.msl` samples with a `SHA256SUMS` file, and one command (`make validate`) that runs every check.
+5. **Reproducible validation.** Six x86_64 reference captures (4- and 5-level paging) with recorded reference values, small in-repo `.msl` samples with a `SHA256SUMS` file, and one command (`make validate`) that runs every check.
 
 ## Plugin overview
 
@@ -52,7 +52,7 @@ The suite also ships two stackers: one that stacks `.msl` captures as Volatility
 ### Prerequisites
 
 - Volatility 3, version 2.27 or later. Versions 2.27.0 and 2.28.2 are the ones tested (see [Compatibility](COMPATIBILITY.md)).
-- A Linux memory image (LiME) and an ISF symbol file for the target kernel, for the kernel plugins. The process plugins and `msl.*` need only a `.msl` capture or a process dump.
+- A full Linux memory image requires a matching ISF, including when you run a process plugin such as SSHKeys. For plugins that accept `.msl` slices, the slice supplies the process memory.
 
 ### Full-memory image setup
 
@@ -67,8 +67,10 @@ The `image` extra includes Volatility 3 and pakunoda for Linux ISF reconstructio
 
 ```bash
 git clone https://github.com/MemorySlice/MemDiver
-vol -p MemDiver/vol3plugins -f image.lime linux.dmcrypt
+vol -p MemDiver/vol3plugins -s /path/to/symbols --offline -f image.lime linux.dmcrypt
 ```
+
+See [Linux image setup](USAGE.md#run-a-plugin-on-a-linux-memory-image) for the symbol directory layout.
 
 Most plugins can run with the Python standard library and Volatility 3.
 Install MemDiver to use `memdiver.sibling_diff`, `memdiver.extract`, or
@@ -95,9 +97,6 @@ vol -p "$P" -f samples/gocryptfs_aes.msl msl.info
 vol -p "$P" -f samples/gocryptfs_aes.msl memdiver_gocryptfs.MemDiverSynthGocryptfs \
     --oracle-sample samples/gocryptfs_aes.oracle
 
-# SSH session keys of a libssh client: six Tier A rows
-vol -p "$(memdiver vol3 plugin-dir)" -f samples/ssh_libssh_client.msl memdiver.ssh.SSHKeys
-
 # wireguard-go keys, with a Wireshark keylog
 vol -p "$(memdiver vol3 plugin-dir)" -f samples/wireguard_go_psk.msl \
     memdiver.wireguard_go.WireGuardGo --export keylog
@@ -107,6 +106,8 @@ vol -p "$(memdiver vol3 plugin-dir)" -f samples/gocryptfs_aes_tampered.msl msl.v
 ```
 
 The tampered sample ends in a `verdict` row `tampered`, and the plugin prints the damaged copy of the key as `rejected` while the intact copy stays proven. The kernel plugins need the 4.3 GB reference captures, which are not in the repository. See [Validation](VALIDATION.md).
+
+For SSH, follow the [worked traffic example](https://github.com/MemorySlice/MemDiver/blob/main/vol3plugins/VALIDATION.md#example-1).
 
 Check the samples before using them:
 
@@ -126,7 +127,7 @@ cd samples && sha256sum -c SHA256SUMS      # macOS: shasum -a 256 -c SHA256SUMS
 
 A guessed or user-supplied structure offset on the key path can never yield `proven`. The page [Technical details](TECHNICAL_DETAILS.md) lists what each oracle can and cannot establish.
 
-## Honest limits
+## Limits
 
 The detailed list is in [Technical details](TECHNICAL_DETAILS.md#known-limits). The short version:
 
@@ -151,6 +152,6 @@ MemDiver itself is a broader memory-analysis platform with a web UI and AI integ
 | [TECHNICAL_DETAILS.md](TECHNICAL_DETAILS.md) | oracle taxonomy, walks, proof semantics, limits |
 | [SYNTHESIS.md](SYNTHESIS.md) | recipe v2, locators, inlined oracles, self-test |
 | [MSL_LAYER.md](MSL_LAYER.md) | `.msl` as a Volatility layer, `msl.*` |
-| [VALIDATION.md](VALIDATION.md) | what is checked and how, `make validate`, mount proof |
+| [VALIDATION.md](VALIDATION.md) | Capture inventory, recorded results, and limits |
 | [COMPATIBILITY.md](COMPATIBILITY.md) | versions, kernels, platforms |
 | [UPSTREAM.md](UPSTREAM.md) | LA57 pull requests |

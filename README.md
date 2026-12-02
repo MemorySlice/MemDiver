@@ -25,9 +25,9 @@
 </p>
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/MemorySlice/MemDiver/main/docs/_static/screenshots/12_workspace_loaded_dark.png"
+  <img src="docs/_static/screenshots/12_workspace_loaded_dark.png"
        alt="MemDiver workspace with a Memory Slice capture loaded in the dark theme" width="49%"/>
-  <img src="https://raw.githubusercontent.com/MemorySlice/MemDiver/main/docs/_static/screenshots/13_workspace_loaded_light.png"
+  <img src="docs/_static/screenshots/13_workspace_loaded_light.png"
        alt="MemDiver workspace with a Memory Slice capture loaded in the light theme" width="49%"/>
 </p>
 <p align="center"><sub>Explore the same capture in dark and light themes.</sub></p>
@@ -35,6 +35,8 @@
 # MemDiver
 
 MemDiver is an interactive workbench for identifying and analyzing data structures in memory dumps. It brings hex inspection, entropy analysis, known-key search, heap inspection, and differential analysis into a browser-based workspace. With its optional image integration, you can also explore full memory images, inspect individual processes, and run Volatility 3 plugins.
+
+The [full-memory-image walkthrough](docs/user_guide/web_ui_tour.md#memory-image-wizard-and-profile) shows the Linux and Windows workflows, from choosing symbols to locating a process or plugin result in hex.
 
 A central workflow is **cryptographic key recovery**. Compare captures of the same program, narrow down candidate locations, and check candidates against evidence such as captured traffic, encrypted files, or cryptographic relationships within memory. For supported targets, MemDiver can turn verified key locations into reusable Volatility 3 plugins for subsequent captures.
 

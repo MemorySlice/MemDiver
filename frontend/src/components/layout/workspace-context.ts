@@ -78,6 +78,7 @@ export function useWorkspaceMemoryContext() {
   const ramMapProcessViewPath = useImageStore((state) => state.ramMapProcessViewPath);
   const registered = useImageStore((state) => state.imageSubViews[activePath]);
   const physicalViewPath = useImageStore((state) => state.physicalViewPath);
+  const imageOnlySource = useImageStore((state) => state.physicalViewSources[activePath]);
   const descriptor = isMdview(activePath);
   const facts = useImageViewFacts(descriptor ? activePath : "");
   const view = viewFactsOf(facts);
@@ -109,12 +110,14 @@ export function useWorkspaceMemoryContext() {
     msl: activeDump?.format === "msl" || isMslImage(activePath),
     kind,
     hasProfile,
-    /** An image view: the image is read only by `vol` subprocesses (no hex, no in-process paging). */
-    imageOnly: kind === "image",
+    /** Volatility uses the image-only descriptor, even while its physical evidence is shown. */
+    imageOnly: kind === "image" || Boolean(imageOnlySource),
     /** vol3 can run over the image: the kernel or image view (borrowed, or the active one) has a profile. */
-    kernelWithProfile: borrowed ? kernelHasProfile : (kind === "kernel" || kind === "image") && hasProfile,
+    kernelWithProfile: Boolean(imageOnlySource) ||
+      (borrowed ? kernelHasProfile : (kind === "kernel" || kind === "image") && hasProfile),
     /** The `.mdview` vol3 and the process list read (see `imageToolsViewOf`). */
-    vol3ViewPath: imageToolsViewOf({ activePath, subView, borrowed, borrowedHasProfile: kernelHasProfile }),
+    vol3ViewPath: imageOnlySource ||
+      imageToolsViewOf({ activePath, subView, borrowed, borrowedHasProfile: kernelHasProfile }),
   };
 }
 

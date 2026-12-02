@@ -2,13 +2,13 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ApiErrorHint } from "@/components/common/ApiErrorHint";
-import { useImageViewFacts, viewFactsOf } from "@/hooks/useImageViewFacts";
-import { useVol3ExecView } from "@/components/vol3/useVol3ExecView";
 import { useImageStore } from "@/stores/image-store";
 import { useSelectionStore } from "@/stores/selection-store";
 import { ImageOnlyGroupCard } from "./ImageOnlyGroupCard";
+import { cancelPendingImageFocus, focusImageLocation } from "./focus-image-location";
+import { useProcessInventory } from "./useProcessInventory";
 import {
-  caseDirOfView, processPluginFor, processesOfPslist, siblingGroupsOf, supportsSiblingDiscovery,
+  caseDirOfView, siblingGroupsOf, supportsSiblingDiscovery,
   type ImageOnlyProcess,
 } from "./image-only";
 
@@ -16,20 +16,6 @@ const buttonClass =
   "px-2 py-1 text-xs rounded border border-[var(--md-border)] hover:bg-[var(--md-bg-hover)] disabled:opacity-40";
 const inputClass =
   "w-full px-2 py-1 text-xs rounded border border-[var(--md-border)] bg-[var(--md-bg-secondary)]";
-
-/** The pslist run of *viewPath*: a job, so a slow first symbol load cannot time out. */
-const processListRequest = (plugin: string, viewPath: string) =>
-  ({ plugin, view_path: viewPath, async: true, timeout_s: 900 });
-
-/**
- * The OS family of the view's ISF, from the view facts: `undefined` while they load,
- * `null` when it is unknown (no readable ISF, a failed request, or an older server).
- */
-function useViewOsFamily(viewPath: string): string | null | undefined {
-  const facts = useImageViewFacts(viewPath);
-  if (facts.status === "idle" || facts.status === "loading") return undefined;
-  return viewFactsOf(facts)?.os_family ?? null;
-}
 
 /** The image section: what the image view is and why there is no hex view. */
 function ImageOnlySummary({ imagePath, isf, viewPath }: { imagePath: string; isf: string; viewPath: string }) {
@@ -47,12 +33,14 @@ function ImageOnlySummary({ imagePath, isf, viewPath }: { imagePath: string; isf
   );
 }
 
-/** The `windows.pslist` rows: read-only, each with "Run a plugin on this pid". */
-function ImageOnlyProcessTable({ processes, onRunOnPid }: {
-  processes: ImageOnlyProcess[]; onRunOnPid: (pid: number) => void;
+function ImageOnlyProcessTable({ processes, onSelect, onRunOnPid }: {
+  processes: ImageOnlyProcess[];
+  onSelect: (process: ImageOnlyProcess) => void;
+  onRunOnPid?: (pid: number) => void;
 }) {
   const { t } = useTranslation("image");
   const [filter, setFilter] = useState("");
+  const selectedPid = useSelectionStore((s) => s.pid);
   const needle = filter.trim().toLowerCase();
   const shown = needle ? processes.filter((p) => p.name.toLowerCase().includes(needle) || String(p.pid) === needle) : processes;
   return (
@@ -72,14 +60,22 @@ function ImageOnlyProcessTable({ processes, onRunOnPid }: {
           </thead>
           <tbody>
             {shown.map((p) => (
-              <tr key={p.pid} data-testid="image-only-process-row" data-pid={p.pid}>
-                <td className="py-0.5 pr-2">{p.pid}</td>
+              <tr key={p.pid} data-testid="image-only-process-row" data-pid={p.pid}
+                className={`cursor-pointer ${selectedPid === p.pid ? "bg-[var(--md-bg-selected)]" : "hover:bg-[var(--md-bg-hover)]"}`}
+                onClick={() => onSelect(p)} onContextMenu={onRunOnPid ? (event) => {
+                  event.preventDefault();
+                  onRunOnPid(p.pid);
+                } : undefined}>
+                <td className="py-0.5 pr-2"><button type="button" className="underline"
+                  aria-label={`${t("processes.select")} ${p.pid}`} aria-pressed={selectedPid === p.pid}
+                  onClick={(event) => { event.stopPropagation(); onSelect(p); }}>{p.pid}</button></td>
                 <td className="py-0.5 pr-2">{p.ppid ?? "—"}</td>
                 <td className="py-0.5 pr-2">{p.name}</td>
                 <td className="py-0.5 text-right">
-                  <button type="button" className={buttonClass} onClick={() => onRunOnPid(p.pid)}
+                  {onRunOnPid && <button type="button" className={buttonClass}
+                    onClick={(event) => { event.stopPropagation(); onRunOnPid(p.pid); }}
                     aria-label={t("imageOnly.runOnPidLabel", { pid: p.pid, name: p.name })}
-                    data-testid="image-only-run-on-pid">{t("imageOnly.runOnPid")}</button>
+                    data-testid="image-only-run-on-pid">{t("imageOnly.runOnPid")}</button>}
                 </td>
               </tr>
             ))}
@@ -91,29 +87,51 @@ function ImageOnlyProcessTable({ processes, onRunOnPid }: {
 }
 
 /** The processes section: the OS's pslist under stock vol, then sibling groups for key discovery. */
-function ImageOnlyProcesses({ imagePath, storedIsf, viewPath, onProcessPlugin }: {
-  imagePath: string; storedIsf: string; viewPath: string; onProcessPlugin?: (plugin: string) => void;
+function ImageOnlyProcesses({ imagePath, storedIsf, viewPath, active, onProcessPlugin }: {
+  imagePath: string; storedIsf: string; viewPath: string; active: boolean; onProcessPlugin?: (plugin: string) => void;
 }) {
   const { t } = useTranslation("image");
-  const { state, run, errorCode } = useVol3ExecView();
-  // The view's own ISF (the listing ran with it), else the wizard's: the store may hold another image's.
-  const isf = state.result?.view.isf || storedIsf;
-  const [showGroups, setShowGroups] = useState(false);
-  const processes = useMemo(() => processesOfPslist(state.result?.rows ?? []), [state.result]);
-  const groups = useMemo(() => siblingGroupsOf(processes), [processes]);
-  const running = state.status === "running" || state.status === "cancelling";
-  const osFamily = useViewOsFamily(viewPath);
-  const plugin = processPluginFor(osFamily);
-  const list = () => void run(processListRequest(plugin, viewPath));
-  // List once per view; a failure or a finished list is never re-run by itself.
-  const listedView = useRef("");
+  const {
+    status, inventory, execResult, error, errorCode, plugin, osFamily, canLoad, load, visit,
+  } = useProcessInventory(viewPath, { imageOnly: true });
   useEffect(() => {
-    if (!viewPath || !plugin || listedView.current === viewPath || state.status !== "idle") return;
-    listedView.current = viewPath;
-    void run(processListRequest(plugin, viewPath));
-  }, [viewPath, plugin, state.status, run]);
+    if (active) visit();
+  }, [active, visit]);
+  // The view's own ISF (the listing ran with it), else the wizard's: the store may hold another image's.
+  const isf = execResult?.view.isf || storedIsf;
+  const [showGroups, setShowGroups] = useState(false);
+  const [unavailableAt, setUnavailableAt] = useState("");
+  const navigationCount = useRef(0);
+  const processes = useMemo(() => (inventory?.processes ?? []).map(({ pid, ppid, comm, location }) => ({
+    pid, ppid, name: comm, location: location ?? undefined,
+  })), [inventory]);
+  const groups = useMemo(() => siblingGroupsOf(processes), [processes]);
+  const running = status === "running";
+  const selectPid = (pid: number) => {
+    const selection = useSelectionStore.getState();
+    if (inventory?.capture_id) selection.setCaptureId(inventory.capture_id);
+    selection.setPid(pid);
+  };
+  const selectProcess = (process: ImageOnlyProcess) => {
+    cancelPendingImageFocus();
+    selectPid(process.pid);
+    const request = ++navigationCount.current;
+    setUnavailableAt("");
+    const unavailable = () => {
+      if (request === navigationCount.current) setUnavailableAt(viewPath);
+    };
+    if (!process.location) {
+      unavailable();
+      return;
+    }
+    void focusImageLocation(viewPath, process.location).then((opened) => {
+      if (!opened) unavailable();
+    }).catch(unavailable);
+  };
   const runOnPid = (pid: number) => {
-    useSelectionStore.getState().setPid(pid);
+    navigationCount.current += 1;
+    setUnavailableAt("");
+    selectPid(pid);
     onProcessPlugin?.("");
   };
   const caseDir = caseDirOfView(viewPath);
@@ -121,22 +139,25 @@ function ImageOnlyProcesses({ imagePath, storedIsf, viewPath, onProcessPlugin }:
     <section className="space-y-2" data-testid="image-only-processes">
       <div className="flex gap-2 items-center flex-wrap">
         <h3 className="font-semibold">{t("processes.title")}</h3>
-        <button type="button" className={buttonClass} disabled={running || !viewPath || !plugin} onClick={list}
+        <button type="button" className={buttonClass} disabled={running || !canLoad} onClick={load}
           data-testid="image-only-list-processes">{t("imageOnly.listProcesses")}</button>
         {plugin && <span className="md-text-muted">{t("imageOnly.listSource", { plugin })}</span>}
       </div>
       {osFamily === null && <p className="md-text-muted" data-testid="image-only-no-listing">{t("imageOnly.noListing")}</p>}
       {running && <p role="status" data-testid="image-only-processes-progress">{t("processes.loading")}</p>}
-      {state.status === "error" && (
+      {status === "error" && (
         <>
-          <p role="alert" data-testid="image-only-processes-error">{errorCode ? `${errorCode}: ${state.error}` : state.error}</p>
+          <p role="alert" data-testid="image-only-processes-error">{errorCode ? `${errorCode}: ${error}` : error}</p>
           <ApiErrorHint code={errorCode} />
         </>
       )}
-      {state.result && !state.result.ok && (
-        <p role="alert" data-testid="image-only-processes-failed">{t("imageOnly.listFailed", { stderr: state.result.stderr_tail.slice(-400) })}</p>
+      {execResult && !execResult.ok && (
+        <p role="alert" data-testid="image-only-processes-failed">{t("imageOnly.listFailed", { stderr: execResult.stderr_tail.slice(-400) })}</p>
       )}
-      {processes.length > 0 && <ImageOnlyProcessTable processes={processes} onRunOnPid={runOnPid} />}
+      {processes.length > 0 && <ImageOnlyProcessTable processes={processes}
+        onSelect={selectProcess} onRunOnPid={onProcessPlugin ? runOnPid : undefined} />}
+      {unavailableAt && unavailableAt === viewPath &&
+        <p role="status" className="md-text-muted">{t("processes.locationUnavailable")}</p>}
       {processes.length > 0 && (supportsSiblingDiscovery(osFamily) ? (
         <button type="button" className={buttonClass} onClick={() => setShowGroups(true)}
           data-testid="image-only-find-siblings">{t("imageOnly.findSiblings")}</button>
@@ -144,7 +165,7 @@ function ImageOnlyProcesses({ imagePath, storedIsf, viewPath, onProcessPlugin }:
       {showGroups && groups.length === 0 && <p className="md-text-muted" data-testid="image-only-no-groups">{t("imageOnly.noGroups")}</p>}
       {showGroups && groups.map((group) => (
         <ImageOnlyGroupCard key={group.name} group={group} imagePath={imagePath} isf={isf} caseDir={caseDir}
-          onRunPlugin={(plugin, pid) => { useSelectionStore.getState().setPid(pid); onProcessPlugin?.(plugin); }} />
+          onRunPlugin={(plugin, pid) => { selectPid(pid); onProcessPlugin?.(plugin); }} />
       ))}
     </section>
   );
@@ -153,7 +174,7 @@ function ImageOnlyProcesses({ imagePath, storedIsf, viewPath, onProcessPlugin }:
 /**
  * The image panel of an "image" view: a memory image MemDiver does not page itself (e.g. a
  * Windows image with its ISF). Volatility 3 plugins run on it as `vol` subprocesses; there
- * are no kernel, physical or process hex views.
+ * is no in-process virtual paging for this view.
  */
 export function ImageOnlyPanel({ section, imagePath, viewPath, onProcessPlugin }: {
   section: "image" | "processes";
@@ -167,7 +188,8 @@ export function ImageOnlyPanel({ section, imagePath, viewPath, onProcessPlugin }
       {/* Both sections stay mounted: switching tabs keeps the process list and running jobs. */}
       <div hidden={section !== "image"}><ImageOnlySummary imagePath={imagePath} isf={isf} viewPath={viewPath} /></div>
       <div hidden={section !== "processes"}>
-        <ImageOnlyProcesses imagePath={imagePath} storedIsf={isf} viewPath={viewPath} onProcessPlugin={onProcessPlugin} />
+        <ImageOnlyProcesses imagePath={imagePath} storedIsf={isf} viewPath={viewPath}
+          active={section === "processes"} onProcessPlugin={onProcessPlugin} />
       </div>
     </div>
   );

@@ -38,14 +38,14 @@ def _admit_view_files(view_path: str,
 
 
 def ram_map_inputs(view_path: str, admit_read: ReadAdmitter,
-                   contain_case: CaseContainer) -> Tuple[str, Path]:
+                   contain_case: CaseContainer, *, address_space: bool = True) -> Tuple[str, Path]:
     """Admit a view (and its image/ISF) and pick the case that holds its RAM-map index.
 
     A view filed under ``<case>/views/`` (or ``<case>/ram-map/views/``) of a real
     case uses that case when it is writable; anything else falls back to the
     shared ``<memdiver_home>/cases/ram-map`` case.
     """
-    path, _ = _admit_view_files(view_path, admit_read)
+    path, _ = admit_view_files(view_path, admit_read, address_space=address_space)
     case = _source_case(path)
     if case is not None:
         try:

@@ -1,61 +1,59 @@
-# docs/screenshots/
+# Documentation screenshots
 
-Use this Playwright harness to regenerate the baseline screenshots in
-the Sphinx documentation. The screenshot list is in `captions.json`.
+The Chromium specs capture the current MemDiver UI. The README and Sphinx
+pages read the PNGs in `docs/_static/screenshots/`. Use the same checkout for
+the frontend, backend, and screenshot tests.
 
-## Contents
+## Refresh the workspace and README images
 
-| File | Purpose |
-|---|---|
-| `capture.py` | Playwright driver — starts the FastAPI+React stack, seeds a dataset, captures 11 PNGs to `docs/_static/screenshots/`. |
-| `seed_data.py` | Deterministic fixture generator wrapping the six `tests/fixtures/generate_*.py` scripts. |
-| `captions.json` | Per-slug alt text, viewport, theme, mode, tolerance. The source of truth for which screenshots exist and what they contain. |
-| `generate_placeholders.py` | Generates plain placeholder PNGs so the Sphinx build succeeds on a fresh clone with no running stack. Run it once. Real captures replace them when `capture.py --update` is run. |
-
-## Regenerating baselines
+Install the frontend dependencies, the Python web extras and Pillow, and
+Chromium for Playwright. Run from the repository root with the Python
+environment active. Use an isolated MemDiver home and stage the example
+dataset under a neutral path.
 
 ```bash
-# One-time setup
-pip install -e ".[docs]" playwright
-python -m playwright install --with-deps chromium
+export MEMDIVER_E2E_HOME=/tmp/memdiver-screenshots/workspace-home
+export MEMDIVER_DATASET=/tmp/memdiver-screenshots/dataset
+export MEMDIVER_SCREENSHOT_DIR=/tmp/memdiver-screenshots/review
 
-# All 11
-python docs/screenshots/capture.py --update
-
-# Just one
-python docs/screenshots/capture.py --one 04_workspace_default
-
-# Verify deterministic seed
-python docs/screenshots/capture.py --verify-seed
+npx playwright test -c tests/e2e/playwright.config.ts readme-screenshots.spec.ts
+python scripts/stitch_triptych.py
 ```
 
-Build the frontend before capture. The driver seeds a temporary dataset,
-starts the Web server on port 8088, waits for the API, and stops the server
-after capture.
+The dataset needs `gocryptfs/dataset_gocryptfs/run_0001/memslicer.msl`.
+The pipeline dashboard screenshots replay the checked-in fixtures, while
+the workspace and analysis screenshots exercise the running app.
+To refresh a single screenshot, pass `-g` with its slug.
 
-## Adding a new screenshot
+## Refresh the full-memory-image walkthrough
 
-1. Add a capture function to `capture.py`'s `CAPTURE_REGISTRY`. Follow the existing pattern: `_goto_and_wait(page)` → wait for `data-testid` → optional UI interactions → return.
-2. Append an entry to `captions.json` under `shots[]`: `slug`, `title`, `alt`, `theme`, `mode`, `viewport`, `tolerance`.
-3. Reference the image from a Sphinx page via:
-   ````markdown
-   ```{figure} /_static/screenshots/<slug>.png
-   :alt: <description>
-   :align: center
-   ```
-   ````
-4. Run `python docs/screenshots/capture.py --one <slug>` to regenerate only that one. Commit the PNG.
-
-## Flake prevention
-
-`capture.py` already injects ten flake-reduction techniques: fixed `Date.now`, seeded `Math.random`, disable-animations CSS, scrollbar suppression, `--force-color-profile=srgb`, `--font-render-hinting=none`, `reduced_motion="reduce"`, `device_scale_factor=2`, hidden caret, pre-seeded localStorage.
-
-When adding UI components that will be captured, expose a `data-testid="<slug>"` attribute and toggle `data-loaded="true"` once async data arrives — capture.py can then wait on a stable selector rather than `sleep()`.
-
-## Anonymity
-
-Screenshots must not capture terminals, IDE panels, or any chrome that reveals a username, hostname, home-directory path, or institutional affiliation. The driver runs headless against a temp dataset, so the rendered SPA is the only content. Spot-check new captures with:
+Stage the Ubuntu 24.04 v2b LiME capture and its matching ISF in one directory.
+For Windows, use the redacted Windows 10 raw capture with the matching ISF
+under `symbols/windows/ntkrnlmp.pdb/`. Both inputs must be readable by the
+local backend.
 
 ```bash
-grep -RIL --include="captions.json" . || true
+export MEMDIVER_E2E_HOME=/tmp/memdiver-screenshots/image-home
+export MEMDIVER_SECRETS_CORPUS=/tmp/memdiver-screenshots/linux
+export MEMDIVER_WIN_CORPUS=/tmp/memdiver-screenshots/windows
+export MEMDIVER_CAPTURE_IMAGE_SHOTS=1
+
+npx playwright test -c tests/e2e/playwright.config.ts \
+  vol3-exec-view.spec.ts vol3-windows-navigation.spec.ts \
+  -g 'opens the captured kernel banner|Windows process and plugin rows'
 ```
+
+The specs check the banner, PID scope, and address navigation before saving
+the related screenshots. They use the full capture and run the stock process
+listing plugins.
+
+## Review and publish
+
+Check each PNG against its caption. Reject loading placeholders, error states,
+personal paths, or private capture data. Use a neutral scratch directory in
+the file browser and the wizard. Copy reviewed PNGs from
+`MEMDIVER_SCREENSHOT_DIR` to `docs/_static/screenshots/` and run the Sphinx build.
+
+The Python driver `capture.py`, its `captions.json`, and the fixture utilities
+belong to the older 11-image harness. Use the Chromium specs above for the
+current published screenshots.

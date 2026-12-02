@@ -1,5 +1,7 @@
 # linux.dmcrypt
 
+[Try the worked example on a public capture](https://github.com/MemorySlice/MemDiver/blob/main/vol3plugins/VALIDATION.md#example-3). See [Linux image setup](../USAGE.md#run-a-plugin-on-a-linux-memory-image) for the symbol directory and process-list check.
+
 ## Description
 
 Lists active dm-crypt devices and recovers each volume key from memory. It walks the device-mapper structures and finds the `crypt_config` of every `crypt` target (a kernel-module type with no ISF entry). It reads the raw key out of the key material in the crypto transform: the expanded AES key schedule, or the Serpent or Twofish context. AES, Serpent and Twofish are supported in XTS and CBC mode, with the IV modes `plain64`, `plain`, `plain64be` and `essiv:<hash>`. With the LUKS2 keyring path the kernel wipes `crypt_config.key` after setup. For this reason the transform is the source of truth.
@@ -19,7 +21,7 @@ Handles LUKS1, LUKS2 and VeraCrypt volumes opened through dm-crypt. Cipher strin
 
 | Option | Description |
 |---|---|
-| `--offsets FILE` | JSON with `crypt_config` (and optional dm core) member offsets (a capture sidecar works) |
+| `--offsets FILE` | JSON with `crypt_config` (and optional dm core) member offsets (use the offset file supplied with the capture, if available) |
 | `--export {masterkey,dmsetup,json,cryptsetup}` | write raw key files or `dmsetup` lines (both proven keys only), a JSON report, or open scripts |
 | `--export-unverified` | with `--export masterkey` or `dmsetup`, also write keys that are not proven (each `dmsetup` line then follows a `# status: <name> <status> (<oracle>)` comment) |
 | `--verbose` | add `Status`, `Driver`, `Detail`, `O2` and `O3` columns |

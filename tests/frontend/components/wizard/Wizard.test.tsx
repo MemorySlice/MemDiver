@@ -220,9 +220,15 @@ it.each([false, true])("opens the selected capture format in Key hunt (start imm
   });
   render(mount());
   await screen.findByText("3 process dumps found");
+  fireEvent.click(screen.getByRole("button", { name: /Dataset Directory/ }));
   fireEvent.click(await screen.findByRole("button", { name: "Check selected captures" }));
   await screen.findByText("2 regions with shared captured addresses");
   fireEvent.click(screen.getByRole("button", { name: "Next" }));
+  fireEvent.click(screen.getByRole("button", { name: "Select Data" }));
+  fireEvent.click(screen.getByRole("button", { name: "Captures" }));
+  expect(screen.getByRole("button", { name: /Dataset Directory/ })).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByText("2 regions with shared captured addresses")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Goal" }));
   if (immediate) {
     fireEvent.click(screen.getByRole("radio", { name: "Start right away" }));
     const start = screen.getByRole("button", { name: "Start key hunt" });

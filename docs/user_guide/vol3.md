@@ -166,13 +166,27 @@ without an address are skipped). `--rows` selects row indexes and
 `--label-column` names the label. Manual notes use `memdiver annotations add`.
 Annotations are append-only: fix with `supersede`, withdraw with `retract`.
 
-In the web UI, the **Volatility 3** panel shows each result as a table. Pick
-an address column under **Treat COLUMN as** (physical, kernel VA, process VA or
-not an address). A row click jumps the hex viewer to that address when the
-active view can show it. If it cannot, the UI says why: wrong address space,
-a different pid, or an uncaptured address. **Highlight column** paints the
-column in the hex view, and **Save as annotations** files them. Saving needs a
-case directory.
+The web UI shows explicit Volatility 3 runs in the bottom results pane.
+The first visit to **Processes** loads the process inventory and shows a
+progress dialog. **Continue in background** closes the dialog while loading
+continues. Turn off **Automatically list memory image processes** in Settings
+to load the inventory manually. Right-click a process row or use its
+**Run Vol3 plugin** action to open the picker for that PID.
+
+Select a row with an address to inspect its captured bytes in the center hex
+viewer. Linux results can open kernel, process, and physical views. Windows
+results open the image's physical evidence view. MemDiver maps typed kernel
+virtual addresses and process virtual addresses with a PID through the
+Windows layer stack. Volatility keeps using the original profiled image for
+plugin runs while the hex viewer shows the evidence.
+
+Use **Treat COLUMN as** to set an in-process plugin result's address space.
+**Highlight column** paints that column in the current hex view.
+**Save as annotations** records those addresses in the case.
+
+When a profiled Linux kernel view opens, MemDiver reads the loaded kernel's
+banner through its symbol and shows those bytes. Select the banner again
+from **Image** to return to the same address.
 
 ## Writing your own plugin
 
@@ -241,6 +255,9 @@ decimal. For all steps on the two gocryptfs samples, see
 
 ### Run any plugin from the vol3 tab
 
+The [full-memory-image walkthrough](web_ui_tour.md#memory-image-wizard-and-profile)
+shows profile selection, process navigation, and PID-scoped results in the UI.
+
 The **vol3** tab of an image workspace runs any plugin on the active view.
 The plugin picker groups the plugins in three groups. **Stock (in-process)**
 holds the stock Volatility 3 plugins. **MemDiver** holds the plugins that
@@ -250,7 +267,8 @@ has a runner badge: `in-process` or `vol`.
 A MemDiver plugin, for example `linux.dmcrypt` or `memdiver.ssh`, runs as a
 job in a `vol` subprocess. The job reads the kernel view and uses the profile
 of the view. You do not set a symbol directory. If a process sub-view is
-open, a plugin with a pid argument gets `--pid` for that process.
+open, a plugin with a PID argument uses that process by default. Selecting a
+process in **Processes** also supplies its PID to compatible plugins.
 
 1. Select a plugin in the picker.
 2. Optional: enter more arguments, for example `--pid 9945`.
@@ -290,6 +308,9 @@ Example: open the SSH key log in Wireshark.
 3. In Wireshark, open **Edit**, **Preferences**, **Protocols**, **SSH**.
 4. Set the key log file to the file you downloaded.
 
+In the default view the plugin output ends with a `summary` node. Its note
+`wireshark: N proven K exported (pids …)` names the processes whose `K` is in the file.
+
 Wireshark then decrypts the SSH connections of the capture. For the
 capture, the result and the Wireshark screenshots, see
 [SSH Decryption in Wireshark](https://github.com/MemorySlice/MemDiver/blob/main/vol3plugins/VALIDATION.md#ssh-decryption-in-wireshark).
@@ -302,7 +323,20 @@ vol -p vol3plugins -f image.lime memdiver.ssh.SSHKeys --pid 9929 --export json
 ```
 
 It runs on a `.msl` process slice (no MemDiver needed) or, with `--pid`, on a Linux
-image (default: every `ssh`, `sshd`, `dropbear` process). Each row names its proof tier:
+image (default: every `ssh`, `sshd`, `dropbear` process). The default output is a tree
+grouped by SSH session: the session, then each process that holds its keys (client and
+server of one connection are one session), then the keys with short fingerprints and a
+short proof (`kdf`, `state`, `residue`, `peer:<pid>`, `unverified`). A trailing `summary`
+node has one short note per export file and names the report file. Each such run also writes
+`ssh_keys.report.txt` to the `-o` directory: the full key hex, every address, the copy count
+and the full proof text per process, the export results and the tier legend (`--no-report`
+skips it and puts the long notes and the legend back in the table). `--full-keys` prints the
+full key hex in the table. The default renderer separates cells with tabs and does not align
+them, and the `*`, `**`, `***` in front of the rows are the tree depth; `-r pretty` aligns
+the columns. `--view rows` prints the flat table of one row per key (full hex, `Proven`,
+`Detail`) and writes no report; use it for `-r json` and `-r csv` (see the
+[plugin reference](../vol3/plugins/memdiver_ssh.md#output)).
+Each key names its proof tier:
 
 | Tier | Implementations | What is checked | `Proven` |
 |---|---|---|---|
@@ -318,6 +352,10 @@ the OpenSSH keylog-patch `NEWKEYS` lines (proven keys only unless `--export-unve
 the same process (libssh, Paramiko). OpenSSH and Dropbear sessions get no line, since their
 processes no longer hold K (see the [plugin reference](../vol3/USAGE.md)).
 The wolfSSH layout is checked on captures of wolfSSH 1.4.20 only.
+`--fast` makes the Tier A proof faster but not exhaustive (it screens each candidate by
+the first hash block of its keys and can miss a key found only as its second half); use it
+for triage on large images and the default for evidence (see
+[Fast mode](../vol3/plugins/memdiver_ssh.md#fast-mode---fast)).
 
 ### WireGuard keys of userspace WireGuard: `memdiver.wireguard_go.WireGuardGo`
 

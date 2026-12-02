@@ -269,7 +269,9 @@ def test_process_scope_plugin_reads_a_windows_image_through_the_adapter(cls, lab
     calls = _windows_adapter(monkeypatch)
     with caplog.at_level(logging.ERROR, logger=process_scope.vollog.name):
         assert process_scope.targets(context, config, label, lambda comm: True) == []
-        rows = _rows(_plugin(cls, dict(config), context).run())
+        # SSHKeys' flat table (its default ``--view sessions`` always prints a summary node).
+        flat = {"view": "rows"} if cls is SSH.SSHKeys else {}
+        rows = _rows(_plugin(cls, dict(config, **flat), context).run())
     assert rows == [] and len(calls) == 2
     assert "refused" not in caplog.text
 

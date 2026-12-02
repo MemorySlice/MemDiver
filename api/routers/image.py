@@ -113,9 +113,10 @@ def _submit(job: str, args: Dict[str, Any]) -> Dict[str, Any]:
 
 
 @router.get("/probe")
-def probe_image(image_path: str, banners: bool = False, isf: Optional[str] = None):
-    """Report the image size and physical layers, with kernel banners on request."""
-    return tools_image.image_probe_result(image_path, banners, isf).payload
+def probe_image(image_path: str, banners: bool = False, isf: Optional[str] = None,
+                validate_isf: bool = False):
+    """Report image details, optionally scanning banners or validating a supplied ISF."""
+    return tools_image.image_probe_result(image_path, banners, isf, validate_isf=validate_isf).payload
 
 
 @router.post("/profile")
@@ -168,6 +169,36 @@ def list_processes(view_path: str, limit: int = tools_image.DEFAULT_PROCESS_LIMI
     if source == "pslist":
         return tools_image.image_processes_result(view_path, limit).payload
     return tools_image.image_process_source_result(view_path, limit, source).payload
+
+
+@router.get("/banner")
+def kernel_banner(view_path: str):
+    """Read the banner at the kernel symbol in a profiled view."""
+    return tools_image.image_banner_result(view_path, admit_read_path).payload
+
+
+class ImageHexTargetRequest(StrictModel):
+    view_path: str
+    address: str = Field(max_length=18)
+    space: Literal["physical", "kernel_va", "process_va"]
+    length: int = Field(default=1, ge=1, le=1024)
+    pid: Optional[int] = Field(default=None, ge=0, lt=2**31)
+    capture_id: Optional[str] = None
+
+
+@router.post("/hex-target")
+def image_hex_target(req: ImageHexTargetRequest):
+    """Locate a result's exact address in a compatible hex view of the same capture."""
+    from memdiver.core.image.ram_map_navigation import resolve_location
+    from memdiver.app.windows_image_location import windows_physical_address
+
+    start = tools_image.parse_address(req.address, "invalid_image_location", "address")
+    if start < 0 or start + req.length > 2**64:
+        raise tools_image.invalid_input("Invalid image address range.", "invalid_image_location")
+    path, case_dir = tools_ram_map.ram_map_inputs(
+        req.view_path, admit_read_path, contained_case_dir, address_space=False)
+    return resolve_location(path, case_dir, start, req.length, req.space, req.pid, req.capture_id,
+                            translate_image_va=windows_physical_address)
 
 
 @router.get("/translate")

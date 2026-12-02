@@ -3,9 +3,9 @@ import { Trans, useTranslation } from "react-i18next";
 
 import { readableFailure } from "@/api/client";
 import {
-  listImageProcesses, probeImage, startExtractProcessJob, startOpenViewJob, startProfileJob,
+  getImageBanner, listImageProcesses, probeImage, startExtractProcessJob, startOpenViewJob, startProfileJob,
   type ExtractResult, type ImageProbe, type ImageViewKind, type OpenViewResult,
-  type OpenViewArgs, type ProcessList, type ProcessRow, type ProcessSource, type ProfileResult,
+  type ImageBanner, type OpenViewArgs, type ProcessList, type ProcessRow, type ProcessSource, type ProfileResult,
 } from "@/api/image";
 import { useActiveDump } from "@/hooks/useActiveDump";
 import { useDebounced } from "@/hooks/useDebounced";
@@ -19,6 +19,7 @@ import { RamMap } from "./RamMap";
 import { JobStatus } from "./JobStatus";
 import { ProbeCard } from "./ProbeCard";
 import { failureCode } from "./failure-details";
+import { cancelPendingImageFocus, focusImageLocation } from "./focus-image-location";
 import { ProcessTable } from "./ProcessTable";
 import { ProcessCrossCheck } from "./ProcessCrossCheck";
 import type { SiblingsResult } from "@/api/image-siblings";
@@ -28,6 +29,7 @@ import { SiblingsSection } from "./SiblingsSection";
 import { PAKUNODA_REPO_URL } from "./third-party";
 import { recordViewDescriptor } from "./record-view-descriptor";
 import { useImageJob } from "./useImageJob";
+import { useProcessInventory } from "./useProcessInventory";
 
 /** The image path is typed key by key: only a path that has rested is probed. */
 const PROBE_DEBOUNCE_MS = 300;
@@ -76,8 +78,9 @@ export function ImagePanel({ section = "all", sourcePath = "", subView: subViewP
   const [error, setError] = useState<string | null>(null);
   const [source, setSource] = useState<ProcessSource>("pslist");
   const [processList, setProcessList] = useState<ProcessList | null>(null);
-  const [baseline, setBaseline] = useState<ProcessList | null>(null);
-  const [processError, setProcessError] = useState<string | null>(null);
+  const [alternateError, setAlternateError] = useState<string | null>(null);
+  const [processNavigationHint, setProcessNavigationHint] = useState("");
+  const processNavigationCount = useRef(0);
   const [retry, setRetry] = useState(0);
   const [dismissedCheck, setDismissedCheck] = useState("");
   const [crossCheckView, setCrossCheckView] = useState("");
@@ -91,18 +94,13 @@ export function ImagePanel({ section = "all", sourcePath = "", subView: subViewP
     useSelectionStore.getState().setPluginPids(useSiblings && siblingPids?.length ? siblingPids : null);
     onProcessPlugin?.(plugin);
   };
-  const inventory = processList?.view_path === kernelView && processList.row_source === source ? processList : null;
-  const rows = inventory?.processes ?? [];
-  const comparison = baseline?.view_path === kernelView && inventory && source !== "pslist" ? baseline : null;
-  const currentPids = new Set(rows.map(({ pid }) => pid));
-  const baselinePids = new Set(comparison?.processes.map(({ pid }) => pid));
-  const missing = comparison?.processes.filter(({ pid }) => !currentPids.has(pid)) ?? [];
-  const extra = comparison ? rows.filter(({ pid }) => !baselinePids.has(pid)) : [];
   const checkKey = `${kernelView}:${source}`;
   const [isfDraft, setIsfDraft] = useState(isfPath);
   useEffect(() => { setIsfDraft(isfPath); }, [isfPath]);
   const intent = useRef<Intent>({ kind: "open" });
   const latestProbe = useRef(0);
+  const [bannerResult, setBannerResult] = useState<{ path: string; evidence: ImageBanner }>();
+  const [bannerJumpFailure, setBannerJumpFailure] = useState("");
 
   const runProbe = useCallback(async (banners: boolean) => {
     if (section === "processes" || !imagePath.trim()) return;
@@ -150,7 +148,9 @@ export function ImagePanel({ section = "all", sourcePath = "", subView: subViewP
         result.view_path, result.view_path.replace(/\.mdview$/i, ".msl")));
       return;
     }
-    if (current.kind === "kernel") setKernelViewPath(result.view_path);
+    if (current.kind === "kernel") {
+      setKernelViewPath(result.view_path);
+    }
     void openViewInWorkspace(result.view_path);
   });
 
@@ -160,43 +160,93 @@ export function ImagePanel({ section = "all", sourcePath = "", subView: subViewP
   // profile while this view has none. `viewHasProfile` (primed by this panel's open-view
   // job) is the fast path; when the facts request fails the list is requested anyway and
   // that answer is shown as the note.
-  const [needsProfile, setNeedsProfile] = useState(false);
+  const [alternateNeedsProfile, setAlternateNeedsProfile] = useState(false);
   const primedProfile = useImageStore((s) => s.viewHasProfile[kernelView]);
   const facts = useImageViewFacts(kernelView);
-  const viewProfile = viewFactsOf(facts)?.profile ?? null;
+  const kernelFacts = viewFactsOf(facts);
+  const viewProfile = kernelFacts?.profile ?? null;
+  const bannerView = kernelFacts?.kind === "kernel" && kernelFacts.has_profile &&
+    (kernelFacts.image_path === imagePath.trim() || kernelFacts.image_path === probe?.image)
+    ? kernelView : "";
+  const banner = bannerResult?.path === bannerView ? bannerResult.evidence : undefined;
+  useEffect(() => {
+    if (!bannerView) return;
+    let active = true;
+    void getImageBanner(bannerView).then((evidence) => {
+      if (active) setBannerResult({ path: bannerView, evidence });
+    }).catch(() => {
+      if (active) setBannerResult({ path: bannerView, evidence: { banner: null } });
+    });
+    return () => { active = false; };
+  }, [bannerView]);
+  const showBanner = banner?.banner != null ? () => {
+    setBannerJumpFailure("");
+    void focusImageLocation(bannerView, banner.location, banner.length).then((ok) => {
+      if (!ok) setBannerJumpFailure(bannerView);
+    });
+  } : undefined;
   const builtBy = probe?.profile.details?.cached_origin === "pakunoda" ? "pakunoda" : "";
   const gate = processListGate(kernelView, facts, primedProfile);
+  const defaultInventory = useProcessInventory(kernelView, { nativeEligible: section !== "image" && gate === "list" });
+  const visitProcesses = defaultInventory.visit;
   useEffect(() => {
-    setNeedsProfile(false);
-    setProcessError(null);
+    if (section !== "image") visitProcesses();
+  }, [section, visitProcesses]);
+  const baseline = defaultInventory.inventory;
+  const inventory = source === "pslist" ? baseline
+    : processList?.view_path === kernelView && processList.row_source === source ? processList : null;
+  const rows = inventory?.processes ?? [];
+  const comparison = inventory && source !== "pslist" ? baseline : null;
+  const currentPids = new Set(rows.map(({ pid }) => pid));
+  const baselinePids = new Set(comparison?.processes.map(({ pid }) => pid));
+  const missing = comparison?.processes.filter(({ pid }) => !currentPids.has(pid)) ?? [];
+  const extra = comparison ? rows.filter(({ pid }) => !baselinePids.has(pid)) : [];
+  const needsProfile = source === "pslist" ? defaultInventory.errorCode === "kernel_view_required" : alternateNeedsProfile;
+  const processError = source === "pslist" ? defaultInventory.error : alternateError;
+
+  const selectProcess = (row: ProcessRow, navigate: boolean) => {
+    cancelPendingImageFocus();
+    const request = ++processNavigationCount.current;
+    setUseSiblings(false);
+    setProcessNavigationHint("");
+    const selection = useSelectionStore.getState();
+    if (inventory?.capture_id) selection.setCaptureId(inventory.capture_id);
+    selection.setPid(row.pid);
+    if (!navigate) return;
+    const unavailable = () => {
+      if (request === processNavigationCount.current) {
+        setProcessNavigationHint(t("processes.locationUnavailable"));
+      }
+    };
+    if (!row.location) {
+      unavailable();
+      return;
+    }
+    void focusImageLocation(kernelView, row.location).then((opened) => {
+      if (!opened) unavailable();
+    }).catch(unavailable);
+  };
+
+  useEffect(() => {
+    setAlternateNeedsProfile(false);
+    setAlternateError(null);
+    processNavigationCount.current += 1;
+    setProcessNavigationHint("");
     setProcessList(null);
-    if (section === "image" || gate !== "list") return;
+    if (section === "image" || gate !== "list" || source === "pslist") return;
     let cancelled = false;
-    (source === "pslist" ? listImageProcesses(kernelView) : listImageProcesses(kernelView, undefined, source))
+    listImageProcesses(kernelView, undefined, source)
       .then((list) => {
         if (cancelled) return;
-        if (list.capture_id) useSelectionStore.getState().setCaptureId(list.capture_id);
-        const inventory = { ...list, view_path: kernelView, row_source: source };
-        setProcessList(inventory);
-        if (source === "pslist") setBaseline(inventory);
+        setProcessList({ ...list, view_path: kernelView, row_source: source });
       })
       .catch((err) => {
         if (cancelled) return;
-        setProcessList(null);
-        if (failureCode(err) === "kernel_view_required") setNeedsProfile(true);
-        else setProcessError(readableFailure(err));
+        if (failureCode(err) === "kernel_view_required") setAlternateNeedsProfile(true);
+        else setAlternateError(readableFailure(err));
       });
     return () => { cancelled = true; };
   }, [kernelView, gate, section, source, retry]);
-
-  useEffect(() => {
-    if (section === "image" || gate !== "list" || source === "pslist" || baseline?.view_path === kernelView) return;
-    let cancelled = false;
-    void listImageProcesses(kernelView).then((list) => {
-      if (!cancelled) setBaseline({ ...list, view_path: kernelView, row_source: "pslist" });
-    }).catch(() => { /* The alternate inventory can still be used on its own. */ });
-    return () => { cancelled = true; };
-  }, [kernelView, gate, section, source, baseline]);
 
   const openView = (view: ImageViewKind, next: Intent, pid?: number, extra: Partial<OpenViewArgs> = {}) => {
     intent.current = next;
@@ -303,7 +353,10 @@ export function ImagePanel({ section = "all", sourcePath = "", subView: subViewP
           placeholder={t("pathPlaceholder")} className={inputClass} data-testid="image-path-input" />
       </label>
       {probing && <p role="status" className="md-text-muted">{t("probe.loading")}</p>}
-      {probe && <ProbeCard probe={probe} onScanBanners={() => void runProbe(true)} />}
+      {probe && <ProbeCard probe={probe} onScanBanners={() => void runProbe(true)}
+        verifiedBanner={banner?.banner ?? undefined} bannerChecked={banner !== undefined} onShowBanner={showBanner} />}
+      {bannerJumpFailure && bannerJumpFailure === bannerView && <p role="status" className="md-text-secondary">
+        {t("probe.bannerJumpUnavailable")}</p>}
       {error && <ImageError message={error} />}
 
       <div className="space-y-1">
@@ -411,14 +464,19 @@ export function ImagePanel({ section = "all", sourcePath = "", subView: subViewP
           </label>
           {processError ? <div role="alert" className="rounded-md border border-[var(--md-border)] p-2">
             <p>{processError}</p>
-            <button className={buttonClass} onClick={() => setRetry((value) => value + 1)}>{t("processes.retry")}</button>
-          </div> : !inventory ? <p role="status" className="md-text-muted">{t("processes.loading")}</p> :
+            <button className={buttonClass} onClick={source === "pslist" ? defaultInventory.load : () => setRetry((value) => value + 1)}>{t("processes.retry")}</button>
+          </div> : !inventory ? (source === "pslist" && defaultInventory.status === "idle" && defaultInventory.canLoad
+            ? <button type="button" className={buttonClass} data-testid="list-image-processes"
+                onClick={defaultInventory.load}>{t("imageOnly.listProcesses")}</button>
+            : <p role="status" className="md-text-muted">{t("processes.loading")}</p>) :
             <ProcessTable key={source} rows={rows} onOpen={rowOpen} onExtract={rowExtract} busy={busy}
               defaultArrangement={source === "pstree" ? "tree" : "flat"}
-              selectedPid={selectedPid} onSelect={(row) => {
-                setUseSiblings(false);
-                useSelectionStore.getState().setPid(row.pid);
-              }} />}
+              selectedPid={selectedPid} onSelect={(row) => selectProcess(row, true)}
+              onProcessPlugin={onProcessPlugin ? (row) => {
+                selectProcess(row, false);
+                onProcessPlugin("");
+              } : undefined} />}
+          {processNavigationHint && <p role="status" className="md-text-muted">{processNavigationHint}</p>}
           {inventory?.truncated && <p role="status" className="md-text-muted">{t("processes.partial")}</p>}
           {dismissedCheck !== checkKey && (missing.length > 0 || extra.length > 0) &&
             <div role="status" className="rounded-md border border-[var(--md-border)] md-bg-tertiary p-2">

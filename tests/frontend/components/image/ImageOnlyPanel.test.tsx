@@ -6,6 +6,7 @@ import "@/i18n";
 import { useDiscoverJobStore } from "@/stores/discover-job-store";
 import { useImageStore } from "@/stores/image-store";
 import { useSelectionStore } from "@/stores/selection-store";
+import { useSettingsStore } from "@/stores/settings-store";
 
 const vol3Api = vi.hoisted(() => ({ execVol3OnView: vi.fn() }));
 vi.mock("@/api/vol3", async (orig) => ({ ...(await orig<typeof import("@/api/vol3")>()), ...vol3Api }));
@@ -15,6 +16,8 @@ const discoverApi = vi.hoisted(() => ({ startDiscoverJob: vi.fn() }));
 vi.mock("@/api/vol3-discover", async (orig) => ({ ...(await orig<typeof import("@/api/vol3-discover")>()), ...discoverApi }));
 const imageApi = vi.hoisted(() => ({ cancelImageJob: vi.fn(async () => ({ cancelled: true })) }));
 vi.mock("@/api/image", async (orig) => ({ ...(await orig<typeof import("@/api/image")>()), ...imageApi }));
+const focusImageLocation = vi.hoisted(() => vi.fn(async () => true));
+vi.mock("@/components/image/focus-image-location", () => ({ focusImageLocation, cancelPendingImageFocus: vi.fn() }));
 type Cbs = Record<string, (...args: unknown[]) => void>;
 const ws = vi.hoisted(() => ({ calls: [] as { taskId: string | null; cbs: Cbs }[] }));
 vi.mock("@/hooks/useTaskProgress", () => ({
@@ -22,6 +25,8 @@ vi.mock("@/hooks/useTaskProgress", () => ({
 }));
 
 const { ImageOnlyPanel } = await import("@/components/image/ImageOnlyPanel");
+const { ProcessInventoryProgress } = await import("@/components/image/ProcessInventoryProgress");
+const { ProcessInventoryContext, useProcessInventoryController } = await import("@/components/image/useProcessInventory");
 const { invalidateImageViewFacts } = await import("@/hooks/useImageViewFacts");
 
 /** The import preview of the view: only its `view.os_family` matters here. */
@@ -66,6 +71,8 @@ beforeEach(() => {
   useDiscoverJobStore.getState().reset();
   useSelectionStore.getState().setPid(null);
   useImageStore.getState().reset();
+  useSettingsStore.getState().resetToDefaults();
+  focusImageLocation.mockClear();
   // A stale ISF of another image: the panel must use the view's own (from the listing result).
   useImageStore.getState().setIsfPath("/other/stale.isf.json");
 });
@@ -76,7 +83,7 @@ describe("ImageOnlyPanel", () => {
     expect(await screen.findAllByTestId("image-only-process-row")).toHaveLength(4);
     expect(vol3Api.execVol3OnView).toHaveBeenCalledTimes(1);
     expect(vol3Api.execVol3OnView).toHaveBeenCalledWith(expect.objectContaining({
-      plugin: "windows.pslist.PsList", view_path: VIEW, async: true }));
+      plugin: "windows.pslist.PsList", view_path: VIEW, args: ["--physical"], async: true }));
     expect(screen.getByTestId("image-panel")).toHaveAttribute("data-view-kind", "image");
   });
 
@@ -86,6 +93,52 @@ describe("ImageOnlyPanel", () => {
     fireEvent.click(within(row).getByTestId("image-only-run-on-pid"));
     expect(useSelectionStore.getState().pid).toBe(5996);
     expect(onProcessPlugin).toHaveBeenCalledWith("");
+  });
+
+  it("can wait for a manual listing and jump to a process record after selecting it", async () => {
+    useSettingsStore.getState().updateAnalysis({ autoListImageProcesses: false });
+    vol3Api.execVol3OnView.mockResolvedValue({
+      ...PSLIST, rows: [{ PID: 4, PPID: 0, ImageFileName: "System", "Offset(P)": "0xe0f32" }],
+    });
+    const onProcessPlugin = mount();
+    const list = screen.getByTestId("image-only-list-processes");
+    await waitFor(() => expect(list).toBeEnabled());
+    expect(vol3Api.execVol3OnView).not.toHaveBeenCalled();
+    fireEvent.click(list);
+    const row = await screen.findByTestId("image-only-process-row");
+    fireEvent.click(within(row).getByRole("button", { name: /Select process/ }));
+    expect(useSelectionStore.getState().pid).toBe(4);
+    expect(focusImageLocation).toHaveBeenCalledWith(VIEW, {
+      space: "physical", value: String(0xe0f32), capture_id: null,
+    });
+    fireEvent.contextMenu(row);
+    expect(onProcessPlugin).toHaveBeenCalledWith("");
+  });
+
+  it("waits for the first process visit and keeps loading after the progress dialog closes", async () => {
+    let finish!: (result: typeof PSLIST) => void;
+    vol3Api.execVol3OnView.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+    function Preview({ section }: { section: "image" | "processes" }) {
+      const inventory = useProcessInventoryController({ viewPath: VIEW, imageOnly: true });
+      return <ProcessInventoryContext.Provider value={inventory}>
+        <ImageOnlyPanel section={section} imagePath="/w.raw" viewPath={VIEW} />
+        <ProcessInventoryProgress />
+      </ProcessInventoryContext.Provider>;
+    }
+
+    const preview = render(<Preview section="image" />);
+    await waitFor(() => expect(client.previewImport).toHaveBeenCalledWith(VIEW));
+    expect(vol3Api.execVol3OnView).not.toHaveBeenCalled();
+    preview.rerender(<Preview section="processes" />);
+    const dialog = await screen.findByRole("dialog", { name: "Loading processes" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Continue in background" }));
+    expect(dialog).not.toBeInTheDocument();
+    expect(screen.getByTestId("image-only-processes-progress")).toBeVisible();
+    await act(async () => finish(PSLIST));
+    expect(await screen.findAllByTestId("image-only-process-row")).toHaveLength(4);
+    preview.rerender(<Preview section="image" />);
+    preview.rerender(<Preview section="processes" />);
+    expect(vol3Api.execVol3OnView).toHaveBeenCalledTimes(1);
   });
 
   it("finds the same-name group and discovers + synthesizes into the view's case", async () => {

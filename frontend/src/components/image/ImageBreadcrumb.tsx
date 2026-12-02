@@ -44,13 +44,23 @@ function WholeImageSegments({ context }: { context: BreadcrumbContext }) {
   const kernelViewPath = useImageStore((s) => s.kernelViewPath);
   const physicalViewPath = useImageStore((s) => s.physicalViewPath);
   const { kind, subView, activePath } = context;
+  const imageOnlySource = useImageStore((s) => s.physicalViewSources[activePath]);
+  const imageOnlyPhysical = useImageStore((s) => s.physicalViewSources[physicalViewPath] === activePath ? physicalViewPath : "");
   const kernelTarget = subView ? subView.sourceView || kernelViewPath : kernelViewPath;
   const onKernel = !subView && kind === "kernel";
   const onPhysical = !subView && kind === "physical";
   const showPhysical = !subView && (onPhysical || physicalViewPath !== "");
-  // An image view is the session's only whole-image view (no kernel or physical view to go back to).
-  if (!subView && kind === "image") {
-    return <ViewSegment label={t("subView.imageView")} current target={activePath} testId="breadcrumb-image-view" />;
+  if (!subView && (kind === "image" || imageOnlySource)) {
+    const physicalTarget = imageOnlySource ? activePath : imageOnlyPhysical;
+    return <>
+      <ViewSegment label={t("subView.imageView")} current={!imageOnlySource} target={imageOnlySource || activePath}
+        testId="breadcrumb-image-view" />
+      {physicalTarget && <>
+        <span aria-hidden="true" className="md-text-muted">|</span>
+        <ViewSegment label={t("subView.physicalView")} current={Boolean(imageOnlySource)} target={physicalTarget}
+          testId="breadcrumb-physical" />
+      </>}
+    </>;
   }
   return <>
     <ViewSegment label={t("subView.kernelView")} current={onKernel} target={onKernel ? activePath : kernelTarget}

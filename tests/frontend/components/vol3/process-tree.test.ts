@@ -41,6 +41,12 @@ describe("buildProcessTree", () => {
     expect(buildProcessTree(COLS, [row(1, 0, "init")])[0].threads).toBeNull();
   });
 
+  it("retains the original row index of the process leader for address navigation", () => {
+    const withTid = [col("PID"), col("TID"), col("PPID"), col("COMM")];
+    const roots = buildProcessTree(withTid, [row(3, 8, 0, "thread"), row(3, 3, 0, "leader"), row(3, 9, 0, "other")]);
+    expect(roots[0]).toMatchObject({ pid: 3, rowIndex: 1, comm: "leader", threads: 3 });
+  });
+
   it("needs PID and PPID columns; accepts exact decimal-string pids and psscan's ImageFileName", () => {
     expect(canBuildTree([col("PID"), col("COMM")])).toBe(false);
     expect(buildProcessTree([col("PID"), col("COMM")], [row(1, "x")])).toEqual([]);

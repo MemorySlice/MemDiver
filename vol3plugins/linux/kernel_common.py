@@ -16,6 +16,7 @@ Module-level imports: standard library and ``volatility3`` only (``vol3plugins``
 """
 
 import logging
+import os
 import re
 import struct
 from dataclasses import dataclass, field
@@ -358,7 +359,22 @@ def iter_rb_nodes(reader: SafeReader, rb_left: int, rb_right: int, root_node: Op
         node = reader.ptr(node + rb_right)
 
 
-def write_text(plugin: Any, name: str, text: str) -> None:
-    """Write ``text`` (UTF-8) to the plugin's output file ``name`` (shared by the kernel and process plugins)."""
+def write_text(plugin: Any, name: str, text: str) -> str:
+    """Write ``text`` (UTF-8) to the plugin's output file ``name`` (shared by the kernel and
+    process plugins); returns the path it was written to (:func:`written_path`)."""
     with plugin.open(name) as handle:
         handle.write(text.encode("utf-8"))
+    return written_path(handle, name)
+
+
+def written_path(handle: Any, name: str) -> str:
+    """Where a closed vol3 file handler put its file: the handler's final name (vol3's CLI
+    renames ``x.log`` to ``x-1.log`` instead of overwriting and updates ``preferred_filename``)
+    in its output directory as given (the directory of the CLI's temporary file: ``-o``, else
+    ``.``); just the
+    final name when the handler keeps no directory (an in-memory or API handler)."""
+    final = getattr(handle, "preferred_filename", None) or name
+    temporary = getattr(handle, "_name", None)   # CLIDirectFileHandler's temp file in -o
+    if isinstance(temporary, str) and os.path.dirname(temporary):
+        return os.path.join(os.path.dirname(temporary), final)
+    return final

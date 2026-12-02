@@ -198,6 +198,8 @@ def _wg_go_wire_export(export: Path, corpus_dir: Path, stem: str, rows: list) ->
 
 _DM_ARGS = ("--export", "dmsetup", "--verbose")
 _X86 = ("4level", "la57")
+#: SSHKeys' flat table (its default ``--view sessions`` is a session tree, not the rows read here).
+_SSH_ROWS = ("--view", "rows")
 CHECKS = {
     "dmcrypt_keys": Check("linux.dmcrypt", _X86, _sidecar_check(T.assert_dmcrypt_keys), _DM_ARGS,
                           export_check=_dmsetup_export),
@@ -224,12 +226,13 @@ CHECKS = {
     "wireguard_rows": Check("linux.wireguard", ("4level", "la57", "v2f-traffic"),
                             _sidecar_check(T.assert_wireguard_rows), ("--export", "json"),
                             export_check=_wireguard_json_export),
-    "ssh_structural": Check("memdiver.ssh.SSHKeys", _X86, _sidecar_check(T.assert_ssh_structural)),
+    "ssh_structural": Check("memdiver.ssh.SSHKeys", _X86, _sidecar_check(T.assert_ssh_structural), _SSH_ROWS),
     "ssh_traffic": Check("memdiver.ssh.SSHKeys", ("v2f-traffic",), _sidecar_check(T.assert_ssh_traffic_rows),
-                         ("--export", "wireshark"), export_check=_ssh_wire_export),
+                         ("--export", "wireshark") + _SSH_ROWS, export_check=_ssh_wire_export),
     "ssh_tier_a_by_pid": Check("memdiver.ssh.SSHKeys", ("v2b",), _sidecar_check(T.assert_ssh_tier_a_by_pid),
-                               ("--pid", "<ssh_tier_a[0].pid>")),
-    "ssh_msl_slice": Check("memdiver.ssh.SSHKeys", SSH_MSL_SESSIONS, _ssh_msl, subdir="ssh-msl-corpus"),
+                               ("--pid", "<ssh_tier_a[0].pid>") + _SSH_ROWS),
+    "ssh_msl_slice": Check("memdiver.ssh.SSHKeys", SSH_MSL_SESSIONS, _ssh_msl, _SSH_ROWS,
+                           subdir="ssh-msl-corpus"),
     "sibling_groups": Check("memdiver.page_sharing.PageSharing", ("v2b", "v2c"),
                             _sidecar_check(T.assert_sibling_groups),
                             ("--comm", "dropbear", "sshd", "gocryptfs", "--group")),

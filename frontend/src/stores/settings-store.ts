@@ -26,6 +26,7 @@ export interface AnalysisSettings {
   defaultAlgorithms: string[];
   entropyThreshold: number;
   autoRunOnLoad: boolean;
+  autoListImageProcesses: boolean;
 }
 
 export interface GeneralSettings {
@@ -67,6 +68,7 @@ const DEFAULT_ANALYSIS: AnalysisSettings = {
   ],
   entropyThreshold: 4.5,
   autoRunOnLoad: false,
+  autoListImageProcesses: true,
 };
 
 const DEFAULT_GENERAL: GeneralSettings = {

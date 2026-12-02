@@ -4,6 +4,7 @@
  * all yield a forest in which every process appears exactly once.
  */
 import type { Vol3Column, Vol3Row } from "@/api/vol3";
+import type { ProcessRow } from "@/api/image";
 
 export interface TreeNode {
   pid: number;
@@ -11,6 +12,8 @@ export interface TreeNode {
   comm: string;
   /** Distinct TIDs seen for this pid, or `null` when the table has no TID column. */
   threads: number | null;
+  rowIndex: number | null;
+  location: ProcessRow["location"];
   children: TreeNode[];
   /** Parent pid is not in the table (and is not 0 / itself): shown as a root. */
   orphan: boolean;
@@ -44,19 +47,33 @@ export function buildProcessTree(columns: readonly Vol3Column[], rows: readonly 
 
   const nodes = new Map<number, TreeNode>();
   const tids = new Map<number, Set<unknown>>();
-  for (const row of rows) {
+  for (const [rowIndex, row] of rows.entries()) {
     const pid = asPid(row.values[pidAt]);
     if (pid === null) continue;
     if (tidAt >= 0) tids.set(pid, (tids.get(pid) ?? new Set()).add(row.values[tidAt]));
-    if (nodes.has(pid)) continue;
+    const previous = nodes.get(pid);
+    if (previous && (tidAt < 0 || asPid(row.values[tidAt]) !== pid ||
+        (previous.rowIndex !== null && asPid(rows[previous.rowIndex].values[tidAt]) === pid))) continue;
     const comm = commAt >= 0 ? row.values[commAt] : null;
     nodes.set(pid, {
       pid, ppid: asPid(row.values[ppidAt]), comm: comm === null || comm === undefined ? "" : String(comm),
-      threads: null, children: [], orphan: false, cycle: false,
+      threads: null, rowIndex, location: null, children: [], orphan: false, cycle: false,
     });
   }
   for (const [pid, set] of tids) nodes.get(pid)!.threads = set.size;
+  return assembleTree(nodes);
+}
 
+export function buildInventoryTree(rows: readonly ProcessRow[]): TreeNode[] {
+  const nodes = new Map<number, TreeNode>();
+  for (const { pid, ppid, comm, location } of rows) {
+    if (nodes.has(pid)) continue;
+    nodes.set(pid, { pid, ppid, comm, location, rowIndex: null, threads: null, children: [], orphan: false, cycle: false });
+  }
+  return assembleTree(nodes);
+}
+
+function assembleTree(nodes: Map<number, TreeNode>): TreeNode[] {
   const parentOf = (n: TreeNode) =>
     n.ppid !== null && n.ppid !== n.pid ? nodes.get(n.ppid) ?? null : null;
   const roots: TreeNode[] = [];
