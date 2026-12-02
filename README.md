@@ -1,250 +1,305 @@
-# MemDiver: Differential Key Recovery from Process Memory Dumps
+<p align="center">
+  <img src="https://raw.githubusercontent.com/MemorySlice/MemDiver/main/docs/_static/wordmark.svg"
+       alt="MemDiver" height="90" align="middle"/>
+  <img src="https://raw.githubusercontent.com/MemorySlice/MemDiver/main/docs/_static/logo_readme.png"
+       alt="MemDiver logo: a diver descending toward a golden key inside a teal memory blob"
+       width="220" align="middle"/>
+</p>
 
-Workbench for locating, verifying and extracting cryptographic keys by comparing several memory dumps of the same program.
+<p align="center"><em>An interactive workbench for exploring memory dumps, recovering keys, and building Volatility 3 plugins.</em></p>
 
-## Abstract
+<p align="center">
+  <a href="https://github.com/MemorySlice/MemDiver/actions/workflows/ci.yml"><img alt="CI status on main" src="https://github.com/MemorySlice/MemDiver/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="https://pypi.org/project/memdiver/"><img alt="PyPI version" src="https://img.shields.io/pypi/v/memdiver.svg"></a>
+  <a href="https://pypi.org/project/memdiver/"><img alt="Supported Python versions" src="https://img.shields.io/pypi/pyversions/memdiver.svg"></a>
+  <a href="https://github.com/MemorySlice/MemDiver/blob/main/LICENSE"><img alt="License Apache-2.0" src="https://img.shields.io/badge/License-Apache_2.0-blue.svg"></a>
+  <a href="https://memoryslice.github.io/MemDiver/"><img alt="Documentation" src="https://img.shields.io/badge/docs-gh--pages-brightgreen.svg"></a>
+  <img alt="MCP enabled" src="https://img.shields.io/badge/MCP-enabled-8A2BE2.svg">
+</p>
 
-MemDiver compares memory dumps from separate runs of the same program. It looks for changing bytes in otherwise stable regions of the dumps. Entropy and allocator information can narrow the search further. A verification check, called an oracle, tests candidates against evidence such as a packet capture, an encrypted vault sample, or a disk header. MemDiver can use the confirmed locations and their surrounding bytes to generate a Volatility 3 plugin for subsequent captures.
+<p align="center">
+  <a href="https://memoryslice.github.io/MemDiver/">Documentation</a> ·
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#volatility-3-plugins">Volatility 3 plugins</a> ·
+  <a href="https://github.com/MemorySlice/MemDiver/blob/main/samples/README.md">Samples</a>
+</p>
 
-## Use Cases
+<p align="center">
+  <img src="https://raw.githubusercontent.com/MemorySlice/MemDiver/main/docs/_static/screenshots/12_workspace_loaded_dark.png"
+       alt="MemDiver workspace with a Memory Slice capture loaded in the dark theme" width="49%"/>
+  <img src="https://raw.githubusercontent.com/MemorySlice/MemDiver/main/docs/_static/screenshots/13_workspace_loaded_light.png"
+       alt="MemDiver workspace with a Memory Slice capture loaded in the light theme" width="49%"/>
+</p>
+<p align="center"><sub>Explore the same capture in dark and light themes.</sub></p>
 
-| Use case | What MemDiver provides |
-|---|---|
-| Decrypting captured TLS traffic | TLS 1.2 / 1.3 secrets confirmed against records of a real pcap, exported as an NSS key log for Wireshark |
-| Opening an encrypted gocryptfs vault, LUKS or VeraCrypt volume | Master or volume key proven against a vault sample or volume header |
-| Studying where a library keeps its keys | Locations of a known key in every dump, its copies, and the dumps it is absent from |
-| Writing a key-extraction plugin for a new program | Variance-reduced candidates, oracle-verified hits and an emitted Volatility 3 plugin with YARA rule |
-| Heap-resident keys across cold boots or restarts | Heap block pairing for Android Scudo, Windows NT / segment heap and Go heaps |
-| Analysis of full memory images | Process views, ISF profiling and Volatility 3 plugin runs collected into a queryable case |
+# MemDiver
 
-## Components
+MemDiver is an interactive workbench for identifying and analyzing data structures in memory dumps. It brings hex inspection, entropy analysis, known-key search, heap inspection, and differential analysis into a browser-based workspace. With its optional image integration, you can also explore full memory images, inspect individual processes, and run Volatility 3 plugins.
 
-| Component | Entry point | Purpose |
-|---|---|---|
-| Command-line interface | `memdiver <subcommand>` | 57 non-interactive subcommands for batch and CI use |
-| Web UI | `memdiver web` | React workspace on a FastAPI backend: hex viewer, consensus overlay, entropy, pipeline runs |
-| MCP server | `memdiver mcp` | 141 tools, 8 prompts and 4 resource templates over stdio for AI assistants |
-| Python library | `import memdiver` | Open and convert dumps, run consensus, reduction, brute force and plugin emission |
-| Volatility 3 plugins | `vol -p "$(memdiver vol3 plugin-dir)" ...` | Key extraction from Linux images and `.msl` slices (see [vol3plugins/README.md](https://github.com/MemorySlice/MemDiver/blob/main/vol3plugins/README.md)) |
-| Memory Slice (`.msl`) | `memdiver import` | Process-centric dump container with integrity chain, optional compression and encryption |
-| Marimo sandbox | `memdiver ui` | Optional notebook interface with five additional research views |
+A central workflow is **cryptographic key recovery**. Compare captures of the same program, narrow down candidate locations, and check candidates against evidence such as captured traffic, encrypted files, or cryptographic relationships within memory. For supported targets, MemDiver can turn verified key locations into reusable Volatility 3 plugins for subsequent captures.
 
-## Requirements
+Use the **web UI** for interactive exploration, the **CLI and Python library** for automation, or the **MCP server** to connect an AI assistant to the analysis tools.
 
-- Python 3.11 or later (tested on 3.11 and 3.12)
-- Two or more dumps of the same program for differential analysis (three or more for a variance-based reduction)
-- An oracle for verification: a packet capture, a format sample (gocryptfs, LUKS, XTS, AEAD, SSH, X25519) or an oracle script
-- Volatility 3 2.27 or 2.28 for the plugins (other 2.x releases not tested)
-- cmake and a C compiler for ML-KEM / hybrid `.msl` encryption (liboqs is built on first use)
-- LLDB from the operating system for `memdiver experiment` with the LLDB backend
+## Features
 
-## Installation
+- **Interactive memory exploration.** Inspect bytes, strings, entropy, and memory regions in a dockable workspace. Follow pointers, annotate findings, and examine candidate structures.
+- **Differential analysis.** Compare captures of the same program to distinguish stable structure from changing data. Supported heap methods pair allocator blocks across process restarts.
+- **Key discovery and verification.** Locate known secrets, search for unknown keys, and test candidates with format or protocol oracles. Results explain which check passed, failed, or could not be performed.
+- **Full memory images.** Open kernel and process views, compare sibling processes, extract process slices, and collect Volatility 3 results in a queryable case. Linux profile reconstruction is available through the optional pakunoda integration.
+- **Volatility 3 plugins.** Use the bundled extraction plugins or generate a plugin from observed key locations. Supported generated plugins include an oracle to check their findings.
+- **Automation and research.** Run analysis through the CLI, Python, or MCP. Add the optional Marimo sandbox for notebook workflows.
+- **Memory Slice support.** Read and write process captures with memory-region metadata, explicit page states, integrity verification, and optional compression and encryption.
+
+## Quick start
+
+Requires **Python 3.11 or later**.
 
 ```bash
-# Library, CLI, web UI, MCP server and pcap oracle
 pip install memdiver
-
-# Volatility 3 for the plugins
-pip install "memdiver[vol]"
-
-# MemSlicer and Frida tools for live capture
-pip install "memdiver[capture]"
-
-# Marimo notebook interface (memdiver ui)
-pip install "memdiver[marimo]"
-
-# Memory images and Linux ISF profiling (pakunoda, Volatility 3)
-pip install "memdiver[image]"
-
-# Marimo, Volatility 3, disassembly and agent chat
-pip install "memdiver[all]"
-
-# Documentation toolchain and contributor tooling
-pip install "memdiver[docs]" "memdiver[dev]"
+memdiver web
 ```
 
-Notes:
+Open [http://127.0.0.1:8080](http://127.0.0.1:8080) to start exploring. Running `memdiver` without arguments also starts the web UI.
 
-- Install `capture` and `marimo` in separate environments: their WebSocket dependencies conflict.
-- The legacy extras `api`, `mcp`, `pcap`, `experiment` and `crypto` add nothing.
-- A command that misses a dependency names the `pip install` or the operating-system action that provides it.
-- [pakunoda](https://github.com/monkeywave/pakunoda) and Volatility 3 are separate third-party tools, imported lazily and never vendored.
-- The `samples/` directory is not part of the wheel. Clone the repository to use it.
+The base installation includes the web UI, CLI, Python library, MCP server, and TLS packet-capture oracle. You can inspect a single dump immediately. Differential analysis requires multiple captures or suitable process instances.
 
-## Quick Start
+### Optional integrations
 
-The repository ships two process slices of a running gocryptfs daemon, each from a separate session with its own master key, plus one vault sample per session. The example recovers the first session's key without knowing it.
+| Capability | Install |
+|---|---|
+| Run Volatility 3 plugins | `pip install "memdiver[vol]"` |
+| Full memory images and Linux profile reconstruction | `pip install "memdiver[image]"` |
+| Live capture with MemSlicer and Frida tools | `pip install "memdiver[capture]"` |
+| Marimo notebook interface | `pip install "memdiver[marimo]"` |
+| Agent chat in the web UI | `pip install "memdiver[agent]"` |
+| Disassembly | `pip install "memdiver[disasm]"` |
+| Marimo, Volatility 3, disassembly, and agent chat together | `pip install "memdiver[all]"` |
+
+Install `capture` and `marimo` in separate environments because their WebSocket dependencies conflict. The `all` extra contains Marimo and does not include `capture` or `image`.
+
+Some features also need native tools: the LLDB capture backend requires an operating-system installation of LLDB, and ML-KEM/hybrid `.msl` encryption requires CMake and a C compiler to build liboqs on first use.
+
+[Choose a quickstart →](https://memoryslice.github.io/MemDiver/quickstart/index.html)
+
+## Recover a key from sample dumps
+
+The repository includes two process slices from separate gocryptfs sessions, each with a different master key, and a corresponding encrypted sample for each session. This example searches for the first session's key without supplying its value.
+
+The samples are included in the repository, so clone it before running the example:
 
 ```bash
-# Unpack the samples (the gzip wrapper is repository packaging only)
-gunzip -k samples/*.msl.gz
+pip install "memdiver[vol]"
+git clone --depth 1 https://github.com/MemorySlice/MemDiver.git
+cd MemDiver
 
-# Compare both dumps, reduce, brute-force with the gocryptfs oracle, emit a plugin
-memdiver pipeline run samples/gocryptfs_aes.msl samples/gocryptfs_xchacha.msl \
-    --oracle-kind gocryptfs-gcm --oracle-sample samples/gocryptfs_aes.oracle \
+gunzip -k samples/gocryptfs_aes.msl.gz samples/gocryptfs_xchacha.msl.gz
+
+memdiver pipeline run \
+    samples/gocryptfs_aes.msl samples/gocryptfs_xchacha.msl \
+    --oracle-kind gocryptfs-gcm \
+    --oracle-sample samples/gocryptfs_aes.oracle \
     --output-dir run -o run.json
 ```
 
-```
-15:53:21 memdiver.engine.candidate_pipeline WARNING N=2 < 3; variance is unreliable, falling back to entropy-only
-...
-memdiver pipeline run: Recovered (brute force verified 2 hit(s) at the run's floor); hits=2 plugin=run/emit_plugin/memdiver_plugin.py template=proven method=positional (auto)
-```
+The documented sample run finds **two copies of the AES session's master key** and writes a generated plugin to `run/emit_plugin/memdiver_plugin.py`. Its report records the recovered locations and the verification results.
 
-The run took 9.4 s on an Apple M1 Max, plugin emit included:
+With these two dumps, candidate reduction uses entropy. **Three or more dumps enable the variance filter.** Under the default `--template auto`, this example also produces a plugin that verifies its own findings. For other inputs, oracle availability and the number of captures containing a key determine which template can be emitted.
 
-| Stage | Result |
+The [sample walkthrough](https://github.com/MemorySlice/MemDiver/blob/main/samples/README.md) shows the expected output, how to run a synthesized plugin, and further examples using SSH, WireGuard, and altered or encrypted slices. All keys in the bundled examples are public test keys.
+
+## From memory bytes to verified keys
+
+MemDiver supports both exploratory analysis and repeatable extraction:
+
+1. **Inspect the captures.** Examine regions, heap allocations, strings, and known values.
+2. **Reduce the search.** Compare captures or process instances and rank candidate regions using differential, entropy, and allocator information.
+3. **Verify candidates.** Apply a check appropriate to the target, such as authenticating a captured record, matching a stored key digest, or reproducing derived cryptographic state.
+4. **Build and evaluate an extractor.** Generate a Volatility 3 plugin from supported findings and test it on captures that were not used to learn its patterns.
+
+The verification check is called an **oracle**. Depending on the workflow, its evidence may come from an external artifact or from the memory capture itself. An entropy score or a matching byte pattern identifies a candidate; verification requires a further check.
+
+The result should be interpreted with that check in mind. For example, an AES key schedule can establish consistency with a key without establishing which file or connection used it. The [plugin output guide](https://github.com/MemorySlice/MemDiver/blob/main/vol3plugins/README.md#output-format) explains the reported verification states.
+
+### Comparing heap objects across runs
+
+Heap objects can move when a program restarts. MemDiver provides methods that pair allocator blocks across captures before comparing their contents.
+
+| Method | Comparison |
 |---|---|
-| Bytes compared | 71,303,168 |
-| High-entropy bytes kept | 470,325 in 93 ranked regions |
-| 32-byte candidates tested | 467,442 (stride 1, full coverage) |
-| Oracle-verified hits | 2: the aes master key at `0xc0000bc220` and `0xc0000bc4a0` |
-
-Exit status: 0 recovered, 2 absent, 3 inconclusive. With only two dumps the reduction falls back to entropy. Three or more dumps enable the variance filter.
-
-The emitted plugin proves its own rows. Under the default `--template auto` the reference key is the brute-force hit, the second session's key is found at the same anchor and proven from that session's memory, and the plugin's self-test proves 4 rows across both sessions (`summary.emit.keys` names the proof of each dump's key). Without a first-party format oracle, or with fewer than two dumps that hold a key, `auto` emits the oracle-less anchor plugin and records the cause under `pipeline.emit.anchor_fallback`. `memdiver vol3 synthesize` builds the same kind of plugin from keys that are already known. The repository ships one as `samples/plugins/memdiver_gocryptfs.py`.
+| `positional` | Bytes aligned by module, virtual address, or file offset |
+| `scudo` | Allocator blocks in supported Android Scudo captures |
+| `windows_heap` | Allocator blocks in supported Windows NT and segment heaps |
+| `go_heap` | Slots in supported Go heaps |
+| `auto` | Selects a method from the available capture metadata |
 
 ```bash
-# Run the synthesized plugin under stock Volatility 3
-vol -p "$(memdiver vol3 plugin-dir);samples/plugins" -f samples/gocryptfs_aes.msl \
-    memdiver_gocryptfs.MemDiverSynthGocryptfs --oracle-sample samples/gocryptfs_aes.oracle
+memdiver pipeline suggest-method run_*/memslicer.msl
 ```
 
-```
-Volatility 3 Framework 2.27.0
+See [heap-aware reduction](https://memoryslice.github.io/MemDiver/heap_reduction/index.html) for capture requirements, method selection, and examples.
 
-KeyOffset	KeyHex	KeyEntropy	KeyLength	PatternOffset	StaticRatio	Proven	Detail	Scope
+### Verify TLS secrets against captured traffic
 
-0xc0000bc220	ee2813d66ee64fd0a1eb7b2efa58b92f5315fd27e6017d81693e552bf57859a2	4.9375	32	0xc0000bc1e0	0.8	oracle:gocryptfs-gcm	via anchor; aes-gcm block 0 authenticated	msl:65219
-0xc0000bc4a0	ee2813d66ee64fd0a1eb7b2efa58b92f5315fd27e6017d81693e552bf57859a2	4.9375	32	0xc0000bc460	0.8	oracle:gocryptfs-gcm	via anchor; aes-gcm block 0 authenticated	msl:65219
-```
-
-The key shown is a public demo key listed in `samples/samples.json`. The full walkthrough, including the tampered and encrypted slices, the SSH and WireGuard samples and the plugin synthesis step, is in the validation guide [samples/README.md](https://github.com/MemorySlice/MemDiver/blob/main/samples/README.md).
-
-A key that is already known is located in every dump with `locate-key`:
+The built-in TLS oracle derives record keys from candidate secrets and checks whether they authenticate and decrypt captured records.
 
 ```bash
-# Exit 0: found, 3: provably absent, 2: nothing searchable
-memdiver locate-key samples/gocryptfs_aes.msl samples/gocryptfs_xchacha.msl --key-hex <hex> -o loc.json
+memdiver inspect-pcap traffic.pcap
+
+# Example for a session with a 32-byte TLS 1.3 traffic secret.
+# candidates.json is the output of the search-reduction stage.
+memdiver brute-force \
+    --candidates candidates.json --dump reference.msl \
+    --pcap traffic.pcap --key-sizes 32 -o hits.json
 ```
 
-The same search from Python:
+Choose the candidate length for the session secret being recovered. Confirmed secrets can be exported as an NSS key log for Wireshark. See the [packet-capture oracle guide](https://github.com/MemorySlice/MemDiver/blob/main/docs/oracle/pcap_oracle.md) and [key-log export guide](https://github.com/MemorySlice/MemDiver/blob/main/docs/user_guide/keylog_export.md) for supported sessions and the export format.
+
+## Full memory images
+
+With `memdiver[image]`, you can move between a full image and the processes it contains. The workspace supports physical, kernel, and process views, Volatility 3 plugin runs, and extraction of individual processes as `.msl` captures.
+
+A case keeps plugin results, annotations, extracted captures, and profile drafts together. Plugin results can be queried as tables, and suitable instances of the same program can be compared within a single image.
+
+```bash
+memdiver case init demo
+memdiver image probe memory.lime --banners
+memdiver image open memory.lime --view kernel --case demo
+```
+
+The last command reports the path of the created `.mdview`. Use that path to run plugins or continue in the web UI. Linux kernel views require a matching symbol table; MemDiver can use an existing ISF or try to reconstruct one through [pakunoda](https://github.com/monkeywave/pakunoda).
+
+[Memory-image walkthrough →](https://memoryslice.github.io/MemDiver/quickstart/image.html)
+
+## Volatility 3 plugins
+
+MemDiver includes plugins for extracting keys, examining process relationships, and working with Memory Slice captures. Input support varies by plugin: Linux kernel plugins operate on Linux images, while the supported process plugins also accept Windows x64 images and `.msl` captures.
+
+| Area | Examples |
+|---|---|
+| Encrypted storage | dm-crypt, LUKS, VeraCrypt, fscrypt, eCryptfs, and gocryptfs keys |
+| Network encryption | SSH session keys and kernel or userspace WireGuard keys |
+| Key structures | AES key schedules, ChaCha20 state, and OpenSSH shielded private keys |
+| Process analysis | Page sharing, sibling-process comparison, modified private code pages, and process extraction |
+| Memory Slice | Capture metadata, memory maps, modules, threads, and integrity checks |
+
+```bash
+pip install "memdiver[vol]"
+vol -p "$(memdiver vol3 plugin-dir)" -h
+```
+
+**Plugin synthesis** extends this workflow to supported applications without a dedicated extractor. `memdiver vol3 synthesize` starts from known keys and their captures. `memdiver pipeline run` can first discover a key through candidate reduction and oracle verification.
+
+Generated plugins use learned byte patterns or pointer paths to locate candidates in subsequent captures. When a verifying template is available, the plugin also checks those candidates with an included oracle. An anchor-only plugin reports its matches as unverified.
+
+See the [plugin guide](https://github.com/MemorySlice/MemDiver/blob/main/vol3plugins/README.md) for targets, commands, verification states, and limitations, and the [synthesis guide](https://github.com/MemorySlice/MemDiver/blob/main/docs/vol3/SYNTHESIS.md) for generated plugins.
+
+## Automation and research
+
+### Command line
+
+Use individual commands for batch analysis and larger workflows:
+
+```bash
+# Inspect the heap of a capture.
+memdiver heap summary capture.msl
+
+# Find every occurrence of a known public demo key.
+memdiver locate-key samples/gocryptfs_aes.msl \
+    --key-hex ee2813d66ee64fd0a1eb7b2efa58b92f5315fd27e6017d81693e552bf57859a2 \
+    -o locations.json
+
+# See available options.
+memdiver --help
+memdiver pipeline run --help
+```
+
+[CLI reference →](https://memoryslice.github.io/MemDiver/user_guide/cli_reference.html)
+
+### MCP
+
+Start the MCP server with `memdiver mcp`. For clients that accept an `mcpServers` configuration:
+
+```json
+{
+  "mcpServers": {
+    "memdiver": {
+      "command": "memdiver",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+See the [MCP quickstart](https://memoryslice.github.io/MemDiver/quickstart/mcp.html) for client setup and available workflows. The optional [agent chat panel](https://github.com/MemorySlice/MemDiver/blob/main/docs/user_guide/agent_chat.md) brings assistant-driven analysis into the web UI.
+
+### Python
 
 ```python
 from pathlib import Path
 import memdiver
 
-with memdiver.open_dump(Path("samples/gocryptfs_aes.msl")) as src:
-    print(src.format_name, src.size)       # msl 71303168
-    print(src.find_all(bytes.fromhex("ee2813d6...")))  # offsets in the captured-memory view
+with memdiver.open_dump(Path("capture.msl")) as dump:
+    print(dump.format_name, dump.size)
+    print(dump.find_all(b"BEGIN PRIVATE KEY"))
 ```
 
-## Heap-aware Reduction
+Use `memdiver.services` for structured analysis results. See the [library quickstart](https://memoryslice.github.io/MemDiver/quickstart/library.html).
 
-Positional comparison assumes that byte *i* is the same object in every dump. Heap objects of separately started processes sit at different addresses, so a heap method pairs allocator blocks across the dumps instead and compares the paired blocks.
+### Notebooks
 
-| Method | Dumps it applies to |
-|---|---|
-| `positional` | Same-offset consensus over module, VA or file-offset alignment, with heap bytes labelled by `heap_policy` |
-| `scudo` | Android processes across cold boots (Scudo allocator) |
-| `windows_heap` | Separately started Windows processes (segment and NT heap) |
-| `go_heap` | Separately started Go processes (Go heap slots) |
-| `auto` | Default. Picks one of the above from the dumps. Encrypted dumps always get `positional` |
+Install `memdiver[marimo]` and run `memdiver ui` to open the optional Marimo research sandbox.
 
-```bash
-# Show which method auto would pick, then run with it
-memdiver pipeline suggest-method run_*/memslicer.msl
-memdiver pipeline run run_*/memslicer.msl --output-dir out --oracle oracle.py --method go_heap
-```
+## Memory Slice format
 
-Method selection, refusals and the `candidates.json` format: [Heap-aware reduction](https://memoryslice.github.io/MemDiver/heap/consensus_integration.html).
+MemDiver reads and writes **Memory Slice (`.msl`)**, an open format for process memory and associated metadata. It records memory regions, modules, threads, and page states, with a BLAKE3 or SHA-256 integrity chain and optional compression and encryption.
 
-## Command-Line Overview
+Raw dumps, ELF cores, Minidumps, and supported debugger dumps can be converted with `memdiver import`. The format is specified separately so other tools can implement it without depending on MemDiver.
 
-`memdiver` with no arguments starts the web UI. `memdiver <cmd> --help` documents every subcommand. The full reference is the [CLI reference](https://memoryslice.github.io/MemDiver/user_guide/cli_reference.html).
+- [Memory Slice specification and conformance fixtures](https://github.com/MemorySlice/memslice-spec)
+- [Format summary used by MemDiver](https://github.com/MemorySlice/MemDiver/blob/main/docs/file_formats/msl_v1_1_0.md)
 
-| Group | Subcommands |
-|---|---|
-| Interfaces | `web` · `ui` · `notebook` · `mcp` |
-| Capture | `experiment` · `capture` |
-| `.msl` conversion and keys | `import` · `import-dir` · `gen-kem-key` |
-| Single-dump analysis | `analyze` · `scan` · `batch` · `verify` · `inspect` · `heap` · `strings` · `disasm` · `keys` · `yara` · `scan-yara` · `fixtures` |
-| Consensus | `consensus` · `consensus-begin` · `consensus-add` · `consensus-finalize` · `consensus-window` · `consensus-regions` · `consensus-reference` · `consensus-anchor` |
-| Pipeline | `pipeline` · `search-reduce` · `analyze-candidates` · `brute-force` · `n-sweep` · `auto-floor` · `emit-plugin` |
-| Known secret, signatures and detectors | `export` · `locate-key` · `locate-field-pairs` · `export-key-pattern` · `score-detector` · `verify-plugin` · `oracle` |
-| Packet captures | `inspect-pcap` · `inspect-pcap-protocols` · `verify-pcap-candidate` · `export-keylog` |
-| Artifact models | `propose-layout` · `model-build` · `model-export` · `model-validate` · `xref-pointers` |
-| Images and cases | `image` · `isf` · `vol3` · `case` · `annotations` |
+## Requirements and limitations
 
-Packet-capture verification works in two steps: `inspect-pcap` lists the TLS sessions in a capture, then `brute-force --pcap` confirms that a candidate decrypts their records. `--key-sizes` must match the secret, not the record key: `32` for a TLS 1.3 traffic secret, `48` for a TLS 1.2 master secret. Details: [pcap oracle](https://github.com/MemorySlice/MemDiver/blob/main/docs/oracle/pcap_oracle.md).
+- **Capture quality matters.** A method can search only the bytes that were captured. Heap analysis and structure-based plugins also need the relevant allocator or runtime metadata.
+- **Differential analysis needs suitable inputs.** Two dumps support the entropy fallback; variance filtering needs at least three. Comparing unrelated layouts can invalidate the comparison.
+- **Plugin verification depends on evidence.** Emitting a verifying plugin from the pipeline requires a supported built-in format oracle and at least two captures containing a key. When verification cannot be established, `--template auto` falls back to an anchor-only plugin.
+- **Heap methods have different controls.** They do not build positional consensus, so positional N-sweep, escalation, and region filters do not apply. Automatic selection uses `positional` for encrypted captures.
+- **Some sample slices are deliberately partial.** The bundled gocryptfs slices contain only the heap and omit the runtime metadata required by `memdiver.gocryptfs.GocryptfsKeys`. Use the synthesized plugin demonstrated in the sample guide.
+- **Volatility compatibility is tested on specific releases.** The documented validation covers Volatility 3 2.27.0 and 2.28.2. Consult the plugin guide for platform and target restrictions.
 
-```bash
-# List TLS sessions, confirm a candidate, export the key log
-memdiver inspect-pcap /abs/path/to/traffic.pcap
-memdiver brute-force --candidates candidates.json --dump reference.msl \
-    --pcap /abs/path/to/traffic.pcap --key-sizes 32 -o hits.json
-memdiver export-keylog --secrets secrets.json -o session.keylog
-```
-
-## Web UI
-
-```bash
-# Start the backend and open http://127.0.0.1:8080
-memdiver web
-```
-
-| [Workspace](https://memoryslice.github.io/MemDiver/user_guide/web_ui_tour.html#workspace-default-layout) | [Hex + overlay](https://memoryslice.github.io/MemDiver/visualizations/hex.html) | [Entropy](https://memoryslice.github.io/MemDiver/visualizations/entropy.html) | [Consensus](https://memoryslice.github.io/MemDiver/visualizations/consensus.html) |
-|---|---|---|---|
-| <img alt="Workspace" src="https://raw.githubusercontent.com/MemorySlice/MemDiver/main/docs/_static/screenshots/04_workspace_default.png" width="220"> | <img alt="Hex viewer with consensus overlay" src="https://raw.githubusercontent.com/MemorySlice/MemDiver/main/docs/_static/screenshots/05_hex_with_overlay.png" width="220"> | <img alt="Entropy profile" src="https://raw.githubusercontent.com/MemorySlice/MemDiver/main/docs/_static/screenshots/06_entropy_tab.png" width="220"> | <img alt="Consensus view" src="https://raw.githubusercontent.com/MemorySlice/MemDiver/main/docs/_static/screenshots/07_consensus_tab.png" width="220"> |
-
-- The API is open by default and bound to localhost. Setting `MEMDIVER_API_TOKEN` requires the token on every `/api/`, `/ws/` and `/notebook` route (`Authorization: Bearer`, `X-API-Key`, or `?token=` for WebSockets).
-- `memdiver web` refuses a non-localhost `MEMDIVER_HOST` without a token unless `MEMDIVER_ALLOW_INSECURE=1` is set.
-- Charts render with Plotly or a dependency-free SVG backend (Settings → Display → Chart backend).
-- An optional agent chat panel drives the MCP tools from the UI (`pip install "memdiver[agent]"`, see [agent chat](https://github.com/MemorySlice/MemDiver/blob/main/docs/user_guide/agent_chat.md)).
-
-To register the MCP server with Claude Desktop or Claude Code:
-
-```json
-{
-  "mcpServers": {
-    "memdiver": { "command": "memdiver", "args": ["mcp"] }
-  }
-}
-```
-
-## Memory Slice Format
-
-MemDiver reads and writes the Memory Slice (`.msl`) container: a process-centric snapshot of memory regions, modules, threads and metadata with a BLAKE3 or SHA-256 integrity chain, optional zstd / lz4 compression and optional AES-256-GCM or ML-KEM hybrid encryption. Raw, ELF core, Minidump, gdb and LLDB dumps convert to `.msl` with `memdiver import`.
-
-- Specification and conformance fixtures: [MemorySlice/memslice-spec](https://github.com/MemorySlice/memslice-spec)
-- In-repository summary: [docs/file_formats/msl_v1_1_0.md](https://github.com/MemorySlice/MemDiver/blob/main/docs/file_formats/msl_v1_1_0.md)
+The web service binds to localhost by default. Set `MEMDIVER_API_TOKEN` to require authentication. Binding to a non-localhost address requires a token unless explicitly overridden. See [configuration](https://memoryslice.github.io/MemDiver/user_guide/configuration.html) for deployment settings.
 
 ## Documentation
 
-| Topic | Link |
+| Topic | Guide |
 |---|---|
-| Full documentation | <https://memoryslice.github.io/MemDiver/> |
-| Quickstarts (web, CLI, MCP, library, experiment, image) | [docs/quickstart](https://memoryslice.github.io/MemDiver/quickstart/index.html) |
-| Locating a known key | [locate_key](https://memoryslice.github.io/MemDiver/user_guide/locate_key.html) |
-| Heap-aware reduction | [heap](https://memoryslice.github.io/MemDiver/heap/index.html) |
-| Volatility 3 plugins | [vol3plugins/README.md](https://github.com/MemorySlice/MemDiver/blob/main/vol3plugins/README.md), [docs/vol3](https://github.com/MemorySlice/MemDiver/blob/main/docs/vol3/README.md) |
-| Sample validation guide | [samples/README.md](https://github.com/MemorySlice/MemDiver/blob/main/samples/README.md) |
-| Architecture | [architecture](https://memoryslice.github.io/MemDiver/architecture/index.html) |
-| Algorithms | [algorithms](https://memoryslice.github.io/MemDiver/algorithms/index.html) |
-| Contributing | [contributing](https://memoryslice.github.io/MemDiver/contributing/index.html) |
-| Changelog | [CHANGELOG.md](https://github.com/MemorySlice/MemDiver/blob/main/CHANGELOG.md) |
+| Start here | [Full documentation](https://memoryslice.github.io/MemDiver/) · [Quickstarts](https://memoryslice.github.io/MemDiver/quickstart/index.html) |
+| Interactive workspace | [Web UI tour](https://memoryslice.github.io/MemDiver/user_guide/web_ui_tour.html) |
+| Known-key analysis | [Locating a known key](https://memoryslice.github.io/MemDiver/user_guide/locate_key.html) |
+| Plugins and synthesis | [Plugin guide](https://github.com/MemorySlice/MemDiver/blob/main/vol3plugins/README.md) · [Synthesis](https://github.com/MemorySlice/MemDiver/blob/main/docs/vol3/SYNTHESIS.md) |
+| Reproduce the examples | [Bundled samples](https://github.com/MemorySlice/MemDiver/blob/main/samples/README.md) · [Full validation](https://github.com/MemorySlice/MemDiver/blob/main/vol3plugins/VALIDATION.md) |
+| Understand the implementation | [Architecture](https://memoryslice.github.io/MemDiver/architecture/index.html) · [Algorithms](https://memoryslice.github.io/MemDiver/algorithms/index.html) |
+| Follow development | [Changelog](https://github.com/MemorySlice/MemDiver/blob/main/CHANGELOG.md) · [Issues](https://github.com/MemorySlice/MemDiver/issues) |
 
-## Limitations
+## Contributing
 
-- Two dumps give an entropy-only reduction. The variance filter needs three or more.
-- `pipeline run` emits a self-proving plugin only with a first-party format oracle (`--oracle-kind`) and at least two dumps that hold a key. Otherwise the default `--template auto` falls back to the anchor plugin, which has no oracle, so its rows are `unverified`.
-- `vol3 discover` on native `.msl` slices runs without pointer propagation (warning `discover.propagation_skipped`), because propagation needs a VMA listing on every dump.
-- Encrypted dumps never select a heap method under `auto`. Name the method explicitly.
-- Heap methods build no positional consensus: N-sweep, escalation and region filters do not apply to them.
-- `memdiver.gocryptfs.GocryptfsKeys` needs the Go runtime metadata of the process, and the heap-only sample slices do not contain it.
-- Volatility 3 is not part of the base install, and only releases 2.27 and 2.28 are tested.
+Contributions to analysis methods, format support, verification oracles, documentation, and validation are welcome. See the [contributor guide](https://memoryslice.github.io/MemDiver/contributing/index.html) for setup and extension points.
+
+Volatility 3 and pakunoda are separate projects used through optional integrations.
+
+<details>
+<summary>Release process for maintainers</summary>
+
+1. Bump `version` in `pyproject.toml` and move the `[Unreleased]` changelog entries under the new version.
+2. Tag `vX.Y.Z` and push the tag.
+3. `.github/workflows/publish.yml` builds the React bundle and wheel, then publishes to PyPI through OIDC trusted publishing. A manual `gh workflow run publish.yml` publishes to TestPyPI.
+4. `.github/workflows/docs.yml` builds and deploys the documentation.
+
+</details>
 
 ## Citation
+
+If you use MemDiver or the Memory Slice format in your research, please cite the accompanying paper:
 
 ```bibtex
 @article{baier2026memory,
@@ -258,14 +313,7 @@ MemDiver reads and writes the Memory Slice (`.msl`) container: a process-centric
 }
 ```
 
-GitHub's "Cite this repository" button reads the same reference from [CITATION.cff](https://github.com/MemorySlice/MemDiver/blob/main/CITATION.cff).
-
-## Release Process
-
-1. Bump `version` in `pyproject.toml` and move the `[Unreleased]` block of `CHANGELOG.md` under the new version.
-2. Tag `vX.Y.Z` and push the tag.
-3. `.github/workflows/publish.yml` builds the React bundle and the wheel, then publishes to PyPI through OIDC trusted publishing. `gh workflow run publish.yml` publishes a dry run to test.pypi.org.
-4. `.github/workflows/docs.yml` deploys the documentation to <https://memoryslice.github.io/MemDiver/>.
+GitHub's **Cite this repository** button uses [CITATION.cff](https://github.com/MemorySlice/MemDiver/blob/main/CITATION.cff).
 
 ## License
 
